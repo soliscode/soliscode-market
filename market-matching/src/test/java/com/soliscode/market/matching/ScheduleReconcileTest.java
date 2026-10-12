@@ -1,0 +1,152 @@
+package com.soliscode.market.matching;
+
+import java.util.List;
+
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+
+import com.soliscode.market.api.AuctionSubPhase;
+import com.soliscode.market.api.CommandType;
+import com.soliscode.market.api.EventType;
+import com.soliscode.market.api.OrderType;
+import com.soliscode.market.api.TradingState;
+import com.soliscode.market.transport.inprocess.MutableMatchingCommand;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/// T-0242 (ADR-040) — reconciling an instrument's trading state to its schedule at start-up.
+@Tag("unit")
+class ScheduleReconcileTest {
+
+    private static final int INSTRUMENT = TestVenue.INSTRUMENT;
+
+    @ParameterizedTest
+    @EnumSource(value = TradingState.class, names = {"HALTED", "SUSPENDED"}, mode = EnumSource.Mode.EXCLUDE)
+    void anInstrumentLeftInAnyScheduledState_isPutIntoTheStateTheScheduleGives(final TradingState left) {
+        for (TradingState scheduled : new TradingState[] {TradingState.CLOSED, TradingState.CONTINUOUS}) {
+            TestVenue venue = new TestVenue(left, MaxVolumeAuctionStrategy.INSTANCE);
+
+            venue.apply(reconcile(scheduled, AuctionSubPhase.NONE, 0L));
+
+            assertThat(venue.state()).as("left %s, scheduled %s", left, scheduled).isEqualTo(scheduled);
+            assertThat(venue.engine().isMatchingEnabled()).isEqualTo(scheduled == TradingState.CONTINUOUS);
+            assertThat(phaseChanges(venue)).as("announced once, unless it was already there")
+                    .isEqualTo(left == scheduled ? List.of() : List.of(scheduled));
+        }
+    }
+
+    @Test
+    void theStateIsReached_evenWhereTheUsualTransitionsDoNotLeadThere() {
+        // CLOSED leads only to PRE_OPEN and POST_CLOSE: an ordinary transition to CONTINUOUS is
+        // not taken by the state store. The reconciliation is.
+        TestVenue ordinary = new TestVenue(TradingState.CLOSED, MaxVolumeAuctionStrategy.INSTANCE);
+        ordinary.apply(transition(TradingState.CONTINUOUS, AuctionSubPhase.NONE));
+        assertThat(ordinary.state()).isEqualTo(TradingState.CLOSED);
+
+        TestVenue reconciled = new TestVenue(TradingState.CLOSED, MaxVolumeAuctionStrategy.INSTANCE);
+        reconciled.apply(reconcile(TradingState.CONTINUOUS, AuctionSubPhase.NONE, 0L));
+        assertThat(reconciled.state()).isEqualTo(TradingState.CONTINUOUS);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = TradingState.class, names = {"HALTED", "SUSPENDED"})
+    void anInstrumentAnOperatorStopped_staysStopped(final TradingState stopped) {
+        for (TradingState scheduled : new TradingState[] {TradingState.CLOSED, TradingState.CONTINUOUS}) {
+            TestVenue venue = new TestVenue(stopped, MaxVolumeAuctionStrategy.INSTANCE);
+
+            venue.apply(reconcile(scheduled, AuctionSubPhase.NONE, 0L));
+
+            assertThat(venue.state()).isEqualTo(stopped);
+            assertThat(venue.engine().isMatchingEnabled()).isFalse();
+            assertThat(phaseChanges(venue)).isEmpty();
+        }
+    }
+
+    @Test
+    void anInstrumentInsideItsClosingAuctionWindow_isPutIntoTheCall_withTheNewDeadline() {
+        TestVenue venue = new TestVenue(TradingState.CONTINUOUS, MaxVolumeAuctionStrategy.INSTANCE);
+
+        venue.apply(reconcile(TradingState.CLOSING_AUCTION, AuctionSubPhase.COLLECTING, 5_000L));
+
+        InstrumentStateStore store = venue.processor().stateStore();
+        assertThat(store.getState()).isEqualTo(TradingState.CLOSING_AUCTION);
+        assertThat(store.getSubPhase()).isEqualTo(AuctionSubPhase.COLLECTING);
+        assertThat(store.getAuctionUncrossDeadlineNanos()).isEqualTo(5_000L);
+        assertThat(venue.engine().isMatchingEnabled()).isFalse();
+        assertThat(phaseChanges(venue)).containsExactly(TradingState.CLOSING_AUCTION);
+
+        // Recovered in the call already: only the deadline, a `nanoTime` of this process, changes.
+        venue.apply(reconcile(TradingState.CLOSING_AUCTION, AuctionSubPhase.COLLECTING, 9_000L));
+
+        assertThat(store.getAuctionUncrossDeadlineNanos()).isEqualTo(9_000L);
+        assertThat(phaseChanges(venue)).as("nothing more is announced").hasSize(1);
+    }
+
+    @Test
+    void matchingIsNotSwitchedOn_overACrossedBook_theBookIsUncrossedFirst() {
+        // Orders that cross rest while the instrument is closed to matching.
+        TestVenue venue = new TestVenue(TradingState.PRE_OPEN, MaxVolumeAuctionStrategy.INSTANCE);
+        venue.apply(order(1L, 0, 105_0000L, 10L));
+        venue.apply(order(2L, 1, 100_0000L, 10L));
+        assertThat(venue.engine().isCrossed()).isTrue();
+
+        venue.apply(reconcile(TradingState.CONTINUOUS, AuctionSubPhase.NONE, 0L));
+
+        assertThat(venue.state()).isEqualTo(TradingState.CONTINUOUS);
+        assertThat(venue.engine().isCrossed()).isFalse();
+        assertThat(venue.fills(1L)).isEqualTo(10L);
+        assertThat(venue.fills(2L)).isEqualTo(10L);
+    }
+
+    @Test
+    void anOrdinaryTransition_isNotAReconciliation() {
+        // Without the marker a transition to the state the instrument is in is announced, as before.
+        TestVenue venue = new TestVenue(TradingState.CONTINUOUS, MaxVolumeAuctionStrategy.INSTANCE);
+
+        venue.apply(transition(TradingState.CONTINUOUS, AuctionSubPhase.NONE));
+
+        assertThat(phaseChanges(venue)).containsExactly(TradingState.CONTINUOUS);
+    }
+
+    @Test
+    void aReplayOfTheSameCommands_reachesTheSameState() {
+        List<MutableMatchingCommand> commands = List.of(
+                order(1L, 0, 99_0000L, 10L),
+                reconcile(TradingState.CLOSED, AuctionSubPhase.NONE, 0L),
+                reconcile(TradingState.CONTINUOUS, AuctionSubPhase.NONE, 0L),
+                order(2L, 1, 99_0000L, 4L));
+        TestVenue first = new TestVenue(TradingState.CONTINUOUS, MaxVolumeAuctionStrategy.INSTANCE);
+        TestVenue second = new TestVenue(TradingState.CONTINUOUS, MaxVolumeAuctionStrategy.INSTANCE);
+
+        commands.forEach(first::apply);
+        commands.forEach(second::apply);
+
+        assertThat(second.canonical()).isEqualTo(first.canonical());
+        assertThat(second.eventStrings()).isEqualTo(first.eventStrings());
+        assertThat(first.fills(2L)).as("it trades after the reconciled open").isEqualTo(4L);
+    }
+
+    private static List<TradingState> phaseChanges(final TestVenue venue) {
+        return venue.events.stream().filter(e -> e[0] == EventType.PHASE_CHANGE.wireValue())
+                .map(e -> TradingState.fromWireValue((int) e[2])).toList();
+    }
+
+    private static MutableMatchingCommand reconcile(final TradingState state, final AuctionSubPhase subPhase,
+            final long deadlineNanos) {
+        return transition(state, subPhase).price(deadlineNanos).minQuantity(ScheduleReconcile.MARKER);
+    }
+
+    private static MutableMatchingCommand transition(final TradingState state, final AuctionSubPhase subPhase) {
+        return new MutableMatchingCommand().commandType(CommandType.STATE_TRANSITION.wireValue())
+                .instrumentId(INSTRUMENT).quantity(state.wireValue()).displayQuantity(subPhase.wireValue() + 1L);
+    }
+
+    private static MutableMatchingCommand order(final long orderId, final int side, final long price,
+            final long qty) {
+        return new MutableMatchingCommand().commandType(CommandType.NEW_ORDER.wireValue()).sessionId(1)
+                .instrumentId(INSTRUMENT).orderId(orderId).side(side).orderType(OrderType.LIMIT.wireValue())
+                .price(price).quantity(qty).accountId((int) orderId).firmId((int) orderId);
+    }
+}

@@ -8,6 +8,8 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.LockSupport;
+import java.util.function.IntPredicate;
+import java.util.function.IntToLongFunction;
 import java.util.function.LongSupplier;
 import java.util.function.Predicate;
 
@@ -55,6 +57,10 @@ public final class GtdExpiryMonitor implements Runnable {
     /// cancel has not been answered yet. Logons are held while there are any (F-009 Rule P-20).
     private final Set<Long> overdueAtRecovery = ConcurrentHashMap.newKeySet();
     private final AtomicInteger expiredAtRecovery = new AtomicInteger();
+    /// T-0242: by instrument id, the instrument's next open; see [#setNextOpen].
+    private volatile @Nullable IntToLongFunction nextOpen;
+    private volatile long lastDispatchMillis = -1L;
+    private volatile String lastDispatchOutcome = "";
     private volatile @Nullable Thread thread;
 
     /// Creates a monitor with the system clock.
@@ -146,17 +152,74 @@ public final class GtdExpiryMonitor implements Runnable {
     ///
     /// @return how many orders were overdue
     public int expireOverdue() {
+        return expireAtRecovery(instrumentId -> false);
+    }
+
+    /// T-0242 (ADR-040, misfire policy "Catch up"): as [#expireOverdue], and also expires each
+    /// order of an instrument that is closed now whose expiry falls before the instrument's
+    /// next open: the close that would have expired it happened while the venue was down.
+    ///
+    /// @param closedNow whether an instrument, by id, is outside its trading hours now
+    /// @return how many orders were expired
+    public int expireAtRecovery(final IntPredicate closedNow) {
         long now = clock.getAsLong();
-        List<GtdEntry> due = take(e -> e.expireAt() <= now);
+        IntToLongFunction opens = nextOpen;
+        List<GtdEntry> due = take(e -> e.expireAt() <= now || (opens != null
+                && closedNow.test(e.instrumentId()) && e.expireAt() < opens.applyAsLong(e.instrumentId())));
         for (GtdEntry entry : due) {
             overdueAtRecovery.add(entry.orderId());
             dispatchExpiry(entry);
         }
         expiredAtRecovery.addAndGet(due.size());
         if (!due.isEmpty()) {
-            log.info("GTD recovery: {} order(s) past their expiry, expiring before logons", due.size());
+            log.info("GTD recovery: {} order(s) past their expiry or their last close, expiring before logons",
+                    due.size());
         }
         return due.size();
+    }
+
+    /// T-0242: sets how the monitor learns when an instrument next opens (the instruments'
+    /// schedules and the trading calendar, on the venue clock). Without it a close expires
+    /// nothing.
+    ///
+    /// @param nextOpenArg by instrument id, the next open in epoch milliseconds
+    public void setNextOpen(final @Nullable IntToLongFunction nextOpenArg) {
+        this.nextOpen = nextOpenArg;
+    }
+
+    /// T-0242 (F-004 Rule TIF-2, ADR-040 rule 2.3): the instrument has become `CLOSED`. Expires
+    /// each of its orders due before its next open. Called in the session layer, on the thread
+    /// that delivers the instrument's `PHASE_CHANGE`, in whichever process the scheduler runs.
+    ///
+    /// @param instrumentId the instrument that closed
+    /// @return how many orders were expired
+    public int onInstrumentClosed(final int instrumentId) {
+        IntToLongFunction opens = nextOpen;
+        return opens == null ? 0 : expireDueBefore(instrumentId, opens.applyAsLong(instrumentId));
+    }
+
+    /// T-0242 (ADR-040 rule 2.7): when the next registered order expires.
+    ///
+    /// @return the expiry in epoch milliseconds, or `-1` if no order is registered
+    public long nextExpiryMillis() {
+        synchronized (lock) {
+            GtdEntry next = expiryQueue.peek();
+            return next == null ? -1L : next.expireAt();
+        }
+    }
+
+    /// T-0242 (ADR-040 rule 2.7): when the monitor last sent an expiry.
+    ///
+    /// @return the venue time in epoch milliseconds, or `-1` if it has sent none
+    public long lastDispatchMillis() {
+        return lastDispatchMillis;
+    }
+
+    /// T-0242 (ADR-040 rule 2.7): what the last expiry the monitor sent did.
+    ///
+    /// @return the outcome, or an empty string if it has sent none
+    public String lastDispatchOutcome() {
+        return lastDispatchOutcome;
     }
 
     /// T-0236: how many orders were found past their expiry at recovery.
@@ -340,6 +403,7 @@ public final class GtdExpiryMonitor implements Runnable {
 
     private void dispatchExpiry(final GtdEntry entry) {
         try {
+            lastDispatchMillis = clock.getAsLong();
             MatchingCommand cancelCmd = cancelCommandFactory.buildCancel(
                     entry.sessionId(), entry.instrumentId(), entry.orderId());
             expiring.add(entry.orderId());
@@ -347,6 +411,7 @@ public final class GtdExpiryMonitor implements Runnable {
                 expiring.remove(entry.orderId());
                 // T-0150: re-queue so the next sweep retries instead of the
                 // order silently never expiring.
+                lastDispatchOutcome = "failed: queue full, order " + entry.orderId() + " requeued";
                 log.error("GTD expiry dispatch FAILED (queue full): orderId={} — requeued",
                         entry.orderId());
                 synchronized (lock) {
@@ -354,9 +419,11 @@ public final class GtdExpiryMonitor implements Runnable {
                 }
                 return;
             }
+            lastDispatchOutcome = "expiry of order " + entry.orderId() + " sent";
             log.info("GTD expiry dispatched: orderId={} sessionId={}",
                     entry.orderId(), entry.sessionId());
         } catch (Exception e) {
+            lastDispatchOutcome = "failed: " + e;
             log.error("Failed to dispatch GTD expiry for orderId={}", entry.orderId(), e);
         }
     }

@@ -9,10 +9,13 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
+import com.soliscode.market.api.AuctionSubPhase;
+import com.soliscode.market.api.EventType;
 import com.soliscode.market.api.ExecType;
 import com.soliscode.market.api.MatchingCommand;
 import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.api.OrderContext;
+import com.soliscode.market.api.TradingState;
 import com.soliscode.market.api.Transport;
 import com.soliscode.market.session.fixoe.OeOutboundSender;
 import com.soliscode.market.session.fixoe.plugins.fix44standard.Fix44OeStandardPlugin;
@@ -64,7 +67,7 @@ class ArtioOutboundEventPollerGtdExpiryTest {
         Map<Integer, Session> sessions = new HashMap<>();
         sessions.put(1, mock(Session.class));
         poller = new ArtioOutboundEventPoller(transport, store, builder, sessions,
-                mock(PendingCancelAllRegistry.class), null, null, null, null,
+                mock(PendingCancelAllRegistry.class), null, null, null, new SessionTradingStateCache(),
                 mock(ArtioMarketAcceptor.class), participant -> null,
                 new OeOutboundSender(new Fix44OeStandardPlugin()));
         poller.setGtdExpiryMonitor(monitor);
@@ -121,6 +124,41 @@ class ArtioOutboundEventPollerGtdExpiryTest {
 
         assertThat(monitor.pendingCount()).isEqualTo(1);
         assertThat(reportedExecTypes).containsExactly(ExecType.NEW.wireValue());
+    }
+
+    /// T-0242 (F-004 Rule TIF-2): the instrument's `PHASE_CHANGE` to `CLOSED` is what expires its
+    /// orders due before the next open, here in the session layer.
+    @Test
+    void whenTheInstrumentBecomesClosed_itsOrdersDueBeforeTheNextOpen_areExpired() {
+        MutableOrderContext dueLater = new MutableOrderContext(new OrderContext(
+                ORDER_ID + 2, "ORD-11", 1, 1, 0, 0, 6, 10_000L, 100L, 0L, 0L, 1, 7, 90_000L, 0L,
+                null, 0L, (byte) 0, 0, 0L, 0), "AAPL", "ACCT1");
+        MutableOrderContext dueSooner = new MutableOrderContext(new OrderContext(
+                ORDER_ID + 3, "ORD-12", 1, 1, 0, 0, 6, 10_000L, 100L, 0L, 0L, 1, 7, 30_000L, 0L,
+                null, 0L, (byte) 0, 0, 0L, 0), "AAPL", "ACCT1");
+        monitor.setNextOpen(instrumentId -> 50_000L);
+        monitor.track(dueLater);
+        monitor.track(dueSooner);
+
+        poller.route(phaseChange(1, TradingState.CONTINUOUS));
+        assertThat(cancels).as("an open instrument expires nothing").isEmpty();
+
+        poller.route(phaseChange(2, TradingState.CLOSED));
+        assertThat(cancels).as("another instrument closed").isEmpty();
+
+        poller.route(phaseChange(1, TradingState.CLOSED));
+        assertThat(cancels).containsExactly(new RecordedCancel(1, 1, ORDER_ID + 3));
+        assertThat(monitor.isExpiring(ORDER_ID + 3)).as("its confirmation is reported as Expired").isTrue();
+        assertThat(monitor.pendingCount()).isEqualTo(1);
+    }
+
+    private static MatchingEvent phaseChange(final int instrumentId, final TradingState state) {
+        MatchingEvent event = mock(MatchingEvent.class);
+        when(event.eventType()).thenReturn(EventType.PHASE_CHANGE.wireValue());
+        when(event.orderId()).thenReturn((long) instrumentId);
+        when(event.execType()).thenReturn(state.wireValue());
+        when(event.fillPrice()).thenReturn((long) AuctionSubPhase.NONE.wireValue());
+        return event;
     }
 
     private static MatchingEvent event(final int execType, final long leaves, final long cum) {

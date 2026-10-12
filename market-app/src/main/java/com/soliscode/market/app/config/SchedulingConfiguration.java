@@ -1,8 +1,11 @@
 package com.soliscode.market.app.config;
 
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
+import java.util.List;
 
+import org.jspecify.annotations.Nullable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Profile;
@@ -36,6 +39,9 @@ public class SchedulingConfiguration {
     @Autowired
     private VenueClock venueClock;
 
+    private volatile @Nullable LastRun settlementScan;
+    private volatile @Nullable LastRun eodCheck;
+
     /// Creates scheduling configuration.
     public SchedulingConfiguration() {}
 
@@ -43,8 +49,18 @@ public class SchedulingConfiguration {
     /// Processes fills whose settlement date has been reached.
     @Scheduled(fixedDelayString = "${market.eod.continuous-settlement-interval-ms:60000}")
     public void runContinuousSettlement() {
-        if (continuousSettlementJob != null) {
-            continuousSettlementJob.run(LocalDate.ofInstant(venueClock.instant(), ZoneOffset.UTC));
+        String outcome = "no settlement job in this process";
+        try {
+            if (continuousSettlementJob != null) {
+                LocalDate businessDate = LocalDate.ofInstant(venueClock.instant(), ZoneOffset.UTC);
+                continuousSettlementJob.run(businessDate);
+                outcome = "scanned for " + businessDate;
+            }
+        } catch (RuntimeException e) {
+            outcome = "failed: " + e;
+            throw e;
+        } finally {
+            settlementScan = new LastRun(venueClock.instant(), outcome);
         }
     }
 
@@ -52,8 +68,36 @@ public class SchedulingConfiguration {
     /// cut time has been reached for day-reset.
     @Scheduled(fixedDelayString = "${market.eod.admin-cut-check-interval-ms:60000}")
     public void checkEodAdminCut() {
-        if (eodController != null) {
-            eodController.recoverOnStartup();
+        String outcome = "no end-of-day controller in this process";
+        try {
+            if (eodController != null) {
+                eodController.recoverOnStartup();
+                // Nothing starts an end-of-day run from here yet (#238).
+                outcome = "checked; this poll triggers no end-of-day run";
+            }
+        } catch (RuntimeException e) {
+            outcome = "failed: " + e;
+            throw e;
+        } finally {
+            eodCheck = new LastRun(venueClock.instant(), outcome);
         }
+    }
+
+    /// T-0242 (ADR-040 rule 2.7) — the two polls as timed tasks. A poll has no next firing in
+    /// venue time: it wakes on a real-time interval.
+    ///
+    /// @return the settlement scan and the end-of-day check
+    public List<TimedTaskStatus> timedTasks() {
+        return List.of(status("poll/settlement/continuous-scan", settlementScan),
+                status("poll/end-of-day/admin-cut-check", eodCheck));
+    }
+
+    private static TimedTaskStatus status(final String name, final @Nullable LastRun last) {
+        return new TimedTaskStatus(name, null, last == null ? null : last.at(),
+                last == null ? TimedTaskStatus.NOT_YET : last.outcome());
+    }
+
+    /// When a poll last ran and what it did.
+    private record LastRun(Instant at, String outcome) {
     }
 }

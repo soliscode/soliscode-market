@@ -221,6 +221,72 @@ class TopologyBMultiProcessSystemTest {
         assertThat(exec).isNew();
     }
 
+    /// T-0242 (F-004 Rule TIF-2, ADR-040 rule 2.3) — a good-till-date order due before the next
+    /// open expires when its instrument closes, in a deployment where the trading scheduler
+    /// (`admin-active`) and the session layer (`session-active`) are separate processes.
+    ///
+    /// The order is good till today and rests. The scheduler's process is then stopped and
+    /// started again with its clock at 18:00, after the close: at start it reconciles the
+    /// instrument to its schedule, the matching process closes the instrument, and the session
+    /// process, on that `PHASE_CHANGE`, expires the order. Before T-0242 the expiry was a call
+    /// from the scheduler to a monitor that does not exist in its process, and nothing happened.
+    @Test
+    void aGoodTillDateOrder_expiresAtTheClose_whenTheSchedulerRunsInAnotherProcess() throws Exception {
+        org.junit.jupiter.api.Assumptions.assumeFalse(
+                com.soliscode.market.test.time.VenueTestClock.jvmArgs().isEmpty(),
+                "needs the fixed test clock (it starts on 2026-01-05)");
+        writeOverlay();
+        matchingProc = spawnRole("matching-primary");
+        waitForBoot(matchingProc, "matching-primary");
+        adminProc = spawnRole("admin-active");
+        waitForBoot(adminProc, "admin-active");
+        sessionProc = spawnRole("session-active");
+        waitForBoot(sessionProc, "session-active");
+        fixClient = new ArtioFixTestClient(
+            "localhost", orderEntryPort, "TESTOE1", "TESTMARKET",
+            ArtioFixTestClient.DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
+            mediaDriver.aeronDirectoryName());
+        fixClient.libraryStreamIds(13, 14);
+        fixClient.start();
+        fixClient.awaitLogon(FIX_LOGON_TIMEOUT);
+
+        // The order, good till today. One resend is allowed for the T-0123 logon window, as in
+        // the round-trip test above.
+        String gtdId = null;
+        RuntimeException lastTimeout = null;
+        for (int attempt = 1; attempt <= 2 && gtdId == null; attempt++) {
+            String clOrdId = "gtd-" + System.nanoTime();
+            fixClient.send(ArtioNewOrderSingleBuilder.create()
+                .clOrdId(clOrdId).symbol("AAPL").side('1').orderType('2').timeInForce('6')
+                .expireDate("20260105").quantity("100").price("100").build());
+            try {
+                assertThat(fixClient.awaitExecReport(clOrdId, EXEC_TIMEOUT)).isNew();
+                gtdId = clOrdId;
+            } catch (RuntimeException e) {
+                lastTimeout = e;
+                LOG.warn("TBMP attempt {} lost its NOS (documented T-0123 "
+                        + "logon-acquisition window) — {}", attempt, e.toString());
+            }
+        }
+        if (gtdId == null) {
+            archiveChildLogs();
+            throw lastTimeout != null ? lastTimeout : new IllegalStateException("no ER");
+        }
+
+        // The scheduler's process comes back after the close.
+        stopProcess(adminProc);
+        adminProc = spawnRole("admin-active", "--market.clock.start=2026-01-05T18:00:00Z");
+
+        try {
+            FixView expired = fixClient.awaitExecReportWithType(gtdId, 'C', BOOT_TIMEOUT.plus(EXEC_TIMEOUT));
+            char ordStatus = expired.getChar(com.soliscode.market.test.fix.FixTags.ORD_STATUS);
+            org.assertj.core.api.Assertions.assertThat(ordStatus).as("OrdStatus").isEqualTo('C');
+        } catch (RuntimeException e) {
+            archiveChildLogs();
+            throw e;
+        }
+    }
+
     // ---------------------------------------------------------------------
     // Helpers
     // ---------------------------------------------------------------------
@@ -358,7 +424,7 @@ class TopologyBMultiProcessSystemTest {
                 reference-price: { store-type: NONE }
               features:
                 order-types: [LIMIT]
-                time-in-force: [DAY]
+                time-in-force: [DAY, GTD]
                 sides: [BUY, SELL]
                 peg-types: []
                 exec-inst: []
@@ -397,7 +463,7 @@ class TopologyBMultiProcessSystemTest {
         Files.writeString(overlayPath, yaml);
     }
 
-    private SpawnedProcess spawnRole(final String roleProfile) throws IOException {
+    private SpawnedProcess spawnRole(final String roleProfile, final String... moreArgs) throws IOException {
         List<String> cmd = new ArrayList<>();
         cmd.add(javaExecutable());
         cmd.addAll(JVM_FLAGS);
@@ -408,6 +474,7 @@ class TopologyBMultiProcessSystemTest {
         cmd.add(marketAppJar.toString());
         cmd.add("--spring.config.additional-location=file:" + overlayPath);
         cmd.add("--spring.profiles.active=" + roleProfile);
+        cmd.addAll(List.of(moreArgs));
         Path logFile = workDir.resolve(roleProfile + ".log");
         Files.write(logFile,
             ("=== launch: " + String.join(" ", cmd) + "\n").getBytes(),

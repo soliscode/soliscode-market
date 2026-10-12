@@ -1,6 +1,7 @@
 package com.soliscode.market.app.config;
 
 import java.io.IOException;
+import java.time.Instant;
 import java.time.ZoneId;
 import java.util.Collections;
 import java.util.HashMap;
@@ -27,6 +28,7 @@ import com.soliscode.market.api.RejectCause;
 import com.soliscode.market.api.RfqCommand;
 import com.soliscode.market.api.RfqEvent;
 import com.soliscode.market.api.SystemConfigService;
+import com.soliscode.market.api.TradingCalendar;
 import com.soliscode.market.api.TradingState;
 import com.soliscode.market.api.Transport;
 import com.soliscode.market.api.VenueClock;
@@ -344,11 +346,13 @@ public class SessionConfiguration {
     ///
     /// @param sessionDispatcher session dispatcher
     /// @param venueClock the venue clock orders expire by (T-0218)
+    /// @param tradingSessions the schedules and the calendar: when an instrument next opens
     /// @return GTD expiry monitor
     @Bean(initMethod = "start", destroyMethod = "stop")
     public GtdExpiryMonitor gtdExpiryMonitor(
             final SessionDispatcher sessionDispatcher,
-            final VenueClock venueClock) {
+            final VenueClock venueClock,
+            final TradingSessions tradingSessions) {
 
         // Per-order Cancel command factory: each expired GTD order produces a
         // single-target Cancel (commandType=2) addressed to that orderId.
@@ -360,7 +364,37 @@ public class SessionConfiguration {
                                 .instrumentId(instrumentId)
                                 .orderId(orderId);
 
-        return new GtdExpiryMonitor(sessionDispatcher, cancelFactory, venueClock);
+        GtdExpiryMonitor monitor = new GtdExpiryMonitor(sessionDispatcher, cancelFactory, venueClock);
+        // T-0242: when an instrument closes, its orders due before its next open expire.
+        monitor.setNextOpen(instrumentId ->
+                tradingSessions.nextOpenMillis(instrumentId, Instant.ofEpochMilli(venueClock.millis())));
+        return monitor;
+    }
+
+    /// The instruments' schedules and the trading calendar, as the session layer asks about them
+    /// (ADR-040): when an instrument next opens, and whether it is closed now. Built from the
+    /// same configuration as the trading scheduler's, which may run in another process.
+    ///
+    /// @param instrumentsProps instrument definitions (per-instrument schedules)
+    /// @param tradingSchedule trading schedule properties (the venue's time zone)
+    /// @param tradingCalendar the trading calendar
+    /// @return the sessions view
+    @Bean
+    public TradingSessions tradingSessions(
+            final InstrumentsProperties instrumentsProps,
+            final TradingScheduleProperties tradingSchedule,
+            final TradingCalendar tradingCalendar) {
+        Map<Integer, InstrumentsProperties.InstrumentConfig.Schedule> schedules = new HashMap<>();
+        if (instrumentsProps.instruments() != null) {
+            for (InstrumentsProperties.InstrumentConfig cfg : instrumentsProps.instruments()) {
+                schedules.put(cfg.id(), cfg.scheduleOrDefault());
+            }
+        }
+        String zone = tradingSchedule.timezone();
+        return new TradingSessions(
+                instrumentId -> schedules.getOrDefault(instrumentId,
+                        InstrumentsProperties.InstrumentConfig.Schedule.equityDefaults()),
+                ZoneId.of(zone != null ? zone : "UTC"), () -> tradingCalendar);
     }
 
     /// Creates the session admin command handler.
@@ -978,6 +1012,8 @@ public class SessionConfiguration {
     /// @param marketAcceptor Artio market acceptor (null in relay processes)
     /// @param gtdExpiryMonitor the good-till-date expiry monitor: recovered orders are registered
     ///        with it, and overdue ones expired before logons (T-0236)
+    /// @param tradingSessions the schedules and the calendar: which instruments are closed now (T-0242)
+    /// @param venueClock the venue clock
     /// @return marker bean indicating recovery is complete
     @Bean
     public SessionContextRecoveryHook sessionContextRecoveryHook(
@@ -985,8 +1021,11 @@ public class SessionConfiguration {
             final @Autowired(required = false) OrderContextLogWriter writer,
             final @Autowired(required = false) EventLogCatchUpReader catchUp,
             final @Autowired(required = false) ArtioMarketAcceptor marketAcceptor,
-            final @Autowired(required = false) GtdExpiryMonitor gtdExpiryMonitor) {
-        return new SessionContextRecoveryHook(store, writer, catchUp, marketAcceptor, gtdExpiryMonitor);
+            final @Autowired(required = false) GtdExpiryMonitor gtdExpiryMonitor,
+            final @Autowired(required = false) TradingSessions tradingSessions,
+            final VenueClock venueClock) {
+        return new SessionContextRecoveryHook(store, writer, catchUp, marketAcceptor, gtdExpiryMonitor,
+                tradingSessions, venueClock);
     }
 
     /// Creates the event-log catch-up reader when persistence is enabled.

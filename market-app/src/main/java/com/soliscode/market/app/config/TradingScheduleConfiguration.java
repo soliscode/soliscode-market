@@ -20,7 +20,6 @@ import com.soliscode.market.api.TradingCalendar;
 import com.soliscode.market.api.Transport;
 import com.soliscode.market.api.VenueClock;
 import com.soliscode.market.session.DailyVolumeStore;
-import com.soliscode.market.session.GtdExpiryMonitor;
 import com.soliscode.market.session.MarketStateManager;
 import com.soliscode.market.session.OrderContextStore;
 import com.soliscode.market.session.SessionTradingStateCache;
@@ -53,9 +52,9 @@ public class TradingScheduleConfiguration {
     ///        market-state commands; null in Topology A (publishes no-op)
     /// @param publishMarketOpenOnStart true to bootstrap `MARKET_STATE_OPEN`
     ///        at start (test overlays); default false
+    /// @param reconcileOnStart whether the scheduler, when it starts, brings each instrument to the
+    ///        state its schedule gives for that moment (T-0242); default true
     /// @param marketStateManager this JVM's market state, when it hosts the session layer
-    /// @param gtdExpiryMonitor the good-till-date expiry monitor, when this JVM hosts the session
-    ///        layer: it is told of each instrument's close (T-0236)
     /// @param tradingCalendar the trading calendar (ADR-040)
     /// @param topology `market.topology`; outside `ROLE_DRIVEN` the scheduler applies market open /
     ///        close to the local market state itself (T-0195)
@@ -81,8 +80,8 @@ public class TradingScheduleConfiguration {
             // relies on schedule-driven firing.
             final @Value("${market.trading-scheduler.publish-market-open-on-start:false}")
             boolean publishMarketOpenOnStart,
+            final @Value("${market.trading-scheduler.reconcile-on-start:true}") boolean reconcileOnStart,
             final ObjectProvider<MarketStateManager> marketStateManager,
-            final ObjectProvider<GtdExpiryMonitor> gtdExpiryMonitor,
             final TradingCalendar tradingCalendar,
             final @Value("${market.topology:}") String topology) {
         List<Integer> instrumentIds = instrumentsProps.instruments() != null
@@ -111,7 +110,7 @@ public class TradingScheduleConfiguration {
                 adminBroadcastChannel);
         scheduler.setTradingCalendar(tradingCalendar);
         scheduler.setPublishMarketOpenOnStart(publishMarketOpenOnStart);
-        scheduler.setGtdExpiryMonitor(gtdExpiryMonitor.getIfAvailable());
+        scheduler.setReconcileOnStart(reconcileOnStart);
         // T-0195: outside role-driven deployments no broadcast consumer applies MARKET_STATE_* to this
         // JVM's session layer, so the scheduler applies it directly.
         if (!"ROLE_DRIVEN".equals(topology)) {

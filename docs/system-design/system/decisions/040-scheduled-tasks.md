@@ -1,7 +1,9 @@
 # ADR 040 — Scheduled tasks: component-owned timers under common rules, a trading calendar, and an operator-triggerable end of day
 
-**Status:** Accepted (2026-10-11) — decided by the user on #239. Not yet implemented; the
-implementation tasks are listed under "Implementation". Amends the end-of-day trigger in
+**Status:** Accepted (2026-10-11) — decided by the user on #239. Implemented in part: the
+trading calendar from the config files (#240) and the misfire policies, the session-layer close
+expiry and task visibility (#242) are done; the database calendar (#241) and end of day (#238)
+are not. See "Implementation". Amends the end-of-day trigger in
 Feature 029 and the schedule description in `architecture.md` §4.
 
 ## Context

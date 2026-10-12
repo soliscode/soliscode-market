@@ -851,6 +851,11 @@ public final class InstrumentProcessor implements Runnable {
                 subPhase = AuctionSubPhase.NONE;
             }
             long deadlineNanos = command.price();
+            if (command.minQuantity() == ScheduleReconcile.MARKER
+                    && !ScheduleReconcile.prepare(this, target, subPhase, deadlineNanos)) {
+                lastAppliedSeqNo = seqNo;
+                return;
+            }
             // T-0190: an admin transition carries a token in stopPrice, echoed on its PHASE_CHANGEs.
             transitionToken = Math.max(0L, command.stopPrice());
             try {
@@ -1512,7 +1517,7 @@ public final class InstrumentProcessor implements Runnable {
     }
 
     /// Whether orders match as they arrive in `state`.
-    private static boolean isMatchingState(final TradingState state) {
+    static boolean isMatchingState(final TradingState state) {
         return state == TradingState.CONTINUOUS || state == TradingState.POST_CLOSE;
     }
 

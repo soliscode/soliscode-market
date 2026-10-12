@@ -62,6 +62,55 @@ class ChronicleQueueTransportTest {
         }
     }
 
+    /// T-0242: several threads of the session process send commands (the order-entry poller, the
+    /// good-till-date monitor, the outbound-event poller). Before, the second thread to send got a
+    /// `ThreadingIllegalStateException` from Chronicle Queue and its command was lost.
+    @Test
+    void commands_sent_from_several_threads_all_arrive_and_each_threads_stay_in_order(final @TempDir Path tmp)
+            throws Exception {
+        int threads = 4;
+        int perThread = 200;
+        try (var session = new ChronicleQueueTransport<>(tmp, LONG_CODEC);
+             var matching = new ChronicleQueueTransportMatchingSide<>(tmp, LONG_CODEC)) {
+            java.util.List<Throwable> failures = new java.util.concurrent.CopyOnWriteArrayList<>();
+            java.util.concurrent.CountDownLatch start = new java.util.concurrent.CountDownLatch(1);
+            java.util.List<Thread> senders = new java.util.ArrayList<>();
+            for (int t = 0; t < threads; t++) {
+                final long base = (t + 1) * 1_000_000L;
+                Thread sender = new Thread(() -> {
+                    try {
+                        start.await();
+                        for (int i = 0; i < perThread; i++) {
+                            if (!session.send(base + i)) {
+                                throw new IllegalStateException("send refused");
+                            }
+                        }
+                    } catch (Throwable e) {
+                        failures.add(e);
+                    }
+                }, "sender-" + t);
+                senders.add(sender);
+                sender.start();
+            }
+            start.countDown();
+            for (Thread sender : senders) {
+                sender.join(20_000);
+            }
+
+            assertThat(failures).isEmpty();
+            java.util.Map<Long, Long> lastOfThread = new java.util.HashMap<>();
+            int received = 0;
+            for (Long command = matching.poll(); command != null; command = matching.poll()) {
+                long thread = command / 1_000_000L;
+                Long previous = lastOfThread.put(thread, command);
+                assertThat(previous == null || previous < command).as("thread %d in order", thread).isTrue();
+                received++;
+            }
+            assertThat(received).isEqualTo(threads * perThread);
+            assertThat(lastOfThread).hasSize(threads);
+        }
+    }
+
     @Test
     void event_written_by_matching_side_is_read_by_session_side(final @TempDir Path tmp) {
         try (var session = new ChronicleQueueTransport<>(tmp, LONG_CODEC);

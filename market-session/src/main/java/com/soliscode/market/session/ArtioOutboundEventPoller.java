@@ -459,5 +459,12 @@ public final class ArtioOutboundEventPoller implements Runnable {
         if (event.leavesQuantity() > 0) {
             sessionTradingStateCache.recordTransitionToken(instrumentId, event.leavesQuantity());
         }
+        // T-0242 (F-004 Rule TIF-2): the instrument closed. Its good-till-date orders due before its
+        // next open end with the trading day. Done here, in the session layer, whichever process
+        // the schedule runs in.
+        final GtdExpiryMonitor gtd = gtdExpiryMonitor;
+        if (gtd != null && state == TradingState.CLOSED) {
+            gtd.onInstrumentClosed(instrumentId);
+        }
     }
 }

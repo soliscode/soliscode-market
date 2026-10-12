@@ -144,6 +144,18 @@ public class InstrumentStateStore {
         }
     }
 
+    /// T-0242 (ADR-040): puts the instrument into a state without a transition: no legality
+    /// check and no listener. Used when the state is reconciled to the schedule at start-up,
+    /// where the state the instrument was left in need not lead to the one the schedule gives.
+    /// The transition that follows announces the state.
+    ///
+    /// @param newState the state
+    /// @param newSubPhase the auction sub-phase
+    void force(final TradingState newState, final AuctionSubPhase newSubPhase) {
+        this.state = newState;
+        this.subPhase = newSubPhase;
+    }
+
     /// Whether [#transition] would accept a move to `target` from the current state.
     ///
     /// @param target the state to move to

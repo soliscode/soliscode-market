@@ -1174,6 +1174,42 @@ This seam is the same one used by property-based and fuzz tests targeting SC-3, 
 
 ---
 
+### 4.6 Scheduled Tasks (ADR-040)
+
+Timed work stays with the component that owns it. There is no central timer service, and time is not sequenced through the command log (ADR-040 records why, and what would re-open that).
+
+| Mechanism | What it runs | Where |
+|-----------|--------------|-------|
+| `TradingScheduler` (one single-thread executor) | Per-instrument schedule boundaries on trading days: open, opening uncross, pre-close, closing uncross, post-close end, intraday auctions | `market-app`, profile `admin-active` |
+| `GtdExpiryMonitor` (its own low-priority thread) | Good-till-date expiry at each order's time, and at its instrument's close | `market-session`, profile `session-active` |
+| RFQ timers | Quote windows and per-quote expiry | `market-rfq` |
+| Deadlines carried in commands | Auction uncross deadline and freeze windows, checked by the matching thread when a command arrives | `market-matching` |
+| Spring `@Scheduled` polls | Continuous settlement scan, end-of-day check, once a real minute | `market-app`, profile `session-active` |
+
+**Rules every timed task follows:**
+
+1. It acts by sending a command through the normal inbound path. It never touches a book, a store or a session from the timer thread.
+2. The command is idempotent, or carries what makes it so.
+3. It is fired in the process that owns the state it needs. The good-till-date expiry at the close needs the session layer's orders, so the session layer does it, on the instrument's `PHASE_CHANGE` to `CLOSED`, which reaches it in every topology. The scheduler, which may run in another process, only sends the transition (T-0242).
+4. A business timer waits in venue time (`VenueClock`) and takes clock adjustments into account. FIX session timers, leases, I/O timeouts and rate-limit windows stay on real time.
+5. It consults the trading calendar if it is tied to a trading day (Feature 016 Rule PH-14).
+6. It has a stated misfire policy (below).
+7. It can be seen: `GET /actuator/info` lists, under `timedTasks`, each task of the process with when it next fires, when it last fired and what that firing did (`TimedTasks`).
+
+**Misfire policies.** What a task does when the venue starts, or the venue clock is moved, after the time it was due:
+
+| Task | Policy | What happens |
+|------|--------|--------------|
+| Schedule boundaries (trading states) | **Reconcile** at start-up; **Skip** when the clock is moved | At start the scheduler works out the state each instrument's schedule and the calendar give for that moment (`CLOSED` outside trading hours and on a day that does not trade, `CONTINUOUS` in the session, the closing auction call inside the closing window) and sends a `STATE_TRANSITION` marked as a reconciliation (`minQuantity = 1` on the command; every other field as for an ordinary transition). The matching layer, which knows the state the instrument is in, decides: an instrument an operator halted or suspended stays so, one already in the scheduled state is left alone and nothing is announced, and otherwise the instrument is put into the scheduled state directly, uncrossing the book first if matching is being switched on (ADR-039). Boundaries that were missed are not replayed, and an auction whose time has passed is not run late. `market.trading-scheduler.reconcile-on-start` (default `true`) turns this off. A clock adjustment arms every boundary again and fires none for the time skipped. |
+| Good-till-date expiry at the order's own time | **Catch up** | Overdue orders are expired at recovery, before logons (Feature 009 Rule P-20). |
+| Good-till-date expiry at the close | **Catch up** | At recovery, an order of an instrument that is closed at that moment and whose expiry falls before the instrument's next open is expired with the overdue ones, before logons: the close that would have expired it was missed. |
+| End of day | **Catch up**, once per business date | Not implemented: nothing triggers end of day yet (#238). |
+| Auction uncross deadline and freeze windows | **Skip** | They belong to a call; a call that was not opened has no deadline. A call the venue is reconciled into gets a fresh deadline. |
+| Settlement scan and other polls | **Catch up** | A poll does its work whenever it next wakes. |
+| RFQ quote windows and quote expiry | unchanged | Not covered by ADR-040. |
+
+**What reconciliation does not do.** It sets the state the schedule gives; it does not open the market gate (`MarketStateManager`, `market.trading-scheduler.publish-market-open-on-start`), which is a separate, venue-wide switch. It does not run on a venue-clock adjustment. And it does not make timed behaviour reproducible from the command log: the reconciliation command is logged and replayed like any other, the decision to send it is not.
+
 ## 5. Configuration Schema
 
 > Schema structure only (what keys exist and what they control). YAML/SQL examples and binding mechanics are in [../../tech-design/reference/framework-patterns.md](../../tech-design/reference/framework-patterns.md) and [../../tech-design/reference/build-and-test.md](../../tech-design/reference/build-and-test.md).
@@ -1185,6 +1221,7 @@ Always read from the static configuration file regardless of config source:
 | Key | Type | Description |
 |-----|------|-------------|
 | `market.config.source` | enum | `YAML` or `JDBC` — selects where all `market.*` config is loaded from |
+| `market.trading-scheduler.reconcile-on-start` | boolean | Whether the trading scheduler, when it starts, brings each instrument to the state its schedule and the trading calendar give for that moment; default `true` (§4.6, ADR-040) |
 | `market.trading-calendar.trading-days` | list of day names | The days of the week the market trades on; default Monday to Friday (ADR-040, F-016 Rule PH-14) |
 | `market.trading-calendar.closed-dates` | list of dates | Dates (`YYYY-MM-DD`, venue time zone) the market does not trade on |
 | `market.trading-calendar.special-sessions[]` | list of `{date, open, close}` | Trading days that open or close at another time than usual; each instrument keeps its own auction lengths around the moved time |

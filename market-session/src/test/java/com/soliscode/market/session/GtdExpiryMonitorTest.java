@@ -272,6 +272,79 @@ class GtdExpiryMonitorTest {
         assertThat(dispatched).isEmpty();
     }
 
+    // ---- T-0242: the close is the session layer's to act on; catch-up at recovery ----
+
+    @Test
+    void whenAnInstrumentCloses_itsOrdersDueBeforeItsNextOpen_areExpired() {
+        GtdExpiryMonitor closing = onAClockAt(1_000L);
+        closing.setNextOpen(instrumentId -> instrumentId == 1 ? 8_000L : 3_000L);
+        closing.register(5_000L, 70L, 3, 1);   // due before instrument 1's next open
+        closing.register(9_000L, 71L, 3, 1);   // due after it
+        closing.register(5_000L, 72L, 3, 2);   // instrument 2 opens at 3 000: not due before that
+
+        assertThat(closing.onInstrumentClosed(1)).isEqualTo(1);
+        assertThat(dispatched).extracting(c -> c.orderId).containsExactly(70L);
+
+        assertThat(closing.onInstrumentClosed(2)).isZero();
+        assertThat(closing.pendingCount()).isEqualTo(2);
+    }
+
+    @Test
+    void withoutAScheduleToAsk_aCloseExpiresNothing() {
+        GtdExpiryMonitor closing = onAClockAt(1_000L);
+        closing.register(5_000L, 73L, 3, 1);
+
+        assertThat(closing.onInstrumentClosed(1)).isZero();
+        assertThat(dispatched).isEmpty();
+    }
+
+    @Test
+    void atRecovery_anOrderWhoseLastCloseWasMissed_isExpiredToo_andHoldsLogons() {
+        GtdExpiryMonitor recovering = onAClockAt(10_000L);
+        recovering.setNextOpen(instrumentId -> 50_000L);
+        MutableOrderContext missedClose = order(80L, 6, 30_000L);   // not overdue, but due before the next open
+        recovering.track(missedClose);
+        recovering.track(order(81L, 6, 60_000L));                   // due after the next open
+        recovering.track(order(82L, 6, 4_000L));                    // overdue
+
+        // Instrument 1 is closed now: its close happened while the venue was down.
+        assertThat(recovering.expireAtRecovery(instrumentId -> true)).isEqualTo(2);
+
+        assertThat(dispatched).extracting(c -> c.orderId).containsExactly(82L, 80L);
+        assertThat(recovering.overdueExpiryPending()).isTrue();
+        assertThat(recovering.pendingCount()).isEqualTo(1);
+        recovering.onEvent(event(80L, 3, 0), missedClose);
+        assertThat(recovering.overdueExpiryPending()).as("one of the two is still unanswered").isTrue();
+    }
+
+    @Test
+    void atRecovery_inAnInstrumentThatIsOpen_onlyOverdueOrdersAreExpired() {
+        GtdExpiryMonitor recovering = onAClockAt(10_000L);
+        recovering.setNextOpen(instrumentId -> 50_000L);
+        recovering.track(order(83L, 6, 30_000L));
+        recovering.track(order(84L, 6, 4_000L));
+
+        assertThat(recovering.expireAtRecovery(instrumentId -> false)).isEqualTo(1);
+
+        assertThat(dispatched).extracting(c -> c.orderId).containsExactly(84L);
+    }
+
+    @Test
+    void theMonitorReports_whenItNextExpiresAnOrder_andWhatItLastDid() {
+        GtdExpiryMonitor reporting = onAClockAt(10_000L);
+        assertThat(reporting.nextExpiryMillis()).isEqualTo(-1L);
+        assertThat(reporting.lastDispatchMillis()).isEqualTo(-1L);
+
+        reporting.register(40_000L, 90L, 3, 1);
+        reporting.register(20_000L, 91L, 3, 1);
+        assertThat(reporting.nextExpiryMillis()).as("the earliest expiry").isEqualTo(20_000L);
+
+        reporting.expireDueBefore(1, 30_000L);
+        assertThat(reporting.lastDispatchMillis()).isEqualTo(10_000L);
+        assertThat(reporting.lastDispatchOutcome()).isEqualTo("expiry of order 91 sent");
+        assertThat(reporting.nextExpiryMillis()).isEqualTo(40_000L);
+    }
+
     /// A monitor that is not running, on a clock standing at `nowMillis`.
     private GtdExpiryMonitor onAClockAt(final long nowMillis) {
         @SuppressWarnings("unchecked")

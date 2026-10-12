@@ -55,6 +55,7 @@ Decided on #218 (2026-10-08):
 ## 2. In the code
 
 - **`VenueClock`** (`market-api`): `millis()` (allocation-free), `nanos()`, `instant()`, `rate()`, `toRealNanos(venueNanos)`, `realNanosUntil(venueEpochMillis)`, `asClock(zone)`, `onAdjust(listener)`. `VenueClock.SYSTEM` is the system clock.
+- **Moving the clock does not reconcile.** A venue brings each instrument to its scheduled state when it *starts* (`architecture.md` §4.6, T-0242). Moving the clock only re-arms the boundaries; the ones moved past are not fired, and the instrument stays in the state it was in. A test that needs the state for the new time sends the transition itself.
 - **Waiting for a point in venue time.** A venue second is not a real second when `rate ≠ 1`. Code that arms a real timer converts the wait with `toRealNanos` / `realNanosUntil`, and re-arms in an `onAdjust` listener (the scheduler) or wakes often enough to notice a move (the expiry monitor sleeps at most 250 ms).
 - **Getting the clock.** Components built with it take a `VenueClock` constructor argument (`TradingScheduler`, `GtdExpiryMonitor`, the RFQ engine and its window strategies). Components that only stamp or compare implement `VenueClockAware`; a bean post-processor in `VenueClockConfiguration` calls `setVenueClock` on every such bean before it is initialised, so none can be left on the system clock by a missed setter.
 - **A `java.time.Clock` bean** (`venueJavaClock`) is a view of the venue clock in the trading schedule's zone.

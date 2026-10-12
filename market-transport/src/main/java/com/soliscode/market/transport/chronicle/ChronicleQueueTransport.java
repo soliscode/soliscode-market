@@ -6,7 +6,6 @@ import java.util.function.Consumer;
 
 import net.openhft.chronicle.bytes.Bytes;
 import net.openhft.chronicle.queue.ChronicleQueue;
-import net.openhft.chronicle.queue.ExcerptAppender;
 import net.openhft.chronicle.queue.ExcerptTailer;
 import net.openhft.chronicle.queue.rollcycles.LegacyRollCycles;
 import net.openhft.chronicle.wire.DocumentContext;
@@ -27,16 +26,18 @@ import com.soliscode.market.api.Transport;
 ///
 /// This class is the *session* side. It owns:
 ///
-///   - an `ExcerptAppender` on `commands/` (writes outbound commands)
+///   - the appenders on `commands/` (one per sending thread; they write outbound commands)
 ///   - an `ExcerptTailer` on `events/` (reads inbound events)
 ///
 /// The matching side is symmetric — see [ChronicleQueueTransportMatchingSide].
 /// Both sides open their own `ChronicleQueue` references against the same
 /// on-disk paths; the IPC is purely file-mediated.
 ///
-/// Threading: same contract as [com.soliscode.market.transport.inprocess.InProcessTransport].
-/// One thread owns each instance. Chronicle Queue's appender/tailer are
-/// single-threaded by contract.
+/// Threading: same contract as [com.soliscode.market.transport.inprocess.InProcessTransport]:
+/// `send` may be called from several threads (commands reach the queue in the order the calls
+/// complete), `poll` and `drain` from one. Until T-0242 `send` used one appender, which
+/// Chronicle Queue binds to the first thread that uses it: a second sending thread got a
+/// `ThreadingIllegalStateException`, and its command was lost.
 ///
 /// Backpressure: Chronicle Queue is disk-bounded, not memory-bounded. `send`
 /// returns `false` only after `close()`. Operators size disks per roll cycle.
@@ -53,7 +54,7 @@ public final class ChronicleQueueTransport<C, E> implements Transport<C, E> {
     private final Codec<C, E> codec;
     private final ChronicleQueue commandsQueue;
     private final ChronicleQueue eventsQueue;
-    private final ExcerptAppender commandsAppender;
+    private final Object sendLock = new Object();
     private final ExcerptTailer eventsTailer;
     private final ByteBuffer encodeBuffer;
     private final ByteBuffer decodeBuffer;
@@ -82,7 +83,6 @@ public final class ChronicleQueueTransport<C, E> implements Transport<C, E> {
         this.eventsQueue = ChronicleQueue.singleBuilder(rootDir.resolve("events"))
             .rollCycle(LegacyRollCycles.DAILY)
             .build();
-        this.commandsAppender = commandsQueue.createAppender();
         this.eventsTailer = eventsQueue.createTailer();
         this.encodeBuffer = ByteBuffer.allocate(bufferBytes);
         this.decodeBuffer = ByteBuffer.allocate(bufferBytes);
@@ -94,11 +94,18 @@ public final class ChronicleQueueTransport<C, E> implements Transport<C, E> {
         if (closed) {
             return false;
         }
-        encodeBuffer.clear();
-        int len = codec.encode(command, encodeBuffer, 0);
-        try (DocumentContext dc = commandsAppender.writingDocument()) {
-            Bytes<?> bytes = dc.wire().bytes();
-            bytes.write(encodeBuffer.array(), 0, len);
+        // T-0242: several threads of the session process send (the order-entry poller, the
+        // good-till-date monitor, the outbound-event poller for an expiry at the close). A
+        // Chronicle appender belongs to one thread, so each sending thread uses its own
+        // (`acquireAppender` is per thread; the queue's write lock orders the appends), and the
+        // shared encode buffer is used under this lock.
+        synchronized (sendLock) {
+            encodeBuffer.clear();
+            int len = codec.encode(command, encodeBuffer, 0);
+            try (DocumentContext dc = commandsQueue.acquireAppender().writingDocument()) {
+                Bytes<?> bytes = dc.wire().bytes();
+                bytes.write(encodeBuffer.array(), 0, len);
+            }
         }
         return true;
     }

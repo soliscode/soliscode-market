@@ -42,6 +42,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class SbeFeedSystemTest {
 
     private static final Duration TIMEOUT = Duration.ofSeconds(20);
+    private static final Duration FIRST_REQUEST_TIMEOUT = Duration.ofSeconds(5);
     private static final String VENUE = "MARKET";
     private static final String LIVE_CHANNEL = "aeron:ipc";
     private static final int LIVE_STREAM_ID = 5001;
@@ -84,8 +85,15 @@ class SbeFeedSystemTest {
         feed.start();
         // The client is told nothing about the data channel: it subscribes, and joins the
         // channel the venue's accept reply names.
-        String mdReqId = feed.request('1', "AAPL");
-        subscribed = feed.awaitReplies(mdReqId, 1, TIMEOUT).get(0);
+        // The venue drops a request that arrives between its logon reply and its library's
+        // acquisition of the session (the T-0123 window, here on the control-plane session:
+        // #243). The venue does not show when it has acquired a control-plane session, so one
+        // resend is allowed. This class tests the feed, not that window.
+        try {
+            subscribed = feed.awaitReplies(feed.request('1', "AAPL"), 1, FIRST_REQUEST_TIMEOUT).get(0);
+        } catch (RuntimeException | AssertionError lost) {
+            subscribed = feed.awaitReplies(feed.request('1', "AAPL"), 1, TIMEOUT).get(0);
+        }
         feed.listen(subscribed);
     }
 

@@ -1,10 +1,14 @@
 package com.soliscode.market.app.config;
 
+import java.time.Instant;
+
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.soliscode.market.api.TimeInForce;
+import com.soliscode.market.api.TradingState;
+import com.soliscode.market.api.VenueClock;
 import com.soliscode.market.session.ArtioMarketAcceptor;
 import com.soliscode.market.session.EventLogCatchUpReader;
 import com.soliscode.market.session.GtdExpiryMonitor;
@@ -62,6 +66,27 @@ public final class SessionContextRecoveryHook {
             final @Nullable EventLogCatchUpReader eventLogCatchUp,
             final @Nullable ArtioMarketAcceptor marketAcceptor,
             final @Nullable GtdExpiryMonitor gtdExpiryMonitor) {
+        this(store, writer, eventLogCatchUp, marketAcceptor, gtdExpiryMonitor, null, VenueClock.SYSTEM);
+    }
+
+    /// As above, with the schedules and the calendar, so that good-till-date orders whose last
+    /// close passed while the venue was down are expired before logons too (T-0242).
+    ///
+    /// @param store           the session-layer order context store
+    /// @param writer          durable Chronicle-Queue-backed writer (null when persistence disabled)
+    /// @param eventLogCatchUp matching event-log catch-up reader (null when persistence disabled)
+    /// @param marketAcceptor  Artio market acceptor (null in relay processes)
+    /// @param gtdExpiryMonitor the good-till-date expiry monitor (null where there is none)
+    /// @param tradingSessions the schedules and the trading calendar (null where there are none)
+    /// @param venueClock      the venue clock
+    public SessionContextRecoveryHook(
+            final OrderContextStore store,
+            final @Nullable OrderContextLogWriter writer,
+            final @Nullable EventLogCatchUpReader eventLogCatchUp,
+            final @Nullable ArtioMarketAcceptor marketAcceptor,
+            final @Nullable GtdExpiryMonitor gtdExpiryMonitor,
+            final @Nullable TradingSessions tradingSessions,
+            final VenueClock venueClock) {
         this.persistenceEnabled = (writer != null && eventLogCatchUp != null);
         if (writer != null && eventLogCatchUp != null) {
             store.replay();
@@ -96,7 +121,11 @@ public final class SessionContextRecoveryHook {
             if (marketAcceptor != null) {
                 marketAcceptor.setOverdueExpiryHold(gtdExpiryMonitor::overdueExpiryPending);
             }
-            gtdExpiryMonitor.expireOverdue();
+            // T-0242: also the orders whose last close passed while the venue was down.
+            final TradingSessions sessions = tradingSessions;
+            final Instant now = Instant.ofEpochMilli(venueClock.millis());
+            gtdExpiryMonitor.expireAtRecovery(instrumentId -> sessions != null
+                    && sessions.stateAt(instrumentId, now).state() == TradingState.CLOSED);
         }
         if (marketAcceptor != null) {
             // Re-seed the orderId allocator past every recovered order so

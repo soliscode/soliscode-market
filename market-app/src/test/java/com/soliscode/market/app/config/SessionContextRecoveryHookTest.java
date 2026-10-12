@@ -86,6 +86,77 @@ class SessionContextRecoveryHookTest {
         order.verify(acceptor).setRecoveryComplete();
     }
 
+    /// T-0242 (ADR-040, "Catch up"): a venue restarted after an instrument's close expires, before
+    /// logons, the good-till-date orders that close would have expired.
+    @Test
+    void restartedAfterTheClose_ordersDueBeforeTheNextOpen_areExpiredBeforeLogons() {
+        java.time.ZoneId utc = java.time.ZoneId.of("UTC");
+        // Monday 2026-01-05 at 18:00 UTC: the default schedule closed at 16:00.
+        java.time.Instant now = java.time.Instant.parse("2026-01-05T18:00:00Z");
+        long endOfToday = java.time.Instant.parse("2026-01-06T00:00:00Z").toEpochMilli();
+        long endOfTomorrow = java.time.Instant.parse("2026-01-07T00:00:00Z").toEpochMilli();
+        OrderContextStore store = new OrderContextStore();
+        store.put(gtdOrder(1L, endOfToday));      // good till today: due before tomorrow's 09:30 open
+        store.put(gtdOrder(2L, endOfTomorrow));   // good till tomorrow
+        java.util.List<Long> cancelled = new java.util.ArrayList<>();
+        @SuppressWarnings("unchecked")
+        com.soliscode.market.api.Transport<com.soliscode.market.api.MatchingCommand,
+                com.soliscode.market.api.MatchingEvent> transport = mock(com.soliscode.market.api.Transport.class);
+        org.mockito.Mockito.when(transport.send(org.mockito.ArgumentMatchers.any())).thenReturn(true);
+        @SuppressWarnings("unchecked")
+        com.soliscode.market.api.Transport<com.soliscode.market.api.MatchingCommand,
+                com.soliscode.market.api.MatchingEvent>[] shards = new com.soliscode.market.api.Transport[] {transport};
+        com.soliscode.market.session.GtdExpiryMonitor monitor = new com.soliscode.market.session.GtdExpiryMonitor(
+                new com.soliscode.market.session.SessionDispatcher(shards, new int[] {0, 0}),
+                (sessionId, instrumentId, orderId) -> {
+                    cancelled.add(orderId);
+                    return mock(com.soliscode.market.api.MatchingCommand.class);
+                }, now::toEpochMilli);
+        TradingSessions sessions = new TradingSessions(
+                instrumentId -> InstrumentsProperties.InstrumentConfig.Schedule.equityDefaults(), utc,
+                () -> com.soliscode.market.api.TradingCalendar.WEEKDAYS);
+        monitor.setNextOpen(instrumentId -> sessions.nextOpenMillis(instrumentId, now));
+        com.soliscode.market.session.ArtioMarketAcceptor acceptor =
+                mock(com.soliscode.market.session.ArtioMarketAcceptor.class);
+
+        new SessionContextRecoveryHook(store, null, null, acceptor, monitor, sessions,
+                com.soliscode.market.api.VenueClock.of(java.time.Clock.fixed(now, utc)));
+
+        assertThat(cancelled).containsExactly(1L);
+        assertThat(monitor.overdueExpiryPending()).as("logons are held for it").isTrue();
+        assertThat(monitor.pendingCount()).as("tomorrow's order stays").isEqualTo(1);
+    }
+
+    /// The same orders in a venue restarted mid-session: nothing is due, nothing is expired.
+    @Test
+    void restartedMidSession_noOrderIsExpiredForAClose() {
+        java.time.ZoneId utc = java.time.ZoneId.of("UTC");
+        java.time.Instant now = java.time.Instant.parse("2026-01-05T12:00:00Z");
+        OrderContextStore store = new OrderContextStore();
+        store.put(gtdOrder(1L, java.time.Instant.parse("2026-01-06T00:00:00Z").toEpochMilli()));
+        java.util.List<Long> cancelled = new java.util.ArrayList<>();
+        @SuppressWarnings("unchecked")
+        com.soliscode.market.api.Transport<com.soliscode.market.api.MatchingCommand,
+                com.soliscode.market.api.MatchingEvent>[] shards = new com.soliscode.market.api.Transport[] {
+                    mock(com.soliscode.market.api.Transport.class)};
+        com.soliscode.market.session.GtdExpiryMonitor monitor = new com.soliscode.market.session.GtdExpiryMonitor(
+                new com.soliscode.market.session.SessionDispatcher(shards, new int[] {0, 0}),
+                (sessionId, instrumentId, orderId) -> {
+                    cancelled.add(orderId);
+                    return mock(com.soliscode.market.api.MatchingCommand.class);
+                }, now::toEpochMilli);
+        TradingSessions sessions = new TradingSessions(
+                instrumentId -> InstrumentsProperties.InstrumentConfig.Schedule.equityDefaults(), utc,
+                () -> com.soliscode.market.api.TradingCalendar.WEEKDAYS);
+        monitor.setNextOpen(instrumentId -> sessions.nextOpenMillis(instrumentId, now));
+
+        new SessionContextRecoveryHook(store, null, null, null, monitor, sessions,
+                com.soliscode.market.api.VenueClock.of(java.time.Clock.fixed(now, utc)));
+
+        assertThat(cancelled).isEmpty();
+        assertThat(monitor.overdueExpiryPending()).isFalse();
+    }
+
     private static com.soliscode.market.session.MutableOrderContext gtdOrder(final long orderId, final long expireAt) {
         return new com.soliscode.market.session.MutableOrderContext(new com.soliscode.market.api.OrderContext(
                 orderId, "ORD-" + orderId, 1, 1, 0, 0, 6, 10_000L, 100L, 0L, 0L, 1, 7, expireAt, 0L,

@@ -20,6 +20,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
+import com.soliscode.market.api.AuctionSubPhase;
 import com.soliscode.market.api.CommandType;
 import com.soliscode.market.api.MatchingCommand;
 import com.soliscode.market.api.MatchingEvent;
@@ -233,17 +234,18 @@ class TradingSchedulerCalendarTest {
 
     @Test
     void atFridaysClose_anOrderGoodTillTheWeekend_expires_andOneGoodTillMonday_stays() {
-        TradingScheduler s = scheduler(at(FRIDAY, 16, 30), TradingCalendar.WEEKDAYS);
-        GtdExpiryMonitor monitor = monitor(s, at(FRIDAY, 16, 30));
+        GtdExpiryMonitor monitor = monitor(at(FRIDAY, 16, 30), TradingCalendar.WEEKDAYS);
         monitor.register(endOf(FRIDAY), 501L, 3, EQUITY);                    // good till Friday
         monitor.register(endOf(LocalDate.of(2026, 1, 10)), 502L, 3, EQUITY); // good till Saturday
         monitor.register(endOf(LocalDate.of(2026, 1, 11)), 503L, 3, EQUITY); // good till Sunday
         monitor.register(endOf(MONDAY), 504L, 3, EQUITY);                    // good till Monday
+        monitor.register(endOf(FRIDAY), 505L, 3, FUTURES);                   // another instrument
 
-        assertThat(s.expireGoodTillDateAtClose(EQUITY)).isEqualTo(3);
+        assertThat(monitor.onInstrumentClosed(EQUITY)).isEqualTo(3);
 
         assertThat(cancelledOrders()).containsExactly(501L, 502L, 503L);
-        assertThat(monitor.pendingCount()).as("Monday's order can still trade").isEqualTo(1);
+        assertThat(monitor.pendingCount()).as("Monday's order can still trade; the other instrument is open")
+                .isEqualTo(2);
     }
 
     @Test
@@ -251,17 +253,165 @@ class TradingSchedulerCalendarTest {
         TradingCalendar lateOpen = new InMemoryTradingCalendar(WEEK, Set.of(),
                 Map.of(MONDAY, new SpecialSession(LocalTime.of(11, 0), null)));
         TradingScheduler s = scheduler(at(FRIDAY, 16, 30), lateOpen);
-        s.setTradingCalendar(lateOpen);
-        GtdExpiryMonitor monitor = monitor(s, at(FRIDAY, 16, 30));
+        GtdExpiryMonitor monitor = monitor(at(FRIDAY, 16, 30), lateOpen);
         // Good till Monday 10:00: after the usual open, before Monday's late open at 11:00.
         monitor.register(instant(MONDAY, 10, 0).toEpochMilli(), 601L, 3, EQUITY);
         // Good till Monday 11:00:01: just after the late open.
         monitor.register(instant(MONDAY, 11, 0).toEpochMilli() + 1_000L, 602L, 3, EQUITY);
 
         assertThat(s.nextOpenMillis(EQUITY)).isEqualTo(instant(MONDAY, 11, 0).toEpochMilli());
-        assertThat(s.expireGoodTillDateAtClose(EQUITY)).isEqualTo(1);
+        assertThat(monitor.onInstrumentClosed(EQUITY)).isEqualTo(1);
 
         assertThat(cancelledOrders()).as("it could not trade before its expiry").containsExactly(601L);
+    }
+
+    @Test
+    void theSchedulerItself_expiresNoOrder_theSessionLayerDoes() {
+        // T-0242: the scheduler may run in a process that has no session layer. It sends the
+        // transition to CLOSED and nothing else; no cancel comes from it.
+        TradingScheduler s = scheduler(at(FRIDAY, 16, 30), TradingCalendar.WEEKDAYS);
+
+        s.runEndOfDayReset();
+
+        assertThat(cancelledOrders()).isEmpty();
+    }
+
+    // ---- the state the schedule gives (T-0242) ----
+
+    @Test
+    void theScheduledState_followsEachPhaseOfTheDay() {
+        TradingCalendar usual = TradingCalendar.WEEKDAYS;
+
+        assertThat(scheduledAt(MONDAY, 0, 0, usual)).isEqualTo(TradingState.CLOSED);
+        assertThat(scheduledAt(MONDAY, 9, 29, usual)).as("before the open").isEqualTo(TradingState.CLOSED);
+        assertThat(scheduledAt(MONDAY, 9, 30, usual)).as("at the open").isEqualTo(TradingState.CONTINUOUS);
+        assertThat(scheduledAt(MONDAY, 12, 0, usual)).isEqualTo(TradingState.CONTINUOUS);
+        assertThat(scheduledAt(MONDAY, 15, 54, usual)).isEqualTo(TradingState.CONTINUOUS);
+        assertThat(scheduledAt(MONDAY, 15, 55, usual)).as("at the pre-close").isEqualTo(TradingState.CLOSING_AUCTION);
+        assertThat(scheduledAt(MONDAY, 15, 59, usual)).isEqualTo(TradingState.CLOSING_AUCTION);
+        assertThat(scheduledAt(MONDAY, 16, 0, usual)).as("at the closing uncross").isEqualTo(TradingState.CLOSED);
+        assertThat(scheduledAt(MONDAY, 16, 15, usual)).as("in the post-close").isEqualTo(TradingState.CLOSED);
+        assertThat(scheduledAt(MONDAY, 16, 30, usual)).as("after the post-close end").isEqualTo(TradingState.CLOSED);
+        assertThat(scheduledAt(MONDAY, 23, 59, usual)).isEqualTo(TradingState.CLOSED);
+    }
+
+    @Test
+    void theScheduledState_isClosed_allDayOnADayThatDoesNotTrade() {
+        TradingCalendar mondayClosed = new InMemoryTradingCalendar(WEEK, Set.of(MONDAY), Map.of());
+
+        assertThat(scheduledAt(LocalDate.of(2026, 1, 10), 12, 0, TradingCalendar.WEEKDAYS)).as("a Saturday")
+                .isEqualTo(TradingState.CLOSED);
+        assertThat(scheduledAt(MONDAY, 12, 0, mondayClosed)).as("a closed date").isEqualTo(TradingState.CLOSED);
+        assertThat(scheduledAt(TUESDAY, 12, 0, mondayClosed)).isEqualTo(TradingState.CONTINUOUS);
+    }
+
+    @Test
+    void theScheduledState_followsASpecialSession() {
+        TradingCalendar special = new InMemoryTradingCalendar(WEEK, Set.of(),
+                Map.of(MONDAY, new SpecialSession(LocalTime.of(11, 0), LocalTime.of(13, 0))));
+
+        assertThat(scheduledAt(MONDAY, 10, 0, special)).as("before the late open").isEqualTo(TradingState.CLOSED);
+        assertThat(scheduledAt(MONDAY, 11, 0, special)).isEqualTo(TradingState.CONTINUOUS);
+        assertThat(scheduledAt(MONDAY, 12, 55, special)).as("the moved pre-close")
+                .isEqualTo(TradingState.CLOSING_AUCTION);
+        assertThat(scheduledAt(MONDAY, 13, 0, special)).as("the early close").isEqualTo(TradingState.CLOSED);
+        assertThat(scheduledAt(MONDAY, 15, 0, special)).isEqualTo(TradingState.CLOSED);
+    }
+
+    @Test
+    void atStart_eachInstrumentIsReconciledToItsScheduledState_withAMarkedTransition() {
+        // 16:50 on Monday: the equity instrument has closed (16:00); the futures instrument is in
+        // its closing auction call (16:45 to 17:00).
+        TradingScheduler s = scheduler(at(MONDAY, 16, 50), TradingCalendar.WEEKDAYS);
+        scheduler = s;
+        s.setReconcileOnStart(true);
+
+        s.start();
+
+        List<MatchingCommand> sent = List.copyOf(transport.commands);
+        assertThat(sent).hasSize(2).allMatch(c -> c.commandType() == CommandType.STATE_TRANSITION.wireValue()
+                && c.minQuantity() == 1L);
+        MatchingCommand equity = sent.stream().filter(c -> c.instrumentId() == EQUITY).findFirst().orElseThrow();
+        assertThat(equity.quantity()).isEqualTo(TradingState.CLOSED.wireValue());
+        MatchingCommand futures = sent.stream().filter(c -> c.instrumentId() == FUTURES).findFirst().orElseThrow();
+        assertThat(futures.quantity()).isEqualTo(TradingState.CLOSING_AUCTION.wireValue());
+        assertThat(futures.displayQuantity()).as("collecting").isEqualTo(AuctionSubPhase.COLLECTING.wireValue() + 1L);
+        assertThat(futures.price()).as("the uncross deadline").isPositive();
+    }
+
+    @Test
+    void atStart_nothingIsReconciled_unlessItIsSwitchedOn() {
+        TradingScheduler s = scheduler(at(MONDAY, 16, 50), TradingCalendar.WEEKDAYS);
+        scheduler = s;
+
+        s.start();
+
+        assertThat(transport.commands).isEmpty();
+    }
+
+    @Test
+    void movingTheClock_reconcilesNothing_boundariesMovedPastAreSkipped() {
+        ScaledVenueClock clock = new ScaledVenueClock(MONDAY.atTime(12, 0).atZone(NY).toInstant(),
+                Instant.ofEpochMilli(System.currentTimeMillis()), 0.0);
+        TradingScheduler s = new TradingScheduler(transport, new SessionTradingStateCache(), List.of(EQUITY),
+                new OrderContextStore(), new DailyVolumeStore(), Map.of(EQUITY, Schedule.equityDefaults()),
+                NY, clock, null);
+        scheduler = s;
+        s.setReconcileOnStart(true);
+        s.start();
+        assertThat(transport.commands).as("reconciled once, at start").hasSize(1);
+
+        // Past the close, on a stopped clock.
+        clock.setTime(MONDAY.atTime(17, 0).atZone(NY).toInstant());
+        LockSupport.parkNanos(300_000_000L);
+
+        assertThat(transport.commands).as("no reconciliation and no boundary for the time skipped").hasSize(1);
+    }
+
+    // ---- what is armed and what fired (ADR-040 rule 2.7) ----
+
+    @Test
+    void eachBoundary_reportsWhenItNextFires_andWhatItLastDid() {
+        // Monday 12:54:59.8 on a running clock, on a day that closes at 13:00.
+        TradingCalendar earlyClose = new InMemoryTradingCalendar(WEEK, Set.of(),
+                Map.of(MONDAY, new SpecialSession(null, LocalTime.of(13, 0))));
+        ScaledVenueClock clock = new ScaledVenueClock(
+                MONDAY.atTime(12, 54, 59, 800_000_000).atZone(NY).toInstant(),
+                Instant.ofEpochMilli(System.currentTimeMillis()), 1.0);
+        TradingScheduler s = new TradingScheduler(transport, new SessionTradingStateCache(), List.of(EQUITY),
+                new OrderContextStore(), new DailyVolumeStore(), Map.of(EQUITY, Schedule.equityDefaults()),
+                NY, clock, null);
+        scheduler = s;
+        s.setTradingCalendar(earlyClose);
+        s.setReconcileOnStart(true);
+        s.start();
+
+        Map<String, TimedTaskStatus> before = byName(s.timedTasks());
+        assertThat(before.get("schedule/1/PRE_CLOSE").nextFiring()).isEqualTo(instant(MONDAY, 12, 55));
+        assertThat(before.get("schedule/1/PRE_CLOSE").lastOutcome()).isEqualTo(TimedTaskStatus.NOT_YET);
+        assertThat(before.get("schedule/1/OPEN").nextFiring()).isEqualTo(instant(TUESDAY, 9, 30));
+        assertThat(before.get("schedule/1/RECONCILE_AT_START").lastOutcome())
+                .isEqualTo("reconcile to CONTINUOUS sent");
+
+        awaitTransitionTo(TradingState.CLOSING_AUCTION);
+
+        Map<String, TimedTaskStatus> after = byName(s.timedTasks());
+        TimedTaskStatus preClose = after.get("schedule/1/PRE_CLOSE");
+        assertThat(preClose.lastFired()).isEqualTo(instant(MONDAY, 12, 55));
+        assertThat(preClose.lastOutcome()).isEqualTo("fired");
+        assertThat(preClose.nextFiring()).as("armed for the next trading day, at its usual time")
+                .isEqualTo(instant(TUESDAY, 15, 55));
+    }
+
+    private static Map<String, TimedTaskStatus> byName(final List<TimedTaskStatus> tasks) {
+        Map<String, TimedTaskStatus> byName = new java.util.HashMap<>();
+        tasks.forEach(task -> byName.put(task.name(), task));
+        return byName;
+    }
+
+    private TradingState scheduledAt(final LocalDate date, final int hour, final int minute,
+            final TradingCalendar calendar) {
+        return scheduler(at(date, hour, minute), calendar).scheduledState(EQUITY).state();
     }
 
     // ---- helpers ----
@@ -274,7 +424,9 @@ class TradingSchedulerCalendarTest {
         return s;
     }
 
-    private GtdExpiryMonitor monitor(final TradingScheduler s, final Clock clock) {
+    /// An expiry monitor as the session layer wires it: its "next open" from the schedules and
+    /// the calendar, with no trading scheduler in sight.
+    private GtdExpiryMonitor monitor(final Clock clock, final TradingCalendar calendar) {
         @SuppressWarnings("unchecked")
         Transport<MatchingCommand, MatchingEvent>[] shards = new Transport[] {transport};
         GtdExpiryMonitor monitor = new GtdExpiryMonitor(new SessionDispatcher(shards, new int[] {0, 0, 0}),
@@ -282,7 +434,10 @@ class TradingSchedulerCalendarTest {
                         .commandType(CommandType.CANCEL.wireValue())
                         .sessionId(sessionId).instrumentId(instrumentId).orderId(orderId),
                 clock::millis);
-        s.setGtdExpiryMonitor(monitor);
+        TradingSessions sessions = new TradingSessions(
+                instrumentId -> instrumentId == FUTURES ? FUTURES_SCHEDULE : Schedule.equityDefaults(),
+                NY, () -> calendar);
+        monitor.setNextOpen(instrumentId -> sessions.nextOpenMillis(instrumentId, clock.instant()));
         return monitor;
     }
 

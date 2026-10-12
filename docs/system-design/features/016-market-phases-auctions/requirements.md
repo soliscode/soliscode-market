@@ -280,7 +280,7 @@ The daily lifecycle of Rule PH-1 runs on **trading days** only, and a trading da
 
 Dates are dates in the venue's time zone (`market.trading-schedule.timezone`).
 
-**A day that does not trade.** The scheduler fires no boundary for any instrument: no open, no auction, no close. An instrument that is `CLOSED` stays `CLOSED`. Each boundary is armed for its next occurrence on a trading day. (What state an instrument is put into when the venue *starts* on such a day is Rule "Reconcile" of ADR-040, T-0242; this rule is about what the schedule fires.)
+**A day that does not trade.** The scheduler fires no boundary for any instrument: no open, no auction, no close. An instrument that is `CLOSED` stays `CLOSED`. Each boundary is armed for its next occurrence on a trading day. A venue that *starts* on such a day, or outside an instrument's trading hours, puts the instrument into `CLOSED`: see "Start-up" below.
 
 **A special close** names one time, the close: the moment of the closing uncross. For each instrument, the pre-close starts as long before the special close as it usually starts before the instrument's own close, and the post-close ends as long after. One entry moves every instrument, and instruments with different closing-auction lengths keep them.
 
@@ -293,6 +293,8 @@ Dates are dates in the venue's time zone (`market.trading-schedule.timezone`).
 - What is tied to the open or the close follows: the auction uncross deadlines, "the next open" of Feature 004 Rule TIF-2, the good-till-date expiry at the close.
 
 A special session must fall on a trading day, must give an open, a close or both, and an open it gives must be earlier than a close it gives.
+
+**Start-up (T-0242, ADR-040 "Reconcile").** When the trading scheduler starts it brings each instrument to the state its schedule and the calendar give for that moment: `CLOSED` on a day that does not trade, before the day's open and from the closing uncross on; `CONTINUOUS` from the open to the pre-close; the closing auction call (with a fresh uncross deadline) from the pre-close to the closing uncross. Boundaries that passed while the venue was down are not replayed, and an opening or intraday auction whose time has passed is not run late. The matching layer applies it only where it should: an instrument an operator halted or suspended stays so, an instrument already in that state is left alone, and matching is not switched on over a crossed book (Rule PH-13). `market.trading-scheduler.reconcile-on-start=false` turns it off; a venue then starts every instrument in `CONTINUOUS`, or in the state its command log left, as before. Moving the venue clock does not reconcile: boundaries moved past are skipped.
 
 **Where the calendar comes from.** `market.trading-calendar.*` in the config files (see Configuration). It is fixed for the life of the process. Loading it from the database and changing it without a restart is T-0241.
 
@@ -513,6 +515,8 @@ description.
 | `market.trading-calendar.special-sessions[].open` | `HH:MM[:SS]` | usual open | The time continuous trading starts that day. |
 | `market.trading-calendar.special-sessions[].close` | `HH:MM[:SS]` | usual close | The time of the closing uncross that day. |
 
+| `market.trading-scheduler.reconcile-on-start` | boolean | `true` | Whether the scheduler brings each instrument to its scheduled state when it starts (Rule PH-14, "Start-up"). |
+
 A value that cannot be read, or a calendar that is not valid, stops the venue at start-up with the key and the value in the message.
 
 ```yaml
@@ -562,3 +566,4 @@ market:
 | 2026-10-09 | Rule AU-4: an auction fill updates the order's state in the matching engine and is reported with its true open and cumulative quantity; a partly filled order keeps its queue position. Before, an uncross changed only the book: a filled order stayed open and could be cancelled, every auction fill was reported as a complete fill, a partly filled order went to the back of its level, and filled entries were not returned to the pool. Unit: `AuctionFillBookkeepingTest`. System: `MarketPhasesAuctionsSystemTest.auctionFill_reportsOpenAndCumulativeQuantity_andTheRemainderCanBeCancelled` | T-0229 |
 | 2026-10-09 | Rule AU-4: auction fill pairs have fill ids, are bustable and are printed to market data; the auction price becomes the last trade price; stops it crosses are triggered after an uncross that ends in continuous trading; an uncross is no longer limited to 512 fill pairs. Unit: `AuctionTradeTest`. System: `TradeBustSystemTest.bustOfAnAuctionTrade_emitsBustCancelOnBothSides`, `MarketDataDeliveryContractSystemTest.auctionTrade_reachesSubscribersThatAskedForTrades` (FIX feed) | T-0234 |
 | 2026-10-12 | Rule PH-14 (new): the trading calendar. The schedule fires on trading days only (weekly pattern, closed dates); a special session moves a day's open or close, each instrument keeping its own auction lengths. Before, boundaries fired every day at their local time. Configuration: `market.trading-calendar.*`. Unit: `InMemoryTradingCalendarTest`, `DailyScheduleTest`, `TradingCalendarConfigurationTest`, `TradingSchedulerCalendarTest`. System: `TradingCalendarSystemTest` | T-0240 (ADR-040) |
+| 2026-10-12 | Rule PH-14: start-up. The scheduler reconciles each instrument to its scheduled state when it starts; the matching layer does not override a halt or a suspension. Before, every instrument started in `CONTINUOUS` whatever the time. Configuration: `market.trading-scheduler.reconcile-on-start`. Unit: `ScheduleReconcileTest`, `TradingSchedulerCalendarTest`. System: `PersistenceRestartSystemTest.aVenueRestartedAfterTheClose_…` | T-0242 (ADR-040) |

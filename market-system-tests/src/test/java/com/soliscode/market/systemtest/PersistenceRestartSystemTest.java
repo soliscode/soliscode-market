@@ -8,7 +8,9 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.locks.LockSupport;
 
@@ -23,9 +25,12 @@ import com.soliscode.market.api.AuctionSubPhase;
 import com.soliscode.market.api.TradingState;
 import com.soliscode.market.api.VenueClock;
 import com.soliscode.market.app.MarketApplication;
+import com.soliscode.market.app.config.TimedTaskStatus;
+import com.soliscode.market.app.config.TimedTasks;
 import com.soliscode.market.app.config.TradingScheduler;
 import com.soliscode.market.session.GtdExpiryMonitor;
 import com.soliscode.market.session.MarketStateManager;
+import com.soliscode.market.session.SessionTradingStateCache;
 import com.soliscode.market.test.ArtioVenueSessions;
 import com.soliscode.market.test.SharedPortAllocator;
 import com.soliscode.market.test.fix.ArtioFixTestClient;
@@ -375,6 +380,91 @@ class PersistenceRestartSystemTest {
         }
     }
 
+    /// T-0242 (ADR-040, misfire policies "Reconcile" and "Catch up") — a venue restarted after the
+    /// close comes up closed, and expires before logons the good-till-date orders that the close
+    /// it missed would have expired.
+    ///
+    /// The venue is stopped mid-session (the test clock: Monday 2026-01-05, 12:00 UTC) with two
+    /// good-till-date orders resting. It is started again with its clock at 18:00 the same day,
+    /// two hours after the close, and then once more at noon on the Saturday.
+    @Test
+    void aVenueRestartedAfterTheClose_comesUpClosed_andExpiresWhatTheCloseWouldHave() throws Exception {
+        Path dir = Files.createTempDirectory("rc-after-close-");
+        String commandLogPath = dir + "/commands";
+        String eventLogPath   = dir + "/events";
+        String snapshotPath   = dir + "/snapshots";
+        String todayId = UUID.randomUUID().toString().substring(0, 8);
+        String nextWeekId = UUID.randomUUID().toString().substring(0, 8);
+
+        int oePort1 = SharedPortAllocator.allocate();
+        ConfigurableApplicationContext ctx1 = startContext(
+                oePort1, SharedPortAllocator.allocate(), commandLogPath, eventLogPath, snapshotPath);
+        ArtioFixTestClient client1 = null;
+        try {
+            ctx1.getBean(MarketStateManager.class).open();
+            Assertions.assertThat(ctx1.getBean(SessionTradingStateCache.class).getState(1))
+                    .as("started mid-session: the scheduled state is continuous trading")
+                    .isEqualTo(TradingState.CONTINUOUS);
+            client1 = startClient(ctx1, oePort1, ctx1.getBean(MediaDriver.class));
+            for (String[] order : new String[][] {{todayId, "20260105"}, {nextWeekId, "20260112"}}) {
+                client1.send(ArtioNewOrderSingleBuilder.create().clOrdId(order[0]).symbol("AAPL").side('1')
+                        .orderType('2').timeInForce('6').expireDate(order[1]).quantity("10").price("1").build(),
+                        order[0]);
+                Assertions.assertThat(client1.awaitExecReport(order[0], TIMEOUT).getChar(FixTags.EXEC_TYPE))
+                        .isEqualTo('0');
+            }
+        } finally {
+            if (client1 != null) {
+                client1.stop();
+            }
+            ctx1.close();
+        }
+
+        // Monday, 18:00: after the close.
+        int oePort2 = SharedPortAllocator.allocate();
+        ConfigurableApplicationContext ctx2 = startContext(
+                oePort2, SharedPortAllocator.allocate(), commandLogPath, eventLogPath, snapshotPath,
+                "--market.clock.start=2026-01-05T18:00:00Z",
+                "--market.clock.anchor=" + Instant.ofEpochMilli(System.currentTimeMillis()));
+        try {
+            GtdExpiryMonitor monitor = ctx2.getBean(GtdExpiryMonitor.class);
+            awaitNoOverdueExpiry(monitor);
+            Assertions.assertThat(monitor.expiredAtRecovery())
+                    .as("the order good till today was expired at recovery: the close was missed").isEqualTo(1);
+            Assertions.assertThat(monitor.pendingCount()).as("next week's order stays").isEqualTo(1);
+            awaitState(ctx2, TradingState.CLOSED);
+
+            // The venue says what its timed tasks did and when they next fire.
+            Map<String, TimedTaskStatus> tasks = new HashMap<>();
+            ctx2.getBean(TimedTasks.class).all().forEach(task -> tasks.put(task.name(), task));
+            Assertions.assertThat(tasks.get("schedule/1/RECONCILE_AT_START").lastOutcome())
+                    .isEqualTo("reconcile to CLOSED sent");
+            Assertions.assertThat(tasks.get("schedule/1/OPEN").nextFiring())
+                    .as("armed for Tuesday's open").isEqualTo(Instant.parse("2026-01-06T09:30:00Z"));
+            Assertions.assertThat(tasks.get("gtd-expiry/monitor/1-registered").nextFiring())
+                    .as("next week's order, at the end of its date").isEqualTo(Instant.parse("2026-01-13T00:00:00Z"));
+            Assertions.assertThat(tasks).containsKeys("poll/settlement/continuous-scan",
+                    "poll/end-of-day/admin-cut-check");
+        } finally {
+            ctx2.close();
+        }
+
+        // Saturday noon: a day that does not trade.
+        int oePort3 = SharedPortAllocator.allocate();
+        ConfigurableApplicationContext ctx3 = startContext(
+                oePort3, SharedPortAllocator.allocate(), commandLogPath, eventLogPath, snapshotPath,
+                "--market.clock.start=2026-01-10T12:00:00Z",
+                "--market.clock.anchor=" + Instant.ofEpochMilli(System.currentTimeMillis()));
+        try {
+            awaitNoOverdueExpiry(ctx3.getBean(GtdExpiryMonitor.class));
+            awaitState(ctx3, TradingState.CLOSED);
+            Assertions.assertThat(ctx3.getBean(GtdExpiryMonitor.class).pendingCount())
+                    .as("the order good till Monday can still trade then").isEqualTo(1);
+        } finally {
+            ctx3.close();
+        }
+    }
+
     /// T-0236 (F-004 Rule T-4) — `market.pre-trade.max-gtd-days` limits how far ahead a
     /// good-till-date order's expiry may fall. Here in this class because the limit is a boot
     /// setting, and this class starts its own venue. The test clock starts on 2026-01-05, and
@@ -427,6 +517,25 @@ class PersistenceRestartSystemTest {
     // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------
+
+    private static void awaitNoOverdueExpiry(final GtdExpiryMonitor monitor) {
+        long deadline = System.nanoTime() + TIMEOUT.toNanos();
+        while (monitor.overdueExpiryPending()) {
+            Assertions.assertThat(System.nanoTime()).as("the recovery expiries are confirmed").isLessThan(deadline);
+            LockSupport.parkNanos(5_000_000L);
+        }
+    }
+
+    /// Waits for AAPL to be in `state`, as the session layer learns it from the matching layer.
+    private static void awaitState(final ConfigurableApplicationContext venue, final TradingState state) {
+        SessionTradingStateCache states = venue.getBean(SessionTradingStateCache.class);
+        long deadline = System.nanoTime() + TIMEOUT.toNanos();
+        while (states.getState(1) != state) {
+            Assertions.assertThat(System.nanoTime()).as("AAPL reaches %s (now %s)", state, states.getState(1))
+                    .isLessThan(deadline);
+            LockSupport.parkNanos(10_000_000L);
+        }
+    }
 
     private static Encoder limit(final String clOrdId, final char side,
             final String qty, final String price) {

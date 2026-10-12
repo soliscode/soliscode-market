@@ -1,0 +1,80 @@
+package com.soliscode.market.matching;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.soliscode.market.api.AuctionSubPhase;
+import com.soliscode.market.api.TradingState;
+
+/// T-0242 (ADR-040, misfire policy "Reconcile") — brings an instrument to the trading state its
+/// schedule gives for the present moment, when the venue starts.
+///
+/// The trading scheduler sends an ordinary `STATE_TRANSITION` marked as a reconciliation
+/// (`minQuantity` = [#MARKER]). The scheduler does not know the state the instrument is in:
+/// after a restart that is whatever the command log left. So the decision is made here, where
+/// the state is owned:
+///
+///   - An instrument that an operator halted or suspended stays so. The schedule does not
+///     override an operator.
+///   - An instrument already in the scheduled state is left alone, and nothing is announced.
+///     (An auction call gets the deadline the scheduler worked out: the one in the command log
+///     is a `nanoTime` of a process that no longer runs.)
+///   - Otherwise the instrument is put into the scheduled state directly, whether or not the
+///     state it was left in leads there by the usual transitions: the boundaries between were
+///     missed and are not replayed. Matching is not switched on over a crossed book (ADR-039):
+///     the book is uncrossed first, or the instrument stays as it is.
+///
+/// It acts only on the command and on engine state, so a replay of the command log reaches the
+/// same state.
+///
+/// Thread safety: stateless; called on the processor's matching thread.
+final class ScheduleReconcile {
+
+    /// The value of `minQuantity` that marks a `STATE_TRANSITION` as a reconciliation.
+    static final long MARKER = 1L;
+
+    private static final Logger LOG = LoggerFactory.getLogger(ScheduleReconcile.class);
+
+    private ScheduleReconcile() {
+    }
+
+    /// Decides whether the instrument is to be moved to the scheduled state, and if so prepares
+    /// it so that the transition which follows is applied whatever state it was in.
+    ///
+    /// @param processor the instrument's processor
+    /// @param target the state the schedule gives for now
+    /// @param subPhase the auction sub-phase the schedule gives for now
+    /// @param auctionUncrossDeadlineNanos for an auction call, the `nanoTime` of its uncross
+    /// @return `true` if the caller is to apply the transition to `target`; `false` if the
+    ///         instrument stays as it is
+    static boolean prepare(final InstrumentProcessor processor, final TradingState target,
+            final AuctionSubPhase subPhase, final long auctionUncrossDeadlineNanos) {
+        InstrumentStateStore store = processor.stateStore();
+        TradingState from = store.getState();
+        if (from == TradingState.HALTED || from == TradingState.SUSPENDED) {
+            LOG.info("Instrument {}: schedule gives {}, but the instrument is {}; left as it is",
+                    processor.instrumentId, target, from);
+            return false;
+        }
+        if (store.isAuctionState() && store.getSubPhase() == AuctionSubPhase.UNCROSSING) {
+            return false;
+        }
+        if (from == target && store.getSubPhase() == subPhase) {
+            if (subPhase == AuctionSubPhase.COLLECTING && auctionUncrossDeadlineNanos > 0L) {
+                store.setAuctionUncrossDeadlineNanos(auctionUncrossDeadlineNanos);
+            }
+            return false;
+        }
+        if (InstrumentProcessor.isMatchingState(target) && !InstrumentProcessor.isMatchingState(from)
+                && !CrossedBookGuard.uncrossBeforeMatching(processor, target)) {
+            LOG.warn("Instrument {}: schedule gives {}, but the book cannot be uncrossed; left {}",
+                    processor.instrumentId, target, from);
+            return false;
+        }
+        LOG.info("Instrument {}: reconciled to the schedule: {} ({}) -> {} ({})",
+                processor.instrumentId, from, store.getSubPhase(), target, subPhase);
+        store.setAuctionUncrossDeadlineNanos(0L);
+        store.force(target, subPhase);
+        return true;
+    }
+}

@@ -33,7 +33,6 @@ import com.soliscode.market.api.Transport;
 import com.soliscode.market.api.VenueClock;
 import com.soliscode.market.matching.AuctionUncrossDeadlineCalculator;
 import com.soliscode.market.session.DailyVolumeStore;
-import com.soliscode.market.session.GtdExpiryMonitor;
 import com.soliscode.market.session.MarketStateManager;
 import com.soliscode.market.session.OrderContextStore;
 import com.soliscode.market.session.SessionTradingStateCache;
@@ -76,6 +75,9 @@ public class TradingScheduler {
     private static final Logger log = LoggerFactory.getLogger(TradingScheduler.class);
     /// How many days ahead a boundary's next occurrence is looked for.
     private static final int DAYS_AHEAD = 366;
+    /// `minQuantity` of a `STATE_TRANSITION` that reconciles an instrument to its schedule; the
+    /// matching layer's `ScheduleReconcile.MARKER`.
+    private static final long RECONCILE_MARKER = 1L;
 
     private final Transport<MatchingCommand, MatchingEvent> matchingTransport;
     private final SessionTradingStateCache sessionTradingStateCache;
@@ -85,8 +87,12 @@ public class TradingScheduler {
     private final DailyVolumeStore dailyVolumeStore;
     /// ADR-040 — the trading calendar; see [#setTradingCalendar].
     private volatile TradingCalendar calendar = TradingCalendar.WEEKDAYS;
-    /// T-0236 — told of each close; see [#expireGoodTillDateAtClose].
-    private volatile @Nullable GtdExpiryMonitor gtdExpiryMonitor;
+    /// ADR-040 — the schedules and the calendar, asked about a moment in time.
+    private final TradingSessions sessions;
+    /// T-0242 — whether [#start] reconciles each instrument's state to its schedule.
+    private volatile boolean reconcileOnStart;
+    /// T-0242 — what each timed task last did; see [#timedTasks].
+    private final Map<String, LastFiring> lastFirings = new ConcurrentHashMap<>();
 
     /// F-035 / TD-22 — per-instrument schedule (resolved from
     /// `market.instruments[*].schedule`, falling back to
@@ -260,6 +266,7 @@ public class TradingScheduler {
         this.clock = venueClockArg.asClock(zoneIdArg);
         this.deadlineCalculator = new AuctionUncrossDeadlineCalculator(zoneIdArg, venueClockArg);
         this.adminBroadcastChannel = adminBroadcastChannelArg;
+        this.sessions = new TradingSessions(this::scheduleFor, zoneIdArg, () -> calendar);
         venueClockArg.onAdjust(this::rearm);
     }
 
@@ -386,6 +393,9 @@ public class TradingScheduler {
         }
         log.info("TradingScheduler started — {} instruments, {} scheduled tasks",
                 allInstrumentIds.size(), scheduledTasks.size());
+        if (reconcileOnStart) {
+            reconcileToSchedule();
+        }
 
         // T-0091 Phase C-7 — optional bootstrap. When set, publish
         // MARKET_STATE_OPEN immediately at boot so the session JVM accepts
@@ -410,6 +420,98 @@ public class TradingScheduler {
             executor.shutdownNow();
             executor = null;
         }
+    }
+
+    /// T-0242 — whether the scheduler, when it starts, brings each instrument to the state its
+    /// schedule gives for that moment (ADR-040, misfire policy "Reconcile"). Off until set;
+    /// `market.trading-scheduler.reconcile-on-start` (default `true`) sets it in a venue.
+    ///
+    /// @param enabled `true` to reconcile at start
+    public void setReconcileOnStart(final boolean enabled) {
+        this.reconcileOnStart = enabled;
+    }
+
+    /// T-0242 (ADR-040) — brings each instrument to the state its schedule and the trading
+    /// calendar give for now: `CLOSED` outside its trading hours and on a day that does not
+    /// trade, `CONTINUOUS` in its session, the closing auction call inside its closing window.
+    /// Boundaries that passed while the venue was down are not replayed.
+    ///
+    /// The scheduler does not know the state an instrument is in, so it sends a
+    /// `STATE_TRANSITION` marked as a reconciliation, and the matching layer decides: an
+    /// instrument an operator halted or suspended stays so, and one already in the scheduled
+    /// state is left alone. The session layer learns of a change from the `PHASE_CHANGE` the
+    /// matching layer emits, not from here.
+    public void reconcileToSchedule() {
+        Instant now = clock.instant();
+        for (Integer instrumentId : allInstrumentIds) {
+            TradingSessions.ScheduledState scheduled = sessions.stateAt(instrumentId, now);
+            long deadlineNanos = scheduled.closingUncross() == null ? 0L
+                    : deadlineCalculator.nextClosingUncrossNanos(scheduled.closingUncross());
+            MutableMatchingCommand cmd = new MutableMatchingCommand();
+            cmd.commandType(CommandType.STATE_TRANSITION.wireValue());
+            cmd.instrumentId(instrumentId);
+            cmd.quantity(scheduled.state().wireValue());
+            cmd.displayQuantity(scheduled.subPhase().wireValue() + 1L);
+            cmd.price(deadlineNanos);
+            cmd.minQuantity(RECONCILE_MARKER);
+            boolean sent = matchingTransport.send(cmd);
+            lastFirings.put("schedule/" + instrumentId + "/RECONCILE_AT_START", new LastFiring(now,
+                    sent ? "reconcile to " + scheduled.state() + " sent" : "failed: queue full"));
+            if (sent) {
+                log.info("TradingScheduler: instrument={} reconcile to schedule: {} ({})",
+                        instrumentId, scheduled.state(), scheduled.subPhase());
+            } else {
+                log.error("TradingScheduler: failed to send the schedule reconciliation (queue full) "
+                        + "instrument={} state={}", instrumentId, scheduled.state());
+            }
+        }
+    }
+
+    /// The state the schedule gives the instrument now. For tests.
+    ///
+    /// @param instrumentId the instrument
+    /// @return the scheduled state
+    TradingSessions.ScheduledState scheduledState(final int instrumentId) {
+        return sessions.stateAt(instrumentId, clock.instant());
+    }
+
+    /// T-0242 (ADR-040 rule 2.7) — the scheduler's timed tasks: for each instrument's boundaries,
+    /// when each next fires and what its last firing did.
+    ///
+    /// @return one status per boundary of each instrument, and the start-up reconciliation
+    public List<TimedTaskStatus> timedTasks() {
+        List<TimedTaskStatus> tasks = new ArrayList<>();
+        for (Integer instrumentId : allInstrumentIds) {
+            LastFiring reconciled = lastFirings.get("schedule/" + instrumentId + "/RECONCILE_AT_START");
+            if (reconciled != null) {
+                tasks.add(new TimedTaskStatus("schedule/" + instrumentId + "/RECONCILE_AT_START", null,
+                        reconciled.at(), reconciled.outcome()));
+            }
+            for (Boundary boundary : Boundary.DAILY) {
+                tasks.add(status(instrumentId, boundary, null));
+            }
+            for (LocalTime auction : scheduleFor(instrumentId).intradayAuctionTimesOrEmpty()) {
+                tasks.add(status(instrumentId, Boundary.INTRADAY_AUCTION, auction));
+            }
+        }
+        return tasks;
+    }
+
+    private TimedTaskStatus status(final int instrumentId, final Boundary boundary,
+            final @Nullable LocalTime intradayAuction) {
+        String name = taskName(instrumentId, boundary, intradayAuction);
+        LastFiring last = lastFirings.get(name);
+        return new TimedTaskStatus(name, executor == null ? null : nextFiring(instrumentId, boundary, intradayAuction),
+                last == null ? null : last.at(), last == null ? TimedTaskStatus.NOT_YET : last.outcome());
+    }
+
+    private static String taskName(final int instrumentId, final Boundary boundary,
+            final @Nullable LocalTime intradayAuction) {
+        return "schedule/" + instrumentId + "/" + boundary + (intradayAuction == null ? "" : "@" + intradayAuction);
+    }
+
+    /// What a timed task did when it last fired.
+    private record LastFiring(Instant at, String outcome) {
     }
 
     /// Arms every boundary of the instrument's schedule: for each, its next occurrence on a
@@ -441,12 +543,16 @@ public class TradingScheduler {
         long venueNanos = Math.max(0L, Duration.between(clock.instant(), next.at()).toNanos());
         final int armedIn = armGeneration.get();
         Runnable task = () -> {
+            String outcome = "fired";
             try {
                 fire(instrumentId, boundary, next);
             } catch (RuntimeException e) {
+                outcome = "failed: " + e;
                 log.error("TradingScheduler boundary task failed for instrument {} at {} ({})",
                         instrumentId, next.at(), boundary, e);
             } finally {
+                lastFirings.put(taskName(instrumentId, boundary, intradayAuction),
+                        new LastFiring(next.at(), outcome));
                 // Arm the occurrence after this one, unless a clock adjustment has re-armed every
                 // boundary since this one was armed (T-0218).
                 if (armedIn == armGeneration.get()) {
@@ -524,7 +630,6 @@ public class TradingScheduler {
             // Post-close end (CLOSED)
             case POST_CLOSE_END -> {
                 transition(instrumentId, TradingState.CLOSED, AuctionSubPhase.NONE, 0L);
-                expireGoodTillDateAtClose(instrumentId);
             }
             case INTRADAY_AUCTION -> {
                 long deadlineNanos = deadlineCalculator.nextDeadlineNanos(occurrence.time());
@@ -763,35 +868,13 @@ public class TradingScheduler {
     // End-of-day reset
     // -------------------------------------------------------------------------
 
-    /// T-0236 — sets the good-till-date expiry monitor told of each instrument's close.
-    ///
-    /// @param monitor the monitor, or `null` where this JVM does not host the session layer
-    public void setGtdExpiryMonitor(final @Nullable GtdExpiryMonitor monitor) {
-        this.gtdExpiryMonitor = monitor;
-    }
-
-    /// T-0236 (F-004 Rule TIF-2) — the instrument has closed: its good-till-date orders whose
-    /// expiry falls before its next open are expired now, since they could not trade again.
-    /// Later-dated orders stay in the book overnight, as good-till-cancel orders do.
-    ///
-    /// @param instrumentId the instrument that closed
-    /// @return how many orders were expired
-    public int expireGoodTillDateAtClose(final int instrumentId) {
-        GtdExpiryMonitor monitor = gtdExpiryMonitor;
-        if (monitor == null) {
-            return 0;
-        }
-        return monitor.expireDueBefore(instrumentId, nextOpenMillis(instrumentId));
-    }
-
     /// The next time the instrument opens for continuous trading, after now: on the next
     /// trading day, at that day's open (ADR-040).
     ///
     /// @param instrumentId the instrument
     /// @return the next open, in epoch milliseconds; `Long.MAX_VALUE` if no trading day is ahead
     long nextOpenMillis(final int instrumentId) {
-        Occurrence open = nextOccurrence(instrumentId, Boundary.OPEN, null, clock.instant());
-        return open == null ? Long.MAX_VALUE : open.at().toEpochMilli();
+        return sessions.nextOpenMillis(instrumentId, clock.instant());
     }
 
     /// Executes the end-of-day reset sequence:
@@ -802,7 +885,9 @@ public class TradingScheduler {
     ///   - Transition all instruments to PRE_OPEN (next-day init)
     ///
     ///
-    ///   - Expire the good-till-date orders due before the next open (T-0236)
+    ///
+    /// Good-till-date orders due before the next open are expired by the session layer when an
+    /// instrument becomes `CLOSED` (T-0242), not here.
     ///
     /// Steps not yet implemented (stubbed as TODOs):
     /// GTC re-validation, stop list scan, OpenOrderTracker re-init.
@@ -822,10 +907,6 @@ public class TradingScheduler {
         dailyVolumeStore.resetAll();
         log.info("TradingScheduler: DailyVolumeStore reset");
 
-        // 3. T-0236: good-till-date orders due before the next open end with the day.
-        for (Integer instrumentId : allInstrumentIds) {
-            expireGoodTillDateAtClose(instrumentId);
-        }
         // 4. TODO: GTC re-validation (not yet implemented)
         // 5. TODO: Stop list scan (not yet implemented)
         // 6. TODO: OpenOrderTracker re-init (not yet implemented)
