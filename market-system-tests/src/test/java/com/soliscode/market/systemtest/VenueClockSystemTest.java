@@ -13,13 +13,14 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ConfigurableApplicationContext;
 
-import com.soliscode.market.api.AuctionSubPhase;
 import com.soliscode.market.api.ScaledVenueClock;
 import com.soliscode.market.api.TradingState;
 import com.soliscode.market.api.VenueClock;
 import com.soliscode.market.app.config.TradingScheduler;
+import com.soliscode.market.matching.MatchingInstruments;
 import com.soliscode.market.session.SessionTradingStateCache;
 import com.soliscode.market.test.TopologyASystemTest;
+import com.soliscode.market.test.TradingStateRestore;
 import com.soliscode.market.test.fix.FixTags;
 import com.soliscode.market.test.fix.FixView;
 import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
@@ -54,16 +55,16 @@ class VenueClockSystemTest extends TopologyASystemTest {
     private TradingScheduler scheduler;
 
     @Autowired
+    private MatchingInstruments matching;
+
+    @Autowired
     private SessionTradingStateCache tradingStates;
 
     @AfterEach
     void putTheClockAndTheMarketBack() {
         VenueTestClock.reset(venue);
         for (int instrument : new int[] {AAPL, MSFT}) {
-            if (tradingStates.getState(instrument) != TradingState.CONTINUOUS) {
-                scheduler.transition(instrument, TradingState.HALTED, AuctionSubPhase.NONE);
-                scheduler.transition(instrument, TradingState.CONTINUOUS, AuctionSubPhase.NONE);
-            }
+            TradingStateRestore.toContinuous(scheduler, matching, instrument);
         }
     }
 

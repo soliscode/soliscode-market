@@ -1,6 +1,7 @@
 package com.soliscode.market.app.config;
 
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -13,6 +14,7 @@ import com.soliscode.market.api.AdminCommand;
 import com.soliscode.market.api.AdminCommandHandler;
 import com.soliscode.market.api.AdminCommandType;
 import com.soliscode.market.api.AdminResponse;
+import com.soliscode.market.api.AdminResponseStatus;
 import com.soliscode.market.api.AuctionSubPhase;
 import com.soliscode.market.api.CommandType;
 import com.soliscode.market.api.KillSwitchScope;
@@ -110,7 +112,19 @@ public final class SequencerAdminCommandHandler implements AdminCommandHandler {
             if (!matchingTransport.send(transition)) {
                 return queueFull(command, "STATE_TRANSITION");
             }
-            applyToSessionCache(command.instrumentId(), target, token);
+            List<Integer> refused = applyToSessionCache(command.instrumentId(), target, token);
+            if (!refused.isEmpty()) {
+                // T-0244: the matching layer refused the transition (the table does not allow it
+                // from the state the instrument is in, or the book could not be uncrossed) and
+                // announced the state the instrument stays in.
+                StringBuilder message = new StringBuilder("not moved to ").append(target).append(':');
+                for (int id : refused) {
+                    message.append(" instrument ").append(id).append(" stays ")
+                            .append(sessionTradingStateCache.getState(id));
+                }
+                return new SimpleAdminResponse(AdminResponseStatus.INVALID_STATE.wireValue(),
+                        command.correlationId(), 0L, message.toString());
+            }
             return SimpleAdminResponse.ok(command.correlationId(), 0L);
         }
         KillSwitchScope killScope = KillSwitchScope.ofKillSwitch(type);
@@ -153,12 +167,21 @@ public final class SequencerAdminCommandHandler implements AdminCommandHandler {
         return SimpleAdminResponse.ok(command.correlationId(), 0L);
     }
 
-    private void applyToSessionCache(final int instrumentId, final TradingState target, final long token) {
+    /// Waits for the matching layer's answer to a transition and returns the instruments for
+    /// which it was refused: those the matching layer announced, under the transition's token,
+    /// in another state than the target.
+    private List<Integer> applyToSessionCache(final int instrumentId, final TradingState target,
+            final long token) {
         List<Integer> ids = instrumentId == -1 ? instrumentIds : List.of(instrumentId);
+        List<Integer> refused = new ArrayList<>();
         boolean fed = sessionTradingStateCache.hasPhaseChangeFeed();
         for (int id : ids) {
             if (fed && sessionTradingStateCache.awaitTransitionToken(id, token, applyTimeout)) {
-                continue; // the matching layer's PHASE_CHANGE is in the cache
+                // The matching layer's PHASE_CHANGE is in the cache.
+                if (sessionTradingStateCache.getState(id) != target) {
+                    refused.add(id);
+                }
+                continue;
             }
             if (fed) {
                 LOG.warn("PHASE_CHANGE for admin transition of instrument {} to {} not seen within {};"
@@ -166,6 +189,7 @@ public final class SequencerAdminCommandHandler implements AdminCommandHandler {
             }
             sessionTradingStateCache.setState(id, target);
         }
+        return refused;
     }
 
     private static AdminResponse queueFull(final AdminCommand command, final String label) {

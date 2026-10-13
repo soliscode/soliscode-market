@@ -40,7 +40,7 @@ Until T-0238 nothing started end of day in a running venue: the run and the rese
 1. cancel every resting Day order (`CANCEL_ALL_DAY`; GTC and later-dated GTD orders stay, Feature 004 Rules TIF-1 and TIF-2),
 2. run the settlement cut for `D` (Rules EOD-2 to EOD-7), where settlement is configured (`market.eod.output-dir`),
 3. reset the daily volume counters (Rule EOD-8),
-4. move each instrument that is outside its trading hours to `PRE_OPEN`, for its next trading day (Rule EOD-16),
+4. move each instrument that is outside its trading hours to `PRE_OPEN`, for its next trading day (Rule EOD-16); `CLOSED → PRE_OPEN` is the only way out of `CLOSED`, and the next open goes on from there (Feature 016 Rule PH-1),
 5. record `D` as completed.
 
 A run for a date already completed, or for an earlier date, does nothing and answers "already completed". The record of the last completed date is one small file (`end-of-day.last`) in `market.eod.state-dir`; if that is not set and persistence is enabled it is kept in a directory `end-of-day` beside the snapshot directory; otherwise it is kept in memory, and a restart starts afresh. A run that fails part-way (the cancel not taken, settlement throwing) is not recorded and can be started again: each step is harmless when repeated.

@@ -19,14 +19,15 @@ import com.soliscode.market.admin.SimpleAdminCommand;
 import com.soliscode.market.api.AdminCommandType;
 import com.soliscode.market.api.AdminResponse;
 import com.soliscode.market.api.AdminResponseStatus;
-import com.soliscode.market.api.AuctionSubPhase;
 import com.soliscode.market.api.TradingState;
 import com.soliscode.market.app.config.EndOfDayRun;
 import com.soliscode.market.app.config.TimedTasks;
 import com.soliscode.market.app.config.TradingScheduler;
+import com.soliscode.market.matching.MatchingInstruments;
 import com.soliscode.market.session.DailyVolumeStore;
 import com.soliscode.market.session.SessionTradingStateCache;
 import com.soliscode.market.test.TopologyASystemTest;
+import com.soliscode.market.test.TradingStateRestore;
 import com.soliscode.market.test.fix.ArtioFixTestClient;
 import com.soliscode.market.test.fix.FixTags;
 import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
@@ -69,6 +70,9 @@ class EndOfDayTriggerSystemTest extends TopologyASystemTest {
     @Autowired
     private TimedTasks timedTasks;
 
+    @Autowired
+    private MatchingInstruments matching;
+
     @Value("${market.eod.output-dir}")
     private String settlementDir;
 
@@ -76,10 +80,7 @@ class EndOfDayTriggerSystemTest extends TopologyASystemTest {
     void putTheClockAndTheMarketBack() {
         VenueTestClock.reset(venue);
         for (int instrument : new int[] {AAPL, MSFT}) {
-            if (tradingStates.getState(instrument) != TradingState.CONTINUOUS) {
-                scheduler.transition(instrument, TradingState.HALTED, AuctionSubPhase.NONE);
-                scheduler.transition(instrument, TradingState.CONTINUOUS, AuctionSubPhase.NONE);
-            }
+            TradingStateRestore.toContinuous(scheduler, matching, instrument);
         }
     }
 
@@ -136,6 +137,36 @@ class EndOfDayTriggerSystemTest extends TopologyASystemTest {
         }
     }
 
+    /// T-0244 — across a close and the next open the matching layer's own state follows the day
+    /// by transitions its table allows: `CLOSED` at the end of the day, `PRE_OPEN` after the
+    /// end-of-day run, `CONTINUOUS` at the open. Before, the open was a transition the table
+    /// does not allow: the market traded again, but the matching layer's state stayed `CLOSED`.
+    @Test
+    void acrossACloseAndTheNextOpen_theMatchingLayersOwnStateFollowsTheDay() {
+        assertThat(matching.tradingState(AAPL)).isEqualTo(TradingState.CONTINUOUS);
+
+        // Monday's post-close end, then the end-of-day run.
+        VenueTestClock.setTime(Instant.parse("2026-01-05T16:29:59.500Z"), venue);
+        awaitMatchingState(AAPL, TradingState.PRE_OPEN);
+        awaitState(AAPL, TradingState.PRE_OPEN);
+
+        // Tuesday's open.
+        VenueTestClock.setTime(Instant.parse("2026-01-06T09:29:59.500Z"), venue);
+        awaitMatchingState(AAPL, TradingState.CONTINUOUS);
+        awaitState(AAPL, TradingState.CONTINUOUS);
+
+        // And it trades.
+        ArtioFixTestClient seller = additionalArtioOrderEntryClient("ARTIOCLIENT2");
+        String bought = id();
+        artioOrderEntryClient.send(limit(bought, '1', "5", "100").build(), bought);
+        artioOrderEntryClient.awaitExecReport(bought, TIMEOUT);
+        String sold = id();
+        seller.send(limit(sold, '2', "5", "100").build(), sold);
+        artioOrderEntryClient.awaitExecReportWithType(bought, 'F', TIMEOUT);
+        assertThat(matching.tradingState(AAPL)).as("still what the matching layer holds after trading")
+                .isEqualTo(TradingState.CONTINUOUS);
+    }
+
     @Test
     void anOperatorRunsEndOfDay_once_aSecondRunForTheSameDateChangesNothing() {
         String day = id();
@@ -175,6 +206,16 @@ class EndOfDayTriggerSystemTest extends TopologyASystemTest {
             LockSupport.parkNanos(10_000_000L);
         }
         return endOfDay.lastResult();
+    }
+
+    /// Waits for the matching layer's own state store, not the session layer's copy of it.
+    private void awaitMatchingState(final int instrument, final TradingState state) {
+        long deadline = System.nanoTime() + TIMEOUT.toNanos();
+        while (matching.tradingState(instrument) != state) {
+            assertThat(System.nanoTime()).as("the matching layer holds %s for instrument %d (now %s)", state,
+                    instrument, matching.tradingState(instrument)).isLessThan(deadline);
+            LockSupport.parkNanos(10_000_000L);
+        }
     }
 
     private void awaitState(final int instrument, final TradingState state) {

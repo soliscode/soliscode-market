@@ -368,6 +368,34 @@ class TradingSchedulerCalendarTest {
         assertThat(transport.commands).as("no reconciliation and no boundary for the time skipped").hasSize(1);
     }
 
+    // ---- the open is a marked transition (T-0244) ----
+
+    @Test
+    void theOpen_isSentMarked_soThatAClosedInstrumentGoesThroughPreOpen_theCloseIsNot() {
+        // Monday 09:29:59.8 on a running clock.
+        ScaledVenueClock clock = new ScaledVenueClock(
+                MONDAY.atTime(9, 29, 59, 800_000_000).atZone(NY).toInstant(),
+                Instant.ofEpochMilli(System.currentTimeMillis()), 1.0);
+        TradingScheduler s = new TradingScheduler(transport, new SessionTradingStateCache(), List.of(EQUITY),
+                new OrderContextStore(), new DailyVolumeStore(), Map.of(EQUITY, Schedule.equityDefaults()),
+                NY, clock, null);
+        scheduler = s;
+        s.start();
+
+        awaitTransitionTo(TradingState.CONTINUOUS);
+
+        MatchingCommand open = transport.commands.stream()
+                .filter(c -> c.quantity() == TradingState.CONTINUOUS.wireValue()).findFirst().orElseThrow();
+        assertThat(open.minQuantity()).as("marked as a scheduled open").isEqualTo(2L);
+
+        // The same day's pre-close is an ordinary transition.
+        clock.setTime(MONDAY.atTime(15, 54, 59, 800_000_000).atZone(NY).toInstant());
+        awaitTransitionTo(TradingState.PRE_CLOSE);
+        MatchingCommand preClose = transport.commands.stream()
+                .filter(c -> c.quantity() == TradingState.PRE_CLOSE.wireValue()).findFirst().orElseThrow();
+        assertThat(preClose.minQuantity()).isZero();
+    }
+
     // ---- what is armed and what fired (ADR-040 rule 2.7) ----
 
     @Test

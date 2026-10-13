@@ -32,8 +32,8 @@ public class InstrumentStateStore {
     }
 
     private final int instrumentId;
-    private TradingState state;
-    private AuctionSubPhase subPhase;
+    private volatile TradingState state;
+    private volatile AuctionSubPhase subPhase;
     private int intradayAuctionCount;
     private @Nullable TransitionListener transitionListener;
 
@@ -365,7 +365,13 @@ public class InstrumentStateStore {
     /// Legal transition table
     /// -------------------------------------------------------------------------
 
-    private static boolean isLegalTransition(final TradingState from, final TradingState to) {
+    /// Whether the transition table allows a move from `from` to `to` (Feature 016 Rule PH-1). A
+    /// move to the same state is always allowed.
+    ///
+    /// @param from the state moved from
+    /// @param to the state moved to
+    /// @return `true` if the table has the transition
+    public static boolean isLegalTransition(final TradingState from, final TradingState to) {
         if (from == to) {
             return true;
         }

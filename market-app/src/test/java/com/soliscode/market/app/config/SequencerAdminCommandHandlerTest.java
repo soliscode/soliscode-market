@@ -123,6 +123,44 @@ class SequencerAdminCommandHandlerTest {
         assertThat(writes).as("only the PHASE_CHANGE wrote the cache").hasValue(1);
     }
 
+    /// T-0244: the matching layer refuses a transition the table does not allow and announces,
+    /// under the transition's token, the state the instrument stays in. The operator is told.
+    @Test
+    void aTransitionTheMatchingLayerRefuses_isAnsweredInvalidState_andTheCacheKeepsTheRealState() {
+        cache.attachPhaseChangeFeed();
+        cache.updateFromPhaseChange(1, TradingState.CLOSED, AuctionSubPhase.NONE, 0L, 0L);
+        // The matching layer: a halt of a closed instrument is not allowed; it re-announces CLOSED.
+        matching.onSend = sent -> {
+            cache.updateFromPhaseChange(sent.instrumentId(), TradingState.CLOSED, AuctionSubPhase.NONE, 0L, 0L);
+            cache.recordTransitionToken(sent.instrumentId(), sent.stopPrice());
+        };
+
+        AdminResponse response = handler.handle(command(AdminCommandType.HALT_INSTRUMENT).withInstrumentId(1));
+
+        assertThat(response.status()).isEqualTo(AdminResponseStatus.INVALID_STATE.wireValue());
+        assertThat(response.payload()).isEqualTo("not moved to HALTED: instrument 1 stays CLOSED");
+        assertThat(cache.getState(1)).isEqualTo(TradingState.CLOSED);
+    }
+
+    @Test
+    void aTransitionForAllInstruments_refusedForSome_namesThem() {
+        cache.attachPhaseChangeFeed();
+        cache.updateFromPhaseChange(2, TradingState.CLOSED, AuctionSubPhase.NONE, 0L, 0L);
+        // Instrument 1 is halted; instrument 2, closed, is not.
+        matching.onSend = sent -> {
+            cache.updateFromPhaseChange(1, TradingState.HALTED, AuctionSubPhase.NONE, 0L, 0L);
+            cache.recordTransitionToken(1, sent.stopPrice());
+            cache.updateFromPhaseChange(2, TradingState.CLOSED, AuctionSubPhase.NONE, 0L, 0L);
+            cache.recordTransitionToken(2, sent.stopPrice());
+        };
+
+        AdminResponse response = handler.handle(command(AdminCommandType.HALT_INSTRUMENT).withInstrumentId(-1));
+
+        assertThat(response.status()).isEqualTo(AdminResponseStatus.INVALID_STATE.wireValue());
+        assertThat(response.payload()).isEqualTo("not moved to HALTED: instrument 2 stays CLOSED");
+        assertThat(cache.getState(1)).isEqualTo(TradingState.HALTED);
+    }
+
     @Test
     void withAPhaseChangeFeed_thatNeverAnswers_theCacheIsWrittenAfterTheTimeout() {
         cache.attachPhaseChangeFeed();

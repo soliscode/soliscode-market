@@ -851,8 +851,7 @@ public final class InstrumentProcessor implements Runnable {
                 subPhase = AuctionSubPhase.NONE;
             }
             long deadlineNanos = command.price();
-            if (command.minQuantity() == ScheduleReconcile.MARKER
-                    && !ScheduleReconcile.prepare(this, target, subPhase, deadlineNanos)) {
+            if (!ScheduleReconcile.admit(this, command.minQuantity(), target, subPhase, deadlineNanos)) {
                 lastAppliedSeqNo = seqNo;
                 return;
             }
@@ -1284,6 +1283,15 @@ public final class InstrumentProcessor implements Runnable {
             return;
         }
 
+        // T-0244: a transition the table does not allow changes nothing. The state the instrument is
+        // in is announced again (with an admin transition's token), which corrects whoever assumed
+        // the move and tells an operator that it was refused.
+        if (!stateStore.isLegalTransitionTo(target)) {
+            ScheduleReconcile.refused(this, target);
+            emitPhaseChange(stateStore.getState(), stateStore.getSubPhase(), 0L);
+            return;
+        }
+
         // F-035 TD-9 — drain queue partitions BEFORE the transition flips
         // matchingEnabled. STAGED policy only; STRICT keeps queue empty.
         TradingState fromState = stateStore.getState();
@@ -1311,7 +1319,8 @@ public final class InstrumentProcessor implements Runnable {
         // halt taken during a call). Matching is not switched on over a crossed book: the book is
         // uncrossed first, as an auction would, and the transition is refused if it still crosses.
         if (isMatchingState(target) && !isMatchingState(fromState)
-                && stateStore.isLegalTransitionTo(target) && !CrossedBookGuard.uncrossBeforeMatching(this, target)) {
+                && !CrossedBookGuard.uncrossBeforeMatching(this, target)) {
+            emitPhaseChange(stateStore.getState(), stateStore.getSubPhase(), 0L); // refused: as above
             return;
         }
 

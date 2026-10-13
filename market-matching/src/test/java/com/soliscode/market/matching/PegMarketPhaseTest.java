@@ -268,8 +268,9 @@ class PegMarketPhaseTest {
         assertThat(bidPeg).isNotNull();
         assertThat(askPeg).isNotNull();
 
-        // Non-continuous phase
-        processor.processCommand(nextSeqNo++, stateTransitionTo(TradingState.PRE_CLOSE));
+        // Non-continuous phase. (An intraday auction: one that leads back to CONTINUOUS. It used
+        // to be PRE_CLOSE, which does not; that return was only ever half-applied. T-0244.)
+        processor.processCommand(nextSeqNo++, stateTransitionTo(TradingState.INTRADAY_AUCTION));
         assertThat(bidPeg.isDormant()).isTrue();
         assertThat(askPeg.isDormant()).isTrue();
 

@@ -35,9 +35,49 @@ final class ScheduleReconcile {
     /// The value of `minQuantity` that marks a `STATE_TRANSITION` as a reconciliation.
     static final long MARKER = 1L;
 
+    /// The value of `minQuantity` that marks a `STATE_TRANSITION` as a scheduled open: an
+    /// instrument still `CLOSED` goes through `PRE_OPEN` first (T-0244).
+    static final long VIA_PRE_OPEN = 2L;
+
     private static final Logger LOG = LoggerFactory.getLogger(ScheduleReconcile.class);
 
     private ScheduleReconcile() {
+    }
+
+    /// Looks at how a `STATE_TRANSITION` is marked (`minQuantity`) before it is applied.
+    ///
+    ///   - Unmarked: an ordinary transition. It is applied if the transition table allows it.
+    ///   - [#MARKER]: a start-up reconciliation; see [#prepare].
+    ///   - [#VIA_PRE_OPEN]: a scheduled open (T-0244). If the instrument is still `CLOSED`, which
+    ///     leads only to `PRE_OPEN`, it is taken through `PRE_OPEN` first, so that the open
+    ///     that follows is a legal transition. The end-of-day run usually has put it there
+    ///     already; this covers the day it did not. In any other state nothing is done here.
+    ///
+    /// @param processor the instrument's processor
+    /// @param marker the command's `minQuantity`
+    /// @param target the state the command moves to
+    /// @param subPhase the auction sub-phase the command moves to
+    /// @param auctionUncrossDeadlineNanos for an auction call, the `nanoTime` of its uncross
+    /// @return `true` if the caller is to apply the transition to `target`
+    static boolean admit(final InstrumentProcessor processor, final long marker, final TradingState target,
+            final AuctionSubPhase subPhase, final long auctionUncrossDeadlineNanos) {
+        if (marker == MARKER) {
+            return prepare(processor, target, subPhase, auctionUncrossDeadlineNanos);
+        }
+        if (marker == VIA_PRE_OPEN && processor.stateStore().getState() == TradingState.CLOSED) {
+            processor.handleStateTransition(TradingState.PRE_OPEN, AuctionSubPhase.NONE);
+        }
+        return true;
+    }
+
+    /// Logs a transition the table does not allow (T-0244). Nothing about the instrument changes.
+    ///
+    /// @param processor the instrument's processor
+    /// @param target the state that was asked for
+    static void refused(final InstrumentProcessor processor, final TradingState target) {
+        LOG.warn("Instrument {}: transition {} -> {} is not allowed; refused, the instrument stays {}",
+                processor.instrumentId, processor.stateStore().getState(), target,
+                processor.stateStore().getState());
     }
 
     /// Decides whether the instrument is to be moved to the scheduled state, and if so prepares

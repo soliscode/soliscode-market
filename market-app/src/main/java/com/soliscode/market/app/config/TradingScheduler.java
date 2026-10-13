@@ -78,6 +78,9 @@ public class TradingScheduler {
     /// `minQuantity` of a `STATE_TRANSITION` that reconciles an instrument to its schedule; the
     /// matching layer's `ScheduleReconcile.MARKER`.
     private static final long RECONCILE_MARKER = 1L;
+    /// `minQuantity` of a `STATE_TRANSITION` that is a scheduled open; the matching layer's
+    /// `ScheduleReconcile.VIA_PRE_OPEN`.
+    private static final long VIA_PRE_OPEN_MARKER = 2L;
 
     private final Transport<MatchingCommand, MatchingEvent> matchingTransport;
     private final SessionTradingStateCache sessionTradingStateCache;
@@ -611,12 +614,17 @@ public class TradingScheduler {
 
     private void fire(final int instrumentId, final Boundary boundary, final Occurrence occurrence) {
         switch (boundary) {
-            // Open continuous trading
-            case OPEN -> transition(instrumentId, TradingState.CONTINUOUS, AuctionSubPhase.NONE, 0L);
+            // Open continuous trading. T-0244: the two opening boundaries are marked, so that an
+            // instrument still CLOSED (no end-of-day run left it in PRE_OPEN) is taken through
+            // PRE_OPEN first: CLOSED leads nowhere else, and the open would be refused.
+            case OPEN -> transition(instrumentId, TradingState.CONTINUOUS, AuctionSubPhase.NONE, 0L,
+                    VIA_PRE_OPEN_MARKER);
             // Opening uncross — emits the UNCROSSING transition; CONTINUOUS
-            // auto-follows in the matching layer's handleStateTransition.
+            // auto-follows in the matching layer's handleStateTransition. Where the schedule puts
+            // it after the open (as the default one does) the instrument is trading already, and
+            // the matching layer refuses it: there is no opening auction to run.
             case OPENING_UNCROSS -> transition(instrumentId, TradingState.OPENING_AUCTION,
-                    AuctionSubPhase.UNCROSSING, 0L);
+                    AuctionSubPhase.UNCROSSING, 0L, VIA_PRE_OPEN_MARKER);
             // Pre-close — flips to PRE_CLOSE then CLOSING_AUCTION COLLECTING.
             case PRE_CLOSE -> {
                 transition(instrumentId, TradingState.PRE_CLOSE, AuctionSubPhase.NONE, 0L);
@@ -693,6 +701,13 @@ public class TradingScheduler {
     ///        deadline for the upcoming uncross; 0 outside COLLECTING
     public void transition(final int instrumentId, final TradingState state, final AuctionSubPhase subPhase,
                             final long auctionUncrossDeadlineNanos) {
+        transition(instrumentId, state, subPhase, auctionUncrossDeadlineNanos, 0L);
+    }
+
+    /// As above, with the command's marker (`minQuantity`): 0 for an ordinary transition,
+    /// [#VIA_PRE_OPEN_MARKER] for a scheduled open.
+    private void transition(final int instrumentId, final TradingState state, final AuctionSubPhase subPhase,
+                            final long auctionUncrossDeadlineNanos, final long marker) {
         log.info("TradingScheduler: instrument={} -> {} ({}) deadlineNanos={}",
                 instrumentId, state, subPhase, auctionUncrossDeadlineNanos);
 
@@ -708,6 +723,7 @@ public class TradingScheduler {
         long subPhaseWire = subPhase.wireValue() + 1L;
         cmd.displayQuantity(subPhaseWire);
         cmd.price(auctionUncrossDeadlineNanos);
+        cmd.minQuantity(marker);
 
         if (!matchingTransport.send(cmd)) {
             log.error("TradingScheduler: failed to send STATE_TRANSITION (queue full) "
@@ -813,13 +829,14 @@ public class TradingScheduler {
         return index;
     }
 
-    /// Convenience: triggers the opening auction collecting phase for one instrument.
+    /// Convenience: triggers the opening auction collecting phase for one instrument, from
+    /// whatever state it is in (see [#moveTo]).
     ///
     /// @param instrumentId instrument ID
     public void triggerOpeningAuctionCollecting(final int instrumentId) {
         long deadlineNanos = deadlineCalculator.nextOpeningUncrossNanos(
                 scheduleFor(instrumentId).openingUncrossTime());
-        transition(instrumentId, TradingState.OPENING_AUCTION,
+        moveTo(instrumentId, TradingState.OPENING_AUCTION,
                 AuctionSubPhase.COLLECTING, deadlineNanos);
     }
 
@@ -828,8 +845,7 @@ public class TradingScheduler {
     ///
     /// @param instrumentId instrument ID
     public void triggerOpeningAuctionUncrossing(final int instrumentId) {
-        transition(instrumentId, TradingState.OPENING_AUCTION,
-                AuctionSubPhase.UNCROSSING);
+        moveTo(instrumentId, TradingState.OPENING_AUCTION, AuctionSubPhase.UNCROSSING, 0L);
     }
 
     /// Convenience: triggers the closing auction collecting phase.
@@ -838,7 +854,7 @@ public class TradingScheduler {
     public void triggerClosingAuctionCollecting(final int instrumentId) {
         long deadlineNanos = deadlineCalculator.nextClosingUncrossNanos(
                 scheduleFor(instrumentId).closingUncrossTime());
-        transition(instrumentId, TradingState.CLOSING_AUCTION,
+        moveTo(instrumentId, TradingState.CLOSING_AUCTION,
                 AuctionSubPhase.COLLECTING, deadlineNanos);
     }
 
@@ -847,21 +863,41 @@ public class TradingScheduler {
     ///
     /// @param instrumentId instrument ID
     public void triggerClosingAuctionUncrossing(final int instrumentId) {
-        transition(instrumentId, TradingState.CLOSING_AUCTION, AuctionSubPhase.UNCROSSING);
+        moveTo(instrumentId, TradingState.CLOSING_AUCTION, AuctionSubPhase.UNCROSSING, 0L);
     }
 
     /// Convenience: transitions to POST_CLOSE.
     ///
     /// @param instrumentId instrument ID
     public void triggerPostClose(final int instrumentId) {
-        transition(instrumentId, TradingState.POST_CLOSE, AuctionSubPhase.NONE);
+        moveTo(instrumentId, TradingState.POST_CLOSE, AuctionSubPhase.NONE, 0L);
     }
 
     /// Convenience: transitions to PRE_OPEN.
     ///
     /// @param instrumentId instrument ID
     public void triggerPreOpen(final int instrumentId) {
-        transition(instrumentId, TradingState.PRE_OPEN, AuctionSubPhase.NONE);
+        moveTo(instrumentId, TradingState.PRE_OPEN, AuctionSubPhase.NONE, 0L);
+    }
+
+    /// T-0244 — takes an instrument to a state from wherever it is, by transitions the matching
+    /// layer's table allows: the matching layer refuses any other. The path is the shortest one
+    /// from the state the session layer holds for the instrument ([TransitionPath]); the steps
+    /// before the last are sent with no sub-phase. Used by the `trigger…` conveniences and the
+    /// end-of-day reset, which are called with the instrument in any state; the scheduled
+    /// boundaries send their one transition directly.
+    ///
+    /// @param instrumentId the instrument
+    /// @param target the state wanted
+    /// @param subPhase the auction sub-phase wanted
+    /// @param auctionUncrossDeadlineNanos for an auction call, the `nanoTime` of its uncross
+    public void moveTo(final int instrumentId, final TradingState target, final AuctionSubPhase subPhase,
+            final long auctionUncrossDeadlineNanos) {
+        List<TradingState> path = TransitionPath.between(sessionTradingStateCache.getState(instrumentId), target);
+        for (int i = 0; i < path.size() - 1; i++) {
+            transition(instrumentId, path.get(i), AuctionSubPhase.NONE, 0L);
+        }
+        transition(instrumentId, target, subPhase, auctionUncrossDeadlineNanos);
     }
 
     // -------------------------------------------------------------------------
@@ -907,8 +943,11 @@ public class TradingScheduler {
         dailyVolumeStore.resetAll();
         log.info("TradingScheduler: DailyVolumeStore reset");
 
-        // 3. Transition all instruments to PRE_OPEN.
-        transitionAll(TradingState.PRE_OPEN, AuctionSubPhase.NONE);
+        // 3. Take all instruments to PRE_OPEN, by a path the matching layer allows from the state
+        //    each is in (an instrument still trading is closed first).
+        for (int instrumentId : allInstrumentIds) {
+            moveTo(instrumentId, TradingState.PRE_OPEN, AuctionSubPhase.NONE, 0L);
+        }
         log.info("TradingScheduler: end-of-day reset complete, all instruments PRE_OPEN");
     }
 }

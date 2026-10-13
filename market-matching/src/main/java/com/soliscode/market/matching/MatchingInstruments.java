@@ -10,6 +10,7 @@ import org.slf4j.LoggerFactory;
 import com.soliscode.market.api.CommandType;
 import com.soliscode.market.api.KillSwitchScope;
 import com.soliscode.market.api.MatchingCommand;
+import com.soliscode.market.api.TradingState;
 
 /// The per-instrument `InstrumentProcessor`s of the matching layer, and the one place that decides
 /// which of them a sequenced command reaches (T-0202).
@@ -93,6 +94,17 @@ public final class MatchingInstruments {
     public @Nullable InstrumentProcessor processor(final int instrumentId) {
         InstrumentProcessor[] table = byInstrument;
         return instrumentId >= 0 && instrumentId < table.length ? table[instrumentId] : null;
+    }
+
+    /// The trading state the matching layer holds for `instrumentId` (T-0244): the state of its
+    /// state store, which is what the transition table is checked against and what a snapshot
+    /// records. For tests and diagnostics; read from another thread it may be a moment old.
+    ///
+    /// @param instrumentId the instrument
+    /// @return the state, or `null` if the instrument has no processor
+    public @Nullable TradingState tradingState(final int instrumentId) {
+        InstrumentProcessor processor = processor(instrumentId);
+        return processor == null ? null : processor.stateStore().getState();
     }
 
     /// Returns the processor of `instrumentId`, creating it through the factory on first sight.

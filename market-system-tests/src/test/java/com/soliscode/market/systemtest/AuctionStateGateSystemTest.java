@@ -66,6 +66,18 @@ class AuctionStateGateSystemTest extends TopologyASystemTest {
     @Test
     void openingAuction_collectingPhase_acceptsLimitOrders() {
         /// Transition to OPENING_AUCTION.
+        // An auction call is entered from a halt ("resume via auction"): CONTINUOUS does not lead
+        // to OPENING_AUCTION, and the matching layer refuses a transition its table does not have
+        // (T-0244). Before, this test resumed-into-auction an instrument that was trading, which
+        // only ever half-worked.
+        assertThat(adminCommandRouter.route(
+                new SimpleAdminCommand()
+                        .withCommandType(AdminCommandType.HALT_INSTRUMENT.wireValue())
+                        .withInstrumentId(AAPL_INSTRUMENT_ID)
+                        .withCorrelationId(7L),
+                "test-operator").status())
+                .as("halt response status")
+                .isEqualTo(AdminResponseStatus.OK.wireValue());
         AdminResponse response = adminCommandRouter.route(
                 new SimpleAdminCommand()
                         .withCommandType(AdminCommandType.RESUME_INSTRUMENT_AUCTION.wireValue())

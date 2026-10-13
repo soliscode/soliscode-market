@@ -60,6 +60,46 @@ stateDiagram-v2
 
 `SUSPENDED` may be entered from any non-`CLOSED` state via operator command. Resuming from `SUSPENDED` returns to `HALTED` (operator must then explicitly resume to `CONTINUOUS` or `INTRADAY_AUCTION`).
 
+#### The Transition Table, and a Transition It Does Not Allow (T-0244)
+
+The matching layer holds the table of allowed transitions (`InstrumentStateStore`). It is the diagram above, plus the moves the venue makes that the diagram leaves out:
+
+| From | To |
+|------|----|
+| `CLOSED` | `PRE_OPEN`, `POST_CLOSE` |
+| `PRE_OPEN` | `OPENING_AUCTION`, `CONTINUOUS`, `HALTED`, `SUSPENDED` |
+| `OPENING_AUCTION` | `CONTINUOUS`, `HALTED`, `SUSPENDED` |
+| `CONTINUOUS` | `INTRADAY_AUCTION`, `PRE_CLOSE`, `CLOSING_AUCTION`, `CLOSED`, `HALTED`, `SUSPENDED` |
+| `INTRADAY_AUCTION` | `CONTINUOUS`, `HALTED`, `SUSPENDED` |
+| `PRE_CLOSE` | `CLOSING_AUCTION`, `HALTED`, `SUSPENDED` |
+| `CLOSING_AUCTION` | `POST_CLOSE`, `CLOSED`, `HALTED`, `SUSPENDED` |
+| `POST_CLOSE` | `CLOSED` |
+| `HALTED` | `CONTINUOUS`, `OPENING_AUCTION`, `INTRADAY_AUCTION`, `SUSPENDED` |
+| `SUSPENDED` | `CONTINUOUS`, `HALTED` |
+
+A transition to the state the instrument is in is always allowed (an auction moving from collecting to uncrossing is one).
+
+**A transition the table does not allow is refused whole.** Nothing about the instrument changes: not its state, not whether orders match, not an auction deadline. The matching layer logs it and announces the state the instrument is in (a `PHASE_CHANGE` with the current state, carrying the admin token if an operator asked), so that whoever assumed the move is corrected: the session layer's copy of the state, and the operator, who is answered `INVALID_STATE` (HTTP 409) with the state the instrument stays in. The same answer is given when a transition into a matching state is refused because the book could not be uncrossed (Rule PH-13).
+
+Before T-0244 such a transition was half-applied: the state store ignored it, but the matching gate was switched and the target state was announced. The daily open was one: `CLOSED → CONTINUOUS`. After a venue's first close the market traded again at the open while the matching layer's state stayed `CLOSED`, and everything that reads that state (the freeze gates, snapshots, the auction checks) was wrong from then on.
+
+**The scheduled day uses allowed transitions only:**
+
+| Moment | Transition | Sent by |
+|--------|------------|---------|
+| End of day | `CLOSED → PRE_OPEN` | the end-of-day run (Feature 029 Rule EOD-1a) |
+| Open, no opening auction | `PRE_OPEN → CONTINUOUS` (the book is uncrossed first if orders entered in pre-open cross, Rule PH-13) | the scheduler |
+| Open, with an opening auction (the opening uncross is scheduled at or before the open) | `PRE_OPEN → OPENING_AUCTION` (uncrossing) `→ CONTINUOUS` | the scheduler; the last step by the matching layer |
+| Pre-close | `CONTINUOUS → PRE_CLOSE → CLOSING_AUCTION` (collecting) | the scheduler |
+| Closing uncross | `CLOSING_AUCTION` (uncrossing) `→ CLOSED` or `POST_CLOSE` | the scheduler; the last step by the matching layer |
+| Post-close end | `→ CLOSED` | the scheduler |
+
+*If the instrument is still `CLOSED` at its open* (the end-of-day run did not run: its trigger is `MANUAL` and nobody ran it, or it failed), the scheduler's open takes it through `PRE_OPEN` first: its two opening transitions are marked as a scheduled open (`minQuantity = 2` on the `STATE_TRANSITION`), and the matching layer, seeing the instrument `CLOSED`, applies `CLOSED → PRE_OPEN` before the transition itself. A missed end of day cannot keep the market shut.
+
+*An instrument that did not open* (it is still in `PRE_OPEN` when its post-close ends) is not closed by the schedule: `PRE_OPEN → CLOSED` is not in the table, and nothing needs closing, since nothing matched. It stays in `PRE_OPEN` for the next trading day; that day has no close for it, so its good-till-date orders are not expired at a close (they expire at their own time) and the schedule does not start an end of day on its account.
+
+*An opening uncross scheduled after the open* (the default schedule: open 09:30:00, opening uncross 09:30:30) finds the instrument trading. `CONTINUOUS → OPENING_AUCTION` is not allowed and is refused: there is no opening auction to run. A schedule that wants one puts the opening uncross at or before the open.
+
 #### TradingState to FIX SecurityTradingStatus (tag 326) Mapping
 
 | TradingState | SecurityTradingStatus (tag 326) | Description |
@@ -567,3 +607,4 @@ market:
 | 2026-10-09 | Rule AU-4: auction fill pairs have fill ids, are bustable and are printed to market data; the auction price becomes the last trade price; stops it crosses are triggered after an uncross that ends in continuous trading; an uncross is no longer limited to 512 fill pairs. Unit: `AuctionTradeTest`. System: `TradeBustSystemTest.bustOfAnAuctionTrade_emitsBustCancelOnBothSides`, `MarketDataDeliveryContractSystemTest.auctionTrade_reachesSubscribersThatAskedForTrades` (FIX feed) | T-0234 |
 | 2026-10-12 | Rule PH-14 (new): the trading calendar. The schedule fires on trading days only (weekly pattern, closed dates); a special session moves a day's open or close, each instrument keeping its own auction lengths. Before, boundaries fired every day at their local time. Configuration: `market.trading-calendar.*`. Unit: `InMemoryTradingCalendarTest`, `DailyScheduleTest`, `TradingCalendarConfigurationTest`, `TradingSchedulerCalendarTest`. System: `TradingCalendarSystemTest` | T-0240 (ADR-040) |
 | 2026-10-12 | Rule PH-14: start-up. The scheduler reconciles each instrument to its scheduled state when it starts; the matching layer does not override a halt or a suspension. Before, every instrument started in `CONTINUOUS` whatever the time. Configuration: `market.trading-scheduler.reconcile-on-start`. Unit: `ScheduleReconcileTest`, `TradingSchedulerCalendarTest`. System: `PersistenceRestartSystemTest.aVenueRestartedAfterTheClose_…` | T-0242 (ADR-040) |
+| 2026-10-12 | Rule PH-1: the transition table is written out, and a transition it does not allow is refused whole (it used to be half-applied: gate switched, target announced, state store unchanged). The scheduled day uses allowed transitions only; an instrument still `CLOSED` at its open goes through `PRE_OPEN`. An operator's refused transition is answered `INVALID_STATE`. Unit: `IllegalTransitionTest`, `SequencerAdminCommandHandlerTest`, `TradingSchedulerCalendarTest`. System: `EndOfDayTriggerSystemTest.acrossACloseAndTheNextOpen_…`, `TradingCalendarSystemTest` | T-0244 |

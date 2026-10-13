@@ -1,0 +1,244 @@
+package com.soliscode.market.matching;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+
+import com.soliscode.market.api.AuctionSubPhase;
+import com.soliscode.market.api.CommandType;
+import com.soliscode.market.api.EventType;
+import com.soliscode.market.api.OrderType;
+import com.soliscode.market.api.TradingState;
+import com.soliscode.market.transport.inprocess.MutableMatchingCommand;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/// T-0244 — a trading-state transition the table does not allow changes nothing, and a
+/// scheduled open reaches `CONTINUOUS` by allowed transitions only.
+///
+/// Before, such a transition left the state store as it was but still switched the matching
+/// gate and announced the target state: after the first scheduled close the market traded
+/// again at the open while its state store stayed `CLOSED`.
+@Tag("unit")
+class IllegalTransitionTest {
+
+    private static final int INSTRUMENT = TestVenue.INSTRUMENT;
+    private static final long TOKEN = 77L;
+
+    /// The transition table, as F-016 Rule PH-1 gives it (and `InstrumentStateStore` holds it).
+    private static boolean allowed(final TradingState from, final TradingState to) {
+        if (from == to) {
+            return true;
+        }
+        return switch (from) {
+            case CLOSED -> to == TradingState.PRE_OPEN || to == TradingState.POST_CLOSE;
+            case PRE_OPEN -> to == TradingState.OPENING_AUCTION || to == TradingState.CONTINUOUS
+                    || to == TradingState.HALTED || to == TradingState.SUSPENDED;
+            case OPENING_AUCTION -> to == TradingState.CONTINUOUS || to == TradingState.HALTED
+                    || to == TradingState.SUSPENDED;
+            case CONTINUOUS -> to == TradingState.INTRADAY_AUCTION || to == TradingState.PRE_CLOSE
+                    || to == TradingState.CLOSING_AUCTION || to == TradingState.HALTED
+                    || to == TradingState.SUSPENDED || to == TradingState.CLOSED;
+            case INTRADAY_AUCTION -> to == TradingState.CONTINUOUS || to == TradingState.HALTED
+                    || to == TradingState.SUSPENDED;
+            case PRE_CLOSE -> to == TradingState.CLOSING_AUCTION || to == TradingState.HALTED
+                    || to == TradingState.SUSPENDED;
+            case CLOSING_AUCTION -> to == TradingState.POST_CLOSE || to == TradingState.CLOSED
+                    || to == TradingState.HALTED || to == TradingState.SUSPENDED;
+            case POST_CLOSE -> to == TradingState.CLOSED;
+            case HALTED -> to == TradingState.CONTINUOUS || to == TradingState.OPENING_AUCTION
+                    || to == TradingState.INTRADAY_AUCTION || to == TradingState.SUSPENDED;
+            case SUSPENDED -> to == TradingState.CONTINUOUS || to == TradingState.HALTED;
+        };
+    }
+
+    /// Every pair of states: the scheduler and the admin commands can ask for any target from
+    /// any state.
+    @ParameterizedTest
+    @EnumSource(TradingState.class)
+    void aTransitionTheTableDoesNotAllow_changesNothing_andTheCurrentStateIsAnnounced(final TradingState from) {
+        for (TradingState to : TradingState.values()) {
+            TestVenue venue = new TestVenue(from, MaxVolumeAuctionStrategy.INSTANCE);
+            boolean matchingBefore = venue.engine().isMatchingEnabled();
+            long deadlineBefore = venue.processor().stateStore().getAuctionUncrossDeadlineNanos();
+
+            venue.apply(transition(to).stopPrice(TOKEN).price(5_000L));
+
+            List<long[]> announced = phaseChanges(venue);
+            if (allowed(from, to)) {
+                assertThat(venue.state()).as("%s -> %s is allowed", from, to).isEqualTo(to);
+                continue;
+            }
+            assertThat(venue.state()).as("%s -> %s is not allowed: the state stays", from, to).isEqualTo(from);
+            assertThat(venue.engine().isMatchingEnabled()).as("%s -> %s: the matching gate stays", from, to)
+                    .isEqualTo(matchingBefore);
+            assertThat(venue.processor().stateStore().getAuctionUncrossDeadlineNanos())
+                    .as("%s -> %s: the auction deadline stays", from, to).isEqualTo(deadlineBefore);
+            assertThat(announced).as("%s -> %s: one announcement, of the state it is in", from, to).hasSize(1);
+            assertThat(TradingState.fromWireValue((int) announced.get(0)[2])).isEqualTo(from);
+            assertThat(announced.get(0)[6]).as("with the admin token, so the operator is answered").isEqualTo(TOKEN);
+        }
+    }
+
+    @Test
+    void theOldHalfApplication_isGone_aClosedInstrumentAskedToTrade_staysShut() {
+        TestVenue venue = new TestVenue(TradingState.CLOSED, MaxVolumeAuctionStrategy.INSTANCE);
+
+        venue.apply(transition(TradingState.CONTINUOUS));
+        venue.apply(order(1L, 0, 100_0000L, 10L));
+        venue.apply(order(2L, 1, 100_0000L, 10L));
+
+        assertThat(venue.state()).isEqualTo(TradingState.CLOSED);
+        assertThat(venue.engine().isMatchingEnabled()).isFalse();
+        assertThat(venue.fills(1L)).as("nothing trades in a closed instrument").isZero();
+    }
+
+    // ---- the scheduled open ----
+
+    @Test
+    void aScheduledOpen_takesAClosedInstrumentThroughPreOpen_toContinuous() {
+        TestVenue venue = new TestVenue(TradingState.CLOSED, MaxVolumeAuctionStrategy.INSTANCE);
+
+        venue.apply(scheduledOpen(TradingState.CONTINUOUS, AuctionSubPhase.NONE));
+
+        assertThat(venue.state()).isEqualTo(TradingState.CONTINUOUS);
+        assertThat(venue.engine().isMatchingEnabled()).isTrue();
+        assertThat(announcedStates(venue)).containsExactly(TradingState.PRE_OPEN, TradingState.CONTINUOUS);
+    }
+
+    @Test
+    void aScheduledOpen_ofAnInstrumentAlreadyInPreOpen_goesStraightToContinuous() {
+        // Where the end-of-day run left it.
+        TestVenue venue = new TestVenue(TradingState.PRE_OPEN, MaxVolumeAuctionStrategy.INSTANCE);
+
+        venue.apply(scheduledOpen(TradingState.CONTINUOUS, AuctionSubPhase.NONE));
+
+        assertThat(venue.state()).isEqualTo(TradingState.CONTINUOUS);
+        assertThat(announcedStates(venue)).containsExactly(TradingState.CONTINUOUS);
+    }
+
+    @Test
+    void aScheduledOpeningUncross_runsTheOpeningAuction_fromClosedOrFromPreOpen() {
+        for (TradingState night : new TradingState[] {TradingState.CLOSED, TradingState.PRE_OPEN}) {
+            TestVenue venue = new TestVenue(TradingState.PRE_OPEN, MaxVolumeAuctionStrategy.INSTANCE);
+            // Orders entered before the open, which cross.
+            venue.apply(order(1L, 0, 105_0000L, 10L));
+            venue.apply(order(2L, 1, 100_0000L, 10L));
+            if (night == TradingState.CLOSED) {
+                venue.processor().stateStore().force(TradingState.CLOSED, AuctionSubPhase.NONE);
+            }
+
+            venue.apply(scheduledOpen(TradingState.OPENING_AUCTION, AuctionSubPhase.UNCROSSING));
+
+            assertThat(venue.state()).as("from %s: the uncross ends in continuous trading", night)
+                    .isEqualTo(TradingState.CONTINUOUS);
+            assertThat(venue.fills(1L)).as("from %s: the opening auction traded", night).isEqualTo(10L);
+            assertThat(venue.fills(2L)).isEqualTo(10L);
+        }
+    }
+
+    @Test
+    void aScheduledOpen_ofAnInstrumentAlreadyTrading_changesNothingAboutIt() {
+        TestVenue venue = new TestVenue(TradingState.CONTINUOUS, MaxVolumeAuctionStrategy.INSTANCE);
+
+        venue.apply(scheduledOpen(TradingState.CONTINUOUS, AuctionSubPhase.NONE));
+
+        assertThat(venue.state()).isEqualTo(TradingState.CONTINUOUS);
+        assertThat(announcedStates(venue)).as("no detour through PRE_OPEN").containsExactly(TradingState.CONTINUOUS);
+    }
+
+    @Test
+    void aScheduledOpeningUncross_afterTheOpen_isRefused_theInstrumentKeepsTrading() {
+        // The default schedule opens at 09:30:00 and has its opening uncross at 09:30:30.
+        TestVenue venue = new TestVenue(TradingState.CONTINUOUS, MaxVolumeAuctionStrategy.INSTANCE);
+
+        venue.apply(scheduledOpen(TradingState.OPENING_AUCTION, AuctionSubPhase.UNCROSSING));
+
+        assertThat(venue.state()).isEqualTo(TradingState.CONTINUOUS);
+        assertThat(venue.engine().isMatchingEnabled()).isTrue();
+        assertThat(announcedStates(venue)).containsExactly(TradingState.CONTINUOUS);
+    }
+
+    // ---- the whole day, and what a snapshot records ----
+
+    @Test
+    void theScheduledDay_fromClosedThroughTheOpenToClosed_usesAllowedTransitionsOnly() {
+        TestVenue venue = new TestVenue(TradingState.CLOSED, MaxVolumeAuctionStrategy.INSTANCE);
+        List<TradingState> states = new ArrayList<>();
+
+        // Two days, the first night spent in CLOSED, the second in PRE_OPEN (after end of day).
+        for (int day = 0; day < 2; day++) {
+            venue.apply(scheduledOpen(TradingState.CONTINUOUS, AuctionSubPhase.NONE));            // open
+            states.add(venue.state());
+            venue.apply(scheduledOpen(TradingState.OPENING_AUCTION, AuctionSubPhase.UNCROSSING)); // 30 s later
+            states.add(venue.state());
+            venue.apply(transition(TradingState.PRE_CLOSE));                                      // pre-close
+            venue.apply(transition(TradingState.CLOSING_AUCTION).displayQuantity(
+                    AuctionSubPhase.COLLECTING.wireValue() + 1L));
+            states.add(venue.state());
+            venue.apply(transition(TradingState.CLOSING_AUCTION).displayQuantity(
+                    AuctionSubPhase.UNCROSSING.wireValue() + 1L));                                // closing uncross
+            states.add(venue.state());
+            venue.apply(transition(TradingState.CLOSED));                                         // post-close end
+            states.add(venue.state());
+            venue.apply(transition(TradingState.PRE_OPEN));                                       // end of day
+            states.add(venue.state());
+        }
+
+        List<TradingState> oneDay = List.of(TradingState.CONTINUOUS, TradingState.CONTINUOUS,
+                TradingState.CLOSING_AUCTION, TradingState.CLOSED, TradingState.CLOSED, TradingState.PRE_OPEN);
+        List<TradingState> twoDays = new ArrayList<>(oneDay);
+        twoDays.addAll(oneDay);
+        assertThat(states).isEqualTo(twoDays);
+    }
+
+    @Test
+    void aSnapshotTakenAfterTheScheduledOpen_recordsTheStateTheInstrumentTradesIn() {
+        TestVenue venue = new TestVenue(TradingState.CLOSED, MaxVolumeAuctionStrategy.INSTANCE);
+        venue.apply(scheduledOpen(TradingState.CONTINUOUS, AuctionSubPhase.NONE));
+        venue.apply(order(1L, 0, 99_0000L, 10L));
+
+        SnapshotBuffer out = SnapshotBuffer.forWriting().reset(true);
+        venue.processor().stateStore().writeSnapshot(out);
+        InstrumentStateStore restored = new InstrumentStateStore(INSTRUMENT, TradingState.CLOSED);
+        byte[] bytes = out.toByteArray();
+        restored.restoreSnapshot(SnapshotBuffer.forReading(bytes, 0, bytes.length));
+
+        assertThat(restored.getState()).isEqualTo(TradingState.CONTINUOUS);
+        assertThat(restored.getSubPhase()).isEqualTo(AuctionSubPhase.NONE);
+    }
+
+    // ---- helpers ----
+
+    private static List<long[]> phaseChanges(final TestVenue venue) {
+        return venue.events.stream().filter(e -> e[0] == EventType.PHASE_CHANGE.wireValue()).toList();
+    }
+
+    private static List<TradingState> announcedStates(final TestVenue venue) {
+        return phaseChanges(venue).stream().map(e -> TradingState.fromWireValue((int) e[2])).toList();
+    }
+
+    private static MutableMatchingCommand transition(final TradingState state) {
+        return new MutableMatchingCommand().commandType(CommandType.STATE_TRANSITION.wireValue())
+                .instrumentId(INSTRUMENT).quantity(state.wireValue())
+                .displayQuantity(AuctionSubPhase.NONE.wireValue() + 1L);
+    }
+
+    /// A transition as the trading scheduler sends it at the open: marked to go through
+    /// `PRE_OPEN` if the instrument is still `CLOSED`.
+    private static MutableMatchingCommand scheduledOpen(final TradingState state, final AuctionSubPhase subPhase) {
+        return transition(state).displayQuantity(subPhase.wireValue() + 1L)
+                .minQuantity(ScheduleReconcile.VIA_PRE_OPEN);
+    }
+
+    private static MutableMatchingCommand order(final long orderId, final int side, final long price,
+            final long qty) {
+        return new MutableMatchingCommand().commandType(CommandType.NEW_ORDER.wireValue()).sessionId(1)
+                .instrumentId(INSTRUMENT).orderId(orderId).side(side).orderType(OrderType.LIMIT.wireValue())
+                .price(price).quantity(qty).accountId((int) orderId).firmId((int) orderId);
+    }
+}

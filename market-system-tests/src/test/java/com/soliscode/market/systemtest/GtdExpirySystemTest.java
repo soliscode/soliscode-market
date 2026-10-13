@@ -11,12 +11,13 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ConfigurableApplicationContext;
 
-import com.soliscode.market.api.AuctionSubPhase;
 import com.soliscode.market.api.TradingState;
 import com.soliscode.market.app.config.TradingScheduler;
+import com.soliscode.market.matching.MatchingInstruments;
 import com.soliscode.market.session.GtdExpiryMonitor;
 import com.soliscode.market.session.SessionTradingStateCache;
 import com.soliscode.market.test.TopologyASystemTest;
+import com.soliscode.market.test.TradingStateRestore;
 import com.soliscode.market.test.fix.ArtioFixTestClient;
 import com.soliscode.market.test.fix.FixTags;
 import com.soliscode.market.test.fix.FixView;
@@ -49,16 +50,16 @@ class GtdExpirySystemTest extends TopologyASystemTest {
     private TradingScheduler scheduler;
 
     @Autowired
+    private MatchingInstruments matching;
+
+    @Autowired
     private SessionTradingStateCache tradingStates;
 
     @AfterEach
     void putTheClockAndTheMarketBack() {
         VenueTestClock.reset(venue);
         for (int instrument : new int[] {AAPL, MSFT}) {
-            if (tradingStates.getState(instrument) != TradingState.CONTINUOUS) {
-                scheduler.transition(instrument, TradingState.HALTED, AuctionSubPhase.NONE);
-                scheduler.transition(instrument, TradingState.CONTINUOUS, AuctionSubPhase.NONE);
-            }
+            TradingStateRestore.toContinuous(scheduler, matching, instrument);
         }
     }
 
@@ -91,7 +92,10 @@ class GtdExpirySystemTest extends TopologyASystemTest {
                 .noneMatch(m -> m.isSetField(FixTags.CL_ORD_ID) && tomorrow.equals(m.getString(FixTags.CL_ORD_ID))
                         && m.isSetField(FixTags.EXEC_TYPE) && m.getChar(FixTags.EXEC_TYPE) != '0');
 
-        // Tomorrow's close, hours before that order's own expiry at midnight.
+        // Tomorrow: the open (a day's close closes an instrument that opened), then the close,
+        // hours before that order's own expiry at midnight.
+        VenueTestClock.setTime(Instant.parse("2026-01-06T09:29:59.500Z"), venue);
+        awaitMatchingState(AAPL, TradingState.CONTINUOUS);
         VenueTestClock.setTime(Instant.parse("2026-01-06T16:29:59.500Z"), venue);
 
         assertThat(artioOrderEntryClient.awaitExecReportWithType(tomorrow, 'C', TIMEOUT)
@@ -167,6 +171,16 @@ class GtdExpirySystemTest extends TopologyASystemTest {
         assertThat(artioOrderEntryClient.capturedMessages())
                 .as("no expiry report for an order that was already cancelled")
                 .noneMatch(m -> m.isSetField(FixTags.EXEC_TYPE) && m.getChar(FixTags.EXEC_TYPE) == 'C');
+    }
+
+    /// Waits for the matching layer's own state.
+    private void awaitMatchingState(final int instrument, final TradingState state) {
+        long deadline = System.nanoTime() + TIMEOUT.toNanos();
+        while (matching.tradingState(instrument) != state) {
+            assertThat(System.nanoTime()).as("the matching layer holds %s for instrument %d (now %s)", state,
+                    instrument, matching.tradingState(instrument)).isLessThan(deadline);
+            LockSupport.parkNanos(10_000_000L);
+        }
     }
 
     private void awaitRegistered(final int count) {
