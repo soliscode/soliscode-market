@@ -464,6 +464,27 @@ public interface EodWatermark {
 
 ---
 
+### The settlement event source, as implemented (T-0246)
+
+The two `EodEventSource` implementations designed below (`ChronicleQueueEodEventSource`, `AuditStoreEodEventSource`, both in `market-eod`) were not built. Neither could have yielded a `FillEvent`: a matching event carries an order id and no account, instrument or side, and the audit trail's trade records are written without instrument and side. The join is only possible in the session layer, which holds the order contexts. What is built lives in `market-app` (`com.soliscode.market.app.config`), which keeps `market-eod` free of `market-session`, `market-matching` and `market-transport` (AC-EOD-21):
+
+| Class | Role |
+|-------|------|
+| `SettlementEventSource` | The `EodEventSource`. Turns settlement records into `FillEvent`, `BustEvent` and `CorrectionEvent`, one for each side of a trade. A fill's `seqNo` is its trade's fill id, and a bust or correction names that id as `fillSeqNo`, also after a correction has given the trade another id in the matching layer (`AdminCommandProcessor.correctedFillId`). A fill's execution date comes from `TradeDates`. One instance for the end-of-day settlement and one for the continuous job. |
+| `SettlementRecords` / `SettlementRecordReader` | Where the records come from, and a forward reader over them: kind, order, fill id, account, instrument, side, price, quantity, position. |
+| `SettlementEventLog` | With persistence (`market.persistence.enabled` and an event log path): reads the matching event log with its own Chronicle tailer and joins each execution with `OrderContextStore`. A record's position is its index in the log. An execution whose order has no context is left out, with a warning that counts them. |
+| `InProcessSettlementCapture` | Without persistence: registered with `ArtioOutboundEventPoller.setExecutionListener`, it keeps each fill, bust and correction with its order's context in a growing `long[]` (64 bytes a record, kept until the process stops). A record's position is its ordinal. |
+
+In `market-eod`:
+
+- `EodWatermark` is now the record of the settlement cuts: `committed()` (cut position by business date) and `positionBefore(date)`. `FileEodWatermark` is used where persistence is enabled, `InMemoryEodWatermark` otherwise. `FileEodWatermark` caches nothing, and a cut that cannot be written is an error.
+- `EodProcessor.run(cutSeqNo, businessDate)` reads from `positionBefore(businessDate)` to the date's cut, or to the end of the source when the date has none (`cutSeqNo` 0: there is no `EOD_CUT` marker, #247), commits the cut, then writes the file. A file that cannot be written is an `UncheckedIOException`, which `EndOfDayRun` reports as `FAILED`. Busts and corrections are applied only for fills counted in the same run.
+- `TradeDates` maps a position to the business date whose cut closed it out.
+- `SettlementPositionAccumulator.buildRecords` orders the records and takes the settlement date and symbol for each instrument.
+- `ContinuousSettlementJob` includes a fill on the day it matures only, applies corrections, and ignores a bust or correction of a fill that does not mature that day.
+
+Positions in `EodEventSource`: `seekTo(p)` starts after `p`, `hasNext(max)` is true while another event lies at or before `max`, `currentPosition()` is the position of the last event returned.
+
 ### ChronicleQueueEodEventSource (`com.soliscode.market.eod`)
 
 **Purpose:** `EodEventSource` implementation that tails a Chronicle Queue event log directly. Used in Topology B/C when the EOD process has direct access to the matching-layer event log directory.

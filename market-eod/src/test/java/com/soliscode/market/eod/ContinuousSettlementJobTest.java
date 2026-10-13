@@ -14,6 +14,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import com.soliscode.market.api.BustEvent;
+import com.soliscode.market.api.CorrectionEvent;
 import com.soliscode.market.api.EodCutEvent;
 import com.soliscode.market.api.EodEventSource;
 import com.soliscode.market.api.FillEvent;
@@ -160,6 +161,40 @@ class ContinuousSettlementJobTest {
 
         // Should not throw — IOException is caught internally
         brokenJob.run(TODAY);
+    }
+
+    @Test
+    void should_notIncludeFill_whenItMaturedOnAnEarlierDay() throws IOException {
+        // Wednesday 2025-03-05 + 2 business days = Friday 2025-03-07: matured before TODAY (Monday).
+        eventSource.events.add(new FillEvent(1L, 100L, 1, 42, 0, 10000L, 111L, 20250305L));
+        // Thursday 2025-03-06 + 2 = Monday 2025-03-10: matures TODAY.
+        eventSource.events.add(new FillEvent(2L, 101L, 1, 42, 0, 10000L, 222L, 20250306L));
+        job(Map.of(42, 2)).run(TODAY);
+
+        String content = Files.readString(tempDir.resolve("continuous-settlement-" + TODAY + ".csv"));
+        assertThat(content).contains(",222,0,222,222,1,").doesNotContain("111").doesNotContain("333");
+    }
+
+    @Test
+    void should_ignoreBustAndCorrection_ofAFillThatDoesNotMatureToday() throws IOException {
+        eventSource.events.add(new FillEvent(1L, 100L, 1, 42, 0, 10000L, 111L, 20250305L));
+        eventSource.events.add(new FillEvent(2L, 101L, 1, 42, 0, 10000L, 222L, 20250306L));
+        eventSource.events.add(new BustEvent(3L, 1L, 1, 42, 0, 10000L, 111L));
+        eventSource.events.add(new CorrectionEvent(4L, 1L, 1, 42, 0, 10000L, 111L, 10000L, 5L));
+        job(Map.of(42, 2)).run(TODAY);
+
+        String content = Files.readString(tempDir.resolve("continuous-settlement-" + TODAY + ".csv"));
+        assertThat(content).contains(",222,0,222,222,1,");
+    }
+
+    @Test
+    void should_applyCorrection_ofAFillThatMaturesToday() throws IOException {
+        eventSource.events.add(new FillEvent(2L, 101L, 1, 42, 0, 10000L, 222L, 20250306L));
+        eventSource.events.add(new CorrectionEvent(4L, 2L, 1, 42, 0, 10000L, 222L, 10000L, 200L));
+        job(Map.of(42, 2)).run(TODAY);
+
+        String content = Files.readString(tempDir.resolve("continuous-settlement-" + TODAY + ".csv"));
+        assertThat(content).contains(",200,0,200,200,1,");
     }
 
     static class ListEventSource implements EodEventSource {

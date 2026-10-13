@@ -1,11 +1,16 @@
 package com.soliscode.market.eod;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
+import java.util.NavigableMap;
+import java.util.TreeMap;
+import java.util.stream.Stream;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -16,10 +21,13 @@ import org.slf4j.LoggerFactory;
 /// Written atomically using temp-then-rename, co-located with the settlement
 /// output directory.
 ///
-/// Thread safety: single-threaded access by EodProcessor.
+/// Nothing is cached: every call reads the directory, so the files are the only state.
+///
+/// Thread safety: thread-safe.
 public class FileEodWatermark implements EodWatermark {
 
     private static final Logger log = LoggerFactory.getLogger(FileEodWatermark.class);
+    private static final String PREFIX = "watermark_";
 
     private final Path outputDir;
     private final int shardId;
@@ -34,7 +42,7 @@ public class FileEodWatermark implements EodWatermark {
     }
 
     @Override
-    public long lastCommittedPosition(final LocalDate businessDate) {
+    public synchronized long lastCommittedPosition(final LocalDate businessDate) {
         Path watermarkFile = watermarkPath(businessDate);
         if (!Files.exists(watermarkFile)) {
             return -1L;
@@ -48,20 +56,70 @@ public class FileEodWatermark implements EodWatermark {
         }
     }
 
+    /// {@inheritDoc}
+    ///
+    /// @throws UncheckedIOException if the cut cannot be written: the run must not go on to
+    ///         write a settlement file whose cut is not on record
     @Override
-    public void writeAtomic(final LocalDate businessDate, final long position) {
+    public synchronized void writeAtomic(final LocalDate businessDate, final long position) {
         Path watermarkFile = watermarkPath(businessDate);
-        Path tempFile = outputDir.resolve("watermark_" + businessDate + "_" + shardId + ".tmp");
         try {
-            Files.writeString(tempFile, Long.toString(position), StandardCharsets.UTF_8);
-            Files.move(tempFile, watermarkFile, StandardCopyOption.ATOMIC_MOVE,
-                       StandardCopyOption.REPLACE_EXISTING);
+            Files.createDirectories(outputDir);
+            // A name of its own: another process that writes to the same directory does not share it.
+            Path tempFile = Files.createTempFile(outputDir, PREFIX + businessDate + "_" + shardId + "_", ".tmp");
+            try {
+                Files.writeString(tempFile, Long.toString(position), StandardCharsets.UTF_8);
+                Files.move(tempFile, watermarkFile, StandardCopyOption.ATOMIC_MOVE,
+                           StandardCopyOption.REPLACE_EXISTING);
+            } finally {
+                Files.deleteIfExists(tempFile);
+            }
         } catch (IOException e) {
-            log.error("Failed to write EOD watermark for date {}: {}", businessDate, e.getMessage());
+            throw new UncheckedIOException("Failed to write EOD watermark for date " + businessDate, e);
+        }
+    }
+
+    @Override
+    public synchronized NavigableMap<LocalDate, Long> committed() {
+        NavigableMap<LocalDate, Long> cuts = new TreeMap<>();
+        if (!Files.isDirectory(outputDir)) {
+            return cuts;
+        }
+        String suffix = "_" + shardId + ".txt";
+        try (Stream<Path> files = Files.list(outputDir)) {
+            files.forEach(file -> {
+                String name = file.getFileName().toString();
+                if (!name.startsWith(PREFIX) || !name.endsWith(suffix)) {
+                    return;
+                }
+                try {
+                    LocalDate date = LocalDate.parse(name.substring(PREFIX.length(), name.length() - suffix.length()));
+                    long position = lastCommittedPosition(date);
+                    if (position >= 0) {
+                        cuts.put(date, position);
+                    }
+                } catch (DateTimeParseException e) {
+                    log.debug("Not an EOD watermark file: {}", file);
+                }
+            });
+        } catch (IOException e) {
+            throw new UncheckedIOException("Failed to list EOD watermarks in " + outputDir, e);
+        }
+        return cuts;
+    }
+
+    /// Deletes every cut of this shard. For the reset between system tests.
+    public synchronized void clear() {
+        for (LocalDate date : committed().keySet()) {
+            try {
+                Files.deleteIfExists(watermarkPath(date));
+            } catch (IOException e) {
+                throw new UncheckedIOException("Failed to delete EOD watermark for date " + date, e);
+            }
         }
     }
 
     private Path watermarkPath(final LocalDate businessDate) {
-        return outputDir.resolve("watermark_" + businessDate + "_" + shardId + ".txt");
+        return outputDir.resolve(PREFIX + businessDate + "_" + shardId + ".txt");
     }
 }

@@ -407,7 +407,7 @@ public final class AdminCommandProcessor {
         fillIndex.remove(fillId);
 
         // Record corrected fill with a derived fillId
-        long correctedFillId = fillId ^ 0x8000_0000_0000_0000L;
+        long correctedFillId = correctedFillId(fillId);
         if (fillEntryPool != null) {
             // Reuse the entry for the corrected fill
             entry.fillId(correctedFillId);
@@ -424,6 +424,15 @@ public final class AdminCommandProcessor {
         // Emit BustCorrect event for sell-side order
         emitBustCorrectionEvent(sellOrderId, correctedPrice, correctedQty,
                                 fillId, ExecType.BUST_CORRECT.wireValue());
+    }
+
+    /// The id a fill is known by once it has been corrected: a later bust or correction of the
+    /// corrected fill names this id. The correction's own events carry the id before it.
+    ///
+    /// @param fillId the fill's id before the correction
+    /// @return its id after
+    public static long correctedFillId(final long fillId) {
+        return fillId ^ 0x8000_0000_0000_0000L;
     }
 
     private void emitBustCorrectionEvent(final long orderId, final long fillPrice, final long fillQty,

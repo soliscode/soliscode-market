@@ -26,3 +26,21 @@ market:
         close: "13:00"
       - date: 2026-01-15
         open: "11:00"
+  # T-0246 — per-instrument settlement lag: a nested record of a record with several constructors.
+  instruments:
+    - id: 1
+      symbol: LAG0
+      tick-size: 1
+      shard: 0
+      eod:
+        settlement-lag-days: 0
+    - id: 2
+      symbol: LAG1
+      tick-size: 1
+      shard: 0
+      eod:
+        settlement-lag-days: 1
+    - id: 3
+      symbol: NOLAG
+      tick-size: 1
+      shard: 0

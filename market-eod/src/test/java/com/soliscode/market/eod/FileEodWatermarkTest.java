@@ -82,4 +82,44 @@ class FileEodWatermarkTest {
         FileEodWatermark wm2 = new FileEodWatermark(tempDir, 0);
         assertThat(wm2.lastCommittedPosition(DATE)).isEqualTo(42L);
     }
+
+    @Test
+    void committed_listsEveryCutOfTheShard_andPositionBeforeIsTheLatestEarlierOne(final @TempDir Path dir) {
+        FileEodWatermark cuts = new FileEodWatermark(dir, 0);
+        new FileEodWatermark(dir, 1).writeAtomic(LocalDate.of(2026, 1, 5), 999L);
+        cuts.writeAtomic(LocalDate.of(2026, 1, 5), 10L);
+        cuts.writeAtomic(LocalDate.of(2026, 1, 7), 25L);
+
+        // A second instance reads the same files: nothing is held in memory.
+        FileEodWatermark reopened = new FileEodWatermark(dir, 0);
+        assertThat(reopened.committed()).containsExactly(
+                java.util.Map.entry(LocalDate.of(2026, 1, 5), 10L),
+                java.util.Map.entry(LocalDate.of(2026, 1, 7), 25L));
+        assertThat(reopened.positionBefore(LocalDate.of(2026, 1, 5))).isZero();
+        assertThat(reopened.positionBefore(LocalDate.of(2026, 1, 6))).isEqualTo(10L);
+        assertThat(reopened.positionBefore(LocalDate.of(2026, 1, 7))).isEqualTo(10L);
+        assertThat(reopened.positionBefore(LocalDate.of(2026, 1, 8))).isEqualTo(25L);
+    }
+
+    @Test
+    void clear_deletesTheCutsOfItsShardOnly(final @TempDir Path dir) {
+        FileEodWatermark cuts = new FileEodWatermark(dir, 0);
+        FileEodWatermark other = new FileEodWatermark(dir, 1);
+        cuts.writeAtomic(LocalDate.of(2026, 1, 5), 10L);
+        other.writeAtomic(LocalDate.of(2026, 1, 5), 20L);
+
+        cuts.clear();
+
+        assertThat(cuts.committed()).isEmpty();
+        assertThat(other.lastCommittedPosition(LocalDate.of(2026, 1, 5))).isEqualTo(20L);
+    }
+
+    @Test
+    void aCutThatCannotBeWritten_isAnError(final @TempDir Path dir) throws java.io.IOException {
+        Path notADirectory = java.nio.file.Files.writeString(dir.resolve("file"), "x");
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                () -> new FileEodWatermark(notADirectory, 0).writeAtomic(LocalDate.of(2026, 1, 5), 1L))
+                .isInstanceOf(java.io.UncheckedIOException.class);
+    }
 }

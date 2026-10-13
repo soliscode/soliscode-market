@@ -1,5 +1,7 @@
 package com.soliscode.market.systemtest;
 
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
@@ -9,6 +11,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.LockSupport;
 
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -76,6 +79,12 @@ class EndOfDayTriggerSystemTest extends TopologyASystemTest {
     @Value("${market.eod.output-dir}")
     private String settlementDir;
 
+    /// A settlement file is written once: the one an earlier test or run left would be kept.
+    @BeforeEach
+    void noSettlementFileOfAnEarlierRun() throws IOException {
+        Files.deleteIfExists(Path.of(settlementDir).resolve("settlement-" + TODAY + ".csv"));
+    }
+
     @AfterEach
     void putTheClockAndTheMarketBack() {
         VenueTestClock.reset(venue);
@@ -85,7 +94,7 @@ class EndOfDayTriggerSystemTest extends TopologyASystemTest {
     }
 
     @Test
-    void whenTheTradingDayEnds_dayOrdersAreCancelled_theDayIsSettledAndReset_andOtherOrdersStay() {
+    void whenTheTradingDayEnds_dayOrdersAreCancelled_theDayIsSettledAndReset_andOtherOrdersStay() throws IOException {
         ArtioFixTestClient seller = additionalArtioOrderEntryClient("ARTIOCLIENT2");
         // A trade, so that there is daily volume to reset.
         String bought = id();
@@ -115,7 +124,10 @@ class EndOfDayTriggerSystemTest extends TopologyASystemTest {
         assertThat(result.outcome()).isEqualTo(EndOfDayRun.Outcome.COMPLETED);
         assertThat(result.businessDate()).isEqualTo(TODAY);
         assertThat(totalDailyVolume()).as("the daily volume counters are reset").isZero();
-        assertThat(Path.of(settlementDir).resolve("settlement-" + TODAY + ".csv")).as("the day is settled").exists();
+        // T-0246: the day's trade is in its settlement file. Neither order named an account, so both
+        // sides are account 0's: bought 5, sold 5, two fills, settling two trading days later.
+        assertThat(Files.readAllLines(Path.of(settlementDir).resolve("settlement-" + TODAY + ".csv")))
+                .as("the day is settled").last().isEqualTo("2026-01-05,0,1,AAPL,5,5,0,10,2,2026-01-07");
         awaitState(AAPL, TradingState.PRE_OPEN);
         assertThat(timedTasks.all()).as("the run reports what it did")
                 .anyMatch(task -> task.name().equals("end-of-day/run/SCHEDULE/last-completed-" + TODAY)

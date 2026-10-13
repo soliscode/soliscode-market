@@ -2,6 +2,7 @@ package com.soliscode.market.app.config;
 
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.List;
 
@@ -19,7 +20,8 @@ import com.soliscode.market.eod.EodController;
 /// Enables Spring `@Scheduled` support and hosts cron-triggered jobs:
 ///
 ///
-///   - Continuous settlement scan — runs every minute when EOD is configured.
+///   - Continuous settlement scan — runs every minute where continuous settlement is enabled
+///     (`market.eod.continuous-settlement-enabled`).
 ///   - EOD admin-cut — runs at the configured cut time when EOD is configured.
 ///
 ///
@@ -39,6 +41,10 @@ public class SchedulingConfiguration {
     @Autowired
     private VenueClock venueClock;
 
+    /// T-0246: in the venue's zone.
+    @Autowired(required = false)
+    private TradingSessions tradingSessions;
+
     private volatile @Nullable LastRun settlementScan;
     private volatile @Nullable LastRun eodCheck;
 
@@ -52,7 +58,8 @@ public class SchedulingConfiguration {
         String outcome = "no settlement job in this process";
         try {
             if (continuousSettlementJob != null) {
-                LocalDate businessDate = LocalDate.ofInstant(venueClock.instant(), ZoneOffset.UTC);
+                ZoneId zone = tradingSessions != null ? tradingSessions.zone() : ZoneOffset.UTC;
+                LocalDate businessDate = LocalDate.ofInstant(venueClock.instant(), zone);
                 continuousSettlementJob.run(businessDate);
                 outcome = "scanned for " + businessDate;
             }

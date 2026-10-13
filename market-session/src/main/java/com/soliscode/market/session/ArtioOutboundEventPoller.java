@@ -2,6 +2,7 @@ package com.soliscode.market.session;
 
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.IntConsumer;
 
@@ -87,6 +88,7 @@ public final class ArtioOutboundEventPoller implements Runnable {
     /// T-0230: see [#setGtdExpiryMonitor].
     private volatile @Nullable GtdExpiryMonitor gtdExpiryMonitor;
     private volatile @Nullable IntConsumer instrumentClosedListener;
+    private volatile @Nullable Consumer<MatchingEvent> executionListener;
     private final ExpiredView expiredView = new ExpiredView();
     /// Reusable cancel-reject view (T-0219); owned by the poll thread.
     private final MutableOeCancelRejectView cancelRejectView = new MutableOeCancelRejectView();
@@ -272,6 +274,13 @@ public final class ArtioOutboundEventPoller implements Runnable {
                 && ctx.pendingRequest() == null && gtd.isExpiring(event.orderId())
                 ? expiredView.of(event) : event;
 
+        // T-0246: before the report goes out, so that a fill a participant has been told of is
+        // one the listener has been given.
+        final Consumer<MatchingEvent> executions = executionListener;
+        if (executions != null) {
+            executions.accept(event);
+        }
+
         if (session != null) {
             if (execReportBuilder.fill(reported, ctx, 0, reportView)) {
                 // T-0152: all sends serialize through SessionOutboundWriter (inside the sender).
@@ -305,6 +314,16 @@ public final class ArtioOutboundEventPoller implements Runnable {
             gtd.onEvent(event, ctx);
         }
         fireDownstream(reported);
+    }
+
+    /// T-0246: sets a listener given, on this poller's thread, every event of an order this
+    /// session layer has a context for (fills, busts and corrections among them), before the event
+    /// is reported to the order's session. The event is only valid during the call, and the
+    /// listener must not block.
+    ///
+    /// @param listener the listener, or `null` for none
+    public void setExecutionListener(final @Nullable Consumer<MatchingEvent> listener) {
+        this.executionListener = listener;
     }
 
     /// T-0238: sets a listener told, on this poller's thread, each time an instrument is reported

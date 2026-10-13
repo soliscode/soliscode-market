@@ -76,7 +76,8 @@ import org.junit.platform.suite.api.Suite;
         VenueClockSystemTest.class,
         GtdExpirySystemTest.class,
         TradingCalendarSystemTest.class,
-        EndOfDayTriggerSystemTest.class
+        EndOfDayTriggerSystemTest.class,
+        SettlementSystemTest.class
 })
 public class ForkGroup3Suite {
 

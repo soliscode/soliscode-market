@@ -40,7 +40,8 @@ class PropertiesBindingTest {
             SessionsProperties.class,
             SessionStoreProperties.class,
             PreTradeProperties.class,
-            TradingCalendarProperties.class
+            TradingCalendarProperties.class,
+            InstrumentsProperties.class
     })
     static class TestConfig { }
 
@@ -52,6 +53,22 @@ class PropertiesBindingTest {
         return new SpringApplicationBuilder(TestConfig.class)
                 .web(WebApplicationType.NONE)
                 .run(args.toArray(new String[0]));
+    }
+
+    /// T-0246: `market.instruments[*].eod.settlement-lag-days` binds as a nested record of a
+    /// record with several constructors, beside a command-line value on the same root; an
+    /// instrument that sets none settles T+2.
+    @Test
+    void instrumentSettlementLag_bindsFromYaml_andDefaultsToTwoDays() {
+        try (ConfigurableApplicationContext ctx = boot("--market.matching.thread-count=7")) {
+            List<InstrumentsProperties.InstrumentConfig> instruments =
+                    ctx.getBean(InstrumentsProperties.class).instruments();
+
+            assertThat(instruments).extracting(InstrumentsProperties.InstrumentConfig::symbol)
+                    .containsExactly("LAG0", "LAG1", "NOLAG");
+            assertThat(instruments).extracting(InstrumentsProperties.InstrumentConfig::settlementLagDays)
+                    .containsExactly(0, 1, 2);
+        }
     }
 
     /// T-0240: `market.trading-calendar.*` binds from YAML (lists and a list of nested records),

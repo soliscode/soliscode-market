@@ -38,6 +38,7 @@ public record InstrumentsProperties(
     ///        `InstrumentGroup.DEFAULT_GROUP_ID`
     /// @param schedule Feature 035 per-instrument trading schedule;
     ///        null = inherit `Schedule.equityDefaults()`
+    /// @param eod Feature 029 per-instrument settlement settings; null = the defaults
     public record InstrumentConfig(
             int id,
             String symbol,
@@ -53,8 +54,12 @@ public record InstrumentsProperties(
             @Nullable String tradingMode,
             @Nullable RfqInstrumentConfig rfq,
             @Nullable String groupId,
-            @Nullable Schedule schedule
+            @Nullable Schedule schedule,
+            @Nullable EodInstrument eod
     ) {
+        /// The settlement lag of an instrument that configures none (T+2).
+        public static final int DEFAULT_SETTLEMENT_LAG_DAYS = 2;
+
         /// Canonical constructor — `@ConstructorBinding` is required
         /// because the record declares additional convenience
         /// constructors; without it Spring's record binding silently
@@ -97,7 +102,67 @@ public record InstrumentsProperties(
                                 final @Nullable String groupIdArg) {
             this(idArg, symbolArg, tickSizeArg, minPriceArg, maxPriceArg, minQtyArg, maxQtyArg,
                     lotSizeArg, priceBandArg, minDisplayQtyArg, shardArg, tradingModeArg,
-                    rfqArg, groupIdArg, null);
+                    rfqArg, groupIdArg, null, null);
+        }
+
+        /// Pre-T-0246 convenience constructor preserving the 15-arg shape (no `eod`).
+        ///
+        /// @param idArg            instrument id
+        /// @param symbolArg        instrument symbol
+        /// @param tickSizeArg      tick size
+        /// @param minPriceArg      minimum price, or null for no limit
+        /// @param maxPriceArg      maximum price, or null for no limit
+        /// @param minQtyArg        minimum order quantity, or null
+        /// @param maxQtyArg        maximum order quantity, or null
+        /// @param lotSizeArg       lot size, or null
+        /// @param priceBandArg     price-band settings, or null
+        /// @param minDisplayQtyArg minimum display quantity, or null
+        /// @param shardArg         matching shard assignment
+        /// @param tradingModeArg   trading mode, or null
+        /// @param rfqArg           RFQ configuration, or null
+        /// @param groupIdArg       instrument-group id, or null
+        /// @param scheduleArg      trading schedule, or null
+        public InstrumentConfig(final int idArg,
+                                final String symbolArg,
+                                final int tickSizeArg,
+                                final @Nullable Long minPriceArg,
+                                final @Nullable Long maxPriceArg,
+                                final @Nullable Long minQtyArg,
+                                final @Nullable Long maxQtyArg,
+                                final @Nullable Integer lotSizeArg,
+                                final @Nullable PriceBandInstrument priceBandArg,
+                                final @Nullable Integer minDisplayQtyArg,
+                                final int shardArg,
+                                final @Nullable String tradingModeArg,
+                                final @Nullable RfqInstrumentConfig rfqArg,
+                                final @Nullable String groupIdArg,
+                                final @Nullable Schedule scheduleArg) {
+            this(idArg, symbolArg, tickSizeArg, minPriceArg, maxPriceArg, minQtyArg, maxQtyArg,
+                    lotSizeArg, priceBandArg, minDisplayQtyArg, shardArg, tradingModeArg,
+                    rfqArg, groupIdArg, scheduleArg, null);
+        }
+
+        /// The instrument's settlement lag (Feature 029 Rule EOD-12): the number of business
+        /// days from a trade's date to its settlement date.
+        ///
+        /// @return `eod.settlement-lag-days`, or 2 (T+2) when it is not set
+        /// @throws IllegalStateException if it is negative
+        public int settlementLagDays() {
+            Integer lag = eod == null ? null : eod.settlementLagDays();
+            if (lag == null) {
+                return DEFAULT_SETTLEMENT_LAG_DAYS;
+            }
+            if (lag < 0) {
+                throw new IllegalStateException("market.instruments[" + symbol + "].eod.settlement-lag-days: "
+                        + lag + " is negative");
+            }
+            return lag;
+        }
+
+        /// Per-instrument settlement settings (Feature 029).
+        ///
+        /// @param settlementLagDays business days from trade date to settlement date; null = 2
+        public record EodInstrument(@Nullable Integer settlementLagDays) {
         }
 
         /// Returns the resolved per-instrument schedule, falling back

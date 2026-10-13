@@ -126,6 +126,21 @@ class ArtioOutboundEventPollerGtdExpiryTest {
         assertThat(reportedExecTypes).containsExactly(ExecType.NEW.wireValue());
     }
 
+    /// T-0246: the execution listener (the settlement capture) is given an order's event before
+    /// the event is reported to the order's session, and is not given an event of an order this
+    /// session layer has no context for.
+    @Test
+    void theExecutionListener_isGivenAnOrdersEvent_beforeItIsReported() {
+        List<String> seen = new ArrayList<>();
+        poller.setExecutionListener(event -> seen.add(event.execType() + " before " + reportedExecTypes.size()));
+
+        poller.route(event(ExecType.FILL.wireValue(), 0L, 100L));
+        poller.route(event(ORDER_ID + 99, ExecType.FILL.wireValue(), 0L, 100L));
+
+        assertThat(seen).containsExactly(ExecType.FILL.wireValue() + " before 0");
+        assertThat(reportedExecTypes).containsExactly(ExecType.FILL.wireValue());
+    }
+
     /// T-0242 (F-004 Rule TIF-2): the instrument's `PHASE_CHANGE` to `CLOSED` is what expires its
     /// orders due before the next open, here in the session layer.
     @Test

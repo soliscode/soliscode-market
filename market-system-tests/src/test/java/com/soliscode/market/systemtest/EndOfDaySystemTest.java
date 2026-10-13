@@ -34,12 +34,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// invokes `EodController.runAdminCut(LocalDate)`, and asserts that the
 /// settlement file is written to the configured output directory.
 ///
-/// The downstream wiring (real `EodEventSource`, day-order cancellation,
-/// `DailyVolumeStore` reset, `ClosingPriceStore` writes from EOD) is
-/// not yet present — see the Phase 6.2 deferral note in `progress.md`. The
-/// remaining EOD scenarios named in the test plan
-/// (`eodCut_dayOrdersCancelled_gtcSurvive`, `closingPriceStoreUpdated`,
-/// `dailyVolumeStoreReset_atResetTime`) are deferred until that wiring lands.
+/// The end-of-day run itself (Day orders cancelled, the daily volume reset, its triggers) is
+/// `EndOfDayTriggerSystemTest`'s subject, and what the settlement file holds is
+/// `SettlementSystemTest`'s.
 ///
 /// T-0131 wave-4 migration — Artio-native; admin commands keep their
 /// in-process routing via `AdminCommandRouter`.
@@ -59,9 +56,10 @@ class EndOfDaySystemTest extends TopologyASystemTest {
     void cleanOutputDir() throws IOException {
         outputDir = Paths.get("/tmp/market-eod-test");
         Files.createDirectories(outputDir);
-        // Remove any pre-existing settlement / watermark / corrections files so the test is repeatable.
+        // Only this class's own files, the ones dated 2026-04-09 and 2026-04-10: the directory is
+        // shared with venues in other forks, whose settlement cuts and files must be left alone.
         try (Stream<Path> entries = Files.list(outputDir)) {
-            entries.forEach(p -> {
+            entries.filter(p -> p.getFileName().toString().contains("2026-04-")).forEach(p -> {
                 try {
                     Files.deleteIfExists(p);
                 } catch (IOException ignored) {
@@ -72,11 +70,9 @@ class EndOfDaySystemTest extends TopologyASystemTest {
     }
 
     /// AC-EOD-3: invoking `runAdminCut` produces a settlement file at the
-    /// configured output directory under an atomic rename. The Topology A
-    /// `EodEventSource` is a no-op stub, so the file written is empty
-    /// (zero settlement records); the assertion proves that the in-process
-    /// pipeline reaches `Files.move(... ATOMIC_MOVE)` and that the temp
-    /// file is gone afterwards.
+    /// configured output directory under an atomic rename: the temp file is
+    /// gone afterwards. (What the file holds is `SettlementSystemTest`'s
+    /// subject.)
     @Test
     void settlementFileWritten_atomicRename() throws IOException {
         LocalDate businessDate = LocalDate.of(2026, 4, 9);

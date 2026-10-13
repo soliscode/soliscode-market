@@ -1,26 +1,37 @@
 package com.soliscode.market.eod;
 
 import java.time.LocalDate;
-import java.util.HashMap;
-import java.util.Map;
+import java.util.NavigableMap;
+import java.util.TreeMap;
 
-/// In-memory EodWatermark implementation for tests.
+/// In-memory EodWatermark, for a venue without persistence and for tests: the cuts are lost when
+/// the process stops, as that venue's orders and fills are.
 ///
-/// Not suitable for production use -- state is lost on JVM restart.
+/// Thread safety: thread-safe.
 public class InMemoryEodWatermark implements EodWatermark {
 
-    private final Map<LocalDate, Long> positions = new HashMap<>();
+    private final NavigableMap<LocalDate, Long> positions = new TreeMap<>();
 
     /// Creates an empty in-memory watermark store.
     public InMemoryEodWatermark() {}
 
     @Override
-    public long lastCommittedPosition(final LocalDate businessDate) {
+    public synchronized long lastCommittedPosition(final LocalDate businessDate) {
         return positions.getOrDefault(businessDate, -1L);
     }
 
     @Override
-    public void writeAtomic(final LocalDate businessDate, final long position) {
+    public synchronized void writeAtomic(final LocalDate businessDate, final long position) {
         positions.put(businessDate, position);
+    }
+
+    @Override
+    public synchronized NavigableMap<LocalDate, Long> committed() {
+        return new TreeMap<>(positions);
+    }
+
+    /// Forgets every cut. For the reset between system tests.
+    public synchronized void clear() {
+        positions.clear();
     }
 }

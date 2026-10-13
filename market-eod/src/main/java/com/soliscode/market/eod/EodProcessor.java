@@ -2,12 +2,17 @@ package com.soliscode.market.eod;
 
 import java.io.IOException;
 import java.io.OutputStream;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.time.LocalDate;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
+import java.util.function.IntFunction;
+import java.util.function.IntUnaryOperator;
 
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -20,13 +25,26 @@ import com.soliscode.market.api.EodEventSource;
 import com.soliscode.market.api.FillEvent;
 import com.soliscode.market.api.RealTime;
 
-/// Tails the event log from the start of the business day (or from the EodWatermark
-/// position if a watermark exists and the settlement file is absent), accumulates
-/// fill/bust/correction events up to the EOD_CUT sequence number, and writes
-/// the settlement file atomically.
+/// Reads a business date's events from the settlement event source, accumulates its fills,
+/// busts and corrections, and writes the settlement file atomically.
 ///
-/// Thread safety: single-threaded; called from EodController on the EOD controller thread.
+/// **Which events are a date's** (T-0246). They start after the cut of the date before it and
+/// end at its own cut ([EodWatermark]). A date with no cut yet is read to the end of the source
+/// (or to the `EOD_CUT` position, when the caller has one), and the position reached is committed
+/// as its cut before the file is written. A run that is interrupted after that and started again
+/// therefore reads the same events and writes the same file, whatever has traded since.
+///
+/// A bust or a correction counts only against a fill of the same date: one for a fill settled
+/// on an earlier date is not taken out of this date's positions (Rule EOD-9 covers it).
+///
+/// **Settlement date.** Each record's settlement date is its instrument's lag, in business days
+/// of the venue's calendar, after the business date.
+///
+/// Thread safety: [#run] is serialised.
 public class EodProcessor {
+
+    /// The settlement lag of an instrument that configures none (T+2).
+    public static final int DEFAULT_LAG_DAYS = 2;
 
     private static final Logger log = LoggerFactory.getLogger(EodProcessor.class);
 
@@ -36,10 +54,16 @@ public class EodProcessor {
     private final SettlementFormat format;
     private final Path outputDir;
     private final EodMetrics metrics;
+    private final BusinessCalendar calendar;
+    private final IntUnaryOperator settlementLagDays;
+    private final IntFunction<String> symbols;
+    /// The fills counted in the run under way, by [FillEvent#seqNo()].
+    private final Set<Long> counted = new HashSet<>();
 
     private volatile @Nullable LocalDate lastSettledDate;
 
-    /// Creates a new EOD processor.
+    /// Creates a new EOD processor on a Monday-to-Friday calendar, with a lag of two business
+    /// days for every instrument and no symbols.
     ///
     /// @param eventSourceArg source of fill, bust, correction, and cut events
     /// @param watermarkArg durable watermark for resume-after-crash
@@ -54,21 +78,51 @@ public class EodProcessor {
             final SettlementFormat formatArg,
             final Path outputDirArg,
             final EodMetrics metricsArg) {
+        this(eventSourceArg, watermarkArg, accumulatorArg, formatArg, outputDirArg, metricsArg,
+                new BusinessCalendar(), instrumentId -> DEFAULT_LAG_DAYS, instrumentId -> "");
+    }
+
+    /// Creates a new EOD processor.
+    ///
+    /// @param eventSourceArg source of fill, bust, correction, and cut events
+    /// @param watermarkArg the settlement cuts
+    /// @param accumulatorArg position accumulator for building settlement records
+    /// @param formatArg output format for settlement files
+    /// @param outputDirArg directory for settlement file output
+    /// @param metricsArg EOD metrics counters
+    /// @param calendarArg the business calendar settlement dates are counted on
+    /// @param settlementLagDaysArg an instrument's settlement lag, in business days
+    /// @param symbolsArg an instrument's symbol
+    public EodProcessor(
+            final EodEventSource eventSourceArg,
+            final EodWatermark watermarkArg,
+            final SettlementPositionAccumulator accumulatorArg,
+            final SettlementFormat formatArg,
+            final Path outputDirArg,
+            final EodMetrics metricsArg,
+            final BusinessCalendar calendarArg,
+            final IntUnaryOperator settlementLagDaysArg,
+            final IntFunction<String> symbolsArg) {
         this.eventSource = eventSourceArg;
         this.watermark = watermarkArg;
         this.accumulator = accumulatorArg;
         this.format = formatArg;
         this.outputDir = outputDirArg;
         this.metrics = metricsArg;
+        this.calendar = calendarArg;
+        this.settlementLagDays = settlementLagDaysArg;
+        this.symbols = symbolsArg;
     }
 
-    /// Main entry point. Checks settlement file existence, loads watermark, tails event log,
-    /// calls accumulator.accumulate(event) for each event up to cutSeqNo, then writes the
-    /// settlement file and watermark atomically.
+    /// Settles `businessDate`: reads its events, commits its cut, writes its settlement file.
+    /// Does nothing if the file is already there.
     ///
-    /// @param cutSeqNo the sequence number of the EOD_CUT marker
+    /// @param cutSeqNo the position of the `EOD_CUT` marker in the event source, or 0 when there
+    ///        is none: the date then ends at the last event the source holds now
     /// @param businessDate the business date being settled
-    public void run(final long cutSeqNo, final LocalDate businessDate) {
+    /// @throws UncheckedIOException if the cut or the settlement file cannot be written; the run
+    ///         can be started again and writes the file the first run would have
+    public synchronized void run(final long cutSeqNo, final LocalDate businessDate) {
         long startMs = RealTime.millis();
         log.info("EOD_PROCESSOR_STARTED: date={} cutSeqNo={}", businessDate, cutSeqNo);
 
@@ -79,42 +133,55 @@ public class EodProcessor {
             return;
         }
 
-        // Resume from watermark if partial run
-        long resumePosition = watermark.lastCommittedPosition(businessDate);
-        if (resumePosition < 0) {
-            resumePosition = 0;
-        }
+        long start = watermark.positionBefore(businessDate);
+        long committedCut = watermark.lastCommittedPosition(businessDate);
+        long limit = committedCut >= 0 ? committedCut : cutSeqNo > 0 ? cutSeqNo : Long.MAX_VALUE;
 
         accumulator.reset();
+        counted.clear();
 
-        // Tail event log from resumePosition to cutSeqNo
-        eventSource.seekTo(resumePosition);
-        while (eventSource.hasNext(cutSeqNo)) {
+        eventSource.seekTo(start);
+        while (eventSource.hasNext(limit)) {
             Object event = eventSource.next();
             if (event instanceof FillEvent fill) {
                 accumulator.accumulateFill(fill);
+                counted.add(fill.seqNo());
                 metrics.incrementFillsAccumulated();
             } else if (event instanceof BustEvent bust) {
-                accumulator.applyBust(bust);
-                metrics.incrementBustsApplied();
+                if (counted.contains(bust.fillSeqNo())) {
+                    accumulator.applyBust(bust);
+                    metrics.incrementBustsApplied();
+                } else {
+                    log.warn("Bust of fill {} is not for a fill of {}: not applied to its settlement",
+                            bust.fillSeqNo(), businessDate);
+                }
             } else if (event instanceof CorrectionEvent correction) {
-                accumulator.applyCorrection(correction);
-                metrics.incrementCorrectionsApplied();
+                if (counted.contains(correction.fillSeqNo())) {
+                    accumulator.applyCorrection(correction);
+                    metrics.incrementCorrectionsApplied();
+                } else {
+                    log.warn("Correction of fill {} is not for a fill of {}: not applied to its settlement",
+                            correction.fillSeqNo(), businessDate);
+                }
             } else if (event instanceof EodCutEvent cut) {
                 log.info("EOD_CUT marker reached: seqNo={}", cut.seqNo());
                 break;
             }
         }
+        counted.clear();
 
-        // Build settlement records
-        LocalDate settlementDate = businessDate.plusDays(2); // T+2 default; configurable in market-app
-        List<SettlementRecord> records = accumulator.buildRecords(businessDate, settlementDate);
+        // The cut goes on record before the file: a rerun reads exactly these events again.
+        if (committedCut < 0) {
+            long cut = Math.max(start, eventSource.currentPosition());
+            watermark.writeAtomic(businessDate, cut);
+            log.info("EOD_PROCESSOR_CUT: date={} events after position {} up to {}", businessDate, start, cut);
+        }
 
-        // Write settlement file atomically
+        List<SettlementRecord> records = accumulator.buildRecords(businessDate,
+                instrumentId -> calendar.settlementDate(businessDate, settlementLagDays.applyAsInt(instrumentId)),
+                symbols);
+
         writeSettlementFileAtomic(businessDate, records);
-
-        // Write watermark
-        watermark.writeAtomic(businessDate, eventSource.currentPosition());
 
         this.lastSettledDate = businessDate;
 
@@ -176,6 +243,7 @@ public class EodProcessor {
         Path tempFile = outputDir.resolve(settlementFileName(businessDate) + ".tmp");
         Path finalFile = settlementFilePath(businessDate);
         try {
+            Files.createDirectories(outputDir);
             try (OutputStream out = Files.newOutputStream(tempFile)) {
                 format.write(records, out);
             }
@@ -183,7 +251,9 @@ public class EodProcessor {
                        StandardCopyOption.REPLACE_EXISTING);
             log.info("Settlement file written atomically: {}", finalFile);
         } catch (IOException e) {
-            log.error("Failed to write settlement file for {}: {}", businessDate, e.getMessage());
+            // Not swallowed: the end-of-day run must not record a date as done without its file.
+            log.error("eod.run.failed: settlement file for {} not written: {}", businessDate, e.getMessage());
+            throw new UncheckedIOException("Failed to write settlement file for " + businessDate, e);
         }
     }
 

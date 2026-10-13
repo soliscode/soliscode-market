@@ -135,6 +135,9 @@ market:
       lot-size: 1
       shard: 0
       trading-mode: BOTH
+      # T-0246: MSFT settles one business day after the trade date (the default is two).
+      eod:
+        settlement-lag-days: 1
       # T-0161: MSFT is assigned to a no-override instrument group so
       # RfqMinDealerWindowSystemTest can switch its RFQ window-type to
       # MIN_DEALER at runtime via the Feature 033 group admin path, retiring

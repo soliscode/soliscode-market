@@ -23,6 +23,10 @@ import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.context.ConfigurableApplicationContext;
 
 import com.soliscode.market.api.AuctionSubPhase;
+import com.soliscode.market.api.MembershipService;
+import com.soliscode.market.api.NewAccountRequest;
+import com.soliscode.market.api.NewFirmRequest;
+import com.soliscode.market.api.Principal;
 import com.soliscode.market.api.TradingState;
 import com.soliscode.market.api.VenueClock;
 import com.soliscode.market.app.MarketApplication;
@@ -30,6 +34,8 @@ import com.soliscode.market.app.config.EndOfDayRun;
 import com.soliscode.market.app.config.TimedTaskStatus;
 import com.soliscode.market.app.config.TimedTasks;
 import com.soliscode.market.app.config.TradingScheduler;
+import com.soliscode.market.eod.ContinuousSettlementJob;
+import com.soliscode.market.eod.EodController;
 import com.soliscode.market.session.GtdExpiryMonitor;
 import com.soliscode.market.session.MarketStateManager;
 import com.soliscode.market.session.SessionTradingStateCache;
@@ -562,6 +568,147 @@ class PersistenceRestartSystemTest {
         }
     }
 
+    /// T-0246 (Feature 029 Rules EOD-4, EOD-6, EOD-14) — with persistence, settlement reads the
+    /// matching event log, and a restart changes nothing.
+    ///
+    /// Monday's trades are made and the venue stops before its end of day. Restarted, it settles
+    /// Monday from the event log: each account's net position is in the file, and Monday's cut
+    /// is a file beside it. More is traded, and the venue stops again. Restarted a second time
+    /// with Monday's settlement file gone (a run that was interrupted after its cut), the
+    /// settlement cut for Monday writes the file it wrote before, without the later trade, which
+    /// Tuesday's end of day settles.
+    @Test
+    void settlement_readsTheEventLog_andARunStartedAgainAfterARestartWritesTheSameFile() throws Exception {
+        Path dir = Files.createTempDirectory("rc-settle-");
+        String commandLogPath = dir + "/commands";
+        String eventLogPath   = dir + "/events";
+        String snapshotPath   = dir + "/snapshots";
+        Path settlementDir = dir.resolve("settlement");
+        String outputDir = "--market.eod.output-dir=" + settlementDir;
+        LocalDate monday = LocalDate.of(2026, 1, 5);
+        LocalDate tuesday = LocalDate.of(2026, 1, 6);
+        Path mondayFile = settlementDir.resolve("settlement-" + monday + ".csv");
+
+        int oePort1 = SharedPortAllocator.allocate();
+        ConfigurableApplicationContext ctx1 = startContext(
+                oePort1, SharedPortAllocator.allocate(), commandLogPath, eventLogPath, snapshotPath, outputDir);
+        ArtioFixTestClient client1 = null;
+        try {
+            registerSettlementAccounts(ctx1);
+            ctx1.getBean(MarketStateManager.class).open();
+            client1 = startClient(ctx1, oePort1, ctx1.getBean(MediaDriver.class));
+            trade(client1, "10", "RC_ALPHA", "RC_BETA");
+            trade(client1, "4", "RC_BETA", "RC_ALPHA");
+        } finally {
+            if (client1 != null) {
+                client1.stop();
+            }
+            ctx1.close();
+        }
+        LockSupport.parkNanos(500_000_000L);
+
+        List<String> mondayRows;
+        int oePort2 = SharedPortAllocator.allocate();
+        ConfigurableApplicationContext ctx2 = startContext(
+                oePort2, SharedPortAllocator.allocate(), commandLogPath, eventLogPath, snapshotPath, outputDir);
+        ArtioFixTestClient client2 = null;
+        try {
+            registerSettlementAccounts(ctx2);
+            ctx2.getBean(MarketStateManager.class).open();
+            Assertions.assertThat(ctx2.getBean(EndOfDayRun.class).run(monday, "test-operator", "after a restart")
+                    .outcome()).isEqualTo(EndOfDayRun.Outcome.COMPLETED);
+
+            mondayRows = Files.readAllLines(mondayFile);
+            Assertions.assertThat(mondayRows.subList(1, mondayRows.size()))
+                    .as("the trades made before the restart, by account").containsExactly(
+                            "2026-01-05,4001,1,AAPL,10,4,6,14,2,2026-01-07",
+                            "2026-01-05,4002,1,AAPL,4,10,-6,14,2,2026-01-07");
+            Assertions.assertThat(settlementDir.resolve("watermark_" + monday + "_0.txt"))
+                    .as("Monday's cut is on disk").exists();
+
+            client2 = startClient(ctx2, oePort2, ctx2.getBean(MediaDriver.class));
+            trade(client2, "5", "RC_ALPHA", "RC_BETA");
+        } finally {
+            if (client2 != null) {
+                client2.stop();
+            }
+            ctx2.close();
+        }
+        LockSupport.parkNanos(500_000_000L);
+
+        // The run for Monday, interrupted after its cut and before its file.
+        Files.delete(mondayFile);
+        ConfigurableApplicationContext ctx3 = startContext(SharedPortAllocator.allocate(),
+                SharedPortAllocator.allocate(), commandLogPath, eventLogPath, snapshotPath, outputDir);
+        try {
+            ctx3.getBean(EodController.class).runAdminCut(monday);
+            Assertions.assertThat(Files.readAllLines(mondayFile)).as("the same file as before the restart")
+                    .isEqualTo(mondayRows);
+
+            Assertions.assertThat(ctx3.getBean(EndOfDayRun.class).run(tuesday, "test-operator", "the next day")
+                    .outcome()).isEqualTo(EndOfDayRun.Outcome.COMPLETED);
+            List<String> tuesdayRows = Files.readAllLines(settlementDir.resolve("settlement-" + tuesday + ".csv"));
+            Assertions.assertThat(tuesdayRows.subList(1, tuesdayRows.size()))
+                    .as("what traded after Monday's cut").containsExactly(
+                            "2026-01-06,4001,1,AAPL,5,0,5,5,1,2026-01-08",
+                            "2026-01-06,4002,1,AAPL,0,5,-5,5,1,2026-01-08");
+        } finally {
+            ctx3.close();
+        }
+    }
+
+    /// T-0246 (Feature 029 Rule EOD-12, AC-EOD-18) — continuous settlement matures a fill on its
+    /// settlement date, and a settlement date that falls on a day the venue is closed moves to
+    /// the next trading day.
+    ///
+    /// Monday's trade settles T+2. Wednesday 2026-01-07 is a closed date of this venue's
+    /// calendar, so it matures on Thursday: Wednesday's file has no record of it, Thursday's
+    /// has. It reads the same event log as the end-of-day settlement.
+    @Test
+    void continuousSettlement_maturesAFillOnItsSettlementDate_pastADayTheVenueIsClosed() throws Exception {
+        Path dir = Files.createTempDirectory("rc-continuous-");
+        Path settlementDir = dir.resolve("settlement");
+        LocalDate monday = LocalDate.of(2026, 1, 5);
+
+        int oePort = SharedPortAllocator.allocate();
+        ConfigurableApplicationContext ctx = startContext(
+                oePort, SharedPortAllocator.allocate(), dir + "/commands", dir + "/events", dir + "/snapshots",
+                "--market.eod.output-dir=" + settlementDir,
+                "--market.eod.continuous-settlement-enabled=true",
+                // The test runs the scan itself, for the days it asks about.
+                "--market.eod.continuous-settlement-interval-ms=3600000",
+                "--market.trading-calendar.closed-dates=2026-01-07");
+        ArtioFixTestClient client = null;
+        try {
+            registerSettlementAccounts(ctx);
+            ctx.getBean(MarketStateManager.class).open();
+            client = startClient(ctx, oePort, ctx.getBean(MediaDriver.class));
+            trade(client, "10", "RC_ALPHA", "RC_BETA");
+            Assertions.assertThat(ctx.getBean(EndOfDayRun.class).run(monday, "test-operator", "Monday's close")
+                    .outcome()).isEqualTo(EndOfDayRun.Outcome.COMPLETED);
+
+            ContinuousSettlementJob job = ctx.getBean(ContinuousSettlementJob.class);
+            for (int day = 5; day <= 8; day++) {
+                job.run(LocalDate.of(2026, 1, day));
+            }
+
+            for (int day = 5; day <= 7; day++) {
+                Assertions.assertThat(Files.readAllLines(
+                        settlementDir.resolve("continuous-settlement-2026-01-0" + day + ".csv")))
+                        .as("nothing matures on 2026-01-0" + day).hasSize(1);
+            }
+            List<String> thursday = Files.readAllLines(settlementDir.resolve("continuous-settlement-2026-01-08.csv"));
+            Assertions.assertThat(thursday.subList(1, thursday.size())).containsExactly(
+                    "2026-01-08,4001,1,AAPL,10,0,10,10,1,2026-01-08",
+                    "2026-01-08,4002,1,AAPL,0,10,-10,10,1,2026-01-08");
+        } finally {
+            if (client != null) {
+                client.stop();
+            }
+            ctx.close();
+        }
+    }
+
     /// T-0236 (F-004 Rule T-4) — `market.pre-trade.max-gtd-days` limits how far ahead a
     /// good-till-date order's expiry may fall. Here in this class because the limit is a boot
     /// setting, and this class starts its own venue. The test clock starts on 2026-01-05, and
@@ -631,6 +778,36 @@ class PersistenceRestartSystemTest {
             Assertions.assertThat(System.nanoTime()).as("AAPL reaches %s (now %s)", state, states.getState(1))
                     .isLessThan(deadline);
             LockSupport.parkNanos(10_000_000L);
+        }
+    }
+
+    /// A trade of `quantity` AAPL at 1: the buyer's order rests and the seller's crosses it.
+    private static void trade(final ArtioFixTestClient client, final String quantity, final String buyer,
+            final String seller) {
+        String buyId = UUID.randomUUID().toString().substring(0, 8);
+        String sellId = UUID.randomUUID().toString().substring(0, 8);
+        client.send(ArtioNewOrderSingleBuilder.create().clOrdId(buyId).symbol("AAPL").side('1').orderType('2')
+                .quantity(quantity).price("1").account(buyer).build(), buyId);
+        client.awaitExecReport(buyId, TIMEOUT);
+        client.send(ArtioNewOrderSingleBuilder.create().clOrdId(sellId).symbol("AAPL").side('2').orderType('2')
+                .quantity(quantity).price("1").account(seller).build(), sellId);
+        client.awaitExecReportWithType(sellId, 'F', TIMEOUT);
+    }
+
+    /// Accounts 4001 and 4002, so that an order's `Account` resolves to an account id.
+    private static void registerSettlementAccounts(final ConfigurableApplicationContext venue) throws Exception {
+        MembershipService membership = venue.getBean(MembershipService.class);
+        if (membership.findFirm(1).isEmpty()) {
+            membership.createFirm(new NewFirmRequest(1, "settlement-firm", false),
+                    Principal.SYSTEM, "settlement test setup").get();
+        }
+        if (membership.findAccount(4001).isEmpty()) {
+            membership.createAccount(NewAccountRequest.of(4001, 1, "RC_ALPHA"),
+                    Principal.SYSTEM, "settlement test setup").get();
+        }
+        if (membership.findAccount(4002).isEmpty()) {
+            membership.createAccount(NewAccountRequest.of(4002, 1, "RC_BETA"),
+                    Principal.SYSTEM, "settlement test setup").get();
         }
     }
 

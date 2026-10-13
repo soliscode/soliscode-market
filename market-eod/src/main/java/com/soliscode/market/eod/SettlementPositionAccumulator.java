@@ -2,8 +2,10 @@ package com.soliscode.market.eod;
 
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
+import java.util.function.IntFunction;
 
 import com.soliscode.market.api.BustEvent;
 import com.soliscode.market.api.CorrectionEvent;
@@ -76,13 +78,24 @@ public class SettlementPositionAccumulator {
         }
     }
 
-    /// Returns one `SettlementRecord` per (accountId, instrumentId) pair with non-zero activity.
-    /// Omits zero-activity pairs.
+    /// Builds the settlement records, every one with the same settlement date and no symbol.
     ///
-    /// @param businessDate the business date for the records
-    /// @param settlementDate the computed settlement date
-    /// @return list of settlement records with non-zero activity
+    /// @param businessDate the business date of the trading session
+    /// @param settlementDate the settlement date
+    /// @return the records, ordered by account and instrument
     public List<SettlementRecord> buildRecords(final LocalDate businessDate, final LocalDate settlementDate) {
+        return buildRecords(businessDate, instrumentId -> settlementDate, instrumentId -> "");
+    }
+
+    /// Builds one settlement record per account and instrument with activity, ordered by account
+    /// and instrument so that the same events always give the same file.
+    ///
+    /// @param businessDate the business date of the trading session
+    /// @param settlementDateOf the settlement date of an instrument's positions
+    /// @param symbolOf an instrument's symbol
+    /// @return the records, ordered by account and instrument
+    public List<SettlementRecord> buildRecords(final LocalDate businessDate,
+            final IntFunction<LocalDate> settlementDateOf, final IntFunction<String> symbolOf) {
         List<SettlementRecord> records = new ArrayList<>(positions.size());
         for (var entry : positions.entrySet()) {
             PositionAccumulator acc = entry.getValue();
@@ -90,21 +103,23 @@ public class SettlementPositionAccumulator {
                 continue;
             }
             long key = entry.getKey();
-            int accountId = (int)(key >>> 32);
-            int instrumentId = (int)(key & 0xFFFFFFFFL);
+            int accountId = (int) (key >>> 32);
+            int instrumentId = (int) (key & 0xFFFFFFFFL);
             records.add(new SettlementRecord(
                 businessDate,
                 accountId,
                 instrumentId,
-                "",  // symbol resolved by EodProcessor from instrument config
+                symbolOf.apply(instrumentId),
                 acc.longQty,
                 acc.shortQty,
                 acc.netQty(),
                 acc.grossTraded(),
                 acc.settledFillCount,
-                settlementDate
+                settlementDateOf.apply(instrumentId)
             ));
         }
+        records.sort(Comparator.comparingInt(SettlementRecord::accountId)
+                .thenComparingInt(SettlementRecord::instrumentId));
         return records;
     }
 

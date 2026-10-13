@@ -1,24 +1,44 @@
 package com.soliscode.market.eod;
 
 import java.time.LocalDate;
+import java.util.Map;
+import java.util.NavigableMap;
 
-/// Interface for reading and writing the durable flat-file watermark that records the last event
-/// log position committed by EodProcessor for the current business day.
+/// The settlement cuts: for each business date settled, the position in the settlement event
+/// source of the last event that belongs to it (T-0246).
+///
+/// A business date's events are those after the cut of the date before it, up to and including
+/// its own cut. The cut of a date is committed before its settlement file is written, so a run
+/// that is interrupted and started again reads the same events and writes the same file.
 ///
 /// Thread safety: single-threaded; called only from EodProcessor.
 public interface EodWatermark {
 
-    /// Returns the last committed event log position for the given business date.
+    /// Returns the cut of the given business date: the position of its last event.
     /// Returns -1 if no watermark has been written for this business date.
     ///
     /// @param businessDate the business date to look up
     /// @return the last committed position, or -1 if none exists
     long lastCommittedPosition(LocalDate businessDate);
 
-    /// Writes the watermark atomically (temp-then-rename).
-    /// Called exactly once per successful EOD run, concurrently with the settlement file rename.
+    /// Commits the cut of a business date atomically (temp-then-rename), before that date's
+    /// settlement file is written.
     ///
     /// @param businessDate the business date being watermarked
     /// @param position the event log position to record
     void writeAtomic(LocalDate businessDate, long position);
+
+    /// Every committed cut, by business date.
+    ///
+    /// @return the cuts, ascending by date; a copy
+    NavigableMap<LocalDate, Long> committed();
+
+    /// The position a business date's events start after: the cut of the latest date before it.
+    ///
+    /// @param businessDate the business date
+    /// @return that position, or 0 if no earlier date has a cut
+    default long positionBefore(final LocalDate businessDate) {
+        Map.Entry<LocalDate, Long> before = committed().lowerEntry(businessDate);
+        return before == null ? 0L : Math.max(0L, before.getValue());
+    }
 }

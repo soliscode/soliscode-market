@@ -78,6 +78,7 @@ public class TestResetService implements VenueClockAware {
             LoggerFactory.getLogger(TestResetService.class);
 
     private volatile @Nullable EndOfDayRun endOfDayRun;
+    private volatile @Nullable Runnable settlementReset;
 
     private final OrderContextStore orderContextStore;
     private final PendingCancelAllRegistry
@@ -247,6 +248,13 @@ public class TestResetService implements VenueClockAware {
     /// @param endOfDayRunArg the end-of-day run, or `null` where there is none
     public void setEndOfDayRun(final @Nullable EndOfDayRun endOfDayRunArg) {
         this.endOfDayRun = endOfDayRunArg;
+    }
+
+    /// T-0246: sets what [#resetAll] runs to start settlement afresh.
+    ///
+    /// @param settlementResetArg forgets the settlement cuts and the fills held, or `null`
+    public void setSettlementReset(final @Nullable Runnable settlementResetArg) {
+        this.settlementReset = settlementResetArg;
     }
 
     /// Resets all system state to initial.
@@ -421,6 +429,13 @@ public class TestResetService implements VenueClockAware {
             for (ConfigKey<?> key : featureCatalogKeys.all()) {
                 resetKey(key);
             }
+        }
+
+        // 16b. T-0246: settlement starts afresh, after the events of the tests before (the
+        //      poller is still paused, so none of them is counted after this).
+        Runnable settlementToReset = settlementReset;
+        if (settlementToReset != null) {
+            settlementToReset.run();
         }
 
         } finally {
