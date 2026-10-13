@@ -67,8 +67,8 @@ class TopologyCEndOfDaySystemTest extends TopologyCRelaySystemTest {
     @Test
     void settlementFileWritten_atomicRename() throws IOException {
         LocalDate businessDate = LocalDate.of(2026, 4, 9);
-        Path expectedFile = outputDir.resolve("settlement-" + businessDate + ".csv");
-        Path tempFile = outputDir.resolve("settlement-" + businessDate + ".csv.tmp");
+        Path expectedFile = outputDir.resolve("settlement_" + businessDate + "_0.csv");
+        Path tempFile = outputDir.resolve("settlement_" + businessDate + "_0.csv.tmp");
 
         assertThat(eodController()).as("EodController bean must be wired by EodConfiguration").isNotNull();
 
@@ -85,7 +85,7 @@ class TopologyCEndOfDaySystemTest extends TopologyCRelaySystemTest {
     @Test
     void correctionRecord_postSnapshotBust() throws IOException {
         LocalDate businessDate = LocalDate.of(2026, 4, 10);
-        Path settlementFile  = outputDir.resolve("settlement-"  + businessDate + ".csv");
+        Path settlementFile  = outputDir.resolve("settlement_"  + businessDate + "_0.csv");
         Path correctionsFile = outputDir.resolve("corrections-" + businessDate + ".csv");
 
         ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCCLIENT2");

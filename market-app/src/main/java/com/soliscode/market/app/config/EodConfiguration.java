@@ -213,7 +213,8 @@ public class EodConfiguration {
                 eodMetrics,
                 businessCalendar,
                 instrumentId -> lagDays.getOrDefault(instrumentId, InstrumentConfig.DEFAULT_SETTLEMENT_LAG_DAYS),
-                instrumentId -> symbols.getOrDefault(instrumentId, ""));
+                instrumentId -> symbols.getOrDefault(instrumentId, ""),
+                SHARD);
     }
 
     /// Creates the continuous settlement job (Rule EOD-12), where

@@ -37,6 +37,10 @@ import com.soliscode.market.api.RealTime;
 /// A bust or a correction counts only against a fill of the same date: one for a fill settled
 /// on an earlier date is not taken out of this date's positions (Rule EOD-9 covers it).
 ///
+/// **The file.** `settlement_{businessDate}_{shardId}.{extension}` (Rule EOD-6), written through
+/// a temporary file. A date is settled if that file exists: a file under the name used before
+/// T-0252 (`settlement-{businessDate}`) is not looked for.
+///
 /// **Settlement date.** Each record's settlement date is its instrument's lag, in business days
 /// of the venue's calendar, after the business date.
 ///
@@ -57,6 +61,7 @@ public class EodProcessor {
     private final BusinessCalendar calendar;
     private final IntUnaryOperator settlementLagDays;
     private final IntFunction<String> symbols;
+    private final int shardId;
     /// The fills counted in the run under way, by [FillEvent#seqNo()].
     private final Set<Long> counted = new HashSet<>();
 
@@ -103,6 +108,33 @@ public class EodProcessor {
             final BusinessCalendar calendarArg,
             final IntUnaryOperator settlementLagDaysArg,
             final IntFunction<String> symbolsArg) {
+        this(eventSourceArg, watermarkArg, accumulatorArg, formatArg, outputDirArg, metricsArg, calendarArg,
+                settlementLagDaysArg, symbolsArg, 0);
+    }
+
+    /// Creates a new EOD processor for one matching shard.
+    ///
+    /// @param eventSourceArg source of fill, bust, correction, and cut events
+    /// @param watermarkArg the settlement cuts
+    /// @param accumulatorArg position accumulator for building settlement records
+    /// @param formatArg output format for settlement files
+    /// @param outputDirArg directory for settlement file output
+    /// @param metricsArg EOD metrics counters
+    /// @param calendarArg the business calendar settlement dates are counted on
+    /// @param settlementLagDaysArg an instrument's settlement lag, in business days
+    /// @param symbolsArg an instrument's symbol
+    /// @param shardIdArg the matching shard, which is part of the settlement file's name
+    public EodProcessor(
+            final EodEventSource eventSourceArg,
+            final EodWatermark watermarkArg,
+            final SettlementPositionAccumulator accumulatorArg,
+            final SettlementFormat formatArg,
+            final Path outputDirArg,
+            final EodMetrics metricsArg,
+            final BusinessCalendar calendarArg,
+            final IntUnaryOperator settlementLagDaysArg,
+            final IntFunction<String> symbolsArg,
+            final int shardIdArg) {
         this.eventSource = eventSourceArg;
         this.watermark = watermarkArg;
         this.accumulator = accumulatorArg;
@@ -112,6 +144,7 @@ public class EodProcessor {
         this.calendar = calendarArg;
         this.settlementLagDays = settlementLagDaysArg;
         this.symbols = symbolsArg;
+        this.shardId = shardIdArg;
     }
 
     /// Settles `businessDate`: reads its events, commits its cut, writes its settlement file.
@@ -262,6 +295,6 @@ public class EodProcessor {
     }
 
     private String settlementFileName(final LocalDate businessDate) {
-        return "settlement-" + businessDate;
+        return "settlement_" + businessDate + "_" + shardId;
     }
 }

@@ -82,7 +82,7 @@ class EndOfDayTriggerSystemTest extends TopologyASystemTest {
     /// A settlement file is written once: the one an earlier test or run left would be kept.
     @BeforeEach
     void noSettlementFileOfAnEarlierRun() throws IOException {
-        Files.deleteIfExists(Path.of(settlementDir).resolve("settlement-" + TODAY + ".csv"));
+        Files.deleteIfExists(Path.of(settlementDir).resolve("settlement_" + TODAY + "_0.csv"));
     }
 
     @AfterEach
@@ -126,8 +126,9 @@ class EndOfDayTriggerSystemTest extends TopologyASystemTest {
         assertThat(totalDailyVolume()).as("the daily volume counters are reset").isZero();
         // T-0246: the day's trade is in its settlement file. Neither order named an account, so both
         // sides are account 0's: bought 5, sold 5, two fills, settling two trading days later.
-        assertThat(Files.readAllLines(Path.of(settlementDir).resolve("settlement-" + TODAY + ".csv")))
-                .as("the day is settled").last().isEqualTo("2026-01-05,0,1,AAPL,5,5,0,10,2,2026-01-07");
+        assertThat(Files.readAllLines(Path.of(settlementDir).resolve("settlement_" + TODAY + "_0.csv")))
+                .as("the day is settled").containsSubsequence(
+                        "2026-01-05,0,1,AAPL,5,5,0,10,2,2026-01-07", "TRAILER,RecordCount=1,ControlSum=0");
         awaitState(AAPL, TradingState.PRE_OPEN);
         assertThat(timedTasks.all()).as("the run reports what it did")
                 .anyMatch(task -> task.name().equals("end-of-day/run/SCHEDULE/last-completed-" + TODAY)

@@ -31,8 +31,9 @@ import uk.co.real_logic.artio.builder.Encoder;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/// T-0246 (Feature 029 Rules EOD-4 to EOD-6) — after a day with trades, the settlement file
-/// holds the net position of each account in each instrument.
+/// T-0246, T-0252 (Feature 029 Rules EOD-4 to EOD-6) — after a day with trades, the settlement
+/// file `settlement_{date}_{shard}.csv` holds the net position of each account in each
+/// instrument, and ends with its trailer.
 ///
 /// This venue has no persistence: settlement reads the matching event stream as the session
 /// layer receives it. (`PersistenceRestartSystemTest` covers the venue that reads its event
@@ -96,6 +97,9 @@ class SettlementSystemTest extends TopologyASystemTest {
                 "2026-01-05,3001,2,MSFT,0,7,-7,7,1,2026-01-06",
                 "2026-01-05,3002,1,AAPL,4,10,-6,14,2,2026-01-07",
                 "2026-01-05,3002,2,MSFT,7,0,7,7,1,2026-01-06");
+        // T-0252 (Rule EOD-6): the trailer counts the rows and sums the absolute net quantities.
+        List<String> lines = Files.readAllLines(settlementFile(MONDAY));
+        assertThat(lines.get(lines.size() - 1)).isEqualTo("TRAILER,RecordCount=4,ControlSum=26");
     }
 
     @Test
@@ -145,11 +149,11 @@ class SettlementSystemTest extends TopologyASystemTest {
 
     private List<String> rows(final LocalDate date) throws IOException {
         List<String> lines = Files.readAllLines(settlementFile(date));
-        return lines.subList(1, lines.size());
+        return lines.subList(1, lines.size() - 1);
     }
 
     private Path settlementFile(final LocalDate date) {
-        return Path.of(settlementDir).resolve("settlement-" + date + ".csv");
+        return Path.of(settlementDir).resolve("settlement_" + date + "_0.csv");
     }
 
     private void registerAccount(final int id, final String tag) throws Exception {

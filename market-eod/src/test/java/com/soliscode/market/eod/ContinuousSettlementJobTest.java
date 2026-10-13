@@ -93,9 +93,10 @@ class ContinuousSettlementJobTest {
         assertThat(outputFile).exists();
         // After bust, net is zero — accumulator omits zero rows
         String content = Files.readString(outputFile);
-        // Only the header line; no data rows
+        // Only the header line and the trailer; no data rows
         long lineCount = content.lines().filter(l -> !l.isBlank()).count();
-        assertThat(lineCount).isEqualTo(1);
+        assertThat(lineCount).isEqualTo(2);
+        assertThat(content).endsWith("TRAILER,RecordCount=0,ControlSum=0\n");
     }
 
     @Test

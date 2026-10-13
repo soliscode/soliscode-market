@@ -90,7 +90,7 @@ class EodProcessorCutTest {
 
         assertThatThrownBy(() -> processor.run(0L, FRIDAY)).isInstanceOf(UncheckedIOException.class);
 
-        assertThat(dir.resolve("settlement-" + FRIDAY + ".csv")).doesNotExist();
+        assertThat(dir.resolve("settlement_" + FRIDAY + "_0.csv")).doesNotExist();
         assertThat(watermark.lastCommittedPosition(FRIDAY)).as("the cut is on record before the file").isEqualTo(1L);
 
         // Trading goes on before the run is started again; a restart is a new processor.
@@ -143,6 +143,19 @@ class EodProcessorCutTest {
                 "2025-01-17,8,1,AAPL,0,45,-45,45,1,2025-01-22");
     }
 
+    /// T-0252: only `settlement_{date}_{shard}.csv` marks a date as settled. A file under the name
+    /// used before is left as it is and not looked for.
+    @Test
+    void aFileUnderTheNameUsedBeforeT0252_isIgnored() throws IOException {
+        Path oldName = Files.writeString(dir.resolve("settlement-" + FRIDAY + ".csv"), "written before the upgrade");
+        source.add(fill(1, 7, AAPL, 0, 100));
+
+        processor.run(0L, FRIDAY);
+
+        assertThat(rows(FRIDAY)).containsExactly("2025-01-17,7,1,AAPL,100,0,100,100,1,2025-01-22");
+        assertThat(oldName).hasContent("written before the upgrade");
+    }
+
     @Test
     void aDateWithNoEvents_cutsWhereTheDateBeforeItDid() {
         source.add(fill(1, 7, AAPL, 0, 100));
@@ -150,7 +163,7 @@ class EodProcessorCutTest {
         processor.run(0L, MONDAY);
 
         assertThat(watermark.lastCommittedPosition(MONDAY)).isEqualTo(1L);
-        assertThat(dir.resolve("settlement-" + MONDAY + ".csv")).exists();
+        assertThat(dir.resolve("settlement_" + MONDAY + "_0.csv")).exists();
     }
 
     private static FillEvent fill(final long fillId, final int account, final int instrument, final int side,
@@ -159,8 +172,10 @@ class EodProcessorCutTest {
     }
 
     private List<String> rows(final LocalDate date) throws IOException {
-        List<String> lines = Files.readAllLines(dir.resolve("settlement-" + date + ".csv"));
-        return lines.subList(1, lines.size());
+        List<String> lines = Files.readAllLines(dir.resolve("settlement_" + date + "_0.csv"));
+        assertThat(lines.get(lines.size() - 1)).as("the trailer counts the rows")
+                .startsWith("TRAILER,RecordCount=" + (lines.size() - 2) + ",ControlSum=");
+        return lines.subList(1, lines.size() - 1);
     }
 
     /// A source whose event `n` (from 1) is at position `n`, with the positions of the interface.

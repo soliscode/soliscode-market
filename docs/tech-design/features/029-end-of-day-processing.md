@@ -480,6 +480,7 @@ In `market-eod`:
 - `EodWatermark` is now the record of the settlement cuts: `committed()` (cut position by business date) and `positionBefore(date)`. `FileEodWatermark` is used where persistence is enabled, `InMemoryEodWatermark` otherwise. `FileEodWatermark` caches nothing, and a cut that cannot be written is an error.
 - `EodProcessor.run(cutSeqNo, businessDate)` reads from `positionBefore(businessDate)` to the date's cut, or to the end of the source when the date has none (`cutSeqNo` 0: there is no `EOD_CUT` marker, #247), commits the cut, then writes the file. A file that cannot be written is an `UncheckedIOException`, which `EndOfDayRun` reports as `FAILED`. Busts and corrections are applied only for fills counted in the same run.
 - `TradeDates` maps a position to the business date whose cut closed it out.
+- `CsvSettlementFormat` ends every file with the trailer `TRAILER,RecordCount=N,ControlSum=S` (T-0252), and `EodProcessor` names the file `settlement_{businessDate}_{shardId}.csv`; a file under the earlier name `settlement-{businessDate}.csv` is not looked for. The continuous file is `continuous-settlement-{date}.csv`, not the `settlement_{today}_{shardId}.csv` of the flow below.
 - `SettlementPositionAccumulator.buildRecords` orders the records and takes the settlement date and symbol for each instrument.
 - `ContinuousSettlementJob` includes a fill on the day it matures only, applies corrections, and ignores a bust or correction of a fill that does not mature that day.
 

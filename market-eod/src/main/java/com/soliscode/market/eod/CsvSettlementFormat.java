@@ -16,6 +16,9 @@ import java.util.List;
 /// Thread safety: stateless; safe for concurrent use.
 public class CsvSettlementFormat implements SettlementFormat {
 
+    /// The first field of the trailer record, which follows the data rows.
+    public static final String TRAILER = "TRAILER";
+
     private static final String HEADER =
         "businessDate,accountId,instrumentId,symbol," +
         "longQty,shortQty,netQty,grossTraded,settledFillCount,settlementDate\n";
@@ -35,7 +38,9 @@ public class CsvSettlementFormat implements SettlementFormat {
 
         writer.write(HEADER);
 
+        long controlSum = 0L;
         for (SettlementRecord record : records) {
+            controlSum += Math.abs(record.netQty());
             buffer.setLength(0);
             buffer.append(record.businessDate()).append(',')
                   .append(record.accountId()).append(',')
@@ -49,6 +54,7 @@ public class CsvSettlementFormat implements SettlementFormat {
                   .append(record.settlementDate()).append('\n');
             writer.write(buffer.toString());
         }
+        writer.write(TRAILER + ",RecordCount=" + records.size() + ",ControlSum=" + controlSum + "\n");
         writer.flush();
     }
 }

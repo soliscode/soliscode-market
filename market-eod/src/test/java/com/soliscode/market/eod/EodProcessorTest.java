@@ -49,7 +49,7 @@ class EodProcessorTest {
         eventSource.events.add(new FillEvent(1L, 100L, 1, 1, 0, 10000L, 100L, 20250115L));
         eventSource.events.add(new EodCutEvent(2L, 20250115L, System.nanoTime()));
         processor.run(2L, BDATE);
-        Path settlementFile = tempDir.resolve("settlement-" + BDATE + ".csv");
+        Path settlementFile = tempDir.resolve("settlement_" + BDATE + "_0.csv");
         assertThat(Files.exists(settlementFile)).isTrue();
     }
 
@@ -60,7 +60,7 @@ class EodProcessorTest {
         eventSource.events.add(new BustEvent(3L, 1L, 1, 1, 0, 10000L, 100L));
         eventSource.events.add(new EodCutEvent(4L, 20250115L, System.nanoTime()));
         processor.run(4L, BDATE);
-        Path settlementFile = tempDir.resolve("settlement-" + BDATE + ".csv");
+        Path settlementFile = tempDir.resolve("settlement_" + BDATE + "_0.csv");
         assertThat(Files.exists(settlementFile)).isTrue();
         // Should only have net of 50 (150 - 100 bust)
     }
@@ -71,13 +71,13 @@ class EodProcessorTest {
         eventSource.events.add(new CorrectionEvent(2L, 1L, 1, 1, 0, 10000L, 100L, 10000L, 80L));
         eventSource.events.add(new EodCutEvent(3L, 20250115L, System.nanoTime()));
         processor.run(3L, BDATE);
-        assertThat(Files.exists(tempDir.resolve("settlement-" + BDATE + ".csv"))).isTrue();
+        assertThat(Files.exists(tempDir.resolve("settlement_" + BDATE + "_0.csv"))).isTrue();
     }
 
     @Test
     void should_skipRun_whenSettlementFileAlreadyExists() throws IOException {
         // Create existing file
-        Path existingFile = tempDir.resolve("settlement-" + BDATE + ".csv");
+        Path existingFile = tempDir.resolve("settlement_" + BDATE + "_0.csv");
         Files.writeString(existingFile, "existing");
         long sizeBefore = Files.size(existingFile);
 
@@ -103,13 +103,13 @@ class EodProcessorTest {
         // Events after EOD_CUT should be ignored
         eventSource.events.add(new FillEvent(3L, 101L, 1, 1, 0, 10000L, 999L, 20250115L));
         processor.run(2L, BDATE);
-        assertThat(Files.exists(tempDir.resolve("settlement-" + BDATE + ".csv"))).isTrue();
+        assertThat(Files.exists(tempDir.resolve("settlement_" + BDATE + "_0.csv"))).isTrue();
     }
 
     @Test
     void should_handleEmptyEventLog() {
         processor.run(0L, BDATE);
-        assertThat(Files.exists(tempDir.resolve("settlement-" + BDATE + ".csv"))).isTrue();
+        assertThat(Files.exists(tempDir.resolve("settlement_" + BDATE + "_0.csv"))).isTrue();
     }
 
     @Test
@@ -134,7 +134,7 @@ class EodProcessorTest {
         watermark.writeAtomic(BDATE, 1);
         processor.run(2L, BDATE);
 
-        Path settlementFile = tempDir.resolve("settlement-" + BDATE + ".csv");
+        Path settlementFile = tempDir.resolve("settlement_" + BDATE + "_0.csv");
         assertThat(settlementFile).exists();
         String content = Files.readString(settlementFile);
         // Only event at index 1 (fill qty=77) was processed; index 0 (EodCutEvent) was skipped
@@ -154,7 +154,7 @@ class EodProcessorTest {
 
     @Test
     void should_writeCorrectionsFile_onPostSnapshotBust_whenSettlementFileExists() throws IOException {
-        Path settlementFile = tempDir.resolve("settlement-" + BDATE + ".csv");
+        Path settlementFile = tempDir.resolve("settlement_" + BDATE + "_0.csv");
         Files.writeString(settlementFile, "businessDate,accountId\n2025-01-15,1\n");
 
         BustEvent bust = new BustEvent(5L, 1L, 1, 1, 0, 10000L, 100L);

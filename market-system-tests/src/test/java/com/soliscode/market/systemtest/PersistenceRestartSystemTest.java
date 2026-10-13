@@ -587,7 +587,7 @@ class PersistenceRestartSystemTest {
         String outputDir = "--market.eod.output-dir=" + settlementDir;
         LocalDate monday = LocalDate.of(2026, 1, 5);
         LocalDate tuesday = LocalDate.of(2026, 1, 6);
-        Path mondayFile = settlementDir.resolve("settlement-" + monday + ".csv");
+        Path mondayFile = settlementDir.resolve("settlement_" + monday + "_0.csv");
 
         int oePort1 = SharedPortAllocator.allocate();
         ConfigurableApplicationContext ctx1 = startContext(
@@ -619,7 +619,7 @@ class PersistenceRestartSystemTest {
                     .outcome()).isEqualTo(EndOfDayRun.Outcome.COMPLETED);
 
             mondayRows = Files.readAllLines(mondayFile);
-            Assertions.assertThat(mondayRows.subList(1, mondayRows.size()))
+            Assertions.assertThat(mondayRows.subList(1, mondayRows.size() - 1))
                     .as("the trades made before the restart, by account").containsExactly(
                             "2026-01-05,4001,1,AAPL,10,4,6,14,2,2026-01-07",
                             "2026-01-05,4002,1,AAPL,4,10,-6,14,2,2026-01-07");
@@ -647,8 +647,8 @@ class PersistenceRestartSystemTest {
 
             Assertions.assertThat(ctx3.getBean(EndOfDayRun.class).run(tuesday, "test-operator", "the next day")
                     .outcome()).isEqualTo(EndOfDayRun.Outcome.COMPLETED);
-            List<String> tuesdayRows = Files.readAllLines(settlementDir.resolve("settlement-" + tuesday + ".csv"));
-            Assertions.assertThat(tuesdayRows.subList(1, tuesdayRows.size()))
+            List<String> tuesdayRows = Files.readAllLines(settlementDir.resolve("settlement_" + tuesday + "_0.csv"));
+            Assertions.assertThat(tuesdayRows.subList(1, tuesdayRows.size() - 1))
                     .as("what traded after Monday's cut").containsExactly(
                             "2026-01-06,4001,1,AAPL,5,0,5,5,1,2026-01-08",
                             "2026-01-06,4002,1,AAPL,0,5,-5,5,1,2026-01-08");
@@ -695,10 +695,13 @@ class PersistenceRestartSystemTest {
             for (int day = 5; day <= 7; day++) {
                 Assertions.assertThat(Files.readAllLines(
                         settlementDir.resolve("continuous-settlement-2026-01-0" + day + ".csv")))
-                        .as("nothing matures on 2026-01-0" + day).hasSize(1);
+                        .as("nothing matures on 2026-01-0" + day)
+                        .containsExactly(Files.readAllLines(settlementDir.resolve(
+                                "continuous-settlement-2026-01-0" + day + ".csv")).get(0),
+                                "TRAILER,RecordCount=0,ControlSum=0");
             }
             List<String> thursday = Files.readAllLines(settlementDir.resolve("continuous-settlement-2026-01-08.csv"));
-            Assertions.assertThat(thursday.subList(1, thursday.size())).containsExactly(
+            Assertions.assertThat(thursday.subList(1, thursday.size() - 1)).containsExactly(
                     "2026-01-08,4001,1,AAPL,10,0,10,10,1,2026-01-08",
                     "2026-01-08,4002,1,AAPL,0,10,-10,10,1,2026-01-08");
         } finally {

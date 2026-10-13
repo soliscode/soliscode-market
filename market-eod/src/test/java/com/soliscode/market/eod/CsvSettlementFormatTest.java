@@ -40,7 +40,7 @@ class CsvSettlementFormatTest {
         format.write(List.of(record), out);
         String output = out.toString();
         String[] lines = output.split("\n");
-        assertThat(lines).hasSize(2); // header + 1 data row
+        assertThat(lines).hasSize(3); // header + 1 data row + trailer
         assertThat(lines[1]).contains("AAPL");
         assertThat(lines[1]).contains("100");
         assertThat(lines[1]).contains("40");
@@ -54,7 +54,7 @@ class CsvSettlementFormatTest {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         format.write(List.of(r1, r2), out);
         String[] lines = out.toString().split("\n");
-        assertThat(lines).hasSize(3);
+        assertThat(lines).hasSize(4);
     }
 
     @Test
@@ -67,11 +67,30 @@ class CsvSettlementFormatTest {
         assertThat(output).contains("2025-01-17");
     }
 
+    /// T-0252 (Rule EOD-6): a file with no data rows still ends with its trailer, both counts 0.
     @Test
-    void should_writeHeaderOnly_whenNoRecords() throws IOException {
+    void should_writeHeaderAndAZeroTrailer_whenNoRecords() throws IOException {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         format.write(List.of(), out);
-        String[] lines = out.toString().trim().split("\n");
-        assertThat(lines).hasSize(1);
+        String[] lines = out.toString().split("\n");
+        assertThat(lines).hasSize(2);
+        assertThat(lines[1]).isEqualTo("TRAILER,RecordCount=0,ControlSum=0");
+    }
+
+    /// T-0252 (Rule EOD-6): the trailer follows the data rows; `ControlSum` is the sum of the
+    /// absolute net quantities, so a short position adds to it.
+    @Test
+    void should_endWithATrailer_countingTheRowsAndSummingAbsoluteNetQuantities() throws IOException {
+        SettlementRecord flat = new SettlementRecord(BDATE, 1, 1, "AAPL", 50L, 50L, 0L, 100L, 2, SDATE);
+        SettlementRecord isLong = new SettlementRecord(BDATE, 1, 2, "MSFT", 100L, 40L, 60L, 140L, 3, SDATE);
+        SettlementRecord isShort = new SettlementRecord(BDATE, 2, 2, "MSFT", 40L, 100L, -60L, 140L, 3, SDATE);
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        format.write(List.of(flat, isLong, isShort), out);
+
+        String output = out.toString();
+        String[] lines = output.split("\n");
+        assertThat(lines).hasSize(5);
+        assertThat(lines[4]).isEqualTo("TRAILER,RecordCount=3,ControlSum=120");
+        assertThat(output).as("the trailer line is terminated").endsWith("ControlSum=120\n");
     }
 }
