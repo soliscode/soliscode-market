@@ -162,12 +162,36 @@ public final class GtdExpiryMonitor implements Runnable {
     /// @param closedNow whether an instrument, by id, is outside its trading hours now
     /// @return how many orders were expired
     public int expireAtRecovery(final IntPredicate closedNow) {
+        return recover(List.of(), closedNow);
+    }
+
+    /// T-0251 (F-009 Rule P-20): registers the orders the session layer recovered and expires,
+    /// on the caller's thread, those already due (as [#expireAtRecovery]), as one step.
+    ///
+    /// The monitor's own thread is running by now. Registering the orders first and looking for
+    /// the overdue ones afterwards let that thread take an overdue order in between: it sent
+    /// the expiry, but the order was never marked as one logons wait for, and the gate opened
+    /// without its confirmation. Here the orders are registered, the due ones taken out and
+    /// marked while the queue is locked, so the monitor's thread never sees them.
+    ///
+    /// @param recovered the contexts of the orders still open after recovery
+    /// @param closedNow whether an instrument, by id, is outside its trading hours now
+    /// @return how many orders were expired
+    public int recover(final Iterable<MutableOrderContext> recovered, final IntPredicate closedNow) {
         long now = clock.getAsLong();
         IntToLongFunction opens = nextOpen;
-        List<GtdEntry> due = take(e -> e.expireAt() <= now || (opens != null
-                && closedNow.test(e.instrumentId()) && e.expireAt() < opens.applyAsLong(e.instrumentId())));
+        List<GtdEntry> due;
+        synchronized (lock) {
+            for (MutableOrderContext ctx : recovered) {
+                track(ctx);
+            }
+            due = take(e -> e.expireAt() <= now || (opens != null
+                    && closedNow.test(e.instrumentId()) && e.expireAt() < opens.applyAsLong(e.instrumentId())));
+            for (GtdEntry entry : due) {
+                overdueAtRecovery.add(entry.orderId());
+            }
+        }
         for (GtdEntry entry : due) {
-            overdueAtRecovery.add(entry.orderId());
             dispatchExpiry(entry);
         }
         expiredAtRecovery.addAndGet(due.size());

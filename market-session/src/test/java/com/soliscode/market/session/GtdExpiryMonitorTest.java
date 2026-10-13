@@ -226,6 +226,55 @@ class GtdExpiryMonitorTest {
         assertThat(dispatched).extracting(c -> c.orderId).containsExactly(54L, 55L);
     }
 
+    /// T-0251 (F-009 Rule P-20): at recovery the monitor's own thread is already running. An
+    /// overdue order must be expired by recovery, which holds logons for it, and not by that
+    /// thread between the order's registration and recovery's look for overdue ones.
+    ///
+    /// The window is held open here: after the overdue order has been registered, the list of
+    /// recovered orders takes a quarter of a second to say it has no more, far longer than the
+    /// monitor's thread needs to wake and take a due order. It must not get it.
+    @Test
+    void anOrderOverdueAtRecovery_isExpiredByRecovery_notByTheMonitorsOwnThread() {
+        List<String> dispatchedOn = new CopyOnWriteArrayList<>();
+        @SuppressWarnings("unchecked")
+        Transport<MatchingCommand, MatchingEvent>[] shards = new Transport[] {new InertTransport()};
+        GtdExpiryMonitor recovering = new GtdExpiryMonitor(new SessionDispatcher(shards, new int[] {0, 0, 0}),
+                (sid, iid, oid) -> {
+                    dispatchedOn.add(Thread.currentThread().getName());
+                    return new RecordingCommand(sid, iid, oid);
+                }, () -> 10_000L);
+        MutableOrderContext overdue = order(70L, 6, 4_000L);
+        Iterable<MutableOrderContext> slowToEnd = () -> new java.util.Iterator<>() {
+            private boolean given;
+
+            @Override
+            public boolean hasNext() {
+                if (given) {
+                    java.util.concurrent.locks.LockSupport.parkNanos(250_000_000L);
+                }
+                return !given;
+            }
+
+            @Override
+            public MutableOrderContext next() {
+                given = true;
+                return overdue;
+            }
+        };
+        recovering.start();
+        try {
+            int expired = recovering.recover(slowToEnd, instrumentId -> false);
+
+            assertThat(expired).as("expired by recovery").isEqualTo(1);
+            assertThat(recovering.overdueExpiryPending()).as("logons are held").isTrue();
+            assertThat(recovering.expiredAtRecovery()).isEqualTo(1);
+            assertThat(dispatchedOn).as("sent once, by recovery's thread")
+                    .containsExactly(Thread.currentThread().getName());
+        } finally {
+            recovering.stop();
+        }
+    }
+
     @Test
     void ordersOverdueAtRecovery_areExpiredAtOnce_andHoldLogonsUntilConfirmed() {
         GtdExpiryMonitor recovering = onAClockAt(10_000L);

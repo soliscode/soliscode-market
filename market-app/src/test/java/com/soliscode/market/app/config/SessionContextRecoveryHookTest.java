@@ -86,6 +86,41 @@ class SessionContextRecoveryHookTest {
         order.verify(acceptor).setRecoveryComplete();
     }
 
+    /// T-0251: as in the venue, the monitor's own thread is running when the hook recovers the
+    /// orders, and the overdue order holds logons. (That the monitor's thread cannot take the
+    /// order first is `GtdExpiryMonitorTest`'s subject; this checks the hook uses the one step.)
+    @Test
+    void anOverdueOrder_holdsLogons_alsoWhenTheMonitorsThreadIsAlreadyRunning() {
+        for (int attempt = 0; attempt < 20; attempt++) {
+            OrderContextStore store = new OrderContextStore();
+            store.put(gtdOrder(1L, 4_000L));
+            @SuppressWarnings("unchecked")
+            com.soliscode.market.api.Transport<com.soliscode.market.api.MatchingCommand,
+                    com.soliscode.market.api.MatchingEvent> transport =
+                    mock(com.soliscode.market.api.Transport.class);
+            org.mockito.Mockito.when(transport.send(org.mockito.ArgumentMatchers.any())).thenReturn(true);
+            @SuppressWarnings("unchecked")
+            com.soliscode.market.api.Transport<com.soliscode.market.api.MatchingCommand,
+                    com.soliscode.market.api.MatchingEvent>[] shards =
+                    new com.soliscode.market.api.Transport[] {transport};
+            com.soliscode.market.session.GtdExpiryMonitor monitor =
+                    new com.soliscode.market.session.GtdExpiryMonitor(
+                            new com.soliscode.market.session.SessionDispatcher(shards, new int[] {0, 0}),
+                            (sessionId, instrumentId, orderId) ->
+                                    mock(com.soliscode.market.api.MatchingCommand.class),
+                            () -> 10_000L);
+            monitor.start();
+            try {
+                new SessionContextRecoveryHook(store, null, null, null, monitor);
+
+                assertThat(monitor.overdueExpiryPending()).as("attempt %d: logons are held", attempt).isTrue();
+                assertThat(monitor.expiredAtRecovery()).isEqualTo(1);
+            } finally {
+                monitor.stop();
+            }
+        }
+    }
+
     /// T-0242 (ADR-040, "Catch up"): a venue restarted after an instrument's close expires, before
     /// logons, the good-till-date orders that close would have expired.
     @Test

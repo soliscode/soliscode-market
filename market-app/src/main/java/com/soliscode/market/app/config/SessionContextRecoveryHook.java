@@ -1,6 +1,8 @@
 package com.soliscode.market.app.config;
 
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
 
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -111,20 +113,23 @@ public final class SessionContextRecoveryHook {
         // for expiry again, and those already past their expiry are expired now. Logons are held
         // until each of those expiries is confirmed: the hold is in place before the recovery
         // flag below opens the gate.
+        // T-0251: registered and expired as one step. The monitor's thread is already running, and
+        // an overdue order it took between the two was expired without holding logons.
         if (gtdExpiryMonitor != null) {
+            if (marketAcceptor != null) {
+                marketAcceptor.setOverdueExpiryHold(gtdExpiryMonitor::overdueExpiryPending);
+            }
+            List<MutableOrderContext> recovered = new ArrayList<>();
             for (long orderId : store.orderIdsByTimeInForce(TimeInForce.GTD.wireValue())) {
                 MutableOrderContext ctx = store.get(orderId);
                 if (ctx != null) {
-                    gtdExpiryMonitor.track(ctx);
+                    recovered.add(ctx);
                 }
-            }
-            if (marketAcceptor != null) {
-                marketAcceptor.setOverdueExpiryHold(gtdExpiryMonitor::overdueExpiryPending);
             }
             // T-0242: also the orders whose last close passed while the venue was down.
             final TradingSessions sessions = tradingSessions;
             final Instant now = Instant.ofEpochMilli(venueClock.millis());
-            gtdExpiryMonitor.expireAtRecovery(instrumentId -> sessions != null
+            gtdExpiryMonitor.recover(recovered, instrumentId -> sessions != null
                     && sessions.stateAt(instrumentId, now).state() == TradingState.CLOSED);
         }
         if (marketAcceptor != null) {
