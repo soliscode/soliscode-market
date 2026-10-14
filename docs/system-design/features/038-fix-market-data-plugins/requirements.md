@@ -229,6 +229,8 @@ Under `update-type-mismatch=REJECT` (default) a request for an `MDUpdateType` th
 
 The platform MUST NOT send a `35=W` in place of a `35=X` because earlier frames for the subscriber are still queued. When a frame for a subscriber is dropped, the venue's `slow-consumer` policy applies: `RESYNC_AFTER_DROP` (one `35=W`, and the current `35=f` if a status message was lost), `DISCONNECT`, or `CLIENT_RECOVERS`. A slow subscriber MUST NOT delay delivery to others.
 
+Conflation is per session (T-0259, Feature 006 Rule D-20a): a conflated subscriber is left out of the per-event fan-out and the venue's periodic convergence pass, and is sent the latest book at its own interval.
+
 The full contract, including the per-delivery-model table, is in `api-contracts.md` ("Market Data Delivery Contract").
 
 #### Rule MIG-3 — No regression in 4.4 session behaviour

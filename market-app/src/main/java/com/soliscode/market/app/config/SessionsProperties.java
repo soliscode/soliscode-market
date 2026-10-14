@@ -121,12 +121,36 @@ public record SessionsProperties(
     /// @param cancelOnDisconnect whether to cancel orders on disconnect
     /// @param allowedInstruments comma-separated allowed instrument IDs
     /// @param sessionType session type (ORDER_ENTRY, MARKET_DATA, DROP_COPY)
+    /// @param conflationIntervalMillis T-0259: for a market-data session, its own conflation
+    ///        interval (0 = every update), in place of the venue's
+    ///        `market.market-data.profile.conflation-interval-millis`; null = the venue's
     public record SessionConfig(
             @Nullable String senderCompId,
             String targetCompId,
             int heartbeatInterval,
             boolean cancelOnDisconnect,
             @Nullable String allowedInstruments,
-            @Nullable String sessionType
-    ) {}
+            @Nullable String sessionType,
+            @Nullable Long conflationIntervalMillis
+    ) {
+        /// Canonical constructor — `@ConstructorBinding` is required because the record has a
+        /// convenience constructor (see `PropertiesBindingTest`).
+        @ConstructorBinding
+        public SessionConfig { }
+
+        /// Pre-T-0259 convenience constructor (no conflation setting).
+        ///
+        /// @param senderCompIdArg acceptor CompID (sender side)
+        /// @param targetCompIdArg initiator CompID (target side)
+        /// @param heartbeatIntervalArg heartbeat interval in seconds
+        /// @param cancelOnDisconnectArg whether to cancel orders on disconnect
+        /// @param allowedInstrumentsArg comma-separated allowed instrument IDs
+        /// @param sessionTypeArg session type (ORDER_ENTRY, MARKET_DATA, DROP_COPY)
+        public SessionConfig(final @Nullable String senderCompIdArg, final String targetCompIdArg,
+                final int heartbeatIntervalArg, final boolean cancelOnDisconnectArg,
+                final @Nullable String allowedInstrumentsArg, final @Nullable String sessionTypeArg) {
+            this(senderCompIdArg, targetCompIdArg, heartbeatIntervalArg, cancelOnDisconnectArg,
+                    allowedInstrumentsArg, sessionTypeArg, null);
+        }
+    }
 }

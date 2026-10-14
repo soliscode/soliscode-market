@@ -31,6 +31,17 @@ class MdArtioSessionsTest {
         assertThat(sessions.isAcquired("MARKET", "MDCLIENT")).as("disconnected").isFalse();
     }
 
+    /// T-0259: the venue's limit on sessions counts the active ones other than the client's own.
+    @Test
+    void theActiveSessionsOtherThanAClients_areCounted() {
+        sessions.onAcquired(session("MARKET", "A", true));
+        sessions.onAcquired(session("MARKET", "B", true));
+        sessions.onAcquired(session("MARKET", "C", false));
+
+        assertThat(sessions.activeSessionsOtherThan("A")).isEqualTo(1);
+        assertThat(sessions.activeSessionsOtherThan("NEW")).isEqualTo(2);
+    }
+
     @Test
     void aReconnect_replacesTheEarlierSession() {
         sessions.onAcquired(session("MARKET", "MDCLIENT", false));

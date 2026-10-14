@@ -65,7 +65,7 @@ final class MdArtioFixWriterTest {
         writer = new MdArtioFixWriter(
                 0, 8, slotPool, s -> artioSession,
                 meters.counter("md.artio.missed-frames"),
-                /*frameBufferCapacity=*/ 1024);
+                /*frameBufferCapacity=*/ 1024, TestArtioFrameSenders.UNSERIALISED);
     }
 
     @Test

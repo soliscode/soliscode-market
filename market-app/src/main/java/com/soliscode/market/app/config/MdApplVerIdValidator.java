@@ -5,6 +5,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Function;
 
+import org.agrona.DirectBuffer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -122,22 +123,42 @@ public final class MdApplVerIdValidator {
             LOG.warn("DIC-4 reject body too large to frame: session={}", session.id());
             return;
         }
-        final int seqNum = session.lastSentMsgSeqNum() + 1;
         final byte[] sender = session.compositeKey().localCompId()
                 .getBytes(StandardCharsets.US_ASCII);
         final byte[] target = session.compositeKey().remoteCompId()
                 .getBytes(StandardCharsets.US_ASCII);
         final byte[] applVerId = supportedApplVerId.getBytes(StandardCharsets.US_ASCII);
-        rejectFramer.frame(
-                rejectBody, 0, bodyLen,
-                rejectBody, 0, 0, /*spliceOffset=*/ -1,
-                sender, 0, sender.length,
-                target, 0, target.length,
-                BEGIN_STRING_FIXT11, applVerId, 0, applVerId.length,
-                seqNum, RealTime.millis());
-        final long position = SessionOutboundWriter.send(session,
-                rejectFramer.buffer(), rejectFramer.frameOffset(), rejectFramer.frameLength(),
-                seqNum, /*messageType=*/ (long) '3');
+        // T-0259: the sequence number is taken under the publication lock, with the send: the
+        // market-data writer thread sends on this session too.
+        final long position = SessionOutboundWriter.sendNextInSequence(session,
+                new SessionOutboundWriter.SequencedFrame() {
+                    @Override
+                    public void frame(final int seqNum) {
+                        rejectFramer.frame(
+                                rejectBody, 0, bodyLen,
+                                rejectBody, 0, 0, /*spliceOffset=*/ -1,
+                                sender, 0, sender.length,
+                                target, 0, target.length,
+                                BEGIN_STRING_FIXT11, applVerId, 0, applVerId.length,
+                                seqNum, RealTime.millis());
+                    }
+
+                    @Override
+                    public DirectBuffer buffer() {
+                        return rejectFramer.buffer();
+                    }
+
+                    @Override
+                    public int offset() {
+                        return rejectFramer.frameOffset();
+                    }
+
+                    @Override
+                    public int length() {
+                        return rejectFramer.frameLength();
+                    }
+                },
+                /*messageType=*/ (long) '3');
         if (position < 0L) {
             final boolean backPressure = position == Publication.BACK_PRESSURED
                     || position == Publication.ADMIN_ACTION;

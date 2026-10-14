@@ -26,6 +26,7 @@ import com.soliscode.market.marketdata.fixmd.MdFixEventDispatcher;
 import com.soliscode.market.marketdata.fixmd.MdFixPluginRegistry;
 import com.soliscode.market.marketdata.fixmd.MdFixSubscriber;
 import com.soliscode.market.marketdata.fixmd.MdFixSubscriptionRegistry;
+import com.soliscode.market.marketdata.fixmd.TestArtioFrameSenders;
 import com.soliscode.market.marketdata.fixmd.metrics.MdFixMetrics;
 import com.soliscode.market.marketdata.fixmd.plugins.fix44standard.Fix44StandardPlugin;
 
@@ -143,7 +144,7 @@ final class ChronicleRelayTopologyIntegrationTest {
                     final var r = resolverRef.get();
                     return r != null ? r.resolve(sub) : null;
                 },
-                metrics, MAX_BODY);
+                metrics, MAX_BODY, TestArtioFrameSenders.UNSERIALISED);
         dispatcher = new MdFixEventDispatcher(pluginRegistry, subscriptions, writerPool);
         bridge = new MdFixAcceptorBridge(dispatcher, subscriber, standbyStore);
         resolverRef.set(bridge.artioSessionResolver());

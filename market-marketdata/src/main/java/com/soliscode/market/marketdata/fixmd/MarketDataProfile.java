@@ -128,7 +128,16 @@ public record MarketDataProfile(
     ///
     /// @return `true` if an incremental subscription can be served as asked
     public boolean offersIncremental() {
-        return conflationIntervalNanos <= 0
+        return offersIncremental(conflationIntervalNanos > 0);
+    }
+
+    /// T-0259 — as [#offersIncremental()], for a session whose own conflation setting may differ
+    /// from the venue's.
+    ///
+    /// @param conflated whether the session is conflated
+    /// @return `true` if an incremental subscription can be served as asked
+    public boolean offersIncremental(final boolean conflated) {
+        return !conflated
                 && deliveryModel != DeliveryModel.SNAPSHOT_ONLY
                 && deliveryModel != DeliveryModel.PERIODIC_FULL;
     }
@@ -145,7 +154,17 @@ public record MarketDataProfile(
     /// @param incremental `true` for `MDUpdateType=1`, `false` for full refresh
     /// @return `true` if the delivery model offers that mode
     public boolean offers(final boolean incremental) {
-        return incremental ? offersIncremental() : offersFullRefresh();
+        return offers(incremental, conflationIntervalNanos > 0);
+    }
+
+    /// T-0259 — as [#offers(boolean)], for a session whose own conflation setting may differ
+    /// from the venue's.
+    ///
+    /// @param incremental `true` for `MDUpdateType=1`, `false` for full refresh
+    /// @param conflated whether the session is conflated
+    /// @return `true` if the session can be served that mode
+    public boolean offers(final boolean incremental, final boolean conflated) {
+        return incremental ? offersIncremental(conflated) : offersFullRefresh();
     }
 
     /// The mode a subscriber is actually served in. Equal to the request when the venue offers
@@ -155,7 +174,17 @@ public record MarketDataProfile(
     /// @param requestedIncremental the requested update type
     /// @return `true` if the subscriber is served incrementals
     public boolean effectiveIncremental(final boolean requestedIncremental) {
-        return offers(requestedIncremental) ? requestedIncremental : offersIncremental();
+        return effectiveIncremental(requestedIncremental, conflationIntervalNanos > 0);
+    }
+
+    /// T-0259 — as [#effectiveIncremental(boolean)], for a session whose own conflation setting
+    /// may differ from the venue's.
+    ///
+    /// @param requestedIncremental the requested update type
+    /// @param conflated whether the session is conflated
+    /// @return `true` if the subscriber is served incrementals
+    public boolean effectiveIncremental(final boolean requestedIncremental, final boolean conflated) {
+        return offers(requestedIncremental, conflated) ? requestedIncremental : offersIncremental(conflated);
     }
 
     /// The FIX message that carries a `RecoveryMode.REPLAY` range request

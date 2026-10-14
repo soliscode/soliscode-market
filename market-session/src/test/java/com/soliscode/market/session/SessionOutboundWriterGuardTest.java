@@ -32,6 +32,8 @@ class SessionOutboundWriterGuardTest {
         List<Path> roots = List.of(
                 Path.of("src/main/java"),
                 Path.of("../market-app/src/main/java"),
+                // T-0259: the market-data writer sent on its library's publication outside the lock.
+                Path.of("../market-marketdata/src/main/java"),
                 Path.of("../market-admin/src/main/java"),
                 Path.of("../market-test-support/src/main/java"));
         List<String> offenders = new ArrayList<>();

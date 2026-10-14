@@ -86,6 +86,21 @@ public final class MdArtioSessions {
         return n;
     }
 
+    /// T-0259 — the number of active market-data sessions other than the client's own, for the
+    /// venue's limit on sessions: a client logging on again does not count against itself.
+    ///
+    /// @param remoteCompId the client's CompID
+    /// @return the count
+    public int activeSessionsOtherThan(final String remoteCompId) {
+        int n = 0;
+        for (Session session : byCompIds.values()) {
+            if (session.isActive() && !remoteCompId.equals(session.compositeKey().remoteCompId())) {
+                n++;
+            }
+        }
+        return n;
+    }
+
     private static String key(final String localCompId, final String remoteCompId) {
         return localCompId + "->" + remoteCompId;
     }

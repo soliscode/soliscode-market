@@ -13,6 +13,7 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.LockSupport;
 
+import org.agrona.DirectBuffer;
 import org.agrona.concurrent.UnsafeBuffer;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -558,16 +559,33 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
         final byte[] target = targetCompId.getBytes(StandardCharsets.US_ASCII);
         final byte[] beginString = "8=FIXT.1.1".getBytes(StandardCharsets.US_ASCII);
         final byte[] applVerId = fixtDefaultApplVerId.getBytes(StandardCharsets.US_ASCII);
-        final int seqNum = s.lastSentMsgSeqNum() + 1;
         final MdArtioFixFramer framer = new MdArtioFixFramer(512);
-        framer.frame(bodyBytes, 0, bodyBytes.length,
-                bodyBytes, 0, 0, /*spliceOffset=*/ -1,
-                sender, 0, sender.length,
-                target, 0, target.length,
-                beginString, applVerId, 0, applVerId.length,
-                seqNum, System.currentTimeMillis());
-        final long result = SessionOutboundWriter.send(s, framer.buffer(), framer.frameOffset(),
-                framer.frameLength(), seqNum, /*messageType=*/ 'B' | ('W' << 8));
+        final long result = SessionOutboundWriter.sendNextInSequence(s, new SessionOutboundWriter.SequencedFrame() {
+            @Override
+            public void frame(final int seqNum) {
+                framer.frame(bodyBytes, 0, bodyBytes.length,
+                        bodyBytes, 0, 0, /*spliceOffset=*/ -1,
+                        sender, 0, sender.length,
+                        target, 0, target.length,
+                        beginString, applVerId, 0, applVerId.length,
+                        seqNum, System.currentTimeMillis());
+            }
+
+            @Override
+            public DirectBuffer buffer() {
+                return framer.buffer();
+            }
+
+            @Override
+            public int offset() {
+                return framer.frameOffset();
+            }
+
+            @Override
+            public int length() {
+                return framer.frameLength();
+            }
+        }, /*messageType=*/ 'B' | ('W' << 8));
         if (result < 0) {
             throw new IllegalStateException(
                     "send(35=BW) returned " + result + " for symbol=" + symbol);

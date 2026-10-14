@@ -255,7 +255,7 @@ final class MdArtioProductionWiringIT {
             return r != null ? r.resolve(sub) : null;
         };
         final MdArtioFixWriterPool writerPool = MdArtioFixWriterPool.create(
-                1, 256, 256, lazyResolver, metrics, 4096);
+                1, 256, 256, lazyResolver, metrics, 4096, LockedArtioFrameSender.INSTANCE);
         final MdFixEventDispatcher dispatcher = new MdFixEventDispatcher(
                 pluginRegistry, subscriptions, writerPool);
         final MdFixAcceptorBridge bridge = new MdFixAcceptorBridge(

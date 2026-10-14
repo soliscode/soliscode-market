@@ -471,7 +471,7 @@ public class MdSbeConfiguration {
             final MdSbeProperties props) {
         final MdSbeProperties.ControlPlane.Fix fix = props.controlPlane().fix();
         return new MdSbeArtioFixControlPlaneAcceptor(
-                fixControlPlane, depthCacheStore, fix.retransmissionPort());
+                fixControlPlane, depthCacheStore, fix.retransmissionPort(), LockedArtioFrameSender.INSTANCE);
     }
 
     /// T-0122 — dedicated Artio {@link FixEngine} for the SBE MD control

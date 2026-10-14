@@ -105,6 +105,26 @@ final class MdArtioRequestAdapterTest {
         assertThat(wire).contains("35=Y").contains("262=REQ-3").contains("281=0");
     }
 
+    /// T-0259 — the venue-wide limit counts every session's subscriptions; a request that would
+    /// pass it is refused with a 35=Y, as one past the session's limit is.
+    @Test
+    void theVenueLimit_countsEverySessionsSubscriptions() {
+        when(bridge.onSubscribeArtio(any(), anyInt(), any(), anyBoolean(), anyInt())).thenReturn(true);
+        final MdArtioRequestAdapter adapter = newAdapter(true, null, null);
+        adapter.setMaxSubscriptions(1);
+        final Session other = mock(Session.class);
+        when(other.id()).thenReturn(43L);
+        when(other.isActive()).thenReturn(true);
+
+        assertThat(adapter.onSubscribe(other, ascii("AAPL"), 4, ascii("REQ-0"), 5, false, 1)).isTrue();
+        final boolean second = adapter.onSubscribe(session, ascii("MSFT"), 4, ascii("REQ-1"), 5, false, 1);
+
+        assertThat(second).isFalse();
+        assertThat(adapter.subscriptionCount()).isEqualTo(1);
+        assertThat(captureRejectWire()).contains("35=Y").contains("262=REQ-1").contains("|281=2|")
+                .contains("58=Venue subscription limit exceeded");
+    }
+
     @Test
     void sessionLimitRejectsAfterCapReached() {
         when(bridge.onSubscribeArtio(any(), anyInt(), any(), anyBoolean(), anyInt())).thenReturn(true);

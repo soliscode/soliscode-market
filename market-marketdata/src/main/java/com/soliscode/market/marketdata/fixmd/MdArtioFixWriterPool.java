@@ -44,6 +44,8 @@ public final class MdArtioFixWriterPool implements FrameSlotWriterPool {
     ///                            missed-frames counter
     /// @param bodyBufferCapacity  per-writer pre-allocated framer-output
     ///                            buffer capacity, in bytes
+    /// @param sender              sends each framed message, serialised with every other send
+    ///                            on the session's publication (T-0259)
     /// @return a configured pool
     public static MdArtioFixWriterPool create(
             final int writerCount,
@@ -51,7 +53,8 @@ public final class MdArtioFixWriterPool implements FrameSlotWriterPool {
             final int poolCapacity,
             final ArtioSessionResolver sessionResolver,
             final MdFixMetrics metrics,
-            final int bodyBufferCapacity) {
+            final int bodyBufferCapacity,
+            final ArtioFrameSender sender) {
         if (writerCount <= 0) {
             throw new IllegalArgumentException("writerCount must be positive");
         }
@@ -63,7 +66,7 @@ public final class MdArtioFixWriterPool implements FrameSlotWriterPool {
             arr[i] = new MdArtioFixWriter(
                     i, queueCapacity, slotPool, sessionResolver,
                     metrics.missedFramesCounter("__pool__", 0),
-                    bodyBufferCapacity);
+                    bodyBufferCapacity, sender);
         }
         return new MdArtioFixWriterPool(arr);
     }

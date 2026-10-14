@@ -76,7 +76,7 @@ final class MdFixEventDispatcherTest {
         final MdFixMetrics metrics = new MdFixMetrics(new SimpleMeterRegistry());
         writerPool = MdArtioFixWriterPool.create(1, 64, 64,
                 sub -> capture.resolverFor(sub),
-                metrics, 4096);
+                metrics, 4096, TestArtioFrameSenders.UNSERIALISED);
         dispatcher = new MdFixEventDispatcher(registry, subscriptions, writerPool);
     }
 
@@ -207,6 +207,41 @@ final class MdFixEventDispatcherTest {
     // ------------------------------------------------------------------
 
     /// Synchronously drain every writer's queue on the current thread.
+    /// T-0259 — per-session conflation: a conflated subscriber is left out of the per-event
+    /// fan-out and is sent the latest book at its own interval, only when the book has changed
+    /// since the last one it was sent. An unconflated subscriber on the same instrument still
+    /// gets every update.
+    @Test
+    void aConflatedSubscriber_getsTheLatestBookAtItsInterval_anUnconflatedOneEveryUpdate() {
+        addSubscription(42, "CLIENT-A", "MD-A", SessionState.ACTIVE);
+        final SubscriberSnapshot conflated = addSubscription(42, "CLIENT-B", "MD-B", SessionState.ACTIVE, false);
+        conflated.conflationIntervalNanos(1_000_000_000L);
+        final long[] bookSeq = {8L};
+        final SnapshotEventSource source = id -> snapshotEvent(42, "INST-42", bookSeq[0]);
+
+        dispatcher.dispatchIncrementalRefresh(42, deltaEvent(42, "INST-42", 7L));
+        dispatcher.dispatchSnapshotFullRefresh(42, snapshotEvent(42, "INST-42", 8L));
+        drainAllWriters();
+        assertThat(capture.messages).as("each update, to the unconflated subscriber only")
+                .hasSize(2).allSatisfy(wire -> assertThat(wire).contains("262=MD-A"));
+        capture.messages.clear();
+
+        long now = 5_000_000_000L;
+        assertThat(dispatcher.flushConflated(source, now)).isEqualTo(1);
+        assertThat(dispatcher.flushConflated(source, now + 500_000_000L)).as("within the interval").isZero();
+        assertThat(dispatcher.flushConflated(source, now + 1_100_000_000L)).as("the book has not changed").isZero();
+        bookSeq[0] = 9L;
+        assertThat(dispatcher.flushConflated(source, now + 1_500_000_000L))
+                .as("changed, but the interval since the last check has not passed").isZero();
+        assertThat(dispatcher.flushConflated(source, now + 2_200_000_000L)).isEqualTo(1);
+        drainAllWriters();
+
+        assertThat(capture.messages).hasSize(2).allSatisfy(wire -> {
+            assertThat(wire).contains("35=W");
+            assertThat(wire).contains("262=MD-B");
+        });
+    }
+
     private void drainAllWriters() {
         for (int w = 0; w < writerPool.size(); w++) {
             writerPool.writerAt(w).drainPending();
@@ -216,12 +251,18 @@ final class MdFixEventDispatcherTest {
     private SubscriberSnapshot addSubscription(
             final int instrumentId, final String targetCompId, final String mdReqId,
             final SessionState initialState) {
+        return addSubscription(instrumentId, targetCompId, mdReqId, initialState, true);
+    }
+
+    private SubscriberSnapshot addSubscription(
+            final int instrumentId, final String targetCompId, final String mdReqId,
+            final SessionState initialState, final boolean incremental) {
         final Session session = new Session(targetCompId, "MARKET", 1,
                 SessionType.MARKET_DATA, Set.of(), false, false, 0L, 0L);
         final SubscriberSnapshot sub = new SubscriberSnapshot(
                 session, 0, new SessionStateHolder(initialState), null,
                 mdReqId.getBytes(StandardCharsets.US_ASCII),
-                subscriptions.nextEpoch(), /*incrementalArg=*/ true);
+                subscriptions.nextEpoch(), incremental);
         subscriptions.subscribe(instrumentId, sub);
         capture.bind(session);
         return sub;

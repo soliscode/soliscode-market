@@ -14,6 +14,7 @@ import org.slf4j.LoggerFactory;
 import com.soliscode.market.api.RealTime;
 import com.soliscode.market.marketdata.DepthCacheEntry;
 import com.soliscode.market.marketdata.DepthCacheStore;
+import com.soliscode.market.marketdata.fixmd.ArtioFrameSender;
 import com.soliscode.market.marketdata.fixmd.MdArtioFixFramer;
 import com.soliscode.market.marketdata.spi.MdSbeChannelAccess;
 
@@ -127,6 +128,8 @@ public class MdSbeArtioFixControlPlaneAcceptor implements SessionHandler {
     private final OtfParser parser;
     private final RequestParserAcceptor parserAcceptor;
     private final MdArtioFixFramer framer;
+    /// T-0259: sends through the lock of the session's library publication.
+    private final ArtioFrameSender sender;
     private final byte[] bodyBuffer;
     private final int bodyCapacity;
 
@@ -141,6 +144,26 @@ public class MdSbeArtioFixControlPlaneAcceptor implements SessionHandler {
             final FixControlPlane controlPlaneArg,
             final DepthCacheStore depthCacheStoreArg,
             final int retransmissionPortArg) {
+        this(controlPlaneArg, depthCacheStoreArg, retransmissionPortArg, (session, frame, messageType) -> {
+            throw new IllegalStateException("no ArtioFrameSender: construct with one to send replies");
+        });
+    }
+
+    /// Constructs the acceptor with the sender its replies go through (T-0259).
+    ///
+    /// @param controlPlaneArg the F-037 control plane
+    /// @param depthCacheStoreArg symbol resolution backing store
+    /// @param retransmissionPortArg venue-wide retransmission port advertised
+    ///                               in accept replies (tag 10004); zero
+    ///                               omits the tag
+    /// @param senderArg sends a framed reply, serialised with every other send on the session's
+    ///                  publication
+    public MdSbeArtioFixControlPlaneAcceptor(
+            final FixControlPlane controlPlaneArg,
+            final DepthCacheStore depthCacheStoreArg,
+            final int retransmissionPortArg,
+            final ArtioFrameSender senderArg) {
+        this.sender = Objects.requireNonNull(senderArg, "sender");
         this.controlPlane = Objects.requireNonNull(controlPlaneArg, "controlPlane");
         this.depthCacheStore = Objects.requireNonNull(depthCacheStoreArg, "depthCacheStore");
         this.retransmissionPort = retransmissionPortArg;
@@ -543,7 +566,7 @@ public class MdSbeArtioFixControlPlaneAcceptor implements SessionHandler {
         return 10;
     }
 
-    /// Frames the assembled body and dispatches via {@link Session#trySend}.
+    /// Frames the assembled body and sends it through the [ArtioFrameSender].
     /// Overridable hook so unit tests can capture the framed wire bytes
     /// without a real Artio session.
     ///
@@ -558,20 +581,38 @@ public class MdSbeArtioFixControlPlaneAcceptor implements SessionHandler {
                     session.id());
             return;
         }
-        final int seqNum = session.lastSentMsgSeqNum() + 1;
         final byte[] senderCompIdBytes = session.compositeKey().localCompId()
                 .getBytes(StandardCharsets.US_ASCII);
         final byte[] targetCompIdBytes = session.compositeKey().remoteCompId()
                 .getBytes(StandardCharsets.US_ASCII);
-        framer.frame(
-                bodyBuffer, 0, bodyLen,
-                mdReqId, 0, mdReqIdLen, MSG_TYPE_PREFIX_LEN,
-                senderCompIdBytes, 0, senderCompIdBytes.length,
-                targetCompIdBytes, 0, targetCompIdBytes.length,
-                seqNum, RealTime.millis());
-        final long position = session.trySend(
-                framer.buffer(), framer.frameOffset(), framer.frameLength(),
-                seqNum, MSG_TYPE_MARKET_DATA_REQUEST_REJECT);
+        // T-0259: the sequence number is taken, the frame built and the reply sent under the lock
+        // of the session's publication.
+        final long position = sender.sendNextInSequence(session, new ArtioFrameSender.SequencedFrame() {
+            @Override
+            public void frame(final int seqNum) {
+                framer.frame(
+                        bodyBuffer, 0, bodyLen,
+                        mdReqId, 0, mdReqIdLen, MSG_TYPE_PREFIX_LEN,
+                        senderCompIdBytes, 0, senderCompIdBytes.length,
+                        targetCompIdBytes, 0, targetCompIdBytes.length,
+                        seqNum, RealTime.millis());
+            }
+
+            @Override
+            public DirectBuffer buffer() {
+                return framer.buffer();
+            }
+
+            @Override
+            public int offset() {
+                return framer.frameOffset();
+            }
+
+            @Override
+            public int length() {
+                return framer.frameLength();
+            }
+        }, MSG_TYPE_MARKET_DATA_REQUEST_REJECT);
         if (position < 0L) {
             final boolean isBackPressure = position == Publication.BACK_PRESSURED
                     || position == Publication.ADMIN_ACTION;

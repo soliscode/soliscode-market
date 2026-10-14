@@ -236,27 +236,6 @@ public final class SessionOutboundWriter {
         }
     }
 
-    /// Serialized pre-framed send (caller manages the sequence number) —
-    /// used by the MD request adapter's hand-framed reject path.
-    ///
-    /// @param session the Artio session
-    /// @param buffer framed FIX message
-    /// @param offset frame offset
-    /// @param length frame length
-    /// @param seqNum the sequence number already encoded in the frame
-    /// @param messageType Artio packed message type
-    /// @return the Aeron position; negative on backpressure/failure
-    public static long send(final Session session, final DirectBuffer buffer,
-            final int offset, final int length, final int seqNum, final long messageType) {
-        ReentrantLock lock = lockFor(publicationLock(session));
-        lock.lock();
-        try {
-            return session.trySend(buffer, offset, length, seqNum, messageType);
-        } finally {
-            lock.unlock();
-        }
-    }
-
     /// A message that is framed once its sequence number is known (see [#sendNextInSequence]).
     public interface SequencedFrame {
 

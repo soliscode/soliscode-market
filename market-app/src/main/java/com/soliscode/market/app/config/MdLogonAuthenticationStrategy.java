@@ -1,7 +1,9 @@
 package com.soliscode.market.app.config;
 
 import java.util.Objects;
+import java.util.function.ToIntFunction;
 
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -48,12 +50,28 @@ public final class MdLogonAuthenticationStrategy implements AuthenticationStrate
     private static final String FIXT_1_1 = "FIXT.1.1";
 
     private final SessionDialectResolver resolver;
+    /// T-0259: the other active market-data sessions, by the client's CompID; null = no limit.
+    private final @Nullable ToIntFunction<String> otherActiveSessions;
+    private final int maxSessions;
 
-    /// Creates the strategy.
+    /// Creates the strategy, with no limit on sessions.
     ///
     /// @param resolverArg the session-layer dialect resolver
     public MdLogonAuthenticationStrategy(final SessionDialectResolver resolverArg) {
+        this(resolverArg, null, 0);
+    }
+
+    /// Creates the strategy with the venue's limit on market-data sessions (T-0259).
+    ///
+    /// @param resolverArg the session-layer dialect resolver
+    /// @param otherActiveSessionsArg the number of active market-data sessions other than a
+    ///        client's own, by its CompID; `null` for no limit
+    /// @param maxSessionsArg the limit (`market.market-data.max-sessions`); 0 for none
+    public MdLogonAuthenticationStrategy(final SessionDialectResolver resolverArg,
+            final @Nullable ToIntFunction<String> otherActiveSessionsArg, final int maxSessionsArg) {
         this.resolver = Objects.requireNonNull(resolverArg, "resolver");
+        this.otherActiveSessions = otherActiveSessionsArg;
+        this.maxSessions = Math.max(0, maxSessionsArg);
     }
 
     @Override
@@ -81,6 +99,15 @@ public final class MdLogonAuthenticationStrategy implements AuthenticationStrate
                     defaultApplVerId = new String(fixtLogon.defaultApplVerID(), 0, len);
                 }
             }
+        }
+
+        // T-0259: the venue's limit on market-data sessions. A client logging on again (its old
+        // session not yet gone) does not count against itself.
+        final ToIntFunction<String> others = otherActiveSessions;
+        if (maxSessions > 0 && others != null && others.applyAsInt(senderCompId) >= maxSessions) {
+            LOG.warn("Rejecting MD Logon from {}: the venue's limit of {} market-data sessions is reached "
+                    + "(market.market-data.max-sessions)", senderCompId, maxSessions);
+            return false;
         }
 
         final ResolutionResult result =

@@ -13,6 +13,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -47,6 +48,8 @@ import io.micrometer.core.instrument.MeterRegistry;
 @EnableConfigurationProperties(MdFixProperties.class)
 @ConditionalOnProperty(name = "market.md-fix.enabled", havingValue = "true")
 public class MdFixConfiguration {
+
+    private static final Logger LOG = LoggerFactory.getLogger(MdFixConfiguration.class);
 
     /// Creates the configuration class. Bean methods do the actual wiring.
     public MdFixConfiguration() { }
@@ -199,6 +202,8 @@ public class MdFixConfiguration {
     ///                       receives (default HONOUR_REQUEST; T-0216)
     /// @param slowConsumerPolicy what happens to a subscriber after a dropped frame
     ///                       (default RESYNC_AFTER_DROP; T-0216)
+    /// @param firms          the firms' sessions (their own conflation settings, T-0259)
+    /// @param sessions       the infrastructure sessions (their own conflation settings, T-0259)
     /// @return the bridge
     @Bean
     public MdFixAcceptorBridge mdFixAcceptorBridge(
@@ -229,7 +234,9 @@ public class MdFixConfiguration {
             @Value("${market.market-data.profile.entry-types:HONOUR_REQUEST}")
             final MarketDataProfile.EntryTypePolicy entryTypePolicy,
             @Value("${market.market-data.profile.slow-consumer:RESYNC_AFTER_DROP}")
-            final MarketDataProfile.SlowConsumerPolicy slowConsumerPolicy) {
+            final MarketDataProfile.SlowConsumerPolicy slowConsumerPolicy,
+            final ObjectProvider<FirmsProperties> firms,
+            final ObjectProvider<SessionsProperties> sessions) {
         // T-0167/T-0169: assemble the per-venue MarketDataProfile from configuration
         // (built imperatively from @Value scalars, avoiding the nested-record
         // binding fragility). Defaults reproduce pre-T-0167 behaviour.
@@ -253,6 +260,13 @@ public class MdFixConfiguration {
         final MdFixAcceptorBridge bridge =
                 new MdFixAcceptorBridge(dispatcher, subscriber, depthCacheStore, depth);
         bridge.configureProfile(profile);
+        // T-0259: a market-data session's own conflation interval, in place of the venue's.
+        final MdSessionConflation conflation =
+                MdSessionConflation.from(firms.getIfAvailable(), sessions.getIfAvailable());
+        bridge.setSessionConflation(conflation::nanosFor);
+        if (conflation.size() > 0) {
+            LOG.info("Market data: {} session(s) set their own conflation interval", conflation.size());
+        }
         return bridge;
     }
 
@@ -309,11 +323,25 @@ public class MdFixConfiguration {
     /// F-038 plugin subsystem is enabled.
     ///
     /// @param dialectResolver the session-layer dialect resolver
+    /// @param mdArtioSessions the market-data sessions the MD library holds (T-0259)
+    /// @param maxSessions the venue's limit on market-data sessions; 0 for none (T-0259)
     /// @return the MD Logon authentication strategy
     @Bean
     public MdLogonAuthenticationStrategy mdLogonAuthenticationStrategy(
-            final SessionDialectResolver dialectResolver) {
-        return new MdLogonAuthenticationStrategy(dialectResolver);
+            final SessionDialectResolver dialectResolver,
+            final ObjectProvider<MdArtioSessions> mdArtioSessions,
+            @Value("${market.market-data.max-sessions:0}") final int maxSessions) {
+        if (maxSessions < 0) {
+            throw new IllegalStateException("market.market-data.max-sessions: " + maxSessions + " is negative");
+        }
+        if (maxSessions == 0) {
+            return new MdLogonAuthenticationStrategy(dialectResolver);
+        }
+        LOG.info("Market data: at most {} sessions (market.market-data.max-sessions)", maxSessions);
+        return new MdLogonAuthenticationStrategy(dialectResolver, compId -> {
+            MdArtioSessions sessions = mdArtioSessions.getIfAvailable();
+            return sessions == null ? 0 : sessions.activeSessionsOtherThan(compId);
+        }, maxSessions);
     }
 
     /// T-0034 / ADR-034 — acceptor-side `DefaultApplVerID (1137)` customisation

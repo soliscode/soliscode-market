@@ -7,7 +7,9 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.IntConsumer;
 
+import org.agrona.DirectBuffer;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -98,6 +100,8 @@ public final class MdArtioRequestAdapter implements MdRequestReceiver {
     /// `activeSubscriptions` map; checked against
     /// [#maxSubscriptionsPerSession] on each subscribe.
     private final ConcurrentHashMap<String, Long> activeSubscriptions = new ConcurrentHashMap<>();
+    /// T-0259: the venue's limit on subscriptions across all sessions; 0 = none.
+    private volatile int maxSubscriptions;
 
     /// `Symbol` → `instrumentId` cache, populated on first successful
     /// resolution. The negative-result path returns `-1` and is not
@@ -209,8 +213,10 @@ public final class MdArtioRequestAdapter implements MdRequestReceiver {
                     "Unsupported MDEntryType: this venue publishes 0 (Bid), 1 (Offer) and 2 (Trade)");
             return false;
         }
-        if (profile.updateTypeMismatch() == MarketDataProfile.UpdateTypeMismatch.REJECT
-                && !profile.offers(incremental)) {
+        // T-0259: what is offered depends on the session's own conflation setting.
+        final boolean offered = profile.offers(incremental,
+                wired != null ? bridge.conflationNanosFor(session) > 0L : profile.conflationIntervalNanos() > 0L);
+        if (profile.updateTypeMismatch() == MarketDataProfile.UpdateTypeMismatch.REJECT && !offered) {
             LOG.info("MD subscribe rejected (update type not offered): session={} symbols={} incremental={}",
                     session.id(), symbols, incremental);
             sendRequestReject(session, mdReqIdCopy, REJ_UNSUPPORTED_MD_UPDATE_TYPE,
@@ -232,6 +238,16 @@ public final class MdArtioRequestAdapter implements MdRequestReceiver {
             LOG.info("MD subscribe rejected (session limit): session={} symbols={} limit={}",
                     session.id(), symbols, maxSubscriptionsPerSession);
             sendRequestReject(session, mdReqIdCopy, REJ_LIMIT_EXCEEDED, "Subscription limit exceeded");
+            return false;
+        }
+
+        // T-0259: the venue-wide limit, after the session's: a request that would take the venue
+        // past it is refused whole, as one past the session's limit is.
+        final int venueLimit = maxSubscriptions;
+        if (venueLimit > 0 && added > 0 && activeSubscriptions.size() + added > venueLimit) {
+            LOG.info("MD subscribe rejected (venue limit): session={} symbols={} limit={}",
+                    session.id(), symbols, venueLimit);
+            sendRequestReject(session, mdReqIdCopy, REJ_LIMIT_EXCEEDED, "Venue subscription limit exceeded");
             return false;
         }
 
@@ -259,6 +275,22 @@ public final class MdArtioRequestAdapter implements MdRequestReceiver {
         }
         LOG.info("MD subscribe: session={} symbols={} incremental={}", session.id(), symbols, incremental);
         return true;
+    }
+
+    /// T-0259 — sets the venue's limit on market-data subscriptions across all sessions
+    /// (`market.market-data.max-subscriptions`). A request that would take the venue past it is
+    /// refused with `MarketDataRequestReject (35=Y)`, `MDReqRejReason=4`.
+    ///
+    /// @param limit the limit; 0 for none
+    public void setMaxSubscriptions(final int limit) {
+        this.maxSubscriptions = Math.max(0, limit);
+    }
+
+    /// T-0259 — the number of market-data subscriptions across all sessions.
+    ///
+    /// @return the count
+    public int subscriptionCount() {
+        return activeSubscriptions.size();
     }
 
     @Override
@@ -358,21 +390,21 @@ public final class MdArtioRequestAdapter implements MdRequestReceiver {
         final int bodyLen = Fix50Sp2StandardPlugin.encodeApplicationMessageRequestAck(
                 applReqId, 0, applReqId.length, refApplId, 0, refApplId.length,
                 fromSeq, toSeq, applResponseType, rejectBodyBuffer, 0);
-        final int seqNum = session.lastSentMsgSeqNum() + 1;
         final byte[] senderCompIdBytes = session.compositeKey().localCompId()
                 .getBytes(StandardCharsets.US_ASCII);
         final byte[] targetCompIdBytes = session.compositeKey().remoteCompId()
                 .getBytes(StandardCharsets.US_ASCII);
-        rejectFramer.frame(
-                rejectBodyBuffer, 0, bodyLen,
-                rejectBodyBuffer, 0, 0, /*spliceOffset=*/ -1,
-                senderCompIdBytes, 0, senderCompIdBytes.length,
-                targetCompIdBytes, 0, targetCompIdBytes.length,
-                BEGIN_STRING_FIXT11, APPL_VER_ID_FIX50SP2, 0, APPL_VER_ID_FIX50SP2.length,
-                seqNum, RealTime.millis());
-        final long position = SessionOutboundWriter.send(session,
-                rejectFramer.buffer(), rejectFramer.frameOffset(), rejectFramer.frameLength(),
-                seqNum, MSG_TYPE_APPL_MSG_REQ_ACK);
+        // T-0259: the sequence number is taken under the publication lock, with the send: the
+        // market-data writer thread sends on this session too.
+        final long position = SessionOutboundWriter.sendNextInSequence(session,
+                new RejectFrame(seqNum -> rejectFramer.frame(
+                        rejectBodyBuffer, 0, bodyLen,
+                        rejectBodyBuffer, 0, 0, /*spliceOffset=*/ -1,
+                        senderCompIdBytes, 0, senderCompIdBytes.length,
+                        targetCompIdBytes, 0, targetCompIdBytes.length,
+                        BEGIN_STRING_FIXT11, APPL_VER_ID_FIX50SP2, 0, APPL_VER_ID_FIX50SP2.length,
+                        seqNum, RealTime.millis())),
+                MSG_TYPE_APPL_MSG_REQ_ACK);
         if (position < 0L) {
             final boolean backPressure = position == Publication.BACK_PRESSURED
                     || position == Publication.ADMIN_ACTION;
@@ -450,7 +482,6 @@ public final class MdArtioRequestAdapter implements MdRequestReceiver {
             LOG.debug("MD reject skipped (session not active): session={}", session.id());
             return;
         }
-        final int seqNum = session.lastSentMsgSeqNum() + 1;
         // T-0126 tuning tip 2: framer now takes byte[]/int/int CompID triples.
         // This is the reject path (cold; allocation here is acceptable —
         // the hot per-snapshot path uses the cached SubscriberSnapshot bytes).
@@ -458,16 +489,17 @@ public final class MdArtioRequestAdapter implements MdRequestReceiver {
                 .getBytes(StandardCharsets.US_ASCII);
         final byte[] targetCompIdBytes = session.compositeKey().remoteCompId()
                 .getBytes(StandardCharsets.US_ASCII);
-        rejectFramer.frame(
-                rejectBodyBuffer, 0, bodyLen,
-                mdReqId, 0, mdReqId.length, /*spliceOffset=*/ -1,
-                senderCompIdBytes, 0, senderCompIdBytes.length,
-                targetCompIdBytes, 0, targetCompIdBytes.length,
-                seqNum, RealTime.millis());
-        // T-0152: all sends serialize through SessionOutboundWriter.
-        final long position = SessionOutboundWriter.send(session,
-                rejectFramer.buffer(), rejectFramer.frameOffset(), rejectFramer.frameLength(),
-                seqNum, /*messageType=*/ (long) 'Y');
+        // T-0152: all sends serialize through SessionOutboundWriter. T-0259: the sequence number
+        // is taken under the same lock, with the send: the market-data writer thread sends on this
+        // session too, and a number read before the lock could be taken by it as well.
+        final long position = SessionOutboundWriter.sendNextInSequence(session,
+                new RejectFrame(seqNum -> rejectFramer.frame(
+                        rejectBodyBuffer, 0, bodyLen,
+                        mdReqId, 0, mdReqId.length, /*spliceOffset=*/ -1,
+                        senderCompIdBytes, 0, senderCompIdBytes.length,
+                        targetCompIdBytes, 0, targetCompIdBytes.length,
+                        seqNum, RealTime.millis())),
+                /*messageType=*/ (long) 'Y');
         if (position < 0L) {
             final boolean isBackPressure = position == Publication.BACK_PRESSURED
                     || position == Publication.ADMIN_ACTION;
@@ -514,5 +546,34 @@ public final class MdArtioRequestAdapter implements MdRequestReceiver {
         pos += textBytes.length;
         rejectBodyBuffer[pos++] = SOH;
         return pos;
+    }
+
+    /// A reply framed by [#rejectFramer] once its sequence number is known (T-0259).
+    private final class RejectFrame implements SessionOutboundWriter.SequencedFrame {
+        private final IntConsumer framing;
+
+        RejectFrame(final IntConsumer framingArg) {
+            this.framing = framingArg;
+        }
+
+        @Override
+        public void frame(final int seqNum) {
+            framing.accept(seqNum);
+        }
+
+        @Override
+        public DirectBuffer buffer() {
+            return rejectFramer.buffer();
+        }
+
+        @Override
+        public int offset() {
+            return rejectFramer.frameOffset();
+        }
+
+        @Override
+        public int length() {
+            return rejectFramer.frameLength();
+        }
     }
 }

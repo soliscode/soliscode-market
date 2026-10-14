@@ -105,7 +105,6 @@ public final class MdFixEventDispatcher {
     // dispatch thread). Default reproduces pre-T-0167 behaviour (no gating).
     private volatile MarketDataProfile.DeliveryModel deliveryModel =
             MarketDataProfile.DeliveryModel.EVENTUALLY_CONSISTENT;
-    private volatile boolean conflationActive;
 
     // T-0168 latency injection (set from the config thread; read on the MD
     // dispatch thread at offer time). 0 = no added latency (the default).
@@ -234,23 +233,21 @@ public final class MdFixEventDispatcher {
         return slowConsumerDisconnects.get();
     }
 
-    /// T-0167: sets the venue delivery model + conflation flag that gate which
-    /// message types each event-driven dispatch emits:
+    /// T-0167: sets the venue delivery model that gates which message types each
+    /// event-driven dispatch emits:
     /// - PERIODIC_FULL → no event-driven fan-out of book changes at all (the timer delivers).
     /// - SNAPSHOT_ONLY → every subscriber is a full-refresh subscriber (the bridge subscribes
     ///   it so), so a book change reaches it as a `35=W`.
     /// - INCREMENTAL_ONLY → suppress post-initial `35=W` fan-out.
-    /// - conflationActive → suppress immediate fan-out of both (the periodic
-    ///   coalesced flush delivers the latest state instead).
+    ///
+    /// Conflation is per subscriber (T-0259): a conflated subscriber is skipped by the
+    /// event-driven fan-out and served by [#flushConflated].
     /// The initial-snapshot drain and security-status/system events are not
     /// gated. Volatile writes; read on the MD dispatch thread.
     ///
     /// @param model              the venue delivery model
-    /// @param conflationActiveArg true when a conflation window is configured
-    public void setDeliveryModel(final MarketDataProfile.DeliveryModel model,
-                                 final boolean conflationActiveArg) {
+    public void setDeliveryModel(final MarketDataProfile.DeliveryModel model) {
         this.deliveryModel = Objects.requireNonNull(model, "deliveryModel");
-        this.conflationActive = conflationActiveArg;
     }
 
     /// T-0168: sets the artificial per-venue delivery latency applied to every
@@ -297,7 +294,7 @@ public final class MdFixEventDispatcher {
     public void dispatchIncrementalRefresh(final int instrumentId, final IncrementalRefreshEvent event) {
         // T-0167: a PERIODIC_FULL venue publishes on its timer only; conflation defers every
         // change to the coalesced periodic flush.
-        if (deliveryModel == MarketDataProfile.DeliveryModel.PERIODIC_FULL || conflationActive) {
+        if (deliveryModel == MarketDataProfile.DeliveryModel.PERIODIC_FULL) {
             return;
         }
         final SubscriberSnapshot[] subs = subscriptionRegistry.subscribersFor(instrumentId);
@@ -309,7 +306,9 @@ public final class MdFixEventDispatcher {
         @Nullable SnapshotEvent book = null;
         boolean bookResolved = false;
         for (final SubscriberSnapshot sub : subs) {
-            if (sub.stateHolder().state() == SessionState.PENDING_SNAPSHOT || !sub.wantsBook()) {
+            // T-0259: a conflated subscriber gets the latest book at its interval
+            // ([#flushConflated]), not each change.
+            if (sub.stateHolder().state() == SessionState.PENDING_SNAPSHOT || !sub.wantsBook() || sub.conflated()) {
                 continue;
             }
             if (sub.hasDroppedFrames() && handleDroppedFrames(sub, instrumentId, null)) {
@@ -356,8 +355,7 @@ public final class MdFixEventDispatcher {
         // fan-out (only the initial 35=W then 35=X deltas); conflation defers
         // snapshots to the periodic coalesced flush. The initial-snapshot drain
         // (dispatchInitialSnapshotFor) is a separate path and is never gated.
-        if (deliveryModel == MarketDataProfile.DeliveryModel.INCREMENTAL_ONLY
-                || conflationActive) {
+        if (deliveryModel == MarketDataProfile.DeliveryModel.INCREMENTAL_ONLY) {
             return;
         }
         final SubscriberSnapshot[] subs = subscriptionRegistry.subscribersFor(instrumentId);
@@ -366,7 +364,9 @@ public final class MdFixEventDispatcher {
         }
         resetEncoded();
         for (final SubscriberSnapshot sub : subs) {
-            if (!sub.wantsBook()) {
+            // T-0259: a conflated subscriber gets the latest book at its interval; its first
+            // snapshot comes from the initial-snapshot drain.
+            if (!sub.wantsBook() || sub.conflated()) {
                 continue;
             }
             final boolean isInitial = sub.stateHolder().state() == SessionState.PENDING_SNAPSHOT;
@@ -798,6 +798,61 @@ public final class MdFixEventDispatcher {
         return periodicSnapshotPass(source, /*onlyLaggards=*/ false);
     }
 
+    /// T-0259 — per-session conflation: sends each conflated subscriber whose interval has
+    /// elapsed the latest book as a `35=W`, if the book has changed since the last one it was
+    /// sent. A subscriber with a dropped frame is resynchronised by the same send. Conflated
+    /// subscribers receive no book message between these; trade prints and status messages are
+    /// not conflated.
+    ///
+    /// **Threading**: MD dispatch thread only.
+    ///
+    /// @param source the seq-lock-consistent current-book source
+    /// @param nowNanos `System.nanoTime()` now
+    /// @return the number of snapshots offered
+    public int flushConflated(final SnapshotEventSource source, final long nowNanos) {
+        final Int2ObjectHashMap<SubscriberSnapshot[]> snap = subscriptionRegistry.snapshot();
+        if (snap.isEmpty()) {
+            return 0;
+        }
+        int offered = 0;
+        for (final int instrumentId : snap.keySet()) {
+            final SubscriberSnapshot[] subs = snap.get(instrumentId);
+            if (subs == null || subs.length == 0) {
+                continue;
+            }
+            boolean reset = false;
+            @Nullable SnapshotEvent event = null;
+            boolean resolved = false;
+            for (final SubscriberSnapshot sub : subs) {
+                if (!sub.conflated() || !sub.wantsBook()
+                        || sub.stateHolder().state() == SessionState.PENDING_SNAPSHOT
+                        || nowNanos - sub.nextConflatedFlushNanos() < 0L) {
+                    continue;
+                }
+                sub.nextConflatedFlushNanos(nowNanos + sub.conflationIntervalNanos());
+                if (!resolved) {
+                    event = source.snapshotFor(instrumentId);
+                    resolved = true;
+                }
+                if (event == null) {
+                    break;
+                }
+                if (event.rptSeq() <= sub.lastSnapshotSeq().get() && !sub.hasDroppedFrames()) {
+                    continue;
+                }
+                if (!reset) {
+                    resetEncoded();
+                    reset = true;
+                }
+                sub.clearDroppedFrames();
+                if (offerSnapshot(sub, event, false)) {
+                    offered++;
+                }
+            }
+        }
+        return offered;
+    }
+
     private int periodicSnapshotPass(final SnapshotEventSource source, final boolean onlyLaggards) {
         final Int2ObjectHashMap<SubscriberSnapshot[]> snap = subscriptionRegistry.snapshot();
         if (snap.isEmpty()) {
@@ -813,7 +868,8 @@ public final class MdFixEventDispatcher {
             @Nullable SnapshotEvent event = null;
             boolean resolved = false;
             for (final SubscriberSnapshot sub : subs) {
-                if (sub.incremental()
+                // T-0259: a conflated subscriber is sent the book at its own interval only.
+                if (sub.incremental() || sub.conflated()
                         || sub.stateHolder().state() == SessionState.PENDING_SNAPSHOT
                         || (onlyLaggards && !sub.wantsBook())) {
                     continue;

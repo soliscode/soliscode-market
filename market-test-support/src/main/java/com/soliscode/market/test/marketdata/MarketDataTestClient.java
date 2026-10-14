@@ -154,6 +154,14 @@ public class MarketDataTestClient {
     /// reader + heartbeat threads. Blocks up to 30 s for the round-trip
     /// Logon (matches the QFJ-side client's widened timeout).
     public void start() {
+        start(Duration.ofSeconds(30));
+    }
+
+    /// As [#start()], waiting at most `logonTimeout` for the venue's Logon (T-0259: a test of a
+    /// refused logon need not wait thirty seconds).
+    ///
+    /// @param logonTimeout how long to wait for the Logon reply
+    public void start(final Duration logonTimeout) {
         log.info("MarketDataTestClient starting: sender={}, target={}", senderCompId, targetCompId);
         final Socket s;
         try {
@@ -184,9 +192,9 @@ public class MarketDataTestClient {
         }
 
         try {
-            if (!logonLatch.await(30, TimeUnit.SECONDS)) {
+            if (!logonLatch.await(logonTimeout.toMillis(), TimeUnit.MILLISECONDS)) {
                 throw new RuntimeException(
-                        "Market data logon not confirmed within 30s for sender=" + senderCompId);
+                        "Market data logon not confirmed within " + logonTimeout + " for sender=" + senderCompId);
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();

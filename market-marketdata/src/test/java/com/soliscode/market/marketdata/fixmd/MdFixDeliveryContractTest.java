@@ -84,7 +84,7 @@ final class MdFixDeliveryContractTest {
     private void useWriterQueueOf(final int capacity) {
         final MdFixMetrics metrics = new MdFixMetrics(new SimpleMeterRegistry());
         writerPool = MdArtioFixWriterPool.create(1, capacity, 64,
-                sub -> capture.resolverFor(sub), metrics, 4096);
+                sub -> capture.resolverFor(sub), metrics, 4096, TestArtioFrameSenders.UNSERIALISED);
         dispatcher = new MdFixEventDispatcher(registry, subscriptions, writerPool);
         if (snapshotSource != null) {
             dispatcher.setSnapshotEventSource(snapshotSource);

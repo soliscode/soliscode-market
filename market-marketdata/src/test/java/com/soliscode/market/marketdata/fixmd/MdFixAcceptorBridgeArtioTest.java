@@ -49,7 +49,7 @@ final class MdFixAcceptorBridgeArtioTest {
         // is sufficient. Outbound is covered by MdArtioFixWriterTest +
         // MdArtioProductionWiringIT.
         final MdArtioFixWriterPool writerPool = MdArtioFixWriterPool.create(
-                1, 64, 64, sub -> null, metrics, 4096);
+                1, 64, 64, sub -> null, metrics, 4096, TestArtioFrameSenders.UNSERIALISED);
         final MdFixEventDispatcher dispatcher = new MdFixEventDispatcher(
                 pluginRegistry, subscriptions, writerPool);
         bridge = new MdFixAcceptorBridge(dispatcher, subscriber, new DepthCacheStore(8));
@@ -66,6 +66,27 @@ final class MdFixAcceptorBridgeArtioTest {
         assertThat(subscriptions.subscribersFor(42)).hasSize(1);
         assertThat(bridge.pendingInitialSnapshotCount()).isEqualTo(1);
         assertThat(bridge.trackedSubscriptionCount()).isEqualTo(1);
+    }
+
+    /// T-0259 — a session's own conflation interval applies to it, the venue's to the others; a
+    /// conflated session is subscribed for full refreshes, its subscription carries the interval.
+    @Test
+    void aSessionsOwnConflation_appliesToItsSubscriptions_theVenuesToTheRest() {
+        bridge.configureProfile(new MarketDataProfile(MarketDataProfile.DeliveryModel.EVENTUALLY_CONSISTENT,
+                500_000_000L, /*conflation=*/ 0L, 0L, 0, MarketDataProfile.SubscribeConsistency.CONSISTENT_CAPTURE,
+                MarketDataProfile.RecoveryMode.RESUBSCRIBE, 0, MarketDataProfile.ReplayRequestCarrier.AUTO));
+        bridge.setSessionConflation(compId -> "CLIENT-A".equals(compId) ? 200_000_000L : -1L);
+        final Session other = mockArtioSession(8L, "MARKET", "CLIENT-B");
+
+        assertThat(bridge.conflationNanosFor(artioSession)).isEqualTo(200_000_000L);
+        assertThat(bridge.conflationNanosFor(other)).as("the venue's: none").isZero();
+        assertThat(bridge.offers(artioSession, true)).isFalse();
+        assertThat(bridge.offers(other, true)).isTrue();
+
+        bridge.onSubscribeArtio(artioSession, 42, "MD-A".getBytes(StandardCharsets.US_ASCII), true);
+        final SubscriberSnapshot sub = subscriptions.subscribersFor(42)[0];
+        assertThat(sub.conflationIntervalNanos()).isEqualTo(200_000_000L);
+        assertThat(sub.incremental()).as("served full refreshes").isFalse();
     }
 
     @Test

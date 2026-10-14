@@ -442,7 +442,8 @@ snapshot merely because earlier messages for that subscriber are still queued.
 | Condition | `MDReqRejReason (281)` |
 |-----------|------------------------|
 | The list names an entry type other than `0`, `1`, `2`, or names none | `8` (unsupported `MDEntryType`) |
-| `MDUpdateType` is one the venue's delivery model does not offer | `6` (unsupported `MDUpdateType`) |
+| `MDUpdateType` is one the venue's delivery model does not offer, or incremental on a conflated session | `6` (unsupported `MDUpdateType`) |
+| The request would take the session past `max-subscriptions-per-session` (`Text=Subscription limit exceeded`) or the venue past `max-subscriptions` (`Text=Venue subscription limit exceeded`) | `2` (insufficient bandwidth, the closest FIX 4.4 value) |
 
 **Delivery model.** The venue-wide delivery model limits which update types exist at all:
 
@@ -451,8 +452,18 @@ snapshot merely because earlier messages for that subscriber are still queued.
 | `EVENTUALLY_CONSISTENT` (default), `AUTHORITATIVE_ON_SUBSCRIBE` | offered, as in the table above (plus, under `EVENTUALLY_CONSISTENT`, a periodic `35=W` for a subscriber whose last snapshot is behind the book) | offered |
 | `SNAPSHOT_ONLY` | offered | not offered |
 | `PERIODIC_FULL` | offered: a `35=W` on the timer, not per change | not offered |
-| any model with conflation on | offered: the latest book as a `35=W` at the conflation interval | not offered |
+| any model, for a conflated session | offered: the latest book as a `35=W` at most once per the session's interval, when it has changed | not offered |
 | `INCREMENTAL_ONLY` | not offered | offered. No `35=W` after the first, book resets included, so the subscriber sees a hole in `RptSeq` there and recovers by the venue's recovery mode. The one exception is a resync snapshot after a dropped message |
+
+**Conflation, per session (T-0259).** A session is conflated when its interval is above 0: its own
+`conflation-interval-millis` on its entry in `market.firms[].sessions[]` or
+`market.sessions.list[]`, or, if it sets none, the venue's
+`market.market-data.profile.conflation-interval-millis` (default 0). A session may set 0 to receive
+every update on a venue that conflates, or an interval on one that does not. A conflated session
+receives each subscribed book as a `35=W` at most once per interval, and only when the book has
+changed since the last one it was sent; trade prints and `35=f` are not conflated. It is subscribed
+for full refreshes: an incremental request is refused (reason 6) under `REJECT`, or served as full
+refresh under `VENUE_MODEL_WINS`. An unconflated session on the same venue receives every update.
 
 **Slow consumers.** A message that cannot be delivered (the subscriber's queue is full, or its
 connection is pushing back) is dropped, never held: one slow subscriber does not delay the
@@ -471,6 +482,13 @@ others. What follows is the venue's slow-consumer policy:
 | `update-type-mismatch` | `REJECT` (reason 6), or `VENUE_MODEL_WINS` (accept, and serve the subscriber in the mode the delivery model offers) | `REJECT` |
 | `entry-types` | `HONOUR_REQUEST`, or `IGNORE_REQUEST` (the list is not read: every subscriber gets the book and every trade as a trade-print `35=X`, snapshots carry no trade entry) | `HONOUR_REQUEST` |
 | `slow-consumer` | `RESYNC_AFTER_DROP`, `DISCONNECT`, `CLIENT_RECOVERS` | `RESYNC_AFTER_DROP` |
+| `conflation-interval-millis` | milliseconds, 0 = every update; the default for sessions that set none | `0` |
+
+**Venue limits** (`market.market-data.*`, T-0259), 0 = none: `max-sessions`, market-data sessions
+logged on at once (a logon past it is refused: Artio sends a Logout and disconnects; a client
+logging on again does not count against itself); `max-subscriptions`, instrument subscriptions
+across all sessions (refused with a `35=Y` as above). With neither set there is no limit; the
+venue has been measured serving 400 sessions with 4,800 subscriptions over 100 instruments.
 
 `VENUE_MODEL_WINS` with `IGNORE_REQUEST` is the venue's behaviour before T-0216, except that a
 full-refresh subscriber no longer receives book `35=X`.

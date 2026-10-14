@@ -7,6 +7,8 @@ import java.util.OptionalInt;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.function.Consumer;
+import java.util.function.ToLongFunction;
 
 import org.agrona.collections.Int2ObjectHashMap;
 import org.jspecify.annotations.Nullable;
@@ -164,6 +166,8 @@ public final class MdFixAcceptorBridge implements MatchingEventListener {
     /// The active venue profile (T-0167). Volatile: set from the config thread,
     /// read on the MD dispatch thread. Defaults to the pre-T-0167 behaviour.
     private volatile MarketDataProfile profile = MarketDataProfile.defaults();
+    /// T-0259: each session's own conflation interval (nanos), negative for the venue's.
+    private volatile ToLongFunction<String> sessionConflation = compId -> -1L;
     /// `System.nanoTime()` of the last periodic (convergence / periodic-full)
     /// pass; MD-dispatch-thread only.
     private long lastConvergeNanos;
@@ -244,7 +248,7 @@ public final class MdFixAcceptorBridge implements MatchingEventListener {
     /// @param newProfile the venue profile (non-null)
     public void configureProfile(final MarketDataProfile newProfile) {
         this.profile = Objects.requireNonNull(newProfile, "profile");
-        dispatcher.setDeliveryModel(newProfile.deliveryModel(), newProfile.conflationIntervalNanos() > 0);
+        dispatcher.setDeliveryModel(newProfile.deliveryModel());
         dispatcher.setSlowConsumerPolicy(newProfile.slowConsumerPolicy());
         // T-0168: latency injection is live — the dispatcher stamps each offered
         // frame's not-before deadline and the writer holds the SPSC head until
@@ -308,16 +312,17 @@ public final class MdFixAcceptorBridge implements MatchingEventListener {
             lastDropServiceNanos = dropNow;
             dispatcher.serviceDroppedFrames();
         }
+        // T-0259: conflation is per subscriber; each conflated one is sent the latest book at
+        // its own interval.
+        int offered = dispatcher.flushConflated(convergenceSource, dropNow);
         if (!usesPeriodicRefresh(p)) {
-            return 0;
+            return offered;
         }
-        final long interval = p.conflationIntervalNanos() > 0
-                ? p.conflationIntervalNanos()
-                : (p.refreshIntervalNanos() > 0 ? p.refreshIntervalNanos()
-                        : DEFAULT_CONVERGENCE_INTERVAL_NANOS);
+        final long interval = p.refreshIntervalNanos() > 0 ? p.refreshIntervalNanos()
+                : DEFAULT_CONVERGENCE_INTERVAL_NANOS;
         final long now = System.nanoTime();
         if (now - lastConvergeNanos < interval) {
-            return 0;
+            return offered;
         }
         lastConvergeNanos = now;
         // PERIODIC_FULL and PERIODIC_SNAPSHOT-recovery broadcast a full 35=W to
@@ -325,21 +330,48 @@ public final class MdFixAcceptorBridge implements MatchingEventListener {
         // rejoin point); the other periodic modes re-snapshot only laggards.
         if (p.deliveryModel() == MarketDataProfile.DeliveryModel.PERIODIC_FULL
                 || p.recoveryMode() == MarketDataProfile.RecoveryMode.PERIODIC_SNAPSHOT) {
-            return dispatcher.broadcastFullSnapshots(convergenceSource);
+            return offered + dispatcher.broadcastFullSnapshots(convergenceSource);
         }
-        return dispatcher.convergeStaleSnapshots(convergenceSource);
+        return offered + dispatcher.convergeStaleSnapshots(convergenceSource);
     }
 
-    /// True when the profile uses any periodic snapshot mechanism: the
-    /// convergence-bearing delivery models, conflation (coalesced periodic
-    /// flush), or PERIODIC_SNAPSHOT recovery.
+    /// True when the profile uses a venue-wide periodic snapshot mechanism: the
+    /// convergence-bearing delivery models or PERIODIC_SNAPSHOT recovery. (Conflation is per
+    /// subscriber, T-0259: [MdFixEventDispatcher#flushConflated].)
     private static boolean usesPeriodicRefresh(final MarketDataProfile p) {
         final MarketDataProfile.DeliveryModel m = p.deliveryModel();
         return m == MarketDataProfile.DeliveryModel.EVENTUALLY_CONSISTENT
                 || m == MarketDataProfile.DeliveryModel.SNAPSHOT_ONLY
                 || m == MarketDataProfile.DeliveryModel.PERIODIC_FULL
-                || p.conflationIntervalNanos() > 0
                 || p.recoveryMode() == MarketDataProfile.RecoveryMode.PERIODIC_SNAPSHOT;
+    }
+
+    /// T-0259 — sets each market-data session's own conflation interval, by the session's
+    /// `SenderCompID` as the venue sees it (the client's CompID).
+    ///
+    /// @param byCompId the session's interval in nanoseconds (0 = every update), or a negative
+    ///                 value when the session has none of its own and the venue's applies
+    public void setSessionConflation(final ToLongFunction<String> byCompId) {
+        this.sessionConflation = Objects.requireNonNull(byCompId, "byCompId");
+    }
+
+    /// T-0259 — the conflation interval that applies to a session: its own, or the venue's.
+    ///
+    /// @param artioSession the session
+    /// @return the interval in nanoseconds; 0 when every update is sent
+    public long conflationNanosFor(final uk.co.real_logic.artio.session.Session artioSession) {
+        final long own = sessionConflation.applyAsLong(artioSession.compositeKey().remoteCompId());
+        return own >= 0L ? own : Math.max(0L, profile.conflationIntervalNanos());
+    }
+
+    /// T-0259 — whether a request for the given update type can be served as asked on this
+    /// session: incrementals are not offered to a conflated session.
+    ///
+    /// @param artioSession the session
+    /// @param incremental `true` for `MDUpdateType=1`
+    /// @return `true` if the session can be served that mode
+    public boolean offers(final uk.co.real_logic.artio.session.Session artioSession, final boolean incremental) {
+        return profile.offers(incremental, conflationNanosFor(artioSession) > 0L);
     }
 
     /// T-0113: wires the snapshot-delivery thread's wake callback. The
@@ -378,8 +410,10 @@ public final class MdFixAcceptorBridge implements MatchingEventListener {
             final boolean incremental) {
         // No entry-type list: the book and every trade print, in the mode asked for when the
         // delivery model offers it, otherwise in the venue's own mode.
+        final long conflation = conflationNanosFor(artioSession);
         return subscribeArtio(artioSession, instrumentId, mdReqIdAscii,
-                profile.effectiveIncremental(incremental), SubscriberSnapshot.CONTENT_LEGACY);
+                profile.effectiveIncremental(incremental, conflation > 0L), SubscriberSnapshot.CONTENT_LEGACY,
+                conflation);
     }
 
     /// Artio-side subscribe for a request with an `MDEntryType (269)` list (T-0216). The caller
@@ -401,9 +435,10 @@ public final class MdFixAcceptorBridge implements MatchingEventListener {
             final boolean incremental,
             final int entryTypes) {
         final MarketDataProfile p = profile;
-        final boolean served = p.effectiveIncremental(incremental);
+        final long conflation = conflationNanosFor(artioSession);
+        final boolean served = p.effectiveIncremental(incremental, conflation > 0L);
         return subscribeArtio(artioSession, instrumentId, mdReqIdAscii, served,
-                MdRequestedEntryTypes.contentFor(p.entryTypePolicy(), served, entryTypes));
+                MdRequestedEntryTypes.contentFor(p.entryTypePolicy(), served, entryTypes), conflation);
     }
 
     private boolean subscribeArtio(
@@ -411,7 +446,8 @@ public final class MdFixAcceptorBridge implements MatchingEventListener {
             final int instrumentId,
             final byte[] mdReqIdAscii,
             final boolean incremental,
-            final int content) {
+            final int content,
+            final long conflationNanos) {
         Objects.requireNonNull(artioSession, "artioSession");
         Objects.requireNonNull(mdReqIdAscii, "mdReqIdAscii");
         final Session session = artioToF038(artioSession);
@@ -422,6 +458,8 @@ public final class MdFixAcceptorBridge implements MatchingEventListener {
             return false;
         }
         final SubscriberSnapshot snap = snapOpt.get();
+        // T-0259: before the dispatch thread sees the subscription (the queue below publishes it).
+        snap.conflationIntervalNanos(conflationNanos);
         subscriptions.put(artioSubscriptionKey(artioSession, instrumentId), snap);
         pendingInitialSnapshots.offer(new PendingInitialSnapshot(instrumentId, snap));
         pendingSnapshotWakeup.run();
@@ -619,15 +657,18 @@ public final class MdFixAcceptorBridge implements MatchingEventListener {
     /// Artio sessions (the market-data library's poll thread), holding the library's send lock
     /// (T-0255): other threads send to the same library.
     ///
+    /// @param disconnect disconnects one session; the venue passes
+    ///        `SessionOutboundWriter.requestDisconnect` (T-0259: this module does not touch a
+    ///        session's publication itself)
     /// @return the number of sessions disconnected
-    public int drainSlowConsumerDisconnects() {
+    public int drainSlowConsumerDisconnects(final Consumer<uk.co.real_logic.artio.session.Session> disconnect) {
         int n = 0;
         Session session;
         while ((session = slowConsumerDisconnects.poll()) != null) {
             final uk.co.real_logic.artio.session.Session artio = artioByF038.get(session);
             if (artio != null && artio.isConnected()) {
                 log.warn("Disconnecting slow market-data consumer: session={}", artio.id());
-                artio.requestDisconnect();
+                disconnect.accept(artio);
                 n++;
             }
         }

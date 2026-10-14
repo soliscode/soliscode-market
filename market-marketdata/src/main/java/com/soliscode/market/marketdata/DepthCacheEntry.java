@@ -91,21 +91,30 @@ public class DepthCacheEntry {
     /// @param event the book-changed event to apply
     public void updateFromBookChanged(final BookChanged event) {
         generation++;  // odd: write in progress (T-0104 seq-lock)
-        this.bidCount = event.bidLevelCount();
-        this.askCount = event.askLevelCount();
-        for (int i = 0; i < bidCount; i++) {
-            bidPrices[i] = event.bidPrice(i);
-            bidQtys[i] = event.bidQuantity(i);
+        try {
+            // T-0259: the matching engine reports up to ten levels a side; this entry keeps its
+            // published depth (market.market-data.depth, five by default) and the levels below it
+            // are dropped, as `applyDelta` drops them. Copying them all threw on the sixth level.
+            this.bidCount = Math.min(event.bidLevelCount(), depth);
+            this.askCount = Math.min(event.askLevelCount(), depth);
+            for (int i = 0; i < bidCount; i++) {
+                bidPrices[i] = event.bidPrice(i);
+                bidQtys[i] = event.bidQuantity(i);
+            }
+            for (int i = 0; i < askCount; i++) {
+                askPrices[i] = event.askPrice(i);
+                askQtys[i] = event.askQuantity(i);
+            }
+            long eventSeq = event.sequenceNumber();
+            if (eventSeq > 0) {
+                this.lastSequenceNumber = eventSeq;
+            }
+        } finally {
+            // Even: write complete. T-0259: also when the update fails. Left odd, every reader of
+            // this entry retried until it gave up, for good: no snapshot of the instrument could
+            // be read again, and no subscriber of it was served its first one.
+            generation++;
         }
-        for (int i = 0; i < askCount; i++) {
-            askPrices[i] = event.askPrice(i);
-            askQtys[i] = event.askQuantity(i);
-        }
-        long eventSeq = event.sequenceNumber();
-        if (eventSeq > 0) {
-            this.lastSequenceNumber = eventSeq;
-        }
-        generation++;  // even: write complete
     }
 
     /// Applies a per-level `BookDelta` event in place (Feature 026, Rule IMD-07).
@@ -119,22 +128,25 @@ public class DepthCacheEntry {
     /// @param delta the per-level delta event to apply
     public void applyDelta(final BookDelta delta) {
         generation++;  // odd: write in progress (T-0104 seq-lock)
-        int count = delta.entryCount();
-        for (int i = 0; i < count; i++) {
-            int side = delta.side(i);
-            long price = delta.price(i);
-            long qty = delta.quantity(i);
-            int action = delta.updateAction(i);
-            int ordCnt = delta.orderCount(i);
-            switch (action) {
-                case 0 -> applyAdd(side, price, qty, ordCnt);
-                case 1 -> applyModify(side, price, qty, ordCnt);
-                case 2 -> applyDelete(side, price);
-                default -> { /* unknown action: ignore */ }
+        try {
+            int count = delta.entryCount();
+            for (int i = 0; i < count; i++) {
+                int side = delta.side(i);
+                long price = delta.price(i);
+                long qty = delta.quantity(i);
+                int action = delta.updateAction(i);
+                int ordCnt = delta.orderCount(i);
+                switch (action) {
+                    case 0 -> applyAdd(side, price, qty, ordCnt);
+                    case 1 -> applyModify(side, price, qty, ordCnt);
+                    case 2 -> applyDelete(side, price);
+                    default -> { /* unknown action: ignore */ }
+                }
             }
+            this.lastSequenceNumber = delta.sequenceNumber();
+        } finally {
+            generation++;  // even: write complete, also when the update fails (T-0259)
         }
-        this.lastSequenceNumber = delta.sequenceNumber();
-        generation++;  // even: write complete
     }
 
     private void applyAdd(final int side, final long price, final long qty, final int ordCnt) {

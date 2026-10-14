@@ -39,6 +39,18 @@ final class MdLogonAuthenticationStrategyTest {
     private final MdLogonAuthenticationStrategy strategy =
             new MdLogonAuthenticationStrategy(resolver);
 
+    /// T-0259 — the venue's limit on market-data sessions: a new session is refused once the
+    /// others reach it; a client logging on again does not count against itself.
+    @Test
+    void aLogonPastTheVenuesSessionLimit_isRefused() {
+        final Map<String, Integer> othersByCompId = Map.of("MD44", 2, "SOMEONE", 1);
+        final MdLogonAuthenticationStrategy limited =
+                new MdLogonAuthenticationStrategy(resolver, othersByCompId::get, 2);
+
+        assertThat(limited.authenticate(logon("FIX.4.4", "MD44"))).as("two others: at the limit").isFalse();
+        assertThat(limited.authenticate(logon("FIX.4.4", "SOMEONE"))).as("one other").isTrue();
+    }
+
     @Test
     void acceptsFix44LogonBoundToFix44Dialect() {
         final AbstractLogonDecoder logon = logon("FIX.4.4", "MD44");

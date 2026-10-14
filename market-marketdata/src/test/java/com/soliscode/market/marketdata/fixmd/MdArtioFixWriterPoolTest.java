@@ -50,14 +50,15 @@ final class MdArtioFixWriterPoolTest {
     void rejectsZeroWriterCount() {
         final ArtioSessionResolver resolver = sub -> null;
         final MdFixMetrics metrics = new MdFixMetrics(new SimpleMeterRegistry());
-        assertThatThrownBy(() -> MdArtioFixWriterPool.create(0, 8, 8, resolver, metrics, 256))
+        assertThatThrownBy(() -> MdArtioFixWriterPool.create(0, 8, 8, resolver, metrics, 256,
+                TestArtioFrameSenders.UNSERIALISED))
                 .isInstanceOf(IllegalArgumentException.class);
     }
 
     private static MdArtioFixWriterPool newPool(final int count) {
         final ArtioSessionResolver resolver = sub -> null;
         final MdFixMetrics metrics = new MdFixMetrics(new SimpleMeterRegistry());
-        return MdArtioFixWriterPool.create(count, 8, 8, resolver, metrics, 256);
+        return MdArtioFixWriterPool.create(count, 8, 8, resolver, metrics, 256, TestArtioFrameSenders.UNSERIALISED);
     }
 
     private static Session newSession(final String targetCompId) {

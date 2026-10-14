@@ -80,7 +80,9 @@ import org.junit.platform.suite.api.Suite;
         SettlementSystemTest.class,
         RestingOrderLimitsSystemTest.class,
         StandaloneVenueSystemTest.class,
-        ContinuousTradingModeSystemTest.class
+        ContinuousTradingModeSystemTest.class,
+        MarketDataScaleSystemTest.class,
+        MarketDataSessionSettingsSystemTest.class
 })
 public class ForkGroup3Suite {
 

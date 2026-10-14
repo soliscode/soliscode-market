@@ -4,6 +4,7 @@ import java.util.Objects;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.LockSupport;
 
+import org.agrona.DirectBuffer;
 import org.jctools.queues.SpscArrayQueue;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -17,8 +18,7 @@ import uk.co.real_logic.artio.session.Session;
 
 /// T-0121 — per-writer drain thread that pulls [FrameSlot] records from a
 /// bounded SPSC queue, frames the wire bytes via [MdArtioFixFramer], and
-/// hands them to the subscriber's Artio [Session] via
-/// [Session#trySend(org.agrona.DirectBuffer, int, int, int, long)].
+/// hands them to the subscriber's Artio [Session] through an [ArtioFrameSender].
 ///
 /// **Replaces** the legacy `MdFixWriter` which wrapped a `QuickFIX/J Message`
 /// for QFJ's `Session.sendToTarget` path. Production wiring swaps in the
@@ -30,10 +30,11 @@ import uk.co.real_logic.artio.session.Session;
 /// status, `'h'` trading session status — and is also packed into the
 /// `messageType` long passed to `trySend`.
 ///
-/// **SeqNum**. Read from the session via [Session#lastSentMsgSeqNum] +
-/// 1. The writer is single-consumer; the only races on a given session's
-/// sequence are from concurrent QFJ traffic on the same session (impossible
-/// once the QFJ acceptor is retired in Step 4).
+/// **SeqNum and the send** (T-0259). The session's next sequence number is taken, the frame
+/// built and the message sent by the [ArtioFrameSender], under the lock of the session's library
+/// publication. The library's poller sends on that publication too (heartbeats, logon, logout,
+/// rejects), and a send from this thread at the same time corrupted it: every market-data
+/// message after it was lost.
 ///
 /// **Allocation profile.** The hot path
 /// (`poll → resolve → frame → trySend → release`) allocates only what
@@ -71,6 +72,10 @@ public final class MdArtioFixWriter implements Runnable, FrameSlotWriter {
     private final ArtioSessionResolver sessionResolver;
     private final Counter missedFramesCounter;
     private final MdArtioFixFramer framer;
+    /// T-0259: sends through the lock of the session's library publication.
+    private final ArtioFrameSender sender;
+    /// The slot being sent, framed once its sequence number is known. Writer thread only.
+    private final SlotFrame sequencedFrame = new SlotFrame();
 
     private volatile boolean running;
     private volatile @Nullable Thread worker;
@@ -85,13 +90,16 @@ public final class MdArtioFixWriter implements Runnable, FrameSlotWriter {
     /// @param missedFramesCounterArg Micrometer counter incremented on
     ///                              overflow / send failure
     /// @param frameBufferCapacity   framer output-buffer size in bytes
+    /// @param senderArg             sends a framed message to a session, serialised with every
+    ///                              other send on its publication (T-0259)
     public MdArtioFixWriter(
             final int writerIndexArg,
             final int queueCapacity,
             final FrameSlotPool slotPoolArg,
             final ArtioSessionResolver sessionResolverArg,
             final Counter missedFramesCounterArg,
-            final int frameBufferCapacity) {
+            final int frameBufferCapacity,
+            final ArtioFrameSender senderArg) {
         if (writerIndexArg < 0) {
             throw new IllegalArgumentException("writerIndex must be non-negative");
         }
@@ -101,6 +109,7 @@ public final class MdArtioFixWriter implements Runnable, FrameSlotWriter {
         this.sessionResolver = Objects.requireNonNull(sessionResolverArg, "sessionResolver");
         this.missedFramesCounter = Objects.requireNonNull(missedFramesCounterArg, "missedFramesCounter");
         this.framer = new MdArtioFixFramer(frameBufferCapacity);
+        this.sender = Objects.requireNonNull(senderArg, "sender");
     }
 
     /// Returns this writer's frame-slot pool.
@@ -284,31 +293,10 @@ public final class MdArtioFixWriter implements Runnable, FrameSlotWriter {
             }
         }
 
-        final int seqNum = session.lastSentMsgSeqNum() + 1;
-        final long sendingTimeEpochMs = RealTime.millis();
-
-        // T-0126 tuning tip 2: CompIDs are pre-encoded as ASCII bytes on the
-        // SubscriberSnapshot at subscribe time; framer does a single bulk
-        // putBytes per CompID instead of a per-char copy on every message.
-        final byte[] senderCompIdBytes = subscriber.senderCompIdAscii();
-        final byte[] targetCompIdBytes = subscriber.targetCompIdAscii();
-        // T-0034 / ADR-034: frame the subscriber's bound dialect — BeginString
-        // (8) and, for FIXT.1.1 plugins, the ApplVerID (1128). FIX 4.4
-        // subscribers carry "8=FIX.4.4" with an empty ApplVerID, so the wire
-        // shape is unchanged.
-        final byte[] beginStringPrefix = subscriber.beginStringPrefixAscii();
-        final byte[] applVerIdBytes = subscriber.applVerIdAscii();
-        framer.frame(
-                bodyBuf, slot.bodyOffset(), slot.bodyLength(),
-                mdReqId, 0, mdReqId.length, spliceOffset,
-                senderCompIdBytes, 0, senderCompIdBytes.length,
-                targetCompIdBytes, 0, targetCompIdBytes.length,
-                beginStringPrefix, applVerIdBytes, 0, applVerIdBytes.length,
-                seqNum, sendingTimeEpochMs);
-
-        final long position = session.trySend(
-                framer.buffer(), framer.frameOffset(), framer.frameLength(),
-                seqNum, artioMessageType);
+        // T-0259: the sequence number is taken, the frame built and the message sent under the
+        // lock of the session's publication, which the library's poller sends under too.
+        sequencedFrame.prepare(slot, subscriber, bodyBuf, mdReqId, spliceOffset);
+        final long position = sender.sendNextInSequence(session, sequencedFrame, artioMessageType);
 
         if (position < 0L) {
             // BACK_PRESSURED / ADMIN_ACTION / NOT_CONNECTED — telemetry hook
@@ -340,5 +328,64 @@ public final class MdArtioFixWriter implements Runnable, FrameSlotWriter {
     public static void resetThroughputCounters() {
         THROUGHPUT_SEND_OK.set(0L);
         THROUGHPUT_SEND_BACKPRESSURED.set(0L);
+    }
+
+    /// The slot being sent, as a [ArtioFrameSender.SequencedFrame]: framed by [#frame] once the
+    /// sender has taken the session's next sequence number. Reused for every slot; writer thread
+    /// only.
+    private final class SlotFrame implements ArtioFrameSender.SequencedFrame {
+        private @Nullable FrameSlot slot;
+        private @Nullable SubscriberSnapshot subscriber;
+        private byte[] body = MdArtioFramerConstants.EMPTY;
+        private byte[] mdReqId = MdArtioFramerConstants.EMPTY;
+        private int spliceOffset;
+
+        void prepare(final FrameSlot slotArg, final SubscriberSnapshot subscriberArg, final byte[] bodyArg,
+                final byte[] mdReqIdArg, final int spliceOffsetArg) {
+            this.slot = slotArg;
+            this.subscriber = subscriberArg;
+            this.body = bodyArg;
+            this.mdReqId = mdReqIdArg;
+            this.spliceOffset = spliceOffsetArg;
+        }
+
+        @Override
+        public void frame(final int seqNum) {
+            final FrameSlot s = Objects.requireNonNull(slot, "slot");
+            final SubscriberSnapshot sub = Objects.requireNonNull(subscriber, "subscriber");
+            // T-0126 tuning tip 2: CompIDs are pre-encoded as ASCII bytes on the
+            // SubscriberSnapshot at subscribe time; framer does a single bulk
+            // putBytes per CompID instead of a per-char copy on every message.
+            final byte[] senderCompIdBytes = sub.senderCompIdAscii();
+            final byte[] targetCompIdBytes = sub.targetCompIdAscii();
+            // T-0034 / ADR-034: frame the subscriber's bound dialect — BeginString
+            // (8) and, for FIXT.1.1 plugins, the ApplVerID (1128). FIX 4.4
+            // subscribers carry "8=FIX.4.4" with an empty ApplVerID, so the wire
+            // shape is unchanged.
+            final byte[] beginStringPrefix = sub.beginStringPrefixAscii();
+            final byte[] applVerIdBytes = sub.applVerIdAscii();
+            framer.frame(
+                    body, s.bodyOffset(), s.bodyLength(),
+                    mdReqId, 0, mdReqId.length, spliceOffset,
+                    senderCompIdBytes, 0, senderCompIdBytes.length,
+                    targetCompIdBytes, 0, targetCompIdBytes.length,
+                    beginStringPrefix, applVerIdBytes, 0, applVerIdBytes.length,
+                    seqNum, RealTime.millis());
+        }
+
+        @Override
+        public DirectBuffer buffer() {
+            return framer.buffer();
+        }
+
+        @Override
+        public int offset() {
+            return framer.frameOffset();
+        }
+
+        @Override
+        public int length() {
+            return framer.frameLength();
+        }
     }
 }

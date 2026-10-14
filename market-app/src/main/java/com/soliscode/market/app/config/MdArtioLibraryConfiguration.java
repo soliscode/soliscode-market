@@ -11,6 +11,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
@@ -72,20 +73,30 @@ public class MdArtioLibraryConfiguration {
     /// @param bridge          the F-038 acceptor bridge
     /// @param depthCacheStore symbol → instrumentId source
     /// @param marketData      market-data properties tree
+    /// @param maxSubscriptions the venue's limit on subscriptions across all sessions
+    ///                        (`market.market-data.max-subscriptions`); 0 for none (T-0259)
     /// @return the adapter
     @Bean
     @ConditionalOnMissingBean(MdRequestReceiver.class)
     public MdRequestReceiver mdArtioRequestReceiver(
             final MdFixAcceptorBridge bridge,
             final DepthCacheStore depthCacheStore,
-            final MarketDataProperties marketData) {
+            final MarketDataProperties marketData,
+            @Value("${market.market-data.max-subscriptions:0}") final int maxSubscriptions) {
         final MarketDataProperties.Incremental inc = marketData.incremental();
         final boolean incrementalEnabled = inc != null && inc.enabled();
         final Integer maxSubsPerSession = marketData.maxSubscriptionsPerSession();
         final Integer maxSymsPerReq = marketData.maxSymbolsPerRequest();
-        return new MdArtioRequestAdapter(
+        if (maxSubscriptions < 0) {
+            throw new IllegalStateException("market.market-data.max-subscriptions: " + maxSubscriptions
+                    + " is negative");
+        }
+        final MdArtioRequestAdapter adapter = new MdArtioRequestAdapter(
                 bridge, depthCacheStore,
                 incrementalEnabled, maxSubsPerSession, maxSymsPerReq);
+        // T-0259: the venue-wide limit on subscriptions.
+        adapter.setMaxSubscriptions(maxSubscriptions);
+        return adapter;
     }
 
     /// Per-session-affinity writer pool. Each writer drains its own
@@ -117,7 +128,9 @@ public class MdArtioLibraryConfiguration {
                 /*poolCapacity=*/ 1024,
                 sub -> bridgeProvider.getObject().artioSessionResolver().resolve(sub),
                 metrics,
-                /*bodyBufferCapacity=*/ 8192);
+                /*bodyBufferCapacity=*/ 8192,
+                // T-0259: sends under the market-data library's publication lock.
+                LockedArtioFrameSender.INSTANCE);
     }
 
     /// Production [MarketDataArtioAcceptor] — owns the writer-pool
@@ -283,7 +296,8 @@ public class MdArtioLibraryConfiguration {
             final MdFixAcceptorBridge b = bridge.getIfAvailable();
             // T-0255: the slow-consumer disconnects write to the library other threads send to.
             return mdArtioSessions.drainDisconnects() + (b != null && b.slowConsumerDisconnectsPending()
-                    ? SessionOutboundWriter.locked(library, b::drainSlowConsumerDisconnects) : 0);
+                    ? SessionOutboundWriter.locked(library,
+                            () -> b.drainSlowConsumerDisconnects(SessionOutboundWriter::requestDisconnect)) : 0);
         }).guardedBy(guard, "md-library");
     }
 

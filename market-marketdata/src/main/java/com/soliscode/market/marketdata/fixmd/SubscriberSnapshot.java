@@ -99,6 +99,12 @@ public final class SubscriberSnapshot {
     private volatile boolean bookFrameDropped;
     private volatile boolean statusFrameDropped;
 
+    // T-0259 per-session conflation. Set once by the subscribing thread before the subscription
+    // is handed to the MD dispatch thread; 0 = every update.
+    private volatile long conflationIntervalNanos;
+    /// When the next conflated snapshot is due (`System.nanoTime()`). MD dispatch thread only.
+    private long nextConflatedFlushNanos;
+
     /// Creates an immutable per-subscriber snapshot.
     ///
     /// @param sessionArg          the FIX session this subscription belongs to
@@ -284,6 +290,43 @@ public final class SubscriberSnapshot {
     /// @return true for an incremental subscriber
     public boolean incremental() {
         return incremental;
+    }
+
+    /// T-0259 — sets how this subscriber's book updates are conflated: the latest book as a
+    /// `35=W` at most once per interval, in place of each update. Set when the subscription is
+    /// made, before the MD dispatch thread sees it.
+    ///
+    /// @param intervalNanos the interval; 0 for every update
+    public void conflationIntervalNanos(final long intervalNanos) {
+        this.conflationIntervalNanos = Math.max(0L, intervalNanos);
+    }
+
+    /// T-0259 — the conflation interval of this subscriber.
+    ///
+    /// @return the interval in nanoseconds; 0 when every update is sent
+    public long conflationIntervalNanos() {
+        return conflationIntervalNanos;
+    }
+
+    /// T-0259 — whether this subscriber's book updates are conflated.
+    ///
+    /// @return `true` when it receives the latest book at an interval instead of each update
+    public boolean conflated() {
+        return conflationIntervalNanos > 0L;
+    }
+
+    /// T-0259 — when the next conflated snapshot is due. MD dispatch thread only.
+    ///
+    /// @return the `System.nanoTime()` it is due at; 0 before the first
+    long nextConflatedFlushNanos() {
+        return nextConflatedFlushNanos;
+    }
+
+    /// T-0259 — sets when the next conflated snapshot is due. MD dispatch thread only.
+    ///
+    /// @param nanos the `System.nanoTime()` it is due at
+    void nextConflatedFlushNanos(final long nanos) {
+        this.nextConflatedFlushNanos = nanos;
     }
 
     /// The `CONTENT_*` bits of this subscription (T-0216).

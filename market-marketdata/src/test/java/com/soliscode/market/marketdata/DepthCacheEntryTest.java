@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test;
 import com.soliscode.market.api.BookChanged;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @Tag("unit")
 class DepthCacheEntryTest {
@@ -32,6 +33,51 @@ class DepthCacheEntryTest {
         DepthCacheEntry e = entry();
         assertThat(e.bidCount()).isEqualTo(0);
         assertThat(e.askCount()).isEqualTo(0);
+    }
+
+    /// T-0259: the matching engine reports up to ten levels a side. The entry keeps its depth and
+    /// drops the rest; it used to throw on the sixth level and leave its seq-lock odd, so that no
+    /// snapshot of the instrument could be read again.
+    @Test
+    void aBookDeeperThanTheEntry_isCutToItsDepth_andLeavesTheEntryReadable() {
+        DepthCacheEntry e = entry();
+        BookChanged ten = new BookChanged() {
+            @Override public int instrumentId() { return 1; }
+            @Override public int bidLevelCount() { return 10; }
+            @Override public int askLevelCount() { return 8; }
+            @Override public long bidPrice(final int level) { return 10_000L - level; }
+            @Override public long bidQuantity(final int level) { return 100L + level; }
+            @Override public long askPrice(final int level) { return 10_100L + level; }
+            @Override public long askQuantity(final int level) { return 200L + level; }
+        };
+
+        e.updateFromBookChanged(ten);
+
+        assertThat(e.bidCount()).isEqualTo(5);
+        assertThat(e.askCount()).isEqualTo(5);
+        assertThat(e.bidPrice(4)).isEqualTo(9_996L);
+        assertThat(e.askQty(4)).isEqualTo(204L);
+        assertThat(e.generation() % 2).as("the seq-lock is closed: readers can read").isZero();
+    }
+
+    /// T-0259: a failing update still closes the seq-lock.
+    @Test
+    void anUpdateThatFails_stillLeavesTheEntryReadable() {
+        DepthCacheEntry e = entry();
+        BookChanged broken = new BookChanged() {
+            @Override public int instrumentId() { return 1; }
+            @Override public int bidLevelCount() { return 1; }
+            @Override public int askLevelCount() { return 0; }
+            @Override public long bidPrice(final int level) { throw new IllegalStateException("broken"); }
+            @Override public long bidQuantity(final int level) { return 0L; }
+            @Override public long askPrice(final int level) { return 0L; }
+            @Override public long askQuantity(final int level) { return 0L; }
+        };
+
+        assertThatThrownBy(() -> e.updateFromBookChanged(broken))
+                .isInstanceOf(IllegalStateException.class);
+
+        assertThat(e.generation() % 2).isZero();
     }
 
     @Test

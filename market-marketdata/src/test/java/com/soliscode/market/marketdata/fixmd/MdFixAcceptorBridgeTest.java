@@ -83,7 +83,8 @@ final class MdFixAcceptorBridgeTest {
             final ArtioSessionResolver r = resolverRef.get();
             return r != null ? r.resolve(sub) : null;
         };
-        writerPool = MdArtioFixWriterPool.create(1, 64, 64, lazyResolver, metrics, 4096);
+        writerPool = MdArtioFixWriterPool.create(1, 64, 64, lazyResolver, metrics, 4096,
+                TestArtioFrameSenders.UNSERIALISED);
         dispatcher = new MdFixEventDispatcher(pluginRegistry, subscriptions, writerPool);
 
         depthCacheStore = new DepthCacheStore(8);

@@ -104,6 +104,23 @@ final class MarketDataProfileTest {
         assertThat(p.deliveryModel()).isEqualTo(MarketDataProfile.defaults().deliveryModel());
     }
 
+    /// T-0259 — a session's own conflation decides what it is offered: a conflated session is
+    /// not offered incrementals, whatever the venue's setting, and an unconflated one is.
+    @Test
+    void whatASessionIsOffered_followsItsOwnConflation() {
+        final MarketDataProfile conflating = t0216Profile(MarketDataProfile.DeliveryModel.EVENTUALLY_CONSISTENT,
+                250_000_000L);
+        final MarketDataProfile notConflating = t0216Profile(MarketDataProfile.DeliveryModel.EVENTUALLY_CONSISTENT,
+                0L);
+
+        assertThat(conflating.offers(true)).as("the venue's own setting").isFalse();
+        assertThat(conflating.offers(true, false)).as("an unconflated session on a conflating venue").isTrue();
+        assertThat(notConflating.offers(true, true)).as("a conflated session on a venue that does not").isFalse();
+        assertThat(notConflating.offers(false, true)).as("full refresh is offered either way").isTrue();
+        assertThat(notConflating.effectiveIncremental(true, true)).isFalse();
+        assertThat(conflating.effectiveIncremental(true, false)).isTrue();
+    }
+
     private static MarketDataProfile t0216Profile(final MarketDataProfile.DeliveryModel model,
                                                   final long conflationNanos) {
         final MarketDataProfile d = MarketDataProfile.defaults();
