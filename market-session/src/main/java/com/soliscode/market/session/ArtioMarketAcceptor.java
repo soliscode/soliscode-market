@@ -126,6 +126,14 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
     private static final long MSG_TYPE_QUOTE                 = 'S';
     private static final long MSG_TYPE_QUOTE_CANCEL          = 'Z';
     private static final long MSG_TYPE_QUOTE_RESPONSE        = ('A' | ((long) 'J' << 8));
+    // T-0261: the session-level messages (Artio's, not the venue's).
+    private static final long MSG_TYPE_HEARTBEAT             = '0';
+    private static final long MSG_TYPE_TEST_REQUEST          = '1';
+    private static final long MSG_TYPE_RESEND_REQUEST        = '2';
+    private static final long MSG_TYPE_SESSION_REJECT        = '3';
+    private static final long MSG_TYPE_SEQUENCE_RESET        = '4';
+    private static final long MSG_TYPE_LOGOUT                = '5';
+    private static final long MSG_TYPE_LOGON                 = 'A';
 
     // --- Subsystems (mirror MarketAcceptor) ---
 
@@ -758,6 +766,12 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
                              final int libraryId, final Session session, final int sequenceIndex,
                              final long messageType, final long timestampInNs, final long position,
                              final OnMessageInfo messageInfo) {
+        // T-0261: Artio hands the session layer's messages (Heartbeat, Logout, ...) to this handler
+        // too, after it has dealt with them itself. They are not the venue's to answer: before,
+        // each was logged at WARN as unsupported, and on a drop-copy session answered with a 35=j.
+        if (isSessionLevel(messageType)) {
+            return Action.CONTINUE;
+        }
         // T-0129 slice 4c2g — drop-copy sessions accept admin traffic
         // only; reject all application messages with 35=j
         // (BusinessMessageReject). Mirrors the QFJ-side
@@ -871,7 +885,10 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
             } else if (messageType == MSG_TYPE_ORDER_MASS_STATUS) {
                 handleMassStatus(buffer, offset, length, intSessionId, session);
             } else {
-                LOG.warn("Unsupported MsgType={} on session {}", Long.toHexString(messageType), compositeKey);
+                // T-0261: an application message the venue does not handle is refused, as FIX asks
+                // (BusinessMessageReject, BusinessRejectReason 3), not passed over in silence.
+                LOG.warn("Unsupported MsgType={} on session {}: rejected (35=j)", msgTypeStr, compositeKey);
+                sendBusinessMessageReject(session, msgTypeStr, "Unsupported message type");
             }
         } catch (RuntimeException e) {
             LOG.error("onMessage failure on session {} msgType={}",
@@ -1464,6 +1481,18 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
             LOG.warn("Backpressure sending BusinessMessageReject rc={} session={}",
                     pos, session.compositeKey());
         }
+    }
+
+    /// T-0261: whether `messageType` is a FIX session-level message (Heartbeat, TestRequest,
+    /// ResendRequest, Reject, SequenceReset, Logout, Logon), which Artio handles.
+    ///
+    /// @param messageType Artio's packed message type
+    /// @return `true` for a session-level message
+    static boolean isSessionLevel(final long messageType) {
+        return messageType == MSG_TYPE_HEARTBEAT || messageType == MSG_TYPE_TEST_REQUEST
+                || messageType == MSG_TYPE_RESEND_REQUEST || messageType == MSG_TYPE_SESSION_REJECT
+                || messageType == MSG_TYPE_SEQUENCE_RESET || messageType == MSG_TYPE_LOGOUT
+                || messageType == MSG_TYPE_LOGON;
     }
 
     /// Reconstructs the FIX `MsgType` string from the long-encoded form

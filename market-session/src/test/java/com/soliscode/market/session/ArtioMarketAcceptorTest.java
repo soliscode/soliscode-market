@@ -3,14 +3,17 @@ package com.soliscode.market.session;
 import java.util.Map;
 import java.util.Set;
 
+import org.agrona.concurrent.UnsafeBuffer;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 
 import com.soliscode.market.api.InstrumentService;
 import com.soliscode.market.api.Transport;
 import com.soliscode.market.api.features.FeatureSetHolder;
 import com.soliscode.market.api.features.MarketFeatureSet;
+import com.soliscode.market.api.fixoe.spi.OeRejectView;
 import com.soliscode.market.refdata.InMemoryInstrumentService;
 import com.soliscode.market.session.fixoe.OeOutboundSender;
 import com.soliscode.market.session.fixoe.plugins.fix44standard.Fix44OeStandardPlugin;
@@ -22,6 +25,8 @@ import uk.co.real_logic.artio.session.Session;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /// Verifies [ArtioMarketAcceptor]'s session lifecycle and state
@@ -233,6 +238,77 @@ class ArtioMarketAcceptorTest {
 
     /// Mocks an Artio [Session] with a [CompositeKey] for `(sender,
     /// target)` and the given Artio `Session.id()`.
+    /// T-0261: Heartbeats and Logouts reach the handler after Artio has dealt with them. They are
+    /// neither refused nor reported, on an order-entry session or a drop-copy one.
+    @Test
+    void sessionLevelMessages_areNeitherRejectedNorReported_onOrderEntryOrDropCopySessions() {
+        sessionRegistry.register(new SessionRegistry.SessionInfo(
+                SENDER, "DC1", /* firmId */ 7, SessionRegistry.SessionType.DROP_COPY,
+                Set.of(), /* cancelOnDisconnect */ false));
+        OeOutboundSender sender = mock(OeOutboundSender.class);
+        ArtioMarketAcceptor handler = acceptorSendingWith(sender);
+        Session orderEntry = mockSession(SENDER, TARGET, 110L);
+        Session dropCopy = mockSession(SENDER, "DC1", 111L);
+        handler.onSessionStart(orderEntry);
+        handler.onSessionStart(dropCopy);
+
+        for (char type : new char[] {'0', '1', '2', '3', '4', '5', 'A'}) {
+            assertThat(ArtioMarketAcceptor.isSessionLevel(type)).as("MsgType %s", type).isTrue();
+            deliver(handler, orderEntry, type);
+            deliver(handler, dropCopy, type);
+        }
+
+        verify(sender, never()).sendBusinessReject(any(), any());
+    }
+
+    /// T-0261: an application message the venue does not handle is refused with a 35=j naming
+    /// it, not passed over; on a drop-copy session every application message still is.
+    @Test
+    void anUnsupportedApplicationMessage_isRefusedWithABusinessReject() {
+        sessionRegistry.register(new SessionRegistry.SessionInfo(
+                SENDER, "DC1", /* firmId */ 7, SessionRegistry.SessionType.DROP_COPY,
+                Set.of(), /* cancelOnDisconnect */ false));
+        OeOutboundSender sender = mock(OeOutboundSender.class);
+        ArtioMarketAcceptor handler = acceptorSendingWith(sender);
+        Session orderEntry = mockSession(SENDER, TARGET, 112L);
+        Session dropCopy = mockSession(SENDER, "DC1", 113L);
+        handler.onSessionStart(orderEntry);
+        handler.onSessionStart(dropCopy);
+
+        deliver(handler, orderEntry, 'B');   // News: not handled by this venue
+        deliver(handler, dropCopy, 'D');     // a NewOrderSingle on a drop-copy session
+
+        ArgumentCaptor<OeRejectView> rejects = ArgumentCaptor.forClass(OeRejectView.class);
+        verify(sender, org.mockito.Mockito.times(2)).sendBusinessReject(any(), rejects.capture());
+        assertThat(rejects.getAllValues()).extracting(r -> r.refMsgType().toString())
+                .containsExactly("B", "D");
+    }
+
+    private ArtioMarketAcceptor acceptorSendingWith(final OeOutboundSender sender) {
+        @SuppressWarnings("unchecked")
+        Transport<com.soliscode.market.api.MatchingCommand, com.soliscode.market.api.MatchingEvent> transport =
+                mock(Transport.class);
+        return new ArtioMarketAcceptor(
+                sessionRegistry, new InMemoryInstrumentService(),
+                mock(OrderContextStore.class), mock(SessionDispatcher.class),
+                mock(Transport.class), mock(DropCopyDispatcher.class),
+                mock(CancelOnDisconnectHandler.class),
+                mock(ArtioFixTranslator.class), mock(ArtioExecutionReportBuilder.class),
+                pendingCancelAllRegistry, /* orderIdAllocator */ null,
+                new FeatureSetHolder(MarketFeatureSet.empty()),
+                Map.of(), transport, null,
+                /* topologyA */ true, Map.of(),
+                MassCancelTotalAffectedSemantics.DISPATCHED, 5, null,
+                /* participantIdAllocator */ null,
+                sender);
+    }
+
+    private static void deliver(final ArtioMarketAcceptor handler, final Session session, final char type) {
+        byte[] message = ("8=FIX.4.4\u00019=5\u000135=" + type + "\u000110=000\u0001")
+                .getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        handler.onMessage(new UnsafeBuffer(message), 0, message.length, 1, session, 0, type, 0L, 0L, null);
+    }
+
     private static Session mockSession(final String sender, final String target, final long sessionId) {
         CompositeKey key = mock(CompositeKey.class);
         when(key.localCompId()).thenReturn(sender);
