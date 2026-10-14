@@ -3,6 +3,24 @@
 Each release is installed in the local Maven repository as `1.0.N` and tagged `v1.0.N`.
 See docs/tech-design/reference/build-and-test.md, "Releases".
 
+## 1.0.2 — 2026-10-14
+
+Commit `28b8a66`. Full system suite: Tests run: 572, Failures: 0, Errors: 0, Skipped: 8.
+
+Install coordinates: `com.soliscode:<module>:1.0.2`; the venue's executable jar is
+`com.soliscode:market-app:1.0.2:jar:boot`.
+
+### Caller-visible changes
+
+- **T-0260 — resting-order limits per session, per firm and for the venue.** `market.pre-trade.max-resting-orders` (default 1,000) now limits each session's own open orders; before, it was one count for the whole venue, applied only when an open-exposure limit was set. New: `market.pre-trade.max-firm-resting-orders` (default none) and `market.pre-trade.max-venue-resting-orders` (default `market.matching.order-state-pool-size`). The refusal reads `Maximum resting order count exceeded: session` (or `firm`, `venue`); before, it read `Open exposure limit exceeded`.
+- **T-0260 — open exposure is counted per session** (`market.risk.max-open-exposure`); it was venue-wide.
+- **T-0260 — `OrdRejReason=3` (Exceeds limit)** for the resting-order and open-exposure refusals (`Maximum resting order count exceeded: …`, `Open exposure limit exceeded`, `Firm open exposure limit exceeded`); they were sent with 0.
+- **T-0260 — configuration check.** `order-state-pool-size` must be at least `max-venue-resting-orders`; it is no longer compared with `max-resting-orders`, so a per-session limit above the pool is valid.
+
+### Tasks
+
+- T-0260: resting orders are limited per session, per firm and for the venue; open exposure per session
+
 ## 1.0.1 — 2026-10-14
 
 Commit `08adc8f`. Full system suite: Tests run: 570, Failures: 0, Errors: 0, Skipped: 8.
