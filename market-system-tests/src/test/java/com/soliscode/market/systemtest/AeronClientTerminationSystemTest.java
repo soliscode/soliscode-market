@@ -21,6 +21,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import com.soliscode.market.app.config.AeronClientTerminationGuard;
+import com.soliscode.market.test.BootJars;
 import com.soliscode.market.test.SharedPortAllocator;
 
 import io.aeron.driver.MediaDriver;
@@ -243,8 +244,7 @@ class AeronClientTerminationSystemTest {
         if (configured != null && !configured.isBlank()) {
             return Path.of(configured);
         }
-        Path candidate = Path.of("..", "market-app", "target", "market-app-1.0-SNAPSHOT-boot.jar")
-                .toAbsolutePath().normalize();
+        Path candidate = BootJars.in(Path.of("..", "market-app", "target"), "market-app");
         if (!Files.exists(candidate)) {
             throw new IllegalStateException("market-app boot jar not found at " + candidate
                     + "; run the gated install from the repository root first");

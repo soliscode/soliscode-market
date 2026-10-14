@@ -6,7 +6,10 @@
 
     <groupId>com.soliscode</groupId>
     <artifactId>market</artifactId>
-    <version>1.0-SNAPSHOT</version>
+    <!-- T-0263: CI-friendly version. Every build is 1.0-SNAPSHOT unless the release step
+         (scripts/release.sh) sets -Drevision=1.0.N; the flatten plugin below writes the
+         resolved version into the installed poms. -->
+    <version>${revision}</version>
     <packaging>pom</packaging>
 
     <modules>
@@ -34,6 +37,7 @@
     </modules>
 
     <properties>
+        <revision>1.0-SNAPSHOT</revision>
         <maven.compiler.release>25</maven.compiler.release>
         <java.version>25</java.version>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
@@ -668,6 +672,33 @@
         </pluginManagement>
 
         <plugins>
+            <!-- T-0263: resolve ${revision} in the installed poms, so a downstream project can
+                 depend on com.soliscode:market-app:1.0.N. -->
+            <plugin>
+                <groupId>org.codehaus.mojo</groupId>
+                <artifactId>flatten-maven-plugin</artifactId>
+                <version>1.7.3</version>
+                <configuration>
+                    <updatePomFile>true</updatePomFile>
+                    <flattenMode>resolveCiFriendliesOnly</flattenMode>
+                </configuration>
+                <executions>
+                    <execution>
+                        <id>flatten</id>
+                        <phase>process-resources</phase>
+                        <goals>
+                            <goal>flatten</goal>
+                        </goals>
+                    </execution>
+                    <execution>
+                        <id>flatten-clean</id>
+                        <phase>clean</phase>
+                        <goals>
+                            <goal>clean</goal>
+                        </goals>
+                    </execution>
+                </executions>
+            </plugin>
             <!-- ADR-037 rule I-1: fail the build if any module that is a venue process
                  (or feeds one) resolves org.apache.kafka:*, directly or transitively, in
                  any scope. Opt-out per module via kafka.ban.skip (see property). -->

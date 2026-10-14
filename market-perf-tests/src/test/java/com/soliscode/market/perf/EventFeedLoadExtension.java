@@ -28,6 +28,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.core.env.Environment;
 import org.springframework.test.context.junit.jupiter.SpringExtension;
 
+import com.soliscode.market.test.BootJars;
+
 /// T-0194 (ADR-037 rule I-7): runs the market event feed's Kafka output — the real
 /// `market-event-feed` boot jar, in its own JVM — over a perf gate's venue while the gate measures.
 ///
@@ -163,8 +165,7 @@ public final class EventFeedLoadExtension implements BeforeAllCallback, AfterAll
     private static Path feedJar() {
         String override = System.getProperty("market.perf.event-feed.jar");
         Path jar = override != null ? Path.of(override)
-                : Path.of("..", "market-event-feed", "target", "market-event-feed-1.0-SNAPSHOT-boot.jar")
-                        .toAbsolutePath().normalize();
+                : BootJars.in(Path.of("..", "market-event-feed", "target"), "market-event-feed");
         if (!Files.exists(jar)) {
             throw new IllegalStateException("market-event-feed boot jar not found at " + jar
                     + " — run `mvn -DskipTests -Djacoco.check.skip=true install` first");

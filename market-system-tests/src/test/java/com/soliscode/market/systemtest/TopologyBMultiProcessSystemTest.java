@@ -18,6 +18,7 @@ import org.junit.jupiter.api.Test;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.soliscode.market.test.BootJars;
 import com.soliscode.market.test.SharedPortAllocator;
 import com.soliscode.market.test.fix.ArtioFixTestClient;
 import com.soliscode.market.test.fix.FixView;
@@ -313,8 +314,7 @@ class TopologyBMultiProcessSystemTest {
         if (prop != null && !prop.isBlank()) {
             return Path.of(prop);
         }
-        Path candidate = Path.of("..", "market-app", "target",
-            "market-app-1.0-SNAPSHOT-boot.jar").toAbsolutePath().normalize();
+        Path candidate = BootJars.in(Path.of("..", "market-app", "target"), "market-app");
         if (!Files.exists(candidate)) {
             throw new IllegalStateException(
                 "market-app-*-boot.jar not found at " + candidate

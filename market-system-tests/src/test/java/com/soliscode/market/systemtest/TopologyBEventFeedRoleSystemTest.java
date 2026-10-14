@@ -31,6 +31,7 @@ import com.soliscode.market.orchestrator.deploy.DeployDriver.ProcessRef;
 import com.soliscode.market.orchestrator.manifest.DeploymentManifest;
 import com.soliscode.market.orchestrator.manifest.ManifestValidator;
 import com.soliscode.market.orchestrator.manifest.RoleSpec;
+import com.soliscode.market.test.BootJars;
 import com.soliscode.market.test.SharedPortAllocator;
 
 import tools.jackson.databind.json.JsonMapper;
@@ -147,8 +148,7 @@ class TopologyBEventFeedRoleSystemTest {
         if (prop != null && !prop.isBlank()) {
             return Path.of(prop);
         }
-        Path candidate = Path.of("..", "market-event-feed", "target", "market-event-feed-1.0-SNAPSHOT-boot.jar")
-                .toAbsolutePath().normalize();
+        Path candidate = BootJars.in(Path.of("..", "market-event-feed", "target"), "market-event-feed");
         if (!Files.exists(candidate)) {
             throw new IllegalStateException("market-event-feed-*-boot.jar not found at " + candidate
                     + " — run `mvn install -Djacoco.check.skip=true -DskipTests` from the repo root first.");

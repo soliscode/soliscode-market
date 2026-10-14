@@ -116,6 +116,8 @@ The board has label lists for the three open columns plus the built-in Closed li
 
 **Merging.** Land the branch back to main only after every acceptance checkbox in the issue is ticked. Use a regular merge or squash per the user's preference; either way the branch name preserves the T-#### tag in `git log --first-parent`, and a `Closes #N` in the merge/squash commit closes the issue on push to a connected remote (or close it via `update_issue`).
 
+**Releasing (T-0263).** Right after a merge to `master` is pushed, make a release: `scripts/release/release.sh --caller-visible <file> --push`. It installs the merged build in the local Maven repository as `1.0.N` (downstream projects such as the simulator pin that version; `1.0-SNAPSHOT` is what every other build installs), records it in `RELEASES.md` and tags it `v1.0.N`. The file holds the release's "Caller-visible changes": anything a caller of the venue sees differently (start-up behaviour, refusals, configuration keys, defaults, file names), or "None.". The script refuses to run off `master`, with local changes, or without a green full suite on record for the tree (the squash merge's tree is the task branch's, so the branch's run counts). See `docs/tech-design/reference/build-and-test.md`, "Releases".
+
 **Sub-tasks / handoff branches.** Sub-tasks created mid-execution to track session-level progress (the harness `TaskCreate` items) live entirely on the parent task's branch; they don't get their own branches. The "one branch per top-level task" rule applies only to filed GitLab issues.
 
 **Design-only tasks.** Tasks that only edit docs (e.g. T-0119) still get their own branch — same rule. Branch name still starts with the task tag.
@@ -176,7 +178,7 @@ Test time is the binding constraint on iteration speed. The bar for any change i
 | 1 | while editing | `mvn -pl <touched-module> test -Djacoco.check.skip=true` | ~30 s |
 | 2a | task close | full gated install (`mvn -DskipTests -Djacoco.check.skip=true install`) | ~3 min |
 | 2b | task close | targeted system classes for the touched area (`-Dtest=...`) | ~1 min |
-| 2c | task close | **one** full suite run (`mvn -pl market-system-tests test -Dskip.system.tests=false -Djacoco.skip=true`) | ~5 min |
+| 2c | task close | **one** full suite run, through `scripts/release/system-suite.sh` (runs `mvn -pl market-system-tests test -Dskip.system.tests=false -Djacoco.skip=true` and records a green result for the tree, which the release step requires; T-0263) | ~5 min |
 
 **Forbidden as routine** (each has burned hours historically):
 - Full-reactor `mvn test` — the gated install already covers compile + static analysis everywhere; unit tests run per touched module.
