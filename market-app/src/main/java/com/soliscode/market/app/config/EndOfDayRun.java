@@ -48,6 +48,13 @@ import com.soliscode.market.transport.inprocess.MutableMatchingCommand;
 ///   - *Start-up* ([#catchUp]): if the ledger's date is earlier than the latest trading day that
 ///     has ended, the run for that day is started.
 ///
+/// **Continuous trading** (T-0256): an instrument that trades continuously has no trading day
+/// that ends, so it plays no part in the schedule's and the start-up triggers, which wait on the
+/// instruments that follow the daily schedule only. A venue whose instruments all trade
+/// continuously has an end of day only when an operator runs one, for the venue-zone calendar
+/// date unless another is named. A run cancels Day orders and resets the counters on every
+/// instrument; it moves none that trades continuously, which keeps trading.
+///
 /// It lives in the session layer's process: that is where the daily volume counters and the
 /// settlement are, and an instrument's close reaches it there whichever process runs the
 /// trading scheduler (ADR-040 rule 2.3).
@@ -62,6 +69,8 @@ public final class EndOfDayRun {
     private final Transport<MatchingCommand, MatchingEvent> matchingTransport;
     private final DailyVolumeStore dailyVolumeStore;
     private final List<Integer> instrumentIds;
+    /// The instruments that follow the daily schedule (T-0256): the ones whose close ends a day.
+    private final List<Integer> dailyInstrumentIds;
     private final TradingSessions sessions;
     private final VenueClock venueClock;
     private final EndOfDayLedger ledger;
@@ -99,6 +108,7 @@ public final class EndOfDayRun {
         this.matchingTransport = matchingTransportArg;
         this.dailyVolumeStore = dailyVolumeStoreArg;
         this.instrumentIds = List.copyOf(instrumentIdsArg);
+        this.dailyInstrumentIds = instrumentIdsArg.stream().filter(id -> !sessionsArg.isContinuous(id)).toList();
         this.sessions = sessionsArg;
         this.venueClock = venueClockArg;
         this.ledger = ledgerArg;
@@ -203,7 +213,7 @@ public final class EndOfDayRun {
                 closedInstruments.clear();
             }
             first = closedInstruments.add(instrumentId);
-            all = closedInstruments.containsAll(instrumentIds);
+            all = closedInstruments.containsAll(dailyInstrumentIds);
         }
         if (first) {
             // The instrument's own Day orders go when it closes; the rest waits for the last one.
@@ -234,7 +244,7 @@ public final class EndOfDayRun {
         if (ledger.lastCompleted() == null) {
             Instant now = venueClock.instant();
             boolean allClosed = true;
-            for (Integer instrumentId : instrumentIds) {
+            for (Integer instrumentId : dailyInstrumentIds) {
                 allClosed &= sessions.stateAt(instrumentId, now).state() == TradingState.CLOSED;
             }
             if (allClosed) {
@@ -254,13 +264,15 @@ public final class EndOfDayRun {
         return run(due, "start-up", "end of day for " + due + " was missed");
     }
 
-    /// The latest trading day that has ended for every instrument by `at`.
+    /// The latest trading day that has ended for every instrument that follows the daily
+    /// schedule by `at`.
     ///
     /// @param at the moment
-    /// @return that date, or `null` if there is none
+    /// @return that date, or `null` if there is none (as in a venue whose instruments all trade
+    ///         continuously)
     public @Nullable LocalDate lastDayEnded(final Instant at) {
         LocalDate latest = null;
-        for (Integer instrumentId : instrumentIds) {
+        for (Integer instrumentId : dailyInstrumentIds) {
             LocalDate ended = sessions.lastSessionEnded(instrumentId, at);
             if (ended == null) {
                 return null;

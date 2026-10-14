@@ -41,7 +41,8 @@ class PropertiesBindingTest {
             SessionStoreProperties.class,
             PreTradeProperties.class,
             TradingCalendarProperties.class,
-            InstrumentsProperties.class
+            InstrumentsProperties.class,
+            TradingScheduleProperties.class
     })
     static class TestConfig { }
 
@@ -68,6 +69,21 @@ class PropertiesBindingTest {
                     .containsExactly("LAG0", "LAG1", "NOLAG");
             assertThat(instruments).extracting(InstrumentsProperties.InstrumentConfig::settlementLagDays)
                     .containsExactly(0, 1, 2);
+        }
+    }
+
+    /// T-0256: the venue's schedule mode binds from the command line and an instrument's from YAML;
+    /// the instrument's overrides the venue's, and an instrument that sets none takes the venue's.
+    @Test
+    void scheduleMode_bindsForTheVenueAndPerInstrument() {
+        try (ConfigurableApplicationContext ctx = boot("--market.trading-schedule.mode=CONTINUOUS")) {
+            TradingScheduleProperties schedule = ctx.getBean(TradingScheduleProperties.class);
+            InstrumentsProperties instruments = ctx.getBean(InstrumentsProperties.class);
+
+            assertThat(schedule.mode()).isEqualTo("CONTINUOUS");
+            assertThat(instruments.instruments()).extracting(InstrumentsProperties.InstrumentConfig::scheduleMode)
+                    .containsExactly("DAILY", null, null);
+            assertThat(ScheduleMode.continuousInstruments(schedule, instruments)).containsExactlyInAnyOrder(2, 3);
         }
     }
 

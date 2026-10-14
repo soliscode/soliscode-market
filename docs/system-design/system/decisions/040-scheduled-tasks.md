@@ -102,6 +102,12 @@ What does not hold:
    | Settlement scan and other polls | Catch up | A poll does its work whenever it next wakes. |
    | RFQ quote windows and quote expiry | Unchanged | Not in the scope of this ADR. |
 
+   An instrument in continuous mode (T-0256, Feature 016 Rule PH-15) has none of the
+   schedule's tasks: no boundary is armed, nothing is reconciled to a schedule (it is put in
+   `CONTINUOUS` at start), no close expires its good-till-date orders, and it takes no part
+   in the end of day's schedule and start-up triggers. Its good-till-date expiry at the
+   order's own time is as above.
+
 4. **There is one trading calendar.**
    - **What it says.** For a date in the venue's time zone: is it a trading day, and if so,
      does it open and close at its usual times. It is built from a weekly pattern (default
@@ -212,6 +218,7 @@ What does not hold:
 | #241 | Trading calendar from the database, changeable without a restart through the admin API, including a special open or close for today |
 | #242 | Misfire policies: start-up reconciliation of trading states, catch-up of the close expiry, the close expiry driven from the session layer, and visibility of every timed task |
 | #238 | End of day: the idempotent command, the schedule trigger and the operator trigger |
+| #256 | Continuous trading mode: an instrument, or a venue, with no schedule and no scheduled tasks |
 
 ## Related
 

@@ -6,6 +6,7 @@ import java.time.ZoneId;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -367,8 +368,10 @@ public class SessionConfiguration {
 
         GtdExpiryMonitor monitor = new GtdExpiryMonitor(sessionDispatcher, cancelFactory, venueClock);
         // T-0242: when an instrument closes, its orders due before its next open expire.
-        monitor.setNextOpen(instrumentId ->
-                tradingSessions.nextOpenMillis(instrumentId, Instant.ofEpochMilli(venueClock.millis())));
+        // T-0256: an instrument that trades continuously has no close: closed by an operator, none
+        // of its orders is due "before the next open" (Long.MIN_VALUE: nothing is earlier).
+        monitor.setNextOpen(instrumentId -> tradingSessions.isContinuous(instrumentId) ? Long.MIN_VALUE
+                : tradingSessions.nextOpenMillis(instrumentId, Instant.ofEpochMilli(venueClock.millis())));
         return monitor;
     }
 
@@ -380,6 +383,7 @@ public class SessionConfiguration {
     /// @param tradingSchedule trading schedule properties (the venue's time zone)
     /// @param tradingCalendar the trading calendar
     /// @return the sessions view
+    /// @throws IllegalStateException if a schedule mode (T-0256) is neither `DAILY` nor `CONTINUOUS`
     @Bean
     public TradingSessions tradingSessions(
             final InstrumentsProperties instrumentsProps,
@@ -392,10 +396,11 @@ public class SessionConfiguration {
             }
         }
         String zone = tradingSchedule.timezone();
+        Set<Integer> continuous = ScheduleMode.continuousInstruments(tradingSchedule, instrumentsProps);
         return new TradingSessions(
                 instrumentId -> schedules.getOrDefault(instrumentId,
                         InstrumentsProperties.InstrumentConfig.Schedule.equityDefaults()),
-                ZoneId.of(zone != null ? zone : "UTC"), () -> tradingCalendar);
+                ZoneId.of(zone != null ? zone : "UTC"), () -> tradingCalendar, continuous::contains);
     }
 
     /// Creates the session admin command handler.

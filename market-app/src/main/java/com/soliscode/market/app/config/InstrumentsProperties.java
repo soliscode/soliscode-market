@@ -39,6 +39,8 @@ public record InstrumentsProperties(
     /// @param schedule Feature 035 per-instrument trading schedule;
     ///        null = inherit `Schedule.equityDefaults()`
     /// @param eod Feature 029 per-instrument settlement settings; null = the defaults
+    /// @param scheduleMode T-0256: `DAILY` or `CONTINUOUS`; null = the venue's
+    ///        `market.trading-schedule.mode`
     public record InstrumentConfig(
             int id,
             String symbol,
@@ -55,7 +57,8 @@ public record InstrumentsProperties(
             @Nullable RfqInstrumentConfig rfq,
             @Nullable String groupId,
             @Nullable Schedule schedule,
-            @Nullable EodInstrument eod
+            @Nullable EodInstrument eod,
+            @Nullable String scheduleMode
     ) {
         /// The settlement lag of an instrument that configures none (T+2).
         public static final int DEFAULT_SETTLEMENT_LAG_DAYS = 2;
@@ -102,7 +105,7 @@ public record InstrumentsProperties(
                                 final @Nullable String groupIdArg) {
             this(idArg, symbolArg, tickSizeArg, minPriceArg, maxPriceArg, minQtyArg, maxQtyArg,
                     lotSizeArg, priceBandArg, minDisplayQtyArg, shardArg, tradingModeArg,
-                    rfqArg, groupIdArg, null, null);
+                    rfqArg, groupIdArg, null, null, null);
         }
 
         /// Pre-T-0246 convenience constructor preserving the 15-arg shape (no `eod`).
@@ -140,6 +143,45 @@ public record InstrumentsProperties(
             this(idArg, symbolArg, tickSizeArg, minPriceArg, maxPriceArg, minQtyArg, maxQtyArg,
                     lotSizeArg, priceBandArg, minDisplayQtyArg, shardArg, tradingModeArg,
                     rfqArg, groupIdArg, scheduleArg, null);
+        }
+
+        /// Pre-T-0256 convenience constructor preserving the 16-arg shape (no `scheduleMode`).
+        ///
+        /// @param idArg            instrument id
+        /// @param symbolArg        instrument symbol
+        /// @param tickSizeArg      tick size
+        /// @param minPriceArg      minimum price, or null for no limit
+        /// @param maxPriceArg      maximum price, or null for no limit
+        /// @param minQtyArg        minimum order quantity, or null
+        /// @param maxQtyArg        maximum order quantity, or null
+        /// @param lotSizeArg       lot size, or null
+        /// @param priceBandArg     price-band settings, or null
+        /// @param minDisplayQtyArg minimum display quantity, or null
+        /// @param shardArg         matching shard assignment
+        /// @param tradingModeArg   trading mode, or null
+        /// @param rfqArg           RFQ configuration, or null
+        /// @param groupIdArg       instrument-group id, or null
+        /// @param scheduleArg      trading schedule, or null
+        /// @param eodArg           settlement settings, or null
+        public InstrumentConfig(final int idArg,
+                                final String symbolArg,
+                                final int tickSizeArg,
+                                final @Nullable Long minPriceArg,
+                                final @Nullable Long maxPriceArg,
+                                final @Nullable Long minQtyArg,
+                                final @Nullable Long maxQtyArg,
+                                final @Nullable Integer lotSizeArg,
+                                final @Nullable PriceBandInstrument priceBandArg,
+                                final @Nullable Integer minDisplayQtyArg,
+                                final int shardArg,
+                                final @Nullable String tradingModeArg,
+                                final @Nullable RfqInstrumentConfig rfqArg,
+                                final @Nullable String groupIdArg,
+                                final @Nullable Schedule scheduleArg,
+                                final @Nullable EodInstrument eodArg) {
+            this(idArg, symbolArg, tickSizeArg, minPriceArg, maxPriceArg, minQtyArg, maxQtyArg,
+                    lotSizeArg, priceBandArg, minDisplayQtyArg, shardArg, tradingModeArg,
+                    rfqArg, groupIdArg, scheduleArg, eodArg, null);
         }
 
         /// The instrument's settlement lag (Feature 029 Rule EOD-12): the number of business

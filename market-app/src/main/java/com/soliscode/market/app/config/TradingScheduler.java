@@ -9,6 +9,7 @@ import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
@@ -96,6 +97,8 @@ public class TradingScheduler {
     private final TradingSessions sessions;
     /// T-0242 — whether [#start] reconciles each instrument's state to its schedule.
     private volatile boolean reconcileOnStart;
+    /// T-0256 — the instruments that trade continuously; see [#setContinuousInstruments].
+    private volatile Set<Integer> continuousInstruments = Set.of();
     /// T-0242 — what each timed task last did; see [#timedTasks].
     private final Map<String, LastFiring> lastFirings = new ConcurrentHashMap<>();
 
@@ -271,7 +274,8 @@ public class TradingScheduler {
         this.clock = venueClockArg.asClock(zoneIdArg);
         this.deadlineCalculator = new AuctionUncrossDeadlineCalculator(zoneIdArg, venueClockArg);
         this.adminBroadcastChannel = adminBroadcastChannelArg;
-        this.sessions = new TradingSessions(this::scheduleFor, zoneIdArg, () -> calendar);
+        this.sessions = new TradingSessions(this::scheduleFor, zoneIdArg, () -> calendar,
+                instrumentId -> continuousInstruments.contains(instrumentId));
         venueClockArg.onAdjust(this::rearm);
     }
 
@@ -338,6 +342,15 @@ public class TradingScheduler {
         }
     }
 
+    /// T-0256 — the instruments that trade continuously ([ScheduleMode#CONTINUOUS]): none of
+    /// their boundaries is armed, and [#start] puts them in `CONTINUOUS` whatever the time, the
+    /// calendar and `reconcile-on-start`, and opens the market. Set before [#start].
+    ///
+    /// @param instrumentIds their ids
+    public void setContinuousInstruments(final Set<Integer> instrumentIds) {
+        this.continuousInstruments = Set.copyOf(instrumentIds);
+    }
+
     /// The trading calendar in use.
     ///
     /// @return the calendar
@@ -398,8 +411,14 @@ public class TradingScheduler {
         }
         log.info("TradingScheduler started — {} instruments, {} scheduled tasks",
                 allInstrumentIds.size(), scheduledTasks.size());
+        Set<Integer> continuous = continuousInstruments;
         if (reconcileOnStart) {
             reconcileToSchedule();
+        } else if (!continuous.isEmpty()) {
+            // T-0256: an instrument that trades continuously is put in CONTINUOUS at start
+            // whatever this setting: it has no schedule to keep to, and no boundary would ever
+            // open it.
+            reconcile(continuous);
         }
 
         // T-0091 Phase C-7 — optional bootstrap. When set, publish
@@ -409,7 +428,9 @@ public class TradingScheduler {
         // where the market should be open the moment the scheduler is up.
         // Defaults to off — production deployments rely on schedule-driven
         // firing at the configured `Schedule.openTime`.
-        if (publishMarketOpenOnStart && (adminBroadcastChannel != null || localMarketState != null)) {
+        // T-0256: so is a venue with an instrument that trades continuously: it trades from start.
+        if ((publishMarketOpenOnStart || !continuous.isEmpty())
+                && (adminBroadcastChannel != null || localMarketState != null)) {
             publishMarketStateOpen("trading-scheduler", "bootstrap-on-start");
         }
     }
@@ -446,9 +467,15 @@ public class TradingScheduler {
     /// instrument an operator halted or suspended stays so, and one already in the scheduled
     /// state is left alone. The session layer learns of a change from the `PHASE_CHANGE` the
     /// matching layer emits, not from here.
+    ///
+    /// An instrument that trades continuously (T-0256) is reconciled to `CONTINUOUS`.
     public void reconcileToSchedule() {
+        reconcile(allInstrumentIds);
+    }
+
+    private void reconcile(final Iterable<Integer> instrumentIds) {
         Instant now = clock.instant();
-        for (Integer instrumentId : allInstrumentIds) {
+        for (Integer instrumentId : instrumentIds) {
             TradingSessions.ScheduledState scheduled = sessions.stateAt(instrumentId, now);
             long deadlineNanos = scheduled.closingUncross() == null ? 0L
                     : deadlineCalculator.nextClosingUncrossNanos(scheduled.closingUncross());
@@ -483,7 +510,8 @@ public class TradingScheduler {
     /// T-0242 (ADR-040 rule 2.7) — the scheduler's timed tasks: for each instrument's boundaries,
     /// when each next fires and what its last firing did.
     ///
-    /// @return one status per boundary of each instrument, and the start-up reconciliation
+    /// @return one status per boundary of each instrument that follows the daily schedule, and
+    ///         the start-up reconciliation
     public List<TimedTaskStatus> timedTasks() {
         List<TimedTaskStatus> tasks = new ArrayList<>();
         for (Integer instrumentId : allInstrumentIds) {
@@ -491,6 +519,9 @@ public class TradingScheduler {
             if (reconciled != null) {
                 tasks.add(new TimedTaskStatus("schedule/" + instrumentId + "/RECONCILE_AT_START", null,
                         reconciled.at(), reconciled.outcome()));
+            }
+            if (continuousInstruments.contains(instrumentId)) {
+                continue;
             }
             for (Boundary boundary : Boundary.DAILY) {
                 tasks.add(status(instrumentId, boundary, null));
@@ -521,8 +552,11 @@ public class TradingScheduler {
 
     /// Arms every boundary of the instrument's schedule: for each, its next occurrence on a
     /// trading day (ADR-040). Each task fires the corresponding transition and then arms the
-    /// occurrence after it.
+    /// occurrence after it. An instrument that trades continuously has none (T-0256).
     private void scheduleAllBoundariesFor(final int instrumentId) {
+        if (continuousInstruments.contains(instrumentId)) {
+            return;
+        }
         Instant now = clock.instant();
         for (Boundary boundary : Boundary.DAILY) {
             arm(instrumentId, boundary, null, now);

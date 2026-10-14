@@ -5,6 +5,7 @@ import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.ZoneId;
 import java.util.function.IntFunction;
+import java.util.function.IntPredicate;
 import java.util.function.Supplier;
 
 import org.jspecify.annotations.Nullable;
@@ -18,6 +19,9 @@ import com.soliscode.market.app.config.InstrumentsProperties.InstrumentConfig.Sc
 /// (ADR-040): an instrument's schedule on a date, the state it is in at an instant, and when it
 /// next opens.
 ///
+/// An instrument in [ScheduleMode#CONTINUOUS] (T-0256) has no schedule: it is `CONTINUOUS` at
+/// every moment, never opens or closes, and no trading day of it ever ends.
+///
 /// Both the trading scheduler and the session layer ask these questions, and they may be in
 /// different processes; each builds one of these from the same configuration.
 ///
@@ -30,17 +34,38 @@ public final class TradingSessions {
     private final IntFunction<Schedule> usualSchedules;
     private final ZoneId zone;
     private final Supplier<TradingCalendar> calendar;
+    private final IntPredicate continuous;
 
-    /// Creates the sessions view.
+    /// Creates the sessions view of a venue whose instruments all follow the daily schedule.
     ///
     /// @param usualSchedulesArg an instrument's usual schedule, by instrument id
     /// @param zoneArg the venue's time zone
     /// @param calendarArg the trading calendar in use
     public TradingSessions(final IntFunction<Schedule> usualSchedulesArg, final ZoneId zoneArg,
             final Supplier<TradingCalendar> calendarArg) {
+        this(usualSchedulesArg, zoneArg, calendarArg, instrumentId -> false);
+    }
+
+    /// Creates the sessions view.
+    ///
+    /// @param usualSchedulesArg an instrument's usual schedule, by instrument id
+    /// @param zoneArg the venue's time zone
+    /// @param calendarArg the trading calendar in use
+    /// @param continuousArg whether an instrument, by id, trades continuously (T-0256)
+    public TradingSessions(final IntFunction<Schedule> usualSchedulesArg, final ZoneId zoneArg,
+            final Supplier<TradingCalendar> calendarArg, final IntPredicate continuousArg) {
         this.usualSchedules = usualSchedulesArg;
         this.zone = zoneArg;
         this.calendar = calendarArg;
+        this.continuous = continuousArg;
+    }
+
+    /// Whether the instrument trades continuously, with no schedule (T-0256).
+    ///
+    /// @param instrumentId the instrument
+    /// @return `true` in [ScheduleMode#CONTINUOUS]
+    public boolean isContinuous(final int instrumentId) {
+        return continuous.test(instrumentId);
     }
 
     /// The instrument's schedule on `date`: its usual schedule, with that date's special open or
@@ -62,12 +87,16 @@ public final class TradingSessions {
     ///   - `CLOSING_AUCTION` (collecting) from the pre-close until the closing uncross.
     ///
     /// An opening or intraday auction is not a state the schedule "gives": a call that was not
-    /// opened at its time is not opened late.
+    /// opened at its time is not opened late. An instrument that trades continuously is
+    /// `CONTINUOUS` at every moment.
     ///
     /// @param instrumentId the instrument
     /// @param at the moment
     /// @return the scheduled state
     public ScheduledState stateAt(final int instrumentId, final Instant at) {
+        if (continuous.test(instrumentId)) {
+            return ScheduledState.CONTINUOUS;
+        }
         LocalDate date = at.atZone(zone).toLocalDate();
         if (!calendar.get().isTradingDay(date)) {
             return ScheduledState.CLOSED;
@@ -97,8 +126,12 @@ public final class TradingSessions {
     ///
     /// @param instrumentId the instrument
     /// @param after the moment to look from
-    /// @return the next open, in epoch milliseconds; `Long.MAX_VALUE` if no trading day is ahead
+    /// @return the next open, in epoch milliseconds; `Long.MAX_VALUE` if no trading day is ahead,
+    ///         or if the instrument trades continuously and so never opens
     public long nextOpenMillis(final int instrumentId, final Instant after) {
+        if (continuous.test(instrumentId)) {
+            return Long.MAX_VALUE;
+        }
         TradingCalendar days = calendar.get();
         LocalDate date = after.atZone(zone).toLocalDate();
         for (int i = 0; i <= DAYS_AHEAD; i++, date = date.plusDays(1)) {
@@ -124,8 +157,12 @@ public final class TradingSessions {
     ///
     /// @param instrumentId the instrument
     /// @param at the moment
-    /// @return that date, or `null` if there is none within a year back
+    /// @return that date, or `null` if there is none within a year back, or if the instrument
+    ///         trades continuously
     public @Nullable LocalDate lastSessionEnded(final int instrumentId, final Instant at) {
+        if (continuous.test(instrumentId)) {
+            return null;
+        }
         TradingCalendar days = calendar.get();
         LocalDate date = at.atZone(zone).toLocalDate();
         for (int i = 0; i <= DAYS_AHEAD; i++, date = date.minusDays(1)) {

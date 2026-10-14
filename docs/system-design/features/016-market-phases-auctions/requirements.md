@@ -340,6 +340,19 @@ A special session must fall on a trading day, must give an open, a close or both
 
 **As implemented.** `TradingCalendar` (`market-api`), `InMemoryTradingCalendar` (`market-refdata`), wired by `TradingCalendarConfiguration`. `TradingScheduler` arms each boundary for its next occurrence on a trading day, at the time that day's schedule gives (`DailySchedule`), and after firing arms the occurrence after it.
 
+### Rule PH-15 — Continuous Trading Mode (T-0256)
+
+A venue, or one of its instruments, may trade continuously instead of following a daily schedule. `market.trading-schedule.mode` is the venue's mode, `DAILY` (the default) or `CONTINUOUS`; `market.instruments[*].schedule-mode` overrides it for one instrument. An instrument in `CONTINUOUS` mode:
+
+- is put in `CONTINUOUS` when the trading scheduler starts, whatever the time, the trading calendar and `market.trading-scheduler.reconcile-on-start`. The transition is sent marked as a reconciliation (Rule PH-14, "Start-up"), so an instrument an operator halted or suspended stays so, and matching is not switched on over a crossed book (Rule PH-13);
+- has no boundary armed: no pre-open, opening or intraday auction, pre-close, closing auction or close. Its `schedule` and the calendar are not read. Moving the venue clock, across midnight, a weekend or a closed date, changes nothing;
+- has no trading day that ends, so it takes no part in an end of day started by the schedule or at start-up (Feature 029 Rule EOD-1a);
+- has no close for its good-till-date orders: each expires at its own expiry time (Feature 004 Rule TIF-2), including when an operator closes the instrument.
+
+A venue with any instrument in `CONTINUOUS` mode opens the market (`MARKET_STATE_OPEN`) when the trading scheduler starts, as `market.trading-scheduler.publish-market-open-on-start` does. An operator can still halt, suspend, resume or close an instrument; a closed one stays closed until an operator moves it. A mode that is neither `DAILY` nor `CONTINUOUS` stops the venue at start-up, naming the key.
+
+**As implemented.** `ScheduleMode` resolves each instrument's mode; `TradingSessions` gives `CONTINUOUS` at every moment, no next open and no ended day for a continuous instrument; `TradingScheduler.setContinuousInstruments` arms nothing for them and puts them in `CONTINUOUS` at start; `EndOfDayRun` waits only on the daily instruments.
+
 ### Rule PH-12 — Indicative Equilibrium Price (IEP) — Not In Scope for v1
 
 IEP publication is not in scope for v1. During the order accumulation phases (`PRE_OPEN`, `INTRADAY_AUCTION` collection, `PRE_CLOSE`), no Indicative Equilibrium Price is published to the market data feed. Subscribers see only the standard depth snapshot (bid/ask price levels per Rule D-03 in Feature 006) reflecting current book state. The expected auction clearing price is not broadcast until uncrossing completes and the final auction price is published per Rule PH-3 step 7, Rule PH-5, or Rule PH-7.
@@ -556,6 +569,8 @@ description.
 | `market.trading-calendar.special-sessions[].close` | `HH:MM[:SS]` | usual close | The time of the closing uncross that day. |
 
 | `market.trading-scheduler.reconcile-on-start` | boolean | `true` | Whether the scheduler brings each instrument to its scheduled state when it starts (Rule PH-14, "Start-up"). |
+| `market.trading-schedule.mode` | `DAILY`, `CONTINUOUS` | `DAILY` | The venue's schedule mode: the daily schedule, or continuous trading from start to stop (Rule PH-15). |
+| `market.instruments[*].schedule-mode` | `DAILY`, `CONTINUOUS` | the venue's | One instrument's schedule mode, overriding the venue's (Rule PH-15). |
 
 A value that cannot be read, or a calendar that is not valid, stops the venue at start-up with the key and the value in the message.
 
@@ -607,4 +622,5 @@ market:
 | 2026-10-09 | Rule AU-4: auction fill pairs have fill ids, are bustable and are printed to market data; the auction price becomes the last trade price; stops it crosses are triggered after an uncross that ends in continuous trading; an uncross is no longer limited to 512 fill pairs. Unit: `AuctionTradeTest`. System: `TradeBustSystemTest.bustOfAnAuctionTrade_emitsBustCancelOnBothSides`, `MarketDataDeliveryContractSystemTest.auctionTrade_reachesSubscribersThatAskedForTrades` (FIX feed) | T-0234 |
 | 2026-10-12 | Rule PH-14 (new): the trading calendar. The schedule fires on trading days only (weekly pattern, closed dates); a special session moves a day's open or close, each instrument keeping its own auction lengths. Before, boundaries fired every day at their local time. Configuration: `market.trading-calendar.*`. Unit: `InMemoryTradingCalendarTest`, `DailyScheduleTest`, `TradingCalendarConfigurationTest`, `TradingSchedulerCalendarTest`. System: `TradingCalendarSystemTest` | T-0240 (ADR-040) |
 | 2026-10-12 | Rule PH-14: start-up. The scheduler reconciles each instrument to its scheduled state when it starts; the matching layer does not override a halt or a suspension. Before, every instrument started in `CONTINUOUS` whatever the time. Configuration: `market.trading-scheduler.reconcile-on-start`. Unit: `ScheduleReconcileTest`, `TradingSchedulerCalendarTest`. System: `PersistenceRestartSystemTest.aVenueRestartedAfterTheClose_…` | T-0242 (ADR-040) |
+| 2026-10-14 | Rule PH-15 (new): continuous trading mode, for the venue (`market.trading-schedule.mode`) or one instrument (`market.instruments[*].schedule-mode`). A continuous instrument is `CONTINUOUS` from start whatever the clock and the calendar, has no boundary armed, takes no part in the scheduled or start-up end of day, and expires good-till-date orders at their own time only; a venue with one opens the market at start. Before, a venue could only approximate it (no start-up reconciliation, `market.eod.trigger=MANUAL`), and still closed at the default close. Unit: `ContinuousTradingModeTest`, `PropertiesBindingTest`. System: `ContinuousTradingModeSystemTest` | T-0256 |
 | 2026-10-12 | Rule PH-1: the transition table is written out, and a transition it does not allow is refused whole (it used to be half-applied: gate switched, target announced, state store unchanged). The scheduled day uses allowed transitions only; an instrument still `CLOSED` at its open goes through `PRE_OPEN`. An operator's refused transition is answered `INVALID_STATE`. Unit: `IllegalTransitionTest`, `SequencerAdminCommandHandlerTest`, `TradingSchedulerCalendarTest`. System: `EndOfDayTriggerSystemTest.acrossACloseAndTheNextOpen_…`, `TradingCalendarSystemTest` | T-0244 |

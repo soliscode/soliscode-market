@@ -79,7 +79,8 @@ import org.junit.platform.suite.api.Suite;
         EndOfDayTriggerSystemTest.class,
         SettlementSystemTest.class,
         RestingOrderLimitsSystemTest.class,
-        StandaloneVenueSystemTest.class
+        StandaloneVenueSystemTest.class,
+        ContinuousTradingModeSystemTest.class
 })
 public class ForkGroup3Suite {
 

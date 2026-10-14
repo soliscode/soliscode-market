@@ -1223,6 +1223,7 @@ Always read from the static configuration file regardless of config source:
 |-----|------|-------------|
 | `market.config.source` | enum | `YAML` or `JDBC` — selects where all `market.*` config is loaded from |
 | `market.trading-scheduler.reconcile-on-start` | boolean | Whether the trading scheduler, when it starts, brings each instrument to the state its schedule and the trading calendar give for that moment; default `true` (§4.6, ADR-040) |
+| `market.trading-schedule.mode` | `DAILY` \| `CONTINUOUS` | The venue's schedule mode; `CONTINUOUS` trades from start to stop with no boundary, no close and no scheduled end of day (Feature 016 Rule PH-15, T-0256); default `DAILY`. `market.instruments[*].schedule-mode` overrides it per instrument |
 | `market.eod.trigger` | enum | `SCHEDULE` (default; the end-of-day run starts when every instrument's trading day has ended) or `MANUAL` (only the admin command starts it) (§4.6, F-029 Rule EOD-1a) |
 | `market.eod.state-dir` | path | Where the last completed end-of-day business date is recorded; default beside the snapshot directory when persistence is enabled, otherwise in memory |
 | `market.trading-calendar.trading-days` | list of day names | The days of the week the market trades on; default Monday to Friday (ADR-040, F-016 Rule PH-14) |

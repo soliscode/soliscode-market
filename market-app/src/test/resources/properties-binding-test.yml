@@ -34,6 +34,8 @@ market:
       shard: 0
       eod:
         settlement-lag-days: 0
+      # T-0256 — a per-instrument schedule mode, beside the venue's on the command line.
+      schedule-mode: DAILY
     - id: 2
       symbol: LAG1
       tick-size: 1

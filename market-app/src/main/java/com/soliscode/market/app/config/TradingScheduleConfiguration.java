@@ -59,6 +59,7 @@ public class TradingScheduleConfiguration {
     /// @param topology `market.topology`; outside `ROLE_DRIVEN` the scheduler applies market open /
     ///        close to the local market state itself (T-0195)
     /// @return trading scheduler
+    /// @throws IllegalStateException if a schedule mode (T-0256) is neither `DAILY` nor `CONTINUOUS`
     @Bean(initMethod = "start", destroyMethod = "stop")
     public TradingScheduler tradingScheduler(
             final Transport<MatchingCommand, MatchingEvent> matchingTransport,
@@ -111,6 +112,7 @@ public class TradingScheduleConfiguration {
         scheduler.setTradingCalendar(tradingCalendar);
         scheduler.setPublishMarketOpenOnStart(publishMarketOpenOnStart);
         scheduler.setReconcileOnStart(reconcileOnStart);
+        scheduler.setContinuousInstruments(ScheduleMode.continuousInstruments(tradingSchedule, instrumentsProps));
         // T-0195: outside role-driven deployments no broadcast consumer applies MARKET_STATE_* to this
         // JVM's session layer, so the scheduler applies it directly.
         if (!"ROLE_DRIVEN".equals(topology)) {

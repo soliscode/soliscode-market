@@ -2,6 +2,7 @@ package com.soliscode.market.app.config;
 
 import java.util.List;
 
+import org.jspecify.annotations.Nullable;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 /// `market.trading-schedule.*` daily trading schedule (T-0145 — formerly
@@ -23,6 +24,8 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 /// @param postClose post-close phase start time
 /// @param intradayAuctions intraday auction definitions
 /// @param overrides per-instrument schedule overrides
+/// @param mode T-0256: `DAILY` (the default) or `CONTINUOUS`, for every instrument that does not
+///        set its own `schedule-mode`; see [ScheduleMode]
 @ConfigurationProperties(prefix = "market.trading-schedule")
 public record TradingScheduleProperties(
         String timezone,
@@ -33,7 +36,8 @@ public record TradingScheduleProperties(
         String closingAuctionUncrossing,
         String postClose,
         List<IntradayAuction> intradayAuctions,
-        List<ScheduleOverride> overrides
+        List<ScheduleOverride> overrides,
+        @Nullable String mode
 ) {
     /// Intraday auction definition.
     ///
