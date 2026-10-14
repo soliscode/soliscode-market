@@ -75,6 +75,8 @@ public class TradingScheduler {
     private static final Logger log = LoggerFactory.getLogger(TradingScheduler.class);
     /// How many days ahead a boundary's next occurrence is looked for.
     private static final int DAYS_AHEAD = 366;
+    /// How long [#moveTo] waits for the session layer to apply a move.
+    private static final Duration MOVE_APPLY_TIMEOUT = Duration.ofSeconds(2);
     /// `minQuantity` of a `STATE_TRANSITION` that reconciles an instrument to its schedule; the
     /// matching layer's `ScheduleReconcile.MARKER`.
     private static final long RECONCILE_MARKER = 1L;
@@ -708,6 +710,13 @@ public class TradingScheduler {
     /// [#VIA_PRE_OPEN_MARKER] for a scheduled open.
     private void transition(final int instrumentId, final TradingState state, final AuctionSubPhase subPhase,
                             final long auctionUncrossDeadlineNanos, final long marker) {
+        transition(instrumentId, state, subPhase, auctionUncrossDeadlineNanos, marker, 0L);
+    }
+
+    /// As above, with a transition token (`stopPrice`): the matching layer's `PHASE_CHANGE` for
+    /// this transition carries it, and the session cache records when that has been applied.
+    private void transition(final int instrumentId, final TradingState state, final AuctionSubPhase subPhase,
+                            final long auctionUncrossDeadlineNanos, final long marker, final long token) {
         log.info("TradingScheduler: instrument={} -> {} ({}) deadlineNanos={}",
                 instrumentId, state, subPhase, auctionUncrossDeadlineNanos);
 
@@ -724,6 +733,7 @@ public class TradingScheduler {
         cmd.displayQuantity(subPhaseWire);
         cmd.price(auctionUncrossDeadlineNanos);
         cmd.minQuantity(marker);
+        cmd.stopPrice(token);
 
         if (!matchingTransport.send(cmd)) {
             log.error("TradingScheduler: failed to send STATE_TRANSITION (queue full) "
@@ -887,6 +897,10 @@ public class TradingScheduler {
     /// end-of-day reset, which are called with the instrument in any state; the scheduled
     /// boundaries send their one transition directly.
     ///
+    /// Blocks, for at most two seconds, until the session layer has applied the move (T-0255;
+    /// where the session cache is fed by the matching layer's `PHASE_CHANGE`s). Not to be called
+    /// on the thread that delivers those.
+    ///
     /// @param instrumentId the instrument
     /// @param target the state wanted
     /// @param subPhase the auction sub-phase wanted
@@ -897,7 +911,21 @@ public class TradingScheduler {
         for (int i = 0; i < path.size() - 1; i++) {
             transition(instrumentId, path.get(i), AuctionSubPhase.NONE, 0L);
         }
-        transition(instrumentId, target, subPhase, auctionUncrossDeadlineNanos);
+        // T-0255: the caller goes on to act on the state it asked for (a test sends an order),
+        // so this returns only when the session layer holds it for good. [#transition] writes
+        // the state into the session cache at once, but the matching layer's `PHASE_CHANGE`s
+        // for the steps before it are still on their way, and each overwrites the cache when it
+        // arrives: an instrument taken from `CONTINUOUS` to `PRE_OPEN` by way of `CLOSED` was
+        // `CLOSED` again for a moment, and an order sent then was rejected. The last step
+        // carries a token; when its `PHASE_CHANGE` has been applied, so has every earlier one.
+        boolean fed = sessionTradingStateCache.hasPhaseChangeFeed();
+        long token = fed ? sessionTradingStateCache.nextTransitionToken() : 0L;
+        transition(instrumentId, target, subPhase, auctionUncrossDeadlineNanos, 0L, token);
+        if (fed && !sessionTradingStateCache.awaitTransitionToken(instrumentId, token, MOVE_APPLY_TIMEOUT)) {
+            log.warn("TradingScheduler: instrument={} -> {}: the matching layer's PHASE_CHANGE was not seen "
+                    + "within {}; the session layer may briefly hold an earlier state", instrumentId, target,
+                    MOVE_APPLY_TIMEOUT);
+        }
     }
 
     // -------------------------------------------------------------------------

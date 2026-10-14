@@ -281,7 +281,9 @@ public class MdArtioLibraryConfiguration {
             final AeronClientTerminationGuard guard) {
         return new LibraryPoller(library, properties.marketData().libraryPollIdleMs(), () -> {
             final MdFixAcceptorBridge b = bridge.getIfAvailable();
-            return mdArtioSessions.drainDisconnects() + (b != null ? b.drainSlowConsumerDisconnects() : 0);
+            // T-0255: the slow-consumer disconnects write to the library other threads send to.
+            return mdArtioSessions.drainDisconnects() + (b != null && b.slowConsumerDisconnectsPending()
+                    ? SessionOutboundWriter.locked(library, b::drainSlowConsumerDisconnects) : 0);
         }).guardedBy(guard, "md-library");
     }
 

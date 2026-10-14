@@ -202,7 +202,8 @@ public final class ArtioFixTestClient implements SessionHandler {
 
         long startNs = System.nanoTime();
         logonSendTimeNs = startNs;
-        Reply<Session> reply = lib.initiate(sessionCfg);
+        // T-0255: under the library's send lock; the poll thread writes through the same publication.
+        Reply<Session> reply = SessionOutboundWriter.initiate(lib, sessionCfg);
         awaitReply(reply, Duration.ofSeconds(20));
         Session newSession = reply.resultIfPresent();
         if (newSession == null) {
@@ -223,7 +224,7 @@ public final class ArtioFixTestClient implements SessionHandler {
         if (s != null) {
             logoutSendTimeNs = System.nanoTime();
             try {
-                s.logoutAndDisconnect();
+                SessionOutboundWriter.logoutAndDisconnect(s);
             } catch (RuntimeException e) {
                 LOG.warn("logoutAndDisconnect threw: {}", e.toString());
             }
@@ -249,7 +250,7 @@ public final class ArtioFixTestClient implements SessionHandler {
     public void disconnect() {
         Session s = session;
         if (s != null) {
-            s.requestDisconnect();
+            SessionOutboundWriter.requestDisconnect(s);
         }
     }
 

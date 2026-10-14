@@ -83,6 +83,20 @@ Ordering: per-session FIFO in monitor-acquisition order; per-producer
 order preserved; no cross-stream contract. Backpressure: the Aeron
 position is returned unmodified to each caller.
 
+The lock is the library's outbound publication, which every session of a
+library shares, and `FixLibrary.poll` runs under it too (T-0204). Since
+T-0255 so does everything else that writes through that publication:
+`FixLibrary.initiate`, `Session.logoutAndDisconnect` and
+`Session.requestDisconnect` are called only through
+`SessionOutboundWriter.initiate` / `.logoutAndDisconnect` /
+`.requestDisconnect`, and work a poll thread does between polls (the
+market-data slow-consumer disconnects) through `.locked`. Before, the test
+clients initiated their session from the test's thread while their poll
+thread was polling (an `IndexOutOfBoundsException` in Artio's
+`InitiateConnectionEncoder`, or a connect whose reply never came), and
+`ArtioMarketAcceptor.disconnectSession` sent a Logout from the membership
+listener's thread. The guard test covers these calls as well.
+
 ### 4.3 Backpressure semantics (T-0150)
 
 No command is silently dropped after FIX acceptance. On a full dispatch
@@ -192,7 +206,7 @@ refunded on venue-busy (token consumption IS the backpressure).
 | `SessionAdminCommandHandler` | Implements com.soliscode.market.api.AdminCommandHandler for the session process. |
 | `SessionDispatcher` | Routes encoded `MatchingCommand`s to the correct sequencer `Transport` endpoint |
 | `SessionEventLogWatermark` | Durable record of the last matching-layer event log position processed by the session layer. |
-| `SessionOutboundWriter` | T-0152 — the single legal gateway for outbound `Session.trySend`. |
+| `SessionOutboundWriter` | T-0152 / T-0204 / T-0255 — the single legal gateway for outbound `Session.trySend`, `FixLibrary.poll`, `FixLibrary.initiate` and session disconnects. |
 | `SessionRateLimitContext` | Per-session holder for rate-limit state (Feature 027). |
 | `SessionRateLimitContextFactory` | Creates per-session `SessionRateLimitContext` instances at logon time. |
 | `SessionRegistry` | Maps session SenderCompID/TargetCompID to firmId and session |

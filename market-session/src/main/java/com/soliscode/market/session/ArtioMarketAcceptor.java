@@ -466,7 +466,7 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         }
         markDisplacement(compositeKey);
         LOG.info("Disconnecting session {} reason='{}'", compositeKey, reason);
-        session.logoutAndDisconnect();
+        SessionOutboundWriter.logoutAndDisconnect(session);
         return true;
     }
 
@@ -621,22 +621,22 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
                                     final String senderCompId, final String targetCompId) {
         if (!recoveryComplete.get()) {
             LOG.warn("Rejecting logon — recovery not complete: {}", compositeKey);
-            session.logoutAndDisconnect();
+            SessionOutboundWriter.logoutAndDisconnect(session);
             return true;
         }
         if (overdueExpiryPending.getAsBoolean()) {
             LOG.warn("Rejecting logon — overdue good-till-date orders are being expired: {}", compositeKey);
-            session.logoutAndDisconnect();
+            SessionOutboundWriter.logoutAndDisconnect(session);
             return true;
         }
         if (quiescenceWaiting) {
             LOG.warn("Rejecting logon — planned maintenance: {}", compositeKey);
-            session.logoutAndDisconnect();
+            SessionOutboundWriter.logoutAndDisconnect(session);
             return true;
         }
         if (pendingCancelAllRegistry.contains(senderCompId, targetCompId)) {
             LOG.warn("Rejecting logon — pending CancelAll: {}", compositeKey);
-            session.logoutAndDisconnect();
+            SessionOutboundWriter.logoutAndDisconnect(session);
             return true;
         }
         return false;

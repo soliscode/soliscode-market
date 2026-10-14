@@ -6,6 +6,8 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.soliscode.market.session.SessionOutboundWriter;
+
 import uk.co.real_logic.artio.session.Session;
 
 /// T-0208: the market-data sessions the venue's MD `FixLibrary` has acquired.
@@ -77,7 +79,7 @@ public final class MdArtioSessions {
         Session session;
         while ((session = pendingDisconnects.poll()) != null) {
             if (session.isConnected()) {
-                session.logoutAndDisconnect();
+                SessionOutboundWriter.logoutAndDisconnect(session);
                 n++;
             }
         }

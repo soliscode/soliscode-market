@@ -4,9 +4,11 @@ import java.time.Duration;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.LockSupport;
 
 import com.soliscode.market.api.AuctionSubPhase;
+import com.soliscode.market.api.RealTime;
 import com.soliscode.market.api.TradingState;
 
 /// Cross-session-readable cache of per-instrument trading state (phase and circuit breaker status).
@@ -34,6 +36,7 @@ public final class SessionTradingStateCache {
     /// T-0190: per instrument, the highest admin transition token whose `PHASE_CHANGE` has been
     /// applied (see [#awaitTransitionToken]).
     private final ConcurrentHashMap<Integer, Long> transitionTokens = new ConcurrentHashMap<>();
+    private final AtomicLong nextToken = new AtomicLong();
     private volatile boolean phaseChangeFeed;
 
     /// T-0035 transition listener registry. Fired from `setState` and
@@ -154,6 +157,16 @@ public final class SessionTradingStateCache {
     /// @return `true` once [#attachPhaseChangeFeed] has been called
     public boolean hasPhaseChangeFeed() {
         return phaseChangeFeed;
+    }
+
+    /// T-0255: the token for the next transition that will be waited for. Tokens increase, and
+    /// are never below the clock in microseconds-of-millisecond units (`millis * 1000`), so the
+    /// tokens of two senders (an admin command and the trading scheduler, in one process or two)
+    /// are ordered by when they were taken.
+    ///
+    /// @return a positive token, larger than every one this cache has given
+    public long nextTransitionToken() {
+        return nextToken.updateAndGet(previous -> Math.max(previous + 1, RealTime.millis() * 1_000L));
     }
 
     /// T-0190: records that the `PHASE_CHANGE` for the admin transition tagged `token` has been

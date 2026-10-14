@@ -606,9 +606,18 @@ public final class MdFixAcceptorBridge implements MatchingEventListener {
         return resyncStatusFlyweight;
     }
 
+    /// T-0255 — whether [#drainSlowConsumerDisconnects] has anything to do. The drain writes to
+    /// the sessions' library, so its caller takes the library's send lock for it, and only then.
+    ///
+    /// @return `true` if a slow consumer is waiting to be disconnected
+    public boolean slowConsumerDisconnectsPending() {
+        return !slowConsumerDisconnects.isEmpty();
+    }
+
     /// T-0216 — disconnects the sessions the dispatcher named as slow consumers
     /// ([MarketDataProfile.SlowConsumerPolicy#DISCONNECT]). Call on the thread that owns the
-    /// Artio sessions (the market-data library's poll thread).
+    /// Artio sessions (the market-data library's poll thread), holding the library's send lock
+    /// (T-0255): other threads send to the same library.
     ///
     /// @return the number of sessions disconnected
     public int drainSlowConsumerDisconnects() {

@@ -269,7 +269,8 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
         }
         SessionConfiguration sessionCfg = sessionBuilder.build();
 
-        Reply<Session> reply = lib.initiate(sessionCfg);
+        // T-0255: under the library's send lock; the poll thread writes through the same publication.
+        Reply<Session> reply = SessionOutboundWriter.initiate(lib, sessionCfg);
         awaitReply(reply, Duration.ofSeconds(20));
         Session newSession = reply.resultIfPresent();
         if (newSession == null) {
@@ -312,7 +313,7 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
         Session s = session;
         if (s != null) {
             try {
-                s.logoutAndDisconnect();
+                SessionOutboundWriter.logoutAndDisconnect(s);
             } catch (RuntimeException e) {
                 LOG.warn("logoutAndDisconnect threw: {}", e.toString());
             }

@@ -4,11 +4,14 @@ import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.IntSupplier;
 
 import org.agrona.DirectBuffer;
 
+import uk.co.real_logic.artio.Reply;
 import uk.co.real_logic.artio.builder.Encoder;
 import uk.co.real_logic.artio.library.FixLibrary;
+import uk.co.real_logic.artio.library.SessionConfiguration;
 import uk.co.real_logic.artio.protocol.GatewayPublication;
 import uk.co.real_logic.artio.session.Session;
 
@@ -49,6 +52,11 @@ import uk.co.real_logic.artio.session.Session;
 /// build if an Artio upgrade moves them. No other `trySend` or `library.poll()`
 /// call sites exist; `SessionOutboundWriterGuardTest` fails the build if one
 /// appears.
+///
+/// T-0255: the same holds for everything else that writes through the publication:
+/// `FixLibrary.initiate`, `Session.logoutAndDisconnect` and `Session.requestDisconnect` go
+/// through [#initiate], [#logoutAndDisconnect] and [#requestDisconnect], and work done on a poll
+/// thread between polls through [#locked]. `SessionOutboundWriterGuardTest` polices these too.
 ///
 /// **Why a lock and not a single writer thread:** Artio assigns FIX
 /// sequence numbers inside the `Session` during `trySend(Encoder)`; the
@@ -140,6 +148,69 @@ public final class SessionOutboundWriter {
         lock.lock();
         try {
             return library.poll(fragmentLimit);
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /// T-0255: serialized `FixLibrary.initiate`. The connect request is written through the
+    /// library's one publication, like every send: an `initiate` from a thread other than the
+    /// one inside [#poll] corrupted the shared encoder (`IndexOutOfBoundsException` in
+    /// `InitiateConnectionEncoder`), or left a request whose reply never came.
+    ///
+    /// @param library the Artio library
+    /// @param configuration the session to initiate
+    /// @return Artio's reply
+    public static Reply<Session> initiate(final FixLibrary library, final SessionConfiguration configuration) {
+        ReentrantLock lock = lockFor(publicationLock(library));
+        lock.lock();
+        try {
+            return library.initiate(configuration);
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /// T-0255: serialized `Session.logoutAndDisconnect` (it sends a Logout).
+    ///
+    /// @param session the Artio session
+    /// @return the Aeron position; negative on backpressure/failure
+    public static long logoutAndDisconnect(final Session session) {
+        ReentrantLock lock = lockFor(publicationLock(session));
+        lock.lock();
+        try {
+            return session.logoutAndDisconnect();
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /// T-0255: serialized `Session.requestDisconnect` (it writes a disconnect request to the
+    /// engine through the same publication).
+    ///
+    /// @param session the Artio session
+    /// @return the Aeron position; negative on backpressure/failure
+    public static long requestDisconnect(final Session session) {
+        ReentrantLock lock = lockFor(publicationLock(session));
+        lock.lock();
+        try {
+            return session.requestDisconnect();
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /// T-0255: runs work that writes to `library`'s sessions (disconnects carried out after a
+    /// poll, for instance) under the library's send lock.
+    ///
+    /// @param library the Artio library
+    /// @param work the work; its result is returned
+    /// @return the work's result
+    public static int locked(final FixLibrary library, final IntSupplier work) {
+        ReentrantLock lock = lockFor(publicationLock(library));
+        lock.lock();
+        try {
+            return work.getAsInt();
         } finally {
             lock.unlock();
         }

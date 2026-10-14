@@ -24,6 +24,9 @@ class SessionOutboundWriterGuardTest {
     /// A `FixLibrary` poll: `library.poll(`, `lib.poll(`, `fixLibrary.poll(`, ...
     private static final Pattern LIBRARY_POLL = Pattern.compile("\\b\\w*(?i:lib|library)\\.poll\\(");
 
+    /// A `FixLibrary` initiate: `library.initiate(`, `lib.initiate(`, ...
+    private static final Pattern LIBRARY_INITIATE = Pattern.compile("\\b\\w*(?i:lib|library)\\.initiate\\(");
+
     @Test
     void noRawTrySendOutsideTheWriter() throws IOException {
         List<Path> roots = List.of(
@@ -53,6 +56,14 @@ class SessionOutboundWriterGuardTest {
                                     if (LIBRARY_POLL.matcher(t).find() && !t.contains("SessionOutboundWriter")) {
                                         offenders.add(p + ": " + t);
                                     }
+                                    // T-0255: these write through the same publication.
+                                    if (LIBRARY_INITIATE.matcher(t).find() && !t.contains("SessionOutboundWriter")) {
+                                        offenders.add(p + ": " + t);
+                                    }
+                                    if ((t.contains(".logoutAndDisconnect(") || t.contains(".requestDisconnect("))
+                                            && !t.contains("SessionOutboundWriter")) {
+                                        offenders.add(p + ": " + t);
+                                    }
                                 }
                             } catch (IOException e) {
                                 throw new RuntimeException(e);
@@ -61,7 +72,8 @@ class SessionOutboundWriterGuardTest {
             }
         }
         assertThat(offenders)
-                .as("raw Session.trySend / FixLibrary.poll outside SessionOutboundWriter (T-0152/T-0204)")
+                .as("raw Session.trySend / FixLibrary.poll / FixLibrary.initiate / Session disconnect "
+                        + "outside SessionOutboundWriter (T-0152/T-0204/T-0255)")
                 .isEmpty();
     }
 }

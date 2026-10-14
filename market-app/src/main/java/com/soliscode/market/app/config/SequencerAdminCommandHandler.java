@@ -3,7 +3,6 @@ package com.soliscode.market.app.config;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicLong;
 
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -20,7 +19,6 @@ import com.soliscode.market.api.CommandType;
 import com.soliscode.market.api.KillSwitchScope;
 import com.soliscode.market.api.MatchingCommand;
 import com.soliscode.market.api.MatchingEvent;
-import com.soliscode.market.api.RealTime;
 import com.soliscode.market.api.TradingState;
 import com.soliscode.market.api.Transport;
 import com.soliscode.market.matching.AdminCommandProcessor;
@@ -60,9 +58,6 @@ public final class SequencerAdminCommandHandler implements AdminCommandHandler {
     private final List<Integer> instrumentIds;
     private final Transport<MatchingCommand, MatchingEvent> matchingTransport;
     private final Duration applyTimeout;
-    /// Transition tokens; seeded from the clock so they keep increasing across restarts of this
-    /// handler while the session cache lives on.
-    private final AtomicLong nextToken = new AtomicLong(RealTime.millis() * 1_000L);
 
     /// Creates the handler.
     ///
@@ -102,7 +97,7 @@ public final class SequencerAdminCommandHandler implements AdminCommandHandler {
         int type = command.commandType();
         TradingState target = targetState(type);
         if (target != null) {
-            long token = nextToken.incrementAndGet();
+            long token = sessionTradingStateCache.nextTransitionToken();
             MutableMatchingCommand transition = new MutableMatchingCommand()
                     .commandType(CommandType.STATE_TRANSITION.wireValue())
                     .instrumentId(command.instrumentId())
