@@ -380,6 +380,13 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         displacedSessions.add(compositeKey);
     }
 
+    /// T-0257: whether the acceptor takes logons (recovery is complete).
+    ///
+    /// @return `true` once logons are accepted
+    public boolean isRecoveryComplete() {
+        return recoveryComplete.get();
+    }
+
     /// Sets the recovery-complete flag. Called by event-log catch-up
     /// in Topology B/C.
     public void setRecoveryComplete() {

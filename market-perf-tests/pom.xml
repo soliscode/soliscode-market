@@ -220,7 +220,8 @@
                         --add-opens java.base/jdk.internal.misc=ALL-UNNAMED
                         --add-opens java.base/sun.nio.ch=ALL-UNNAMED
                         --add-opens java.base/java.lang.reflect=ALL-UNNAMED
-                        --add-opens java.base/java.lang=ALL-UNNAMED</argLine>
+                        --add-opens java.base/java.lang=ALL-UNNAMED
+                        -Dmarket.artio.market-data.sole-library=false</argLine>
                     <!-- T-0126 tuning tip 3: disable Agrona DirectBuffer
                          bounds checks for perf-IT runs. Bounds checks
                          remain ON for unit tests / system tests (which

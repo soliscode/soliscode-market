@@ -8,6 +8,7 @@ import java.util.concurrent.TimeUnit;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -20,6 +21,7 @@ import io.aeron.driver.ThreadingMode;
 import uk.co.real_logic.artio.engine.EngineConfiguration;
 import uk.co.real_logic.artio.engine.FixEngine;
 import uk.co.real_logic.artio.fixt.FixDictionaryImpl;
+import uk.co.real_logic.artio.messages.InitialAcceptedSessionOwner;
 import uk.co.real_logic.artio.validation.MessageValidationStrategy;
 
 /// T-0120 — shared Aeron Media Driver + Artio FIX Engine infrastructure.
@@ -134,6 +136,8 @@ public class ArtioInfrastructureConfiguration {
     ///        acceptor's FIXT.1.1 Logon reply, present only when a FIXT.1.1
     ///        dialect plugin is loaded
     /// @param guard stops the process in an orderly way if this Aeron client terminates (T-0225)
+    /// @param soleLibrary `market.artio.market-data.sole-library` (default `true`): the engine hands
+    ///        each accepted session to the market-data library at logon (T-0257)
     /// @return the running FixEngine
     @Bean(destroyMethod = "")
     public FixEngine artioFixEngine(
@@ -143,7 +147,8 @@ public class ArtioInfrastructureConfiguration {
             final ArtioTempArtifacts tempArtifacts,
             final ObjectProvider<MdLogonAuthenticationStrategy> mdLogonAuthStrategy,
             final ObjectProvider<MdFixtLogonCustomisationStrategy> mdFixtLogonCustomisation,
-            final AeronClientTerminationGuard guard) {
+            final AeronClientTerminationGuard guard,
+            final @Value("${market.artio.market-data.sole-library:true}") boolean soleLibrary) {
         // Force the driver bean to materialise (when present) before we
         // launch the engine, so the Aeron IPC directory is ready.
         final MediaDriver driver = mediaDriver.getIfAvailable();
@@ -200,6 +205,16 @@ public class ArtioInfrastructureConfiguration {
                 // 35=V path.
                 .messageValidationStrategy(MessageValidationStrategy.none())
                 .printStartupWarnings(false);
+        // T-0257: the market-data library is this engine's only library, so the engine hands each
+        // accepted session to it at logon. Before, the engine announced the session and the
+        // library requested it; a MarketDataRequest that arrived between the Logon reply and that
+        // request was dropped without a reject (the per-logon window), and a client had to send
+        // it again. `market.artio.market-data.sole-library=false` restores the old way, for the
+        // in-JVM test harness only: its market-data clients initiate their sessions through this
+        // engine, as a second library, which sole-library mode refuses.
+        if (soleLibrary) {
+            cfg.initialAcceptedSessionOwner(InitialAcceptedSessionOwner.SOLE_LIBRARY);
+        }
         // T-0199: library streams are configurable so co-resident MD engines
         // on one MediaDriver (Topology C primary + relay) don't cross-talk.
         cfg.inboundLibraryStream(properties.marketData().inboundLibraryStream());

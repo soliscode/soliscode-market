@@ -1000,15 +1000,15 @@ A summary for operators and for callers that generate a venue's configuration (t
 | Resting orders (R-2) | venue | `market.pre-trade.max-venue-resting-orders` | `order-state-pool-size` (10,000 in `application.yml`) | `…: venue` | 3 |
 | Open exposure (N-2) | session | `market.risk.max-open-exposure` | none | `Open exposure limit exceeded` | 3 |
 | Open exposure (N-2F) | firm | `market.risk.max-firm-open-exposure` | none | `Firm open exposure limit exceeded` | 3 |
-| Order notional (N-1) | order | `market.risk.max-order-notional` | none | `Order notional exceeds maximum` | 0 |
-| Position (N-3) | account and instrument | `market.risk.max-net-long-position`, `-net-short-`, `-gross-` | none | `Position limit exceeded` | 0 |
-| Daily volume (N-4) | account and instrument | `market.risk.max-daily-qty`, `max-daily-notional` | none | `Daily volume limit exceeded` | 0 |
+| Order notional (N-1) | order | `market.risk.max-order-notional` | required: the venue does not start without a positive value | `Order notional exceeds maximum` | 0 |
+| Position (N-3) | account and instrument | `market.risk.max-net-long-position`, `-net-short-`, `-gross-` | `max-net-long-position` required (positive), the others none | `Position limit exceeded` | 0 |
+| Daily volume (N-4) | account and instrument | `market.risk.max-daily-qty`, `max-daily-notional` | `max-daily-qty` required (positive), `max-daily-notional` none | `Daily volume limit exceeded` | 0 |
 | Message rate (R-1, R-1F, OTR) | session, firm | `market.rate-limit.*` | off (`enabled: false`) | `Rate limit exceeded: session message rate` / `…: firm message rate` / `…: order-to-trade ratio …` | 0 |
 | Price bounds (P-2) | instrument | `market.instruments[*].min-price`, `max-price` | none | `Price below minimum` / `Price above maximum` | 0 |
 | Price band (P-3) | instrument or venue | `market.pre-trade.price-band.*` | off | `Price outside permitted band` | 0 |
 | Matching queue full | venue | `market.transport.inbound-queue-capacity` | 4,096 | `Venue busy - request not processed (queue full)` | 0 |
 
-The risk limits (N-1 to N-4) can be overridden per account, firm and instrument at run time (Feature 039, `LimitResolver`).
+The risk limits (N-1 to N-4) can be overridden per account, firm and instrument at run time (Feature 039, `LimitResolver`). Three of them have no default (T-0257 found this starting a venue from scratch): the venue refuses to start unless `max-net-long-position`, `max-daily-qty` and `max-order-notional` are positive. A scenario that does not test them sets them high.
 
 **A price band on an instrument that has not traded.** The band's reference is the last trade (`LAST_TRADE`) or the best opposite price (`BEST_OPPOSITE`). With neither, and no reference price persisted from an earlier run, the check is skipped and the order is accepted.
 
@@ -1019,7 +1019,7 @@ The risk limits (N-1 to N-4) can be overridden per account, firm and instrument 
 - `max-resting-orders` (per session): above the most one participant rests at once. A maker quoting both sides of 100 instruments rests 200; allow for replaces in flight, e.g. 500.
 - `order-state-pool-size` (and with it, by default, the venue limit): at least the most orders resting in the whole venue at once, every session together, plus the stop orders; the measurement used 100,000.
 - `transport.inbound-queue-capacity` and `outbound-queue-capacity`: 8,192 kept the matching queue from filling at about 1,500 orders a second; the default 4,096 is enough at lower rates, and 128 (an older test profile's value) was not.
-- The risk limits are off unless set; a scenario that does not test them can leave them unset.
+- Three risk limits must be set (above); the rest are off unless set.
 
 ## Per-Firm and Per-Dealer Configuration Sources
 

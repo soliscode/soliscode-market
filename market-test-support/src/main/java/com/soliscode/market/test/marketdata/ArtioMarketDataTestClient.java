@@ -158,6 +158,10 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
     /// after a "Disconnected before session active" first attempt collides with
     /// its own half-created engine session (T-0139).
     private volatile int maxStartAttempts = 10;
+    /// T-0257: the library streams of the engine this client initiates through; `-1` for the
+    /// default (the venue's market-data engine, in the in-JVM test harness).
+    private int inboundLibraryStream = -1;
+    private int outboundLibraryStream = -1;
 
     /// Production ctor.
     ///
@@ -205,6 +209,18 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
     /// back `DUPLICATE_SESSION` ("Currently owned by ...") or "Disconnected
     /// before session active". These clear once the stale session is reaped, so
     /// we tear down the partial library and retry rather than failing the test.
+    /// T-0257: initiates through the engine with these library streams instead of the default
+    /// one. A venue whose market-data engine runs in sole-library mode takes no second library,
+    /// so a client initiates through another engine on the same media driver (the venue's
+    /// order-entry engine: 13/14). Must be called before [#start].
+    ///
+    /// @param inboundArg  inbound stream ID (library → engine); `-1` for default
+    /// @param outboundArg outbound stream ID (engine → library); `-1` for default
+    public void libraryStreamIds(final int inboundArg, final int outboundArg) {
+        this.inboundLibraryStream = inboundArg;
+        this.outboundLibraryStream = outboundArg;
+    }
+
     /// Sets the internal same-CompID logon retry budget (see field doc). Pooled
     /// callers set this to 1 so the harness can retry with a fresh CompID.
     ///
@@ -245,6 +261,12 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
         cfg.sessionAcquireHandler((acquiredSession, info) -> this);
         if (aeronDirectory != null) {
             cfg.aeronContext().aeronDirectoryName(aeronDirectory);
+        }
+        if (inboundLibraryStream != -1) {
+            cfg.inboundLibraryStream(inboundLibraryStream);
+        }
+        if (outboundLibraryStream != -1) {
+            cfg.outboundLibraryStream(outboundLibraryStream);
         }
         // T-0034 / ADR-034: stamp DefaultApplVerID (1137) on the FIXT.1.1 Logon.
         if (fixtApplVerId != null) {

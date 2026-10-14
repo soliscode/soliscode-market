@@ -154,6 +154,10 @@ Two safeguards are built into the harness (`MachineSuspendGuard`, a JUnit Platfo
 On Linux, or for runs outside the system-test module (perf tests, a locally running venue),
 keep the machine awake yourself (`systemd-inhibit`, `caffeinate -i <command>`).
 
+### Running a venue from outside the project (T-0257)
+
+[standalone-venue.md](standalone-venue.md): the command, the JVM flags, the minimum configuration, the readiness file (`market.readiness-file`) and stopping with SIGTERM.
+
 ### Releases (T-0263)
 
 Every build installs `1.0-SNAPSHOT` unless told otherwise: the poms take their version from the `revision` property (Maven's CI-friendly versions), default `1.0-SNAPSHOT`, and the flatten plugin writes the resolved version into the installed poms. Task branches therefore never touch a released version.

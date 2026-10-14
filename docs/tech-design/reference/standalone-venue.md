@@ -1,0 +1,115 @@
+# Running a single-process venue from outside the project
+
+T-0257. How another program (an orchestrator, the simulator, a script) starts a Topology A venue (one process, in memory) from its executable jar, knows when it is ready, and stops it. `StandaloneVenueSystemTest` does exactly this and is the reference.
+
+## The jar
+
+Use a release, not the snapshot (T-0263): `~/.m2/repository/com/soliscode/market-app/1.0.N/market-app-1.0.N-boot.jar`, or `com.soliscode:market-app:1.0.N:jar:boot`. `RELEASES.md` lists what changed for callers between releases.
+
+## The command
+
+```bash
+java --enable-preview \
+     --sun-misc-unsafe-memory-access=allow \
+     -XX:+EnableDynamicAgentLoading \
+     --add-exports java.base/jdk.internal.ref=ALL-UNNAMED \
+     --add-opens java.base/jdk.internal.misc=ALL-UNNAMED \
+     --add-opens java.base/sun.nio.ch=ALL-UNNAMED \
+     --add-opens java.base/java.lang.reflect=ALL-UNNAMED \
+     --add-opens java.base/java.lang=ALL-UNNAMED \
+     -jar market-app-1.0.N-boot.jar \
+     --spring.config.additional-location=file:/path/to/venue.yml
+```
+
+- JDK 25. The flags are those Agrona, Aeron and Artio need; leave none out.
+- No profile is needed: the venue's topology defaults to `SINGLE_PROCESS`, which activates Topology A and its roles (`-Dmarket.topology` or the `MARKET_TOPOLOGY` variable choose another).
+- `--spring.config.additional-location` adds the caller's file on top of the jar's own `application.yml`; any `market.*` key can also be given on the command line as `--market.…=…`.
+- Give the heap room: about 250 MB idle for 100 instruments and a 100,000-order pool ([instrument-configuration.md](instrument-configuration.md)); `-Xmx1g` is ample.
+
+## The configuration file
+
+What a venue needs beyond the jar's defaults. Everything here was needed for the reference test to start and trade.
+
+```yaml
+spring:
+  config:
+    import: classpath:application-features-full.yml   # (1)
+market:
+  order-entry:
+    port: 9880                                         # (2)
+  market-data:
+    port: 9881
+    depth: 5
+  readiness-file: /path/to/run/market.ready            # (3)
+  risk:                                                # (4)
+    max-net-long-position: 1000000000
+    max-net-short-position: 1000000000
+    max-gross-position: 2000000000
+    max-daily-qty: 1000000000
+    max-daily-notional: 1000000000000000
+    max-order-notional: 1000000000000000
+  trading-schedule:
+    timezone: America/New_York                         # (5)
+  instruments:                                         # (6)
+    - { id: 1, symbol: AAPL, tick-size: 100, min-price: 100000, max-price: 15000000,
+        min-qty: 1, max-qty: 1000000, lot-size: 1, shard: 0 }
+  firms:                                               # (7)
+    - name: "Firm A"
+      id: 1
+      sessions:
+        - { target-comp-id: CLIENT1, heartbeat-interval: 30, cancel-on-disconnect: false,
+            allowed-instruments: "*" }
+  sessions:
+    acceptor-comp-id: MARKET                           # (8)
+    list:
+      - { target-comp-id: MDCLIENT1, heartbeat-interval: 30, cancel-on-disconnect: false,
+          session-type: MARKET_DATA }
+```
+
+1. **The feature catalog.** A venue enables no order type, time in force or market-data feature unless its catalog lists it, and refuses every order ("Feature ORDER_TYPES.LIMIT is not enabled"). The jar ships `application-features-full.yml`, which enables everything implemented; or list `market.features.*` yourself (Feature 034).
+2. **Ports.** The order-entry and market-data FIX acceptors.
+3. **Readiness** (below). Optional; without it the venue only logs `VENUE_READY`.
+4. **Risk limits.** The venue refuses to start if `max-net-long-position`, `max-daily-qty` or `max-order-notional` is not positive ("typed key 'risk.max-net-long-position' failed baseline validation"); set them, and the others, high when a scenario does not test them. See Feature 004, "The Limits a Participant Meets".
+5. **Trading hours.** The venue trades only inside its schedule (default: open 09:30 with its opening auction, close 16:00 with its closing auction, post-close until 16:30, in this zone, on the trading days of the venue's calendar), and a venue started outside it comes up closed (T-0242). `market.trading-scheduler.publish-market-open-on-start: true` opens the market-wide gate at start instead of at the first scheduled open. A mode with no daily schedule is T-0256.
+6. **Instruments.** Prices are in the venue's internal unit (×10,000): [instrument-configuration.md](instrument-configuration.md).
+7. **Firms and their order-entry sessions.** One firm per participant lets every participant trade with every other whatever the self-match-prevention settings (Feature 001); participants in one firm may be stopped from trading with each other.
+8. **The acceptor's CompID and the market-data sessions.**
+
+**Settings in the system tests' profiles that a caller does not want:** `market.testing.reset-enabled` (lets a test wipe the venue), `market.clock.*` and the `VenueTestClock` JVM properties (a fixed test clock), `market.artio.external-driver` / `aeron-directory` (a media driver shared with the test), `market.artio.market-data.sole-library: false` (lets in-JVM test clients use the venue's market-data engine), and the low limits and small pools some profiles set on purpose.
+
+**Keys a generator may rely on:** `market.instruments[]`, `market.firms[].sessions[]`, `market.sessions.acceptor-comp-id`, `market.sessions.list[]` (market-data sessions), `market.order-entry.port`, `market.market-data.port`, `market.readiness-file`, the limits under `market.pre-trade.*` and `market.risk.*`, `market.trading-schedule.*`, `market.features.*`. A change to any of them, or to what a venue does with them, is listed under "Caller-visible changes" in `RELEASES.md` for the release that makes it.
+
+## Ready
+
+The venue is ready when it can take logons and serve them: the application has started (including its start-up end-of-day catch-up), every Artio library is connected to its engine, and the order-entry acceptor has finished recovery. Then it logs
+
+```
+VENUE_READY: order-entry-port=9880, market-data-port=9881 (readiness file /path/to/run/market.ready)
+```
+
+and writes the readiness file, atomically:
+
+```
+ready=true
+pid=12345
+order-entry-port=9880
+market-data-port=9881
+since=2026-10-14T19:29:46.389Z
+```
+
+The file is deleted when the venue begins to stop, and at start-up if an earlier run left it, so its presence means a venue that takes logons. If the conditions do not hold within `market.readiness-timeout-seconds` (default 60), the venue logs `VENUE_NOT_READY` and writes no file. A port that accepts connections is not a readiness signal: the acceptors bind before recovery is complete.
+
+**After a logon.**
+
+- *Market data:* a request sent right after the Logon reply is served. The market-data engine hands each session to its library at logon (`market.artio.market-data.sole-library`, default `true`; T-0257).
+- *Order entry* still has a short window after each logon in which a message can be lost without a reject (the engine hands the session to its library just after the Logon reply). A client should treat its first order as unconfirmed until it gets a response, and send it again if none comes within a few seconds, or first send a request that is always answered (the reference test sends an order for an unknown symbol and waits for its reject).
+
+## Stopping
+
+Send `SIGTERM`. The venue removes the readiness file first, logs its FIX sessions out, stops its threads and exits; the JVM's exit status is 143 (128 + SIGTERM). An idle venue stops in under a second; the reference test allows 30 seconds, and a caller should wait that long before `SIGKILL`. An in-memory venue writes nothing a caller must wait for. With persistence or settlement configured, its logs and settlement files are complete when the process has exited.
+
+A venue whose machine sleeps for longer than `market.artio.driver-timeout-seconds` (default 60) stops itself on waking (exit status 134): Aeron declares its driver dead. Raise the timeout on a development machine if that matters.
+
+## Feature 036's orchestrator
+
+Not needed for one process on one machine. It starts role-split venues (Topology B and C) from a manifest. A single-process venue started as above does not collide with it, provided the ports differ.
