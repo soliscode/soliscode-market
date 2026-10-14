@@ -3,6 +3,23 @@
 Each release is installed in the local Maven repository as `1.0.N` and tagged `v1.0.N`.
 See docs/tech-design/reference/build-and-test.md, "Releases".
 
+## 1.0.6 — 2026-10-14
+
+Commit `7253a43`. Full system suite: Tests run: 576, Failures: 0, Errors: 0, Skipped: 8.
+
+Install coordinates: `com.soliscode:<module>:1.0.6`; the venue's executable jar is
+`com.soliscode:market-app:1.0.6:jar:boot`.
+
+### Caller-visible changes
+
+- **T-0259 — market data no longer stops under load.** Two faults stopped FIX market data without a reject or a log line a client could see, while trading carried on (simulator M-5 and M-11): the market-data writer sent on its Artio library's publication without the lock its poller sends under, which wedged the library's publication for every session; and a book deeper than `market.market-data.depth` (default 5) broke that instrument's snapshot cache, so its new subscribers were never served. Both are fixed. Measured after the fix: 200 sessions / 2,400 subscriptions over 100 instruments served within about 1.5 s while trading, 400 / 4,800 within 4 s; the simulator's M-11 run delivers market data for its whole duration.
+- **T-0259 — per-session conflation.** A market-data session's entry in `market.firms[].sessions[]` or `market.sessions.list[]` may set `conflation-interval-millis`, overriding `market.market-data.profile.conflation-interval-millis` for that session in either direction (0 = every update). A conflated session receives each book as a `35=W` at most once per interval, when it has changed; it is not offered incrementals (`MDReqRejReason=6` under `update-type-mismatch=REJECT`). A negative value stops the venue at start-up naming the key.
+- **T-0259 — venue limits.** New `market.market-data.max-sessions` (a market-data Logon past it is refused) and `market.market-data.max-subscriptions` (a request past it gets `35=Y`, `MDReqRejReason=2`, `Text=Venue subscription limit exceeded`). Both default to 0, no limit.
+
+### Tasks
+
+- T-0259: market data stopped under load; per-session conflation; venue limits on market-data sessions and subscriptions
+
 ## 1.0.5 — 2026-10-14
 
 Commit `e855340`. Full system suite: Tests run: 574, Failures: 0, Errors: 0, Skipped: 8.
