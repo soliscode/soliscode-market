@@ -404,6 +404,8 @@ Tests using the harness guard with `@EnabledIf("com.soliscode.market.test.etcd.E
 
 ### Configuration for Development
 
+The units of every price-valued setting, a worked example, and sizing for about 100 instruments: [instrument-configuration.md](instrument-configuration.md) (T-0258).
+
 #### Topology A (single process, no DB, no persistence)
 
 ```yaml

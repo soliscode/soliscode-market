@@ -68,6 +68,8 @@ NOS = `NewOrderSingle`; C/R = `OrderCancelReplaceRequest`; Cancel = `OrderCancel
 
 Applies to: any order whose `OrderType.requiresParticipantPrice()` is true (LIMIT, IOC, FOK, STOP_LIMIT, LOO, LOC). Does not apply to MARKET, STOP, MOO, MOC — these have no participant-supplied limit price. The `requiresParticipantPrice()` flag is defined in [Feature 035 — Auction TIFs and Order Types](../035-auction-tifs-and-order-types/). Stop price on STOP and STOP_LIMIT orders is also validated under this rule.
 
+Prices and `tick-size` are compared in the venue's internal unit: the wire price × 10,000 (four implied decimals), the unit every price-valued setting is written in. See [instrument-configuration.md](../../../tech-design/reference/instrument-configuration.md) (T-0258).
+
 A price is tick-size conformant if `price mod tick-size == 0`. If the remainder is non-zero, reject with `OrdRejReason=0`, `Text="Price not a multiple of tick size"`.
 
 Market-priced orders (MARKET, STOP, MOO, MOC) carry no participant limit price; tick-size conformance does not apply.

@@ -1,5 +1,6 @@
 package com.soliscode.market.app.instrument;
 
+import java.math.BigDecimal;
 import java.time.Duration;
 import java.util.Locale;
 import java.util.function.Consumer;
@@ -7,6 +8,8 @@ import java.util.function.Consumer;
 import jakarta.annotation.PostConstruct;
 
 import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -105,6 +108,12 @@ public class InstrumentConfiguration {
     /// context startup.
     public static final class InstrumentBootstrap {
 
+        private static final Logger LOG = LoggerFactory.getLogger(InstrumentBootstrap.class);
+        /// Prices are fixed-point with four decimals: a configured price of 10,000 is 1.0 on the wire
+        /// (the execution-report builders' `PRICE_SCALE`).
+        private static final int PRICE_DECIMALS = 4;
+        private static final long PRICE_SCALE = 10_000L;
+
         private final InMemoryInstrumentService overlay;
         private final InstrumentsProperties instrumentsProps;
 
@@ -173,7 +182,20 @@ public class InstrumentConfiguration {
                         0L,
                         overrides);
                 overlay.applyInstrumentCreated(instrument, Principal.SYSTEM);
+                // T-0258: the instrument's tick and price bounds as a participant sees them, so a
+                // configuration written in the wrong unit shows at start-up.
+                LOG.info("Instrument {} (id {}): tick {}, price {} to {} on the wire"
+                                + " (configured tick-size {}, min-price {}, max-price {}; 1.0 = {})",
+                        instrument.symbol(), instrument.id(), wirePrice(instrument.tickSize()),
+                        instrument.minPrice() > 0 ? wirePrice(instrument.minPrice()) : "(none)",
+                        instrument.maxPrice() > 0 ? wirePrice(instrument.maxPrice()) : "(none)",
+                        instrument.tickSize(), instrument.minPrice(), instrument.maxPrice(), PRICE_SCALE);
             }
+        }
+
+        /// A configured price (fixed-point, four decimals) as it is written on the wire.
+        static String wirePrice(final long configured) {
+            return BigDecimal.valueOf(configured, PRICE_DECIMALS).stripTrailingZeros().toPlainString();
         }
 
         private static TradingMode resolveTradingMode(
