@@ -54,7 +54,8 @@ if [[ ! -f "$evidence" ]]; then
     exit 1
 fi
 
-last="$(git tag -l 'v1.0.*' | sed 's/^v1\.0\.//' | grep -E '^[0-9]+$' | sort -n | tail -1)"
+# `|| true`: with no release yet, grep matches nothing and fails, which would end the script.
+last="$(git tag -l 'v1.0.*' | sed 's/^v1\.0\.//' | { grep -E '^[0-9]+$' || true; } | sort -n | tail -1)"
 n=$(( ${last:-0} + 1 ))
 version="1.0.${n}"
 previous="${last:+v1.0.${last}}"
