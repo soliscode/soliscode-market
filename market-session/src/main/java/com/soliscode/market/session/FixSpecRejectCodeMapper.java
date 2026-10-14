@@ -51,6 +51,7 @@ public final class FixSpecRejectCodeMapper implements RejectCodeMapper {
             case WRONG_TRADING_PHASE,
                  AUCTION_FREEZE -> 4;
             case KILL_SWITCH_ACTIVE -> 2;
+            case EXCEEDS_LIMIT -> 3;
             case UNKNOWN_SYMBOL -> 1;
             case DUPLICATE_CLORDID -> 6;
             case VALIDATION_FAILED,

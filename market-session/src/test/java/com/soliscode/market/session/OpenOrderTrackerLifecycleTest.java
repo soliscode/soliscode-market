@@ -23,7 +23,7 @@ class OpenOrderTrackerLifecycleTest {
 
     @Test
     void should_releaseExposure_when_orderFullyFilled() {
-        OpenOrderTracker tracker = new OpenOrderTracker(0, LIMIT);
+        OpenOrderTracker tracker = new OpenOrderTracker(LIMIT);
         tracker.tryAddOrder(1L, 600_000L);
         assertThat(tracker.getExposure()).isEqualTo(600_000L);
 
@@ -40,7 +40,7 @@ class OpenOrderTrackerLifecycleTest {
 
     @Test
     void should_releaseExposure_when_orderCancelled() {
-        OpenOrderTracker tracker = new OpenOrderTracker(0, LIMIT);
+        OpenOrderTracker tracker = new OpenOrderTracker(LIMIT);
         tracker.tryAddOrder(1L, 400_000L);
         tracker.tryAddOrder(2L, 400_000L);
         assertThat(tracker.getExposure()).isEqualTo(800_000L);
@@ -58,7 +58,7 @@ class OpenOrderTrackerLifecycleTest {
     void should_releaseExposure_when_orderRejectedAfterAdd() {
         /// Models the PreTradeValidator pattern where a tentative add is rolled back
         /// when a downstream check rejects the order.
-        OpenOrderTracker tracker = new OpenOrderTracker(0, LIMIT);
+        OpenOrderTracker tracker = new OpenOrderTracker(LIMIT);
         tracker.tryAddOrder(1L, 700_000L);
         // Downstream check fails — caller rolls back.
         tracker.removeOrder(1L);
@@ -71,7 +71,7 @@ class OpenOrderTrackerLifecycleTest {
 
     @Test
     void should_trackExposureCorrectly_acrossMixedLifecycle() {
-        OpenOrderTracker tracker = new OpenOrderTracker(0, LIMIT);
+        OpenOrderTracker tracker = new OpenOrderTracker(LIMIT);
         tracker.tryAddOrder(1L, 200_000L);
         tracker.tryAddOrder(2L, 300_000L);
         tracker.tryAddOrder(3L, 100_000L);
@@ -94,7 +94,7 @@ class OpenOrderTrackerLifecycleTest {
 
     @Test
     void should_notChangeExposure_when_addRejectedDueToLimit() {
-        OpenOrderTracker tracker = new OpenOrderTracker(0, LIMIT);
+        OpenOrderTracker tracker = new OpenOrderTracker(LIMIT);
         tracker.tryAddOrder(1L, 900_000L);
         // Second add would exceed limit and is rejected — must NOT consume capacity.
         assertThat(tracker.tryAddOrder(2L, 200_000L)).isFalse();

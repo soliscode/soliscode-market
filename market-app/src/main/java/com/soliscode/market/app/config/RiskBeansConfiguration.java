@@ -21,8 +21,9 @@ import com.soliscode.market.session.DailyVolumeStore;
 import com.soliscode.market.session.FirmOpenOrderTracker;
 import com.soliscode.market.session.LimitResolver;
 import com.soliscode.market.session.LimitType;
-import com.soliscode.market.session.OpenOrderTracker;
+import com.soliscode.market.session.OpenOrderTrackers;
 import com.soliscode.market.session.PositionStore;
+import com.soliscode.market.session.RestingOrderCounts;
 import com.soliscode.market.session.RiskConfig;
 import com.soliscode.market.session.RiskConfigReloader;
 import com.soliscode.market.session.RiskKeysRegistrar;
@@ -59,6 +60,9 @@ import com.soliscode.market.transport.admin.AdminBroadcastChannel;
 @Configuration
 @Profile("session-active")
 public class RiskBeansConfiguration {
+
+    /// The per-session resting-order limit where `market.pre-trade.max-resting-orders` sets none.
+    static final int DEFAULT_MAX_RESTING_ORDERS = 1000;
 
     /// Creates risk beans configuration.
     public RiskBeansConfiguration() {}
@@ -202,21 +206,32 @@ public class RiskBeansConfiguration {
         return new RiskConfigReloader(systemConfigService);
     }
 
-    /// Creates the open order tracker for per-session exposure.
+    /// Creates each session's open-exposure tracker (Rule N-2; T-0260: one per session, where
+    /// there used to be one for the venue).
+    ///
+    /// @param risk risk properties
+    /// @return the per-session trackers
+    @Bean
+    public OpenOrderTrackers openOrderTrackers(final RiskProperties risk) {
+        return new OpenOrderTrackers(risk.maxOpenExposure() > 0 ? risk.maxOpenExposure() : -1L);
+    }
+
+    /// Creates the resting-order counts (Rule R-2, T-0260): per session
+    /// (`market.pre-trade.max-resting-orders`, default 1,000), per firm
+    /// (`max-firm-resting-orders`, default none) and for the venue (`max-venue-resting-orders`,
+    /// default the matching layer's `order-state-pool-size`).
     ///
     /// @param preTrade pre-trade properties
-    /// @param risk risk properties
-    /// @return open order tracker
+    /// @param matching matching properties: the order-state pool
+    /// @return the counts
     @Bean
-    public OpenOrderTracker openOrderTracker(
-            final PreTradeProperties preTrade, final RiskProperties risk) {
-        int maxRestingOrders = preTrade.maxRestingOrders() > 0
-                ? preTrade.maxRestingOrders()
-                : 1000;
-        long maxOpenExposure = risk.maxOpenExposure() > 0
-                ? risk.maxOpenExposure()
-                : -1L;
-        return new OpenOrderTracker(maxRestingOrders, maxOpenExposure);
+    public RestingOrderCounts restingOrderCounts(final PreTradeProperties preTrade,
+            final MatchingProperties matching) {
+        int perSession = preTrade.maxRestingOrders() > 0 ? preTrade.maxRestingOrders() : DEFAULT_MAX_RESTING_ORDERS;
+        int perFirm = preTrade.maxFirmRestingOrders() != null ? preTrade.maxFirmRestingOrders() : 0;
+        int venue = preTrade.maxVenueRestingOrders() != null ? preTrade.maxVenueRestingOrders()
+                : matching.orderStatePoolSize();
+        return new RestingOrderCounts(perSession, perFirm, venue);
     }
 
     /// Creates the firm open order tracker for per-firm exposure.

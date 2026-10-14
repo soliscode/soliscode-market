@@ -56,6 +56,12 @@ class FixSpecRejectCodeMapperTest {
         assertThat(mapper.ordRejReason(RejectCause.KILL_SWITCH_ACTIVE)).isEqualTo(2);
     }
 
+    /// T-0260: a refusal for a limit on open orders is "Exceeds limit".
+    @Test
+    void exceedsLimit_mapsTo3() {
+        assertThat(mapper.ordRejReason(RejectCause.EXCEEDS_LIMIT)).isEqualTo(3);
+    }
+
     @Test
     void unknownSymbol_mapsTo1() {
         assertThat(mapper.ordRejReason(RejectCause.UNKNOWN_SYMBOL)).isEqualTo(1);
@@ -99,6 +105,7 @@ class FixSpecRejectCodeMapperTest {
                 RejectCause.KILL_SWITCH_ACTIVE,
                 RejectCause.UNKNOWN_SYMBOL,
                 RejectCause.DUPLICATE_CLORDID,
+                RejectCause.EXCEEDS_LIMIT,
                 RejectCause.VALIDATION_FAILED,
                 RejectCause.INTERNAL_ERROR,
                 RejectCause.OTHER);

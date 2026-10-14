@@ -388,6 +388,18 @@ The resting count decreases when an order is fully filled, cancelled, or expired
 
 > **Pool sizing note:** `max-resting-orders` is a **per-session** gate enforced in the session layer. The matching layer's `OrderState` pool (`market.matching.order-state-pool-size`) is shared across **all sessions** and must be sized to the aggregate: `N × max-resting-orders + stop-order-margin`, where N is the number of configured sessions. A pool sized to only `max-resting-orders` (one session's cap) will exhaust as soon as multiple sessions together exceed that total, producing `OrdRejReason=0` rejections with no pre-trade warning. See Feature 001 Rule 11 for the full sizing formula and `MarketConfigValidator` WARN specification.
 
+**As implemented (T-0260).** The count is kept in three layers, each with an optional limit, by `RestingOrderCounts`:
+
+| Layer | Setting | Default | Refusal (`OrdRejReason=3`) |
+|-------|---------|---------|----------------------------|
+| Session | `market.pre-trade.max-resting-orders` | 1,000 | `Maximum resting order count exceeded: session` |
+| Firm (all of its sessions) | `market.pre-trade.max-firm-resting-orders` | none | `Maximum resting order count exceeded: firm` |
+| Venue (every session) | `market.pre-trade.max-venue-resting-orders` | `market.matching.order-state-pool-size` | `Maximum resting order count exceeded: venue` |
+
+An order is counted when it passes every other check (it is the last step of validation, so a refused order is never counted) and stops being counted when it is filled in full, cancelled, expired or rejected by matching, or could not be forwarded. A cancel/replace is the same order. The venue-wide limit is what keeps the matching layer's pool of order states from running out; `order-state-pool-size` must be at least `max-venue-resting-orders`, and nothing ties the pool to the per-session limit any more (a per-session limit larger than the pool is valid). The per-symbol limit (`market.instruments[*].max-resting-orders`) is not implemented.
+
+Before T-0260 the count was kept in one `OpenOrderTracker` for the whole venue, only when an open-exposure limit was configured, and its refusal read "Open exposure limit exceeded". The pool sizing note below no longer applies as written: the venue-wide limit replaces it.
+
 ### Rule N-1 — Notional Value Cap (Optional)
 
 If `market.pre-trade.max-order-notional` is configured (per-instrument or global), validate:
@@ -413,6 +425,8 @@ Rejection: `OrdRejReason=3`, `Text="Order notional exceeds maximum"`.
 ### Rule N-2 — Open Order Exposure (Optional)
 
 `OpenOrderTracker` maintains a per-session running sum of `(price × qty)` for all resting orders. If `market.pre-trade.max-open-exposure` is configured and `currentExposure + newOrderNotional > maxOpenExposure`, reject with `OrdRejReason=3`, `Text="Open order exposure limit exceeded"`.
+
+**As implemented (T-0260).** The open exposure is counted per session (`OpenOrderTrackers`: one tracker per session); before, one tracker served the whole venue, so every session's orders counted toward the "per-session" limit. The setting is `market.risk.max-open-exposure`, and the per-firm one `market.risk.max-firm-open-exposure` (Rule N-2F, unchanged). A refusal reads `Open exposure limit exceeded` (`Firm open exposure limit exceeded` for N-2F), with `OrdRejReason=3`.
 
 For `OrderCancelReplaceRequest`: only the delta `(newNotional - oldNotional)` is added to the running sum. If the delta is negative (qty reduced or price lowered), the check always passes.
 
@@ -935,7 +949,9 @@ When an `OrderCancelReplaceRequest` is received:
 | `market.pre-trade.rate-limit.orders-per-second` | integer | (not configured) | Per-session message rate limit |
 | `market.pre-trade.rate-limit.burst` | integer | (not configured) | One-time burst tokens above per-second limit |
 | `market.pre-trade.rate-limit.firm-orders-per-second` | integer | (not configured) | Global default per-firm aggregate message rate limit across all sessions sharing the same `firm-id`; absent = no firm-level rate limit |
-| `market.pre-trade.max-resting-orders` | integer | (not configured) | Maximum concurrent resting orders per session |
+| `market.pre-trade.max-resting-orders` | integer | 1,000 | Maximum concurrent resting orders per session (Rule R-2) |
+| `market.pre-trade.max-firm-resting-orders` | integer | (none) | Maximum concurrent resting orders per firm, across its sessions (Rule R-2, T-0260) |
+| `market.pre-trade.max-venue-resting-orders` | integer | `market.matching.order-state-pool-size` | Maximum concurrent resting orders for the venue (Rule R-2, T-0260); must not exceed the order-state pool |
 | `market.pre-trade.max-order-notional` | long | (not configured) | Per-order notional value cap |
 | `market.pre-trade.max-open-exposure` | long | (not configured) | Per-session cumulative resting notional cap |
 | `market.pre-trade.max-firm-open-exposure` | long | 0 (disabled) | Global default firm-level cumulative resting notional cap summed across all sessions sharing a `firm-id`; `0` = disabled |
@@ -970,6 +986,38 @@ When an `OrderCancelReplaceRequest` is received:
 | `market.instruments[*].rfq.max-qty` | long | (falls back to `max-qty`) | Maximum quote quantity for RFQ quotes on this instrument (RF-5). Overrides `market.instruments[*].max-qty` for RFQ. |
 | `market.instruments[*].rfq.lot-size` | long | (falls back to `lot-size`) | Lot-size for RFQ quote quantity conformance on this instrument (RF-5). Overrides `market.instruments[*].lot-size` for RFQ. |
 | `market.pre-trade.position-limit-scope` | `SESSION`, `FIRM` | `SESSION` | Scope for position limit tracking in Rule N-3: `SESSION` keys `PositionStore` by `(sessionId, instrumentId)`; `FIRM` keys by `(firmId, instrumentId)` aggregating across all sessions sharing a `firm-id` |
+
+## The Limits a Participant Meets, and What It Sees (T-0260)
+
+A summary for operators and for callers that generate a venue's configuration (the simulator project asked, F-010 M-6). Every refusal below is an `ExecutionReport (35=8)` with `ExecType=8` (Rejected) and the text in `Text (58)`; none disconnects the session.
+
+| Limit | Scope | Setting | Default | Refusal text | `OrdRejReason` |
+|-------|-------|---------|---------|--------------|----------------|
+| Resting orders (R-2) | session | `market.pre-trade.max-resting-orders` | 1,000 | `Maximum resting order count exceeded: session` | 3 |
+| Resting orders (R-2) | firm | `market.pre-trade.max-firm-resting-orders` | none | `…: firm` | 3 |
+| Resting orders (R-2) | venue | `market.pre-trade.max-venue-resting-orders` | `order-state-pool-size` (10,000 in `application.yml`) | `…: venue` | 3 |
+| Open exposure (N-2) | session | `market.risk.max-open-exposure` | none | `Open exposure limit exceeded` | 3 |
+| Open exposure (N-2F) | firm | `market.risk.max-firm-open-exposure` | none | `Firm open exposure limit exceeded` | 3 |
+| Order notional (N-1) | order | `market.risk.max-order-notional` | none | `Order notional exceeds maximum` | 0 |
+| Position (N-3) | account and instrument | `market.risk.max-net-long-position`, `-net-short-`, `-gross-` | none | `Position limit exceeded` | 0 |
+| Daily volume (N-4) | account and instrument | `market.risk.max-daily-qty`, `max-daily-notional` | none | `Daily volume limit exceeded` | 0 |
+| Message rate (R-1, R-1F, OTR) | session, firm | `market.rate-limit.*` | off (`enabled: false`) | `Rate limit exceeded: session message rate` / `…: firm message rate` / `…: order-to-trade ratio …` | 0 |
+| Price bounds (P-2) | instrument | `market.instruments[*].min-price`, `max-price` | none | `Price below minimum` / `Price above maximum` | 0 |
+| Price band (P-3) | instrument or venue | `market.pre-trade.price-band.*` | off | `Price outside permitted band` | 0 |
+| Matching queue full | venue | `market.transport.inbound-queue-capacity` | 4,096 | `Venue busy - request not processed (queue full)` | 0 |
+
+The risk limits (N-1 to N-4) can be overridden per account, firm and instrument at run time (Feature 039, `LimitResolver`).
+
+**A price band on an instrument that has not traded.** The band's reference is the last trade (`LAST_TRADE`) or the best opposite price (`BEST_OPPOSITE`). With neither, and no reference price persisted from an earlier run, the check is skipped and the order is accepted.
+
+**The `OrdRejReason` column** is what the venue sends today. The rule table above gives `3` (Exceeds limit) for most of these limits; since T-0260 only the open-order limits (R-2, N-2, N-2F) are sent with `3`, and the others still go out as `0` (they share the `VALIDATION_FAILED` cause).
+
+**Sizing for about 100 instruments and 170 sessions** (the simulator's "NASDAQ Mini", measured by its T-0054):
+
+- `max-resting-orders` (per session): above the most one participant rests at once. A maker quoting both sides of 100 instruments rests 200; allow for replaces in flight, e.g. 500.
+- `order-state-pool-size` (and with it, by default, the venue limit): at least the most orders resting in the whole venue at once, every session together, plus the stop orders; the measurement used 100,000.
+- `transport.inbound-queue-capacity` and `outbound-queue-capacity`: 8,192 kept the matching queue from filling at about 1,500 orders a second; the default 4,096 is enough at lower rates, and 128 (an older test profile's value) was not.
+- The risk limits are off unless set; a scenario that does not test them can leave them unset.
 
 ## Per-Firm and Per-Dealer Configuration Sources
 
@@ -1062,8 +1110,8 @@ The following table maps each pre-trade rule to the specific `OrdRejReason` code
 | Q-4 | MinQty exceeds order quantity | 0 | "MinQty exceeds OrderQty" |
 | Q-5 | DisplayQty exceeds order quantity | 0 | "DisplayQty exceeds OrderQty" |
 | N-1 | Order notional exceeds cap | 3 | "Order notional exceeds maximum" |
-| N-2 | Open exposure limit exceeded (per-session) | 3 | "Open order exposure limit exceeded" |
-| N-2F | Firm open exposure limit exceeded | 3 | "Firm open order exposure limit exceeded" |
+| N-2 | Open exposure limit exceeded (per-session) | 3 | "Open exposure limit exceeded" (T-0260: the text the venue sends; `OrdRejReason=3` since T-0260, 0 before) |
+| N-2F | Firm open exposure limit exceeded | 3 | "Firm open exposure limit exceeded" (as N-2) |
 | R-1 / R-1F | Rate limit exceeded (per-session or per-firm) | 0 | "Order rate limit exceeded" / "Firm order rate limit exceeded" — always `OrdRejReason=0`, never `BusinessMessageReject (35=j)`, because the message is structurally valid and warrants a proper `ExecutionReport` rejection |
 | TM-1 (unknown symbol) | Unknown symbol at FIXTranslator stage | 1 | "Unknown symbol" |
 | TM-1 (wrong mode) | Instrument not available for this order type | 0 | "Instrument is RFQ-only" / "Instrument does not support RFQ" |
@@ -1072,7 +1120,7 @@ The following table maps each pre-trade rule to the specific `OrdRejReason` code
 | A-1 | Participant suspended | 0 | "Participant suspended" (or "Kill switch active" when kill switch is activated) |
 | D-1 | Duplicate ClOrdID | 6 | "Duplicate ClOrdID" |
 | C-1 | Stop price invalid (sanity check) | 0 | Stop-buy at/below reference: `"Stop price at or below current market — stop-buy would trigger immediately"` — Stop-sell at/above reference: `"Stop price at or above current market — stop-sell would trigger immediately"` — Stop-limit relationship: `"Stop-limit price relationship invalid"` |
-| R-2 | Maximum resting orders limit reached | 3 | "Maximum resting orders reached" |
+| R-2 | Maximum resting orders limit reached (session, firm or venue) | 3 | "Maximum resting order count exceeded: session" / "…: firm" / "…: venue" (T-0260) |
 | SS-2 | Short sale price test: price must be above best bid | 3 | "Short sale price test: price must be above best bid" |
 | Rule 12 (Feature 001, price-level cap) | Price level limit reached — order rejected | 99 | "Price level limit reached — order rejected" — **note:** this fires in the matching layer, not pre-trade; the `OrdRejReason` and `Text` originate from the matching layer's rejection event |
 
@@ -1136,3 +1184,4 @@ The following table maps each pre-trade rule to the `OrdRejReason` (tag 103) and
 | 2026-10-12 | Rule TIF-2: "the next open" is taken from the trading calendar (next trading day, special open included). It was the next day's open time, weekends included. Unit: `TradingSchedulerCalendarTest`. System: `TradingCalendarSystemTest.anOrderGoodTillADayThatDoesNotTrade_…` | T-0240 |
 | 2026-10-12 | Rule TIF-2: the close expiry is done by the session layer on the instrument's `PHASE_CHANGE` to `CLOSED`, and caught up at recovery. It was a call from the trading scheduler, which did nothing where the scheduler runs in another process. Unit: `GtdExpiryMonitorTest`, `ArtioOutboundEventPollerGtdExpiryTest`, `SessionContextRecoveryHookTest`. System: `TopologyBMultiProcessSystemTest.aGoodTillDateOrder_expiresAtTheClose_…`, `PersistenceRestartSystemTest.aVenueRestartedAfterTheClose_…` | T-0242 |
 | 2026-10-12 | Rule TIF-1: Day orders are now in fact cancelled at the end of the trading day (the end-of-day run has triggers, Feature 029 Rule EOD-1a). System: `EndOfDayTriggerSystemTest` | T-0238 |
+| 2026-10-14 | T-0260: Rule R-2's count is kept per session, per firm and for the venue (`max-resting-orders`, new `max-firm-resting-orders` and `max-venue-resting-orders`), each refusal naming its layer, `OrdRejReason=3`. Before, one count served the whole venue, only when an exposure limit was set, and was reported as an exposure refusal. Rule N-2's open exposure is counted per session (it was venue-wide). Limit refusals (R-2, N-2, N-2F) carry `OrdRejReason=3` (were 0). The mapping table's texts for N-2 and N-2F corrected to what the venue sends. |

@@ -60,7 +60,7 @@ import com.soliscode.market.session.KillSwitchRegistry;
 import com.soliscode.market.session.LastTradePriceCache;
 import com.soliscode.market.session.MarketStateManager;
 import com.soliscode.market.session.MassCancelTotalAffectedSemantics;
-import com.soliscode.market.session.OpenOrderTracker;
+import com.soliscode.market.session.OpenOrderTrackers;
 import com.soliscode.market.session.OrderContextLogWriter;
 import com.soliscode.market.session.OrderContextStore;
 import com.soliscode.market.session.OrderEntryAuthenticationStrategy;
@@ -76,6 +76,7 @@ import com.soliscode.market.session.RateLimitKeys;
 import com.soliscode.market.session.ReferencePriceStore;
 import com.soliscode.market.session.RejectCodeMapper;
 import com.soliscode.market.session.RejectCodePreset;
+import com.soliscode.market.session.RestingOrderCounts;
 import com.soliscode.market.session.SessionAdminCommandHandler;
 import com.soliscode.market.session.SessionDispatcher;
 import com.soliscode.market.session.SessionEventLogWatermark;
@@ -762,14 +763,16 @@ public class SessionConfiguration {
 
     /// Creates the exposure release handler for fill processing.
     ///
-    /// @param openOrderTracker open order tracker
+    /// @param openOrderTracker the per-session exposure trackers
     /// @param firmOpenOrderTracker firm open order tracker
+    /// @param restingOrderCounts the resting-order counts (T-0260)
     /// @return exposure release handler
     @Bean
     public ExposureReleaseHandler exposureReleaseHandler(
-            final OpenOrderTracker openOrderTracker,
-            final FirmOpenOrderTracker firmOpenOrderTracker) {
-        return new ExposureReleaseHandler(openOrderTracker, firmOpenOrderTracker);
+            final OpenOrderTrackers openOrderTracker,
+            final FirmOpenOrderTracker firmOpenOrderTracker,
+            final RestingOrderCounts restingOrderCounts) {
+        return new ExposureReleaseHandler(openOrderTracker, firmOpenOrderTracker, restingOrderCounts);
     }
 
     /// Creates the position fill handler.
@@ -865,6 +868,8 @@ public class SessionConfiguration {
     /// @param collarKeys price-collar config keys (nullable)
     /// @param venueResetBroadcast venue-reset broadcast channel (nullable)
     /// @param featureCatalogKeys feature-catalog config keys (nullable)
+    /// @param openOrderTrackers the per-session exposure trackers (T-0260)
+    /// @param restingOrderCounts the resting-order counts (T-0260)
     /// @return the test reset service
     @Bean
     @ConditionalOnProperty(
@@ -888,8 +893,10 @@ public class SessionConfiguration {
             final @Autowired(required = false) RateLimitKeys rateLimitKeys,
             final @Autowired(required = false) CollarKeys collarKeys,
             final @Autowired(required = false) AdminBroadcastChannel venueResetBroadcast,
-            final @Autowired(required = false) FeatureCatalogKeys featureCatalogKeys) {
-        return new TestResetService(
+            final @Autowired(required = false) FeatureCatalogKeys featureCatalogKeys,
+            final OpenOrderTrackers openOrderTrackers,
+            final RestingOrderCounts restingOrderCounts) {
+        TestResetService service = new TestResetService(
                 orderContextStore,
                 pendingCancelAllRegistry,
                 matchingTransport,
@@ -906,6 +913,13 @@ public class SessionConfiguration {
                 collarKeys,
                 venueResetBroadcast,
                 featureCatalogKeys);
+        // T-0260: the orders of earlier tests no longer count toward a session's, a firm's or the
+        // venue's open orders.
+        service.setOpenOrderReset(() -> {
+            openOrderTrackers.reset();
+            restingOrderCounts.reset();
+        });
+        return service;
     }
 
     // -------------------------------------------------------------------------

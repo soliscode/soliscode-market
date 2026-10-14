@@ -8,7 +8,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
 import com.soliscode.market.session.FirmOpenOrderTracker;
-import com.soliscode.market.session.OpenOrderTracker;
+import com.soliscode.market.session.OpenOrderTrackers;
 import com.soliscode.market.test.TopologyASystemTest;
 import com.soliscode.market.test.fix.ArtioFixTestClient;
 import com.soliscode.market.test.fix.FixTags;
@@ -26,7 +26,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// The topology-A profile is overlaid; only the risk caps differ.
 ///
 /// These tests were deferred by Phase 5.1 because the risk beans
-/// (`OpenOrderTracker`, `FirmOpenOrderTracker`,
+/// (`OpenOrderTrackers`, `FirmOpenOrderTracker`,
 /// `LimitResolver`) were not wired into `PreTradeValidator`.
 /// Phase B.1 of `docs/implementation-gap-plan.md` added the wiring.
 ///
@@ -36,7 +36,7 @@ class PreTradeRiskLimitSystemTest extends TopologyASystemTest {
     private static final Duration TIMEOUT = Duration.ofSeconds(20);
 
     @Autowired
-    private OpenOrderTracker openOrderTracker;
+    private OpenOrderTrackers openOrderTracker;
 
     @Autowired
     private FirmOpenOrderTracker firmOpenOrderTracker;
@@ -62,8 +62,8 @@ class PreTradeRiskLimitSystemTest extends TopologyASystemTest {
                 .as("order within notional limit should be acknowledged")
                 .isEqualTo('0');
         // Exposure should now be tracked
-        assertThat(openOrderTracker.getExposure())
-                .as("OpenOrderTracker must have non-zero exposure after an order")
+        assertThat(openOrderTracker.totalExposure())
+                .as("OpenOrderTrackers must have non-zero exposure after an order")
                 .isGreaterThan(0);
     }
 
@@ -80,7 +80,7 @@ class PreTradeRiskLimitSystemTest extends TopologyASystemTest {
         FixView ack = artioOrderEntryClient.awaitExecReport(orderId, TIMEOUT);
         assertThat(ack.getChar(FixTags.EXEC_TYPE)).isEqualTo('0');
 
-        long exposureBeforeCancel = openOrderTracker.getExposure();
+        long exposureBeforeCancel = openOrderTracker.totalExposure();
         assertThat(exposureBeforeCancel).isGreaterThan(0);
 
         // Cancel the order
@@ -141,14 +141,14 @@ class PreTradeRiskLimitSystemTest extends TopologyASystemTest {
                 .clOrdId(id1).symbol("AAPL").side('1').orderType('2')
                 .quantity("100").price("100").build(), id1);
         artioOrderEntryClient.awaitExecReport(id1, TIMEOUT);
-        long exp1 = openOrderTracker.getExposure();
+        long exp1 = openOrderTracker.totalExposure();
 
         String id2 = uniqueId();
         artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(id2).symbol("AAPL").side('1').orderType('2')
                 .quantity("200").price("100").build(), id2);
         artioOrderEntryClient.awaitExecReport(id2, TIMEOUT);
-        long exp2 = openOrderTracker.getExposure();
+        long exp2 = openOrderTracker.totalExposure();
 
         assertThat(exp2)
                 .as("exposure must grow after a second resting order")
@@ -177,7 +177,7 @@ class PreTradeRiskLimitSystemTest extends TopologyASystemTest {
         client2.awaitExecReport(id2, TIMEOUT);
 
         // Both orders are resting; exposure from both sessions should be tracked.
-        assertThat(openOrderTracker.getExposure())
+        assertThat(openOrderTracker.totalExposure())
                 .as("exposure from two sessions")
                 .isGreaterThan(0);
     }
@@ -202,7 +202,7 @@ class PreTradeRiskLimitSystemTest extends TopologyASystemTest {
     /// behind.
     @Test
     void repeatedAmendsOfOneOrder_areNotRejectedForExposure_andLeaveNothingBehind() {
-        long baseline = openOrderTracker.getExposure();
+        long baseline = openOrderTracker.totalExposure();
         // The instrument's highest price, 1,000.00, is 10^7 in fixed point; x 400,000 = 4 * 10^12.
         String currentId = uniqueId();
         artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
@@ -211,7 +211,7 @@ class PreTradeRiskLimitSystemTest extends TopologyASystemTest {
         FixView ack = artioOrderEntryClient.awaitExecReport(currentId, TIMEOUT);
         assertThat(ack.getChar(FixTags.EXEC_TYPE)).isEqualTo('0');
         long venueOrderId = ack.getLong(FixTags.ORDER_ID);
-        assertThat(openOrderTracker.getExposure() - baseline).isEqualTo(4_000_000_000_000L);
+        assertThat(openOrderTracker.totalExposure() - baseline).isEqualTo(4_000_000_000_000L);
         assertThat(firmOpenOrderTracker.notionalOf(venueOrderId)).isEqualTo(4_000_000_000_000L);
 
         int[] quantities = {410_000, 390_000, 420_000, 380_000, 430_000, 400_000};
@@ -226,7 +226,7 @@ class PreTradeRiskLimitSystemTest extends TopologyASystemTest {
                     .as("amend to %d is accepted, not rejected for exposure", quantity)
                     .isEqualTo('5');
             long notional = quantity * 10_000_000L;
-            assertThat(openOrderTracker.getExposure() - baseline)
+            assertThat(openOrderTracker.totalExposure() - baseline)
                     .as("session exposure after the amend to %d", quantity).isEqualTo(notional);
             assertThat(firmOpenOrderTracker.notionalOf(venueOrderId))
                     .as("firm exposure counted for the order after the amend to %d", quantity)
@@ -242,7 +242,7 @@ class PreTradeRiskLimitSystemTest extends TopologyASystemTest {
                 .isEqualTo('4');
 
         awaitExposureDrop(baseline + 1);
-        assertThat(openOrderTracker.getExposure()).as("nothing left behind for the session").isEqualTo(baseline);
+        assertThat(openOrderTracker.totalExposure()).as("nothing left behind for the session").isEqualTo(baseline);
         assertThat(firmOpenOrderTracker.notionalOf(venueOrderId))
                 .as("nothing left counted for the order at the firm").isEqualTo(-1L);
     }
@@ -250,12 +250,12 @@ class PreTradeRiskLimitSystemTest extends TopologyASystemTest {
     private void awaitExposureDrop(final long previousExposure) {
         long deadline = System.currentTimeMillis() + 2_000;
         while (System.currentTimeMillis() < deadline) {
-            if (openOrderTracker.getExposure() < previousExposure) {
+            if (openOrderTracker.totalExposure() < previousExposure) {
                 return;
             }
             Thread.onSpinWait();
         }
-        assertThat(openOrderTracker.getExposure())
+        assertThat(openOrderTracker.totalExposure())
                 .as("exposure should have dropped after terminal event")
                 .isLessThan(previousExposure);
     }

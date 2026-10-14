@@ -3,38 +3,35 @@ package com.soliscode.market.session;
 import java.util.HashMap;
 import java.util.Map;
 
-/// Tracks open order exposure per session for Rule R-2 (resting-order count) and Rule N-2
-/// (open exposure running sum).
+/// Tracks one session's open order exposure for Rule N-2 (open exposure running sum).
 ///
-/// Per-session object; single-threaded access (session thread only). No synchronization needed.
+/// One per session, held by [OpenOrderTrackers], which serialises access to it (T-0260: there
+/// used to be one for the whole venue, used from two threads). The resting-order count of Rule
+/// R-2 is [RestingOrderCounts]'.
+///
+/// Thread safety: not thread-safe; reached only through [OpenOrderTrackers].
 public final class OpenOrderTracker {
 
-    private final int maxRestingOrders;
     private final long maxOpenExposure;
 
     /// Maps orderId to resting notional value.
     private final Map<Long, Long> orderNotionals = new HashMap<>();
     private long totalExposure = 0;
 
-    /// Creates a tracker with the given limits.
+    /// Creates a tracker with the given limit.
     ///
-    /// @param maxRestingOrdersArg maximum resting order count; 0 = no limit
-    /// @param maxOpenExposureArg maximum open notional exposure; -1 = no limit
-    public OpenOrderTracker(final int maxRestingOrdersArg, final long maxOpenExposureArg) {
-        this.maxRestingOrders = maxRestingOrdersArg;
+    /// @param maxOpenExposureArg maximum open notional exposure; 0 or less for no limit
+    public OpenOrderTracker(final long maxOpenExposureArg) {
         this.maxOpenExposure = maxOpenExposureArg;
     }
 
-    /// Attempts to add a new order. Returns `false` if count or exposure limit exceeded.
+    /// Attempts to add a new order. Returns `false` if the exposure limit would be exceeded.
     ///
     /// @param orderId the order identity
     /// @param notional the notional value (price * qty)
     ///
     /// @return `true` if the order was added; `false` if rejected
     public boolean tryAddOrder(final long orderId, final long notional) {
-        if (maxRestingOrders > 0 && orderNotionals.size() >= maxRestingOrders) {
-            return false;
-        }
         if (maxOpenExposure > 0 && totalExposure + notional > maxOpenExposure) {
             return false;
         }

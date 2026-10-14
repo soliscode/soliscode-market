@@ -50,7 +50,7 @@ class CancelRefusalRoutingTest {
 
     private final List<String> sent = new ArrayList<>();
     private OrderContextStore store;
-    private OpenOrderTracker openOrders;
+    private OpenOrderTrackers openOrders;
     private FirmOpenOrderTracker firmOpenOrders;
     private PendingCancelAllRegistry cancelAllRegistry;
     private ArtioMarketAcceptor acceptor;
@@ -62,7 +62,7 @@ class CancelRefusalRoutingTest {
     @SuppressWarnings("unchecked")
     void setUp() {
         store = new OrderContextStore();
-        openOrders = new OpenOrderTracker(0, 0L);
+        openOrders = new OpenOrderTrackers(0L);
         firmOpenOrders = new FirmOpenOrderTracker(Map.of(FIRM_ID, 5_000_000_000L));
         cancelAllRegistry = mock(PendingCancelAllRegistry.class);
         acceptor = mock(ArtioMarketAcceptor.class);
@@ -88,11 +88,11 @@ class CancelRefusalRoutingTest {
     @Test
     void refusedReplace_isAnsweredWithACancelReject_andTheOrderIsAsBefore() {
         MutableOrderContext order = order("ORD-1");
-        openOrders.tryAddOrder(ORDER_ID, 1_000_000L);
+        openOrders.tryAddOrder(SESSION_ID, ORDER_ID, 1_000_000L);
         firmOpenOrders.tryAddOrder(FIRM_ID, ORDER_ID, 1_000_000L);
         // What accepting the replace does: re-count the order at its new notional (T-0221),
         // record the request, apply its changes, rename.
-        openOrders.tryReplaceOrder(ORDER_ID, 1_500_000L);
+        openOrders.tryReplaceOrder(SESSION_ID, ORDER_ID, 1_500_000L);
         firmOpenOrders.tryReplaceOrder(FIRM_ID, ORDER_ID, 1_500_000L);
         order.beginRequest(true, "RPL-1", true, 1_000_000L, true, 1_000_000L);
         order.updatePegParams((byte) 3, 2, 990_000L);
@@ -115,7 +115,7 @@ class CancelRefusalRoutingTest {
         assertThat(order.pegOffset()).isZero();
         assertThat(order.execInst()).as("ExecInst change undone").isZero();
         assertThat(openOrders.notionalOf(ORDER_ID)).as("order's exposure as before").isEqualTo(1_000_000L);
-        assertThat(openOrders.getExposure()).isEqualTo(1_000_000L);
+        assertThat(openOrders.exposureOf(SESSION_ID)).isEqualTo(1_000_000L);
         assertThat(firmOpenOrders.notionalOf(ORDER_ID)).isEqualTo(1_000_000L);
         assertThat(firmOpenOrders.exposureOf(FIRM_ID)).as("firm's exposure as before").isEqualTo(1_000_000L);
     }
@@ -164,7 +164,7 @@ class CancelRefusalRoutingTest {
     @Test
     void refusal_neverReportsTheOrderAsRejected_norReleasesItsExposure() {
         MutableOrderContext order = order("ORD-1");
-        openOrders.tryAddOrder(ORDER_ID, 1_000_000L);
+        openOrders.tryAddOrder(SESSION_ID, ORDER_ID, 1_000_000L);
         acceptCancel(order, "CXL-1");
 
         poller.route(refusal(CommandType.CANCEL, RefusalReason.AUCTION_FREEZE));

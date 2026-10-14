@@ -56,14 +56,15 @@ public final class PreTradeValidator implements VenueClockAware {
     // Risk stores (nullable — null means the check is disabled)
     private final @Nullable PositionStore positionStore;
     private final @Nullable DailyVolumeStore dailyVolumeStore;
-    private final @Nullable OpenOrderTracker openOrderTracker;
+    private final @Nullable OpenOrderTrackers openOrderTracker;
     private final @Nullable FirmOpenOrderTracker firmOpenOrderTracker;
+    /// T-0260: the resting-order counts; see [#setRestingOrderCounts].
+    private volatile @Nullable RestingOrderCounts restingOrderCounts;
     private final @Nullable LimitResolver limitResolver;
 
     // Pre-trade time configuration
     private final long transactTimeStalenessMs;
     private final long transactTimeFutureSkewMs;
-    private final int maxRestingOrders;
 
     // Feature 035 entry policy for auction-only order types (MOO/LOO/MOC/LOC).
     // Defaults to STRICT in legacy constructors so existing tests / wiring
@@ -106,7 +107,7 @@ public final class PreTradeValidator implements VenueClockAware {
     /// @param rateLimitCheckerArg rate limit checker
     /// @param transactTimeStalenessMsArg max age in ms
     /// @param transactTimeFutureSkewMsArg max future skew in ms
-    /// @param maxRestingOrdersArg max resting order count
+    /// @param maxRestingOrdersArg not used since T-0260: the limits are [RestingOrderCounts]'
     public PreTradeValidator(
             final InstrumentService instrumentServiceArg,
             final LastTradePriceCache lastTradePriceCacheArg,
@@ -147,7 +148,7 @@ public final class PreTradeValidator implements VenueClockAware {
     /// @param limitResolverArg limit resolver; `null` = disabled
     /// @param transactTimeStalenessMsArg max age in ms
     /// @param transactTimeFutureSkewMsArg max future skew in ms
-    /// @param maxRestingOrdersArg max resting order count
+    /// @param maxRestingOrdersArg not used since T-0260: the limits are [RestingOrderCounts]'
     public PreTradeValidator(
             final InstrumentService instrumentServiceArg,
             final LastTradePriceCache lastTradePriceCacheArg,
@@ -160,7 +161,7 @@ public final class PreTradeValidator implements VenueClockAware {
             final RateLimitChecker rateLimitCheckerArg,
             final @Nullable PositionStore positionStoreArg,
             final @Nullable DailyVolumeStore dailyVolumeStoreArg,
-            final @Nullable OpenOrderTracker openOrderTrackerArg,
+            final @Nullable OpenOrderTrackers openOrderTrackerArg,
             final @Nullable FirmOpenOrderTracker firmOpenOrderTrackerArg,
             final @Nullable LimitResolver limitResolverArg,
             final long transactTimeStalenessMsArg,
@@ -197,7 +198,7 @@ public final class PreTradeValidator implements VenueClockAware {
     /// @param limitResolverArg limit resolver; `null` = disabled
     /// @param transactTimeStalenessMsArg max age in ms
     /// @param transactTimeFutureSkewMsArg max future skew in ms
-    /// @param maxRestingOrdersArg max resting order count
+    /// @param maxRestingOrdersArg not used since T-0260: the limits are [RestingOrderCounts]'
     /// @param entryPolicyArg venue auction-entry policy
     ///        ([EntryPolicy#STRICT] or [EntryPolicy#STAGED])
     public PreTradeValidator(
@@ -212,7 +213,7 @@ public final class PreTradeValidator implements VenueClockAware {
             final RateLimitChecker rateLimitCheckerArg,
             final @Nullable PositionStore positionStoreArg,
             final @Nullable DailyVolumeStore dailyVolumeStoreArg,
-            final @Nullable OpenOrderTracker openOrderTrackerArg,
+            final @Nullable OpenOrderTrackers openOrderTrackerArg,
             final @Nullable FirmOpenOrderTracker firmOpenOrderTrackerArg,
             final @Nullable LimitResolver limitResolverArg,
             final long transactTimeStalenessMsArg,
@@ -235,7 +236,6 @@ public final class PreTradeValidator implements VenueClockAware {
         this.limitResolver = limitResolverArg;
         this.transactTimeStalenessMs = transactTimeStalenessMsArg;
         this.transactTimeFutureSkewMs = transactTimeFutureSkewMsArg;
-        this.maxRestingOrders = maxRestingOrdersArg;
         this.entryPolicy = entryPolicyArg;
     }
 
@@ -331,7 +331,8 @@ public final class PreTradeValidator implements VenueClockAware {
     /// @param msgType FIX MsgType string; used at step 11
     /// @param firmId integer firmId from SessionRegistry; 0 = none
     /// @param senderCompId the FIX SenderCompID for this session
-    /// @param restingOrderCount current count of resting (non-terminal) orders for this session
+    /// @param restingOrderCount not used since T-0260: the counts are [RestingOrderCounts]'
+    ///        (see [#setRestingOrderCounts])
     /// @param transactTimeMs TransactTime from the FIX message in epoch milliseconds
     ///
     /// @return `null` if valid; rejection reason string (for FIX tag 58) if invalid
@@ -582,10 +583,8 @@ public final class PreTradeValidator implements VenueClockAware {
             }
         }
 
-        // Step 12: Max concurrent resting orders
-        if (!isCancel && restingOrderCount >= maxRestingOrders) {
-            return "Maximum resting order count exceeded";
-        }
+        // Step 12: Max concurrent resting orders (Rule R-2). T-0260: counted last, in step 30,
+        // once every other check has passed, so that a refused order is never counted.
 
         // Steps 13–29: Price and quantity checks for new orders and cancel/replace
         if (!isCancel) {
@@ -761,9 +760,10 @@ public final class PreTradeValidator implements VenueClockAware {
                     long prior = openOrderTracker.notionalOf(ctx.orderId());
                     // T-0221: a cancel/replace changes the total by the difference from what
                     // is tracked for the order; it is not a second order.
+                    // T-0260: counted against the order's own session.
                     boolean accepted = isCancelReplace
-                            ? openOrderTracker.tryReplaceOrder(ctx.orderId(), orderNotional)
-                            : openOrderTracker.tryAddOrder(ctx.orderId(), orderNotional);
+                            ? openOrderTracker.tryReplaceOrder(ctx.sessionId(), ctx.orderId(), orderNotional)
+                            : openOrderTracker.tryAddOrder(ctx.sessionId(), ctx.orderId(), orderNotional);
                     if (!accepted) {
                         return "Open exposure limit exceeded";
                     }
@@ -829,10 +829,29 @@ public final class PreTradeValidator implements VenueClockAware {
 
             // Step 29: Wash trade prevention (WT-1)
             // Deferred to v2 (requires cross-session firm order book lookup)
+
+            // Step 30 (Rule R-2, T-0260): the resting-order limits, per session, per firm and for
+            // the venue. A new order is counted here; a cancel/replace is the same order.
+            final RestingOrderCounts counts = restingOrderCounts;
+            if (!isCancelReplace && counts != null) {
+                RestingOrderCounts.Layer refused = counts.tryAdd(ctx.orderId(), ctx.sessionId(), firmId);
+                if (refused != null) {
+                    undoExposure(ctx.orderId(), firmId);
+                    return refused.refusal();
+                }
+            }
         }
 
         // all checks passed
         return null;
+    }
+
+    /// T-0260: sets the resting-order counts the validator checks and counts new orders in (Rule
+    /// R-2). Without them no resting-order limit applies.
+    ///
+    /// @param countsArg the counts, or `null` for none
+    public void setRestingOrderCounts(final @Nullable RestingOrderCounts countsArg) {
+        this.restingOrderCounts = countsArg;
     }
 
     // -------------------------------------------------------------------------

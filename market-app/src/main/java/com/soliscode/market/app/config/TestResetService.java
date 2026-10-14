@@ -79,6 +79,7 @@ public class TestResetService implements VenueClockAware {
 
     private volatile @Nullable EndOfDayRun endOfDayRun;
     private volatile @Nullable Runnable settlementReset;
+    private volatile @Nullable Runnable openOrderReset;
 
     private final OrderContextStore orderContextStore;
     private final PendingCancelAllRegistry
@@ -257,6 +258,13 @@ public class TestResetService implements VenueClockAware {
         this.settlementReset = settlementResetArg;
     }
 
+    /// T-0260: sets what [#resetAll] runs to forget the open orders counted for the risk limits.
+    ///
+    /// @param openOrderResetArg clears the per-session exposure and the resting-order counts, or `null`
+    public void setOpenOrderReset(final @Nullable Runnable openOrderResetArg) {
+        this.openOrderReset = openOrderResetArg;
+    }
+
     /// Resets all system state to initial.
     public void resetAll() {
         // T-0238: end of day starts afresh. Tests move the venue clock across business dates in
@@ -377,6 +385,10 @@ public class TestResetService implements VenueClockAware {
         // 11. Clear pre-trade risk state
         positionStore.resetAll();
         dailyVolumeStore.resetAll();
+        Runnable openOrders = openOrderReset;
+        if (openOrders != null) {
+            openOrders.run();
+        }
 
         // 12. T-0048: clear admin-command-induced kill-switch entries
         //     (session/firm/account blocks). KillSwitchSystemTest

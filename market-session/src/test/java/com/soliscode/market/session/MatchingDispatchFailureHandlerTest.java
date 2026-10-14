@@ -87,18 +87,18 @@ class MatchingDispatchFailureHandlerTest {
     /// exposure its pre-trade check counted is released here.
     @Test
     void newOrderFailure_releasesTheExposureCountedForTheOrder() {
-        OpenOrderTracker openOrders = new OpenOrderTracker(0, -1);
+        OpenOrderTrackers openOrders = new OpenOrderTrackers(-1);
         FirmOpenOrderTracker firmOpenOrders = new FirmOpenOrderTracker(null);
         MatchingDispatchFailureHandler guarded = new MatchingDispatchFailureHandler(store,
                 new ExposureReleaseHandler(openOrders, firmOpenOrders));
         store.put(context(505L, "NEW-5"));
-        openOrders.tryAddOrder(505L, 250_000L);
+        openOrders.tryAddOrder(7, 505L, 250_000L);
         firmOpenOrders.tryAddOrder(1, 505L, 250_000L);
 
         guarded.onDispatchFailure(command(CommandType.NEW_ORDER, 505L), rejects);
 
-        assertThat(openOrders.getExposure()).isZero();
-        assertThat(openOrders.getRestingCount()).isZero();
+        assertThat(openOrders.exposureOf(7)).isZero();
+        assertThat(openOrders.ordersTracked()).isZero();
         assertThat(firmOpenOrders.exposureOf(1)).isZero();
     }
 
@@ -106,16 +106,16 @@ class MatchingDispatchFailureHandlerTest {
     /// what was tracked before the request, for the session and the firm.
     @Test
     void replaceFailure_restoresTheOrdersExposure() {
-        OpenOrderTracker openOrders = new OpenOrderTracker(0, -1);
+        OpenOrderTrackers openOrders = new OpenOrderTrackers(-1);
         FirmOpenOrderTracker firmOpenOrders = new FirmOpenOrderTracker(null);
         MatchingDispatchFailureHandler guarded = new MatchingDispatchFailureHandler(store,
                 new ExposureReleaseHandler(openOrders, firmOpenOrders));
         MutableOrderContext ctx = context(606L, "ORIG-6");
         store.put(ctx);
-        openOrders.tryAddOrder(606L, 100_000L);
+        openOrders.tryAddOrder(7, 606L, 100_000L);
         firmOpenOrders.tryAddOrder(ctx.firmId(), 606L, 100_000L);
         // Accepting the replace re-counted the order at 180,000.
-        openOrders.tryReplaceOrder(606L, 180_000L);
+        openOrders.tryReplaceOrder(7, 606L, 180_000L);
         firmOpenOrders.tryReplaceOrder(ctx.firmId(), 606L, 180_000L);
         ctx.beginRequest(true, "RPL-6", true, 100_000L, true, 100_000L);
         store.updateClOrdId(606L, "RPL-6");
@@ -123,7 +123,7 @@ class MatchingDispatchFailureHandlerTest {
 
         guarded.onDispatchFailure(command(CommandType.CANCEL_REPLACE, 606L), rejects);
 
-        assertThat(openOrders.getExposure()).isEqualTo(100_000L);
+        assertThat(openOrders.exposureOf(7)).isEqualTo(100_000L);
         assertThat(firmOpenOrders.exposureOf(ctx.firmId())).isEqualTo(100_000L);
     }
 

@@ -27,10 +27,11 @@ import com.soliscode.market.session.KillSwitchRegistry;
 import com.soliscode.market.session.LastTradePriceCache;
 import com.soliscode.market.session.LimitResolver;
 import com.soliscode.market.session.MarketStateManager;
-import com.soliscode.market.session.OpenOrderTracker;
+import com.soliscode.market.session.OpenOrderTrackers;
 import com.soliscode.market.session.PositionStore;
 import com.soliscode.market.session.PreTradeValidator;
 import com.soliscode.market.session.RateLimitChecker;
+import com.soliscode.market.session.RestingOrderCounts;
 import com.soliscode.market.session.SessionRegistry;
 import com.soliscode.market.session.SessionTradingStateCache;
 
@@ -64,6 +65,7 @@ public class PreTradeConfiguration {
     /// @param membershipService firm / account entity registry
     /// @param rateLimitChecker rate limit checker (optional)
     /// @param openOrderTracker open order tracker
+    /// @param restingOrderCounts the resting-order counts (Rule R-2, T-0260)
     /// @param firmOpenOrderTracker firm open order tracker
     /// @param limitResolver limit resolver
     /// @param positionStore position store
@@ -83,7 +85,8 @@ public class PreTradeConfiguration {
             final KillSwitchRegistry killSwitchRegistry,
             final MembershipService membershipService,
             final @Autowired(required = false) RateLimitChecker rateLimitChecker,
-            final OpenOrderTracker openOrderTracker,
+            final OpenOrderTrackers openOrderTracker,
+            final RestingOrderCounts restingOrderCounts,
             final FirmOpenOrderTracker firmOpenOrderTracker,
             final LimitResolver limitResolver,
             final PositionStore positionStore,
@@ -120,6 +123,9 @@ public class PreTradeConfiguration {
                 transactTimeFutureSkewMs,
                 maxRestingOrders,
                 entryPolicy);
+
+        // T-0260: the resting-order limits, per session, per firm and for the venue (Rule R-2).
+        validator.setRestingOrderCounts(restingOrderCounts);
 
         // T-0236: how far ahead a good-till-date expiry may fall (Rule T-4).
         if (preTrade.maxGtdDays() != null && preTrade.maxGtdDays() > 0) {

@@ -1167,6 +1167,12 @@ public final class ArtioFixTranslator implements VenueClockAware {
                 || "Peg orders not permitted in current market phase".equals(text)) {
             return RejectCause.WRONG_TRADING_PHASE;
         }
+        // T-0260: the limits on open orders (Rules R-2, N-2, N-2F).
+        if (text.startsWith(RestingOrderCounts.REFUSAL_PREFIX)
+                || "Open exposure limit exceeded".equals(text)
+                || "Firm open exposure limit exceeded".equals(text)) {
+            return RejectCause.EXCEEDS_LIMIT;
+        }
         if ("Auction freeze in effect".equals(text)) {
             return RejectCause.AUCTION_FREEZE;
         }

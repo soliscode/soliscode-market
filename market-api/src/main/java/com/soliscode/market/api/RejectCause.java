@@ -68,6 +68,11 @@ public enum RejectCause {
     /// `ClOrdID` (11) was previously used in this session.
     DUPLICATE_CLORDID,
 
+    /// T-0260 (Feature 004 Rules R-2, N-2, N-2F): the order would exceed a limit on open orders:
+    /// the resting-order count of its session, firm or venue, or its session's or firm's open
+    /// exposure. `OrdRejReason=3` (Exceeds limit) by default.
+    EXCEEDS_LIMIT,
+
     /// `PreTradeValidator` rejected the order with no
     /// finer-grained cause yet wired through. Phase 2 may
     /// refine this to specific causes (`WRONG_TRADING_PHASE`,

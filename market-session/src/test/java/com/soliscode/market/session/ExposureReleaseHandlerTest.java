@@ -12,55 +12,55 @@ import static org.assertj.core.api.Assertions.assertThat;
 @Tag("unit")
 class ExposureReleaseHandlerTest {
 
-    private OpenOrderTracker openOrderTracker;
+    private OpenOrderTrackers openOrderTracker;
     private FirmOpenOrderTracker firmOpenOrderTracker;
     private OrderContextStore orderContextStore;
     private ExposureReleaseHandler handler;
 
     @BeforeEach
     void setUp() {
-        openOrderTracker = new OpenOrderTracker(100, Long.MAX_VALUE);
+        openOrderTracker = new OpenOrderTrackers(Long.MAX_VALUE);
         firmOpenOrderTracker = new FirmOpenOrderTracker(null);
         orderContextStore = new OrderContextStore();
         handler = new ExposureReleaseHandler(openOrderTracker, firmOpenOrderTracker);
 
         // Pre-add order 1 so removal is observable
-        openOrderTracker.tryAddOrder(1L, 100_0000L);
+        openOrderTracker.tryAddOrder(1, 1L, 100_0000L);
     }
 
     @Test
     void onEvent_noOp_whenNonTerminalExecType() {
         // execType=0 (New) — not terminal
         handler.onEvent(event(1L, 0, 100L));
-        assertThat(openOrderTracker.getRestingCount()).isEqualTo(1);
+        assertThat(openOrderTracker.ordersTracked()).isEqualTo(1);
     }
 
     @Test
     void onEvent_noOp_whenPartialFill_withLeavesQtyGreaterThanZero() {
         // execType=1 (PartialFill), leavesQty>0 — not terminal
         handler.onEvent(event(1L, 1, 50L));
-        assertThat(openOrderTracker.getRestingCount()).isEqualTo(1);
+        assertThat(openOrderTracker.ordersTracked()).isEqualTo(1);
     }
 
     @Test
     void onEvent_removesOrder_whenFullFill() {
         // execType=2 (Fill), leavesQty=0 — terminal
         handler.onEvent(event(1L, 2, 0L));
-        assertThat(openOrderTracker.getRestingCount()).isEqualTo(0);
+        assertThat(openOrderTracker.ordersTracked()).isEqualTo(0);
     }
 
     @Test
     void onEvent_removesOrder_whenCancelled() {
         // execType=3 (Cancelled) — terminal
         handler.onEvent(event(1L, 3, 50L));
-        assertThat(openOrderTracker.getRestingCount()).isEqualTo(0);
+        assertThat(openOrderTracker.ordersTracked()).isEqualTo(0);
     }
 
     @Test
     void onEvent_removesOrder_whenRejected() {
         // execType=4 (Rejected) — terminal
         handler.onEvent(event(1L, 4, 0L));
-        assertThat(openOrderTracker.getRestingCount()).isEqualTo(0);
+        assertThat(openOrderTracker.ordersTracked()).isEqualTo(0);
     }
 
     @Test
@@ -69,7 +69,7 @@ class ExposureReleaseHandlerTest {
         // the end of the order, which is still resting.
         for (int refused : new int[] {2, 3}) {
             handler.onEvent(new Refusal(1L, refused));
-            assertThat(openOrderTracker.getRestingCount()).isEqualTo(1);
+            assertThat(openOrderTracker.ordersTracked()).isEqualTo(1);
             assertThat(openOrderTracker.notionalOf(1L)).isEqualTo(100_0000L);
         }
     }
@@ -81,17 +81,17 @@ class ExposureReleaseHandlerTest {
                 "AAPL", "ACCT1");
         firmOpenOrderTracker.tryAddOrder(7, 1L, 100_0000L);
         // The replacement's pre-trade check re-counted the order at its new notional.
-        openOrderTracker.tryReplaceOrder(1L, 150_0000L);
+        openOrderTracker.tryReplaceOrder(1, 1L, 150_0000L);
         firmOpenOrderTracker.tryReplaceOrder(7, 1L, 150_0000L);
-        assertThat(openOrderTracker.getExposure()).isEqualTo(150_0000L);
+        assertThat(openOrderTracker.exposureOf(1)).isEqualTo(150_0000L);
         assertThat(firmOpenOrderTracker.exposureOf(7)).isEqualTo(150_0000L);
         order.beginRequest(true, "RPL-1", true, 100_0000L, true, 100_0000L);
 
         handler.undoRequest(order, java.util.Objects.requireNonNull(order.pendingRequest()));
 
         assertThat(openOrderTracker.notionalOf(1L)).isEqualTo(100_0000L);
-        assertThat(openOrderTracker.getExposure()).isEqualTo(100_0000L);
-        assertThat(openOrderTracker.getRestingCount()).isEqualTo(1);
+        assertThat(openOrderTracker.exposureOf(1)).isEqualTo(100_0000L);
+        assertThat(openOrderTracker.ordersTracked()).isEqualTo(1);
         assertThat(firmOpenOrderTracker.notionalOf(1L)).isEqualTo(100_0000L);
         assertThat(firmOpenOrderTracker.exposureOf(7)).isEqualTo(100_0000L);
     }
@@ -106,31 +106,31 @@ class ExposureReleaseHandlerTest {
         handler.undoRequest(order, java.util.Objects.requireNonNull(order.pendingRequest()));
 
         assertThat(openOrderTracker.notionalOf(1L)).isEqualTo(100_0000L);
-        assertThat(openOrderTracker.getExposure()).isEqualTo(100_0000L);
+        assertThat(openOrderTracker.exposureOf(1)).isEqualTo(100_0000L);
     }
 
     @Test
     void restoreOrder_removesAnOrderThatWasNotTrackedBeforeTheRequest() {
-        openOrderTracker.tryAddOrder(2L, 50_0000L);
+        openOrderTracker.tryAddOrder(1, 2L, 50_0000L);
 
         openOrderTracker.restoreOrder(2L, -1L);
 
         assertThat(openOrderTracker.notionalOf(2L)).isEqualTo(-1L);
-        assertThat(openOrderTracker.getExposure()).isEqualTo(100_0000L);
+        assertThat(openOrderTracker.exposureOf(1)).isEqualTo(100_0000L);
     }
 
     @Test
     void onEvent_removesOrder_whenExpired() {
         // execType=6 (Expired) — terminal
         handler.onEvent(event(1L, 6, 0L));
-        assertThat(openOrderTracker.getRestingCount()).isEqualTo(0);
+        assertThat(openOrderTracker.ordersTracked()).isEqualTo(0);
     }
 
     @Test
     void onEvent_noOp_whenExecTypeIsReplace() {
         // execType=5 (Replace) — not terminal in isTerminal logic
         handler.onEvent(event(1L, 5, 50L));
-        assertThat(openOrderTracker.getRestingCount()).isEqualTo(1);
+        assertThat(openOrderTracker.ordersTracked()).isEqualTo(1);
     }
 
     @Test
@@ -138,7 +138,7 @@ class ExposureReleaseHandlerTest {
         // orderId=999 not in store — firm exposure release skipped; no exception
         handler.onEvent(event(999L, 3, 0L));
         // openOrderTracker.removeOrder(999) is a no-op (idempotent)
-        assertThat(openOrderTracker.getRestingCount()).isEqualTo(1); // order 1 still there
+        assertThat(openOrderTracker.ordersTracked()).isEqualTo(1); // order 1 still there
     }
 
     @Test
@@ -156,7 +156,7 @@ class ExposureReleaseHandlerTest {
         handler.onEvent(event(1L, 2, 0L));
 
         // Verify open order tracker was cleared
-        assertThat(openOrderTracker.getRestingCount()).isEqualTo(0);
+        assertThat(openOrderTracker.ordersTracked()).isEqualTo(0);
         assertThat(firmOpenOrderTracker.exposureOf(5)).isZero();
     }
 
@@ -167,15 +167,15 @@ class ExposureReleaseHandlerTest {
         firmOpenOrderTracker.tryAddOrder(5, 1L, 100_0000L);
         // Two accepted replaces: 100 -> 250 -> 180.
         for (long notional : new long[] {250_0000L, 180_0000L}) {
-            openOrderTracker.tryReplaceOrder(1L, notional);
+            openOrderTracker.tryReplaceOrder(1, 1L, notional);
             firmOpenOrderTracker.tryReplaceOrder(5, 1L, notional);
         }
-        assertThat(openOrderTracker.getExposure()).isEqualTo(180_0000L);
+        assertThat(openOrderTracker.exposureOf(1)).isEqualTo(180_0000L);
         assertThat(firmOpenOrderTracker.exposureOf(5)).isEqualTo(180_0000L);
 
         handler.onEvent(event(1L, 3, 0L)); // cancelled; no context in the store
 
-        assertThat(openOrderTracker.getExposure()).isZero();
+        assertThat(openOrderTracker.exposureOf(1)).isZero();
         assertThat(firmOpenOrderTracker.exposureOf(5)).isZero();
     }
 
@@ -187,11 +187,11 @@ class ExposureReleaseHandlerTest {
 
         handler.onEvent(event(1L, 1, 60L));
         handler.onEvent(event(1L, 1, 20L));
-        assertThat(openOrderTracker.getExposure()).isEqualTo(100_0000L);
+        assertThat(openOrderTracker.exposureOf(1)).isEqualTo(100_0000L);
         assertThat(firmOpenOrderTracker.exposureOf(5)).isEqualTo(100_0000L);
 
         handler.onEvent(event(1L, 2, 0L));
-        assertThat(openOrderTracker.getExposure()).isZero();
+        assertThat(openOrderTracker.exposureOf(1)).isZero();
         assertThat(firmOpenOrderTracker.exposureOf(5)).isZero();
     }
 

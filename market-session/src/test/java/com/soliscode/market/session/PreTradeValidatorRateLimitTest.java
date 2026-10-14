@@ -91,17 +91,29 @@ class PreTradeValidatorRateLimitTest {
         assertThat(result).isNull();
     }
 
-    // AC-PT-51: max resting orders
+    // AC-PT-51: max resting orders. T-0260: counted by RestingOrderCounts, per session (the
+    // validator's restingOrderCount argument is no longer read).
     @Test
     void should_reject_when_maxRestingOrdersReached() {
-        String result = validator.validate(ctx(), 1, null, "D", 0, "SENDER", 10000, System.currentTimeMillis());
-        assertThat(result).contains("resting order");
+        RestingOrderCounts counts = new RestingOrderCounts(1, 0, 0);
+        counts.tryAdd(99L, 1, 0);
+        validator.setRestingOrderCounts(counts);
+
+        String result = validator.validate(ctx(), 1, null, "D", 0, "SENDER", 0, System.currentTimeMillis());
+
+        assertThat(result).isEqualTo("Maximum resting order count exceeded: session");
     }
 
     // AC-PT-52: below max resting
     @Test
     void should_accept_when_belowMaxRestingOrders() {
-        String result = validator.validate(ctx(), 1, null, "D", 0, "SENDER", 100, System.currentTimeMillis());
+        RestingOrderCounts counts = new RestingOrderCounts(2, 0, 0);
+        counts.tryAdd(99L, 1, 0);
+        validator.setRestingOrderCounts(counts);
+
+        String result = validator.validate(ctx(), 1, null, "D", 0, "SENDER", 0, System.currentTimeMillis());
+
         assertThat(result).isNull();
+        assertThat(counts.countOfSession(1)).isEqualTo(2);
     }
 }

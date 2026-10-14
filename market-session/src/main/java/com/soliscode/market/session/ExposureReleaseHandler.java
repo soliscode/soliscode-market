@@ -1,5 +1,7 @@
 package com.soliscode.market.session;
 
+import org.jspecify.annotations.Nullable;
+
 import com.soliscode.market.api.MatchingEvent;
 
 /// Releases open-order exposure from `OpenOrderTracker` and
@@ -24,19 +26,33 @@ import com.soliscode.market.api.MatchingEvent;
 /// poller thread.
 public final class ExposureReleaseHandler {
 
-    private final OpenOrderTracker openOrderTracker;
+    private final OpenOrderTrackers openOrderTracker;
+    private final @Nullable RestingOrderCounts restingOrderCounts;
     private final FirmOpenOrderTracker firmOpenOrderTracker;
 
     /// Creates a handler wired to the given trackers. Each tracker knows what it holds for an
     /// order, so no order context is needed to release it (T-0221).
     ///
-    /// @param openOrderTrackerArg per-account open order exposure tracker
+    /// @param openOrderTrackerArg the per-session exposure trackers
     /// @param firmOpenOrderTrackerArg per-firm open order exposure tracker
     public ExposureReleaseHandler(
-            final OpenOrderTracker openOrderTrackerArg,
+            final OpenOrderTrackers openOrderTrackerArg,
             final FirmOpenOrderTracker firmOpenOrderTrackerArg) {
+        this(openOrderTrackerArg, firmOpenOrderTrackerArg, null);
+    }
+
+    /// Creates a handler that also releases orders from the resting-order counts (T-0260).
+    ///
+    /// @param openOrderTrackerArg the per-session exposure trackers
+    /// @param firmOpenOrderTrackerArg the per-firm exposure tracker
+    /// @param restingOrderCountsArg the resting-order counts, or `null` for none
+    public ExposureReleaseHandler(
+            final OpenOrderTrackers openOrderTrackerArg,
+            final FirmOpenOrderTracker firmOpenOrderTrackerArg,
+            final @Nullable RestingOrderCounts restingOrderCountsArg) {
         this.openOrderTracker = openOrderTrackerArg;
         this.firmOpenOrderTracker = firmOpenOrderTrackerArg;
+        this.restingOrderCounts = restingOrderCountsArg;
     }
 
     /// Called for every `MatchingEvent` drained from the matching
@@ -67,6 +83,10 @@ public final class ExposureReleaseHandler {
     public void releaseOrder(final long orderId) {
         openOrderTracker.removeOrder(orderId);
         firmOpenOrderTracker.removeOrder(orderId);
+        final RestingOrderCounts counts = restingOrderCounts;
+        if (counts != null) {
+            counts.remove(orderId);
+        }
     }
 
     /// T-0219 / T-0221 — Puts the order's exposure back to what the trackers held for it before

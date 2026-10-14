@@ -35,7 +35,7 @@ class PreTradeValidatorRiskTest {
     private InMemoryInstrumentService instrumentService;
     private PositionStore positionStore;
     private DailyVolumeStore dailyVolumeStore;
-    private OpenOrderTracker openOrderTracker;
+    private OpenOrderTrackers openOrderTracker;
     private FirmOpenOrderTracker firmOpenOrderTracker;
     private LimitResolver limitResolver = makeLimitResolver(new RiskConfig(-1, -1, -1, -1, -1, -1, -1, -1));
 
@@ -50,7 +50,7 @@ class PreTradeValidatorRiskTest {
         positionStore = new PositionStore();
         dailyVolumeStore = new DailyVolumeStore();
         // unlimited by default
-        openOrderTracker = new OpenOrderTracker(0, -1);
+        openOrderTracker = new OpenOrderTrackers(-1);
         firmOpenOrderTracker = new FirmOpenOrderTracker(Map.of(10, 10_000_000L));
     }
 
@@ -143,8 +143,8 @@ class PreTradeValidatorRiskTest {
         // maxOpenExposure = 500,000
         RiskConfig config = new RiskConfig(-1, -1, -1, -1, -1, 500_000L, -1, -1);
         // Pre-set existing exposure
-        openOrderTracker = new OpenOrderTracker(0, 500_000L);
-        openOrderTracker.tryAddOrder(1L, 400_000L);
+        openOrderTracker = new OpenOrderTrackers(500_000L);
+        openOrderTracker.tryAddOrder(1, 1L, 400_000L);
         PreTradeValidator validator = makeValidatorWithTracker(config, openOrderTracker);
 
         // New order notional = 10_000 * 20 = 200_000; projected = 400_000 + 200_000 = 600,000 > 500,000
@@ -155,8 +155,8 @@ class PreTradeValidatorRiskTest {
     @Test
     void should_accept_when_openExposureWithinLimit_N2() {
         RiskConfig config = new RiskConfig(-1, -1, -1, -1, -1, 500_000L, -1, -1);
-        openOrderTracker = new OpenOrderTracker(0, 500_000L);
-        openOrderTracker.tryAddOrder(1L, 200_000L);
+        openOrderTracker = new OpenOrderTrackers(500_000L);
+        openOrderTracker.tryAddOrder(1, 1L, 200_000L);
         PreTradeValidator validator = makeValidatorWithTracker(config, openOrderTracker);
 
         // New order notional = 10_000 * 20 = 200_000; projected = 200_000 + 200_000 = 400,000 <= 500,000
@@ -195,7 +195,7 @@ class PreTradeValidatorRiskTest {
 
     private PreTradeValidator exposureValidator(final long sessionLimit, final long firmLimit,
                                                 final RiskConfig config) {
-        openOrderTracker = new OpenOrderTracker(0, sessionLimit);
+        openOrderTracker = new OpenOrderTrackers(sessionLimit);
         firmOpenOrderTracker = new FirmOpenOrderTracker(Map.of(FIRM, firmLimit));
         return makeValidator(config);
     }
@@ -206,7 +206,7 @@ class PreTradeValidatorRiskTest {
     }
 
     private void assertExposure(final long expected) {
-        assertThat(openOrderTracker.getExposure()).as("session open exposure").isEqualTo(expected);
+        assertThat(openOrderTracker.exposureOf(1)).as("session open exposure").isEqualTo(expected);
         assertThat(firmOpenOrderTracker.exposureOf(FIRM)).as("firm open exposure").isEqualTo(expected);
     }
 
@@ -225,11 +225,11 @@ class PreTradeValidatorRiskTest {
             assertThat(replace(validator, price, qty)).as("replace %d", i).isNull();
             assertExposure(price * qty);
         }
-        assertThat(openOrderTracker.getRestingCount()).isEqualTo(1);
+        assertThat(openOrderTracker.ordersTracked()).isEqualTo(1);
 
         new ExposureReleaseHandler(openOrderTracker, firmOpenOrderTracker).releaseOrder(ORDER_ID);
         assertExposure(0L);
-        assertThat(openOrderTracker.getRestingCount()).isZero();
+        assertThat(openOrderTracker.ordersTracked()).isZero();
     }
 
     @Test
@@ -268,14 +268,33 @@ class PreTradeValidatorRiskTest {
 
     @Test
     void replace_atTheRestingOrderLimit_isNotCountedAsAnotherOrder() {
-        openOrderTracker = new OpenOrderTracker(1, 100_000_000L);
+        openOrderTracker = new OpenOrderTrackers(100_000_000L);
         firmOpenOrderTracker = new FirmOpenOrderTracker(Map.of(FIRM, 100_000_000L));
         PreTradeValidator validator = makeValidator(
                 new RiskConfig(-1, -1, -1, -1, -1, 100_000_000L, 100_000_000L, -1));
+        RestingOrderCounts counts = new RestingOrderCounts(1, 0, 0);
+        validator.setRestingOrderCounts(counts);
         assertThat(validate(validator, buyOrderWithFirm(10_000L, 20L, FIRM), FIRM)).isNull();
 
         assertThat(replace(validator, 10_100L, 20L)).isNull();
-        assertThat(openOrderTracker.getRestingCount()).isEqualTo(1);
+        assertThat(counts.countOfSession(1)).isEqualTo(1);
+    }
+
+    /// T-0260 (Rule R-2): a session at its resting-order limit is refused, naming the limit, and
+    /// the exposure the order would have counted is given back.
+    @Test
+    void newOrder_atTheSessionsRestingOrderLimit_isRefused_andCountsNoExposure() {
+        PreTradeValidator validator = exposureValidator(100_000_000L, 100_000_000L,
+                new RiskConfig(-1, -1, -1, -1, -1, 100_000_000L, 100_000_000L, -1));
+        RestingOrderCounts counts = new RestingOrderCounts(1, 0, 0);
+        counts.tryAdd(77L, 1, FIRM);
+        validator.setRestingOrderCounts(counts);
+
+        assertThat(validate(validator, buyOrderWithFirm(10_000L, 20L, FIRM), FIRM))
+                .isEqualTo("Maximum resting order count exceeded: session");
+
+        assertExposure(0L);
+        assertThat(counts.countOfSession(1)).isEqualTo(1);
     }
 
     @Test
@@ -302,7 +321,7 @@ class PreTradeValidatorRiskTest {
                 .isEqualTo("Daily volume limit exceeded");
 
         assertExposure(0L);
-        assertThat(openOrderTracker.getRestingCount()).isZero();
+        assertThat(openOrderTracker.ordersTracked()).isZero();
     }
 
     @Test
@@ -466,7 +485,7 @@ class PreTradeValidatorRiskTest {
 
     // --- helpers ---
 
-    private PreTradeValidator makeValidatorWithTracker(final RiskConfig riskConfig, final OpenOrderTracker tracker) {
+    private PreTradeValidator makeValidatorWithTracker(final RiskConfig riskConfig, final OpenOrderTrackers tracker) {
         MarketStateManager msm = new MarketStateManager();
         msm.open();
         SessionTradingStateCache tc = new SessionTradingStateCache();

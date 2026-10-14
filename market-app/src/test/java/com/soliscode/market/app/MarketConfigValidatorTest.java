@@ -122,7 +122,7 @@ class MarketConfigValidatorTest {
         private CodecProperties codec = new CodecProperties(null);
         private MatchingProperties matching = validMatching();
         private MarketDataProperties marketData = validMarketData();
-        private PreTradeProperties preTrade = new PreTradeProperties(0, null, null, null);
+        private PreTradeProperties preTrade = new PreTradeProperties(0, null, null, null, null, null);
         private SessionStoreProperties sessionStore =
                 new SessionStoreProperties(null, null, null, null);
         private SessionsProperties sessions = new SessionsProperties(
@@ -393,7 +393,7 @@ class MarketConfigValidatorTest {
         var priceBand = new PreTradeProperties.PriceBand(
                 true, PreTradeProperties.PriceBand.PriceBandReference.LAST_TRADE, 0);
         Cfg cfg = new Cfg();
-        cfg.preTrade = new PreTradeProperties(1000, priceBand, null, null);
+        cfg.preTrade = new PreTradeProperties(1000, priceBand, null, null, null, null);
         assertFails(cfg, "Price band width-bps must be >= 1");
     }
 
@@ -441,13 +441,25 @@ class MarketConfigValidatorTest {
         assertFails(cfg, "reference-price.file-path is required");
     }
 
+    /// T-0260: the pool is checked against the venue-wide limit, which every order counts toward.
     @Test
-    void should_fail_when_poolSizeSmallerThanMaxRestingOrders() {
+    void should_fail_when_poolSizeSmallerThanMaxVenueRestingOrders() {
         Cfg cfg = new Cfg();
         cfg.matching = matching(1, 100, 100, 10, null,
                 MatchingProperties.MarketOrderPriceProtection.NONE);
-        cfg.preTrade = new PreTradeProperties(200, null, null, null); // max-resting > pool
-        assertFails(cfg, "order-state-pool-size must be >= max-resting-orders");
+        cfg.preTrade = new PreTradeProperties(0, null, null, null, null, 200); // venue limit > pool
+        assertFails(cfg, "order-state-pool-size must be >= max-venue-resting-orders");
+    }
+
+    /// T-0260: a per-session limit above the pool is allowed: the venue-wide limit (by default the
+    /// pool's size) keeps the pool from running out.
+    @Test
+    void should_pass_when_perSessionLimitExceedsThePool() {
+        Cfg cfg = new Cfg();
+        cfg.matching = matching(1, 100, 100, 10, null,
+                MatchingProperties.MarketOrderPriceProtection.NONE);
+        cfg.preTrade = new PreTradeProperties(20_000, null, null, null, 50_000, null);
+        assertValidates(cfg);
     }
 
     @Test
@@ -515,11 +527,11 @@ class MarketConfigValidatorTest {
     }
 
     @Test
-    void should_pass_when_poolSizeEqualsMaxRestingOrders() {
+    void should_pass_when_poolSizeEqualsMaxVenueRestingOrders() {
         Cfg cfg = new Cfg();
         cfg.matching = matching(1, 100, 100, 10, null,
                 MatchingProperties.MarketOrderPriceProtection.NONE);
-        cfg.preTrade = new PreTradeProperties(100, null, null, null);
+        cfg.preTrade = new PreTradeProperties(100, null, null, null, null, 100);
         assertValidates(cfg);
     }
 

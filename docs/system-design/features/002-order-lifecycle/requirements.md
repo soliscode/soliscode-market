@@ -195,7 +195,7 @@ The following keys from other features govern aspects of order lifecycle behavio
 |-----|-----------|--------|
 | `market.session.clordid-dedup-window-hours` | Feature 009, P-16d | Retention period for TERMINAL OrderContext entries used by D-1 clOrdId duplicate detection; default 24 h |
 | `market.session.order-context.snapshot-interval-seconds` | Feature 009, P-16b | Compaction trigger for 24/7 markets; controls OrderContextStore replay time on restart |
-| `market.pre-trade.max-resting-orders` | Feature 004, Rule R-2 | Per-session cap on concurrent resting orders; also sets the default OrderState pool size |
+| `market.pre-trade.max-resting-orders` | Feature 004, Rule R-2 | Per-session cap on concurrent resting orders (default 1,000). T-0260: the per-firm and venue-wide caps are `max-firm-resting-orders` and `max-venue-resting-orders`; the venue-wide one (default `order-state-pool-size`) is what is checked against the OrderState pool |
 
 ## Edge Cases
 

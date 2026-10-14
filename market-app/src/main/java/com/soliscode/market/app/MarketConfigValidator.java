@@ -292,11 +292,14 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
         }
     }
 
+    /// T-0260: every open order of the venue holds one of the matching layer's order states, so
+    /// the venue-wide resting-order limit must not exceed the pool. The per-session and per-firm
+    /// limits are not checked against it: many sessions share the pool.
     private void validatePoolSizes(final List<String> errors) {
         int poolSize = matching.orderStatePoolSize();
-        int maxResting = preTrade.maxRestingOrders();
-        if (poolSize > 0 && maxResting > 0 && poolSize < maxResting) {
-            errors.add("order-state-pool-size must be >= max-resting-orders");
+        Integer maxVenue = preTrade.maxVenueRestingOrders();
+        if (poolSize > 0 && maxVenue != null && maxVenue > 0 && poolSize < maxVenue) {
+            errors.add("order-state-pool-size must be >= max-venue-resting-orders");
         }
     }
 
