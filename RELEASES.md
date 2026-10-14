@@ -1,0 +1,27 @@
+# Market releases
+
+Each release is installed in the local Maven repository as `1.0.N` and tagged `v1.0.N`.
+See docs/tech-design/reference/build-and-test.md, "Releases".
+
+## 1.0.1 — 2026-10-14
+
+Commit `08adc8f`. Full system suite: Tests run: 570, Failures: 0, Errors: 0, Skipped: 8.
+
+Install coordinates: `com.soliscode:<module>:1.0.1`; the venue's executable jar is
+`com.soliscode:market-app:1.0.1:jar:boot`.
+
+### Caller-visible changes
+
+The first release. What a caller sees differently from a `1.0-SNAPSHOT` installed before 2026-10-14 (the simulator measured with the one installed on 2026-10-13 at 17:21):
+
+- **T-0244 — illegal trading-state transitions are refused.** A transition the state table does not allow (for example `PRE_OPEN` → `CLOSED`, or `PRE_CLOSE` → `CONTINUOUS`) changes nothing; the instrument's current state is announced again, and an admin command answers `INVALID_STATE`. A scheduled open takes a `CLOSED` instrument to `PRE_OPEN` first.
+- **T-0246 — the settlement file has content.** Each account's net position per instrument, from the day's fills, busts and corrections. `market.instruments[*].eod.settlement-lag-days` (default 2) is read, in trading days. Continuous settlement runs only where `market.eod.continuous-settlement-enabled` is `true`.
+- **T-0252 — the settlement file's name and trailer.** It is `settlement_{businessDate}_{shardId}.csv` (was `settlement-{businessDate}.csv`) and ends with `TRAILER,RecordCount=N,ControlSum=S`; the continuous settlement file has the trailer too. Files under the old name are not looked for.
+- **T-0251 — logons wait for an overdue good-till-date order's expiry at recovery** every time (a race could open the gate before the expiry was confirmed).
+- **T-0255 — a trading-state move by the scheduler's helpers returns once the session layer holds the new state.** Every write to an Artio library (initiate, logout, disconnect) is serialised with the library's other sends, in the venue and in the test clients.
+- **T-0261 — session-level messages are not reported or answered.** Heartbeats, Logouts and the like are no longer logged as "Unsupported MsgType", and a drop-copy session no longer answers its client's Heartbeats with a 35=j. An application message the venue does not handle is now refused with a BusinessMessageReject (35=j, reason 3) naming its type; before, it was logged and dropped.
+- **T-0263 — versions.** This build is `com.soliscode:<module>:1.0.1`; the venue's executable jar is `com.soliscode:market-app:1.0.1:jar:boot`. `1.0-SNAPSHOT` keeps changing with every build and should no longer be depended on.
+
+### Tasks
+
+- The first release: the tasks before it are in the git log.
