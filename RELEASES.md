@@ -3,6 +3,23 @@
 Each release is installed in the local Maven repository as `1.0.N` and tagged `v1.0.N`.
 See docs/tech-design/reference/build-and-test.md, "Releases".
 
+## 1.0.4 — 2026-10-14
+
+Commit `0605eeb`. Full system suite: Tests run: 573, Failures: 0, Errors: 0, Skipped: 8.
+
+Install coordinates: `com.soliscode:<module>:1.0.4`; the venue's executable jar is
+`com.soliscode:market-app:1.0.4:jar:boot`.
+
+### Caller-visible changes
+
+- **T-0257 — market data from logon.** The market-data engine hands each session to its library at logon (`market.artio.market-data.sole-library`, default `true`): a MarketDataRequest sent right after the Logon reply is served. Before, it could be dropped without a reject and had to be sent again. A process that connects its own Artio library to the venue's market-data engine (only the in-JVM test harness did) must set the setting to `false`.
+- **T-0257 — readiness file.** New `market.readiness-file`: written once the venue takes logons (`ready=true`, pid, ports), removed when it stops; log line `VENUE_READY` (or `VENUE_NOT_READY` after `market.readiness-timeout-seconds`, default 60).
+- **T-0257 — documentation.** `docs/tech-design/reference/standalone-venue.md`: how to start, configure and stop a single-process venue. It records that `market.risk.max-net-long-position`, `max-daily-qty` and `max-order-notional` must be positive (the venue does not start otherwise) and that a venue needs a feature catalog (none is enabled by default).
+
+### Tasks
+
+- T-0257: a single-process venue for an outside caller: HOWTO, readiness file, market data served from logon
+
 ## 1.0.3 — 2026-10-14
 
 Commit `bfe0f56`. Full system suite: Tests run: 572, Failures: 0, Errors: 0, Skipped: 8.
