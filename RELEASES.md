@@ -3,6 +3,23 @@
 Each release is installed in the local Maven repository as `1.0.N` and tagged `v1.0.N`.
 See docs/tech-design/reference/build-and-test.md, "Releases".
 
+## 1.0.3 — 2026-10-14
+
+Commit `bfe0f56`. Full system suite: Tests run: 572, Failures: 0, Errors: 0, Skipped: 8.
+
+Install coordinates: `com.soliscode:<module>:1.0.3`; the venue's executable jar is
+`com.soliscode:market-app:1.0.3:jar:boot`.
+
+### Caller-visible changes
+
+- **T-0258 — instrument units.** Nothing about prices changed; what changed is that they are documented: every price-valued setting (`tick-size`, `min-price`, `max-price`, the notional and exposure limits) is in the venue's internal unit, the wire price × 10,000. See `docs/tech-design/reference/instrument-configuration.md` for a worked example and sizing.
+- **T-0258 — start-up log.** The venue logs one INFO line per configured instrument with its tick and price bounds in wire terms.
+- **T-0258 — instrument ids of 1,024 or more.** The closing auction (and the restore of a snapshot) of an instrument with such an id no longer crashes the matching thread.
+
+### Tasks
+
+- T-0258: the units of every price-valued setting, a start-up log in wire terms, and sizing for 100 instruments
+
 ## 1.0.2 — 2026-10-14
 
 Commit `28b8a66`. Full system suite: Tests run: 572, Failures: 0, Errors: 0, Skipped: 8.
