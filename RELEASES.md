@@ -3,6 +3,21 @@
 Each release is installed in the local Maven repository as `1.0.N` and tagged `v1.0.N`.
 See docs/tech-design/reference/build-and-test.md, "Releases".
 
+## 1.0.5 — 2026-10-14
+
+Commit `e855340`. Full system suite: Tests run: 574, Failures: 0, Errors: 0, Skipped: 8.
+
+Install coordinates: `com.soliscode:<module>:1.0.5`; the venue's executable jar is
+`com.soliscode:market-app:1.0.5:jar:boot`.
+
+### Caller-visible changes
+
+- **T-0256 — continuous trading mode.** New `market.trading-schedule.mode` (`DAILY`, the default, or `CONTINUOUS`) and `market.instruments[*].schedule-mode` (overrides it per instrument); any other value stops the venue at start-up naming the key. A continuous instrument is `CONTINUOUS` from start whatever the time and the calendar (an operator's halt stays), has no auctions and no close, takes no part in the scheduled or start-up end of day, and its good-till-date orders expire at their own time only. A venue with a continuous instrument opens the market at start (no `publish-market-open-on-start` needed). A venue whose instruments are all continuous has an end of day only when an operator runs one (`POST /admin/end-of-day`), for the venue-zone calendar date unless another is named; Day orders live until then. Venues that do not set the mode are unchanged.
+
+### Tasks
+
+- T-0256: continuous trading mode, for the venue or one instrument
+
 ## 1.0.4 — 2026-10-14
 
 Commit `0605eeb`. Full system suite: Tests run: 573, Failures: 0, Errors: 0, Skipped: 8.
