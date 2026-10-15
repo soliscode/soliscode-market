@@ -724,6 +724,82 @@ class PersistenceRestartSystemTest {
         }
     }
 
+    /// T-0254 — a venue that stopped after a day's trading, before its end of day, and started
+    /// again three trading days later catches up every missed day, oldest first, each with its
+    /// own settlement file: Monday's has Monday's AAPL trade (`EOD_BATCH`, T+2), Tuesday's the
+    /// MSFT trade of Monday (`CONTINUOUS`, T+1, maturing on Tuesday), Wednesday's nothing.
+    @Test
+    void aVenueStartedDaysLater_catchesUpEachMissedDay_inOrder_eachWithItsOwnFile() throws Exception {
+        Path dir = Files.createTempDirectory("rc-catch-up-");
+        Path settlementDir = dir.resolve("settlement");
+        LocalDate friday = LocalDate.of(2026, 1, 2);
+        LocalDate monday = LocalDate.of(2026, 1, 5);
+        LocalDate tuesday = LocalDate.of(2026, 1, 6);
+        LocalDate wednesday = LocalDate.of(2026, 1, 7);
+        List<String> settings = new ArrayList<>(List.of("--market.eod.output-dir=" + settlementDir));
+        String[][] instruments = {{"AAPL", "2", "EOD_BATCH"}, {"MSFT", "1", "CONTINUOUS"}};
+        for (int i = 0; i < instruments.length; i++) {
+            String p = "--market.instruments[" + i + "].";
+            settings.addAll(List.of(p + "id=" + (i + 1), p + "symbol=" + instruments[i][0], p + "tick-size=10000",
+                    p + "min-price=1", p + "max-price=10000000", p + "min-qty=1", p + "max-qty=10000000",
+                    p + "lot-size=1", p + "shard=0", p + "eod.settlement-lag-days=" + instruments[i][1],
+                    p + "eod.settlement-mode=" + instruments[i][2]));
+        }
+
+        // Monday, mid-session: Friday is on record; Monday trades; the venue stops.
+        int oePort1 = SharedPortAllocator.allocate();
+        List<String> first = new ArrayList<>(settings);
+        first.add("--market.clock.start=2026-01-05T12:00:00Z");
+        first.add("--market.clock.anchor=" + Instant.ofEpochMilli(System.currentTimeMillis()));
+        ConfigurableApplicationContext ctx1 = startContext(oePort1, SharedPortAllocator.allocate(),
+                dir + "/commands", dir + "/events", dir + "/snapshots", first.toArray(new String[0]));
+        ArtioFixTestClient client = null;
+        try {
+            registerSettlementAccounts(ctx1);
+            ctx1.getBean(MarketStateManager.class).open();
+            // Started mid-session with no record, the venue starts from Friday (T-0238).
+            Assertions.assertThat(ctx1.getBean(EndOfDayRun.class).timedTask().name())
+                    .endsWith("last-completed-" + friday);
+            client = startClient(ctx1, oePort1, ctx1.getBean(MediaDriver.class));
+            trade(client, "AAPL", "10", "RC_ALPHA", "RC_BETA");
+            trade(client, "MSFT", "20", "RC_ALPHA", "RC_BETA");
+        } finally {
+            if (client != null) {
+                client.stop();
+            }
+            ctx1.close();
+        }
+        LockSupport.parkNanos(500_000_000L);
+
+        // Thursday, mid-session: Monday's, Tuesday's and Wednesday's ends of day were missed.
+        List<String> second = new ArrayList<>(settings);
+        second.add("--market.clock.start=2026-01-08T10:00:00Z");
+        second.add("--market.clock.anchor=" + Instant.ofEpochMilli(System.currentTimeMillis()));
+        ConfigurableApplicationContext ctx2 = startContext(SharedPortAllocator.allocate(),
+                SharedPortAllocator.allocate(), dir + "/commands", dir + "/events", dir + "/snapshots",
+                second.toArray(new String[0]));
+        try {
+            EndOfDayRun endOfDay = ctx2.getBean(EndOfDayRun.class);
+            long deadline = System.nanoTime() + TIMEOUT.toNanos();
+            while (endOfDay.tradingDaysBehind(Instant.parse("2026-01-08T10:00:00Z")) > 0) {
+                Assertions.assertThat(System.nanoTime()).as("the missed days are caught up").isLessThan(deadline);
+                LockSupport.parkNanos(50_000_000L);
+            }
+            Assertions.assertThat(rows(settlementDir, monday)).as("Monday's AAPL trade, on its own date")
+                    .containsExactly(
+                            "2026-01-05,4001,1,AAPL,10,0,10,10,1,2026-01-07",
+                            "2026-01-05,4002,1,AAPL,0,10,-10,10,1,2026-01-07");
+            Assertions.assertThat(rows(settlementDir, tuesday)).as("Monday's MSFT trade, maturing on Tuesday")
+                    .containsExactly(
+                            "2026-01-06,4001,2,MSFT,20,0,20,20,1,2026-01-06",
+                            "2026-01-06,4002,2,MSFT,0,20,-20,20,1,2026-01-06");
+            Assertions.assertThat(rows(settlementDir, wednesday)).as("nothing traded or matured").isEmpty();
+            Assertions.assertThat(endOfDay.timedTask().lastOutcome()).endsWith("; up to date");
+        } finally {
+            ctx2.close();
+        }
+    }
+
     private static List<String> rows(final Path settlementDir, final LocalDate date) throws IOException {
         List<String> lines = Files.readAllLines(settlementDir.resolve("settlement_" + date + "_0.csv"));
         return lines.subList(1, lines.size() - 1);

@@ -97,7 +97,7 @@ What does not hold:
    | Schedule boundaries (trading states) | Reconcile at start-up; Skip when the clock is moved | At start-up each instrument is put into the state its schedule and the calendar give for now (for example `CLOSED` after the post-close end, or on a non-trading day). An auction whose time has passed is not run late; entering a matching state over a crossed book is handled by ADR-039. A clock adjustment keeps today's behaviour: boundaries moved past are not fired. |
    | Good-till-date expiry at the order's own time | Catch up | As now: overdue orders are expired at recovery, before logons (F-009 Rule P-20). |
    | Good-till-date expiry at the close | Catch up | If the instrument is found past its close at start-up, the close expiry runs then. |
-   | End of day (Day-order cancel, cut, settlement, reset) | Catch up, once per business date | If the last completed business date is earlier than the latest trading day whose end-of-day time has passed, it is run at start-up. Guarded by the business date, so a restart on the same day does not run it again. |
+   | End of day (Day-order cancel, cut, settlement, reset) | Catch up, once per business date | If the last completed business date is earlier than the latest trading day whose end-of-day time has passed, every trading day in between is run at start-up (and by the schedule's trigger), oldest first, each with its own cut and settlement file; the first takes the events since the last cut (T-0254). Guarded by the business date, so a restart on the same day does not run it again. Its timed task says whether it is behind. |
    | Auction uncross deadline and freeze windows | Skip | They belong to an auction call; a call that was not opened has no deadline. |
    | Settlement scan and other polls | Catch up | A poll does its work whenever it next wakes. |
    | RFQ quote windows and quote expiry | Unchanged | Not in the scope of this ADR. |
@@ -219,6 +219,7 @@ What does not hold:
 | #242 | Misfire policies: start-up reconciliation of trading states, catch-up of the close expiry, the close expiry driven from the session layer, and visibility of every timed task |
 | #238 | End of day: the idempotent command, the schedule trigger and the operator trigger |
 | #256 | Continuous trading mode: an instrument, or a venue, with no schedule and no scheduled tasks |
+| #254 | End of day: every missed trading day caught up, in order |
 
 ## Related
 

@@ -47,6 +47,8 @@ class EndOfDayRunTest {
     private static final LocalDate FRIDAY = LocalDate.of(2026, 1, 2);
     private static final LocalDate MONDAY = LocalDate.of(2026, 1, 5);
     private static final LocalDate TUESDAY = LocalDate.of(2026, 1, 6);
+    private static final LocalDate WEDNESDAY = LocalDate.of(2026, 1, 7);
+    private static final LocalDate THURSDAY = LocalDate.of(2026, 1, 8);
     private static final Schedule FUTURES_SCHEDULE = new Schedule(
             LocalTime.of(8, 0), LocalTime.of(8, 5), LocalTime.of(16, 45), LocalTime.of(17, 0),
             LocalTime.of(17, 10), List.of());
@@ -281,6 +283,68 @@ class EndOfDayRunTest {
                 .containsExactly(CommandType.CANCEL_ALL_DAY.wireValue());
     }
 
+    /// T-0254: every trading day the ledger is behind on is run, oldest first, each on its own.
+    @Test
+    void atStartUp_severalMissedDays_areRunInOrder_eachOnItsOwn() {
+        ledger.markCompleted(FRIDAY);
+        // Thursday 10:00: Monday's, Tuesday's and Wednesday's ends of day were missed.
+        now.set(instant(THURSDAY, 10, 0));
+        EndOfDayRun run = endOfDay(Trigger.SCHEDULE);
+        assertThat(run.tradingDaysBehind(now.get())).isEqualTo(3);
+        assertThat(run.timedTask().lastOutcome())
+                .isEqualTo(TimedTaskStatus.NOT_YET + "; behind: 3 trading day(s) not run");
+
+        Result last = run.catchUp();
+
+        assertThat(last).isNotNull();
+        assertThat(last.businessDate()).isEqualTo(WEDNESDAY);
+        assertThat(settled).containsExactly(MONDAY, TUESDAY, WEDNESDAY);
+        assertThat(ledger.lastCompleted()).isEqualTo(WEDNESDAY);
+        assertThat(run.tradingDaysBehind(now.get())).isZero();
+        assertThat(run.timedTask().lastOutcome()).endsWith("; up to date");
+    }
+
+    /// T-0254: a day that fails stops the catch-up; the days after it wait for the next trigger.
+    @Test
+    void aFailingDay_stopsTheCatchUp_andTheNextTriggerResumesThere() {
+        ledger.markCompleted(FRIDAY);
+        now.set(instant(THURSDAY, 10, 0));
+        boolean[] failTuesday = {true};
+        EndOfDayRun run = new EndOfDayRun(transport, volumes, List.of(EQUITY, FUTURES), sessions(), clock(), ledger,
+                date -> {
+                    if (failTuesday[0] && date.equals(TUESDAY)) {
+                        throw new IllegalStateException("disk full");
+                    }
+                    settled.add(date);
+                }, Trigger.SCHEDULE);
+        endOfDay = run;
+
+        List<Result> first = run.catchUpTo(WEDNESDAY, "start-up", "test");
+
+        assertThat(first).extracting(Result::outcome).containsExactly(Outcome.COMPLETED, Outcome.FAILED);
+        assertThat(ledger.lastCompleted()).isEqualTo(MONDAY);
+        failTuesday[0] = false;
+        assertThat(run.catchUpTo(WEDNESDAY, "start-up", "again")).extracting(Result::businessDate)
+                .containsExactly(TUESDAY, WEDNESDAY);
+        assertThat(settled).containsExactly(MONDAY, TUESDAY, WEDNESDAY);
+    }
+
+    /// T-0254: the schedule's trigger runs a day missed while the venue ran before the day that
+    /// just ended.
+    @Test
+    void theSchedulesTrigger_catchesUpADayMissedWhileTheVenueRan() {
+        ledger.markCompleted(FRIDAY);
+        // Tuesday 18:00: Monday's end of day did not run; Tuesday's day has just ended.
+        now.set(instant(TUESDAY, 18, 0));
+        EndOfDayRun run = endOfDay(Trigger.SCHEDULE);
+
+        run.onInstrumentClosed(EQUITY);
+        run.onInstrumentClosed(FUTURES);
+        awaitCompleted(TUESDAY);
+
+        assertThat(settled).containsExactly(MONDAY, TUESDAY);
+    }
+
     @Test
     void atStartUp_withTheLastDayCompleted_nothingIsRun() {
         ledger.markCompleted(MONDAY);
@@ -395,6 +459,14 @@ class EndOfDayRunTest {
         long deadline = System.nanoTime() + 5_000_000_000L;
         while (run.lastResult() == null) {
             assertThat(System.nanoTime()).as("the scheduled run finishes").isLessThan(deadline);
+            LockSupport.parkNanos(5_000_000L);
+        }
+    }
+
+    private void awaitCompleted(final LocalDate date) {
+        long deadline = System.nanoTime() + 5_000_000_000L;
+        while (!date.equals(ledger.lastCompleted())) {
+            assertThat(System.nanoTime()).as("the end of day of %s completes", date).isLessThan(deadline);
             LockSupport.parkNanos(5_000_000L);
         }
     }

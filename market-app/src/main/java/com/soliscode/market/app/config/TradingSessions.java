@@ -192,6 +192,14 @@ public final class TradingSessions {
         return date.atTime(scheduleOn(instrumentId, date).postCloseEndTime()).atZone(zone).toInstant();
     }
 
+    /// Whether `date` is a trading day of the venue's calendar (T-0254).
+    ///
+    /// @param date a date in the venue's time zone
+    /// @return `true` if the venue trades that day
+    public boolean isTradingDay(final LocalDate date) {
+        return calendar.get().isTradingDay(date);
+    }
+
     /// The venue's time zone.
     ///
     /// @return the zone

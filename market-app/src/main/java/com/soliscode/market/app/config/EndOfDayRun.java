@@ -2,6 +2,7 @@ package com.soliscode.market.app.config;
 
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -46,7 +47,15 @@ import com.soliscode.market.transport.inprocess.MutableMatchingCommand;
 ///     trading day has ended, the run for that date is started. Off with trigger `MANUAL`.
 ///   - *An operator* ([#run]), at any time, for any date.
 ///   - *Start-up* ([#catchUp]): if the ledger's date is earlier than the latest trading day that
-///     has ended, the run for that day is started.
+///     has ended, every trading day after the ledger's date up to that one is run, oldest first
+///     (T-0254).
+///
+/// **Catching up** (T-0254, ADR-040 "Catch up"). The schedule's trigger and start-up run every
+/// trading day the ledger is behind, in date order, each with its own cut and settlement file,
+/// and stop at the first that fails (the next trigger resumes there). The events after the last
+/// cut are the first missed day's: right when the venue was down on the days after it. The
+/// matching events carry no date, so a venue that traded through several days without an end
+/// of day has that backlog settled on the first of them.
 ///
 /// **Continuous trading** (T-0256): an instrument that trades continuously has no trading day
 /// that ends, so it plays no part in the schedule's and the start-up triggers, which wait on the
@@ -261,7 +270,56 @@ public final class EndOfDayRun {
         if (ledger.isCompleted(due)) {
             return null;
         }
-        return run(due, "start-up", "end of day for " + due + " was missed");
+        List<Result> results = catchUpTo(due, "start-up", "end of day was missed");
+        return results.isEmpty() ? null : results.get(results.size() - 1);
+    }
+
+    /// T-0254 — runs every trading day after the last completed one up to `upTo`, oldest first,
+    /// and stops at the first that fails. With no completed day on record, runs `upTo` only.
+    ///
+    /// @param upTo the last business date to run
+    /// @param principal who started it
+    /// @param reason why
+    /// @return what each run did, in date order
+    public synchronized List<Result> catchUpTo(final LocalDate upTo, final String principal, final String reason) {
+        List<Result> results = new ArrayList<>();
+        LocalDate last = ledger.lastCompleted();
+        if (last == null) {
+            results.add(run(upTo, principal, reason));
+            return results;
+        }
+        for (LocalDate date = last.plusDays(1); !date.isAfter(upTo); date = date.plusDays(1)) {
+            if (!sessions.isTradingDay(date)) {
+                continue;
+            }
+            String why = date.equals(upTo) ? reason : reason + " (catching up to " + upTo + ")";
+            Result result = run(date, principal, why);
+            results.add(result);
+            if (result.outcome() == Outcome.FAILED) {
+                log.warn("END_OF_DAY: catching up stopped at {}: {}", date, result.detail());
+                break;
+            }
+        }
+        return results;
+    }
+
+    /// T-0254 — the trading days that have ended and have no end of day yet.
+    ///
+    /// @param at the moment
+    /// @return how many; 0 when up to date or with no completed day on record
+    public int tradingDaysBehind(final Instant at) {
+        LocalDate last = ledger.lastCompleted();
+        LocalDate ended = lastDayEnded(at);
+        if (last == null || ended == null) {
+            return 0;
+        }
+        int behind = 0;
+        for (LocalDate date = last.plusDays(1); !date.isAfter(ended); date = date.plusDays(1)) {
+            if (sessions.isTradingDay(date)) {
+                behind++;
+            }
+        }
+        return behind;
     }
 
     /// The latest trading day that has ended for every instrument that follows the daily
@@ -314,11 +372,18 @@ public final class EndOfDayRun {
     public TimedTaskStatus timedTask() {
         Result last = lastResult;
         LocalDate completed = ledger.lastCompleted();
+        // T-0254: whether it is behind, and by how much.
+        int behind = tradingDaysBehind(venueClock.instant());
+        String state = behind == 0 ? "up to date" : "behind: " + behind + " trading day(s) not run";
         return new TimedTaskStatus(
                 "end-of-day/run/" + trigger + "/last-completed-" + (completed == null ? "none" : completed),
                 null, lastRunAt,
-                last == null ? TimedTaskStatus.NOT_YET
-                        : last.outcome() + " for " + last.businessDate() + ": " + last.detail());
+                last == null && behind == 0 ? TimedTaskStatus.NOT_YET : lastOutcome(last) + "; " + state);
+    }
+
+    private static String lastOutcome(final @Nullable Result last) {
+        return last == null ? TimedTaskStatus.NOT_YET
+                : last.outcome() + " for " + last.businessDate() + ": " + last.detail();
     }
 
     /// Forgets every completed end of day and every close seen. For the test reset between
@@ -355,7 +420,8 @@ public final class EndOfDayRun {
         }
         runOn.execute(() -> {
             try {
-                run(businessDate, principal, reason);
+                // T-0254: and any day before it the ledger is behind on.
+                catchUpTo(businessDate, principal, reason);
             } catch (RuntimeException e) {
                 log.error("END_OF_DAY: businessDate={}: failed", businessDate, e);
             }
