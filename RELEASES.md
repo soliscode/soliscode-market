@@ -3,6 +3,21 @@
 Each release is installed in the local Maven repository as `1.0.N` and tagged `v1.0.N`.
 See docs/tech-design/reference/build-and-test.md, "Releases".
 
+## 1.0.7 — 2026-10-15
+
+Commit `0a2e9a72`. Full system suite: Tests run: 577, Failures: 0, Errors: 0, Skipped: 8.
+
+Install coordinates: `com.soliscode:<module>:1.0.7`; the venue's executable jar is
+`com.soliscode:market-app:1.0.7:jar:boot`.
+
+### Caller-visible changes
+
+- **T-0262 — working files.** New `market.work-dir`: every Artio and Aeron working file of the venue (the media driver's Aeron directory, each FIX engine's log directory and monitoring file, each FIX library's monitoring file) goes under it, and the venue removes them when it stops, and the directory too if it created it. Without it the files go in the temporary folder as before. The venue's FIX libraries no longer leave a `fix-library-<id>` directory (4 MB) in the temporary folder for every start. A venue killed from outside cannot remove its files: delete the work dir before starting it again. See `docs/tech-design/reference/standalone-venue.md`.
+
+### Tasks
+
+- T-0262: the venue's Artio and Aeron working files under one removable directory; tests leave nothing in the temporary folder
+
 ## 1.0.6 — 2026-10-14
 
 Commit `7253a43`. Full system suite: Tests run: 576, Failures: 0, Errors: 0, Skipped: 8.
