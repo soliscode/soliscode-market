@@ -204,7 +204,21 @@ public record InstrumentsProperties(
         /// Per-instrument settlement settings (Feature 029).
         ///
         /// @param settlementLagDays business days from trade date to settlement date; null = 2
-        public record EodInstrument(@Nullable Integer settlementLagDays) {
+        /// @param settlementMode T-0253: `EOD_BATCH` or `CONTINUOUS`; null = the venue's
+        ///        `market.eod.settlement-mode`
+        public record EodInstrument(@Nullable Integer settlementLagDays, @Nullable String settlementMode) {
+
+            /// Canonical constructor — `@ConstructorBinding` is required because the record has
+            /// a convenience constructor (see `PropertiesBindingTest`).
+            @ConstructorBinding
+            public EodInstrument { }
+
+            /// Pre-T-0253 convenience constructor (no settlement mode).
+            ///
+            /// @param settlementLagDaysArg business days from trade date to settlement date
+            public EodInstrument(final @Nullable Integer settlementLagDaysArg) {
+                this(settlementLagDaysArg, null);
+            }
         }
 
         /// Returns the resolved per-instrument schedule, falling back

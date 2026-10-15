@@ -1,5 +1,6 @@
 package com.soliscode.market.systemtest;
 
+import java.io.IOException;
 import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -34,7 +35,6 @@ import com.soliscode.market.app.config.EndOfDayRun;
 import com.soliscode.market.app.config.TimedTaskStatus;
 import com.soliscode.market.app.config.TimedTasks;
 import com.soliscode.market.app.config.TradingScheduler;
-import com.soliscode.market.eod.ContinuousSettlementJob;
 import com.soliscode.market.eod.EodController;
 import com.soliscode.market.session.GtdExpiryMonitor;
 import com.soliscode.market.session.MarketStateManager;
@@ -458,8 +458,7 @@ class PersistenceRestartSystemTest {
                     .as("armed for Tuesday's open").isEqualTo(Instant.parse("2026-01-06T09:30:00Z"));
             Assertions.assertThat(tasks.get("gtd-expiry/monitor/1-registered").nextFiring())
                     .as("next week's order, at the end of its date").isEqualTo(Instant.parse("2026-01-13T00:00:00Z"));
-            Assertions.assertThat(tasks).containsKeys("poll/settlement/continuous-scan",
-                    "poll/end-of-day/admin-cut-check");
+            Assertions.assertThat(tasks).containsKeys("poll/end-of-day/admin-cut-check");
         } finally {
             ctx2.close();
         }
@@ -657,59 +656,77 @@ class PersistenceRestartSystemTest {
         }
     }
 
-    /// T-0246 (Feature 029 Rule EOD-12, AC-EOD-18) — continuous settlement matures a fill on its
-    /// settlement date, and a settlement date that falls on a day the venue is closed moves to
-    /// the next trading day.
-    ///
-    /// Monday's trade settles T+2. Wednesday 2026-01-07 is a closed date of this venue's
-    /// calendar, so it matures on Thursday: Wednesday's file has no record of it, Thursday's
-    /// has. It reads the same event log as the end-of-day settlement.
+    /// T-0253 (Feature 029 Rules EOD-5, EOD-12, EOD-13, AC-EOD-19) — a venue with one instrument
+    /// of each settlement mode reports each fill once: AAPL is `EOD_BATCH`, T+2, in the file of the
+    /// date it traded; MSFT is `CONTINUOUS`, T+1, in the file of the date it matures. Wednesday
+    /// 2026-01-07 is a closed date of this venue's calendar, so a fill maturing then matures on
+    /// Thursday.
     @Test
-    void continuousSettlement_maturesAFillOnItsSettlementDate_pastADayTheVenueIsClosed() throws Exception {
-        Path dir = Files.createTempDirectory("rc-continuous-");
+    void mixedSettlementModes_eachFillIsSettledOnce_inItsModesFile() throws Exception {
+        Path dir = Files.createTempDirectory("rc-settlement-modes-");
         Path settlementDir = dir.resolve("settlement");
         LocalDate monday = LocalDate.of(2026, 1, 5);
+        LocalDate tuesday = LocalDate.of(2026, 1, 6);
+        LocalDate thursday = LocalDate.of(2026, 1, 8);
 
         int oePort = SharedPortAllocator.allocate();
+        List<String> args = new ArrayList<>(List.of(
+                "--market.eod.output-dir=" + settlementDir,
+                "--market.trading-calendar.closed-dates=2026-01-07"));
+        String[][] instruments = {{"AAPL", "2", "EOD_BATCH"}, {"MSFT", "1", "CONTINUOUS"}};
+        for (int i = 0; i < instruments.length; i++) {
+            String p = "--market.instruments[" + i + "].";
+            args.addAll(List.of(p + "id=" + (i + 1), p + "symbol=" + instruments[i][0], p + "tick-size=10000",
+                    p + "min-price=1", p + "max-price=10000000", p + "min-qty=1", p + "max-qty=10000000",
+                    p + "lot-size=1", p + "shard=0", p + "eod.settlement-lag-days=" + instruments[i][1],
+                    p + "eod.settlement-mode=" + instruments[i][2]));
+        }
         ConfigurableApplicationContext ctx = startContext(
                 oePort, SharedPortAllocator.allocate(), dir + "/commands", dir + "/events", dir + "/snapshots",
-                "--market.eod.output-dir=" + settlementDir,
-                "--market.eod.continuous-settlement-enabled=true",
-                // The test runs the scan itself, for the days it asks about.
-                "--market.eod.continuous-settlement-interval-ms=3600000",
-                "--market.trading-calendar.closed-dates=2026-01-07");
+                args.toArray(new String[0]));
         ArtioFixTestClient client = null;
         try {
             registerSettlementAccounts(ctx);
             ctx.getBean(MarketStateManager.class).open();
             client = startClient(ctx, oePort, ctx.getBean(MediaDriver.class));
-            trade(client, "10", "RC_ALPHA", "RC_BETA");
-            Assertions.assertThat(ctx.getBean(EndOfDayRun.class).run(monday, "test-operator", "Monday's close")
-                    .outcome()).isEqualTo(EndOfDayRun.Outcome.COMPLETED);
+            EndOfDayRun endOfDay = ctx.getBean(EndOfDayRun.class);
 
-            ContinuousSettlementJob job = ctx.getBean(ContinuousSettlementJob.class);
-            for (int day = 5; day <= 8; day++) {
-                job.run(LocalDate.of(2026, 1, day));
-            }
+            trade(client, "AAPL", "10", "RC_ALPHA", "RC_BETA");
+            trade(client, "MSFT", "20", "RC_ALPHA", "RC_BETA");
+            Assertions.assertThat(endOfDay.run(monday, "test-operator", "Monday").outcome())
+                    .isEqualTo(EndOfDayRun.Outcome.COMPLETED);
+            trade(client, "AAPL", "3", "RC_ALPHA", "RC_BETA");
+            trade(client, "MSFT", "4", "RC_ALPHA", "RC_BETA");
+            Assertions.assertThat(endOfDay.run(tuesday, "test-operator", "Tuesday").outcome())
+                    .isEqualTo(EndOfDayRun.Outcome.COMPLETED);
+            Assertions.assertThat(endOfDay.run(thursday, "test-operator", "Thursday").outcome())
+                    .isEqualTo(EndOfDayRun.Outcome.COMPLETED);
 
-            for (int day = 5; day <= 7; day++) {
-                Assertions.assertThat(Files.readAllLines(
-                        settlementDir.resolve("continuous-settlement-2026-01-0" + day + ".csv")))
-                        .as("nothing matures on 2026-01-0" + day)
-                        .containsExactly(Files.readAllLines(settlementDir.resolve(
-                                "continuous-settlement-2026-01-0" + day + ".csv")).get(0),
-                                "TRAILER,RecordCount=0,ControlSum=0");
-            }
-            List<String> thursday = Files.readAllLines(settlementDir.resolve("continuous-settlement-2026-01-08.csv"));
-            Assertions.assertThat(thursday.subList(1, thursday.size() - 1)).containsExactly(
-                    "2026-01-08,4001,1,AAPL,10,0,10,10,1,2026-01-08",
-                    "2026-01-08,4002,1,AAPL,0,10,-10,10,1,2026-01-08");
+            Assertions.assertThat(rows(settlementDir, monday)).as("AAPL's Monday trade; MSFT's matures Tuesday")
+                    .containsExactly(
+                            "2026-01-05,4001,1,AAPL,10,0,10,10,1,2026-01-08",
+                            "2026-01-05,4002,1,AAPL,0,10,-10,10,1,2026-01-08");
+            Assertions.assertThat(rows(settlementDir, tuesday))
+                    .as("AAPL's Tuesday trade, and MSFT's Monday trade, which matures today").containsExactly(
+                            "2026-01-06,4001,1,AAPL,3,0,3,3,1,2026-01-09",
+                            "2026-01-06,4001,2,MSFT,20,0,20,20,1,2026-01-06",
+                            "2026-01-06,4002,1,AAPL,0,3,-3,3,1,2026-01-09",
+                            "2026-01-06,4002,2,MSFT,0,20,-20,20,1,2026-01-06");
+            Assertions.assertThat(rows(settlementDir, thursday))
+                    .as("MSFT's Tuesday trade, which matures on Thursday, Wednesday being closed").containsExactly(
+                            "2026-01-08,4001,2,MSFT,4,0,4,4,1,2026-01-08",
+                            "2026-01-08,4002,2,MSFT,0,4,-4,4,1,2026-01-08");
         } finally {
             if (client != null) {
                 client.stop();
             }
             ctx.close();
         }
+    }
+
+    private static List<String> rows(final Path settlementDir, final LocalDate date) throws IOException {
+        List<String> lines = Files.readAllLines(settlementDir.resolve("settlement_" + date + "_0.csv"));
+        return lines.subList(1, lines.size() - 1);
     }
 
     /// T-0236 (F-004 Rule T-4) — `market.pre-trade.max-gtd-days` limits how far ahead a
@@ -787,12 +804,18 @@ class PersistenceRestartSystemTest {
     /// A trade of `quantity` AAPL at 1: the buyer's order rests and the seller's crosses it.
     private static void trade(final ArtioFixTestClient client, final String quantity, final String buyer,
             final String seller) {
+        trade(client, "AAPL", quantity, buyer, seller);
+    }
+
+    /// A trade of `quantity` of `symbol` at 1.
+    private static void trade(final ArtioFixTestClient client, final String symbol, final String quantity,
+            final String buyer, final String seller) {
         String buyId = UUID.randomUUID().toString().substring(0, 8);
         String sellId = UUID.randomUUID().toString().substring(0, 8);
-        client.send(ArtioNewOrderSingleBuilder.create().clOrdId(buyId).symbol("AAPL").side('1').orderType('2')
+        client.send(ArtioNewOrderSingleBuilder.create().clOrdId(buyId).symbol(symbol).side('1').orderType('2')
                 .quantity(quantity).price("1").account(buyer).build(), buyId);
         client.awaitExecReport(buyId, TIMEOUT);
-        client.send(ArtioNewOrderSingleBuilder.create().clOrdId(sellId).symbol("AAPL").side('2').orderType('2')
+        client.send(ArtioNewOrderSingleBuilder.create().clOrdId(sellId).symbol(symbol).side('2').orderType('2')
                 .quantity(quantity).price("1").account(seller).build(), sellId);
         client.awaitExecReportWithType(sellId, 'F', TIMEOUT);
     }

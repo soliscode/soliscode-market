@@ -42,6 +42,8 @@ market:
       shard: 0
       eod:
         settlement-lag-days: 1
+        # T-0253 — a per-instrument settlement mode beside the lag.
+        settlement-mode: CONTINUOUS
     - id: 3
       symbol: NOLAG
       tick-size: 1

@@ -139,6 +139,7 @@ class MarketConfigValidatorTest {
         private QuiescenceProperties quiescence = new QuiescenceProperties(0, 0, 0);
         private InstrumentGroupsProperties instrumentGroups =
                 new InstrumentGroupsProperties(null, null, null);
+        private org.springframework.core.env.@Nullable Environment environment;
 
         /// Switches the fixture to a valid Topology B shape (socket
         /// transport, etcd lease, persistence enabled, quiescence set).
@@ -160,8 +161,15 @@ class MarketConfigValidatorTest {
                     instrumentGroups,
                     new com.soliscode.market.refdata.InMemorySystemConfigService(),
                     MarketFeatureSet.empty(), new FeatureSetValidator(),
-                    /* environment */ null);
+                    environment);
         }
+    }
+
+    private static org.springframework.core.env.Environment environment(final String key, final String value) {
+        org.springframework.core.env.StandardEnvironment env = new org.springframework.core.env.StandardEnvironment();
+        env.getPropertySources().addFirst(new org.springframework.core.env.MapPropertySource("test",
+                java.util.Map.of(key, value)));
+        return env;
     }
 
     private void assertValidates(final Cfg cfg) {
@@ -178,6 +186,33 @@ class MarketConfigValidatorTest {
     /// -------------------------------------------------------------------------
     /// Tests
     /// -------------------------------------------------------------------------
+
+    /// T-0253: an unknown settlement mode stops the venue, naming its key, whether or not
+    /// settlement is configured.
+    @Test
+    void anUnknownSettlementMode_isRefused_namingTheKey() {
+        Cfg venue = new Cfg();
+        venue.environment = environment("market.eod.settlement-mode", "WEEKLY");
+        assertFails(venue, "market.eod.settlement-mode: 'WEEKLY' is not EOD_BATCH or CONTINUOUS");
+
+        Cfg instrument = new Cfg();
+        instrument.instruments = new InstrumentsProperties(java.util.List.of(new InstrumentsProperties.InstrumentConfig(
+                1, "AAPL", 1, null, null, null, null, null, null, null, 0, null, null, null, null,
+                new InstrumentsProperties.InstrumentConfig.EodInstrument(2, "ROLLING"))));
+        assertFails(instrument, "market.instruments[AAPL].eod.settlement-mode: 'ROLLING'");
+    }
+
+    /// T-0253: the continuous settlement scan's keys are retired; setting one stops the venue.
+    @Test
+    void theRetiredContinuousSettlementKeys_areRefused() {
+        Cfg cfg = new Cfg();
+        cfg.environment = environment("market.eod.continuous-settlement-enabled", "true");
+        assertFails(cfg, "market.eod.continuous-settlement-enabled was retired by T-0253");
+
+        Cfg modes = new Cfg();
+        modes.environment = environment("market.eod.settlement-mode", "continuous");
+        assertValidates(modes);
+    }
 
     @Test
     void should_pass_when_topologyA_withInProcessTransport() {

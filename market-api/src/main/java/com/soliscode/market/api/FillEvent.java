@@ -1,7 +1,7 @@
 package com.soliscode.market.api;
 
-/// Typed fill event surfaced by EodEventSource. Used by EodProcessor and
-/// ContinuousSettlementJob to accumulate settlement positions. Feature 029.
+/// Typed fill event surfaced by EodEventSource. Used by EodProcessor to accumulate settlement
+/// positions. Feature 029.
 ///
 /// @param seqNo sequence number of this fill event
 /// @param orderId order ID that generated the fill

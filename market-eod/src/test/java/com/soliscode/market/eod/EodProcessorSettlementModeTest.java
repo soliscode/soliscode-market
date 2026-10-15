@@ -1,0 +1,145 @@
+package com.soliscode.market.eod;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import com.soliscode.market.api.BustEvent;
+import com.soliscode.market.api.EodEventSource;
+import com.soliscode.market.api.FillEvent;
+import com.soliscode.market.api.TradingCalendar;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/// T-0253 (Rules EOD-5, EOD-12, EOD-13) — an `EOD_BATCH` instrument's fills are in the file of
+/// the date they traded, a `CONTINUOUS` instrument's in the file of the date they mature, and no
+/// fill is in two files or in none.
+///
+/// January 2025, Monday to Friday: Monday the 20th to Thursday the 23rd. AAPL is `EOD_BATCH`
+/// with a lag of 2; MSFT is `CONTINUOUS` with a lag of 1.
+@Tag("unit")
+class EodProcessorSettlementModeTest {
+
+    private static final LocalDate MONDAY = LocalDate.of(2025, 1, 20);
+    private static final LocalDate TUESDAY = LocalDate.of(2025, 1, 21);
+    private static final LocalDate WEDNESDAY = LocalDate.of(2025, 1, 22);
+    private static final LocalDate THURSDAY = LocalDate.of(2025, 1, 23);
+    private static final int AAPL = 1;
+    private static final int MSFT = 2;
+
+    private Path dir;
+    private PositionedEventSource source;
+    private EodProcessor processor;
+
+    @BeforeEach
+    void setUp(final @TempDir Path tempDir) {
+        dir = tempDir;
+        source = new PositionedEventSource();
+        TradingCalendar weekdays = date -> date.getDayOfWeek().getValue() <= 5;
+        processor = new EodProcessor(source, new FileEodWatermark(tempDir, 0), new SettlementPositionAccumulator(),
+                new CsvSettlementFormat(), tempDir, new EodMetrics(), new BusinessCalendar(weekdays),
+                instrumentId -> instrumentId == MSFT ? 1 : 2,
+                instrumentId -> Map.of(AAPL, "AAPL", MSFT, "MSFT").getOrDefault(instrumentId, ""), 0,
+                Set.of(MSFT));
+    }
+
+    @Test
+    void eachFill_isInTheFileOfItsInstrumentsMode_once() throws IOException {
+        // Monday: one of each.
+        source.add(fill(1, 7, AAPL, 100));
+        source.add(fill(2, 7, MSFT, 10));
+        processor.run(0L, MONDAY);
+        // Tuesday: one of each again.
+        source.add(fill(3, 7, AAPL, 200));
+        source.add(fill(4, 7, MSFT, 20));
+        processor.run(0L, TUESDAY);
+        // Wednesday: nothing traded.
+        processor.run(0L, WEDNESDAY);
+
+        assertThat(rows(MONDAY)).as("Monday's AAPL; MSFT's Monday fill matures on Tuesday")
+                .containsExactly("2025-01-20,7,1,AAPL,100,0,100,100,1,2025-01-22");
+        assertThat(rows(TUESDAY)).as("Tuesday's AAPL, and MSFT's fill that matures today, dated today")
+                .containsExactly(
+                        "2025-01-21,7,1,AAPL,200,0,200,200,1,2025-01-23",
+                        "2025-01-21,7,2,MSFT,10,0,10,10,1,2025-01-21");
+        assertThat(rows(WEDNESDAY)).as("MSFT's Tuesday fill").containsExactly(
+                "2025-01-22,7,2,MSFT,20,0,20,20,1,2025-01-22");
+    }
+
+    @Test
+    void aContinuousFillBustedBeforeItMatures_isNotSettled() throws IOException {
+        source.add(fill(1, 7, MSFT, 10));
+        source.add(fill(2, 7, MSFT, 5));
+        processor.run(0L, MONDAY);
+        source.add(new BustEvent(3, 1, 7, MSFT, 0, 10_000L, 10));
+        processor.run(0L, TUESDAY);
+
+        assertThat(rows(MONDAY)).isEmpty();
+        assertThat(rows(TUESDAY)).containsExactly("2025-01-21,7,2,MSFT,5,0,5,5,1,2025-01-21");
+    }
+
+    @Test
+    void aContinuousFillMaturingOnADateWithNoRun_isInTheNextFile() throws IOException {
+        source.add(fill(1, 7, MSFT, 10));
+        processor.run(0L, MONDAY);
+        // No run on Tuesday, when it matures; Wednesday's is the next.
+        processor.run(0L, WEDNESDAY);
+        processor.run(0L, THURSDAY);
+
+        assertThat(rows(WEDNESDAY)).containsExactly("2025-01-22,7,2,MSFT,10,0,10,10,1,2025-01-22");
+        assertThat(rows(THURSDAY)).as("not again").isEmpty();
+    }
+
+    private static FillEvent fill(final long seq, final int account, final int instrument, final long quantity) {
+        return new FillEvent(seq, 1000L + seq, account, instrument, 0, 10_000L, quantity, 0L);
+    }
+
+    private List<String> rows(final LocalDate date) throws IOException {
+        List<String> lines = Files.readAllLines(dir.resolve("settlement_" + date + "_0.csv"));
+        return lines.subList(1, lines.size() - 1);
+    }
+
+    /// A source whose event `n` (from 1) is at position `n`.
+    private static final class PositionedEventSource implements EodEventSource {
+        private final List<Object> events = new ArrayList<>();
+        private int position;
+
+        void add(final Object event) {
+            events.add(event);
+        }
+
+        @Override
+        public void seekTo(final long positionArg) {
+            position = (int) positionArg;
+        }
+
+        @Override
+        public boolean hasNext(final long maxSeqNo) {
+            return position < events.size() && position + 1 <= maxSeqNo;
+        }
+
+        @Override
+        public Object next() {
+            return events.get(position++);
+        }
+
+        @Override
+        public long currentPosition() {
+            return position;
+        }
+
+        @Override
+        public void close() {
+        }
+    }
+}

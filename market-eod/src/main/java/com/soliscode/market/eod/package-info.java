@@ -13,15 +13,14 @@
 ///       layer to quiesce, injects an `EOD_CUT` marker via `SequencerInjectionPort`,
 ///       runs `EodProcessor`, and signals completion.
 ///   - `EodProcessor` - Reads all fill, bust, and correction events between the previous
-///       watermark and the EOD cut marker. Delegates accumulation to
+///       watermark and the EOD cut marker, and the `CONTINUOUS` instruments' fills that mature
+///       that date (T-0253). Delegates accumulation to
 ///       `SettlementPositionAccumulator` and writes output via `SettlementFormat`.
-///   - `ContinuousSettlementJob` - Runs on a scheduled thread for rolling T+N settlement.
-///       Drains newly committed fill events, accumulates positions, and writes settlement records
-///       without waiting for a full EOD cut.
 ///   - `SettlementPositionAccumulator` - Aggregates net position, average cost, and
 ///       total notional per (participant, instrument) pair across all processed fills.
 ///   - `BusinessCalendar` - Determines settlement dates based on configured market
-///       holidays. Used by `ContinuousSettlementJob` to compute T+N delivery dates.
+///       holidays. Used by `EodProcessor` to compute T+N settlement dates, and the dates a `CONTINUOUS`
+///       instrument's fills mature on (T-0253).
 ///   - `EodWatermark` - Tracks the last event log position successfully processed by
 ///       EOD, enabling restart without reprocessing already-settled events.
 ///   - `SettlementFormat` - Strategy interface for writing settlement output.

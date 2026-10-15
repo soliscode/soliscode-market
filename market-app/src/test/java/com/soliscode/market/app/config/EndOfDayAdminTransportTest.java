@@ -113,15 +113,15 @@ class EndOfDayAdminTransportTest {
     @Test
     void theStateDirectory_isTheConfiguredOne_orBesideTheSnapshots_orNone() {
         assertThat(EndOfDayConfiguration.stateDirectory(
-                new EodProperties("/out", "17:00", "UTC", false, null, "/var/venue/eod"),
+                new EodProperties("/out", "17:00", "UTC", null, null, "/var/venue/eod"),
                 new PersistenceProperties(true, 60, "/p/commands", "/p/events", "/p/snapshots")))
                 .isEqualTo(Path.of("/var/venue/eod"));
         assertThat(EndOfDayConfiguration.stateDirectory(
-                new EodProperties("/out", "17:00", "UTC", false, null, null),
+                new EodProperties("/out", "17:00", "UTC", null, null, null),
                 new PersistenceProperties(true, 60, "/p/commands", "/p/events", "/p/snapshots")))
                 .as("not the settlement output directory").isEqualTo(Path.of("/p/end-of-day"));
         assertThat(EndOfDayConfiguration.stateDirectory(
-                new EodProperties("/out", "17:00", "UTC", false, null, null),
+                new EodProperties("/out", "17:00", "UTC", null, null, null),
                 new PersistenceProperties(false, 60, null, null, "/p/snapshots")))
                 .as("no persistence: in memory").isNull();
         assertThat(EndOfDayConfiguration.stateDirectory(null, null)).isNull();
@@ -130,12 +130,12 @@ class EndOfDayAdminTransportTest {
     @Test
     void theTrigger_isScheduleUnlessManualIsConfigured() {
         assertThat(EndOfDayConfiguration.trigger(null)).isEqualTo(EndOfDayRun.Trigger.SCHEDULE);
-        assertThat(EndOfDayConfiguration.trigger(new EodProperties("/out", "17:00", "UTC", false, null, null)))
+        assertThat(EndOfDayConfiguration.trigger(new EodProperties("/out", "17:00", "UTC", null, null, null)))
                 .isEqualTo(EndOfDayRun.Trigger.SCHEDULE);
-        assertThat(EndOfDayConfiguration.trigger(new EodProperties("/out", "17:00", "UTC", false, " manual ", null)))
+        assertThat(EndOfDayConfiguration.trigger(new EodProperties("/out", "17:00", "UTC", null, " manual ", null)))
                 .isEqualTo(EndOfDayRun.Trigger.MANUAL);
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> EndOfDayConfiguration.trigger(
-                new EodProperties("/out", "17:00", "UTC", false, "nightly", null)))
+                new EodProperties("/out", "17:00", "UTC", null, "nightly", null)))
                 .isInstanceOf(IllegalStateException.class).hasMessageContaining("market.eod.trigger")
                 .hasMessageContaining("nightly");
     }

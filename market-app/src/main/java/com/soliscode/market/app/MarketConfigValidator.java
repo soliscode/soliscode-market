@@ -53,6 +53,7 @@ import com.soliscode.market.app.config.QuiescenceProperties;
 import com.soliscode.market.app.config.RfqProperties;
 import com.soliscode.market.app.config.SessionStoreProperties;
 import com.soliscode.market.app.config.SessionsProperties;
+import com.soliscode.market.app.config.SettlementModes;
 import com.soliscode.market.app.config.TopologyProperties;
 import com.soliscode.market.app.config.TransportProperties;
 import com.soliscode.market.marketdata.FieldGroup;
@@ -201,6 +202,7 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
         validateTypedConfigKeys(errors);
         validateInstrumentGroups(errors);
         validateFeatureCatalog(errors);
+        validateSettlementModes(errors);
         detectLegacyAliasContradictions(errors);
 
         // Warning-only checks
@@ -218,6 +220,26 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
     /// -------------------------------------------------------------------------
     /// Validation methods
     /// -------------------------------------------------------------------------
+
+    /// T-0253: settlement modes are `EOD_BATCH` or `CONTINUOUS`, and the continuous settlement
+    /// scan's keys are retired. Checked whether or not settlement is configured.
+    private void validateSettlementModes(final List<String> errors) {
+        String venueMode = environment == null ? null : environment.getProperty("market.eod.settlement-mode");
+        try {
+            SettlementModes.continuousInstruments(venueMode, instrumentsProps);
+        } catch (IllegalStateException e) {
+            errors.add(e.getMessage());
+        }
+        if (environment != null) {
+            for (String key : SettlementModes.RETIRED_KEYS) {
+                if (environment.containsProperty(key)) {
+                    errors.add(key + " was retired by T-0253: a CONTINUOUS instrument's fills are in the "
+                            + "end-of-day settlement file of the date they mature; set market.eod.settlement-mode "
+                            + "or market.instruments[*].eod.settlement-mode instead");
+                }
+            }
+        }
+    }
 
     private void validateTopologyTransportCompatibility(final List<String> errors) {
         if (topology == null || transport.type() == null) {

@@ -7,7 +7,7 @@ import org.jspecify.annotations.Nullable;
 /// Abstracts the difference between Chronicle Queue (Topology B/C) and audit store access.
 /// Returned events may be FillEvent, BustEvent, CorrectionEvent, or EodCutEvent.
 ///
-/// Thread safety: single-threaded access only. Each EodProcessor or ContinuousSettlementJob
+/// Thread safety: single-threaded access only. Each EodProcessor
 /// holds its own instance. Feature 029.
 public interface EodEventSource extends AutoCloseable {
 

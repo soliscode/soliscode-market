@@ -380,6 +380,8 @@ public interface SettlementFormat {
 
 ### ContinuousSettlementJob (`com.soliscode.market.eod`)
 
+> **Superseded by T-0253.** There is no continuous settlement job: a `CONTINUOUS` instrument's fills are written by the end-of-day run into the settlement file of the date they mature (Feature 029 Rule EOD-1a, "Settlement modes"). The keys `market.eod.continuous-settlement-*` are retired.
+
 **Purpose:** Independent scheduled job that runs at `market.eod.continuous-settlement-time`. Scans fill records whose computed `settlementDate` (= `executionDate + settlementLagDays`, adjusted for business calendar) equals today, and produces a rolling settlement file using the same atomic-write and pluggable-format pipeline as `EodProcessor`. Does not depend on `EOD_CUT` trigger.
 
 **Module:** `market-eod`
@@ -710,7 +712,7 @@ The six steps must execute in order:
 | `market.eod.settlement-format` | `CSV` \| custom identifier | `CSV` | Settlement file format. Custom formats registered by providing a `SettlementFormat` bean. |
 | `market.eod.output-dir` | Filesystem path | Required | Directory to which settlement files are written. Must be writable by the EOD process. |
 | `market.eod.correction-output-dir` | Filesystem path | Same as `output-dir` | Directory to which post-snapshot bust/correction records are written. |
-| `market.eod.continuous-settlement-time` | `HH:mm` (local) | `00:00` | Time at which `ContinuousSettlementJob` runs. Relevant only when `settlement-mode=CONTINUOUS` for any instrument. |
+| `market.eod.continuous-settlement-time` | `HH:mm` (local) | `00:00` | Retired with `ContinuousSettlementJob` (T-0253); never read. |
 | `market.eod.business-calendar` | ISO-8601 date list or calendar identifier | None | Holiday dates used for T+N settlement date adjustment. When absent, all calendar days are business days. |
 | `market.instruments[*].eod.settlement-mode` | `EOD_BATCH` \| `CONTINUOUS` | Inherits global | Per-instrument settlement mode override. |
 | `market.instruments[*].eod.settlement-lag-days` | Integer >= 0 | `2` | Number of calendar days from execution date to settlement value date (T+N). Used only when `settlement-mode=CONTINUOUS`. |

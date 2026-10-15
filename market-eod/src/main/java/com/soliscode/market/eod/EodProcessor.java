@@ -12,6 +12,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.function.IntFunction;
+import java.util.function.IntPredicate;
 import java.util.function.IntUnaryOperator;
 
 import org.jspecify.annotations.Nullable;
@@ -36,6 +37,18 @@ import com.soliscode.market.api.RealTime;
 ///
 /// A bust or a correction counts only against a fill of the same date: one for a fill settled
 /// on an earlier date is not taken out of this date's positions (Rule EOD-9 covers it).
+///
+/// **Settlement modes** (T-0253, Rules EOD-5 and EOD-13). An instrument
+/// is settled `EOD_BATCH` (the default) or `CONTINUOUS`. A date's file holds:
+///
+///   - the fills of its `EOD_BATCH` instruments traded that date, each with its instrument's
+///     settlement date (the date plus the instrument's lag, in business days);
+///   - the fills of its `CONTINUOUS` instruments that mature that date (their trade date plus
+///     the lag is that date), whatever date they traded on, with that date as settlement date.
+///
+/// So each fill is in exactly one file. A `CONTINUOUS` fill's trade date is the date of the cut
+/// that closed it out, as for any fill; its busts and corrections, up to this date's cut, are
+/// applied with it.
 ///
 /// **The file.** `settlement_{businessDate}_{shardId}.{extension}` (Rule EOD-6), written through
 /// a temporary file. A date is settled if that file exists: a file under the name used before
@@ -62,8 +75,15 @@ public class EodProcessor {
     private final IntUnaryOperator settlementLagDays;
     private final IntFunction<String> symbols;
     private final int shardId;
+    /// T-0253: whether an instrument, by id, is settled `CONTINUOUS`.
+    private final IntPredicate continuous;
+    /// T-0253: whether any instrument is; without one the continuous pass is skipped.
+    private final boolean hasContinuousInstruments;
     /// The fills counted in the run under way, by [FillEvent#seqNo()].
     private final Set<Long> counted = new HashSet<>();
+    /// T-0253: the CONTINUOUS instruments' fills of the date's own events, left to the continuous
+    /// pass, so that their busts and corrections are not reported as strays.
+    private final Set<Long> continuousFills = new HashSet<>();
 
     private volatile @Nullable LocalDate lastSettledDate;
 
@@ -135,6 +155,39 @@ public class EodProcessor {
             final IntUnaryOperator settlementLagDaysArg,
             final IntFunction<String> symbolsArg,
             final int shardIdArg) {
+        this(eventSourceArg, watermarkArg, accumulatorArg, formatArg, outputDirArg, metricsArg, calendarArg,
+                settlementLagDaysArg, symbolsArg, shardIdArg, Set.of());
+    }
+
+    /// Creates a new EOD processor with instruments of both settlement modes (T-0253).
+    ///
+    /// @param eventSourceArg source of fill, bust, and cut events
+    /// @param watermarkArg the settlement cuts
+    /// @param accumulatorArg position accumulator for building settlement records
+    /// @param formatArg output format for settlement files
+    /// @param outputDirArg directory for settlement file output
+    /// @param metricsArg EOD metrics counters
+    /// @param calendarArg the business calendar settlement dates are counted on
+    /// @param settlementLagDaysArg an instrument's settlement lag, in business days
+    /// @param symbolsArg an instrument's symbol
+    /// @param shardIdArg the matching shard, which is part of the settlement file's name
+    /// @param continuousInstrumentsArg the instruments, by id, settled `CONTINUOUS`; the others are
+    ///        settled `EOD_BATCH`
+    public EodProcessor(
+            final EodEventSource eventSourceArg,
+            final EodWatermark watermarkArg,
+            final SettlementPositionAccumulator accumulatorArg,
+            final SettlementFormat formatArg,
+            final Path outputDirArg,
+            final EodMetrics metricsArg,
+            final BusinessCalendar calendarArg,
+            final IntUnaryOperator settlementLagDaysArg,
+            final IntFunction<String> symbolsArg,
+            final int shardIdArg,
+            final Set<Integer> continuousInstrumentsArg) {
+        final Set<Integer> continuousIds = Set.copyOf(continuousInstrumentsArg);
+        this.continuous = continuousIds::contains;
+        this.hasContinuousInstruments = !continuousIds.isEmpty();
         this.eventSource = eventSourceArg;
         this.watermark = watermarkArg;
         this.accumulator = accumulatorArg;
@@ -177,6 +230,11 @@ public class EodProcessor {
         while (eventSource.hasNext(limit)) {
             Object event = eventSource.next();
             if (event instanceof FillEvent fill) {
+                if (continuous.test(fill.instrumentId())) {
+                    // Settled on the date it matures: the continuous pass below.
+                    continuousFills.add(fill.seqNo());
+                    continue;
+                }
                 accumulator.accumulateFill(fill);
                 counted.add(fill.seqNo());
                 metrics.incrementFillsAccumulated();
@@ -184,7 +242,7 @@ public class EodProcessor {
                 if (counted.contains(bust.fillSeqNo())) {
                     accumulator.applyBust(bust);
                     metrics.incrementBustsApplied();
-                } else {
+                } else if (!continuousFills.contains(bust.fillSeqNo())) {
                     log.warn("Bust of fill {} is not for a fill of {}: not applied to its settlement",
                             bust.fillSeqNo(), businessDate);
                 }
@@ -192,7 +250,7 @@ public class EodProcessor {
                 if (counted.contains(correction.fillSeqNo())) {
                     accumulator.applyCorrection(correction);
                     metrics.incrementCorrectionsApplied();
-                } else {
+                } else if (!continuousFills.contains(correction.fillSeqNo())) {
                     log.warn("Correction of fill {} is not for a fill of {}: not applied to its settlement",
                             correction.fillSeqNo(), businessDate);
                 }
@@ -202,16 +260,21 @@ public class EodProcessor {
             }
         }
         counted.clear();
+        continuousFills.clear();
 
         // The cut goes on record before the file: a rerun reads exactly these events again.
+        long cut = committedCut >= 0 ? committedCut : Math.max(start, eventSource.currentPosition());
         if (committedCut < 0) {
-            long cut = Math.max(start, eventSource.currentPosition());
             watermark.writeAtomic(businessDate, cut);
             log.info("EOD_PROCESSOR_CUT: date={} events after position {} up to {}", businessDate, start, cut);
         }
 
+        // T-0253: the CONTINUOUS instruments' fills that mature today, from whatever date.
+        accumulateMaturing(businessDate, cut);
+
         List<SettlementRecord> records = accumulator.buildRecords(businessDate,
-                instrumentId -> calendar.settlementDate(businessDate, settlementLagDays.applyAsInt(instrumentId)),
+                instrumentId -> continuous.test(instrumentId) ? businessDate
+                        : calendar.settlementDate(businessDate, settlementLagDays.applyAsInt(instrumentId)),
                 symbols);
 
         writeSettlementFileAtomic(businessDate, records);
@@ -288,6 +351,50 @@ public class EodProcessor {
             log.error("eod.run.failed: settlement file for {} not written: {}", businessDate, e.getMessage());
             throw new UncheckedIOException("Failed to write settlement file for " + businessDate, e);
         }
+    }
+
+    /// T-0253 (Rule EOD-12): adds the fills of the `CONTINUOUS` instruments that mature on
+    /// `businessDate`: their trade date plus their lag, in business days, is that date (or a date
+    /// after the last one settled, when dates in between had no run). Reads the
+    /// source from its start to the date's cut: a fill traded on an earlier date may mature
+    /// today. A fill's trade date is the date of the first committed cut at or after it: today's
+    /// cut is committed before this runs ([TradeDates]). The busts and corrections of those
+    /// fills, up to the cut, are applied.
+    private void accumulateMaturing(final LocalDate businessDate, final long cut) {
+        if (!hasContinuousInstruments) {
+            return;
+        }
+        final TradeDates tradeDates = TradeDates.of(watermark.committed(), businessDate);
+        // A date with no end-of-day run (missed, and not the one caught up at start-up) has no
+        // file: its maturing fills go in the next one, so that none is left out.
+        final LocalDate previous = watermark.committed().lowerKey(businessDate);
+        eventSource.seekTo(0);
+        while (eventSource.hasNext(cut)) {
+            Object event = eventSource.next();
+            if (event instanceof FillEvent fill) {
+                if (!continuous.test(fill.instrumentId())) {
+                    continue;
+                }
+                LocalDate traded = tradeDates.dateOf(eventSource.currentPosition());
+                LocalDate matures = calendar.settlementDate(traded, settlementLagDays.applyAsInt(fill.instrumentId()));
+                if (!matures.isAfter(businessDate) && (previous == null || matures.isAfter(previous))) {
+                    accumulator.accumulateFill(fill);
+                    counted.add(fill.seqNo());
+                    metrics.incrementFillsAccumulated();
+                }
+            } else if (event instanceof BustEvent bust) {
+                if (counted.contains(bust.fillSeqNo())) {
+                    accumulator.applyBust(bust);
+                    metrics.incrementBustsApplied();
+                }
+            } else if (event instanceof CorrectionEvent correction) {
+                if (counted.contains(correction.fillSeqNo())) {
+                    accumulator.applyCorrection(correction);
+                    metrics.incrementCorrectionsApplied();
+                }
+            }
+        }
+        counted.clear();
     }
 
     private Path settlementFilePath(final LocalDate businessDate) {

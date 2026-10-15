@@ -25,7 +25,6 @@ import com.soliscode.market.api.TradingCalendar;
 import com.soliscode.market.api.VenueClock;
 import com.soliscode.market.app.config.InstrumentsProperties.InstrumentConfig;
 import com.soliscode.market.eod.BusinessCalendar;
-import com.soliscode.market.eod.ContinuousSettlementJob;
 import com.soliscode.market.eod.CsvSettlementFormat;
 import com.soliscode.market.eod.EodController;
 import com.soliscode.market.eod.EodMetrics;
@@ -214,48 +213,9 @@ public class EodConfiguration {
                 businessCalendar,
                 instrumentId -> lagDays.getOrDefault(instrumentId, InstrumentConfig.DEFAULT_SETTLEMENT_LAG_DAYS),
                 instrumentId -> symbols.getOrDefault(instrumentId, ""),
-                SHARD);
-    }
-
-    /// Creates the continuous settlement job (Rule EOD-12), where
-    /// `market.eod.continuous-settlement-enabled` is `true`. It has its own event source and
-    /// accumulator: it runs on the scheduler's thread, beside the end-of-day settlement.
-    ///
-    /// @param settlementRecords the settlement records
-    /// @param eodWatermark the settlement cuts
-    /// @param tradingCalendar the venue's trading calendar
-    /// @param tradingSessions the venue's zone
-    /// @param venueClock the venue clock
-    /// @param settlementFormat output format
-    /// @param businessCalendar business calendar
-    /// @param eod end-of-day properties
-    /// @param eodMetrics metrics collector
-    /// @param instruments the instruments: their symbols and settlement lags
-    /// @return continuous settlement job
-    @Bean
-    @ConditionalOnProperty(name = "market.eod.continuous-settlement-enabled", havingValue = "true")
-    public ContinuousSettlementJob continuousSettlementJob(
-            final SettlementRecords settlementRecords,
-            final EodWatermark eodWatermark,
-            final TradingCalendar tradingCalendar,
-            final TradingSessions tradingSessions,
-            final VenueClock venueClock,
-            final SettlementFormat settlementFormat,
-            final BusinessCalendar businessCalendar,
-            final EodProperties eod,
-            final EodMetrics eodMetrics,
-            final InstrumentsProperties instruments) {
-        Path outputDir = resolveOutputDir(eod);
-        Map<Integer, String> symbols = symbols(instruments);
-        return new ContinuousSettlementJob(
-                newEventSource(settlementRecords, eodWatermark, tradingCalendar, tradingSessions, venueClock),
-                new SettlementPositionAccumulator(),
-                settlementFormat,
-                businessCalendar,
-                outputDir,
-                settlementLagDays(instruments),
-                eodMetrics,
-                instrumentId -> symbols.getOrDefault(instrumentId, ""));
+                SHARD,
+                // T-0253: these are settled on the date each fill matures.
+                SettlementModes.continuousInstruments(eod.settlementMode(), instruments));
     }
 
     /// Creates the EOD controller that triggers day-reset processing.

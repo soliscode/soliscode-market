@@ -87,6 +87,21 @@ class PropertiesBindingTest {
         }
     }
 
+    /// T-0253: `market.instruments[*].eod.settlement-mode` binds beside the lag, and an instrument
+    /// that sets none takes the venue's mode.
+    @Test
+    void instrumentSettlementMode_bindsFromYaml() {
+        try (ConfigurableApplicationContext ctx = boot("--market.matching.thread-count=7")) {
+            InstrumentsProperties instruments = ctx.getBean(InstrumentsProperties.class);
+
+            assertThat(instruments.instruments()).extracting(i -> i.eod() == null ? null : i.eod().settlementMode())
+                    .containsExactly(null, "CONTINUOUS", null);
+            assertThat(SettlementModes.continuousInstruments(null, instruments)).containsExactly(2);
+            assertThat(SettlementModes.continuousInstruments("continuous", instruments))
+                    .as("the venue's mode for the others").containsExactlyInAnyOrder(1, 2, 3);
+        }
+    }
+
     /// T-0240: `market.trading-calendar.*` binds from YAML (lists and a list of nested records),
     /// with a command-line list on the same root (which replaces the YAML list whole).
     @Test

@@ -91,6 +91,8 @@ When the `EOD_CUT` marker is encountered, accumulation stops. The processor comp
 
 ### Continuous (Rolling) Settlement Job
 
+> **Superseded by T-0253.** There is no continuous settlement job: a `CONTINUOUS` instrument's fills are written by the end-of-day run into the settlement file of the date they mature (Feature 029 Rule EOD-1a, "Settlement modes"). The keys `market.eod.continuous-settlement-*` are retired.
+
 A separate scheduled job runs at `market.eod.continuous-settlement-time`. It scans all fill records whose computed `settlementDate` (= `executionDate + settlementLagDays`, adjusted for business calendar) equals the current business date. It produces a settlement file for those fills only, using the same atomic-write and pluggable-format pipeline as the EOD batch path. Fills whose settlement date falls on a non-business day are deferred to the next configured business day per `market.eod.business-calendar`. This job is independent of the `EOD_CUT` trigger.
 
 ### Module Isolation
