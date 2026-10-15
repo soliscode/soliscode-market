@@ -3,6 +3,23 @@
 Each release is installed in the local Maven repository as `1.0.N` and tagged `v1.0.N`.
 See docs/tech-design/reference/build-and-test.md, "Releases".
 
+## 1.0.10 — 2026-10-15
+
+Commit `281f25a5`. Full system suite: Tests run: 579, Failures: 0, Errors: 0, Skipped: 8.
+
+Install coordinates: `com.soliscode:<module>:1.0.10`; the venue's executable jar is
+`com.soliscode:market-app:1.0.10:jar:boot`.
+
+### Caller-visible changes
+
+- An order refused for exceeding a limit is sent with `OrdRejReason=3` (Order exceeds limit); it was `0`. The refusals: `Price below minimum`, `Price above maximum`, `Peg limit price below minimum`, `Peg limit price above maximum`, `Price outside allowed price band`, `Quantity below minimum` (also `OrderQty=0`), `Quantity above maximum`, `Order notional exceeds maximum`, `Position limit exceeded`, `Daily volume limit exceeded`. The open-order limits have been `3` since 1.0.2 (T-0260). The rate limits stay `0`.
+- The same under every reject-code preset (`FIX_SPEC`, `NYSE_STYLE`, `NASDAQ_STYLE`, `CME_STYLE`); a venue can still change it with `market.session.reject-codes.overrides` on the cause `EXCEEDS_LIMIT`.
+- No text changed. Feature 004's Rule-to-OrdRejReason Mapping now lists what the venue sends for every refusal; where it said otherwise, the table was wrong.
+
+### Tasks
+
+- T-0264: limit refusals are sent with OrdRejReason=3; Feature 004's refusal table checked against the venue
+
 ## 1.0.9 — 2026-10-15
 
 Commit `0ca4570b`. Full system suite: Tests run: 578, Failures: 0, Errors: 0, Skipped: 8.
