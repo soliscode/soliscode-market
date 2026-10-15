@@ -1153,7 +1153,11 @@ public final class ArtioFixTranslator implements VenueClockAware {
                 rejectCodeMapper.ordRejReason(cause), reason);
     }
 
-    private static RejectCause inferValidationCause(final String text) {
+    /// The cause of a [PreTradeValidator] refusal, from its text; package-private for its tests.
+    ///
+    /// @param text the refusal's text
+    /// @return its cause; `VALIDATION_FAILED` for a text with no finer cause
+    static RejectCause inferValidationCause(final String text) {
         if (text.startsWith("Kill switch") || "Firm suspended".equals(text)) {
             return RejectCause.KILL_SWITCH_ACTIVE;
         }
@@ -1167,10 +1171,9 @@ public final class ArtioFixTranslator implements VenueClockAware {
                 || "Peg orders not permitted in current market phase".equals(text)) {
             return RejectCause.WRONG_TRADING_PHASE;
         }
-        // T-0260: the limits on open orders (Rules R-2, N-2, N-2F).
-        if (text.startsWith(RestingOrderCounts.REFUSAL_PREFIX)
-                || "Open exposure limit exceeded".equals(text)
-                || "Firm open exposure limit exceeded".equals(text)) {
+        // T-0260, T-0264: an order that exceeds a limit (price, quantity, notional, position,
+        // daily volume, open orders).
+        if (PreTradeValidator.exceedsLimit(text)) {
             return RejectCause.EXCEEDS_LIMIT;
         }
         if ("Auction freeze in effect".equals(text)) {

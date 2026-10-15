@@ -58,6 +58,7 @@ class PreTradeCheckSystemTest extends TopologyASystemTest {
 
     /// ST-047: A limit order whose price exceeds the instrument max-price band
     /// is rejected. AAPL max-price=1000000, so price=1100000 is invalid.
+    /// T-0264: with `OrdRejReason=3` (Exceeds limit), Rule P-2.
     @Test
     void priceBeyondMaxPriceBandRejected() {
         String clOrdId = UUID.randomUUID().toString().substring(0, 8);
@@ -76,7 +77,9 @@ class PreTradeCheckSystemTest extends TopologyASystemTest {
                 .isRejected()
                 .hasClOrdId(clOrdId)
                 .hasLeavesQty(BigDecimal.ZERO)
-                .hasCumQty(BigDecimal.ZERO);
+                .hasCumQty(BigDecimal.ZERO)
+                .hasOrdRejReason(3)
+                .hasText("Price above maximum");
     }
 
     /// ST-050: Submitting two orders with the same ClOrdID results in the second
@@ -168,7 +171,8 @@ class PreTradeCheckSystemTest extends TopologyASystemTest {
     }
 
     /// ST-054: An order with quantity zero is rejected. AAPL min-qty=1,
-    /// so qty=0 violates the minimum quantity constraint.
+    /// so qty=0 violates the minimum quantity constraint (Rule Q-1: `OrdRejReason=3` since
+    /// T-0264).
     @Test
     void orderQtyBelowMinQtyRejected() {
         String clOrdId = UUID.randomUUID().toString().substring(0, 8);
@@ -188,7 +192,8 @@ class PreTradeCheckSystemTest extends TopologyASystemTest {
                 .hasClOrdId(clOrdId)
                 .hasLeavesQty(BigDecimal.ZERO)
                 .hasCumQty(BigDecimal.ZERO)
-                .hasOrdRejReason(0);
+                .hasOrdRejReason(3)
+                .hasText("Quantity below minimum");
     }
 
     /// ST-206: OrderQty=0 is rejected. Zero quantity is universally invalid.
@@ -236,7 +241,8 @@ class PreTradeCheckSystemTest extends TopologyASystemTest {
                 .hasCumQty(BigDecimal.ZERO);
     }
 
-    /// ST-208: OrderQty above max-qty (1000000) is rejected.
+    /// ST-208: OrderQty above max-qty (1000000) is rejected (Rule Q-2: `OrdRejReason=3` since
+    /// T-0264).
     @Test
     void orderQtyAboveMaxQtyRejected() {
         String clOrdId = UUID.randomUUID().toString().substring(0, 8);
@@ -256,7 +262,8 @@ class PreTradeCheckSystemTest extends TopologyASystemTest {
                 .hasClOrdId(clOrdId)
                 .hasLeavesQty(BigDecimal.ZERO)
                 .hasCumQty(BigDecimal.ZERO)
-                .hasOrdRejReason(0);
+                .hasOrdRejReason(3)
+                .hasText("Quantity above maximum");
     }
 
     /// ST-209: Price below min-price (1) is rejected.
@@ -264,7 +271,7 @@ class PreTradeCheckSystemTest extends TopologyASystemTest {
     /// **Note**: with `price=0` on a LIMIT order, the rejection
     /// surfaces as `MISSING_REQUIRED_PRICE` (T-0054 / ADR 021 maps to
     /// `OrdRejReason=11`) rather than the bound check
-    /// (`VALIDATION_FAILED → 0`).
+    /// (`EXCEEDS_LIMIT → 3` since T-0264).
     @Test
     void priceBelowMinPriceRejected() {
         String clOrdId = UUID.randomUUID().toString().substring(0, 8);

@@ -19,8 +19,8 @@ public enum RejectCodePreset {
     /// choices made in Feature 035: `OrdRejReason=11` for coherence
     /// and price-presence violations; `=4` for phase-acceptance and
     /// freeze-window violations; `=2` for kill-switch; `=1` for
-    /// unknown symbol; `=6` for duplicate ClOrdID; `=0` for the
-    /// catch-all causes.
+    /// unknown symbol; `=6` for duplicate ClOrdID; `=3` for a limit
+    /// exceeded; `=0` for the catch-all causes.
     FIX_SPEC,
 
     /// NYSE-style mapping: emits `OrdRejReason=8` ("not allowed in
@@ -56,11 +56,16 @@ public enum RejectCodePreset {
                 table.put(RejectCause.AUCTION_FREEZE, 8);
                 table.put(RejectCause.INCOHERENT_TIF_ORDTYPE, 8);
                 table.put(RejectCause.MISSING_REQUIRED_PRICE, 8);
+                // T-0264: a limit refusal keeps FIX 4.4's 3 (Order exceeds limit); `8` here means
+                // the trading phase.
+                table.put(RejectCause.EXCEEDS_LIMIT, 3);
             }
             case NASDAQ_STYLE -> {
                 table.put(RejectCause.WRONG_TRADING_PHASE, 8);
                 table.put(RejectCause.AUCTION_FREEZE, 8);
                 table.put(RejectCause.UNSUPPORTED_ORDER_TYPE, 8);
+                // T-0264: as NYSE_STYLE, a limit refusal keeps 3 (Order exceeds limit).
+                table.put(RejectCause.EXCEEDS_LIMIT, 3);
             }
             case CME_STYLE -> {
                 table.put(RejectCause.UNSUPPORTED_EXEC_INST, 99);

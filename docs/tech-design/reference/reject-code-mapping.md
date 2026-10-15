@@ -36,6 +36,7 @@ public enum RejectCause {
     UNKNOWN_SYMBOL,
     INVALID_HANDL_INST,
     DUPLICATE_CLORDID,
+    EXCEEDS_LIMIT,
     VALIDATION_FAILED,
     INTERNAL_ERROR,
     OTHER
@@ -110,6 +111,7 @@ public final class FixSpecRejectCodeMapper implements RejectCodeMapper {
             case WRONG_TRADING_PHASE,
                  AUCTION_FREEZE -> 4;
             case KILL_SWITCH_ACTIVE -> 2;
+            case EXCEEDS_LIMIT -> 3;
             case UNKNOWN_SYMBOL -> 1;
             case DUPLICATE_CLORDID -> 6;
             case VALIDATION_FAILED,
@@ -151,7 +153,7 @@ Concrete cause-to-site mapping (for Phase 2):
 | `FIXTranslator.java:236` (Unknown symbol) | `=0` | `UNKNOWN_SYMBOL` (Phase 2 fixes drift) |
 | `FIXTranslator.java:243` (HandlInst) | `=0` | `INVALID_HANDL_INST` (Phase 2 fixes drift) |
 | `FIXTranslator.java:434` (Duplicate ClOrdID) | `=0` | `DUPLICATE_CLORDID` (Phase 2 fixes drift) |
-| `FIXTranslator.java:445` (PreTradeValidator) | `=0` | `VALIDATION_FAILED` (refined further when validator returns structured causes) |
+| `FIXTranslator.java:445` (PreTradeValidator) | `=0` | `VALIDATION_FAILED` (refined further when validator returns structured causes; since T-0260/T-0264 a limit refusal, recognised by `PreTradeValidator.exceedsLimit`, is `EXCEEDS_LIMIT`) |
 | `FIXTranslator.java:467` (Internal error) | `=0` | `INTERNAL_ERROR` |
 | `SessionHandler.java:490` (rate-limit throttle) | `=0` | `OTHER` (or new `RATE_LIMITED` if added in Phase 2) |
 

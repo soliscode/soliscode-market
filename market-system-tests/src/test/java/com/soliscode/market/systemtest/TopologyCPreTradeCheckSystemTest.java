@@ -97,9 +97,10 @@ class TopologyCPreTradeCheckSystemTest extends TopologyCRelaySystemTest {
         artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(clOrdId).symbol("AAPL").side('1').orderType('2')
                 .quantity("0").price("100").build());
+        // T-0264: Rule Q-1 is a limit refusal, OrdRejReason=3.
         assertThat(artioOrderEntryClient.awaitExecReport(clOrdId, TIMEOUT))
                 .isRejected().hasClOrdId(clOrdId)
-                .hasLeavesQty(BigDecimal.ZERO).hasCumQty(BigDecimal.ZERO).hasOrdRejReason(0);
+                .hasLeavesQty(BigDecimal.ZERO).hasCumQty(BigDecimal.ZERO).hasOrdRejReason(3);
     }
 
     @Test
@@ -130,9 +131,10 @@ class TopologyCPreTradeCheckSystemTest extends TopologyCRelaySystemTest {
         artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(clOrdId).symbol("AAPL").side('1').orderType('2')
                 .quantity("11000000").price("100").build());
+        // T-0264: Rule Q-2 is a limit refusal, OrdRejReason=3.
         assertThat(artioOrderEntryClient.awaitExecReport(clOrdId, TIMEOUT))
                 .isRejected().hasClOrdId(clOrdId)
-                .hasLeavesQty(BigDecimal.ZERO).hasCumQty(BigDecimal.ZERO).hasOrdRejReason(0);
+                .hasLeavesQty(BigDecimal.ZERO).hasCumQty(BigDecimal.ZERO).hasOrdRejReason(3);
     }
 
     @Test

@@ -92,6 +92,25 @@ class PresetRejectCodeMapperTest {
     }
 
     // ------------------------------------------------------------------
+    // EXCEEDS_LIMIT (T-0264)
+    // ------------------------------------------------------------------
+
+    @Test
+    void everyPreset_reportsALimitRefusalAs3_notAsThePhasesCode() {
+        for (RejectCodePreset preset : RejectCodePreset.values()) {
+            RejectCodeMapper m = new PresetRejectCodeMapper(preset);
+            assertThat(m.ordRejReason(RejectCause.EXCEEDS_LIMIT)).as("%s", preset).isEqualTo(3);
+        }
+    }
+
+    @Test
+    void aLimitRefusalsCode_canBeOverridden() {
+        RejectCodeMapper m = new PresetRejectCodeMapper(RejectCodePreset.NYSE_STYLE,
+                Map.of(RejectCause.EXCEEDS_LIMIT, 99));
+        assertThat(m.ordRejReason(RejectCause.EXCEEDS_LIMIT)).isEqualTo(99);
+    }
+
+    // ------------------------------------------------------------------
     // Per-cause overrides
     // ------------------------------------------------------------------
 

@@ -107,7 +107,7 @@ If the live reference price is unavailable but a persisted reference price was l
 
 `width-bps` must be ≥ 1 when the price band is enabled. A value of `0` would accept only prices exactly equal to the reference, which is operationally equivalent to disabling the instrument for limit orders. The process fails to start if `price-band.enabled=true` and `width-bps < 1`.
 
-A price outside the band is rejected with `OrdRejReason=3`, `Text="Price outside permitted band"`.
+A price outside the band is rejected with `OrdRejReason=3`, `Text="Price outside allowed price band"`.
 
 Market-priced orders (MARKET, STOP, MOO, MOC) are not subject to the price band check; price risk for market orders is managed at execution time by the matching-layer price-protection collar (for continuous trading) or by the auction uncross mechanism (for MOO/MOC).
 
@@ -115,7 +115,7 @@ Market-priced orders (MARKET, STOP, MOO, MOC) are not subject to the price band 
 
 Applies to: limit price on Limit, IOC, FOK, StopLimit orders; stop price on Stop and StopLimit orders.
 
-All priced order types must carry a strictly positive price. If `price ≤ 0`, reject with `OrdRejReason=0`, `Text="Price must be positive"`.
+All priced order types must carry a strictly positive price. A negative price is rejected with `OrdRejReason=0`, `Text="Price must not be negative"`; a price of zero (or none) on an order type that needs one with `OrdRejReason=11`, `Text="Price required for this order type"`.
 
 This check is applied before P-1 (tick-size conformance), P-2 (absolute price bounds), and P-3 (price band). It is unconditional and does not require any configuration.
 
@@ -212,7 +212,7 @@ If `lot-size` is configured and > 1, and `orderQty mod lot-size ≠ 0`, reject w
 If `MinQty` (FIX tag 110) is present on a `NewOrderSingle`:
 
 1. `MinQty` must be greater than zero. If `MinQty ≤ 0`, reject with `OrdRejReason=0`, `Text="MinQty must be positive"`.
-2. `MinQty` must not exceed `OrderQty`. If `MinQty > OrderQty`, reject with `OrdRejReason=0`, `Text="MinQty exceeds OrderQty"`.
+2. `MinQty` must not exceed `OrderQty`. If `MinQty > OrderQty`, reject with `OrdRejReason=0`, `Text="MinQty exceeds order quantity"`.
 3. If `lot-size` is configured and > 1, `MinQty mod lot-size` must equal 0. If not, reject with `OrdRejReason=0`, `Text="MinQty not a multiple of lot size"`.
 
 If `MinQty` is absent or zero, Rule Q-4 is skipped.
@@ -344,7 +344,7 @@ Rejection: `OrdRejReason=6`, `Text="Duplicate ClOrdID"`.
 
 ### Rule R-1 — Message Rate Limit (Optional)
 
-If `market.pre-trade.rate-limit.orders-per-second` is configured, each session is allocated a per-second token bucket of that capacity. Each `NewOrderSingle` and `OrderCancelReplaceRequest` consumes one token. If no tokens remain, reject with `ExecutionReport`, `ExecType=Rejected`, `OrdRejReason=0`, `Text="Order rate limit exceeded"`. The rejection is a standard `ExecutionReport` (not a `BusinessMessageReject`), because the message is structurally valid and the MsgType is supported — it is rejected for a business-level policy reason.
+If `market.pre-trade.rate-limit.orders-per-second` is configured, each session is allocated a per-second token bucket of that capacity. Each `NewOrderSingle` and `OrderCancelReplaceRequest` consumes one token. If no tokens remain, reject with `ExecutionReport`, `ExecType=Rejected`, `OrdRejReason=0`, `Text="Rate limit exceeded: session message rate"`. The rejection is a standard `ExecutionReport` (not a `BusinessMessageReject`), because the message is structurally valid and the MsgType is supported — it is rejected for a business-level policy reason.
 
 `OrderCancelRequest` does not consume a rate-limit token.
 
@@ -354,7 +354,7 @@ Tokens refill at the start of each second. Burst configuration (`market.pre-trad
 
 ### Rule R-1F — Per-Firm Message Rate Limit (Optional)
 
-If `market.pre-trade.rate-limit.firm-orders-per-second` is configured (global default) or a per-firm override is set (`market.participants[<firmId>].max-orders-per-second`), `FirmRateLimiter` maintains a per-firm token bucket keyed on `firmId`. Each `NewOrderSingle` and `OrderCancelReplaceRequest` from any session belonging to that firm consumes one token from the firm's bucket. If no tokens remain, reject with `ExecutionReport`, `ExecType=Rejected`, `OrdRejReason=0`, `Text="Firm order rate limit exceeded"`.
+If `market.pre-trade.rate-limit.firm-orders-per-second` is configured (global default) or a per-firm override is set (`market.participants[<firmId>].max-orders-per-second`), `FirmRateLimiter` maintains a per-firm token bucket keyed on `firmId`. Each `NewOrderSingle` and `OrderCancelReplaceRequest` from any session belonging to that firm consumes one token from the firm's bucket. If no tokens remain, reject with `ExecutionReport`, `ExecType=Rejected`, `OrdRejReason=0`, `Text="Rate limit exceeded: firm message rate"`.
 
 **Effective limit resolution:**
 - If `market.participants[<firmId>].max-orders-per-second` is set to a positive value, that per-firm limit is used.
@@ -1000,19 +1000,19 @@ A summary for operators and for callers that generate a venue's configuration (t
 | Resting orders (R-2) | venue | `market.pre-trade.max-venue-resting-orders` | `order-state-pool-size` (10,000 in `application.yml`) | `…: venue` | 3 |
 | Open exposure (N-2) | session | `market.risk.max-open-exposure` | none | `Open exposure limit exceeded` | 3 |
 | Open exposure (N-2F) | firm | `market.risk.max-firm-open-exposure` | none | `Firm open exposure limit exceeded` | 3 |
-| Order notional (N-1) | order | `market.risk.max-order-notional` | required: the venue does not start without a positive value | `Order notional exceeds maximum` | 0 |
-| Position (N-3) | account and instrument | `market.risk.max-net-long-position`, `-net-short-`, `-gross-` | `max-net-long-position` required (positive), the others none | `Position limit exceeded` | 0 |
-| Daily volume (N-4) | account and instrument | `market.risk.max-daily-qty`, `max-daily-notional` | `max-daily-qty` required (positive), `max-daily-notional` none | `Daily volume limit exceeded` | 0 |
+| Order notional (N-1) | order | `market.risk.max-order-notional` | required: the venue does not start without a positive value | `Order notional exceeds maximum` | 3 |
+| Position (N-3) | account and instrument | `market.risk.max-net-long-position`, `-net-short-`, `-gross-` | `max-net-long-position` required (positive), the others none | `Position limit exceeded` | 3 |
+| Daily volume (N-4) | account and instrument | `market.risk.max-daily-qty`, `max-daily-notional` | `max-daily-qty` required (positive), `max-daily-notional` none | `Daily volume limit exceeded` | 3 |
 | Message rate (R-1, R-1F, OTR) | session, firm | `market.rate-limit.*` | off (`enabled: false`) | `Rate limit exceeded: session message rate` / `…: firm message rate` / `…: order-to-trade ratio …` | 0 |
-| Price bounds (P-2) | instrument | `market.instruments[*].min-price`, `max-price` | none | `Price below minimum` / `Price above maximum` | 0 |
-| Price band (P-3) | instrument or venue | `market.pre-trade.price-band.*` | off | `Price outside permitted band` | 0 |
+| Price bounds (P-2) | instrument | `market.instruments[*].min-price`, `max-price` | none | `Price below minimum` / `Price above maximum` | 3 |
+| Price band (P-3) | instrument or venue | `market.pre-trade.price-band.*` | off | `Price outside allowed price band` | 3 |
 | Matching queue full | venue | `market.transport.inbound-queue-capacity` | 4,096 | `Venue busy - request not processed (queue full)` | 0 |
 
 The risk limits (N-1 to N-4) can be overridden per account, firm and instrument at run time (Feature 039, `LimitResolver`). Three of them have no default (T-0257 found this starting a venue from scratch): the venue refuses to start unless `max-net-long-position`, `max-daily-qty` and `max-order-notional` are positive. A scenario that does not test them sets them high.
 
 **A price band on an instrument that has not traded.** The band's reference is the last trade (`LAST_TRADE`) or the best opposite price (`BEST_OPPOSITE`). With neither, and no reference price persisted from an earlier run, the check is skipped and the order is accepted.
 
-**The `OrdRejReason` column** is what the venue sends today. The rule table above gives `3` (Exceeds limit) for most of these limits; since T-0260 only the open-order limits (R-2, N-2, N-2F) are sent with `3`, and the others still go out as `0` (they share the `VALIDATION_FAILED` cause).
+**The `OrdRejReason` column** is what the venue sends: `3` (Exceeds limit) for every limit on an order (T-0260 for the open-order limits, T-0264 for the others), `0` for the rate limits (Rules R-1, R-1F) and for a full matching queue. The [Rule-to-OrdRejReason Mapping](#rule-to-ordrejreason-mapping) has every refusal.
 
 **Sizing for about 100 instruments and 170 sessions** (the simulator's "NASDAQ Mini", measured by its T-0054):
 
@@ -1101,68 +1101,46 @@ The following table maps each pre-trade rule to the specific `OrdRejReason` code
 
 | Rule | Description | OrdRejReason | Text |
 |------|-------------|-------------|------|
-| P-1 | Tick-size non-conformance | 0 | "Price not a multiple of tick size" |
-| P-2 (below min) | Price below minimum | 3 | "Price below minimum" |
-| P-2 (above max) | Price above maximum | 3 | "Price above maximum" |
-| P-3 | Price outside permitted band | 3 | "Price outside permitted band" |
-| P-4 | Positive price guard | 0 | "Price must be positive" |
-| Q-1 | Quantity below minimum | 3 | "Quantity below minimum" |
+| P-1 | Tick-size non-conformance | 0 | "Price not a multiple of tick size" (a peg's limit price: "Peg limit price not a multiple of tick size") |
+| P-2 (below min) | Price below minimum | 3 | "Price below minimum" (a peg's limit price: "Peg limit price below minimum") |
+| P-2 (above max) | Price above maximum | 3 | "Price above maximum" (a peg's limit price: "Peg limit price above maximum") |
+| P-3 | Price outside permitted band | 3 | "Price outside allowed price band" |
+| P-4 | Negative price; no price on an order type that needs one | 0; 11 | "Price must not be negative"; a price of zero or none on a priced order type: "Price required for this order type" (`MISSING_REQUIRED_PRICE`) |
+| P-AGG-1 | Price too aggressive | — | **Not enforced**: the venue makes no aggressiveness check |
+| Q-1 | Quantity below minimum | 3 | "Quantity below minimum" (also `OrderQty=0`) |
 | Q-2 | Quantity above maximum | 3 | "Quantity above maximum" |
 | Q-3 | Lot-size non-conformance | 0 | "Quantity not a multiple of lot size" |
-| Q-4 | MinQty exceeds order quantity | 0 | "MinQty exceeds OrderQty" |
-| Q-5 | DisplayQty exceeds order quantity | 0 | "DisplayQty exceeds OrderQty" |
+| Q-4 | MinQty exceeds order quantity | 0 | "MinQty exceeds order quantity" |
+| Q-5 | DisplayQty exceeds order quantity | — | **Not enforced**: a `DisplayQty` above `OrderQty` is accepted. The check made is the instrument's minimum, `OrdRejReason=0`, "DisplayQty below minimum" |
 | N-1 | Order notional exceeds cap | 3 | "Order notional exceeds maximum" |
-| N-2 | Open exposure limit exceeded (per-session) | 3 | "Open exposure limit exceeded" (T-0260: the text the venue sends; `OrdRejReason=3` since T-0260, 0 before) |
-| N-2F | Firm open exposure limit exceeded | 3 | "Firm open exposure limit exceeded" (as N-2) |
-| R-1 / R-1F | Rate limit exceeded (per-session or per-firm) | 0 | "Order rate limit exceeded" / "Firm order rate limit exceeded" — always `OrdRejReason=0`, never `BusinessMessageReject (35=j)`, because the message is structurally valid and warrants a proper `ExecutionReport` rejection |
-| TM-1 (unknown symbol) | Unknown symbol at FIXTranslator stage | 1 | "Unknown symbol" |
-| TM-1 (wrong mode) | Instrument not available for this order type | 0 | "Instrument is RFQ-only" / "Instrument does not support RFQ" |
-| I-1 (HALTED/SUSPENDED/CLOSED) | Instrument halted, suspended, or closed | 2 | "Instrument not available for trading" |
-| I-1 (auction uncrossing) | Instrument in auction uncrossing phase | 2 | "Instrument in auction uncrossing" |
-| A-1 | Participant suspended | 0 | "Participant suspended" (or "Kill switch active" when kill switch is activated) |
-| D-1 | Duplicate ClOrdID | 6 | "Duplicate ClOrdID" |
-| C-1 | Stop price invalid (sanity check) | 0 | Stop-buy at/below reference: `"Stop price at or below current market — stop-buy would trigger immediately"` — Stop-sell at/above reference: `"Stop price at or above current market — stop-sell would trigger immediately"` — Stop-limit relationship: `"Stop-limit price relationship invalid"` |
-| R-2 | Maximum resting orders limit reached (session, firm or venue) | 3 | "Maximum resting order count exceeded: session" / "…: firm" / "…: venue" (T-0260) |
-| SS-2 | Short sale price test: price must be above best bid | 3 | "Short sale price test: price must be above best bid" |
-| Rule 12 (Feature 001, price-level cap) | Price level limit reached — order rejected | 99 | "Price level limit reached — order rejected" — **note:** this fires in the matching layer, not pre-trade; the `OrdRejReason` and `Text` originate from the matching layer's rejection event |
+| N-2 | Open exposure limit exceeded (per-session) | 3 | "Open exposure limit exceeded" |
+| N-2F | Firm open exposure limit exceeded | 3 | "Firm open exposure limit exceeded" |
+| N-3 | Position limit exceeded | 3 | "Position limit exceeded" |
+| N-4 | Daily volume limit exceeded | 3 | "Daily volume limit exceeded" |
+| R-1 / R-1F | Rate limit exceeded (per-session or per-firm) | 0 | "Rate limit exceeded: session message rate" / "Rate limit exceeded: firm message rate" / "Rate limit exceeded: order-to-trade ratio <ratio>" — always `OrdRejReason=0`, never `BusinessMessageReject (35=j)`, because the message is structurally valid and warrants a proper `ExecutionReport` rejection |
+| R-2 | Maximum resting orders limit reached (session, firm or venue) | 3 | "Maximum resting order count exceeded: session" / "…: firm" / "…: venue" |
+| TM-1 (unknown symbol) | Unknown symbol | 1 | "Unknown symbol: <symbol>" (an instrument the validator does not find: "Unknown instrument") |
+| TM-1 (wrong mode) | Instrument does not take orders (RFQ-only) | 4 | "Instrument does not allow order entry in current trading mode" (cause `WRONG_TRADING_PHASE`: `8` under the NYSE- and Nasdaq-style presets) |
+| I-1 (HALTED/SUSPENDED/CLOSED) | Instrument halted, suspended, or closed | 4 | "Instrument not available for trading: <state>"; halted or suspended in reference data: "Instrument halted" / "Instrument suspended" (cause `WRONG_TRADING_PHASE`, as TM-1) |
+| I-1 (auction uncrossing) | New order while the book uncrosses | none | Refused by the matching engine (F-035 Rule FRZ-1): `ExecType=8` with neither `OrdRejReason` nor `Text` |
+| A-1 | Firm suspended, or kill switch active | 2 | "Firm suspended" / "Kill switch active: order entry blocked" (cause `KILL_SWITCH_ACTIVE`) |
+| A-2 | Participant not authorized for the instrument | 0 | "Participant not authorized for instrument" |
+| D-1 | Duplicate ClOrdID | 6 | "Duplicate ClOrdID: <ClOrdID>" |
+| C-1 | Stop price invalid (sanity check) | — | **Not enforced**: no stop-price check is made; a stop order whose stop price is already reached is accepted |
+| SS-2 | Short sale price test | — | **Not enforced**: the venue has no short-sale price test |
+| Rule 12 (Feature 001, price-level cap) | Price level limit reached — order rejected | 99 | "Price level limit reached for this instrument" — **note:** this fires in the matching layer, not pre-trade; the `OrdRejReason` and `Text` originate from the matching layer's rejection event |
+
+The codes are those of the default (`FIX_SPEC`) reject-code preset; the NYSE-, Nasdaq- and CME-style presets and `market.session.reject-codes.overrides` change some of them by cause (ADR 021). A limit refusal (`EXCEEDS_LIMIT`) is `3` under every preset.
+
+**Checked against the venue (T-0264).** Every row above is what the venue sends. Where the table and the venue differed, the venue's code was kept except for the limits, and the table's text corrected: the limits (P-2, P-3, Q-1, Q-2, N-1, N-3, N-4) now go out with `3`, as the table gave (they went out with `0`). The other corrections are the table's: P-3, P-4, Q-4, R-1, TM-1, D-1 and Rule 12 texts; TM-1 (wrong mode) and I-1 sent with `4` (the phase cause), not `0` and `2`; A-1 sent with `2`, not `0`; A-2 added. P-AGG-1, Q-5, C-1 and SS-2 are described in this feature but not enforced, and a new order refused while the book uncrosses carries no reason.
 
 ## OrdRejReason Reference
 
-> **Note:** The [Rule-to-OrdRejReason Mapping](#rule-to-ordrejreason-mapping) table above is the authoritative reference for FIX response generation. This table is a secondary reference and must remain consistent with it.
+The [Rule-to-OrdRejReason Mapping](#rule-to-ordrejreason-mapping) above is the one reference for the `OrdRejReason` (tag 103) and `Text` (tag 58) of an order's refusal. All rejections produce `ExecType=Rejected, OrdStatus=Rejected` via `ExecutionReport (35=8)`.
 
-The following table maps each pre-trade rule to the `OrdRejReason` (tag 103) and `Text` (tag 58) values used when that rule fires. All rejections produce `ExecType=Rejected, OrdStatus=Rejected` via `ExecutionReport (35=8)` unless otherwise noted.
+T-0264 removed a second table here that disagreed with it on most rows. Its RFQ rows (RF-N-1D, RF-N-3, RF-N-4: dealer notional, position and daily volume) describe checks the venue does not make; a `QuoteRequest` refused by the checks it does make (RF-1 and the instrument, firm and kill-switch checks) is answered with code `0`.
 
-| Rule | Condition | OrdRejReason | Text |
-|------|-----------|--------------|------|
-| P-1 — Tick-size | Price not a multiple of tick size | 0 (BrokerCredit) | "Price not a multiple of tick size" |
-| P-2 — Abs price bounds | Price below configured minimum | 3 (Order exceeds limit) | "Price below minimum" |
-| P-2 — Abs price bounds | Price above configured maximum | 3 (Order exceeds limit) | "Price above maximum" |
-| P-3 — Price band | Price outside permitted band | 3 (Order exceeds limit) | "Price outside permitted band" |
-| P-4 — Positive price | Zero or negative limit/stop price | 0 (BrokerCredit) | "Price must be positive" |
-| P-AGG-1 — Aggressiveness | Order is excessively aggressive relative to opposite side | 3 (Order exceeds limit) | "Order too aggressive — price deviates from best opposite" |
-| Q-1 — Min quantity | Quantity below configured minimum | 3 (Order exceeds limit) | "Quantity below minimum" |
-| Q-2 — Max quantity | Quantity above configured maximum | 3 (Order exceeds limit) | "Quantity above maximum" |
-| Q-3 — Lot-size | Quantity not a multiple of lot size | 0 (BrokerCredit) | "Quantity not a multiple of lot size" |
-| Q-4 — MinQty | MinQty exceeds order quantity | 0 (BrokerCredit) | "MinQty exceeds order quantity" |
-| Q-5 — DisplayQty | DisplayQty exceeds order quantity | 0 (BrokerCredit) | "DisplayQty exceeds order quantity" |
-| N-1 — Notional cap | Order notional (price × qty) exceeds configured cap | 3 (Order exceeds limit) | "Order notional exceeds cap" |
-| N-2 — Open exposure | Per-session open exposure limit exceeded | 3 (Order exceeds limit) | "Open exposure limit exceeded" |
-| N-2F — Firm exposure | Firm-level aggregate open exposure limit exceeded | 3 (Order exceeds limit) | "Firm open exposure limit exceeded" |
-| R-1 — Session rate | Per-session message rate limit exceeded | 0 (BrokerCredit) | "Message rate limit exceeded" |
-| R-1F — Firm rate | Per-firm message rate limit exceeded | 0 (BrokerCredit) | "Firm message rate limit exceeded" |
-| R-2 — Max resting | Per-session resting order cap exceeded | 0 (BrokerCredit) | "Maximum resting order limit reached" |
-| D-1 — Duplicate ClOrdID | ClOrdID already in use for an active order | 6 (Duplicate Order) | "Duplicate ClOrdID" |
-| TM-1 — Trading mode | Instrument not in required trading mode for order type | 0 (BrokerCredit) | "Instrument not available for this order type" |
-| I-1 — Instrument state | Instrument halted, suspended, or closed | 2 (Exchange closed) | "Exchange closed" |
-| A-1 — Participant state | Participant suspended or restricted from this instrument | 4 (Too late to enter) | "Participant suspended" |
-| A-2 — Authorization | Participant not authorized for this instrument | 5 (Unknown order) | "Not authorized for this instrument" |
-| C-1 — Stop price | Stop price invalid relative to market price | 0 (BrokerCredit) | "Stop price invalid" |
-| SS-2 — Short sale | Short sale not permitted under current SSR conditions | 0 (BrokerCredit) | "Short sale not permitted under current SSR" |
-| RF-N-1D — Dealer notional | Dealer quote notional exceeds configured cap | 3 (Order exceeds limit) | "Quote notional exceeds dealer cap" |
-| RF-N-3 — Position | Position limit would be exceeded (requester or dealer) | 3 (Order exceeds limit) | "Position limit exceeded" / "Dealer position limit exceeded" |
-| RF-N-4 — Daily volume | Daily qty or notional limit would be exceeded (requester or dealer) | 3 (Order exceeds limit) | "Daily volume limit exceeded" / "Dealer daily volume limit exceeded" |
-
-**Note:** `OrdRejReason=0 (BrokerCredit)` is the catch-all code for rejections that do not map to a more specific FIX 4.4 standard value. Rate-limit rejections always use `OrdRejReason=0` (never `BusinessMessageReject`) so the client OMS receives a properly structured `ExecutionReport` with the rejection recorded.
+**Note:** `OrdRejReason=0` (Broker / Exchange option) is the catch-all code for rejections that do not map to a more specific FIX 4.4 standard value. Rate-limit rejections always use `OrdRejReason=0` (never `BusinessMessageReject`) so the client OMS receives a properly structured `ExecutionReport` with the rejection recorded.
 
 ## Dependencies
 
@@ -1187,3 +1165,4 @@ The following table maps each pre-trade rule to the `OrdRejReason` (tag 103) and
 | 2026-10-12 | Rule TIF-2: the close expiry is done by the session layer on the instrument's `PHASE_CHANGE` to `CLOSED`, and caught up at recovery. It was a call from the trading scheduler, which did nothing where the scheduler runs in another process. Unit: `GtdExpiryMonitorTest`, `ArtioOutboundEventPollerGtdExpiryTest`, `SessionContextRecoveryHookTest`. System: `TopologyBMultiProcessSystemTest.aGoodTillDateOrder_expiresAtTheClose_…`, `PersistenceRestartSystemTest.aVenueRestartedAfterTheClose_…` | T-0242 |
 | 2026-10-12 | Rule TIF-1: Day orders are now in fact cancelled at the end of the trading day (the end-of-day run has triggers, Feature 029 Rule EOD-1a). System: `EndOfDayTriggerSystemTest` | T-0238 |
 | 2026-10-14 | T-0260: Rule R-2's count is kept per session, per firm and for the venue (`max-resting-orders`, new `max-firm-resting-orders` and `max-venue-resting-orders`), each refusal naming its layer, `OrdRejReason=3`. Before, one count served the whole venue, only when an exposure limit was set, and was reported as an exposure refusal. Rule N-2's open exposure is counted per session (it was venue-wide). Limit refusals (R-2, N-2, N-2F) carry `OrdRejReason=3` (were 0). The mapping table's texts for N-2 and N-2F corrected to what the venue sends. |
+| 2026-10-14 | T-0264: the limit refusals P-2 (and a peg's limit price), P-3, Q-1, Q-2, N-1, N-3 and N-4 carry `OrdRejReason=3` (were 0), under every reject-code preset. The Rule-to-OrdRejReason Mapping checked row by row against the venue: texts and codes corrected to what is sent, N-3, N-4 and A-2 added, P-AGG-1, Q-5, C-1 and SS-2 marked not enforced, the uncrossing refusal's missing reason noted. The second, contradictory reference table removed. Unit: `ValidationCauseTest`, `PresetRejectCodeMapperTest`. System: `RestingOrderLimitsSystemTest.aPriceBoundAndAPositionLimit_areRefusedAsExceedingALimit`, `PreTradeCheckSystemTest` | T-0264 |

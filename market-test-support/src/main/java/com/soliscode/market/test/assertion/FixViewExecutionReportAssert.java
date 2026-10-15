@@ -172,6 +172,22 @@ public class FixViewExecutionReportAssert
         return this;
     }
 
+    /// Asserts that the `Text` (tag 58) matches the expected value.
+    ///
+    /// @param expected the expected text
+    /// @return this assertion for chaining
+    public FixViewExecutionReportAssert hasText(final String expected) {
+        isNotNull();
+        if (!this.actual.isSetField(FixTags.TEXT)) {
+            failWithMessage("Text (tag 58) not found in message");
+        }
+        String a = this.actual.getString(FixTags.TEXT);
+        if (!expected.equals(a)) {
+            failWithMessage("Expected Text <%s> but was <%s>", expected, a);
+        }
+        return this;
+    }
+
     /// Asserts that the `Symbol` (tag 55) matches the expected value.
     ///
     /// @param expected the expected symbol string

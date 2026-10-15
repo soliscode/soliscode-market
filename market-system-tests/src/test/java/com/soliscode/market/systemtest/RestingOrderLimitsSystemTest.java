@@ -29,7 +29,8 @@ import io.aeron.driver.MediaDriver;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// T-0260 (Feature 004 Rule R-2) — the resting-order limits, per session, per firm and for the
-/// venue, each refusing with its own text and `OrdRejReason=3` (Exceeds limit).
+/// venue, each refusing with its own text and `OrdRejReason=3` (Exceeds limit). T-0264: the other
+/// limits on an order (its price bounds, its position) refuse with `3` as well.
 ///
 /// Each test starts a venue of its own with low limits (the restart-test profile: two order-entry
 /// sessions, `ARTIORCCLIENT1` and `ARTIORCCLIENT2`, of one firm), so the shared venues' limits are
@@ -100,6 +101,24 @@ class RestingOrderLimitsSystemTest {
         }
     }
 
+    /// T-0264 (Rules P-2, N-3): a price above AAPL's maximum (1,000) and a buy beyond the account's
+    /// net long limit of 5 are refused with `OrdRejReason=3`, as the open-order limits are; before,
+    /// with `0`.
+    @Test
+    void aPriceBoundAndAPositionLimit_areRefusedAsExceedingALimit() throws Exception {
+        ConfigurableApplicationContext venue = start("--market.risk.max-net-long-position=5");
+        List<ArtioFixTestClient> clients = new ArrayList<>();
+        try {
+            int port = venue.getEnvironment().getRequiredProperty("market.order-entry.port", Integer.class);
+            ArtioFixTestClient first = client(venue, port, FIRST, clients);
+
+            assertRefused(first, "1001", "5", "Price above maximum");
+            assertRefused(first, "1", "10", "Position limit exceeded");
+        } finally {
+            stop(venue, clients);
+        }
+    }
+
     /// A buy of 10 AAPL at 1, which rests: nothing sells that low.
     private static String rest(final ArtioFixTestClient client) {
         String id = id();
@@ -111,9 +130,14 @@ class RestingOrderLimitsSystemTest {
     }
 
     private static void assertRefused(final ArtioFixTestClient client, final String text) {
+        assertRefused(client, "1", "10", text);
+    }
+
+    private static void assertRefused(final ArtioFixTestClient client, final String price, final String quantity,
+            final String text) {
         String id = id();
         client.send(ArtioNewOrderSingleBuilder.create().clOrdId(id).symbol("AAPL").side('1').orderType('2')
-                .quantity("10").price("1").build(), id);
+                .quantity(quantity).price(price).build(), id);
         FixView reject = client.awaitExecReport(id, TIMEOUT);
         assertThat(reject.getChar(FixTags.EXEC_TYPE)).isEqualTo('8');
         assertThat(reject.getString(FixTags.TEXT)).isEqualTo(text);

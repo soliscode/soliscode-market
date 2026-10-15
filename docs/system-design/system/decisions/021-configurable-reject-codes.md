@@ -73,6 +73,7 @@ A future iteration may want per-instrument-group overrides (e.g. options vs. equ
 | `UNKNOWN_SYMBOL` | 1 | FIX-spec: Unknown symbol |
 | `INVALID_HANDL_INST` | 11 | Unsupported order characteristic |
 | `DUPLICATE_CLORDID` | 6 | FIX-spec: Duplicate order |
+| `EXCEEDS_LIMIT` | 3 | FIX-spec: Order exceeds limit. A limit on the order: price bounds and band, quantity bounds, notional, position, daily volume, open orders (T-0260, T-0264). Every preset keeps `3`. Not the rate limits, which stay `VALIDATION_FAILED` (0) |
 | `VALIDATION_FAILED` | 0 | Catch-all for `PreTradeValidator` reasons that do not yet have a dedicated cause; later refactors split these out |
 | `INTERNAL_ERROR` | 0 | Broker option / Other |
 | `OTHER` | 0 | Catch-all (back-compat with the no-code `rejectOrder(reason)` callback) |

@@ -671,18 +671,18 @@ Replace the direct config-field lookups in steps 23–26 with calls to `LimitRes
 ```java
 // Step 23: Notional value cap (N-1)
 long maxNotional = limitResolver.resolve(MAX_ORDER_NOTIONAL, accountId, participantId, firmId, instrumentId);
-if (maxNotional > 0 && orderNotional > maxNotional) return reject(0, "Order notional exceeds limit");
+if (maxNotional > 0 && orderNotional > maxNotional) return reject(3, "Order notional exceeds maximum");
 
 // Step 24: Open exposure (N-2) — session-scoped
 long maxExposure = limitResolver.resolve(MAX_OPEN_EXPOSURE, accountId, participantId, firmId, instrumentId);
 if (maxExposure > 0 && openOrderTracker.getExposure() + orderNotional > maxExposure)
-    return reject(0, "Open exposure limit exceeded");
+    return reject(3, "Open exposure limit exceeded");
 
 // Step 24a: Firm open exposure (N-2F)
 if (firmOpenOrderTracker != null && firmId != 0) {
     long maxFirmExposure = limitResolver.resolve(MAX_FIRM_OPEN_EXPOSURE, accountId, participantId, firmId, instrumentId);
     if (maxFirmExposure > 0 && firmOpenOrderTracker.getExposure(firmId) + orderNotional > maxFirmExposure)
-        return reject(0, "Firm open exposure limit exceeded");
+        return reject(3, "Firm open exposure limit exceeded");
 }
 
 // Step 25: Position limit (N-3)
@@ -690,14 +690,14 @@ long maxNetLong  = limitResolver.resolve(MAX_NET_LONG_POSITION,  accountId, part
 long maxNetShort = limitResolver.resolve(MAX_NET_SHORT_POSITION, accountId, participantId, firmId, instrumentId);
 long maxGross    = limitResolver.resolve(MAX_GROSS_POSITION,     accountId, participantId, firmId, instrumentId);
 if (!positionStore.checkBuy/Sell(accountId, instrumentId, orderQty, maxNetLong, maxNetShort, maxGross))
-    return reject(0, "Position limit exceeded");
+    return reject(3, "Position limit exceeded");
 
 // Step 26: Daily volume (N-4) — NOS only, not cancel/replace
 if (!isCancelReplace) {
     long maxDailyQty      = limitResolver.resolve(MAX_DAILY_QTY,      accountId, participantId, firmId, instrumentId);
     long maxDailyNotional = limitResolver.resolve(MAX_DAILY_NOTIONAL, accountId, participantId, firmId, instrumentId);
     if (!dailyVolumeStore.checkBuy/Sell(accountId, instrumentId, orderQty, orderNotional, maxDailyQty, maxDailyNotional))
-        return reject(0, "Daily volume limit exceeded");
+        return reject(3, "Daily volume limit exceeded");
 }
 ```
 

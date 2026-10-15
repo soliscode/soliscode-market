@@ -2,6 +2,7 @@ package com.soliscode.market.session;
 
 import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.util.Set;
 
 import org.jspecify.annotations.Nullable;
 
@@ -38,6 +39,26 @@ public final class PreTradeValidator implements VenueClockAware {
     // FIX MsgType constants
     /// T-0236: the reject text for an expiry beyond `max-gtd-days`.
     static final String GTD_TOO_FAR_AHEAD = "GTD expiry exceeds max-gtd-days limit";
+    /// T-0264: the refusals of an order that exceeds a limit, sent with `OrdRejReason=3` (Exceeds
+    /// limit) by default ([#exceedsLimit]). Feature 004 Rules P-2 (and the peg's limit price), P-3,
+    /// Q-1, Q-2, N-1, N-3 and N-4.
+    static final String PRICE_BELOW_MINIMUM = "Price below minimum";
+    static final String PRICE_ABOVE_MAXIMUM = "Price above maximum";
+    static final String PEG_LIMIT_PRICE_BELOW_MINIMUM = "Peg limit price below minimum";
+    static final String PEG_LIMIT_PRICE_ABOVE_MAXIMUM = "Peg limit price above maximum";
+    static final String PRICE_OUTSIDE_BAND = "Price outside allowed price band";
+    static final String QUANTITY_BELOW_MINIMUM = "Quantity below minimum";
+    static final String QUANTITY_ABOVE_MAXIMUM = "Quantity above maximum";
+    static final String ORDER_NOTIONAL_EXCEEDED = "Order notional exceeds maximum";
+    /// T-0260: the limits on open orders (Rules N-2, N-2F; R-2 is [RestingOrderCounts#REFUSAL_PREFIX]).
+    static final String OPEN_EXPOSURE_EXCEEDED = "Open exposure limit exceeded";
+    static final String FIRM_OPEN_EXPOSURE_EXCEEDED = "Firm open exposure limit exceeded";
+    static final String POSITION_LIMIT_EXCEEDED = "Position limit exceeded";
+    static final String DAILY_VOLUME_EXCEEDED = "Daily volume limit exceeded";
+    private static final Set<String> EXCEEDS_LIMIT = Set.of(PRICE_BELOW_MINIMUM, PRICE_ABOVE_MAXIMUM,
+            PEG_LIMIT_PRICE_BELOW_MINIMUM, PEG_LIMIT_PRICE_ABOVE_MAXIMUM, PRICE_OUTSIDE_BAND,
+            QUANTITY_BELOW_MINIMUM, QUANTITY_ABOVE_MAXIMUM, ORDER_NOTIONAL_EXCEEDED, OPEN_EXPOSURE_EXCEEDED,
+            FIRM_OPEN_EXPOSURE_EXCEEDED, POSITION_LIMIT_EXCEEDED, DAILY_VOLUME_EXCEEDED);
     // Longer than any venue day (a 25-hour day when clocks go back).
     private static final long MILLIS_PER_DAY_AT_MOST = 26L * 60 * 60 * 1000;
     private static final String MSG_TYPE_CANCEL = "F";
@@ -629,11 +650,11 @@ public final class PreTradeValidator implements VenueClockAware {
             // Step 15: Absolute price bounds (only when a price is present)
             if (carriesPrice && instCfg.minPrice()
                     > 0 && price < instCfg.minPrice()) {
-                return "Price below minimum";
+                return PRICE_BELOW_MINIMUM;
             }
             if (carriesPrice && instCfg.maxPrice()
                     > 0 && price > instCfg.maxPrice()) {
-                return "Price above maximum";
+                return PRICE_ABOVE_MAXIMUM;
             }
 
             // Step 16: Price band check
@@ -663,10 +684,10 @@ public final class PreTradeValidator implements VenueClockAware {
                     return "Peg limit price not a multiple of tick size";
                 }
                 if (instCfg.minPrice() > 0 && capPrice < instCfg.minPrice()) {
-                    return "Peg limit price below minimum";
+                    return PEG_LIMIT_PRICE_BELOW_MINIMUM;
                 }
                 if (instCfg.maxPrice() > 0 && capPrice > instCfg.maxPrice()) {
-                    return "Peg limit price above maximum";
+                    return PEG_LIMIT_PRICE_ABOVE_MAXIMUM;
                 }
             }
 
@@ -675,13 +696,13 @@ public final class PreTradeValidator implements VenueClockAware {
             // Step 18: Minimum quantity
             if (instCfg.minQty()
                     > 0 && qty < instCfg.minQty()) {
-                return "Quantity below minimum";
+                return QUANTITY_BELOW_MINIMUM;
             }
 
             // Step 19: Maximum quantity
             if (instCfg.maxQty()
                     > 0 && qty > instCfg.maxQty()) {
-                return "Quantity above maximum";
+                return QUANTITY_ABOVE_MAXIMUM;
             }
 
             // Step 20: Lot-size conformance
@@ -741,7 +762,7 @@ public final class PreTradeValidator implements VenueClockAware {
                 if (maxOrderNotional > 0) {
                     long orderNotional = price * qty;
                     if (orderNotional > maxOrderNotional) {
-                        return "Order notional exceeds maximum";
+                        return ORDER_NOTIONAL_EXCEEDED;
                     }
                 }
             }
@@ -765,7 +786,7 @@ public final class PreTradeValidator implements VenueClockAware {
                             ? openOrderTracker.tryReplaceOrder(ctx.sessionId(), ctx.orderId(), orderNotional)
                             : openOrderTracker.tryAddOrder(ctx.sessionId(), ctx.orderId(), orderNotional);
                     if (!accepted) {
-                        return "Open exposure limit exceeded";
+                        return OPEN_EXPOSURE_EXCEEDED;
                     }
                     lastPriorSessionNotional = prior;
                     lastSessionExposureChanged = true;
@@ -782,7 +803,7 @@ public final class PreTradeValidator implements VenueClockAware {
                     if (!firmOpenOrderTracker.tryReplaceOrder(firmId, ctx.orderId(), orderNotional)) {
                         // Put the per-session tracker back as step 24 found it.
                         undoExposure(ctx.orderId(), firmId);
-                        return "Firm open exposure limit exceeded";
+                        return FIRM_OPEN_EXPOSURE_EXCEEDED;
                     }
                     lastPriorFirmNotional = prior;
                     lastFirmExposureChanged = true;
@@ -803,7 +824,7 @@ public final class PreTradeValidator implements VenueClockAware {
                         // T-0221: the order is not going ahead; give back the exposure
                         // steps 24 and 24a just counted for it.
                         undoExposure(ctx.orderId(), firmId);
-                        return "Position limit exceeded";
+                        return POSITION_LIMIT_EXCEEDED;
                     }
                 }
             }
@@ -819,7 +840,7 @@ public final class PreTradeValidator implements VenueClockAware {
                     if (!dailyVolumeStore.checkLimits(accountId, instrumentId,
                             qty, orderNotional, maxDailyQty, maxDailyNotional)) {
                         undoExposure(ctx.orderId(), firmId);
-                        return "Daily volume limit exceeded";
+                        return DAILY_VOLUME_EXCEEDED;
                     }
                 }
             }
@@ -1107,8 +1128,19 @@ public final class PreTradeValidator implements VenueClockAware {
         long upper = referencePrice + bandWidth;
 
         if (price < lower || price > upper) {
-            return "Price outside allowed price band";
+            return PRICE_OUTSIDE_BAND;
         }
         return null;
+    }
+
+    /// T-0264: whether a refusal from [#validate] is for an order that exceeds a limit
+    /// (`RejectCause.EXCEEDS_LIMIT`): the price bounds and band, the quantity bounds, the notional,
+    /// position and daily-volume limits, and the limits on open orders. The rate limits are not
+    /// among them (Rules R-1, R-1F: `OrdRejReason=0`).
+    ///
+    /// @param text the refusal's text
+    /// @return `true` for a limit refusal
+    static boolean exceedsLimit(final String text) {
+        return EXCEEDS_LIMIT.contains(text) || text.startsWith(RestingOrderCounts.REFUSAL_PREFIX);
     }
 }
