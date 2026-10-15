@@ -3,6 +3,23 @@
 Each release is installed in the local Maven repository as `1.0.N` and tagged `v1.0.N`.
 See docs/tech-design/reference/build-and-test.md, "Releases".
 
+## 1.0.9 — 2026-10-15
+
+Commit `0ca4570b`. Full system suite: Tests run: 578, Failures: 0, Errors: 0, Skipped: 8.
+
+Install coordinates: `com.soliscode:<module>:1.0.9`; the venue's executable jar is
+`com.soliscode:market-app:1.0.9:jar:boot`.
+
+### Caller-visible changes
+
+- The end of day catches up every missed trading day. At start-up, and when the schedule triggers the end of day, each trading day after the last completed one is run oldest first, each with its own settlement file (`settlement_<date>_*.csv`). Before, only the latest missed day ran, and the first missed day's fills were in the latest day's file under its date. A failing day stops the catch-up; the next trigger resumes from it.
+- The events since the last end of day go to the first missed day: a venue that traded through several days without an end of day has that trading settled on the first of them.
+- The end-of-day timed task's outcome ends with "up to date" or "behind: N trading day(s) not run".
+
+### Tasks
+
+- T-0254: end of day catches up every missed trading day, in order, each with its own file
+
 ## 1.0.8 — 2026-10-15
 
 Commit `63adc5f4`. Full system suite: Tests run: 577, Failures: 0, Errors: 0, Skipped: 8.
