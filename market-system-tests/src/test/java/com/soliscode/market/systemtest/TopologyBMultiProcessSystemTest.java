@@ -233,8 +233,8 @@ class TopologyBMultiProcessSystemTest {
     /// from the scheduler to a monitor that does not exist in its process, and nothing happened.
     @Test
     void aGoodTillDateOrder_expiresAtTheClose_whenTheSchedulerRunsInAnotherProcess() throws Exception {
-        org.junit.jupiter.api.Assumptions.assumeFalse(
-                com.soliscode.market.test.time.VenueTestClock.jvmArgs().isEmpty(),
+        org.junit.jupiter.api.Assumptions.assumeTrue(
+                com.soliscode.market.test.time.VenueTestClock.isInstalled(),
                 "needs the fixed test clock (it starts on 2026-01-05)");
         writeOverlay();
         matchingProc = spawnRole("matching-primary");

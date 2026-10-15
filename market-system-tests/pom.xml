@@ -181,7 +181,7 @@
                          `<systemPropertyVariables>` route was tried
                          first and did not substitute reliably under
                          surefire 3.5.0 + reuseForks=true. -->
-                    <argLine>--enable-preview --sun-misc-unsafe-memory-access=allow -XX:+EnableDynamicAgentLoading -Xshare:off --add-exports java.base/jdk.internal.ref=ALL-UNNAMED --add-opens java.base/jdk.internal.misc=ALL-UNNAMED --add-opens java.base/sun.nio.ch=ALL-UNNAMED --add-opens java.base/java.lang.reflect=ALL-UNNAMED --add-opens java.base/java.lang=ALL-UNNAMED -Dsurefire.forkNumber=${surefire.forkNumber} -Dmarket.poll.idle.park=true -Dmarket.poll.idle.park.max.nanos=5000000 -Dmarket.artio.session.library-poll-idle-ms=1 -Dmarket.artio.market-data.library-poll-idle-ms=1 -Dmarket.artio.market-data.sole-library=false @{jacoco.surefireArgLine}</argLine>
+                    <argLine>--enable-preview --sun-misc-unsafe-memory-access=allow -XX:+EnableDynamicAgentLoading -Xshare:off --add-exports java.base/jdk.internal.ref=ALL-UNNAMED --add-opens java.base/jdk.internal.misc=ALL-UNNAMED --add-opens java.base/sun.nio.ch=ALL-UNNAMED --add-opens java.base/java.lang.reflect=ALL-UNNAMED --add-opens java.base/java.lang=ALL-UNNAMED -Dsurefire.forkNumber=${surefire.forkNumber} -Dmarket.poll.idle.park=true -Dmarket.poll.idle.park.max.nanos=5000000 -Dmarket.artio.session.library-poll-idle-ms=1 -Dmarket.artio.market-data.library-poll-idle-ms=1 -Dmarket.artio.market-data.sole-library=false -Djava.io.tmpdir=${project.build.directory}/system-test-tmp/fork-${surefire.forkNumber} @{jacoco.surefireArgLine}</argLine>
                     <!-- Run test classes across parallel JVMs. `reuseForks=true`
                          keeps each fork's JVM alive for its entire batch of classes
                          so Spring's test-context cache stays warm within the fork —
@@ -271,6 +271,32 @@
                                 <include>**/ForkGroup5KafkaSuite.java</include>
                             </includes>
                             <forkCount>1</forkCount>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+            <!-- T-0262: the forks run with `java.io.tmpdir` under target/system-test-tmp (argLine
+                 above), so that everything the venues and tests leave in their temporary folder,
+                 killed child venues included, is removed here once both surefire executions have
+                 finished. Bound after surefire in the `test` phase; a failed run stops before it,
+                 and `mvn clean` removes what that left. -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-clean-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <id>remove-system-test-tmp</id>
+                        <phase>test</phase>
+                        <goals>
+                            <goal>clean</goal>
+                        </goals>
+                        <configuration>
+                            <excludeDefaultDirectories>true</excludeDefaultDirectories>
+                            <filesets>
+                                <fileset>
+                                    <directory>${project.build.directory}/system-test-tmp</directory>
+                                </fileset>
+                            </filesets>
                         </configuration>
                     </execution>
                 </executions>

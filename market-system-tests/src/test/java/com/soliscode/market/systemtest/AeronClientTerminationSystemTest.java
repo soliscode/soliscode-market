@@ -161,6 +161,9 @@ class AeronClientTerminationSystemTest {
         List<String> command = new ArrayList<>();
         command.add(Path.of(System.getProperty("java.home"), "bin", "java").toString());
         command.addAll(JVM_FLAGS);
+        // T-0262: the venue's working files go in this fork's temporary folder, removed after the
+        // run; the venue is killed here, so it cannot remove them itself.
+        command.add("-Djava.io.tmpdir=" + System.getProperty("java.io.tmpdir"));
         command.add("-jar");
         command.add(locateMarketAppBootJar().toString());
         // The topology-a profile file lives with the system tests.

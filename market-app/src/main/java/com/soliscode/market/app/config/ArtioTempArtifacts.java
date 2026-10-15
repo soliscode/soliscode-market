@@ -5,6 +5,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Comparator;
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.stream.Stream;
 
@@ -30,15 +31,82 @@ import org.slf4j.LoggerFactory;
 /// (see the three `launch*` call sites); these dirs are inherently
 /// ephemeral — durable recovery state lives in Chronicle Queue, never
 /// here.
+///
+/// T-0262: the registry also decides where the files go. Every Artio and Aeron working file of
+/// the venue (engine log directories and monitoring files, library monitoring files, the Aeron
+/// directory) is made by [#newPath] under one base directory: `market.work-dir` when set,
+/// otherwise `java.io.tmpdir` as before. A base directory the venue created itself is removed
+/// with the rest.
 public final class ArtioTempArtifacts {
 
     private static final Logger LOG = LoggerFactory.getLogger(ArtioTempArtifacts.class);
 
     private final List<Path> paths = new CopyOnWriteArrayList<>();
+    private final Path baseDir;
+    private final boolean ownsBaseDir;
 
-    /// Creates an empty registry.
+    /// Creates an empty registry whose paths go under `java.io.tmpdir`.
     public ArtioTempArtifacts() {
-        // intentionally empty
+        this(Path.of(System.getProperty("java.io.tmpdir", "/tmp")), false);
+    }
+
+    private ArtioTempArtifacts(final Path baseDirArg, final boolean ownsBaseDirArg) {
+        this.baseDir = baseDirArg.toAbsolutePath();
+        this.ownsBaseDir = ownsBaseDirArg;
+    }
+
+    /// T-0262 — a registry whose paths go under `workDir`, created if it does not exist. A
+    /// directory created here is removed by [#deleteAll] once it is empty of the venue's files.
+    ///
+    /// @param workDir the venue's working directory (`market.work-dir`), or blank for
+    ///        `java.io.tmpdir`
+    /// @return the registry
+    /// @throws IllegalStateException if the directory cannot be created
+    public static ArtioTempArtifacts in(final String workDir) {
+        if (workDir == null || workDir.isBlank()) {
+            return new ArtioTempArtifacts();
+        }
+        Path dir = Path.of(workDir.trim()).toAbsolutePath();
+        boolean created = !Files.exists(dir);
+        try {
+            Files.createDirectories(dir);
+        } catch (IOException e) {
+            throw new IllegalStateException("market.work-dir: cannot create " + dir + ": " + e.getMessage(), e);
+        }
+        LOG.info("Artio and Aeron working files go under {} (market.work-dir)", dir);
+        return new ArtioTempArtifacts(dir, created);
+    }
+
+    /// The directory the venue's working files go under.
+    ///
+    /// @return the base directory
+    public Path baseDir() {
+        return baseDir;
+    }
+
+    /// T-0262 — a new, unique path under the base directory for a working file or directory,
+    /// registered for deletion on context close. Nothing is created.
+    ///
+    /// @param prefix what the path is for, e.g. `artio-engine-md`
+    /// @return the path
+    public Path newPath(final String prefix) {
+        return register(baseDir.resolve(prefix + "-" + UUID.randomUUID()));
+    }
+
+    /// T-0262 — a monitoring file for an Artio library, in a directory of its own under the base
+    /// directory, registered for deletion. Artio's default (`fix-library-<id>` in the temporary
+    /// folder) is never removed when the library closes.
+    ///
+    /// @param prefix what the file is for, e.g. `artio-library-oe`
+    /// @return the file's path
+    public String newMonitoringFile(final String prefix) {
+        Path dir = newPath(prefix);
+        try {
+            Files.createDirectories(dir);
+        } catch (IOException e) {
+            throw new IllegalStateException("cannot create " + dir + ": " + e.getMessage(), e);
+        }
+        return dir.resolve("monitoring").toString();
     }
 
     /// Registers a file or directory tree for deletion on context close.
@@ -88,5 +156,12 @@ public final class ArtioTempArtifacts {
             LOG.info("Artio temp artifacts deleted: {} of {} registered", deleted, paths.size());
         }
         paths.clear();
+        if (ownsBaseDir) {
+            try {
+                Files.deleteIfExists(baseDir);
+            } catch (IOException e) {
+                LOG.info("Working directory {} not removed: {}", baseDir, e.toString());
+            }
+        }
     }
 }

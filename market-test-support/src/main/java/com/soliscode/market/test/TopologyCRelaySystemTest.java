@@ -314,6 +314,23 @@ public abstract class TopologyCRelaySystemTest {
                             .timerIntervalNs(java.util.concurrent.TimeUnit.SECONDS.toNanos(1))
                             .dirDeleteOnStart(true)
                             .dirDeleteOnShutdown(true));
+            // T-0262: the driver is shared by every bundle in the fork and never closed between
+            // them (T-0053); close it when the fork exits, after the last bundle, so that its
+            // directory (`aeron-<user>-<uuid>`) is removed. It was left behind by every fork.
+            Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+                synchronized (TopologyCRelaySystemTest.class) {
+                    try {
+                        tearDownCurrentBundle();
+                    } catch (RuntimeException e) {
+                        // shutting down
+                    }
+                    MediaDriver driver = mediaDriver;
+                    if (driver != null) {
+                        driver.close();
+                        mediaDriver = null;
+                    }
+                }
+            }, "topology-c-media-driver-close"));
         }
         String aeronDir = mediaDriver.aeronDirectoryName();
 

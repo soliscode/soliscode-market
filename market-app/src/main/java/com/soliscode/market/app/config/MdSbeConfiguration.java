@@ -1,11 +1,9 @@
 package com.soliscode.market.app.config;
 
-import java.io.File;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Collections;
 import java.util.List;
-import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.LockSupport;
 
@@ -502,7 +500,7 @@ public class MdSbeConfiguration {
             final MdSbeProperties mdSbeProperties,
             final ArtioTempArtifacts tempArtifacts,
             final AeronClientTerminationGuard guard) {
-        final Path logDir = tempArtifacts.register(controlPlaneLogDir());
+        final Path logDir = tempArtifacts.newPath("artio-engine-cp");
         logDir.toFile().mkdirs();
         final int port = mdSbeProperties.controlPlane().fix().port();
         final EngineConfiguration cfg = new EngineConfiguration()
@@ -514,7 +512,7 @@ public class MdSbeConfiguration {
                 .lookupDefaultAcceptorfixDictionary(true)
                 .messageValidationStrategy(MessageValidationStrategy.none())
                 .printStartupWarnings(false)
-                .monitoringFile(tempArtifacts.register(controlPlaneMonitoringFile()))
+                .monitoringFile(tempArtifacts.newPath("artio-engine-cp-monitoring").toString())
                 .inboundLibraryStream(CONTROL_PLANE_INBOUND_STREAM_ID)
                 .outboundLibraryStream(CONTROL_PLANE_OUTBOUND_STREAM_ID)
                 .bindTo(artioProperties.engine().acceptorBindHost(), port);
@@ -551,6 +549,7 @@ public class MdSbeConfiguration {
     /// @param engine               the control-plane engine
     /// @param acquireHandler       session-acquire handler bean
     /// @param guard stops the process in an orderly way if this Aeron client terminates (T-0225)
+    /// @param tempArtifacts where the library's monitoring file goes, removed on close (T-0262)
     /// @return the connected library
     @Bean(name = "mdSbeControlPlaneFixLibrary", destroyMethod = "")
     @ConditionalOnBean(name = "mdSbeControlPlaneFixEngine")
@@ -558,7 +557,8 @@ public class MdSbeConfiguration {
             @Qualifier("mdSbeControlPlaneFixEngine") final FixEngine engine,
             @Qualifier("mdSbeControlPlaneSessionAcquireHandler")
             final SessionAcquireHandler acquireHandler,
-            final AeronClientTerminationGuard guard) {
+            final AeronClientTerminationGuard guard,
+            final ArtioTempArtifacts tempArtifacts) {
         final FixLibrary[] libRef = new FixLibrary[1];
         final SessionExistsHandler existsHandler =
                 (lib, sessionId, localCompId, localSubId, localLocId,
@@ -577,6 +577,8 @@ public class MdSbeConfiguration {
                     }
                 };
         final LibraryConfiguration cfg = new LibraryConfiguration();
+        // T-0262: not Artio's default `fix-library-<id>`, which is never removed.
+        cfg.monitoringFile(tempArtifacts.newMonitoringFile("artio-library-cp"));
         cfg.inboundLibraryStream(CONTROL_PLANE_INBOUND_STREAM_ID);
         cfg.outboundLibraryStream(CONTROL_PLANE_OUTBOUND_STREAM_ID);
         cfg.libraryAeronChannels(List.of("aeron:ipc"))
@@ -617,17 +619,6 @@ public class MdSbeConfiguration {
             @Qualifier("mdSbeControlPlaneFixLibrary") final FixLibrary library,
             final AeronClientTerminationGuard guard) {
         return new ControlPlaneLibraryPoller(library, guard);
-    }
-
-    private static Path controlPlaneLogDir() {
-        final String tmp = System.getProperty("java.io.tmpdir", "/tmp");
-        return new File(tmp, "artio-engine-cp-" + UUID.randomUUID()).toPath();
-    }
-
-    private static String controlPlaneMonitoringFile() {
-        final String tmp = System.getProperty("java.io.tmpdir", "/tmp");
-        return new File(tmp, "artio-engine-cp-" + UUID.randomUUID() + "-monitoring")
-                .getAbsolutePath();
     }
 
     /// Background-thread driver for `library.poll(int)` on the control-plane

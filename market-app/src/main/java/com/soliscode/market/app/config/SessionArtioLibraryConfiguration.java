@@ -1,9 +1,7 @@
 package com.soliscode.market.app.config;
 
-import java.io.File;
 import java.nio.file.Path;
 import java.util.List;
-import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.LockSupport;
 
@@ -155,6 +153,7 @@ public class SessionArtioLibraryConfiguration {
     /// @param acquireHandler session-acquire handler (`ArtioMarketAcceptor`)
     /// @param acceptor OE acceptor singleton DC sessions register through
     /// @param guard stops the process in an orderly way if this Aeron client terminates (T-0225)
+    /// @param tempArtifacts where the library's monitoring file goes, removed on close (T-0262)
     /// @return connected library
     @Bean(name = "artioDcLibrary", destroyMethod = "")
     @ConditionalOnProperty(
@@ -163,8 +162,9 @@ public class SessionArtioLibraryConfiguration {
             @Qualifier("artioDcEngine") final FixEngine engine,
             @Qualifier("artioOeSessionAcquireHandler") final SessionAcquireHandler acquireHandler,
             @Qualifier("artioMarketAcceptor") final ArtioMarketAcceptor acceptor,
-            final AeronClientTerminationGuard guard) {
-        return connectLibrary("dc", engine, acquireHandler,
+            final AeronClientTerminationGuard guard,
+            final ArtioTempArtifacts tempArtifacts) {
+        return connectLibrary("dc", engine, acquireHandler, tempArtifacts,
                 DC_INBOUND_STREAM_ID, DC_OUTBOUND_STREAM_ID, guard);
     }
 
@@ -193,14 +193,16 @@ public class SessionArtioLibraryConfiguration {
     ///                 displaced sessions when an authenticated re-logon
     ///                 arrives for an existing composite key
     /// @param guard stops the process in an orderly way if this Aeron client terminates (T-0225)
+    /// @param tempArtifacts where the library's monitoring file goes, removed on close (T-0262)
     /// @return connected library
     @Bean(destroyMethod = "")
     public FixLibrary artioOeLibrary(
             @Qualifier("artioOeEngine") final FixEngine engine,
             @Qualifier("artioOeSessionAcquireHandler") final SessionAcquireHandler acquireHandler,
             @Qualifier("artioMarketAcceptor") final ArtioMarketAcceptor acceptor,
-            final AeronClientTerminationGuard guard) {
-        return connectLibrary("oe", engine, acquireHandler, guard);
+            final AeronClientTerminationGuard guard,
+            final ArtioTempArtifacts tempArtifacts) {
+        return connectLibrary("oe", engine, acquireHandler, tempArtifacts, guard);
     }
 
     /// Background poll thread driving the OE library.
@@ -302,7 +304,7 @@ public class SessionArtioLibraryConfiguration {
                                           final int inboundStreamId, final int outboundStreamId,
                                           final ArtioTempArtifacts tempArtifacts,
                                           final AeronClientTerminationGuard guard) {
-        final Path logDir = tempArtifacts.register(uniqueLogDir(roleTag));
+        final Path logDir = tempArtifacts.newPath("artio-session-" + roleTag);
         logDir.toFile().mkdirs();
         // T-0129 slice 4c2c — per-engine monitoring file. Multiple Artio
         // engines in one JVM collide on the default `monitoring` filename
@@ -311,10 +313,7 @@ public class SessionArtioLibraryConfiguration {
         // MdSbeConfiguration.controlPlaneMonitoringFile). Without this
         // override, the second-launched engine silently fails to connect
         // its library — sessionExists fires but onSessionAcquired never does.
-        final String monitoringFile = tempArtifacts.register(new File(
-                System.getProperty("java.io.tmpdir", "/tmp"),
-                "artio-engine-" + roleTag + "-" + UUID.randomUUID() + "-monitoring")
-                .getAbsolutePath());
+        final String monitoringFile = tempArtifacts.newPath("artio-engine-" + roleTag + "-monitoring").toString();
 
         EngineConfiguration cfg = new EngineConfiguration()
                 .libraryAeronChannel("aeron:ipc")
@@ -351,13 +350,15 @@ public class SessionArtioLibraryConfiguration {
 
     private static FixLibrary connectLibrary(final String roleTag, final FixEngine engine,
                                               final SessionAcquireHandler acquireHandler,
+                                              final ArtioTempArtifacts tempArtifacts,
                                               final AeronClientTerminationGuard guard) {
-        return connectLibrary(roleTag, engine, acquireHandler,
+        return connectLibrary(roleTag, engine, acquireHandler, tempArtifacts,
                 OE_INBOUND_STREAM_ID, OE_OUTBOUND_STREAM_ID, guard);
     }
 
     private static FixLibrary connectLibrary(final String roleTag, final FixEngine engine,
                                               final SessionAcquireHandler acquireHandler,
+                                              final ArtioTempArtifacts tempArtifacts,
                                               final int inboundStreamId, final int outboundStreamId,
                                               final AeronClientTerminationGuard guard) {
         final FixLibrary[] libRef = new FixLibrary[1];
@@ -390,6 +391,9 @@ public class SessionArtioLibraryConfiguration {
                 .sessionAcquireHandler(acquireHandler)
                 .sessionExistsHandler(existsHandler)
                 .libraryAeronChannels(List.of("aeron:ipc"));
+        // T-0262: Artio puts a library's monitoring file in `fix-library-<id>` under the temporary
+        // folder by default and never removes it on close (4 MB each).
+        cfg.monitoringFile(tempArtifacts.newMonitoringFile("artio-library-" + roleTag));
         cfg.inboundLibraryStream(inboundStreamId);
         cfg.outboundLibraryStream(outboundStreamId);
         cfg
@@ -413,10 +417,5 @@ public class SessionArtioLibraryConfiguration {
         libRef[0] = library;
         LOG.info("Session-layer Artio[{}] FixLibrary launched: libraryId={}", roleTag, library.libraryId());
         return library;
-    }
-
-    private static Path uniqueLogDir(final String roleTag) {
-        final String tmp = System.getProperty("java.io.tmpdir", "/tmp");
-        return new File(tmp, "artio-session-" + roleTag + "-" + UUID.randomUUID()).toPath();
     }
 }

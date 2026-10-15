@@ -1,5 +1,6 @@
 package com.soliscode.market.test.fix;
 
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -20,6 +21,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.soliscode.market.session.SessionOutboundWriter;
+import com.soliscode.market.test.TestWorkFiles;
 
 import io.aeron.logbuffer.ControlledFragmentHandler.Action;
 import uk.co.real_logic.artio.Reply;
@@ -111,6 +113,8 @@ public final class ArtioFixTestClient implements SessionHandler {
 
     // Lifecycle state
     private volatile @Nullable FixLibrary library;
+    /// T-0262: the library's monitoring file, removed on [#stop].
+    private volatile @Nullable Path monitoringFile;
     private volatile @Nullable Session session;
     private volatile @Nullable Thread pollThread;
     private volatile boolean running;
@@ -172,6 +176,10 @@ public final class ArtioFixTestClient implements SessionHandler {
     public void start() {
         LibraryConfiguration cfg = new LibraryConfiguration();
         cfg.libraryAeronChannels(List.of("aeron:ipc"));
+        // T-0262: removed when the client stops (Artio's default is never removed).
+        final Path monitoring = TestWorkFiles.newMonitoringFile("artio-test-client");
+        monitoringFile = monitoring;
+        cfg.monitoringFile(monitoring.toString());
         cfg.sessionAcquireHandler((acquiredSession, info) -> this);
         if (aeronDirectory != null) {
             cfg.aeronContext().aeronDirectoryName(aeronDirectory);
@@ -238,6 +246,11 @@ public final class ArtioFixTestClient implements SessionHandler {
                 LOG.warn("FixLibrary.close threw: {}", e.toString());
             }
             library = null;
+        }
+        final Path monitoring = monitoringFile;
+        if (monitoring != null) {
+            TestWorkFiles.delete(monitoring);
+            monitoringFile = null;
         }
         session = null;
         messageQueues.clear();

@@ -107,7 +107,13 @@ A system-test run does not depend on the time of day. Every venue the tests star
 
 - It is set up by `VenueTestClockListener` → `VenueTestClock.install()`, which sets the `market.clock.start` and `market.clock.anchor` system properties for the JVM. Nothing is needed in a test class or a profile.
 - **To move time in a test**, autowire the venue's `ConfigurableApplicationContext` and use `VenueTestClock.setTime(...)` or `VenueTestClock.advance(...)`; always `VenueTestClock.reset(venue)` in `@AfterEach`. Move the clock to just before a schedule boundary and let the scheduler fire it. `VenueClockSystemTest` is the worked example.
-- **A test that starts a venue process itself** adds `VenueTestClock.jvmArgs()` to the command line.
+- **A test that starts a venue process itself** adds `VenueTestClock.jvmArgs()` to the command line. That also passes the fork's temporary folder (below).
+
+### System tests keep their files in `target/` (T-0262)
+
+Each system-test fork runs with `java.io.tmpdir` set to `market-system-tests/target/system-test-tmp/fork-<n>`, created by `ForkTempDirListener`. Everything the tests and the venues they start put in the temporary folder lands there: Artio and Aeron working files, `Files.createTempDirectory` data, Tomcat work directories, and the files of venue processes the tests start and kill, which get the folder through `VenueTestClock.jvmArgs()`. After both surefire executions, `maven-clean-plugin` (execution `remove-system-test-tmp`) deletes the directory, so a green run leaves nothing behind in the machine's temporary folder or in `target/`. A run that fails, or one killed from outside, stops before that step and leaves the directory in `target/`; `mvn clean` removes it. Before T-0262 these files went to the machine's temporary folder and were never removed (about 40 GB on a development machine by 2026-10-13).
+
+The Artio test clients (`ArtioFixTestClient`, `ArtioMarketDataTestClient`) give their libraries a monitoring file through `TestWorkFiles`, removed when the client stops or the JVM exits. Artio's default, `fix-library-<id>`, is never removed (4 MB each).
 - `-Dmarket.test.clock=system` runs the tests on the system clock.
 
 Details, the properties and the rules for venue code: [venue-clock.md](venue-clock.md).

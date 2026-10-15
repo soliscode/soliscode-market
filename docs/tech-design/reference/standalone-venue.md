@@ -77,7 +77,7 @@ market:
 
 **Settings in the system tests' profiles that a caller does not want:** `market.testing.reset-enabled` (lets a test wipe the venue), `market.clock.*` and the `VenueTestClock` JVM properties (a fixed test clock), `market.artio.external-driver` / `aeron-directory` (a media driver shared with the test), `market.artio.market-data.sole-library: false` (lets in-JVM test clients use the venue's market-data engine), and the low limits and small pools some profiles set on purpose.
 
-**Keys a generator may rely on:** `market.instruments[]`, `market.firms[].sessions[]`, `market.sessions.acceptor-comp-id`, `market.sessions.list[]` (market-data sessions), `market.order-entry.port`, `market.market-data.port`, `market.readiness-file`, the limits under `market.pre-trade.*` and `market.risk.*`, `market.trading-schedule.*`, `market.features.*`. A change to any of them, or to what a venue does with them, is listed under "Caller-visible changes" in `RELEASES.md` for the release that makes it.
+**Keys a generator may rely on:** `market.instruments[]`, `market.firms[].sessions[]`, `market.sessions.acceptor-comp-id`, `market.sessions.list[]` (market-data sessions), `market.order-entry.port`, `market.market-data.port`, `market.readiness-file`, `market.work-dir`, the limits under `market.pre-trade.*` and `market.risk.*`, `market.trading-schedule.*`, `market.features.*`. A change to any of them, or to what a venue does with them, is listed under "Caller-visible changes" in `RELEASES.md` for the release that makes it.
 
 ## Ready
 
@@ -107,6 +107,8 @@ The file is deleted when the venue begins to stop, and at start-up if an earlier
 ## Stopping
 
 Send `SIGTERM`. The venue removes the readiness file first, logs its FIX sessions out, stops its threads and exits; the JVM's exit status is 143 (128 + SIGTERM). An idle venue stops in under a second; the reference test allows 30 seconds, and a caller should wait that long before `SIGKILL`. An in-memory venue writes nothing a caller must wait for. With persistence or settlement configured, its logs and settlement files are complete when the process has exited.
+
+**Working files (T-0262).** The venue's Artio and Aeron working files are its media driver's Aeron directory, a log directory and a monitoring file for each FIX engine, and a monitoring file for each FIX library. By default they go in the temporary folder (`java.io.tmpdir`) under unique names, and the venue removes them when it stops. Set `market.work-dir: /path/to/run/venue-work` to put them all under one directory instead. The venue creates the directory if it does not exist and removes what it put there when it stops, along with the directory itself if the venue created it. A venue killed with `SIGKILL`, or one that loses its media driver, cannot remove them: delete the directory before starting it again. Persistence, settlement and drop-copy directories are separate settings, not working files, and are not removed.
 
 A venue whose machine sleeps for longer than `market.artio.driver-timeout-seconds` (default 60) stops itself on waking (exit status 134): Aeron declares its driver dead. Raise the timeout on a development machine if that matters.
 

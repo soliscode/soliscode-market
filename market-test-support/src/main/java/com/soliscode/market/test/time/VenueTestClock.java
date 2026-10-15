@@ -2,6 +2,7 @@ package com.soliscode.market.test.time;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 
 import org.springframework.context.ApplicationContext;
@@ -47,22 +48,37 @@ public final class VenueTestClock {
         System.setProperty(ANCHOR_PROPERTY, Instant.ofEpochMilli(System.currentTimeMillis()).toString());
     }
 
-    /// The JVM arguments that put a child venue process on this JVM's test clock.
+    /// Whether this JVM's venues run on the fixed test clock.
     ///
-    /// @return `-D` arguments; empty when the test clock is not installed
+    /// @return `true` once [#install] has set it
+    public static boolean isInstalled() {
+        return System.getProperty(START_PROPERTY) != null && System.getProperty(ANCHOR_PROPERTY) != null;
+    }
+
+    /// The JVM arguments that put a child venue process on this JVM's test clock, and (T-0262) in
+    /// this JVM's temporary folder: the system-test forks run with one of their own, removed after
+    /// the run, and a child venue's working files go there too.
+    ///
+    /// @return `-D` arguments
     public static List<String> jvmArgs() {
+        List<String> args = new ArrayList<>();
         String start = System.getProperty(START_PROPERTY);
         String anchor = System.getProperty(ANCHOR_PROPERTY);
-        if (start == null || anchor == null) {
-            return List.of();
+        if (start != null && anchor != null) {
+            args.add("-D" + START_PROPERTY + "=" + start);
+            args.add("-D" + ANCHOR_PROPERTY + "=" + anchor);
         }
-        return List.of("-D" + START_PROPERTY + "=" + start, "-D" + ANCHOR_PROPERTY + "=" + anchor);
+        String tmp = System.getProperty("java.io.tmpdir");
+        if (tmp != null && !tmp.isBlank()) {
+            args.add("-Djava.io.tmpdir=" + tmp);
+        }
+        return List.copyOf(args);
     }
 
     /// [#jvmArgs] as a `JAVA_TOOL_OPTIONS` value, for a launcher that starts the venue's JVMs
     /// itself: the variable is inherited by every JVM below it.
     ///
-    /// @return the value; empty when the test clock is not installed
+    /// @return the value
     public static String javaToolOptions() {
         return String.join(" ", jvmArgs());
     }

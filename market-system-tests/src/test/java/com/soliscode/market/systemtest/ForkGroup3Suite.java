@@ -82,7 +82,8 @@ import org.junit.platform.suite.api.Suite;
         StandaloneVenueSystemTest.class,
         ContinuousTradingModeSystemTest.class,
         MarketDataScaleSystemTest.class,
-        MarketDataSessionSettingsSystemTest.class
+        MarketDataSessionSettingsSystemTest.class,
+        VenueWorkDirSystemTest.class
 })
 public class ForkGroup3Suite {
 

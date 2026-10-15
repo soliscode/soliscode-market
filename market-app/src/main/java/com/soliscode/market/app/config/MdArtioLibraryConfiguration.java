@@ -224,13 +224,15 @@ public class MdArtioLibraryConfiguration {
     /// @param engine               the venue's Artio engine
     /// @param acquireHandler       session-acquire handler bean
     /// @param guard stops the process in an orderly way if this Aeron client terminates (T-0225)
+    /// @param tempArtifacts where the library's monitoring file goes, removed on close (T-0262)
     /// @return the connected library
     @Bean(destroyMethod = "")
     public FixLibrary mdArtioFixLibrary(
             @Qualifier("artioFixEngine") final FixEngine engine,
             @Qualifier("mdArtioSessionAcquireHandler")
                     final SessionAcquireHandler acquireHandler,
-            final AeronClientTerminationGuard guard) {
+            final AeronClientTerminationGuard guard,
+            final ArtioTempArtifacts tempArtifacts) {
         final FixLibrary[] libRef = new FixLibrary[1];
         SessionExistsHandler existsHandler = (lib, sessionId, localCompId, localSubId, localLocId,
                                               remoteCompId, remoteSubId, remoteLocId,
@@ -247,6 +249,8 @@ public class MdArtioLibraryConfiguration {
             }
         };
         LibraryConfiguration cfg = new LibraryConfiguration()
+                // T-0262: not Artio's default `fix-library-<id>`, which is never removed.
+                .monitoringFile(tempArtifacts.newMonitoringFile("artio-library-md"))
                 .libraryAeronChannels(List.of("aeron:ipc"))
                 .sessionAcquireHandler(acquireHandler)
                 .sessionExistsHandler(existsHandler)

@@ -1,6 +1,7 @@
 package com.soliscode.market.test.marketdata;
 
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.HashSet;
 import java.util.List;
@@ -23,6 +24,7 @@ import com.soliscode.market.marketdata.fixmd.MdArtioFixFramer;
 import com.soliscode.market.session.SessionOutboundWriter;
 import com.soliscode.market.session.artiogen.builder.MarketDataRequestEncoder;
 import com.soliscode.market.session.artiogen.builder.TestRequestEncoder;
+import com.soliscode.market.test.TestWorkFiles;
 import com.soliscode.market.test.fix.ArtioFixView;
 import com.soliscode.market.test.fix.FixTags;
 import com.soliscode.market.test.fix.FixView;
@@ -148,6 +150,8 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
 
     // Lifecycle
     private volatile @Nullable FixLibrary library;
+    /// T-0262: the library's monitoring file, removed on [#stop].
+    private volatile @Nullable Path monitoringFile;
     private volatile @Nullable Session session;
     private volatile @Nullable Thread pollThread;
     private volatile boolean running;
@@ -259,6 +263,10 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
 
         LibraryConfiguration cfg = new LibraryConfiguration();
         cfg.libraryAeronChannels(List.of("aeron:ipc"));
+        // T-0262: removed when the client stops (Artio's default is never removed).
+        final Path monitoring = TestWorkFiles.newMonitoringFile("artio-test-md-client");
+        monitoringFile = monitoring;
+        cfg.monitoringFile(monitoring.toString());
         cfg.sessionAcquireHandler((acquiredSession, info) -> this);
         if (aeronDirectory != null) {
             cfg.aeronContext().aeronDirectoryName(aeronDirectory);
@@ -355,6 +363,11 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
                 LOG.warn("FixLibrary.close threw: {}", e.toString());
             }
             library = null;
+        }
+        final Path monitoring = monitoringFile;
+        if (monitoring != null) {
+            TestWorkFiles.delete(monitoring);
+            monitoringFile = null;
         }
         session = null;
     }

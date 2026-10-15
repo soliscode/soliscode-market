@@ -1,8 +1,6 @@
 package com.soliscode.market.app.config;
 
-import java.io.File;
 import java.nio.file.Path;
-import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
 import org.slf4j.Logger;
@@ -62,10 +60,11 @@ public class ArtioInfrastructureConfiguration {
     /// via `market.artio.aeron-directory`.
     ///
     /// @param properties the Artio configuration tree
+    /// @param tempArtifacts where the Aeron directory goes, removed on close (T-0262)
     /// @return the running media driver
     @Bean(destroyMethod = "close")
     @ConditionalOnProperty(name = "market.artio.external-driver", havingValue = "false", matchIfMissing = true)
-    public MediaDriver aeronMediaDriver(final ArtioProperties properties) {
+    public MediaDriver aeronMediaDriver(final ArtioProperties properties, final ArtioTempArtifacts tempArtifacts) {
         // T-0157: harden Aeron client-liveness. Aeron's 10 s default makes the
         // client conductor declare the driver dead on any longer CPU stall
         // (DriverTimeoutException: FATAL), killing all in-process IPC and
@@ -89,7 +88,9 @@ public class ArtioInfrastructureConfiguration {
             // JVM (e.g. successive @SpringBootTest classes) collide on the
             // default user-scoped Aeron dir. Suffixing with a UUID keeps each
             // context isolated.
-            ctx.aeronDirectoryName(defaultAeronDir());
+            // T-0262: under the venue's working directory, removed on close (the driver also
+            // removes it on shutdown).
+            ctx.aeronDirectoryName(tempArtifacts.newPath("aeron-market").toString());
         }
         MediaDriver driver = MediaDriver.launch(ctx);
         LOG.info("Aeron MediaDriver launched: aeronDirectory={} threadingMode={}",
@@ -115,10 +116,13 @@ public class ArtioInfrastructureConfiguration {
     /// engine beans (they inject it), so Spring destroys it after the
     /// engines have closed and unmapped their files.
     ///
+    /// T-0262: they go under `market.work-dir` when it is set.
+    ///
+    /// @param workDir the venue's working directory, or blank for `java.io.tmpdir`
     /// @return the artifact registry
     @Bean(destroyMethod = "deleteAll")
-    public ArtioTempArtifacts artioTempArtifacts() {
-        return new ArtioTempArtifacts();
+    public ArtioTempArtifacts artioTempArtifacts(@Value("${market.work-dir:}") final String workDir) {
+        return ArtioTempArtifacts.in(workDir);
     }
 
     /// Empty Artio `FixEngine` bean wired against the Media Driver and the
@@ -153,7 +157,7 @@ public class ArtioInfrastructureConfiguration {
         // launch the engine, so the Aeron IPC directory is ready.
         final MediaDriver driver = mediaDriver.getIfAvailable();
 
-        final Path logDir = tempArtifacts.register(defaultLogFileDir());
+        final Path logDir = tempArtifacts.newPath("artio-engine");
         logDir.toFile().mkdirs();
 
         // T-0131: Artio engines collide on the default `monitoring`
@@ -166,10 +170,7 @@ public class ArtioInfrastructureConfiguration {
         // that here so the MD engine doesn't fail with
         // `Failed to instantiate FixEngine: /T/fix-engine/monitoring`
         // under fork parallelism.
-        final String monitoringFile = tempArtifacts.register(new File(
-                System.getProperty("java.io.tmpdir", "/tmp"),
-                "artio-engine-md-" + UUID.randomUUID() + "-monitoring")
-                .getAbsolutePath());
+        final String monitoringFile = tempArtifacts.newPath("artio-engine-md-monitoring").toString();
 
         EngineConfiguration cfg = new EngineConfiguration()
                 .libraryAeronChannel("aeron:ipc")
@@ -278,21 +279,5 @@ public class ArtioInfrastructureConfiguration {
             LOG.warn("Unknown media-driver threadingMode='{}' — falling back to SHARED", value);
             return ThreadingMode.SHARED;
         }
-    }
-
-    /// Builds a unique `logFileDir` under `java.io.tmpdir`. Per-invocation
-    /// suffix prevents two co-located venue processes (or repeated test runs)
-    /// from clobbering each other's Artio replay index.
-    private static Path defaultLogFileDir() {
-        final String tmp = System.getProperty("java.io.tmpdir", "/tmp");
-        return new File(tmp, "artio-engine-" + UUID.randomUUID()).toPath();
-    }
-
-    /// Builds a unique Aeron directory under `java.io.tmpdir`. Per-context
-    /// suffix prevents collisions when multiple Spring contexts share a JVM
-    /// (e.g. consecutive `@SpringBootTest` classes).
-    private static String defaultAeronDir() {
-        final String tmp = System.getProperty("java.io.tmpdir", "/tmp");
-        return new File(tmp, "aeron-market-" + UUID.randomUUID()).toString();
     }
 }
