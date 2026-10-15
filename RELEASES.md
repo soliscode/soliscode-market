@@ -3,6 +3,22 @@
 Each release is installed in the local Maven repository as `1.0.N` and tagged `v1.0.N`.
 See docs/tech-design/reference/build-and-test.md, "Releases".
 
+## 1.0.8 — 2026-10-15
+
+Commit `63adc5f4`. Full system suite: Tests run: 577, Failures: 0, Errors: 0, Skipped: 8.
+
+Install coordinates: `com.soliscode:<module>:1.0.8`; the venue's executable jar is
+`com.soliscode:market-app:1.0.8:jar:boot`.
+
+### Caller-visible changes
+
+- **T-0253 — settlement mode per instrument.** `market.eod.settlement-mode` (`EOD_BATCH`, the default, or `CONTINUOUS`) and `market.instruments[*].eod.settlement-mode` are now read; any other value stops the venue at start-up naming the key. The end-of-day run for a date writes one file, `settlement_<date>_<shard>.csv`: an `EOD_BATCH` instrument's fills of that date, and a `CONTINUOUS` instrument's fills that mature that date (trade date plus lag, in trading days), each fill in exactly one file. Venues that set neither key settle as before.
+- **T-0253 — continuous settlement scan retired.** `continuous-settlement-<date>.csv` is no longer written (with the scan on, every fill was reported twice). The keys `market.eod.continuous-settlement-enabled` and `market.eod.continuous-settlement-interval-ms` now stop the venue at start-up, naming the key: remove them, and set `settlement-mode: CONTINUOUS` where rolling settlement is wanted. The `poll/settlement/continuous-scan` timed task is gone.
+
+### Tasks
+
+- T-0253: settlement mode per instrument, EOD batch or continuous, in one file per date
+
 ## 1.0.7 — 2026-10-15
 
 Commit `0a2e9a72`. Full system suite: Tests run: 577, Failures: 0, Errors: 0, Skipped: 8.
