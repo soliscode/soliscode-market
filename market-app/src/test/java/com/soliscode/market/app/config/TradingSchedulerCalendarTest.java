@@ -371,7 +371,7 @@ class TradingSchedulerCalendarTest {
     // ---- the open is a marked transition (T-0244) ----
 
     @Test
-    void theOpen_isSentMarked_soThatAClosedInstrumentGoesThroughPreOpen_theCloseIsNot() {
+    void theOpen_isSentMarked_soThatAClosedInstrumentGoesThroughPreOpen_theCloseAsTheSchedules() {
         // Monday 09:29:59.8 on a running clock.
         ScaledVenueClock clock = new ScaledVenueClock(
                 MONDAY.atTime(9, 29, 59, 800_000_000).atZone(NY).toInstant(),
@@ -388,12 +388,57 @@ class TradingSchedulerCalendarTest {
                 .filter(c -> c.quantity() == TradingState.CONTINUOUS.wireValue()).findFirst().orElseThrow();
         assertThat(open.minQuantity()).as("marked as a scheduled open").isEqualTo(2L);
 
-        // The same day's pre-close is an ordinary transition.
+        // The same day's pre-close is marked as a move of the schedule (T-0250).
         clock.setTime(MONDAY.atTime(15, 54, 59, 800_000_000).atZone(NY).toInstant());
         awaitTransitionTo(TradingState.PRE_CLOSE);
         MatchingCommand preClose = transport.commands.stream()
                 .filter(c -> c.quantity() == TradingState.PRE_CLOSE.wireValue()).findFirst().orElseThrow();
-        assertThat(preClose.minQuantity()).isZero();
+        assertThat(preClose.minQuantity()).isEqualTo(TradingScheduler.SCHEDULED_MARKER);
+    }
+
+    // ---- the schedule does not move a halted instrument (T-0250) ----
+
+    @Test
+    void everyBoundaryOfTheDay_isMarkedAsTheSchedules_andLeavesAHaltInTheSessionCache() {
+        // Monday 15:54:59.8 on a running clock; the instrument is halted.
+        ScaledVenueClock clock = new ScaledVenueClock(
+                MONDAY.atTime(15, 54, 59, 800_000_000).atZone(NY).toInstant(),
+                Instant.ofEpochMilli(System.currentTimeMillis()), 1.0);
+        SessionTradingStateCache cache = new SessionTradingStateCache();
+        cache.setState(EQUITY, TradingState.HALTED);
+        TradingScheduler s = new TradingScheduler(transport, cache, List.of(EQUITY),
+                new OrderContextStore(), new DailyVolumeStore(), Map.of(EQUITY, Schedule.equityDefaults()),
+                NY, clock, null);
+        scheduler = s;
+        s.start();
+
+        awaitTransitionTo(TradingState.CLOSING_AUCTION);
+        clock.setTime(MONDAY.atTime(16, 29, 59, 800_000_000).atZone(NY).toInstant());
+        awaitTransitionTo(TradingState.CLOSED);
+        clock.setTime(TUESDAY.atTime(9, 29, 59, 800_000_000).atZone(NY).toInstant());
+        awaitTransitionTo(TradingState.CONTINUOUS);
+
+        assertThat(transport.commands).filteredOn(c -> c.commandType() == CommandType.STATE_TRANSITION.wireValue())
+                .isNotEmpty()
+                .allSatisfy(c -> assertThat(c.minQuantity()).as("transition to %s", c.quantity()).isPositive());
+        assertThat(cache.getState(EQUITY)).as("the matching layer holds the halt; the cache keeps it")
+                .isEqualTo(TradingState.HALTED);
+    }
+
+    @Test
+    void theEndOfDayReset_leavesAHaltedOrSuspendedInstrumentAsItIs() {
+        SessionTradingStateCache cache = new SessionTradingStateCache();
+        cache.setState(EQUITY, TradingState.HALTED);
+        cache.setState(FUTURES, TradingState.CLOSED);
+        TradingScheduler s = new TradingScheduler(transport, cache, List.of(EQUITY, FUTURES),
+                new OrderContextStore(), new DailyVolumeStore(),
+                Map.of(EQUITY, Schedule.equityDefaults(), FUTURES, FUTURES_SCHEDULE), NY, at(MONDAY, 18, 0));
+
+        s.runEndOfDayReset();
+
+        assertThat(transport.commands).filteredOn(c -> c.commandType() == CommandType.STATE_TRANSITION.wireValue())
+                .extracting(MatchingCommand::instrumentId).containsOnly(FUTURES);
+        assertThat(cache.getState(EQUITY)).isEqualTo(TradingState.HALTED);
     }
 
     // ---- what is armed and what fired (ADR-040 rule 2.7) ----

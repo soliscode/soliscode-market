@@ -53,6 +53,7 @@ import com.soliscode.market.api.MembershipService;
 import com.soliscode.market.api.SystemConfigService;
 import com.soliscode.market.api.TradingState;
 import com.soliscode.market.api.Transport;
+import com.soliscode.market.api.VenueClock;
 import com.soliscode.market.matching.AdminCommandProcessor;
 import com.soliscode.market.session.AdminCommandHandler;
 import com.soliscode.market.session.KillSwitchRegistry;
@@ -176,18 +177,29 @@ public class AdminConfiguration {
     /// @param sessionTradingStateCache session trading state cache
     /// @param instrumentsProps instrument catalog properties
     /// @param matchingTransport the session-side matching transport
+    /// @param tradingSessions the schedules: a resume goes to the state they give for the moment
+    ///        (T-0250)
+    /// @param venueClock the venue clock
     /// @return sequencer admin transport
     @Bean
     public static AdminTransport sequencerAdminTransport(
             final AdminCommandProcessor adminCommandProcessor,
             final SessionTradingStateCache sessionTradingStateCache,
             final InstrumentsProperties instrumentsProps,
-            final Transport<MatchingCommand, MatchingEvent> matchingTransport) {
+            final Transport<MatchingCommand, MatchingEvent> matchingTransport,
+            final ObjectProvider<TradingSessions> tradingSessions,
+            final ObjectProvider<VenueClock> venueClock) {
         List<Integer> instrumentIds = instrumentsProps.instruments() == null
                 ? List.of()
                 : instrumentsProps.instruments().stream().map(InstrumentsProperties.InstrumentConfig::id).toList();
-        return new InProcessAdminTransport("sequencer", new SequencerAdminCommandHandler(
-                adminCommandProcessor, sessionTradingStateCache, instrumentIds, matchingTransport));
+        SequencerAdminCommandHandler handler = new SequencerAdminCommandHandler(
+                adminCommandProcessor, sessionTradingStateCache, instrumentIds, matchingTransport);
+        TradingSessions sessions = tradingSessions.getIfAvailable();
+        VenueClock clock = venueClock.getIfAvailable();
+        if (sessions != null && clock != null) {
+            handler.setSchedule(sessions, clock);
+        }
+        return new InProcessAdminTransport("sequencer", handler);
     }
 
     /// Matching admin transport — read-only queries (commandTypes 20–22). State mutations go

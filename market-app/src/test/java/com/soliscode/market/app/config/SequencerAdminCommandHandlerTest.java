@@ -1,6 +1,9 @@
 package com.soliscode.market.app.config;
 
+import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -19,8 +22,11 @@ import com.soliscode.market.api.CommandType;
 import com.soliscode.market.api.KillSwitchScope;
 import com.soliscode.market.api.MatchingCommand;
 import com.soliscode.market.api.MatchingEvent;
+import com.soliscode.market.api.TradingCalendar;
 import com.soliscode.market.api.TradingState;
 import com.soliscode.market.api.Transport;
+import com.soliscode.market.api.VenueClock;
+import com.soliscode.market.app.config.InstrumentsProperties.InstrumentConfig.Schedule;
 import com.soliscode.market.matching.AdminCommandProcessor;
 import com.soliscode.market.matching.MatchingInstruments;
 import com.soliscode.market.session.SessionTradingStateCache;
@@ -172,6 +178,121 @@ class SequencerAdminCommandHandlerTest {
 
         assertThat(cache.getState(1)).isEqualTo(TradingState.SUSPENDED);
         assertThat(cache.getState(2)).isEqualTo(TradingState.SUSPENDED);
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // T-0250 (Feature 016 Rule PH-9): a resume goes to the state the schedule gives for the moment.
+    // The default schedule, in UTC: open 09:30, pre-close 15:55, closing uncross 16:00.
+    // ---------------------------------------------------------------------------------------------
+
+    @Test
+    void aResumeInsideTradingHours_goesToContinuousTrading_asBefore() {
+        SequencerAdminCommandHandler scheduled = scheduledAt("2026-01-05T12:00:00Z");
+        cache.setState(1, TradingState.HALTED);
+
+        scheduled.handle(command(AdminCommandType.RESUME_INSTRUMENT).withInstrumentId(1));
+
+        MatchingCommand sent = matching.only();
+        assertThat(sent.quantity()).isEqualTo(TradingState.CONTINUOUS.wireValue());
+        assertThat(sent.minQuantity()).as("an ordinary transition").isZero();
+        assertThat(cache.getState(1)).isEqualTo(TradingState.CONTINUOUS);
+    }
+
+    @Test
+    void aResumeInTheClosingWindow_goesIntoTheClosingAuctionCall() {
+        SequencerAdminCommandHandler scheduled = scheduledAt("2026-01-05T15:57:00Z");
+        cache.setState(1, TradingState.HALTED);
+
+        scheduled.handle(command(AdminCommandType.RESUME_INSTRUMENT).withInstrumentId(1));
+
+        MatchingCommand sent = matching.only();
+        assertThat(sent.quantity()).isEqualTo(TradingState.CLOSING_AUCTION.wireValue());
+        assertThat(sent.displayQuantity()).isEqualTo(AuctionSubPhase.COLLECTING.wireValue() + 1L);
+        assertThat(sent.price()).as("the closing uncross deadline").isPositive();
+        assertThat(sent.minQuantity()).as("ScheduleReconcile.RESUME").isEqualTo(4L);
+        assertThat(cache.getState(1)).isEqualTo(TradingState.CLOSING_AUCTION);
+    }
+
+    @Test
+    void aResumeOutsideTradingHours_closesTheInstrument_andSoDoesAnUnsuspend() {
+        SequencerAdminCommandHandler scheduled = scheduledAt("2026-01-05T18:00:00Z");
+        cache.setState(1, TradingState.HALTED);
+        cache.setState(2, TradingState.SUSPENDED);
+
+        scheduled.handle(command(AdminCommandType.RESUME_INSTRUMENT).withInstrumentId(1));
+        scheduled.handle(command(AdminCommandType.UNSUSPEND_INSTRUMENT).withInstrumentId(2));
+
+        assertThat(matching.sent).hasSize(2).allSatisfy(sent -> {
+            assertThat(sent.quantity()).isEqualTo(TradingState.CLOSED.wireValue());
+            assertThat(sent.minQuantity()).isEqualTo(4L);
+        });
+        assertThat(cache.getState(1)).isEqualTo(TradingState.CLOSED);
+        assertThat(cache.getState(2)).isEqualTo(TradingState.CLOSED);
+    }
+
+    @Test
+    void aResumeViaAnAuction_outsideTradingHours_closesTheInstrument_insideThemRunsTheAuction() {
+        SequencerAdminCommandHandler late = scheduledAt("2026-01-05T18:00:00Z");
+        cache.setState(1, TradingState.HALTED);
+        late.handle(command(AdminCommandType.RESUME_INSTRUMENT_AUCTION).withInstrumentId(1));
+        assertThat(matching.only().quantity()).isEqualTo(TradingState.CLOSED.wireValue());
+
+        matching.sent.clear();
+        SequencerAdminCommandHandler inSession = scheduledAt("2026-01-05T12:00:00Z");
+        cache.setState(1, TradingState.HALTED);
+        inSession.handle(command(AdminCommandType.RESUME_INSTRUMENT_AUCTION).withInstrumentId(1));
+        assertThat(matching.only().quantity()).isEqualTo(TradingState.OPENING_AUCTION.wireValue());
+        assertThat(matching.only().minQuantity()).isZero();
+    }
+
+    @Test
+    void aResumeOfAnInstrumentThatIsNotStopped_isAsBefore_whateverTheTime() {
+        SequencerAdminCommandHandler scheduled = scheduledAt("2026-01-05T18:00:00Z");
+        cache.setState(1, TradingState.CONTINUOUS);
+
+        scheduled.handle(command(AdminCommandType.RESUME_INSTRUMENT).withInstrumentId(1));
+
+        assertThat(matching.only().quantity()).isEqualTo(TradingState.CONTINUOUS.wireValue());
+        assertThat(matching.only().minQuantity()).isZero();
+    }
+
+    @Test
+    void aResumeOfEveryInstrument_isSentForEachWithItsOwnTarget() {
+        SequencerAdminCommandHandler scheduled = scheduledAt("2026-01-05T18:00:00Z");
+        cache.setState(1, TradingState.HALTED);
+        cache.setState(2, TradingState.PRE_OPEN);
+
+        scheduled.handle(command(AdminCommandType.RESUME_INSTRUMENT).withInstrumentId(-1));
+
+        assertThat(matching.sent).extracting(MatchingCommand::instrumentId).containsExactly(1, 2);
+        assertThat(matching.sent.get(0).quantity()).isEqualTo(TradingState.CLOSED.wireValue());
+        assertThat(matching.sent.get(1).quantity()).isEqualTo(TradingState.CONTINUOUS.wireValue());
+        assertThat(matching.sent.get(0).stopPrice()).isEqualTo(matching.sent.get(1).stopPrice());
+    }
+
+    @Test
+    void aResumeTheMatchingLayerRefuses_isAnsweredInvalidState() {
+        SequencerAdminCommandHandler scheduled = scheduledAt("2026-01-05T12:00:00Z");
+        cache.attachPhaseChangeFeed();
+        cache.updateFromPhaseChange(1, TradingState.HALTED, AuctionSubPhase.NONE, 0L, 0L);
+        // The book cannot be uncrossed: the matching layer announces HALTED again.
+        matching.onSend = sent -> {
+            cache.updateFromPhaseChange(1, TradingState.HALTED, AuctionSubPhase.NONE, 0L, 0L);
+            cache.recordTransitionToken(1, sent.stopPrice());
+        };
+
+        AdminResponse response = scheduled.handle(command(AdminCommandType.RESUME_INSTRUMENT).withInstrumentId(1));
+
+        assertThat(response.status()).isEqualTo(AdminResponseStatus.INVALID_STATE.wireValue());
+        assertThat(response.payload()).isEqualTo("not resumed: instrument 1 stays HALTED");
+    }
+
+    private SequencerAdminCommandHandler scheduledAt(final String instant) {
+        SequencerAdminCommandHandler scheduled = new SequencerAdminCommandHandler(
+                new AdminCommandProcessor(MatchingInstruments.of(), null, 0, null), cache, List.of(1, 2), matching);
+        scheduled.setSchedule(new TradingSessions(instrumentId -> Schedule.equityDefaults(), ZoneOffset.UTC,
+                () -> TradingCalendar.WEEKDAYS), VenueClock.of(Clock.fixed(Instant.parse(instant), ZoneOffset.UTC)));
+        return scheduled;
     }
 
     private static SimpleAdminCommand command(final AdminCommandType type) {

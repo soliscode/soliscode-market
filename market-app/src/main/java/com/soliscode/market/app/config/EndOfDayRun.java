@@ -171,12 +171,14 @@ public final class EndOfDayRun {
         for (Integer instrumentId : instrumentIds) {
             // An instrument still in its session (an operator ran end of day early, or a day
             // that was missed is caught up mid-session) keeps trading; the schedule moves it.
+            // T-0250: marked as the schedule's move, so that a halted instrument stays halted.
             if (sessions.stateAt(instrumentId, now).state() == TradingState.CLOSED) {
                 MutableMatchingCommand preOpen = new MutableMatchingCommand()
                         .commandType(CommandType.STATE_TRANSITION.wireValue())
                         .instrumentId(instrumentId)
                         .quantity(TradingState.PRE_OPEN.wireValue())
-                        .displayQuantity(AuctionSubPhase.NONE.wireValue() + 1L);
+                        .displayQuantity(AuctionSubPhase.NONE.wireValue() + 1L)
+                        .minQuantity(TradingScheduler.SCHEDULED_MARKER);
                 if (matchingTransport.send(preOpen)) {
                     preOpened++;
                 }
@@ -189,8 +191,10 @@ public final class EndOfDayRun {
         return new Result(Outcome.COMPLETED, businessDate, detail);
     }
 
-    /// The schedule's trigger: the matching layer has reported the instrument `CLOSED`. Called
-    /// on the thread that delivers the instrument's `PHASE_CHANGE`; does not block.
+    /// The schedule's trigger: the matching layer has reported the instrument `CLOSED`, or held
+    /// halted or suspended at the end of its trading day, whose day is closed out all the same
+    /// (T-0250, Feature 016 Rule PH-9). Called on the thread that delivers the instrument's
+    /// `PHASE_CHANGE`; does not block.
     ///
     /// Nothing happens unless the instrument's trading day has ended by the schedule: an
     /// instrument closed by an operator inside its session, or after the closing uncross but

@@ -58,7 +58,9 @@ stateDiagram-v2
 
 > **Note:** The diagram shows the most operationally common SUSPENDED entry points. SUSPENDED may be entered from any non-CLOSED state via operator command — see Rule PH-10 for the full specification.
 
-`SUSPENDED` may be entered from any non-`CLOSED` state via operator command. Resuming from `SUSPENDED` returns to `HALTED` (operator must then explicitly resume to `CONTINUOUS` or `INTRADAY_AUCTION`).
+`SUSPENDED` may be entered from any non-`CLOSED` state via operator command. An operator lifts a suspension as a halt is lifted (Rule PH-10).
+
+**Only an operator moves a halted or suspended instrument on (T-0250).** The schedule's moves (the open, the auctions, the pre-close, the close, the end-of-day run's move to `PRE_OPEN`) leave it as it is, and a resume takes it to the state the schedule gives for the moment: Rule PH-9.
 
 #### The Transition Table, and a Transition It Does Not Allow (T-0244)
 
@@ -99,6 +101,8 @@ Before T-0244 such a transition was half-applied: the state store ignored it, bu
 *An instrument that did not open* (it is still in `PRE_OPEN` when its post-close ends) is not closed by the schedule: `PRE_OPEN → CLOSED` is not in the table, and nothing needs closing, since nothing matched. It stays in `PRE_OPEN` for the next trading day; that day has no close for it, so its good-till-date orders are not expired at a close (they expire at their own time) and the schedule does not start an end of day on its account.
 
 *An opening uncross scheduled after the open* (the default schedule: open 09:30:00, opening uncross 09:30:30) finds the instrument trading. `CONTINUOUS → OPENING_AUCTION` is not allowed and is refused: there is no opening auction to run. A schedule that wants one puts the opening uncross at or before the open.
+
+*An instrument that is halted or suspended* is not moved by any of these (T-0250, Rule PH-9). Each of the schedule's transitions is marked as the schedule's (`minQuantity` 2 for the two opening ones, 3 for the others and for the end-of-day run's `PRE_OPEN`); the matching layer holds a marked transition for a halted or suspended instrument and announces the state it stays in.
 
 #### TradingState to FIX SecurityTradingStatus (tag 326) Mapping
 
@@ -217,11 +221,35 @@ All new orders and cancel/replace rejected. Cancels accepted. Resting orders (in
 - `HALTED → CONTINUOUS` — operator resumes directly to continuous trading.
 - `HALTED → INTRADAY_AUCTION` — operator resumes via an intraday auction (used after news halts to re-establish a fair price via auction).
 
+**A halt lasts until an operator lifts it (T-0250).** No move of the schedule changes a halted instrument, whoever halted it: an operator, the circuit breaker's daily cap (Rule PH-5), or an uncross that could not clear the book (Rule PH-13). At each boundary of its day:
+
+| Boundary | A halted instrument |
+|----------|---------------------|
+| Open, opening uncross | stays halted: it does not open |
+| Scheduled intraday auction | stays halted: it holds no auction |
+| Pre-close, closing auction call, closing uncross | stays halted: it holds no closing auction and records no closing price |
+| Post-close end (the end of its trading day) | stays halted, and its **day is closed out** as at a close: its Day orders are cancelled, its good-till-date orders due before its next open expire (Feature 004 Rule TIF-2), and it counts as closed for the venue's end of day (Feature 029 Rule EOD-1a), which runs as usual |
+| End-of-day run's move to `PRE_OPEN` | stays halted |
+| Start-up reconciliation (Rule PH-14) | stays halted |
+
+Each time, the matching layer announces the state the instrument stays in (`PHASE_CHANGE`), so the session layer's copy is corrected. At the post-close end the announcement says that the day has ended (`cumulativeQuantity` = 1, `MatchingEvent.PHASE_CHANGE_TRADING_DAY_ENDED`), which is what closes out the day in the session layer. Orders other than Day and good-till-date orders due before the next open stay in the book, and trade once the instrument is resumed.
+
+**A resume goes to the state the schedule gives for the moment (T-0250).** The operator's resume (`RESUME_INSTRUMENT`, `POST /admin/instruments/{symbol}/resume`) of a halted or suspended instrument puts it into the state its schedule and the trading calendar give at that moment, the state the start-up reconciliation would give (Rule PH-14):
+
+| When | The instrument goes to |
+|------|------------------------|
+| In its session (from its open to its pre-close) | `CONTINUOUS`, as before; a resume via an auction (`RESUME_INSTRUMENT_AUCTION`) goes to the auction, as before |
+| In its closing window (from its pre-close to its closing uncross) | the closing auction call (`CLOSING_AUCTION`, collecting), with that day's uncross deadline |
+| Outside its trading hours (before its open, after its closing uncross, on a day that does not trade) | `CLOSED`; its next open takes it through `PRE_OPEN` (Rule PH-1) |
+| An instrument that trades continuously (Rule PH-15) | `CONTINUOUS` |
+
+A resume via an auction outside the session goes where a resume goes. Matching is not switched on over a crossed book (Rule PH-13): the book is uncrossed first, or the resume is refused (`INVALID_STATE`) and the instrument stays halted. A resume of an instrument that is not halted or suspended is the ordinary transition it was. The resume is worked out where the schedule is known (the admin handler, `SequencerAdminCommandHandler`) and sent marked (`minQuantity` 4), so that the matching layer applies it whether or not the transition table leads there from `HALTED`; a venue process with no schedule resumes to `CONTINUOUS`.
+
 ### Rule PH-10 — SUSPENDED
 
-No change from existing behaviour. All new orders and cancel/replace rejected. Cancels accepted.
+All new orders and cancel/replace rejected. Cancels accepted. The schedule does not move a suspended instrument, as it does not move a halted one (Rule PH-9).
 
-Resume from SUSPENDED always transitions to HALTED. The operator must then explicitly resume to CONTINUOUS or INTRADAY_AUCTION.
+**Unsuspend (`UNSUSPEND_INSTRUMENT`) lifts a suspension as a resume lifts a halt**, to the state the schedule gives for the moment (Rule PH-9). This is what the venue does (T-0250 checked it): the rule used to say that an unsuspend went to `HALTED`, to be resumed from there, but the venue has always sent an unsuspended instrument to `CONTINUOUS`. An operator who wants it halted halts it again.
 
 ### Rule AU-1 — Pluggable Auction Strategy
 
@@ -509,6 +537,8 @@ description.
 | AC-MP-44 | CLOSED state rejects all order entry at the session layer | System[^mp44] |
 | AC-MP-45 | Matching-layer pre-order state guard: HALTED rejects NEW orders, accepts cancels (PH-9); STATE_TRANSITION command applies via `InstrumentProcessor.handleStateTransition` | Unit[^mp45] |
 | AC-MP-46 | Matching-layer state-transition deferment applies only when in an auction UNCROSSING sub-phase, not when in HALTED/SUSPENDED — resume from HALTED to CONTINUOUS takes effect immediately | Unit[^mp46] |
+| AC-MP-47 | No scheduled boundary moves a HALTED or SUSPENDED instrument; the post-close end closes out its day and it stays halted across the next open (PH-9) | Unit + System[^mp47] |
+| AC-MP-48 | A resume or unsuspend goes to the state the schedule gives for the moment: CONTINUOUS in the session, the closing auction call in the closing window, CLOSED outside trading hours (PH-9, PH-10) | Unit + System[^mp48] |
 
 [^mp08]: Unit: `AuctionManagerOpeningAuctionTest.should_uncrossAtMaxVolumePrice_when_singleCrossingPriceLevel`,
     `should_pickPriceMaximisingExecutableVolume_when_multipleCrossingLevels`,
@@ -536,6 +566,16 @@ description.
 [^mp46]: Unit: `InstrumentProcessorStateTransitionTest.should_resumeOrderEntry_when_haltedThenContinuous`,
     `should_deferStateTransition_when_inAuctionUncrossing`,
     `should_applyHaltImmediately_when_inAuctionUncrossing`.
+
+[^mp47]: Unit: `ScheduleHoldsAHaltTest.aBoundary_doesNotMoveAStoppedInstrument` (every boundary, from `HALTED`
+    and from `SUSPENDED`), `TradingSchedulerCalendarTest.everyBoundaryOfTheDay_isMarkedAsTheSchedules_…`,
+    `TradingSchedulerCalendarTest.theEndOfDayReset_leavesAHaltedOrSuspendedInstrumentAsItIs`,
+    `ArtioOutboundEventPollerGtdExpiryTest.anInstrumentHeldHaltedAtTheEndOfItsDay_…`. System:
+    `HaltAcrossTheScheduleSystemTest.aHaltedInstrument_staysHaltedAcrossTheCloseAndTheNextOpen_andItsDayIsClosedOut`.
+[^mp48]: Unit: `ScheduleHoldsAHaltTest.aResume…`, `SequencerAdminCommandHandlerTest.aResume…`. System:
+    `HaltAcrossTheScheduleSystemTest.aResumeInsideTradingHours_tradesAgain`,
+    `aResumeOutsideTradingHours_closesTheInstrument_andTheNextOpenOpensIt`,
+    `anUnsuspendInTheClosingWindow_goesIntoTheClosingAuctionCall`.
 
 ## Configuration
 
@@ -601,6 +641,9 @@ market:
 - GTC order submitted during PRE_OPEN survives to CONTINUOUS (PH-2): Order rests during PRE_OPEN; participates in opening auction (if enabled) or becomes immediately matchable at CONTINUOUS start.
 - POST_CLOSE window expires with resting orders (PH-8): All resting orders cancelled; instrument transitions to CLOSED.
 - Operator resumes from HALTED to INTRADAY_AUCTION when daily cap already reached (PH-5, PH-9): Allowed — operator-triggered auctions bypass the daily cap. The cap only constrains circuit-breaker-triggered auctions.
+- Instrument halted before its open (PH-9): stays halted at the open and at the opening uncross; it does not trade until an operator resumes it.
+- Instrument halted through its close (PH-9): no closing auction and no closing price; at its post-close end its Day orders are cancelled and its good-till-date orders due before the next open expire; the venue's end of day runs; it is still halted the next morning.
+- Operator resumes a halted instrument at 18:00 (PH-9): it goes to `CLOSED`, not `CONTINUOUS`; the next open opens it.
 
 ## Dependencies
 
@@ -623,4 +666,5 @@ market:
 | 2026-10-12 | Rule PH-14 (new): the trading calendar. The schedule fires on trading days only (weekly pattern, closed dates); a special session moves a day's open or close, each instrument keeping its own auction lengths. Before, boundaries fired every day at their local time. Configuration: `market.trading-calendar.*`. Unit: `InMemoryTradingCalendarTest`, `DailyScheduleTest`, `TradingCalendarConfigurationTest`, `TradingSchedulerCalendarTest`. System: `TradingCalendarSystemTest` | T-0240 (ADR-040) |
 | 2026-10-12 | Rule PH-14: start-up. The scheduler reconciles each instrument to its scheduled state when it starts; the matching layer does not override a halt or a suspension. Before, every instrument started in `CONTINUOUS` whatever the time. Configuration: `market.trading-scheduler.reconcile-on-start`. Unit: `ScheduleReconcileTest`, `TradingSchedulerCalendarTest`. System: `PersistenceRestartSystemTest.aVenueRestartedAfterTheClose_…` | T-0242 (ADR-040) |
 | 2026-10-14 | Rule PH-15 (new): continuous trading mode, for the venue (`market.trading-schedule.mode`) or one instrument (`market.instruments[*].schedule-mode`). A continuous instrument is `CONTINUOUS` from start whatever the clock and the calendar, has no boundary armed, takes no part in the scheduled or start-up end of day, and expires good-till-date orders at their own time only; a venue with one opens the market at start. Before, a venue could only approximate it (no start-up reconciliation, `market.eod.trigger=MANUAL`), and still closed at the default close. Unit: `ContinuousTradingModeTest`, `PropertiesBindingTest`. System: `ContinuousTradingModeSystemTest` | T-0256 |
+| 2026-10-16 | Rules PH-9 and PH-10: the schedule never moves a halted or suspended instrument (every scheduled transition is marked as the schedule's, and the matching layer holds it); at its post-close end a halted instrument's day is closed out (Day orders, good-till-date orders, the venue's end of day) and it stays halted; a resume or unsuspend goes to the state the schedule gives for the moment. Before, the scheduled open (and the opening uncross and an intraday auction) resumed a halted instrument, a suspended one was resumed by the open, a halted instrument held up the venue's end of day, the end-of-day reset lifted a halt, and a resume at 18:00 traded after the close. PH-10 corrected: an unsuspend goes where a resume goes, as the venue did. Unit: `ScheduleHoldsAHaltTest`, `SequencerAdminCommandHandlerTest`, `TradingSchedulerCalendarTest`, `EndOfDayRunTest`, `ArtioOutboundEventPollerGtdExpiryTest`. System: `HaltAcrossTheScheduleSystemTest` | T-0250 |
 | 2026-10-12 | Rule PH-1: the transition table is written out, and a transition it does not allow is refused whole (it used to be half-applied: gate switched, target announced, state store unchanged). The scheduled day uses allowed transitions only; an instrument still `CLOSED` at its open goes through `PRE_OPEN`. An operator's refused transition is answered `INVALID_STATE`. Unit: `IllegalTransitionTest`, `SequencerAdminCommandHandlerTest`, `TradingSchedulerCalendarTest`. System: `EndOfDayTriggerSystemTest.acrossACloseAndTheNextOpen_…`, `TradingCalendarSystemTest` | T-0244 |

@@ -73,6 +73,11 @@ import com.soliscode.market.transport.inprocess.MutableMatchingCommand;
 /// caller's thread (acceptable for low-frequency schedule transitions).
 public class TradingScheduler {
 
+    /// `minQuantity` of the schedule's other moves (T-0250); the matching layer's
+    /// `ScheduleReconcile.SCHEDULED`. The schedule's moves do not move an instrument that is halted
+    /// or suspended.
+    static final long SCHEDULED_MARKER = 3L;
+
     private static final Logger log = LoggerFactory.getLogger(TradingScheduler.class);
     /// How many days ahead a boundary's next occurrence is looked for.
     private static final int DAYS_AHEAD = 366;
@@ -661,24 +666,27 @@ public class TradingScheduler {
             // the matching layer refuses it: there is no opening auction to run.
             case OPENING_UNCROSS -> transition(instrumentId, TradingState.OPENING_AUCTION,
                     AuctionSubPhase.UNCROSSING, 0L, VIA_PRE_OPEN_MARKER);
-            // Pre-close — flips to PRE_CLOSE then CLOSING_AUCTION COLLECTING.
+            // Pre-close — flips to PRE_CLOSE then CLOSING_AUCTION COLLECTING. T-0250: this and every
+            // move below is marked as the schedule's, so that it does not move an instrument that
+            // is halted or suspended (the two opens' marker says so too).
             case PRE_CLOSE -> {
-                transition(instrumentId, TradingState.PRE_CLOSE, AuctionSubPhase.NONE, 0L);
+                transition(instrumentId, TradingState.PRE_CLOSE, AuctionSubPhase.NONE, 0L, SCHEDULED_MARKER);
                 long deadlineNanos = deadlineCalculator
                         .nextClosingUncrossNanos(occurrence.schedule().closingUncrossTime());
                 transition(instrumentId, TradingState.CLOSING_AUCTION,
-                        AuctionSubPhase.COLLECTING, deadlineNanos);
+                        AuctionSubPhase.COLLECTING, deadlineNanos, SCHEDULED_MARKER);
             }
             case CLOSING_UNCROSS -> transition(instrumentId, TradingState.CLOSING_AUCTION,
-                    AuctionSubPhase.UNCROSSING, 0L);
-            // Post-close end (CLOSED)
+                    AuctionSubPhase.UNCROSSING, 0L, SCHEDULED_MARKER);
+            // Post-close end (CLOSED): the end of the instrument's trading day. A halted instrument
+            // stays halted, and the matching layer says its day has ended.
             case POST_CLOSE_END -> {
-                transition(instrumentId, TradingState.CLOSED, AuctionSubPhase.NONE, 0L);
+                transition(instrumentId, TradingState.CLOSED, AuctionSubPhase.NONE, 0L, SCHEDULED_MARKER);
             }
             case INTRADAY_AUCTION -> {
                 long deadlineNanos = deadlineCalculator.nextDeadlineNanos(occurrence.time());
                 transition(instrumentId, TradingState.INTRADAY_AUCTION,
-                        AuctionSubPhase.COLLECTING, deadlineNanos);
+                        AuctionSubPhase.COLLECTING, deadlineNanos, SCHEDULED_MARKER);
             }
             default -> throw new IllegalStateException("Unknown boundary " + boundary);
         }
@@ -741,7 +749,8 @@ public class TradingScheduler {
     }
 
     /// As above, with the command's marker (`minQuantity`): 0 for an ordinary transition,
-    /// [#VIA_PRE_OPEN_MARKER] for a scheduled open.
+    /// [#VIA_PRE_OPEN_MARKER] for a scheduled open, [#SCHEDULED_MARKER] for the schedule's other
+    /// moves.
     private void transition(final int instrumentId, final TradingState state, final AuctionSubPhase subPhase,
                             final long auctionUncrossDeadlineNanos, final long marker) {
         transition(instrumentId, state, subPhase, auctionUncrossDeadlineNanos, marker, 0L);
@@ -779,6 +788,11 @@ public class TradingScheduler {
         // For auction states the validator doesn't block orders (the matching
         // layer's isBookFrozen() handles that), but for HALTED/SUSPENDED/CLOSED
         // the session-layer check fires first.
+        // T-0250: a move of the schedule does not move a halted or suspended instrument, so the
+        // cache keeps its halt (the matching layer announces it again).
+        if (marker != 0L && instrumentId != -1 && isStopped(sessionTradingStateCache.getState(instrumentId))) {
+            return;
+        }
         if (instrumentId == -1) {
             for (int id : allInstrumentIds) {
                 sessionTradingStateCache.setState(id, state);
@@ -962,6 +976,11 @@ public class TradingScheduler {
         }
     }
 
+    /// Whether an instrument is halted or suspended: only an operator moves it on (T-0250).
+    private static boolean isStopped(final TradingState state) {
+        return state == TradingState.HALTED || state == TradingState.SUSPENDED;
+    }
+
     // -------------------------------------------------------------------------
     // End-of-day reset
     // -------------------------------------------------------------------------
@@ -1006,8 +1025,14 @@ public class TradingScheduler {
         log.info("TradingScheduler: DailyVolumeStore reset");
 
         // 3. Take all instruments to PRE_OPEN, by a path the matching layer allows from the state
-        //    each is in (an instrument still trading is closed first).
+        //    each is in (an instrument still trading is closed first). T-0250: an instrument that is
+        //    halted or suspended stays so (Rule PH-9); the path would have lifted its halt.
         for (int instrumentId : allInstrumentIds) {
+            if (isStopped(sessionTradingStateCache.getState(instrumentId))) {
+                log.info("TradingScheduler: end-of-day reset leaves instrument {} {}", instrumentId,
+                        sessionTradingStateCache.getState(instrumentId));
+                continue;
+            }
             moveTo(instrumentId, TradingState.PRE_OPEN, AuctionSubPhase.NONE, 0L);
         }
         log.info("TradingScheduler: end-of-day reset complete, all instruments PRE_OPEN");

@@ -1,6 +1,8 @@
 package com.soliscode.market.app.config;
 
 import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -21,7 +23,9 @@ import com.soliscode.market.api.MatchingCommand;
 import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.api.TradingState;
 import com.soliscode.market.api.Transport;
+import com.soliscode.market.api.VenueClock;
 import com.soliscode.market.matching.AdminCommandProcessor;
+import com.soliscode.market.matching.AuctionUncrossDeadlineCalculator;
 import com.soliscode.market.session.SessionTradingStateCache;
 import com.soliscode.market.transport.inprocess.MutableMatchingCommand;
 
@@ -48,16 +52,27 @@ import com.soliscode.market.transport.inprocess.MutableMatchingCommand;
 /// and so every earlier one. Without a feed in this JVM, or if the wait times out, the target state
 /// is written directly as before.
 /// Other sequencer commands (bust / correct / config update) keep the `AdminCommandProcessor` path.
+///
+/// T-0250 (Feature 016 Rule PH-9): with the venue's schedule ([#setSchedule]), lifting a halt or a
+/// suspension (resume, resume-via-auction, unsuspend) puts each instrument into the state its
+/// schedule gives for the moment: `CONTINUOUS` in its session (resume-via-auction: the auction, as
+/// before), the closing auction call from its pre-close to its closing uncross, `CLOSED` outside
+/// its trading hours. An instrument that is not halted or suspended is resumed as before.
 public final class SequencerAdminCommandHandler implements AdminCommandHandler {
 
     private static final Logger LOG = LoggerFactory.getLogger(SequencerAdminCommandHandler.class);
     private static final Duration DEFAULT_APPLY_TIMEOUT = Duration.ofSeconds(2);
+    /// `minQuantity` of a resume to the scheduled state; the matching layer's `ScheduleReconcile.RESUME`.
+    private static final long RESUME_MARKER = 4L;
 
     private final AdminCommandProcessor adminCommandProcessor;
     private final SessionTradingStateCache sessionTradingStateCache;
     private final List<Integer> instrumentIds;
     private final Transport<MatchingCommand, MatchingEvent> matchingTransport;
     private final Duration applyTimeout;
+    private @Nullable TradingSessions sessions;
+    private @Nullable VenueClock venueClock;
+    private @Nullable AuctionUncrossDeadlineCalculator deadlineCalculator;
 
     /// Creates the handler.
     ///
@@ -92,10 +107,24 @@ public final class SequencerAdminCommandHandler implements AdminCommandHandler {
         this.applyTimeout = applyTimeoutArg;
     }
 
+    /// T-0250 — gives the handler the venue's schedule, so that a resume goes to the state it gives
+    /// for the moment. Without it a resume goes to `CONTINUOUS`.
+    ///
+    /// @param sessionsArg the schedules and the trading calendar
+    /// @param venueClockArg the venue clock
+    public void setSchedule(final TradingSessions sessionsArg, final VenueClock venueClockArg) {
+        this.sessions = sessionsArg;
+        this.venueClock = venueClockArg;
+        this.deadlineCalculator = new AuctionUncrossDeadlineCalculator(sessionsArg.zone(), venueClockArg);
+    }
+
     @Override
     public AdminResponse handle(final AdminCommand command) {
         int type = command.commandType();
         TradingState target = targetState(type);
+        if (target != null && isResume(type) && sessions != null) {
+            return resumeToSchedule(command, target);
+        }
         if (target != null) {
             long token = sessionTradingStateCache.nextTransitionToken();
             MutableMatchingCommand transition = new MutableMatchingCommand()
@@ -142,6 +171,65 @@ public final class SequencerAdminCommandHandler implements AdminCommandHandler {
                     scope.wireValue(), "KILL_SWITCH_RELEASE");
         }
         adminCommandProcessor.onCommand(0L, command);
+        return SimpleAdminResponse.ok(command.correlationId(), 0L);
+    }
+
+    private static boolean isResume(final int commandType) {
+        return commandType == AdminCommandType.RESUME_INSTRUMENT.wireValue()
+                || commandType == AdminCommandType.RESUME_INSTRUMENT_AUCTION.wireValue()
+                || commandType == AdminCommandType.UNSUSPEND_INSTRUMENT.wireValue();
+    }
+
+    /// T-0250 — a resume of each instrument (one, or all for −1) to the state its schedule gives
+    /// now. An instrument that is not halted or suspended gets `resumeTarget` as before.
+    private AdminResponse resumeToSchedule(final AdminCommand command, final TradingState resumeTarget) {
+        TradingSessions schedule = sessions;
+        VenueClock clock = venueClock;
+        AuctionUncrossDeadlineCalculator deadlines = deadlineCalculator;
+        if (schedule == null || clock == null || deadlines == null) {
+            throw new IllegalStateException("resumeToSchedule without a schedule");
+        }
+        Instant now = clock.instant();
+        List<Integer> ids = command.instrumentId() == -1 ? instrumentIds : List.of(command.instrumentId());
+        long token = sessionTradingStateCache.nextTransitionToken();
+        List<TradingState> targets = new ArrayList<>();
+        for (int id : ids) {
+            TradingState held = sessionTradingStateCache.getState(id);
+            TradingSessions.ScheduledState scheduled = schedule.stateAt(id, now);
+            boolean stopped = held == TradingState.HALTED || held == TradingState.SUSPENDED;
+            // In its session, a resume (and a resume via an auction) goes where it always went.
+            boolean asBefore = !stopped || scheduled.state() == TradingState.CONTINUOUS;
+            TradingState target = asBefore ? resumeTarget : scheduled.state();
+            AuctionSubPhase subPhase = asBefore ? AuctionSubPhase.NONE : scheduled.subPhase();
+            LocalTime uncross = scheduled.closingUncross();
+            long deadlineNanos = asBefore || uncross == null ? 0L : deadlines.nextClosingUncrossNanos(uncross);
+            MutableMatchingCommand transition = new MutableMatchingCommand()
+                    .commandType(CommandType.STATE_TRANSITION.wireValue())
+                    .instrumentId(id)
+                    .quantity(target.wireValue())
+                    .displayQuantity(subPhase.wireValue() + 1L)
+                    .price(deadlineNanos)
+                    .minQuantity(asBefore ? 0L : RESUME_MARKER)
+                    .stopPrice(token);
+            if (!matchingTransport.send(transition)) {
+                return queueFull(command, "STATE_TRANSITION");
+            }
+            LOG.info("Admin resume of instrument {} ({}): to {} ({})", id, held, target, subPhase);
+            targets.add(target);
+        }
+        StringBuilder refused = new StringBuilder();
+        for (int i = 0; i < ids.size(); i++) {
+            int id = ids.get(i);
+            TradingState target = targets.get(i);
+            if (!applyToSessionCache(id, target, token).isEmpty()) {
+                refused.append(" instrument ").append(id).append(" stays ")
+                        .append(sessionTradingStateCache.getState(id));
+            }
+        }
+        if (refused.length() > 0) {
+            return new SimpleAdminResponse(AdminResponseStatus.INVALID_STATE.wireValue(),
+                    command.correlationId(), 0L, "not resumed:" + refused);
+        }
         return SimpleAdminResponse.ok(command.correlationId(), 0L);
     }
 

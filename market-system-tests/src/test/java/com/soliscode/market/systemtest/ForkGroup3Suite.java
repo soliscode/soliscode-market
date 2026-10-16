@@ -77,6 +77,7 @@ import org.junit.platform.suite.api.Suite;
         GtdExpirySystemTest.class,
         TradingCalendarSystemTest.class,
         EndOfDayTriggerSystemTest.class,
+        HaltAcrossTheScheduleSystemTest.class,
         SettlementSystemTest.class,
         RestingOrderLimitsSystemTest.class,
         StandaloneVenueSystemTest.class,

@@ -83,6 +83,9 @@ class EndOfDayRunTest {
                         CommandType.STATE_TRANSITION.wireValue());
         assertThat(transport.commands.peek().quantity()).as("for every instrument").isZero();
         assertThat(preOpened()).containsExactly(EQUITY, FUTURES);
+        assertThat(transport.commands).filteredOn(c -> c.commandType() == CommandType.STATE_TRANSITION.wireValue())
+                .as("T-0250: marked as the schedule's move, which leaves a halted instrument halted")
+                .allSatisfy(c -> assertThat(c.minQuantity()).isEqualTo(TradingScheduler.SCHEDULED_MARKER));
         assertThat(settled).containsExactly(MONDAY);
         assertThat(volumes.getOrCreate(7, EQUITY).dailyCumQty()).as("the daily volume is reset").isZero();
         assertThat(ledger.lastCompleted()).isEqualTo(MONDAY);

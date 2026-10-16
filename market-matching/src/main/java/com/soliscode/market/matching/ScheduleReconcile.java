@@ -7,7 +7,9 @@ import com.soliscode.market.api.AuctionSubPhase;
 import com.soliscode.market.api.TradingState;
 
 /// T-0242 (ADR-040, misfire policy "Reconcile") — brings an instrument to the trading state its
-/// schedule gives for the present moment, when the venue starts.
+/// schedule gives for the present moment, when the venue starts. T-0250: also where the matching
+/// layer tells the schedule's moves from an operator's, so that the schedule never moves an
+/// instrument that is halted or suspended, and an operator's resume reaches the scheduled state.
 ///
 /// The trading scheduler sends an ordinary `STATE_TRANSITION` marked as a reconciliation
 /// (`minQuantity` = [#MARKER]). The scheduler does not know the state the instrument is in:
@@ -39,6 +41,15 @@ final class ScheduleReconcile {
     /// instrument still `CLOSED` goes through `PRE_OPEN` first (T-0244).
     static final long VIA_PRE_OPEN = 2L;
 
+    /// The value of `minQuantity` that marks a `STATE_TRANSITION` as one of the schedule's other
+    /// moves (T-0250): a pre-close, a closing uncross, the post-close end, an intraday auction, the
+    /// end-of-day run's move to `PRE_OPEN`.
+    static final long SCHEDULED = 3L;
+
+    /// The value of `minQuantity` that marks a `STATE_TRANSITION` as an operator's resume to the
+    /// state the schedule gives for the moment (T-0250); see [#resume].
+    static final long RESUME = 4L;
+
     private static final Logger LOG = LoggerFactory.getLogger(ScheduleReconcile.class);
 
     private ScheduleReconcile() {
@@ -48,10 +59,13 @@ final class ScheduleReconcile {
     ///
     ///   - Unmarked: an ordinary transition. It is applied if the transition table allows it.
     ///   - [#MARKER]: a start-up reconciliation; see [#prepare].
-    ///   - [#VIA_PRE_OPEN]: a scheduled open (T-0244). If the instrument is still `CLOSED`, which
-    ///     leads only to `PRE_OPEN`, it is taken through `PRE_OPEN` first, so that the open
-    ///     that follows is a legal transition. The end-of-day run usually has put it there
-    ///     already; this covers the day it did not. In any other state nothing is done here.
+    ///   - [#VIA_PRE_OPEN] and [#SCHEDULED]: a move of the schedule. It does not move an
+    ///     instrument that is `HALTED` or `SUSPENDED` (T-0250, Rule PH-9); see [#hold].
+    ///     A scheduled open ([#VIA_PRE_OPEN], T-0244) of an instrument still `CLOSED`, which
+    ///     leads only to `PRE_OPEN`, takes it through `PRE_OPEN` first, so that the open that
+    ///     follows is a legal transition. The end-of-day run usually has put it there already;
+    ///     this covers the day it did not.
+    ///   - [#RESUME]: an operator's resume to the scheduled state; see [#resume].
     ///
     /// @param processor the instrument's processor
     /// @param marker the command's `minQuantity`
@@ -64,9 +78,71 @@ final class ScheduleReconcile {
         if (marker == MARKER) {
             return prepare(processor, target, subPhase, auctionUncrossDeadlineNanos);
         }
+        if (marker == RESUME) {
+            return resume(processor, target, subPhase);
+        }
+        if ((marker == VIA_PRE_OPEN || marker == SCHEDULED) && isStopped(processor.stateStore().getState())) {
+            hold(processor, target);
+            return false;
+        }
         if (marker == VIA_PRE_OPEN && processor.stateStore().getState() == TradingState.CLOSED) {
             processor.handleStateTransition(TradingState.PRE_OPEN, AuctionSubPhase.NONE);
         }
+        return true;
+    }
+
+    /// Whether the instrument is stopped: halted or suspended. Only an operator moves it on.
+    static boolean isStopped(final TradingState state) {
+        return state == TradingState.HALTED || state == TradingState.SUSPENDED;
+    }
+
+    /// T-0250 (Rule PH-9) — a move of the schedule reaches an instrument that is halted or
+    /// suspended. Nothing changes: the halt is the operator's, whoever's it was (an operator, the
+    /// circuit breaker's daily cap, an uncross that could not clear the book), and it lasts until
+    /// an operator lifts it, across the close and the next open.
+    ///
+    /// The state the instrument stays in is announced, which corrects whoever assumed the move.
+    /// When the move was the end of the instrument's trading day (the schedule's `CLOSED`), the
+    /// announcement says so ([com.soliscode.market.api.MatchingEvent#PHASE_CHANGE_TRADING_DAY_ENDED]):
+    /// the session layer then closes out the day as at a close (Day orders, good-till-date orders,
+    /// the venue's end of day), and the instrument stays halted.
+    private static void hold(final InstrumentProcessor processor, final TradingState target) {
+        InstrumentStateStore store = processor.stateStore();
+        boolean dayEnded = target == TradingState.CLOSED;
+        LOG.info("Instrument {}: schedule gives {}, but the instrument is {}; it stays {}{}",
+                processor.instrumentId, target, store.getState(), store.getState(),
+                dayEnded ? " (its trading day has ended)" : "");
+        processor.announceStateHeld(dayEnded);
+    }
+
+    /// T-0250 (Rule PH-9) — an operator lifts a halt or a suspension, and the instrument goes to
+    /// the state its schedule gives for this moment (`target`, worked out where the schedule is
+    /// known): `CONTINUOUS` in its session, the closing auction call from its pre-close to its
+    /// closing uncross, `CLOSED` outside its trading hours. Those are reached directly, whether or
+    /// not the transition table leads there from `HALTED`. Matching is not switched on over a
+    /// crossed book (Rule PH-13): the book is uncrossed first, or the resume is refused and the
+    /// instrument stays as it is.
+    ///
+    /// An instrument that is not halted or suspended takes the transition as an ordinary one.
+    ///
+    /// @return `true` if the caller is to apply the transition to `target`
+    private static boolean resume(final InstrumentProcessor processor, final TradingState target,
+            final AuctionSubPhase subPhase) {
+        InstrumentStateStore store = processor.stateStore();
+        TradingState from = store.getState();
+        if (!isStopped(from)) {
+            return true;
+        }
+        if (InstrumentProcessor.isMatchingState(target) && !CrossedBookGuard.uncrossBeforeMatching(processor, target)) {
+            LOG.warn("Instrument {}: resume to {} refused, the book cannot be uncrossed; it stays {}",
+                    processor.instrumentId, target, from);
+            processor.announceStateHeld(false);
+            return false;
+        }
+        LOG.info("Instrument {}: resumed from {} to the state the schedule gives: {} ({})",
+                processor.instrumentId, from, target, subPhase);
+        store.setAuctionUncrossDeadlineNanos(0L);
+        store.force(target, subPhase);
         return true;
     }
 
@@ -93,7 +169,7 @@ final class ScheduleReconcile {
             final AuctionSubPhase subPhase, final long auctionUncrossDeadlineNanos) {
         InstrumentStateStore store = processor.stateStore();
         TradingState from = store.getState();
-        if (from == TradingState.HALTED || from == TradingState.SUSPENDED) {
+        if (isStopped(from)) {
             LOG.info("Instrument {}: schedule gives {}, but the instrument is {}; left as it is",
                     processor.instrumentId, target, from);
             return false;

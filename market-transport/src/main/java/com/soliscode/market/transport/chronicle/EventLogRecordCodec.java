@@ -31,7 +31,8 @@ import com.soliscode.market.transport.inprocess.MutableMatchingEvent;
 ///
 /// - `PHASE_CHANGE`: `orderId` = instrumentId, `execType` = `TradingState` wire value,
 ///   `fillPrice` = `AuctionSubPhase` wire value, `fillQuantity` = auction uncross deadline,
-///   `leavesQuantity` = admin transition token (0 if none).
+///   `leavesQuantity` = admin transition token (0 if none), `cumulativeQuantity` = 1 when it
+///   announces an instrument held halted at the end of its trading day (T-0250), otherwise 0.
 /// - `PRICE_REFERENCE`: `orderId` = instrumentId, `execType` = source (1 = with a phase change,
 ///   the last trade price; 2 = auction uncross), `fillPrice` = reference price.
 /// - `KILL_SWITCH_ACK`: `orderId` = target id, `execType` = `KillSwitchScope` wire value

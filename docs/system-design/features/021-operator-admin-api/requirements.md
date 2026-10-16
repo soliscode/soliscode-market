@@ -92,10 +92,10 @@ All REST endpoints are served on the management HTTP port (`market.admin.rest.po
 | Method | Path | Description | Routed via |
 |--------|------|-------------|-----------|
 | `POST` | `/admin/instruments/{symbol}/halt` | Halt instrument | Sequencer |
-| `POST` | `/admin/instruments/{symbol}/resume` | Resume to CONTINUOUS | Sequencer |
-| `POST` | `/admin/instruments/{symbol}/resume-auction` | Resume via intraday auction | Sequencer |
+| `POST` | `/admin/instruments/{symbol}/resume` | Resume: to CONTINUOUS in the session, otherwise to the state the schedule gives (Feature 016 Rule PH-9, T-0250) | Sequencer |
+| `POST` | `/admin/instruments/{symbol}/resume-auction` | Resume via intraday auction (outside the session: as a resume) | Sequencer |
 | `POST` | `/admin/instruments/{symbol}/suspend` | Suspend instrument | Sequencer |
-| `POST` | `/admin/instruments/{symbol}/unsuspend` | Unsuspend instrument | Sequencer |
+| `POST` | `/admin/instruments/{symbol}/unsuspend` | Unsuspend instrument: as a resume | Sequencer |
 | `POST` | `/admin/instruments/{symbol}/trigger-auction` | Trigger intraday auction | Sequencer |
 | `POST` | `/admin/kill-switch/session/{compId}` | Cancel all orders for session | Sequencer |
 | `POST` | `/admin/kill-switch/firm/{firmId}` | Cancel all orders for firm | Sequencer |
@@ -245,8 +245,8 @@ Admin commands that change instrument state are validated against the state mach
 | `PRE_OPEN` | HALT, SUSPEND |
 | `PRE_CLOSE` | HALT, SUSPEND |
 | `INTRADAY_AUCTION` | HALT, SUSPEND |
-| `HALTED` | RESUME (→ CONTINUOUS), RESUME_AUCTION (→ INTRADAY_AUCTION), SUSPEND |
-| `SUSPENDED` | UNSUSPEND (→ HALTED) |
+| `HALTED` | RESUME, RESUME_AUCTION, SUSPEND; a resume goes to the state the schedule gives for the moment (Feature 016 Rule PH-9, T-0250): CONTINUOUS (RESUME_AUCTION: the auction) in the session, the closing auction call in the closing window, CLOSED outside trading hours |
+| `SUSPENDED` | UNSUSPEND, as RESUME (Feature 016 Rule PH-10; the venue never sent it to HALTED) |
 | `POST_CLOSE` | HALT, SUSPEND |
 | `CLOSED` | (none — instrument is closed) |
 | `OPENING_AUCTION` | SUSPEND (aborts uncrossing; unfilled orders remain in book) |

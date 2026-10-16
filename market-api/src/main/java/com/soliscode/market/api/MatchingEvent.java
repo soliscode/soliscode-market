@@ -7,6 +7,12 @@ package com.soliscode.market.api;
 /// the buffer is reused) or standalone POJOs.
 public interface MatchingEvent {
 
+    /// T-0250 (Feature 016 Rule PH-9) — the `cumulativeQuantity` of a `PHASE_CHANGE` that announces
+    /// an instrument held `HALTED` or `SUSPENDED` at the end of its trading day: its day is closed
+    /// out as if it had closed (Day orders, good-till-date orders due before the next open, the
+    /// venue's end of day), but it stays halted. Every other `PHASE_CHANGE` carries 0.
+    long PHASE_CHANGE_TRADING_DAY_ENDED = 1L;
+
     /// Event type discriminator (1=ExecReport, 2=BookChanged, 3=PriceReference, etc.).
     ///
     /// @return the event type wire value

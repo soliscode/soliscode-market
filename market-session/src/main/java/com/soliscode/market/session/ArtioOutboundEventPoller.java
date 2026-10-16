@@ -327,7 +327,8 @@ public final class ArtioOutboundEventPoller implements Runnable {
     }
 
     /// T-0238: sets a listener told, on this poller's thread, each time an instrument is reported
-    /// `CLOSED` by the matching layer. It must not block.
+    /// `CLOSED` by the matching layer, or (T-0250) held halted at the end of its trading day. It
+    /// must not block.
     ///
     /// @param listener the listener (it is given the instrument id), or `null` for none
     public void setInstrumentClosedListener(final @Nullable IntConsumer listener) {
@@ -490,14 +491,17 @@ public final class ArtioOutboundEventPoller implements Runnable {
         }
         // T-0242 (F-004 Rule TIF-2): the instrument closed. Its good-till-date orders due before its
         // next open end with the trading day. Done here, in the session layer, whichever process
-        // the schedule runs in.
+        // the schedule runs in. T-0250 (F-016 Rule PH-9): so does the day of an instrument held
+        // halted or suspended at the end of its trading day; it stays halted.
+        boolean dayEnded = state == TradingState.CLOSED
+                || event.cumulativeQuantity() == MatchingEvent.PHASE_CHANGE_TRADING_DAY_ENDED;
         final GtdExpiryMonitor gtd = gtdExpiryMonitor;
-        if (gtd != null && state == TradingState.CLOSED) {
+        if (gtd != null && dayEnded) {
             gtd.onInstrumentClosed(instrumentId);
         }
         // T-0238: whoever else acts on an instrument's close (the end-of-day run).
         final IntConsumer closed = instrumentClosedListener;
-        if (closed != null && state == TradingState.CLOSED) {
+        if (closed != null && dayEnded) {
             closed.accept(instrumentId);
         }
     }

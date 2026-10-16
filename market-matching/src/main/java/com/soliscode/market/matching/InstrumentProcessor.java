@@ -851,14 +851,12 @@ public final class InstrumentProcessor implements Runnable {
                 subPhase = AuctionSubPhase.NONE;
             }
             long deadlineNanos = command.price();
-            if (!ScheduleReconcile.admit(this, command.minQuantity(), target, subPhase, deadlineNanos)) {
-                lastAppliedSeqNo = seqNo;
-                return;
-            }
-            // T-0190: an admin transition carries a token in stopPrice, echoed on its PHASE_CHANGEs.
+            // T-0190: an admin transition's token (stopPrice) is echoed on its PHASE_CHANGEs.
             transitionToken = Math.max(0L, command.stopPrice());
             try {
-                handleStateTransition(target, subPhase, deadlineNanos);
+                if (ScheduleReconcile.admit(this, command.minQuantity(), target, subPhase, deadlineNanos)) {
+                    handleStateTransition(target, subPhase, deadlineNanos);
+                }
             } finally {
                 transitionToken = 0L;
             }
@@ -1260,7 +1258,7 @@ public final class InstrumentProcessor implements Runnable {
         }
         stateAnnounced = true;
         emitPhaseChange(stateStore.getState(), stateStore.getSubPhase(),
-                stateStore.getAuctionUncrossDeadlineNanos());
+                stateStore.getAuctionUncrossDeadlineNanos(), 0L);
         emitPriceReference(matchingEngine.lastTradePx(), PRICE_REFERENCE_PHASE_CHANGE);
     }
 
@@ -1288,7 +1286,7 @@ public final class InstrumentProcessor implements Runnable {
         // the move and tells an operator that it was refused.
         if (!stateStore.isLegalTransitionTo(target)) {
             ScheduleReconcile.refused(this, target);
-            emitPhaseChange(stateStore.getState(), stateStore.getSubPhase(), 0L);
+            emitPhaseChange(stateStore.getState(), stateStore.getSubPhase(), 0L, 0L);
             return;
         }
 
@@ -1320,7 +1318,7 @@ public final class InstrumentProcessor implements Runnable {
         // uncrossed first, as an auction would, and the transition is refused if it still crosses.
         if (isMatchingState(target) && !isMatchingState(fromState)
                 && !CrossedBookGuard.uncrossBeforeMatching(this, target)) {
-            emitPhaseChange(stateStore.getState(), stateStore.getSubPhase(), 0L); // refused: as above
+            emitPhaseChange(stateStore.getState(), stateStore.getSubPhase(), 0L, 0L); // refused: as above
             return;
         }
 
@@ -1367,7 +1365,7 @@ public final class InstrumentProcessor implements Runnable {
             // T-0190: the auction/UNCROSSING transition happened first, so it is reported first.
             // Emitted after it, the auto-transition below is the state a consumer applying
             // PHASE_CHANGE events in order ends in (previously the order was reversed).
-            emitPhaseChange(target, subPhase, 0L);
+            emitPhaseChange(target, subPhase, 0L, 0L);
             if (result.hasCrossing()) {
                 applyAuctionFills(result);
                 emitPriceReference(result.executionPrice(), PRICE_REFERENCE_AUCTION_UNCROSS);
@@ -1414,7 +1412,7 @@ public final class InstrumentProcessor implements Runnable {
             // F-035 / TD-20: emit a PHASE_CHANGE event for the
             // auto-transition so the session-side cache observes the
             // exit from UNCROSSING.
-            emitPhaseChange(autoNext, AuctionSubPhase.NONE, 0L);
+            emitPhaseChange(autoNext, AuctionSubPhase.NONE, 0L, 0L);
             emitPriceReference(matchingEngine.lastTradePx(), PRICE_REFERENCE_PHASE_CHANGE);
             triggerStopsAfterAuction();
             return;
@@ -1425,7 +1423,7 @@ public final class InstrumentProcessor implements Runnable {
         // consumes this to keep `PhaseSnapshot` aligned with the
         // matching layer's authoritative state.
         emitPhaseChange(target, subPhase,
-                subPhase == AuctionSubPhase.COLLECTING ? auctionUncrossDeadlineNanos : 0L);
+                subPhase == AuctionSubPhase.COLLECTING ? auctionUncrossDeadlineNanos : 0L, 0L);
         emitPriceReference(matchingEngine.lastTradePx(), PRICE_REFERENCE_PHASE_CHANGE);
         triggerStopsAfterAuction();
     }
@@ -1507,8 +1505,15 @@ public final class InstrumentProcessor implements Runnable {
     ///   - `executionTimestampNs` = `System.nanoTime()` transition moment
     ///
     /// Allocation discipline: reuses pre-allocated `phaseChangeEvent`.
+    /// T-0250 — announces the state the instrument stays in after a held or refused transition
+    /// (see `ScheduleReconcile`), with [MatchingEvent#PHASE_CHANGE_TRADING_DAY_ENDED] if requested.
+    void announceStateHeld(final boolean tradingDayEnded) {
+        emitPhaseChange(stateStore.getState(), stateStore.getSubPhase(), 0L,
+                tradingDayEnded ? MatchingEvent.PHASE_CHANGE_TRADING_DAY_ENDED : 0L);
+    }
+
     private void emitPhaseChange(final TradingState state, final AuctionSubPhase subPhase,
-                                  final long auctionUncrossDeadlineNanos) {
+                                  final long auctionUncrossDeadlineNanos, final long flags) {
         phaseChangeEvent.reset();
         phaseChangeEvent
                 .eventType(EventType.PHASE_CHANGE.wireValue())
@@ -1517,7 +1522,7 @@ public final class InstrumentProcessor implements Runnable {
                 .fillPrice(subPhase.wireValue())
                 .fillQuantity(auctionUncrossDeadlineNanos)
                 .leavesQuantity(transitionToken)
-                .cumulativeQuantity(0)
+                .cumulativeQuantity(flags)
                 .eventSeqNo(0)
                 .receiptTimestampNs(0)
                 .executionTimestampNs(System.nanoTime())

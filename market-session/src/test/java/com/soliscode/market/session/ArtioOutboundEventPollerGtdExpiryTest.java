@@ -167,6 +167,31 @@ class ArtioOutboundEventPollerGtdExpiryTest {
         assertThat(monitor.pendingCount()).isEqualTo(1);
     }
 
+    /// T-0250 (F-016 Rule PH-9): an instrument held halted at the end of its trading day has its day
+    /// closed out as at a close: its orders due before the next open expire, and the end of day is
+    /// told; an ordinary announcement of the halt does neither.
+    @Test
+    void anInstrumentHeldHaltedAtTheEndOfItsDay_hasItsDayClosedOut_asAtAClose() {
+        MutableOrderContext dueSooner = new MutableOrderContext(new OrderContext(
+                ORDER_ID + 3, "ORD-12", 1, 1, 0, 0, 6, 10_000L, 100L, 0L, 0L, 1, 7, 30_000L, 0L,
+                null, 0L, (byte) 0, 0, 0L, 0), "AAPL", "ACCT1");
+        monitor.setNextOpen(instrumentId -> 50_000L);
+        monitor.track(dueSooner);
+        List<Integer> closed = new ArrayList<>();
+        poller.setInstrumentClosedListener(closed::add);
+
+        poller.route(phaseChange(1, TradingState.HALTED));
+        assertThat(cancels).isEmpty();
+        assertThat(closed).isEmpty();
+
+        MatchingEvent dayEnded = phaseChange(1, TradingState.HALTED);
+        when(dayEnded.cumulativeQuantity()).thenReturn(MatchingEvent.PHASE_CHANGE_TRADING_DAY_ENDED);
+        poller.route(dayEnded);
+
+        assertThat(cancels).containsExactly(new RecordedCancel(1, 1, ORDER_ID + 3));
+        assertThat(closed).containsExactly(1);
+    }
+
     private static MatchingEvent phaseChange(final int instrumentId, final TradingState state) {
         MatchingEvent event = mock(MatchingEvent.class);
         when(event.eventType()).thenReturn(EventType.PHASE_CHANGE.wireValue());
