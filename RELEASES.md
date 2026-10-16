@@ -3,6 +3,35 @@
 Each release is installed in the local Maven repository as `1.0.N` and tagged `v1.0.N`.
 See docs/tech-design/reference/build-and-test.md, "Releases".
 
+## 1.0.11 — 2026-10-16
+
+Commit `cb79f124`. Full system suite: Tests run: 583, Failures: 0, Errors: 0, Skipped: 8.
+
+Install coordinates: `com.soliscode:<module>:1.0.11`; the venue's executable jar is
+`com.soliscode:market-app:1.0.11:jar:boot`.
+
+### Caller-visible changes
+
+- **T-0250: the schedule leaves a halted or suspended instrument alone.** The open, the opening uncross, a scheduled intraday auction, the pre-close, the closing auction and the end of day no longer move an instrument that is `HALTED` or `SUSPENDED`, whoever halted it (an operator, the circuit breaker's daily cap, an uncross that could not clear the book). Before, the scheduled open put a halted or suspended instrument back into trading, and so did the opening uncross and an intraday auction. Only an operator lifts a halt now.
+- **T-0250: a halted instrument's day still ends.** At its post-close end a halted instrument stays halted, but its day is closed out as at a close:
+  - Day orders are cancelled.
+  - Good-till-date orders due before the next open expire (`ExecType=C`).
+  - It counts as closed, so the venue's end of day runs: the settlement file is written and the daily counters are reset.
+
+  It holds no closing auction and records no closing price. Before, a halted instrument kept its Day orders, and the venue's scheduled end of day did not run for any instrument; the end-of-day reset also lifted the halt.
+- **T-0250: a resume follows the schedule.** Resuming a halted instrument (`POST /admin/instruments/{symbol}/resume`, `RESUME_INSTRUMENT`), resuming it via an auction, or unsuspending it puts it into the state its schedule gives for that moment:
+  - in its session: `CONTINUOUS` (a resume via an auction: the auction), as before;
+  - from its pre-close to its closing uncross: the closing auction call;
+  - outside its trading hours: `CLOSED`. Before, it went to `CONTINUOUS` and traded after the close until the next boundary. The next open opens it.
+
+  A resume over a book that cannot be uncrossed is answered `INVALID_STATE`, with the text `not resumed: instrument N stays HALTED`.
+- **T-0250: unsuspend.** It behaves as a resume, as it always did in effect. Feature 016 Rule PH-10 used to say it went to `HALTED`; the rule was wrong.
+- **T-0250: `PHASE_CHANGE` events.** A `PHASE_CHANGE` that announces an instrument held halted at the end of its trading day carries `cumulativeQuantity = 1`; every other `PHASE_CHANGE` carries 0, as before.
+
+### Tasks
+
+- T-0250: the schedule never moves a halted or suspended instrument; a resume follows the schedule
+
 ## 1.0.10 — 2026-10-15
 
 Commit `281f25a5`. Full system suite: Tests run: 579, Failures: 0, Errors: 0, Skipped: 8.
