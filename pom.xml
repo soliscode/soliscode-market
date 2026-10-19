@@ -128,12 +128,14 @@
         <kafka.ban.skip>false</kafka.ban.skip>
         <jacoco.version>0.8.13</jacoco.version>
 
-        <!-- SolisCode WebUI framework (gitlab.com/soliscode/soliscode-webui), consumed by admin-ui.
-             Not published to any repository yet, so it is resolved from the LOCAL repository: build
-             it in that checkout with `mvn -P consumer-artifacts install` (the profile also attaches
-             the sources and javadoc jars — the SPI's contracts live in its javadoc, not in prose
-             docs, so an IDE with them attached is the real documentation). -->
-        <webui.version>0.1.0-SNAPSHOT</webui.version>
+        <!-- SolisCode WebUI framework (gitlab.com/soliscode/soliscode-webui), consumed by admin-ui,
+             market-event-feed and the system tests. A RELEASE (webui ADR-0043: immutable, tagged
+             v<version>, listed in the framework's RELEASES.md), never a SNAPSHOT. Releases are
+             published to a repository this POM does not name: ~/.m2/settings.xml declares it (the
+             `webui-release` profile of the framework's docs/consuming/README.md section 1), so only
+             the version is committed here. Every release carries sources and javadoc jars: the SPI's
+             contracts live in its javadoc, so attach them in an IDE. -->
+        <webui.version>0.1.1</webui.version>
         <checkstyle.version>13.4.2</checkstyle.version>
         <errorprone.version>2.39.0</errorprone.version>
         <nullaway.version>0.12.3</nullaway.version>

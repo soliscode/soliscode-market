@@ -10,7 +10,9 @@
 #     admin-ui plugin jar.
 #
 # Usage: admin-ui/e2e/stack.sh dev|prod      (after `mvn -DskipTests -Djacoco.check.skip=true install`
-#                                            and `mvn -pl admin-ui -P webui-run process-resources`)
+#                                            and `mvn -pl admin-ui -P webui-run process-resources`,
+#                                            which fetches the monolith and the Kafka plugin bundle of
+#                                            the build's webui.version from the release repository)
 #
 # The monolith loads the definition with --webui.metadata.bundled=file:<path> (WebUI #218; a missing
 # file fails startup), and prod tables reach soliscode.kafka-consumer through `sourceOptions` (#217).
@@ -19,6 +21,9 @@ set -euo pipefail
 MODE="${1:-dev}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
+for jar in "$ROOT/admin-ui/target/webui/webui-monolith-app.jar" "$ROOT/admin-ui/target/webui/plugins/webui-plugin-kafka.jar"; do
+  [[ -f "$jar" ]] || { echo "stack.sh: $jar missing: run mvn -pl admin-ui -P webui-run process-resources" >&2; exit 2; }
+done
 WORK="$HERE/.stack/$MODE"
 rm -rf "$WORK" && mkdir -p "$WORK/plugins"
 
@@ -38,8 +43,19 @@ PIDS=()
 cleanup() { for pid in "${PIDS[@]}"; do kill "$pid" 2>/dev/null || true; done; wait || true; }
 trap cleanup EXIT INT TERM
 
+# The venue runs on the system tests' fixed clock (VenueTestClock.START: a Monday, mid-session in UTC,
+# hours from every schedule boundary), advancing at real speed from now, so a run does not depend on
+# the time of day: on the wall clock outside trading hours the schedule closes the instruments, and
+# since T-0250 a resume returns them to the state the schedule gives. VENUE_CLOCK_START=system runs
+# it on the system clock instead.
+VENUE_CLOCK_START="${VENUE_CLOCK_START:-2026-01-05T12:00:00Z}"
+CLOCK_FLAGS=()
+if [[ "$VENUE_CLOCK_START" != "system" ]]; then
+  CLOCK_FLAGS=(-Dmarket.clock.start="$VENUE_CLOCK_START" -Dmarket.clock.anchor="$(date -u +%Y-%m-%dT%H:%M:%SZ)")
+fi
+
 # market.topology (a system property) selects the topology profile; topology-b = MULTI_PROCESS_LOCAL.
-java "${JAVA_FLAGS[@]}" -Dmarket.topology=MULTI_PROCESS_LOCAL -jar "$ROOT/market-app/target/market-app-1.0-SNAPSHOT-boot.jar" \
+java "${JAVA_FLAGS[@]}" "${CLOCK_FLAGS[@]}" -Dmarket.topology=MULTI_PROCESS_LOCAL -jar "$ROOT/market-app/target/market-app-1.0-SNAPSHOT-boot.jar" \
   --spring.config.additional-location="file:$ROOT/market-system-tests/src/test/resources/application-topology-b.yml" \
   --server.port="${VENUE_HTTP_PORT:-8080}" \
   --market.order-entry.port="${VENUE_OE_PORT:-9880}" \
@@ -71,7 +87,9 @@ if [[ "$MODE" == "prod" ]]; then
     --market.event-feed.admin-api-key="$MARKET_ADMIN_KEY" \
     > "$WORK/event-feed.log" 2>&1 &
   PIDS+=($!)
-  cp "$HOME"/.m2/repository/com/soliscode/webui/webui-plugin-kafka/0.1.0-SNAPSHOT/webui-plugin-kafka-0.1.0-SNAPSHOT-plugin.jar "$WORK/plugins/"
+  # The stock Kafka consumer plugin: its bundle (classifier `plugin`) at the build's webui.version,
+  # resolved by the webui-run profile.
+  cp "$ROOT"/admin-ui/target/webui/plugins/webui-plugin-kafka.jar "$WORK/plugins/"
 fi
 
 cp "$ROOT"/admin-ui/target/admin-ui-1.0-SNAPSHOT-plugin.jar "$WORK/plugins/"

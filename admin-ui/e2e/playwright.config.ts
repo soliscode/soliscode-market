@@ -8,12 +8,12 @@ import { defineConfig, devices } from '@playwright/test';
 //   ADMIN_UI_MODE=prod           the market event feed publishing to $KAFKA_BOOTSTRAP_SERVERS, and the
 //                                stock soliscode.kafka-consumer
 //
-// WEBUI_REPO points at a soliscode-webui checkout: the monolith serves no UI, so the shell is built and
-// previewed from its client/apps/demo, pointed at this monolith with VITE_SWP_URL (WebUI #219; a ws://
-// URL, which also sets the preview's CSP connect-src). `vite preview` reads its config once: kill a
-// leftover preview on :4174 before a run that follows a change here.
+// The monolith serves no UI, so webui-shell.sh builds WebUI's demo shell from the released source of
+// the build's webui.version (a v<version> worktree under ~/.soliscode/webui-src) and previews it,
+// pointed at this monolith with VITE_SWP_URL (WebUI #219; a ws:// URL, which also sets the preview's
+// CSP connect-src). `vite preview` reads its config once: kill a leftover preview on :4174 before a
+// run that follows a change here.
 const mode = process.env.ADMIN_UI_MODE ?? 'dev';
-const webuiRepo = process.env.WEBUI_REPO ?? `${process.env.HOME}/aidev/webui`;
 const monolithPort = process.env.MONOLITH_PORT ?? '8090';
 
 export default defineConfig({
@@ -35,7 +35,7 @@ export default defineConfig({
       timeout: 180_000,
     },
     {
-      command: `cd ${webuiRepo}/client && pnpm -w run build && cd apps/demo && pnpm preview`,
+      command: './webui-shell.sh',
       url: 'http://localhost:4174/',
       env: { VITE_SWP_URL: `ws://localhost:${monolithPort}/swp` },
       reuseExistingServer: false,

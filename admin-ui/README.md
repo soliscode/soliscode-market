@@ -18,20 +18,20 @@ How the admin UI gets its data (ADR-037, amended by T-0196):
 > Status: the venue data-source plugin (`soliscode.market-venue`, T-0198) serves every feed table; the
 > admin command plugin (`soliscode.market-admin`), the app definitions and the panels came with T-0195.
 
-## 1. Install the WebUI framework locally
+## 1. Get the WebUI framework (a release)
 
-The framework is not published to any repository yet, so build it from its own checkout
-(gitlab.com/soliscode/soliscode-webui) into your local Maven repository:
+The build depends on a **release** of the framework (webui ADR-0043): one immutable `0.1.N` for every
+artifact, tagged `v0.1.N`, listed in the framework's `RELEASES.md`. The version is the root POM's
+`webui.version` (currently `0.1.1`). The host SPI version is set separately in `admin-ui/pom.xml`
+(`solis.spi.version`, currently `0.5.0`): SPI versions are independent of the artifact version.
 
-```bash
-# in the soliscode-webui checkout
-mvn -P consumer-artifacts install
-```
+Releases are published to a repository that the POM does not name. Declare it once in
+`~/.m2/settings.xml` with the `webui-release` profile from the framework's
+`docs/consuming/README.md` §1. Today that's a local repository at `~/.soliscode/maven-repo`; when it
+moves, only that URL changes. There is nothing to build or `mvn install` from a framework checkout.
 
-The `consumer-artifacts` profile also attaches the sources and javadoc jars. The SPI's contracts live
-in its javadoc, so attach them in your IDE. This build pins the version in the root POM
-(`webui.version`, currently `0.1.0-SNAPSHOT`) and the host SPI version in `admin-ui/pom.xml`
-(`solis.spi.version`, currently `0.5.0`).
+Every release carries sources and javadoc jars. The SPI's contracts live in its javadoc, so attach
+them in your IDE.
 
 ## 2. Build the plugin jar
 
@@ -49,7 +49,7 @@ host's real `PluginDiscovery`, asserting every plugin's descriptor SPI version e
 ## 3. Run the monolith (`webui-run` profile)
 
 ```bash
-mvn -pl admin-ui -P webui-run process-resources     # copies the monolith jar to admin-ui/target/webui/
+mvn -pl admin-ui -P webui-run process-resources     # fetches the monolith (and the Kafka plugin bundle) to admin-ui/target/webui/
 mkdir -p /tmp/webui-plugins && cp admin-ui/target/admin-ui-1.0-SNAPSHOT-plugin.jar /tmp/webui-plugins/
 WEBUI_PLUGINS_DIR=/tmp/webui-plugins \
   java -jar admin-ui/target/webui/webui-monolith-app.jar \
@@ -58,9 +58,11 @@ WEBUI_PLUGINS_DIR=/tmp/webui-plugins \
 
 - **`WEBUI_PLUGINS_DIR`** (`webui.plugins.dir`): directory of plugin jars, matched as `*.jar`
   non-recursively and discovered at startup. Put the admin-ui plugin jar here, and for production also
-  the stock plugins from your local repository:
-  `~/.m2/repository/com/soliscode/webui/webui-plugin-kafka/0.1.0-SNAPSHOT/webui-plugin-kafka-0.1.0-SNAPSHOT-plugin.jar`
-  (and `webui-plugin-rest`, likewise).
+  the stock plugins. A plugin bundle is the `plugin` classifier of its artifact, which nothing resolves
+  transitively. The `webui-run` profile fetches the Kafka one
+  (`com.soliscode.webui:webui-plugin-kafka:${webui.version}:jar:plugin`) to
+  `admin-ui/target/webui/plugins/webui-plugin-kafka.jar`; fetch `webui-plugin-rest`'s the same way
+  (`mvn dependency:copy`) if you need it. Don't copy bundles out of `~/.m2` by path.
 - **`--spring.profiles.active=dev`**: accept-all authentication. It is dev-only and the server rejects
   it under the `prod` profile. Real deployments set `webui.oidc.issuer` / `audience` / `jwks-uri`.
 - **`--server.port=8090`**: the monolith defaults to **8080**, and so does a venue's embedded server
@@ -271,8 +273,11 @@ Playwright over the real WebUI shell, in both modes (T-0195):
 
 `stack.sh` starts the venue (single-JVM Topology B on :8080, admin key `e2e-admin-key`, market opened
 at startup by `market.trading-scheduler.publish-market-open-on-start`), the event feed (prod), and
-the monolith on :8090 with the market definition; the shell is WebUI's `client/apps/demo` from
-`$WEBUI_REPO` (default `~/aidev/webui`). The specs open every panel, check that each one shows the
+the monolith on :8090 with the market definition. The shell is WebUI's `client/apps/demo`.
+`webui-shell.sh` builds it from the **released** source of `webui.version`: a detached worktree of tag
+`v<version>` at `$WEBUI_SRC` (default `~/.soliscode/webui-src/<version>`), added from `$WEBUI_REPO`
+(default `~/aidev/webui`) if absent, then `pnpm install --frozen-lockfile`. `buf` must be on your
+`PATH`. It is never built from whatever a checkout has on it. The specs open every panel, check that each one shows the
 venue's current state and follows live changes (order flow over a minimal FIX client, admin
 mutations behind the UI), and drive commands from the panels.
 
