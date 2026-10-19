@@ -3,6 +3,7 @@ package com.soliscode.market.matching;
 import java.util.Arrays;
 import java.util.function.Consumer;
 
+import org.agrona.collections.IntHashSet;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -28,6 +29,12 @@ import com.soliscode.market.api.TradingState;
 /// [#dispatch] also tracks the highest sequence number routed, which is the shard's sequence: the
 /// live loop numbers each new command one past it, continuing after a recovery replay.
 ///
+/// ADR 041 (T-0092): an instrument moving between shards is, on the target, a **shadow** until the
+/// move completes: it receives only the source's commands ([#dispatchTo]), not this shard's
+/// venue-wide ones, and [#dispatch] refuses commands addressed to it. On the source it is
+/// **retired** at the fence ([#retire]): its processor leaves the registry and is not created
+/// again on sight.
+///
 /// Thread safety: [#dispatch], [#getOrCreate] and [#setRecoveryMode] are called by one thread at a
 /// time — the recovery thread before the matching thread starts, then the matching thread. Readers
 /// on other threads ([#processor], [#all]) see a consistent snapshot through the volatile arrays.
@@ -47,6 +54,12 @@ public final class MatchingInstruments {
     private volatile @Nullable InstrumentProcessor[] byInstrument = new InstrumentProcessor[INITIAL_CAPACITY];
     /// Every processor, in creation order.
     private volatile InstrumentProcessor[] all = new InstrumentProcessor[0];
+    /// Every processor but the shadows: the targets of venue-wide commands.
+    private volatile InstrumentProcessor[] active = new InstrumentProcessor[0];
+    /// ADR 041: instruments arriving from another shard, not yet this shard's.
+    private final IntHashSet shadows = new IntHashSet();
+    /// ADR 041: instruments that have left for another shard.
+    private final IntHashSet retired = new IntHashSet();
 
     private @Nullable Consumer<InstrumentProcessor> initializer;
     private boolean recoveryMode;
@@ -54,6 +67,12 @@ public final class MatchingInstruments {
     /// T-0209: one fill-id allocator for every instrument (all on the matching thread).
     private final FillIdAllocator fillIds = new FillIdAllocator();
     private volatile long lastSequence;
+    /// ADR 041: the clock every instrument reads (see [MatchingClock]).
+    private MatchingClock clock = MatchingClock.system();
+    /// ADR 041: the collar set through the command log, if any; applied to new instruments too.
+    private @Nullable MarketOrderPriceProtection collarProtection;
+    private int collarWidthBps;
+    private CollarReference collarReference = CollarReference.LAST_TRADE;
 
     /// Creates an empty registry.
     ///
@@ -87,6 +106,50 @@ public final class MatchingInstruments {
         }
     }
 
+    /// T-0092 — this process has acquired the matching lease: every instrument is promoted on its
+    /// matching thread at its next command or idle poll (it announces its state, and submits stops
+    /// triggered while it was standby). Called from the lease's heartbeat thread.
+    public void promoteAll() {
+        for (InstrumentProcessor processor : all) {
+            processor.setPromotionPending();
+        }
+    }
+
+    /// ADR 041: sets the clock every instrument, existing and future, reads for its decisions and
+    /// timestamps. In an Aeron Cluster it is the log timestamp of the message being applied.
+    ///
+    /// @param clockArg the clock
+    public void setClock(final MatchingClock clockArg) {
+        this.clock = clockArg;
+        for (InstrumentProcessor processor : all) {
+            processor.matchingEngine.setClock(clockArg);
+        }
+    }
+
+    /// ADR 041: applies a market-order collar change to every instrument, and to every instrument
+    /// created later. Called on the matching thread, from a command in the log, in place of the
+    /// config thread's `CollarConfigReloader`, so that every replica changes it at the same command.
+    ///
+    /// @param protection the price-protection mode
+    /// @param widthBps the collar width in basis points
+    /// @param reference the collar reference
+    public void updateCollar(final MarketOrderPriceProtection protection, final int widthBps,
+            final CollarReference reference) {
+        this.collarProtection = protection;
+        this.collarWidthBps = widthBps;
+        this.collarReference = reference;
+        for (InstrumentProcessor processor : all) {
+            processor.matchingEngine.updateCollar(protection, widthBps, reference);
+        }
+    }
+
+    /// The clock the instruments read.
+    ///
+    /// @return the clock
+    public MatchingClock clock() {
+        return clock;
+    }
+
     /// Returns the processor of `instrumentId`, if one exists.
     ///
     /// @param instrumentId the instrument
@@ -113,7 +176,7 @@ public final class MatchingInstruments {
     /// @return the processor, or `null` if the factory declines the instrument
     public @Nullable InstrumentProcessor getOrCreate(final int instrumentId) {
         InstrumentProcessor existing = processor(instrumentId);
-        if (existing != null || instrumentId < 0) {
+        if (existing != null || instrumentId < 0 || retired.contains(instrumentId)) {
             return existing;
         }
         InstrumentProcessor created = factory.create(instrumentId);
@@ -195,18 +258,23 @@ public final class MatchingInstruments {
         if (commandType == CommandType.CANCEL_ALL_DAY.wireValue() && command.quantity() == ONE_INSTRUMENT) {
             // T-0238: the Day orders of one instrument, cancelled when that instrument closes.
             InstrumentProcessor only = processor(instrumentId);
-            if (only != null) {
+            if (only != null && !shadows.contains(instrumentId)) {
                 only.processCommand(seqNo, command);
             }
             return;
         }
         if (isFanOut(commandType)
                 || (commandType == CommandType.STATE_TRANSITION.wireValue() && instrumentId == -1)) {
-            InstrumentProcessor[] targets = all;
+            InstrumentProcessor[] targets = active;
             for (int i = 0; i < targets.length; i++) {
                 targets[i].processCommand(seqNo, command);
             }
             acknowledgeKillSwitch(seqNo, command, targets);
+            return;
+        }
+        if (shadows.contains(instrumentId) || retired.contains(instrumentId)) {
+            LOG.warn("Instrument {} is {} this shard; commandType={} seqNo={} dropped", instrumentId,
+                    shadows.contains(instrumentId) ? "moving to" : "no longer on", commandType, seqNo);
             return;
         }
         InstrumentProcessor target = getOrCreate(instrumentId);
@@ -216,6 +284,210 @@ public final class MatchingInstruments {
             return;
         }
         target.processCommand(seqNo, command);
+    }
+
+    /// ADR 041 (T-0092): applies a command of another shard to one instrument only, the shadow of
+    /// an instrument moving here: its own commands, and the venue-wide ones as they reach it (a
+    /// kill switch cancels its orders for the target, without an acknowledgement: the source
+    /// acknowledged it).
+    ///
+    /// @param instrumentId the instrument
+    /// @param seqNo this shard's number for the command
+    /// @param command the command
+    public void dispatchTo(final int instrumentId, final long seqNo, final MatchingCommand command) {
+        InstrumentProcessor target = processor(instrumentId);
+        if (target == null) {
+            LOG.warn("dispatchTo: no processor for instrument {}; commandType={} dropped", instrumentId,
+                    command.commandType());
+            return;
+        }
+        if (seqNo > lastSequence) {
+            lastSequence = seqNo;
+        }
+        fillIds.beginCommand(seqNo);
+        target.processCommand(seqNo, command);
+    }
+
+    /// ADR 041 (T-0092): whether a command changes an instrument: it is addressed to it, or to
+    /// every instrument.
+    ///
+    /// @param command the command
+    /// @param instrumentId the instrument
+    /// @return whether `command` reaches `instrumentId`
+    public static boolean affects(final MatchingCommand command, final int instrumentId) {
+        int commandType = command.commandType();
+        if (commandType == CommandType.CANCEL_ALL_DAY.wireValue() && command.quantity() == ONE_INSTRUMENT) {
+            return command.instrumentId() == instrumentId;
+        }
+        return command.instrumentId() == instrumentId || isVenueWide(command);
+    }
+
+    /// ADR 041 (T-0092): whether a command reaches every instrument (a mass cancel, a kill switch,
+    /// a reset, a transition of every instrument), and so every shard.
+    ///
+    /// @param command the command
+    /// @return whether it is venue-wide
+    public static boolean isVenueWide(final MatchingCommand command) {
+        int commandType = command.commandType();
+        if (commandType == CommandType.CANCEL_ALL_DAY.wireValue() && command.quantity() == ONE_INSTRUMENT) {
+            return false;
+        }
+        return isFanOut(commandType)
+                || (commandType == CommandType.STATE_TRANSITION.wireValue() && command.instrumentId() == -1);
+    }
+
+    /// ADR 041 (T-0092): writes one instrument's complete matching state ([InstrumentProcessor]'s
+    /// snapshot section), to move it to another shard.
+    ///
+    /// @param instrumentId the instrument
+    /// @param out the buffer
+    /// @return whether the instrument has a processor here
+    public boolean writeInstrument(final int instrumentId, final SnapshotBuffer out) {
+        InstrumentProcessor processor = processor(instrumentId);
+        if (processor == null) {
+            return false;
+        }
+        processor.writeSnapshot(out);
+        return true;
+    }
+
+    /// ADR 041 (T-0092): restores an instrument written by [#writeInstrument] on another shard, as a
+    /// shadow ([#isShadow]): created fresh through the factory, restored, and numbered from this
+    /// shard's `seqNo` on, so the source's commands that follow are applied.
+    ///
+    /// @param instrumentId the instrument
+    /// @param bytes its state
+    /// @param seqNo this shard's command number of the restore
+    /// @throws IllegalStateException if the instrument already trades here, or cannot be created
+    public void restoreInstrument(final int instrumentId, final byte[] bytes, final long seqNo) {
+        if (processor(instrumentId) != null) {
+            throw new IllegalStateException("Instrument " + instrumentId + " is already on this shard");
+        }
+        retired.remove(instrumentId);
+        shadows.add(instrumentId);
+        InstrumentProcessor processor = factory.create(instrumentId);
+        if (processor == null) {
+            shadows.remove(instrumentId);
+            throw new IllegalStateException("Instrument " + instrumentId + " cannot be created on this shard");
+        }
+        register(processor);
+        processor.restoreSnapshot(SnapshotBuffer.forReading(bytes, 0, bytes.length));
+        processor.lastAppliedSeqNo(seqNo);
+        LOG.info("Instrument {} restored from another shard, as a shadow", instrumentId);
+    }
+
+    /// ADR 041 (T-0092): makes a shadow this shard's instrument: venue-wide commands reach it, and
+    /// commands addressed to it are applied. Nothing is announced: the session layer already holds
+    /// the state the instrument had on the source, which is the state it has here.
+    ///
+    /// @param instrumentId the instrument
+    /// @return whether it was a shadow
+    public boolean activate(final int instrumentId) {
+        if (!shadows.remove(instrumentId)) {
+            return false;
+        }
+        rebuildActive();
+        LOG.info("Instrument {} now trades on this shard", instrumentId);
+        return true;
+    }
+
+    /// ADR 041 (T-0092): whether an instrument is a shadow here.
+    ///
+    /// @param instrumentId the instrument
+    /// @return whether it is
+    public boolean isShadow(final int instrumentId) {
+        return shadows.contains(instrumentId);
+    }
+
+    /// ADR 041 (T-0092): whether an instrument has left this shard.
+    ///
+    /// @param instrumentId the instrument
+    /// @return whether it has
+    public boolean isRetired(final int instrumentId) {
+        return retired.contains(instrumentId);
+    }
+
+    /// ADR 041 (T-0092): the instrument has moved to another shard (or a move here is abandoned):
+    /// its processor leaves the registry, returning its orders to the pools without events, and is
+    /// not created again when a command names it.
+    ///
+    /// @param instrumentId the instrument
+    /// @return whether it had a processor here
+    public boolean retire(final int instrumentId) {
+        InstrumentProcessor processor = processor(instrumentId);
+        retired.add(instrumentId);
+        shadows.remove(instrumentId);
+        if (processor == null) {
+            return false;
+        }
+        // Its orders, stops and book entries go back to the shard's pools, without events: they live
+        // on in the other shard.
+        processor.orderManager.reset(processor.matchingEngine);
+        InstrumentProcessor[] table = byInstrument.clone();
+        table[instrumentId] = null;
+        byInstrument = table;
+        InstrumentProcessor[] remaining = new InstrumentProcessor[all.length - 1];
+        int n = 0;
+        for (InstrumentProcessor each : all) {
+            if (each != processor) {
+                remaining[n++] = each;
+            }
+        }
+        all = remaining;
+        rebuildActive();
+        LOG.info("Instrument {} retired from this shard", instrumentId);
+        return true;
+    }
+
+    /// ADR 041 (T-0092): the instruments retired here, for the shard's snapshot.
+    ///
+    /// @return their ids, ascending
+    public int[] retiredInstruments() {
+        return retired.stream().mapToInt(Integer::intValue).sorted().toArray();
+    }
+
+    /// ADR 041 (T-0092): the shadows here, for the shard's snapshot.
+    ///
+    /// @return their ids, ascending
+    public int[] shadowInstruments() {
+        return shadows.stream().mapToInt(Integer::intValue).sorted().toArray();
+    }
+
+    /// ADR 041 (T-0092): restores the retired and shadow instruments of a shard snapshot, after the
+    /// venue snapshot (which holds the shadows' state) is restored.
+    ///
+    /// @param retiredIds the retired instruments
+    /// @param shadowIds the shadows
+    public void restoreMigrationState(final int[] retiredIds, final int[] shadowIds) {
+        retired.clear();
+        shadows.clear();
+        for (int id : retiredIds) {
+            retired.add(id);
+        }
+        for (int id : shadowIds) {
+            shadows.add(id);
+        }
+        rebuildActive();
+    }
+
+    /// ADR 041 (T-0092): numbers this shard's fills under its shard id ([FillIdAllocator]), so they
+    /// never meet another shard's.
+    ///
+    /// @param shard the shard id
+    public void fillIdShard(final int shard) {
+        fillIds.shard(shard);
+    }
+
+    private void rebuildActive() {
+        InstrumentProcessor[] everyone = all;
+        InstrumentProcessor[] targets = new InstrumentProcessor[everyone.length];
+        int n = 0;
+        for (InstrumentProcessor each : everyone) {
+            if (!shadows.contains(each.instrumentId)) {
+                targets[n++] = each;
+            }
+        }
+        active = Arrays.copyOf(targets, n);
     }
 
     /// T-0190: one `KILL_SWITCH_ACK` per kill switch or release, after every instrument has
@@ -273,6 +545,11 @@ public final class MatchingInstruments {
         }
         processor.setRecoveryMode(recoveryMode);
         processor.setFillIdAllocator(fillIds);
+        processor.matchingEngine.setClock(clock);
+        MarketOrderPriceProtection protection = collarProtection;
+        if (protection != null) {
+            processor.matchingEngine.updateCollar(protection, collarWidthBps, collarReference);
+        }
         Consumer<InstrumentProcessor> hook = initializer;
         if (hook != null) {
             hook.accept(processor);
@@ -288,5 +565,6 @@ public final class MatchingInstruments {
         everyone[everyone.length - 1] = processor;
         byInstrument = table;
         all = everyone;
+        rebuildActive();
     }
 }

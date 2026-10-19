@@ -185,6 +185,141 @@ class DeployDriverTest {
         assertThat(s.steps().get(0).errorMessage()).isEqualTo("operator abort");
     }
 
+    /// T-0092: a process still starting holds its step (the next advance looks again); it used to
+    /// fail the step and roll the deploy back.
+    @Test
+    void aProcessStillStarting_holdsTheStep_untilItRuns() {
+        agent.probesBeforeRunning = 2;
+        DeployHandle handle = driver.startDeploy(singleProcessManifest(), "alice");
+
+        DeployStatus last = null;
+        for (int i = 0; i < 20; i++) {
+            last = driver.advance(handle.deployId());
+            if (last.overall() == DeployStatus.Overall.COMPLETED) {
+                break;
+            }
+        }
+
+        assertThat(last).isNotNull();
+        assertThat(last.overall()).isEqualTo(DeployStatus.Overall.COMPLETED);
+        assertThat(last.steps().get(0).state()).isEqualTo(DeployState.ADVANCED);
+    }
+
+    @Test
+    void aProcessTheAgentGaveUpOn_failsItsStep() {
+        agent.breakerOpens = true;
+        DeployHandle handle = driver.startDeploy(singleProcessManifest(), "alice");
+
+        DeployStatus last = null;
+        for (int i = 0; i < 20; i++) {
+            last = driver.advance(handle.deployId());
+        }
+
+        assertThat(last).isNotNull();
+        assertThat(last.steps().get(0).state()).isEqualTo(DeployState.ROLLED_BACK);
+        assertThat(last.steps().get(0).errorMessage()).contains("keeps exiting");
+    }
+
+    /// T-0092: the coordinator runs the deploy; it is not one of its processes.
+    @Test
+    void theCoordinatorRoles_areNotDeployed() {
+        DeploymentManifest m = new DeploymentManifest(
+            1, TopologyKind.A, "test-region",
+            new ArtifactSpec("/tmp/test.jar", "/tmp/overlay.yml"),
+            List.of(new HostSpec("host-1", "127.0.0.1", List.of(RoleSpec.MATCHING_PRIMARY,
+                RoleSpec.ORCHESTRATOR_COORDINATOR_ACTIVE, RoleSpec.ORCHESTRATOR_COORDINATOR_STANDBY,
+                RoleSpec.ORCHESTRATOR_AGENT, RoleSpec.ETCD))),
+            new SecretsSpec(SecretsSpec.Source.FILE, "/tmp/secrets"),
+            new ObservabilitySpec(15, "http://localhost:3100"));
+
+        DeployHandle handle = driver.startDeploy(m, "alice");
+
+        assertThat(driver.status(handle.deployId()).steps()).extracting(DeployStepRecord::processId)
+            .containsExactly("host-1:matching-primary");
+    }
+
+    /// T-0092: a rolling deploy of some roles only.
+    @Test
+    void aDeployOfSomeRoles_plansThoseOnly() {
+        DeploymentManifest m = new DeploymentManifest(
+            1, TopologyKind.A, "test-region",
+            new ArtifactSpec("/tmp/test.jar", "/tmp/overlay.yml"),
+            List.of(new HostSpec("host-1", "127.0.0.1", List.of(RoleSpec.MATCHING_PRIMARY, RoleSpec.SESSION_ACTIVE)),
+                new HostSpec("host-2", "127.0.0.1", List.of(RoleSpec.MATCHING_STANDBY))),
+            new SecretsSpec(SecretsSpec.Source.FILE, "/tmp/secrets"),
+            new ObservabilitySpec(15, "http://localhost:3100"));
+
+        DeployHandle handle = driver.startDeploy(m, "alice",
+            java.util.Set.of(RoleSpec.MATCHING_PRIMARY, RoleSpec.MATCHING_STANDBY));
+
+        assertThat(driver.status(handle.deployId()).steps()).extracting(DeployStepRecord::processId)
+            .containsExactly("host-1:matching-primary", "host-2:matching-standby");
+    }
+
+    /// T-0092: a running process that is not ready yet (a cluster member still catching up) holds
+    /// its step at AWAIT_ROLE_READY; the deploy moves on once it is ready.
+    @Test
+    void aProcessNotReadyYet_holdsTheStep_untilItIsReady() {
+        agent.probesBeforeReady = 3;
+        DeployHandle handle = driver.startDeploy(singleProcessManifest(), "alice");
+
+        java.util.List<String> reasons = new java.util.ArrayList<>();
+        DeployStatus status = handle.status();
+        for (int i = 0; i < 20 && status.overall() != DeployStatus.Overall.COMPLETED; i++) {
+            status = driver.advance(handle.deployId());
+            if (status.blockedReason() != null) {
+                reasons.add(status.blockedReason());
+            }
+        }
+
+        assertThat(status.overall()).isEqualTo(DeployStatus.Overall.COMPLETED);
+        assertThat(reasons).as("held while not ready").anyMatch(r -> r.contains("awaiting readiness"));
+    }
+
+    /// ADR 041: the matching cluster's members deploy first; a session-side process connects to the
+    /// cluster at start and needs its leader.
+    @Test
+    void theClusterMembers_deployBeforeEveryOtherProcess() {
+        DeploymentManifest m = new DeploymentManifest(
+            1, TopologyKind.A, "test-region",
+            new ArtifactSpec("/tmp/test.jar", "/tmp/overlay.yml"),
+            List.of(new HostSpec("host-1", "127.0.0.1", List.of(RoleSpec.ADMIN_ACTIVE, RoleSpec.SESSION_ACTIVE,
+                    RoleSpec.MATCHING_MEMBER)),
+                new HostSpec("host-2", "127.0.0.1", List.of(RoleSpec.MATCHING_MEMBER))),
+            new SecretsSpec(SecretsSpec.Source.FILE, "/tmp/secrets"),
+            new ObservabilitySpec(15, "http://localhost:3100"));
+
+        DeployHandle handle = driver.startDeploy(m, "alice");
+
+        assertThat(driver.status(handle.deployId()).steps()).extracting(DeployStepRecord::processId)
+            .containsExactly("host-1:matching-member", "host-2:matching-member", "host-1:admin-active",
+                "host-1:session-active");
+        DeployStatus first = driver.advance(handle.deployId());
+        assertThat(first.currentProcessId()).isEqualTo("host-1:matching-member");
+    }
+
+    /// ADR 041: while the cluster forms, a member that cannot join yet (no other member is ready)
+    /// does not hold the deploy; once another member is ready, a member's step waits for its own.
+    @Test
+    void aMembersStep_waitsForItsReadiness_onlyOnceAnotherMemberIsReady() {
+        DeploymentManifest m = new DeploymentManifest(
+            1, TopologyKind.A, "test-region",
+            new ArtifactSpec("/tmp/test.jar", "/tmp/overlay.yml"),
+            List.of(new HostSpec("host-1", "127.0.0.1", List.of(RoleSpec.MATCHING_MEMBER)),
+                new HostSpec("host-2", "127.0.0.1", List.of(RoleSpec.MATCHING_MEMBER))),
+            new SecretsSpec(SecretsSpec.Source.FILE, "/tmp/secrets"),
+            new ObservabilitySpec(15, "http://localhost:3100"));
+        agent.probesBeforeReady = Integer.MAX_VALUE; // no member ever reports ready
+        DeployHandle handle = driver.startDeploy(m, "alice");
+
+        DeployStatus status = handle.status();
+        for (int i = 0; i < 30 && status.overall() != DeployStatus.Overall.COMPLETED; i++) {
+            status = driver.advance(handle.deployId());
+        }
+
+        assertThat(status.overall()).as("a forming cluster: no member waits").isEqualTo(DeployStatus.Overall.COMPLETED);
+    }
+
     private static DeploymentManifest singleProcessManifest() {
         // Topology B has a fixed canonical role set; for unit testing we
         // only care that DeployDriver iterates over supervised roles, so

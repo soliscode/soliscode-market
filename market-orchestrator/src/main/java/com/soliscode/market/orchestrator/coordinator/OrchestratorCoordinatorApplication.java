@@ -13,8 +13,6 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.event.EventListener;
 
-import com.soliscode.market.api.BookSnapshotProvider;
-import com.soliscode.market.api.InstrumentEventStream;
 import com.soliscode.market.orchestrator.audit.AuditMirror;
 import com.soliscode.market.orchestrator.deploy.DeployDriver;
 import com.soliscode.market.orchestrator.deploy.DeployPreconditionGate;
@@ -28,6 +26,7 @@ import com.soliscode.market.orchestrator.etcd.EtcdDeployStateStore;
 import com.soliscode.market.orchestrator.etcd.EtcdHandoffStore;
 import com.soliscode.market.orchestrator.etcd.EtcdHostStateStore;
 import com.soliscode.market.orchestrator.etcd.EtcdManifestStore;
+import com.soliscode.market.orchestrator.etcd.EtcdMigrationProgressReader;
 import com.soliscode.market.orchestrator.etcd.EtcdMigrationStore;
 import com.soliscode.market.orchestrator.etcd.EtcdSessionBindingStore;
 import com.soliscode.market.orchestrator.etcd.EtcdWorkerReportStore;
@@ -44,6 +43,7 @@ import com.soliscode.market.orchestrator.manifest.ManifestValidator;
 import com.soliscode.market.orchestrator.migration.InstrumentMigrator;
 import com.soliscode.market.orchestrator.migration.InstrumentMigrator.InstrumentTradabilityCheck;
 import com.soliscode.market.orchestrator.migration.MigrationRecord;
+import com.soliscode.market.orchestrator.migration.VenueMigration;
 import com.soliscode.market.orchestrator.session.SessionBindingStore;
 import com.soliscode.market.orchestrator.session.SessionFailoverPolicy;
 
@@ -65,9 +65,9 @@ import io.etcd.jetcd.Client;
 /// lease-aware HTTP filter that 503s on the standby.
 ///
 /// **Component scope**: every collaborator landed in Phases 1–8a lives
-/// here. The migration path is wired with no-op `BookSnapshotProvider`
-/// / `InstrumentEventStream` stubs since the real matching-side impls
-/// are deferred to T-0092; the failover registry is wired empty for
+/// here. The migration path follows the venue's own moves between shards
+/// (ADR 041, "Migration": [VenueMigration] reads the session process's
+/// progress from etcd); the failover registry is wired empty for
 /// Topology B (single shard, no shard-level failover) and is populated
 /// at runtime from the loaded manifest in Topology C+.
 @SpringBootApplication
@@ -186,7 +186,10 @@ public class OrchestratorCoordinatorApplication {
     /// @param client the jetcd client
     /// @param props the coordinator configuration
     /// @return the coordinator lease bean
-    @Bean(destroyMethod = "close")
+    // T-0092: no destroy method. The primitive holds nothing to close (the lease is revoked by
+    // `CoordinatorLeaseManager`, the client closed by its own bean); `destroyMethod = "close"`
+    // named a method it does not have, and the coordinator could not start.
+    @Bean(destroyMethod = "")
     public EtcdCoordinatorLease coordinatorLease(final Client client, final CoordinatorProperties props) {
         return new EtcdCoordinatorLease(client, props.etcdLeaseKeyPath(), props.leaseTtlSeconds());
     }
@@ -236,7 +239,9 @@ public class OrchestratorCoordinatorApplication {
     @Bean
     public AgentClient agentClient(final CoordinatorProperties props,
                                      final EtcdManifestStore manifestStore) {
-        Function<String, String> baseUrlFor = hostId -> manifestStore.read()
+        Function<String, String> baseUrlFor = hostId -> props.agentBaseUrls().containsKey(hostId)
+            ? props.agentBaseUrls().get(hostId)
+            : manifestStore.read()
             .map(EtcdManifestStore.ManifestWithRevision::manifest)
             .flatMap(m -> m.hosts().stream()
                 .filter(h -> h.id().equals(hostId))
@@ -258,7 +263,8 @@ public class OrchestratorCoordinatorApplication {
                                                      final CoordinatorProperties props) {
         return new ManifestHostResolver(
             () -> manifestStore.read().map(EtcdManifestStore.ManifestWithRevision::manifest),
-            props.transportRoot());
+            props.transportRoot(), props.aeronBasePort(), props.etcdEndpoints(),
+            props.etcdSessionBindingsKeyPrefix(), props.etcdMigrationsKeyPrefix());
     }
 
     /// Builds the precondition-context provider for deploy advances.
@@ -371,32 +377,31 @@ public class OrchestratorCoordinatorApplication {
         return new FailoverPolicy(registry, observer, handler);
     }
 
-    // ---- migration path (stub providers; real impls land in T-0092) -
+    // ---- migration path (ADR 041: the venue moves the instrument; T-0092) -
 
-    /// Builds the v1 stub book-snapshot provider.
+    /// The venue's progress on moving instruments between shards, as its migration agent writes
+    /// it beside the migration records.
     ///
-    /// @return the book-snapshot provider bean (throws until wired in T-0092)
+    /// @param client the jetcd client
+    /// @param props the coordinator configuration
+    /// @return the reader
     @Bean
-    public BookSnapshotProvider bookSnapshotProvider() {
-        return instrumentId -> {
-            throw new UnsupportedOperationException(
-                "BookSnapshotProvider not wired in v1 — real impl lands in T-0092");
-        };
+    public EtcdMigrationProgressReader migrationProgressReader(final Client client,
+                                                                final CoordinatorProperties props) {
+        return new EtcdMigrationProgressReader(client, props.etcdMigrationsKeyPrefix());
     }
 
-    /// Builds the v1 stub instrument-event stream.
+    /// The coordinator's view of a move the venue carries out: the snapshot provider, event
+    /// stream and cut-over of [InstrumentMigrator] (ADR 041, "Migration").
     ///
-    /// @return the instrument-event stream bean (throws until wired in T-0092)
+    /// @param progressReader the venue's progress
+    /// @param props the coordinator configuration
+    /// @return the view
     @Bean
-    public InstrumentEventStream instrumentEventStream() {
-        return new InstrumentEventStream() {
-            @Override
-            public Subscription subscribe(final int instrumentId, final EventConsumer consumer) {
-                throw new UnsupportedOperationException(
-                    "InstrumentEventStream not wired in v1 — real impl lands in T-0092");
-            }
-            @Override public void close() { /* no-op */ }
-        };
+    public VenueMigration venueMigration(final EtcdMigrationProgressReader progressReader,
+                                          final CoordinatorProperties props) {
+        return new VenueMigration(progressReader::read, props.migrationPhasePollInterval(),
+            props.migrationPhaseTimeout());
     }
 
     /// Builds the v1 always-tradable instrument tradability check.
@@ -414,8 +419,7 @@ public class OrchestratorCoordinatorApplication {
     /// @param migrationStore the migration store
     /// @param handoffStore the handoff store
     /// @param reportStore the worker-report store
-    /// @param snapshotProvider the book-snapshot provider
-    /// @param eventStream the instrument-event stream
+    /// @param venue the venue's migration: snapshot provider, event stream and cut-over
     /// @param auditMirror the audit mirror
     /// @param tradabilityCheck the tradability check
     /// @param props the coordinator configuration
@@ -424,8 +428,7 @@ public class OrchestratorCoordinatorApplication {
     public InstrumentMigrator instrumentMigrator(final EtcdMigrationStore migrationStore,
                                                    final EtcdHandoffStore handoffStore,
                                                    final WorkerReportStore reportStore,
-                                                   final BookSnapshotProvider snapshotProvider,
-                                                   final InstrumentEventStream eventStream,
+                                                   final VenueMigration venue,
                                                    final AuditMirror auditMirror,
                                                    final InstrumentTradabilityCheck tradabilityCheck,
                                                    final CoordinatorProperties props) {
@@ -438,11 +441,12 @@ public class OrchestratorCoordinatorApplication {
             migrationStore,
             new SeqNumFencedHandoff(handoffStore),
             reportStore,
-            snapshotProvider,
-            eventStream,
+            venue,
+            venue,
             auditMirror,
             tradabilityCheck,
-            settings);
+            settings,
+            venue);
     }
 
     // ---- session + drain ------------------------------------------

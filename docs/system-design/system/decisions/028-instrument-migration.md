@@ -1,5 +1,13 @@
 # Decision 028 — Instrument migration: execution in orchestrator, policy in separate components
 
+> **Superseded in part by [ADR 041](041-aeron-cluster-matching.md) (2026-10-18, T-0092).** Where a
+> shard's matching layer is an Aeron Cluster, the venue carries a move out itself: the source shard
+> copies the instrument at a command in its log, the target applies the source's tapped commands
+> (not events), and the fence is a command in the source's log, so the cut-over does not use the
+> T-0081 handoff. The orchestrator's `InstrumentMigrator` keeps the phases, the record in etcd, Rules
+> MIG-3 and MIG-5, the lag-abort rule and the audit, and follows the venue's progress. See ADR 041,
+> "Migration".
+
 ## Decision
 
 The venue's production orchestrator (per ADR-026) owns the **execution primitive** for moving an instrument's matching state from one matching process to another:

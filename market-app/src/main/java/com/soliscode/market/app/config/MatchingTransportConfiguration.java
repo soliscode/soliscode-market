@@ -1,15 +1,18 @@
 package com.soliscode.market.app.config;
 
 import java.nio.file.Path;
+import java.util.concurrent.TimeUnit;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Primary;
 import org.springframework.context.annotation.Profile;
+import org.springframework.core.env.Environment;
 
 import com.soliscode.market.api.Codec;
 import com.soliscode.market.api.LeaseManager;
@@ -17,12 +20,17 @@ import com.soliscode.market.api.MatchingCommand;
 import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.api.Transport;
 import com.soliscode.market.matching.InMemoryLeaseManager;
+import com.soliscode.market.matching.LeaseHolder;
+import com.soliscode.market.matching.MatchingInstruments;
+import com.soliscode.market.transport.aeron.AeronTransport;
 import com.soliscode.market.transport.chronicle.ChronicleQueueTransport;
 import com.soliscode.market.transport.chronicle.ChronicleQueueTransportMatchingSide;
 import com.soliscode.market.transport.codec.sbe.SbeCodec;
 import com.soliscode.market.transport.codec.text.TextCodec;
 import com.soliscode.market.transport.inprocess.InProcessTransport;
 import com.soliscode.market.transport.inprocess.InProcessTransportMatchingSide;
+
+import io.aeron.driver.MediaDriver;
 
 /// Role-gated source of the matching-engine transport beans for matching-only
 /// JVMs (T-0091 Phase B-2 + B-3).
@@ -47,6 +55,10 @@ import com.soliscode.market.transport.inprocess.InProcessTransportMatchingSide;
 ///     [SessionTransportConfiguration] (B-3 follow-on) wires the matching-
 ///     facing side of the same queue pair. Both sides must point at the same
 ///     on-disk root.
+///   - `AERON` (T-0092): over Aeron, across hosts (Topology C and D), with
+///     [AeronTransport]; settings under `market.transport.matching-channel.aeron`
+///     ([MatchingChannelAeron]). The session JVMs' [SessionTransportConfiguration]
+///     opens the other side of the same channels.
 @Configuration
 @Profile({"matching-primary", "matching-standby"})
 @ConditionalOnProperty(name = "market.topology", havingValue = "ROLE_DRIVEN")
@@ -61,7 +73,7 @@ public class MatchingTransportConfiguration {
     /// Creates the configuration, capturing the matching-channel transport
     /// and codec settings.
     ///
-    /// @param channelTypeArg IN_PROCESS or CHRONICLE; default IN_PROCESS
+    /// @param channelTypeArg IN_PROCESS, CHRONICLE or AERON; default IN_PROCESS
     /// @param chroniclePathArg root dir for Chronicle Queue files in CHRONICLE mode
     /// @param codecTypeArg SBE or TEXT for the CHRONICLE codec; default SBE
     public MatchingTransportConfiguration(
@@ -89,18 +101,40 @@ public class MatchingTransportConfiguration {
         return new SbeCodec();
     }
 
+    /// T-0092 — the matching channel's Aeron client, in `AERON` mode only.
+    ///
+    /// @param environment the venue's configuration
+    /// @param mediaDriver the process's embedded media driver
+    /// @param guard stops the process in an orderly way if the client terminates
+    /// @return the connected client
+    @Bean(destroyMethod = "close")
+    @ConditionalOnProperty(name = "market.transport.matching-channel.type", havingValue = "AERON")
+    public MatchingChannelAeron matchingChannelAeron(final Environment environment,
+            final ObjectProvider<MediaDriver> mediaDriver, final ObjectProvider<AeronClientTerminationGuard> guard) {
+        return MatchingChannelAeron.connect(environment, mediaDriver.getIfAvailable(), guard.getIfAvailable(),
+                "matching-channel-matching");
+    }
+
     /// Session-facing transport view. In `CHRONICLE` mode this writes to the
     /// `commands/` queue under `chroniclePath`; in `IN_PROCESS` mode the
     /// queues are JVM-local. Marked `@Primary` so unqualified injectors
     /// resolve uniquely (mirrors `TopologyA/BCConfiguration`'s pattern).
     ///
+    /// In `AERON` mode there is no session-facing view in a matching JVM: the session JVMs open
+    /// it. The bean is the matching side itself, so that the `matchingTransport` contract holds.
+    ///
     /// @param transport transport properties (queue capacity)
     /// @param codec     codec used in CHRONICLE mode
+    /// @param aeron     the Aeron client, in AERON mode
     /// @return the session-facing matching transport
     @Bean
     @Primary
     public Transport<MatchingCommand, MatchingEvent> matchingTransport(
-            final TransportProperties transport, final Codec<MatchingCommand, MatchingEvent> codec) {
+            final TransportProperties transport, final Codec<MatchingCommand, MatchingEvent> codec,
+            final ObjectProvider<MatchingChannelAeron> aeron) {
+        if ("AERON".equalsIgnoreCase(channelType)) {
+            return matchingSide(aeron.getObject(), codec);
+        }
         if ("CHRONICLE".equalsIgnoreCase(channelType)) {
             Path root = requireChroniclePath();
             log.info("Matching transport: CHRONICLE rootDir={}", root);
@@ -118,13 +152,17 @@ public class MatchingTransportConfiguration {
     /// mode it wraps the same `InProcessTransport` instance via
     /// [InProcessTransportMatchingSide].
     ///
-    /// @param matchingTransport the session-facing transport (IN_PROCESS mode wraps it)
+    /// @param matchingTransport the session-facing transport (IN_PROCESS mode wraps it; in AERON
+    ///        mode it is this view)
     /// @param codec             codec used in CHRONICLE mode
     /// @return the matching-engine transport view
     @Bean
     public Transport<MatchingCommand, MatchingEvent> matchingSideTransport(
             final Transport<MatchingCommand, MatchingEvent> matchingTransport,
             final Codec<MatchingCommand, MatchingEvent> codec) {
+        if ("AERON".equalsIgnoreCase(channelType)) {
+            return matchingTransport;
+        }
         if ("CHRONICLE".equalsIgnoreCase(channelType)) {
             Path root = requireChroniclePath();
             return new ChronicleQueueTransportMatchingSide<>(root, codec);
@@ -134,13 +172,57 @@ public class MatchingTransportConfiguration {
         return new InProcessTransportMatchingSide<>(ipt);
     }
 
-    /// Matching-side lease manager. Real lease coordination across JVMs is
-    /// the `EtcdLeaseManager` work (Topology C+).
+    /// Matching-side lease manager. With `market.lease.type=ETCD` (T-0092: a primary and a standby
+    /// in separate processes, each receiving the commands) the lease is held in etcd, and only its
+    /// holder emits events; otherwise in memory, held by this process alone.
     ///
-    /// @return the in-memory matching lease manager
+    /// @param etcdLease the etcd lease, with `market.lease.type=ETCD`
+    /// @return the matching lease manager
     @Bean
-    public LeaseManager matchingLeaseManager() {
-        return new InMemoryLeaseManager();
+    public LeaseManager matchingLeaseManager(final ObjectProvider<EtcdMatchingLease> etcdLease) {
+        EtcdMatchingLease lease = etcdLease.getIfAvailable();
+        return lease != null ? lease.manager() : new InMemoryLeaseManager();
+    }
+
+    /// T-0092 — the matching lease in etcd, with `market.lease.type=ETCD`: key
+    /// `market.lease.etcd.key` (default `/market/lease/matching/shard-0`).
+    ///
+    /// @param lease the lease settings
+    /// @param environment the venue's configuration
+    /// @return the etcd lease
+    @Bean(destroyMethod = "close")
+    @ConditionalOnProperty(name = "market.lease.type", havingValue = "ETCD")
+    public EtcdMatchingLease etcdMatchingLease(final LeaseProperties lease, final Environment environment) {
+        if (lease.etcd() == null || lease.etcd().endpoints() == null || lease.etcd().endpoints().isEmpty()) {
+            throw new IllegalStateException("market.lease.type=ETCD requires market.lease.etcd.endpoints");
+        }
+        String key = environment.getProperty("market.lease.etcd.key", "/market/lease/matching/shard-0");
+        String holder = environment.getProperty("spring.profiles.active", "matching") + "@"
+                + ProcessHandle.current().pid();
+        log.info("Matching lease: ETCD key={} ttlSeconds={} holder={}", key, lease.ttlSeconds(), holder);
+        return new EtcdMatchingLease(lease.etcd().endpoints(), key, holder, Math.max(1, lease.ttlSeconds()));
+    }
+
+    /// T-0092 — acquires and renews the etcd matching lease; when this process acquires it (a
+    /// standby whose primary stopped or died), its instruments are promoted.
+    ///
+    /// @param leaseManager the matching lease manager
+    /// @param lease the lease settings
+    /// @param instruments this process's instruments
+    /// @return the lease holder
+    @Bean(initMethod = "start", destroyMethod = "close")
+    @ConditionalOnProperty(name = "market.lease.type", havingValue = "ETCD")
+    public LeaseHolder matchingLeaseHolder(final LeaseManager leaseManager, final LeaseProperties lease,
+            final MatchingInstruments instruments) {
+        long heartbeatMillis = TimeUnit.SECONDS.toMillis(Math.max(1, lease.heartbeatIntervalSeconds()));
+        return new LeaseHolder(leaseManager, heartbeatMillis, instruments::promoteAll);
+    }
+
+    private static Transport<MatchingCommand, MatchingEvent> matchingSide(final MatchingChannelAeron aeron,
+            final Codec<MatchingCommand, MatchingEvent> codec) {
+        MatchingChannelAeron.Settings settings = aeron.settings();
+        return AeronTransport.matchingSide(aeron.aeron(), codec, settings.commands(), settings.events(),
+                settings.sendTimeoutMillis());
     }
 
     private Path requireChroniclePath() {

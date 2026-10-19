@@ -14,6 +14,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.event.ContextClosedEvent;
 import org.springframework.core.env.Environment;
+import org.springframework.core.env.Profiles;
 
 import com.soliscode.market.session.ArtioMarketAcceptor;
 
@@ -52,7 +53,11 @@ public class VenueReadinessConfiguration {
         acceptor.ifAvailable(a -> conditions.add(a::isRecoveryComplete));
         String description = "order-entry-port=" + environment.getProperty("market.order-entry.port", "none")
                 + ", market-data-port=" + environment.getProperty("market.market-data.port", "none");
-        return new VenueReadiness(file.isBlank() ? null : Path.of(file), conditions,
+        // ADR 041 (T-0092): a matching cluster member is ready once it has joined the cluster and
+        // caught up, which may be long after its start (it needs a majority of the members); it
+        // writes the readiness file itself (ClusterMemberConfiguration).
+        boolean clusterMember = environment.acceptsProfiles(Profiles.of("matching-member"));
+        return new VenueReadiness(file.isBlank() || clusterMember ? null : Path.of(file), conditions,
                 Duration.ofSeconds(timeoutSeconds), description);
     }
 

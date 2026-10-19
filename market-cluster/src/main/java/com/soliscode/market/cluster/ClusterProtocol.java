@@ -1,0 +1,146 @@
+package com.soliscode.market.cluster;
+
+/// ADR 041 — the layout of the messages between the matching cluster and its clients.
+///
+/// All integers are little-endian, as Agrona writes them.
+///
+/// **Ingress** (client → cluster log), every message:
+///
+/// | Offset | Field | |
+/// |-------:|-------|-|
+/// | 0 | kind | int: [#COMMAND], [#COLLAR], [#REPLAY] |
+/// | 4 | producerId | int: the session or admin process that sent it |
+/// | 8 | producerEpoch | int: changes when the producer is replaced |
+/// | 12 | requestNumber | long: per producer and epoch, from 1, no gaps |
+/// | 20 | body | per kind |
+///
+/// Bodies: [#COMMAND] — an SBE `MatchingCommand`; [#COLLAR] — price protection ordinal (int), width
+/// in basis points (int), collar reference ordinal (int); [#REPLAY] — the first and last event
+/// numbers wanted (long, long). A replay request is not deduplicated and changes no state.
+///
+/// **Egress** (leader → the client that sent the message): [#ACK_LENGTH] bytes — kind
+/// [#ACK], producerId, producerEpoch, requestNumber, outcome ([#APPLIED], [#DUPLICATE],
+/// [#STALE_EPOCH], [#GAP]), the command number it was applied as (0 if not applied), and the number
+/// of the last record of the output stream when it was answered: a consumer that has not seen that
+/// record asks for it ([OutputStreamReader]), so a record lost at the stream's tail is not waited for
+/// until the next one.
+///
+/// A producer's requests are applied strictly in their numbers' order, each one past the last: a
+/// request that skips ahead is refused ([#GAP]), so that a request lost in a leader change cannot be
+/// overtaken by a later one and then discarded as a duplicate.
+///
+/// **Output stream** (leader → every consumer), per record: eventNumber (long), commandNumber
+/// (long), record kind (int: [#OUT_EVENT], [#OUT_MIGRATION]), then the body: an SBE `MatchingEvent`,
+/// or a migration record. Record numbers start at 1 and have no gaps.
+///
+/// **Migration** (ADR 041, "Migration"; T-0092): the session's migration agent moves an instrument
+/// between shards with these requests, numbered and deduplicated as commands are:
+///
+/// | Kind | To | Body |
+/// |------|----|------|
+/// | [#MIGRATE_BEGIN] | source | instrument |
+/// | [#MIGRATE_LOAD] | target | instrument, the copy's source command number, total length, offset, bytes |
+/// | [#MIGRATE_APPLY] | target | instrument, source command number, source log timestamp, SBE `MatchingCommand` |
+/// | [#MIGRATE_FENCE] | source | instrument |
+/// | [#MIGRATE_ACTIVATE] | target | instrument, last source command number |
+/// | [#MIGRATE_CANCEL] | either | instrument |
+///
+/// Instruments, lengths and offsets are ints; command numbers and timestamps longs.
+///
+/// The shards answer on their output streams with [#OUT_MIGRATION] records: subtype (int),
+/// instrument (int), then per subtype — [#MIG_COPY]: source command number (long), total length
+/// (int), offset (int), bytes; [#MIG_TAP]: source command number (long), log timestamp (long), SBE
+/// `MatchingCommand`; [#MIG_FENCED]: last tapped source command number (long); [#MIG_LOADED],
+/// [#MIG_ACTIVATED], [#MIG_REFUSED]: target command number (long).
+public final class ClusterProtocol {
+
+    /// Ingress kind: a matching command.
+    public static final int COMMAND = 1;
+    /// Ingress kind: a market-order collar change (ADR 041 item 2: configuration through the log).
+    public static final int COLLAR = 2;
+    /// Ingress kind: a consumer asks the leader to publish the output stream again from an event.
+    public static final int REPLAY = 3;
+
+    /// Ingress kind: the source starts copying and tapping an instrument.
+    public static final int MIGRATE_BEGIN = 20;
+    /// Ingress kind: a chunk of an instrument's copy, for the target.
+    public static final int MIGRATE_LOAD = 21;
+    /// Ingress kind: one of the source's commands for a moving instrument, for the target.
+    public static final int MIGRATE_APPLY = 22;
+    /// Ingress kind: the source stops taking the instrument.
+    public static final int MIGRATE_FENCE = 23;
+    /// Ingress kind: the target takes the instrument, once it has applied the source's last command.
+    public static final int MIGRATE_ACTIVATE = 24;
+    /// Ingress kind: a move abandoned before its fence.
+    public static final int MIGRATE_CANCEL = 25;
+
+    /// Egress kind: the outcome of a request.
+    public static final int ACK = 10;
+
+    /// Outcome: applied, with a new command number.
+    public static final int APPLIED = 0;
+    /// Outcome: already applied before (a resend); nothing done.
+    public static final int DUPLICATE = 1;
+    /// Outcome: refused, because the producer has since started a newer epoch.
+    public static final int STALE_EPOCH = 2;
+    /// Outcome: refused, because an earlier request of the producer is missing (it was lost in a
+    /// leader change); the producer resends from its oldest unacknowledged request.
+    public static final int GAP = 3;
+
+    /// Offset of the kind.
+    public static final int KIND_OFFSET = 0;
+    /// Offset of the producer id.
+    public static final int PRODUCER_OFFSET = 4;
+    /// Offset of the producer epoch.
+    public static final int EPOCH_OFFSET = 8;
+    /// Offset of the request number.
+    public static final int REQUEST_OFFSET = 12;
+    /// Length of the ingress header; the body starts here.
+    public static final int HEADER_LENGTH = 20;
+
+    /// Offset of an ack's outcome.
+    public static final int ACK_OUTCOME_OFFSET = 20;
+    /// Offset of an ack's command number.
+    public static final int ACK_COMMAND_OFFSET = 24;
+    /// Offset of an ack's last output record number.
+    public static final int ACK_EVENT_OFFSET = 32;
+    /// Length of an ack.
+    public static final int ACK_LENGTH = 40;
+
+    /// Offset of an output record's event number.
+    public static final int OUT_EVENT_OFFSET = 0;
+    /// Offset of an output record's command number.
+    public static final int OUT_COMMAND_OFFSET = 8;
+    /// Offset of an output record's kind.
+    public static final int OUT_KIND_OFFSET = 16;
+    /// Offset of an output record's body.
+    public static final int OUT_BODY_OFFSET = 20;
+    /// Output record kind: a matching event.
+    public static final int OUT_EVENT = 1;
+    /// Output record kind: a migration record.
+    public static final int OUT_MIGRATION = 2;
+
+    /// Migration record: a chunk of the source's copy of the instrument.
+    public static final int MIG_COPY = 1;
+    /// Migration record: a source command for the instrument.
+    public static final int MIG_TAP = 2;
+    /// Migration record: the source has stopped taking the instrument.
+    public static final int MIG_FENCED = 3;
+    /// Migration record: the target has restored the copy (the instrument is its shadow).
+    public static final int MIG_LOADED = 4;
+    /// Migration record: the target trades the instrument.
+    public static final int MIG_ACTIVATED = 5;
+    /// Migration record: the target refused a migration request (see the member's log).
+    public static final int MIG_REFUSED = 6;
+    /// The largest chunk of a copy, in a request or a record.
+    public static final int MIG_CHUNK = 400;
+
+    /// The output stream's default stream id.
+    public static final int OUTPUT_STREAM_ID = 4100;
+
+    /// The longest message either way, header included.
+    public static final int MAX_MESSAGE_LENGTH = 512;
+
+    private ClusterProtocol() {
+    }
+}

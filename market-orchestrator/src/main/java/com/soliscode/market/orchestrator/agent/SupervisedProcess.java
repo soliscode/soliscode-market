@@ -1,5 +1,7 @@
 package com.soliscode.market.orchestrator.agent;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
 
@@ -16,6 +18,11 @@ import java.util.Optional;
 /// exit and the next start (e.g. while the circuit breaker considers
 /// whether to auto-restart).
 public final class SupervisedProcess {
+
+    /// The command-line option by which a process declares a readiness file (T-0092): the process
+    /// creates the file once it is ready for traffic, which may be later than its start (a matching
+    /// cluster member, once it has joined the cluster and caught up).
+    public static final String READINESS_FILE_OPTION = "--market.readiness-file=";
 
     private final String role;
     private final List<String> command;
@@ -86,6 +93,22 @@ public final class SupervisedProcess {
     /// @return `true` if the process is attached and alive
     public boolean isRunning() {
         return handle.map(ProcessHandle::isAlive).orElse(false);
+    }
+
+    /// The readiness file the command declares, if any.
+    ///
+    /// @return the file, or empty
+    public Optional<Path> readinessFile() {
+        return command.stream().filter(token -> token.startsWith(READINESS_FILE_OPTION))
+            .map(token -> Path.of(token.substring(READINESS_FILE_OPTION.length()))).findFirst();
+    }
+
+    /// Whether the process is ready for traffic: running, and, if it declares a readiness file,
+    /// that file exists.
+    ///
+    /// @return `true` once ready
+    public boolean isReady() {
+        return isRunning() && readinessFile().map(Files::exists).orElse(true);
     }
 
     /// Returns the process id, or -1 if not attached.

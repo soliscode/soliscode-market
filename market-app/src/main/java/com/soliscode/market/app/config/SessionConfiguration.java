@@ -12,6 +12,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 
 import org.jspecify.annotations.Nullable;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -595,6 +596,7 @@ public class SessionConfiguration {
     /// @param participantIdAllocator participant-id allocator (null in Topology A)
     /// @param orderIdAllocator order-id allocator (null in Topology A)
     /// @param oeOutboundSender order-entry dialect sender (F-040)
+    /// @param matchingCluster ADR 041: the matching cluster's channel, when the matching channel is CLUSTER
     /// @return the Artio market acceptor
     @Bean
     @Primary
@@ -617,7 +619,8 @@ public class SessionConfiguration {
             final ScheduledExecutorService massCancelTimeoutExecutor,
             final @Autowired(required = false) ParticipantIdAllocator participantIdAllocator,
             final @Autowired(required = false) OrderIdAllocator orderIdAllocator,
-            final OeOutboundSender oeOutboundSender) {
+            final OeOutboundSender oeOutboundSender,
+            final ObjectProvider<MatchingChannelCluster> matchingCluster) {
         // Topology A: single shared transport. Per-session map kept as empty
         // placeholder; ArtioMarketAcceptor's dispatchMatching ignores it
         // and routes through sessionDispatcher directly (slice-4b cleanup
@@ -638,7 +641,7 @@ public class SessionConfiguration {
                 massCancel != null && massCancel.confirmationTimeoutSeconds() != null
                         ? massCancel.confirmationTimeoutSeconds()
                         : 5;
-        return new ArtioMarketAcceptor(
+        ArtioMarketAcceptor acceptor = new ArtioMarketAcceptor(
                 sessionRegistry,
                 instrumentService,
                 orderContextStore,
@@ -663,6 +666,11 @@ public class SessionConfiguration {
                 massCancelTimeoutExecutor,
                 participantIdAllocator,
                 oeOutboundSender);
+        // ADR 041 (T-0092): with the matching cluster, a session process's order ids start above every
+        // id an earlier producer epoch issued (a cold spare on another host shares no watermark file
+        // with the process it replaces); the epoch, in seconds, leaves 2^20 ids per second between two.
+        matchingCluster.ifAvailable(cluster -> acceptor.raiseOrderIdFloor((long) cluster.settings().epoch() << 20));
+        return acceptor;
     }
 
     /// T-0041 — single daemon scheduler that fires the `CONFIRMED`

@@ -19,6 +19,9 @@ import java.util.Set;
 ///   - Forbidden role co-locations (e.g. ADR-025 — exactly one
 ///     `session-active` per region)
 ///   - Etcd quorum size (single node in B; 3 in C/D/E)
+///   - ADR 041: in Topologies C, D and E the matching layer is an Aeron Cluster, three
+///     `matching-member`s on three hosts, with no matching primary/standby and no sequencer; Topology
+///     C is three full hosts
 ///   - Host id uniqueness
 ///   - At most one `event-feed`, and an `eventFeed` section when one is declared (T-0197)
 ///
@@ -28,6 +31,9 @@ import java.util.Set;
 ///   - Whether artefacts exist on disk (deploy-time concern)
 ///   - Whether secrets are readable (deploy-time concern)
 public final class ManifestValidator {
+
+    /// ADR 041: the shards a fill id can tell apart.
+    private static final int MAX_MATCHING_SHARDS = 16;
 
     /// Creates a stateless manifest validator.
     public ManifestValidator() {
@@ -76,8 +82,9 @@ public final class ManifestValidator {
                 }
             }
             case C -> {
-                if (hostCount != 2) {
-                    errors.add("Topology C requires exactly 2 hosts (got " + hostCount + ")");
+                // ADR 041: three full hosts, one matching cluster member each.
+                if (hostCount != 3) {
+                    errors.add("Topology C requires exactly 3 hosts (got " + hostCount + ")");
                 }
             }
             case D -> {
@@ -115,13 +122,22 @@ public final class ManifestValidator {
             errors.add(m.topology() + " requires exactly 1 session-active (got "
                 + sessionActive + ")");
         }
-        if (sequencerActive != 1) {
-            errors.add(m.topology() + " requires exactly 1 sequencer-active (got "
-                + sequencerActive + ")");
+        boolean cluster = m.topology() != TopologyKind.B;
+        if (cluster) {
+            validateMatchingCluster(m, errors, sequencerActive + sequencerStandby, matchingPrimary + matchingStandby);
+        } else {
+            if (sequencerActive != 1) {
+                errors.add(m.topology() + " requires exactly 1 sequencer-active (got "
+                    + sequencerActive + ")");
+            }
+            if (matchingPrimary < 1) {
+                errors.add(m.topology() + " requires at least 1 matching-primary (got "
+                    + matchingPrimary + ")");
+            }
         }
-        if (matchingPrimary < 1) {
-            errors.add(m.topology() + " requires at least 1 matching-primary (got "
-                + matchingPrimary + ")");
+        if (m.matchingShards() > 1 && countRole(m, RoleSpec.MATCHING_MEMBER) == 0) {
+            errors.add(m.matchingShards() + " matching shards need a matching cluster (ADR 041): "
+                + "matching-member roles");
         }
         if (marketDataPrimary < 1) {
             errors.add(m.topology() + " requires at least 1 market-data-primary (got "
@@ -155,12 +171,6 @@ public final class ManifestValidator {
                 }
             }
             case C -> {
-                if (sequencerStandby < 1) {
-                    errors.add("Topology C requires 1 sequencer-standby");
-                }
-                if (matchingStandby < 1) {
-                    errors.add("Topology C requires 1 matching-standby");
-                }
                 if (marketDataStandby < 1) {
                     errors.add("Topology C requires 1 market-data-standby");
                 }
@@ -172,12 +182,6 @@ public final class ManifestValidator {
                 }
             }
             case D -> {
-                if (sequencerStandby < 1) {
-                    errors.add("Topology D requires 1 sequencer-standby");
-                }
-                if (matchingStandby < 1) {
-                    errors.add("Topology D requires 1 matching-standby");
-                }
                 if (marketDataStandby < 1) {
                     errors.add("Topology D requires 1 market-data-standby");
                 }
@@ -206,15 +210,8 @@ public final class ManifestValidator {
                     errors.add("Topology B requires exactly 1 etcd node (got " + etcd + ")");
                 }
             }
-            case C -> {
-                // C may use an off-host arbiter — but the manifest declares only in-venue hosts.
-                // 2 etcd in 2 hosts is acceptable (arbiter is outside the manifest).
-                if (etcd < 2) {
-                    errors.add("Topology C requires at least 2 etcd nodes in-venue "
-                        + "(got " + etcd + "; add an off-host arbiter for quorum survival)");
-                }
-            }
-            case D, E -> {
+            case C, D, E -> {
+                // ADR 041: C's third host takes the etcd arbiter's place.
                 if (etcd < 3) {
                     errors.add(m.topology() + " requires 3-node etcd quorum (got "
                         + etcd + ")");
@@ -223,6 +220,29 @@ public final class ManifestValidator {
             default -> {
                 // A handled above
             }
+        }
+    }
+
+    /// ADR 041: a matching cluster of three members, one per host (a majority survives the loss
+    /// of any one host), and none of the roles the cluster replaces.
+    private static void validateMatchingCluster(final DeploymentManifest m, final List<String> errors,
+            final int sequencers, final int matchingPairs) {
+        int members = countRole(m, RoleSpec.MATCHING_MEMBER);
+        if (m.matchingShards() > MAX_MATCHING_SHARDS) {
+            errors.add("at most " + MAX_MATCHING_SHARDS + " matching shards (got " + m.matchingShards()
+                + "; ADR 041: a fill id carries the shard in four bits)");
+        }
+        if (members != 3) {
+            errors.add(m.topology() + " requires exactly 3 matching-member (got " + members
+                + "; ADR 041: one per host, so that a majority survives the loss of a host)");
+        }
+        if (matchingPairs != 0) {
+            errors.add(m.topology() + " runs the matching layer as a cluster (ADR 041): no matching-primary "
+                + "or matching-standby (got " + matchingPairs + ")");
+        }
+        if (sequencers != 0) {
+            errors.add(m.topology() + " runs the matching layer as a cluster (ADR 041), whose log is the "
+                + "sequencer: no sequencer-active or sequencer-standby (got " + sequencers + ")");
         }
     }
 

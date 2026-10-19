@@ -19,6 +19,7 @@
         <module>market-session</module>
         <module>market-sequencer</module>
         <module>market-matching</module>
+        <module>market-cluster</module>
         <module>market-rfq</module>
         <module>market-marketdata</module>
         <module>market-audit</module>
@@ -269,6 +270,11 @@
             </dependency>
             <dependency>
                 <groupId>com.soliscode</groupId>
+                <artifactId>market-cluster</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.soliscode</groupId>
                 <artifactId>market-rfq</artifactId>
                 <version>${project.version}</version>
             </dependency>
@@ -354,6 +360,11 @@
             <dependency>
                 <groupId>io.aeron</groupId>
                 <artifactId>aeron-archive</artifactId>
+                <version>${aeron.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.aeron</groupId>
+                <artifactId>aeron-cluster</artifactId>
                 <version>${aeron.version}</version>
             </dependency>
 

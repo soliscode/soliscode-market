@@ -9,6 +9,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -19,6 +20,7 @@ import com.soliscode.market.session.ArtioMarketAcceptor;
 import com.soliscode.market.session.OrderEntryAuthenticationStrategy;
 
 import io.aeron.driver.MediaDriver;
+import uk.co.real_logic.artio.Reply;
 import uk.co.real_logic.artio.engine.EngineConfiguration;
 import uk.co.real_logic.artio.engine.FixEngine;
 import uk.co.real_logic.artio.library.FixLibrary;
@@ -226,16 +228,22 @@ public class SessionArtioLibraryConfiguration {
     /// initialises; created last in the chain, so clients can only log on
     /// after the library owns the session plumbing.
     ///
+    /// T-0092: a cold-spare session process (`market.session.mode=COLD_SPARE`, Feature 036 §7)
+    /// does not bind at start; its `SessionColdSpareController` binds when the orchestrator
+    /// names its host active.
+    ///
     /// @param engine OE engine (launched unbound)
     /// @param library OE library
     /// @param poller OE library poller (dependency orders this bean after it)
+    /// @param sessionMode `ACTIVE` (the default) or `COLD_SPARE`
     /// @return the binder
-    @Bean(initMethod = "bindWhenLibraryConnected")
+    @Bean(initMethod = "bindAtStart")
     public EngineBinder artioOeEngineBinder(
             @Qualifier("artioOeEngine") final FixEngine engine,
             @Qualifier("artioOeLibrary") final FixLibrary library,
-            @Qualifier("artioOeLibraryPoller") final MdArtioLibraryConfiguration.LibraryPoller poller) {
-        return new EngineBinder("oe", engine, library);
+            @Qualifier("artioOeLibraryPoller") final MdArtioLibraryConfiguration.LibraryPoller poller,
+            final @Value("${market.session.mode:ACTIVE}") String sessionMode) {
+        return new EngineBinder("oe", engine, library, "COLD_SPARE".equalsIgnoreCase(sessionMode));
     }
 
     /// T-0155: DC equivalent of [#artioOeEngineBinder].
@@ -254,6 +262,22 @@ public class SessionArtioLibraryConfiguration {
         return new EngineBinder("dc", engine, library);
     }
 
+    /// The acceptor's address, bound only when [EngineBinder] binds it.
+    ///
+    /// T-0155: the engine must not accept TCP connections before the FixLibrary is connected,
+    /// which closes the logon-vs-library-handshake race in which a client's first business message
+    /// reached an engine-managed session and was unrecoverably dropped (no inbound archive to
+    /// replay it from — see the SessionExistsHandler note). T-0092: `bindAtStartup(false)` comes
+    /// after `bindTo`, which sets `bindAtStartup(true)` itself; in the other order the engine bound
+    /// at launch, a cold spare's too, which took the active session's port whenever it was free.
+    ///
+    /// @param cfg the engine's configuration
+    /// @param bindHost the acceptor's host
+    /// @param port the acceptor's port
+    static void bindLater(final EngineConfiguration cfg, final String bindHost, final int port) {
+        cfg.bindTo(bindHost, port).bindAtStartup(false);
+    }
+
     /// T-0155: defers an engine's acceptor-port bind until its library is
     /// connected. Engines launch with `bindAtStartup(false)`; without this
     /// ordering, a client could complete a FIX logon while the session was
@@ -267,11 +291,28 @@ public class SessionArtioLibraryConfiguration {
         private final String roleTag;
         private final FixEngine engine;
         private final FixLibrary library;
+        private final boolean deferred;
 
         EngineBinder(final String roleTagArg, final FixEngine engineArg, final FixLibrary libraryArg) {
+            this(roleTagArg, engineArg, libraryArg, false);
+        }
+
+        EngineBinder(final String roleTagArg, final FixEngine engineArg, final FixLibrary libraryArg,
+                final boolean deferredArg) {
             this.roleTag = roleTagArg;
             this.engine = engineArg;
             this.library = libraryArg;
+            this.deferred = deferredArg;
+        }
+
+        /// Binds at start, unless the bind is deferred (T-0092: a cold-spare session binds when
+        /// it is named active, through [#bindWhenLibraryConnected]).
+        public void bindAtStart() {
+            if (deferred) {
+                LOG.info("Session-layer Artio[{}] acceptor port left unbound (cold spare)", roleTag);
+                return;
+            }
+            bindWhenLibraryConnected();
         }
 
         /// Waits for the library-engine handshake to complete (driven by
@@ -289,8 +330,38 @@ public class SessionArtioLibraryConfiguration {
                 }
                 LockSupport.parkNanos(1_000_000L);
             }
-            engine.bind();
+            bindAcceptor(deadlineNs);
             LOG.info("Session-layer Artio[{}] acceptor port bound (library connected)", roleTag);
+        }
+
+        /// Asks the engine to bind its acceptor and waits for its answer: `FixEngine.bind()` only
+        /// enqueues the request, and a refused bind (the port taken, for one) is reported in its
+        /// reply. A refusal is retried until the deadline, so that a port released a moment later
+        /// (a replaced process's, in `TIME_WAIT`) is taken; then the error is raised, so the
+        /// process does not report an acceptor that is not there.
+        private void bindAcceptor(final long deadlineNs) {
+            final long bindDeadlineNs = Math.max(deadlineNs,
+                    System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(CONNECT_TIMEOUT_MS));
+            while (true) {
+                final Reply<?> reply = engine.bind();
+                if (reply != null) {
+                    while (reply.isExecuting()) {
+                        LockSupport.parkNanos(1_000_000L);
+                    }
+                    if (reply.hasCompleted()) {
+                        return;
+                    }
+                    if (System.nanoTime() > bindDeadlineNs) {
+                        throw new IllegalStateException("Artio[" + roleTag + "] could not bind its acceptor: "
+                                + (reply.hasErrored() ? reply.error() : reply.state()), reply.error());
+                    }
+                    LOG.warn("Session-layer Artio[{}] acceptor bind refused ({}); retrying", roleTag,
+                            reply.hasErrored() ? reply.error().toString() : reply.state());
+                } else if (System.nanoTime() > bindDeadlineNs) {
+                    throw new IllegalStateException("Artio[" + roleTag + "] engine took no bind request");
+                }
+                LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(200));
+            }
         }
     }
 
@@ -327,15 +398,8 @@ public class SessionArtioLibraryConfiguration {
                 .authenticationStrategy(authStrategy)
                 .monitoringFile(monitoringFile)
                 .inboundLibraryStream(inboundStreamId)
-                .outboundLibraryStream(outboundStreamId)
-                // T-0155: do NOT accept TCP connections yet. The port is
-                // bound by EngineBinder once the FixLibrary is connected,
-                // closing the logon-vs-library-handshake race in which a
-                // client's first business message reached an engine-managed
-                // session and was unrecoverably dropped (no inbound archive
-                // to replay it from — see the SessionExistsHandler note).
-                .bindAtStartup(false)
-                .bindTo(bindHost, port);
+                .outboundLibraryStream(outboundStreamId);
+        bindLater(cfg, bindHost, port);
 
         if (!aeronDirectory.isBlank()) {
             cfg.aeronContext().aeronDirectoryName(aeronDirectory);

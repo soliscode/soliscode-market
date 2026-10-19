@@ -1,0 +1,750 @@
+package com.soliscode.market.cluster;
+
+import java.io.File;
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.util.List;
+import java.util.zip.CRC32;
+
+import org.agrona.BufferUtil;
+import org.agrona.DirectBuffer;
+import org.agrona.ExpandableArrayBuffer;
+import org.agrona.collections.Int2ObjectHashMap;
+import org.agrona.concurrent.UnsafeBuffer;
+import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.soliscode.market.api.MatchingCommand;
+import com.soliscode.market.matching.AdminCommandProcessor;
+import com.soliscode.market.matching.CollarReference;
+import com.soliscode.market.matching.InstrumentBookSnapshots;
+import com.soliscode.market.matching.MarketOrderPriceProtection;
+import com.soliscode.market.matching.MatchingClock;
+import com.soliscode.market.matching.MatchingInstruments;
+import com.soliscode.market.matching.SnapshotBuffer;
+import com.soliscode.market.matching.VenueSnapshots;
+import com.soliscode.market.transport.codec.sbe.SbeCodec;
+
+import io.aeron.ExclusivePublication;
+import io.aeron.Image;
+import io.aeron.Publication;
+import io.aeron.cluster.codecs.CloseReason;
+import io.aeron.cluster.service.ClientSession;
+import io.aeron.cluster.service.Cluster;
+import io.aeron.cluster.service.ClusteredService;
+import io.aeron.logbuffer.Header;
+
+/// ADR 041 — the matching engine of one shard as an Aeron Cluster service, run identically on
+/// every member.
+///
+/// Each ingress message is one request ([ClusterProtocol]). A command is checked against the
+/// producer's marks ([ProducerMarks]); a new one gets the next command number, the service's own
+/// gap-free sequence (the log position is a byte offset), and is dispatched to the instruments with
+/// the log timestamp as the [MatchingClock]'s time. Its events go to the [OutputStream], which only
+/// the leader publishes, and the leader acknowledges the request to the client that sent it.
+///
+/// The snapshot holds the command number, the event number, the producer marks, the collar
+/// configuration, the migrations in progress and the venue snapshot ([VenueSnapshots]).
+///
+/// **Migration** (ADR 041, "Migration"): as the source of a move, the service copies the
+/// instrument at `MIGRATE_BEGIN` ([InstrumentBookSnapshots]) onto its output stream, then writes a
+/// tap record for every command that changes the instrument, until `MIGRATE_FENCE` retires it. As
+/// the target, it restores the copy as a shadow, applies the source's tapped commands to it alone,
+/// with the source's log timestamps and its output muted, and makes it its own at
+/// `MIGRATE_ACTIVATE`. Every step is a command in the shard's log, so every member takes it at the
+/// same point.
+///
+/// Thread safety: Aeron calls every method on the service thread. [#stateDigest] and
+/// [#serviceThreadId] may be read from any thread.
+public final class MatchingClusteredService implements ClusteredService {
+
+    /// Ingress kind of a state digest request: every member computes a CRC of its state, so that a
+    /// test, or an operator, can check the members agree. Changes no state.
+    public static final int DIGEST = 4;
+
+    private static final Logger LOG = LoggerFactory.getLogger(MatchingClusteredService.class);
+    private static final int SNAPSHOT_MAGIC = 0x4D43_5356; // MCSV
+    private static final int SNAPSHOT_VERSION = 2;
+    private static final int SNAPSHOT_CHUNK = 64 * 1024;
+    private static final long OFFER_TIMEOUT_NANOS = 1_000_000_000L;
+
+    private final MatchingVenue.Factory venueFactory;
+    private final String outputChannel;
+    private final int outputStreamId;
+    private final List<String> outputDestinations;
+    private final OutputStream output;
+    private final ProducerMarks marks = new ProducerMarks();
+    private final SbeCodec codec = new SbeCodec();
+    private final ByteBuffer commandBuffer = BufferUtil.allocateDirectAligned(ClusterProtocol.MAX_MESSAGE_LENGTH, 64);
+    private final UnsafeBuffer commandView = new UnsafeBuffer(commandBuffer);
+    private final UnsafeBuffer ackBuffer = new UnsafeBuffer(new byte[ClusterProtocol.ACK_LENGTH]);
+    private final MatchingClock clock = () -> this.clockNanos;
+
+    private @Nullable Cluster cluster;
+    private @Nullable MatchingVenue venue;
+    private @Nullable ExclusivePublication outputPublication;
+    private long clockNanos;
+    private volatile long commandNumber;
+    private boolean collarSet;
+    private int collarProtection;
+    private int collarWidthBps;
+    private int collarReference;
+    private volatile long stateDigest;
+    private volatile long canonicalDigest;
+    private volatile long logPosition;
+    private volatile long digestCommandNumber;
+    private volatile long serviceThreadId = -1;
+    private long lastRefusal;
+    /// Source: the instruments being copied out, and the last command tapped for each (`[0]`).
+    private final Int2ObjectHashMap<long[]> tapped = new Int2ObjectHashMap<>();
+    /// Target: the instruments arriving.
+    private final Int2ObjectHashMap<Arrival> arrivals = new Int2ObjectHashMap<>();
+    private final UnsafeBuffer migrationScratch = new UnsafeBuffer(new byte[ClusterProtocol.MAX_MESSAGE_LENGTH]);
+    private @Nullable InstrumentBookSnapshots bookSnapshots;
+    private volatile Cluster.Role role = Cluster.Role.FOLLOWER;
+
+    /// Creates the service.
+    ///
+    /// @param venueFactoryArg builds the member's venue
+    /// @param outputChannelArg the output stream's channel (published by the leader)
+    /// @param outputStreamIdArg its stream id
+    /// @param outputRingCapacity how many events each member keeps for replay; a power of two
+    public MatchingClusteredService(final MatchingVenue.Factory venueFactoryArg, final String outputChannelArg,
+            final int outputStreamIdArg, final int outputRingCapacity) {
+        this(venueFactoryArg, outputChannelArg, List.of(), outputStreamIdArg, outputRingCapacity);
+    }
+
+    /// Creates a service whose output stream reaches several consumers: its channel is a manual
+    /// multi-destination one (`aeron:udp?control-mode=manual`) with each consumer's endpoint.
+    ///
+    /// @param venueFactoryArg builds the member's venue
+    /// @param outputChannelArg the output stream's channel
+    /// @param outputDestinationsArg the consumers' endpoints (`aeron:udp?endpoint=host:port`); empty
+    ///        for a channel that names its one consumer
+    /// @param outputStreamIdArg its stream id
+    /// @param outputRingCapacity how many events each member keeps for replay; a power of two
+    public MatchingClusteredService(final MatchingVenue.Factory venueFactoryArg, final String outputChannelArg,
+            final List<String> outputDestinationsArg, final int outputStreamIdArg, final int outputRingCapacity) {
+        this.venueFactory = venueFactoryArg;
+        this.outputChannel = outputChannelArg;
+        this.outputDestinations = List.copyOf(outputDestinationsArg);
+        this.outputStreamId = outputStreamIdArg;
+        this.output = new OutputStream(outputRingCapacity);
+    }
+
+    @Override
+    public void onStart(final Cluster clusterArg, final @Nullable Image snapshotImage) {
+        this.cluster = clusterArg;
+        this.serviceThreadId = Thread.currentThread().threadId();
+        MatchingVenue built = venueFactory.create(output);
+        built.instruments().setClock(clock);
+        this.venue = built;
+        this.bookSnapshots = new InstrumentBookSnapshots(built.instruments());
+        if (snapshotImage != null) {
+            loadSnapshot(snapshotImage, built);
+        }
+        ExclusivePublication publication = clusterArg.aeron().addExclusivePublication(outputChannel, outputStreamId);
+        for (String destination : outputDestinations) {
+            publication.addDestination(destination);
+        }
+        this.outputPublication = publication;
+        output.publication(publication);
+        role = clusterArg.role();
+        output.leader(role == Cluster.Role.LEADER);
+        recordRole(role);
+        // A member's start-up announcements are not in the log; another member would not emit them.
+        output.muted(true);
+        built.instruments().start();
+        output.muted(false);
+        LOG.info("Matching service started: member {}, role {}, command {}, event {}", clusterArg.memberId(),
+                clusterArg.role(), commandNumber, output.eventNumber());
+    }
+
+    @Override
+    public void onSessionOpen(final ClientSession session, final long timestamp) {
+        // Clients are the session and admin processes; nothing to do.
+    }
+
+    @Override
+    public void onSessionClose(final ClientSession session, final long timestamp, final CloseReason closeReason) {
+        // Their marks stay: a producer that reconnects resends under the same epoch.
+    }
+
+    @Override
+    public void onSessionMessage(final ClientSession session, final long timestamp, final DirectBuffer buffer,
+            final int offset, final int length, final Header header) {
+        clockNanos = timestamp;
+        logPosition = header.position();
+        int kind = buffer.getInt(offset + ClusterProtocol.KIND_OFFSET);
+        int producer = buffer.getInt(offset + ClusterProtocol.PRODUCER_OFFSET);
+        int epoch = buffer.getInt(offset + ClusterProtocol.EPOCH_OFFSET);
+        long request = buffer.getLong(offset + ClusterProtocol.REQUEST_OFFSET);
+        int body = offset + ClusterProtocol.HEADER_LENGTH;
+        switch (kind) {
+            case ClusterProtocol.COMMAND, ClusterProtocol.COLLAR, ClusterProtocol.MIGRATE_BEGIN,
+                    ClusterProtocol.MIGRATE_LOAD, ClusterProtocol.MIGRATE_APPLY, ClusterProtocol.MIGRATE_FENCE,
+                    ClusterProtocol.MIGRATE_ACTIVATE, ClusterProtocol.MIGRATE_CANCEL -> {
+                ProducerMarks.Verdict verdict = marks.admit(producer, epoch, request);
+                if (verdict != ProducerMarks.Verdict.NEW) {
+                    int outcome = switch (verdict) {
+                        case DUPLICATE -> ClusterProtocol.DUPLICATE;
+                        case STALE_EPOCH -> ClusterProtocol.STALE_EPOCH;
+                        default -> ClusterProtocol.GAP;
+                    };
+                    warnRefused(producer, epoch, request, verdict);
+                    ack(session, producer, epoch, request, outcome, 0L);
+                    return;
+                }
+                long number = commandNumber + 1; // one writer, the service thread
+                commandNumber = number;
+                output.commandNumber(number);
+                int bodyLength = length - ClusterProtocol.HEADER_LENGTH;
+                switch (kind) {
+                    case ClusterProtocol.COMMAND -> applyCommand(buffer, body, bodyLength);
+                    case ClusterProtocol.COLLAR -> {
+                        collarSet = true;
+                        collarProtection = buffer.getInt(body);
+                        collarWidthBps = buffer.getInt(body + 4);
+                        collarReference = buffer.getInt(body + 8);
+                        applyCollar(venue().instruments());
+                    }
+                    default -> migrate(kind, buffer, body, bodyLength);
+                }
+                ack(session, producer, epoch, request, ClusterProtocol.APPLIED, commandNumber);
+            }
+            case ClusterProtocol.REPLAY -> output.replay(buffer.getLong(body), buffer.getLong(body + 8));
+            case DIGEST -> digest();
+            default -> LOG.warn("Unknown ingress kind {} from producer {}; ignored", kind, producer);
+        }
+    }
+
+    /// Logs a refused request (a stale epoch, a gap) once for each producer, epoch and verdict in a
+    /// row, not once per resend. Duplicates are routine resends and are not logged.
+    private void warnRefused(final int producer, final int epoch, final long request,
+            final ProducerMarks.Verdict verdict) {
+        if (verdict == ProducerMarks.Verdict.DUPLICATE) {
+            return;
+        }
+        long key = ((long) producer << 40) ^ ((long) epoch << 8) ^ verdict.ordinal();
+        if (key != lastRefusal) {
+            lastRefusal = key;
+            LOG.warn("Refused request {} of producer {} epoch {}: {} (last applied epoch {})", request, producer,
+                    epoch, verdict, marks.epoch(producer));
+        }
+    }
+
+    private void applyCommand(final DirectBuffer buffer, final int body, final int bodyLength) {
+        commandView.putBytes(0, buffer, body, bodyLength);
+        MatchingCommand command = codec.decodeCommand(commandBuffer, 0);
+        venue().instruments().dispatch(commandNumber, command);
+        if (!tapped.isEmpty()) {
+            tap(command, buffer, body, bodyLength);
+        }
+    }
+
+    /// Source: a tap record for each instrument being copied out that the command changes.
+    private void tap(final MatchingCommand command, final DirectBuffer buffer, final int body, final int bodyLength) {
+        for (Int2ObjectHashMap<long[]>.EntryIterator it = tapped.entrySet().iterator(); it.hasNext();) {
+            it.next();
+            int instrumentId = it.getIntKey();
+            if (MatchingInstruments.affects(command, instrumentId)) {
+                migrationScratch.putLong(0, commandNumber);
+                migrationScratch.putLong(8, clockNanos);
+                migrationScratch.putBytes(16, buffer, body, bodyLength);
+                output.migration(ClusterProtocol.MIG_TAP, instrumentId, migrationScratch, 0, 16 + bodyLength);
+                it.getValue()[0] = commandNumber;
+            }
+        }
+    }
+
+    private void migrate(final int kind, final DirectBuffer buffer, final int body, final int bodyLength) {
+        int instrumentId = buffer.getInt(body);
+        MatchingInstruments instruments = venue().instruments();
+        switch (kind) {
+            case ClusterProtocol.MIGRATE_BEGIN -> beginCopy(instrumentId, instruments);
+            case ClusterProtocol.MIGRATE_FENCE -> fence(instrumentId, instruments);
+            case ClusterProtocol.MIGRATE_LOAD -> load(instrumentId, buffer, body + 4, bodyLength - 4, instruments);
+            case ClusterProtocol.MIGRATE_APPLY -> applyArriving(instrumentId, buffer, body + 4, bodyLength - 4,
+                    instruments);
+            case ClusterProtocol.MIGRATE_ACTIVATE -> activate(instrumentId, buffer.getLong(body + 4), instruments);
+            default -> cancel(instrumentId, instruments);
+        }
+    }
+
+    /// Source: copies the instrument onto the output stream, in chunks, and taps it from now on.
+    private void beginCopy(final int instrumentId, final MatchingInstruments instruments) {
+        InstrumentBookSnapshots snapshots = bookSnapshots;
+        if (tapped.containsKey(instrumentId) || snapshots == null || instruments.processor(instrumentId) == null
+                || instruments.isShadow(instrumentId)) {
+            refuse(instrumentId, "MIGRATE_BEGIN: not this shard's instrument, or already moving");
+            return;
+        }
+        byte[] copy = snapshots.snapshot(instrumentId).body();
+        for (int offset = 0; offset == 0 || offset < copy.length; offset += ClusterProtocol.MIG_CHUNK) {
+            int chunk = Math.min(ClusterProtocol.MIG_CHUNK, copy.length - offset);
+            migrationScratch.putLong(0, commandNumber);
+            migrationScratch.putInt(8, copy.length);
+            migrationScratch.putInt(12, offset);
+            migrationScratch.putBytes(16, copy, offset, chunk);
+            output.migration(ClusterProtocol.MIG_COPY, instrumentId, migrationScratch, 0, 16 + chunk);
+        }
+        tapped.put(instrumentId, new long[] {commandNumber});
+        LOG.info("Migration of instrument {}: copied at command {} ({} bytes); tapping its commands", instrumentId,
+                commandNumber, copy.length);
+    }
+
+    /// Source: stops taking the instrument and gives the last command tapped.
+    private void fence(final int instrumentId, final MatchingInstruments instruments) {
+        long[] tap = tapped.remove(instrumentId);
+        if (tap == null) {
+            refuse(instrumentId, "MIGRATE_FENCE: the instrument is not being copied");
+            return;
+        }
+        long last = tap[0];
+        migrationScratch.putLong(0, last);
+        output.migration(ClusterProtocol.MIG_FENCED, instrumentId, migrationScratch, 0, 8);
+        instruments.retire(instrumentId);
+        LOG.info("Migration of instrument {}: fenced at command {}, last tapped {}", instrumentId, commandNumber,
+                last);
+    }
+
+    /// Target: one chunk of the copy; the last one restores the instrument as a shadow.
+    private void load(final int instrumentId, final DirectBuffer buffer, final int at, final int length,
+            final MatchingInstruments instruments) {
+        long copiedAt = buffer.getLong(at);
+        int total = buffer.getInt(at + 8);
+        int offset = buffer.getInt(at + 12);
+        int chunk = length - 16;
+        Arrival arrival = arrivals.get(instrumentId);
+        if (offset == 0) {
+            if (arrival != null && arrival.loaded) {
+                refuse(instrumentId, "MIGRATE_LOAD: the instrument has already arrived");
+                return;
+            }
+            arrival = new Arrival(copiedAt, total);
+            arrivals.put(instrumentId, arrival);
+        }
+        if (arrival == null || arrival.loaded || arrival.copiedAt != copiedAt || offset != arrival.filled
+                || offset + chunk > total) {
+            refuse(instrumentId, "MIGRATE_LOAD: a chunk out of order");
+            return;
+        }
+        buffer.getBytes(at + 16, arrival.copy, offset, chunk);
+        arrival.filled += chunk;
+        if (arrival.filled < total) {
+            return;
+        }
+        try {
+            instruments.restoreInstrument(instrumentId, arrival.copy, commandNumber);
+        } catch (IllegalStateException e) {
+            arrivals.remove(instrumentId);
+            refuse(instrumentId, "MIGRATE_LOAD: " + e.getMessage());
+            return;
+        }
+        arrival.loaded = true;
+        arrival.lastApplied = copiedAt;
+        arrival.copy = new byte[0];
+        record(ClusterProtocol.MIG_LOADED, instrumentId);
+        LOG.info("Migration of instrument {}: restored at command {} from the source's command {} ({} bytes)",
+                instrumentId, commandNumber, copiedAt, total);
+    }
+
+    /// Target: one of the source's commands for the shadow, applied once, muted, at the source's time.
+    private void applyArriving(final int instrumentId, final DirectBuffer buffer, final int at, final int length,
+            final MatchingInstruments instruments) {
+        Arrival arrival = arrivals.get(instrumentId);
+        long sourceCommand = buffer.getLong(at);
+        if (arrival == null || !arrival.loaded) {
+            refuse(instrumentId, "MIGRATE_APPLY: the instrument has not arrived");
+            return;
+        }
+        if (sourceCommand <= arrival.lastApplied) {
+            return; // a resend from a new epoch of the agent
+        }
+        long sourceTime = buffer.getLong(at + 8);
+        commandView.putBytes(0, buffer, at + 16, length - 16);
+        MatchingCommand command = codec.decodeCommand(commandBuffer, 0);
+        AdminCommandProcessor admin = venue().admin();
+        long ownTime = clockNanos;
+        clockNanos = sourceTime;
+        output.muted(true);
+        if (admin != null) {
+            admin.recordingFills(false);
+        }
+        try {
+            instruments.dispatchTo(instrumentId, commandNumber, command);
+        } finally {
+            if (admin != null) {
+                admin.recordingFills(true);
+            }
+            output.muted(false);
+            clockNanos = ownTime;
+        }
+        arrival.lastApplied = sourceCommand;
+    }
+
+    /// Target: the shadow becomes this shard's, if it has every command the source tapped.
+    private void activate(final int instrumentId, final long lastSourceCommand,
+            final MatchingInstruments instruments) {
+        Arrival arrival = arrivals.get(instrumentId);
+        if (arrival == null || !arrival.loaded || arrival.lastApplied != lastSourceCommand) {
+            refuse(instrumentId, "MIGRATE_ACTIVATE: applied through " + (arrival == null ? -1 : arrival.lastApplied)
+                    + ", the source tapped through " + lastSourceCommand);
+            return;
+        }
+        arrivals.remove(instrumentId);
+        instruments.activate(instrumentId);
+        record(ClusterProtocol.MIG_ACTIVATED, instrumentId);
+        LOG.info("Migration of instrument {}: trades on this shard from command {}", instrumentId, commandNumber);
+    }
+
+    /// Either side: a move abandoned before its fence.
+    private void cancel(final int instrumentId, final MatchingInstruments instruments) {
+        if (tapped.remove(instrumentId) != null) {
+            LOG.info("Migration of instrument {}: cancelled; no longer tapped", instrumentId);
+        }
+        if (arrivals.remove(instrumentId) != null) {
+            instruments.retire(instrumentId);
+            LOG.info("Migration of instrument {}: cancelled; its copy dropped", instrumentId);
+        }
+    }
+
+    private void refuse(final int instrumentId, final String why) {
+        LOG.warn("Migration of instrument {} refused at command {}: {}", instrumentId, commandNumber, why);
+        record(ClusterProtocol.MIG_REFUSED, instrumentId);
+    }
+
+    private void record(final int subtype, final int instrumentId) {
+        migrationScratch.putLong(0, commandNumber);
+        output.migration(subtype, instrumentId, migrationScratch, 0, 8);
+    }
+
+    private void applyCollar(final MatchingInstruments instruments) {
+        if (collarSet) {
+            instruments.updateCollar(MarketOrderPriceProtection.values()[collarProtection], collarWidthBps,
+                    CollarReference.values()[collarReference]);
+        }
+    }
+
+    private void ack(final ClientSession session, final int producer, final int epoch, final long request,
+            final int outcome, final long applied) {
+        ackBuffer.putInt(ClusterProtocol.KIND_OFFSET, ClusterProtocol.ACK);
+        ackBuffer.putInt(ClusterProtocol.PRODUCER_OFFSET, producer);
+        ackBuffer.putInt(ClusterProtocol.EPOCH_OFFSET, epoch);
+        ackBuffer.putLong(ClusterProtocol.REQUEST_OFFSET, request);
+        ackBuffer.putInt(ClusterProtocol.ACK_OUTCOME_OFFSET, outcome);
+        ackBuffer.putLong(ClusterProtocol.ACK_COMMAND_OFFSET, applied);
+        ackBuffer.putLong(ClusterProtocol.ACK_EVENT_OFFSET, output.eventNumber());
+        // On a follower the session's offer does nothing. If the leader cannot send it, the client
+        // resends and is told DUPLICATE.
+        for (int attempt = 0; attempt < 3; attempt++) {
+            if (session.offer(ackBuffer, 0, ClusterProtocol.ACK_LENGTH) > 0) {
+                return;
+            }
+        }
+    }
+
+    private void digest() {
+        SnapshotBuffer out = SnapshotBuffer.forWriting().reset(false);
+        writeState(out);
+        byte[] bytes = out.toByteArray();
+        CRC32 crc = new CRC32();
+        crc.update(bytes);
+        SnapshotBuffer canonical = SnapshotBuffer.forWriting().reset(true);
+        VenueSnapshots.write(canonical, commandNumber, venue().instruments(), venue().admin());
+        CRC32 canonicalCrc = new CRC32();
+        canonicalCrc.update(canonical.toByteArray());
+        canonicalDigest = canonicalCrc.getValue();
+        stateDigest = crc.getValue();
+        digestCommandNumber = commandNumber;
+        LOG.info("State digest at command {}: {} ({} bytes)", commandNumber, Long.toHexString(crc.getValue()),
+                bytes.length);
+    }
+
+    @Override
+    public int doBackgroundWork(final long nowNs) {
+        return output.doWork();
+    }
+
+    @Override
+    public void onTimerEvent(final long correlationId, final long timestamp) {
+        // The engine schedules no cluster timers: the market's boundaries are commands (ADR-040).
+    }
+
+    @Override
+    public void onTakeSnapshot(final ExclusivePublication snapshotPublication) {
+        long started = System.nanoTime();
+        SnapshotBuffer out = SnapshotBuffer.forWriting().reset(false);
+        writeState(out);
+        byte[] bytes = out.toByteArray();
+        UnsafeBuffer header = new UnsafeBuffer(new byte[8]);
+        header.putInt(0, SNAPSHOT_MAGIC);
+        header.putInt(4, bytes.length);
+        offerFully(snapshotPublication, header, 0, 8);
+        UnsafeBuffer data = new UnsafeBuffer(bytes);
+        for (int position = 0; position < bytes.length; position += SNAPSHOT_CHUNK) {
+            offerFully(snapshotPublication, data, position, Math.min(SNAPSHOT_CHUNK, bytes.length - position));
+        }
+        LOG.info("Snapshot at command {}: {} bytes in {} µs", commandNumber, bytes.length,
+                (System.nanoTime() - started) / 1_000);
+    }
+
+    private void writeState(final SnapshotBuffer out) {
+        MatchingVenue current = venue();
+        out.putInt(SNAPSHOT_MAGIC).putInt(SNAPSHOT_VERSION).putLong(commandNumber).putLong(output.eventNumber());
+        out.putBoolean(collarSet).putInt(collarProtection).putInt(collarWidthBps).putInt(collarReference);
+        marks.write(out);
+        writeMigrations(out, current.instruments());
+        VenueSnapshots.write(out, commandNumber, current.instruments(), current.admin());
+    }
+
+    private void writeMigrations(final SnapshotBuffer out, final MatchingInstruments instruments) {
+        int[] sources = tapped.keySet().stream().mapToInt(Integer::intValue).sorted().toArray();
+        out.putInt(sources.length);
+        for (int id : sources) {
+            out.putInt(id).putLong(tapped.get(id)[0]);
+        }
+        int[] targets = arrivals.keySet().stream().mapToInt(Integer::intValue).sorted().toArray();
+        out.putInt(targets.length);
+        for (int id : targets) {
+            Arrival arrival = arrivals.get(id);
+            out.putInt(id).putLong(arrival.copiedAt).putBoolean(arrival.loaded).putLong(arrival.lastApplied)
+                    .putInt(arrival.filled).putInt(arrival.copy.length);
+            out.putBytes(arrival.copy);
+        }
+        int[] retired = instruments.retiredInstruments();
+        out.putInt(retired.length);
+        for (int id : retired) {
+            out.putInt(id);
+        }
+        int[] shadows = instruments.shadowInstruments();
+        out.putInt(shadows.length);
+        for (int id : shadows) {
+            out.putInt(id);
+        }
+    }
+
+    private void loadSnapshot(final Image image, final MatchingVenue built) {
+        ExpandableArrayBuffer received = new ExpandableArrayBuffer(SNAPSHOT_CHUNK);
+        int[] expected = {-1};
+        int[] filled = {0};
+        while (expected[0] < 0 || filled[0] < expected[0]) {
+            int fragments = image.poll((buffer, offset, length, header) -> {
+                if (expected[0] < 0) {
+                    if (buffer.getInt(offset) != SNAPSHOT_MAGIC) {
+                        throw new IllegalStateException("Not a matching service snapshot");
+                    }
+                    expected[0] = buffer.getInt(offset + 4);
+                } else {
+                    received.putBytes(filled[0], buffer, offset, length);
+                    filled[0] += length;
+                }
+            }, 16);
+            if (fragments == 0) {
+                if (image.isEndOfStream() || image.isClosed()) {
+                    throw new IllegalStateException("Snapshot ended after " + filled[0] + " of " + expected[0]
+                            + " bytes");
+                }
+                Thread.onSpinWait();
+            }
+        }
+        byte[] bytes = new byte[filled[0]];
+        received.getBytes(0, bytes);
+        SnapshotBuffer in = SnapshotBuffer.forReading(bytes, 0, bytes.length);
+        if (in.getInt() != SNAPSHOT_MAGIC || in.getInt() != SNAPSHOT_VERSION) {
+            throw new IllegalStateException("Unsupported matching service snapshot");
+        }
+        commandNumber = in.getLong();
+        output.restoreEventNumber(in.getLong());
+        collarSet = in.getBoolean();
+        collarProtection = in.getInt();
+        collarWidthBps = in.getInt();
+        collarReference = in.getInt();
+        marks.read(in);
+        tapped.clear();
+        int sources = in.getInt();
+        for (int i = 0; i < sources; i++) {
+            int id = in.getInt();
+            tapped.put(id, new long[] {in.getLong()});
+        }
+        arrivals.clear();
+        int targets = in.getInt();
+        for (int i = 0; i < targets; i++) {
+            int id = in.getInt();
+            Arrival arrival = new Arrival(in.getLong(), 0);
+            arrival.loaded = in.getBoolean();
+            arrival.lastApplied = in.getLong();
+            arrival.filled = in.getInt();
+            arrival.copy = new byte[in.getInt()];
+            in.getBytes(arrival.copy);
+            arrivals.put(id, arrival);
+        }
+        int[] retired = new int[in.getInt()];
+        for (int i = 0; i < retired.length; i++) {
+            retired[i] = in.getInt();
+        }
+        int[] shadows = new int[in.getInt()];
+        for (int i = 0; i < shadows.length; i++) {
+            shadows[i] = in.getInt();
+        }
+        int venueOffset = in.position();
+        byte[] venueBytes = new byte[bytes.length - venueOffset];
+        System.arraycopy(bytes, venueOffset, venueBytes, 0, venueBytes.length);
+        long restored = VenueSnapshots.restore(venueBytes, built.instruments(), built.admin());
+        if (restored != commandNumber) {
+            throw new IllegalStateException("Snapshot venue at command " + restored + ", service at " + commandNumber);
+        }
+        built.instruments().restoreMigrationState(retired, shadows);
+        applyCollar(built.instruments());
+        LOG.info("Restored snapshot at command {} ({} bytes)", commandNumber, bytes.length);
+    }
+
+    private static void offerFully(final ExclusivePublication publication, final DirectBuffer buffer,
+            final int offset, final int length) {
+        long deadline = System.nanoTime() + OFFER_TIMEOUT_NANOS;
+        while (true) {
+            long result = publication.offer(buffer, offset, length);
+            if (result > 0) {
+                return;
+            }
+            if (result == Publication.CLOSED || result == Publication.MAX_POSITION_EXCEEDED
+                    || System.nanoTime() - deadline > 0) {
+                throw new IllegalStateException("Snapshot publication refused: " + result);
+            }
+            Thread.onSpinWait();
+        }
+    }
+
+    @Override
+    public void onRoleChange(final Cluster.Role newRole) {
+        role = newRole;
+        output.leader(newRole == Cluster.Role.LEADER);
+        recordRole(newRole);
+        LOG.info("Matching service role: {}", newRole);
+    }
+
+    /// Writes this member's role to `role`, beside its cluster directory, for the orchestrator and
+    /// operators: the cluster, not the orchestrator, chooses the leader (ADR 041), which they observe.
+    /// Only on a role change, so off the per-command path.
+    private void recordRole(final Cluster.Role newRole) {
+        Cluster current = cluster;
+        if (current == null) {
+            return;
+        }
+        Path file = roleFile(current.context().clusterDir());
+        try {
+            Path temporary = file.resolveSibling("role.tmp");
+            Files.writeString(temporary, newRole.name());
+            Files.move(temporary, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        } catch (IOException e) {
+            LOG.warn("Could not record the role {} in {}: {}", newRole, file, e.toString());
+        }
+    }
+
+    /// Where a member records its role: `role`, beside its cluster directory.
+    ///
+    /// @param clusterDir the member's cluster directory
+    /// @return the file
+    public static Path roleFile(final File clusterDir) {
+        File parent = clusterDir.getAbsoluteFile().getParentFile();
+        return (parent != null ? parent : clusterDir).toPath().resolve("role");
+    }
+
+    @Override
+    public void onTerminate(final Cluster clusterArg) {
+        ExclusivePublication publication = outputPublication;
+        if (publication != null) {
+            publication.close();
+        }
+    }
+
+    /// The CRC of this member's state at the last [#DIGEST] request.
+    ///
+    /// @return the digest, 0 before any
+    public long stateDigest() {
+        return stateDigest;
+    }
+
+    /// The CRC of the venue's canonical snapshot (clock-derived values as 0) at the last [#DIGEST]
+    /// request: comparable with a venue that applied the same commands outside the cluster.
+    ///
+    /// @return the digest, 0 before any
+    public long canonicalDigest() {
+        return canonicalDigest;
+    }
+
+    /// The log position of the last message applied: the bytes of log so far.
+    ///
+    /// @return the position
+    public long logPosition() {
+        return logPosition;
+    }
+
+    /// The command number of the last [#DIGEST] request.
+    ///
+    /// @return the command number
+    public long digestCommandNumber() {
+        return digestCommandNumber;
+    }
+
+    /// This member's role, as the service last saw it.
+    ///
+    /// @return the role
+    public Cluster.Role role() {
+        return role;
+    }
+
+    /// The command number of the last command applied.
+    ///
+    /// @return the command number; read from another thread it may be a moment old
+    public long commandNumber() {
+        return commandNumber;
+    }
+
+    /// The service thread's id, for allocation measurement.
+    ///
+    /// @return the id, -1 before start
+    public long serviceThreadId() {
+        return serviceThreadId;
+    }
+
+    /// The number of the last event of the output stream.
+    ///
+    /// @return the event number; read from another thread it may be a moment old
+    public long eventNumber() {
+        return output.eventNumber();
+    }
+
+    /// How many output offers the leader gave up on since start.
+    ///
+    /// @return the count
+    public long outputOfferFailures() {
+        return output.offerFailures();
+    }
+
+    /// Target: an instrument arriving from another shard.
+    private static final class Arrival {
+        private final long copiedAt;
+        private byte[] copy;
+        private int filled;
+        private boolean loaded;
+        private long lastApplied;
+
+        Arrival(final long copiedAtArg, final int total) {
+            this.copiedAt = copiedAtArg;
+            this.copy = new byte[total];
+        }
+    }
+
+    private MatchingVenue venue() {
+        MatchingVenue current = venue;
+        if (current == null) {
+            throw new IllegalStateException("Matching service not started");
+        }
+        return current;
+    }
+}

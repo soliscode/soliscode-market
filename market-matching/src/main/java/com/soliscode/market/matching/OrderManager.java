@@ -352,7 +352,7 @@ public final class OrderManager {
                      .firmId(command.firmId())
                      .sessionId(command.sessionId())
                      .state(StopEntry.RESTING)
-                     .entryNanos(System.nanoTime())
+                     .entryNanos(engine.clock().nanos())
                      .displayQty(command.displayQuantity())
                      .minQty(command.minQuantity());
             stopList.add(stopEntry);
@@ -843,10 +843,11 @@ public final class OrderManager {
     /// @param fillQty the quantity filled
     /// @param book the side of the book the order rests on
     /// @param entryPool the pool a fully filled entry returns to
+    /// @param nowNanos the time an iceberg refill re-enters the book at (ADR 041, [MatchingClock])
     /// @return the order's open quantity after the fill; [#lastAuctionFillCumQty] gives its
     ///         cumulative quantity
     long applyAuctionFill(final long orderId, final long fillQty, final OrderBook book,
-            final OrderEntryPool entryPool) {
+            final OrderEntryPool entryPool, final long nowNanos) {
         OrderState state = orderStates.get(orderId);
         OrderEntry entry = book.findById(orderId);
         long resting = 0L;
@@ -860,7 +861,7 @@ public final class OrderManager {
                     resting = Math.min(state.displayQty(), state.hiddenQty());
                     state.hiddenQty(state.hiddenQty() - resting);
                     entry.quantity(resting);
-                    entry.entryNanos(System.nanoTime());
+                    entry.entryNanos(nowNanos);
                     book.insert(entry);
                 } else if (state != null) {
                     entryPool.release(entry);

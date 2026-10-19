@@ -23,6 +23,9 @@ import org.jspecify.annotations.Nullable;
 /// @param observability observability endpoints
 /// @param eventFeed the `event-feed` role's artefact and Kafka settings (T-0197); required when a
 ///   host declares [RoleSpec#EVENT_FEED], otherwise `null`
+/// @param matchingShards ADR 041 (T-0092): how many shards the matching layer has, each its own
+///   matching cluster with a member on every [RoleSpec#MATCHING_MEMBER] host (one process per host
+///   is a member of every shard); 1 when absent
 public record DeploymentManifest(
     int version,
     TopologyKind topology,
@@ -31,7 +34,8 @@ public record DeploymentManifest(
     List<HostSpec> hosts,
     SecretsSpec secrets,
     ObservabilitySpec observability,
-    @Nullable EventFeedSpec eventFeed
+    @Nullable EventFeedSpec eventFeed,
+    Integer matchingShards
 ) {
     /// Validates the manifest's required fields and value constraints.
     public DeploymentManifest {
@@ -57,6 +61,28 @@ public record DeploymentManifest(
             throw new IllegalArgumentException("Manifest.observability is required");
         }
         hosts = List.copyOf(hosts);
+        // Absent from a manifest written before ADR 041's shards (JSON null): one shard.
+        if (matchingShards == null || matchingShards <= 0) {
+            matchingShards = 1;
+        }
+    }
+
+    /// A manifest with one matching shard.
+    ///
+    /// @param versionArg monotonic version of the manifest schema
+    /// @param topologyArg canonical topology kind
+    /// @param regionArg region identifier
+    /// @param artifactArg deployable artefact + config overlay
+    /// @param hostsArg host inventory and per-host role assignments
+    /// @param secretsArg where to find runtime secrets
+    /// @param observabilityArg observability endpoints
+    /// @param eventFeedArg the `event-feed` role's settings, or `null`
+    public DeploymentManifest(final int versionArg, final TopologyKind topologyArg, final String regionArg,
+                              final ArtifactSpec artifactArg, final List<HostSpec> hostsArg,
+                              final SecretsSpec secretsArg, final ObservabilitySpec observabilityArg,
+                              final @Nullable EventFeedSpec eventFeedArg) {
+        this(versionArg, topologyArg, regionArg, artifactArg, hostsArg, secretsArg, observabilityArg, eventFeedArg,
+            1);
     }
 
     /// A manifest without an `event-feed` role.
@@ -71,6 +97,6 @@ public record DeploymentManifest(
     public DeploymentManifest(final int versionArg, final TopologyKind topologyArg, final String regionArg,
                               final ArtifactSpec artifactArg, final List<HostSpec> hostsArg,
                               final SecretsSpec secretsArg, final ObservabilitySpec observabilityArg) {
-        this(versionArg, topologyArg, regionArg, artifactArg, hostsArg, secretsArg, observabilityArg, null);
+        this(versionArg, topologyArg, regionArg, artifactArg, hostsArg, secretsArg, observabilityArg, null, 1);
     }
 }

@@ -144,6 +144,22 @@ public final class OrderIdAllocator {
         }
     }
 
+    /// ADR 041 (T-0092): raises the counter to at least `floor`, so that the next allocation is
+    /// above it. A session process that replaces another on a different host (a cold spare) does
+    /// not share its watermark file; raising each process's counter to a floor derived from its
+    /// producer epoch, which a replacement always has newer, keeps their counters apart.
+    ///
+    /// @param floor the lowest counter the next allocation may return, less one
+    public synchronized void raiseFloor(final long floor) {
+        long raised = counter.updateAndGet(current -> Math.max(current, floor));
+        if (raised + 1L >= forwardBound) {
+            // One persist that jumps the bound past the floor, not one per forward buffer.
+            long newBound = raised + 1L + forwardBuffer;
+            persistToDisk(newBound);
+            forwardBound = newBound;
+        }
+    }
+
     private synchronized void extendForwardBound() {
         // Re-check under the monitor; another thread may have already
         // advanced the bound.

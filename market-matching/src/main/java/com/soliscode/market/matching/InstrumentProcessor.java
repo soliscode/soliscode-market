@@ -660,11 +660,11 @@ public final class InstrumentProcessor implements Runnable {
         matchingEngine.setTradePrintListener(
                 (tradeId, price, qty, aggressorIsBuy) ->
                         matchingEventListener.onTrade(instrumentId, tradeId,
-                                price, qty, aggressorIsBuy, System.nanoTime()));
+                                price, qty, aggressorIsBuy, matchingEngine.clock().nanos()));
         this.stateStore.setTransitionListener(
                 (newState) -> matchingEventListener.onSecurityState(
                         instrumentId, newState, /*reasonCode=*/0,
-                        System.nanoTime()));
+                        matchingEngine.clock().nanos()));
     }
 
     /// Called by `LeaseHolder` when lease is acquired.
@@ -927,7 +927,7 @@ public final class InstrumentProcessor implements Runnable {
         // 4. Pre-order state guard
         if (commandType == CommandType.NEW_ORDER.wireValue()) {
             // F-035 Rule FRZ-1 — new-order freeze gate (allocation-free).
-            if (stateStore.isNewOrderFrozen(System.nanoTime())) {
+            if (stateStore.isNewOrderFrozen(matchingEngine.clock().nanos())) {
                 emitRejectedEvent(command);
                 lastAppliedSeqNo = seqNo;
                 return;
@@ -969,7 +969,7 @@ public final class InstrumentProcessor implements Runnable {
 
         // F-035 Rule FRZ-2 — cancel freeze gate + queued-cancel short-circuit.
         if (commandType == CommandType.CANCEL.wireValue()) {
-            RefusalReason cancelRefusal = stateStore.cancelRefusal(System.nanoTime());
+            RefusalReason cancelRefusal = stateStore.cancelRefusal(matchingEngine.clock().nanos());
             if (cancelRefusal != RefusalReason.NONE) {
                 // T-0219: a refusal, not a rejected order: the order stays as it is.
                 emitRefusedEvent(command, cancelRefusal);
@@ -985,7 +985,7 @@ public final class InstrumentProcessor implements Runnable {
         // T-0219 — cancel/replace state gate (venue-wide setting): refuse a replace wherever a
         // new order is refused, before anything in the book changes.
         if (commandType == CommandType.CANCEL_REPLACE.wireValue()) {
-            RefusalReason replaceRefusal = stateStore.cancelReplaceRefusal(System.nanoTime());
+            RefusalReason replaceRefusal = stateStore.cancelReplaceRefusal(matchingEngine.clock().nanos());
             if (replaceRefusal == RefusalReason.NONE && stateStore.isCancelReplaceGated()
                     && !matchingEngine.isMatchingEnabled()
                     && command.orderType() != OrderType.LIMIT.wireValue()) {
@@ -1150,7 +1150,7 @@ public final class InstrumentProcessor implements Runnable {
         if (cbMonitor != null && sweepHigh > 0
                 && stateStore.getState() == TradingState.CONTINUOUS) {
             cbMonitor.checkFill(matchingEngine.lastTradePx(),
-                    matchingEngine.lastTradePx(), System.nanoTime());
+                    matchingEngine.lastTradePx(), matchingEngine.clock().nanos());
         }
 
         // 9. Emit BookChanged if book changed
@@ -1448,7 +1448,7 @@ public final class InstrumentProcessor implements Runnable {
                 .orderId(instrumentId & 0xFFFF_FFFFL)
                 .execType(source)
                 .fillPrice(price)
-                .executionTimestampNs(System.nanoTime())
+                .executionTimestampNs(matchingEngine.clock().nanos())
                 .clOrdId("");
         appendToEventLogOnly(venueEvent);
     }
@@ -1473,7 +1473,7 @@ public final class InstrumentProcessor implements Runnable {
                 .execType(scopeWire)
                 .fillPrice(blocked ? 1L : 0L)
                 .leavesQuantity(seqNo)
-                .executionTimestampNs(System.nanoTime())
+                .executionTimestampNs(matchingEngine.clock().nanos())
                 .clOrdId("");
         appendToEventLogOnly(venueEvent);
     }
@@ -1502,7 +1502,7 @@ public final class InstrumentProcessor implements Runnable {
     ///   - `execType` = `TradingState` ordinal
     ///   - `fillPrice` = `AuctionSubPhase` ordinal
     ///   - `fillQuantity` = `auctionUncrossDeadlineNanos`
-    ///   - `executionTimestampNs` = `System.nanoTime()` transition moment
+    ///   - `executionTimestampNs` = the transition moment, from the [MatchingClock]
     ///
     /// Allocation discipline: reuses pre-allocated `phaseChangeEvent`.
     /// T-0250 — announces the state the instrument stays in after a held or refused transition
@@ -1525,7 +1525,7 @@ public final class InstrumentProcessor implements Runnable {
                 .cumulativeQuantity(flags)
                 .eventSeqNo(0)
                 .receiptTimestampNs(0)
-                .executionTimestampNs(System.nanoTime())
+                .executionTimestampNs(matchingEngine.clock().nanos())
                 .clOrdId("");
         routeEvent(phaseChangeEvent);
     }

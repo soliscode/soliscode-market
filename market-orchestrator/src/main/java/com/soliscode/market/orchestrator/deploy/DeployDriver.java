@@ -1,8 +1,10 @@
 package com.soliscode.market.orchestrator.deploy;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import org.slf4j.Logger;
@@ -40,6 +42,14 @@ import com.soliscode.market.orchestrator.manifest.RoleSpec;
 /// deploys can run in parallel; the underlying CAS-on-modRevision
 /// prevents two coordinators racing the same step.
 public final class DeployDriver {
+
+    /// The order the steps of a deploy advance in: by process id, except that the matching cluster's
+    /// members go first (ADR 041), since a session-side process connects to the cluster at start
+    /// and needs a leader, which needs a majority of the members.
+    private static final String MATCHING_MEMBER = "matching-member";
+    private static final Comparator<DeployStepRecord> DEPLOY_ORDER = Comparator
+        .comparing((DeployStepRecord step) -> !step.processId().endsWith(":" + MATCHING_MEMBER))
+        .thenComparing(DeployStepRecord::processId);
 
     private static final Logger log = LoggerFactory.getLogger(DeployDriver.class);
 
@@ -79,8 +89,19 @@ public final class DeployDriver {
     /// @param operator the operator initiating the deploy
     /// @return a handle to the started deploy
     public DeployHandle startDeploy(final DeploymentManifest manifest, final String operator) {
+        return startDeploy(manifest, operator, Set.of());
+    }
+
+    /// T-0092 — starts a deploy of some roles only (a rolling deploy of the matching role).
+    ///
+    /// @param manifest the manifest to deploy
+    /// @param operator the operator initiating the deploy
+    /// @param roles the roles to deploy; empty for every supervised role
+    /// @return a handle to the started deploy
+    public DeployHandle startDeploy(final DeploymentManifest manifest, final String operator,
+                                    final Set<RoleSpec> roles) {
         String deployId = nextDeployId();
-        DeployPlan plan = planFor(deployId, manifest);
+        DeployPlan plan = planFor(deployId, manifest, roles);
         for (String processId : plan.processIds()) {
             DeployStepRecord initial = DeployStepRecord.initial(deployId, processId);
             stateStore.compareAndWrite(initial, 0);
@@ -101,7 +122,7 @@ public final class DeployDriver {
         if (steps.isEmpty()) {
             throw new IllegalArgumentException("no deploy with id " + deployId);
         }
-        steps.sort((a, b) -> a.processId().compareTo(b.processId()));
+        steps.sort(DEPLOY_ORDER);
 
         // Find the first non-terminal step
         Optional<DeployStepRecord> nextStep = steps.stream()
@@ -128,7 +149,12 @@ public final class DeployDriver {
 
         // Execute the action and CAS the next state
         try {
-            executeAction(action, current);
+            Optional<String> waiting = executeAction(action, current);
+            if (waiting.isPresent()) {
+                // T-0092: the step is not done yet (a process still starting); the next advance
+                // looks again. Nothing changes.
+                return buildStatus(deployId, steps, waiting.get(), null);
+            }
             DeployState next = stateMachine.successorOnSuccess(current.state());
             if (next != null) {
                 DeployStepRecord advanced = current.withState(next);
@@ -220,7 +246,12 @@ public final class DeployDriver {
 
     // ---- internals ----
 
-    private void executeAction(final DeployStateMachine.StepAction action,
+    /// Runs a step's action.
+    ///
+    /// @return why the step must wait (it is not done yet, and the next advance looks again), or
+    ///     empty if it is done
+    /// @throws AgentClient.AgentCallException if it failed
+    private Optional<String> executeAction(final DeployStateMachine.StepAction action,
                                  final DeployStepRecord current) {
         ProcessRef ref = hostResolver.resolve(current.processId());
         switch (action) {
@@ -235,30 +266,45 @@ public final class DeployDriver {
             case AWAIT_HEALTH_UP -> {
                 // Probe the agent's view of the process; if the agent
                 // reports it healthy, the state advances. Otherwise the
-                // next tick re-evaluates.
+                // next tick re-evaluates (T-0092: it used to fail the step,
+                // and roll the deploy back, on a process still starting).
+                // A process the agent has given up restarting fails it.
                 Optional<AgentClient.ProcessStatusResult> st =
                     agent.processStatus(ref.hostId(), ref.role());
+                if (st.isPresent() && st.get().circuitBreakerOpen()) {
+                    throw new AgentClient.AgentCallException("process " + ref.role() + " on host "
+                        + ref.hostId() + " keeps exiting (last exit code " + st.get().lastExitCode()
+                        + "); the agent stopped restarting it");
+                }
                 if (st.isEmpty() || !st.get().running()) {
-                    throw new AgentClient.AgentCallException(
-                        "process not running yet on host " + ref.hostId());
+                    return Optional.of("awaiting " + ref.role() + " on host " + ref.hostId());
                 }
             }
             case AWAIT_ROLE_READY -> {
-                // v1 default: pass-through. Phase 4 wires in matching's
-                // replication-lag check.
+                // T-0092: a process that declares a readiness file is ready once it has written it
+                // (a matching cluster member: once it has joined the cluster and caught up, so that
+                // a rolling deploy never stops a second member while the first is still catching
+                // up). Every other process is ready once it runs.
+                Optional<AgentClient.ProcessStatusResult> st =
+                    agent.processStatus(ref.hostId(), ref.role());
+                if ((st.isEmpty() || !st.get().ready()) && mustAwaitReadiness(current)) {
+                    return Optional.of("awaiting readiness of " + ref.role() + " on host " + ref.hostId());
+                }
             }
             case WRITE_ADVANCED -> {
                 // No external action; state transition only.
             }
             case NONE -> { /* terminal */ }
         }
+        return Optional.empty();
     }
 
-    private DeployPlan planFor(final String deployId, final DeploymentManifest manifest) {
+    private DeployPlan planFor(final String deployId, final DeploymentManifest manifest,
+                               final Set<RoleSpec> roles) {
         List<String> processIds = new ArrayList<>();
         for (HostSpec host : manifest.hosts()) {
             for (RoleSpec role : host.roles()) {
-                if (isSupervisedRole(role)) {
+                if (isSupervisedRole(role) && (roles.isEmpty() || roles.contains(role))) {
                     processIds.add(host.id() + ":" + role.wire());
                 }
             }
@@ -269,9 +315,36 @@ public final class DeployDriver {
     private static boolean isSupervisedRole(final RoleSpec role) {
         // Etcd + the orchestrator's own agent are deployed outside the
         // rolling-deploy state machine (operator restarts those manually
-        // because the orchestrator depends on them).
+        // because the orchestrator depends on them). T-0092: so is the
+        // coordinator, which runs the deploy; it used to be launched as a
+        // venue process with the coordinator's role as its profile.
         return role != RoleSpec.ETCD
-            && role != RoleSpec.ORCHESTRATOR_AGENT;
+            && role != RoleSpec.ORCHESTRATOR_AGENT
+            && role != RoleSpec.ORCHESTRATOR_COORDINATOR_ACTIVE
+            && role != RoleSpec.ORCHESTRATOR_COORDINATOR_STANDBY;
+    }
+
+    /// ADR 041: a matching cluster member is ready once it has joined the cluster, which needs a
+    /// majority of the members running. While the cluster forms (no other member of this deploy is
+    /// ready), a member cannot join yet, so its step does not wait; once one is ready, there is a
+    /// cluster to join, and the step waits for it (a rolling restart: the next member is stopped
+    /// only after this one has caught up). Every other process waits for its readiness.
+    private boolean mustAwaitReadiness(final DeployStepRecord step) {
+        if (!step.processId().endsWith(":" + MATCHING_MEMBER)) {
+            return true;
+        }
+        List<DeployStepRecord> peers = stateStore.readAll(step.deployId()).stream()
+            .filter(other -> other.processId().endsWith(":" + MATCHING_MEMBER))
+            .filter(other -> !other.processId().equals(step.processId()))
+            .toList();
+        if (peers.isEmpty()) {
+            return true; // a member deployed alone joins a running cluster
+        }
+        return peers.stream().anyMatch(peer -> {
+            String[] parts = peer.processId().split(":", 2);
+            return agent.processStatus(parts[0], parts[1]).map(AgentClient.ProcessStatusResult::ready)
+                .orElse(false);
+        });
     }
 
     private DeployStatus buildStatus(final String deployId, final List<DeployStepRecord> steps) {
@@ -286,7 +359,7 @@ public final class DeployDriver {
             return new DeployStatus(deployId, DeployStatus.Overall.PLANNED,
                 null, steps, blockedReason, errorMessage);
         }
-        steps.sort((a, b) -> a.processId().compareTo(b.processId()));
+        steps.sort(DEPLOY_ORDER);
         boolean anyAborted = steps.stream().anyMatch(s -> s.state() == DeployState.ABORTED);
         boolean anyFailed = steps.stream().anyMatch(s ->
             s.state() == DeployState.STARTUP_FAILED || s.state() == DeployState.ROLLED_BACK);

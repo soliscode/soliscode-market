@@ -1,0 +1,85 @@
+package com.soliscode.market.session;
+
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
+
+import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/// T-0092 (Feature 036 §7.2) — the cold-spare session binds its FIX acceptor when, and only when,
+/// the active binding names its host.
+@Tag("unit")
+class SessionColdSpareControllerTest {
+
+    private final FakeSource source = new FakeSource();
+    private final AtomicInteger binds = new AtomicInteger();
+    private final SessionColdSpareController controller =
+            new SessionColdSpareController("host-2", source, binds::incrementAndGet);
+
+    @Test
+    void itStaysUnbound_whileAnotherHostIsActive_orNoneIs() {
+        controller.start();
+
+        source.deliver(null);
+        source.deliver("host-1");
+
+        assertThat(binds).hasValue(0);
+        assertThat(controller.isBound()).isFalse();
+        assertThat(controller.activeHost()).isEqualTo("host-1");
+    }
+
+    @Test
+    void itBinds_whenItsHostIsNamed_once_evenIfTheBindingFlaps() {
+        controller.start();
+
+        source.deliver("host-2");
+        source.deliver("host-1");
+        source.deliver("host-2");
+
+        assertThat(binds).hasValue(1);
+        assertThat(controller.isBound()).isTrue();
+    }
+
+    @Test
+    void itBinds_atStart_ifItsHostIsAlreadyNamed() {
+        source.current = "host-2";
+
+        controller.start();
+
+        assertThat(binds).hasValue(1);
+    }
+
+    @Test
+    void closing_stopsTheWatch() {
+        controller.start();
+        controller.close();
+
+        assertThat(source.closed).isTrue();
+    }
+
+    private static final class FakeSource implements SessionBindingSource {
+        private @Nullable Consumer<@Nullable String> listener;
+        private @Nullable String current;
+        private boolean closed;
+
+        @Override
+        public void watch(final Consumer<@Nullable String> listenerArg) {
+            listener = listenerArg;
+            listenerArg.accept(current);
+        }
+
+        void deliver(final @Nullable String activeHostId) {
+            Consumer<@Nullable String> l = listener;
+            assertThat(l).isNotNull();
+            l.accept(activeHostId);
+        }
+
+        @Override
+        public void close() {
+            closed = true;
+        }
+    }
+}

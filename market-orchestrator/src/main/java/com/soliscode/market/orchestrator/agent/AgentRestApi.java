@@ -110,6 +110,7 @@ public final class AgentRestApi {
         return ResponseEntity.ok(Map.of(
             "role", role,
             "running", s.isRunning(),
+            "ready", s.isReady(),
             "pid", s.pid(),
             "startedAtNs", s.startedAtNs(),
             "lastExitCode", s.lastExitCode().orElse(-1),

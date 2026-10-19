@@ -30,6 +30,10 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 /// @param agentBaseUrlPattern URL template for reaching a host agent, with `{address}` placeholder
 /// @param handoffPhaseTimeout maximum time to wait for a leadership/role handoff phase
 /// @param transportRoot filesystem root for the in-process transport artifacts
+/// @param agentBaseUrls a host's agent URL by host id, overriding `agentBaseUrlPattern` for that
+///     host (T-0092: several simulated hosts on one machine, whose agents listen on different ports)
+/// @param aeronBasePort first UDP port of the Aeron channels of a Topology C+ deployment (T-0092; see
+///     `ManifestHostResolver`); default 40000
 @ConfigurationProperties(prefix = "market.orchestrator.coordinator")
 public record CoordinatorProperties(
     String coordinatorId,
@@ -52,7 +56,9 @@ public record CoordinatorProperties(
     String agentBearerToken,
     String agentBaseUrlPattern,
     Duration handoffPhaseTimeout,
-    String transportRoot
+    String transportRoot,
+    java.util.Map<String, String> agentBaseUrls,
+    int aeronBasePort
 ) {
     /// Validates required fields and applies defaults for unset optional values.
     public CoordinatorProperties {
@@ -115,6 +121,10 @@ public record CoordinatorProperties(
         }
         if (transportRoot == null || transportRoot.isBlank()) {
             transportRoot = "/tmp/market-orchestrator-transport";
+        }
+        agentBaseUrls = agentBaseUrls == null ? java.util.Map.of() : java.util.Map.copyOf(agentBaseUrls);
+        if (aeronBasePort <= 0) {
+            aeronBasePort = ManifestHostResolver.DEFAULT_AERON_BASE_PORT;
         }
     }
 }

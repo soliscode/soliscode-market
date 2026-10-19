@@ -1,0 +1,199 @@
+package com.soliscode.market.cluster;
+
+import java.lang.management.ManagementFactory;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+
+import com.soliscode.market.api.CommandType;
+import com.soliscode.market.api.ExecType;
+import com.soliscode.market.api.MatchingEvent;
+import com.soliscode.market.api.OrderType;
+import com.soliscode.market.matching.FillIdAllocator;
+import com.soliscode.market.transport.inprocess.MutableMatchingCommand;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/// ADR 041 (T-0092) — an instrument moves between two shards, each its own matching cluster, while
+/// it trades: bids rest on the source, more arrive while the target catches up, and after the
+/// cut-over asks sent to the target fill against every one of them. No order is lost or
+/// acknowledged twice, no fill id repeats, the target's fills carry its shard id, and the members of
+/// each shard agree on their state.
+@Tag("cluster-spike")
+class MatchingClusterMigrationTest {
+
+    private static final Duration TIMEOUT = Duration.ofSeconds(120);
+    private static final int MOVING = 1;
+    private static final int STAYING = 2;
+    private static final int OTHER = 3;
+    private static final int BEFORE = 100;
+    private static final int DURING = 100;
+    private static final int RESEND_MS = 2_000;
+    /// Orders measured for allocation while the instrument is tapped.
+    private static final int MEASURED = 100;
+    /// Orders that warm the tapped and applied paths first (C2 compiles them, and escape analysis
+    /// removes the interpreter's allocations, after a few thousand).
+    private static final int WARM_UP = 4_000;
+    /// Orders per instrument the venues hold: the warm-up's bids rest.
+    private static final int CAPACITY = 1 << 14;
+
+    private final List<MutableMatchingCommand> sent = new ArrayList<>();
+    private final Map<Long, Integer> newAcks = new HashMap<>();
+    /// Fill events by fill id: both sides of a trade carry its id.
+    private final Map<Long, Integer> fills = new HashMap<>();
+    private long nextOrderId = 1;
+
+    @Test
+    void anInstrumentMovesToAnotherShard_whileItTrades() {
+        try (SpikeCluster source = new SpikeCluster(SpikeCluster.workDir("migration-source"), 3,
+                new SpikeVenue(new int[] {MOVING, STAYING}, CAPACITY, 0), "backoff", 2_000, 1 << 14);
+             SpikeCluster target = new SpikeCluster(SpikeCluster.workDir("migration-target"), 3,
+                new SpikeVenue(new int[] {OTHER}, CAPACITY, 1), "backoff", 2_000, 1 << 14)) {
+            source.awaitLeader(TIMEOUT);
+            target.awaitLeader(TIMEOUT);
+            try (ShardedClusterTransport venue = new ShardedClusterTransport(
+                    new ClusterSessionTransport[] {connect(source), connect(target)}, new int[] {0, 0, 0, 1})) {
+                migrate(source, target, venue);
+            }
+        }
+    }
+
+    private void migrate(final SpikeCluster source, final SpikeCluster target, final ShardedClusterTransport venue) {
+        ShardMigrationAgent agent = new ShardMigrationAgent(venue);
+        Runnable work = () -> drainEvents(venue);
+
+        // Bids rest on the source.
+        for (int i = 0; i < BEFORE; i++) {
+            send(venue, order(MOVING, 0, 100));
+            send(venue, order(STAYING, 0, 100));
+        }
+        SpikeCluster.await(() -> newAcks.size() == sent.size(), TIMEOUT, work, "the first bids");
+
+        // The move starts; more bids arrive while the target catches up.
+        agent.begin(MOVING, 1);
+        for (int i = 0; i < DURING; i++) {
+            send(venue, order(MOVING, 0, 99));
+            work.run();
+        }
+        SpikeCluster.await(() -> progress(agent).state() == ShardMigrationAgent.State.CATCHING_UP
+                && progress(agent).lag() == 0 && progress(agent).applied() >= progress(agent).head(), TIMEOUT,
+                work, "the target to catch up");
+        assertAllocationFree(source, target, venue, agent, work);
+
+        // The cut-over, with orders sent while it happens.
+        agent.cutOver(MOVING);
+        for (int i = 0; i < 10; i++) {
+            send(venue, order(MOVING, 1, 100));
+        }
+        SpikeCluster.await(() -> progress(agent).state() == ShardMigrationAgent.State.ACTIVE
+                && venue.shardOf(MOVING) == 1, TIMEOUT, work, "the target to take the instrument");
+
+        // Asks on the target fill against every bid placed on the source.
+        for (int i = 10; i < BEFORE; i++) {
+            send(venue, order(MOVING, 1, 100));
+        }
+        for (int i = 0; i < DURING; i++) {
+            send(venue, order(MOVING, 1, 99));
+        }
+        int trades = BEFORE + DURING; // each bid placed on the source fills against one ask
+        SpikeCluster.await(() -> newAcks.size() == sent.size() && fills.size() >= trades, TIMEOUT,
+                work, "every order acknowledged and the moved book filled");
+
+        assertThat(newAcks.values()).as("every order acknowledged once").containsOnly(1);
+        assertThat(newAcks).hasSameSizeAs(sent);
+        assertThat(fills).as("one trade per bid placed on the source").hasSize(trades);
+        assertThat(fills.values()).as("a fill id on both sides of its trade, and nowhere else").containsOnly(2);
+        assertThat(fills.keySet()).as("the moved book's fills are the target's")
+                .allMatch(id -> FillIdAllocator.shardOf(id) == 1);
+        agreeOnState(source, work);
+        agreeOnState(target, work);
+    }
+
+    /// T-0092 criterion 1: the hot path stays allocation-free while an instrument moves. Once warm,
+    /// a run of orders for it, tapped on the source and applied on the target, allocates nothing on
+    /// either shard leader's service thread.
+    private void assertAllocationFree(final SpikeCluster source, final SpikeCluster target,
+            final ShardedClusterTransport venue, final ShardMigrationAgent agent, final Runnable work) {
+        com.sun.management.ThreadMXBean threads =
+                (com.sun.management.ThreadMXBean) ManagementFactory.getThreadMXBean();
+        for (int i = 0; i < WARM_UP; i++) {
+            send(venue, order(MOVING, 0, 50 + i % 40)); // bids below every ask: they rest
+            work.run();
+        }
+        SpikeCluster.await(() -> newAcks.size() == sent.size() && progress(agent).lag() == 0, TIMEOUT, work,
+                "the warm-up, tapped and applied");
+        long sourceThread = source.service(source.awaitLeader(TIMEOUT)).serviceThreadId();
+        long targetThread = target.service(target.awaitLeader(TIMEOUT)).serviceThreadId();
+        long sourceBefore = threads.getThreadAllocatedBytes(sourceThread);
+        long targetBefore = threads.getThreadAllocatedBytes(targetThread);
+        for (int i = 0; i < MEASURED; i++) {
+            // At the warmed levels: a new level's queue grows as it fills, which is the book's own
+            // allocation, not the move's.
+            send(venue, order(MOVING, 0, 50 + i % 40));
+            work.run();
+        }
+        SpikeCluster.await(() -> newAcks.size() == sent.size() && progress(agent).lag() == 0
+                && progress(agent).applied() >= progress(agent).head(), TIMEOUT, work,
+                "the measured orders, tapped and applied");
+        assertThat(threads.getThreadAllocatedBytes(sourceThread) - sourceBefore)
+                .as("bytes allocated by the source's service thread while tapping").isZero();
+        assertThat(threads.getThreadAllocatedBytes(targetThread) - targetBefore)
+                .as("bytes allocated by the target's service thread while applying").isZero();
+    }
+
+    private static ClusterSessionTransport connect(final SpikeCluster cluster) {
+        return ClusterSessionTransport.connect(cluster.clientAeron(), cluster.clientAeronDirectory(),
+                cluster.ingressEndpoints(), "aeron:udp?endpoint=127.0.0.1:0", cluster.outputChannel(),
+                ClusterProtocol.OUTPUT_STREAM_ID, 1, 1, Duration.ofMillis(RESEND_MS).toNanos());
+    }
+
+    private static ShardMigrationAgent.Progress progress(final ShardMigrationAgent agent) {
+        return agent.progress(MOVING).orElseThrow();
+    }
+
+    private void send(final ShardedClusterTransport venue, final MutableMatchingCommand command) {
+        sent.add(command);
+        assertThat(venue.send(command)).isTrue();
+    }
+
+    private void drainEvents(final ShardedClusterTransport venue) {
+        MatchingEvent event;
+        while ((event = venue.poll()) != null) {
+            if (event.execType() == ExecType.NEW.wireValue()) {
+                newAcks.merge(event.orderId(), 1, Integer::sum);
+            }
+            if ((event.execType() == ExecType.FILL.wireValue() || event.execType() == ExecType.PARTIAL_FILL.wireValue())
+                    && event.fillId() != 0) {
+                fills.merge(event.fillId(), 1, Integer::sum);
+            }
+        }
+    }
+
+    private MutableMatchingCommand order(final int instrumentId, final int side, final long price) {
+        long orderId = nextOrderId++;
+        return new MutableMatchingCommand().commandType(CommandType.NEW_ORDER.wireValue()).sessionId(1)
+                .instrumentId(instrumentId).orderId(orderId).side(side).orderType(OrderType.LIMIT.wireValue())
+                .price(price).quantity(10).accountId(1 + side).firmId(1).clOrdId("");
+    }
+
+    /// Every member of a shard has the same state.
+    private static void agreeOnState(final SpikeCluster cluster, final Runnable work) {
+        int leader = cluster.awaitLeader(TIMEOUT);
+        ClusterCommandClient digests = cluster.client(9, 1, (request, outcome, command) -> { });
+        assertThat(digests.requestDigest()).isTrue();
+        long commands = cluster.service(leader).commandNumber();
+        SpikeCluster.await(() -> cluster.running().stream()
+                .allMatch(i -> cluster.service(i).digestCommandNumber() == commands), TIMEOUT,
+                () -> {
+                    digests.poll();
+                    work.run();
+                }, "digests");
+        assertThat(cluster.running().stream().map(i -> cluster.service(i).stateDigest()).distinct()).hasSize(1);
+        digests.close();
+    }
+}

@@ -89,7 +89,8 @@ public final class HttpAgentClient implements AgentClient {
             n.path("pid").asLong(-1),
             n.path("startedAtNs").asLong(0),
             n.path("lastExitCode").asInt(-1),
-            n.path("circuitBreakerOpen").asBoolean(false)));
+            n.path("circuitBreakerOpen").asBoolean(false),
+            n.path("ready").asBoolean(n.path("running").asBoolean(false))));
     }
 
     @Override

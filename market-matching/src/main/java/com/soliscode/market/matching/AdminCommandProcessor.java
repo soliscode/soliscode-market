@@ -40,6 +40,10 @@ public final class AdminCommandProcessor {
     // Runtime config provider for UPDATE_CONFIG commands
     private final @Nullable ConfigProvider configProvider;
 
+    // ADR 041 (T-0092): off while a shard applies another shard's commands to an instrument moving
+    // here: those fills belong to the other shard, where they stay bustable.
+    private boolean recording = true;
+
     // Feature 022 × 029: listener fired after post-settlement busts (set by market-app)
     private @Nullable BustEventListener bustEventListener;
 
@@ -273,7 +277,7 @@ public final class AdminCommandProcessor {
     /// @param fillQty fill quantity
     public void recordFill(final long fillId, final long buyOrderId, final long sellOrderId,
                            final long fillPrice, final long fillQty) {
-        if (fillEntryPool == null) {
+        if (fillEntryPool == null || !recording) {
             // bust/correction not enabled
             return;
         }
@@ -335,6 +339,15 @@ public final class AdminCommandProcessor {
                 entry.busted(busted);
             }
         }
+    }
+
+    /// ADR 041 (T-0092): whether fills are added to the bustable-fill index. Off while a shard
+    /// applies another shard's commands to an instrument moving here: those fills stay bustable on
+    /// the shard that made them. Matching thread only.
+    ///
+    /// @param recordingArg whether to record fills
+    public void recordingFills(final boolean recordingArg) {
+        this.recording = recordingArg;
     }
 
     /// Sets the post-settlement bust listener. Called by market-app wiring after EOD beans load.
@@ -435,6 +448,12 @@ public final class AdminCommandProcessor {
         return fillId ^ 0x8000_0000_0000_0000L;
     }
 
+    /// ADR 041: the time of a bust or correction, from the instruments' [MatchingClock].
+    private long now() {
+        MatchingInstruments registry = instruments;
+        return registry != null ? registry.clock().nanos() : System.nanoTime();
+    }
+
     private void emitBustCorrectionEvent(final long orderId, final long fillPrice, final long fillQty,
                                           final long fillId, final int execType) {
         bustEvent.reset();
@@ -449,7 +468,7 @@ public final class AdminCommandProcessor {
                  // fillId carried via fillId() so DuplicateEventFilter is not triggered
                  .fillId(fillId)
                  .receiptTimestampNs(0)
-                 .executionTimestampNs(System.nanoTime())
+                 .executionTimestampNs(now())
                  .clOrdId("");
 
         // Route the event once, through any processor: routing only writes the event log and

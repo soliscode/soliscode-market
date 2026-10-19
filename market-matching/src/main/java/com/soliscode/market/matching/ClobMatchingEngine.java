@@ -84,6 +84,8 @@ public final class ClobMatchingEngine implements MatchingEngine {
     /// T-0209: venue-unique fill ids; shared by the registry's engines (see [FillIdAllocator]).
     private FillIdAllocator fillIds = new FillIdAllocator();
     private long currentFillId = 0;
+    /// ADR 041: where entry times are read (see [MatchingClock]).
+    private MatchingClock clock = MatchingClock.system();
 
     // Feature 016: matching gate — false during auction collection and non-matching phases.
     // When false, limit orders rest without sweeping; market/IOC/FOK are cancelled defensively.
@@ -394,6 +396,20 @@ public final class ClobMatchingEngine implements MatchingEngine {
     /// @param allocator the allocator
     public void setFillIdAllocator(final FillIdAllocator allocator) {
         this.fillIds = allocator;
+    }
+
+    /// ADR 041: sets the clock entry times are read from. Defaults to [MatchingClock#system()].
+    ///
+    /// @param clockArg the clock
+    public void setClock(final MatchingClock clockArg) {
+        this.clock = clockArg;
+    }
+
+    /// ADR 041: the clock this engine, and the order manager and auction support that use it, read.
+    ///
+    /// @return the clock
+    public MatchingClock clock() {
+        return clock;
     }
 
     /// Returns the total quantity available on the opposite side at prices
@@ -786,7 +802,7 @@ public final class ClobMatchingEngine implements MatchingEngine {
                                                          restingState.hiddenQty());
                                 restingState.hiddenQty(restingState.hiddenQty() - clipSize);
                                 resting.quantity(clipSize);
-                                resting.entryNanos(System.nanoTime());
+                                resting.entryNanos(clock.nanos());
                                 passiveSide.insert(resting);
                             } else {
                                 // DISPLAY_FIRST: defer refill
@@ -869,7 +885,7 @@ public final class ClobMatchingEngine implements MatchingEngine {
         entry.orderId(command.orderId())
                 .price(price)
                 .quantity(quantity)
-                .entryNanos(System.nanoTime())
+                .entryNanos(clock.nanos())
                 .accountId(command.accountId())
                 .firmId(command.firmId())
                 .displayQty(command.displayQuantity())

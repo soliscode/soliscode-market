@@ -9,6 +9,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.LockSupport;
 
 import org.junit.jupiter.api.AfterEach;
@@ -102,6 +103,78 @@ class InstrumentMigratorTest {
 
         // EventStream subscribed once for the instrument
         assertThat(eventStream.subscriptions()).containsKey(42);
+    }
+
+    /// ADR 041 (T-0092): the venue carries the move out; the migrator waits for its progress:
+    /// the copy, the catch-up, the sync, and the target taking the instrument at the cut-over.
+    @Test
+    void aVenueMove_isWaitedFor_phaseByPhase_andCompletes() throws Exception {
+        AtomicReference<MigrationProgress> venueProgress = new AtomicReference<>();
+        InstrumentMigrator venueMigrator = venueMigrator(venueProgress, 1_000);
+        Thread venue = simulatedVenue(42, venueProgress, 110);
+        venue.start();
+
+        MigrationStatus finalStatus = venueMigrator.migrate(42, 0, 1, MigrationRecord.MigrationReason.OPERATOR,
+            "alice").await(Duration.ofSeconds(5));
+        venue.join(5_000);
+        venueMigrator.close();
+
+        assertThat(finalStatus.overall()).isEqualTo(MigrationStatus.Overall.COMPLETED);
+        assertThat(venueProgress.get().state()).isEqualTo(MigrationProgress.ACTIVE);
+    }
+
+    /// ADR-028 hot-path neutrality rule: a forwarder lagging beyond the abort threshold aborts the
+    /// migration rather than holding the source back.
+    @Test
+    void aVenueMoveLaggingBeyondTheThreshold_isAborted() throws Exception {
+        AtomicReference<MigrationProgress> venueProgress = new AtomicReference<>();
+        InstrumentMigrator venueMigrator = venueMigrator(venueProgress, 1_000);
+        Thread venue = simulatedVenue(43, venueProgress, 100_000);
+        venue.start();
+
+        MigrationStatus finalStatus = venueMigrator.migrate(43, 0, 1, MigrationRecord.MigrationReason.OPERATOR,
+            "alice").await(Duration.ofSeconds(5));
+        venue.interrupt();
+        venueMigrator.close();
+
+        assertThat(finalStatus.overall()).isEqualTo(MigrationStatus.Overall.FAILED);
+        assertThat(finalStatus.errorMessage()).contains("lag");
+    }
+
+    private InstrumentMigrator venueMigrator(final AtomicReference<MigrationProgress> venueProgress,
+            final long lagAbort) {
+        VenueMigration venue = new VenueMigration(id -> Optional.ofNullable(venueProgress.get()),
+            Duration.ofMillis(2), Duration.ofSeconds(2));
+        return new InstrumentMigrator(migrationStore, handoff, reportStore, venue, venue, audit,
+            instrumentId -> true, new InstrumentMigrator.Settings(10, lagAbort, Duration.ofMillis(2),
+                Duration.ofSeconds(2)), venue);
+    }
+
+    /// The session process's agent, simulated: it copies the instrument at source command 100, the
+    /// target then applies the source's commands up to `head`, and it takes the instrument once the
+    /// record says CUT_OVER.
+    private Thread simulatedVenue(final int instrumentId, final AtomicReference<MigrationProgress> progress,
+            final long head) {
+        return new Thread(() -> {
+            long applied = 100;
+            while (!Thread.currentThread().isInterrupted()) {
+                MigrationRecord.Phase phase = migrationStore.read(instrumentId)
+                    .map(r -> r.record().phase()).orElse(null);
+                if (phase == MigrationRecord.Phase.CUT_OVER) {
+                    progress.set(new MigrationProgress(instrumentId, "ACTIVE", 100, head, head, head, null, 0));
+                    return;
+                }
+                if (phase == MigrationRecord.Phase.ABORTED || phase == MigrationRecord.Phase.DONE) {
+                    return;
+                }
+                if (phase != null) {
+                    applied = Math.min(head, applied + 1);
+                    progress.set(new MigrationProgress(instrumentId, "CATCHING_UP", 100, head,
+                        head > 1_000 ? 100 : applied, -1, null, 0));
+                }
+                LockSupport.parkNanos(Duration.ofMillis(1).toNanos());
+            }
+        }, "simulated-venue");
     }
 
     @Test

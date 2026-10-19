@@ -51,7 +51,10 @@ public record MigrationStatus(
     /// @return the summarised overall state
     public static Overall overallFor(final MigrationRecord.Phase phase, final String errorMessage) {
         if (errorMessage != null) {
-            return phase == MigrationRecord.Phase.ABORTED ? Overall.CANCELLED : Overall.FAILED;
+            // T-0092: an abort is the operator's cancel only when the operator cancelled; one the
+            // migrator made on an error (a timeout, a lagging forwarder, a venue refusal) failed.
+            return phase == MigrationRecord.Phase.ABORTED && InstrumentMigrator.OPERATOR_CANCEL.equals(errorMessage)
+                ? Overall.CANCELLED : Overall.FAILED;
         }
         return switch (phase) {
             case DONE -> Overall.COMPLETED;

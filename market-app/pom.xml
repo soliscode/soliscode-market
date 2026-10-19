@@ -36,6 +36,12 @@
             <groupId>com.soliscode</groupId>
             <artifactId>market-session</artifactId>
         </dependency>
+        <!-- T-0092: a cold-spare session process watches the orchestrator's active binding in etcd
+             (Feature 036 §7.2). Version and the patched gRPC / Vert.x come from the root POM. -->
+        <dependency>
+            <groupId>io.etcd</groupId>
+            <artifactId>jetcd-core</artifactId>
+        </dependency>
         <dependency>
             <groupId>com.soliscode</groupId>
             <artifactId>market-sequencer</artifactId>
@@ -43,6 +49,12 @@
         <dependency>
             <groupId>com.soliscode</groupId>
             <artifactId>market-matching</artifactId>
+        </dependency>
+        <!-- ADR 041 (T-0092): the matching layer as an Aeron Cluster service, and the session side's
+             cluster client; brings aeron-cluster (not optional: a cluster role needs it at boot). -->
+        <dependency>
+            <groupId>com.soliscode</groupId>
+            <artifactId>market-cluster</artifactId>
         </dependency>
         <dependency>
             <groupId>com.soliscode</groupId>

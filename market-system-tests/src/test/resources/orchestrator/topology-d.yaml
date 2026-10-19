@@ -1,0 +1,59 @@
+# Topology D deployment manifest — three hosts, a cold-spare session (T-0092).
+#
+# Per ADR-027 §Topology D (as amended by ADR 041) and ManifestValidator rules:
+#   - exactly 3 hosts
+#   - exactly 1 each of session-active, session-cold-spare, orchestrator-coordinator-active,
+#     orchestrator-coordinator-standby
+#   - exactly 3 matching-member, one per host (the matching layer is an Aeron Cluster; no matching
+#     primary/standby, no sequencer)
+#   - at least 1 each of market-data-primary, market-data-standby; at least 3 etcd
+#
+# Three hosts are simulated on one machine in TopologyDSystemTest: each has its own agent and
+# media driver, and each role its own block of Aeron ports.
+#
+# Template tokens substituted by the test harness at load time:
+#   ${marketAppJar}   — absolute path to market-app-*-boot.jar
+#   ${configOverlay}  — absolute path to the test-generated overlay YAML
+
+version: 1
+topology: D
+region: us-east-test
+
+artifact:
+  jar: "${marketAppJar}"
+  configOverlay: "${configOverlay}"
+
+hosts:
+  - id: host-1
+    address: 127.0.0.1
+    roles:
+      - SESSION_ACTIVE
+      - ADMIN_ACTIVE
+      - MATCHING_MEMBER
+      - ORCHESTRATOR_AGENT
+      - ORCHESTRATOR_COORDINATOR_ACTIVE
+      - ETCD
+  - id: host-2
+    address: 127.0.0.1
+    roles:
+      - SESSION_COLD_SPARE
+      - MATCHING_MEMBER
+      - ORCHESTRATOR_AGENT
+      - ORCHESTRATOR_COORDINATOR_STANDBY
+      - ETCD
+  - id: host-3
+    address: 127.0.0.1
+    roles:
+      - MATCHING_MEMBER
+      - MARKET_DATA_PRIMARY
+      - MARKET_DATA_STANDBY
+      - ORCHESTRATOR_AGENT
+      - ETCD
+
+secrets:
+  source: FILE
+  path: /tmp/market-test-secrets
+
+observability:
+  prometheusScrapeIntervalSeconds: 15
+  lokiEndpoint: null

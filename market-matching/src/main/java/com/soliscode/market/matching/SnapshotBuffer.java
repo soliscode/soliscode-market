@@ -124,6 +124,25 @@ public final class SnapshotBuffer {
         return putInt(value ? 1 : 0);
     }
 
+    /// Appends bytes as they are (their length is the caller's to write).
+    ///
+    /// @param bytes the bytes
+    /// @return this buffer
+    public SnapshotBuffer putBytes(final byte[] bytes) {
+        writeBuffer.putBytes(position, bytes);
+        position += bytes.length;
+        return this;
+    }
+
+    /// Reads `into.length` bytes written by [#putBytes].
+    ///
+    /// @param into filled with the bytes
+    public void getBytes(final byte[] into) {
+        checkReadable(into.length);
+        readBuffer.getBytes(position, into);
+        position += into.length;
+    }
+
     /// Reads an int.
     ///
     /// @return the value

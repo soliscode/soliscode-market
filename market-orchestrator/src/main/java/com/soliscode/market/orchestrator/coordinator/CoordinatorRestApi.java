@@ -1,5 +1,6 @@
 package com.soliscode.market.orchestrator.coordinator;
 
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
@@ -14,10 +15,12 @@ import org.springframework.web.bind.annotation.RestController;
 import com.soliscode.market.orchestrator.deploy.DeployDriver;
 import com.soliscode.market.orchestrator.deploy.DeployHandle;
 import com.soliscode.market.orchestrator.deploy.DeployStatus;
+import com.soliscode.market.orchestrator.etcd.EtcdManifestStore;
 import com.soliscode.market.orchestrator.failover.FailoverPolicy;
 import com.soliscode.market.orchestrator.failover.ShardFailoverHandler;
 import com.soliscode.market.orchestrator.manifest.DeploymentManifest;
 import com.soliscode.market.orchestrator.manifest.ManifestValidator;
+import com.soliscode.market.orchestrator.manifest.RoleSpec;
 import com.soliscode.market.orchestrator.migration.InstrumentMigrator;
 import com.soliscode.market.orchestrator.migration.MigrationHandle;
 import com.soliscode.market.orchestrator.migration.MigrationRecord;
@@ -66,6 +69,7 @@ public final class CoordinatorRestApi {
     private final ManifestValidator manifestValidator;
     private final SessionFailoverPolicy sessionPolicy;
     private final HostDrainer hostDrainer;
+    private final EtcdManifestStore manifestStore;
 
     /// Creates the coordinator REST surface over its collaborating services.
     ///
@@ -76,13 +80,15 @@ public final class CoordinatorRestApi {
     /// @param manifestValidatorArg validates submitted manifests
     /// @param sessionPolicyArg governs session-binding requests
     /// @param hostDrainerArg drains all roles from a host
+    /// @param manifestStoreArg where an applied manifest is recorded (T-0092)
     public CoordinatorRestApi(final DeployDriver deployDriverArg,
                                 final ShardFailoverHandler failoverHandlerArg,
                                 final FailoverPolicy failoverPolicyArg,
                                 final InstrumentMigrator migratorArg,
                                 final ManifestValidator manifestValidatorArg,
                                 final SessionFailoverPolicy sessionPolicyArg,
-                                final HostDrainer hostDrainerArg) {
+                                final HostDrainer hostDrainerArg,
+                                final EtcdManifestStore manifestStoreArg) {
         this.deployDriver = deployDriverArg;
         this.failoverHandler = failoverHandlerArg;
         this.failoverPolicy = failoverPolicyArg;
@@ -90,6 +96,7 @@ public final class CoordinatorRestApi {
         this.manifestValidator = manifestValidatorArg;
         this.sessionPolicy = sessionPolicyArg;
         this.hostDrainer = hostDrainerArg;
+        this.manifestStore = manifestStoreArg;
     }
 
     /// Returns a coordinator status summary.
@@ -105,8 +112,14 @@ public final class CoordinatorRestApi {
 
     /// Validates and applies a new manifest, starting a rolling deploy.
     ///
+    /// T-0092: the manifest is recorded in etcd first. The deploy's launch commands and agent
+    /// addresses are resolved from the recorded manifest (`ManifestHostResolver`,
+    /// `HttpAgentClient`); before, nothing recorded it, and every step of a deploy failed with
+    /// "No manifest in etcd".
+    ///
     /// @param body the apply request carrying the manifest and operator
-    /// @return 200 with the new `deployId`, or 400 if the manifest is invalid
+    /// @return 200 with the new `deployId`, 400 if the manifest is invalid, 409 if another manifest
+    ///     was recorded concurrently
     @PostMapping("/manifests/apply")
     public ResponseEntity<Map<String, Object>> applyManifest(
             final @RequestBody ApplyManifestRequest body) {
@@ -116,7 +129,16 @@ public final class CoordinatorRestApi {
                 "error", "manifest_invalid",
                 "errors", validation.errors()));
         }
-        DeployHandle handle = deployDriver.startDeploy(body.manifest(), body.operator());
+        if (!record(body.manifest())) {
+            return ResponseEntity.status(409).body(Map.of(
+                "error", "manifest_changed",
+                "errors", List.of("another manifest was recorded concurrently; apply again")));
+        }
+        java.util.Set<RoleSpec> only = new java.util.HashSet<>();
+        for (String role : body.roles() == null ? List.<String>of() : body.roles()) {
+            only.add(RoleSpec.fromWire(role));
+        }
+        DeployHandle handle = deployDriver.startDeploy(body.manifest(), body.operator(), only);
         return ResponseEntity.ok(Map.of(
             "deployId", handle.deployId()));
     }
@@ -267,7 +289,10 @@ public final class CoordinatorRestApi {
     ///
     /// @param manifest the manifest to apply (required)
     /// @param operator the operator submitting the manifest (required)
-    public record ApplyManifestRequest(DeploymentManifest manifest, String operator) {
+    /// @param roles T-0092: the roles to roll (wire names, e.g. `matching-primary`); empty or absent
+    ///     for every supervised role
+    public record ApplyManifestRequest(DeploymentManifest manifest, String operator,
+                                       @org.jspecify.annotations.Nullable List<String> roles) {
         /// Validates that the manifest and operator are present.
         public ApplyManifestRequest {
             if (manifest == null) {
@@ -276,6 +301,7 @@ public final class CoordinatorRestApi {
             if (operator == null || operator.isBlank()) {
                 throw new IllegalArgumentException("operator required");
             }
+            roles = roles == null ? List.of() : List.copyOf(roles);
         }
     }
 
@@ -339,4 +365,10 @@ public final class CoordinatorRestApi {
         }
     }
 
+
+    /// Records the manifest over the one etcd holds, if no other is recorded in between.
+    private boolean record(final DeploymentManifest manifest) {
+        long revision = manifestStore.read().map(EtcdManifestStore.ManifestWithRevision::modRevision).orElse(0L);
+        return manifestStore.compareAndWrite(manifest, revision).isPresent();
+    }
 }

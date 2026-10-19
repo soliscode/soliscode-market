@@ -50,6 +50,19 @@ public final class OrderIdSource {
         }
     }
 
+    /// ADR 041 (T-0092): raises the counter, allocator-backed or not, so that the next value is
+    /// above `floor` (see [OrderIdAllocator#raiseFloor]).
+    ///
+    /// @param floor the lowest counter value already reserved
+    public void raiseFloor(final long floor) {
+        OrderIdAllocator a = allocator;
+        if (a != null) {
+            a.raiseFloor(floor);
+        } else {
+            fallbackCounter.updateAndGet(current -> Math.max(current, floor + 1L));
+        }
+    }
+
     /// Whether the venue-wide allocator backs this source.
     ///
     /// @return true when ADR-022 allocation is active

@@ -1,0 +1,295 @@
+package com.soliscode.market.cluster;
+
+import java.time.Duration;
+import java.util.Arrays;
+import java.util.List;
+import java.util.function.Consumer;
+
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.soliscode.market.api.CommandType;
+import com.soliscode.market.api.ExecType;
+import com.soliscode.market.api.MatchingCommand;
+import com.soliscode.market.api.MatchingEvent;
+import com.soliscode.market.api.OrderType;
+import com.soliscode.market.transport.aeron.AeronTransport;
+import com.soliscode.market.transport.codec.sbe.SbeCodec;
+import com.soliscode.market.transport.inprocess.MutableMatchingCommand;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/// ADR 041 spike — the latency of a new order's acknowledgement, through today's Aeron matching
+/// channel (one matching process, T-0092) and through a three-member cluster (three processes on
+/// one host), under the same paced flow: a resting limit order and a cancel of an older one per
+/// tick, at 1 000 and then 5 000 orders a second. Latency runs from an order's scheduled send time
+/// (so a stall counts against every order behind it) to its `New` event at the consumer. Reports
+/// percentiles, bytes allocated by the matching thread per command, and GC.
+///
+/// The members' idle strategy is `-Dspike.idle` (`backoff` by default; `yield`, `busy`).
+@Tag("cluster-spike-processes")
+class MatchingClusterLatencyBenchmark {
+
+    private static final Logger LOG = LoggerFactory.getLogger(MatchingClusterLatencyBenchmark.class);
+    private static final Duration TIMEOUT = Duration.ofSeconds(60);
+    private static final String IDLE = System.getProperty("spike.idle", "backoff");
+    private static final int WARM_UP_SECONDS = Integer.getInteger("spike.warmup", 10);
+    private static final int RUN_SECONDS = Integer.getInteger("spike.seconds", 20);
+
+    /// A path from the session side to the matching engine and back.
+    private interface OrderPath extends AutoCloseable {
+        void send(MatchingCommand command);
+
+        void poll();
+
+        long unacknowledged();
+
+        @Override
+        void close();
+    }
+
+    @Test
+    void newOrderAckLatency_baselineAndCluster() {
+        Result baseline;
+        try (SpikeProcesses processes = new SpikeProcesses(SpikeCluster.workDir("latency-baseline"), 1, IDLE, 2_000)) {
+            processes.startBaseline();
+            Ack ack = new Ack();
+            AeronTransport<MatchingCommand, MatchingEvent> transport = AeronTransport.sessionSide(
+                    processes.clientAeron(), new SbeCodec(),
+                    new AeronTransport.Endpoint("aeron:udp?endpoint=localhost:" + processes.commandsPort()
+                            + SpikeProcessMain.WINDOW, 10),
+                    new AeronTransport.Endpoint("aeron:udp?endpoint=localhost:" + processes.eventsPort()
+                            + SpikeProcessMain.WINDOW, 11), 5_000);
+            Consumer<MatchingEvent> onEvent = event -> ack.onEvent(event);
+            OrderPath path = new OrderPath() {
+                @Override public void send(final MatchingCommand command) {
+                    transport.send(command);
+                }
+                @Override public void poll() {
+                    transport.drain(onEvent, 256);
+                }
+                @Override public long unacknowledged() {
+                    return 0;
+                }
+                @Override public void close() {
+                    transport.close();
+                }
+            };
+            SpikeCluster.await(transport::isConnected, TIMEOUT, () -> SpikeCluster.pause(10), "the baseline");
+            baseline = run("baseline", path, ack, processes, 0);
+            path.close();
+        }
+        Result cluster;
+        try (SpikeProcesses processes = new SpikeProcesses(SpikeCluster.workDir("latency-cluster"), 3, IDLE, 2_000)) {
+            processes.startCluster();
+            int leader = processes.awaitLeader(TIMEOUT, () -> { });
+            Ack ack = new Ack();
+            ClusterCommandClient client = processes.client(1, 1, (request, outcome, command) -> { });
+            OutputStreamReader reader = new OutputStreamReader(processes.clientAeron(), processes.outputChannel(),
+                    SpikeCluster.OUTPUT_STREAM_ID, (eventNumber, command, event) -> ack.onEvent(event),
+                    client::requestReplay);
+            client.onNewLeader(reader::onNewLeader);
+            OrderPath path = new OrderPath() {
+                @Override public void send(final MatchingCommand command) {
+                    while (client.send(command) < 0) {
+                        poll();
+                    }
+                }
+                @Override public void poll() {
+                    client.poll();
+                    reader.poll(256);
+                }
+                @Override public long unacknowledged() {
+                    return client.unacknowledged();
+                }
+                @Override public void close() {
+                    client.close();
+                    reader.close();
+                }
+            };
+            SpikeCluster.await(reader::isConnected, TIMEOUT, path::poll, "the output stream");
+            cluster = run("cluster", path, ack, processes, leader);
+            long logBytes = processes.number(leader, "logPosition");
+            long commands = processes.number(leader, "commandNumber");
+            LOG.info("cluster: {} bytes of log for {} commands ({} per command); leader output offers given up {}",
+                    logBytes, commands, commands > 0 ? logBytes / commands : 0,
+                    processes.number(leader, "outputOfferFailures"));
+            path.close();
+        }
+        for (Phase phase : List.of(Phase.SLOW, Phase.FAST)) {
+            LOG.info("Spike {} orders/s, idle {}: baseline {} | cluster {} | p99 difference {} µs", phase.rate, IDLE,
+                    baseline.of(phase), cluster.of(phase),
+                    (cluster.of(phase).p99 - baseline.of(phase).p99) / 1_000);
+        }
+        assertThat(cluster.of(Phase.FAST).received).as("every order acknowledged")
+                .isEqualTo(cluster.of(Phase.FAST).sent);
+    }
+
+    private enum Phase {
+        WARM_UP(1_000), SLOW(1_000), FAST(5_000);
+
+        private final int rate;
+
+        Phase(final int rateArg) {
+            this.rate = rateArg;
+        }
+    }
+
+    private Result run(final String name, final OrderPath path, final Ack ack, final SpikeProcesses processes,
+            final int matching) {
+        Result result = new Result();
+        long nextOrderId = 1_000_000L;
+        for (Phase phase : Phase.values()) {
+            int seconds = phase == Phase.WARM_UP ? WARM_UP_SECONDS : RUN_SECONDS;
+            int orders = phase.rate * seconds;
+            ack.start(nextOrderId, orders);
+            long allocatedBefore = processes.number(matching, "matchingAllocatedBytes");
+            long commandsBefore = processes.number(matching, "commandNumber");
+            long gcBefore = gcCount(processes);
+            long gcMillisBefore = gcMillis(processes);
+            com.sun.management.ThreadMXBean threads =
+                    (com.sun.management.ThreadMXBean) java.lang.management.ManagementFactory.getThreadMXBean();
+            long clientAllocatedBefore = threads.getCurrentThreadAllocatedBytes();
+            MutableMatchingCommand command = new MutableMatchingCommand();
+            long interval = 1_000_000_000L / phase.rate;
+            long start = System.nanoTime() + 1_000_000L;
+            for (int i = 0; i < orders; i++) {
+                long scheduled = start + i * interval;
+                while (System.nanoTime() < scheduled) {
+                    path.poll();
+                }
+                long orderId = nextOrderId + i;
+                ack.scheduled(i, scheduled);
+                int side = (int) (orderId & 1);
+                command.reset();
+                command.commandType(CommandType.NEW_ORDER.wireValue()).sessionId(1)
+                        .instrumentId(1 + (int) (orderId % 4)).orderId(orderId).side(side)
+                        .orderType(OrderType.LIMIT.wireValue()).price(side == 0 ? 900 + (i % 90) : 1_010 + (i % 90))
+                        .quantity(10).accountId(1).firmId(1).clOrdId("");
+                path.send(command);
+                if (i >= 100) {
+                    long old = orderId - 100;
+                    command.reset();
+                    command.commandType(CommandType.CANCEL.wireValue()).sessionId(1)
+                            .instrumentId(1 + (int) (old % 4)).orderId(old).clOrdId("");
+                    path.send(command);
+                }
+                path.poll();
+            }
+            SpikeCluster.await(() -> ack.received == orders, TIMEOUT, path::poll, name + " acks");
+            long clientAllocated = threads.getCurrentThreadAllocatedBytes() - clientAllocatedBefore;
+            SpikeCluster.await(() -> path.unacknowledged() == 0, TIMEOUT, path::poll, name + " requests");
+            // Cancel what is left of this phase, so the next starts from an empty book.
+            for (long old = nextOrderId + Math.max(0, orders - 100); old < nextOrderId + orders; old++) {
+                command.reset();
+                command.commandType(CommandType.CANCEL.wireValue()).sessionId(1).instrumentId(1 + (int) (old % 4))
+                        .orderId(old).clOrdId("");
+                path.send(command);
+                path.poll();
+            }
+            SpikeCluster.await(() -> path.unacknowledged() == 0, TIMEOUT, path::poll, name + " cleanup");
+            SpikeCluster.pause(200); // let the status files catch up
+            long commands = processes.number(matching, "commandNumber") - commandsBefore;
+            long allocated = processes.number(matching, "matchingAllocatedBytes") - allocatedBefore;
+            Stats stats = ack.stats(orders);
+            stats.bytesPerCommand = commands > 0 ? allocated / commands : -1;
+            stats.clientBytesPerOrder = clientAllocated / orders;
+            stats.gcs = gcCount(processes) - gcBefore;
+            stats.gcMillis = gcMillis(processes) - gcMillisBefore;
+            LOG.info("{} {} ({} orders/s): {}", name, phase, phase.rate, stats);
+            result.put(phase, stats);
+            nextOrderId += 10_000_000L;
+        }
+        return result;
+    }
+
+    private static long gcCount(final SpikeProcesses processes) {
+        return processes.running().stream().mapToLong(i -> Math.max(0, processes.number(i, "gcCount"))).sum();
+    }
+
+    private static long gcMillis(final SpikeProcesses processes) {
+        return processes.running().stream().mapToLong(i -> Math.max(0, processes.number(i, "gcMillis"))).sum();
+    }
+
+    /// Each order's scheduled send time, and the latency of its `New` event.
+    private static final class Ack {
+        private long base;
+        private long[] scheduled = new long[0];
+        private long[] latency = new long[0];
+        private volatile int received;
+
+        void start(final long baseArg, final int orders) {
+            base = baseArg;
+            scheduled = new long[orders];
+            latency = new long[orders];
+            Arrays.fill(latency, -1L);
+            received = 0;
+        }
+
+        void scheduled(final int index, final long at) {
+            scheduled[index] = at;
+        }
+
+        void onEvent(final MatchingEvent event) {
+            long index = event.orderId() - base;
+            if (event.execType() == ExecType.NEW.wireValue() && index >= 0 && index < latency.length
+                    && latency[(int) index] < 0 && scheduled[(int) index] > 0) {
+                latency[(int) index] = System.nanoTime() - scheduled[(int) index];
+                received++;
+            }
+        }
+
+        Stats stats(final int sent) {
+            long[] values = Arrays.stream(latency).filter(v -> v >= 0).sorted().toArray();
+            Stats stats = new Stats();
+            stats.sent = sent;
+            stats.received = values.length;
+            if (values.length > 0) {
+                stats.p50 = values[(int) (values.length * 0.50)];
+                stats.p90 = values[(int) (values.length * 0.90)];
+                stats.p99 = values[(int) Math.min(values.length - 1, values.length * 0.99)];
+                stats.p999 = values[(int) Math.min(values.length - 1, values.length * 0.999)];
+                stats.max = values[values.length - 1];
+            }
+            return stats;
+        }
+    }
+
+    /// One phase's figures.
+    private static final class Stats {
+        private int sent;
+        private int received;
+        private long p50;
+        private long p90;
+        private long p99;
+        private long p999;
+        private long max;
+        private long bytesPerCommand;
+        private long clientBytesPerOrder;
+        private long gcs;
+        private long gcMillis;
+
+        @Override
+        public String toString() {
+            return String.format("p50 %d µs, p90 %d µs, p99 %d µs, p99.9 %d µs, max %d µs (%d/%d acked; %d B "
+                    + "allocated per command on the matching thread, %d B per order on the session side "
+                    + "(test harness included); %d GCs, %d ms)", p50 / 1_000, p90 / 1_000, p99 / 1_000,
+                    p999 / 1_000, max / 1_000, received, sent, bytesPerCommand, clientBytesPerOrder, gcs, gcMillis);
+        }
+    }
+
+    /// The figures of every phase.
+    private static final class Result {
+        private final Stats[] stats = new Stats[Phase.values().length];
+
+        void put(final Phase phase, final Stats value) {
+            stats[phase.ordinal()] = value;
+        }
+
+        Stats of(final Phase phase) {
+            return stats[phase.ordinal()];
+        }
+    }
+}

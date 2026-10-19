@@ -1,0 +1,434 @@
+package com.soliscode.market.cluster;
+
+import java.nio.ByteBuffer;
+import java.util.function.LongConsumer;
+
+import org.agrona.BufferUtil;
+import org.agrona.DirectBuffer;
+import org.agrona.concurrent.UnsafeBuffer;
+import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.soliscode.market.api.MatchingCommand;
+import com.soliscode.market.transport.codec.sbe.SbeCodec;
+
+import io.aeron.Publication;
+import io.aeron.cluster.client.AeronCluster;
+import io.aeron.cluster.client.EgressListener;
+import io.aeron.exceptions.TimeoutException;
+import io.aeron.logbuffer.Header;
+
+/// ADR 041 items 3 and 4 — a producer's connection to a shard's matching cluster: it numbers each
+/// request, keeps it in an outbox until the leader acknowledges it, and sends the outbox in order,
+/// with at most [#WINDOW] requests sent and unacknowledged at a time. After a leader change, a gap
+/// refusal, or no acknowledgement for a while, it goes back to the oldest unacknowledged request
+/// and sends forward from there. The service discards a resend it has applied ([ProducerMarks]) and
+/// acknowledges it as a duplicate.
+///
+/// The outbox here is in memory, which covers a leader change. Surviving a restart of the producer
+/// itself needs it on disk (ADR 041 item 4); that is part of the cluster build.
+///
+/// Thread safety: one thread, which calls [#send] and [#poll].
+public final class ClusterCommandClient implements AutoCloseable {
+
+    /// Receives the outcome of each request.
+    @FunctionalInterface
+    public interface AckListener {
+
+        /// A request's outcome, from the leader.
+        ///
+        /// @param requestNumber the request
+        /// @param outcome [ClusterProtocol#APPLIED], [ClusterProtocol#DUPLICATE] or
+        ///        [ClusterProtocol#STALE_EPOCH]
+        /// @param commandNumber the command number it was applied as, 0 if not applied
+        void onAck(long requestNumber, int outcome, long commandNumber);
+    }
+
+    /// The most requests sent and not yet acknowledged.
+    public static final int WINDOW = 1024;
+
+    private static final Logger LOG = LoggerFactory.getLogger(ClusterCommandClient.class);
+    private static final int SLOT = ClusterProtocol.MAX_MESSAGE_LENGTH;
+    /// The least time between two rewinds asked for by gap refusals: the refusals of the requests
+    /// sent behind a lost one arrive together, and one rewind answers them all.
+    private static final long REWIND_INTERVAL_NANOS = 1_000_000L;
+    /// An idle client sends a keepalive this often, well inside the cluster's session timeout
+    /// (10 s by default), so that a producer that sends nothing for a while (a cold spare, a quiet
+    /// night) keeps its session.
+    private static final long KEEPALIVE_INTERVAL_NANOS = 1_000_000_000L;
+    /// How long [#connect] waits for a leader: the members may still be starting.
+    private static final long CONNECT_TIMEOUT_NANOS = 120_000_000_000L;
+
+    private AeronCluster cluster;
+    private final Holder holder;
+    private final Connector connector;
+    private final int producerId;
+    private final int epoch;
+    private final int capacity;
+    private final int mask;
+    private final UnsafeBuffer outbox;
+    private final int[] lengths;
+    private final long resendAfterNanos;
+    private AckListener listener;
+    private final SbeCodec codec = new SbeCodec();
+    private final ByteBuffer encodeBuffer = BufferUtil.allocateDirectAligned(SLOT, 64);
+    private final UnsafeBuffer encodeView = new UnsafeBuffer(encodeBuffer);
+    private final UnsafeBuffer controlBuffer = new UnsafeBuffer(new byte[SLOT]);
+
+    /// The last request put in the outbox.
+    private long requestNumber;
+    /// The last request offered to the cluster, in this pass over the outbox.
+    private long sentThrough;
+    /// The highest request ever offered: a request offered again at or below it is a resend.
+    private long highestSent;
+    private long ackedThrough;
+    private long lastProgressNanos = System.nanoTime();
+    private boolean rewindPending;
+    private long lastRewindNanos;
+    private long resends;
+    private boolean staleLogged;
+    private boolean closed;
+    private long lastIngressNanos = System.nanoTime();
+    private Runnable newLeaderListener = () -> { };
+    private LongConsumer recordsListener = number -> { };
+
+    private ClusterCommandClient(final AeronCluster clusterArg, final Holder holderArg, final Connector connectorArg,
+            final int producerIdArg, final int epochArg, final int capacityArg, final long resendAfterNanosArg,
+            final AckListener listenerArg) {
+        if (Integer.bitCount(capacityArg) != 1) {
+            throw new IllegalArgumentException("capacity must be a power of two: " + capacityArg);
+        }
+        this.cluster = clusterArg;
+        this.holder = holderArg;
+        this.connector = connectorArg;
+        this.producerId = producerIdArg;
+        this.epoch = epochArg;
+        this.capacity = capacityArg;
+        this.mask = capacityArg - 1;
+        this.outbox = new UnsafeBuffer(BufferUtil.allocateDirectAligned(capacityArg * SLOT, 64));
+        this.lengths = new int[capacityArg];
+        this.resendAfterNanos = resendAfterNanosArg;
+        this.listener = listenerArg;
+    }
+
+    /// Connects to a cluster. Blocks until a leader accepts the session, for up to two minutes.
+    ///
+    /// @param aeronDirectoryName the client's media driver
+    /// @param ingressEndpoints the members' ingress endpoints (`id=host:port,...`)
+    /// @param egressChannel where the leader replies (`aeron:udp?endpoint=host:0`)
+    /// @param producerIdArg this producer's id
+    /// @param epochArg this producer's epoch; a replacement starts a higher one
+    /// @param capacityArg how many unacknowledged requests the outbox holds; a power of two
+    /// @param resendAfterNanosArg how long a request waits for its ack before it is resent
+    /// @param listenerArg receives the outcomes
+    /// @return the client
+    public static ClusterCommandClient connect(final String aeronDirectoryName, final String ingressEndpoints,
+            final String egressChannel, final int producerIdArg, final int epochArg, final int capacityArg,
+            final long resendAfterNanosArg, final AckListener listenerArg) {
+        Holder holder = new Holder();
+        Connector connector = () -> {
+            long deadline = System.nanoTime() + CONNECT_TIMEOUT_NANOS;
+            while (true) {
+                try {
+                    return AeronCluster.connect(new AeronCluster.Context()
+                            .aeronDirectoryName(aeronDirectoryName)
+                            .ingressChannel("aeron:udp?term-length=64k")
+                            .ingressEndpoints(ingressEndpoints)
+                            .egressChannel(egressChannel)
+                            .egressListener(holder));
+                } catch (TimeoutException e) {
+                    // No leader yet (the members are starting, or electing): try again.
+                    if (System.nanoTime() - deadline > 0) {
+                        throw e;
+                    }
+                    LOG.info("Producer {}: no cluster leader yet ({}); retrying", producerIdArg, e.getMessage());
+                }
+            }
+        };
+        ClusterCommandClient client = new ClusterCommandClient(connector.connect(), holder, connector, producerIdArg,
+                epochArg, capacityArg, resendAfterNanosArg, listenerArg);
+        holder.client = client;
+        return client;
+    }
+
+    /// Sends a command, keeping it until it is acknowledged.
+    ///
+    /// @param command the command
+    /// @return the request number, or -1 if the outbox is full
+    public long send(final MatchingCommand command) {
+        if (requestNumber - ackedThrough >= capacity) {
+            return -1L;
+        }
+        header(encodeView, ClusterProtocol.COMMAND, requestNumber + 1);
+        int length = ClusterProtocol.HEADER_LENGTH + codec.encode(command, encodeBuffer, ClusterProtocol.HEADER_LENGTH);
+        return enqueue(encodeView, length);
+    }
+
+    /// Sends a market-order collar change (ADR 041 item 2: configuration goes through the log).
+    ///
+    /// @param priceProtection the ordinal of the price-protection mode
+    /// @param widthBps the width in basis points
+    /// @param reference the ordinal of the collar reference
+    /// @return the request number, or -1 if the outbox is full
+    public long sendCollar(final int priceProtection, final int widthBps, final int reference) {
+        if (requestNumber - ackedThrough >= capacity) {
+            return -1L;
+        }
+        header(encodeView, ClusterProtocol.COLLAR, requestNumber + 1);
+        encodeView.putInt(ClusterProtocol.HEADER_LENGTH, priceProtection);
+        encodeView.putInt(ClusterProtocol.HEADER_LENGTH + 4, widthBps);
+        encodeView.putInt(ClusterProtocol.HEADER_LENGTH + 8, reference);
+        return enqueue(encodeView, ClusterProtocol.HEADER_LENGTH + 12);
+    }
+
+    /// ADR 041 (T-0092): sends a migration request ([ClusterProtocol#MIGRATE_BEGIN], ...), kept in the
+    /// outbox and acknowledged like a command.
+    ///
+    /// @param kind the request's kind
+    /// @param body its body
+    /// @param offset where the body starts
+    /// @param length its length
+    /// @return the request number, or -1 if the outbox is full
+    public long sendMigration(final int kind, final DirectBuffer body, final int offset, final int length) {
+        if (requestNumber - ackedThrough >= capacity) {
+            return -1L;
+        }
+        if (ClusterProtocol.HEADER_LENGTH + length > SLOT) {
+            throw new IllegalArgumentException("migration request of " + length + " bytes");
+        }
+        header(encodeView, kind, requestNumber + 1);
+        encodeView.putBytes(ClusterProtocol.HEADER_LENGTH, body, offset, length);
+        return enqueue(encodeView, ClusterProtocol.HEADER_LENGTH + length);
+    }
+
+    /// Sets what learns, from each acknowledgement, the number of the last record of the output
+    /// stream when it was answered ([OutputStreamReader#expect]).
+    ///
+    /// @param recordsListenerArg the listener
+    public void onRecords(final LongConsumer recordsListenerArg) {
+        this.recordsListener = recordsListenerArg;
+    }
+
+    /// Sets what receives the outcomes, in place of the listener given at [#connect].
+    ///
+    /// @param listenerArg the listener
+    public void onAck(final AckListener listenerArg) {
+        this.listener = listenerArg;
+    }
+
+    /// Asks the leader to publish part of the output stream again. Not kept in the outbox.
+    ///
+    /// @param fromEventNumber the first event wanted
+    /// @param toEventNumber the last event wanted ([Long#MAX_VALUE] for every event after the first)
+    /// @return whether it was sent
+    public boolean requestReplay(final long fromEventNumber, final long toEventNumber) {
+        header(controlBuffer, ClusterProtocol.REPLAY, 0L);
+        controlBuffer.putLong(ClusterProtocol.HEADER_LENGTH, fromEventNumber);
+        controlBuffer.putLong(ClusterProtocol.HEADER_LENGTH + 8, toEventNumber);
+        return cluster.offer(controlBuffer, 0, ClusterProtocol.HEADER_LENGTH + 16) > 0;
+    }
+
+    /// Asks every member for a digest of its state ([MatchingClusteredService#stateDigest]).
+    ///
+    /// @return whether it was sent
+    public boolean requestDigest() {
+        header(controlBuffer, MatchingClusteredService.DIGEST, 0L);
+        return cluster.offer(controlBuffer, 0, ClusterProtocol.HEADER_LENGTH) > 0;
+    }
+
+    /// Polls the leader's replies, goes back to the oldest unacknowledged request if needed, and
+    /// sends what the window allows.
+    ///
+    /// @return the work done
+    public int poll() {
+        if (cluster.isClosed() && !closed) {
+            reconnect();
+        }
+        int work = cluster.pollEgress();
+        long now = System.nanoTime();
+        if (now - lastIngressNanos > KEEPALIVE_INTERVAL_NANOS && cluster.sendKeepAlive()) {
+            lastIngressNanos = now;
+        }
+        if (ackedThrough < sentThrough) {
+            boolean stalled = now - lastProgressNanos > resendAfterNanos;
+            if ((rewindPending && now - lastRewindNanos > REWIND_INTERVAL_NANOS) || stalled) {
+                rewindPending = false;
+                lastRewindNanos = now;
+                lastProgressNanos = now;
+                sentThrough = ackedThrough;
+                work++;
+            }
+        } else {
+            rewindPending = false;
+        }
+        return work + flush();
+    }
+
+    /// Requests sent and not yet acknowledged.
+    ///
+    /// @return the count
+    public long unacknowledged() {
+        return requestNumber - ackedThrough;
+    }
+
+    /// Requests sent again since start.
+    ///
+    /// @return the count
+    public long resends() {
+        return resends;
+    }
+
+    /// The last request number sent.
+    ///
+    /// @return the request number
+    public long requestNumber() {
+        return requestNumber;
+    }
+
+    /// Sets what runs when the cluster has a new leader (a consumer's [OutputStreamReader#onNewLeader]).
+    ///
+    /// @param newLeaderListenerArg the listener
+    public void onNewLeader(final Runnable newLeaderListenerArg) {
+        this.newLeaderListener = newLeaderListenerArg;
+    }
+
+    /// The member the client sends to.
+    ///
+    /// @return the leader's member id
+    public int leaderMemberId() {
+        return cluster.leaderMemberId();
+    }
+
+    @Override
+    public void close() {
+        closed = true;
+        cluster.close();
+    }
+
+    /// The cluster closed this client's session (it sent nothing within the session timeout, or the
+    /// leader lost it): opens a new one, as the same producer and epoch, and sends the outbox again
+    /// from the oldest unacknowledged request. The service discards what it already applied.
+    private void reconnect() {
+        LOG.warn("Producer {} epoch {}: the cluster closed the session; reconnecting, {} requests to resend",
+                producerId, epoch, requestNumber - ackedThrough);
+        cluster = connector.connect();
+        holder.client = this;
+        sentThrough = ackedThrough;
+        rewindPending = false;
+        lastProgressNanos = System.nanoTime();
+        newLeaderListener.run();
+    }
+
+    private void header(final UnsafeBuffer buffer, final int kind, final long request) {
+        buffer.putInt(ClusterProtocol.KIND_OFFSET, kind);
+        buffer.putInt(ClusterProtocol.PRODUCER_OFFSET, producerId);
+        buffer.putInt(ClusterProtocol.EPOCH_OFFSET, epoch);
+        buffer.putLong(ClusterProtocol.REQUEST_OFFSET, request);
+    }
+
+    private long enqueue(final DirectBuffer message, final int length) {
+        long request = ++requestNumber;
+        int slot = (int) (request & mask);
+        outbox.putBytes(slot * SLOT, message, 0, length);
+        lengths[slot] = length;
+        if (ackedThrough == sentThrough) {
+            lastProgressNanos = System.nanoTime(); // the wait for an ack starts now
+        }
+        flush();
+        return request;
+    }
+
+    /// Offers the outbox from the first request not yet offered in this pass, in order, while the
+    /// window allows and the cluster accepts.
+    private int flush() {
+        int sent = 0;
+        while (sentThrough < requestNumber && sentThrough - ackedThrough < WINDOW) {
+            long request = sentThrough + 1;
+            int slot = (int) (request & mask);
+            long result = cluster.offer(outbox, slot * SLOT, lengths[slot]);
+            if (result < 0) {
+                if (result != Publication.BACK_PRESSURED && result != Publication.ADMIN_ACTION) {
+                    // NOT_CONNECTED during an election: the outbox waits for the new leader.
+                    rewindPending = true;
+                }
+                break;
+            }
+            if (request <= highestSent) {
+                resends++;
+            } else {
+                highestSent = request;
+            }
+            sentThrough = request;
+            lastIngressNanos = System.nanoTime();
+            sent++;
+        }
+        return sent;
+    }
+
+    private void onEgress(final DirectBuffer buffer, final int offset) {
+        if (buffer.getInt(offset + ClusterProtocol.KIND_OFFSET) != ClusterProtocol.ACK) {
+            return;
+        }
+        long request = buffer.getLong(offset + ClusterProtocol.REQUEST_OFFSET);
+        int outcome = buffer.getInt(offset + ClusterProtocol.ACK_OUTCOME_OFFSET);
+        long command = buffer.getLong(offset + ClusterProtocol.ACK_COMMAND_OFFSET);
+        recordsListener.accept(buffer.getLong(offset + ClusterProtocol.ACK_EVENT_OFFSET));
+        if (outcome == ClusterProtocol.GAP) {
+            // An earlier request was lost: go back to the oldest unacknowledged one.
+            rewindPending = true;
+            return;
+        }
+        if (outcome == ClusterProtocol.STALE_EPOCH && !staleLogged) {
+            // A newer process of this producer (a replacement) has started; this one is fenced.
+            staleLogged = true;
+            LOG.warn("Producer {} epoch {}: request {} refused, a newer epoch of this producer is active; "
+                    + "this process is fenced", producerId, epoch, request);
+        }
+        if (request > ackedThrough && outcome != ClusterProtocol.STALE_EPOCH) {
+            // Requests are applied strictly in order, so an ack covers every request before it.
+            ackedThrough = request;
+            if (sentThrough < ackedThrough) {
+                sentThrough = ackedThrough;
+            }
+            lastProgressNanos = System.nanoTime();
+        }
+        listener.onAck(request, outcome, command);
+    }
+
+    private void onNewLeader(final int leaderMemberId) {
+        LOG.info("Producer {}: new leader {}; {} requests to resend", producerId, leaderMemberId,
+                requestNumber - ackedThrough);
+        rewindPending = true;
+        newLeaderListener.run();
+    }
+
+    /// Opens a session with the cluster, waiting for a leader.
+    @FunctionalInterface
+    private interface Connector {
+        AeronCluster connect();
+    }
+
+    /// Lets the egress listener reach the client, which is built after the connection.
+    private static final class Holder implements EgressListener {
+        private @Nullable ClusterCommandClient client;
+
+        @Override
+        public void onMessage(final long clusterSessionId, final long timestamp, final DirectBuffer buffer,
+                final int offset, final int length, final Header header) {
+            ClusterCommandClient target = client;
+            if (target != null) {
+                target.onEgress(buffer, offset);
+            }
+        }
+
+        @Override
+        public void onNewLeader(final long clusterSessionId, final long leadershipTermId, final int leaderMemberId,
+                final String ingressEndpoints) {
+            ClusterCommandClient target = client;
+            if (target != null) {
+                target.onNewLeader(leaderMemberId);
+            }
+        }
+    }
+}

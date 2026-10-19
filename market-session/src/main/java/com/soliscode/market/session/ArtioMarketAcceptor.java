@@ -414,6 +414,16 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         LOG.info("orderId counter seeded to >= {} after recovery", minNextCounter);
     }
 
+    /// ADR 041 (T-0092): raises the order-id counter above `floor`: in a matching cluster
+    /// deployment, a session process's counters start above every counter an earlier producer
+    /// epoch issued (see [OrderIdAllocator#raiseFloor]).
+    ///
+    /// @param floor the lowest counter value already reserved
+    public void raiseOrderIdFloor(final long floor) {
+        orderIdSource.raiseFloor(floor);
+        LOG.info("orderId counter raised above {} (producer epoch)", floor);
+    }
+
     /// Enables / disables the quiescence gate that blocks new logons
     /// during a planned handoff.
     ///

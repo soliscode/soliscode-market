@@ -100,6 +100,54 @@ class ManifestValidatorTest {
     }
 
     @Test
+    void aClusterTopology_needsThreeMembers_andNoMatchingPairOrSequencer() {
+        DeploymentManifest m = canonicalTopologyD();
+        DeploymentManifest legacy = new DeploymentManifest(
+            m.version(), m.topology(), m.region(), m.artifact(),
+            List.of(
+                toggled(m.hosts().get(0), RoleSpec.MATCHING_MEMBER, RoleSpec.MATCHING_PRIMARY,
+                    RoleSpec.SEQUENCER_ACTIVE),
+                m.hosts().get(1),
+                toggled(m.hosts().get(2), RoleSpec.MATCHING_MEMBER)),
+            m.secrets(), m.observability());
+
+        ManifestValidator.ValidationResult result = validator.validate(legacy);
+
+        assertThat(result.valid()).isFalse();
+        assertThat(result.errors()).anyMatch(e -> e.contains("exactly 3 matching-member"))
+            .anyMatch(e -> e.contains("no matching-primary"))
+            .anyMatch(e -> e.contains("no sequencer-active"));
+    }
+
+    @Test
+    void topologyC_isThreeFullHosts() {
+        DeploymentManifest d = canonicalTopologyD();
+        DeploymentManifest c = new DeploymentManifest(d.version(), TopologyKind.C, d.region(), d.artifact(),
+            List.of(d.hosts().get(0),
+                new HostSpec("host-2", "10.1.0.11", List.of(RoleSpec.MATCHING_MEMBER, RoleSpec.MARKET_DATA_STANDBY,
+                    RoleSpec.ORCHESTRATOR_AGENT, RoleSpec.ETCD)),
+                d.hosts().get(2)),
+            d.secrets(), d.observability());
+        assertThat(validator.validate(c).valid()).as("errors: %s", validator.validate(c).errors()).isTrue();
+
+        DeploymentManifest twoHosts = new DeploymentManifest(c.version(), c.topology(), c.region(), c.artifact(),
+            c.hosts().subList(0, 2), c.secrets(), c.observability());
+        assertThat(validator.validate(twoHosts).errors()).anyMatch(e -> e.contains("exactly 3 hosts"))
+            .anyMatch(e -> e.contains("exactly 3 matching-member"));
+    }
+
+    /// The host with each of `toggle` removed if it has it, added if not.
+    private static HostSpec toggled(final HostSpec host, final RoleSpec... toggle) {
+        List<RoleSpec> roles = new ArrayList<>(host.roles());
+        for (RoleSpec role : toggle) {
+            if (!roles.remove(role)) {
+                roles.add(role);
+            }
+        }
+        return new HostSpec(host.id(), host.address(), roles);
+    }
+
+    @Test
     void duplicateHostId_rejected() {
         DeploymentManifest m = canonicalTopologyD();
         DeploymentManifest dup = new DeploymentManifest(
@@ -152,8 +200,7 @@ class ManifestValidatorTest {
             List.of(
                 new HostSpec("host-1", "10.1.0.10", List.of(
                     RoleSpec.SESSION_ACTIVE,
-                    RoleSpec.SEQUENCER_ACTIVE,
-                    RoleSpec.MATCHING_PRIMARY,
+                    RoleSpec.MATCHING_MEMBER,
                     RoleSpec.MARKET_DATA_PRIMARY,
                     RoleSpec.RFQ_ACTIVE,
                     RoleSpec.ADMIN_ACTIVE,
@@ -162,8 +209,7 @@ class ManifestValidatorTest {
                     RoleSpec.ETCD)),
                 new HostSpec("host-2", "10.1.0.11", List.of(
                     RoleSpec.SESSION_COLD_SPARE,
-                    RoleSpec.SEQUENCER_STANDBY,
-                    RoleSpec.MATCHING_STANDBY,
+                    RoleSpec.MATCHING_MEMBER,
                     RoleSpec.MARKET_DATA_STANDBY,
                     RoleSpec.RFQ_STANDBY,
                     RoleSpec.AUDIT,
@@ -172,6 +218,7 @@ class ManifestValidatorTest {
                     RoleSpec.ORCHESTRATOR_AGENT,
                     RoleSpec.ETCD)),
                 new HostSpec("host-3", "10.1.0.12", List.of(
+                    RoleSpec.MATCHING_MEMBER,
                     RoleSpec.ORCHESTRATOR_AGENT,
                     RoleSpec.ETCD))),
             new SecretsSpec(SecretsSpec.Source.FILE, "/etc/market/secrets/"),

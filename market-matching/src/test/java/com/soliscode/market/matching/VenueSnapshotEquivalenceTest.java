@@ -150,7 +150,7 @@ class VenueSnapshotEquivalenceTest {
 
     // ------------------------------------------------------------------
 
-    private static List<MatchingCommand> scenario() {
+    static List<MatchingCommand> scenario() {
         return List.of(
                 order(101, I1, 0, 100, 10, 1, 1, OrderType.LIMIT),
                 order(102, I1, 0, 100, 5, 2, 1, OrderType.LIMIT),
@@ -210,9 +210,9 @@ class VenueSnapshotEquivalenceTest {
 
     /// One venue: two instruments with pegs, icebergs (DISPLAY_FIRST), a circuit breaker and the
     /// bustable-fill index; every event it emits is recorded.
-    private static final class Venue {
+    static final class Venue {
+        final MatchingInstruments instruments = new MatchingInstruments(this::processor);
         private final List<long[]> events = new ArrayList<>();
-        private final MatchingInstruments instruments = new MatchingInstruments(this::processor);
         private final AdminCommandProcessor admin =
                 new AdminCommandProcessor(instruments, new FillEntryPool(512), 512, null);
 

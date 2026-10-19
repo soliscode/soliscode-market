@@ -241,6 +241,8 @@
                          to ship flaky product code — the product is correct;
                          this covers harness scheduling jitter only. -->
                     <rerunFailingTestsCount>2</rerunFailingTestsCount>
+                    <!-- T-0092: the chaos scenarios run nightly only (-Pnightly). -->
+                    <excludedGroups>nightly</excludedGroups>
 
                 </configuration>
                 <executions>
@@ -304,4 +306,41 @@
         </plugins>
     </build>
 
+    <profiles>
+        <!-- T-0092 (criterion 10): the multi-host chaos scenarios, nightly:
+             mvn -pl market-system-tests test -Pnightly
+             Runs ChaosScenariosNightlyTest alone, in one fork, with no rerun (a chaos scenario
+             that fails once has found something). -->
+        <profile>
+            <id>nightly</id>
+            <properties>
+                <skip.system.tests>false</skip.system.tests>
+            </properties>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-surefire-plugin</artifactId>
+                        <configuration>
+                            <includes combine.self="override">
+                                <include>**/ChaosScenariosNightlyTest.java</include>
+                            </includes>
+                            <groups>nightly</groups>
+                            <excludedGroups combine.self="override"/>
+                            <forkCount>1</forkCount>
+                            <rerunFailingTestsCount>0</rerunFailingTestsCount>
+                        </configuration>
+                        <executions>
+                            <execution>
+                                <id>kafka-feed-system-tests</id>
+                                <configuration>
+                                    <skip>true</skip>
+                                </configuration>
+                            </execution>
+                        </executions>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+    </profiles>
 </project>

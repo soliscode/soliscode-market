@@ -47,4 +47,40 @@ class FillIdAllocatorTest {
         assertThat(allocator.next()).isEqualTo(1L);
         assertThat(allocator.next()).isEqualTo(2L);
     }
+
+    @Test
+    void aShardsFills_carryItsId_andNeverMeetAnotherShards() {
+        FillIdAllocator other = new FillIdAllocator();
+        allocator.shard(1);
+        other.shard(2);
+        allocator.beginCommand(7L);
+        other.beginCommand(7L);
+
+        long ofOne = allocator.next();
+        long ofTwo = other.next();
+        assertThat(ofOne).isNotEqualTo(ofTwo).isPositive();
+        assertThat(ofTwo).isPositive();
+        assertThat(FillIdAllocator.shardOf(ofOne)).isEqualTo(1);
+        assertThat(FillIdAllocator.shardOf(ofTwo)).isEqualTo(2);
+        assertThat(FillIdAllocator.commandSeqNo(ofOne)).isEqualTo(7L);
+        assertThat(FillIdAllocator.commandSeqNo(ofTwo)).isEqualTo(7L);
+    }
+
+    @Test
+    void theHighestShard_stillLeavesTheSignBitClear() {
+        allocator.shard(FillIdAllocator.MAX_SHARD);
+        allocator.beginCommand((1L << 39) - 1);
+        long fillId = allocator.next();
+
+        assertThat(fillId).isPositive();
+        assertThat(FillIdAllocator.shardOf(fillId)).isEqualTo(FillIdAllocator.MAX_SHARD);
+    }
+
+    @Test
+    void shardZero_numbersFillsAsASingleShardVenueAlwaysHas() {
+        allocator.shard(0);
+        allocator.beginCommand(7L);
+
+        assertThat(allocator.next()).isEqualTo((7L << FillIdAllocator.FILL_BITS) | 1L);
+    }
 }

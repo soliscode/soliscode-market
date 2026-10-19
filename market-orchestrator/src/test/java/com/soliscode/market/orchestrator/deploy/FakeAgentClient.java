@@ -15,8 +15,16 @@ import com.soliscode.market.orchestrator.host.HostStateReport;
 final class FakeAgentClient implements AgentClient {
 
     boolean failNextStartProcess;
+    /// T-0092: a started process is reported not running until this many status probes have seen it.
+    int probesBeforeRunning;
+    /// T-0092: a started process is reported with its circuit breaker open (it keeps exiting).
+    boolean breakerOpens;
+    /// T-0092: a running process is reported not ready until this many status probes have seen it run.
+    int probesBeforeReady;
     int startCalls;
     int stopCalls;
+    private int probes;
+    private int readyProbes;
 
     private final AtomicLong nextPid = new AtomicLong(20000);
     private final Map<String, ProcessStatusResult> statusByKey = new HashMap<>();
@@ -43,7 +51,18 @@ final class FakeAgentClient implements AgentClient {
 
     @Override
     public Optional<ProcessStatusResult> processStatus(final String hostId, final String role) {
-        return Optional.ofNullable(statusByKey.get(key(hostId, role)));
+        ProcessStatusResult status = statusByKey.get(key(hostId, role));
+        if (status != null && breakerOpens) {
+            return Optional.of(new ProcessStatusResult(role, false, 0L, 0L, 1, true));
+        }
+        if (status != null && probes++ < probesBeforeRunning) {
+            return Optional.of(new ProcessStatusResult(role, false, 0L, 0L, -1, false));
+        }
+        if (status != null && readyProbes++ < probesBeforeReady) {
+            return Optional.of(new ProcessStatusResult(role, true, status.pid(), status.startedAtNs(), -1, false,
+                false));
+        }
+        return Optional.ofNullable(status);
     }
 
     @Override

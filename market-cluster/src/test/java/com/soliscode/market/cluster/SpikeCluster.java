@@ -1,0 +1,260 @@
+package com.soliscode.market.cluster;
+
+import java.io.File;
+import java.io.IOException;
+import java.net.DatagramSocket;
+import java.net.InetAddress;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.locks.LockSupport;
+import java.util.function.BooleanSupplier;
+
+import org.agrona.CloseHelper;
+import org.jspecify.annotations.Nullable;
+
+import io.aeron.Aeron;
+import io.aeron.cluster.service.Cluster;
+import io.aeron.driver.MediaDriver;
+import io.aeron.driver.ThreadingMode;
+
+/// The spike's cluster: `members` matching cluster members in this JVM, each with its own media
+/// driver, archive, consensus module and service, talking over UDP on the loopback interface, and a
+/// separate media driver for the clients (session side) and output consumers.
+///
+/// In-process members share the JVM's heap and GC, which a production deployment does not; they
+/// share nothing else (each has its own driver, directories and ports).
+final class SpikeCluster implements AutoCloseable {
+
+    static final int OUTPUT_STREAM_ID = ClusterProtocol.OUTPUT_STREAM_ID;
+    private static final String HOST = "localhost";
+
+    private final int memberCount;
+    private final MatchingVenue.Factory venue;
+    private final String idle;
+    private final long heartbeatTimeoutMs;
+    private final int ringCapacity;
+    private final int basePort;
+    private final int outputPort;
+    private final MatchingClusterMember.Spec[] specs;
+    private final @Nullable MatchingClusterMember[] members;
+    private final MediaDriver clientDriver;
+    private final Aeron clientAeron;
+
+    /// Starts a fresh cluster.
+    ///
+    /// @param dirArg the directory for every member's files
+    /// @param memberCountArg how many members (3)
+    /// @param venueArg the members' venue
+    /// @param idleArg the idle strategy (`busy`, `yield`, `backoff`)
+    /// @param heartbeatTimeoutMsArg the leader heartbeat timeout
+    /// @param ringCapacityArg each member's output replay ring
+    SpikeCluster(final Path dirArg, final int memberCountArg, final MatchingVenue.Factory venueArg,
+            final String idleArg, final long heartbeatTimeoutMsArg, final int ringCapacityArg) {
+        this.memberCount = memberCountArg;
+        this.venue = venueArg;
+        this.idle = idleArg;
+        this.heartbeatTimeoutMs = heartbeatTimeoutMsArg;
+        this.ringCapacity = ringCapacityArg;
+        this.basePort = freePortBlock(10 * memberCountArg + 10);
+        this.outputPort = basePort + 10 * memberCountArg + 1;
+        List<String> hosts = new ArrayList<>();
+        for (int i = 0; i < memberCountArg; i++) {
+            hosts.add(HOST);
+        }
+        this.specs = new MatchingClusterMember.Spec[memberCountArg];
+        this.members = new MatchingClusterMember[memberCountArg];
+        for (int i = 0; i < memberCountArg; i++) {
+            specs[i] = new MatchingClusterMember.Spec(i, List.copyOf(hosts), basePort,
+                    dirArg.resolve("member-" + i).toFile(), true, idleArg, heartbeatTimeoutMsArg);
+        }
+        for (int i = 0; i < memberCountArg; i++) {
+            launch(i, specs[i]);
+        }
+        this.clientDriver = MediaDriver.launch(new MediaDriver.Context()
+                .aeronDirectoryName(new File(dirArg.toFile(), "client-driver").getAbsolutePath())
+                .threadingMode(ThreadingMode.SHARED)
+                .dirDeleteOnStart(true)
+                .dirDeleteOnShutdown(true));
+        this.clientAeron = Aeron.connect(new Aeron.Context().aeronDirectoryName(clientDriver.aeronDirectoryName()));
+    }
+
+    /// The output stream's channel at the consumer.
+    ///
+    /// @return the channel
+    String outputChannel() {
+        return "aeron:udp?endpoint=" + HOST + ":" + outputPort + "|so-rcvbuf=2m|rcv-wnd=2m";
+    }
+
+    /// The members' ingress endpoints.
+    ///
+    /// @return the endpoints
+    String ingressEndpoints() {
+        return specs[0].ingressEndpoints();
+    }
+
+    /// The client media driver's directory.
+    ///
+    /// @return the directory
+    String clientAeronDirectory() {
+        return clientDriver.aeronDirectoryName();
+    }
+
+    /// The consumers' Aeron client.
+    ///
+    /// @return the client
+    Aeron clientAeron() {
+        return clientAeron;
+    }
+
+    /// A member, if running.
+    ///
+    /// @param index the member
+    /// @return the member, or `null` if stopped
+    @Nullable MatchingClusterMember member(final int index) {
+        return members[index];
+    }
+
+    /// A running member's service.
+    ///
+    /// @param index the member
+    /// @return its service
+    MatchingClusteredService service(final int index) {
+        MatchingClusterMember member = members[index];
+        if (member == null) {
+            throw new IllegalStateException("member " + index + " is stopped");
+        }
+        return member.service();
+    }
+
+    /// The running members.
+    ///
+    /// @return their indexes
+    List<Integer> running() {
+        List<Integer> running = new ArrayList<>();
+        for (int i = 0; i < memberCount; i++) {
+            if (members[i] != null) {
+                running.add(i);
+            }
+        }
+        return running;
+    }
+
+    /// Waits for a leader among the running members.
+    ///
+    /// @param timeout how long to wait
+    /// @return the leader's index
+    int awaitLeader(final Duration timeout) {
+        long deadline = System.nanoTime() + timeout.toNanos();
+        while (System.nanoTime() < deadline) {
+            for (int i : running()) {
+                if (service(i).role() == Cluster.Role.LEADER) {
+                    return i;
+                }
+            }
+            pause(10);
+        }
+        throw new IllegalStateException("no leader within " + timeout);
+    }
+
+    /// Stops a member at once (its service, consensus module, archive and driver).
+    ///
+    /// @param index the member
+    void stop(final int index) {
+        MatchingClusterMember member = members[index];
+        members[index] = null;
+        CloseHelper.quietClose(member);
+    }
+
+    /// Starts a stopped member again with its log and snapshots.
+    ///
+    /// @param index the member
+    void restart(final int index) {
+        launch(index, specs[index].restart());
+    }
+
+    /// A new client for a producer.
+    ///
+    /// @param producerId the producer
+    /// @param epoch its epoch
+    /// @param listener receives acks
+    /// @return the client
+    ClusterCommandClient client(final int producerId, final int epoch,
+            final ClusterCommandClient.AckListener listener) {
+        return ClusterCommandClient.connect(clientAeronDirectory(), ingressEndpoints(),
+                "aeron:udp?endpoint=" + HOST + ":0", producerId, epoch, 1 << 16,
+                Duration.ofMillis(Math.max(500, heartbeatTimeoutMs)).toNanos(), listener);
+    }
+
+    /// Waits for a condition, polling the given work in between.
+    ///
+    /// @param condition the condition
+    /// @param timeout how long to wait
+    /// @param work polled while waiting (clients, readers)
+    /// @param what what is awaited, for the failure message
+    static void await(final BooleanSupplier condition, final Duration timeout, final Runnable work,
+            final String what) {
+        long deadline = System.nanoTime() + timeout.toNanos();
+        while (!condition.getAsBoolean()) {
+            if (System.nanoTime() > deadline) {
+                throw new IllegalStateException("timed out waiting for " + what);
+            }
+            work.run();
+            Thread.onSpinWait();
+        }
+    }
+
+    @Override
+    public void close() {
+        CloseHelper.quietClose(clientAeron);
+        for (int i = 0; i < memberCount; i++) {
+            stop(i);
+        }
+        CloseHelper.quietClose(clientDriver);
+    }
+
+    private void launch(final int index, final MatchingClusterMember.Spec spec) {
+        MatchingClusteredService service = new MatchingClusteredService(venue, outputChannel(), OUTPUT_STREAM_ID,
+                ringCapacity);
+        members[index] = MatchingClusterMember.launch(spec, service);
+    }
+
+    private static int freePortBlock(final int size) {
+        for (int attempt = 0; attempt < 50; attempt++) {
+            int base = 20_000 + 50 * ThreadLocalRandom.current().nextInt(400);
+            if (free(base, size)) {
+                return base;
+            }
+        }
+        throw new IllegalStateException("no free block of " + size + " UDP ports");
+    }
+
+    private static boolean free(final int base, final int size) {
+        for (int port = base; port < base + size; port++) {
+            try (DatagramSocket socket = new DatagramSocket(port, InetAddress.getLoopbackAddress())) {
+                socket.setReuseAddress(false);
+            } catch (IOException e) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    static void pause(final long millis) {
+        LockSupport.parkNanos(Duration.ofMillis(millis).toNanos());
+    }
+
+    /// The spike's base directory under `target`.
+    ///
+    /// @param name the test's name
+    /// @return the directory
+    static Path workDir(final String name) {
+        return Path.of("target", "cluster-spike", name).toAbsolutePath();
+    }
+
+    String idle() {
+        return idle;
+    }
+}

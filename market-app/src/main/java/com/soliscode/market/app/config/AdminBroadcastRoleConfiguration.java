@@ -1,7 +1,10 @@
 package com.soliscode.market.app.config;
 
+import java.util.List;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
@@ -12,6 +15,8 @@ import org.springframework.core.env.Profiles;
 
 import com.soliscode.market.session.MarketStateManager;
 import com.soliscode.market.transport.admin.AdminBroadcastChannel;
+
+import io.aeron.driver.MediaDriver;
 
 /// Role-gated `AdminBroadcastChannel` bean for ROLE_DRIVEN (T-0091 Phase C-4).
 ///
@@ -30,8 +35,9 @@ import com.soliscode.market.transport.admin.AdminBroadcastChannel;
 /// |---|---|
 /// | `CHRONICLE` (Phase C-4) | File-mediated `AdminBroadcastChannel` rooted at `chronicle-path`. Same
 ///   on-disk queue is opened by `admin-active` (writer) and every consumer role (reader). |
-/// | `AERON` (T-0092 scope) | Currently unimplemented — throws at config time. Aeron MDC variant
-///   for Topology C+ cross-host. |
+/// | `AERON` (T-0092) | Over Aeron, across hosts (Topology C+): `AdminBroadcastChannel.aeronWriter` /
+///   `aeronReader`, settings under `market.admin.broadcast-channel.aeron` (below). Every reader still
+///   gets the writer's whole history, once, in order. |
 /// | `IN_PROCESS` | Unsupported in ROLE_DRIVEN — multiple JVMs cannot share an in-process queue.
 ///   Throws. |
 ///
@@ -40,6 +46,13 @@ import com.soliscode.market.transport.admin.AdminBroadcastChannel;
 ///   - `admin-active` → writer (`tailFromStart=false`); produces commands.
 ///   - any other role → reader (`tailFromStart=true`); replays prior records
 ///     at cold start so a restart doesn't drop applied state.
+///
+/// **`AERON` settings** (`market.admin.broadcast-channel.aeron.*`): `broadcast-channel` (required; the
+/// writer's publication, `aeron:udp?control-mode=manual`, and each reader's own endpoint),
+/// `broadcast-destinations` (the writer's: every reader's endpoint), `broadcast-stream-id` (4001),
+/// `request-channel` (required; the writer's replay-request endpoint), `request-stream-id` (4002),
+/// `send-timeout-ms` (2000), `directory` (the media driver; the embedded one by default). The
+/// orchestrator's `ManifestHostResolver` sets them.
 @Configuration
 @Profile({
     "admin-active", "admin-standby",
@@ -53,6 +66,8 @@ import com.soliscode.market.transport.admin.AdminBroadcastChannel;
 public class AdminBroadcastRoleConfiguration {
 
     private static final Logger log = LoggerFactory.getLogger(AdminBroadcastRoleConfiguration.class);
+
+    private static final String AERON = "market.admin.broadcast-channel.aeron.";
 
     private final String channelType;
     private final String chroniclePath;
@@ -68,14 +83,30 @@ public class AdminBroadcastRoleConfiguration {
         this.chroniclePath = chroniclePathArg;
     }
 
+    /// T-0092 — the admin broadcast's Aeron client, in `AERON` mode only.
+    ///
+    /// @param env the venue's configuration
+    /// @param mediaDriver the process's embedded media driver
+    /// @param guard stops the process in an orderly way if the client terminates
+    /// @return the connected client
+    @Bean(destroyMethod = "close")
+    @ConditionalOnProperty(name = "market.admin.broadcast-channel.type", havingValue = "AERON")
+    public VenueAeronClient adminBroadcastAeron(final Environment env,
+            final ObjectProvider<MediaDriver> mediaDriver, final ObjectProvider<AeronClientTerminationGuard> guard) {
+        return VenueAeronClient.connect(env.getProperty(AERON + "directory", ""), mediaDriver.getIfAvailable(),
+                guard.getIfAvailable(), "admin-broadcast", AERON + "directory");
+    }
+
     /// Cross-process admin broadcast channel for ROLE_DRIVEN topologies. The
     /// `admin-active` profile gets a writer (PRIMARY); every other role JVM
-    /// gets a tailer. Only the `CHRONICLE` channel type is supported here.
+    /// gets a reader. `CHRONICLE` and (T-0092) `AERON` channel types.
     ///
     /// @param env the Spring environment, used to detect the active role profile
+    /// @param aeron the Aeron client, in AERON mode
     /// @return the configured admin broadcast channel
     @Bean(destroyMethod = "close")
-    public AdminBroadcastChannel adminBroadcastChannel(final Environment env) {
+    public AdminBroadcastChannel adminBroadcastChannel(final Environment env,
+            final ObjectProvider<VenueAeronClient> aeron) {
         boolean isWriter = env.acceptsProfiles(Profiles.of("admin-active"));
         String mode = isWriter ? "PRIMARY" : "TAILER";
 
@@ -90,9 +121,17 @@ public class AdminBroadcastRoleConfiguration {
         }
 
         if ("AERON".equalsIgnoreCase(channelType)) {
-            throw new IllegalStateException(
-                "market.admin.broadcast-channel.type=AERON is not yet implemented — "
-                + "T-0092 scope (cross-host Topology C+).");
+            String broadcast = required(env, "broadcast-channel");
+            int broadcastStream = env.getProperty(AERON + "broadcast-stream-id", Integer.class, 4001);
+            String requests = required(env, "request-channel");
+            int requestStream = env.getProperty(AERON + "request-stream-id", Integer.class, 4002);
+            log.info("AdminBroadcastChannel mode={} type=AERON broadcast={} requests={}", mode, broadcast, requests);
+            return isWriter
+                    ? AdminBroadcastChannel.aeronWriter(aeron.getObject().aeron(), broadcast, broadcastStream,
+                            List.of(env.getProperty(AERON + "broadcast-destinations", String[].class, new String[0])),
+                            requests, requestStream, env.getProperty(AERON + "send-timeout-ms", Long.class, 2000L))
+                    : AdminBroadcastChannel.aeronReader(aeron.getObject().aeron(), broadcast, broadcastStream,
+                            requests, requestStream);
         }
 
         if ("IN_PROCESS".equalsIgnoreCase(channelType)) {
@@ -126,5 +165,13 @@ public class AdminBroadcastRoleConfiguration {
             final AdminBroadcastChannel channel,
             final MarketStateManager marketStateManager) {
         return new MarketStateAdminBroadcastConsumer(channel, marketStateManager);
+    }
+
+    private static String required(final Environment env, final String key) {
+        String value = env.getProperty(AERON + key, "");
+        if (value.isBlank()) {
+            throw new IllegalStateException("market.admin.broadcast-channel.type=AERON requires " + AERON + key);
+        }
+        return value;
     }
 }

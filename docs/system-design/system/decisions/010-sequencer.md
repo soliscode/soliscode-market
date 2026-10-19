@@ -1,5 +1,11 @@
 # Decision 010 — Sequencer Layer
 
+> **Superseded in part by [ADR 041](041-aeron-cluster-matching.md) (2026-10-17).** In the topologies
+> that run a matching shard as an Aeron Cluster, the cluster log is the shard's single command order
+> and journal: the separate sequencer process, and this ADR's rejection of a consensus-based log, no
+> longer apply there. The principle stands: one order for every input to a shard, written once,
+> which every replica applies.
+
 ## Decision
 
 A dedicated **Sequencer** process sits between the session layer and the matching layer. It is the sole writer of the durable command log and the single authority on command ordering.

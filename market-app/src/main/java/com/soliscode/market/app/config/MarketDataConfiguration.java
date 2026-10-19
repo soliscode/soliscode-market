@@ -4,6 +4,7 @@ import java.util.EnumSet;
 import java.util.Set;
 import java.util.function.Consumer;
 
+import org.jspecify.annotations.Nullable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.annotation.Bean;
@@ -91,8 +92,12 @@ public class MarketDataConfiguration {
     /// `MarketDataRelayConfiguration`. Excluding the relay profiles here
     /// prevents `BeanDefinitionOverrideException` on relay-context boot.
     ///
+    /// T-0092: the FIX market-data listener is optional, as in the relay configurations: a
+    /// role-driven market-data process with `market.md-fix.enabled=false` has none, and could
+    /// not start (it was never started by the orchestrator before).
+    ///
     /// @param depthCacheStore      the depth cache the updater writes to
-    /// @param mdFixBridge          the F-038 FIX market-data listener
+    /// @param mdFixBridge          the F-038 FIX market-data listener, or null when absent
     /// @param mdSbeEventDispatcher the F-037 SBE listener, or null when absent
     /// @return the configured matching event broker
     @Bean
@@ -100,11 +105,13 @@ public class MarketDataConfiguration {
             + " & !topology-b-ha-relay")
     public MatchingEventBroker matchingEventBroker(
             final DepthCacheStore depthCacheStore,
-            final MdFixAcceptorBridge mdFixBridge,
+            final @Autowired(required = false) @Nullable MdFixAcceptorBridge mdFixBridge,
             final @Autowired(required = false) MdSbeEventDispatcher mdSbeEventDispatcher) {
         final MatchingEventBroker broker = new MatchingEventBroker();
         broker.register(new DepthCacheUpdater(depthCacheStore));
-        broker.register(mdFixBridge);
+        if (mdFixBridge != null) {
+            broker.register(mdFixBridge);
+        }
         if (mdSbeEventDispatcher != null) {
             broker.register(mdSbeEventDispatcher);
         }

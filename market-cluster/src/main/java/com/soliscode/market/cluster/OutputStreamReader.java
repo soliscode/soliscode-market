@@ -1,0 +1,288 @@
+package com.soliscode.market.cluster;
+
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
+import java.nio.ByteBuffer;
+
+import org.agrona.BufferUtil;
+import org.agrona.DirectBuffer;
+import org.agrona.concurrent.UnsafeBuffer;
+
+import com.soliscode.market.api.MatchingEvent;
+import com.soliscode.market.transport.codec.sbe.SbeCodec;
+
+import io.aeron.Aeron;
+import io.aeron.Subscription;
+import io.aeron.logbuffer.FragmentHandler;
+import io.aeron.logbuffer.Header;
+
+/// ADR 041 item 3 — a consumer of a shard's output stream (session, market data, audit, the event
+/// feed): delivers each event once and in order, by its event number.
+///
+/// An event at or below the last one delivered is a duplicate (a replay, or two leaders' copies)
+/// and is dropped. One beyond the next is held, in a reorder buffer of [#HOLD] events, and the
+/// reader asks the leader for the missing range only; the held events are delivered once it
+/// arrives. An event too far ahead to hold is dropped and the reader asks for everything from the
+/// first one missing. After a leader change the consumer calls [#onNewLeader], since the old
+/// leader's last events may never have arrived.
+///
+/// Thread safety: one thread.
+public final class OutputStreamReader implements AutoCloseable {
+
+    /// Asks the leader for part of the stream again.
+    @FunctionalInterface
+    public interface ReplayRequester {
+
+        /// Asks for events `from` to `to`.
+        ///
+        /// @param from the first event wanted
+        /// @param to the last event wanted, or [Long#MAX_VALUE] for all after `from`
+        /// @return whether the request was sent
+        boolean request(long from, long to);
+    }
+
+    /// Events held out of order, at most.
+    public static final int HOLD = 8192;
+
+    /// Receives each event, once, in order.
+    @FunctionalInterface
+    public interface EventHandler {
+
+        /// One event of the stream.
+        ///
+        /// @param eventNumber its number
+        /// @param commandNumber the command it came from
+        /// @param event the event; valid only during the call
+        void onEvent(long eventNumber, long commandNumber, MatchingEvent event);
+    }
+
+    /// Receives the stream's migration records ([ClusterProtocol#OUT_MIGRATION]), once each, in
+    /// order with the events.
+    @FunctionalInterface
+    public interface MigrationHandler {
+
+        /// One migration record.
+        ///
+        /// @param recordNumber its number in the stream
+        /// @param subtype its subtype ([ClusterProtocol#MIG_COPY], ...)
+        /// @param instrumentId the instrument moving
+        /// @param buffer the record
+        /// @param offset where the subtype's fields start
+        /// @param length their length
+        void onMigration(long recordNumber, int subtype, int instrumentId, DirectBuffer buffer, int offset,
+                int length);
+    }
+
+    private static final long REPLAY_INTERVAL_NANOS = 5_000_000L;
+    private static final VarHandle ANNOUNCED;
+
+    static {
+        try {
+            ANNOUNCED = MethodHandles.lookup().findVarHandle(OutputStreamReader.class, "announced", long.class);
+        } catch (ReflectiveOperationException e) {
+            throw new ExceptionInInitializerError(e);
+        }
+    }
+    private static final int SLOT = ClusterProtocol.MAX_MESSAGE_LENGTH;
+
+    private final Subscription subscription;
+    private final EventHandler handler;
+    private final ReplayRequester replayRequester;
+    private final UnsafeBuffer held = new UnsafeBuffer(BufferUtil.allocateDirectAligned(HOLD * SLOT, 64));
+    private final long[] heldNumbers = new long[HOLD];
+    private final int[] heldLengths = new int[HOLD];
+    private final SbeCodec codec = new SbeCodec();
+    private final ByteBuffer decodeBuffer = BufferUtil.allocateDirectAligned(ClusterProtocol.MAX_MESSAGE_LENGTH, 64);
+    private final UnsafeBuffer decodeView = new UnsafeBuffer(decodeBuffer);
+    private final FragmentHandler fragmentHandler = this::onFragment;
+    private volatile boolean newImage;
+    private MigrationHandler migrationHandler = (number, subtype, instrumentId, buffer, offset, length) -> { };
+
+    private long lastEventNumber;
+    /// The highest record number the leader has announced (in an acknowledgement); written by
+    /// whichever thread reads the acknowledgements.
+    private volatile long announced;
+    private long lastProgressNanos = System.nanoTime();
+    private long replayRequestedAt = Long.MIN_VALUE;
+    private long replayRequestedFrom;
+    private long highestSeen;
+    private long duplicates;
+    private long gaps;
+
+    /// Subscribes to a shard's output stream.
+    ///
+    /// @param aeron the consumer's Aeron client
+    /// @param channel the stream's channel at this consumer
+    /// @param streamId its stream id
+    /// @param handlerArg receives the events
+    /// @param replayRequesterArg asks the leader for the stream from an event number (through the
+    ///        cluster log); returns whether the request was sent
+    public OutputStreamReader(final Aeron aeron, final String channel, final int streamId,
+            final EventHandler handlerArg, final ReplayRequester replayRequesterArg) {
+        // A publication's records offered before this consumer's image connected never reach it:
+        // when an image connects, ask for everything after the last record delivered.
+        this.subscription = aeron.addSubscription(channel, streamId, image -> newImage = true, image -> { });
+        this.handler = handlerArg;
+        this.replayRequester = replayRequesterArg;
+    }
+
+    /// Sets what receives the stream's migration records; they are dropped until then.
+    ///
+    /// @param migrationHandlerArg the handler
+    public void onMigration(final MigrationHandler migrationHandlerArg) {
+        this.migrationHandler = migrationHandlerArg;
+    }
+
+    /// Polls the stream.
+    ///
+    /// @param limit the most fragments to read
+    /// @return the fragments read
+    public int poll(final int limit) {
+        if (newImage) {
+            newImage = false;
+            requestReplay(Long.MAX_VALUE, true);
+        }
+        int fragments = subscription.poll(fragmentHandler, limit);
+        if (fragments > 0) {
+            lastProgressNanos = System.nanoTime();
+        } else if (announced > lastEventNumber && System.nanoTime() - lastProgressNanos > REPLAY_INTERVAL_NANOS) {
+            // The leader has written records this consumer has not seen, and none is arriving: the
+            // tail of the stream was lost (an offer the leader gave up on, before a quiet spell).
+            requestReplay(announced, false);
+        }
+        return fragments;
+    }
+
+    /// The leader has written records up to `recordNumber` (an acknowledgement says so): if they do
+    /// not arrive, [#poll] asks for them. May be called from any thread.
+    ///
+    /// @param recordNumber the last record the leader has written
+    public void expect(final long recordNumber) {
+        long current = announced;
+        while (recordNumber > current) {
+            if (ANNOUNCED.compareAndSet(this, current, recordNumber)) {
+                return;
+            }
+            current = announced;
+        }
+    }
+
+    /// The leader changed: ask for everything after the last event delivered.
+    public void onNewLeader() {
+        requestReplay(Long.MAX_VALUE, true);
+    }
+
+    /// The number of the last event delivered.
+    ///
+    /// @return the event number
+    public long lastEventNumber() {
+        return lastEventNumber;
+    }
+
+    /// Events dropped as duplicates.
+    ///
+    /// @return the count
+    public long duplicates() {
+        return duplicates;
+    }
+
+    /// Gaps seen.
+    ///
+    /// @return the count
+    public long gaps() {
+        return gaps;
+    }
+
+    /// Whether the subscription has any publisher (a leader) connected.
+    ///
+    /// @return whether connected
+    public boolean isConnected() {
+        return subscription.isConnected();
+    }
+
+    @Override
+    public void close() {
+        subscription.close();
+    }
+
+    private void onFragment(final DirectBuffer buffer, final int offset, final int length, final Header header) {
+        long number = buffer.getLong(offset + ClusterProtocol.OUT_EVENT_OFFSET);
+        if (number <= lastEventNumber) {
+            duplicates++;
+            return;
+        }
+        if (number > highestSeen) {
+            highestSeen = number;
+        }
+        if (number != lastEventNumber + 1) {
+            if (replayRequestedFrom != lastEventNumber + 1) {
+                gaps++;
+            }
+            if (number - lastEventNumber < HOLD) {
+                int slot = (int) (number & (HOLD - 1));
+                if (heldNumbers[slot] == number) {
+                    duplicates++;
+                } else {
+                    held.putBytes(slot * SLOT, buffer, offset, length);
+                    heldNumbers[slot] = number;
+                    heldLengths[slot] = length;
+                }
+                requestReplay(holeEnd(), false);
+            } else {
+                requestReplay(Long.MAX_VALUE, false);
+            }
+            return;
+        }
+        deliver(number, buffer, offset, length);
+        // Deliver what was held behind it.
+        while (true) {
+            long next = lastEventNumber + 1;
+            int slot = (int) (next & (HOLD - 1));
+            if (heldNumbers[slot] != next) {
+                break;
+            }
+            heldNumbers[slot] = 0L;
+            deliver(next, held, slot * SLOT, heldLengths[slot]);
+        }
+        if (highestSeen > lastEventNumber && replayRequestedFrom != lastEventNumber + 1) {
+            // Still a hole further on: ask for it.
+            requestReplay(holeEnd(), false);
+        }
+    }
+
+    /// The last event of the hole after the last one delivered: the one before the first held.
+    private long holeEnd() {
+        long limit = Math.min(highestSeen, lastEventNumber + HOLD - 1);
+        for (long number = lastEventNumber + 1; number <= limit; number++) {
+            if (heldNumbers[(int) (number & (HOLD - 1))] == number) {
+                return number - 1;
+            }
+        }
+        return Long.MAX_VALUE;
+    }
+
+    private void deliver(final long number, final DirectBuffer buffer, final int offset, final int length) {
+        lastEventNumber = number;
+        int body = offset + ClusterProtocol.OUT_BODY_OFFSET;
+        if (buffer.getInt(offset + ClusterProtocol.OUT_KIND_OFFSET) == ClusterProtocol.OUT_MIGRATION) {
+            migrationHandler.onMigration(number, buffer.getInt(body), buffer.getInt(body + 4), buffer, body + 8,
+                    length - ClusterProtocol.OUT_BODY_OFFSET - 8);
+            return;
+        }
+        long command = buffer.getLong(offset + ClusterProtocol.OUT_COMMAND_OFFSET);
+        decodeView.putBytes(0, buffer, body, length - ClusterProtocol.OUT_BODY_OFFSET);
+        handler.onEvent(number, command, codec.decode(decodeBuffer, 0));
+    }
+
+    private void requestReplay(final long to, final boolean force) {
+        long from = lastEventNumber + 1;
+        long now = System.nanoTime();
+        if (!force && replayRequestedFrom == from && now - replayRequestedAt < REPLAY_INTERVAL_NANOS) {
+            return;
+        }
+        if (replayRequester.request(from, to)) {
+            replayRequestedFrom = from;
+            replayRequestedAt = now;
+        }
+    }
+}

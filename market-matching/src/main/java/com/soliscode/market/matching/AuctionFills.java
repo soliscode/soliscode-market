@@ -42,7 +42,8 @@ final class AuctionFills {
             final ClobMatchingEngine.MutableMatchingEventImpl event, final long orderId, final long qty,
             final long price, final long fillId, final OrderBook book) {
         OrderManager orders = processor.orderManager;
-        long leaves = orders.applyAuctionFill(orderId, qty, book, processor.matchingEngine.orderEntryPool());
+        long leaves = orders.applyAuctionFill(orderId, qty, book, processor.matchingEngine.orderEntryPool(),
+                processor.matchingEngine.clock().nanos());
         event.reset();
         event.eventType(1)
                 .orderId(orderId)
@@ -53,7 +54,7 @@ final class AuctionFills {
                 .cumulativeQuantity(orders.lastAuctionFillCumQty())
                 .eventSeqNo(0)
                 .receiptTimestampNs(0)
-                .executionTimestampNs(System.nanoTime())
+                .executionTimestampNs(processor.matchingEngine.clock().nanos())
                 .clOrdId("")
                 .fillId(fillId);
         processor.routeEvent(event);

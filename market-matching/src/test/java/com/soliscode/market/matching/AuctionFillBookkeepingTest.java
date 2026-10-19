@@ -175,7 +175,8 @@ class AuctionFillBookkeepingTest {
         long hiddenBefore = iceberg.hiddenQty();
         long clip = Math.min(iceberg.displayQty(), hiddenBefore);
 
-        long leaves = orders.applyAuctionFill(1, resting, venue.engine().bids(), venue.engine().orderEntryPool());
+        long leaves = orders.applyAuctionFill(1, resting, venue.engine().bids(), venue.engine().orderEntryPool(),
+                System.nanoTime());
 
         assertThat(leaves).as("the next clip is what is open in the book").isEqualTo(clip);
         assertThat(orders.getState(1)).as("still open").isSameAs(iceberg);

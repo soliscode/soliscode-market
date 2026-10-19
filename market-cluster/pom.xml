@@ -1,0 +1,102 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.soliscode</groupId>
+        <artifactId>market</artifactId>
+        <version>${revision}</version>
+    </parent>
+
+    <artifactId>market-cluster</artifactId>
+    <packaging>jar</packaging>
+    <description>The matching layer as an Aeron Cluster service (ADR 041, T-0092): the clustered
+        service around the matching engine, the cluster member launcher, the session-side cluster
+        client with its outbox, and the leader-written output stream with its reader. An integration
+        module: it holds every io.aeron.cluster import, so market-session and market-matching stay
+        free of them (constitution, layer isolation). No Spring.</description>
+
+    <properties>
+        <jacoco.minimum.coverage>0.60</jacoco.minimum.coverage>
+        <!-- The ADR 041 spike's multi-process runs (latency benchmark, crash / stall faults) take about
+             three minutes and start child JVMs: left out by default, run with
+             -Dcluster.spike.excludedGroups= (empty). The in-process spike tests run by default. -->
+        <cluster.spike.excludedGroups>cluster-spike-processes</cluster.spike.excludedGroups>
+    </properties>
+
+    <dependencies>
+        <dependency>
+            <groupId>com.soliscode</groupId>
+            <artifactId>market-api</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.soliscode</groupId>
+            <artifactId>market-matching</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.soliscode</groupId>
+            <artifactId>market-transport</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>io.aeron</groupId>
+            <artifactId>aeron-cluster</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>io.aeron</groupId>
+            <artifactId>aeron-archive</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>io.aeron</groupId>
+            <artifactId>aeron-driver</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>io.aeron</groupId>
+            <artifactId>aeron-client</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.agrona</groupId>
+            <artifactId>agrona</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.slf4j</groupId>
+            <artifactId>slf4j-api</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.jspecify</groupId>
+            <artifactId>jspecify</artifactId>
+        </dependency>
+
+        <!-- Test dependencies -->
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.assertj</groupId>
+            <artifactId>assertj-core</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.apache.logging.log4j</groupId>
+            <artifactId>log4j-slf4j2-impl</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <configuration>
+                    <excludedGroups>${cluster.spike.excludedGroups}</excludedGroups>
+                    <!-- Aeron needs Unsafe / JDK-internal access (same flags as market-transport). -->
+                    <argLine>--enable-preview --sun-misc-unsafe-memory-access=allow -XX:+EnableDynamicAgentLoading -Xshare:off --add-exports java.base/jdk.internal.ref=ALL-UNNAMED --add-opens java.base/jdk.internal.misc=ALL-UNNAMED --add-opens java.base/sun.nio.ch=ALL-UNNAMED --add-opens java.base/java.lang.reflect=ALL-UNNAMED --add-opens java.base/java.lang=ALL-UNNAMED @{jacoco.surefireArgLine}</argLine>
+                </configuration>
+            </plugin>
+        </plugins>
+    </build>
+</project>

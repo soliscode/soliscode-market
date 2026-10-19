@@ -96,7 +96,7 @@ final class PegSupport {
                         : proc.matchingEngine.asks().remove(command.orderId(), state.price());
                 if (entry != null) {
                     entry.price(effectivePrice)
-                         .entryNanos(System.nanoTime());
+                         .entryNanos(proc.matchingEngine.clock().nanos());
                     if (state.side() == Side.BUY.wireValue()) {
                         proc.matchingEngine.bids().insert(entry);
                     } else {
@@ -178,7 +178,7 @@ final class PegSupport {
                 }
                 OrderEntry entry = book.remove(orderId, currentPrice);
                 if (entry != null) {
-                    entry.price(effectivePrice).entryNanos(System.nanoTime());
+                    entry.price(effectivePrice).entryNanos(proc.matchingEngine.clock().nanos());
                     book.insert(entry);
                     state.price(effectivePrice);
                 }
@@ -384,7 +384,7 @@ final class PegSupport {
         OrderEntry entry = book.remove(orderId, currentPrice);
         if (entry != null) {
             entry.price(newPrice)
-                 .entryNanos(System.nanoTime());
+                 .entryNanos(proc.matchingEngine.clock().nanos());
             book.insert(entry);
             state.price(newPrice);
         }
@@ -509,7 +509,7 @@ final class PegSupport {
                  .minQty(0);
         }
         entry.price(effectivePrice)
-             .entryNanos(System.nanoTime());
+             .entryNanos(proc.matchingEngine.clock().nanos());
 
         OrderBook book = (state.side() == Side.BUY.wireValue())
                 ? proc.matchingEngine.bids() : proc.matchingEngine.asks();

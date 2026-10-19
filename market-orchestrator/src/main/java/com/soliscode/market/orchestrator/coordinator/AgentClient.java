@@ -77,6 +77,8 @@ public interface AgentClient {
     /// @param startedAtNs the process start time in nanoseconds since the epoch
     /// @param lastExitCode the most recent exit code, or 0 if never exited
     /// @param circuitBreakerOpen whether the agent's circuit breaker is open
+    /// @param ready whether the process is ready for traffic (T-0092): running and, if it declares a
+    ///     readiness file, having written it
     ///     for this role
     record ProcessStatusResult(
         String role,
@@ -84,8 +86,22 @@ public interface AgentClient {
         long pid,
         long startedAtNs,
         int lastExitCode,
-        boolean circuitBreakerOpen
-    ) { }
+        boolean circuitBreakerOpen,
+        boolean ready
+    ) {
+        /// A status with readiness equal to running, for a process that declares no readiness file.
+        ///
+        /// @param roleArg the role
+        /// @param runningArg whether the process runs
+        /// @param pidArg its pid
+        /// @param startedAtNsArg when it started
+        /// @param lastExitCodeArg its last exit code
+        /// @param circuitBreakerOpenArg whether the agent stopped restarting it
+        public ProcessStatusResult(final String roleArg, final boolean runningArg, final long pidArg,
+                final long startedAtNsArg, final int lastExitCodeArg, final boolean circuitBreakerOpenArg) {
+            this(roleArg, runningArg, pidArg, startedAtNsArg, lastExitCodeArg, circuitBreakerOpenArg, runningArg);
+        }
+    }
 
     /// Thrown by [AgentClient] implementations on network failure or
     /// non-2xx response. Carries the host id + role + reason text so the

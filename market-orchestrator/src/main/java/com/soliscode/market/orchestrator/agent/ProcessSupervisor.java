@@ -134,6 +134,11 @@ public final class ProcessSupervisor {
         pb.redirectErrorStream(true);
         Process process;
         try {
+            // T-0092: a readiness file from an earlier run of the role is not this run's readiness.
+            Optional<Path> readiness = new SupervisedProcess(role, command).readinessFile();
+            if (readiness.isPresent()) {
+                Files.deleteIfExists(readiness.get());
+            }
             if (logDir != null) {
                 Files.createDirectories(logDir);
                 pb.redirectOutput(ProcessBuilder.Redirect.appendTo(logDir.resolve(role + ".log").toFile()));

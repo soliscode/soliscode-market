@@ -1,0 +1,41 @@
+package com.soliscode.market.orchestrator.agent;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/// T-0092 — a process that declares a readiness file is ready once the file exists; any other
+/// process is ready once it runs.
+class SupervisedProcessReadinessTest {
+
+    @TempDir
+    Path dir;
+
+    @Test
+    void aProcessWithoutAReadinessFile_isReadyWhileItRuns() {
+        SupervisedProcess process = new SupervisedProcess("session-active", List.of("java", "-jar", "app.jar"));
+
+        assertThat(process.readinessFile()).isEmpty();
+        assertThat(process.isReady()).as("not started").isFalse();
+        assertThat(process.withHandle(ProcessHandle.current(), System.nanoTime()).isReady()).isTrue();
+    }
+
+    @Test
+    void aProcessWithAReadinessFile_isReadyOnceTheFileExists() throws IOException {
+        Path file = dir.resolve("ready").resolve("host-1-matching-member");
+        SupervisedProcess process = new SupervisedProcess("matching-member", List.of("java", "-jar", "app.jar",
+                SupervisedProcess.READINESS_FILE_OPTION + file)).withHandle(ProcessHandle.current(), System.nanoTime());
+
+        assertThat(process.readinessFile()).contains(file);
+        assertThat(process.isReady()).as("running, file not written").isFalse();
+        Files.createDirectories(file.getParent());
+        Files.writeString(file, "FOLLOWER");
+        assertThat(process.isReady()).isTrue();
+    }
+}

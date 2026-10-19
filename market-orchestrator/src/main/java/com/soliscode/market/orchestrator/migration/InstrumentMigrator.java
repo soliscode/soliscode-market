@@ -5,10 +5,13 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.locks.LockSupport;
+import java.util.function.Predicate;
 
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -49,11 +52,12 @@ import com.soliscode.market.orchestrator.migration.MigrationStore.MigrationWithR
 ///     blocking polls / CAS writes serialised per migration.
 public final class InstrumentMigrator implements AutoCloseable {
 
+    /// The error message of a migration the operator cancelled.
+    public static final String OPERATOR_CANCEL = "operator cancel";
+
     private static final Logger log = LoggerFactory.getLogger(InstrumentMigrator.class);
 
     private final MigrationStore store;
-    private final SeqNumFencedHandoff handoff;
-    private final WorkerReportStore reportStore;
     private final BookSnapshotProvider snapshotProvider;
     private final InstrumentEventStream eventStream;
     private final AuditMirror auditMirror;
@@ -63,6 +67,8 @@ public final class InstrumentMigrator implements AutoCloseable {
     private final Duration phasePollInterval;
     private final Duration phaseTimeout;
     private final ScheduledExecutorService executor;
+    private final CutOver cutOver;
+    private final Map<Integer, InstrumentEventStream.Subscription> subscriptions = new ConcurrentHashMap<>();
 
     /// Creates a migrator over its collaborating stores, streams, and settings.
     ///
@@ -82,9 +88,36 @@ public final class InstrumentMigrator implements AutoCloseable {
                                 final AuditMirror auditMirrorArg,
                                 final InstrumentTradabilityCheck tradabilityCheckArg,
                                 final Settings settings) {
+        this(storeArg, handoffArg, reportStoreArg, snapshotProviderArg, eventStreamArg, auditMirrorArg,
+            tradabilityCheckArg, settings, null);
+    }
+
+    /// Creates a migrator whose cut-over is the venue's (ADR 041, "Migration"): the target shard
+    /// takes the instrument once the source is fenced, which `cutOverArg` waits for; the T-0081
+    /// handoff is not used.
+    ///
+    /// @param storeArg the CAS-able store of in-flight migration records
+    /// @param handoffArg the sequence-number-fenced handoff driver, used when `cutOverArg` is `null`
+    /// @param reportStoreArg the per-worker report store
+    /// @param snapshotProviderArg supplies order-book snapshots for transfer
+    /// @param eventStreamArg the instrument event stream used during catch-up
+    /// @param auditMirrorArg the audit mirror that records migration events
+    /// @param tradabilityCheckArg the Rule MIG-5 tradability check
+    /// @param settings the migrator's tuning settings
+    /// @param cutOverArg the cut-over, or `null` for the handoff
+    @SuppressWarnings("checkstyle:ParameterNumber")
+    public InstrumentMigrator(final MigrationStore storeArg,
+                                final SeqNumFencedHandoff handoffArg,
+                                final WorkerReportStore reportStoreArg,
+                                final BookSnapshotProvider snapshotProviderArg,
+                                final InstrumentEventStream eventStreamArg,
+                                final AuditMirror auditMirrorArg,
+                                final InstrumentTradabilityCheck tradabilityCheckArg,
+                                final Settings settings,
+                                final @Nullable CutOver cutOverArg) {
+        this.cutOver = cutOverArg != null ? cutOverArg
+            : (instrumentId, timeout) -> handoffArg.runOneHandoff(reportStoreArg, timeout);
         this.store = storeArg;
-        this.handoff = handoffArg;
-        this.reportStore = reportStoreArg;
         this.snapshotProvider = snapshotProviderArg;
         this.eventStream = eventStreamArg;
         this.auditMirror = auditMirrorArg;
@@ -114,6 +147,17 @@ public final class InstrumentMigrator implements AutoCloseable {
         /// @param instrumentId the instrument to check
         /// @return `true` if the instrument is tradable (not HALTED/SUSPENDED/AUCTION)
         boolean isTradable(int instrumentId);
+    }
+
+    /// How a migration cuts over, once the target is in sync: in v1 the T-0081 fenced handoff; with
+    /// a matching cluster, the venue's own cut-over ([VenueMigration]).
+    @FunctionalInterface
+    public interface CutOver {
+        /// Cuts the instrument over, returning once the target trades it.
+        ///
+        /// @param instrumentId the instrument
+        /// @param timeout how long to wait
+        void cutOver(int instrumentId, Duration timeout);
     }
 
     /// Starts a migration. Returns immediately with a handle; the
@@ -202,10 +246,10 @@ public final class InstrumentMigrator implements AutoCloseable {
             r.reason(), Phase.ABORTED, r.fenceSeqNum(),
             r.operatorOrPolicy(),
             r.startedAtEpochMillis(), System.currentTimeMillis(),
-            "operator cancel");
+            OPERATOR_CANCEL);
         store.compareAndWrite(aborted, rwr.get().modRevision());
         emitAudit(AuditRecord.EventType.MIGRATION_ABORTED, aborted, "CANCELLED",
-            "operator cancel");
+            OPERATOR_CANCEL);
     }
 
     @Override
@@ -235,7 +279,8 @@ public final class InstrumentMigrator implements AutoCloseable {
         // (In v1 we hold no reference here — the subscription lives on
         // the eventStream's internal map keyed by instrumentId. Tests
         // verify lifecycle via the stream's own bookkeeping.)
-        eventStream.subscribe(instrumentId, (id, seq, body) -> { /* target inbound queue */ });
+        subscriptions.put(instrumentId,
+            eventStream.subscribe(instrumentId, (id, seq, body) -> { /* target inbound queue */ }));
         log.info("Migration {} entered SUBSCRIBE", instrumentId);
     }
 
@@ -251,61 +296,59 @@ public final class InstrumentMigrator implements AutoCloseable {
     private void advanceCatchUp(final int instrumentId, final BookSnapshotProvider.Snapshot snap) {
         MigrationWithRevision cur = readOrThrow(instrumentId);
         casOrThrow(withPhase(cur.record(), Phase.CATCH_UP), cur.modRevision());
-        // CATCH_UP waits for the target to apply through the snapshot
-        // boundary. The subscription's appliedSeqNum is the target's
-        // current cursor; we wait until it crosses the snapshot's seq.
-        // ABORT if the forwarder's lag exceeds the configured threshold
-        // (ADR-028 hot-path neutrality rule).
-        // For v1 we model this against the eventStream's first-and-only
-        // subscription (the one we created in SUBSCRIBE). Tests inject
-        // a fake stream that exposes the subscription's progress.
-        long deadline = System.nanoTime() + phaseTimeout.toNanos();
-        while (System.nanoTime() < deadline) {
-            // No explicit handle stored in v1; abort if the migrator's
-            // record was cancelled or if the stream signals lag breach.
-            if (isAborted(instrumentId)) {
-                return;
-            }
-            // The fake/test event stream exposes a way for the test to
-            // signal "we're caught up" — in production this comes from
-            // the matching-side forwarder reporting its appliedSeqNum.
-            // For v1 we use a poll-and-advance pattern: once the test
-            // (or production caller) is happy with progress, it invokes
-            // `markCaughtUp(instrumentId)` and we move on. To keep this
-            // testable now and replaceable later, we delegate to a
-            // hook: see CatchUpProgressGate.
-            if (snap.snapshotSeqNum() >= 0) {
-                // No-op v1 implementation — production hooks the lag
-                // probe here. Tests advance immediately.
-                break;
-            }
-            LockSupport.parkNanos(phasePollInterval.toNanos());
-        }
+        // CATCH_UP: the target applies the source's commands from the snapshot on; it has caught
+        // up to the snapshot once its applied number reaches it.
+        awaitSubscription(instrumentId, "CATCH_UP",
+            sub -> sub.appliedSeqNum() >= snap.snapshotSeqNum());
     }
 
     private void advanceSync(final int instrumentId) {
         MigrationWithRevision cur = readOrThrow(instrumentId);
         casOrThrow(withPhase(cur.record(), Phase.SYNC), cur.modRevision());
-        // SYNC waits until forwarder gap < catchUpGapThreshold. v1: same
-        // hook as CATCH_UP — test-injectable; production wires real lag.
+        // SYNC: the target is within catchUpGapThreshold of the source's head.
+        awaitSubscription(instrumentId, "SYNC", sub -> sub.lagEventsFromHead() <= catchUpGapThreshold);
+    }
+
+    /// Waits for the subscription to satisfy `done`, aborting (an exception) if the record is
+    /// cancelled, if the forwarder lags beyond the abort threshold (ADR-028 hot-path neutrality
+    /// rule: the source is never held back), or after the phase timeout.
+    private void awaitSubscription(final int instrumentId, final String phase,
+            final Predicate<InstrumentEventStream.Subscription> done) {
+        InstrumentEventStream.Subscription sub = subscriptions.get(instrumentId);
+        if (sub == null) {
+            throw new IllegalStateException(phase + ": no subscription for instrument " + instrumentId);
+        }
+        long deadline = System.nanoTime() + phaseTimeout.toNanos();
+        while (!done.test(sub)) {
+            if (isAborted(instrumentId)) {
+                throw new IllegalStateException(phase + ": migration of instrument " + instrumentId + " aborted");
+            }
+            long lag = sub.lagEventsFromHead();
+            if (lag != Long.MAX_VALUE && lag > subscribeForwarderLagAbortThreshold) {
+                throw new IllegalStateException(phase + ": forwarder lag " + lag + " exceeds "
+                    + subscribeForwarderLagAbortThreshold + " (ADR-028 hot-path neutrality rule)");
+            }
+            if (System.nanoTime() - deadline > 0) {
+                throw new IllegalStateException(phase + ": instrument " + instrumentId + " not done within "
+                    + phaseTimeout + " (applied " + sub.appliedSeqNum() + ", lag " + lag + ")");
+            }
+            LockSupport.parkNanos(phasePollInterval.toNanos());
+        }
     }
 
     private void advanceCutOver(final int instrumentId) {
         MigrationWithRevision cur = readOrThrow(instrumentId);
         casOrThrow(withPhase(cur.record(), Phase.CUT_OVER), cur.modRevision());
-        // The cut-over reuses the T-0081 fenced handoff. Identities are
-        // configured by the caller via the handoff's setup: this v1
-        // assumes the handoff is per-instrument and pre-initialized by
-        // the caller (typically the FailoverPolicy or the operator
-        // setup path). In tests, the in-memory handoff is initialized
-        // in the test fixture.
-        handoff.runOneHandoff(reportStore, phaseTimeout);
+        // v1: the T-0081 fenced handoff, per-instrument and pre-initialized by the caller.
+        // ADR 041: the venue cuts over itself once the record says CUT_OVER (VenueMigration).
+        cutOver.cutOver(instrumentId, phaseTimeout);
     }
 
     private void advanceDone(final int instrumentId) {
         MigrationWithRevision cur = readOrThrow(instrumentId);
         MigrationRecord done = withPhase(cur.record(), Phase.DONE);
         casOrThrow(done, cur.modRevision());
+        closeSubscription(instrumentId);
         emitAudit(AuditRecord.EventType.MIGRATION_COMPLETED, done, "OK", null);
         log.info("Migration {} complete", instrumentId);
     }
@@ -316,7 +359,15 @@ public final class InstrumentMigrator implements AutoCloseable {
             .orElse(false);
     }
 
+    private void closeSubscription(final int instrumentId) {
+        InstrumentEventStream.Subscription sub = subscriptions.remove(instrumentId);
+        if (sub != null) {
+            sub.close();
+        }
+    }
+
     private void abortWithError(final int instrumentId, final String error) {
+        closeSubscription(instrumentId);
         Optional<MigrationWithRevision> rwr = store.read(instrumentId);
         if (rwr.isEmpty()) {
             return;

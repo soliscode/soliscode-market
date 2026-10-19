@@ -111,7 +111,7 @@ final class AuctionTifSupport {
         entry.orderId(command.orderId())
              .price(command.price())
              .quantity(command.quantity())
-             .entryNanos(System.nanoTime())
+             .entryNanos(matchingEngine.clock().nanos())
              .accountId(command.accountId())
              .firmId(command.firmId())
              .displayQty(command.displayQuantity())

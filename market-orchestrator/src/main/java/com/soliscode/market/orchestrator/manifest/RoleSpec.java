@@ -57,7 +57,12 @@ public enum RoleSpec {
 
     // Infrastructure
     /// The etcd process.
-    ETCD("etcd");
+    ETCD("etcd"),
+
+    // Matching, as a cluster (ADR 041); last, so that the other roles keep their Aeron port blocks
+    /// A member of the matching cluster (one per host, three per shard): replaces the matching
+    /// primary and standby, and the sequencer, in the topologies that run the cluster.
+    MATCHING_MEMBER("matching-member");
 
     private final String wire;
 

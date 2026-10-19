@@ -52,28 +52,28 @@ public final class OrchestratorProcessFixture implements AutoCloseable {
 
     private final EtcdTestHarness.Handle etcd;
     private final ProcessHandleWithLog coordinator;
-    private final ProcessHandleWithLog agent;
+    private final Map<String, ProcessHandleWithLog> agents;
     private final Path orchestratorJar;
     private final Path manifestPath;
     private final String coordinatorBaseUrl;
-    private final String agentBaseUrl;
+    private final Map<String, String> agentBaseUrls;
     private final String bearerToken;
 
     private OrchestratorProcessFixture(final EtcdTestHarness.Handle etcdArg,
                                          final ProcessHandleWithLog coordinatorArg,
-                                         final ProcessHandleWithLog agentArg,
+                                         final Map<String, ProcessHandleWithLog> agentsArg,
                                          final Path orchestratorJarArg,
                                          final Path manifestPathArg,
                                          final String coordinatorBaseUrlArg,
-                                         final String agentBaseUrlArg,
+                                         final Map<String, String> agentBaseUrlsArg,
                                          final String bearerTokenArg) {
         this.etcd = etcdArg;
         this.coordinator = coordinatorArg;
-        this.agent = agentArg;
+        this.agents = new LinkedHashMap<>(agentsArg);
         this.orchestratorJar = orchestratorJarArg;
         this.manifestPath = manifestPathArg;
         this.coordinatorBaseUrl = coordinatorBaseUrlArg;
-        this.agentBaseUrl = agentBaseUrlArg;
+        this.agentBaseUrls = Map.copyOf(agentBaseUrlsArg);
         this.bearerToken = bearerTokenArg;
     }
 
@@ -99,10 +99,33 @@ public final class OrchestratorProcessFixture implements AutoCloseable {
     /// @return the coordinator process base URL
     public String coordinatorBaseUrl() { return coordinatorBaseUrl; }
 
-    /// The agent process base URL.
+    /// The agent process base URL (the first host's, where there are several).
     ///
     /// @return the agent process base URL
-    public String agentBaseUrl() { return agentBaseUrl; }
+    public String agentBaseUrl() { return agentBaseUrls.values().iterator().next(); }
+
+    /// T-0092 — one host's agent URL.
+    ///
+    /// @param hostId the manifest's host id
+    /// @return that host's agent URL
+    public String agentBaseUrl(final String hostId) { return agentBaseUrls.get(hostId); }
+
+    /// T-0092 — kills one host's agent at once (SIGKILL), as the loss of its host would. The
+    /// processes it started keep running; a test kills those it means to lose itself.
+    ///
+    /// @param hostId the manifest's host id
+    public void killAgent(final String hostId) {
+        ProcessHandleWithLog agent = agents.get(hostId);
+        if (agent != null) {
+            agent.process.destroyForcibly();
+        }
+    }
+
+    /// T-0092 — kills the coordinator at once (SIGKILL), as a crash would. The agents and the
+    /// processes they started keep running.
+    public void killCoordinator() {
+        coordinator.process.destroyForcibly();
+    }
 
     /// The bearer token used to authenticate to coordinator/agent.
     ///
@@ -117,7 +140,7 @@ public final class OrchestratorProcessFixture implements AutoCloseable {
     @Override
     public void close() {
         log.info("Tearing down orchestrator fixture");
-        stopProcess(agent);
+        agents.values().forEach(OrchestratorProcessFixture::stopProcess);
         stopProcess(coordinator);
         try { etcd.close(); } catch (Exception e) { log.warn("etcd close failed", e); }
     }
@@ -148,6 +171,9 @@ public final class OrchestratorProcessFixture implements AutoCloseable {
         private String bearerToken = "";
         private int coordinatorPort;
         private int agentPort;
+        private final Map<String, Integer> agentHosts = new LinkedHashMap<>();
+        private final Map<String, Map<String, String>> hostSystemProperties = new LinkedHashMap<>();
+        private final Map<String, String> coordinatorProperties = new LinkedHashMap<>();
         private final Map<String, String> tokens = new LinkedHashMap<>();
 
         /// Package-private — use {@link OrchestratorProcessFixture#builder()}.
@@ -201,6 +227,38 @@ public final class OrchestratorProcessFixture implements AutoCloseable {
         /// @return this builder
         public Builder agentPort(final int p) { this.agentPort = p; return this; }
 
+        /// T-0092 — an agent for one host of the manifest, on its own port: several simulated hosts
+        /// on one machine. Without any, one agent for `host-1` on [#agentPort].
+        ///
+        /// @param hostId the manifest's host id
+        /// @param port the agent's HTTP port
+        /// @return this builder
+        public Builder agentHost(final String hostId, final int port) { agentHosts.put(hostId, port); return this; }
+
+        /// T-0092 — an agent for one host, whose processes get these system properties (through
+        /// `JAVA_TOOL_OPTIONS`, which the agent's children inherit): e.g. a media driver of the
+        /// host's own, as a real host would have.
+        ///
+        /// @param hostId the manifest's host id
+        /// @param port the agent's HTTP port
+        /// @param systemProperties system properties for the host's processes
+        /// @return this builder
+        public Builder agentHost(final String hostId, final int port, final Map<String, String> systemProperties) {
+            agentHosts.put(hostId, port);
+            hostSystemProperties.put(hostId, Map.copyOf(systemProperties));
+            return this;
+        }
+
+        /// T-0092 — an extra coordinator setting, e.g. `market.orchestrator.coordinator.aeron-base-port`.
+        ///
+        /// @param key the property
+        /// @param value its value
+        /// @return this builder
+        public Builder coordinatorProperty(final String key, final String value) {
+            coordinatorProperties.put(key, value);
+            return this;
+        }
+
         /// Sets an extra manifest template token, e.g. `eventFeedJar` for `${eventFeedJar}`.
         ///
         /// @param name the token name, without `${` `}`
@@ -223,8 +281,12 @@ public final class OrchestratorProcessFixture implements AutoCloseable {
             if (coordinatorPort <= 0) {
                 throw new IllegalStateException("coordinatorPort required");
             }
-            if (agentPort <= 0) {
-                throw new IllegalStateException("agentPort required");
+            Map<String, Integer> hosts = new LinkedHashMap<>(agentHosts);
+            if (hosts.isEmpty()) {
+                if (agentPort <= 0) {
+                    throw new IllegalStateException("agentPort required");
+                }
+                hosts.put("host-1", agentPort);
             }
             Files.createDirectories(workDir);
 
@@ -232,48 +294,69 @@ public final class OrchestratorProcessFixture implements AutoCloseable {
             log.info("etcd up at {}", etcdHandle.clientUrl());
 
             String coordinatorBaseUrl = "http://127.0.0.1:" + coordinatorPort;
-            String agentBaseUrl = "http://127.0.0.1:" + agentPort;
+            Map<String, String> agentBaseUrls = new LinkedHashMap<>();
+            hosts.forEach((hostId, port) -> agentBaseUrls.put(hostId, "http://127.0.0.1:" + port));
 
+            Map<String, String> coordinatorProps = new LinkedHashMap<>();
+            coordinatorProps.put("server.port", String.valueOf(coordinatorPort));
+            coordinatorProps.put("market.orchestrator.coordinator.coordinator-id", "test-coordinator");
+            coordinatorProps.put("market.orchestrator.coordinator.etcd-endpoints", etcdHandle.clientUrl());
+            coordinatorProps.put("market.orchestrator.coordinator.agent-bearer-token", bearerToken);
+            coordinatorProps.put("market.orchestrator.coordinator.agent-base-url-pattern",
+                agentBaseUrls.values().iterator().next());
+            agentBaseUrls.forEach((hostId, url) ->
+                coordinatorProps.put("market.orchestrator.coordinator.agent-base-urls." + hostId, url));
+            // The coordinator takes 0 as "not set" (30 s); 1 s is the shortest.
+            coordinatorProps.put("market.orchestrator.coordinator.warm-stability-seconds", "1");
+            coordinatorProps.put("market.orchestrator.coordinator.min-etcd-quorum", "1");
+            coordinatorProps.putAll(coordinatorProperties);
             ProcessHandleWithLog coordinator = startJvm(
                 "coordinator",
                 List.of("coordinator"),
-                Map.of(
-                    "server.port", String.valueOf(coordinatorPort),
-                    "market.orchestrator.coordinator.coordinator-id", "test-coordinator",
-                    "market.orchestrator.coordinator.etcd-endpoints", etcdHandle.clientUrl(),
-                    "market.orchestrator.coordinator.agent-bearer-token", bearerToken,
-                    "market.orchestrator.coordinator.agent-base-url-pattern", agentBaseUrl,
-                    "market.orchestrator.coordinator.warm-stability-seconds", "0",
-                    "market.orchestrator.coordinator.min-etcd-quorum", "1"),
+                coordinatorProps,
                 workDir.resolve("coordinator.log"));
             waitForHealth(coordinatorBaseUrl + "/actuator/health", "coordinator", coordinator);
 
-            ProcessHandleWithLog agent = startJvm(
-                "agent",
-                List.of("agent"),
-                Map.of(
-                    "server.port", String.valueOf(agentPort),
-                    "market.orchestrator.agent.host-id", "host-1",
-                    "market.orchestrator.agent.agent-version", "1.0.0-test",
-                    "market.orchestrator.etcd.endpoints", etcdHandle.clientUrl()),
-                workDir.resolve("agent.log"));
-            waitForHealth(agentBaseUrl + "/actuator/health", "agent", agent);
+            Map<String, ProcessHandleWithLog> agents = new LinkedHashMap<>();
+            for (Map.Entry<String, Integer> host : hosts.entrySet()) {
+                String label = hosts.size() == 1 ? "agent" : "agent-" + host.getKey();
+                ProcessHandleWithLog agent = startJvm(
+                    label,
+                    List.of("agent"),
+                    Map.of(
+                        "server.port", String.valueOf(host.getValue()),
+                        "market.orchestrator.agent.host-id", host.getKey(),
+                        "market.orchestrator.agent.agent-version", "1.0.0-test",
+                        "market.orchestrator.etcd.endpoints", etcdHandle.clientUrl()),
+                    workDir.resolve(label + ".log"),
+                    hostSystemProperties.getOrDefault(host.getKey(), Map.of()));
+                agents.put(host.getKey(), agent);
+                waitForHealth(agentBaseUrls.get(host.getKey()) + "/actuator/health", label, agent);
+            }
 
             Path manifest = substituteManifest(manifestTemplate,
                 marketAppJar.toAbsolutePath().toString(),
                 configOverlay.toAbsolutePath().toString(),
                 tokens,
-                workDir.resolve("topology-b-substituted.yaml"));
+                workDir.resolve("manifest-substituted.yaml"));
 
             return new OrchestratorProcessFixture(
-                etcdHandle, coordinator, agent, orchestratorJar,
-                manifest, coordinatorBaseUrl, agentBaseUrl, bearerToken);
+                etcdHandle, coordinator, agents, orchestratorJar,
+                manifest, coordinatorBaseUrl, agentBaseUrls, bearerToken);
         }
 
         private ProcessHandleWithLog startJvm(final String label,
                                                  final List<String> launcherArgs,
                                                  final Map<String, String> springProps,
                                                  final Path logFile) throws IOException {
+            return startJvm(label, launcherArgs, springProps, logFile, Map.of());
+        }
+
+        private ProcessHandleWithLog startJvm(final String label,
+                                                 final List<String> launcherArgs,
+                                                 final Map<String, String> springProps,
+                                                 final Path logFile,
+                                                 final Map<String, String> childSystemProperties) throws IOException {
             List<String> cmd = new ArrayList<>();
             cmd.add(javaExecutable());
             cmd.add("-jar");
@@ -288,6 +371,11 @@ public final class OrchestratorProcessFixture implements AutoCloseable {
             String clockOptions = VenueTestClock.javaToolOptions();
             if (!clockOptions.isEmpty()) {
                 pb.environment().merge("JAVA_TOOL_OPTIONS", clockOptions, (a, b) -> a + " " + b);
+            }
+            // T-0092: the host's own settings, for the processes its agent starts (and the agent).
+            for (Map.Entry<String, String> property : childSystemProperties.entrySet()) {
+                pb.environment().merge("JAVA_TOOL_OPTIONS", "-D" + property.getKey() + "=" + property.getValue(),
+                    (a, b) -> a + " " + b);
             }
             Files.write(logFile, ("=== launch: " + String.join(" ", cmd) + "\n").getBytes(),
                 StandardOpenOption.CREATE, StandardOpenOption.APPEND);

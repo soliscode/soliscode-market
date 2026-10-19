@@ -24,6 +24,7 @@ public final class LeaseHolder implements Runnable, AutoCloseable {
     private volatile boolean held;
     private volatile long fencingToken;
     private final AtomicBoolean running = new AtomicBoolean(false);
+    private final Runnable onAcquired;
     private @Nullable Thread thread;
 
     /// Creates a lease holder with the given manager and heartbeat interval.
@@ -31,8 +32,20 @@ public final class LeaseHolder implements Runnable, AutoCloseable {
     /// @param leaseManagerArg the underlying lease manager
     /// @param heartbeatIntervalMsArg interval between heartbeats in ms
     public LeaseHolder(final LeaseManager leaseManagerArg, final long heartbeatIntervalMsArg) {
+        this(leaseManagerArg, heartbeatIntervalMsArg, () -> { });
+    }
+
+    /// T-0092 — as above, told each time the lease is acquired (a standby matching process
+    /// promotes its instruments then).
+    ///
+    /// @param leaseManagerArg the underlying lease manager
+    /// @param heartbeatIntervalMsArg interval between heartbeats in ms
+    /// @param onAcquiredArg called on the heartbeat thread when the lease is acquired
+    public LeaseHolder(final LeaseManager leaseManagerArg, final long heartbeatIntervalMsArg,
+            final Runnable onAcquiredArg) {
         this.leaseManager = leaseManagerArg;
         this.heartbeatIntervalMs = heartbeatIntervalMsArg;
+        this.onAcquired = onAcquiredArg;
         this.held = false;
         this.fencingToken = -1L;
     }
@@ -54,9 +67,15 @@ public final class LeaseHolder implements Runnable, AutoCloseable {
                     fencingToken = token;
                     held = true;
                     log.info("Lease acquired, fencingToken={}", token);
+                    onAcquired.run();
                 }
             } else {
                 leaseManager.heartbeat(fencingToken);
+                if (!leaseManager.isHeld()) {
+                    // T-0092: the lease was lost (it expired, or was taken over): try again.
+                    held = false;
+                    log.warn("Lease lost, fencingToken={}", fencingToken);
+                }
             }
             try {
                 Thread.sleep(heartbeatIntervalMs);

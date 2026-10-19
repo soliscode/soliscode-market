@@ -38,6 +38,22 @@ class DeploymentManifestJsonTest {
         assertThat(read).isEqualTo(manifest(null));
     }
 
+    /// T-0092: a manifest written before ADR 041's shards (no `matchingShards`) reads as one shard;
+    /// one that names them keeps them.
+    @Test
+    void aManifestWithoutMatchingShards_hasOne_andOneWithThemKeepsThem() {
+        String json = new String(mapper.writeValueAsBytes(manifest(null)), StandardCharsets.UTF_8)
+            .replace(",\"matchingShards\":1", "");
+        assertThat(json).doesNotContain("matchingShards");
+        assertThat(mapper.readValue(json, DeploymentManifest.class).matchingShards()).isEqualTo(1);
+
+        DeploymentManifest one = manifest(null);
+        DeploymentManifest two = new DeploymentManifest(one.version(), one.topology(), one.region(), one.artifact(),
+            one.hosts(), one.secrets(), one.observability(), null, 2);
+        assertThat(mapper.readValue(mapper.writeValueAsBytes(two), DeploymentManifest.class).matchingShards())
+            .isEqualTo(2);
+    }
+
     private static DeploymentManifest manifest(final @Nullable EventFeedSpec eventFeed) {
         return new DeploymentManifest(1, TopologyKind.B, "us-test", new ArtifactSpec("/opt/app.jar", "/etc/o.yml"),
             List.of(new HostSpec("host-1", "127.0.0.1", List.of(RoleSpec.SESSION_ACTIVE, RoleSpec.EVENT_FEED))),

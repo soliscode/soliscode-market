@@ -54,6 +54,7 @@ class ManifestHostResolverTest {
         assertThat(ref.command())
             .contains("--spring.profiles.active=matching-primary")
             .contains("--market.topology=ROLE_DRIVEN")
+            .contains("-Dmarket.topology=ROLE_DRIVEN")
             .contains("--market.transport.matching-channel.type=CHRONICLE")
             .contains("--market.transport.matching-channel.chronicle-path="
                 + TRANSPORT_ROOT + "/matching");
@@ -258,5 +259,267 @@ class ManifestHostResolverTest {
             .filter(s -> s.startsWith("--market.transport.matching-channel.chronicle-path="))
             .findFirst()
             .orElseThrow();
+    }
+
+    // ---- T-0092: Topology C+ channels over Aeron ----
+
+    /// Two hosts: the session, admin and a matching primary on host-1; the matching standby,
+    /// market data and audit on host-2.
+    private static DeploymentManifest topologyC() {
+        return new DeploymentManifest(
+            1,
+            TopologyKind.C,
+            "us-test",
+            new ArtifactSpec(JAR, OVERLAY),
+            List.of(
+                new HostSpec("host-1", "10.0.0.1", List.of(RoleSpec.SESSION_ACTIVE, RoleSpec.ADMIN_ACTIVE,
+                    RoleSpec.MATCHING_PRIMARY, RoleSpec.SEQUENCER_ACTIVE)),
+                new HostSpec("host-2", "10.0.0.2", List.of(RoleSpec.MATCHING_STANDBY,
+                    RoleSpec.MARKET_DATA_PRIMARY, RoleSpec.AUDIT))),
+            new SecretsSpec(SecretsSpec.Source.FILE, "/tmp/secrets"),
+            new ObservabilitySpec(15, null));
+    }
+
+    private static java.util.Map<String, String> args(final ManifestHostResolver resolver, final String processId) {
+        java.util.Map<String, String> args = new java.util.LinkedHashMap<>();
+        for (String arg : resolver.resolve(processId).command()) {
+            int eq = arg.indexOf('=');
+            if (arg.startsWith("--") && eq > 0) {
+                args.put(arg.substring(2, eq), arg.substring(eq + 1));
+            }
+        }
+        return args;
+    }
+
+    @Test
+    void inTopologyC_theMatchingChannelAndTheAdminBroadcast_runOverAeron_notChronicle() {
+        ManifestHostResolver resolver = new ManifestHostResolver(() -> Optional.of(topologyC()), TRANSPORT_ROOT, 41000);
+
+        for (String process : List.of("host-1:session-active", "host-1:admin-active", "host-1:matching-primary",
+                "host-2:matching-standby")) {
+            assertThat(args(resolver, process))
+                .as(process)
+                .containsEntry("market.transport.matching-channel.type", "AERON")
+                .containsEntry("market.admin.broadcast-channel.type", "AERON")
+                .doesNotContainKey("market.transport.matching-channel.chronicle-path")
+                .doesNotContainKey("market.admin.broadcast-channel.chronicle-path");
+        }
+        assertThat(args(resolver, "host-2:audit"))
+            .containsEntry("market.admin.broadcast-channel.type", "AERON")
+            .doesNotContainKey("market.transport.matching-channel.type");
+    }
+
+    @Test
+    void inTopologyC_everyPublisherSendsToEverySubscribersOwnEndpoint() {
+        ManifestHostResolver resolver = new ManifestHostResolver(() -> Optional.of(topologyC()), TRANSPORT_ROOT, 41000);
+        String m = "market.transport.matching-channel.aeron.";
+        String b = "market.admin.broadcast-channel.aeron.";
+        var session = args(resolver, "host-1:session-active");
+        var admin = args(resolver, "host-1:admin-active");
+        var primary = args(resolver, "host-1:matching-primary");
+        var standby = args(resolver, "host-2:matching-standby");
+        var audit = args(resolver, "host-2:audit");
+
+        // Commands: each session-side process sends to both matching processes' endpoints.
+        assertThat(session.get(m + "commands-channel")).isEqualTo("aeron:udp?control-mode=manual");
+        assertThat(List.of(session.get(m + "commands-destinations").split(",")))
+            .containsExactly(primary.get(m + "commands-channel"), standby.get(m + "commands-channel"));
+        assertThat(admin.get(m + "commands-destinations")).isEqualTo(session.get(m + "commands-destinations"));
+        assertThat(standby.get(m + "commands-channel")).startsWith("aeron:udp?endpoint=10.0.0.2:");
+
+        // Events: each matching process sends to the session and the admin process.
+        assertThat(List.of(primary.get(m + "events-destinations").split(",")))
+            .containsExactly(session.get(m + "events-channel"), admin.get(m + "events-channel"));
+        assertThat(standby.get(m + "events-destinations")).isEqualTo(primary.get(m + "events-destinations"));
+
+        // The admin broadcast: the writer sends to every reader; every reader asks the writer.
+        assertThat(admin.get(b + "broadcast-channel")).isEqualTo("aeron:udp?control-mode=manual");
+        assertThat(List.of(admin.get(b + "broadcast-destinations").split(",")))
+            .contains(session.get(b + "broadcast-channel"), primary.get(b + "broadcast-channel"),
+                standby.get(b + "broadcast-channel"), audit.get(b + "broadcast-channel"))
+            .doesNotContain(admin.get(b + "broadcast-channel"));
+        assertThat(List.of(session, primary, standby, audit))
+            .allSatisfy(reader -> assertThat(reader.get(b + "request-channel"))
+                .isEqualTo(admin.get(b + "request-channel")));
+    }
+
+    @Test
+    void inTopologyC_noTwoChannelsOfOneHostShareAPort() {
+        ManifestHostResolver resolver = new ManifestHostResolver(() -> Optional.of(topologyC()), TRANSPORT_ROOT, 41000);
+        java.util.Set<String> subscribed = new java.util.HashSet<>();
+        for (String process : List.of("host-1:session-active", "host-1:admin-active", "host-1:matching-primary",
+                "host-2:matching-standby", "host-2:market-data-primary", "host-2:audit")) {
+            for (var entry : args(resolver, process).entrySet()) {
+                if (entry.getKey().endsWith("-channel") && entry.getValue().startsWith("aeron:udp?endpoint=")
+                        && !entry.getKey().endsWith("request-channel")) {
+                    assertThat(subscribed.add(entry.getValue())).as("%s %s", process, entry.getKey()).isTrue();
+                }
+            }
+        }
+        assertThat(subscribed).as("session 2, admin 1, each matching 2, market data 1, audit 1").hasSize(9);
+    }
+
+    @Test
+    void inTopologyB_theChannelsStayOnChronicle() {
+        ManifestHostResolver resolver = resolverFor(RoleSpec.SESSION_ACTIVE, RoleSpec.MATCHING_PRIMARY);
+
+        assertThat(args(resolver, "host-1:session-active"))
+            .containsEntry("market.transport.matching-channel.type", "CHRONICLE")
+            .containsEntry("market.admin.broadcast-channel.type", "CHRONICLE");
+    }
+
+    @Test
+    void aColdSpareSession_isASessionProcess_inColdSpareMode_watchingTheRegionsBinding() {
+        DeploymentManifest d = new DeploymentManifest(1, TopologyKind.D, "us-test", new ArtifactSpec(JAR, OVERLAY),
+            List.of(new HostSpec("host-1", "10.0.0.1", List.of(RoleSpec.SESSION_ACTIVE, RoleSpec.MATCHING_PRIMARY)),
+                new HostSpec("host-2", "10.0.0.2", List.of(RoleSpec.SESSION_COLD_SPARE))),
+            new SecretsSpec(SecretsSpec.Source.FILE, "/tmp/secrets"), new ObservabilitySpec(15, null));
+        ManifestHostResolver resolver = new ManifestHostResolver(() -> Optional.of(d), TRANSPORT_ROOT, 41000,
+            "http://etcd:2379", "/market/orchestrator/session/");
+        String m = "market.transport.matching-channel.aeron.";
+
+        var spare = args(resolver, "host-2:session-cold-spare");
+
+        assertThat(spare)
+            .containsEntry("spring.profiles.active", "session-active")
+            .containsEntry("market.session.mode", "COLD_SPARE")
+            .containsEntry("market.session.cold-spare.host-id", "host-2")
+            .containsEntry("market.session.cold-spare.region", "us-test")
+            .containsEntry("market.session.cold-spare.etcd-endpoints", "http://etcd:2379")
+            .containsEntry("market.transport.matching-channel.type", "AERON");
+        assertThat(spare.get(m + "events-channel")).startsWith("aeron:udp?endpoint=10.0.0.2:");
+        assertThat(List.of(args(resolver, "host-1:matching-primary").get(m + "events-destinations").split(",")))
+            .as("the matching engine sends its events to the cold spare too")
+            .contains(spare.get(m + "events-channel"));
+        assertThat(args(resolver, "host-1:matching-primary"))
+            .as("the matching lease is held in the orchestrator's etcd")
+            .containsEntry("market.lease.type", "ETCD")
+            .containsEntry("market.lease.etcd.endpoints", "http://etcd:2379");
+        assertThat(spare).doesNotContainKey("market.lease.type");
+    }
+
+    // ---- ADR 041: the matching layer as a cluster ----
+
+    /// Three hosts, a matching member on each; the session (with a cold spare on host-2) and admin
+    /// processes are its producers.
+    private static DeploymentManifest clusterTopology() {
+        return new DeploymentManifest(1, TopologyKind.D, "us-test", new ArtifactSpec(JAR, OVERLAY),
+            List.of(
+                new HostSpec("host-1", "10.0.0.1", List.of(RoleSpec.SESSION_ACTIVE, RoleSpec.ADMIN_ACTIVE,
+                    RoleSpec.MATCHING_MEMBER)),
+                new HostSpec("host-2", "10.0.0.2", List.of(RoleSpec.SESSION_COLD_SPARE, RoleSpec.MATCHING_MEMBER)),
+                new HostSpec("host-3", "10.0.0.3", List.of(RoleSpec.MATCHING_MEMBER))),
+            new SecretsSpec(SecretsSpec.Source.FILE, "/tmp/secrets"), new ObservabilitySpec(15, null));
+    }
+
+    @Test
+    void eachMember_getsItsIdEveryMembersHost_theClustersPorts_andItsOwnDirectory() {
+        ManifestHostResolver resolver = new ManifestHostResolver(() -> Optional.of(clusterTopology()),
+            TRANSPORT_ROOT, 41000);
+        String c = "market.cluster.";
+
+        for (int id = 0; id < 3; id++) {
+            var member = args(resolver, "host-" + (id + 1) + ":matching-member");
+            assertThat(member)
+                .containsEntry("spring.profiles.active", "matching-member")
+                .containsEntry(c + "member-id", Integer.toString(id))
+                .containsEntry(c + "hosts", "10.0.0.1,10.0.0.2,10.0.0.3")
+                .containsEntry(c + "base-port", "41500")
+                .containsEntry(c + "dir", TRANSPORT_ROOT + "/cluster/member-" + id)
+                .doesNotContainKey("market.transport.matching-channel.type")
+                .doesNotContainKey("market.lease.type");
+        }
+    }
+
+    @Test
+    void theSessionSide_sendsToTheClustersIngress_andEveryMemberPublishesItsOutputToThem() {
+        ManifestHostResolver resolver = new ManifestHostResolver(() -> Optional.of(clusterTopology()),
+            TRANSPORT_ROOT, 41000);
+        String m = "market.transport.matching-channel.cluster.";
+        var session = args(resolver, "host-1:session-active");
+        var spare = args(resolver, "host-2:session-cold-spare");
+        var admin = args(resolver, "host-1:admin-active");
+
+        for (var producer : List.of(session, spare, admin)) {
+            assertThat(producer)
+                .containsEntry("market.transport.matching-channel.type", "CLUSTER")
+                .containsEntry(m + "ingress-endpoints", "0=10.0.0.1:41501,1=10.0.0.2:41511,2=10.0.0.3:41521")
+                .doesNotContainKey("market.transport.matching-channel.aeron.commands-channel");
+        }
+        assertThat(session).containsEntry(m + "producer-id", "1");
+        assertThat(spare).as("a cold spare replaces the session process: same producer, newer epoch")
+            .containsEntry(m + "producer-id", "1");
+        assertThat(admin).containsEntry(m + "producer-id", "2");
+        assertThat(spare.get(m + "egress-channel")).isEqualTo("aeron:udp?endpoint=10.0.0.2:0");
+
+        List<String> destinations = List.of(args(resolver, "host-3:matching-member")
+            .get("market.cluster.output-destinations").split(","));
+        assertThat(destinations).as("the output stream reaches each session-side process's own endpoint")
+            .containsExactlyInAnyOrder(session.get(m + "output-channel"), spare.get(m + "output-channel"),
+                admin.get(m + "output-channel"));
+    }
+
+    /// The cluster topology with two matching shards.
+    private static DeploymentManifest twoShards() {
+        DeploymentManifest one = clusterTopology();
+        return new DeploymentManifest(one.version(), one.topology(), one.region(), one.artifact(), one.hosts(),
+            one.secrets(), one.observability(), null, 2);
+    }
+
+    @Test
+    void withTwoShards_eachMember_isAMemberOfBoth_onItsOwnPortsAndDirectories() {
+        ManifestHostResolver resolver = new ManifestHostResolver(() -> Optional.of(twoShards()), TRANSPORT_ROOT,
+            41000);
+        String c = "market.cluster.";
+
+        for (int id = 0; id < 3; id++) {
+            assertThat(args(resolver, "host-" + (id + 1) + ":matching-member"))
+                .containsEntry(c + "shards", "2")
+                .containsEntry(c + "base-port", "41500")
+                .containsEntry(c + "dir", TRANSPORT_ROOT + "/cluster/member-" + id)
+                .containsEntry(c + "shard-1.base-port", "41600")
+                .containsEntry(c + "shard-1.dir", TRANSPORT_ROOT + "/cluster/shard-1/member-" + id);
+        }
+    }
+
+    @Test
+    void withTwoShards_theSessionSide_reachesEachShard_andEachShardsOutputReachesItsOwnEndpoint() {
+        ManifestHostResolver resolver = new ManifestHostResolver(() -> Optional.of(twoShards()), TRANSPORT_ROOT,
+            41000, "http://etcd:2379", "/market/orchestrator/session/", "/market/orchestrator/migrations/");
+        String m = "market.transport.matching-channel.cluster.";
+        var session = args(resolver, "host-1:session-active");
+        var spare = args(resolver, "host-2:session-cold-spare");
+        var admin = args(resolver, "host-1:admin-active");
+
+        for (var producer : List.of(session, spare, admin)) {
+            assertThat(producer)
+                .containsEntry(m + "shards", "2")
+                .containsEntry(m + "ingress-endpoints", "0=10.0.0.1:41501,1=10.0.0.2:41511,2=10.0.0.3:41521")
+                .containsEntry(m + "shard-1.ingress-endpoints", "0=10.0.0.1:41601,1=10.0.0.2:41611,2=10.0.0.3:41621");
+            assertThat(producer.get(m + "shard-1.output-channel")).isNotEqualTo(producer.get(m + "output-channel"));
+        }
+        var member = args(resolver, "host-2:matching-member");
+        assertThat(List.of(member.get("market.cluster.shard-1.output-destinations").split(",")))
+            .as("shard 1's output stream reaches each session-side process's shard-1 endpoint")
+            .containsExactlyInAnyOrder(session.get(m + "shard-1.output-channel"),
+                spare.get(m + "shard-1.output-channel"), admin.get(m + "shard-1.output-channel"));
+        assertThat(session).as("the session process's migration agent follows the coordinator's records")
+            .containsEntry("market.migration.etcd-endpoints", "http://etcd:2379")
+            .containsEntry("market.migration.key-prefix", "/market/orchestrator/migrations/");
+        assertThat(admin).doesNotContainKey("market.migration.etcd-endpoints");
+        assertThat(args(resolver, "host-1:matching-member")).doesNotContainKey("market.migration.etcd-endpoints");
+    }
+
+    @Test
+    void withOneShard_nothingNamesASecondShard() {
+        ManifestHostResolver resolver = new ManifestHostResolver(() -> Optional.of(clusterTopology()),
+            TRANSPORT_ROOT, 41000, "http://etcd:2379", "/market/orchestrator/session/",
+            "/market/orchestrator/migrations/");
+
+        assertThat(args(resolver, "host-1:session-active")).doesNotContainKey(
+            "market.transport.matching-channel.cluster.shard-1.ingress-endpoints")
+            .doesNotContainKey("market.migration.etcd-endpoints");
+        assertThat(args(resolver, "host-1:matching-member")).containsEntry("market.cluster.shards", "1")
+            .doesNotContainKey("market.cluster.shard-1.base-port");
     }
 }
