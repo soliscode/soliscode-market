@@ -3,6 +3,26 @@
 Each release is installed in the local Maven repository as `1.0.N` and tagged `v1.0.N`.
 See docs/tech-design/reference/build-and-test.md, "Releases".
 
+## 1.0.12 — 2026-10-19
+
+Commit `d43669b6`. Full system suite: Tests run: 583, Failures: 0, Errors: 0, Skipped: 8.
+
+Install coordinates: `com.soliscode:<module>:1.0.12`; the venue's executable jar is
+`com.soliscode:market-app:1.0.12:jar:boot`.
+
+### Caller-visible changes
+
+- **T-0267: the build depends on the webui release 0.1.1**, not `0.1.0-SNAPSHOT` (webui ADR-0043). To build the market, `~/.m2/settings.xml` must declare the webui release repository, with the active `webui-release` profile from the framework's `docs/consuming/README.md` §1. The POM names only the version. There is nothing to `mvn install` from a webui checkout any more.
+- No change to the venue's behaviour, configuration keys or defaults.
+- admin-ui (operators running the UI beside a venue):
+  - `mvn -pl admin-ui -P webui-run process-resources` also fetches the Kafka plugin bundle, to `admin-ui/target/webui/plugins/webui-plugin-kafka.jar`.
+  - The e2e browser shell is built from the `v<webui.version>` worktree at `~/.soliscode/webui-src/<version>` by `admin-ui/e2e/webui-shell.sh`. `buf` must be on `PATH`.
+  - The e2e venue runs on the system tests' fixed clock; `VENUE_CLOCK_START=system` gives the wall clock.
+
+### Tasks
+
+- T-0267: depend on the webui release 0.1.1, not 0.1.0-SNAPSHOT
+
 ## 1.0.11 — 2026-10-16
 
 Commit `cb79f124`. Full system suite: Tests run: 583, Failures: 0, Errors: 0, Skipped: 8.
