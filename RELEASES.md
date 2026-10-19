@@ -3,6 +3,41 @@
 Each release is installed in the local Maven repository as `1.0.N` and tagged `v1.0.N`.
 See docs/tech-design/reference/build-and-test.md, "Releases".
 
+## 1.0.13 — 2026-10-19
+
+Commit `7314e793`. Full system suite: Tests run: 588, Failures: 0, Errors: 0, Skipped: 8.
+
+Install coordinates: `com.soliscode:<module>:1.0.13`; the venue's executable jar is
+`com.soliscode:market-app:1.0.13:jar:boot`.
+
+### Caller-visible changes
+
+- **T-0092 / ADR 041: in orchestrated Topologies C, D and E, the matching layer is an Aeron Cluster.** Each matching shard is a cluster of three `matching-member` processes, one per host, with fixed membership. In those topologies the manifest validator no longer accepts `matching-primary`, `matching-standby` or a sequencer, and requires three etcd members. Topology C is three full hosts. A cluster leader is elected by the cluster, not by the orchestrator. Each member writes its role (`LEADER`, `FOLLOWER`) to `role` beside its cluster directory. Topologies A and B are unchanged.
+- **New manifest field `matchingShards`** (absent: 1). With more than one, each `matching-member` process is a member of every shard. Instruments are placed on shards by their existing `shard` setting.
+- **New configuration keys:**
+  - `market.cluster.*` for members: `member-id`, `hosts`, `base-port`, `dir`, `output-channel`, `output-destinations`, `output-stream-id`, `output-ring`, `idle`, `leader-heartbeat-timeout-ms` (default 10000), `shards`, and `shard-<n>.base-port|dir|output-destinations`.
+  - `market.transport.matching-channel.type=CLUSTER` for the session and admin processes, with `market.transport.matching-channel.cluster.*`: `ingress-endpoints`, `output-channel`, `output-stream-id`, `egress-channel`, `producer-id`, `epoch`, `resend-after-ms`, `directory`, `shards`, and `shard-<n>.ingress-endpoints|output-channel`.
+  - `market.migration.etcd-endpoints` and `market.migration.key-prefix`, for the session process of a venue with more than one shard.
+  - `market.readiness-file`.
+  - `market.transport.matching-channel.type=AERON` and `market.admin.broadcast-channel.type=AERON`, with their `aeron.*` settings (the Aeron variants of the cross-process channels).
+  - `market.session.mode=COLD_SPARE`, with `market.session.cold-spare.*` (host id, region, etcd endpoints, key prefix).
+  - `market.lease.type=ETCD`, with `market.lease.etcd.endpoints`, for role-driven matching primaries and standbys.
+
+  The orchestrator's `ManifestHostResolver` sets all of these. A hand-written role configuration has to set them itself.
+- **Instrument migration moves instruments.** `POST /coordinator/v1/migrations` (`instrumentId`, `sourceShardId`, `targetShardId`, `reason`, `operator`) moves an instrument from one shard to another while it trades. The pause is a few milliseconds at the cut-over; the whole move takes about 1.5 s. `GET /coordinator/v1/migrations/{id}` reports the phases. Before, the providers were stubs and a migration failed at INITIAL_SNAPSHOT. A migration the coordinator aborts on an error now reports `overall: FAILED`; only an operator's cancel reports `CANCELLED`, where every abort used to.
+- **Fill ids (TradeReportID) carry the shard id** in bits 59–62. Shard 0's ids are unchanged, so a single-shard venue's ids are the same as before.
+- **Order ids** of a session process on the cluster start above its producer epoch (`epoch << 20` in the 48-bit counter), so a cold spare's order ids never meet the replaced session's.
+- **A session process accepts FIX connections only once its Artio library is connected.** Before, its acceptor was bound at launch: Artio's `bindTo` turned `bindAtStartup(false)` back on. A cold spare's acceptor is now really unbound until the orchestrator names its host active. A session process whose acceptor cannot be bound fails at start, instead of reporting itself ready without an acceptor.
+- **Orchestrator agent:**
+  - `GET /agent/v1/processes/{role}/status` reports `ready`: a matching member is ready once it has joined its cluster and caught up.
+  - A rolling deploy (`POST /coordinator/v1/manifests/apply` with `roles`) restarts each matching member only after the one before has rejoined its cluster and caught up.
+  - Members are deployed first.
+- **Market data in orchestrated deployments is still not fed from the matching layer.** This was already so before the cluster.
+
+### Tasks
+
+- T-0092: orchestrator system tests on the matching cluster (ADR 041) — Topologies C and D, rolling deploy, failover RTO, migration during trading, chaos scenarios
+
 ## 1.0.12 — 2026-10-19
 
 Commit `d43669b6`. Full system suite: Tests run: 583, Failures: 0, Errors: 0, Skipped: 8.
