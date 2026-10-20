@@ -5,6 +5,23 @@ Renumbered on 2026-10-20 (T-0268): these releases were made as `1.0.N` and are n
 Each release is installed in the local Maven repository as `0.1.N` and tagged `v0.1.N`.
 See docs/tech-design/reference/build-and-test.md, "Releases".
 
+## 0.1.14 — 2026-10-20
+
+Commit `c957fe9e`. Full system suite: Tests run: 588, Failures: 0, Errors: 0, Skipped: 8.
+
+Install coordinates: `com.soliscode:<module>:0.1.14`; the venue's executable jar is
+`com.soliscode:market-app:0.1.14:jar:boot`.
+
+### Caller-visible changes
+
+- **T-0268: the market's releases are numbered `0.1.N`**, not `1.0.N`. Versions starting `1.` are kept for public releases. The releases `1.0.1` … `1.0.13` were rebuilt from their commits as `0.1.1` … `0.1.13` (N unchanged) and tagged `v0.1.N`. The `1.0.N` installs and `v1.0.*` tags no longer exist, so a project pinning `1.0.N` has to pin `0.1.N` instead.
+- An ordinary build installs `0.1-SNAPSHOT`, not `1.0-SNAPSHOT`, so its jars are named `<module>-0.1-SNAPSHOT*.jar`, for example `market-app-0.1-SNAPSHOT-boot.jar`.
+- No change to the venue's behaviour, configuration keys or defaults.
+
+### Tasks
+
+- T-0268: number the market's releases 0.1.N, not 1.0.N
+
 ## 0.1.13 — 2026-10-19
 
 Commit `7314e793`. Full system suite: Tests run: 588, Failures: 0, Errors: 0, Skipped: 8.
