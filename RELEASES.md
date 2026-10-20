@@ -5,6 +5,31 @@ Renumbered on 2026-10-20 (T-0268): these releases were made as `1.0.N` and are n
 Each release is installed in the local Maven repository as `0.1.N` and tagged `v0.1.N`.
 See docs/tech-design/reference/build-and-test.md, "Releases".
 
+## 0.1.15 — 2026-10-20
+
+Commit `43c9a6bc`. Full system suite: Tests run: 589, Failures: 0, Errors: 0, Skipped: 8.
+
+Install coordinates: `com.soliscode:<module>:0.1.15`; the venue's executable jar is
+`com.soliscode:market-app:0.1.15:jar:boot`.
+
+### Caller-visible changes
+
+- **T-0266 / ADR 042: in orchestrated deployments on the matching cluster, market data now flows, through a scaled-out market-data layer.** Before, no matching event reached the market-data processes of Topologies C, D and E.
+  - **Manifest.** A new section, `marketData`: `actives` (the slots), `spares`, `processBasePort` (default 9900), `slotBasePort` (default 9800) and `sbe` (default false). It runs on hosts with the new `MARKET_DATA` role, needs `matching-member`s, and replaces `market-data-primary` and `market-data-standby`; the validator refuses the two together. Process `n` is supervised as `market-data-<n>` and listens on `processBasePort + n`, its port open only while it holds a slot.
+  - **Clients reach a slot through the operator's L4 balancer** on `slotBasePort + s`, forwarded to the process that holds slot `s`; the venue ships no balancer.
+  - **Reference data.** A new optional `market-data-slot` on a market-data session (`market.firms[].sessions[]`, `market.sessions.list[]`). In the layer, a process refuses a Logon from a participant of another slot, or with none.
+  - **FIX market-data sessions survive a failover.** A participant that logs on again without `ResetSeqNumFlag` continues its session on the slot's new holder, its outbound numbers jumping by up to `market.market-data.slots.outbound-margin` (default 100000), the jump answered with a `SequenceReset-GapFill`, and its open subscriptions made again, each with a snapshot.
+  - **SBE feed.** In the layer, each matching shard is its own live channel, line A from slot 0's holder and line B from slot 1's, stream ids `live-a-stream-id + 100 × shard` and `live-b-stream-id + 100 × shard`, sequence numbers from the shard's market-data numbers; `live-b` is required. The snapshot channel is published by line A's holder only. Retransmission is not served in this mode.
+  - **Coordinator.** `POST /coordinator/v1/market-data/bind` (`slot`, `process`, `operator`) and `GET /coordinator/v1/market-data/slots`; CLI `md-bind` and `md-slots`. A slot whose holder is lost is rebound to a ready spare automatically, with an audit record (`kind=market-data-slot-bind`). A manifest applied with `roles: [market-data]` resizes the layer: it starts the added processes only and stops the dropped ones. It is refused (`manifest_invalid`, naming them) if a removed slot still has participants.
+  - **New configuration keys** for a market-data process, set by the orchestrator: `market.market-data.slots.process`, `.etcd-endpoints`, `.key-prefix`, `.outbound-margin`, and `market.md-sbe.control-plane.inbound-library-stream` / `outbound-library-stream` (defaults 11 and 12, as before).
+- **Matching cluster.** The output stream carries market-data records, a book refresh, and destinations added through the log; records are up to 1024 bytes, and the members' default `market.cluster.output-ring` is 32768 (was 65536). The service snapshot is version 3; version 2 still loads.
+- **Admin broadcast (Aeron).** A reader the writer was not started with registers its endpoint and gets the history.
+- No change for Topologies A and B.
+
+### Tasks
+
+- T-0266: market data from the matching cluster's output stream, scaled out horizontally (ADR 042)
+
 ## 0.1.14 — 2026-10-20
 
 Commit `c957fe9e`. Full system suite: Tests run: 588, Failures: 0, Errors: 0, Skipped: 8.
