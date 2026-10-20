@@ -1,0 +1,64 @@
+# Topology C with two matching shards and a scaled-out market-data layer (T-0266): three full
+# hosts, the matching layer two Aeron Clusters (a member of each on every host), and four
+# market-data processes on the market-data hosts, in turn (process n on host n mod 3 + 1): three
+# active, each holding a slot, and one spare. MarketDataLayerSystemTest kills a slot's holder, scales
+# the layer to four slots, and is refused a scale back to three.
+#
+# The layer takes the market-data primary's and standby's places (ManifestValidator). Its processes
+# publish FIX market data and the SBE feed (sbe: true); the overlay leaves market data off for the
+# other processes.
+#
+# Template tokens substituted by the test harness at load time:
+#   ${marketAppJar}   — absolute path to market-app-*-boot.jar
+#   ${configOverlay}  — absolute path to the test-generated overlay YAML
+#   ${processBasePort}, ${slotBasePort}, ${actives} — written by the test (not by the harness)
+
+version: 1
+topology: C
+region: us-east-test
+matchingShards: 2
+
+marketData:
+  actives: ${actives}
+  spares: 1
+  processBasePort: ${processBasePort}
+  slotBasePort: ${slotBasePort}
+  sbe: true
+
+artifact:
+  jar: "${marketAppJar}"
+  configOverlay: "${configOverlay}"
+
+hosts:
+  - id: host-1
+    address: 127.0.0.1
+    roles:
+      - SESSION_ACTIVE
+      - ADMIN_ACTIVE
+      - MATCHING_MEMBER
+      - MARKET_DATA
+      - ORCHESTRATOR_AGENT
+      - ORCHESTRATOR_COORDINATOR_ACTIVE
+      - ETCD
+  - id: host-2
+    address: 127.0.0.1
+    roles:
+      - MATCHING_MEMBER
+      - MARKET_DATA
+      - ORCHESTRATOR_AGENT
+      - ETCD
+  - id: host-3
+    address: 127.0.0.1
+    roles:
+      - MATCHING_MEMBER
+      - MARKET_DATA
+      - ORCHESTRATOR_AGENT
+      - ETCD
+
+secrets:
+  source: FILE
+  path: /tmp/market-test-secrets
+
+observability:
+  prometheusScrapeIntervalSeconds: 15
+  lokiEndpoint: null

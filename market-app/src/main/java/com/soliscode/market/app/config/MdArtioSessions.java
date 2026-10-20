@@ -1,5 +1,7 @@
 package com.soliscode.market.app.config;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 
@@ -41,6 +43,21 @@ public final class MdArtioSessions {
     /// @param session the acquired session
     void onAcquired(final Session session) {
         byCompIds.put(key(session.compositeKey().localCompId(), session.compositeKey().remoteCompId()), session);
+    }
+
+    /// T-0266: the active sessions' sequence numbers, for the session state checkpoint. Read off
+    /// the poll thread: a value may be a message behind, which the checkpoint's margin covers.
+    ///
+    /// @return each active session's client CompID and sequence numbers
+    List<MdSessionStates.Live> live() {
+        List<MdSessionStates.Live> live = new ArrayList<>();
+        for (Session session : byCompIds.values()) {
+            if (session.isActive()) {
+                live.add(new MdSessionStates.Live(session.compositeKey().remoteCompId(),
+                        session.lastReceivedMsgSeqNum(), session.lastSentMsgSeqNum()));
+            }
+        }
+        return live;
     }
 
     /// Whether the MD library holds an active session between the given CompIDs.

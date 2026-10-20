@@ -39,6 +39,8 @@ public class VenueReadinessConfiguration {
     /// @param timeoutSeconds `market.readiness-timeout-seconds`
     /// @param libraries the process's Artio libraries
     /// @param acceptor the order-entry acceptor, where this process has one
+    /// @param clusterFeed T-0266: a market-data process's feed from the matching cluster, ready once
+    ///        every shard's books have arrived
     /// @param environment the ports, for the file and the log line
     /// @return the readiness signal
     @Bean
@@ -47,10 +49,12 @@ public class VenueReadinessConfiguration {
             final @Value("${market.readiness-timeout-seconds:60}") long timeoutSeconds,
             final ObjectProvider<FixLibrary> libraries,
             final ObjectProvider<ArtioMarketAcceptor> acceptor,
+            final ObjectProvider<MarketDataClusterFeed> clusterFeed,
             final Environment environment) {
         List<BooleanSupplier> conditions = new ArrayList<>();
         libraries.orderedStream().forEach(library -> conditions.add(library::isConnected));
         acceptor.ifAvailable(a -> conditions.add(a::isRecoveryComplete));
+        clusterFeed.ifAvailable(feed -> conditions.add(feed::ready));
         String description = "order-entry-port=" + environment.getProperty("market.order-entry.port", "none")
                 + ", market-data-port=" + environment.getProperty("market.market-data.port", "none");
         // ADR 041 (T-0092): a matching cluster member is ready once it has joined the cluster and

@@ -186,18 +186,25 @@ public class MdArtioLibraryConfiguration {
     ///        validator (DIC-4), present only when the F-038 plugin subsystem is
     ///        enabled; each acquired session's handler runs it before dispatch
     /// @param mdArtioSessions records each acquired session (T-0208)
+    /// @param slotControl T-0266: in a market-data process of a scaled-out layer, resumes a session
+    ///        recorded by another process before its Logon is answered
+    /// @param sessionStates T-0266: where, in such a process, a session's requests are recorded
     /// @return the session-acquire handler
     @Bean
     public SessionAcquireHandler mdArtioSessionAcquireHandler(
             final MdRequestReceiver receiver,
             final ObjectProvider<MdApplVerIdValidator> applVerIdValidatorProvider,
-            final MdArtioSessions mdArtioSessions) {
+            final MdArtioSessions mdArtioSessions,
+            final ObjectProvider<MarketDataSlotControl> slotControl,
+            final ObjectProvider<MdSessionStates> sessionStates) {
         final MdApplVerIdValidator applVerIdValidator = applVerIdValidatorProvider.getIfAvailable();
         return (session, acquiredInfo) -> {
             LOG.info("MD Artio session acquired: id={} compId={}/{}",
                     session.id(), session.compositeKey().localCompId(), session.compositeKey().remoteCompId());
             mdArtioSessions.onAcquired(session);
-            return new MdArtioSessionHandler(receiver, applVerIdValidator);
+            MarketDataSlotControl control = slotControl.getIfAvailable();
+            List<byte[]> replay = control != null ? control.resume(session) : List.of();
+            return new MdArtioSessionHandler(receiver, applVerIdValidator, sessionStates.getIfAvailable(), replay);
         };
     }
 

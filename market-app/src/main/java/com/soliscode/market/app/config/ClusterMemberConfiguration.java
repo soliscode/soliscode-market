@@ -25,10 +25,12 @@ import com.soliscode.market.api.MatchingCommand;
 import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.api.Transport;
 import com.soliscode.market.cluster.ClusterProtocol;
+import com.soliscode.market.cluster.MarketDataOutput;
 import com.soliscode.market.cluster.MatchingClusterMember;
 import com.soliscode.market.cluster.MatchingClusteredService;
 import com.soliscode.market.cluster.MatchingVenue;
 import com.soliscode.market.matching.AdminCommandProcessor;
+import com.soliscode.market.matching.BookChangedBufferPool;
 import com.soliscode.market.matching.FillEntryPool;
 import com.soliscode.market.matching.InstrumentRouter;
 import com.soliscode.market.matching.MatchingInstruments;
@@ -55,7 +57,7 @@ import com.soliscode.market.matching.MatchingInstruments;
 /// | `output-channel` | `aeron:udp?control-mode=manual` | the output stream's channel |
 /// | `output-destinations` | none | each consumer's endpoint (session, admin, market data) |
 /// | `output-stream-id` | 4100 | the output stream's id |
-/// | `output-ring` | 65536 | events each member keeps to serve replays; a power of two |
+/// | `output-ring` | 32768 | records each member keeps to serve replays; a power of two |
 /// | `idle` | `backoff` | the members' idle strategy: `busy`, `yield` or `backoff` |
 /// | `leader-heartbeat-timeout-ms` | 10000 | how long followers wait for the leader before electing another |
 /// | `shards` | 1 | how many shards this process is a member of (one member of each) |
@@ -68,6 +70,9 @@ import com.soliscode.market.matching.MatchingInstruments;
 ///
 /// With `market.readiness-file` set (by the orchestrator), the member creates that file once it
 /// has joined the cluster and caught up.
+///
+/// T-0266: each shard's processors write their market data (books, deltas, trades, trading states)
+/// to the shard's output stream ([ClusterMarketData]), for the market-data processes.
 @Configuration
 @Profile("matching-member")
 public class ClusterMemberConfiguration {
@@ -87,6 +92,17 @@ public class ClusterMemberConfiguration {
     @Bean
     public OutputForwarder<MatchingCommand, MatchingEvent> matchingSideTransport() {
         return new OutputForwarder<>();
+    }
+
+    /// T-0266: shard 0's market data, written to its output stream.
+    ///
+    /// @param recipe builds the shard's market data
+    /// @param bookChangedPool shard 0's BookChanged buffer pool
+    /// @return the market data
+    @Bean
+    public ClusterMarketData clusterMarketData(final MatchingInstrumentsRecipe recipe,
+            final BookChangedBufferPool bookChangedPool) {
+        return recipe.clusterMarketData(bookChangedPool, recipe.newBookDeltaPool());
     }
 
     /// Always held: every member's processors emit every event (numbered alike on every member);
@@ -109,27 +125,39 @@ public class ClusterMemberConfiguration {
     /// @param recipe builds the other shards' instruments
     /// @param matching matching properties (the fill index's size)
     /// @param configProvider the config provider of the other shards' admin processors
+    /// @param marketData shard 0's market data (T-0266)
     /// @return the running members
     @Bean(destroyMethod = "close")
     public Members matchingClusterMembers(final Environment environment,
             final MatchingInstruments instruments, final AdminCommandProcessor admin, final InstrumentRouter router,
             final @Qualifier("matchingSideTransport") OutputForwarder<MatchingCommand, MatchingEvent> output,
             final MatchingInstrumentsRecipe recipe, final MatchingProperties matching,
-            final ConfigProvider configProvider) {
+            final ConfigProvider configProvider, final ClusterMarketData marketData) {
         int shards = environment.getProperty(PREFIX + "shards", Integer.class, 1);
         List<MatchingClusterMember> members = new ArrayList<>();
-        members.add(launch(environment, 0, factory(output, instruments, admin), router.toString()));
+        // T-0266: the processors' trades and trading states go to the output stream too (the router
+        // wired the admin processor only: a member has no MD event channel).
+        instruments.setInitializer(processor -> {
+            processor.setAdminCommandProcessor(admin);
+            processor.setMatchingEventListener(marketData.producer());
+        });
+        members.add(launch(environment, 0, factory(output, marketData, instruments, admin), router.toString()));
         for (int shard = 1; shard < shards; shard++) {
             OutputForwarder<MatchingCommand, MatchingEvent> shardOutput = new OutputForwarder<>();
             int createdShard = shard;
+            BookChangedBufferPool bookPool = recipe.newBookChangedPool();
+            ClusterMarketData shardMarketData = recipe.clusterMarketData(bookPool, recipe.newBookDeltaPool());
             MatchingInstruments shardInstruments = recipe.build(shardOutput, configured -> configured == createdShard,
-                    recipe.newBookChangedPool());
+                    bookPool, shardMarketData);
             int fillIndexSize = matching.orderStatePoolSize();
             AdminCommandProcessor shardAdmin = new AdminCommandProcessor(shardInstruments,
                     new FillEntryPool(fillIndexSize), fillIndexSize, configProvider);
-            shardInstruments.setInitializer(processor -> processor.setAdminCommandProcessor(shardAdmin));
+            shardInstruments.setInitializer(processor -> {
+                processor.setAdminCommandProcessor(shardAdmin);
+                processor.setMatchingEventListener(shardMarketData.producer());
+            });
             shardInstruments.fillIdShard(shard);
-            members.add(launch(environment, shard, factory(shardOutput, shardInstruments, shardAdmin),
+            members.add(launch(environment, shard, factory(shardOutput, shardMarketData, shardInstruments, shardAdmin),
                     "shard " + shard));
         }
         Members running = new Members(List.copyOf(members));
@@ -141,10 +169,21 @@ public class ClusterMemberConfiguration {
     }
 
     private static MatchingVenue.Factory factory(final OutputForwarder<MatchingCommand, MatchingEvent> output,
-            final MatchingInstruments instruments, final AdminCommandProcessor admin) {
-        return transport -> {
-            output.target(transport);
-            return new MatchingVenue(instruments, admin);
+            final ClusterMarketData marketData, final MatchingInstruments instruments,
+            final AdminCommandProcessor admin) {
+        return new MatchingVenue.Factory() {
+            @Override
+            public MatchingVenue create(final Transport<Object, Object> transport) {
+                output.target(transport);
+                return new MatchingVenue(instruments, admin);
+            }
+
+            @Override
+            public MatchingVenue create(final Transport<Object, Object> transport,
+                    final MarketDataOutput marketDataOut) {
+                marketData.output(marketDataOut);
+                return create(transport);
+            }
         };
     }
 
@@ -165,7 +204,8 @@ public class ClusterMemberConfiguration {
                 List.of(environment.getProperty(PREFIX + shardPrefix + "output-destinations", String[].class,
                         new String[0])),
                 environment.getProperty(PREFIX + "output-stream-id", Integer.class, ClusterProtocol.OUTPUT_STREAM_ID),
-                environment.getProperty(PREFIX + "output-ring", Integer.class, 1 << 16));
+                // T-0266: half T-0092's 65536, as each record slot doubled (market data's books).
+                environment.getProperty(PREFIX + "output-ring", Integer.class, 1 << 15));
         log.info("Matching cluster member {} of shard {}, of {} (base port {}, dir {}); {}", memberId, shard, hosts,
                 spec.basePort(), spec.baseDir(), wiring);
         return MatchingClusterMember.launch(spec, service);

@@ -3,9 +3,11 @@ package com.soliscode.market.cluster;
 import java.io.File;
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.zip.CRC32;
 
@@ -47,8 +49,13 @@ import io.aeron.logbuffer.Header;
 /// the log timestamp as the [MatchingClock]'s time. Its events go to the [OutputStream], which only
 /// the leader publishes, and the leader acknowledges the request to the client that sent it.
 ///
-/// The snapshot holds the command number, the event number, the producer marks, the collar
-/// configuration, the migrations in progress and the venue snapshot ([VenueSnapshots]).
+/// The snapshot holds the command number, the event number, the market-data number (T-0266), the
+/// producer marks, the collar configuration, the migrations in progress and the venue snapshot
+/// ([VenueSnapshots]).
+///
+/// **Market data** (T-0266): the processors write their market data to the output stream too
+/// ([MarketDataOutput]), and a [ClusterProtocol#BOOK_REFRESH] writes every book and trading state of
+/// the shard, for a market-data process that has just started.
 ///
 /// **Migration** (ADR 041, "Migration"): as the source of a move, the service copies the
 /// instrument at `MIGRATE_BEGIN` ([InstrumentBookSnapshots]) onto its output stream, then writes a
@@ -68,7 +75,7 @@ public final class MatchingClusteredService implements ClusteredService {
 
     private static final Logger LOG = LoggerFactory.getLogger(MatchingClusteredService.class);
     private static final int SNAPSHOT_MAGIC = 0x4D43_5356; // MCSV
-    private static final int SNAPSHOT_VERSION = 2;
+    private static final int SNAPSHOT_VERSION = 3;
     private static final int SNAPSHOT_CHUNK = 64 * 1024;
     private static final long OFFER_TIMEOUT_NANOS = 1_000_000_000L;
 
@@ -76,6 +83,8 @@ public final class MatchingClusteredService implements ClusteredService {
     private final String outputChannel;
     private final int outputStreamId;
     private final List<String> outputDestinations;
+    /// T-0266: the destinations consumers added through the log, in the order they were added.
+    private final LinkedHashSet<String> addedDestinations = new LinkedHashSet<>();
     private final OutputStream output;
     private final ProducerMarks marks = new ProducerMarks();
     private final SbeCodec codec = new SbeCodec();
@@ -140,7 +149,7 @@ public final class MatchingClusteredService implements ClusteredService {
     public void onStart(final Cluster clusterArg, final @Nullable Image snapshotImage) {
         this.cluster = clusterArg;
         this.serviceThreadId = Thread.currentThread().threadId();
-        MatchingVenue built = venueFactory.create(output);
+        MatchingVenue built = venueFactory.create(output, output);
         built.instruments().setClock(clock);
         this.venue = built;
         this.bookSnapshots = new InstrumentBookSnapshots(built.instruments());
@@ -150,6 +159,11 @@ public final class MatchingClusteredService implements ClusteredService {
         ExclusivePublication publication = clusterArg.aeron().addExclusivePublication(outputChannel, outputStreamId);
         for (String destination : outputDestinations) {
             publication.addDestination(destination);
+        }
+        for (String destination : addedDestinations) {
+            if (!outputDestinations.contains(destination)) {
+                publication.addDestination(destination);
+            }
         }
         this.outputPublication = publication;
         output.publication(publication);
@@ -217,6 +231,8 @@ public final class MatchingClusteredService implements ClusteredService {
                 ack(session, producer, epoch, request, ClusterProtocol.APPLIED, commandNumber);
             }
             case ClusterProtocol.REPLAY -> output.replay(buffer.getLong(body), buffer.getLong(body + 8));
+            case ClusterProtocol.BOOK_REFRESH -> refreshMarketData(buffer.getLong(body));
+            case ClusterProtocol.ADD_OUTPUT_DESTINATION -> addDestination(buffer.getStringAscii(body));
             case DIGEST -> digest();
             default -> LOG.warn("Unknown ingress kind {} from producer {}; ignored", kind, producer);
         }
@@ -423,6 +439,28 @@ public final class MatchingClusteredService implements ClusteredService {
         output.migration(subtype, instrumentId, migrationScratch, 0, 8);
     }
 
+    /// T-0266: a consumer the members were not started with joins the output stream.
+    private void addDestination(final String destination) {
+        if (!outputChannel.contains("control-mode=manual")) {
+            return; // a channel that names its one consumer: there is nothing to add to
+        }
+        if (outputDestinations.contains(destination) || !addedDestinations.add(destination)) {
+            return;
+        }
+        ExclusivePublication publication = outputPublication;
+        if (publication != null) {
+            publication.addDestination(destination);
+        }
+        LOG.info("Output stream: destination {} added", destination);
+    }
+
+    /// T-0266: a market-data record of every book and trading state of the shard, in instrument order,
+    /// then the end of the refresh with the requester's token.
+    private void refreshMarketData(final long token) {
+        venue().instruments().refreshMarketData();
+        output.refreshed(token);
+    }
+
     private void applyCollar(final MatchingInstruments instruments) {
         if (collarSet) {
             instruments.updateCollar(MarketOrderPriceProtection.values()[collarProtection], collarWidthBps,
@@ -496,6 +534,12 @@ public final class MatchingClusteredService implements ClusteredService {
     private void writeState(final SnapshotBuffer out) {
         MatchingVenue current = venue();
         out.putInt(SNAPSHOT_MAGIC).putInt(SNAPSHOT_VERSION).putLong(commandNumber).putLong(output.eventNumber());
+        out.putLong(output.marketDataNumber());
+        out.putInt(addedDestinations.size());
+        for (String destination : addedDestinations) {
+            byte[] bytes = destination.getBytes(StandardCharsets.US_ASCII);
+            out.putInt(bytes.length).putBytes(bytes);
+        }
         out.putBoolean(collarSet).putInt(collarProtection).putInt(collarWidthBps).putInt(collarReference);
         marks.write(out);
         writeMigrations(out, current.instruments());
@@ -555,11 +599,22 @@ public final class MatchingClusteredService implements ClusteredService {
         byte[] bytes = new byte[filled[0]];
         received.getBytes(0, bytes);
         SnapshotBuffer in = SnapshotBuffer.forReading(bytes, 0, bytes.length);
-        if (in.getInt() != SNAPSHOT_MAGIC || in.getInt() != SNAPSHOT_VERSION) {
+        int magic = in.getInt();
+        int version = in.getInt();
+        // Version 2 (T-0092) had no market-data number: its stream had no market data.
+        if (magic != SNAPSHOT_MAGIC || version < 2 || version > SNAPSHOT_VERSION) {
             throw new IllegalStateException("Unsupported matching service snapshot");
         }
         commandNumber = in.getLong();
         output.restoreEventNumber(in.getLong());
+        output.restoreMarketDataNumber(version >= 3 ? in.getLong() : 0L);
+        addedDestinations.clear();
+        int added = version >= 3 ? in.getInt() : 0;
+        for (int i = 0; i < added; i++) {
+            byte[] destination = new byte[in.getInt()];
+            in.getBytes(destination);
+            addedDestinations.add(new String(destination, StandardCharsets.US_ASCII));
+        }
         collarSet = in.getBoolean();
         collarProtection = in.getInt();
         collarWidthBps = in.getInt();

@@ -124,6 +124,9 @@ public record SessionsProperties(
     /// @param conflationIntervalMillis T-0259: for a market-data session, its own conflation
     ///        interval (0 = every update), in place of the venue's
     ///        `market.market-data.profile.conflation-interval-millis`; null = the venue's
+    /// @param marketDataSlot T-0266: for a market-data session of a venue whose market-data layer
+    ///        is scaled out (`market.market-data.slots.*`), the slot that serves it: its process
+    ///        refuses the session's logon on any other slot; null = none assigned
     public record SessionConfig(
             @Nullable String senderCompId,
             String targetCompId,
@@ -131,7 +134,8 @@ public record SessionsProperties(
             boolean cancelOnDisconnect,
             @Nullable String allowedInstruments,
             @Nullable String sessionType,
-            @Nullable Long conflationIntervalMillis
+            @Nullable Long conflationIntervalMillis,
+            @Nullable Integer marketDataSlot
     ) {
         /// Canonical constructor — `@ConstructorBinding` is required because the record has a
         /// convenience constructor (see `PropertiesBindingTest`).
@@ -150,7 +154,24 @@ public record SessionsProperties(
                 final int heartbeatIntervalArg, final boolean cancelOnDisconnectArg,
                 final @Nullable String allowedInstrumentsArg, final @Nullable String sessionTypeArg) {
             this(senderCompIdArg, targetCompIdArg, heartbeatIntervalArg, cancelOnDisconnectArg,
-                    allowedInstrumentsArg, sessionTypeArg, null);
+                    allowedInstrumentsArg, sessionTypeArg, null, null);
+        }
+
+        /// Pre-T-0266 convenience constructor (no market-data slot).
+        ///
+        /// @param senderCompIdArg acceptor CompID (sender side)
+        /// @param targetCompIdArg initiator CompID (target side)
+        /// @param heartbeatIntervalArg heartbeat interval in seconds
+        /// @param cancelOnDisconnectArg whether to cancel orders on disconnect
+        /// @param allowedInstrumentsArg comma-separated allowed instrument IDs
+        /// @param sessionTypeArg session type (ORDER_ENTRY, MARKET_DATA, DROP_COPY)
+        /// @param conflationIntervalMillisArg the session's conflation interval, or null
+        public SessionConfig(final @Nullable String senderCompIdArg, final String targetCompIdArg,
+                final int heartbeatIntervalArg, final boolean cancelOnDisconnectArg,
+                final @Nullable String allowedInstrumentsArg, final @Nullable String sessionTypeArg,
+                final @Nullable Long conflationIntervalMillisArg) {
+            this(senderCompIdArg, targetCompIdArg, heartbeatIntervalArg, cancelOnDisconnectArg,
+                    allowedInstrumentsArg, sessionTypeArg, conflationIntervalMillisArg, null);
         }
     }
 }

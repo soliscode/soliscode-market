@@ -8,7 +8,7 @@ package com.soliscode.market.cluster;
 ///
 /// | Offset | Field | |
 /// |-------:|-------|-|
-/// | 0 | kind | int: [#COMMAND], [#COLLAR], [#REPLAY] |
+/// | 0 | kind | int: [#COMMAND], [#COLLAR], [#REPLAY], [#BOOK_REFRESH], [#ADD_OUTPUT_DESTINATION] |
 /// | 4 | producerId | int: the session or admin process that sent it |
 /// | 8 | producerEpoch | int: changes when the producer is replaced |
 /// | 12 | requestNumber | long: per producer and epoch, from 1, no gaps |
@@ -17,6 +17,13 @@ package com.soliscode.market.cluster;
 /// Bodies: [#COMMAND] — an SBE `MatchingCommand`; [#COLLAR] — price protection ordinal (int), width
 /// in basis points (int), collar reference ordinal (int); [#REPLAY] — the first and last event
 /// numbers wanted (long, long). A replay request is not deduplicated and changes no state.
+/// [#BOOK_REFRESH] (T-0266) — a token (long): every member writes a market-data record of every book
+/// and trading state of its shard, then a [#OUT_REFRESHED] record with the token. It is not
+/// deduplicated either; being in the log, every member writes the same records at the same point.
+/// [#ADD_OUTPUT_DESTINATION] (T-0266) — an endpoint's length (int), then the endpoint (ASCII,
+/// `aeron:udp?endpoint=host:port`): every member adds it to its output publication, which then
+/// reaches a consumer the members were not started with (a market-data process added by a
+/// scale-up). Adding one already there changes nothing; the added ones are in the snapshot.
 ///
 /// **Egress** (leader → the client that sent the message): [#ACK_LENGTH] bytes — kind
 /// [#ACK], producerId, producerEpoch, requestNumber, outcome ([#APPLIED], [#DUPLICATE],
@@ -30,8 +37,15 @@ package com.soliscode.market.cluster;
 /// overtaken by a later one and then discarded as a duplicate.
 ///
 /// **Output stream** (leader → every consumer), per record: eventNumber (long), commandNumber
-/// (long), record kind (int: [#OUT_EVENT], [#OUT_MIGRATION]), then the body: an SBE `MatchingEvent`,
-/// or a migration record. Record numbers start at 1 and have no gaps.
+/// (long), record kind (int: [#OUT_EVENT], [#OUT_MIGRATION], [#OUT_MD], [#OUT_REFRESHED]), then the
+/// body: an SBE `MatchingEvent`, a migration record, a market-data record, or a refresh token (long).
+/// Record numbers start at 1 and have no gaps. A record is at most [#MAX_RECORD_LENGTH] bytes.
+///
+/// **Market data** (T-0266): an [#OUT_MD] record's body is its market-data number (long: the shard's
+/// own count of market-data records, from 1, with no gaps, the same on every member), then one
+/// matching event as market data sees it (a book snapshot or delta, a trade, a trading state, a
+/// system event), in the encoding of `market-marketdata`'s `MatchingEventCodec`. A consumer that
+/// does not read market data skips these records.
 ///
 /// **Migration** (ADR 041, "Migration"; T-0092): the session's migration agent moves an instrument
 /// between shards with these requests, numbered and deduplicated as commands are:
@@ -60,6 +74,11 @@ public final class ClusterProtocol {
     public static final int COLLAR = 2;
     /// Ingress kind: a consumer asks the leader to publish the output stream again from an event.
     public static final int REPLAY = 3;
+    /// Ingress kind: a market-data consumer asks for every book and trading state of the shard (T-0266).
+    /// Kind 4 is the service's state digest.
+    public static final int BOOK_REFRESH = 5;
+    /// Ingress kind: a consumer asks to be added to the output stream's destinations (T-0266).
+    public static final int ADD_OUTPUT_DESTINATION = 6;
 
     /// Ingress kind: the source starts copying and tapping an instrument.
     public static final int MIGRATE_BEGIN = 20;
@@ -119,6 +138,14 @@ public final class ClusterProtocol {
     public static final int OUT_EVENT = 1;
     /// Output record kind: a migration record.
     public static final int OUT_MIGRATION = 2;
+    /// Output record kind: a market-data record (T-0266).
+    public static final int OUT_MD = 3;
+    /// Output record kind: the end of a book refresh (T-0266), with the requester's token.
+    public static final int OUT_REFRESHED = 4;
+    /// Offset, in an [#OUT_MD] record, of its market-data number.
+    public static final int OUT_MD_NUMBER_OFFSET = OUT_BODY_OFFSET;
+    /// Offset, in an [#OUT_MD] record, of the encoded event.
+    public static final int OUT_MD_BODY_OFFSET = OUT_BODY_OFFSET + 8;
 
     /// Migration record: a chunk of the source's copy of the instrument.
     public static final int MIG_COPY = 1;
@@ -138,8 +165,13 @@ public final class ClusterProtocol {
     /// The output stream's default stream id.
     public static final int OUTPUT_STREAM_ID = 4100;
 
-    /// The longest message either way, header included.
+    /// The longest ingress or egress message, header included.
     public static final int MAX_MESSAGE_LENGTH = 512;
+
+    /// The longest output-stream record, header included (T-0266): a market-data record holds a book
+    /// snapshot of `market.matching.book-changed-max-depth` levels a side, or a delta of
+    /// `market.market-data.incremental.max-delta-entries` entries.
+    public static final int MAX_RECORD_LENGTH = 1024;
 
     private ClusterProtocol() {
     }

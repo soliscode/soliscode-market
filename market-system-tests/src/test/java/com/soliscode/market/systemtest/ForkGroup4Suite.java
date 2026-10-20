@@ -47,6 +47,7 @@ import org.junit.platform.suite.api.Suite;
         FailoverRtoSystemTest.class,
         RollingDeploySystemTest.class,
         MigrationDuringTradingSystemTest.class,
+        MarketDataLayerSystemTest.class,
         TopologyBReferenceDataFeedSystemTest.class,
         TopologyBSmokeTest.class,
         TopologyBSmpSystemTest.class,

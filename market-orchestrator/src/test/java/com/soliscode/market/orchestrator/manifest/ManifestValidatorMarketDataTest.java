@@ -1,0 +1,57 @@
+package com.soliscode.market.orchestrator.manifest;
+
+import java.util.List;
+
+import org.junit.jupiter.api.Test;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/// T-0266 — a scaled-out market-data layer: at least one slot, on `market-data` hosts, over a
+/// matching cluster, in place of the market-data primary and standby.
+class ManifestValidatorMarketDataTest {
+
+    private final ManifestValidator validator = new ManifestValidator();
+
+    private static DeploymentManifest topologyC(final MarketDataSpec layer, final List<RoleSpec> extra) {
+        List<RoleSpec> host1 = new java.util.ArrayList<>(List.of(RoleSpec.SESSION_ACTIVE, RoleSpec.ADMIN_ACTIVE,
+            RoleSpec.MATCHING_MEMBER, RoleSpec.MARKET_DATA, RoleSpec.ORCHESTRATOR_AGENT,
+            RoleSpec.ORCHESTRATOR_COORDINATOR_ACTIVE, RoleSpec.ETCD));
+        host1.addAll(extra);
+        return new DeploymentManifest(1, TopologyKind.C, "us-test", new ArtifactSpec("/a.jar", "/o.yml"),
+            List.of(
+                new HostSpec("host-1", "10.0.0.1", host1),
+                new HostSpec("host-2", "10.0.0.2", List.of(RoleSpec.MATCHING_MEMBER, RoleSpec.MARKET_DATA,
+                    RoleSpec.ORCHESTRATOR_AGENT, RoleSpec.ETCD)),
+                new HostSpec("host-3", "10.0.0.3", List.of(RoleSpec.MATCHING_MEMBER, RoleSpec.MARKET_DATA,
+                    RoleSpec.ORCHESTRATOR_AGENT, RoleSpec.ETCD))),
+            new SecretsSpec(SecretsSpec.Source.FILE, "/tmp/secrets"), new ObservabilitySpec(15, null), null, 2,
+            layer);
+    }
+
+    @Test
+    void aLayer_replacesTheMarketDataPrimaryAndStandby() {
+        assertThat(validator.validate(topologyC(new MarketDataSpec(3, 1), List.of())).errors()).isEmpty();
+    }
+
+    @Test
+    void aLayer_withThePrimaryOrStandbyToo_isRefused() {
+        assertThat(validator.validate(topologyC(new MarketDataSpec(3, 1), List.of(RoleSpec.MARKET_DATA_PRIMARY)))
+            .errors()).anyMatch(e -> e.contains("replaces market-data-primary"));
+    }
+
+    @Test
+    void aLayer_needsASlot_andAtMostSixtyFourProcesses() {
+        assertThat(validator.validate(topologyC(new MarketDataSpec(0, 1), List.of())).errors())
+            .anyMatch(e -> e.contains("marketData.actives must be at least 1"));
+        assertThat(validator.validate(topologyC(new MarketDataSpec(60, 5), List.of())).errors())
+            .anyMatch(e -> e.contains("at most 64 market-data processes"));
+    }
+
+    @Test
+    void theMarketDataRole_withoutALayer_isRefused() {
+        DeploymentManifest withoutLayer = topologyC(new MarketDataSpec(3, 1), List.of(RoleSpec.MARKET_DATA_PRIMARY))
+            .withMarketData(null);
+        assertThat(validator.validate(withoutLayer).errors())
+            .anyMatch(e -> e.contains("market-data role declared but the manifest has no marketData section"));
+    }
+}

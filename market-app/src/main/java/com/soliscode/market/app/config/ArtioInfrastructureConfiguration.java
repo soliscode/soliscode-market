@@ -142,6 +142,9 @@ public class ArtioInfrastructureConfiguration {
     /// @param guard stops the process in an orderly way if this Aeron client terminates (T-0225)
     /// @param soleLibrary `market.artio.market-data.sole-library` (default `true`): the engine hands
     ///        each accepted session to the market-data library at logon (T-0257)
+    /// @param slotProcess T-0266: `market.market-data.slots.process`, set in a market-data process of
+    ///        a scaled-out layer, whose acceptor is bound only while it holds a slot
+    ///        ([MarketDataSlotControl]); blank otherwise
     /// @return the running FixEngine
     @Bean(destroyMethod = "")
     public FixEngine artioFixEngine(
@@ -152,7 +155,8 @@ public class ArtioInfrastructureConfiguration {
             final ObjectProvider<MdLogonAuthenticationStrategy> mdLogonAuthStrategy,
             final ObjectProvider<MdFixtLogonCustomisationStrategy> mdFixtLogonCustomisation,
             final AeronClientTerminationGuard guard,
-            final @Value("${market.artio.market-data.sole-library:true}") boolean soleLibrary) {
+            final @Value("${market.artio.market-data.sole-library:true}") boolean soleLibrary,
+            final @Value("${market.market-data.slots.process:}") String slotProcess) {
         // Force the driver bean to materialise (when present) before we
         // launch the engine, so the Aeron IPC directory is ready.
         final MediaDriver driver = mediaDriver.getIfAvailable();
@@ -252,9 +256,17 @@ public class ArtioInfrastructureConfiguration {
         // empirical finding logged with T-0121.
         if (properties.marketData().enabled()) {
             final int mdPort = marketDataProperties.port();
-            cfg.bindTo(properties.engine().acceptorBindHost(), mdPort);
-            LOG.info("Artio FixEngine binding to MD port: {}:{}",
-                    properties.engine().acceptorBindHost(), mdPort);
+            if (slotProcess.isBlank()) {
+                cfg.bindTo(properties.engine().acceptorBindHost(), mdPort);
+                LOG.info("Artio FixEngine binding to MD port: {}:{}",
+                        properties.engine().acceptorBindHost(), mdPort);
+            } else {
+                // T-0266: bound while this process holds a slot. After bindTo, which sets
+                // bindAtStartup(true) itself (T-0092).
+                SessionArtioLibraryConfiguration.bindLater(cfg, properties.engine().acceptorBindHost(), mdPort);
+                LOG.info("Artio FixEngine MD port {}:{} left unbound until market-data process {} holds a slot",
+                        properties.engine().acceptorBindHost(), mdPort, slotProcess);
+            }
         }
 
         // Tie the engine to the embedded driver's aeron directory when present.

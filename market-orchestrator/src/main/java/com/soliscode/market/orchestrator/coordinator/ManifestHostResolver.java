@@ -13,6 +13,7 @@ import com.soliscode.market.orchestrator.manifest.ArtifactSpec;
 import com.soliscode.market.orchestrator.manifest.DeploymentManifest;
 import com.soliscode.market.orchestrator.manifest.EventFeedSpec;
 import com.soliscode.market.orchestrator.manifest.HostSpec;
+import com.soliscode.market.orchestrator.manifest.MarketDataSpec;
 import com.soliscode.market.orchestrator.manifest.RoleSpec;
 import com.soliscode.market.orchestrator.manifest.TopologyKind;
 
@@ -95,10 +96,22 @@ import com.soliscode.market.orchestrator.manifest.TopologyKind;
 /// channel (`--market.transport.matching-channel.type=CLUSTER`), each as a producer: the session
 /// process and its cold spare share producer 1 (a cold spare that takes over starts a newer epoch),
 /// the admin process is producer 2.
+///
+/// **Market-data layer** (T-0266): a manifest with a `marketData` section runs `actives + spares`
+/// market-data processes on its `market-data` hosts ([MarketDataSpec]), supervised as
+/// `market-data-<n>`. Each is a `market-data-primary` venue process on the cluster's output streams
+/// (`--market.transport.matching-channel.type=CLUSTER`, no producer of its own), with its FIX port
+/// `processBasePort + n`, unbound until the coordinator gives it a slot
+/// (`--market.market-data.slots.*`, in the orchestrator's etcd), and a readiness file it writes
+/// once every shard's books have arrived. Process `n`'s Aeron endpoints are in a block of its own,
+/// from `aeronBasePort + 2000 + 20 n`: shard `s`'s output at `+ s`, the admin broadcast at `+ 16`.
 public final class ManifestHostResolver implements DeployDriver.HostResolver {
 
     /// The first port of the Aeron channels unless the coordinator configures another.
     public static final int DEFAULT_AERON_BASE_PORT = 40000;
+
+    /// T-0266: the prefix of the market-data layer's records in etcd (`<prefix><region>/`).
+    public static final String MARKET_DATA_KEY_PREFIX = "/market/orchestrator/market-data/";
 
     /// Where the matching cluster's ports start, from the Aeron base port (past every role's block).
     static final int CLUSTER_PORT_OFFSET = 500;
@@ -150,6 +163,14 @@ public final class ManifestHostResolver implements DeployDriver.HostResolver {
     private static final int SHARD_OUTPUT_OFFSET = 1_000;
     /// Shards per session-side process in that block.
     private static final int MAX_SHARDS = 16;
+    /// T-0266: the start of the market-data processes' endpoint blocks.
+    private static final int MARKET_DATA_OFFSET = 2_000;
+    /// T-0266: the ports of one market-data process's block.
+    private static final int MARKET_DATA_STRIDE = 20;
+    /// T-0266: the first of the market-data processes' Artio library streams, four each.
+    private static final int MARKET_DATA_LIBRARY_STREAMS = 6_000;
+    /// T-0266: the admin broadcast's port in a market-data process's block.
+    private static final int MARKET_DATA_BROADCAST = 16;
 
     private final Supplier<Optional<DeploymentManifest>> manifestRead;
     private final String transportRoot;
@@ -226,7 +247,7 @@ public final class ManifestHostResolver implements DeployDriver.HostResolver {
         }
         String hostId = processId.substring(0, sep);
         String roleWire = processId.substring(sep + 1);
-        RoleSpec role = RoleSpec.fromWire(roleWire);
+        RoleSpec role = RoleSpec.ofProcess(roleWire);
 
         Optional<DeploymentManifest> manifest = manifestRead.get();
         if (manifest.isEmpty()) {
@@ -242,6 +263,15 @@ public final class ManifestHostResolver implements DeployDriver.HostResolver {
         if (!host.hasRole(role)) {
             throw new IllegalArgumentException(
                 "Host " + hostId + " does not declare role " + roleWire);
+        }
+        if (role == RoleSpec.MARKET_DATA) {
+            int number = MarketDataSpec.processOf(roleWire);
+            MarketDataSpec.Process process = MarketDataSpec.processes(m).stream()
+                .filter(p -> p.number() == number && p.host().id().equals(hostId))
+                .findFirst()
+                .orElseThrow(() -> new IllegalArgumentException(
+                    "Manifest places no market-data process " + roleWire + " on host " + hostId));
+            return new DeployDriver.ProcessRef(hostId, roleWire, buildMarketDataCommand(m, process));
         }
         if (role == RoleSpec.EVENT_FEED) {
             EventFeedSpec feed = m.eventFeed();
@@ -324,6 +354,82 @@ public final class ManifestHostResolver implements DeployDriver.HostResolver {
         return cmd;
     }
 
+    /// T-0266: a process of the market-data layer.
+    private List<String> buildMarketDataCommand(final DeploymentManifest m, final MarketDataSpec.Process process) {
+        MarketDataSpec layer = java.util.Objects.requireNonNull(m.marketData());
+        HostSpec host = process.host();
+        int n = process.number();
+        List<String> cmd = new ArrayList<>();
+        cmd.add("java");
+        cmd.addAll(JVM_FLAGS);
+        cmd.add("-Dmarket.topology=ROLE_DRIVEN");
+        cmd.add("-jar");
+        cmd.add(m.artifact().jar());
+        cmd.add("--spring.config.additional-location=file:" + m.artifact().configOverlay());
+        cmd.add("--spring.profiles.active=" + RoleSpec.MARKET_DATA_PRIMARY.wire());
+        cmd.add("--market.topology=ROLE_DRIVEN");
+        cmd.add("--market.market-data.port=" + (layer.processBasePort() + n));
+        // Market data is on here only: the overlay leaves it off for the other processes.
+        cmd.add("--market.artio.market-data.enabled=true");
+        cmd.add("--market.md-fix.enabled=true");
+        // Two of the layer's processes on one host share its media driver: each its own library streams.
+        cmd.add("--market.artio.market-data.inbound-library-stream=" + (MARKET_DATA_LIBRARY_STREAMS + 4 * n));
+        cmd.add("--market.artio.market-data.outbound-library-stream=" + (MARKET_DATA_LIBRARY_STREAMS + 4 * n + 1));
+        if (Boolean.TRUE.equals(layer.sbe())) {
+            cmd.add("--market.md-sbe.enabled=true");
+            cmd.add("--market.md-sbe.control-plane.fix.port=" + (layer.processBasePort() + 100 + n));
+            cmd.add("--market.md-sbe.control-plane.inbound-library-stream="
+                + (MARKET_DATA_LIBRARY_STREAMS + 4 * n + 2));
+            cmd.add("--market.md-sbe.control-plane.outbound-library-stream="
+                + (MARKET_DATA_LIBRARY_STREAMS + 4 * n + 3));
+        }
+        cmd.add("--market.market-data.slots.process=" + n);
+        cmd.add("--market.market-data.slots.etcd-endpoints=" + etcdEndpoints);
+        cmd.add("--market.market-data.slots.key-prefix=" + MARKET_DATA_KEY_PREFIX + m.region() + "/");
+        List<Process> members = processes(m, EnumSet.of(RoleSpec.MATCHING_MEMBER));
+        int shards = m.matchingShards();
+        cmd.add("--market.transport.matching-channel.type=CLUSTER");
+        cmd.add(MATCHING_CLUSTER + "shards=" + shards);
+        for (int shard = 0; shard < shards; shard++) {
+            String key = MATCHING_CLUSTER + (shard == 0 ? "" : "shard-" + shard + ".");
+            cmd.add(key + "ingress-endpoints=" + ingressEndpoints(members, shard));
+            cmd.add(key + "output-channel=" + marketDataOutput(process, shard));
+        }
+        cmd.add(MATCHING_CLUSTER + "egress-channel=aeron:udp?endpoint=" + host.address() + ":0");
+        cmd.add(MATCHING_CLUSTER + "producer-id=0"); // sends no commands
+        Optional<String> requests = processes(m, EnumSet.of(RoleSpec.ADMIN_ACTIVE)).stream().findFirst()
+            .map(admin -> endpoint(admin.host(), admin.role(), 3));
+        if (requests.isPresent()) {
+            cmd.add("--market.admin.broadcast-channel.type=AERON");
+            cmd.add(BROADCAST_AERON + "broadcast-channel=" + marketDataBroadcast(process));
+            cmd.add(BROADCAST_AERON + "request-channel=" + requests.get());
+        }
+        cmd.add(SupervisedProcess.READINESS_FILE_OPTION + transportRoot + "/ready/" + host.id() + "-"
+            + process.role());
+        return cmd;
+    }
+
+    /// T-0266: market-data process `n`'s endpoint of a shard's output stream.
+    private String marketDataOutput(final MarketDataSpec.Process process, final int shard) {
+        return "aeron:udp?endpoint=" + process.host().address() + ":"
+            + (aeronBasePort + MARKET_DATA_OFFSET + MARKET_DATA_STRIDE * process.number() + shard);
+    }
+
+    /// T-0266: market-data process `n`'s endpoint of the admin broadcast.
+    private String marketDataBroadcast(final MarketDataSpec.Process process) {
+        return "aeron:udp?endpoint=" + process.host().address() + ":"
+            + (aeronBasePort + MARKET_DATA_OFFSET + MARKET_DATA_STRIDE * process.number() + MARKET_DATA_BROADCAST);
+    }
+
+    /// The members' ingress endpoints of a shard, `id=host:port,...`.
+    private String ingressEndpoints(final List<Process> members, final int shard) {
+        List<String> ingress = new ArrayList<>();
+        for (int id = 0; id < members.size(); id++) {
+            ingress.add(id + "=" + members.get(id).host().address() + ":" + (clusterBasePort(shard) + 10 * id + 1));
+        }
+        return String.join(",", ingress);
+    }
+
     /// Whether the deployment's hosts share no file system, so its channels run over Aeron.
     private static boolean crossesHosts(final TopologyKind topology) {
         return topology == TopologyKind.C || topology == TopologyKind.D || topology == TopologyKind.E;
@@ -362,13 +468,8 @@ public final class ManifestHostResolver implements DeployDriver.HostResolver {
             cmd.add("--market.transport.matching-channel.type=CLUSTER");
             cmd.add(MATCHING_CLUSTER + "shards=" + shards);
             for (int shard = 0; shard < shards; shard++) {
-                List<String> ingress = new ArrayList<>();
-                for (int id = 0; id < members.size(); id++) {
-                    ingress.add(id + "=" + members.get(id).host().address() + ":"
-                        + (clusterBasePort(shard) + 10 * id + 1));
-                }
                 String key = MATCHING_CLUSTER + (shard == 0 ? "" : "shard-" + shard + ".");
-                cmd.add(key + "ingress-endpoints=" + String.join(",", ingress));
+                cmd.add(key + "ingress-endpoints=" + ingressEndpoints(members, shard));
                 cmd.add(key + "output-channel=" + shardOutput(host, role, shard));
             }
             cmd.add(MATCHING_CLUSTER + "egress-channel=aeron:udp?endpoint=" + host.address() + ":0");
@@ -398,10 +499,15 @@ public final class ManifestHostResolver implements DeployDriver.HostResolver {
             + (aeronBasePort + SHARD_OUTPUT_OFFSET + MAX_SHARDS * role.ordinal() + shard);
     }
 
-    /// Every session-side process's endpoint of a shard's output stream, comma-separated.
+    /// Every session-side process's endpoint of a shard's output stream, and (T-0266) every
+    /// market-data process's, comma-separated.
     private String shardOutputsOf(final DeploymentManifest m, final int shard) {
-        return String.join(",", processes(m, SESSION_SIDE_ROLES).stream()
+        List<String> outputs = new ArrayList<>(processes(m, SESSION_SIDE_ROLES).stream()
             .map(p -> shardOutput(p.host(), p.role(), shard)).toList());
+        for (MarketDataSpec.Process process : MarketDataSpec.processes(m)) {
+            outputs.add(marketDataOutput(process, shard));
+        }
+        return String.join(",", outputs);
     }
 
     private void addAeronChannels(final List<String> cmd, final DeploymentManifest m, final HostSpec host,
@@ -427,7 +533,13 @@ public final class ManifestHostResolver implements DeployDriver.HostResolver {
         if (role == RoleSpec.ADMIN_ACTIVE) {
             cmd.add("--market.admin.broadcast-channel.type=AERON");
             cmd.add(BROADCAST_AERON + "broadcast-channel=" + MANUAL_MDC);
-            cmd.add(BROADCAST_AERON + "broadcast-destinations=" + endpointsOf(m, BROADCAST_READER_ROLES, 2));
+            List<String> readers = new ArrayList<>();
+            readers.add(endpointsOf(m, BROADCAST_READER_ROLES, 2));
+            for (MarketDataSpec.Process process : MarketDataSpec.processes(m)) {
+                readers.add(marketDataBroadcast(process)); // T-0266
+            }
+            cmd.add(BROADCAST_AERON + "broadcast-destinations="
+                + String.join(",", readers.stream().filter(r -> !r.isEmpty()).toList()));
             cmd.add(BROADCAST_AERON + "request-channel=" + requests.get());
         } else if (BROADCAST_READER_ROLES.contains(role)) {
             cmd.add("--market.admin.broadcast-channel.type=AERON");

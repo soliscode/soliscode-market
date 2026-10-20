@@ -101,6 +101,15 @@ public final class CoordinatorLeaseManager implements AutoCloseable {
         return active;
     }
 
+    /// T-0266: whether this coordinator contends for the lease ([#start] was called). One that does
+    /// not (the coordinators the orchestrator runs today: nothing starts their lease) acts as the
+    /// only one.
+    ///
+    /// @return whether it contends
+    public boolean isContending() {
+        return running.get();
+    }
+
     /// Returns the current lease holder's coordinator id, if any.
     ///
     /// @return the current lease holder's id, or empty if the lease is unheld

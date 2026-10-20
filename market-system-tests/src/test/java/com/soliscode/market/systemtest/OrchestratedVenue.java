@@ -115,6 +115,16 @@ final class OrchestratedVenue {
         return id.group(1);
     }
 
+    /// T-0266: applies a manifest file, deploying `roles` only, and returns the coordinator's answer
+    /// as it is (a deploy id, or a refusal).
+    static String applyManifestFile(final OrchestratorProcessFixture fixture, final Path manifest,
+            final List<String> roles) throws IOException {
+        String manifestJson = json(new org.yaml.snakeyaml.Yaml().load(Files.readString(manifest)));
+        return post(fixture.coordinatorBaseUrl() + "/coordinator/v1/manifests/apply",
+            "{\"manifest\":" + manifestJson + ",\"operator\":\"system-test\",\"roles\":" + json(roles) + "}",
+            fixture.bearerToken());
+    }
+
     /// Advances the deploy until it completes.
     ///
     /// @throws IllegalStateException if it fails, is aborted or rolled back, or does not complete

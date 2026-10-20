@@ -1,0 +1,159 @@
+package com.soliscode.market.app.config;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import org.agrona.CloseHelper;
+import org.agrona.DirectBuffer;
+import org.agrona.concurrent.BackoffIdleStrategy;
+import org.agrona.concurrent.IdleStrategy;
+import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.soliscode.market.api.MatchingEventListener;
+import com.soliscode.market.cluster.MarketDataStreamReader;
+import com.soliscode.market.cluster.OutputStreamReader;
+import com.soliscode.market.marketdata.ClusterFeedSequence;
+import com.soliscode.market.marketdata.MatchingEventCodec;
+
+/// T-0266 — a market-data process's feed from the matching cluster: a [MarketDataStreamReader] on
+/// every shard's output stream, polled on one thread (`md-cluster-feed`), which decodes each
+/// market-data record ([MatchingEventCodec]) and hands its event to the process's broker, as the MD
+/// event pump does in the other topologies. Before each event it sets the [ClusterFeedSequence]:
+/// the record's shard and market-data number, which number the SBE feed's lines.
+///
+/// Each reader asks its shard for every book and trading state when it starts; once every shard's
+/// have arrived the process has the whole market and is [#ready], a condition of the venue's
+/// readiness ([VenueReadiness]): the orchestrator promotes only a ready process.
+///
+/// Thread safety: the readers and the broker on the feed thread; [#ready] from any thread.
+public final class MarketDataClusterFeed implements AutoCloseable {
+
+    private static final Logger LOG = LoggerFactory.getLogger(MarketDataClusterFeed.class);
+    private static final int FRAGMENT_LIMIT = 256;
+
+    private final List<MarketDataStreamReader> readers = new ArrayList<>();
+    private final MatchingEventListener broker;
+    private final ClusterFeedSequence sequence;
+    private final MatchingEventCodec codec = new MatchingEventCodec();
+    private final byte[] scratch = new byte[ClusterMarketData.MAX_EVENT_BYTES];
+    private @Nullable VenueAeronClient client;
+    private volatile boolean running = true;
+    private volatile boolean ready;
+    private @Nullable Thread thread;
+    private long decodeFailures;
+
+    /// Creates the feed; [#connect] adds each shard's reader.
+    ///
+    /// @param brokerArg the broker each event goes to
+    /// @param sequenceArg the record context set before each event
+    MarketDataClusterFeed(final MatchingEventListener brokerArg, final ClusterFeedSequence sequenceArg) {
+        this.broker = brokerArg;
+        this.sequence = sequenceArg;
+    }
+
+    /// Connects to every shard of the cluster: blocks until each has a leader.
+    ///
+    /// @param settings the cluster connection's settings (`market.transport.matching-channel.cluster.*`)
+    /// @param client the Aeron client the readers use
+    void connect(final MatchingChannelCluster.Settings settings, final VenueAeronClient clientArg) {
+        this.client = clientArg;
+        String directory = clientArg.aeron().context().aeronDirectoryName();
+        List<MatchingChannelCluster.Shard> shards = settings.shards();
+        for (int i = 0; i < shards.size(); i++) {
+            MatchingChannelCluster.Shard shard = shards.get(i);
+            int shardId = i;
+            LOG.info("Market-data cluster feed: shard {} ingress={} output={} driver={}", i,
+                    shard.ingressEndpoints(), shard.outputChannel(), directory);
+            readers.add(MarketDataStreamReader.connect(clientArg.aeron(), directory, shard.ingressEndpoints(),
+                    settings.egressChannel(), shard.outputChannel(), settings.outputStreamId(),
+                    new OutputStreamReader.MarketDataHandler() {
+                        @Override
+                        public void onMarketData(final long recordNumber, final long marketDataNumber,
+                                final DirectBuffer buffer, final int offset, final int length) {
+                            deliver(shardId, marketDataNumber, buffer, offset, length);
+                        }
+                    }));
+        }
+    }
+
+    /// Starts the feed thread.
+    void start() {
+        Thread t = new Thread(this::run, "md-cluster-feed");
+        t.setDaemon(true);
+        t.start();
+        this.thread = t;
+    }
+
+    /// Whether every shard's books and trading states have arrived.
+    ///
+    /// @return whether ready
+    public boolean ready() {
+        return ready;
+    }
+
+    /// Records whose event could not be decoded (logged and skipped).
+    ///
+    /// @return the count
+    public long decodeFailures() {
+        return decodeFailures;
+    }
+
+    private void deliver(final int shard, final long marketDataNumber, final DirectBuffer buffer, final int offset,
+            final int length) {
+        sequence.set(shard, marketDataNumber);
+        buffer.getBytes(offset, scratch, 0, length);
+        try {
+            codec.decode(scratch, 0, length, broker);
+        } catch (RuntimeException e) {
+            decodeFailures++;
+            LOG.warn("Market-data cluster feed: shard {} record {} not decoded: {}", shard, marketDataNumber,
+                    e.toString());
+        }
+    }
+
+    private void run() {
+        IdleStrategy idle = new BackoffIdleStrategy();
+        LOG.info("Market-data cluster feed started: {} shards", readers.size());
+        while (running) {
+            int work = 0;
+            for (int i = 0; i < readers.size(); i++) {
+                try {
+                    work += readers.get(i).poll(FRAGMENT_LIMIT);
+                } catch (RuntimeException e) {
+                    if (running) {
+                        LOG.warn("Market-data cluster feed: shard {} poll failed", i, e);
+                    }
+                }
+            }
+            if (!ready && readers.stream().allMatch(MarketDataStreamReader::refreshed)) {
+                becomeReady();
+            }
+            idle.idle(work);
+        }
+        LOG.info("Market-data cluster feed stopped");
+    }
+
+    private void becomeReady() {
+        ready = true;
+        LOG.info("Market-data cluster feed: every shard's books and states have arrived");
+    }
+
+    @Override
+    public void close() {
+        running = false;
+        Thread t = thread;
+        if (t != null) {
+            try {
+                t.join(10_000);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+        for (MarketDataStreamReader reader : readers) {
+            CloseHelper.quietClose(reader);
+        }
+        CloseHelper.quietClose(client);
+    }
+}

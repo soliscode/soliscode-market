@@ -2,6 +2,7 @@ package com.soliscode.market.app.config;
 
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -13,19 +14,25 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
+import org.springframework.core.env.Environment;
 
 import com.soliscode.market.api.MembershipService;
+import com.soliscode.market.marketdata.ClusterFeedSequence;
 import com.soliscode.market.marketdata.DepthCacheSnapshotProvider;
 import com.soliscode.market.marketdata.DepthCacheStore;
 import com.soliscode.market.marketdata.sbe.AeronChannelBinding;
+import com.soliscode.market.marketdata.sbe.ClusterLineChannelBinding;
 import com.soliscode.market.marketdata.sbe.FixControlPlane;
+import com.soliscode.market.marketdata.sbe.GatedChannelBinding;
 import com.soliscode.market.marketdata.sbe.MdSbeArtioFixControlPlaneAcceptor;
 import com.soliscode.market.marketdata.sbe.MembershipServiceEntitlements;
 import com.soliscode.market.marketdata.sbe.RingBufferRetransmissionStore;
@@ -86,6 +93,12 @@ public class MdSbeConfiguration {
     /// the venue.
     private static final int CONTROL_PLANE_INBOUND_STREAM_ID = 11;
     private static final int CONTROL_PLANE_OUTBOUND_STREAM_ID = 12;
+    /// T-0266: whether this is a market-data process of a scaled-out layer.
+    private static final String SLOTS = "'${market.market-data.slots.process:}' != ''";
+    /// T-0266: whether it is not.
+    private static final String NOT_SLOTS = "'${market.market-data.slots.process:}' == ''";
+    /// T-0266: the stream ids between two shards' lines.
+    private static final int LINE_STREAM_STRIDE = 100;
 
     /// Default constructor required by Spring.
     public MdSbeConfiguration() { }
@@ -172,6 +185,7 @@ public class MdSbeConfiguration {
     @Bean(name = "mdSbeLiveChannelAPublication", destroyMethod = "close")
     @ConditionalOnProperty(prefix = "market.md-sbe.default-plugin",
             name = "enabled", havingValue = "true", matchIfMissing = true)
+    @ConditionalOnExpression(NOT_SLOTS)
     public ExclusivePublication mdSbeLiveChannelAPublication(
             final Aeron aeronClient, final MdSbeProperties properties) {
         final MdSbeProperties.DefaultPlugin.Channels channels = properties.defaultPlugin().channels();
@@ -190,6 +204,7 @@ public class MdSbeConfiguration {
     @Bean(name = "mdSbeLiveChannelBPublication", destroyMethod = "close")
     @ConditionalOnProperty(prefix = "market.md-sbe.default-plugin.channels",
             name = "live-b")
+    @ConditionalOnExpression(NOT_SLOTS)
     public ExclusivePublication mdSbeLiveChannelBPublication(
             final Aeron aeronClient, final MdSbeProperties properties) {
         final MdSbeProperties.DefaultPlugin.Channels channels = properties.defaultPlugin().channels();
@@ -209,6 +224,7 @@ public class MdSbeConfiguration {
     @Bean(name = "mdSbeLiveChannelBinding", destroyMethod = "close")
     @ConditionalOnProperty(prefix = "market.md-sbe.default-plugin",
             name = "enabled", havingValue = "true", matchIfMissing = true)
+    @ConditionalOnExpression(NOT_SLOTS)
     public MdSbeChannelBinding mdSbeLiveChannelBinding(
             @Autowired
             @Qualifier("mdSbeLiveChannelAPublication")
@@ -222,6 +238,64 @@ public class MdSbeConfiguration {
             return new AeronChannelBinding("live", kind, publicationA);
         }
         return new AeronChannelBinding("live", kind, publicationA, publicationB);
+    }
+
+    /// T-0266 — the live channel of a market-data process of a scaled-out layer
+    /// (`market.market-data.slots.*`), whose market data comes from the matching cluster: each
+    /// shard is a channel of its own, its line A on `live-a`'s URI and line B on `live-b`'s, with
+    /// stream ids `live-a-stream-id + 100 × shard` and `live-b-stream-id + 100 × shard`. The
+    /// process publishes the line of its slot, if any ([MarketDataSlotControl]), and numbers each
+    /// message by the market-data number of the cluster record it comes from, as every other
+    /// process does.
+    ///
+    /// The lines are opened on the process's Aeron client, or, with an external media driver (no
+    /// embedded one, so no such client), on a client of the line binding's own, closed with it.
+    ///
+    /// @param aeronClients the process's Aeron client, if it has one
+    /// @param artio the Artio settings (the external driver's directory)
+    /// @param guard stops the process in an orderly way if the binding's own client terminates
+    /// @param properties bound SBE configuration
+    /// @param sequence the cluster record being delivered
+    /// @param environment the venue's configuration (the shard count)
+    /// @return the channel binding, publishing no line until the process holds a slot
+    @Bean(name = "mdSbeLiveChannelBinding", destroyMethod = "close")
+    @ConditionalOnProperty(prefix = "market.md-sbe.default-plugin",
+            name = "enabled", havingValue = "true", matchIfMissing = true)
+    @ConditionalOnExpression(SLOTS)
+    public ClusterLineChannelBinding mdSbeClusterLiveChannelBinding(final ObjectProvider<Aeron> aeronClients,
+            final ArtioProperties artio, final AeronClientTerminationGuard guard, final MdSbeProperties properties,
+            final ClusterFeedSequence sequence, final Environment environment) {
+        final Aeron existing = aeronClients.getIfAvailable();
+        final Aeron aeronClient;
+        final @Nullable AutoCloseable owned;
+        if (existing != null) {
+            aeronClient = existing;
+            owned = null;
+        } else {
+            final Aeron.Context ctx = new Aeron.Context().aeronDirectoryName(artio.aeronDirectory());
+            guard.protect(ctx, "md-sbe-lines", 0L);
+            aeronClient = Aeron.connect(ctx);
+            owned = aeronClient;
+        }
+        final MdSbeProperties.DefaultPlugin.Channels channels = properties.defaultPlugin().channels();
+        if (channels.liveB() == null || channels.liveB().isBlank()) {
+            throw new IllegalStateException("market.market-data.slots needs market.md-sbe.default-plugin.channels."
+                    + "live-b: the holders of slots 0 and 1 publish lines A and B");
+        }
+        final int shards = environment.getProperty("market.transport.matching-channel.cluster.shards",
+                Integer.class, 1);
+        final List<String> endpoints = new ArrayList<>();
+        for (int shard = 0; shard < shards; shard++) {
+            endpoints.add(channels.liveA() + ";stream=" + (channels.liveAStreamId() + LINE_STREAM_STRIDE * shard));
+            endpoints.add(channels.liveB() + ";stream=" + (channels.liveBStreamId() + LINE_STREAM_STRIDE * shard));
+        }
+        return new ClusterLineChannelBinding("live", AeronChannelBinding.kindOf(channels.liveA()), sequence, shards,
+                (shard, line) -> line == ClusterLineChannelBinding.Line.A
+                        ? aeronClient.addExclusivePublication(channels.liveA(),
+                                channels.liveAStreamId() + LINE_STREAM_STRIDE * shard)
+                        : aeronClient.addExclusivePublication(channels.liveB(),
+                                channels.liveBStreamId() + LINE_STREAM_STRIDE * shard),
+                endpoints, owned);
     }
 
     /// T-0099 N3 — retransmission ring buffer bean.
@@ -239,6 +313,7 @@ public class MdSbeConfiguration {
     @Bean(name = "mdSbeRetransmissionStore")
     @ConditionalOnProperty(prefix = "market.md-sbe.default-plugin.retransmission",
             name = "buffer-events", matchIfMissing = false)
+    @ConditionalOnExpression(NOT_SLOTS)
     public @Nullable RingBufferRetransmissionStore mdSbeRetransmissionStore(
             final MdSbeProperties properties) {
         final MdSbeProperties.DefaultPlugin.Retransmission rt =
@@ -271,17 +346,27 @@ public class MdSbeConfiguration {
 
     /// T-0099 N5 — channel binding for the snapshot stream.
     ///
+    /// T-0266: in a market-data process of a scaled-out layer, only the holder of line A publishes
+    /// it, so that the channel has one publisher.
+    ///
     /// @param publication the snapshot-stream publication
+    /// @param lines the live channel's lines, in such a process
     /// @return the channel binding
-    @Bean(name = "mdSbeSnapshotChannelBinding", destroyMethod = "close")
+    @Bean(name = "mdSbeSnapshotChannelBinding")
     @ConditionalOnProperty(prefix = "market.md-sbe.default-plugin.channels",
             name = "snapshot")
     public MdSbeChannelBinding mdSbeSnapshotChannelBinding(
             @Autowired
             @Qualifier("mdSbeSnapshotChannelPublication")
-            final ExclusivePublication publication) {
-        return new AeronChannelBinding("snapshot",
+            final ExclusivePublication publication,
+            final ObjectProvider<ClusterLineChannelBinding> lines) {
+        final AeronChannelBinding binding = new AeronChannelBinding("snapshot",
                 AeronChannelBinding.kindOf(publication.channel()), publication);
+        final ClusterLineChannelBinding live = lines.getIfAvailable();
+        if (live == null) {
+            return binding;
+        }
+        return new GatedChannelBinding(binding, () -> live.line() == ClusterLineChannelBinding.Line.A);
     }
 
     /// T-0099 N5 — retransmission ring buffer for the snapshot channel.
@@ -489,6 +574,9 @@ public class MdSbeConfiguration {
     /// @param mdSbeProperties the SBE configuration tree (for the port)
     /// @param tempArtifacts registry for on-close cleanup of engine temp files (T-0155)
     /// @param guard stops the process in an orderly way if this Aeron client terminates (T-0225)
+    /// @param inboundStream T-0266: `market.md-sbe.control-plane.inbound-library-stream` (default 11),
+    ///        so that two market-data processes on one media driver do not share the engine's streams
+    /// @param outboundStream T-0266: `market.md-sbe.control-plane.outbound-library-stream` (default 12)
     /// @return the engine
     @Bean(name = "mdSbeControlPlaneFixEngine", destroyMethod = "")
     @ConditionalOnBean(MediaDriver.class)
@@ -499,7 +587,11 @@ public class MdSbeConfiguration {
             final ArtioProperties artioProperties,
             final MdSbeProperties mdSbeProperties,
             final ArtioTempArtifacts tempArtifacts,
-            final AeronClientTerminationGuard guard) {
+            final AeronClientTerminationGuard guard,
+            final @Value("${market.md-sbe.control-plane.inbound-library-stream:"
+                    + CONTROL_PLANE_INBOUND_STREAM_ID + "}") int inboundStream,
+            final @Value("${market.md-sbe.control-plane.outbound-library-stream:"
+                    + CONTROL_PLANE_OUTBOUND_STREAM_ID + "}") int outboundStream) {
         final Path logDir = tempArtifacts.newPath("artio-engine-cp");
         logDir.toFile().mkdirs();
         final int port = mdSbeProperties.controlPlane().fix().port();
@@ -513,8 +605,8 @@ public class MdSbeConfiguration {
                 .messageValidationStrategy(MessageValidationStrategy.none())
                 .printStartupWarnings(false)
                 .monitoringFile(tempArtifacts.newPath("artio-engine-cp-monitoring").toString())
-                .inboundLibraryStream(CONTROL_PLANE_INBOUND_STREAM_ID)
-                .outboundLibraryStream(CONTROL_PLANE_OUTBOUND_STREAM_ID)
+                .inboundLibraryStream(inboundStream)
+                .outboundLibraryStream(outboundStream)
                 .bindTo(artioProperties.engine().acceptorBindHost(), port);
         cfg.aeronContext().aeronDirectoryName(mediaDriver.aeronDirectoryName());
         guard.protect(cfg, "md-sbe-control-plane-engine");
@@ -550,6 +642,8 @@ public class MdSbeConfiguration {
     /// @param acquireHandler       session-acquire handler bean
     /// @param guard stops the process in an orderly way if this Aeron client terminates (T-0225)
     /// @param tempArtifacts where the library's monitoring file goes, removed on close (T-0262)
+    /// @param inboundStream T-0266: the engine's inbound library stream
+    /// @param outboundStream T-0266: its outbound library stream
     /// @return the connected library
     @Bean(name = "mdSbeControlPlaneFixLibrary", destroyMethod = "")
     @ConditionalOnBean(name = "mdSbeControlPlaneFixEngine")
@@ -558,7 +652,11 @@ public class MdSbeConfiguration {
             @Qualifier("mdSbeControlPlaneSessionAcquireHandler")
             final SessionAcquireHandler acquireHandler,
             final AeronClientTerminationGuard guard,
-            final ArtioTempArtifacts tempArtifacts) {
+            final ArtioTempArtifacts tempArtifacts,
+            final @Value("${market.md-sbe.control-plane.inbound-library-stream:"
+                    + CONTROL_PLANE_INBOUND_STREAM_ID + "}") int inboundStream,
+            final @Value("${market.md-sbe.control-plane.outbound-library-stream:"
+                    + CONTROL_PLANE_OUTBOUND_STREAM_ID + "}") int outboundStream) {
         final FixLibrary[] libRef = new FixLibrary[1];
         final SessionExistsHandler existsHandler =
                 (lib, sessionId, localCompId, localSubId, localLocId,
@@ -579,8 +677,8 @@ public class MdSbeConfiguration {
         final LibraryConfiguration cfg = new LibraryConfiguration();
         // T-0262: not Artio's default `fix-library-<id>`, which is never removed.
         cfg.monitoringFile(tempArtifacts.newMonitoringFile("artio-library-cp"));
-        cfg.inboundLibraryStream(CONTROL_PLANE_INBOUND_STREAM_ID);
-        cfg.outboundLibraryStream(CONTROL_PLANE_OUTBOUND_STREAM_ID);
+        cfg.inboundLibraryStream(inboundStream);
+        cfg.outboundLibraryStream(outboundStream);
         cfg.libraryAeronChannels(List.of("aeron:ipc"))
                 .sessionAcquireHandler(acquireHandler)
                 .sessionExistsHandler(existsHandler)

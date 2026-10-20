@@ -1,7 +1,9 @@
 package com.soliscode.market.transport.admin;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.LockSupport;
@@ -33,6 +35,10 @@ import io.aeron.logbuffer.Header;
 ///   - **Requests** (readers → writer): `[from]`, "send me every record after `from`". A reader
 ///     asks for the whole history (`from` = 0) as soon as it reaches the writer, and again from
 ///     the last record it applied whenever it sees a gap.
+///   - **Registration** (T-0266): until the broadcast reaches it, a reader sends
+///     `[0][endpoint length][endpoint]` once a second; a multi-destination writer adds the
+///     endpoint to its destinations, so that a process the writer was not started with (a
+///     market-data process added by a scale-up) receives the broadcast and its history.
 ///
 /// A reader applies a record only if it is the next one (`index` = last applied + 1) of the
 /// writer's epoch, and drops a record it already has. So each reader applies every record of
@@ -66,14 +72,18 @@ final class AeronAdminBroadcast {
                 new UnsafeBuffer(new byte[HEADER_BYTES + AdminBroadcastFrame.MAX_RECORD_BYTES]);
         private final FragmentAssembler requestAssembler = new FragmentAssembler(this::onRequest);
         private final Thread answering;
+        private final boolean multiDestination;
+        private final Set<String> destinations = new HashSet<>();
         private volatile boolean closed;
 
         Writer(final Aeron aeron, final String broadcastChannel, final int broadcastStreamId,
                 final List<String> broadcastDestinations, final String requestChannel, final int requestStreamId,
                 final long sendTimeoutMillis) {
             this.broadcast = aeron.addPublication(broadcastChannel, broadcastStreamId);
+            this.multiDestination = broadcastChannel.contains("control-mode=manual");
             for (String destination : broadcastDestinations) {
                 broadcast.addDestination(destination);
+                destinations.add(destination);
             }
             this.requests = aeron.addSubscription(requestChannel, requestStreamId);
             this.sendTimeoutNanos = TimeUnit.MILLISECONDS.toNanos(sendTimeoutMillis);
@@ -133,6 +143,13 @@ final class AeronAdminBroadcast {
         private void onRequest(final DirectBuffer buffer, final int offset, final int length, final Header header) {
             long from = buffer.getLong(offset);
             synchronized (this) {
+                if (length > Long.BYTES && multiDestination) {
+                    String endpoint = buffer.getStringAscii(offset + Long.BYTES);
+                    if (destinations.add(endpoint)) {
+                        broadcast.addDestination(endpoint);
+                        log.info("Admin broadcast: reader {} added", endpoint);
+                    }
+                }
                 log.info("Admin broadcast: replaying records {} to {} (epoch {})", from + 1, history.size(), epoch);
                 for (long index = Math.max(0, from) + 1; index <= history.size() && !closed; index++) {
                     send(index, history.get((int) index - 1));
@@ -167,6 +184,10 @@ final class AeronAdminBroadcast {
         private final Publication requests;
         private final FragmentAssembler assembler = new FragmentAssembler(this::onRecord);
         private final UnsafeBuffer request = new UnsafeBuffer(new byte[Long.BYTES]);
+        private final UnsafeBuffer registration;
+        private final int registrationLength;
+        private long registeredAt = Long.MIN_VALUE;
+        private boolean registeredOnce;
         private final byte[] scratch = new byte[AdminBroadcastFrame.MAX_RECORD_BYTES];
         private long epoch;
         private long lastApplied;
@@ -178,6 +199,9 @@ final class AeronAdminBroadcast {
                 final String requestChannel, final int requestStreamId) {
             this.broadcast = aeron.addSubscription(broadcastChannel, broadcastStreamId);
             this.requests = aeron.addPublication(requestChannel, requestStreamId);
+            this.registration = new UnsafeBuffer(new byte[Long.BYTES + Integer.BYTES + broadcastChannel.length()]);
+            registration.putLong(0, 0L);
+            this.registrationLength = Long.BYTES + registration.putStringAscii(Long.BYTES, broadcastChannel);
         }
 
         @Override
@@ -191,6 +215,14 @@ final class AeronAdminBroadcast {
                 // The whole history, once the writer's broadcast reaches this reader (so that the
                 // replay does too) and the writer can be asked.
                 asked = ask(0L);
+            } else if (!broadcast.isConnected()) {
+                // T-0266: not reached yet: perhaps the writer does not know this reader.
+                long now = System.nanoTime();
+                if ((!registeredOnce || now - registeredAt > REQUEST_RETRY_NANOS)
+                        && requests.offer(registration, 0, registrationLength) > 0) {
+                    registeredOnce = true;
+                    registeredAt = now;
+                }
             }
             handler = handlerArg;
             try {

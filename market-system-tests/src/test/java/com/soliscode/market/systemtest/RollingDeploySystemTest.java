@@ -34,7 +34,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// and loses none.
 ///
 /// A Topology C venue is deployed by the orchestrator, its matching layer an Aeron Cluster of three
-/// members (ADR 041). While a client sends a limit order every 50 ms, the manifest is applied again
+/// members (ADR 041). While a client sends a limit order every 50 ms, a buy and a sell at the same
+/// price in turn (T-0266: so that they trade, and the session's limit of 1,000 resting orders is not
+/// reached however long the deploy takes; a flow of buys only refused its 1,001st), the manifest is
+/// applied again
 /// for the members only: the coordinator stops, restarts and waits for each member in turn, and
 /// moves to the next only once the restarted one has rejoined the cluster and caught up (its
 /// readiness). The cluster keeps its majority throughout; when the leader is the one restarted, the
@@ -122,7 +125,8 @@ class RollingDeploySystemTest {
             while (flowing.get()) {
                 String clOrdId = "roll-" + (++n);
                 client.send(ArtioNewOrderSingleBuilder.create()
-                    .clOrdId(clOrdId).symbol("AAPL").side('1').orderType('2').quantity("1").price("100").build());
+                    .clOrdId(clOrdId).symbol("AAPL").side(n % 2 == 1 ? '1' : '2').orderType('2').quantity("1")
+                    .price("100").build());
                 synchronized (sent) {
                     sent.add(clOrdId);
                 }

@@ -325,23 +325,34 @@ public class MdFixConfiguration {
     /// @param dialectResolver the session-layer dialect resolver
     /// @param mdArtioSessions the market-data sessions the MD library holds (T-0259)
     /// @param maxSessions the venue's limit on market-data sessions; 0 for none (T-0259)
+    /// @param slotControl T-0266: in a market-data process of a scaled-out layer, refuses a
+    ///        participant whose slot the process does not hold
     /// @return the MD Logon authentication strategy
     @Bean
     public MdLogonAuthenticationStrategy mdLogonAuthenticationStrategy(
             final SessionDialectResolver dialectResolver,
             final ObjectProvider<MdArtioSessions> mdArtioSessions,
-            @Value("${market.market-data.max-sessions:0}") final int maxSessions) {
+            @Value("${market.market-data.max-sessions:0}") final int maxSessions,
+            final ObjectProvider<MarketDataSlotControl> slotControl) {
         if (maxSessions < 0) {
             throw new IllegalStateException("market.market-data.max-sessions: " + maxSessions + " is negative");
         }
+        MdLogonAuthenticationStrategy strategy;
         if (maxSessions == 0) {
-            return new MdLogonAuthenticationStrategy(dialectResolver);
+            strategy = new MdLogonAuthenticationStrategy(dialectResolver);
+        } else {
+            LOG.info("Market data: at most {} sessions (market.market-data.max-sessions)", maxSessions);
+            strategy = new MdLogonAuthenticationStrategy(dialectResolver, compId -> {
+                MdArtioSessions sessions = mdArtioSessions.getIfAvailable();
+                return sessions == null ? 0 : sessions.activeSessionsOtherThan(compId);
+            }, maxSessions);
         }
-        LOG.info("Market data: at most {} sessions (market.market-data.max-sessions)", maxSessions);
-        return new MdLogonAuthenticationStrategy(dialectResolver, compId -> {
-            MdArtioSessions sessions = mdArtioSessions.getIfAvailable();
-            return sessions == null ? 0 : sessions.activeSessionsOtherThan(compId);
-        }, maxSessions);
+        // Looked up at each Logon: the control is built after the engine this strategy goes into.
+        strategy.gate((compId, reset) -> {
+            MarketDataSlotControl control = slotControl.getIfAvailable();
+            return control == null ? null : control.refusal(compId, reset);
+        });
+        return strategy;
     }
 
     /// T-0034 / ADR-034 — acceptor-side `DefaultApplVerID (1137)` customisation

@@ -1,5 +1,6 @@
 package com.soliscode.market.app.config;
 
+import org.jspecify.annotations.Nullable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
@@ -128,9 +129,13 @@ public class MatchingConfiguration {
     /// (`market.cluster.shards`), these are shard 0's, and only its configured instruments are
     /// created at start; [ClusterMemberConfiguration] builds the other shards' from the recipe.
     ///
+    /// T-0266: in a matching cluster member, the instruments' market data goes to shard 0's output
+    /// stream ([ClusterMarketData]).
+    ///
     /// @param recipe the recipe
     /// @param matchingSideTransport matching-side transport
     /// @param bookChangedPool buffer pool
+    /// @param clusterMarketData shard 0's market data in a matching cluster member, else absent
     /// @param environment the venue's configuration
     /// @return the per-instrument processors
     @Bean
@@ -138,10 +143,12 @@ public class MatchingConfiguration {
             final @Qualifier("matchingSideTransport")
             Transport<MatchingCommand, MatchingEvent> matchingSideTransport,
             final BookChangedBufferPool bookChangedPool,
+            final @Autowired(required = false) @Nullable ClusterMarketData clusterMarketData,
             final Environment environment) {
         boolean sharded = environment.acceptsProfiles(Profiles.of("matching-member"))
                 && environment.getProperty("market.cluster.shards", Integer.class, 1) > 1;
-        return recipe.build(matchingSideTransport, shard -> !sharded || shard == 0, bookChangedPool);
+        return recipe.build(matchingSideTransport, shard -> !sharded || shard == 0, bookChangedPool,
+                clusterMarketData);
     }
 
     /// Boot-seeded typed keys for the runtime-adjustable market-order collar

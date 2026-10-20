@@ -73,6 +73,29 @@ public final class OutputStreamReader implements AutoCloseable {
                 int length);
     }
 
+    /// Receives the stream's market-data records ([ClusterProtocol#OUT_MD]) and the ends of book
+    /// refreshes ([ClusterProtocol#OUT_REFRESHED]), once each, in order with the other records
+    /// (T-0266).
+    public interface MarketDataHandler {
+
+        /// One market-data record.
+        ///
+        /// @param recordNumber its number in the stream
+        /// @param marketDataNumber its number in the shard's market-data sequence
+        /// @param buffer the record
+        /// @param offset where the encoded event starts
+        /// @param length its length
+        void onMarketData(long recordNumber, long marketDataNumber, DirectBuffer buffer, int offset, int length);
+
+        /// The end of a book refresh.
+        ///
+        /// @param recordNumber its number in the stream
+        /// @param token the token of the consumer that asked for it
+        default void onRefreshed(final long recordNumber, final long token) {
+            // Most consumers did not ask.
+        }
+    }
+
     private static final long REPLAY_INTERVAL_NANOS = 5_000_000L;
     private static final VarHandle ANNOUNCED;
 
@@ -83,7 +106,7 @@ public final class OutputStreamReader implements AutoCloseable {
             throw new ExceptionInInitializerError(e);
         }
     }
-    private static final int SLOT = ClusterProtocol.MAX_MESSAGE_LENGTH;
+    private static final int SLOT = ClusterProtocol.MAX_RECORD_LENGTH;
 
     private final Subscription subscription;
     private final EventHandler handler;
@@ -92,11 +115,14 @@ public final class OutputStreamReader implements AutoCloseable {
     private final long[] heldNumbers = new long[HOLD];
     private final int[] heldLengths = new int[HOLD];
     private final SbeCodec codec = new SbeCodec();
-    private final ByteBuffer decodeBuffer = BufferUtil.allocateDirectAligned(ClusterProtocol.MAX_MESSAGE_LENGTH, 64);
+    private final ByteBuffer decodeBuffer = BufferUtil.allocateDirectAligned(ClusterProtocol.MAX_RECORD_LENGTH, 64);
     private final UnsafeBuffer decodeView = new UnsafeBuffer(decodeBuffer);
     private final FragmentHandler fragmentHandler = this::onFragment;
     private volatile boolean newImage;
     private MigrationHandler migrationHandler = (number, subtype, instrumentId, buffer, offset, length) -> { };
+    private MarketDataHandler marketDataHandler = (number, marketDataNumber, buffer, offset, length) -> { };
+    /// T-0266: a consumer that starts from the stream's current record, not its first.
+    private boolean startAtFirstRecord;
 
     private long lastEventNumber;
     /// The highest record number the leader has announced (in an acknowledgement); written by
@@ -133,6 +159,20 @@ public final class OutputStreamReader implements AutoCloseable {
         this.migrationHandler = migrationHandlerArg;
     }
 
+    /// Sets what receives the stream's market-data records; they are dropped until then (T-0266).
+    ///
+    /// @param marketDataHandlerArg the handler
+    public void onMarketData(final MarketDataHandler marketDataHandlerArg) {
+        this.marketDataHandler = marketDataHandlerArg;
+    }
+
+    /// T-0266: the consumer starts from the first record it receives, not the stream's first: what
+    /// came before is not asked for. A market-data process does this, and asks for a book refresh
+    /// instead. Call before the first [#poll].
+    public void startAtFirstRecordReceived() {
+        this.startAtFirstRecord = true;
+    }
+
     /// Polls the stream.
     ///
     /// @param limit the most fragments to read
@@ -140,7 +180,9 @@ public final class OutputStreamReader implements AutoCloseable {
     public int poll(final int limit) {
         if (newImage) {
             newImage = false;
-            requestReplay(Long.MAX_VALUE, true);
+            if (!startAtFirstRecord) {
+                requestReplay(Long.MAX_VALUE, true);
+            }
         }
         int fragments = subscription.poll(fragmentHandler, limit);
         if (fragments > 0) {
@@ -207,6 +249,10 @@ public final class OutputStreamReader implements AutoCloseable {
 
     private void onFragment(final DirectBuffer buffer, final int offset, final int length, final Header header) {
         long number = buffer.getLong(offset + ClusterProtocol.OUT_EVENT_OFFSET);
+        if (startAtFirstRecord) {
+            startAtFirstRecord = false;
+            lastEventNumber = number - 1;
+        }
         if (number <= lastEventNumber) {
             duplicates++;
             return;
@@ -264,10 +310,25 @@ public final class OutputStreamReader implements AutoCloseable {
     private void deliver(final long number, final DirectBuffer buffer, final int offset, final int length) {
         lastEventNumber = number;
         int body = offset + ClusterProtocol.OUT_BODY_OFFSET;
-        if (buffer.getInt(offset + ClusterProtocol.OUT_KIND_OFFSET) == ClusterProtocol.OUT_MIGRATION) {
-            migrationHandler.onMigration(number, buffer.getInt(body), buffer.getInt(body + 4), buffer, body + 8,
-                    length - ClusterProtocol.OUT_BODY_OFFSET - 8);
-            return;
+        switch (buffer.getInt(offset + ClusterProtocol.OUT_KIND_OFFSET)) {
+            case ClusterProtocol.OUT_MIGRATION -> {
+                migrationHandler.onMigration(number, buffer.getInt(body), buffer.getInt(body + 4), buffer, body + 8,
+                        length - ClusterProtocol.OUT_BODY_OFFSET - 8);
+                return;
+            }
+            case ClusterProtocol.OUT_MD -> {
+                marketDataHandler.onMarketData(number, buffer.getLong(offset + ClusterProtocol.OUT_MD_NUMBER_OFFSET),
+                        buffer, offset + ClusterProtocol.OUT_MD_BODY_OFFSET,
+                        length - ClusterProtocol.OUT_MD_BODY_OFFSET);
+                return;
+            }
+            case ClusterProtocol.OUT_REFRESHED -> {
+                marketDataHandler.onRefreshed(number, buffer.getLong(body));
+                return;
+            }
+            default -> {
+                // An event: below.
+            }
         }
         long command = buffer.getLong(offset + ClusterProtocol.OUT_COMMAND_OFFSET);
         decodeView.putBytes(0, buffer, body, length - ClusterProtocol.OUT_BODY_OFFSET);

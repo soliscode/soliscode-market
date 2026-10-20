@@ -73,7 +73,6 @@ public final class InstrumentProcessor implements Runnable {
 
     private static final int EVENT_COPY_RING_SIZE = 64;
 
-
     // Core per-instrument state. Package-private so `PegSupport` (the lifted
     // Feature-025 helper) can access them without indirection.
     final int instrumentId;
@@ -682,7 +681,6 @@ public final class InstrumentProcessor implements Runnable {
         return promotionPending;
     }
 
-
     /// Wires the Micrometer `MeterRegistry` for defence-in-depth
     /// observability (Feature 035 T1-6b). Called by `market-app` after
     /// construction; null disables the counter (counter increments
@@ -1058,19 +1056,20 @@ public final class InstrumentProcessor implements Runnable {
         // LAST-peg reprice pass whenever a fill prints during this command.
         long preLastTradePx = matchingEngine.lastTradePx();
 
-        // T-0037: t3 — matching-thread consumption of the command, just
-        // before order-manager dispatch.
-        LatencyTaps.record(
-                LatencyTaps.T3_PROCESS_ENTRY, command.clOrdId());
+        // T-0037: t3, before order-manager dispatch (T-0266: the ClOrdID is built only when tapping).
+        if (LatencyTaps.enabled()) {
+            LatencyTaps.record(LatencyTaps.T3_PROCESS_ENTRY, command.clOrdId());
+        }
 
         // 5. Dispatch to OrderManager
         List<MatchingEvent> events =
                 orderManager.process(command, matchingEngine);
 
-        // T-0037: t4 — order-manager has produced its events; routing
-        // back to the session layer is about to begin.
-        LatencyTaps.record(
-                LatencyTaps.T4_PROCESS_POST, command.clOrdId());
+        // T-0037: t4 — order-manager has produced its events; routing back to the session layer is
+        // about to begin.
+        if (LatencyTaps.enabled()) {
+            LatencyTaps.record(LatencyTaps.T4_PROCESS_POST, command.clOrdId());
+        }
 
         // 5b. Peg post-cancel cleanup: remove from pegIndex after cancel
         if (pegConfig.enabled() && preCancelOrderId != 0 && preCancelSubIdx >= 0
@@ -1507,6 +1506,12 @@ public final class InstrumentProcessor implements Runnable {
     /// Allocation discipline: reuses pre-allocated `phaseChangeEvent`.
     /// T-0250 — announces the state the instrument stays in after a held or refused transition
     /// (see `ScheduleReconcile`), with [MatchingEvent#PHASE_CHANGE_TRADING_DAY_ENDED] if requested.
+    /// T-0266: writes the book (a full snapshot) and the trading state as market data.
+    void refreshMarketData() {
+        emitBookSnapshot(false);
+        matchingEventListener.onSecurityState(instrumentId, stateStore.getState(), 0, matchingEngine.clock().nanos());
+    }
+
     void announceStateHeld(final boolean tradingDayEnded) {
         emitPhaseChange(stateStore.getState(), stateStore.getSubPhase(), 0L,
                 tradingDayEnded ? MatchingEvent.PHASE_CHANGE_TRADING_DAY_ENDED : 0L);
@@ -1748,10 +1753,8 @@ public final class InstrumentProcessor implements Runnable {
             bookSeqNo--;
             return;
         }
-        // T-0143 / ADR-033: a successful send transfers buffer ownership
-        // into the MD event channel; the MD event pump fans the event to
-        // every registered listener off the matching thread and returns
-        // the buffer to the pool. No listener work happens here.
+        // T-0143 / ADR-033: a successful send transfers buffer ownership into the MD event channel
+        // (T-0266: or a cluster member's ClusterMarketData), which returns it to the pool.
     }
 
     /// Attempts to emit a `BookDelta` describing per-level changes between the

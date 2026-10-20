@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Predicate;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -14,6 +15,7 @@ import com.soliscode.market.orchestrator.coordinator.AgentClient;
 import com.soliscode.market.orchestrator.deploy.DeployStateStore.StepWithRevision;
 import com.soliscode.market.orchestrator.manifest.DeploymentManifest;
 import com.soliscode.market.orchestrator.manifest.HostSpec;
+import com.soliscode.market.orchestrator.manifest.MarketDataSpec;
 import com.soliscode.market.orchestrator.manifest.RoleSpec;
 
 /// Rolling-deploy driver per F-036 design.md §3.2 — owns the rolling
@@ -100,8 +102,21 @@ public final class DeployDriver {
     /// @return a handle to the started deploy
     public DeployHandle startDeploy(final DeploymentManifest manifest, final String operator,
                                     final Set<RoleSpec> roles) {
+        return startDeploy(manifest, operator, roles, processId -> true);
+    }
+
+    /// T-0266 — starts a deploy of some processes only: those of `roles` that `include` accepts (a
+    /// market-data layer scaled up deploys its new processes only, leaving the others running).
+    ///
+    /// @param manifest the manifest to deploy
+    /// @param operator the operator initiating the deploy
+    /// @param roles the roles to deploy; empty for every supervised role
+    /// @param include which of their processes, by process id
+    /// @return a handle to the started deploy
+    public DeployHandle startDeploy(final DeploymentManifest manifest, final String operator,
+                                    final Set<RoleSpec> roles, final Predicate<String> include) {
         String deployId = nextDeployId();
-        DeployPlan plan = planFor(deployId, manifest, roles);
+        DeployPlan plan = planFor(deployId, manifest, roles, include);
         for (String processId : plan.processIds()) {
             DeployStepRecord initial = DeployStepRecord.initial(deployId, processId);
             stateStore.compareAndWrite(initial, 0);
@@ -300,15 +315,26 @@ public final class DeployDriver {
     }
 
     private DeployPlan planFor(final String deployId, final DeploymentManifest manifest,
-                               final Set<RoleSpec> roles) {
+                               final Set<RoleSpec> roles, final Predicate<String> include) {
         List<String> processIds = new ArrayList<>();
         for (HostSpec host : manifest.hosts()) {
             for (RoleSpec role : host.roles()) {
-                if (isSupervisedRole(role) && (roles.isEmpty() || roles.contains(role))) {
+                if (!isSupervisedRole(role) || !(roles.isEmpty() || roles.contains(role))) {
+                    continue;
+                }
+                if (role == RoleSpec.MARKET_DATA) {
+                    // T-0266: the host's processes of the market-data layer.
+                    for (MarketDataSpec.Process process : MarketDataSpec.processes(manifest)) {
+                        if (process.host().id().equals(host.id())) {
+                            processIds.add(process.processId());
+                        }
+                    }
+                } else {
                     processIds.add(host.id() + ":" + role.wire());
                 }
             }
         }
+        processIds.removeIf(include.negate());
         return new DeployPlan(deployId, processIds, manifest.version());
     }
 

@@ -104,6 +104,21 @@ class AeronAdminBroadcastTest {
         }
     }
 
+    /// T-0266: a reader the writer was not started with (a process added by a scale-up) registers
+    /// its endpoint, and gets the history and what follows.
+    @Test
+    void aReaderTheWriterDoesNotKnow_registers_andGetsTheHistory() {
+        try (AdminBroadcastChannel writer = AdminBroadcastChannel.aeronWriter(aeron(), "aeron:udp?control-mode=manual",
+                BROADCAST_STREAM, List.of(readerEndpoints.get(0)), requests, REQUEST_STREAM, 2_000)) {
+            writer.publish(record("k1", 1L), 0, record("k1", 1L).length);
+            try (AdminBroadcastChannel reader = reader(1)) {
+                assertThat(drainUntil(reader, 1)).containsExactly("k1=1");
+                writer.publish(record("k2", 2L), 0, record("k2", 2L).length);
+                assertThat(drainUntil(reader, 1)).containsExactly("k2=2");
+            }
+        }
+    }
+
     @Test
     void aReaderDoesNotPublish_andAWriterReadsNothing() {
         try (AdminBroadcastChannel writer = writer(); AdminBroadcastChannel reader = reader(0)) {

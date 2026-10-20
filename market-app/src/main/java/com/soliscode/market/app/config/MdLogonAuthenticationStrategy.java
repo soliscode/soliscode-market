@@ -53,6 +53,20 @@ public final class MdLogonAuthenticationStrategy implements AuthenticationStrate
     /// T-0259: the other active market-data sessions, by the client's CompID; null = no limit.
     private final @Nullable ToIntFunction<String> otherActiveSessions;
     private final int maxSessions;
+    /// T-0266: refuses a participant whose slot this process does not hold; `null` = none.
+    private volatile @Nullable LogonGate gate;
+
+    /// T-0266 — decides, at a market-data Logon, whether this process serves the participant.
+    @FunctionalInterface
+    public interface LogonGate {
+
+        /// A Logon arrives.
+        ///
+        /// @param compId the client's CompID
+        /// @param resetSeqNum whether the Logon resets the sequence numbers (`ResetSeqNumFlag=Y`)
+        /// @return why it is refused, or `null` to accept it
+        @Nullable String refusal(String compId, boolean resetSeqNum);
+    }
 
     /// Creates the strategy, with no limit on sessions.
     ///
@@ -72,6 +86,14 @@ public final class MdLogonAuthenticationStrategy implements AuthenticationStrate
         this.resolver = Objects.requireNonNull(resolverArg, "resolver");
         this.otherActiveSessions = otherActiveSessionsArg;
         this.maxSessions = Math.max(0, maxSessionsArg);
+    }
+
+    /// T-0266: sets what decides whether this process serves a participant (a market-data
+    /// process of a scaled-out layer serves its slot's participants only).
+    ///
+    /// @param gateArg the gate
+    public void gate(final LogonGate gateArg) {
+        this.gate = gateArg;
     }
 
     @Override
@@ -98,6 +120,16 @@ public final class MdLogonAuthenticationStrategy implements AuthenticationStrate
                 if (len > 0) {
                     defaultApplVerId = new String(fixtLogon.defaultApplVerID(), 0, len);
                 }
+            }
+        }
+
+        final LogonGate slotGate = gate;
+        if (slotGate != null) {
+            final boolean reset = logon.hasResetSeqNumFlag() && logon.resetSeqNumFlag();
+            final String refusal = slotGate.refusal(senderCompId, reset);
+            if (refusal != null) {
+                LOG.warn("Rejecting MD Logon from {}: {}", senderCompId, refusal);
+                return false;
             }
         }
 

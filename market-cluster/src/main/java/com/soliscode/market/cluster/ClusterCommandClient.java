@@ -229,6 +229,29 @@ public final class ClusterCommandClient implements AutoCloseable {
         return cluster.offer(controlBuffer, 0, ClusterProtocol.HEADER_LENGTH + 16) > 0;
     }
 
+    /// T-0266: asks for every book and trading state of the shard on the output stream, ended by a
+    /// [ClusterProtocol#OUT_REFRESHED] record with `token`. Not kept in the outbox: the caller asks
+    /// again if that record does not arrive.
+    ///
+    /// @param token identifies the request's end record
+    /// @return whether it was sent
+    public boolean requestBookRefresh(final long token) {
+        header(controlBuffer, ClusterProtocol.BOOK_REFRESH, 0L);
+        controlBuffer.putLong(ClusterProtocol.HEADER_LENGTH, token);
+        return cluster.offer(controlBuffer, 0, ClusterProtocol.HEADER_LENGTH + 8) > 0;
+    }
+
+    /// T-0266: asks every member to add `endpoint` to its output publication's destinations. Not kept
+    /// in the outbox: asking again changes nothing, so the caller asks again until it hears.
+    ///
+    /// @param endpoint the consumer's endpoint (`aeron:udp?endpoint=host:port`)
+    /// @return whether it was sent
+    public boolean requestOutputDestination(final String endpoint) {
+        header(controlBuffer, ClusterProtocol.ADD_OUTPUT_DESTINATION, 0L);
+        int length = controlBuffer.putStringAscii(ClusterProtocol.HEADER_LENGTH, endpoint);
+        return cluster.offer(controlBuffer, 0, ClusterProtocol.HEADER_LENGTH + length) > 0;
+    }
+
     /// Asks every member for a digest of its state ([MatchingClusteredService#stateDigest]).
     ///
     /// @return whether it was sent

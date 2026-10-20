@@ -21,6 +21,9 @@ import com.soliscode.market.orchestrator.failover.ShardFailoverHandler;
 import com.soliscode.market.orchestrator.manifest.DeploymentManifest;
 import com.soliscode.market.orchestrator.manifest.ManifestValidator;
 import com.soliscode.market.orchestrator.manifest.RoleSpec;
+import com.soliscode.market.orchestrator.marketdata.MarketDataLayer;
+import com.soliscode.market.orchestrator.marketdata.MarketDataSlotBinder;
+import com.soliscode.market.orchestrator.marketdata.MarketDataSlotBinding;
 import com.soliscode.market.orchestrator.migration.InstrumentMigrator;
 import com.soliscode.market.orchestrator.migration.MigrationHandle;
 import com.soliscode.market.orchestrator.migration.MigrationRecord;
@@ -70,6 +73,8 @@ public final class CoordinatorRestApi {
     private final SessionFailoverPolicy sessionPolicy;
     private final HostDrainer hostDrainer;
     private final EtcdManifestStore manifestStore;
+    private final MarketDataSlotBinder marketDataSlots;
+    private final MarketDataLayer marketDataLayer;
 
     /// Creates the coordinator REST surface over its collaborating services.
     ///
@@ -81,6 +86,8 @@ public final class CoordinatorRestApi {
     /// @param sessionPolicyArg governs session-binding requests
     /// @param hostDrainerArg drains all roles from a host
     /// @param manifestStoreArg where an applied manifest is recorded (T-0092)
+    /// @param marketDataSlotsArg binds the market-data layer's slots (T-0266)
+    /// @param marketDataLayerArg what changes when a manifest resizes the layer (T-0266)
     public CoordinatorRestApi(final DeployDriver deployDriverArg,
                                 final ShardFailoverHandler failoverHandlerArg,
                                 final FailoverPolicy failoverPolicyArg,
@@ -88,7 +95,9 @@ public final class CoordinatorRestApi {
                                 final ManifestValidator manifestValidatorArg,
                                 final SessionFailoverPolicy sessionPolicyArg,
                                 final HostDrainer hostDrainerArg,
-                                final EtcdManifestStore manifestStoreArg) {
+                                final EtcdManifestStore manifestStoreArg,
+                                final MarketDataSlotBinder marketDataSlotsArg,
+                                final MarketDataLayer marketDataLayerArg) {
         this.deployDriver = deployDriverArg;
         this.failoverHandler = failoverHandlerArg;
         this.failoverPolicy = failoverPolicyArg;
@@ -97,6 +106,8 @@ public final class CoordinatorRestApi {
         this.sessionPolicy = sessionPolicyArg;
         this.hostDrainer = hostDrainerArg;
         this.manifestStore = manifestStoreArg;
+        this.marketDataSlots = marketDataSlotsArg;
+        this.marketDataLayer = marketDataLayerArg;
     }
 
     /// Returns a coordinator status summary.
@@ -129,6 +140,15 @@ public final class CoordinatorRestApi {
                 "error", "manifest_invalid",
                 "errors", validation.errors()));
         }
+        // T-0266: a scale-down of the market-data layer must not leave a participant without its slot.
+        DeploymentManifest previous = manifestStore.read().map(EtcdManifestStore.ManifestWithRevision::manifest)
+            .orElse(null);
+        List<String> refusals = marketDataLayer.refusals(previous, body.manifest());
+        if (!refusals.isEmpty()) {
+            return ResponseEntity.badRequest().body(Map.of(
+                "error", "manifest_invalid",
+                "errors", refusals));
+        }
         if (!record(body.manifest())) {
             return ResponseEntity.status(409).body(Map.of(
                 "error", "manifest_changed",
@@ -137,6 +157,17 @@ public final class CoordinatorRestApi {
         java.util.Set<RoleSpec> only = new java.util.HashSet<>();
         for (String role : body.roles() == null ? List.<String>of() : body.roles()) {
             only.add(RoleSpec.fromWire(role));
+        }
+        if (previous != null && only.equals(java.util.Set.of(RoleSpec.MARKET_DATA))) {
+            // T-0266: resizing the market-data layer starts its new processes and stops its dropped
+            // ones; every other process keeps running.
+            int stopped = marketDataLayer.stopRemoved(previous, body.manifest());
+            java.util.Set<String> added = marketDataLayer.added(previous, body.manifest());
+            if (added.isEmpty()) {
+                return ResponseEntity.ok(Map.of("deployId", "", "stopped", stopped));
+            }
+            DeployHandle handle = deployDriver.startDeploy(body.manifest(), body.operator(), only, added::contains);
+            return ResponseEntity.ok(Map.of("deployId", handle.deployId(), "stopped", stopped));
         }
         DeployHandle handle = deployDriver.startDeploy(body.manifest(), body.operator(), only);
         return ResponseEntity.ok(Map.of(
@@ -252,6 +283,38 @@ public final class CoordinatorRestApi {
         }
     }
 
+    /// T-0266: binds a slot of the market-data layer to a process by hand (the coordinator does
+    /// it itself when a holder is lost).
+    ///
+    /// @param body the slot, the process and the operator
+    /// @return 200 with the binding, 400 for an unknown slot or process, 409 on a concurrent write
+    @PostMapping("/market-data/bind")
+    public ResponseEntity<Map<String, Object>> bindMarketDataSlot(final @RequestBody MarketDataBindRequest body) {
+        try {
+            MarketDataSlotBinding bound = marketDataSlots.bind(body.slot(), body.process(), body.operator());
+            return ResponseEntity.ok(Map.of(
+                "slot", bound.slot(),
+                "process", bound.process(),
+                "boundAtEpochMillis", bound.boundAtEpochMillis()));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of(
+                "error", "market_data_bind_invalid",
+                "message", Optional.ofNullable(e.getMessage()).orElse("(no detail)")));
+        } catch (IllegalStateException e) {
+            return ResponseEntity.status(409).body(Map.of(
+                "error", "market_data_bind_conflict",
+                "message", Optional.ofNullable(e.getMessage()).orElse("(no detail)")));
+        }
+    }
+
+    /// T-0266: the market-data layer's slots and their holders.
+    ///
+    /// @return the slots, in order
+    @GetMapping("/market-data/slots")
+    public List<MarketDataSlotBinder.SlotStatus> marketDataSlots() {
+        return marketDataSlots.slots();
+    }
+
     /// Returns the current session binding for a region.
     ///
     /// @param region the region to query
@@ -327,6 +390,20 @@ public final class CoordinatorRestApi {
             if (reason == null) {
                 throw new IllegalArgumentException("reason required");
             }
+            if (operator == null || operator.isBlank()) {
+                throw new IllegalArgumentException("operator required");
+            }
+        }
+    }
+
+    /// Request body for `POST /market-data/bind` (T-0266).
+    ///
+    /// @param slot the slot
+    /// @param process the process to hold it
+    /// @param operator the operator performing the bind (required)
+    public record MarketDataBindRequest(int slot, int process, String operator) {
+        /// Validates that the operator is present.
+        public MarketDataBindRequest {
             if (operator == null || operator.isBlank()) {
                 throw new IllegalArgumentException("operator required");
             }

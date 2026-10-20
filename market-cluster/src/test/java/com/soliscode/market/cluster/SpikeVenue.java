@@ -4,6 +4,8 @@ import java.util.Arrays;
 import java.util.Set;
 import java.util.stream.IntStream;
 
+import org.jspecify.annotations.Nullable;
+
 import com.soliscode.market.api.CircuitBreakerReference;
 import com.soliscode.market.api.EntryPolicy;
 import com.soliscode.market.api.MatchingCommand;
@@ -56,6 +58,8 @@ final class SpikeVenue implements MatchingVenue.Factory {
     private final int[] instrumentIds;
     private final int capacity;
     private final int shard;
+    /// T-0266: whether the processors write market data to the output stream.
+    private boolean marketData;
 
     /// A venue factory.
     ///
@@ -77,12 +81,32 @@ final class SpikeVenue implements MatchingVenue.Factory {
         this.shard = shardArg;
     }
 
+    /// T-0266: the processors write their books, trades and trading states to the output stream
+    /// ([SpikeMarketData]).
+    ///
+    /// @return this venue
+    SpikeVenue withMarketData() {
+        this.marketData = true;
+        return this;
+    }
+
     @Override
     public MatchingVenue create(final Transport<Object, Object> output) {
-        MatchingInstruments instruments = new MatchingInstruments(id -> processor(id, output));
+        return create(output, null);
+    }
+
+    @Override
+    public MatchingVenue create(final Transport<Object, Object> output, final @Nullable MarketDataOutput out) {
+        SpikeMarketData md = marketData && out != null ? new SpikeMarketData(out) : null;
+        MatchingInstruments instruments = new MatchingInstruments(id -> processor(id, output, md));
         AdminCommandProcessor admin = new AdminCommandProcessor(instruments, new FillEntryPool(capacity),
                 capacity, null);
-        instruments.setInitializer(processor -> processor.setAdminCommandProcessor(admin));
+        instruments.setInitializer(processor -> {
+            processor.setAdminCommandProcessor(admin);
+            if (md != null) {
+                processor.setMatchingEventListener(md.listener());
+            }
+        });
         instruments.fillIdShard(shard);
         for (int id : instrumentIds) {
             instruments.getOrCreate(id);
@@ -91,7 +115,9 @@ final class SpikeVenue implements MatchingVenue.Factory {
     }
 
     @SuppressWarnings("unchecked")
-    private InstrumentProcessor processor(final int instrumentId, final Transport<Object, Object> output) {
+    private InstrumentProcessor processor(final int instrumentId, final Transport<Object, Object> output,
+            final @Nullable SpikeMarketData md) {
+        BookChangedBufferPool books = new BookChangedBufferPool(64, 5);
         int levels = 1024;
         StopList stopList = new StopList(levels, capacity, new StopEntryPool(capacity),
                 new ArrayDequePool<>(levels, 8), 8);
@@ -110,12 +136,13 @@ final class SpikeVenue implements MatchingVenue.Factory {
                 (Transport<MatchingCommand, MatchingEvent>) (Transport<?, ?>) output;
         InstrumentProcessor processor = new InstrumentProcessor(
                 instrumentId, orderManager, engine, stopList,
-                new BookChangedBufferPool(64, 5),
+                books,
                 new InstrumentStateStore(instrumentId, TradingState.CONTINUOUS, 0L, 0L, true),
                 new AuctionManager(MaxVolumeAuctionStrategy.INSTANCE, closingPriceStore, instrumentId),
                 new CircuitBreakerMonitor(instrumentId, 5_000, CircuitBreakerReference.LAST_TRADE, 0, 0),
                 new PostCloseManager(PostCloseMode.NO_ENTRY, closingPriceStore), closingPriceStore,
-                PostCloseMode.NO_ENTRY, inbound, sessions, null, null, new SpikeSyntheticCommand(), null, null,
+                PostCloseMode.NO_ENTRY, inbound, sessions, md != null ? md.books(books) : null, null,
+                new SpikeSyntheticCommand(), null, null,
                 null, EntryPolicy.STRICT, 256);
         processor.initPegSupport(new PegConfig(true,
                 Set.of(PegType.BID_PEG.wireValue(), PegType.ASK_PEG.wireValue(), PegType.MID_PEG.wireValue(),

@@ -7,6 +7,7 @@ import java.util.function.IntPredicate;
 import org.jspecify.annotations.Nullable;
 
 import com.soliscode.market.api.BookChanged;
+import com.soliscode.market.api.BookDelta;
 import com.soliscode.market.api.EntryPolicy;
 import com.soliscode.market.api.LeaseManager;
 import com.soliscode.market.api.MatchingCommand;
@@ -129,9 +130,25 @@ public final class MatchingInstrumentsRecipe {
     /// @param createAtStart which configured shards' instruments to create now
     /// @param pool the shard's BookChanged buffer pool
     /// @return the instruments
-    @SuppressWarnings("unchecked")
     public MatchingInstruments build(final Transport<MatchingCommand, MatchingEvent> side,
             final IntPredicate createAtStart, final BookChangedBufferPool pool) {
+        return build(side, createAtStart, pool, null);
+    }
+
+    /// Builds a shard's instruments, as [#build(Transport, IntPredicate, BookChangedBufferPool)]
+    /// does; T-0266: in a matching cluster member, their market data goes to `clusterMarketData`
+    /// (the shard's output stream), with its BookDelta pool, in place of the MD event channel. The
+    /// caller sets the processors' listener to [ClusterMarketData#producer].
+    ///
+    /// @param side the transport the processors send their events to
+    /// @param createAtStart which configured shards' instruments to create now
+    /// @param pool the shard's BookChanged buffer pool
+    /// @param clusterMarketData the shard's market data in a cluster member, or `null`
+    /// @return the instruments
+    @SuppressWarnings("unchecked")
+    public MatchingInstruments build(final Transport<MatchingCommand, MatchingEvent> side,
+            final IntPredicate createAtStart, final BookChangedBufferPool pool,
+            final @Nullable ClusterMarketData clusterMarketData) {
         int maxPriceLevels = matching.maxPriceLevelsPerInstrument();
         int poolSize = matching.orderStatePoolSize();
         int cascadeDepth = matching.stopCascadeDepthLimit();
@@ -181,9 +198,13 @@ public final class MatchingInstrumentsRecipe {
         // facades. A null channel (context without a market-data pipeline) gets a small
         // disconnected channel so emission sites stay null-free.
         MdEventChannel channel = mdEventChannel != null ? mdEventChannel : new MdEventChannel(16);
-        Transport<?, BookChanged> marketDataTransport = channel.bookChangedTransport();
+        Transport<?, BookChanged> marketDataTransport = clusterMarketData != null
+                ? clusterMarketData.bookChangedTransport() : channel.bookChangedTransport();
+        Transport<BookDelta, BookDelta> deltaTransport = clusterMarketData != null
+                ? clusterMarketData.bookDeltaTransport() : channel.bookDeltaTransport();
+        BookDeltaBufferPool deltaPool = clusterMarketData != null ? clusterMarketData.deltaPool() : bookDeltaPool;
         MarketDataProperties.Incremental incrementalProps = marketData.incremental();
-        boolean deltasEnabled = incrementalProps != null && incrementalProps.enabled() && bookDeltaPool != null;
+        boolean deltasEnabled = incrementalProps != null && incrementalProps.enabled() && deltaPool != null;
         int maxDeltaEntries = incrementalProps != null ? incrementalProps.maxDeltaEntries() : 0;
         boolean orderCount = marketData.fields() != null
                 && marketData.fields().contains(FieldGroup.ORDER_COUNT);
@@ -218,8 +239,8 @@ public final class MatchingInstrumentsRecipe {
             PostCloseManager postCloseManager = new PostCloseManager(
                     PostCloseMode.NO_ENTRY, closingPriceStore);
             BookDeltaEmission deltaEmission = deltasEnabled
-                    ? new BookDeltaEmission(Objects.requireNonNull(bookDeltaPool),
-                            channel.bookDeltaTransport(), maxDeltaEntries, orderCount)
+                    ? new BookDeltaEmission(Objects.requireNonNull(deltaPool),
+                            deltaTransport, maxDeltaEntries, orderCount)
                     : null;
             InstrumentProcessor processor = new InstrumentProcessor(
                     instrumentId,
@@ -276,6 +297,34 @@ public final class MatchingInstrumentsRecipe {
             }
         }
         return instruments;
+    }
+
+    /// T-0266: a BookDelta buffer pool for one shard of a matching cluster member, or `null` when
+    /// incremental market data is off.
+    ///
+    /// @return a new pool, or `null`
+    public @Nullable BookDeltaBufferPool newBookDeltaPool() {
+        MarketDataProperties.Incremental incremental = marketData.incremental();
+        if (incremental == null || !incremental.enabled()) {
+            return null;
+        }
+        // As TopologyBCConfiguration's pool. The buffers go back at once (ClusterMarketData), so
+        // the pool never runs dry.
+        return new BookDeltaBufferPool(marketData.poolSize() > 0 ? marketData.poolSize() : 256,
+                incremental.maxDeltaEntries(),
+                marketData.fields() != null && marketData.fields().contains(FieldGroup.ORDER_COUNT));
+    }
+
+    /// T-0266: a matching cluster member shard's market data, written to its output stream.
+    ///
+    /// @param bookPool the shard's BookChanged buffer pool
+    /// @param deltaPool the shard's BookDelta buffer pool, or `null`
+    /// @return the shard's market data
+    public ClusterMarketData clusterMarketData(final BookChangedBufferPool bookPool,
+            final @Nullable BookDeltaBufferPool deltaPool) {
+        MarketDataProperties.Incremental incremental = marketData.incremental();
+        return new ClusterMarketData(bookPool, deltaPool, matching.bookChangedMaxDepth(),
+                incremental != null ? incremental.maxDeltaEntries() : 0);
     }
 
     /// A BookChanged buffer pool sized from the matching properties.

@@ -1,9 +1,11 @@
 package com.soliscode.market.app.config;
 
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.Objects;
 
 import org.agrona.DirectBuffer;
+import org.agrona.concurrent.UnsafeBuffer;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -65,6 +67,10 @@ public final class MdArtioSessionHandler implements SessionHandler {
     /// or `null` when the F-038 plugin subsystem is not wired (no FIXT.1.1
     /// negotiation, so no per-message version to validate).
     private final @Nullable MdApplVerIdValidator applVerIdValidator;
+    /// T-0266: where the session's open requests are recorded, or `null` (no session state).
+    private final @Nullable MdSessionStates states;
+    /// T-0266: the requests of a session restored from its recorded state, made again when it starts.
+    private List<byte[]> pendingReplay;
 
     /// Creates the session handler without per-message `ApplVerID` validation.
     ///
@@ -80,8 +86,24 @@ public final class MdArtioSessionHandler implements SessionHandler {
     ///                             validator (DIC-4), or `null` to skip the check
     public MdArtioSessionHandler(final MdRequestReceiver receiverArg,
                                  final @Nullable MdApplVerIdValidator applVerIdValidatorArg) {
+        this(receiverArg, applVerIdValidatorArg, null, List.of());
+    }
+
+    /// T-0266: creates the session handler of a market-data process whose sessions survive it: the
+    /// session's subscriptions are recorded in `statesArg`, and those of a session restored from
+    /// its recorded state are made again when it starts.
+    ///
+    /// @param receiverArg          dispatch target for decoded subscribe / unsubscribe
+    /// @param applVerIdValidatorArg per-message `ApplVerID (1128)` validator, or `null`
+    /// @param statesArg            where the session's open requests are recorded, or `null`
+    /// @param replayArg            the restored session's requests, made again at its start
+    public MdArtioSessionHandler(final MdRequestReceiver receiverArg,
+                                 final @Nullable MdApplVerIdValidator applVerIdValidatorArg,
+                                 final @Nullable MdSessionStates statesArg, final List<byte[]> replayArg) {
         this.receiver = Objects.requireNonNull(receiverArg, "receiver");
         this.applVerIdValidator = applVerIdValidatorArg;
+        this.states = statesArg;
+        this.pendingReplay = List.copyOf(replayArg);
         this.acceptor = new MdRequestOtfAcceptor();
         this.parser = new OtfParser(acceptor, new LongDictionary());
     }
@@ -119,9 +141,45 @@ public final class MdArtioSessionHandler implements SessionHandler {
             // T-0175: FIX 5.0 35=BW REPLAY carrier (FIXT.1.1 sessions).
             dispatchApplicationMessageRequest(session);
         } else {
+            record(session, buffer, offset, length);
             dispatch(session);
         }
         return Action.CONTINUE;
+    }
+
+    /// T-0266: records a subscription made or cancelled, for the session's next process.
+    private void record(final Session session, final DirectBuffer buffer, final int offset, final int length) {
+        MdSessionStates recorder = states;
+        if (recorder == null || acceptor.mdReqIdLength() == 0) {
+            return;
+        }
+        String compId = session.compositeKey().remoteCompId();
+        String mdReqId = new String(acceptor.mdReqIdBuffer(), 0, acceptor.mdReqIdLength(), StandardCharsets.US_ASCII);
+        byte subType = acceptor.subscriptionRequestType();
+        if (subType == (byte) '1' && !acceptor.hasReplayRange()) {
+            byte[] message = new byte[length];
+            buffer.getBytes(offset, message);
+            recorder.requested(compId, mdReqId, message);
+        } else if (subType == (byte) '2') {
+            recorder.cancelled(compId, mdReqId);
+        }
+    }
+
+    /// T-0266: makes a restored session's recorded requests again, as if it had just sent them:
+    /// each is answered as a new subscription is (a snapshot first).
+    private void replayRecorded(final Session session) {
+        List<byte[]> replay = pendingReplay;
+        pendingReplay = List.of();
+        if (replay.isEmpty()) {
+            return;
+        }
+        LOG.info("MD Artio session {}: making its {} recorded requests again", session.compositeKey().remoteCompId(),
+                replay.size());
+        for (byte[] message : replay) {
+            acceptor.reset();
+            parser.onMessage(new UnsafeBuffer(message), 0, message.length);
+            dispatch(session);
+        }
     }
 
     /// T-0175 / T-0177 — dispatches a decoded `35=BW ApplicationMessageRequest`
@@ -240,6 +298,7 @@ public final class MdArtioSessionHandler implements SessionHandler {
         LOG.info("MD Artio session start: id={} compId={}/{}",
                 session.id(), session.compositeKey().localCompId(),
                 session.compositeKey().remoteCompId());
+        replayRecorded(session);
     }
 
     /// OTF acceptor that accumulates the `35=V` fields we care about into

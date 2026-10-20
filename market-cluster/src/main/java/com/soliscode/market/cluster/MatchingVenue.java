@@ -25,5 +25,15 @@ public record MatchingVenue(MatchingInstruments instruments, @Nullable AdminComm
         ///        transports); typed as the matching side's session transports are
         /// @return the venue
         MatchingVenue create(Transport<Object, Object> output);
+
+        /// T-0266: builds an empty venue whose processors send every event to `output` and their
+        /// market data to `marketData`. By default, the venue has no market data.
+        ///
+        /// @param output the transport the processors send their events to
+        /// @param marketData where the processors write their market data
+        /// @return the venue
+        default MatchingVenue create(final Transport<Object, Object> output, final MarketDataOutput marketData) {
+            return create(output);
+        }
     }
 }

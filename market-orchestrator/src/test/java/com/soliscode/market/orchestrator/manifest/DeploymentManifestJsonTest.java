@@ -54,6 +54,19 @@ class DeploymentManifestJsonTest {
             .isEqualTo(2);
     }
 
+    /// T-0266: a manifest's market-data layer round-trips, with its ports' defaults; one written
+    /// before it (no `marketData`) has none.
+    @Test
+    void aManifestsMarketDataLayer_roundTrips_andOneWithoutItHasNone() {
+        DeploymentManifest layered = manifest(null).withMarketData(new MarketDataSpec(3, 1));
+        DeploymentManifest read = mapper.readValue(mapper.writeValueAsBytes(layered), DeploymentManifest.class);
+        assertThat(read.marketData()).isEqualTo(new MarketDataSpec(3, 1, 9900, 9800, false));
+        String json = new String(mapper.writeValueAsBytes(manifest(null)), StandardCharsets.UTF_8)
+            .replace(",\"marketData\":null", "");
+        assertThat(json).doesNotContain("marketData");
+        assertThat(mapper.readValue(json, DeploymentManifest.class).marketData()).isNull();
+    }
+
     private static DeploymentManifest manifest(final @Nullable EventFeedSpec eventFeed) {
         return new DeploymentManifest(1, TopologyKind.B, "us-test", new ArtifactSpec("/opt/app.jar", "/etc/o.yml"),
             List.of(new HostSpec("host-1", "127.0.0.1", List.of(RoleSpec.SESSION_ACTIVE, RoleSpec.EVENT_FEED))),

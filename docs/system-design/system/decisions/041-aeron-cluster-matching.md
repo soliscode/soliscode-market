@@ -312,6 +312,13 @@ the session process today (`TradePairingCoordinator`) and stays there, fed by th
 How the feed's projections map onto the stream's records is settled with the feed's owners
 during the work.
 
+**Market data, as built (T-0266, [ADR 042](042-scaled-out-market-data.md)).** The stream carries
+the processors' market data as `OUT_MD` records, each numbered in the shard's own gap-free
+market-data sequence (in the service snapshot, version 3), and the books on demand: a
+`BOOK_REFRESH` writes every instrument's book and trading state, then an `OUT_REFRESHED` record. A
+consumer the members were not started with adds itself to the stream's destinations through the
+log (`ADD_OUTPUT_DESTINATION`). A record is at most 1024 bytes; the members keep 32768 for replay.
+
 ### Migration (ADR-028)
 
 Within a shard there is nothing to migrate: every member is a replica. Moving an instrument
@@ -420,7 +427,9 @@ build, with one merge at the end.
 4. **Open-source Aeron only**; no Premium feature (see "Operations"). Whether 1.51.0 can transfer
    leadership stays a spike question.
 5. **Market data** reads the output stream, with an etcd lease between its primary and standby
-   (item 3).
+   (item 3). **Superseded by [ADR 042](042-scaled-out-market-data.md)** (2026-10-20, T-0266): the
+   market-data layer reads the output stream as N active processes on slots with warm spares, no
+   lease.
 
 The spike remains the adoption gate.
 

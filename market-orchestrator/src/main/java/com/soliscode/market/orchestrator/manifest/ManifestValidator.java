@@ -52,6 +52,7 @@ public final class ManifestValidator {
         validateEtcdQuorum(m, errors);
         validateNoForbiddenCoLocations(m, errors);
         validateEventFeed(m, errors);
+        validateMarketDataLayer(m, errors);
 
         return errors.isEmpty() ? ValidationResult.ok()
             : ValidationResult.errors(errors);
@@ -139,7 +140,9 @@ public final class ManifestValidator {
             errors.add(m.matchingShards() + " matching shards need a matching cluster (ADR 041): "
                 + "matching-member roles");
         }
-        if (marketDataPrimary < 1) {
+        // T-0266: a scaled-out market-data layer takes the primary's and standby's places.
+        boolean layer = m.marketData() != null;
+        if (marketDataPrimary < 1 && !layer) {
             errors.add(m.topology() + " requires at least 1 market-data-primary (got "
                 + marketDataPrimary + ")");
         }
@@ -158,7 +161,7 @@ public final class ManifestValidator {
                 if (matchingStandby < 1) {
                     errors.add("Topology B requires 1 matching-standby");
                 }
-                if (marketDataStandby < 1) {
+                if (marketDataStandby < 1 && !layer) {
                     errors.add("Topology B requires 1 market-data-standby");
                 }
                 if (coordinatorStandby != 0) {
@@ -171,7 +174,7 @@ public final class ManifestValidator {
                 }
             }
             case C -> {
-                if (marketDataStandby < 1) {
+                if (marketDataStandby < 1 && !layer) {
                     errors.add("Topology C requires 1 market-data-standby");
                 }
                 if (coordinatorStandby != 0) {
@@ -182,7 +185,7 @@ public final class ManifestValidator {
                 }
             }
             case D -> {
-                if (marketDataStandby < 1) {
+                if (marketDataStandby < 1 && !layer) {
                     errors.add("Topology D requires 1 market-data-standby");
                 }
                 if (coordinatorStandby != 1) {
@@ -274,6 +277,40 @@ public final class ManifestValidator {
         }
         if (feeds > 0 && m.eventFeed() == null) {
             errors.add("event-feed role declared but the manifest has no eventFeed section");
+        }
+    }
+
+    /// T-0266: a scaled-out market-data layer reads the matching cluster's output streams, so it
+    /// needs a cluster; it has at least one slot, runs on the `market-data` hosts, and replaces the
+    /// market-data primary and standby.
+    private static void validateMarketDataLayer(final DeploymentManifest m, final List<String> errors) {
+        MarketDataSpec layer = m.marketData();
+        int hosts = countRole(m, RoleSpec.MARKET_DATA);
+        if (layer == null) {
+            if (hosts > 0) {
+                errors.add("market-data role declared but the manifest has no marketData section");
+            }
+            return;
+        }
+        if (layer.actives() < 1) {
+            errors.add("marketData.actives must be at least 1 (got " + layer.actives() + ")");
+        }
+        if (layer.spares() < 0) {
+            errors.add("marketData.spares must not be negative (got " + layer.spares() + ")");
+        }
+        if (layer.processes() > MarketDataSpec.MAX_PROCESSES) {
+            errors.add("at most " + MarketDataSpec.MAX_PROCESSES + " market-data processes (got "
+                + layer.processes() + ")");
+        }
+        if (hosts == 0) {
+            errors.add("marketData needs at least 1 host with the market-data role");
+        }
+        if (countRole(m, RoleSpec.MATCHING_MEMBER) == 0) {
+            errors.add("marketData needs a matching cluster (ADR 041): its processes read the cluster's output");
+        }
+        int pairs = countRole(m, RoleSpec.MARKET_DATA_PRIMARY) + countRole(m, RoleSpec.MARKET_DATA_STANDBY);
+        if (pairs != 0) {
+            errors.add("marketData replaces market-data-primary and market-data-standby (got " + pairs + ")");
         }
     }
 

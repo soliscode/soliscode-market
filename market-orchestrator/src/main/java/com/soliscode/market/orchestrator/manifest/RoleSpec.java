@@ -62,7 +62,12 @@ public enum RoleSpec {
     // Matching, as a cluster (ADR 041); last, so that the other roles keep their Aeron port blocks
     /// A member of the matching cluster (one per host, three per shard): replaces the matching
     /// primary and standby, and the sequencer, in the topologies that run the cluster.
-    MATCHING_MEMBER("matching-member");
+    MATCHING_MEMBER("matching-member"),
+
+    // T-0266: last, for the same reason
+    /// A host of the scaled-out market-data layer ([MarketDataSpec]): its processes, numbered
+    /// across the deployment, are supervised as `market-data-<n>`.
+    MARKET_DATA("market-data");
 
     private final String wire;
 
@@ -88,5 +93,14 @@ public enum RoleSpec {
             }
         }
         throw new IllegalArgumentException("Unknown role: " + wire);
+    }
+
+    /// T-0266: the role of a supervised process: its wire name, or `market-data-<n>` for a process
+    /// of the market-data layer.
+    ///
+    /// @param supervisedRole the process's role as the agent supervises it
+    /// @return the role
+    public static RoleSpec ofProcess(final String supervisedRole) {
+        return MarketDataSpec.processOf(supervisedRole) >= 0 ? MARKET_DATA : fromWire(supervisedRole);
     }
 }

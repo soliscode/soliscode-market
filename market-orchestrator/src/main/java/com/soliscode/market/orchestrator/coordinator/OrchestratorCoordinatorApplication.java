@@ -1,6 +1,10 @@
 package com.soliscode.market.orchestrator.coordinator;
 
 import java.util.List;
+import java.util.Optional;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 import java.util.function.IntFunction;
 
@@ -40,6 +44,11 @@ import com.soliscode.market.orchestrator.handoff.SeqNumFencedHandoff;
 import com.soliscode.market.orchestrator.handoff.WorkerReportStore;
 import com.soliscode.market.orchestrator.host.HostStateStore;
 import com.soliscode.market.orchestrator.manifest.ManifestValidator;
+import com.soliscode.market.orchestrator.marketdata.EtcdMarketDataSlotStore;
+import com.soliscode.market.orchestrator.marketdata.MarketDataLayer;
+import com.soliscode.market.orchestrator.marketdata.MarketDataParticipants;
+import com.soliscode.market.orchestrator.marketdata.MarketDataSlotBinder;
+import com.soliscode.market.orchestrator.marketdata.MarketDataSlotStore;
 import com.soliscode.market.orchestrator.migration.InstrumentMigrator;
 import com.soliscode.market.orchestrator.migration.InstrumentMigrator.InstrumentTradabilityCheck;
 import com.soliscode.market.orchestrator.migration.MigrationRecord;
@@ -471,6 +480,77 @@ public class OrchestratorCoordinatorApplication {
     @Bean
     public HostDrainer hostDrainer(final HostStateStore hostStore, final AgentClient agent, final AuditMirror audit) {
         return new HostDrainer(hostStore, agent, audit);
+    }
+
+    // ---- market-data layer (T-0266) ---------------------------------
+
+    /// The market-data layer's slot bindings.
+    ///
+    /// @param client the jetcd client
+    /// @return the store
+    @Bean
+    public MarketDataSlotStore marketDataSlotStore(final Client client) {
+        return new EtcdMarketDataSlotStore(client, ManifestHostResolver.MARKET_DATA_KEY_PREFIX);
+    }
+
+    /// Keeps the market-data layer's slots bound to live processes.
+    ///
+    /// @param store the slot bindings
+    /// @param audit the audit mirror
+    /// @param manifestStore the current manifest
+    /// @param agent the agents, which report the processes (an agent that cannot be reached: its
+    ///        host is lost)
+    /// @return the binder
+    @Bean
+    public MarketDataSlotBinder marketDataSlotBinder(final MarketDataSlotStore store, final AuditMirror audit,
+            final EtcdManifestStore manifestStore, final AgentClient agent) {
+        return new MarketDataSlotBinder(store, audit,
+            () -> manifestStore.read().map(EtcdManifestStore.ManifestWithRevision::manifest),
+            (hostId, role) -> {
+                try {
+                    return agent.processStatus(hostId, role)
+                        .map(s -> new MarketDataSlotBinder.ProcessState(s.running(), s.ready(), s.pid()));
+                } catch (RuntimeException e) {
+                    return Optional.empty();
+                }
+            });
+    }
+
+    /// What changes when a manifest resizes the market-data layer.
+    ///
+    /// @param agent stops the dropped processes
+    /// @return the layer
+    @Bean
+    public MarketDataLayer marketDataLayer(final AgentClient agent) {
+        return new MarketDataLayer(agent, MarketDataParticipants::of);
+    }
+
+    /// Runs the slot binder every second while this coordinator is the active one, or, if it does
+    /// not contend for the coordinator lease, always (its writes are compare-and-sets, so two
+    /// coordinators never both bind a slot).
+    ///
+    /// @param binder the binder
+    /// @param lease the coordinator lease
+    /// @return the ticker
+    @Bean(destroyMethod = "shutdownNow")
+    public ScheduledExecutorService marketDataSlotTicker(final MarketDataSlotBinder binder,
+            final CoordinatorLeaseManager lease) {
+        ScheduledExecutorService ticker = Executors.newSingleThreadScheduledExecutor(r -> {
+            Thread t = new Thread(r, "market-data-slots");
+            t.setDaemon(true);
+            return t;
+        });
+        ticker.scheduleWithFixedDelay(() -> {
+            if (lease.isContending() && !lease.isActive()) {
+                return;
+            }
+            try {
+                binder.tick();
+            } catch (RuntimeException e) {
+                log.warn("Market-data slot binder: {}", e.toString());
+            }
+        }, 1, 1, TimeUnit.SECONDS);
+        return ticker;
     }
 
     // ---- startup -------------------------------------------------

@@ -21,6 +21,8 @@ public final class OrderBook {
     private final ArrayDequePool<OrderEntry> dequePool;
     // true for bids
     private final boolean invertedKeys;
+    /// T-0266: a level's orders, copied for [#depthSnapshot]; grows with the deepest level.
+    private OrderEntry[] levelScratch = new OrderEntry[16];
 
     /// Creates an order book side.
     ///
@@ -280,6 +282,11 @@ public final class OrderBook {
     /// @param prices output array for prices; length must be >= depth
     /// @param quantities output array for aggregate quantities; length must be >= depth
     ///
+    /// T-0266: allocation-free without relying on escape analysis, which removed the levels'
+    /// iterators in some compilations only (a matching cluster member snapshots its book on every
+    /// change, for market data): each level is copied into a reusable array, grown only when a level
+    /// is deeper than any before.
+    ///
     /// @return the number of levels actually written (min of depth and current level count)
     public int depthSnapshot(final int depth, final long[] prices, final long[] quantities) {
         int count = Math.min(depth, levels.size());
@@ -287,9 +294,16 @@ public final class OrderBook {
             long key = levels.keyAt(i);
             long price = invertedKeys ? Long.MAX_VALUE - key : key;
             ArrayDeque<OrderEntry> deque = levels.valueAt(i);
+            int size = deque.size();
+            if (size > levelScratch.length) {
+                levelScratch = new OrderEntry[Math.max(size, levelScratch.length * 2)];
+            }
+            OrderEntry[] entries = deque.toArray(levelScratch);
             long qty = 0;
-            for (OrderEntry e : deque) {
-                qty += e.displayQty() > 0 ? e.displayQty() : e.quantity();
+            for (int e = 0; e < size; e++) {
+                OrderEntry entry = entries[e];
+                qty += entry.displayQty() > 0 ? entry.displayQty() : entry.quantity();
+                entries[e] = null;
             }
             prices[i] = price;
             quantities[i] = qty;

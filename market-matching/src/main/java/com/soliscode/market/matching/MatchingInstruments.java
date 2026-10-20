@@ -201,6 +201,19 @@ public final class MatchingInstruments {
         }
     }
 
+    /// T-0266: each of this shard's instruments (not a migration's shadow, nor one that has left)
+    /// writes its book and trading state as market data ([InstrumentProcessor#refreshMarketData]), in
+    /// instrument order, so that every member of a matching cluster writes the same records.
+    public void refreshMarketData() {
+        InstrumentProcessor[] table = byInstrument;
+        for (int id = 0; id < table.length; id++) {
+            InstrumentProcessor processor = table[id];
+            if (processor != null && !shadows.contains(id) && !retired.contains(id)) {
+                processor.refreshMarketData();
+            }
+        }
+    }
+
     /// Returns every processor.
     ///
     /// @return a snapshot array; do not modify

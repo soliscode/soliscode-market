@@ -26,6 +26,8 @@ import org.jspecify.annotations.Nullable;
 /// @param matchingShards ADR 041 (T-0092): how many shards the matching layer has, each its own
 ///   matching cluster with a member on every [RoleSpec#MATCHING_MEMBER] host (one process per host
 ///   is a member of every shard); 1 when absent
+/// @param marketData T-0266: the scaled-out market-data layer, run on the [RoleSpec#MARKET_DATA]
+///   hosts, or `null` for none
 public record DeploymentManifest(
     int version,
     TopologyKind topology,
@@ -35,7 +37,8 @@ public record DeploymentManifest(
     SecretsSpec secrets,
     ObservabilitySpec observability,
     @Nullable EventFeedSpec eventFeed,
-    Integer matchingShards
+    Integer matchingShards,
+    @Nullable MarketDataSpec marketData
 ) {
     /// Validates the manifest's required fields and value constraints.
     public DeploymentManifest {
@@ -65,6 +68,25 @@ public record DeploymentManifest(
         if (matchingShards == null || matchingShards <= 0) {
             matchingShards = 1;
         }
+    }
+
+    /// A manifest without a scaled-out market-data layer (T-0266).
+    ///
+    /// @param versionArg monotonic version of the manifest schema
+    /// @param topologyArg canonical topology kind
+    /// @param regionArg region identifier
+    /// @param artifactArg deployable artefact + config overlay
+    /// @param hostsArg host inventory and per-host role assignments
+    /// @param secretsArg where to find runtime secrets
+    /// @param observabilityArg observability endpoints
+    /// @param eventFeedArg the `event-feed` role's settings, or `null`
+    /// @param matchingShardsArg the matching layer's shards
+    public DeploymentManifest(final int versionArg, final TopologyKind topologyArg, final String regionArg,
+                              final ArtifactSpec artifactArg, final List<HostSpec> hostsArg,
+                              final SecretsSpec secretsArg, final ObservabilitySpec observabilityArg,
+                              final @Nullable EventFeedSpec eventFeedArg, final Integer matchingShardsArg) {
+        this(versionArg, topologyArg, regionArg, artifactArg, hostsArg, secretsArg, observabilityArg, eventFeedArg,
+            matchingShardsArg, null);
     }
 
     /// A manifest with one matching shard.
@@ -98,5 +120,14 @@ public record DeploymentManifest(
                               final ArtifactSpec artifactArg, final List<HostSpec> hostsArg,
                               final SecretsSpec secretsArg, final ObservabilitySpec observabilityArg) {
         this(versionArg, topologyArg, regionArg, artifactArg, hostsArg, secretsArg, observabilityArg, null, 1);
+    }
+
+    /// The same manifest with another market-data layer (T-0266: scaling it).
+    ///
+    /// @param marketDataArg the layer
+    /// @return the manifest
+    public DeploymentManifest withMarketData(final @Nullable MarketDataSpec marketDataArg) {
+        return new DeploymentManifest(version, topology, region, artifact, hosts, secrets, observability, eventFeed,
+            matchingShards, marketDataArg);
     }
 }

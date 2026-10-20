@@ -1,5 +1,12 @@
 # Feature 013 — Market Data Layer High Availability: Design
 
+> **Superseded in part (2026-10-20, T-0266)** by [ADR 042](../../system/decisions/042-scaled-out-market-data.md)
+> in the orchestrated topologies on the matching cluster (C, D, E): there the layer is N active
+> processes on slots with warm spares, not a primary and a standby with a lease, and a
+> participant's FIX session survives a failover (its sequence numbers and subscriptions are
+> recorded per participant and restored on the spare), so the "subscribers resubscribe" flow below
+> does not apply. This document still describes Topologies A and B.
+
 ## Summary
 
 The market data layer HA design relies entirely on the continuous `BookChanged` event stream to keep the standby's `DepthCache` current. No snapshot file transfer protocol is needed: because the standby tails the stream continuously, its `DepthCache` is always current at the moment of promotion. On failover, subscribers experience a standard FIX Logout/Logon cycle and receive an accurate first snapshot immediately after reconnect.

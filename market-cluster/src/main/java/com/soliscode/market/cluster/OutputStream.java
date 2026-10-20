@@ -32,10 +32,10 @@ import io.aeron.Publication;
 /// archive is part of the cluster build, not the spike.
 ///
 /// Thread safety: the service thread only.
-final class OutputStream implements Transport<Object, Object> {
+final class OutputStream implements Transport<Object, Object>, MarketDataOutput {
 
     private static final Logger LOG = LoggerFactory.getLogger(OutputStream.class);
-    private static final int SLOT = ClusterProtocol.MAX_MESSAGE_LENGTH;
+    private static final int SLOT = ClusterProtocol.MAX_RECORD_LENGTH;
     private static final int REPLAY_BATCH = 256;
 
     private final int capacity;
@@ -50,6 +50,7 @@ final class OutputStream implements Transport<Object, Object> {
     private boolean leader;
     private boolean muted;
     private volatile long eventNumber;
+    private long marketDataNumber;
     private long commandNumber;
     private long offerFailures;
     private boolean replaying;
@@ -119,6 +120,20 @@ final class OutputStream implements Transport<Object, Object> {
         this.eventNumber = eventNumberArg;
     }
 
+    /// The number of the last market-data record (T-0266).
+    ///
+    /// @return the market-data number, 0 before any
+    long marketDataNumber() {
+        return marketDataNumber;
+    }
+
+    /// Restores the market-data number from a snapshot.
+    ///
+    /// @param marketDataNumberArg the market-data number
+    void restoreMarketDataNumber(final long marketDataNumberArg) {
+        this.marketDataNumber = marketDataNumberArg;
+    }
+
     /// How many events the ring keeps.
     ///
     /// @return the capacity
@@ -162,6 +177,35 @@ final class OutputStream implements Transport<Object, Object> {
         encodeView.putInt(body + 4, instrumentId);
         encodeView.putBytes(body + 8, payload, offset, length);
         publish(body + 8 + length);
+    }
+
+    /// T-0266: writes a market-data record ([ClusterProtocol#OUT_MD]), numbered in the stream and in
+    /// the shard's market-data sequence. Dropped, without either number, while muted.
+    @Override
+    public void write(final DirectBuffer body, final int offset, final int length) {
+        if (muted) {
+            return;
+        }
+        if (ClusterProtocol.OUT_MD_BODY_OFFSET + length > SLOT) {
+            throw new IllegalStateException("market-data record of " + length + " bytes; at most "
+                    + (SLOT - ClusterProtocol.OUT_MD_BODY_OFFSET));
+        }
+        long number = marketDataNumber + 1;
+        marketDataNumber = number;
+        encodeView.putInt(ClusterProtocol.OUT_KIND_OFFSET, ClusterProtocol.OUT_MD);
+        encodeView.putLong(ClusterProtocol.OUT_MD_NUMBER_OFFSET, number);
+        encodeView.putBytes(ClusterProtocol.OUT_MD_BODY_OFFSET, body, offset, length);
+        publish(ClusterProtocol.OUT_MD_BODY_OFFSET + length);
+    }
+
+    /// T-0266: writes the end of a book refresh ([ClusterProtocol#OUT_REFRESHED]), with the token of
+    /// the consumer that asked for it.
+    ///
+    /// @param token the requester's token
+    void refreshed(final long token) {
+        encodeView.putInt(ClusterProtocol.OUT_KIND_OFFSET, ClusterProtocol.OUT_REFRESHED);
+        encodeView.putLong(ClusterProtocol.OUT_BODY_OFFSET, token);
+        publish(ClusterProtocol.OUT_BODY_OFFSET + 8);
     }
 
     private void publish(final int length) {

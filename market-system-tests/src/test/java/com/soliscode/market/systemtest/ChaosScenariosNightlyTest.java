@@ -19,6 +19,8 @@ import org.slf4j.LoggerFactory;
 
 import com.soliscode.market.test.SharedPortAllocator;
 import com.soliscode.market.test.fix.ArtioFixTestClient;
+import com.soliscode.market.test.marketdata.ResumingMarketDataClient;
+import com.soliscode.market.test.marketdata.SlotForwarder;
 import com.soliscode.market.test.orchestrator.OrchestratorProcessFixture;
 
 import io.aeron.driver.MediaDriver;
@@ -50,8 +52,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// Not run here: network partitions and inter-region scenarios (T-0092 leaves out network emulation;
 /// every host is this machine); disk-full, file-descriptor and etcd-disk exhaustion (they need
 /// filesystem quotas the test machine does not give); an etcd member crash (the tests run one etcd);
-/// a market-data primary crash (the orchestrated venues do not feed market data from the matching
-/// layer yet).
+/// a market-data primary crash: the scaled-out market-data layer (T-0266) has no primary;
+/// [#aMarketDataProcessCrashes_theSpareTakesItsSlot_andItsSessionsResume] is the crash of one of its
+/// processes.
 ///
 /// Nightly only (`mvn -pl market-system-tests test -Pnightly`): each scenario deploys a venue.
 @Tag("nightly")
@@ -70,6 +73,11 @@ class ChaosScenariosNightlyTest {
     private static final List<String> TOPOLOGY_D = List.of("host-1:session-active", "host-1:admin-active",
         "host-1:matching-member", "host-2:matching-member", "host-2:session-cold-spare",
         "host-3:matching-member", "host-3:market-data-primary", "host-3:market-data-standby");
+
+    /// T-0266: the venue of the market-data layer scenario.
+    private static final List<String> MARKET_DATA_LAYER = List.of("host-1:session-active", "host-1:admin-active",
+        "host-1:matching-member", "host-2:matching-member", "host-3:matching-member", "host-1:market-data-0",
+        "host-2:market-data-1", "host-3:market-data-2", "host-1:market-data-3");
 
     private final Path workDir = Path.of("/tmp/chaos-orchestrated");
     private final List<MediaDriver> drivers = new ArrayList<>();
@@ -231,6 +239,91 @@ class ChaosScenariosNightlyTest {
         LockSupport.parkNanos(Duration.ofSeconds(8).toNanos());
 
         assertUnharmed(flow, 0, "the coordinator crashed");
+    }
+
+    /// T-0266: a market-data process of the scaled-out layer crashes (`kill -9`). The coordinator
+    /// gives its slot to the spare; the slot's participant connects again through its slot's port,
+    /// without resetting its sequence numbers, and its session goes on: its subscription resumes
+    /// (not sent again), with the book as it was. The order flow is unharmed.
+    @Test
+    void aMarketDataProcessCrashes_theSpareTakesItsSlot_andItsSessionsResume() throws Exception {
+        MediaDriver driver = OrchestratedVenue.launchDriver("chaos-md");
+        drivers.add(driver);
+        int processBasePort = MarketDataLayerSystemTest.freeBlock(110);
+        int slotBasePort = MarketDataLayerSystemTest.freeBlock(4);
+        orderEntryPort = SharedPortAllocator.allocate();
+        Path overlay = workDir.resolve("overlay.yml");
+        Files.writeString(overlay, MarketDataLayerSystemTest.overlay(orderEntryPort, driver.aeronDirectoryName(),
+            "aeron:udp?endpoint=127.0.0.1:" + SharedPortAllocator.allocate(),
+            "aeron:udp?endpoint=127.0.0.1:" + SharedPortAllocator.allocate()));
+        OrchestratorProcessFixture fixture = OrchestratorProcessFixture.builder()
+            .manifestTemplate(Path.of("src", "test", "resources", "orchestrator", "topology-c-market-data-layer.yaml"))
+            .marketAppJar(OrchestratedVenue.bootJar("market-app"))
+            .orchestratorJar(OrchestratedVenue.bootJar("market-orchestrator"))
+            .workDir(workDir)
+            .configOverlay(overlay)
+            .token("actives", "3")
+            .token("processBasePort", Integer.toString(processBasePort))
+            .token("slotBasePort", Integer.toString(slotBasePort))
+            .coordinatorPort(SharedPortAllocator.allocate())
+            .agentHost("host-1", SharedPortAllocator.allocate())
+            .agentHost("host-2", SharedPortAllocator.allocate())
+            .agentHost("host-3", SharedPortAllocator.allocate())
+            .coordinatorProperty("market.orchestrator.coordinator.aeron-base-port",
+                String.valueOf(OrchestratedVenue.aeronBasePort()))
+            .coordinatorProperty("market.orchestrator.coordinator.transport-root",
+                workDir.resolve("transport").toString())
+            .start();
+        orchestrator = fixture;
+        processes = MARKET_DATA_LAYER;
+        OrchestratedVenue.awaitDeployCompleted(fixture, OrchestratedVenue.applyManifest(fixture), DEPLOY_TIMEOUT);
+        awaitSlotsBound(fixture, 3);
+        pids = OrchestratedVenue.pids(fixture, processes);
+        OrchestratedVenue.awaitListening(orderEntryPort, FIX_LOGON_TIMEOUT);
+        clientDriverForFlow = driver;
+        try (SlotForwarder forwarder = new SlotForwarder("127.0.0.1", slotBasePort, 3, slot -> {
+                Integer process = MarketDataLayerSystemTest.holders(fixture).get(slot);
+                return process == null || process < 0 ? -1 : processBasePort + process;
+            });
+             ResumingMarketDataClient md0 = new ResumingMarketDataClient("MD0", "TESTMARKET")) {
+            assertThat(md0.connect("127.0.0.1", slotBasePort, true, FIX_LOGON_TIMEOUT)).isTrue();
+            md0.subscribe("AAPL");
+            assertThat(md0.awaitSnapshot("AAPL", FIX_LOGON_TIMEOUT)).as("MD0's first snapshot").isNotNull();
+            OrderFlow flow = flow("market-data-crash");
+            LockSupport.parkNanos(Duration.ofSeconds(3).toNanos());
+
+            int holder = MarketDataLayerSystemTest.holders(fixture).get(0);
+            String process = "host-" + (holder % 3 + 1) + ":market-data-" + holder;
+            LOG.info("Chaos: market-data process {} ({}), holder of slot 0, crashes", holder, process);
+            md0.clearSnapshots();
+            OrchestratedVenue.kill(pid(process));
+            long deadline = System.nanoTime() + FIX_LOGON_TIMEOUT.toNanos();
+            while (System.nanoTime() < deadline) {
+                Integer now = MarketDataLayerSystemTest.holders(fixture).get(0);
+                if (!md0.connected() && now != null && now >= 0 && now != holder
+                        && md0.connect("127.0.0.1", slotBasePort, false, Duration.ofSeconds(5))) {
+                    break;
+                }
+                LockSupport.parkNanos(Duration.ofMillis(200).toNanos());
+            }
+            assertThat(MarketDataLayerSystemTest.holders(fixture).get(0)).as("slot 0's holder").isNotEqualTo(holder);
+            assertThat(md0.awaitSnapshot("AAPL", FIX_LOGON_TIMEOUT)).as("MD0's subscription resumed").isNotNull();
+            assertThat(md0.sequenceErrors()).as("MD0's session reset").isZero();
+
+            assertUnharmed(flow, 0, "a market-data process crashed");
+        }
+    }
+
+    private static void awaitSlotsBound(final OrchestratorProcessFixture fixture, final int slots) {
+        long deadline = System.nanoTime() + DEPLOY_TIMEOUT.toNanos();
+        while (System.nanoTime() < deadline) {
+            Map<Integer, Integer> holders = MarketDataLayerSystemTest.holders(fixture);
+            if (holders.size() == slots && holders.values().stream().allMatch(p -> p >= 0)) {
+                return;
+            }
+            LockSupport.parkNanos(Duration.ofMillis(200).toNanos());
+        }
+        throw new IllegalStateException("the market-data slots not bound within " + DEPLOY_TIMEOUT);
     }
 
     // ---- harness ----

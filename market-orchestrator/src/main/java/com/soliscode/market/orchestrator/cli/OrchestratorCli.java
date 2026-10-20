@@ -46,6 +46,8 @@ import picocli.CommandLine.Parameters;
         OrchestratorCli.MigrationStatusCommand.class,
         OrchestratorCli.CancelMigrationCommand.class,
         OrchestratorCli.SessionBindCommand.class,
+        OrchestratorCli.MarketDataBindCommand.class,
+        OrchestratorCli.MarketDataSlotsCommand.class,
         OrchestratorCli.SessionBindingCommand.class,
         OrchestratorCli.DrainCommand.class
     })
@@ -294,6 +296,38 @@ public final class OrchestratorCli implements Runnable {
         public Integer call() {
             HttpResponse<String> resp = root(spec).client(spec)
                 .get("/coordinator/v1/session/" + region + "/binding");
+            printResponse(resp);
+            return exitFor(resp);
+        }
+    }
+
+    @Command(name = "md-bind",
+        description = "Bind a slot of the market-data layer to a market-data process (T-0266)")
+    static final class MarketDataBindCommand implements Callable<Integer> {
+        @Option(names = "--slot", required = true, description = "The slot")
+        int slot;
+        @Option(names = "--process", required = true, description = "The market-data process's number")
+        int process;
+        @Option(names = "--operator", required = true, description = "Operator identity")
+        String operator;
+        @CommandLine.Spec CommandLine.Model.CommandSpec spec;
+        @Override
+        public Integer call() {
+            String body = "{\"slot\":" + slot + ",\"process\":" + process
+                + ",\"operator\":\"" + escape(operator) + "\"}";
+            HttpResponse<String> resp = root(spec).client(spec)
+                .post("/coordinator/v1/market-data/bind", body);
+            printResponse(resp);
+            return exitFor(resp);
+        }
+    }
+
+    @Command(name = "md-slots", description = "Show the market-data layer's slots and their holders (T-0266)")
+    static final class MarketDataSlotsCommand implements Callable<Integer> {
+        @CommandLine.Spec CommandLine.Model.CommandSpec spec;
+        @Override
+        public Integer call() {
+            HttpResponse<String> resp = root(spec).client(spec).get("/coordinator/v1/market-data/slots");
             printResponse(resp);
             return exitFor(resp);
         }
