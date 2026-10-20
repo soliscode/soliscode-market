@@ -157,7 +157,7 @@ All commands run from the repository root:
 
 ```bash
 mvn compile
-mvn package                          # creates target/market-1.0-SNAPSHOT.jar
+mvn package                          # creates target/market-0.1-SNAPSHOT.jar
 mvn exec:java -Dexec.mainClass="com.soliscode.MarketApplication"
 mvn clean
 mvn test

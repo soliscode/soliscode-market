@@ -4,7 +4,7 @@ T-0257. How another program (an orchestrator, the simulator, a script) starts a 
 
 ## The jar
 
-Use a release, not the snapshot (T-0263): `~/.m2/repository/com/soliscode/market-app/1.0.N/market-app-1.0.N-boot.jar`, or `com.soliscode:market-app:1.0.N:jar:boot`. `RELEASES.md` lists what changed for callers between releases.
+Use a release, not the snapshot (T-0263): `~/.m2/repository/com/soliscode/market-app/0.1.N/market-app-0.1.N-boot.jar`, or `com.soliscode:market-app:0.1.N:jar:boot`. `RELEASES.md` lists what changed for callers between releases.
 
 ## The command
 
@@ -17,7 +17,7 @@ java --enable-preview \
      --add-opens java.base/sun.nio.ch=ALL-UNNAMED \
      --add-opens java.base/java.lang.reflect=ALL-UNNAMED \
      --add-opens java.base/java.lang=ALL-UNNAMED \
-     -jar market-app-1.0.N-boot.jar \
+     -jar market-app-0.1.N-boot.jar \
      --spring.config.additional-location=file:/path/to/venue.yml
 ```
 

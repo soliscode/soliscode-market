@@ -116,7 +116,7 @@ The board has label lists for the three open columns plus the built-in Closed li
 
 **Merging.** Land the branch back to main only after every acceptance checkbox in the issue is ticked. Use a regular merge or squash per the user's preference; either way the branch name preserves the T-#### tag in `git log --first-parent`, and a `Closes #N` in the merge/squash commit closes the issue on push to a connected remote (or close it via `update_issue`).
 
-**Releasing (T-0263).** Right after a merge to `master` is pushed, make a release: `scripts/release/release.sh --caller-visible <file> --push`. It installs the merged build in the local Maven repository as `1.0.N` (downstream projects such as the simulator pin that version; `1.0-SNAPSHOT` is what every other build installs), records it in `RELEASES.md` and tags it `v1.0.N`. The file holds the release's "Caller-visible changes": anything a caller of the venue sees differently (start-up behaviour, refusals, configuration keys, defaults, file names), or "None.". The script refuses to run off `master`, with local changes, or without a green full suite on record for the tree (the squash merge's tree is the task branch's, so the branch's run counts). See `docs/tech-design/reference/build-and-test.md`, "Releases".
+**Releasing (T-0263).** Right after a merge to `master` is pushed, make a release: `scripts/release/release.sh --caller-visible <file> --push`. It installs the merged build in the local Maven repository as `0.1.N` (downstream projects such as the simulator pin that version; `0.1-SNAPSHOT` is what every other build installs), records it in `RELEASES.md` and tags it `v0.1.N`. The file holds the release's "Caller-visible changes": anything a caller of the venue sees differently (start-up behaviour, refusals, configuration keys, defaults, file names), or "None.". The script refuses to run off `master`, with local changes, or without a green full suite on record for the tree (the squash merge's tree is the task branch's, so the branch's run counts). See `docs/tech-design/reference/build-and-test.md`, "Releases".
 
 **Sub-tasks / handoff branches.** Sub-tasks created mid-execution to track session-level progress (the harness `TaskCreate` items) live entirely on the parent task's branch; they don't get their own branches. The "one branch per top-level task" rule applies only to filed GitLab issues.
 
@@ -157,7 +157,7 @@ All commands run from the repository root:
 
 ```bash
 mvn compile
-mvn package                          # creates target/market-1.0-SNAPSHOT.jar
+mvn package                          # creates target/market-0.1-SNAPSHOT.jar
 mvn exec:java -Dexec.mainClass="com.soliscode.MarketApplication"
 mvn clean
 mvn test

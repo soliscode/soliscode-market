@@ -7,7 +7,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 
 /// T-0263: finds a module's Spring Boot jar in its build directory, whatever the project's
-/// version (`1.0-SNAPSHOT` for an ordinary build, `1.0.N` for a release build).
+/// version (`0.1-SNAPSHOT` for an ordinary build, `0.1.N` for a release build).
 public final class BootJars {
 
     private BootJars() {
@@ -35,6 +35,6 @@ public final class BootJars {
                 throw new UncheckedIOException("Failed to list " + directory, e);
             }
         }
-        return found != null ? found : directory.resolve(module + "-1.0-SNAPSHOT-boot.jar");
+        return found != null ? found : directory.resolve(module + "-0.1-SNAPSHOT-boot.jar");
     }
 }

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# T-0263 — produces a release of the market: version 1.0.N, installed in the local Maven
-# repository, recorded in RELEASES.md and tagged v1.0.N.
+# T-0263 — produces a release of the market: version 0.1.N, installed in the local Maven
+# repository, recorded in RELEASES.md and tagged v0.1.N.
 #
 # Usage: scripts/release/release.sh --caller-visible <file> [--push]
 #
@@ -13,7 +13,7 @@
 #   - the current branch is master, and the working tree has no changes outside .idea/ and
 #     .claude/;
 #   - this tree has a green full system suite on record (scripts/release/system-suite.sh).
-# It then runs the gated install with -Drevision=1.0.N, appends the release to RELEASES.md,
+# It then runs the gated install with -Drevision=0.1.N, appends the release to RELEASES.md,
 # commits it, and tags the commit.
 set -euo pipefail
 
@@ -55,10 +55,10 @@ if [[ ! -f "$evidence" ]]; then
 fi
 
 # `|| true`: with no release yet, grep matches nothing and fails, which would end the script.
-last="$(git tag -l 'v1.0.*' | sed 's/^v1\.0\.//' | { grep -E '^[0-9]+$' || true; } | sort -n | tail -1)"
+last="$(git tag -l 'v0.1.*' | sed 's/^v0\.1\.//' | { grep -E '^[0-9]+$' || true; } | sort -n | tail -1)"
 n=$(( ${last:-0} + 1 ))
-version="1.0.${n}"
-previous="${last:+v1.0.${last}}"
+version="0.1.${n}"
+previous="${last:+v0.1.${last}}"
 echo "release: ${version} from $(git rev-parse --short HEAD) (tree ${tree})"
 
 mvn -o -DskipTests -Djacoco.check.skip=true -Dskip.system.tests=true -Drevision="${version}" install \
@@ -98,7 +98,7 @@ notes="$(mktemp -t market-release-notes.XXXXXX)"
 } > "$notes"
 
 if [[ ! -f RELEASES.md ]]; then
-    printf '# Market releases\n\nEach release is installed in the local Maven repository as `1.0.N` and tagged `v1.0.N`.\nSee docs/tech-design/reference/build-and-test.md, "Releases".\n' > RELEASES.md
+    printf '# Market releases\n\nEach release is installed in the local Maven repository as `0.1.N` and tagged `v0.1.N`.\nSee docs/tech-design/reference/build-and-test.md, "Releases".\n' > RELEASES.md
 fi
 # Newest first: the new section goes after the file's header (its first blank line).
 python3 - "$notes" <<'PY'
@@ -112,7 +112,7 @@ PY
 
 git add RELEASES.md
 git commit -q -m "Release ${version}"
-git tag -a "v${version}" -F "$notes"
+git tag -a --cleanup=verbatim "v${version}" -F "$notes"
 echo "release: ${version} installed, recorded in RELEASES.md, tagged v${version}"
 if $push; then
     git push -q origin master "v${version}"

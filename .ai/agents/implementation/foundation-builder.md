@@ -45,7 +45,7 @@ Execute these steps in sequence. Compile after each step; do not proceed if comp
 ### Step 1: Parent POM
 
 Create `market/pom.xml` as a multi-module reactor POM:
-- `groupId: com.soliscode`, `artifactId: market`, `version: 1.0-SNAPSHOT`, `packaging: pom`
+- `groupId: com.soliscode`, `artifactId: market`, `version: 0.1-SNAPSHOT`, `packaging: pom`
 - `<modules>` listing all modules from `build-and-test.md`
 - `<dependencyManagement>` with all libraries from `dependency-management.md` (pinned versions)
 - `<pluginManagement>` with `maven-compiler-plugin` (Java 25), `maven-surefire-plugin`, `maven-failsafe-plugin`, `sbe-all` codegen plugin

@@ -166,9 +166,9 @@ keep the machine awake yourself (`systemd-inhibit`, `caffeinate -i <command>`).
 
 ### Releases (T-0263)
 
-Every build installs `1.0-SNAPSHOT` unless told otherwise: the poms take their version from the `revision` property (Maven's CI-friendly versions), default `1.0-SNAPSHOT`, and the flatten plugin writes the resolved version into the installed poms. Task branches therefore never touch a released version.
+Every build installs `0.1-SNAPSHOT` unless told otherwise: the poms take their version from the `revision` property (Maven's CI-friendly versions), default `0.1-SNAPSHOT`, and the flatten plugin writes the resolved version into the installed poms. Task branches therefore never touch a released version.
 
-A **release** is a build of `master` installed as `1.0.N` and tagged `v1.0.N`, made right after a task is merged:
+A **release** is a build of `master` installed as `0.1.N` and tagged `v0.1.N`, made right after a task is merged. (T-0268: versions starting `1.` are kept for public releases. The first thirteen releases were made as `1.0.N` and renumbered `0.1.N` on 2026-10-20, with N unchanged and each rebuilt from its original commit.) Making one:
 
 ```bash
 mvn -o -DskipTests -Djacoco.check.skip=true -Dskip.system.tests=true install   # gated install (on the task branch)
@@ -178,9 +178,9 @@ scripts/release/release.sh --caller-visible /path/to/notes.md --push
 ```
 
 - `scripts/release/system-suite.sh` runs the full system suite once and, if it ends `Failures: 0, Errors: 0` on a tree with no local changes (outside `.idea/` and `.claude/`), records that in `.git/release-evidence/<tree hash>`. A squash merge whose tree is identical to the task branch's carries the branch's record.
-- `scripts/release/release.sh` refuses to run off `master`, with local changes, or without that record. It takes the next `N` after the highest `v1.0.*` tag, runs the gated install with `-Drevision=1.0.N`, appends the release to `RELEASES.md` (commit, suite result, the caller-visible changes from the given file, and the tasks merged since the previous tag), commits that as `Release 1.0.N`, tags the commit `v1.0.N` (the tag's message is the same notes), and with `--push` pushes both.
+- `scripts/release/release.sh` refuses to run off `master`, with local changes, or without that record. It takes the next `N` after the highest `v0.1.*` tag, runs the gated install with `-Drevision=0.1.N`, appends the release to `RELEASES.md` (commit, suite result, the caller-visible changes from the given file, and the tasks merged since the previous tag), commits that as `Release 0.1.N`, tags the commit `v0.1.N` (the tag's message is the same notes), and with `--push` pushes both.
 
-**Using a release from another project.** Depend on `com.soliscode:<module>:1.0.N`; the venue's executable jar is `com.soliscode:market-app:1.0.N:jar:boot` (in the local repository: `~/.m2/repository/com/soliscode/market-app/1.0.N/market-app-1.0.N-boot.jar`). Read `RELEASES.md`'s "Caller-visible changes" before moving to a later version. A release is installed in this machine's local Maven repository only; nothing is published to a remote registry.
+**Using a release from another project.** Depend on `com.soliscode:<module>:0.1.N`; the venue's executable jar is `com.soliscode:market-app:0.1.N:jar:boot` (in the local repository: `~/.m2/repository/com/soliscode/market-app/0.1.N/market-app-0.1.N-boot.jar`). Read `RELEASES.md`'s "Caller-visible changes" before moving to a later version. A release is installed in this machine's local Maven repository only; nothing is published to a remote registry.
 
 Tests that start a boot jar find it in the module's `target/` by pattern (`BootJars`), so they work with either version.
 

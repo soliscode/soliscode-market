@@ -37,7 +37,7 @@ them in your IDE.
 
 ```bash
 mvn -pl admin-ui -am verify
-# → admin-ui/target/admin-ui-1.0-SNAPSHOT-plugin.jar
+# → admin-ui/target/admin-ui-0.1-SNAPSHOT-plugin.jar
 ```
 
 `verify` also runs the WebUI SPI conformance kit against the plugin and the packaging IT
@@ -50,7 +50,7 @@ host's real `PluginDiscovery`, asserting every plugin's descriptor SPI version e
 
 ```bash
 mvn -pl admin-ui -P webui-run process-resources     # fetches the monolith (and the Kafka plugin bundle) to admin-ui/target/webui/
-mkdir -p /tmp/webui-plugins && cp admin-ui/target/admin-ui-1.0-SNAPSHOT-plugin.jar /tmp/webui-plugins/
+mkdir -p /tmp/webui-plugins && cp admin-ui/target/admin-ui-0.1-SNAPSHOT-plugin.jar /tmp/webui-plugins/
 WEBUI_PLUGINS_DIR=/tmp/webui-plugins \
   java -jar admin-ui/target/webui/webui-monolith-app.jar \
        --spring.profiles.active=dev --server.port=8090

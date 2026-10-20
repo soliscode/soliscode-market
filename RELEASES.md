@@ -1,14 +1,16 @@
 # Market releases
 
-Each release is installed in the local Maven repository as `1.0.N` and tagged `v1.0.N`.
+Renumbered on 2026-10-20 (T-0268): these releases were made as `1.0.N` and are now `0.1.N`, with N unchanged, because versions starting `1.` are kept for public releases. Each was rebuilt from its original commit; the `Release 1.0.N` commit messages in the history keep the old numbers.
+
+Each release is installed in the local Maven repository as `0.1.N` and tagged `v0.1.N`.
 See docs/tech-design/reference/build-and-test.md, "Releases".
 
-## 1.0.13 — 2026-10-19
+## 0.1.13 — 2026-10-19
 
 Commit `7314e793`. Full system suite: Tests run: 588, Failures: 0, Errors: 0, Skipped: 8.
 
-Install coordinates: `com.soliscode:<module>:1.0.13`; the venue's executable jar is
-`com.soliscode:market-app:1.0.13:jar:boot`.
+Install coordinates: `com.soliscode:<module>:0.1.13`; the venue's executable jar is
+`com.soliscode:market-app:0.1.13:jar:boot`.
 
 ### Caller-visible changes
 
@@ -38,12 +40,12 @@ Install coordinates: `com.soliscode:<module>:1.0.13`; the venue's executable jar
 
 - T-0092: orchestrator system tests on the matching cluster (ADR 041) — Topologies C and D, rolling deploy, failover RTO, migration during trading, chaos scenarios
 
-## 1.0.12 — 2026-10-19
+## 0.1.12 — 2026-10-19
 
 Commit `d43669b6`. Full system suite: Tests run: 583, Failures: 0, Errors: 0, Skipped: 8.
 
-Install coordinates: `com.soliscode:<module>:1.0.12`; the venue's executable jar is
-`com.soliscode:market-app:1.0.12:jar:boot`.
+Install coordinates: `com.soliscode:<module>:0.1.12`; the venue's executable jar is
+`com.soliscode:market-app:0.1.12:jar:boot`.
 
 ### Caller-visible changes
 
@@ -58,12 +60,12 @@ Install coordinates: `com.soliscode:<module>:1.0.12`; the venue's executable jar
 
 - T-0267: depend on the webui release 0.1.1, not 0.1.0-SNAPSHOT
 
-## 1.0.11 — 2026-10-16
+## 0.1.11 — 2026-10-16
 
 Commit `cb79f124`. Full system suite: Tests run: 583, Failures: 0, Errors: 0, Skipped: 8.
 
-Install coordinates: `com.soliscode:<module>:1.0.11`; the venue's executable jar is
-`com.soliscode:market-app:1.0.11:jar:boot`.
+Install coordinates: `com.soliscode:<module>:0.1.11`; the venue's executable jar is
+`com.soliscode:market-app:0.1.11:jar:boot`.
 
 ### Caller-visible changes
 
@@ -87,16 +89,16 @@ Install coordinates: `com.soliscode:<module>:1.0.11`; the venue's executable jar
 
 - T-0250: the schedule never moves a halted or suspended instrument; a resume follows the schedule
 
-## 1.0.10 — 2026-10-15
+## 0.1.10 — 2026-10-15
 
 Commit `281f25a5`. Full system suite: Tests run: 579, Failures: 0, Errors: 0, Skipped: 8.
 
-Install coordinates: `com.soliscode:<module>:1.0.10`; the venue's executable jar is
-`com.soliscode:market-app:1.0.10:jar:boot`.
+Install coordinates: `com.soliscode:<module>:0.1.10`; the venue's executable jar is
+`com.soliscode:market-app:0.1.10:jar:boot`.
 
 ### Caller-visible changes
 
-- An order refused for exceeding a limit is sent with `OrdRejReason=3` (Order exceeds limit); it was `0`. The refusals: `Price below minimum`, `Price above maximum`, `Peg limit price below minimum`, `Peg limit price above maximum`, `Price outside allowed price band`, `Quantity below minimum` (also `OrderQty=0`), `Quantity above maximum`, `Order notional exceeds maximum`, `Position limit exceeded`, `Daily volume limit exceeded`. The open-order limits have been `3` since 1.0.2 (T-0260). The rate limits stay `0`.
+- An order refused for exceeding a limit is sent with `OrdRejReason=3` (Order exceeds limit); it was `0`. The refusals: `Price below minimum`, `Price above maximum`, `Peg limit price below minimum`, `Peg limit price above maximum`, `Price outside allowed price band`, `Quantity below minimum` (also `OrderQty=0`), `Quantity above maximum`, `Order notional exceeds maximum`, `Position limit exceeded`, `Daily volume limit exceeded`. The open-order limits have been `3` since 0.1.2 (T-0260). The rate limits stay `0`.
 - The same under every reject-code preset (`FIX_SPEC`, `NYSE_STYLE`, `NASDAQ_STYLE`, `CME_STYLE`); a venue can still change it with `market.session.reject-codes.overrides` on the cause `EXCEEDS_LIMIT`.
 - No text changed. Feature 004's Rule-to-OrdRejReason Mapping now lists what the venue sends for every refusal; where it said otherwise, the table was wrong.
 
@@ -104,12 +106,12 @@ Install coordinates: `com.soliscode:<module>:1.0.10`; the venue's executable jar
 
 - T-0264: limit refusals are sent with OrdRejReason=3; Feature 004's refusal table checked against the venue
 
-## 1.0.9 — 2026-10-15
+## 0.1.9 — 2026-10-15
 
 Commit `0ca4570b`. Full system suite: Tests run: 578, Failures: 0, Errors: 0, Skipped: 8.
 
-Install coordinates: `com.soliscode:<module>:1.0.9`; the venue's executable jar is
-`com.soliscode:market-app:1.0.9:jar:boot`.
+Install coordinates: `com.soliscode:<module>:0.1.9`; the venue's executable jar is
+`com.soliscode:market-app:0.1.9:jar:boot`.
 
 ### Caller-visible changes
 
@@ -121,12 +123,12 @@ Install coordinates: `com.soliscode:<module>:1.0.9`; the venue's executable jar 
 
 - T-0254: end of day catches up every missed trading day, in order, each with its own file
 
-## 1.0.8 — 2026-10-15
+## 0.1.8 — 2026-10-15
 
 Commit `63adc5f4`. Full system suite: Tests run: 577, Failures: 0, Errors: 0, Skipped: 8.
 
-Install coordinates: `com.soliscode:<module>:1.0.8`; the venue's executable jar is
-`com.soliscode:market-app:1.0.8:jar:boot`.
+Install coordinates: `com.soliscode:<module>:0.1.8`; the venue's executable jar is
+`com.soliscode:market-app:0.1.8:jar:boot`.
 
 ### Caller-visible changes
 
@@ -137,12 +139,12 @@ Install coordinates: `com.soliscode:<module>:1.0.8`; the venue's executable jar 
 
 - T-0253: settlement mode per instrument, EOD batch or continuous, in one file per date
 
-## 1.0.7 — 2026-10-15
+## 0.1.7 — 2026-10-15
 
 Commit `0a2e9a72`. Full system suite: Tests run: 577, Failures: 0, Errors: 0, Skipped: 8.
 
-Install coordinates: `com.soliscode:<module>:1.0.7`; the venue's executable jar is
-`com.soliscode:market-app:1.0.7:jar:boot`.
+Install coordinates: `com.soliscode:<module>:0.1.7`; the venue's executable jar is
+`com.soliscode:market-app:0.1.7:jar:boot`.
 
 ### Caller-visible changes
 
@@ -152,12 +154,12 @@ Install coordinates: `com.soliscode:<module>:1.0.7`; the venue's executable jar 
 
 - T-0262: the venue's Artio and Aeron working files under one removable directory; tests leave nothing in the temporary folder
 
-## 1.0.6 — 2026-10-14
+## 0.1.6 — 2026-10-14
 
 Commit `7253a43`. Full system suite: Tests run: 576, Failures: 0, Errors: 0, Skipped: 8.
 
-Install coordinates: `com.soliscode:<module>:1.0.6`; the venue's executable jar is
-`com.soliscode:market-app:1.0.6:jar:boot`.
+Install coordinates: `com.soliscode:<module>:0.1.6`; the venue's executable jar is
+`com.soliscode:market-app:0.1.6:jar:boot`.
 
 ### Caller-visible changes
 
@@ -169,12 +171,12 @@ Install coordinates: `com.soliscode:<module>:1.0.6`; the venue's executable jar 
 
 - T-0259: market data stopped under load; per-session conflation; venue limits on market-data sessions and subscriptions
 
-## 1.0.5 — 2026-10-14
+## 0.1.5 — 2026-10-14
 
 Commit `e855340`. Full system suite: Tests run: 574, Failures: 0, Errors: 0, Skipped: 8.
 
-Install coordinates: `com.soliscode:<module>:1.0.5`; the venue's executable jar is
-`com.soliscode:market-app:1.0.5:jar:boot`.
+Install coordinates: `com.soliscode:<module>:0.1.5`; the venue's executable jar is
+`com.soliscode:market-app:0.1.5:jar:boot`.
 
 ### Caller-visible changes
 
@@ -184,12 +186,12 @@ Install coordinates: `com.soliscode:<module>:1.0.5`; the venue's executable jar 
 
 - T-0256: continuous trading mode, for the venue or one instrument
 
-## 1.0.4 — 2026-10-14
+## 0.1.4 — 2026-10-14
 
 Commit `0605eeb`. Full system suite: Tests run: 573, Failures: 0, Errors: 0, Skipped: 8.
 
-Install coordinates: `com.soliscode:<module>:1.0.4`; the venue's executable jar is
-`com.soliscode:market-app:1.0.4:jar:boot`.
+Install coordinates: `com.soliscode:<module>:0.1.4`; the venue's executable jar is
+`com.soliscode:market-app:0.1.4:jar:boot`.
 
 ### Caller-visible changes
 
@@ -201,12 +203,12 @@ Install coordinates: `com.soliscode:<module>:1.0.4`; the venue's executable jar 
 
 - T-0257: a single-process venue for an outside caller: HOWTO, readiness file, market data served from logon
 
-## 1.0.3 — 2026-10-14
+## 0.1.3 — 2026-10-14
 
 Commit `bfe0f56`. Full system suite: Tests run: 572, Failures: 0, Errors: 0, Skipped: 8.
 
-Install coordinates: `com.soliscode:<module>:1.0.3`; the venue's executable jar is
-`com.soliscode:market-app:1.0.3:jar:boot`.
+Install coordinates: `com.soliscode:<module>:0.1.3`; the venue's executable jar is
+`com.soliscode:market-app:0.1.3:jar:boot`.
 
 ### Caller-visible changes
 
@@ -218,12 +220,12 @@ Install coordinates: `com.soliscode:<module>:1.0.3`; the venue's executable jar 
 
 - T-0258: the units of every price-valued setting, a start-up log in wire terms, and sizing for 100 instruments
 
-## 1.0.2 — 2026-10-14
+## 0.1.2 — 2026-10-14
 
 Commit `28b8a66`. Full system suite: Tests run: 572, Failures: 0, Errors: 0, Skipped: 8.
 
-Install coordinates: `com.soliscode:<module>:1.0.2`; the venue's executable jar is
-`com.soliscode:market-app:1.0.2:jar:boot`.
+Install coordinates: `com.soliscode:<module>:0.1.2`; the venue's executable jar is
+`com.soliscode:market-app:0.1.2:jar:boot`.
 
 ### Caller-visible changes
 
@@ -236,12 +238,12 @@ Install coordinates: `com.soliscode:<module>:1.0.2`; the venue's executable jar 
 
 - T-0260: resting orders are limited per session, per firm and for the venue; open exposure per session
 
-## 1.0.1 — 2026-10-14
+## 0.1.1 — 2026-10-14
 
 Commit `08adc8f`. Full system suite: Tests run: 570, Failures: 0, Errors: 0, Skipped: 8.
 
-Install coordinates: `com.soliscode:<module>:1.0.1`; the venue's executable jar is
-`com.soliscode:market-app:1.0.1:jar:boot`.
+Install coordinates: `com.soliscode:<module>:0.1.1`; the venue's executable jar is
+`com.soliscode:market-app:0.1.1:jar:boot`.
 
 ### Caller-visible changes
 
@@ -253,7 +255,7 @@ The first release. What a caller sees differently from a `1.0-SNAPSHOT` installe
 - **T-0251 — logons wait for an overdue good-till-date order's expiry at recovery** every time (a race could open the gate before the expiry was confirmed).
 - **T-0255 — a trading-state move by the scheduler's helpers returns once the session layer holds the new state.** Every write to an Artio library (initiate, logout, disconnect) is serialised with the library's other sends, in the venue and in the test clients.
 - **T-0261 — session-level messages are not reported or answered.** Heartbeats, Logouts and the like are no longer logged as "Unsupported MsgType", and a drop-copy session no longer answers its client's Heartbeats with a 35=j. An application message the venue does not handle is now refused with a BusinessMessageReject (35=j, reason 3) naming its type; before, it was logged and dropped.
-- **T-0263 — versions.** This build is `com.soliscode:<module>:1.0.1`; the venue's executable jar is `com.soliscode:market-app:1.0.1:jar:boot`. `1.0-SNAPSHOT` keeps changing with every build and should no longer be depended on.
+- **T-0263 — versions.** This build is `com.soliscode:<module>:0.1.1`; the venue's executable jar is `com.soliscode:market-app:0.1.1:jar:boot`. `1.0-SNAPSHOT` keeps changing with every build and should no longer be depended on.
 
 ### Tasks
 

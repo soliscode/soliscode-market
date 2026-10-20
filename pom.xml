@@ -6,8 +6,8 @@
 
     <groupId>com.soliscode</groupId>
     <artifactId>market</artifactId>
-    <!-- T-0263: CI-friendly version. Every build is 1.0-SNAPSHOT unless the release step
-         (scripts/release.sh) sets -Drevision=1.0.N; the flatten plugin below writes the
+    <!-- T-0263: CI-friendly version. Every build is 0.1-SNAPSHOT unless the release step
+         (scripts/release.sh) sets -Drevision=0.1.N; the flatten plugin below writes the
          resolved version into the installed poms. -->
     <version>${revision}</version>
     <packaging>pom</packaging>
@@ -38,7 +38,7 @@
     </modules>
 
     <properties>
-        <revision>1.0-SNAPSHOT</revision>
+        <revision>0.1-SNAPSHOT</revision>
         <maven.compiler.release>25</maven.compiler.release>
         <java.version>25</java.version>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
@@ -686,7 +686,7 @@
 
         <plugins>
             <!-- T-0263: resolve ${revision} in the installed poms, so a downstream project can
-                 depend on com.soliscode:market-app:1.0.N. -->
+                 depend on com.soliscode:market-app:0.1.N. -->
             <plugin>
                 <groupId>org.codehaus.mojo</groupId>
                 <artifactId>flatten-maven-plugin</artifactId>

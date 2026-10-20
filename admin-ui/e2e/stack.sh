@@ -55,7 +55,7 @@ if [[ "$VENUE_CLOCK_START" != "system" ]]; then
 fi
 
 # market.topology (a system property) selects the topology profile; topology-b = MULTI_PROCESS_LOCAL.
-java "${JAVA_FLAGS[@]}" "${CLOCK_FLAGS[@]}" -Dmarket.topology=MULTI_PROCESS_LOCAL -jar "$ROOT/market-app/target/market-app-1.0-SNAPSHOT-boot.jar" \
+java "${JAVA_FLAGS[@]}" "${CLOCK_FLAGS[@]}" -Dmarket.topology=MULTI_PROCESS_LOCAL -jar "$ROOT/market-app/target/market-app-0.1-SNAPSHOT-boot.jar" \
   --spring.config.additional-location="file:$ROOT/market-system-tests/src/test/resources/application-topology-b.yml" \
   --server.port="${VENUE_HTTP_PORT:-8080}" \
   --market.order-entry.port="${VENUE_OE_PORT:-9880}" \
@@ -75,7 +75,7 @@ PIDS+=($!)
 
 if [[ "$MODE" == "prod" ]]; then
   : "${KAFKA_BOOTSTRAP_SERVERS:?prod mode needs KAFKA_BOOTSTRAP_SERVERS (a running Kafka cluster)}"
-  java "${JAVA_FLAGS[@]}" -jar "$ROOT/market-event-feed/target/market-event-feed-1.0-SNAPSHOT-boot.jar" \
+  java "${JAVA_FLAGS[@]}" -jar "$ROOT/market-event-feed/target/market-event-feed-0.1-SNAPSHOT-boot.jar" \
     --server.port="${FEED_HTTP_PORT:-8097}" \
     --market.event-feed.venue-id="$VENUE_ID" \
     --market.event-feed.bootstrap-servers="$KAFKA_BOOTSTRAP_SERVERS" \
@@ -92,7 +92,7 @@ if [[ "$MODE" == "prod" ]]; then
   cp "$ROOT"/admin-ui/target/webui/plugins/webui-plugin-kafka.jar "$WORK/plugins/"
 fi
 
-cp "$ROOT"/admin-ui/target/admin-ui-1.0-SNAPSHOT-plugin.jar "$WORK/plugins/"
+cp "$ROOT"/admin-ui/target/admin-ui-0.1-SNAPSHOT-plugin.jar "$WORK/plugins/"
 WEBUI_PLUGINS_DIR="$WORK/plugins" java "${JAVA_FLAGS[@]}" -jar "$ROOT/admin-ui/target/webui/webui-monolith-app.jar" \
   --spring.profiles.active=dev \
   --server.port="${MONOLITH_PORT:-8090}" \

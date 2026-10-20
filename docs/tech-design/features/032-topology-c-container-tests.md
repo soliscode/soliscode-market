@@ -695,7 +695,7 @@ sequenceDiagram
   <parent>
     <groupId>com.soliscode</groupId>
     <artifactId>market</artifactId>
-    <version>1.0-SNAPSHOT</version>
+    <version>${revision}</version>
   </parent>
 
   <artifactId>market-container-tests</artifactId>

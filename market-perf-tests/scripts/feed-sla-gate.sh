@@ -82,7 +82,7 @@ ADM=$(latest market-test-ib-admin-broadcast)
 nice -n 10 java -XX:ActiveProcessorCount=2 -Xmx512m --enable-preview --sun-misc-unsafe-memory-access=allow \
   --add-exports java.base/jdk.internal.ref=ALL-UNNAMED --add-opens java.base/jdk.internal.misc=ALL-UNNAMED \
   --add-opens java.base/sun.nio.ch=ALL-UNNAMED --add-opens java.base/java.lang.reflect=ALL-UNNAMED \
-  --add-opens java.base/java.lang=ALL-UNNAMED -jar "$ROOT/market-event-feed/target/market-event-feed-1.0-SNAPSHOT-boot.jar" \
+  --add-opens java.base/java.lang=ALL-UNNAMED -jar "$ROOT/market-event-feed/target/market-event-feed-0.1-SNAPSHOT-boot.jar" \
   --server.port=0 --market.event-feed.venue-id=REPLAY --market.event-feed.bootstrap-servers="localhost:$BROKER_PORT" \
   --market.event-feed.command-log-path="$CMD" --market.event-feed.event-log-path="$EVT" \
   --market.event-feed.admin-broadcast-path="$ADM" --market.event-feed.checkpoint-file="$OUT/replay.checkpoint" \
