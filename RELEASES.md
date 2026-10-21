@@ -5,6 +5,27 @@ Renumbered on 2026-10-20 (T-0268): these releases were made as `1.0.N` and are n
 Each release is installed in the local Maven repository as `0.1.N` and tagged `v0.1.N`.
 See docs/tech-design/reference/build-and-test.md, "Releases".
 
+## 0.1.16 — 2026-10-21
+
+Commit `265dedc2`. Full system suite: Tests run: 590, Failures: 0, Errors: 0, Skipped: 8.
+
+Install coordinates: `com.soliscode:<module>:0.1.16`; the venue's executable jar is
+`com.soliscode:market-app:0.1.16:jar:boot`.
+
+### Caller-visible changes
+
+- **Order-entry FIX sessions survive the session host's loss (Topology D, ADR 043, T-0269).** The cold spare follows the active session process's journal. After a bind, participants log on to it **without** `ResetSeqNumFlag`: their sequence numbers continue, a resend request returns the original messages the spare holds (`PossDupFlag=Y`), and reports in the replication lag at the crash are sent again with `PossResend=Y` and their original `ExecID`. Clients drop repeats by `ExecID`.
+- **ExecIDs (Topology D, the matching cluster).** A report of a matching event takes an `ExecID` derived from the event (`2^62` and above, the same in every session process). Reports the session layer makes itself (refusals, order status) are numbered from `epoch × 2^20`. ExecIDs are no longer small consecutive integers.
+- **Sequence numbers kept across logons (Topology D).** Both session processes keep each order-entry session's numbers across logons. A Logon with `ResetSeqNumFlag=Y`, or one starting at `MsgSeqNum` 1, still starts the session afresh. A Logon at any other number continues from where the session was.
+- **Orders stay on the book across a session failover**: cancel-on-disconnect does not run on a host failover.
+- **New configuration keys** `market.session.replication.*` (`enabled`, `archive-dir`, `archive-control-endpoint`, `peer-archive-control-endpoint`, `replay-endpoint`, `archive-id`, `journal-stream-id`, `replay-stream-id`, `local-control-stream-id`, `outbound-margin`, `sequence-interval-ms`). The orchestrator sets them for both session roles of a cluster manifest that has a cold spare. Each session process has an Aeron Archive (under `<transport-root>/session-archive/`) and uses UDP ports from `aeronBasePort + 3000`.
+- **New metrics**: `session.replication.lag.bytes`, `session.replication.lag.ms`, `session.replication.connected`, `session.replication.records`. The spare also logs a `Session replication:` status line every 5 s.
+- **Cluster protocol**: a new ingress request kind, `FENCE` (7). The events of a command's order carry the command's ClOrdID on the output stream.
+
+### Tasks
+
+- T-0269: order-entry FIX sessions survive the session host's loss (ADR 043)
+
 ## 0.1.15 — 2026-10-20
 
 Commit `43c9a6bc`. Full system suite: Tests run: 589, Failures: 0, Errors: 0, Skipped: 8.
