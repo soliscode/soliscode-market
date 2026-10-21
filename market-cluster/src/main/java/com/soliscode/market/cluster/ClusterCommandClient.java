@@ -64,7 +64,7 @@ public final class ClusterCommandClient implements AutoCloseable {
     private final Holder holder;
     private final Connector connector;
     private final int producerId;
-    private final int epoch;
+    private int epoch;
     private final int capacity;
     private final int mask;
     private final UnsafeBuffer outbox;
@@ -182,6 +182,19 @@ public final class ClusterCommandClient implements AutoCloseable {
         return enqueue(encodeView, ClusterProtocol.HEADER_LENGTH + 12);
     }
 
+    /// T-0269: sends a request that changes nothing ([ClusterProtocol#FENCE]), kept in the outbox and
+    /// acknowledged like a command. A producer that takes over from another in a newer epoch sends
+    /// it first: once it is acknowledged, no request of the older epoch can be applied.
+    ///
+    /// @return the request number, or -1 if the outbox is full
+    public long sendFence() {
+        if (requestNumber - ackedThrough >= capacity) {
+            return -1L;
+        }
+        header(encodeView, ClusterProtocol.FENCE, requestNumber + 1);
+        return enqueue(encodeView, ClusterProtocol.HEADER_LENGTH);
+    }
+
     /// ADR 041 (T-0092): sends a migration request ([ClusterProtocol#MIGRATE_BEGIN], ...), kept in the
     /// outbox and acknowledged like a command.
     ///
@@ -293,6 +306,34 @@ public final class ClusterCommandClient implements AutoCloseable {
     /// @return the count
     public long unacknowledged() {
         return requestNumber - ackedThrough;
+    }
+
+    /// T-0269: starts this producer's epoch anew, before its first request: a spare that takes over
+    /// from the process it shares the producer with opens an epoch newer than the other's, whenever
+    /// it started.
+    ///
+    /// @param epochArg the new epoch
+    /// @throws IllegalStateException if a request has been sent
+    public void newEpoch(final int epochArg) {
+        if (requestNumber != 0L) {
+            throw new IllegalStateException("producer " + producerId + ": a new epoch only before the first request");
+        }
+        LOG.info("Producer {}: epoch {} -> {}", producerId, epoch, epochArg);
+        this.epoch = epochArg;
+    }
+
+    /// This producer's epoch.
+    ///
+    /// @return the epoch
+    public int epoch() {
+        return epoch;
+    }
+
+    /// The last request acknowledged, with every one before it (T-0269).
+    ///
+    /// @return the request number, 0 before any
+    public long acknowledgedThrough() {
+        return ackedThrough;
     }
 
     /// Requests sent again since start.

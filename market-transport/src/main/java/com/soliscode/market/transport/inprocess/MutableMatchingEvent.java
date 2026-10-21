@@ -24,6 +24,7 @@ public class MutableMatchingEvent implements MatchingEvent {
     private long fillId;
     private int refusedCommandType;
     private int refusalReason;
+    private long streamEventId;
 
     /// Creates a new mutable matching event with all fields zeroed.
     public MutableMatchingEvent() {}
@@ -44,6 +45,7 @@ public class MutableMatchingEvent implements MatchingEvent {
     @Override public long fillId()                { return fillId; }
     @Override public int refusedCommandType()     { return refusedCommandType; }
     @Override public int refusalReason()          { return refusalReason; }
+    @Override public long streamEventId()         { return streamEventId; }
 
     // --- Fluent mutators ---
 
@@ -105,6 +107,11 @@ public class MutableMatchingEvent implements MatchingEvent {
         return this;
     }
 
+    /// Sets the event's place in the matching cluster's output streams (T-0269).
+    /// @param v `(shard + 1) << 48 | recordNumber`, or 0
+    /// @return this instance for chaining
+    public MutableMatchingEvent streamEventId(final long v)        { this.streamEventId = v;         return this; }
+
     /// Resets all fields to zero / empty for object reuse.
     public void reset() {
         eventType = 0;
@@ -121,6 +128,7 @@ public class MutableMatchingEvent implements MatchingEvent {
         fillId = 0;
         refusedCommandType = 0;
         refusalReason = 0;
+        streamEventId = 0;
     }
 
     @Override

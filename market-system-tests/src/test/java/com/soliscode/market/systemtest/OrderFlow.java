@@ -9,6 +9,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.LockSupport;
 
 import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import com.soliscode.market.test.fix.ArtioFixTestClient;
 import com.soliscode.market.test.fix.FixTags;
@@ -20,10 +22,13 @@ import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
 /// messages say became of each order.
 final class OrderFlow implements AutoCloseable {
 
+    private static final Logger LOG = LoggerFactory.getLogger(OrderFlow.class);
+
     private final List<String> sent = new ArrayList<>();
     private final AtomicBoolean flowing = new AtomicBoolean(true);
     private final Thread thread;
     private volatile ArtioFixTestClient buyer;
+    private volatile boolean held;
     private volatile ArtioFixTestClient seller;
 
     /// Starts a flow.
@@ -41,6 +46,10 @@ final class OrderFlow implements AutoCloseable {
             long next = System.nanoTime();
             int n = 0;
             while (flowing.get()) {
+                if (held) {
+                    LockSupport.parkNanos(interval.toNanos());
+                    continue;
+                }
                 boolean buy = n % 2 == 0;
                 String clOrdId = prefix + "-" + (++n);
                 try {
@@ -70,6 +79,13 @@ final class OrderFlow implements AutoCloseable {
         }
     }
 
+    /// T-0269: sends nothing until [#switchTo]: the clients' session process is being lost, and a
+    /// test client whose engine has gone must not be sent through (orders sent then are not
+    /// counted anyway: the outcome is from the switch on).
+    void hold() {
+        held = true;
+    }
+
     /// Sends the next orders through other clients (they reconnected elsewhere).
     ///
     /// @param buyerArg sends the buys from now on
@@ -77,6 +93,7 @@ final class OrderFlow implements AutoCloseable {
     void switchTo(final ArtioFixTestClient buyerArg, final ArtioFixTestClient sellerArg) {
         this.buyer = buyerArg;
         this.seller = sellerArg;
+        this.held = false;
     }
 
     /// Stops the flow, and waits for the stragglers' reports.
@@ -107,6 +124,7 @@ final class OrderFlow implements AutoCloseable {
         }
         Map<String, Character> first = new HashMap<>();
         Map<String, Integer> tradeReports = new HashMap<>();
+        int markedReports = 0;
         Map<String, List<FixView>> reports = new HashMap<>();
         for (ArtioFixTestClient client : clients) {
             for (FixView message : client.capturedMessages()) {
@@ -117,7 +135,14 @@ final class OrderFlow implements AutoCloseable {
                 char execType = message.getChar(FixTags.EXEC_TYPE);
                 first.putIfAbsent(clOrdId, execType);
                 reports.computeIfAbsent(clOrdId, id -> new ArrayList<>()).add(message);
-                if (execType == 'F' && message.isSetField(FixTags.TRADE_REPORT_ID)) {
+                // T-0269 (ADR 043): a report sent again across a session failover is marked as such
+                // (PossDupFlag or PossResend); the participant drops it by its ExecID.
+                boolean marked = (message.isSetField(43) && message.getChar(43) == 'Y')
+                    || (message.isSetField(97) && message.getChar(97) == 'Y');
+                if (marked) {
+                    markedReports++;
+                }
+                if (execType == 'F' && message.isSetField(FixTags.TRADE_REPORT_ID) && !marked) {
                     tradeReports.merge(message.getString(FixTags.TRADE_REPORT_ID), 1, Integer::sum);
                 }
             }
@@ -128,6 +153,9 @@ final class OrderFlow implements AutoCloseable {
             .toList();
         List<String> duplicated = tradeReports.entrySet().stream().filter(e -> e.getValue() > 2)
             .map(Map.Entry::getKey).toList();
+        if (markedReports > 0) {
+            LOG.info("{} reports marked PossDupFlag or PossResend (sent again across a failover)", markedReports);
+        }
         return new Outcome(orders.size(), lost, rejected, outOfOrder, duplicated, tradeReports.size());
     }
 
@@ -156,7 +184,8 @@ final class OrderFlow implements AutoCloseable {
     /// @param lost those never acknowledged nor rejected
     /// @param rejected those rejected
     /// @param outOfOrder those whose reports came out of order
-    /// @param duplicated trade report ids seen more than once on a side
+    /// @param duplicated trade report ids seen more than once on a side, unmarked (a report marked
+    ///        `PossDupFlag=Y` or `PossResend=Y` may repeat one)
     /// @param trades the trades seen
     record Outcome(int orders, List<String> lost, List<String> rejected, List<String> outOfOrder,
             List<String> duplicated, int trades) {

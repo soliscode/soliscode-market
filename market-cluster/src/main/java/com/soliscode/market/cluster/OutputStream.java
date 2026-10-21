@@ -13,6 +13,7 @@ import org.slf4j.LoggerFactory;
 import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.api.Transport;
 import com.soliscode.market.transport.codec.sbe.SbeCodec;
+import com.soliscode.market.transport.codec.sbe.generated.MatchingEventEncoder;
 
 import io.aeron.ExclusivePublication;
 import io.aeron.Publication;
@@ -37,6 +38,7 @@ final class OutputStream implements Transport<Object, Object>, MarketDataOutput 
     private static final Logger LOG = LoggerFactory.getLogger(OutputStream.class);
     private static final int SLOT = ClusterProtocol.MAX_RECORD_LENGTH;
     private static final int REPLAY_BATCH = 256;
+    private static final int EVENT_CLORDID_OFFSET = MatchingEventEncoder.clOrdIdEncodingOffset();
 
     private final int capacity;
     private final int mask;
@@ -52,6 +54,10 @@ final class OutputStream implements Transport<Object, Object>, MarketDataOutput 
     private volatile long eventNumber;
     private long marketDataNumber;
     private long commandNumber;
+    /// T-0269: the order of the command being applied, whose events carry its ClOrdID; 0 for none.
+    private long echoOrderId;
+    private @Nullable DirectBuffer echoBuffer;
+    private int echoOffset;
     private long offerFailures;
     private boolean replaying;
     private long replayNext;
@@ -97,6 +103,19 @@ final class OutputStream implements Transport<Object, Object>, MarketDataOutput 
     /// @param mutedArg whether to drop events
     void muted(final boolean mutedArg) {
         this.muted = mutedArg;
+    }
+
+    /// T-0269: while a command is applied, its order's events carry the command's ClOrdID, where the
+    /// matching engine left it out: a session process that never saw the command (the spare of the
+    /// one that sent it) can tell the participant's order by it.
+    ///
+    /// @param orderId the command's order, or 0 when the command has been applied
+    /// @param buffer the command, SBE-encoded
+    /// @param offset where its ClOrdID starts
+    void echoClOrdId(final long orderId, final DirectBuffer buffer, final int offset) {
+        this.echoOrderId = buffer.getByte(offset) == 0 ? 0L : orderId;
+        this.echoBuffer = buffer;
+        this.echoOffset = offset;
     }
 
     /// Sets the command number the following events belong to.
@@ -156,7 +175,13 @@ final class OutputStream implements Transport<Object, Object>, MarketDataOutput 
         }
         encodeView.putInt(ClusterProtocol.OUT_KIND_OFFSET, ClusterProtocol.OUT_EVENT);
         int body = ClusterProtocol.OUT_BODY_OFFSET;
-        publish(body + codec.encodeEvent(event, encodeBuffer, body));
+        int length = codec.encodeEvent(event, encodeBuffer, body);
+        DirectBuffer echo = echoBuffer;
+        if (echoOrderId != 0L && echo != null && event.orderId() == echoOrderId
+                && encodeView.getByte(body + EVENT_CLORDID_OFFSET) == 0) {
+            encodeView.putBytes(body + EVENT_CLORDID_OFFSET, echo, echoOffset, MatchingEventEncoder.clOrdIdLength());
+        }
+        publish(body + length);
         return true;
     }
 

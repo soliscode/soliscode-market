@@ -64,6 +64,8 @@ import com.soliscode.market.session.fixoe.MutableOeExecReportView;
 public final class ArtioExecutionReportBuilder implements VenueClockAware {
 
     // SBE ExecType wire values (mirror com.soliscode.market.api.ExecType)
+    /// T-0269: the bit that sets a derived `ExecID` above every counter-issued one.
+    private static final long DERIVED_EXEC_ID = 1L << 62;
     private static final int EXEC_NEW           = 0;
     private static final int EXEC_PARTIAL_FILL  = 1;
     private static final int EXEC_FILL          = 2;
@@ -151,6 +153,23 @@ public final class ArtioExecutionReportBuilder implements VenueClockAware {
         this.clock = venueClock::millis;
     }
 
+    /// T-0269 (ADR 043): the `ExecID` of the report of an event. An event of the matching cluster's
+    /// output streams has one of its own, the same in every process that reports it
+    /// ([MatchingEvent#streamEventId], above every counter-issued id); elsewhere the counter issues
+    /// it.
+    ///
+    /// @param event the event reported
+    /// @param counter issues the id of an event without one
+    /// @return the `ExecID`
+    static String derivedExecId(final MatchingEvent event, final ExecIdGenerator counter) {
+        long stream = event.streamEventId();
+        return stream != 0L ? Long.toString(DERIVED_EXEC_ID | stream) : counter.next();
+    }
+
+    private String execIdFor(final MatchingEvent event) {
+        return derivedExecId(event, execIdGenerator);
+    }
+
     /// T-0219 — Runs the duplicate-event filter for an event this builder does not report (a
     /// refused cancel or cancel/replace, which the caller answers with a cancel reject).
     ///
@@ -185,7 +204,7 @@ public final class ArtioExecutionReportBuilder implements VenueClockAware {
 
         ExecutionReportEncoder encoder = new ExecutionReportEncoder();
         encoder.orderID(Long.toString(ctx.orderId()));
-        encoder.execID(execIdGenerator.next());
+        encoder.execID(execIdFor(event));
         encoder.execType(mapExecType(execType));
         encoder.ordStatus(deriveOrdStatus(execType, leavesQty, ctx.cumQty()));
         encoder.clOrdID(reportedClOrdId(execType, ctx));
@@ -312,7 +331,7 @@ public final class ArtioExecutionReportBuilder implements VenueClockAware {
 
         view.reset();
         view.orderId(ctx.orderId());
-        view.execId(execIdGenerator.next());
+        view.execId(execIdFor(event));
         view.execType(oeExecType(mapExecType(execType)));
         view.ordStatus(oeOrdStatus(deriveOrdStatus(execType, leavesQty, ctx.cumQty())));
         view.clOrdId(reportedClOrdId(execType, ctx));

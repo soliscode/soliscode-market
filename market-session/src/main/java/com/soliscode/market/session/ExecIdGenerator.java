@@ -26,6 +26,14 @@ public final class ExecIdGenerator {
         return Long.toString(counter.incrementAndGet());
     }
 
+    /// T-0269: raises the counter to at least `floor`, so the next id is above it (a spare that
+    /// takes over issues ids above every one its predecessor did).
+    ///
+    /// @param floor the lowest value the counter may have
+    public void raiseFloor(final long floor) {
+        counter.accumulateAndGet(floor, Math::max);
+    }
+
     /// Returns the current (last issued) counter value. Used for persistence on shutdown.
     ///
     /// @return the last issued counter value

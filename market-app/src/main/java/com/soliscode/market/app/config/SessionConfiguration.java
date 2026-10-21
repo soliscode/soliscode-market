@@ -78,6 +78,7 @@ import com.soliscode.market.session.RateLimitKeys;
 import com.soliscode.market.session.ReferencePriceStore;
 import com.soliscode.market.session.RejectCodeMapper;
 import com.soliscode.market.session.RejectCodePreset;
+import com.soliscode.market.session.ReplicaRouting;
 import com.soliscode.market.session.RestingOrderCounts;
 import com.soliscode.market.session.SessionAdminCommandHandler;
 import com.soliscode.market.session.SessionDispatcher;
@@ -187,13 +188,17 @@ public class SessionConfiguration {
 
     /// Creates the execution ID generator.
     ///
+    /// @param matchingCluster the matching cluster channel, where there is one
     /// @return exec ID generator
     @Bean
-    public ExecIdGenerator execIdGenerator() {
+    public ExecIdGenerator execIdGenerator(final ObjectProvider<MatchingChannelCluster> matchingCluster) {
         // Topology A: in-memory counter starting at 1.
         // Topology B/C: ExecIdGenerator reads initial value from persistence (handled in
         // PersistenceConfiguration recovery flow).
-        return new ExecIdGenerator(1L);
+        // T-0269 (ADR 043): with the matching cluster, above every id an earlier producer epoch issued (a
+        // spare that takes over issues ids its predecessor did not), as the order ids are.
+        MatchingChannelCluster cluster = matchingCluster.getIfAvailable();
+        return new ExecIdGenerator(cluster != null ? (long) cluster.settings().epoch() << 20 : 1L);
     }
 
     /// Creates the duplicate event filter.
@@ -821,6 +826,7 @@ public class SessionConfiguration {
     /// @param sessionTradingStateCache trading-state cache
     /// @param oeOutboundSender order-entry dialect sender (F-040)
     /// @param gtdExpiryMonitor the good-till-date expiry monitor the poller keeps informed (T-0230)
+    /// @param replicaRouting a session spare's routing (T-0269), where there is one
     /// @return the Artio outbound event poller
     @Bean(initMethod = "start", destroyMethod = "stop")
     public ArtioOutboundEventPoller artioOutboundEventPoller(
@@ -834,7 +840,8 @@ public class SessionConfiguration {
             final PositionFillHandler positionFillHandler,
             final SessionTradingStateCache sessionTradingStateCache,
             final OeOutboundSender oeOutboundSender,
-            final GtdExpiryMonitor gtdExpiryMonitor) {
+            final GtdExpiryMonitor gtdExpiryMonitor,
+            final ObjectProvider<ReplicaRouting> replicaRouting) {
         // T-0219: a cancel/replace that cannot be queued gives back its exposure too.
         acceptor.setExposureReleaseHandler(exposureReleaseHandler);
         ArtioOutboundEventPoller poller = new ArtioOutboundEventPoller(
@@ -853,6 +860,8 @@ public class SessionConfiguration {
                 oeOutboundSender);
         // T-0230: the poller tells the monitor of each order's events and reports its expiries.
         poller.setGtdExpiryMonitor(gtdExpiryMonitor);
+        // T-0269 (ADR 043): a session spare's poller follows its active's journal from the start.
+        poller.setRouting(replicaRouting.getIfAvailable(() -> ReplicaRouting.ACTIVE));
         return poller;
     }
 

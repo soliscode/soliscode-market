@@ -30,6 +30,7 @@ import com.soliscode.market.matching.MatchingInstruments;
 import com.soliscode.market.matching.SnapshotBuffer;
 import com.soliscode.market.matching.VenueSnapshots;
 import com.soliscode.market.transport.codec.sbe.SbeCodec;
+import com.soliscode.market.transport.codec.sbe.generated.MatchingCommandEncoder;
 
 import io.aeron.ExclusivePublication;
 import io.aeron.Image;
@@ -78,6 +79,7 @@ public final class MatchingClusteredService implements ClusteredService {
     private static final int SNAPSHOT_VERSION = 3;
     private static final int SNAPSHOT_CHUNK = 64 * 1024;
     private static final long OFFER_TIMEOUT_NANOS = 1_000_000_000L;
+    private static final int CLORDID_OFFSET = MatchingCommandEncoder.clOrdIdEncodingOffset();
 
     private final MatchingVenue.Factory venueFactory;
     private final String outputChannel;
@@ -199,7 +201,7 @@ public final class MatchingClusteredService implements ClusteredService {
         long request = buffer.getLong(offset + ClusterProtocol.REQUEST_OFFSET);
         int body = offset + ClusterProtocol.HEADER_LENGTH;
         switch (kind) {
-            case ClusterProtocol.COMMAND, ClusterProtocol.COLLAR, ClusterProtocol.MIGRATE_BEGIN,
+            case ClusterProtocol.COMMAND, ClusterProtocol.COLLAR, ClusterProtocol.FENCE, ClusterProtocol.MIGRATE_BEGIN,
                     ClusterProtocol.MIGRATE_LOAD, ClusterProtocol.MIGRATE_APPLY, ClusterProtocol.MIGRATE_FENCE,
                     ClusterProtocol.MIGRATE_ACTIVATE, ClusterProtocol.MIGRATE_CANCEL -> {
                 ProducerMarks.Verdict verdict = marks.admit(producer, epoch, request);
@@ -225,6 +227,9 @@ public final class MatchingClusteredService implements ClusteredService {
                         collarWidthBps = buffer.getInt(body + 4);
                         collarReference = buffer.getInt(body + 8);
                         applyCollar(venue().instruments());
+                    }
+                    case ClusterProtocol.FENCE -> {
+                        // T-0269: the producer's epoch is open; nothing to apply.
                     }
                     default -> migrate(kind, buffer, body, bodyLength);
                 }
@@ -256,7 +261,13 @@ public final class MatchingClusteredService implements ClusteredService {
     private void applyCommand(final DirectBuffer buffer, final int body, final int bodyLength) {
         commandView.putBytes(0, buffer, body, bodyLength);
         MatchingCommand command = codec.decodeCommand(commandBuffer, 0);
-        venue().instruments().dispatch(commandNumber, command);
+        // T-0269: the order's events carry the command's ClOrdID (the matching engine leaves it out).
+        output.echoClOrdId(command.orderId(), commandView, CLORDID_OFFSET);
+        try {
+            venue().instruments().dispatch(commandNumber, command);
+        } finally {
+            output.echoClOrdId(0L, commandView, CLORDID_OFFSET);
+        }
         if (!tapped.isEmpty()) {
             tap(command, buffer, body, bodyLength);
         }

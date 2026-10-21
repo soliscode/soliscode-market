@@ -214,6 +214,13 @@ public final class OutputStreamReader implements AutoCloseable {
         requestReplay(Long.MAX_VALUE, true);
     }
 
+    /// The highest record number the leader has announced (T-0269). May be called from any thread.
+    ///
+    /// @return the record number, 0 before any
+    public long announced() {
+        return announced;
+    }
+
     /// The number of the last event delivered.
     ///
     /// @return the event number

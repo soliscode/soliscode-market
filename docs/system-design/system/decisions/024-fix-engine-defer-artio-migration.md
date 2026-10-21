@@ -61,6 +61,13 @@ QFJ structurally precludes a clean warm-standby topology for three reasons:
 2. **`Application` callback model has no session-handoff protocol.** There is no `application.release(sessionId) → application.acquire(sessionId)` pattern in QFJ; failover means TCP disconnect + reconnect.
 3. **Seq-num reconciliation on takeover is brittle.** Without a shared replicated log, the standby's seq-num view diverges from the active's; recovery requires `ResetOnLogon=Y` (forcing every participant to clear state).
 
+   > **Superseded 2026-10-21 by [ADR 043](043-order-entry-session-replication.md) (T-0269)** for the
+   > orchestrated topologies on the matching cluster: the active session process journals its
+   > sessions to its cold spare (sent messages, sequence numbers, order contexts), the spare's Artio
+   > engine logs them through follower sessions, and a failover no longer needs `ResetOnLogon=Y`:
+   > participants log on without a reset, their numbers continue, and reports are recovered from the
+   > cluster's output stream (`PossResend=Y`, the same `ExecID`).
+
 Practical effect: today's "cold restart with log replay" pattern (`OrderContextLogWriter` replay + matching event-log catch-up, documented in Feature 014 SL-01..SL-15) is the best HA story QFJ supports. Hot-warm with QFJ is "shared NFS plus accept occasional corruption" or "accept `ResetOnLogon` on every failover" — neither ships to production.
 
 Artio's primitives are designed for warm/hot standby:

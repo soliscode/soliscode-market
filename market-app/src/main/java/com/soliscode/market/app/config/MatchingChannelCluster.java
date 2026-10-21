@@ -55,14 +55,17 @@ public final class MatchingChannelCluster implements AutoCloseable {
     private final Transport<MatchingCommand, MatchingEvent> transport;
     private final @Nullable ShardedClusterTransport sharded;
     private final Settings settings;
+    private final List<ClusterSessionTransport> shardTransports;
 
     private MatchingChannelCluster(final VenueAeronClient clientArg,
             final Transport<MatchingCommand, MatchingEvent> transportArg,
-            final @Nullable ShardedClusterTransport shardedArg, final Settings settingsArg) {
+            final @Nullable ShardedClusterTransport shardedArg, final Settings settingsArg,
+            final ClusterSessionTransport[] shardTransportsArg) {
         this.client = clientArg;
         this.transport = transportArg;
         this.sharded = shardedArg;
         this.settings = settingsArg;
+        this.shardTransports = List.of(shardTransportsArg);
     }
 
     /// Reads the settings, connects the Aeron client and connects to the cluster. Blocks until a
@@ -90,10 +93,10 @@ public final class MatchingChannelCluster implements AutoCloseable {
             transports[i] = ClusterSessionTransport.connect(client.aeron(), directory, shard.ingressEndpoints(),
                     settings.egressChannel(), shard.outputChannel(), settings.outputStreamId(),
                     settings.producerId(), settings.epoch(),
-                    TimeUnit.MILLISECONDS.toNanos(settings.resendAfterMillis()));
+                    TimeUnit.MILLISECONDS.toNanos(settings.resendAfterMillis()), i);
         }
         if (transports.length == 1) {
-            return new MatchingChannelCluster(client, transports[0], null, settings);
+            return new MatchingChannelCluster(client, transports[0], null, settings, transports);
         }
         for (int id = 0; id < route.length; id++) {
             if (route[id] >= transports.length) {
@@ -102,7 +105,14 @@ public final class MatchingChannelCluster implements AutoCloseable {
             }
         }
         ShardedClusterTransport venue = new ShardedClusterTransport(transports, route);
-        return new MatchingChannelCluster(client, venue, venue, settings);
+        return new MatchingChannelCluster(client, venue, venue, settings, transports);
+    }
+
+    /// T-0269: a producer epoch for now: seconds since the epochs' origin.
+    ///
+    /// @return the epoch
+    public static int epochNow() {
+        return (int) (RealTime.millis() / 1_000L - EPOCH_ORIGIN_SECONDS);
     }
 
     /// The channel's settings (the producer and its epoch).
@@ -117,6 +127,14 @@ public final class MatchingChannelCluster implements AutoCloseable {
     /// @return the transport
     public Transport<MatchingCommand, MatchingEvent> transport() {
         return transport;
+    }
+
+    /// Each shard's transport, by shard index (T-0269: a session spare fences each before it takes
+    /// over).
+    ///
+    /// @return the transports
+    public List<ClusterSessionTransport> shardTransports() {
+        return shardTransports;
     }
 
     /// The transport to every shard, with more than one: the migration agent moves instruments on it.

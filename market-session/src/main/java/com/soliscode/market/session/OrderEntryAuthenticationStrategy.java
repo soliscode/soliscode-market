@@ -1,5 +1,7 @@
 package com.soliscode.market.session;
 
+import java.util.function.BiConsumer;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -37,12 +39,34 @@ public final class OrderEntryAuthenticationStrategy implements AuthenticationStr
     private static final Logger LOG = LoggerFactory.getLogger(OrderEntryAuthenticationStrategy.class);
 
     private final PasswordAuthenticator authenticator;
+    /// T-0269: told of each Logon accepted, and whether it resets the sequence numbers.
+    private volatile BiConsumer<String, Boolean> logonListener = (compId, reset) -> { };
 
     /// Creates a strategy backed by the given authenticator.
     ///
     /// @param authenticatorArg the password authenticator
     public OrderEntryAuthenticationStrategy(final PasswordAuthenticator authenticatorArg) {
         this.authenticator = authenticatorArg;
+    }
+
+    /// T-0269 (ADR 043): whether a Logon starts its session afresh: it resets the sequence numbers
+    /// (`ResetSeqNumFlag=Y`) or starts them at 1. Sessions keep their numbers across logons with the
+    /// session replication; a participant that starts again at 1 is taken to start afresh, as it
+    /// was when sessions did not keep them.
+    ///
+    /// @param logon the Logon
+    /// @return whether it starts afresh
+    public static boolean freshLogon(final AbstractLogonDecoder logon) {
+        return (logon.hasResetSeqNumFlag() && logon.resetSeqNumFlag()) || logon.header().msgSeqNum() == 1;
+    }
+
+    /// T-0269 (ADR 043): sets what is told of each Logon accepted (the participant's CompID, and
+    /// whether the Logon starts the session afresh, [#freshLogon]), before the session reaches the
+    /// library: a spare that took the session over then starts it afresh.
+    ///
+    /// @param listener the listener
+    public void setLogonListener(final BiConsumer<String, Boolean> listener) {
+        this.logonListener = listener;
     }
 
     /// Accepts the Logon iff [PasswordAuthenticator#authenticate]
@@ -66,6 +90,8 @@ public final class OrderEntryAuthenticationStrategy implements AuthenticationStr
         boolean ok = authenticator.authenticate(senderCompId, password);
         if (!ok) {
             LOG.warn("Rejecting Logon for {}: authentication failed", senderCompId);
+        } else {
+            logonListener.accept(senderCompId, freshLogon(logon));
         }
         return ok;
     }

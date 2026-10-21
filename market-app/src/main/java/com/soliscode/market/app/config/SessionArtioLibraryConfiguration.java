@@ -5,8 +5,10 @@ import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.LockSupport;
 
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
@@ -29,6 +31,8 @@ import uk.co.real_logic.artio.library.LibraryConnectHandler;
 import uk.co.real_logic.artio.library.SessionAcquireHandler;
 import uk.co.real_logic.artio.library.SessionExistsHandler;
 import uk.co.real_logic.artio.validation.MessageValidationStrategy;
+import uk.co.real_logic.artio.validation.PersistenceLevel;
+import uk.co.real_logic.artio.validation.SessionPersistenceStrategy;
 
 /// T-0129 slice 4b — session-layer Artio infrastructure for the OE role.
 ///
@@ -83,6 +87,7 @@ public class SessionArtioLibraryConfiguration {
     /// @param mediaDriver embedded driver bean, or null when external
     /// @param tempArtifacts registry for on-close cleanup of engine temp files (T-0155)
     /// @param guard stops the process in an orderly way if this Aeron client terminates (T-0225)
+    /// @param replicationArchive the session replication's archive (T-0269), where the process has one
     /// @return launched FixEngine
     @Bean(destroyMethod = "")
     public FixEngine artioOeEngine(final ArtioProperties properties,
@@ -90,7 +95,8 @@ public class SessionArtioLibraryConfiguration {
                                     final OrderEntryAuthenticationStrategy authStrategy,
                                     final @Autowired(required = false) MediaDriver mediaDriver,
                                     final ArtioTempArtifacts tempArtifacts,
-                                    final AeronClientTerminationGuard guard) {
+                                    final AeronClientTerminationGuard guard,
+                                    final ObjectProvider<SessionReplicationArchive> replicationArchive) {
         // Bind the OE engine to the embedded driver's aeronDirectory when present
         // (shared with the MD engine — multiple FixEngines may share a single Media
         // Driver per the F-038 setup pattern). Falls back to the configured value
@@ -107,7 +113,8 @@ public class SessionArtioLibraryConfiguration {
                 : properties.session().orderEntryPort();
         return launchEngine("oe", properties.engine().acceptorBindHost(),
                 oePort, aeronDir, authStrategy,
-                OE_INBOUND_STREAM_ID, OE_OUTBOUND_STREAM_ID, tempArtifacts, guard);
+                OE_INBOUND_STREAM_ID, OE_OUTBOUND_STREAM_ID, tempArtifacts, guard,
+                replicationArchive.getIfAvailable());
     }
 
     // -------------------------------------------------------------------
@@ -143,7 +150,7 @@ public class SessionArtioLibraryConfiguration {
                 : properties.session().dropCopyPort();
         return launchEngine("dc", properties.engine().acceptorBindHost(),
                 dcPort, aeronDir, authStrategy,
-                DC_INBOUND_STREAM_ID, DC_OUTBOUND_STREAM_ID, tempArtifacts, guard);
+                DC_INBOUND_STREAM_ID, DC_OUTBOUND_STREAM_ID, tempArtifacts, guard, null);
     }
 
     /// DC `FixLibrary` connected to the DC engine over `aeron:ipc`. Sessions
@@ -236,13 +243,17 @@ public class SessionArtioLibraryConfiguration {
     /// @param library OE library
     /// @param poller OE library poller (dependency orders this bean after it)
     /// @param sessionMode `ACTIVE` (the default) or `COLD_SPARE`
+    /// @param replication the session replication (T-0269), where it is enabled: started before the
+    ///        acceptor is bound, so the active journals every session from its first logon
     /// @return the binder
     @Bean(initMethod = "bindAtStart")
     public EngineBinder artioOeEngineBinder(
             @Qualifier("artioOeEngine") final FixEngine engine,
             @Qualifier("artioOeLibrary") final FixLibrary library,
             @Qualifier("artioOeLibraryPoller") final MdArtioLibraryConfiguration.LibraryPoller poller,
-            final @Value("${market.session.mode:ACTIVE}") String sessionMode) {
+            final @Value("${market.session.mode:ACTIVE}") String sessionMode,
+            final ObjectProvider<SessionReplication> replication) {
+        replication.getIfAvailable();
         return new EngineBinder("oe", engine, library, "COLD_SPARE".equalsIgnoreCase(sessionMode));
     }
 
@@ -374,7 +385,8 @@ public class SessionArtioLibraryConfiguration {
                                           final OrderEntryAuthenticationStrategy authStrategy,
                                           final int inboundStreamId, final int outboundStreamId,
                                           final ArtioTempArtifacts tempArtifacts,
-                                          final AeronClientTerminationGuard guard) {
+                                          final AeronClientTerminationGuard guard,
+                                          final @Nullable SessionReplicationArchive replication) {
         final Path logDir = tempArtifacts.newPath("artio-session-" + roleTag);
         logDir.toFile().mkdirs();
         // T-0129 slice 4c2c — per-engine monitoring file. Multiple Artio
@@ -403,6 +415,18 @@ public class SessionArtioLibraryConfiguration {
 
         if (!aeronDirectory.isBlank()) {
             cfg.aeronContext().aeronDirectoryName(aeronDirectory);
+        }
+        if (replication != null) {
+            // T-0269 (ADR 043): the sessions' messages are logged, and their numbers kept across logons, so a
+            // client's resend request is answered with the messages themselves; the spare's engine holds the
+            // active's the same way (FixLibrary.followerSession). Artio keeps numbers only with both logs on.
+            // A Logon that resets, or starts again at 1, starts afresh, as before (OrderEntryAuthenticationStrategy).
+            final SessionPersistenceStrategy persistence = logon -> OrderEntryAuthenticationStrategy.freshLogon(logon)
+                    ? PersistenceLevel.TRANSIENT_SEQUENCE_NUMBERS : PersistenceLevel.PERSISTENT_SEQUENCE_NUMBERS;
+            cfg.logInboundMessages(true)
+                    .logOutboundMessages(true)
+                    .sessionPersistenceStrategy(persistence);
+            replication.configure(cfg);
         }
 
         guard.protect(cfg, roleTag + "-engine");

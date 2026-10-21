@@ -32,6 +32,7 @@ public final class OeArtioFixFramer {
     private static final byte[] TARGET_COMP_PREFIX = "56=".getBytes(StandardCharsets.US_ASCII);
     private static final byte[] SENDING_TIME_PREFIX = "52=".getBytes(StandardCharsets.US_ASCII);
     private static final byte[] APPL_VER_ID_PREFIX = "1128=".getBytes(StandardCharsets.US_ASCII);
+    private static final byte[] POSS_RESEND_FIELD = "97=Y".getBytes(StandardCharsets.US_ASCII);
     private static final byte[] CHECKSUM_PREFIX = "10=".getBytes(StandardCharsets.US_ASCII);
 
     /// `8=FIXT.1.1<SOH>9=<6 digits><SOH>` = 10 + 1 + 2 + 6 + 1 = 20; round to 24.
@@ -44,6 +45,7 @@ public final class OeArtioFixFramer {
     private final int capacity;
     private int frameStart;
     private int frameLength;
+    private boolean possResend;
 
     /// Creates a framer with an internal buffer of the given capacity in bytes.
     ///
@@ -55,6 +57,15 @@ public final class OeArtioFixFramer {
         this.buffer = new UnsafeBuffer(new byte[capacityBytes]);
         this.ascii = new MutableAsciiBuffer(this.buffer);
         this.capacity = capacityBytes;
+    }
+
+    /// T-0269: whether the messages framed from now on carry `PossResend=Y` (97): the message may
+    /// have been sent before under another sequence number (ADR 043, an order-entry spare's report
+    /// of an event its predecessor may have reported).
+    ///
+    /// @param possResendArg whether to set the flag
+    public void possResend(final boolean possResendArg) {
+        this.possResend = possResendArg;
     }
 
     /// Frames a FIX 4.4 message (no `ApplVerID`) — the back-compatible overload.
@@ -151,6 +162,13 @@ public final class OeArtioFixFramer {
         buffer.putBytes(pos, timestampEncoder.buffer(), 0, timestampLen);
         pos += timestampLen;
         buffer.putByte(pos++, SOH);
+
+        // 97=Y<SOH> (T-0269)
+        if (possResend) {
+            buffer.putBytes(pos, POSS_RESEND_FIELD);
+            pos += POSS_RESEND_FIELD.length;
+            buffer.putByte(pos++, SOH);
+        }
 
         // 1128=<applVerId><SOH> for FIXT dialects; suppressed for FIX 4.4.
         if (applVerIdLength > 0) {

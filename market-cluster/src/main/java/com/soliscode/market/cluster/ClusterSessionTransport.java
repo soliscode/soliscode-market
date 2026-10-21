@@ -34,13 +34,16 @@ public final class ClusterSessionTransport implements Transport<MatchingCommand,
     private final OutputStreamReader reader;
     private final Object lock = new Object();
     private final MutableMatchingEvent[] ring = new MutableMatchingEvent[RING];
+    /// T-0269: `(shard + 1) << 48`, the high bits of each event's [MatchingEvent#streamEventId].
+    private final long shardTag;
     private long written;
     private long read;
     private volatile boolean closed;
 
     private ClusterSessionTransport(final ClusterCommandClient clientArg, final Aeron aeron,
-            final String outputChannel, final int outputStreamId) {
+            final String outputChannel, final int outputStreamId, final int shard) {
         this.client = clientArg;
+        this.shardTag = (long) (shard + 1) << 48;
         for (int i = 0; i < RING; i++) {
             ring[i] = new MutableMatchingEvent();
         }
@@ -65,9 +68,31 @@ public final class ClusterSessionTransport implements Transport<MatchingCommand,
     public static ClusterSessionTransport connect(final Aeron aeron, final String aeronDirectoryName,
             final String ingressEndpoints, final String egressChannel, final String outputChannel,
             final int outputStreamId, final int producerId, final int epoch, final long resendAfterNanos) {
+        return connect(aeron, aeronDirectoryName, ingressEndpoints, egressChannel, outputChannel, outputStreamId,
+                producerId, epoch, resendAfterNanos, 0);
+    }
+
+    /// As [#connect(Aeron, String, String, String, String, int, int, int, long)], for one shard of
+    /// several: the shard tags each event's [MatchingEvent#streamEventId] (T-0269).
+    ///
+    /// @param aeron the process's Aeron client (its media driver serves the client too)
+    /// @param aeronDirectoryName that media driver's directory
+    /// @param ingressEndpoints the members' ingress endpoints (`id=host:port,...`)
+    /// @param egressChannel where the leader acknowledges (`aeron:udp?endpoint=host:0`)
+    /// @param outputChannel this process's endpoint of the output stream
+    /// @param outputStreamId the output stream's id
+    /// @param producerId this producer's id
+    /// @param epoch this producer's epoch
+    /// @param resendAfterNanos how long a request waits for its ack before the outbox is resent
+    /// @param shard the shard's index
+    /// @return the transport
+    public static ClusterSessionTransport connect(final Aeron aeron, final String aeronDirectoryName,
+            final String ingressEndpoints, final String egressChannel, final String outputChannel,
+            final int outputStreamId, final int producerId, final int epoch, final long resendAfterNanos,
+            final int shard) {
         ClusterCommandClient client = ClusterCommandClient.connect(aeronDirectoryName, ingressEndpoints,
                 egressChannel, producerId, epoch, 1 << 16, resendAfterNanos, (request, outcome, command) -> { });
-        return new ClusterSessionTransport(client, aeron, outputChannel, outputStreamId);
+        return new ClusterSessionTransport(client, aeron, outputChannel, outputStreamId, shard);
     }
 
     @Override
@@ -167,6 +192,51 @@ public final class ClusterSessionTransport implements Transport<MatchingCommand,
         return read == written && reader.lastEventNumber() >= recordNumber;
     }
 
+    /// T-0269: starts the producer's epoch anew, before its first request
+    /// ([ClusterCommandClient#newEpoch]).
+    ///
+    /// @param epoch the new epoch
+    public void newEpoch(final int epoch) {
+        synchronized (lock) {
+            client.newEpoch(epoch);
+        }
+    }
+
+    /// T-0269: sends a [ClusterProtocol#FENCE], in order with the commands.
+    ///
+    /// @return its request number, or -1 if the transport is closed
+    public long sendFence() {
+        synchronized (lock) {
+            if (closed) {
+                return -1L;
+            }
+            long request;
+            while ((request = client.sendFence()) < 0) {
+                client.poll();
+                Thread.onSpinWait();
+            }
+            client.poll();
+            return request;
+        }
+    }
+
+    /// The last request acknowledged, with every one before it (T-0269).
+    ///
+    /// @return the request number
+    public long acknowledgedThrough() {
+        synchronized (lock) {
+            client.poll();
+            return client.acknowledgedThrough();
+        }
+    }
+
+    /// The highest record number of the output stream the leader has announced (T-0269).
+    ///
+    /// @return the record number
+    public long announced() {
+        return reader.announced();
+    }
+
     /// The number of the last request sent.
     ///
     /// @return the request number
@@ -231,7 +301,8 @@ public final class ClusterSessionTransport implements Transport<MatchingCommand,
                 .executionTimestampNs(event.executionTimestampNs())
                 .clOrdId(event.clOrdId())
                 .fillId(event.fillId())
-                .refusal(event.refusedCommandType(), event.refusalReason());
+                .refusal(event.refusedCommandType(), event.refusalReason())
+                .streamEventId(shardTag | eventNumber);
         written++;
     }
 }

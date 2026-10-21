@@ -79,6 +79,10 @@ public final class ClusterProtocol {
     public static final int BOOK_REFRESH = 5;
     /// Ingress kind: a consumer asks to be added to the output stream's destinations (T-0266).
     public static final int ADD_OUTPUT_DESTINATION = 6;
+    /// Ingress kind: a numbered request that changes nothing (T-0269). A producer's first request in
+    /// a new epoch: once it is acknowledged, no request of an earlier epoch can be applied, and every
+    /// one that was is in the output stream before the record its acknowledgement announces.
+    public static final int FENCE = 7;
 
     /// Ingress kind: the source starts copying and tapping an instrument.
     public static final int MIGRATE_BEGIN = 20;

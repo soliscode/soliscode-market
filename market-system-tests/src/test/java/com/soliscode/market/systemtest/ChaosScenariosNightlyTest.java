@@ -45,7 +45,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// - Matching primary GC pause beyond the lease TTL:
 ///   [#theLeaderStallsBeyondItsHeartbeat_andRejoinsAsAFollower] (`SIGSTOP` past the heartbeat timeout).
 /// - Session-1 crash: [#theSessionProcessCrashes_itsAgentRestartsIt] (C), and
-///   [#theSessionsHostIsLost_theColdSpareTakesTheFlow] (D).
+///   [#theSessionsHostIsLost_theColdSpareTakesTheFlow] (D); with the sessions replicated (T-0269),
+///   [#theSessionsHostIsLost_theSpareResumesItsSessions]: the participants' sessions continue.
 /// - Coordinator crash: [#theCoordinatorCrashes_theFlowGoesOn].
 /// - Sequencer primary crash: none; a cluster's log is its sequencer (ADR 041).
 ///
@@ -215,6 +216,7 @@ class ChaosScenariosNightlyTest {
         LockSupport.parkNanos(Duration.ofSeconds(3).toNanos());
 
         LOG.info("Chaos: losing host-1's session process; the operator binds the cold spare on host-2");
+        flow.hold();
         OrchestratedVenue.stopProcess(fixture, "host-1", "session-active");
         OrchestratedVenue.awaitNotListening(orderEntryPort, FIX_LOGON_TIMEOUT);
         OrchestratedVenue.post(fixture.coordinatorBaseUrl() + "/coordinator/v1/session/bind",
@@ -226,6 +228,31 @@ class ChaosScenariosNightlyTest {
         LockSupport.parkNanos(Duration.ofSeconds(5).toNanos());
 
         assertUnharmed(flow, from, "the session's host lost, the cold spare bound");
+    }
+
+    /// T-0269 (ADR 043): the session's host is lost mid-flow (its agent and every process on it,
+    /// `kill -9`) and the cold spare, which followed the active's session journal, takes the sessions
+    /// over. The participants log on again without resetting their sequence numbers; every report
+    /// arrives, any repeat marked `PossDupFlag=Y` or `PossResend=Y` ([ResumingOrderFlow]).
+    @Test
+    void theSessionsHostIsLost_theSpareResumesItsSessions() throws Exception {
+        for (int i = 1; i <= 3; i++) {
+            drivers.add(OrchestratedVenue.launchDriver("chaos-resume-host-" + i));
+        }
+        processes = SessionFailoverSystemTest.VENUE_PROCESSES;
+        orderEntryPort = SharedPortAllocator.allocate();
+        OrchestratorProcessFixture fixture = SessionFailoverSystemTest.deploy(workDir, orderEntryPort, drivers);
+        orchestrator = fixture;
+        pids = OrchestratedVenue.pids(fixture, processes);
+        try (ResumingOrderFlow trading = new ResumingOrderFlow("localhost", orderEntryPort, "AAPL",
+                FLOW_INTERVAL, FIX_LOGON_TIMEOUT)) {
+            LockSupport.parkNanos(Duration.ofSeconds(5).toNanos());
+            SessionFailoverSystemTest.loseHost1AndBindHost2(fixture, pids, orderEntryPort);
+            trading.reconnect(0, FIX_LOGON_TIMEOUT);
+            LockSupport.parkNanos(Duration.ofSeconds(5).toNanos());
+            trading.stop(SETTLE);
+            trading.assertUnharmed("chaos: the session's host lost, its sessions resumed on the spare");
+        }
     }
 
     @Test

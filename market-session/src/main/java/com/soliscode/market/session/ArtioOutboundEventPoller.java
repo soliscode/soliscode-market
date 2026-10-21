@@ -5,6 +5,7 @@ import java.util.Objects;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.IntConsumer;
+import java.util.function.LongPredicate;
 
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -96,6 +97,17 @@ public final class ArtioOutboundEventPoller implements Runnable {
     private volatile boolean running = true;
     private volatile boolean paused;
     private @Nullable Thread thread;
+    /// T-0269 (ADR 043): this process's part in the session replication.
+    private volatile ReplicaRouting routing = ReplicaRouting.ACTIVE;
+    /// T-0269: records the events reported, for the spare.
+    private volatile SessionJournal journal = SessionJournal.NONE;
+    /// T-0269: a spare that took over keeps here the events of its predecessor's orders it has no
+    /// context for; `null` elsewhere.
+    private volatile @Nullable OrphanOrders orphans;
+    /// T-0269: a predecessor's order, by its order id; consulted with [#orphans].
+    private volatile LongPredicate predecessorOrder = orderId -> false;
+    /// An event [#routing] has not admitted yet; offered again before the transport is polled.
+    private @Nullable MatchingEvent held;
 
     /// Creates the poller with all collaborators.
     ///
@@ -167,6 +179,31 @@ public final class ArtioOutboundEventPoller implements Runnable {
         LOG.info("ArtioOutboundEventPoller stopped");
     }
 
+    /// T-0269 (ADR 043): sets how events are routed: as the active, following it (a spare), or
+    /// taken over.
+    ///
+    /// @param routingArg the routing
+    public void setRouting(final ReplicaRouting routingArg) {
+        this.routing = routingArg;
+    }
+
+    /// T-0269: sets what records the events reported, for the spare.
+    ///
+    /// @param journalArg the record
+    public void setJournal(final SessionJournal journalArg) {
+        this.journal = journalArg;
+    }
+
+    /// T-0269: a spare that takes over keeps the events of its predecessor's orders it has no
+    /// context for in `orphansArg`, until the participant sends the order again.
+    ///
+    /// @param orphansArg the kept orders
+    /// @param predecessorOrderArg whether an order id is one the predecessor issued
+    public void setOrphans(final OrphanOrders orphansArg, final LongPredicate predecessorOrderArg) {
+        this.predecessorOrder = predecessorOrderArg;
+        this.orphans = orphansArg;
+    }
+
     /// Pauses event processing — the poll thread spins idle until [#resume]
     /// is called. Used by `TestResetService` to clear state without racing
     /// event delivery.
@@ -188,16 +225,43 @@ public final class ArtioOutboundEventPoller implements Runnable {
                     idler.idle(0);
                     continue;
                 }
-                MatchingEvent event = sharedTransport.poll();
+                final ReplicaRouting r = routing;
+                MatchingEvent event = held != null ? held : sharedTransport.poll();
                 if (event != null) {
+                    if (!r.admit(event)) {
+                        // T-0269: a spare holds what its active has not reported yet.
+                        held = event;
+                        r.onPolled();
+                        idler.idle(0);
+                        continue;
+                    }
+                    held = null;
                     route(event);
+                    final long streamEventId = event.streamEventId();
+                    if (streamEventId != 0L) {
+                        journal.onRouted(streamEventId);
+                    }
+                    r.onPolled();
                     idler.idle(1);
                 } else {
+                    routeReleasedOrphans();
+                    r.onPolled();
                     idler.idle(0);
                 }
             } catch (RuntimeException e) {
                 LOG.warn("Error processing outbound event", e);
             }
+        }
+    }
+
+    /// T-0269: reports the events of the predecessor's orders whose resends have arrived.
+    private void routeReleasedOrphans() {
+        final OrphanOrders kept = orphans;
+        if (kept == null) {
+            return;
+        }
+        for (MatchingEvent event : kept.takeReleased()) {
+            route(event);
         }
     }
 
@@ -215,9 +279,28 @@ public final class ArtioOutboundEventPoller implements Runnable {
         Session session = idToSessionMap.get(sessionId);
 
         MutableOrderContext ctx = orderContextStore.get(event.orderId());
+        final boolean following = routing.following();
+        final OrphanOrders kept = orphans;
+        if (kept != null && !following) {
+            // T-0269: the events of claimed orders go first, in their order; then an order of the
+            // replaced process this spare has no context for is kept until the participant sends it
+            // again (OrphanOrders).
+            routeReleasedOrphans();
+            if (kept.offer(event, ctx != null, predecessorOrder.test(event.orderId()))) {
+                return;
+            }
+            if (routing.uncertain(event)) {
+                kept.applied(event.clOrdId());
+            }
+        }
         if (event.isRequestRefusal()) {
             // T-0219: a refused cancel or cancel/replace. Nothing happened to the order.
             routeRefusal(event, ctx, sessionId);
+            return;
+        }
+        if (ctx == null && following) {
+            // T-0269: a spare has the contexts of the orders its active reported; nothing else to do.
+            LOG.debug("Following: no context for orderId={}", event.orderId());
             return;
         }
         if (ctx == null) {
@@ -277,14 +360,20 @@ public final class ArtioOutboundEventPoller implements Runnable {
         // T-0246: before the report goes out, so that a fill a participant has been told of is
         // one the listener has been given.
         final Consumer<MatchingEvent> executions = executionListener;
-        if (executions != null) {
+        if (executions != null && !following) {
             executions.accept(event);
         }
 
+        // T-0269: the event's changes to the order's context are made whether or not the participant
+        // is logged on (a spare following its active makes the same ones, with no session).
+        final boolean reportable = execReportBuilder.fill(reported, ctx, 0, reportView);
+        if (following) {
+            return;
+        }
         if (session != null) {
-            if (execReportBuilder.fill(reported, ctx, 0, reportView)) {
+            if (reportable) {
                 // T-0152: all sends serialize through SessionOutboundWriter (inside the sender).
-                long pos = oeSender.sendExecutionReport(session, reportView);
+                long pos = oeSender.sendExecutionReport(session, reportView, routing.uncertain(event));
                 if (pos < 0L) {
                     LOG.warn("Artio backpressure on outbound ER rc={} session={}",
                             pos, session.compositeKey());
@@ -389,6 +478,9 @@ public final class ArtioOutboundEventPoller implements Runnable {
     private void routeRefusal(final MatchingEvent event, final @Nullable MutableOrderContext ctx,
                               final int sessionId) {
         final long orderId = event.orderId();
+        if (ctx == null && routing.following()) {
+            return;
+        }
         if (ctx == null) {
             LOG.debug("No context for orderId={} — dropping refusal event", orderId);
             pendingCancelAllRegistry.decrementBySessionId(sessionId);
@@ -402,6 +494,14 @@ public final class ArtioOutboundEventPoller implements Runnable {
         }
         final boolean cancelReplace = event.refusedCommandType() == CommandType.CANCEL_REPLACE.wireValue();
         final RefusalReason reason = RefusalReason.fromWire(event.refusalReason());
+        if (routing.following()) {
+            // T-0269: a spare puts the order's context back as its active does, and sends nothing.
+            MutableOrderContext.PendingRequest pending = ctx.pendingRequest();
+            if (pending != null && pending.cancelReplace() == cancelReplace) {
+                orderContextStore.restoreAfterRefusal(orderId, pending);
+            }
+            return;
+        }
         Session session = sessionFor(ctx, sessionId);
         MutableOrderContext.PendingRequest request = ctx.pendingRequest();
         if (request != null && request.cancelReplace() == cancelReplace) {
@@ -495,6 +595,9 @@ public final class ArtioOutboundEventPoller implements Runnable {
         // halted or suspended at the end of its trading day; it stays halted.
         boolean dayEnded = state == TradingState.CLOSED
                 || event.cumulativeQuantity() == MatchingEvent.PHASE_CHANGE_TRADING_DAY_ENDED;
+        if (routing.following()) {
+            return; // T-0269: a spare keeps the trading states; the day's end is its active's to act on
+        }
         final GtdExpiryMonitor gtd = gtdExpiryMonitor;
         if (gtd != null && dayEnded) {
             gtd.onInstrumentClosed(instrumentId);

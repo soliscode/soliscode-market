@@ -1,5 +1,6 @@
 package com.soliscode.market.app.config;
 
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -46,17 +47,26 @@ public class SessionColdSpareConfiguration {
     }
 
     /// The controller: binds the order-entry acceptor when this host is named active. It closes
-    /// the binding source.
+    /// the binding source. T-0269 (ADR 043): with the session replication, the spare takes the
+    /// active's sessions over first.
     ///
     /// @param hostId this process's host
     /// @param source the region's active binding
     /// @param oeBinder the order-entry engine's binder (left unbound at start in this mode)
+    /// @param replication the session replication, where it is enabled
     /// @return the controller
     @Bean(initMethod = "start", destroyMethod = "close")
     public SessionColdSpareController sessionColdSpareController(
             final @Value("${market.session.cold-spare.host-id}") String hostId,
             final SessionBindingSource source,
-            final @Qualifier("artioOeEngineBinder") SessionArtioLibraryConfiguration.EngineBinder oeBinder) {
-        return new SessionColdSpareController(hostId, source, oeBinder::bindWhenLibraryConnected);
+            final @Qualifier("artioOeEngineBinder") SessionArtioLibraryConfiguration.EngineBinder oeBinder,
+            final ObjectProvider<SessionReplication> replication) {
+        return new SessionColdSpareController(hostId, source, () -> {
+            SessionReplication r = replication.getIfAvailable();
+            if (r != null) {
+                r.takeOver();
+            }
+            oeBinder.bindWhenLibraryConnected();
+        });
     }
 }

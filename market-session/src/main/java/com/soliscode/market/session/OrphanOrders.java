@@ -1,0 +1,170 @@
+package com.soliscode.market.session;
+
+import java.util.ArrayList;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.function.IntFunction;
+
+import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.soliscode.market.api.MatchingEvent;
+
+/// T-0269 (ADR 043) — the orders an order-entry spare finds in the matching cluster's output
+/// streams with no order context: orders the replaced active process sent to the matching cluster
+/// whose contexts did not reach the spare before the active was lost. Their events are kept here,
+/// copied, and not reported, until the participant sends the order again: its resend
+/// (`PossDupFlag=Y`), with the same `ClOrdID` (the order's first event carries the command's), is
+/// the order's context. The spare then takes the order as the active had it, without sending it to
+/// the matching cluster again ([#claim]), and the kept events are reported ([#takeReleased]).
+///
+/// Thread safety: [#offer] and [#takeReleased] on the outbound event poller thread; [#find] and
+/// [#claim] on the order-entry library's thread. An event offered before a claim is released with
+/// the order's others; one offered after it is not kept.
+public final class OrphanOrders {
+
+    private static final Logger LOG = LoggerFactory.getLogger(OrphanOrders.class);
+
+    private final Map<Long, Orphan> byOrderId = new ConcurrentHashMap<>();
+    private final ConcurrentLinkedQueue<KeptEvent> released = new ConcurrentLinkedQueue<>();
+    private final IntFunction<@Nullable String> participantOfSession;
+    private final Set<String> applied = ConcurrentHashMap.newKeySet();
+
+    /// One order's kept events.
+    private static final class Orphan {
+        private final List<KeptEvent> events = new ArrayList<>();
+        private volatile String clOrdId = "";
+    }
+
+    /// Creates an empty set.
+    ///
+    /// @param participantOfSessionArg the participant (CompID) of one of the replaced process's
+    ///        session ids (the high 16 bits of its order ids), or `null` if unknown
+    public OrphanOrders(final IntFunction<@Nullable String> participantOfSessionArg) {
+        this.participantOfSession = participantOfSessionArg;
+    }
+
+    /// Offers an event: kept if its order is kept here already, or if it has no context and is
+    /// one of the replaced process's orders.
+    ///
+    /// @param event the event (copied if kept)
+    /// @param hasContext whether the order has a context
+    /// @param predecessorOrder whether the order is one the replaced process issued
+    /// @return whether the event was kept (and must not be reported now)
+    public synchronized boolean offer(final MatchingEvent event, final boolean hasContext,
+            final boolean predecessorOrder) {
+        Orphan orphan = byOrderId.get(event.orderId());
+        if (orphan == null) {
+            if (hasContext || !predecessorOrder) {
+                return false;
+            }
+            orphan = new Orphan();
+            byOrderId.put(event.orderId(), orphan);
+        }
+        orphan.events.add(copy(event));
+        if (orphan.clOrdId.isEmpty() && !event.clOrdId().isEmpty()) {
+            orphan.clOrdId = event.clOrdId();
+        }
+        LOG.info("Order {} has no context: event kept (execType={}) until its ClOrdID {} is sent again",
+                event.orderId(), event.execType(), orphan.clOrdId);
+        return true;
+    }
+
+    /// The order a participant's resent order is, if it is one of these.
+    ///
+    /// @param participantCompId the participant
+    /// @param clOrdId the resent order's `ClOrdID`
+    /// @return the order id, or -1 if no kept order has that `ClOrdID`
+    public long find(final String participantCompId, final String clOrdId) {
+        for (Map.Entry<Long, Orphan> entry : byOrderId.entrySet()) {
+            if (!clOrdId.equals(entry.getValue().clOrdId)) {
+                continue;
+            }
+            String owner = participantOfSession.apply((int) (entry.getKey() >>> 48));
+            if (owner == null || owner.equals(participantCompId)) {
+                return entry.getKey();
+            }
+        }
+        return -1L;
+    }
+
+    /// The order now has a context: its kept events are released, to be reported in order.
+    ///
+    /// @param orderId the order
+    public synchronized void claim(final long orderId) {
+        Orphan orphan = byOrderId.remove(orderId);
+        if (orphan == null) {
+            return;
+        }
+        released.addAll(orphan.events);
+        LOG.info("Order {} (ClOrdID {}) taken over from its resend: {} events to report", orderId, orphan.clOrdId,
+                orphan.events.size());
+    }
+
+    /// Notes the `ClOrdID` of a request the matching cluster applied, as an event the replaced
+    /// process may have reported shows it: a resend of the request is not applied again.
+    ///
+    /// @param clOrdId the request's `ClOrdID`
+    public void applied(final String clOrdId) {
+        if (!clOrdId.isEmpty()) {
+            applied.add(clOrdId);
+        }
+    }
+
+    /// Whether a request with this `ClOrdID` was applied ([#applied]).
+    ///
+    /// @param clOrdId the `ClOrdID`
+    /// @return whether applied
+    public boolean wasApplied(final String clOrdId) {
+        return applied.contains(clOrdId);
+    }
+
+    /// Whether the order's events are kept here.
+    ///
+    /// @param orderId the order
+    /// @return whether kept
+    public boolean contains(final long orderId) {
+        return byOrderId.containsKey(orderId);
+    }
+
+    /// The released events, in the order they were kept, removed from here.
+    ///
+    /// @return the events
+    public List<MatchingEvent> takeReleased() {
+        if (released.isEmpty()) {
+            return List.of();
+        }
+        List<MatchingEvent> events = new ArrayList<>();
+        for (Iterator<KeptEvent> it = released.iterator(); it.hasNext();) {
+            events.add(it.next());
+            it.remove();
+        }
+        return events;
+    }
+
+    /// How many orders are kept.
+    ///
+    /// @return the count
+    public int size() {
+        return byOrderId.size();
+    }
+
+    private static KeptEvent copy(final MatchingEvent e) {
+        return new KeptEvent(e.eventType(), e.orderId(), e.execType(), e.fillPrice(), e.fillQuantity(),
+                e.leavesQuantity(), e.cumulativeQuantity(), e.eventSeqNo(), e.receiptTimestampNs(),
+                e.executionTimestampNs(), e.clOrdId(), e.fillId(), e.refusedCommandType(), e.refusalReason(),
+                e.streamEventId());
+    }
+
+    /// A copy of a kept event.
+    private record KeptEvent(int eventType, long orderId, int execType, long fillPrice, long fillQuantity,
+            long leavesQuantity, long cumulativeQuantity, long eventSeqNo, long receiptTimestampNs,
+            long executionTimestampNs, String clOrdId, long fillId, int refusedCommandType, int refusalReason,
+            long streamEventId) implements MatchingEvent {
+    }
+}

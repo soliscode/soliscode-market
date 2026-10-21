@@ -331,7 +331,20 @@ public final class ArtioFixTestClient implements SessionHandler {
 
     private void sendEncoderInternal(final uk.co.real_logic.artio.builder.Encoder encoder) {
         final Session s = sessionOrThrow();
-        final long sendResult = SessionOutboundWriter.send(s, encoder);
+        final FixLibrary lib = library;
+        final long sendResult;
+        if (lib == null) {
+            sendResult = SessionOutboundWriter.send(s, encoder); // a session given directly (unit tests)
+        } else {
+            // T-0269: under the library's send lock (the poll that may close the library holds it too):
+            // not through a library that is closed or has lost its engine.
+            final long[] result = new long[1];
+            SessionOutboundWriter.locked(lib, () -> {
+                result[0] = lib.isClosed() || !lib.isConnected() ? -1L : SessionOutboundWriter.send(s, encoder);
+                return 0;
+            });
+            sendResult = result[0];
+        }
         if (sendResult < 0) {
             throw new IllegalStateException(
                     "send(encoder) returned " + sendResult);

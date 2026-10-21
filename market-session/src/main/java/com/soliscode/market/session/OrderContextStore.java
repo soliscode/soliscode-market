@@ -59,6 +59,7 @@ public final class OrderContextStore {
     private final Map<String, Long>              clOrdIdIndex = new ConcurrentHashMap<>();
 
     private @Nullable OrderContextLogWriter logWriter;
+    private volatile SessionJournal journal = SessionJournal.NONE;
 
     /// Creates an empty order context store.
     public OrderContextStore() {}
@@ -71,6 +72,14 @@ public final class OrderContextStore {
     /// @param writer the log writer to attach; must not be null
     public void setLogWriter(final OrderContextLogWriter writer) {
         this.logWriter = writer;
+    }
+
+    /// T-0269 (ADR 043): records every `put()`, `remove()` and `updateClOrdId()` for the session
+    /// process's spare.
+    ///
+    /// @param journalArg the record
+    public void setJournal(final SessionJournal journalArg) {
+        this.journal = journalArg;
     }
 
     /// Rebuilds in-memory state by replaying all records in the
@@ -118,6 +127,7 @@ public final class OrderContextStore {
         if (logWriter != null) {
             logWriter.appendPut(ctx);
         }
+        journal.onPut(ctx);
     }
 
     /// Returns the `MutableOrderContext` for the given orderId, or
@@ -211,6 +221,7 @@ public final class OrderContextStore {
         if (logWriter != null) {
             logWriter.appendRemove(orderId);
         }
+        journal.onRemove(orderId);
     }
 
     /// Updates the clOrdId index when a cancel/replace assigns a new
@@ -236,6 +247,7 @@ public final class OrderContextStore {
         if (logWriter != null) {
             logWriter.appendUpdateClOrdId(orderId, newClOrdId);
         }
+        journal.onClOrdId(orderId, newClOrdId);
     }
 
     /// T-0219 — Undoes a refused cancel or cancel/replace request on the order's context: the
@@ -417,6 +429,38 @@ public final class OrderContextStore {
     public void reset() {
         byOrderId.clear();
         clOrdIdIndex.clear();
+    }
+
+    /// T-0269 (ADR 043): gives every stored context to `consumer` (a spare that takes over records
+    /// them for a spare of its own).
+    ///
+    /// @param consumer receives each context
+    public void forEach(final Consumer<MutableOrderContext> consumer) {
+        for (MutableOrderContext ctx : byOrderId.values()) {
+            consumer.accept(ctx);
+        }
+    }
+
+    /// T-0269 (ADR 043): a spare stores a context its active stored, without recording it again.
+    ///
+    /// @param ctx the context
+    public void putReplica(final MutableOrderContext ctx) {
+        putDirect(ctx);
+    }
+
+    /// T-0269: a spare removes a context its active removed, without recording it again.
+    ///
+    /// @param orderId the order
+    public void removeReplica(final long orderId) {
+        removeDirect(orderId);
+    }
+
+    /// T-0269: a spare gives an order the `ClOrdID` its active gave it, without recording it again.
+    ///
+    /// @param orderId the order
+    /// @param clOrdId the `ClOrdID`
+    public synchronized void clOrdIdReplica(final long orderId, final String clOrdId) {
+        updateClOrdIdDirect(orderId, clOrdId);
     }
 
     // -------------------------------------------------------------------------

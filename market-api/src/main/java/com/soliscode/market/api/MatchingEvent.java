@@ -102,6 +102,16 @@ public interface MatchingEvent {
         return 0;
     }
 
+    /// T-0269 (ADR 043): the event's place in the matching cluster's output streams, the same in
+    /// every process that reads them: `(shard + 1) << 48 | recordNumber`. 0 where the events do not
+    /// come from the cluster (the other topologies). An `ExecutionReport` for the event takes its
+    /// `ExecID` from it, so a report sent again carries the same `ExecID`.
+    ///
+    /// @return the stream identity, or 0
+    default long streamEventId() {
+        return 0L;
+    }
+
     /// Returns whether this event reports a refused cancel or cancel/replace request rather
     /// than something that happened to the order.
     ///

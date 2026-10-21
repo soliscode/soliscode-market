@@ -65,8 +65,25 @@ public final class OeOutboundSender {
     /// @return the Aeron position; negative on backpressure/failure; [#ENCODE_FAILED] if the
     ///         plugin could not encode it
     public long sendExecutionReport(final Session session, final OeExecReportView view) {
+        return sendExecutionReport(session, view, false);
+    }
+
+    /// Encodes and sends an `ExecutionReport`, marked `PossResend=Y` if asked (T-0269: a report of
+    /// an event the replaced session process may already have reported, ADR 043).
+    ///
+    /// @param session the Artio session
+    /// @param view the report's content
+    /// @param possResend whether to mark the report `PossResend=Y`
+    /// @return the Aeron position; negative on backpressure/failure; [#ENCODE_FAILED] if the
+    ///         plugin could not encode it
+    public long sendExecutionReport(final Session session, final OeExecReportView view, final boolean possResend) {
         SendState s = state.get();
-        return send(session, s, plugin.encodeExecutionReportBody(view, s.body, 0), MSG_TYPE_EXECUTION_REPORT);
+        s.framer.possResend(possResend);
+        try {
+            return send(session, s, plugin.encodeExecutionReportBody(view, s.body, 0), MSG_TYPE_EXECUTION_REPORT);
+        } finally {
+            s.framer.possResend(false);
+        }
     }
 
     /// Encodes and sends an `OrderCancelReject`.
