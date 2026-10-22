@@ -208,11 +208,29 @@ public class EodProcessor {
         this.shardId = shardIdArg;
     }
 
+    /// T-0247: the recorded cut of a business date.
+    ///
+    /// @param businessDate the business date
+    /// @return its cut's position, or -1 if none is recorded
+    public long committedCut(final LocalDate businessDate) {
+        return watermark.lastCommittedPosition(businessDate);
+    }
+
+    /// T-0247: the position a business date's events start after: the cut of the latest date
+    /// before it.
+    ///
+    /// @param businessDate the business date
+    /// @return the position
+    public long positionBefore(final LocalDate businessDate) {
+        return watermark.positionBefore(businessDate);
+    }
+
     /// Settles `businessDate`: reads its events, commits its cut, writes its settlement file.
     /// Does nothing if the file is already there.
     ///
-    /// @param cutSeqNo the position of the `EOD_CUT` marker in the event source, or 0 when there
-    ///        is none: the date then ends at the last event the source holds now
+    /// @param cutSeqNo the position of the date's `EOD_CUT` marker in the event source
+    ///        ([EodController], T-0247), or 0 for none: the date then ends at the last event the
+    ///        source holds now
     /// @param businessDate the business date being settled
     /// @throws UncheckedIOException if the cut or the settlement file cannot be written; the run
     ///         can be started again and writes the file the first run would have
@@ -263,8 +281,15 @@ public class EodProcessor {
                             correction.fillSeqNo(), businessDate);
                 }
             } else if (event instanceof EodCutEvent cut) {
-                log.info("EOD_CUT marker reached: seqNo={}", cut.seqNo());
-                break;
+                // T-0247: given the cut's position (EodController), the date ends there: with several
+                // shards that is the last shard's marker, not the first. Without it, the first marker
+                // of this date or a later one ends it; one of an earlier date is one a run sent again
+                // after that date had been cut.
+                if (cutSeqNo <= 0 && cut.businessDateYYYYMMDD() >= yyyymmdd(businessDate)) {
+                    log.info("EOD_CUT marker reached: businessDate={} seqNo={}", cut.businessDateYYYYMMDD(),
+                            cut.seqNo());
+                    break;
+                }
             }
         }
         counted.clear();
@@ -448,5 +473,9 @@ public class EodProcessor {
 
     private String settlementFileName(final LocalDate businessDate) {
         return "settlement_" + businessDate + "_" + shardId;
+    }
+
+    private static long yyyymmdd(final LocalDate date) {
+        return date.getYear() * 10_000L + date.getMonthValue() * 100L + date.getDayOfMonth();
     }
 }

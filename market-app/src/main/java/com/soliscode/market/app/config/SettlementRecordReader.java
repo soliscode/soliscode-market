@@ -23,6 +23,9 @@ interface SettlementRecordReader extends AutoCloseable {
     int BUST = 2;
     /// One side of a trade that was corrected: the price and quantity are the corrected ones.
     int CORRECTION = 3;
+    /// T-0247: the end of a business day (an `EOD_CUT` marker). [#price] is the business date
+    /// (`yyyymmdd`) and [#fillId] the `EOD_CUT` command's sequence number; it has no order.
+    int CUT = 4;
 
     /// Moves to the next record.
     ///
@@ -37,7 +40,7 @@ interface SettlementRecordReader extends AutoCloseable {
 
     /// What the current record is.
     ///
-    /// @return [#FILL], [#BUST] or [#CORRECTION]
+    /// @return [#FILL], [#BUST], [#CORRECTION] or [#CUT]
     int kind();
 
     /// The order the current record is for.
@@ -81,8 +84,11 @@ interface SettlementRecordReader extends AutoCloseable {
     /// What settlement makes of a matching event.
     ///
     /// @param event the event
-    /// @return [#FILL], [#BUST], [#CORRECTION] or [#NONE]
+    /// @return [#FILL], [#BUST], [#CORRECTION], [#CUT] or [#NONE]
     static int kindOf(final MatchingEvent event) {
+        if (event.eventType() == EventType.EOD_CUT.wireValue()) {
+            return CUT;
+        }
         if (!EventType.isExecutionReport(event.eventType()) || event.isRequestRefusal()) {
             return NONE;
         }

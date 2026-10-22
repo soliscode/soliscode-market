@@ -8,6 +8,7 @@ import org.jspecify.annotations.Nullable;
 
 import com.soliscode.market.api.BustEvent;
 import com.soliscode.market.api.CorrectionEvent;
+import com.soliscode.market.api.EodCutEvent;
 import com.soliscode.market.api.EodEventSource;
 import com.soliscode.market.api.FillEvent;
 import com.soliscode.market.eod.TradeDates;
@@ -15,7 +16,8 @@ import com.soliscode.market.matching.AdminCommandProcessor;
 
 /// The settlement event source (T-0246, Feature 029 Rule EOD-4): the venue's fills, busts and
 /// corrections, one event for each side of a trade, read from the matching event log or from
-/// the matching event stream ([SettlementRecords]).
+/// the matching event stream ([SettlementRecords]); T-0247: and the end of each business day, an
+/// [EodCutEvent] at its `EOD_CUT` marker's position.
 ///
 /// **Positions.** An event's position is that of its record: [#seekTo] starts after a position,
 /// [#hasNext] answers whether another event lies at or before one, and [#currentPosition] is the
@@ -118,6 +120,10 @@ final class SettlementEventSource implements EodEventSource {
     private Object translate(final SettlementRecordReader record) {
         long at = record.position();
         long fillId = record.fillId();
+        if (record.kind() == SettlementRecordReader.CUT) {
+            // T-0247: the end of a business day, at its position among the records.
+            return new EodCutEvent(fillId, record.price(), 0L);
+        }
         if (record.kind() == SettlementRecordReader.BUST) {
             long first = firstFillIds.getOrDefault(fillId, fillId);
             sides.remove(new Side(first, record.orderId()));

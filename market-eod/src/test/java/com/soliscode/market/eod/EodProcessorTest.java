@@ -188,7 +188,8 @@ class EodProcessorTest {
 
         @Override
         public boolean hasNext(final long maxSeqNo) {
-            return index < events.size();
+            // Positions are list indexes; as a real source, none past maxSeqNo (T-0247).
+            return index < events.size() && index <= maxSeqNo;
         }
 
         @Override

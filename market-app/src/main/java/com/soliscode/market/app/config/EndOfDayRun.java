@@ -30,7 +30,9 @@ import com.soliscode.market.transport.inprocess.MutableMatchingCommand;
 /// **What a run does**, for business date `D`:
 ///
 ///   1. cancels every resting Day order (`CANCEL_ALL_DAY`); GTC and later-dated GTD orders stay,
-///   2. runs the settlement cut for `D`, where settlement is configured,
+///      then marks the end of `D` in the matching event stream (`EOD_CUT`, T-0247): every event
+///      before the marker is `D`'s or an earlier date's, every one after it a later date's,
+///   2. runs the settlement cut for `D` up to that marker, where settlement is configured,
 ///   3. resets the daily volume counters,
 ///   4. moves each instrument that is outside its trading hours to `PRE_OPEN`, for its next
 ///      trading day,
@@ -156,6 +158,15 @@ public final class EndOfDayRun {
             log.error("END_OF_DAY: businessDate={}: the Day-order cancel was not taken (queue full); not completed",
                     businessDate);
             return new Result(Outcome.FAILED, businessDate, "the Day-order cancel was not taken; try again");
+        }
+        // T-0247: the end of the day in the command log and the event stream, after the cancel.
+        if (!matchingTransport.send(new MutableMatchingCommand()
+                .commandType(CommandType.EOD_CUT.wireValue())
+                .price(businessDate.getYear() * 10_000L + businessDate.getMonthValue() * 100L
+                        + businessDate.getDayOfMonth()))) {
+            log.error("END_OF_DAY: businessDate={}: the EOD_CUT marker was not taken (queue full); not completed",
+                    businessDate);
+            return new Result(Outcome.FAILED, businessDate, "the end-of-day marker was not taken; try again");
         }
         Consumer<LocalDate> settle = settlement;
         if (settle != null) {

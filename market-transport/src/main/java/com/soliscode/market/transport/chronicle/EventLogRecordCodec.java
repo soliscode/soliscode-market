@@ -39,6 +39,9 @@ import com.soliscode.market.transport.inprocess.MutableMatchingEvent;
 /// - `KILL_SWITCH_ACK`: `orderId` = target id, `execType` = `KillSwitchScope` wire value
 ///   (1 session, 2 firm, 3 account), `fillPrice` = 1 blocked / 0 released,
 ///   `leavesQuantity` = the command's sequence number.
+/// - `EOD_CUT` (T-0247): `orderId` = 0, `fillPrice` = the business date (`yyyymmdd`),
+///   `eventSeqNo` and `leavesQuantity` = the `EOD_CUT` command's sequence number. Emitted by
+///   `MatchingInstruments`.
 ///
 /// The matching recovery fence has `eventType` −1. Readers of order events skip all of these
 /// (`EventType.isExecutionReport`). See `InstrumentProcessor` for the emission points.

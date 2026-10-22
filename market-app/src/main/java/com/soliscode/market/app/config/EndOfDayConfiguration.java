@@ -86,7 +86,7 @@ public class EndOfDayConfiguration {
         List<Integer> instrumentIds = instrumentsProps.instruments() == null ? List.of()
                 : instrumentsProps.instruments().stream().map(InstrumentsProperties.InstrumentConfig::id).toList();
         EodController controller = eodController.getIfAvailable();
-        Consumer<LocalDate> settlement = controller == null ? null : controller::runAdminCut;
+        Consumer<LocalDate> settlement = controller == null ? null : controller::settle;
         EndOfDayRun run = new EndOfDayRun(matchingTransport, dailyVolumeStore, instrumentIds, tradingSessions,
                 venueClock, endOfDayLedger, settlement, trigger(eod.getIfAvailable()));
         poller.ifAvailable(p -> p.setInstrumentClosedListener(run::onInstrumentClosed));

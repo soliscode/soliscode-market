@@ -15,7 +15,12 @@ public enum EventType {
     /// Instrument or market phase transition notification (Feature 016).
     PHASE_CHANGE(5),
     /// Acknowledgement from matching layer after kill switch (Feature 020).
-    KILL_SWITCH_ACK(6);
+    KILL_SWITCH_ACK(6),
+    /// T-0247 (Feature 029 Rule EOD-2): the end of a business day in the matching event stream, one
+    /// per `EOD_CUT` command. `fillPrice` is the business date (`yyyymmdd`), `eventSeqNo` and
+    /// `leavesQuantity` the command's sequence number; `orderId` is 0. Every event before it on its
+    /// shard belongs to that day or an earlier one, every event after it to a later one.
+    EOD_CUT(7);
 
     private final int wireValue;
 
@@ -33,7 +38,7 @@ public enum EventType {
     /// Returns whether an event-log / matching-event `eventType` is an execution report: an order
     /// ack, fill, cancel, reject, replace, expire, bust or correction (T-0190). Readers that act on
     /// orders (session catch-up, audit) must skip every other type — `PHASE_CHANGE`,
-    /// `KILL_SWITCH_ACK`, `PRICE_REFERENCE`, the recovery fence — whose `orderId` / `execType`
+    /// `KILL_SWITCH_ACK`, `PRICE_REFERENCE`, `EOD_CUT`, the recovery fence — whose `orderId` / `execType`
     /// fields carry other data. `0` is accepted as an unset legacy value.
     ///
     /// @param eventType the event's type discriminator

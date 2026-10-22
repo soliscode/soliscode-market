@@ -16,6 +16,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import com.soliscode.market.admin.AdminCommandRouter;
 import com.soliscode.market.admin.SimpleAdminCommand;
 import com.soliscode.market.api.AdminCommandType;
+import com.soliscode.market.app.config.EndOfDayRun;
 import com.soliscode.market.eod.EodController;
 import com.soliscode.market.test.TopologyASystemTest;
 import com.soliscode.market.test.fix.ArtioFixTestClient;
@@ -48,6 +49,9 @@ class EndOfDaySystemTest extends TopologyASystemTest {
     private EodController eodController;
 
     @Autowired
+    private EndOfDayRun endOfDayRun;
+
+    @Autowired
     private AdminCommandRouter adminCommandRouter;
 
     private Path outputDir;
@@ -69,7 +73,7 @@ class EndOfDaySystemTest extends TopologyASystemTest {
         }
     }
 
-    /// AC-EOD-3: invoking `runAdminCut` produces a settlement file at the
+    /// AC-EOD-3: an end-of-day run produces a settlement file at the
     /// configured output directory under an atomic rename: the temp file is
     /// gone afterwards. (What the file holds is `SettlementSystemTest`'s
     /// subject.)
@@ -81,7 +85,7 @@ class EndOfDaySystemTest extends TopologyASystemTest {
 
         assertThat(eodController).as("EodController bean must be wired by EodConfiguration").isNotNull();
 
-        eodController.runAdminCut(businessDate);
+        endOfDay(businessDate);
 
         assertThat(expectedFile)
                 .as("settlement file must be written to the output dir")
@@ -129,7 +133,7 @@ class EndOfDaySystemTest extends TopologyASystemTest {
         long fillId = Long.parseLong(tradeReportId);
 
         // EOD cut: settlement file written — this is the snapshot boundary
-        eodController.runAdminCut(businessDate);
+        endOfDay(businessDate);
         assertThat(settlementFile).as("settlement file must exist before bust").exists();
 
         // Route BUST_TRADE after snapshot
@@ -152,5 +156,12 @@ class EndOfDaySystemTest extends TopologyASystemTest {
         assertThat(content)
                 .as("corrections file must contain a row referencing the busted fill ID")
                 .contains(String.valueOf(fillId));
+    }
+
+    /// T-0247: the end-of-day run for a date: the Day-order cancel, the `EOD_CUT` marker, then the
+    /// settlement up to it.
+    private void endOfDay(final LocalDate businessDate) {
+        assertThat(endOfDayRun.run(businessDate, "test-operator", "end-of-day system test").outcome())
+                .isEqualTo(EndOfDayRun.Outcome.COMPLETED);
     }
 }

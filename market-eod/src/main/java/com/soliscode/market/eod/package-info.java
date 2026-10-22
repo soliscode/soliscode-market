@@ -9,9 +9,9 @@
 ///
 /// ## Key classes
 ///
-///   - `EodController` - Orchestrates the full EOD sequence: waits for the matching
-///       layer to quiesce, injects an `EOD_CUT` marker via `SequencerInjectionPort`,
-///       runs `EodProcessor`, and signals completion.
+///   - `EodController` - Settles a business date for the end-of-day run: finds the date's
+///       `EOD_CUT` marker in the event source (`EodCutLocator`, T-0247) and runs `EodProcessor`
+///       up to it.
 ///   - `EodProcessor` - Reads all fill, bust, and correction events between the previous
 ///       watermark and the EOD cut marker, and the `CONTINUOUS` instruments' fills that mature
 ///       that date (T-0253). Delegates accumulation to

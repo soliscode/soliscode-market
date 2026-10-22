@@ -43,8 +43,9 @@ import com.soliscode.market.eventfeed.source.OpenResult;
 /// original fill, so recent fills are kept in a bounded ring (`fillHistoryCapacity`); a bust or
 /// correction of a fill older than that is logged and skipped.
 ///
-/// The statistics cover every trade from the start of the logs the feed has read: the logs carry no
-/// end-of-day marker (`EOD_CUT` is not written), so they are not reset daily.
+/// The statistics cover every trade from the start of the logs the feed has read; they are not
+/// reset daily. (Since T-0247 the event log carries an `EOD_CUT` marker at each end of day, which a
+/// daily reset could use.)
 ///
 /// Columns: `instrumentId`, `tradeCount`, `volume`, `vwap` (fixed-point price units, 0 without
 /// trades), `lastPx`, `lastQty`.

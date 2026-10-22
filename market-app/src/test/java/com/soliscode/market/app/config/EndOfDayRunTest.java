@@ -78,10 +78,14 @@ class EndOfDayRunTest {
 
         assertThat(result.outcome()).isEqualTo(Outcome.COMPLETED);
         assertThat(result.businessDate()).isEqualTo(MONDAY);
-        assertThat(commandTypes()).as("the Day-order cancel, then each closed instrument to PRE_OPEN")
-                .containsExactly(CommandType.CANCEL_ALL_DAY.wireValue(), CommandType.STATE_TRANSITION.wireValue(),
-                        CommandType.STATE_TRANSITION.wireValue());
+        assertThat(commandTypes()).as("the Day-order cancel, the end of the day (T-0247), then each closed "
+                + "instrument to PRE_OPEN").containsExactly(CommandType.CANCEL_ALL_DAY.wireValue(),
+                CommandType.EOD_CUT.wireValue(), CommandType.STATE_TRANSITION.wireValue(),
+                CommandType.STATE_TRANSITION.wireValue());
         assertThat(transport.commands.peek().quantity()).as("for every instrument").isZero();
+        assertThat(transport.commands).filteredOn(c -> c.commandType() == CommandType.EOD_CUT.wireValue())
+                .singleElement().satisfies(c -> assertThat(c.price()).as("the business date")
+                        .isEqualTo(20260105L));
         assertThat(preOpened()).containsExactly(EQUITY, FUTURES);
         assertThat(transport.commands).filteredOn(c -> c.commandType() == CommandType.STATE_TRANSITION.wireValue())
                 .as("T-0250: marked as the schedule's move, which leaves a halted instrument halted")
@@ -282,8 +286,9 @@ class EndOfDayRunTest {
         assertThat(caughtUp).isNotNull();
         assertThat(caughtUp.outcome()).isEqualTo(Outcome.COMPLETED);
         assertThat(caughtUp.businessDate()).isEqualTo(MONDAY);
-        assertThat(commandTypes()).as("mid-session: Day orders cancelled, no instrument moved to PRE_OPEN")
-                .containsExactly(CommandType.CANCEL_ALL_DAY.wireValue());
+        assertThat(commandTypes()).as("mid-session: Day orders cancelled, the day's end marked, no instrument moved "
+                + "to PRE_OPEN")
+                .containsExactly(CommandType.CANCEL_ALL_DAY.wireValue(), CommandType.EOD_CUT.wireValue());
     }
 
     /// T-0254: every trading day the ledger is behind on is run, oldest first, each on its own.

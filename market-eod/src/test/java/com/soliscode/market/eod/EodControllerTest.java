@@ -1,8 +1,10 @@
 package com.soliscode.market.eod;
 
-import java.nio.ByteBuffer;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.List;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
@@ -11,78 +13,72 @@ import org.junit.jupiter.api.io.TempDir;
 
 import com.soliscode.market.api.EodCutEvent;
 import com.soliscode.market.api.FillEvent;
-import com.soliscode.market.api.InjectionResult;
-import com.soliscode.market.api.SequencerInjectionPort;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+/// T-0247 — a business date is settled up to its `EOD_CUT` marker, found in the event source; a
+/// date whose cut is recorded is settled up to that cut again.
 @Tag("unit")
 class EodControllerTest {
 
-    private Path tempDir;
-    private RecordingInjectionPort injectionPort;
+    private static final LocalDate DAY = LocalDate.of(2025, 1, 15);
+
+    private Path dir;
+    private EodProcessorTest.ListEventSource events;
+    private InMemoryEodWatermark watermark;
     private EodProcessor processor;
-    private EodProcessorTest.ListEventSource eventSource;
-    private EodController controller;
+    private final List<long[]> asked = new ArrayList<>();
 
     @BeforeEach
-    void setUp(final @TempDir Path tempDirArg) {
-        this.tempDir = tempDirArg;
-        injectionPort = new RecordingInjectionPort();
-        eventSource = new EodProcessorTest.ListEventSource();
-        InMemoryEodWatermark watermark = new InMemoryEodWatermark();
-        SettlementPositionAccumulator accumulator = new SettlementPositionAccumulator();
-        CsvSettlementFormat format = new CsvSettlementFormat();
-        EodMetrics metrics = new EodMetrics();
-        processor = new EodProcessor(eventSource, watermark, accumulator, format, tempDirArg, metrics);
-
-        EodController.EodControllerConfig config = new EodController.EodControllerConfig(
-            EodController.EodControllerConfig.TriggerMode.ADMIN_CUT, "18:00", 0, tempDirArg);
-        controller = new EodController(injectionPort, processor, eventSource, config, () -> {});
+    void setUp(final @TempDir Path dirArg) {
+        dir = dirArg;
+        events = new EodProcessorTest.ListEventSource();
+        watermark = new InMemoryEodWatermark();
+        processor = new EodProcessor(events, watermark, new SettlementPositionAccumulator(), new CsvSettlementFormat(),
+                dirArg, new EodMetrics());
     }
 
     @Test
-    void should_injectEodCut_onAdminCut() {
-        LocalDate businessDate = LocalDate.of(2025, 1, 15);
-        eventSource.events.add(new EodCutEvent(1L, 20250115L, System.nanoTime()));
-        controller.runAdminCut(businessDate);
-        assertThat(injectionPort.injectedCount).isEqualTo(2); // CANCEL_ALL_DAY + EOD_CUT
+    void aDate_isSettledUpToItsMarker_andWhatTradedAfterItIsNotInItsFile() throws Exception {
+        events.events.add(new FillEvent(1L, 100L, 7, 1, 0, 10_000L, 10L, 20250115L));
+        events.events.add(new EodCutEvent(2L, 20250115L, 0L));
+        events.events.add(new FillEvent(3L, 101L, 7, 1, 0, 10_000L, 99L, 20250116L));
+
+        // The test source's positions are list indexes: the marker is at 1.
+        new EodController(locator(1L), processor).settle(DAY);
+
+        assertThat(asked).hasSize(1);
+        assertThat(asked.get(0)[0]).isEqualTo(20250115L);
+        assertThat(watermark.lastCommittedPosition(DAY)).as("the cut is the marker's position").isEqualTo(1L);
+        List<String> rows = Files.readAllLines(dir.resolve("settlement_2025-01-15_0.csv"));
+        assertThat(String.join("\n", rows)).contains(",10,").doesNotContain(",99,");
     }
 
     @Test
-    void should_abortRun_whenInjectionFails() {
-        injectionPort.failInjection = true;
-        LocalDate businessDate = LocalDate.of(2025, 1, 15);
-        assertThatCode(() -> controller.runAdminCut(businessDate))
-            .doesNotThrowAnyException();
+    void aDateWhoseCutIsRecorded_isSettledUpToThatCut_withoutLookingForItsMarker() {
+        watermark.writeAtomic(DAY, 1L);
+        events.events.add(new FillEvent(1L, 100L, 7, 1, 0, 10_000L, 10L, 20250115L));
+
+        new EodController(locator(-1L), processor).settle(DAY);
+
+        assertThat(asked).isEmpty();
+        assertThat(Files.exists(dir.resolve("settlement_2025-01-15_0.csv"))).isTrue();
     }
 
     @Test
-    void should_recoverOnStartup_withoutException() {
-        assertThatCode(() -> controller.recoverOnStartup())
-            .doesNotThrowAnyException();
+    void aMarkerThatDoesNotCome_failsTheRun_andRecordsNoCut() {
+        assertThatThrownBy(() -> new EodController(locator(-1L), processor).settle(DAY))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("no EOD_CUT marker for 2025-01-15");
+        assertThat(watermark.lastCommittedPosition(DAY)).isEqualTo(-1L);
+        assertThat(Files.exists(dir.resolve("settlement_2025-01-15_0.csv"))).isFalse();
     }
 
-    @Test
-    void should_callRunNextDayInit_onScheduledClose() {
-        eventSource.events.add(new FillEvent(1L, 100L, 1, 1, 0, 10000L, 100L, 20250115L));
-        eventSource.events.add(new EodCutEvent(2L, 20250115L, System.nanoTime()));
-        assertThatCode(() -> controller.runScheduledClose(1))
-            .doesNotThrowAnyException();
-    }
-
-    static class RecordingInjectionPort implements SequencerInjectionPort {
-        int injectedCount = 0;
-        boolean failInjection = false;
-
-        @Override
-        public InjectionResult inject(final ByteBuffer frame) {
-            injectedCount++;
-            if (failInjection) {
-                return new InjectionResult(-1, InjectionResult.STATUS_ERROR);
-            }
-            return new InjectionResult(injectedCount, InjectionResult.STATUS_OK);
-        }
+    private EodCutLocator locator(final long position) {
+        return (date, after) -> {
+            asked.add(new long[] {date.getYear() * 10_000L + date.getMonthValue() * 100L + date.getDayOfMonth(),
+                    after});
+            return position;
+        };
     }
 }

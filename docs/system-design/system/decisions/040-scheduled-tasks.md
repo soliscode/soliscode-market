@@ -184,7 +184,11 @@ What does not hold:
    - *As implemented (#238):* the run lives in the session layer's process (`EndOfDayRun`); the
      schedule's trigger is the instruments' `PHASE_CHANGE` to `CLOSED`, by rule 2.3. The
      business-date guard is a small durable record of the last completed date, not a marker in
-     the command log. Feature 029 Rule EOD-1a has the detail.
+     the command log. Feature 029 Rule EOD-1a has the detail. T-0247: the run also marks the
+     date's end in the command log and the event stream (`EOD_CUT`, sent after the Day-order
+     cancel through the matching command path), and settlement reads up to that marker; the
+     guard is still the record, and a run started again sends the marker again (Feature 029
+     Rules EOD-2, EOD-11, EOD-14).
    - *Rejected:* an outside scheduler as the only trigger. The venue would not complete its
      own trading day without another system being up.
 

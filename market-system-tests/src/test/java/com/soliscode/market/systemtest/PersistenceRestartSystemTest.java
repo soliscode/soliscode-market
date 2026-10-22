@@ -16,6 +16,9 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.locks.LockSupport;
 
+import net.openhft.chronicle.queue.ChronicleQueue;
+import net.openhft.chronicle.queue.rollcycles.LegacyRollCycles;
+
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -24,6 +27,9 @@ import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.context.ConfigurableApplicationContext;
 
 import com.soliscode.market.api.AuctionSubPhase;
+import com.soliscode.market.api.CommandType;
+import com.soliscode.market.api.EventType;
+import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.api.MembershipService;
 import com.soliscode.market.api.NewAccountRequest;
 import com.soliscode.market.api.NewFirmRequest;
@@ -36,6 +42,7 @@ import com.soliscode.market.app.config.TimedTaskStatus;
 import com.soliscode.market.app.config.TimedTasks;
 import com.soliscode.market.app.config.TradingScheduler;
 import com.soliscode.market.eod.EodController;
+import com.soliscode.market.sequencer.SequencerLogReplayer;
 import com.soliscode.market.session.GtdExpiryMonitor;
 import com.soliscode.market.session.MarketStateManager;
 import com.soliscode.market.session.SessionTradingStateCache;
@@ -46,6 +53,8 @@ import com.soliscode.market.test.fix.FixTags;
 import com.soliscode.market.test.fix.FixView;
 import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
 import com.soliscode.market.test.time.VenueTestClock;
+import com.soliscode.market.transport.chronicle.ChronicleEventLogTailer;
+import com.soliscode.market.transport.codec.sbe.SbeCodec;
 
 import io.aeron.driver.MediaDriver;
 import uk.co.real_logic.artio.builder.Encoder;
@@ -624,6 +633,16 @@ class PersistenceRestartSystemTest {
                             "2026-01-05,4002,1,AAPL,4,10,-6,14,2,2026-01-07");
             Assertions.assertThat(settlementDir.resolve("watermark_" + monday + "_0.txt"))
                     .as("Monday's cut is on disk").exists();
+            // T-0247: the end of Monday is in the command log, and its marker in the event log is
+            // where Monday's events end.
+            Assertions.assertThat(eodCutCommands(commandLogPath)).as("EOD_CUT in the command log")
+                    .containsExactly(20260105L);
+            List<long[]> markers = eodCutMarkers(eventLogPath);
+            Assertions.assertThat(markers).as("one EOD_CUT marker in the event log").hasSize(1);
+            Assertions.assertThat(markers.get(0)[0]).isEqualTo(20260105L);
+            Assertions.assertThat(Long.parseLong(Files.readString(
+                    settlementDir.resolve("watermark_" + monday + "_0.txt")).trim()))
+                    .as("Monday's cut is its marker's position in the event log").isEqualTo(markers.get(0)[1]);
 
             client2 = startClient(ctx2, oePort2, ctx2.getBean(MediaDriver.class));
             trade(client2, "5", "RC_ALPHA", "RC_BETA");
@@ -640,7 +659,7 @@ class PersistenceRestartSystemTest {
         ConfigurableApplicationContext ctx3 = startContext(SharedPortAllocator.allocate(),
                 SharedPortAllocator.allocate(), commandLogPath, eventLogPath, snapshotPath, outputDir);
         try {
-            ctx3.getBean(EodController.class).runAdminCut(monday);
+            ctx3.getBean(EodController.class).settle(monday);
             Assertions.assertThat(Files.readAllLines(mondayFile)).as("the same file as before the restart")
                     .isEqualTo(mondayRows);
 
@@ -651,9 +670,40 @@ class PersistenceRestartSystemTest {
                     .as("what traded after Monday's cut").containsExactly(
                             "2026-01-06,4001,1,AAPL,5,0,5,5,1,2026-01-08",
                             "2026-01-06,4002,1,AAPL,0,5,-5,5,1,2026-01-08");
+            Assertions.assertThat(eodCutMarkers(eventLogPath)).extracting(m -> m[0])
+                    .as("one marker for each date").containsExactly(20260105L, 20260106L);
         } finally {
             ctx3.close();
         }
+    }
+
+    /// T-0247: the business dates of the `EOD_CUT` commands in the command log, in order.
+    private static List<Long> eodCutCommands(final String commandLogPath) {
+        List<Long> dates = new ArrayList<>();
+        try (SequencerLogReplayer replayer = new SequencerLogReplayer(commandLogPath, new SbeCodec())) {
+            replayer.replay(1L, (seqNo, command) -> {
+                if (command.commandType() == CommandType.EOD_CUT.wireValue()) {
+                    dates.add(command.price());
+                }
+            });
+        }
+        return dates;
+    }
+
+    /// T-0247: the `EOD_CUT` markers in the event log, in order: `{business date, index}`.
+    private static List<long[]> eodCutMarkers(final String eventLogPath) {
+        List<long[]> markers = new ArrayList<>();
+        try (ChronicleQueue queue = ChronicleQueue.singleBuilder(eventLogPath).rollCycle(LegacyRollCycles.DAILY)
+                .readOnly(true).build()) {
+            ChronicleEventLogTailer tailer = new ChronicleEventLogTailer(queue.createTailer());
+            MatchingEvent event;
+            while ((event = tailer.poll()) != null) {
+                if (event.eventType() == EventType.EOD_CUT.wireValue()) {
+                    markers.add(new long[] {event.fillPrice(), tailer.currentPosition()});
+                }
+            }
+        }
+        return markers;
     }
 
     /// T-0253 (Feature 029 Rules EOD-5, EOD-12, EOD-13, AC-EOD-19) — a venue with one instrument

@@ -201,8 +201,8 @@ class ContinuousTradingModeTest {
 
         assertThat(result.outcome()).isEqualTo(Outcome.COMPLETED);
         assertThat(transport.commands).extracting(MatchingCommand::commandType)
-                .as("the Day-order cancel, and no instrument moved to PRE_OPEN")
-                .containsExactly(CommandType.CANCEL_ALL_DAY.wireValue());
+                .as("the Day-order cancel, the day's end marked (T-0247), and no instrument moved to PRE_OPEN")
+                .containsExactly(CommandType.CANCEL_ALL_DAY.wireValue(), CommandType.EOD_CUT.wireValue());
     }
 
     @Test

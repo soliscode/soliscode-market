@@ -288,6 +288,15 @@ public final class ArtioOutboundEventPoller implements Runnable {
             handlePhaseChange(event);
             return;
         }
+        if (event.eventType() == EventType.EOD_CUT.wireValue()) {
+            // T-0247: the end of a business day. No order, no report: the execution listener (the
+            // settlement capture) is given it, to know where the day ends.
+            final Consumer<MatchingEvent> executions = executionListener;
+            if (executions != null && !routing.following()) {
+                executions.accept(event);
+            }
+            return;
+        }
 
         int sessionId = (int) (event.orderId() >>> 48);
         Session session = idToSessionMap.get(sessionId);
@@ -430,8 +439,9 @@ public final class ArtioOutboundEventPoller implements Runnable {
 
     /// T-0246: sets a listener given, on this poller's thread, every event of an order (fills,
     /// busts and corrections among them), before the event is reported to the order's session;
-    /// T-0271: also those of an order whose context the session layer no longer keeps. The event
-    /// is only valid during the call, and the listener must not block.
+    /// T-0271: also those of an order whose context the session layer no longer keeps; T-0247: and
+    /// each `EOD_CUT` marker. The event is only valid during the call, and the listener must not
+    /// block.
     ///
     /// @param listener the listener, or `null` for none
     public void setExecutionListener(final @Nullable Consumer<MatchingEvent> listener) {

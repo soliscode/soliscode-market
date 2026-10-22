@@ -1,6 +1,7 @@
 package com.soliscode.market.app.config;
 
 import java.nio.file.Path;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.util.HashMap;
 import java.util.Map;
@@ -16,12 +17,11 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Profile;
+import org.springframework.core.env.Environment;
 
 import com.soliscode.market.api.BustEvent;
 import com.soliscode.market.api.BustEventListener;
 import com.soliscode.market.api.EodEventSource;
-import com.soliscode.market.api.InjectionResult;
-import com.soliscode.market.api.SequencerInjectionPort;
 import com.soliscode.market.api.TradingCalendar;
 import com.soliscode.market.api.VenueClock;
 import com.soliscode.market.app.config.InstrumentsProperties.InstrumentConfig;
@@ -57,6 +57,8 @@ public class EodConfiguration {
 
     private static final Logger log = LoggerFactory.getLogger(EodConfiguration.class);
     private static final int SHARD = 0;
+    /// T-0247: how long the end-of-day run waits for its `EOD_CUT` marker to come back from matching.
+    private static final Duration CUT_TIMEOUT = Duration.ofSeconds(30);
 
     /// Creates EOD configuration.
     public EodConfiguration() {}
@@ -171,15 +173,6 @@ public class EodConfiguration {
         return newEventSource(settlementRecords, eodWatermark, tradingCalendar, tradingSessions, venueClock);
     }
 
-    /// In Topology A, the sequencer injection port delegates to the EmbeddedSequencer.
-    /// The embedded sequencer does not write a durable log, so EOD_CUT is a no-op in A.
-    ///
-    /// @return no-op sequencer injection port
-    @Bean
-    public SequencerInjectionPort sequencerInjectionPort() {
-        return frame -> new InjectionResult(0L, InjectionResult.STATUS_OK);
-    }
-
     /// Creates the EOD processor that drives settlement file generation.
     ///
     /// @param eodEventSource event source
@@ -235,29 +228,22 @@ public class EodConfiguration {
         return processor;
     }
 
-    /// Creates the EOD controller that triggers day-reset processing.
+    /// The settlement of a business date for the end-of-day run (T-0247): up to the date's
+    /// `EOD_CUT` marker, found among the settlement records ([SettlementCuts]). With the matching
+    /// cluster (`market.transport.matching-channel.type=CLUSTER`) each of its shards emits a marker.
     ///
-    /// @param sequencerInjectionPort sequencer injection port
     /// @param eodProcessor EOD processor
-    /// @param eodEventSource event source
-    /// @param eodResetScheduler EOD reset scheduler for next-day init callback
-    /// @param eod end-of-day properties
+    /// @param settlementRecords the settlement records
+    /// @param environment the matching channel's type and shards
     /// @return EOD controller
     @Bean
     public EodController eodController(
-            final SequencerInjectionPort sequencerInjectionPort,
             final EodProcessor eodProcessor,
-            final EodEventSource eodEventSource,
-            final EodResetScheduler eodResetScheduler,
-            final EodProperties eod) {
-        Path outputDir = resolveOutputDir(eod);
-        EodController.EodControllerConfig config = new EodController.EodControllerConfig(
-                EodController.EodControllerConfig.TriggerMode.SCHEDULED_CLOSE,
-                "17:00",    // default admin-cut time
-                0,          // shardId 0
-                outputDir);
-        return new EodController(sequencerInjectionPort, eodProcessor, eodEventSource, config,
-                eodResetScheduler::runEndOfDayReset);
+            final SettlementRecords settlementRecords,
+            final Environment environment) {
+        int shards = "CLUSTER".equalsIgnoreCase(environment.getProperty("market.transport.matching-channel.type", ""))
+                ? environment.getProperty("market.transport.matching-channel.cluster.shards", Integer.class, 1) : 1;
+        return new EodController(new SettlementCuts(settlementRecords, shards, CUT_TIMEOUT), eodProcessor);
     }
 
     /// Wires the post-settlement bust notification path: when `AdminCommandProcessor`

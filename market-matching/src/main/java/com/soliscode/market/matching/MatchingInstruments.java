@@ -9,6 +9,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.soliscode.market.api.CommandType;
+import com.soliscode.market.api.EventType;
 import com.soliscode.market.api.KillSwitchScope;
 import com.soliscode.market.api.MatchingCommand;
 import com.soliscode.market.api.TradingState;
@@ -67,6 +68,9 @@ public final class MatchingInstruments {
     /// T-0209: one fill-id allocator for every instrument (all on the matching thread).
     private final FillIdAllocator fillIds = new FillIdAllocator();
     private volatile long lastSequence;
+    /// T-0247: the `EOD_CUT` marker, reused (dispatch is single-threaded; routing copies it).
+    private final ClobMatchingEngine.MutableMatchingEventImpl eodCut =
+            new ClobMatchingEngine.MutableMatchingEventImpl();
     /// ADR 041: the clock every instrument reads (see [MatchingClock]).
     private MatchingClock clock = MatchingClock.system();
     /// ADR 041: the collar set through the command log, if any; applied to new instruments too.
@@ -268,6 +272,10 @@ public final class MatchingInstruments {
         fillIds.beginCommand(seqNo); // T-0209: this command's fills are numbered under its seqNo
         int commandType = command.commandType();
         int instrumentId = command.instrumentId();
+        if (commandType == CommandType.EOD_CUT.wireValue()) {
+            emitEodCut(seqNo, command);
+            return;
+        }
         if (commandType == CommandType.CANCEL_ALL_DAY.wireValue() && command.quantity() == ONE_INSTRUMENT) {
             // T-0238: the Day orders of one instrument, cancelled when that instrument closes.
             InstrumentProcessor only = processor(instrumentId);
@@ -345,7 +353,7 @@ public final class MatchingInstruments {
         if (commandType == CommandType.CANCEL_ALL_DAY.wireValue() && command.quantity() == ONE_INSTRUMENT) {
             return false;
         }
-        return isFanOut(commandType)
+        return isFanOut(commandType) || commandType == CommandType.EOD_CUT.wireValue()
                 || (commandType == CommandType.STATE_TRANSITION.wireValue() && command.instrumentId() == -1);
     }
 
@@ -536,6 +544,33 @@ public final class MatchingInstruments {
             case ACCOUNT -> command.accountId();
         };
         targets[0].emitKillSwitchAck(scope.wireValue(), targetId, blocked, seqNo);
+    }
+
+    /// T-0247 (Feature 029 Rule EOD-2): the end of a business day. One `EOD_CUT` event, after every
+    /// command before it, routed like an execution (the event log and the session stream) through
+    /// the first processor. Nothing in the book changes, so applying it again changes nothing; during
+    /// a replay of the command log it is not emitted again ([InstrumentProcessor#routeEvent]).
+    ///
+    /// @param seqNo the command's sequence number
+    /// @param command the `EOD_CUT`: `price` is the business date, `yyyymmdd`
+    private void emitEodCut(final long seqNo, final MatchingCommand command) {
+        InstrumentProcessor[] targets = active;
+        if (targets.length == 0) {
+            LOG.warn("EOD_CUT seqNo={} businessDate={}: no instrument on this shard; no marker", seqNo,
+                    command.price());
+            return;
+        }
+        InstrumentProcessor first = targets[0];
+        eodCut.reset();
+        eodCut.eventType(EventType.EOD_CUT.wireValue())
+                .orderId(0L)
+                .fillPrice(command.price())
+                .leavesQuantity(seqNo)
+                .eventSeqNo(seqNo)
+                .executionTimestampNs(first.matchingEngine.clock().nanos())
+                .clOrdId("");
+        first.routeEvent(eodCut);
+        LOG.info("EOD_CUT seqNo={} businessDate={}: marker emitted", seqNo, command.price());
     }
 
     private static boolean isFanOut(final int commandType) {

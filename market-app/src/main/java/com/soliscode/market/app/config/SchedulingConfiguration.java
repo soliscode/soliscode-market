@@ -44,8 +44,8 @@ public class SchedulingConfiguration {
         String outcome = "no end-of-day controller in this process";
         try {
             if (eodController != null) {
-                eodController.recoverOnStartup();
                 // The end-of-day run has its own triggers (EndOfDayRun, T-0238); this poll starts none.
+                // T-0247: nothing to recover here: the run finds its EOD_CUT marker itself.
                 outcome = "checked; the end-of-day run is triggered elsewhere (end-of-day/run)";
             }
         } catch (RuntimeException e) {

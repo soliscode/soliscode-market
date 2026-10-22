@@ -140,6 +140,13 @@ final class SettlementEventLog implements SettlementRecords, AutoCloseable {
                     }
                     position = index;
                     kind = eventKind;
+                    if (eventKind == CUT) {
+                        // T-0247: the end of a business day; no order.
+                        accountId = 0;
+                        instrumentId = 0;
+                        side = 0;
+                        return true;
+                    }
                     if (event.instrumentId() != 0) {
                         // T-0271: the execution carries its order's attribution.
                         accountId = event.accountId();
@@ -178,7 +185,7 @@ final class SettlementEventLog implements SettlementRecords, AutoCloseable {
 
         @Override
         public long fillId() {
-            return event.fillId();
+            return kind == CUT ? event.eventSeqNo() : event.fillId();
         }
 
         @Override

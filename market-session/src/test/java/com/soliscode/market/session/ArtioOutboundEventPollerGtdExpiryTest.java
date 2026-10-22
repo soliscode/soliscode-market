@@ -142,6 +142,22 @@ class ArtioOutboundEventPollerGtdExpiryTest {
         assertThat(reportedExecTypes).containsExactly(ExecType.FILL.wireValue());
     }
 
+    /// T-0247: an `EOD_CUT` marker carries no order. The execution listener (the settlement
+    /// capture) is given it, to know where the day ends, and nothing is reported.
+    @Test
+    void anEodCutMarker_goesToTheExecutionListenerOnly() {
+        List<Integer> seen = new ArrayList<>();
+        poller.setExecutionListener(event -> seen.add(event.eventType()));
+
+        MatchingEvent marker = mock(MatchingEvent.class);
+        when(marker.eventType()).thenReturn(EventType.EOD_CUT.wireValue());
+        when(marker.fillPrice()).thenReturn(20260105L);
+        poller.route(marker);
+
+        assertThat(seen).containsExactly(EventType.EOD_CUT.wireValue());
+        assertThat(reportedExecTypes).isEmpty();
+    }
+
     /// T-0242 (F-004 Rule TIF-2): the instrument's `PHASE_CHANGE` to `CLOSED` is what expires its
     /// orders due before the next open, here in the session layer.
     @Test

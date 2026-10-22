@@ -37,7 +37,7 @@ Until T-0238 nothing started end of day in a running venue: the run and the rese
 
 **One run per business date.** End of day is one operation, `EndOfDayRun`, for a business date `D`:
 
-1. cancel every resting Day order (`CANCEL_ALL_DAY`; GTC and later-dated GTD orders stay, Feature 004 Rules TIF-1 and TIF-2),
+1. cancel every resting Day order (`CANCEL_ALL_DAY`; GTC and later-dated GTD orders stay, Feature 004 Rules TIF-1 and TIF-2), then mark the end of `D` in the matching event stream (`EOD_CUT`, Rule EOD-2, T-0247),
 2. run the settlement cut for `D` (Rules EOD-2 to EOD-7), where settlement is configured (`market.eod.output-dir`),
 3. reset the daily volume counters (Rule EOD-8),
 4. move each instrument that is outside its trading hours to `PRE_OPEN`, for its next trading day (Rule EOD-16); `CLOSED → PRE_OPEN` is the only way out of `CLOSED`, and the next open goes on from there (Feature 016 Rule PH-1). A halted or suspended instrument stays so (T-0250, Feature 016 Rule PH-9): the move is marked as the schedule's,
@@ -63,7 +63,7 @@ A run for a date already completed, or for an earlier date, does nothing and ans
 **The settlement cut, as implemented (T-0246).** Step 2 of the run settles the business date `D` from the venue's fills, busts and corrections (Rules EOD-4 to EOD-6):
 
 - *Where they are read.* A matching event names an order and nothing else about it, so each fill, bust and correction is joined with the session layer's order context for its account, instrument and side. With persistence enabled the events are read from the matching event log, and the order contexts are restored from their own log, so settlement gives the same answer after a restart and counts the fills of a period in which the session layer was down. Without persistence they are the events the session layer receives, kept in memory for as long as the process runs. An order entered with no `Account` (tag 1), or one the venue does not know, is account `0`.
-- *Which events are `D`'s.* There is no `EOD_CUT` marker in the logs (below, #247). A date's events start after the cut of the date before it and end at its own cut: the last event the source holds when the run reads it. The cut is recorded (`watermark_<D>_<shard>.txt` in `market.eod.output-dir` with persistence, in memory without) before the settlement file is written. A run that is interrupted after that and started again reads the same events and writes the same file, whatever has traded since, and what traded since is the next date's.
+- *Which events are `D`'s (T-0247).* A date's events start after the cut of the date before it and end at its `EOD_CUT` marker (Rule EOD-2): the run waits for the marker to come back through the matching layer (at most 30 seconds; otherwise the run fails and can be started again) and reads up to it, while trading goes on and what it does after the marker is the next date's. The cut is recorded (`watermark_<D>_<shard>.txt` in `market.eod.output-dir` with persistence, in memory without) before the settlement file is written. A run that is interrupted after that and started again reads the same events and writes the same file, whatever has traded since. Before T-0247 there was no marker, and a date ended at the last event the source held when the run read it.
 - *Busts and corrections.* One for a fill of `D` is applied. One for a fill settled on an earlier date is not taken out of `D`'s positions (Rule EOD-9 covers it).
 - *The file.* `settlement_<D>_<shard>.csv` (Rule EOD-6; shard `0`): one row for each account and instrument with activity, ordered by account and instrument, with the instrument's symbol. A row's settlement date is the instrument's lag (`market.instruments[*].eod.settlement-lag-days`, default 2) in trading days of the venue's calendar after `D`. The rows are followed by the trailer of Rule EOD-6.
 - *A failure.* If the cut or the file cannot be written, the run fails and the date is not recorded as completed: it can be started again.
@@ -81,7 +81,6 @@ The continuous settlement scan of T-0246 (`continuous-settlement-<date>.csv`, ev
 **Not implemented, and how the venue differs from the rules below:**
 
 - *The administrative cut at a wall-clock time* (Rule EOD-1, `market.eod.trigger-mode=ADMIN_CUT`, `market.eod.admin-cut-time`, `market.eod.reset-time`). There is no timer for it. A venue that never closes sets `market.eod.trigger=MANUAL` and has an outside scheduler call the admin API. `market.eod.trigger-mode` is not read.
-- *The `EOD_CUT` marker* (Rules EOD-2, EOD-11, EOD-14). The injection port the settlement controller writes to is a no-op in every topology, so no `EOD_CUT` is in the command log, and the recovery rules that scan for it do not apply. Once per business date is guaranteed by the record of the last completed date, not by the marker.
 - *Steps 3 and 4 of the next-day open sequence* (Rule EOD-16): GTC re-validation and the stop list scan (#245).
 
 ### Rule EOD-2 — EOD_CUT Marker Injection
@@ -95,6 +94,13 @@ At the administrative cut time (or immediately upon `CLOSED` transition for sche
 | Cut timestamp | Nanosecond wall-clock time at which the marker was generated |
 
 The `EOD_CUT` marker is an ordered log entry that establishes the definitive cut position: all fill events at log positions before the marker belong to the closing business day; all events after the marker belong to the next business day. The sequencer is the sole writer of this marker, consistent with its role as sole writer of all commands. The matching layer treats the marker as an opaque pass-through and does not act on it.
+
+**As implemented (T-0247).** There is no separate injection port: the end-of-day run (Rule EOD-1a) sends `CANCEL_ALL_DAY`, then `EOD_CUT` (command type 9, the business date `yyyymmdd` in its `price`), through the same matching command path as every order, so both are numbered and written to the command log like any command.
+
+- *In the matching layer.* An `EOD_CUT` changes nothing in the book. It emits one event, `EventType.EOD_CUT` (7), through the first instrument's processor, to the event log and the session layer's event stream, after every event of the commands before it. The event's `fillPrice` is the business date, `eventSeqNo` and `leavesQuantity` the command's sequence number, `orderId` 0. During a replay of the command log at recovery it is not emitted again, like every event. A venue with no instrument emits none.
+- *Shards.* `EOD_CUT` is venue-wide: with the matching cluster's several shards (Topology D) each gets it and emits its own marker, and a date ends at the last shard's (a shard's fills between its own marker and the last shard's are then the date's; each fill is still in exactly one date).
+- *Readers.* Readers of orders skip it (`EventType.isExecutionReport`); the session layer gives it to the settlement capture only. Settlement reads it as the date's end (Rule EOD-1a, "Which events are `D`'s"); the cut position recorded for the date is the marker's position in the settlement event source, and the marker carries its command's sequence number.
+- The marker carries no cut timestamp; the matching layer's time of emission is in its `executionTimestampNs`.
 
 ### Rule EOD-3 — CancelAll(Day) at Administrative Cut
 
@@ -234,13 +240,15 @@ The EOD processor runs in a dedicated module (`market-eod`) that:
 - Depends only on `market-api` (domain types and event schemas) and the audit store interface; it does not depend on `market-session`, `market-matching`, `market-sequencer`, `market-transport`, or any framework annotations.
 - Reads from the event log (Topology B/C) via the standard log tailer interface, or from the audit store if the event log is not directly accessible.
 - Writes only to the settlement output directory and the correction record directory; it does not write to the sequencer log, the event log, or any matching-layer or session-layer data store.
-- Communicates its intent to inject `EOD_CUT` and `CancelAll(Day)` commands by calling the sequencer's command injection API, not by writing directly to the log.
+- Communicates its intent to inject `EOD_CUT` and `CancelAll(Day)` commands by calling the sequencer's command injection API, not by writing directly to the log. (As implemented, T-0247: the session layer's end-of-day run sends both through the matching command path; `market-eod` only finds the marker, through `EodCutLocator`.)
 
 ### Rule EOD-11 — EOD_CUT Marker Recovery
 
 The `EOD_CUT` marker is durable in the sequencer log. If the EOD processor crashes after the marker is injected but before the settlement file is written, it resumes from its durable watermark on restart and continues processing events from that position. The `EOD_CUT` marker is encountered again during replay; the processor recognizes the marker for the current business date and continues the settlement computation from the watermark without re-processing events before the watermark.
 
 Duplicate settlement file writes are prevented by the atomic rename: if the settlement file already exists at the target path, the EOD processor logs a WARN and does not overwrite it. Operators must manually remove the existing file if a re-run is required.
+
+**As implemented (T-0247).** Once per business date is the end-of-day run's ledger (Rule EOD-1a); a run that did not complete is started again by the next trigger or at start-up, and sends `CANCEL_ALL_DAY` and `EOD_CUT` again. The date's events end at its **first** marker after the previous date's cut: a marker sent again after a restart is ignored for that date, and the events between the two are the next date's. A date whose cut is already recorded is settled up to that cut, whatever markers came since. Tests: `EodCutSettlementTest`, `EodControllerTest`.
 
 ### Rule EOD-12 — Continuous Settlement Mode: T+N Processing
 
@@ -272,6 +280,11 @@ Two distinct crash sub-cases are handled at restart, both checked before accumul
 **Sub-case A — crash before `EOD_CUT` injection** (i.e., `CancelAll(Day)` was injected at sequence N but `EOD_CUT` at N+1 was not): detected by the EOD controller by scanning the command log for the `EOD_CUT` marker at the expected sequence position. If absent, the controller re-injects both `CancelAll(Day)` and `EOD_CUT` at new sequence numbers. The watermark is not consulted for this sub-case — no accumulation pass could have started without a confirmed `EOD_CUT` sequence number. The re-injection is idempotent: Day orders already cancelled by the prior `CancelAll(Day)` are no longer in the book; a second `CancelAll(Day)` applied to an empty Day order set is a no-op per Feature 009 Rule P-02.
 
 **Sub-case B — crash after `EOD_CUT` injection but before settlement file write**: detected by the EOD processor by finding the settlement file absent at the final path. The processor resumes from its durable watermark (if present) or replays from the start of the business day if the watermark is also absent.
+
+**As implemented (T-0247).** No scan of the command log is needed: the run is simply started again.
+
+- *Sub-case A* (stopped after the cancel, before the marker reached the event stream; or the `EOD_CUT` is in the command log but its marker never reached the event log): the run started again sends both again. The second `CANCEL_ALL_DAY` finds no Day order; the new marker ends the date, and the events up to it, including those made while the venue was down or after the restart, are the date's.
+- *Sub-case B* (stopped after the marker, before the cut was recorded): the run started again sends a second marker; the date still ends at its first. Stopped after the cut was recorded, before the file: the date is settled up to the recorded cut.
 
 The recovery check for CancelAll(Day) queries the command log (not the event log). The command log entry for CancelAll(Day) is a BulkCancelCommand with Scope=DAY. The matching engine's idempotency guard (P-02) prevents re-execution of this command if it is found in the command log during recovery.
 
@@ -380,9 +393,11 @@ The following Phase 6.2 system tests from the test-coverage plan are
   (post-snapshot bust/correction record file generation) which has not yet
   shipped.
 
-The Topology A `EodConfiguration` provides a no-op `EodEventSource` and a
-no-op `SequencerInjectionPort`, so even the parts of the pipeline that DO
-exist (`EodProcessor.run` accumulation loop) cannot consume real fills today.
+The Topology A `EodConfiguration` provided a no-op `EodEventSource` and a
+no-op `SequencerInjectionPort`, so even the parts of the pipeline that DID
+exist (`EodProcessor.run` accumulation loop) could not consume real fills. (Since T-0246
+the source is real, and T-0247 removed the injection port: the `EOD_CUT` goes through the
+command path.)
 When the topology-A in-process EOD event source and the day-order cancel
 fan-out land, the deferred tests should be added.
 
@@ -460,3 +475,4 @@ fan-out land, the deferred tests should be added.
 | 2026-10-16 | T-0250: Rule EOD-1a. An instrument held halted or suspended at its post-close end counts as closed for the schedule's trigger (its Day orders are cancelled, its day has ended) and stays halted; the run's move to `PRE_OPEN` leaves it halted, and so does the end-of-day reset. Before, a halted instrument never reported `CLOSED`, so the venue's end of day did not run by the schedule, and the reset lifted the halt. Unit: `EndOfDayRunTest`, `TradingSchedulerCalendarTest`, `ArtioOutboundEventPollerGtdExpiryTest`. System: `HaltAcrossTheScheduleSystemTest`. |
 | 2026-10-14 | T-0256: Rule EOD-1a, continuous trading. A continuous instrument has no trading day that ends: the schedule's and the start-up triggers wait on the daily instruments only, and a venue that is all continuous has an end of day by operator only, for the venue-zone calendar date by default. A run moves no continuous instrument. Unit: `ContinuousTradingModeTest`. System: `ContinuousTradingModeSystemTest`. |
 | 2026-10-13 | T-0252: the settlement file is named `settlement_{businessDate}_{shardId}.csv` and ends with the trailer of Rule EOD-6 (`TRAILER,RecordCount=N,ControlSum=S`); the continuous settlement file has the trailer too. Files under the earlier name `settlement-{businessDate}.csv` are ignored (user decision). Rule EOD-1a no longer lists the trailer and the name as differences. Unit: `CsvSettlementFormatTest`, `EodProcessorCutTest`; system: `SettlementSystemTest`, `EndOfDayTriggerSystemTest`, `PersistenceRestartSystemTest`. |
+| 2026-10-22 | T-0247 (user decision: keep the marker, through the command path). The end-of-day run sends `CANCEL_ALL_DAY` then `EOD_CUT` (business date in `price`) through the matching command path; the matching layer emits one `EventType.EOD_CUT` event per shard, not again on replay; settlement ends a date at its first marker after the previous cut (the last shard's, with several), waiting for it up to 30 s. Rule EOD-1a's "not implemented" note on the marker is removed; Rules EOD-2, EOD-11 and EOD-14 say how it is implemented and recovered. `SequencerInjectionPort`, `InjectionResult` and `EodController.recoverOnStartup` are removed. Unit: `EodCutMarkerTest`, `EodCutSettlementTest`, `EodControllerTest`, `EndOfDayRunTest`, `ArtioOutboundEventPollerGtdExpiryTest`. |

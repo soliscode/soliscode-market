@@ -16,6 +16,7 @@ import org.junit.jupiter.api.Test;
 import com.soliscode.market.admin.AdminCommandRouter;
 import com.soliscode.market.admin.SimpleAdminCommand;
 import com.soliscode.market.api.AdminCommandType;
+import com.soliscode.market.app.config.EndOfDayRun;
 import com.soliscode.market.eod.EodController;
 import com.soliscode.market.test.TopologyCRelaySystemTest;
 import com.soliscode.market.test.fix.ArtioFixTestClient;
@@ -72,7 +73,7 @@ class TopologyCEndOfDaySystemTest extends TopologyCRelaySystemTest {
 
         assertThat(eodController()).as("EodController bean must be wired by EodConfiguration").isNotNull();
 
-        eodController().runAdminCut(businessDate);
+        endOfDay(businessDate);
 
         assertThat(expectedFile)
                 .as("settlement file must be written to the output dir")
@@ -109,7 +110,7 @@ class TopologyCEndOfDaySystemTest extends TopologyCRelaySystemTest {
         assertThat(tradeReportId).as("fill must carry a TradeReportID (tag 571)").isNotEmpty();
         long fillId = Long.parseLong(tradeReportId);
 
-        eodController().runAdminCut(businessDate);
+        endOfDay(businessDate);
         assertThat(settlementFile).as("settlement file must exist before bust").exists();
 
         adminCommandRouter().route(
@@ -133,5 +134,12 @@ class TopologyCEndOfDaySystemTest extends TopologyCRelaySystemTest {
 
     private static String stringField(final FixView view, final int tag) {
         return view.isSetField(tag) ? view.getString(tag) : "";
+    }
+
+    /// T-0247: the end-of-day run for a date: the Day-order cancel, the `EOD_CUT` marker, then the
+    /// settlement up to it.
+    private static void endOfDay(final LocalDate businessDate) {
+        assertThat(primaryContext().getBean(EndOfDayRun.class).run(businessDate, "test-operator",
+                "end-of-day system test").outcome()).isEqualTo(EndOfDayRun.Outcome.COMPLETED);
     }
 }

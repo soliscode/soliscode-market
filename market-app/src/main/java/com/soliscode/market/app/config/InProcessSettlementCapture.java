@@ -60,7 +60,11 @@ final class InProcessSettlementCapture implements SettlementRecords, Consumer<Ma
         int accountId = event.accountId();
         int instrumentId = event.instrumentId();
         int side = event.side();
-        if (instrumentId == 0) {
+        long fillId = event.fillId();
+        if (kind == SettlementRecordReader.CUT) {
+            // T-0247: the end of a business day, kept in its place among the records.
+            fillId = event.eventSeqNo();
+        } else if (instrumentId == 0) {
             // T-0271: an execution that carries no attribution: its order's context.
             MutableOrderContext context = contexts.get(event.orderId());
             if (context == null) {
@@ -77,7 +81,7 @@ final class InProcessSettlementCapture implements SettlementRecords, Consumer<Ma
             int at = (count - base) * FIELDS;
             fields[at + KIND] = kind;
             fields[at + ORDER_ID] = event.orderId();
-            fields[at + FILL_ID] = event.fillId();
+            fields[at + FILL_ID] = fillId;
             fields[at + ACCOUNT] = accountId;
             fields[at + INSTRUMENT] = instrumentId;
             fields[at + SIDE] = side;
