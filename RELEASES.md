@@ -5,6 +5,35 @@ Renumbered on 2026-10-20 (T-0268): these releases were made as `1.0.N` and are n
 Each release is installed in the local Maven repository as `0.1.N` and tagged `v0.1.N`.
 See docs/tech-design/reference/build-and-test.md, "Releases".
 
+## 0.1.19 — 2026-10-22
+
+Commit `3918cd5b`. Full system suite: Tests run: 592, Failures: 0, Errors: 0, Skipped: 8.
+
+Install coordinates: `com.soliscode:<module>:0.1.19`; the venue's executable jar is
+`com.soliscode:market-app:0.1.19:jar:boot`.
+
+### Caller-visible changes
+
+- **Administrative cut: end of day for a market that never closes (T-0248, Feature 029 Rule EOD-1a).** `market.eod.trigger: ADMIN_CUT` with `market.eod.admin-cut-time: "HH:mm"` runs the end of day at that time on each trading day of the venue's calendar, in the venue's time zone (`market.trading-schedule.timezone`), while the instruments keep trading.
+  - The run cancels Day orders, settles the day and resets the daily volume counters.
+  - What trades after the cut belongs to the next trading day.
+  - A cut missed while the venue was down is run at start-up, once per business date.
+  - A venue with no end of day on record starts from the last cut that passed.
+  - **New keys:** `market.eod.admin-cut-time` (required with `ADMIN_CUT`; a missing value or one not in `HH:mm` form stops the venue at start-up, naming the key) and `market.eod.admin-cut-check-interval-ms` (default `60000`: the cut runs within that of its time). `market.eod.trigger` takes `ADMIN_CUT` besides `SCHEDULE` and `MANUAL`.
+  - **Retired:** `market.eod.trigger-mode` and `market.eod.reset-time`, which were never read. Setting either now stops the venue at start-up, naming it. Each end-of-day run resets the daily volume counters.
+- **The end of a business day is marked in the logs (T-0247, Feature 029 Rule EOD-2).** Each end-of-day run sends `CANCEL_ALL_DAY`, then an `EOD_CUT` command (business date `yyyymmdd` in `price`), through the normal command path.
+  - **Command log:** the `EOD_CUT` is written there like any command.
+  - **Event log and event streams:** the matching layer emits one event of the new type `EventType.EOD_CUT` (7): `fillPrice` is the business date, `eventSeqNo` the command's sequence number, `orderId` 0. A matching-cluster shard emits one each. Readers of the event log or the SBE event stream see the new type; readers of order events skip it.
+  - **Settlement:** a date ends exactly at its marker, while trading continues. Before, it ended wherever the run happened to read. The run waits up to 30 s for the marker; if it does not come, the run fails and can be started again.
+  - **Removed (internal API):** `SequencerInjectionPort`, `InjectionResult` and `EodController.runAdminCut`/`recoverOnStartup`. `EodController.settle(date)` replaces `runAdminCut`.
+- **Soak tests (T-0272).** Long-running tests are now their own category, `market-soak-tests`. They run a release's jar by version, weekly and before a public release. `scripts/release/release.sh --public` marks a release public once a full-length soak of it has passed. Nothing changes for callers of the venue.
+
+### Tasks
+
+- T-0248: the administrative cut, the venue's own end-of-day timer (squash of T-0248-eod-admin-cut)
+- T-0247: the EOD_CUT marker through the command path (squash of T-0247-eod-cut-marker)
+- T-0272: soak tests as a fourth test category (squash of T-0272-soak-test-category)
+
 ## 0.1.18 — 2026-10-22
 
 Commit `802d9c6c`. Full system suite: Tests run: 591, Failures: 0, Errors: 0, Skipped: 8.
