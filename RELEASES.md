@@ -5,6 +5,41 @@ Renumbered on 2026-10-20 (T-0268): these releases were made as `1.0.N` and are n
 Each release is installed in the local Maven repository as `0.1.N` and tagged `v0.1.N`.
 See docs/tech-design/reference/build-and-test.md, "Releases".
 
+## 0.1.17 — 2026-10-22
+
+Commit `843b6fc8`. Full system suite: Tests run: 590, Failures: 0, Errors: 0, Skipped: 8.
+
+Install coordinates: `com.soliscode:<module>:0.1.17`; the venue's executable jar is
+`com.soliscode:market-app:0.1.17:jar:boot`.
+
+### Caller-visible changes
+
+- **Memory bounded for continuous running (ADR 044, T-0271).** The venue's live heap levels off under a steady order flow instead of growing with every order since start. At about 1,000 orders a second, a 25-minute `HeapSoakIT` run levelled off at about 370 MB of live heap after 10 minutes, where it had grown about 34 MB a minute before. The 6.5-hour run follows this release, under T-0271.
+- **Closed orders and ClOrdIDs are kept for a retention.** A closed order's context is kept for 60 s, and its `ClOrdID` for 10 minutes.
+  - New keys: `market.session.closed-orders.context-retention` (default `60s`), `context-max` (`200000`), `clordid-retention` (`10m`) and `clordid-max` (`1000000`).
+  - Within the windows, a new order reusing a closed order's `ClOrdID` is refused as a duplicate, as before, and a cancel or replace of it is answered too late (`CxlRejReason=0`).
+  - **New:** after both windows, the `ClOrdID` may be reused, and a cancel or replace of it is answered unknown order (`CxlRejReason=1`).
+  - **New:** a bust or correction more than the context window after its order closed is not sent to the participant as an execution report. It still reaches settlement, the drop copy and positions.
+  - After a restart, only open orders' `ClOrdID`s are known.
+- **Bust window.** Busts and corrections apply to the last `market.matching.order-state-pool-size` fills of each shard (default 10,000). When the window is full, the oldest fill leaves it: a bust of it is refused, as for an unknown fill. Before, new fills were not bustable once the pool was used up.
+  - `FillEntryPool exhausted; fill N will not be bustable` is no longer logged for every fill. A single WARN, `Bust window full…`, is logged the first time, then a count every million fills.
+- **Settlement.** Fills, busts and corrections carry their order's instrument, account and side, so settlement no longer needs the order's context; results are unchanged.
+  - The SBE `MatchingEvent` is now schema version 5, block length 152, with new fields `instrumentId` (15), `accountId` (16) and `side` (17).
+  - Event-log entries end with the same three fields. Entries written before are still read.
+  - Without persistence, settlement records are freed once no end-of-day run reads them again. A venue that never runs end of day still keeps them (64 bytes a fill).
+- **Venue snapshot format version 2.** The bust index's fills carry their instrument and accounts. Version 1 snapshots are still read.
+- **Other bounds:**
+  - RFQ QuoteReqID mappings keep the last 100,000 RFQs.
+  - `QuoteWindowStrategy` gains a default method, `onRfqClosed(long)`.
+  - After a session takeover (ADR 043), orders the replaced process sent that were never resent are forgotten after 10 minutes, with a WARN naming how many.
+- **Not yet bounded:**
+  - the admin broadcast history, which grows with admin changes;
+  - the durable logs on disk (command, event and order-context logs, and the Artio archives).
+
+### Tasks
+
+- T-0271: bounded memory for continuous running (ADR 044)
+
 ## 0.1.16 — 2026-10-21
 
 Commit `265dedc2`. Full system suite: Tests run: 590, Failures: 0, Errors: 0, Skipped: 8.
