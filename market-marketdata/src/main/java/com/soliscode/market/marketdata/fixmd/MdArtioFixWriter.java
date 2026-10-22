@@ -115,6 +115,7 @@ public final class MdArtioFixWriter implements Runnable, FrameSlotWriter {
     /// Returns this writer's frame-slot pool.
     ///
     /// @return the slot pool
+    @Override
     public FrameSlotPool slotPool() { return slotPool; }
 
     /// Offers a populated slot to this writer's SPSC queue. Returns
@@ -125,6 +126,7 @@ public final class MdArtioFixWriter implements Runnable, FrameSlotWriter {
     ///
     /// @param slot the populated slot
     /// @return `true` if accepted; `false` on overflow
+    @Override
     public boolean offer(final FrameSlot slot) {
         if (frameQueue.offer(slot)) {
             final Thread t = worker;

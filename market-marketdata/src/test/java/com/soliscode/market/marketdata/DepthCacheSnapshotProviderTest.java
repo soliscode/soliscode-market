@@ -156,7 +156,14 @@ class DepthCacheSnapshotProviderTest {
         int writerFlips = 10_000;
 
         Thread writer = new Thread(() -> {
-            ready.countDown();
+            // T-0223: start together, and flip only once the reader is reading, so that the reads
+            // overlap the writes. Without this, a loaded machine can schedule the reader after the
+            // writer's 10,000 flips are done, and the reader never reads at all.
+            awaitStart(ready);
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (successfulReads.get() == 0 && System.nanoTime() < deadline) {
+                Thread.onSpinWait();
+            }
             boolean flip = false;
             for (int i = 0; i < writerFlips; i++) {
                 entry.updateFromBookChanged(flip ? patternA : patternB);
@@ -171,7 +178,7 @@ class DepthCacheSnapshotProviderTest {
         }, "test-writer");
 
         Thread reader = new Thread(() -> {
-            ready.countDown();
+            awaitStart(ready);
             while (!writerDone.get() && !tornObserved.get()) {
                 BookChanged snap = provider.bookChangedFor(1);
                 if (snap == null) {
@@ -205,6 +212,15 @@ class DepthCacheSnapshotProviderTest {
                 .as("reader should have made at least one successful seq-lock read "
                         + "(if 0, the writer is outpacing the reader past the retry cap)")
                 .isGreaterThan(0L);
+    }
+
+    private static void awaitStart(final CountDownLatch ready) {
+        ready.countDown();
+        try {
+            ready.await(5, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     /// Simulates a stuck writer (e.g., thread halted mid-update leaving
