@@ -5,6 +5,28 @@ Renumbered on 2026-10-20 (T-0268): these releases were made as `1.0.N` and are n
 Each release is installed in the local Maven repository as `0.1.N` and tagged `v0.1.N`.
 See docs/tech-design/reference/build-and-test.md, "Releases".
 
+## 0.1.18 — 2026-10-22
+
+Commit `802d9c6c`. Full system suite: Tests run: 591, Failures: 0, Errors: 0, Skipped: 8.
+
+Install coordinates: `com.soliscode:<module>:0.1.18`; the venue's executable jar is
+`com.soliscode:market-app:0.1.18:jar:boot`.
+
+### Caller-visible changes
+
+- **Port 0 (T-0270).** `market.order-entry.port`, `market.market-data.port`, `market.drop-copy.port` and `server.port` may each be given as `0`. The venue binds a free port and reports the ports it bound.
+  - **Readiness file and `VENUE_READY` line:** they give the ports actually bound, not the configured values.
+    - New lines: `drop-copy-port` (where drop copy is enabled) and `http-port` (where the venue has an HTTP server).
+    - Read the file by key: lines may be added.
+  - **Changed:** an explicit `market.order-entry.port: 0` or `market.drop-copy.port: 0` no longer means the default (9876, 9879). The default applies only when the key is absent.
+  - **Refused at start-up, naming the key:** `market.order-entry.port=0` on a cold-spare session process (Topology D), and `market.market-data.port=0` on a market-data process of a scaled-out layer (`market.market-data.slots.process`). Both bind only after the process is ready, so they could not report the port.
+  - See `docs/tech-design/reference/standalone-venue.md`, "Ports".
+
+### Tasks
+
+- T-0270: port 0 for the venue's port keys; the readiness file reports the ports bound
+- T-0223: @Override on MdArtioFixWriter.slotPool and offer
+
 ## 0.1.17 — 2026-10-22
 
 Commit `843b6fc8`. Full system suite: Tests run: 590, Failures: 0, Errors: 0, Skipped: 8.
