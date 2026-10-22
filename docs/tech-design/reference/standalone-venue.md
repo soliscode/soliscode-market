@@ -67,7 +67,7 @@ market:
 ```
 
 1. **The feature catalog.** A venue enables no order type, time in force or market-data feature unless its catalog lists it, and refuses every order ("Feature ORDER_TYPES.LIMIT is not enabled"). The jar ships `application-features-full.yml`, which enables everything implemented; or list `market.features.*` yourself (Feature 034).
-2. **Ports.** The order-entry and market-data FIX acceptors.
+2. **Ports.** The order-entry and market-data FIX acceptors. Give a port as `0` and the venue binds a free one and reports it when it is ready (T-0270; "Ports" below).
 3. **Readiness** (below). Optional; without it the venue only logs `VENUE_READY`.
 4. **Risk limits.** The venue refuses to start if `max-net-long-position`, `max-daily-qty` or `max-order-notional` is not positive ("typed key 'risk.max-net-long-position' failed baseline validation"); set them, and the others, high when a scenario does not test them. See Feature 004, "The Limits a Participant Meets".
 5. **Trading hours.** The venue trades only inside its schedule (default: open 09:30 with its opening auction, close 16:00 with its closing auction, post-close until 16:30, in this zone, on the trading days of the venue's calendar), and a venue started outside it comes up closed (T-0242). `market.trading-scheduler.publish-market-open-on-start: true` opens the market-wide gate at start instead of at the first scheduled open. For a venue that trades around the clock, set `market.trading-schedule.mode: CONTINUOUS` (or `schedule-mode: CONTINUOUS` on one instrument). The market is then open and the instruments are `CONTINUOUS` from start whatever the time, with no auction, no close and no end of day unless an operator runs one (`POST /admin/end-of-day`), and good-till-date orders expire at their own time (Feature 016 Rule PH-15, T-0256).
@@ -77,14 +77,31 @@ market:
 
 **Settings in the system tests' profiles that a caller does not want:** `market.testing.reset-enabled` (lets a test wipe the venue), `market.clock.*` and the `VenueTestClock` JVM properties (a fixed test clock), `market.artio.external-driver` / `aeron-directory` (a media driver shared with the test), `market.artio.market-data.sole-library: false` (lets in-JVM test clients use the venue's market-data engine), and the low limits and small pools some profiles set on purpose.
 
-**Keys a generator may rely on:** `market.instruments[]`, `market.firms[].sessions[]`, `market.sessions.acceptor-comp-id`, `market.sessions.list[]` (market-data sessions), `market.order-entry.port`, `market.market-data.port`, `market.readiness-file`, `market.work-dir`, the limits under `market.pre-trade.*` and `market.risk.*`, `market.trading-schedule.*`, `market.features.*`. A change to any of them, or to what a venue does with them, is listed under "Caller-visible changes" in `RELEASES.md` for the release that makes it.
+**Keys a generator may rely on:** `market.instruments[]`, `market.firms[].sessions[]`, `market.sessions.acceptor-comp-id`, `market.sessions.list[]` (market-data sessions), `market.order-entry.port`, `market.market-data.port`, `market.drop-copy.*`, `server.port`, `market.readiness-file`, `market.work-dir`, the limits under `market.pre-trade.*` and `market.risk.*`, `market.trading-schedule.*`, `market.features.*`. A change to any of them, or to what a venue does with them, is listed under "Caller-visible changes" in `RELEASES.md` for the release that makes it.
+
+## Ports
+
+Four keys set the ports a venue listens on:
+
+| Key | What listens | Default |
+|---|---|---|
+| `market.order-entry.port` | the order-entry FIX acceptor | 9876 |
+| `market.market-data.port` | the market-data FIX acceptor | 9877 |
+| `market.drop-copy.port` | the drop-copy FIX acceptor, where `market.drop-copy.enabled: true` | 9879 |
+| `server.port` | the HTTP server (admin REST API, health) | 8080 |
+
+**Port 0 (T-0270).** Give any of them as `0` and the venue binds a free port the operating system chooses, then reports the ports it bound in the readiness file and the `VENUE_READY` line (below). Choosing a port in the caller, releasing it and passing it in leaves a moment in which another process can take it; port 0 does not. A caller that starts several venues on one machine should use it.
+
+`0` is refused at start-up, naming the key, where the process binds the port only after it reports itself ready, and so could not report the port: `market.order-entry.port` on a cold-spare session process (Topology D, which binds when it takes over), and `market.market-data.port` on a market-data process of a scaled-out layer (which binds while it holds a slot). The venue exits with `market.order-entry.port=0 is not supported here: …`. Neither applies to a single-process venue.
+
+**A port another socket holds on `127.0.0.1`.** The acceptors bind `0.0.0.0` (`market.artio.engine.acceptor-bind-host`) with `SO_REUSEADDR`. On macOS, a socket another process has bound to `127.0.0.1` on the same port (bound, not listening) does not stop the bind, and connections to `127.0.0.1` then reach that socket instead of the venue (`localhost` over IPv6 still reaches it). Port 0 avoids this: the port the system chooses is free on every address.
 
 ## Ready
 
 The venue is ready when it can take logons and serve them: the application has started (including its start-up end-of-day catch-up), every Artio library is connected to its engine, and the order-entry acceptor has finished recovery. Then it logs
 
 ```
-VENUE_READY: order-entry-port=9880, market-data-port=9881 (readiness file /path/to/run/market.ready)
+VENUE_READY: order-entry-port=9880, market-data-port=9881, http-port=8080 (readiness file /path/to/run/market.ready)
 ```
 
 and writes the readiness file, atomically:
@@ -94,8 +111,11 @@ ready=true
 pid=12345
 order-entry-port=9880
 market-data-port=9881
+http-port=8080
 since=2026-10-14T19:29:46.389Z
 ```
+
+The ports are those the venue bound: for a port given as `0`, the one it chose. `drop-copy-port` follows `market-data-port` where drop copy is enabled, and `http-port` is there when the venue has an HTTP server. Read the lines by key, not by position: later releases may add some.
 
 The file is deleted when the venue begins to stop, and at start-up if an earlier run left it, so its presence means a venue that takes logons. If the conditions do not hold within `market.readiness-timeout-seconds` (default 60), the venue logs `VENUE_NOT_READY` and writes no file. A port that accepts connections is not a readiness signal: the acceptors bind before recovery is complete.
 

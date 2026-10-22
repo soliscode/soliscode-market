@@ -4,6 +4,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.LockSupport;
+import java.util.function.IntConsumer;
 
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -17,6 +18,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Profile;
+import org.springframework.core.env.Environment;
 
 import com.soliscode.market.session.ArtioMarketAcceptor;
 import com.soliscode.market.session.OrderEntryAuthenticationStrategy;
@@ -88,6 +90,9 @@ public class SessionArtioLibraryConfiguration {
     /// @param tempArtifacts registry for on-close cleanup of engine temp files (T-0155)
     /// @param guard stops the process in an orderly way if this Aeron client terminates (T-0225)
     /// @param replicationArchive the session replication's archive (T-0269), where the process has one
+    /// @param boundPorts where the acceptor's port is reported once bound (T-0270)
+    /// @param sessionMode `ACTIVE` (the default) or `COLD_SPARE`
+    /// @param environment whether `market.order-entry.port` is given (T-0270: `0` binds a free port)
     /// @return launched FixEngine
     @Bean(destroyMethod = "")
     public FixEngine artioOeEngine(final ArtioProperties properties,
@@ -96,7 +101,10 @@ public class SessionArtioLibraryConfiguration {
                                     final @Autowired(required = false) MediaDriver mediaDriver,
                                     final ArtioTempArtifacts tempArtifacts,
                                     final AeronClientTerminationGuard guard,
-                                    final ObjectProvider<SessionReplicationArchive> replicationArchive) {
+                                    final ObjectProvider<SessionReplicationArchive> replicationArchive,
+                                    final BoundPorts boundPorts,
+                                    final @Value("${market.session.mode:ACTIVE}") String sessionMode,
+                                    final Environment environment) {
         // Bind the OE engine to the embedded driver's aeronDirectory when present
         // (shared with the MD engine — multiple FixEngines may share a single Media
         // Driver per the F-038 setup pattern). Falls back to the configured value
@@ -108,13 +116,16 @@ public class SessionArtioLibraryConfiguration {
         // property (the test infrastructure sets it via SharedPortAllocator), not
         // from `market.artio.session.order-entry-port`. Mirrors the MD engine pattern
         // in ArtioInfrastructureConfiguration which reads `market.market-data.port`.
-        final int oePort = orderEntry.port() > 0
+        // T-0270: a port given as 0 binds a free port; only an absent key falls back.
+        final int oePort = environment.containsProperty(BoundPorts.ORDER_ENTRY) || orderEntry.port() > 0
                 ? orderEntry.port()
                 : properties.session().orderEntryPort();
+        BoundPorts.requireReportable(BoundPorts.ORDER_ENTRY, oePort, !"COLD_SPARE".equalsIgnoreCase(sessionMode),
+                "a cold-spare session process binds its order-entry acceptor only when it takes over");
         return launchEngine("oe", properties.engine().acceptorBindHost(),
                 oePort, aeronDir, authStrategy,
                 OE_INBOUND_STREAM_ID, OE_OUTBOUND_STREAM_ID, tempArtifacts, guard,
-                replicationArchive.getIfAvailable());
+                replicationArchive.getIfAvailable(), boundPorts.listener(BoundPorts.ORDER_ENTRY));
     }
 
     // -------------------------------------------------------------------
@@ -132,6 +143,8 @@ public class SessionArtioLibraryConfiguration {
     /// @param mediaDriver embedded driver bean, or null when external
     /// @param tempArtifacts registry for on-close cleanup of engine temp files (T-0155)
     /// @param guard stops the process in an orderly way if this Aeron client terminates (T-0225)
+    /// @param boundPorts where the acceptor's port is reported once bound (T-0270)
+    /// @param environment whether `market.drop-copy.port` is given (T-0270: `0` binds a free port)
     /// @return launched FixEngine
     @Bean(name = "artioDcEngine", destroyMethod = "")
     @ConditionalOnProperty(
@@ -141,16 +154,19 @@ public class SessionArtioLibraryConfiguration {
                                     final OrderEntryAuthenticationStrategy authStrategy,
                                     final @Autowired(required = false) MediaDriver mediaDriver,
                                     final ArtioTempArtifacts tempArtifacts,
-                                    final AeronClientTerminationGuard guard) {
+                                    final AeronClientTerminationGuard guard,
+                                    final BoundPorts boundPorts,
+                                    final Environment environment) {
         final String aeronDir = mediaDriver != null
                 ? mediaDriver.aeronDirectoryName()
                 : properties.aeronDirectory();
-        final int dcPort = dropCopy.port() > 0
+        final int dcPort = environment.containsProperty(BoundPorts.DROP_COPY) || dropCopy.port() > 0
                 ? dropCopy.port()
                 : properties.session().dropCopyPort();
         return launchEngine("dc", properties.engine().acceptorBindHost(),
                 dcPort, aeronDir, authStrategy,
-                DC_INBOUND_STREAM_ID, DC_OUTBOUND_STREAM_ID, tempArtifacts, guard, null);
+                DC_INBOUND_STREAM_ID, DC_OUTBOUND_STREAM_ID, tempArtifacts, guard, null,
+                boundPorts.listener(BoundPorts.DROP_COPY));
     }
 
     /// DC `FixLibrary` connected to the DC engine over `aeron:ipc`. Sessions
@@ -386,7 +402,8 @@ public class SessionArtioLibraryConfiguration {
                                           final int inboundStreamId, final int outboundStreamId,
                                           final ArtioTempArtifacts tempArtifacts,
                                           final AeronClientTerminationGuard guard,
-                                          final @Nullable SessionReplicationArchive replication) {
+                                          final @Nullable SessionReplicationArchive replication,
+                                          final IntConsumer onBound) {
         final Path logDir = tempArtifacts.newPath("artio-session-" + roleTag);
         logDir.toFile().mkdirs();
         // T-0129 slice 4c2c — per-engine monitoring file. Multiple Artio
@@ -412,6 +429,8 @@ public class SessionArtioLibraryConfiguration {
                 .inboundLibraryStream(inboundStreamId)
                 .outboundLibraryStream(outboundStreamId);
         bindLater(cfg, bindHost, port);
+        // T-0270: the port bound (a free one, for 0) is reported for the readiness file.
+        cfg.channelSupplierFactory(c -> new PortReportingChannelSupplier(c, onBound));
 
         if (!aeronDirectory.isBlank()) {
             cfg.aeronContext().aeronDirectoryName(aeronDirectory);

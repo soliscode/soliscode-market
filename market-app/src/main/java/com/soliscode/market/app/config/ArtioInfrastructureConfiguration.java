@@ -39,7 +39,7 @@ import uk.co.real_logic.artio.validation.MessageValidationStrategy;
 /// toolchain boots end-to-end via the `ArtioInfrastructureSmokeTest`; production
 /// FIX functionality lands in later tasks.
 @Configuration
-@Import(AeronClientGuardConfiguration.class)
+@Import({AeronClientGuardConfiguration.class, BoundPortsConfiguration.class})
 @EnableConfigurationProperties(ArtioProperties.class)
 @ConditionalOnProperty(name = "market.artio.enabled", havingValue = "true")
 public class ArtioInfrastructureConfiguration {
@@ -145,6 +145,7 @@ public class ArtioInfrastructureConfiguration {
     /// @param slotProcess T-0266: `market.market-data.slots.process`, set in a market-data process of
     ///        a scaled-out layer, whose acceptor is bound only while it holds a slot
     ///        ([MarketDataSlotControl]); blank otherwise
+    /// @param boundPorts where the acceptor's port is reported once bound (T-0270)
     /// @return the running FixEngine
     @Bean(destroyMethod = "")
     public FixEngine artioFixEngine(
@@ -156,7 +157,8 @@ public class ArtioInfrastructureConfiguration {
             final ObjectProvider<MdFixtLogonCustomisationStrategy> mdFixtLogonCustomisation,
             final AeronClientTerminationGuard guard,
             final @Value("${market.artio.market-data.sole-library:true}") boolean soleLibrary,
-            final @Value("${market.market-data.slots.process:}") String slotProcess) {
+            final @Value("${market.market-data.slots.process:}") String slotProcess,
+            final BoundPorts boundPorts) {
         // Force the driver bean to materialise (when present) before we
         // launch the engine, so the Aeron IPC directory is ready.
         final MediaDriver driver = mediaDriver.getIfAvailable();
@@ -256,6 +258,11 @@ public class ArtioInfrastructureConfiguration {
         // empirical finding logged with T-0121.
         if (properties.marketData().enabled()) {
             final int mdPort = marketDataProperties.port();
+            BoundPorts.requireReportable(BoundPorts.MARKET_DATA, mdPort, slotProcess.isBlank(),
+                    "a market-data process of a scaled-out layer binds its acceptor only while it holds a slot");
+            // T-0270: the port bound (a free one, for 0) is reported for the readiness file.
+            cfg.channelSupplierFactory(c -> new PortReportingChannelSupplier(c, boundPorts.listener(
+                    BoundPorts.MARKET_DATA)));
             if (slotProcess.isBlank()) {
                 cfg.bindTo(properties.engine().acceptorBindHost(), mdPort);
                 LOG.info("Artio FixEngine binding to MD port: {}:{}",

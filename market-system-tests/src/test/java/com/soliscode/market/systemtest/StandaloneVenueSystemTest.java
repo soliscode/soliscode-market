@@ -1,11 +1,15 @@
 package com.soliscode.market.systemtest;
 
 import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.net.Socket;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.LockSupport;
@@ -96,23 +100,7 @@ class StandaloneVenueSystemTest {
         int oePort = SharedPortAllocator.allocate();
         orderEntryPort = oePort;
         int mdPort = SharedPortAllocator.allocate();
-        driver = MediaDriver.launchEmbedded(new MediaDriver.Context()
-                .aeronDirectoryName(Path.of("/tmp", "aeron-standalone-" + UUID.randomUUID()).toString())
-                .threadingMode(ThreadingMode.SHARED)
-                .dirDeleteOnStart(true)
-                .dirDeleteOnShutdown(true));
-        Path config = Files.writeString(dir.resolve("venue.yml"),
-                configuration(oePort, mdPort, ready, driver.aeronDirectoryName()));
-
-        List<String> command = new ArrayList<>();
-        command.add(Path.of(System.getProperty("java.home"), "bin", "java").toString());
-        command.addAll(JVM_FLAGS);
-        command.addAll(VenueTestClock.jvmArgs());
-        command.add("-jar");
-        command.add(BootJars.in(Path.of("..", "market-app", "target"), "market-app").toString());
-        command.add("--spring.config.additional-location=file:" + config);
-        venue = new ProcessBuilder(command).redirectErrorStream(true)
-                .redirectOutput(ProcessBuilder.Redirect.appendTo(log.toFile())).start();
+        launch(dir, log, configuration(oePort, mdPort, ready, aeronDirectory(), ""));
 
         // Ready: the readiness file appears, with the ports.
         awaitFile(ready, log);
@@ -154,6 +142,86 @@ class StandaloneVenueSystemTest {
         assertThat(Duration.ofNanos(System.nanoTime() - stopping)).isLessThan(STOP_BOUND);
     }
 
+    /// T-0270 — every port key given as 0: the venue binds free ports and its readiness file and
+    /// `VENUE_READY` line give them; a client reads them back and connects.
+    @Test
+    void startedWithEveryPortAtZero_itBindsFreePorts_andReportsThem() throws Exception {
+        Path dir = Files.createTempDirectory("standalone-venue-zero-");
+        Path ready = dir.resolve("market.ready");
+        Path log = dir.resolve("venue.log");
+        launch(dir, log, configuration(0, 0, ready, aeronDirectory(), """
+                  drop-copy:
+                    enabled: true
+                    port: 0
+                    store-path: %s
+                server:
+                  port: 0
+                """.formatted(dir.resolve("drop-copy"))));
+
+        awaitFile(ready, log);
+        Map<String, String> file = readiness(ready);
+        int oePort = Integer.parseInt(file.get("order-entry-port"));
+        int mdPort = Integer.parseInt(file.get("market-data-port"));
+        int dcPort = Integer.parseInt(file.get("drop-copy-port"));
+        int httpPort = Integer.parseInt(file.get("http-port"));
+        assertThat(List.of(oePort, mdPort, dcPort, httpPort)).as("the ports bound, as the file gives them: %s", file)
+                .allMatch(port -> port > 0).doesNotHaveDuplicates();
+        assertThat(Files.readString(log)).contains("VENUE_READY: order-entry-port=" + oePort + ", market-data-port="
+                + mdPort + ", drop-copy-port=" + dcPort + ", http-port=" + httpPort);
+
+        // Each port takes connections on 127.0.0.1.
+        for (int port : List.of(dcPort, httpPort)) {
+            try (Socket socket = new Socket()) {
+                socket.connect(new InetSocketAddress("127.0.0.1", port), 5_000);
+            }
+        }
+        marketData = new ArtioMarketDataTestClient("localhost", mdPort, "SAMD1", ACCEPTOR,
+                ArtioFixTestClient.DEFAULT_HEARTBEAT_INTERVAL_SECONDS, driver.aeronDirectoryName());
+        marketData.libraryStreamIds(OE_INBOUND_STREAM_ID, OE_OUTBOUND_STREAM_ID);
+        marketData.setMaxStartAttempts(1);
+        marketData.start();
+        marketData.subscribe("AAPL");
+        assertThat(marketData.awaitSnapshot("AAPL", TIMEOUT).getString(FixTags.SYMBOL)).isEqualTo("AAPL");
+        orderEntryPort = oePort;
+        ArtioFixTestClient buyer = orderEntry("SACLIENT1");
+        String buyId = id();
+        buyer.send(order(buyId, '1'), buyId);
+        assertThat(buyer.awaitExecReport(buyId, TIMEOUT).getChar(FixTags.EXEC_TYPE)).isEqualTo('0');
+    }
+
+    private String aeronDirectory() {
+        driver = MediaDriver.launchEmbedded(new MediaDriver.Context()
+                .aeronDirectoryName(Path.of("/tmp", "aeron-standalone-" + UUID.randomUUID()).toString())
+                .threadingMode(ThreadingMode.SHARED)
+                .dirDeleteOnStart(true)
+                .dirDeleteOnShutdown(true));
+        return driver.aeronDirectoryName();
+    }
+
+    private void launch(final Path dir, final Path log, final String configuration) throws IOException {
+        Path config = Files.writeString(dir.resolve("venue.yml"), configuration);
+        List<String> command = new ArrayList<>();
+        command.add(Path.of(System.getProperty("java.home"), "bin", "java").toString());
+        command.addAll(JVM_FLAGS);
+        command.addAll(VenueTestClock.jvmArgs());
+        command.add("-jar");
+        command.add(BootJars.in(Path.of("..", "market-app", "target"), "market-app").toString());
+        command.add("--spring.config.additional-location=file:" + config);
+        venue = new ProcessBuilder(command).redirectErrorStream(true)
+                .redirectOutput(ProcessBuilder.Redirect.appendTo(log.toFile())).start();
+    }
+
+    private static Map<String, String> readiness(final Path file) throws IOException {
+        Map<String, String> values = new HashMap<>();
+        for (String line : Files.readAllLines(file)) {
+            int eq = line.indexOf('=');
+            if (eq > 0) {
+                values.put(line.substring(0, eq), line.substring(eq + 1));
+            }
+        }
+        return values;
+    }
+
     private ArtioFixTestClient orderEntry(final String compId) {
         ArtioFixTestClient client = new ArtioFixTestClient("localhost", orderEntryPort, compId, ACCEPTOR,
                 ArtioFixTestClient.DEFAULT_HEARTBEAT_INTERVAL_SECONDS, driver.aeronDirectoryName());
@@ -169,7 +237,8 @@ class StandaloneVenueSystemTest {
         return client;
     }
 
-    private static String configuration(final int oePort, final int mdPort, final Path ready, final String aeronDir) {
+    private static String configuration(final int oePort, final int mdPort, final Path ready, final String aeronDir,
+            final String extra) {
         return """
                 spring:
                   config:
@@ -227,7 +296,7 @@ class StandaloneVenueSystemTest {
                         heartbeat-interval: 30
                         cancel-on-disconnect: false
                         session-type: MARKET_DATA
-                """.formatted(oePort, mdPort, ready, aeronDir);
+                """.formatted(oePort, mdPort, ready, aeronDir) + extra;
     }
 
     private static void awaitFile(final Path file, final Path log) throws IOException {

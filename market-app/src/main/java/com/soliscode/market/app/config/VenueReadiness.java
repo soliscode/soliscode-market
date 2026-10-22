@@ -11,6 +11,7 @@ import java.time.Instant;
 import java.util.Collection;
 import java.util.concurrent.locks.LockSupport;
 import java.util.function.BooleanSupplier;
+import java.util.function.Supplier;
 
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -24,7 +25,8 @@ import com.soliscode.market.api.RealTime;
 /// Once the application has started, every Artio library has connected to its engine and the
 /// order-entry acceptor has finished recovery, it logs `VENUE_READY` and, where
 /// `market.readiness-file` is set, writes that file (atomically). The file says
-/// `ready=true` with the process id and the order-entry and market-data ports. It is deleted
+/// `ready=true` with the process id and the ports bound (T-0270: those the venue chose, for a
+/// port given as `0`). It is deleted
 /// when the venue begins to stop, and at start-up if a previous run left it behind, so its
 /// presence always means a venue that takes logons.
 ///
@@ -38,7 +40,7 @@ public final class VenueReadiness {
     private final @Nullable Path file;
     private final Collection<BooleanSupplier> conditions;
     private final Duration timeout;
-    private final String description;
+    private final Supplier<String> description;
     private volatile boolean ready;
 
     /// Creates the readiness signal and removes a file a previous run left behind.
@@ -50,6 +52,19 @@ public final class VenueReadiness {
     /// @param descriptionArg the ports, written into the file and the log line
     public VenueReadiness(final @Nullable Path fileArg, final Collection<BooleanSupplier> conditionsArg,
             final Duration timeoutArg, final String descriptionArg) {
+        this(fileArg, conditionsArg, timeoutArg, () -> descriptionArg);
+    }
+
+    /// Creates the readiness signal and removes a file a previous run left behind.
+    ///
+    /// @param fileArg where to write the readiness file, or `null` for the log line only
+    /// @param conditionsArg what must hold before the venue is ready (libraries connected,
+    ///        recovery complete)
+    /// @param timeoutArg how long to wait for them before reporting that the venue is not ready
+    /// @param descriptionArg the ports, as `key=value` pairs separated by `", "`; T-0270: asked
+    ///        for once the conditions hold, when the acceptors have bound
+    public VenueReadiness(final @Nullable Path fileArg, final Collection<BooleanSupplier> conditionsArg,
+            final Duration timeoutArg, final Supplier<String> descriptionArg) {
         this.file = fileArg;
         this.conditions = conditionsArg;
         this.timeout = timeoutArg;
@@ -70,12 +85,13 @@ public final class VenueReadiness {
             }
             LockSupport.parkNanos(POLL.toNanos());
         }
+        String ports = description.get();
         Path target = file;
         if (target != null) {
-            write(target);
+            write(target, ports);
         }
         ready = true;
-        log.info("VENUE_READY: {}{}", description, target != null ? " (readiness file " + target + ")" : "");
+        log.info("VENUE_READY: {}{}", ports, target != null ? " (readiness file " + target + ")" : "");
         return true;
     }
 
@@ -101,8 +117,8 @@ public final class VenueReadiness {
         return true;
     }
 
-    private void write(final Path target) {
-        String content = "ready=true\npid=" + ProcessHandle.current().pid() + "\n" + description.replace(", ", "\n")
+    private void write(final Path target, final String ports) {
+        String content = "ready=true\npid=" + ProcessHandle.current().pid() + "\n" + ports.replace(", ", "\n")
                 + "\nsince=" + Instant.ofEpochMilli(RealTime.millis()) + "\n";
         try {
             Path parent = target.toAbsolutePath().getParent();
