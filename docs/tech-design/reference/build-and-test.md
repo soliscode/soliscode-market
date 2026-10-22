@@ -184,6 +184,50 @@ scripts/release/release.sh --caller-visible /path/to/notes.md --push
 
 Tests that start a boot jar find it in the module's `target/` by pattern (`BootJars`), so they work with either version.
 
+**Public releases (T-0272).** `release.sh --public` makes a release that a soak run vouches for. It refuses unless a full-length soak run (below) passed on a release whose commit is `HEAD` or at most `--soak-max-commits` (default 10) commits before it. The release is numbered `0.1.N` like any other; its `RELEASES.md` entry says it is public and names the soak run and its results. Every release commit also carries the soak log as it stands (`soak-log.sh`).
+
+### Soak tests (T-0272)
+
+Four kinds of test, by what they answer and when they run:
+
+| Kind | Answers | Length | Runs | Gates |
+|---|---|---|---|---|
+| Unit (each module) | does this class work? | seconds | every edit | every commit |
+| System (`market-system-tests`) | does the venue behave, end to end? | about 10 minutes | every merge | every release (`system-suite.sh`) |
+| Perf (`market-perf-tests`) | how fast, against the targets? | minutes | on demand | nothing |
+| Soak (`market-soak-tests`) | does it hold up over time (heap, disk, handles, drift)? | hours | weekly, and before a public release | public releases (`release.sh --public`) |
+
+**The module.** `market-soak-tests` holds the soak tests (`*SoakIT`) and nothing else holds one: `SoakMembershipTest`, which runs in every build, fails on a `*Soak*` source or a `soak` package anywhere else, and on an integration test in the module not named `*SoakIT` (failsafe would not select it). The module depends on no other module of the build. A soak test runs a **released** venue, as a caller does: the boot jar of `market.soak.version` from the local Maven repository (`-Dmarket.soak.jar=<path>` runs an unreleased jar instead, which counts for no release). Every build skips the soak tests (`skip.soak.tests`, default `true`).
+
+**A test** has a short length (about 20 minutes, to check a change) and a full one (what a release is judged on); `-Dmarket.soak.length=short|full`, and `-Dmarket.soak.minutes` overrides both. Its pass rule is in its code, agreed when it is written. Its evidence goes to `market-soak-tests/target/soak/<time>-<test>/`: `run.properties` (release, jar, length, JVM, machine), `load.csv` (the machine's load average each minute), what the test writes, and `result.properties` (verdict, reason, measurements).
+
+| Test | Short | Full | Passes when |
+|---|---|---|---|
+| `HeapSoakIT` (T-0271) | 20 min | 6.5 h | at about 1,000 orders a second on 100 instruments, the venue's live heap grows by less than 0.5 MB a minute over the run's second half, with no rejects |
+
+**Running them.**
+
+```bash
+scripts/release/soak-suite.sh                        # the latest release, full length, once the machine is quiet
+scripts/release/soak-suite.sh --version 0.1.18 --length short
+mvn -o verify -pl market-soak-tests -Dskip.soak.tests=false -Dmarket.soak.version=0.1.18 -Dit.test=HeapSoakIT
+```
+
+`soak-suite.sh` waits until the one-minute load average stays below `SOAK_QUIET_LOAD` (default half the CPUs) for three minutes (`--no-wait` skips this; `--wait-limit <minutes>` gives up), then runs every soak test under `caffeinate -i`. It records each run, passed or failed, in `<git common dir>/soak-evidence/<release>/<time>.properties`, which every worktree of the repository shares. `scripts/release/soak-log.sh` writes the records to [soak-results.md](soak-results.md), one row per test per run, newest first, so drift between releases shows; `release.sh` runs it for every release commit.
+
+**The weekly run.** `scripts/release/soak-weekly.sh` soaks the latest release at full length from a worktree of its own (`SOAK_WORKTREE`, default `../market-soak`, on `master`), so it never touches a development checkout, and skips the week if the machine is not quiet within six hours. To schedule it every Sunday at 01:00 with launchd:
+
+```bash
+sed "s|REPO|$PWD|g" scripts/release/com.soliscode.market.soak-weekly.plist \
+    > ~/Library/LaunchAgents/com.soliscode.market.soak-weekly.plist
+launchctl load ~/Library/LaunchAgents/com.soliscode.market.soak-weekly.plist
+# remove: launchctl unload ~/Library/LaunchAgents/com.soliscode.market.soak-weekly.plist && rm ~/Library/LaunchAgents/com.soliscode.market.soak-weekly.plist
+```
+
+Its output goes to `../market-soak.log`. On a machine with a GitLab runner, a scheduled pipeline running `scripts/release/soak-weekly.sh` does the same.
+
+**Policy.** Soak tests are never run as a routine check and never re-run to confirm a result: a run is unattended, against a release, with its pass rule fixed in advance. A failure is filed with its evidence directory.
+
 ## 2. Module Graph
 
 > Regenerated from the root `pom.xml` `<modules>` list and each module's real
@@ -233,6 +277,7 @@ graph TD
     market_perf_tests --> market_matching
     market_perf_tests --> market_transport
     market_perf_tests --> market_test_support
+    market_soak_tests["market-soak-tests (no module dependencies)"]
     market_coverage["market-coverage\n(aggregator)"] -.-> market_system_tests
 ```
 
@@ -264,6 +309,7 @@ graph TD
 | `market-system-tests` | market-app, market-admin, market-test-support, market-event-feed (+ test-jar), market-orchestrator (all test scope) | **Test only.** End-to-end system tests via the external FIX wire API. Excluded from `mvn test` by default; run via `mvn -pl market-system-tests test -Dskip.system.tests=false` (install the reactor first). See [system-tests.md](../system-tests.md) and [system-test-execution-model.md](system-test-execution-model.md) |
 | `market-container-tests` | market-app (provided), market-test-support (test) | **Test only.** Container/orchestration-level tests |
 | `market-perf-tests` | market-marketdata, market-matching, market-transport, market-test-support | JMH benchmarks + latency/throughput/allocation ITs. Gated behind `-Dskip.perf.tests=false` |
+| `market-soak-tests` | none (runs a released venue jar) | Soak tests (`*SoakIT`): long runs against a release. Gated behind `-Dskip.soak.tests=false`; run by `scripts/release/soak-suite.sh` (T-0272) |
 | `market-coverage` | market-system-tests | Jacoco aggregation module |
 
 `market-session`, `market-matching`, `market-rfq`, `market-marketdata`, `market-audit`, and `market-eod` depend only on `market-api` at compile scope. They never reference a `Transport`, `Codec`, or reference-data implementation — those are injected by `market-app` at startup. This is the compile-time enforcement of the layer-decoupling rule.

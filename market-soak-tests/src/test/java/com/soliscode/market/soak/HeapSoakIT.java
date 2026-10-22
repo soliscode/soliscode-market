@@ -1,10 +1,11 @@
-package com.soliscode.market.perf.soak;
+package com.soliscode.market.soak;
 
 import java.io.IOException;
 import java.net.ServerSocket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
@@ -27,16 +28,18 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// T-0271 — the venue runs for as long as it runs: its live heap levels off under a steady order
 /// flow, set by the open orders and the retention windows, not by every order since it started.
 ///
-/// The venue runs as its own process (the `market-app` boot jar, Topology A, continuous trading),
-/// as a deployment runs it. Market makers re-quote both sides of their instruments every 250 ms
-/// (a cancel and a new order each side), and takers cross the quotes with immediate-or-cancel
-/// orders. Every [#SAMPLE_SECONDS] the venue is collected (`jcmd GC.run`) and its live heap read
+/// The venue runs as its own process (a release's `market-app` boot jar, Topology A, continuous
+/// trading), as a deployment runs it ([SoakRun]: which release, how long, where the evidence goes).
+/// Market makers re-quote both sides of their instruments every 250 ms (a cancel and a new order
+/// each side), and takers cross the quotes with immediate-or-cancel orders. Every
+/// [#SAMPLE_SECONDS] the venue is collected (`jcmd GC.run`) and its live heap read
 /// (`GC.heap_info`); every [#HISTOGRAM_MINUTES] its class histogram is kept. The run fails if the
 /// live heap still grows over its second half by more than [#MAX_SLOPE_MB_PER_MINUTE].
 ///
 /// | Property | Default | |
 /// |----------|---------|---|
-/// | `market.soak.minutes` | 20 | how long the load runs |
+/// | `market.soak.length` | `short` | `short` runs 20 minutes, `full` 390 (6.5 h) |
+/// | `market.soak.minutes` | by length | how long the load runs |
 /// | `market.soak.instruments` | 100 | instruments, each quoted by one market maker |
 /// | `market.soak.makers` | 10 | market-maker sessions |
 /// | `market.soak.takers` | 4 | taker sessions |
@@ -45,15 +48,17 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// | `market.soak.max-slope` | 0.5 | MB a minute the live heap may grow over the second half |
 /// | `market.soak.venue-args` | none | more venue arguments (`--key=value`, space-separated) |
 ///
-/// Output under `market-perf-tests/target/soak/<time>/`: `market.yml`, `venue.log`, `gc.log`,
-/// `heap.csv` (elapsed seconds, live MB, orders, trades) and `histo-<minute>.txt`.
+/// Output under `market-soak-tests/target/soak/<time>-HeapSoakIT/`: [SoakRun]'s files, and
+/// `market.yml`, `venue.log`, `gc.log`, `heap.csv` (elapsed seconds, live MB, orders, cancels,
+/// trades) and `histo-<minute>.txt`.
 ///
-/// Run: `mvn verify -pl market-perf-tests -Dskip.perf.tests=false -Dit.test=HeapSoakIT
-/// -Dmarket.soak.minutes=390` (after the gated install).
+/// Run: `scripts/release/soak-suite.sh`, or `mvn -o verify -pl market-soak-tests
+/// -Dskip.soak.tests=false -Dmarket.soak.version=0.1.N -Dit.test=HeapSoakIT [-Dmarket.soak.length=full]`.
 class HeapSoakIT {
 
     private static final Logger LOG = LoggerFactory.getLogger(HeapSoakIT.class);
-    private static final int MINUTES = Integer.getInteger("market.soak.minutes", 20);
+    private static final int SHORT_MINUTES = 20;
+    private static final int FULL_MINUTES = 390;
     private static final int INSTRUMENTS = Integer.getInteger("market.soak.instruments", 100);
     private static final int MAKERS = Integer.getInteger("market.soak.makers", 10);
     private static final int TAKERS = Integer.getInteger("market.soak.takers", 4);
@@ -71,16 +76,28 @@ class HeapSoakIT {
     private final AtomicLong orders = new AtomicLong();
     private final AtomicLong cancels = new AtomicLong();
     private volatile boolean running = true;
+    private int minutes;
 
     @Test
     void theLiveHeapLevelsOffUnderASteadyOrderFlow() throws Exception {
-        Path root = Path.of("target", "soak",
-                DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss").format(LocalDateTime.now())).toAbsolutePath();
-        Files.createDirectories(root);
+        try (SoakRun run = SoakRun.start(HeapSoakIT.class, SHORT_MINUTES, FULL_MINUTES)) {
+            minutes = run.minutes();
+            try {
+                soak(run);
+                run.pass();
+            } catch (Exception | AssertionError e) {
+                run.fail(e);
+                throw e;
+            }
+        }
+    }
+
+    private void soak(final SoakRun run) throws Exception {
+        Path root = run.dir();
         int oePort = freePort();
         Path config = root.resolve("market.yml");
         Files.writeString(config, config(root, oePort));
-        Process venue = launch(root, config);
+        Process venue = launch(root, config, run.jar());
         List<SoakFixSession> sessions = new ArrayList<>();
         List<Thread> threads = new ArrayList<>();
         try {
@@ -112,7 +129,7 @@ class HeapSoakIT {
             for (Thread thread : threads) {
                 thread.join(5_000L);
             }
-            report(root, samples, sessions, venue);
+            report(run, samples, sessions, venue);
         } finally {
             running = false;
             for (SoakFixSession session : sessions) {
@@ -131,7 +148,7 @@ class HeapSoakIT {
         Path csv = root.resolve("heap.csv");
         Files.writeString(csv, "seconds,live_mb,orders,cancels,trades\n");
         long start = System.nanoTime();
-        long end = start + TimeUnit.MINUTES.toNanos(MINUTES);
+        long end = start + TimeUnit.MINUTES.toNanos(minutes);
         int nextHistogram = 0;
         while (System.nanoTime() < end) {
             LockSupport.parkNanos(TimeUnit.SECONDS.toNanos(SAMPLE_SECONDS));
@@ -145,7 +162,7 @@ class HeapSoakIT {
             }
             samples.add(new double[] {seconds, liveMb});
             Files.writeString(csv, String.format("%.0f,%.1f,%d,%d,%d%n", seconds, liveMb, orders.get(), cancels.get(),
-                    trades), StandardCharsets.UTF_8, java.nio.file.StandardOpenOption.APPEND);
+                    trades), StandardCharsets.UTF_8, StandardOpenOption.APPEND);
             LOG.info("SOAK t={}s live={} MB orders={} cancels={} fills={}", String.format("%.0f", seconds),
                     String.format("%.1f", liveMb), orders.get(), cancels.get(), trades);
             int minute = (int) (seconds / 60);
@@ -158,8 +175,9 @@ class HeapSoakIT {
         return samples;
     }
 
-    private void report(final Path root, final List<double[]> samples, final List<SoakFixSession> sessions,
+    private void report(final SoakRun run, final List<double[]> samples, final List<SoakFixSession> sessions,
             final Process venue) {
+        Path root = run.dir();
         assertThat(samples).as("heap samples").hasSizeGreaterThanOrEqualTo(4);
         List<double[]> secondHalf = samples.subList(samples.size() / 2, samples.size());
         double slope = slopePerMinute(secondHalf);
@@ -175,9 +193,20 @@ class HeapSoakIT {
             refused += s.reports('8');
         }
         LOG.info("PERF soak minutes={} orders={} cancels={} fills={} refused={} rejects={} live_mb first={} last={} "
-                + "max={} second_half_slope_mb_per_min={} dir={}", MINUTES, orders.get(), cancels.get(), trades,
+                + "max={} second_half_slope_mb_per_min={} dir={}", minutes, orders.get(), cancels.get(), trades,
                 refused, rejects, String.format("%.1f", first), String.format("%.1f", last),
                 String.format("%.1f", max), String.format("%.3f", slope), root);
+        run.measure("orders", orders.get());
+        run.measure("cancels", cancels.get());
+        run.measure("trades", trades);
+        run.measure("refused", refused);
+        run.measure("rejects", rejects);
+        run.measure("live_mb_first", String.format("%.1f", first));
+        run.measure("live_mb_last", String.format("%.1f", last));
+        run.measure("live_mb_max", String.format("%.1f", max));
+        run.measure("slope_mb_per_min", String.format("%.3f", slope));
+        run.measure("summary", String.format("live heap %.0f MB at the end (max %.0f), second-half slope %.3f MB/min, "
+                + "%d orders, %d trades", last, max, slope, orders.get(), trades));
         assertThat(venue.isAlive()).as("the venue is running").isTrue();
         assertThat(trades).as("trades").isPositive();
         assertThat(refused).as("orders refused").isZero();
@@ -307,14 +336,7 @@ class HeapSoakIT {
         return y.toString();
     }
 
-    private static Process launch(final Path root, final Path config) throws IOException {
-        Path jar;
-        try (var files = Files.list(Path.of("..", "market-app", "target"))) {
-            // The one built last: target/ keeps the boot jars of earlier versions too.
-            jar = files.filter(p -> p.getFileName().toString().matches("market-app-.*-boot\\.jar"))
-                    .max(java.util.Comparator.comparingLong(p -> p.toFile().lastModified()))
-                    .orElseThrow(() -> new IllegalStateException("no market-app boot jar: run the gated install"));
-        }
+    private static Process launch(final Path root, final Path config, final Path jar) throws IOException {
         List<String> cmd = new ArrayList<>(List.of("java", "-Xmx" + HEAP, "-Xms" + HEAP, "--enable-preview",
                 "--sun-misc-unsafe-memory-access=allow", "-XX:+EnableDynamicAgentLoading", "-Xshare:off",
                 "--add-exports", "java.base/jdk.internal.ref=ALL-UNNAMED",

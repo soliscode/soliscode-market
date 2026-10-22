@@ -34,6 +34,7 @@
         <module>market-system-tests</module>
         <module>market-container-tests</module>
         <module>market-perf-tests</module>
+        <module>market-soak-tests</module>
         <module>market-coverage</module>
     </modules>
 

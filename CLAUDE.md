@@ -179,11 +179,13 @@ Test time is the binding constraint on iteration speed. The bar for any change i
 | 2a | task close | full gated install (`mvn -DskipTests -Djacoco.check.skip=true install`) | ~3 min |
 | 2b | task close | targeted system classes for the touched area (`-Dtest=...`) | ~1 min |
 | 2c | task close | **one** full suite run, through `scripts/release/system-suite.sh` (runs `mvn -pl market-system-tests test -Dskip.system.tests=false -Djacoco.skip=true` and records a green result for the tree, which the release step requires; T-0263) | ~5 min |
+| 3 | weekly, and before a public release | soak tests (`market-soak-tests`), through `scripts/release/soak-suite.sh` against a **release**; recorded per release, required by `release.sh --public` (T-0272) | hours |
 
 **Forbidden as routine** (each has burned hours historically):
 - Full-reactor `mvn test` — the gated install already covers compile + static analysis everywhere; unit tests run per touched module.
 - Repeating the full suite to "confirm" a flake or attribute a nondeterministic failure. Flakes are attributed **by signature**, not by rerun: a suite run is green iff `Failures: 0, Errors: 0`; rerun-recovered flakes matching documented families (T-0157 shared-bundle wedge — class-wide ER-timeout clusters on topology-a/-c, rerun-recovered; T-0123 per-logon window — single TopologyBMultiProcess rerun-recovered flake) are noted on those issues and do not block. A **novel** failure signature gets filed with forensics (`/tmp/tbmp-fail-*`, suite log), not re-run.
 - Multi-run soak gauntlets — only when a task's acceptance criteria explicitly demand soak, run as one unattended batch with interpretation rules agreed in advance.
+- Tier 3 as a routine check, or re-running a soak to confirm a result. A soak test is unattended, against a release, with its pass rule fixed in its code; a failure is filed with its evidence directory (`market-soak-tests/target/soak/…`). A new long-running test goes in `market-soak-tests` as a `*SoakIT` (`SoakMembershipTest` enforces it); see `docs/tech-design/reference/build-and-test.md`, "Soak tests".
 
 ## Static-Analysis Gates — Definition of Done
 
@@ -269,6 +271,7 @@ The project is a multi-module Maven build (see [`docs/tech-design/reference/buil
 | `market-system-tests` | End-to-end system tests over the FIX wire (excluded from default `mvn test`) |
 | `market-container-tests` | Container/orchestration-level tests |
 | `market-perf-tests` | JMH benchmarks + latency/throughput/allocation gates |
+| `market-soak-tests` | Soak tests (hours) against a released venue jar; weekly and before public releases (T-0272) |
 | `market-coverage` | Jacoco aggregation |
 
 `market-session`, `market-matching`, `market-rfq`, and `market-marketdata` depend only on `market-api` at compile scope — never on Transport, Codec, or reference-data implementations. All injection happens in `market-app`. `market-sequencer` is the sole exception: it depends on both `market-api` and `market-transport` because it wraps Chronicle Queue directly (see [ADR 010](docs/system-design/system/decisions/010-sequencer.md)).

@@ -2,26 +2,36 @@
 # T-0263 — produces a release of the market: version 0.1.N, installed in the local Maven
 # repository, recorded in RELEASES.md and tagged v0.1.N.
 #
-# Usage: scripts/release/release.sh --caller-visible <file> [--push]
+# Usage: scripts/release/release.sh --caller-visible <file> [--public [--soak-max-commits N]] [--push]
 #
 #   --caller-visible <file>  Markdown for the "Caller-visible changes" section: what a caller
 #                            (the simulator, an operator's configuration) sees differently. Write
 #                            "None." when nothing is.
+#   --public                 T-0272: a public release. Refused unless a full-length soak run
+#                            (scripts/release/soak-suite.sh) passed on a release whose commit is
+#                            this one or at most N commits before it (--soak-max-commits, default
+#                            10). The release is numbered 0.1.N as any other, and its entry says it
+#                            is public and which soak run it rests on.
 #   --push                   push the release commit and the tag to origin.
 #
 # It refuses to run unless:
 #   - the current branch is master, and the working tree has no changes outside .idea/ and
 #     .claude/;
-#   - this tree has a green full system suite on record (scripts/release/system-suite.sh).
+#   - this tree has a green full system suite on record (scripts/release/system-suite.sh);
+#   - for --public, a soak run as above is on record.
 # It then runs the gated install with -Drevision=0.1.N, appends the release to RELEASES.md,
-# commits it, and tags the commit.
+# refreshes the soak log (scripts/release/soak-log.sh), commits them, and tags the commit.
 set -euo pipefail
 
 caller_visible=""
 push=false
+public=false
+soak_max_commits=10
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --caller-visible) caller_visible="$2"; shift 2 ;;
+        --public) public=true; shift ;;
+        --soak-max-commits) soak_max_commits="$2"; shift 2 ;;
         --push) push=true; shift ;;
         *) echo "release: unknown argument $1" >&2; exit 2 ;;
     esac
@@ -54,6 +64,28 @@ if [[ ! -f "$evidence" ]]; then
     exit 1
 fi
 
+# T-0272: a public release rests on a passed full-length soak of a release at most
+# $soak_max_commits commits back.
+soaked=""
+if $public; then
+    soak_dir="$(git rev-parse --git-common-dir)/soak-evidence"
+    for record in $(ls -t "$soak_dir"/*/*.properties 2>/dev/null || true); do
+        grep -q '^verdict=pass$' "$record" && grep -q '^length=full$' "$record" || continue
+        soak_commit="$(sed -n 's/^commit=//p' "$record")"
+        git merge-base --is-ancestor "$soak_commit" HEAD 2>/dev/null || continue
+        if [[ "$(git rev-list --count "${soak_commit}..HEAD")" -le "$soak_max_commits" ]]; then
+            soaked="$record"
+            break
+        fi
+    done
+    if [[ -z "$soaked" ]]; then
+        echo "release: --public needs a passed full-length soak of a release at most ${soak_max_commits} commits" >&2
+        echo "         before HEAD (scripts/release/soak-suite.sh --version 0.1.N)" >&2
+        exit 1
+    fi
+    echo "release: public; soaked by ${soaked}"
+fi
+
 # `|| true`: with no release yet, grep matches nothing and fails, which would end the script.
 last="$(git tag -l 'v0.1.*' | sed 's/^v0\.1\.//' | { grep -E '^[0-9]+$' || true; } | sort -n | tail -1)"
 n=$(( ${last:-0} + 1 ))
@@ -79,6 +111,11 @@ notes="$(mktemp -t market-release-notes.XXXXXX)"
     echo
     echo "Commit \`$(git rev-parse --short HEAD)\`. Full system suite: $(sed -n 's/^summary=//p' "$evidence")."
     echo
+    if [[ -n "$soaked" ]]; then
+        echo "**Public release.** Soaked: release $(sed -n 's/^version=//p' "$soaked"), $(sed -n 's/^length=//p' "$soaked") length, started $(sed -n 's/^started=//p' "$soaked"):"
+        sed -nE 's/^([A-Za-z]+)\.summary=(.*)/- \1: \2/p' "$soaked"
+        echo
+    fi
     echo "Install coordinates: \`com.soliscode:<module>:${version}\`; the venue's executable jar is"
     echo "\`com.soliscode:market-app:${version}:jar:boot\`."
     echo
@@ -110,7 +147,8 @@ new = head.rstrip("\n") + "\n" + notes + ("\n## " + rest if sep else "")
 open("RELEASES.md", "w").write(new)
 PY
 
-git add RELEASES.md
+scripts/release/soak-log.sh > /dev/null
+git add RELEASES.md docs/tech-design/reference/soak-results.md
 git commit -q -m "Release ${version}"
 git tag -a --cleanup=verbatim "v${version}" -F "$notes"
 echo "release: ${version} installed, recorded in RELEASES.md, tagged v${version}"

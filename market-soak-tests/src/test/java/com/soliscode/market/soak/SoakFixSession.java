@@ -1,4 +1,4 @@
-package com.soliscode.market.perf.soak;
+package com.soliscode.market.soak;
 
 import java.io.IOException;
 import java.io.InputStream;

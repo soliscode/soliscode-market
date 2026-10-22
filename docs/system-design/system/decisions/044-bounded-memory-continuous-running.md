@@ -85,7 +85,7 @@ instruments) and by configured retention windows, never by the total run time.
 
 - At a steady flow the live heap levels off: open orders, plus about 1,000 orders a second times
   the 60 s context window, plus the `ClOrdID` window (about 110 bytes an order). `HeapSoakIT`
-  (`market-perf-tests`) measures it.
+  (`market-soak-tests`, T-0272) measures it.
 - A participant must not reuse a `ClOrdID` within the `ClOrdID` window. Outside it, reuse is
   accepted.
 - A bust or correction more than the context window after its order closed is not reported to

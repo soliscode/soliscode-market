@@ -1,0 +1,117 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.soliscode</groupId>
+        <artifactId>market</artifactId>
+        <version>${revision}</version>
+    </parent>
+
+    <artifactId>market-soak-tests</artifactId>
+    <packaging>jar</packaging>
+
+    <description>T-0272: soak tests. Long runs (hours) that ask whether the venue holds up over
+        time: heap, disk, handles, drift. They test a released venue jar from the local Maven
+        repository, as a caller runs it, and depend on no other module of this build. Skipped by
+        every default build; run by scripts/release/soak-suite.sh, or
+        mvn -o verify -pl market-soak-tests -Dskip.soak.tests=false -Dmarket.soak.version=0.1.N
+        See docs/tech-design/reference/build-and-test.md, "Soak tests".</description>
+
+    <properties>
+        <skip.soak.tests>true</skip.soak.tests>
+        <jacoco.check.skip>true</jacoco.check.skip>
+        <!-- short (about 20 minutes, for checking a change) or full (what a release is judged on) -->
+        <market.soak.length>short</market.soak.length>
+        <market.soak.version></market.soak.version>
+        <market.soak.jar></market.soak.jar>
+    </properties>
+
+    <dependencies>
+        <dependency>
+            <groupId>org.jspecify</groupId>
+            <artifactId>jspecify</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.assertj</groupId>
+            <artifactId>assertj-core</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.slf4j</groupId>
+            <artifactId>slf4j-api</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.apache.logging.log4j</groupId>
+            <artifactId>log4j-slf4j2-impl</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.apache.logging.log4j</groupId>
+            <artifactId>log4j-core</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <!-- Surefire runs the module's own checks (SoakMembershipTest) in every build; the soak
+                 tests themselves are *SoakIT, which surefire does not select. -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <configuration>
+                    <excludes>
+                        <exclude>**/*IT.java</exclude>
+                    </excludes>
+                </configuration>
+            </plugin>
+            <!-- The soak tests drive a venue in another process: coverage means nothing here. -->
+            <plugin>
+                <groupId>org.jacoco</groupId>
+                <artifactId>jacoco-maven-plugin</artifactId>
+                <configuration>
+                    <skip>true</skip>
+                </configuration>
+            </plugin>
+            <!-- Failsafe runs *SoakIT, one fresh JVM each, only when skip.soak.tests=false. -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-failsafe-plugin</artifactId>
+                <configuration>
+                    <skipITs>${skip.soak.tests}</skipITs>
+                    <includes>
+                        <include>**/*SoakIT.java</include>
+                    </includes>
+                    <forkCount>1</forkCount>
+                    <reuseForks>false</reuseForks>
+                    <forkedProcessExitTimeoutInSeconds>120</forkedProcessExitTimeoutInSeconds>
+                    <systemPropertyVariables>
+                        <market.soak.length>${market.soak.length}</market.soak.length>
+                        <market.soak.version>${market.soak.version}</market.soak.version>
+                        <market.soak.jar>${market.soak.jar}</market.soak.jar>
+                        <market.soak.repository>${settings.localRepository}</market.soak.repository>
+                    </systemPropertyVariables>
+                </configuration>
+                <executions>
+                    <execution>
+                        <goals>
+                            <goal>integration-test</goal>
+                            <goal>verify</goal>
+                        </goals>
+                    </execution>
+                </executions>
+            </plugin>
+        </plugins>
+    </build>
+
+</project>
