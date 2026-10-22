@@ -11,7 +11,6 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.scheduling.annotation.Scheduled;
 
 import com.soliscode.market.api.VenueClock;
-import com.soliscode.market.eod.EodController;
 
 /// Enables Spring `@Scheduled` support and hosts cron-triggered jobs:
 ///
@@ -25,8 +24,9 @@ import com.soliscode.market.eod.EodController;
 @EnableScheduling
 public class SchedulingConfiguration {
 
+    /// T-0248: the end-of-day run, whose administrative cut this poll checks.
     @Autowired(required = false)
-    private EodController eodController;
+    private @Nullable EndOfDayRun endOfDayRun;
 
     /// T-0218: the business date is the venue clock's date.
     @Autowired
@@ -37,16 +37,21 @@ public class SchedulingConfiguration {
     /// Creates scheduling configuration.
     public SchedulingConfiguration() {}
 
-    /// EOD admin-cut check — runs every 60 seconds to detect whether the configured
-    /// cut time has been reached for day-reset.
+    /// The administrative cut (T-0248, Feature 029 Rule EOD-1): every
+    /// `market.eod.admin-cut-check-interval-ms` (default 60 s) the end-of-day run is asked whether a
+    /// cut has passed with no end of day yet ([EndOfDayRun#onAdminCutCheck]); with another trigger
+    /// it does nothing.
     @Scheduled(fixedDelayString = "${market.eod.admin-cut-check-interval-ms:60000}")
     public void checkEodAdminCut() {
-        String outcome = "no end-of-day controller in this process";
+        String outcome = "no end-of-day run in this process";
         try {
-            if (eodController != null) {
-                // The end-of-day run has its own triggers (EndOfDayRun, T-0238); this poll starts none.
-                // T-0247: nothing to recover here: the run finds its EOD_CUT marker itself.
-                outcome = "checked; the end-of-day run is triggered elsewhere (end-of-day/run)";
+            EndOfDayRun run = endOfDayRun;
+            if (run != null && run.trigger() != EndOfDayRun.Trigger.ADMIN_CUT) {
+                outcome = "the end-of-day trigger is " + run.trigger() + ", not ADMIN_CUT";
+            } else if (run != null) {
+                EndOfDayRun.Result result = run.onAdminCutCheck();
+                outcome = result == null ? "no administrative cut due"
+                        : result.outcome() + " for " + result.businessDate() + ": " + result.detail();
             }
         } catch (RuntimeException e) {
             outcome = "failed: " + e;

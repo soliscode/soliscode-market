@@ -214,6 +214,23 @@ class MarketConfigValidatorTest {
         assertValidates(modes);
     }
 
+    /// T-0248: `market.eod.trigger-mode` and `market.eod.reset-time` were never read and are retired;
+    /// setting one stops the venue, naming it.
+    @Test
+    void theRetiredEndOfDayTriggerKeys_areRefused() {
+        Cfg mode = new Cfg();
+        mode.environment = environment("market.eod.trigger-mode", "ADMIN_CUT");
+        assertFails(mode, "market.eod.trigger-mode was retired by T-0248");
+
+        Cfg reset = new Cfg();
+        reset.environment = environment("market.eod.reset-time", "18:00");
+        assertFails(reset, "market.eod.reset-time was retired by T-0248");
+
+        Cfg cut = new Cfg();
+        cut.environment = environment("market.eod.admin-cut-time", "17:00");
+        assertValidates(cut);
+    }
+
     @Test
     void should_pass_when_topologyA_withInProcessTransport() {
         assertValidates(new Cfg());

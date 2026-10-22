@@ -1,6 +1,8 @@
 # Feature 029 — End-of-Day Processing: Design
 
 > See [requirements.md](requirements.md) for rules and acceptance criteria.
+>
+> **As implemented (T-0238 to T-0248).** This design predates the implementation; where they differ, [requirements.md](requirements.md) Rule EOD-1a is the reference. In particular: the end-of-day run (`EndOfDayRun`, session layer) has three triggers (`market.eod.trigger`: `SCHEDULE`, `MANUAL`, `ADMIN_CUT` with `market.eod.admin-cut-time`); it sends `CANCEL_ALL_DAY` and `EOD_CUT` through the matching command path (no sequencer injection port, T-0247) and settles up to the `EOD_CUT` marker; the daily volume counters are reset by each run. `market.eod.trigger-mode` and `market.eod.reset-time` are retired (T-0248).
 
 ---
 

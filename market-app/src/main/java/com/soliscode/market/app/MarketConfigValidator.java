@@ -238,6 +238,15 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
                             + "or market.instruments[*].eod.settlement-mode instead");
                 }
             }
+            // T-0248: never read; the trigger and the end-of-day run took their place.
+            if (environment.containsProperty("market.eod.trigger-mode")) {
+                errors.add("market.eod.trigger-mode was retired by T-0248: set market.eod.trigger "
+                        + "(SCHEDULE, MANUAL or ADMIN_CUT, with market.eod.admin-cut-time)");
+            }
+            if (environment.containsProperty("market.eod.reset-time")) {
+                errors.add("market.eod.reset-time was retired by T-0248: the daily volume counters are reset by "
+                        + "each end-of-day run (market.eod.trigger, market.eod.admin-cut-time)");
+            }
         }
     }
 

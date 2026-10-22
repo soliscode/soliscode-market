@@ -118,6 +118,77 @@ class ContinuousTradingModeSystemTest {
         }
     }
 
+    /// T-0248 (Feature 029 Rule EOD-1) — with the administrative cut (`market.eod.trigger:
+    /// ADMIN_CUT`, 17:00 in the venue's zone, UTC here) the end of day runs by itself at the cut,
+    /// on the venue clock, while the instrument keeps trading: its Day orders end, the day's trades
+    /// are settled, and those made after the cut are the next day's.
+    @Test
+    void withTheAdministrativeCut_theEndOfDayRunsAtTheCut_whileTheInstrumentKeepsTrading() throws Exception {
+        Path dir = Files.createTempDirectory("continuous-admin-cut-");
+        int oePort = SharedPortAllocator.allocate();
+        ConfigurableApplicationContext venue = startVenue(oePort, dir,
+                "--market.trading-schedule.mode=CONTINUOUS",
+                "--market.eod.trigger=ADMIN_CUT",
+                "--market.eod.admin-cut-time=17:00",
+                "--market.eod.admin-cut-check-interval-ms=200",
+                "--market.clock.start=2026-01-12T16:30:00Z",
+                "--market.clock.anchor=" + Instant.ofEpochMilli(System.currentTimeMillis()));
+        ArtioFixTestClient client = null;
+        try {
+            awaitContinuous(venue);
+            EndOfDayRun endOfDay = venue.getBean(EndOfDayRun.class);
+            assertThat(endOfDay.timedTask().name()).as("no end of day on record: it starts from Friday's cut")
+                    .isEqualTo("end-of-day/run/ADMIN_CUT/last-completed-2026-01-09");
+            client = startClient(venue, oePort, venue.getBean(MediaDriver.class));
+            trade(client, "5");
+            String day = id();
+            client.send(limit(day, '1', "1", "1"), day);
+            assertThat(client.awaitExecReport(day, TIMEOUT).getChar(FixTags.EXEC_TYPE)).isEqualTo('0');
+
+            // Before Monday's cut: nothing. (The venue clock runs on: three seconds short, so that
+            // the wait below, and the polls in it, stay before the cut.)
+            VenueTestClock.setTime(Instant.parse("2026-01-12T16:59:57Z"), venue);
+            LockSupport.parkNanos(PAST_THE_BOUNDARY.toNanos());
+            assertThat(endOfDay.lastResult()).as("no end of day before the cut").isNull();
+
+            // Past it: Monday's end of day, by itself.
+            VenueTestClock.setTime(Instant.parse("2026-01-12T17:00:00.500Z"), venue);
+            assertThat(awaitEndOfDay(endOfDay, LocalDate.of(2026, 1, 12)).outcome())
+                    .isEqualTo(EndOfDayRun.Outcome.COMPLETED);
+            assertThat(client.awaitExecReportWithType(day, '4', TIMEOUT).getChar(FixTags.ORD_STATUS))
+                    .as("the Day order ends at the cut").isEqualTo('4');
+            assertContinuous(venue);
+            assertThat(Files.readString(dir.resolve("eod").resolve("settlement_2026-01-12_0.csv")))
+                    .as("Monday's trade: 5 bought and 5 sold").contains(",AAPL,5,5,0,10,2,");
+            trade(client, "7");
+
+            // Tuesday's cut: only what traded after Monday's.
+            VenueTestClock.setTime(Instant.parse("2026-01-13T17:00:00.500Z"), venue);
+            assertThat(awaitEndOfDay(endOfDay, LocalDate.of(2026, 1, 13)).outcome())
+                    .isEqualTo(EndOfDayRun.Outcome.COMPLETED);
+            assertThat(Files.readString(dir.resolve("eod").resolve("settlement_2026-01-13_0.csv")))
+                    .contains(",AAPL,7,7,0,14,2,").doesNotContain(",AAPL,5,5,");
+            assertContinuous(venue);
+        } finally {
+            if (client != null) {
+                client.stop();
+            }
+            venue.close();
+        }
+    }
+
+    private static EndOfDayRun.Result awaitEndOfDay(final EndOfDayRun endOfDay, final LocalDate date) {
+        long deadline = System.nanoTime() + TIMEOUT.toNanos();
+        while (true) {
+            EndOfDayRun.Result result = endOfDay.lastResult();
+            if (result != null && result.businessDate().equals(date)) {
+                return result;
+            }
+            assertThat(System.nanoTime()).as("the end of day of %s runs at its cut", date).isLessThan(deadline);
+            LockSupport.parkNanos(50_000_000L);
+        }
+    }
+
     /// A trade: a buy at 5 rests, and a sell at 5 crosses it. The firm does not prevent self-match.
     private static void trade(final ArtioFixTestClient client, final String quantity) {
         String buyId = id();

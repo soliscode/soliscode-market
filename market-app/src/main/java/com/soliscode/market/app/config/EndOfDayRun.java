@@ -2,6 +2,8 @@ package com.soliscode.market.app.config;
 
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalTime;
+import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -47,6 +49,11 @@ import com.soliscode.market.transport.inprocess.MutableMatchingCommand;
 ///     `PHASE_CHANGE` to `CLOSED`. When that comes at or after the end of the instrument's
 ///     trading day, the instrument's Day orders are cancelled at once; when every instrument's
 ///     trading day has ended, the run for that date is started. Off with trigger `MANUAL`.
+///   - *The administrative cut* ([#onAdminCutCheck], T-0248, trigger `ADMIN_CUT`): at
+///     `market.eod.admin-cut-time` on each trading day of the calendar, in the venue's zone and on
+///     the venue clock, the run for that date starts, while the instruments keep trading. It is
+///     for a market that never closes, whose trading days do not end by the schedule. A cut that
+///     passed while the venue was down is caught up, once per business date.
 ///   - *An operator* ([#run]), at any time, for any date.
 ///   - *Start-up* ([#catchUp]): if the ledger's date is earlier than the latest trading day that
 ///     has ended, every trading day after the ledger's date up to that one is run, oldest first
@@ -74,6 +81,9 @@ import com.soliscode.market.transport.inprocess.MutableMatchingCommand;
 public final class EndOfDayRun {
 
     private static final Logger log = LoggerFactory.getLogger(EndOfDayRun.class);
+    /// T-0248: how far a search for a trading day goes (a calendar with no trading day for a year
+    /// has no administrative cut).
+    private static final int MAX_DAYS_TO_A_TRADING_DAY = 400;
     /// `quantity` of a `CANCEL_ALL_DAY` for one instrument (`MatchingInstruments.ONE_INSTRUMENT`).
     private static final long ONE_INSTRUMENT = 1L;
 
@@ -87,6 +97,8 @@ public final class EndOfDayRun {
     private final EndOfDayLedger ledger;
     private final @Nullable Consumer<LocalDate> settlement;
     private final Trigger trigger;
+    /// T-0248: the administrative cut's time of day, with trigger `ADMIN_CUT`.
+    private final @Nullable LocalTime adminCutTime;
 
     private final Object closedLock = new Object();
     /// The business date the instruments in [#closedInstruments] have ended.
@@ -116,6 +128,37 @@ public final class EndOfDayRun {
             final EndOfDayLedger ledgerArg,
             final @Nullable Consumer<LocalDate> settlementArg,
             final Trigger triggerArg) {
+        this(matchingTransportArg, dailyVolumeStoreArg, instrumentIdsArg, sessionsArg, venueClockArg, ledgerArg,
+                settlementArg, triggerArg, null);
+    }
+
+    /// Creates the end-of-day run, with the administrative cut's time (T-0248).
+    ///
+    /// @param matchingTransportArg the session-side matching transport
+    /// @param dailyVolumeStoreArg the daily volume counters
+    /// @param instrumentIdsArg every instrument of the venue
+    /// @param sessionsArg the schedules and the trading calendar
+    /// @param venueClockArg the venue clock
+    /// @param ledgerArg the record of the last completed business date
+    /// @param settlementArg runs the settlement cut for a business date, or `null` where
+    ///        settlement is not configured
+    /// @param triggerArg what starts the run
+    /// @param adminCutTimeArg the administrative cut's time of day in the venue's zone; required
+    ///        with trigger `ADMIN_CUT`, ignored otherwise
+    public EndOfDayRun(
+            final Transport<MatchingCommand, MatchingEvent> matchingTransportArg,
+            final DailyVolumeStore dailyVolumeStoreArg,
+            final List<Integer> instrumentIdsArg,
+            final TradingSessions sessionsArg,
+            final VenueClock venueClockArg,
+            final EndOfDayLedger ledgerArg,
+            final @Nullable Consumer<LocalDate> settlementArg,
+            final Trigger triggerArg,
+            final @Nullable LocalTime adminCutTimeArg) {
+        if (triggerArg == Trigger.ADMIN_CUT && adminCutTimeArg == null) {
+            throw new IllegalArgumentException("trigger ADMIN_CUT needs market.eod.admin-cut-time");
+        }
+        this.adminCutTime = triggerArg == Trigger.ADMIN_CUT ? adminCutTimeArg : null;
         this.matchingTransport = matchingTransportArg;
         this.dailyVolumeStore = dailyVolumeStoreArg;
         this.instrumentIds = List.copyOf(instrumentIdsArg);
@@ -265,6 +308,13 @@ public final class EndOfDayRun {
         if (due == null) {
             return null;
         }
+        if (ledger.lastCompleted() == null && trigger == Trigger.ADMIN_CUT) {
+            // T-0248: a venue with no end of day on record starts from the last cut that passed.
+            ledger.markCompleted(due);
+            log.info("END_OF_DAY: no end of day on record; starting from {}, the last administrative cut ({})", due,
+                    ledger.isDurable() ? "recorded" : "in memory only: a restart starts afresh");
+            return null;
+        }
         if (ledger.lastCompleted() == null) {
             Instant now = venueClock.instant();
             boolean allClosed = true;
@@ -344,6 +394,10 @@ public final class EndOfDayRun {
     /// @return that date, or `null` if there is none (as in a venue whose instruments all trade
     ///         continuously)
     public @Nullable LocalDate lastDayEnded(final Instant at) {
+        LocalTime cutTime = adminCutTime;
+        if (cutTime != null) {
+            return lastCut(at, cutTime);
+        }
         LocalDate latest = null;
         for (Integer instrumentId : dailyInstrumentIds) {
             LocalDate ended = sessions.lastSessionEnded(instrumentId, at);
@@ -355,6 +409,62 @@ public final class EndOfDayRun {
             }
         }
         return latest;
+    }
+
+    /// T-0248 — the trigger `ADMIN_CUT`: runs the end of day of each trading day whose
+    /// administrative cut has passed and has none yet, oldest first (ADR-040: catch up, once per
+    /// business date). Called by a poll every `market.eod.admin-cut-check-interval-ms` (default
+    /// 60 s), so a cut is run within that of its time.
+    ///
+    /// @return what the last run did, or `null` if none was due (or the trigger is another)
+    public @Nullable Result onAdminCutCheck() {
+        LocalTime cutTime = adminCutTime;
+        if (cutTime == null) {
+            return null;
+        }
+        LocalDate due = lastCut(venueClock.instant(), cutTime);
+        if (due == null || ledger.isCompleted(due)) {
+            return null;
+        }
+        if (ledger.lastCompleted() == null) {
+            return catchUp();
+        }
+        List<Result> results = catchUpTo(due, "admin-cut", "the administrative cut at " + cutTime);
+        return results.isEmpty() ? null : results.get(results.size() - 1);
+    }
+
+    /// T-0248 — the next administrative cut after `at`.
+    ///
+    /// @param at the moment
+    /// @return when it is, or `null` with another trigger
+    public @Nullable Instant nextAdminCut(final Instant at) {
+        LocalTime cutTime = adminCutTime;
+        if (cutTime == null) {
+            return null;
+        }
+        LocalDate date = at.atZone(sessions.zone()).toLocalDate();
+        for (int i = 0; i < MAX_DAYS_TO_A_TRADING_DAY; i++, date = date.plusDays(1)) {
+            Instant cut = date.atTime(cutTime).atZone(sessions.zone()).toInstant();
+            if (cut.isAfter(at) && sessions.isTradingDay(date)) {
+                return cut;
+            }
+        }
+        return null;
+    }
+
+    /// The latest trading day whose administrative cut is at or before `at`.
+    private @Nullable LocalDate lastCut(final Instant at, final LocalTime cutTime) {
+        ZonedDateTime local = at.atZone(sessions.zone());
+        LocalDate date = local.toLocalDate();
+        if (local.toLocalTime().isBefore(cutTime)) {
+            date = date.minusDays(1);
+        }
+        for (int i = 0; i < MAX_DAYS_TO_A_TRADING_DAY; i++, date = date.minusDays(1)) {
+            if (sessions.isTradingDay(date)) {
+                return date;
+            }
+        }
+        return null;
     }
 
     /// The business date an operator's run is for when none is named: the latest trading day
@@ -392,7 +502,7 @@ public final class EndOfDayRun {
         String state = behind == 0 ? "up to date" : "behind: " + behind + " trading day(s) not run";
         return new TimedTaskStatus(
                 "end-of-day/run/" + trigger + "/last-completed-" + (completed == null ? "none" : completed),
-                null, lastRunAt,
+                nextAdminCut(venueClock.instant()), lastRunAt,
                 last == null && behind == 0 ? TimedTaskStatus.NOT_YET : lastOutcome(last) + "; " + state);
     }
 
@@ -448,7 +558,10 @@ public final class EndOfDayRun {
         /// The run starts when every instrument's trading day has ended.
         SCHEDULE,
         /// Only an operator (or a scheduler outside the venue, through the admin API) starts it.
-        MANUAL
+        MANUAL,
+        /// T-0248: the administrative cut, at `market.eod.admin-cut-time` on each trading day, while
+        /// the instruments keep trading (Feature 029 Rule EOD-1).
+        ADMIN_CUT
     }
 
     /// How a run ended.

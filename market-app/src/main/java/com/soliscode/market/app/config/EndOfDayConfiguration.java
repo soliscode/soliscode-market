@@ -2,6 +2,8 @@ package com.soliscode.market.app.config;
 
 import java.nio.file.Path;
 import java.time.LocalDate;
+import java.time.LocalTime;
+import java.time.format.DateTimeParseException;
 import java.util.List;
 import java.util.Locale;
 import java.util.function.Consumer;
@@ -87,11 +89,13 @@ public class EndOfDayConfiguration {
                 : instrumentsProps.instruments().stream().map(InstrumentsProperties.InstrumentConfig::id).toList();
         EodController controller = eodController.getIfAvailable();
         Consumer<LocalDate> settlement = controller == null ? null : controller::settle;
+        EndOfDayRun.Trigger trigger = trigger(eod.getIfAvailable());
         EndOfDayRun run = new EndOfDayRun(matchingTransport, dailyVolumeStore, instrumentIds, tradingSessions,
-                venueClock, endOfDayLedger, settlement, trigger(eod.getIfAvailable()));
+                venueClock, endOfDayLedger, settlement, trigger, adminCutTime(eod.getIfAvailable(), trigger));
         poller.ifAvailable(p -> p.setInstrumentClosedListener(run::onInstrumentClosed));
         testReset.ifAvailable(reset -> reset.setEndOfDayRun(run));
-        log.info("End of day: trigger {}, settlement {}", run.trigger(),
+        log.info("End of day: trigger {}{}, settlement {}", run.trigger(),
+                trigger == EndOfDayRun.Trigger.ADMIN_CUT ? " at " + adminCutTime(eod.getIfAvailable(), trigger) : "",
                 settlement == null ? "not configured" : "configured");
         return run;
     }
@@ -122,11 +126,11 @@ public class EndOfDayConfiguration {
         return null;
     }
 
-    /// `market.eod.trigger`: `SCHEDULE` (default) or `MANUAL`.
+    /// `market.eod.trigger`: `SCHEDULE` (default), `MANUAL` or (T-0248) `ADMIN_CUT`.
     ///
     /// @param eod end-of-day properties, or `null`
     /// @return the trigger
-    /// @throws IllegalStateException if the value is neither
+    /// @throws IllegalStateException if the value is none of these
     static EndOfDayRun.Trigger trigger(final @Nullable EodProperties eod) {
         if (eod == null || eod.trigger() == null || eod.trigger().isBlank()) {
             return EndOfDayRun.Trigger.SCHEDULE;
@@ -135,7 +139,30 @@ public class EndOfDayConfiguration {
             return EndOfDayRun.Trigger.valueOf(eod.trigger().trim().toUpperCase(Locale.ROOT));
         } catch (IllegalArgumentException e) {
             throw new IllegalStateException(
-                    "market.eod.trigger: '" + eod.trigger() + "' is not SCHEDULE or MANUAL", e);
+                    "market.eod.trigger: '" + eod.trigger() + "' is not SCHEDULE, MANUAL or ADMIN_CUT", e);
+        }
+    }
+
+    /// T-0248: `market.eod.admin-cut-time`, the administrative cut's time of day (`HH:mm`, in the
+    /// venue's zone), which trigger `ADMIN_CUT` needs.
+    ///
+    /// @param eod end-of-day properties, or `null`
+    /// @param trigger the trigger
+    /// @return the time, or `null` with another trigger
+    /// @throws IllegalStateException if the trigger is `ADMIN_CUT` and the time is missing or not `HH:mm`
+    static @Nullable LocalTime adminCutTime(final @Nullable EodProperties eod, final EndOfDayRun.Trigger trigger) {
+        if (trigger != EndOfDayRun.Trigger.ADMIN_CUT) {
+            return null;
+        }
+        String value = eod == null ? null : eod.adminCutTime();
+        if (value == null || value.isBlank()) {
+            throw new IllegalStateException("market.eod.admin-cut-time is required with market.eod.trigger: ADMIN_CUT "
+                    + "(HH:mm in the venue's time zone)");
+        }
+        try {
+            return LocalTime.parse(value.trim());
+        } catch (DateTimeParseException e) {
+            throw new IllegalStateException("market.eod.admin-cut-time: '" + value + "' is not HH:mm", e);
         }
     }
 }
