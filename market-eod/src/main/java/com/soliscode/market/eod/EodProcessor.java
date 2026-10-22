@@ -10,10 +10,12 @@ import java.nio.file.StandardCopyOption;
 import java.time.LocalDate;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.function.IntFunction;
 import java.util.function.IntPredicate;
 import java.util.function.IntUnaryOperator;
+import java.util.function.LongConsumer;
 
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -84,6 +86,12 @@ public class EodProcessor {
     /// T-0253: the CONTINUOUS instruments' fills of the date's own events, left to the continuous
     /// pass, so that their busts and corrections are not reported as strays.
     private final Set<Long> continuousFills = new HashSet<>();
+    /// T-0271: the longest settlement lag of the continuously settled instruments, in business days.
+    private int maxContinuousLagDays;
+    /// T-0271: told, after each run, of the position at and before which no event is read again.
+    private @Nullable LongConsumer releaseListener;
+    /// T-0271: no event at or before this position is read again.
+    private long released;
 
     private volatile @Nullable LocalDate lastSettledDate;
 
@@ -271,6 +279,7 @@ public class EodProcessor {
 
         // T-0253: the CONTINUOUS instruments' fills that mature today, from whatever date.
         accumulateMaturing(businessDate, cut);
+        final long releasable = releasable(businessDate, cut);
 
         List<SettlementRecord> records = accumulator.buildRecords(businessDate,
                 instrumentId -> continuous.test(instrumentId) ? businessDate
@@ -280,12 +289,47 @@ public class EodProcessor {
         writeSettlementFileAtomic(businessDate, records);
 
         this.lastSettledDate = businessDate;
+        final LongConsumer release = releaseListener;
+        if (release != null && releasable > released) {
+            released = releasable;
+            release.accept(releasable);
+        }
 
         long durationMs = RealTime.millis() - startMs;
         metrics.incrementSettlementFilesWritten();
         metrics.recordProcessingDurationMs(durationMs);
         log.info("EOD_PROCESSOR_COMPLETE: date={} records={} durationMs={}",
                  businessDate, records.size(), durationMs);
+    }
+
+    /// T-0271: what the event source may let go of. After each run it is told the position at and
+    /// before which no event is read again: the cut of the latest settled date whose fills have
+    /// all matured, the longest settlement lag of the continuously settled instruments
+    /// (`maxLagDays`) after it; with none of those, the run's own cut. A source that holds the
+    /// events in memory frees them.
+    ///
+    /// @param listener told the position
+    /// @param maxLagDays the longest settlement lag, in business days, of the continuously settled
+    ///        instruments
+    public void onRelease(final LongConsumer listener, final int maxLagDays) {
+        this.releaseListener = listener;
+        this.maxContinuousLagDays = maxLagDays;
+    }
+
+    /// T-0271: the position at and before which no event is read again, after settling `businessDate`.
+    private long releasable(final LocalDate businessDate, final long cut) {
+        if (!hasContinuousInstruments) {
+            return cut;
+        }
+        long position = 0L;
+        for (Map.Entry<LocalDate, Long> entry : watermark.committed().entrySet()) {
+            if (entry.getKey().isAfter(businessDate)
+                    || calendar.settlementDate(entry.getKey(), maxContinuousLagDays).isAfter(businessDate)) {
+                break;
+            }
+            position = entry.getValue();
+        }
+        return position;
     }
 
     /// Returns the business date of the most recent completed settlement run, or null if none.
@@ -368,7 +412,8 @@ public class EodProcessor {
         // A date with no end-of-day run (missed, and not the one caught up at start-up) has no
         // file: its maturing fills go in the next one, so that none is left out.
         final LocalDate previous = watermark.committed().lowerKey(businessDate);
-        eventSource.seekTo(0);
+        // T-0271: from what is still needed, not from the start of the venue's run.
+        eventSource.seekTo(released);
         while (eventSource.hasNext(cut)) {
             Object event = eventSource.next();
             if (event instanceof FillEvent fill) {

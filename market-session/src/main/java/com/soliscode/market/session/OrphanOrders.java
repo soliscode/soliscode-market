@@ -14,6 +14,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.soliscode.market.api.MatchingEvent;
+import com.soliscode.market.api.RealTime;
 
 /// T-0269 (ADR 043) — the orders an order-entry spare finds in the matching cluster's output
 /// streams with no order context: orders the replaced active process sent to the matching cluster
@@ -28,12 +29,18 @@ import com.soliscode.market.api.MatchingEvent;
 /// the order's others; one offered after it is not kept.
 public final class OrphanOrders {
 
+    /// T-0271: how long after a takeover its orphans and applied requests are kept.
+    public static final long RETENTION_MILLIS = 600_000L;
+
     private static final Logger LOG = LoggerFactory.getLogger(OrphanOrders.class);
 
     private final Map<Long, Orphan> byOrderId = new ConcurrentHashMap<>();
     private final ConcurrentLinkedQueue<KeptEvent> released = new ConcurrentLinkedQueue<>();
     private final IntFunction<@Nullable String> participantOfSession;
     private final Set<String> applied = ConcurrentHashMap.newKeySet();
+    /// T-0271: when the takeover began; all of this is let go [#RETENTION_MILLIS] after it.
+    private final long createdMillis = RealTime.millis();
+
 
     /// One order's kept events.
     private static final class Orphan {
@@ -147,6 +154,25 @@ public final class OrphanOrders {
         return events;
     }
 
+    /// T-0271: lets everything go once [#RETENTION_MILLIS] have passed since the takeover: a
+    /// participant that has not sent its orders again by then will not.
+    ///
+    /// @param nowMillis the time
+    /// @return whether it has all been let go
+    public synchronized boolean expire(final long nowMillis) {
+        if (nowMillis - createdMillis < RETENTION_MILLIS) {
+            return false;
+        }
+        if (!byOrderId.isEmpty()) {
+            LOG.warn("{} orders of the replaced process were never sent again by their participants: their "
+                    + "events are not reported", byOrderId.size());
+        }
+        byOrderId.clear();
+        applied.clear();
+        released.clear();
+        return true;
+    }
+
     /// How many orders are kept.
     ///
     /// @return the count
@@ -158,13 +184,13 @@ public final class OrphanOrders {
         return new KeptEvent(e.eventType(), e.orderId(), e.execType(), e.fillPrice(), e.fillQuantity(),
                 e.leavesQuantity(), e.cumulativeQuantity(), e.eventSeqNo(), e.receiptTimestampNs(),
                 e.executionTimestampNs(), e.clOrdId(), e.fillId(), e.refusedCommandType(), e.refusalReason(),
-                e.streamEventId());
+                e.streamEventId(), e.instrumentId(), e.side(), e.accountId());
     }
 
     /// A copy of a kept event.
     private record KeptEvent(int eventType, long orderId, int execType, long fillPrice, long fillQuantity,
             long leavesQuantity, long cumulativeQuantity, long eventSeqNo, long receiptTimestampNs,
             long executionTimestampNs, String clOrdId, long fillId, int refusedCommandType, int refusalReason,
-            long streamEventId) implements MatchingEvent {
+            long streamEventId, int instrumentId, int side, int accountId) implements MatchingEvent {
     }
 }

@@ -25,8 +25,8 @@ public final class VenueSnapshots {
 
     /// `VSNP`.
     static final int MAGIC = 0x5653_4E50;
-    /// Format version.
-    static final int VERSION = 1;
+    /// Format version. T-0271: 2 adds each indexed fill's instrument and accounts; 1 is read too.
+    static final int VERSION = 2;
     private static final int END = 0x0E4D_E4D0;
 
     private VenueSnapshots() {
@@ -74,7 +74,7 @@ public final class VenueSnapshots {
     public static long restore(final byte[] bytes, final MatchingInstruments instruments,
             final @Nullable AdminCommandProcessor admin) {
         SnapshotBuffer in = SnapshotBuffer.forReading(bytes, 0, bytes.length);
-        readHeader(in);
+        int version = readHeader(in);
         long seqNo = in.getLong();
         int count = in.getInt();
         for (int i = 0; i < count; i++) {
@@ -89,9 +89,9 @@ public final class VenueSnapshots {
         boolean hasFills = in.getBoolean();
         if (hasFills) {
             if (admin != null) {
-                admin.restoreFillIndex(in);
+                admin.restoreFillIndex(in, version);
             } else {
-                new AdminCommandProcessor(MatchingInstruments.of(), null, 0, null).restoreFillIndex(in);
+                new AdminCommandProcessor(MatchingInstruments.of(), null, 0, null).restoreFillIndex(in, version);
             }
         }
         if (in.getInt() != END) {
@@ -101,14 +101,15 @@ public final class VenueSnapshots {
         return seqNo;
     }
 
-    private static void readHeader(final SnapshotBuffer in) {
+    private static int readHeader(final SnapshotBuffer in) {
         int magic = in.getInt();
         int version = in.getInt();
         if (magic != MAGIC) {
             throw new IllegalStateException("Not a venue snapshot (magic " + Integer.toHexString(magic) + ")");
         }
-        if (version != VERSION) {
+        if (version < 1 || version > VERSION) {
             throw new IllegalStateException("Unsupported venue snapshot version " + version);
         }
+        return version;
     }
 }

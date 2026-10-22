@@ -1,6 +1,7 @@
 package com.soliscode.market.app.config;
 
 import java.io.IOException;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.util.Collections;
@@ -15,6 +16,7 @@ import org.jspecify.annotations.Nullable;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -109,12 +111,25 @@ public class SessionConfiguration {
     /// Creates session configuration.
     public SessionConfiguration() {}
 
-    /// Creates the order context store.
+    /// Creates the order context store. T-0271: a closed order's context is kept for
+    /// `market.session.closed-orders.context-retention` (default 60 s, at most
+    /// `context-max`, default 200 000 orders), its `ClOrdID` for `clordid-retention` (default
+    /// 10 min, at most `clordid-max`, default 1 000 000); see [OrderContextStore#retention].
     ///
+    /// @param contextRetention how long a closed order's context is kept
+    /// @param contextMax the most closed orders' contexts kept
+    /// @param clOrdIdRetention how long a closed order's `ClOrdID` is kept
+    /// @param clOrdIdMax the most closed orders' `ClOrdID`s kept
     /// @return order context store
     @Bean
-    public OrderContextStore orderContextStore() {
-        return new OrderContextStore();
+    public OrderContextStore orderContextStore(
+            final @Value("${market.session.closed-orders.context-retention:60s}") Duration contextRetention,
+            final @Value("${market.session.closed-orders.context-max:200000}") int contextMax,
+            final @Value("${market.session.closed-orders.clordid-retention:10m}") Duration clOrdIdRetention,
+            final @Value("${market.session.closed-orders.clordid-max:1000000}") int clOrdIdMax) {
+        OrderContextStore store = new OrderContextStore();
+        store.retention(contextRetention.toMillis(), contextMax, clOrdIdRetention.toMillis(), clOrdIdMax);
+        return store;
     }
 
     /// Shared map from dealer TargetCompID to stable dealer ID.

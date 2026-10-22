@@ -5,6 +5,7 @@ import java.time.LocalDate;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.NavigableMap;
+import java.util.Set;
 
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -189,6 +190,7 @@ public class EodConfiguration {
     /// @param eodMetrics metrics collector
     /// @param businessCalendar the calendar settlement dates are counted on
     /// @param instruments the instruments: their symbols and settlement lags
+    /// @param settlementRecords the settlement records (T-0271: released after each run)
     /// @return EOD processor
     @Bean
     public EodProcessor eodProcessor(
@@ -199,11 +201,13 @@ public class EodConfiguration {
             final EodProperties eod,
             final EodMetrics eodMetrics,
             final BusinessCalendar businessCalendar,
-            final InstrumentsProperties instruments) {
+            final InstrumentsProperties instruments,
+            final SettlementRecords settlementRecords) {
         Path outputDir = resolveOutputDir(eod);
         Map<Integer, Integer> lagDays = settlementLagDays(instruments);
         Map<Integer, String> symbols = symbols(instruments);
-        return new EodProcessor(
+        Set<Integer> continuous = SettlementModes.continuousInstruments(eod.settlementMode(), instruments);
+        EodProcessor processor = new EodProcessor(
                 eodEventSource,
                 eodWatermark,
                 settlementPositionAccumulator,
@@ -215,7 +219,20 @@ public class EodConfiguration {
                 instrumentId -> symbols.getOrDefault(instrumentId, ""),
                 SHARD,
                 // T-0253: these are settled on the date each fill matures.
-                SettlementModes.continuousInstruments(eod.settlementMode(), instruments));
+                continuous);
+        // T-0271: the in-memory records go once no end-of-day run reads them again.
+        int maxLag = 0;
+        for (Map.Entry<Integer, Integer> lag : lagDays.entrySet()) {
+            if (continuous.contains(lag.getKey())) {
+                maxLag = Math.max(maxLag, lag.getValue());
+            }
+        }
+        processor.onRelease(position -> {
+            if (settlementRecords instanceof InProcessSettlementCapture capture) {
+                capture.release(position);
+            }
+        }, maxLag);
+        return processor;
     }
 
     /// Creates the EOD controller that triggers day-reset processing.

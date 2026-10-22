@@ -18,8 +18,9 @@ import com.soliscode.market.transport.chronicle.EventLogRecordCodec;
 import com.soliscode.market.transport.inprocess.MutableMatchingEvent;
 
 /// The settlement records of a venue with persistence (T-0246): the fills, busts and corrections
-/// of the matching event log, each joined with the account, instrument and side of its order
-/// from the session layer's order contexts.
+/// of the matching event log, each with the account, instrument and side of its order. T-0271:
+/// the execution carries them; an entry written before it is joined with the order's context,
+/// while the session layer keeps it.
 ///
 /// The event log is the venue's record of what was executed, and it outlives the process, as the
 /// order contexts do (they are logged and replayed). Settlement therefore gives the same answer
@@ -137,13 +138,21 @@ final class SettlementEventLog implements SettlementRecords, AutoCloseable {
                     if (eventKind == NONE) {
                         continue;
                     }
+                    position = index;
+                    kind = eventKind;
+                    if (event.instrumentId() != 0) {
+                        // T-0271: the execution carries its order's attribution.
+                        accountId = event.accountId();
+                        instrumentId = event.instrumentId();
+                        side = event.side();
+                        return true;
+                    }
+                    // An entry written before T-0271: the order's context, if it is still kept.
                     MutableOrderContext context = contexts.get(event.orderId());
                     if (context == null) {
                         unattributed++;
                         continue;
                     }
-                    position = index;
-                    kind = eventKind;
                     accountId = context.accountId();
                     instrumentId = context.instrumentId();
                     side = context.side();

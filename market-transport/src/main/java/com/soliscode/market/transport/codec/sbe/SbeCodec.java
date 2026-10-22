@@ -95,6 +95,9 @@ public class SbeCodec implements Codec<MatchingCommand, MatchingEvent> {
         eventEncoder.fillId(event.fillId()); // T-0209
         eventEncoder.refusedCommandType((short) event.refusedCommandType()); // T-0219
         eventEncoder.refusalReason((short) event.refusalReason());
+        eventEncoder.instrumentId(event.instrumentId()); // T-0271
+        eventEncoder.accountId(event.accountId());
+        eventEncoder.side((short) event.side());
         return eventEncoder.encodedLength();
     }
 

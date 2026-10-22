@@ -13,8 +13,10 @@ import com.soliscode.market.session.OrderContextStore;
 /// It is given every order event by the outbound-event poller, on the poller's thread, and keeps
 /// the ones settlement counts in memory, each with the account, instrument and side of its
 /// order. Nothing is written to disk: the records last as long as the process, like the orders
-/// and fills of a venue without persistence. They are kept until the process stops (64 bytes a
-/// record), which is what continuous settlement needs to mature a fill days later.
+/// and fills of a venue without persistence. T-0271: a record is kept (64 bytes) until the
+/// end-of-day runs will not read it again ([#release]): continuous settlement keeps a fill until it
+/// has matured, days later; the rest go after the run of their date. A venue that never runs its
+/// end of day keeps them all.
 ///
 /// Thread safety: thread-safe. Recording does not allocate except when the store grows.
 final class InProcessSettlementCapture implements SettlementRecords, Consumer<MatchingEvent> {
@@ -34,7 +36,10 @@ final class InProcessSettlementCapture implements SettlementRecords, Consumer<Ma
     private final Object lock = new Object();
     /// `FIELDS` longs a record.
     private long[] fields = new long[INITIAL_RECORDS * FIELDS];
+    /// Records ever kept: the position of the last one.
     private int count;
+    /// T-0271: records released from the front (their positions are at or below it).
+    private int base;
 
     /// Creates an empty capture.
     ///
@@ -52,21 +57,30 @@ final class InProcessSettlementCapture implements SettlementRecords, Consumer<Ma
         if (kind == SettlementRecordReader.NONE) {
             return;
         }
-        MutableOrderContext context = contexts.get(event.orderId());
-        if (context == null) {
-            return;
+        int accountId = event.accountId();
+        int instrumentId = event.instrumentId();
+        int side = event.side();
+        if (instrumentId == 0) {
+            // T-0271: an execution that carries no attribution: its order's context.
+            MutableOrderContext context = contexts.get(event.orderId());
+            if (context == null) {
+                return;
+            }
+            accountId = context.accountId();
+            instrumentId = context.instrumentId();
+            side = context.side();
         }
         synchronized (lock) {
-            if (count * FIELDS == fields.length) {
+            if ((count - base) * FIELDS == fields.length) {
                 fields = Arrays.copyOf(fields, fields.length * 2);
             }
-            int at = count * FIELDS;
+            int at = (count - base) * FIELDS;
             fields[at + KIND] = kind;
             fields[at + ORDER_ID] = event.orderId();
             fields[at + FILL_ID] = event.fillId();
-            fields[at + ACCOUNT] = context.accountId();
-            fields[at + INSTRUMENT] = context.instrumentId();
-            fields[at + SIDE] = context.side();
+            fields[at + ACCOUNT] = accountId;
+            fields[at + INSTRUMENT] = instrumentId;
+            fields[at + SIDE] = side;
             fields[at + PRICE] = event.fillPrice();
             fields[at + QUANTITY] = event.fillQuantity();
             count++;
@@ -85,6 +99,35 @@ final class InProcessSettlementCapture implements SettlementRecords, Consumer<Ma
         }
     }
 
+    /// T-0271: lets go of the records at and before `position`: no end-of-day run reads them again.
+    ///
+    /// @param position the position
+    void release(final long position) {
+        synchronized (lock) {
+            int upTo = (int) Math.min(position, count);
+            int drop = upTo - base;
+            if (drop <= 0) {
+                return;
+            }
+            int live = count - upTo;
+            System.arraycopy(fields, drop * FIELDS, fields, 0, live * FIELDS);
+            base = upTo;
+            int capacity = fields.length / FIELDS;
+            if (capacity > INITIAL_RECORDS && live * 4 < capacity) {
+                fields = Arrays.copyOf(fields, Math.max(INITIAL_RECORDS, live * 2) * FIELDS);
+            }
+        }
+    }
+
+    /// T-0271: records held.
+    ///
+    /// @return the count
+    int held() {
+        synchronized (lock) {
+            return count - base;
+        }
+    }
+
     @Override
     public boolean isDurable() {
         return false;
@@ -94,6 +137,7 @@ final class InProcessSettlementCapture implements SettlementRecords, Consumer<Ma
     public void reset() {
         synchronized (lock) {
             count = 0;
+            base = 0;
         }
     }
 
@@ -111,10 +155,13 @@ final class InProcessSettlementCapture implements SettlementRecords, Consumer<Ma
         @Override
         public boolean next() {
             synchronized (lock) {
+                if (read < base) {
+                    read = base; // released: no run reads them again
+                }
                 if (read >= count) {
                     return false;
                 }
-                System.arraycopy(fields, read * FIELDS, current, 0, FIELDS);
+                System.arraycopy(fields, (read - base) * FIELDS, current, 0, FIELDS);
                 read++;
                 return true;
             }

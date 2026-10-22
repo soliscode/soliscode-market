@@ -5,8 +5,9 @@ import org.jspecify.annotations.Nullable;
 /// Fixed-size array-backed pool of `FillEntry` instances.
 /// Allocation-free after construction. Single-threaded (matching thread only).
 ///
-/// Pool size is governed by `market.matching.fill-entry-pool-size`
-/// (default: same as `order-state-pool-size`).
+/// Its size is `market.matching.order-state-pool-size` per shard. T-0271: it is the bust
+/// window: the most recent fills that size can hold are bustable; when the pool is empty the
+/// oldest fill leaves the index for the newest ([AdminCommandProcessor#recordFill]).
 ///
 /// Thread safety: NOT thread-safe. Single-threaded access on matching thread.
 public final class FillEntryPool {

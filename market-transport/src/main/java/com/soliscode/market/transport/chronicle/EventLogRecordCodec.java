@@ -26,6 +26,7 @@ import com.soliscode.market.transport.inprocess.MutableMatchingEvent;
 /// | clOrdId | UTF-8 string (stop-bit length + bytes) |
 /// | fillId | long — T-0209; absent in entries written before it (read as 0) |
 /// | refusedCommandType, refusalReason | 2 bytes — T-0219; absent in entries written before it (read as 0) |
+/// | instrumentId, accountId, side | int, int, byte — T-0271: the order's, on executions; absent before (0) |
 ///
 /// The venue-state events (T-0190) reuse the envelope:
 ///
@@ -95,6 +96,13 @@ public final class EventLogRecordCodec {
             int commandType = bytes.readUnsignedByte();
             int reason = bytes.readUnsignedByte();
             into.refusal(commandType, reason);
+        }
+        // T-0271: the order's instrument, account and side follow, when the entry has them.
+        if (bytes.readRemaining() >= 9) {
+            int instrumentId = bytes.readInt();
+            int accountId = bytes.readInt();
+            int side = bytes.readUnsignedByte();
+            into.attribution(instrumentId, side, accountId);
         }
     }
 

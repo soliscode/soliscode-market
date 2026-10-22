@@ -102,6 +102,28 @@ public interface MatchingEvent {
         return 0;
     }
 
+    /// T-0271: the instrument of the order an execution belongs to (a fill, a bust, a
+    /// correction), so that a reader needs no order context to attribute it; 0 where not set.
+    ///
+    /// @return the instrument id, or 0
+    default int instrumentId() {
+        return 0;
+    }
+
+    /// T-0271: the side of the order an execution belongs to; 0 where not set.
+    ///
+    /// @return the side wire value, or 0
+    default int side() {
+        return 0;
+    }
+
+    /// T-0271: the account of the order an execution belongs to; 0 where not set.
+    ///
+    /// @return the account id, or 0
+    default int accountId() {
+        return 0;
+    }
+
     /// T-0269 (ADR 043): the event's place in the matching cluster's output streams, the same in
     /// every process that reads them: `(shard + 1) << 48 | recordNumber`. 0 where the events do not
     /// come from the cluster (the other topologies). An `ExecutionReport` for the event takes its

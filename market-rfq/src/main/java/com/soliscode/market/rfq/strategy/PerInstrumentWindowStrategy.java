@@ -22,8 +22,7 @@ import com.soliscode.market.api.VenueClock;
 /// is always "don't close"). The remembered entry is removed when the
 /// window closes on a quote, so the map is bounded in steady state (a
 /// residual entry can linger only for a MIN_DEALER/FIRST_RESPONSE RFQ that
-/// instead times out — a small, bounded set; a future `onRfqClosed` hook
-/// would close that gap).
+/// instead times out; T-0271: [#onRfqClosed] lets it go).
 ///
 /// Thread safety: the RFQ consumer thread is the sole caller; the map is a
 /// `ConcurrentHashMap` purely for safe publication.
@@ -98,6 +97,11 @@ public final class PerInstrumentWindowStrategy implements QuoteWindowStrategy {
             byRfq.remove(rfqId);
         }
         return close;
+    }
+
+    @Override
+    public void onRfqClosed(final long rfqId) {
+        byRfq.remove(rfqId); // T-0271: an RFQ that ended before enough quotes came
     }
 
     private long effectiveTimerSeconds(final int instrumentId) {

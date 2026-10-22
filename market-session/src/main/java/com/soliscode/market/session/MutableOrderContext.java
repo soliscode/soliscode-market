@@ -106,6 +106,8 @@ public final class MutableOrderContext {
     /// T-0219 — the participant's cancel or cancel/replace request that has been forwarded
     /// and not yet resolved, with what is needed to undo it if it is refused; `null` if none.
     private volatile @Nullable PendingRequest pendingRequest;
+    /// T-0271: the order has closed and its context is on its way out of the store.
+    private volatile boolean retiring;
 
     /// Creates a mutable context wrapping the given immutable order
     /// context. Equivalent to calling the senderCompID-aware
@@ -449,5 +451,16 @@ public final class MutableOrderContext {
     /// @return the immutable order context
     public OrderContext toImmutable() {
         return immutable;
+    }
+
+    /// T-0271: marks the context as that of a closed order, once.
+    ///
+    /// @return `true` the first time, `false` after
+    synchronized boolean markRetiring() {
+        if (retiring) {
+            return false;
+        }
+        retiring = true;
+        return true;
     }
 }

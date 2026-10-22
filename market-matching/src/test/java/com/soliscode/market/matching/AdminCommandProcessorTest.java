@@ -60,17 +60,30 @@ class AdminCommandProcessorTest {
     }
 
     @Test
-    void should_notRecordFill_when_poolExhausted() {
-        FillEntryPool tinyPool = new FillEntryPool(1);
+    void should_evictTheOldestFill_when_poolExhausted() {
+        // T-0271: the pool is the bust window: the newest fills it can hold stay bustable.
+        FillEntryPool tinyPool = new FillEntryPool(2);
         AdminCommandProcessor proc = new AdminCommandProcessor(
                 new InstrumentStateStore[0],
                 new InstrumentProcessor[0],
                 tinyPool, 16
         );
         proc.recordFill(1L, 100L, 200L, 10000L, 50L);
-        proc.recordFill(2L, 101L, 201L, 10100L, 60L); // pool exhausted
-        assertThat(proc.fillIndex().get(1L)).isNotNull();
-        assertThat(proc.fillIndex().get(2L)).isNull();
+        proc.recordFill(2L, 101L, 201L, 10100L, 60L);
+        proc.recordFill(3L, 102L, 202L, 10200L, 70L, 5, 11, 12); // pool exhausted: fill 1 leaves
+        assertThat(proc.fillIndex().get(1L)).isNull();
+        assertThat(proc.fillIndex().get(2L)).isNotNull();
+        assertThat(proc.fillIndex().get(3L)).isNotNull();
+        assertThat(proc.fillIndex().get(3L).instrumentId()).isEqualTo(5);
+        assertThat(proc.fillIndex().get(3L).buyAccountId()).isEqualTo(11);
+        assertThat(proc.fillIndex().get(3L).sellAccountId()).isEqualTo(12);
+        assertThat(proc.evictedFills()).isEqualTo(1L);
+        for (long fill = 4L; fill < 1_000L; fill++) {
+            proc.recordFill(fill, fill, fill + 1_000L, 10000L, 1L);
+        }
+        assertThat(proc.fillIndex().size()).as("never more than the pool").isEqualTo(2);
+        assertThat(proc.fillIndex().get(999L)).isNotNull();
+        assertThat(proc.fillIndex().get(998L)).isNotNull();
     }
 
     // ---- AC-TB-01/02: bust marks fill as busted and removes from index ----

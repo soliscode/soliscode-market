@@ -176,4 +176,33 @@ class ChronicleLogCodecsTest {
         bytes.writeUtf8(clOrdId);
         return bytes;
     }
+
+    /// T-0271: an execution's entry ends with its order's instrument, account and side; an entry
+    /// written before has none (read as 0).
+    @Test
+    void eventLogCodec_readsTheTrailingAttribution_whenTheEntryHasIt() {
+        MutableMatchingEvent withIt = new MutableMatchingEvent();
+        Bytes<?> entry = eventLogEntry(5L, "ORD-1");
+        entry.writeLong(9L);
+        entry.writeByte((byte) 0);
+        entry.writeByte((byte) 0);
+        entry.writeInt(3);
+        entry.writeInt(44);
+        entry.writeByte((byte) 2);
+        assertThat(EventLogRecordCodec.decode(entry, withIt)).isTrue();
+        assertThat(withIt.instrumentId()).isEqualTo(3);
+        assertThat(withIt.accountId()).isEqualTo(44);
+        assertThat(withIt.side()).isEqualTo(2);
+        assertThat(entry.readRemaining()).isZero();
+
+        MutableMatchingEvent older = new MutableMatchingEvent();
+        Bytes<?> old = eventLogEntry(5L, "ORD-1");
+        old.writeLong(9L);
+        old.writeByte((byte) 0);
+        old.writeByte((byte) 0);
+        assertThat(EventLogRecordCodec.decode(old, older)).isTrue();
+        assertThat(older.instrumentId()).isZero();
+        assertThat(older.accountId()).isZero();
+        assertThat(older.side()).isZero();
+    }
 }

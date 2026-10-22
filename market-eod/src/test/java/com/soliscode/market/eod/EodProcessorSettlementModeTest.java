@@ -100,6 +100,28 @@ class EodProcessorSettlementModeTest {
         assertThat(rows(THURSDAY)).as("not again").isEmpty();
     }
 
+    /// T-0271: after each run the source is told what it can let go of: the cut of the latest
+    /// date whose continuous fills have all matured (MSFT settles T+1). The files are unchanged.
+    @Test
+    void afterEachRun_theSourceIsToldWhatNoRunReadsAgain() throws IOException {
+        List<Long> released = new ArrayList<>();
+        processor.onRelease(released::add, 1);
+        source.add(fill(1, 7, AAPL, 100));
+        source.add(fill(2, 7, MSFT, 10));
+        processor.run(0L, MONDAY);
+        assertThat(released).as("Monday's MSFT fill matures on Tuesday").isEmpty();
+        source.add(fill(3, 7, AAPL, 200));
+        source.add(fill(4, 7, MSFT, 20));
+        processor.run(0L, TUESDAY);
+        processor.run(0L, WEDNESDAY);
+
+        assertThat(released).containsExactly(2L, 4L);
+        assertThat(rows(TUESDAY)).containsExactly(
+                "2025-01-21,7,1,AAPL,200,0,200,200,1,2025-01-23",
+                "2025-01-21,7,2,MSFT,10,0,10,10,1,2025-01-21");
+        assertThat(rows(WEDNESDAY)).containsExactly("2025-01-22,7,2,MSFT,20,0,20,20,1,2025-01-22");
+    }
+
     private static FillEvent fill(final long seq, final int account, final int instrument, final long quantity) {
         return new FillEvent(seq, 1000L + seq, account, instrument, 0, 10_000L, quantity, 0L);
     }

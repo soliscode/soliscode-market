@@ -18,6 +18,7 @@ import com.soliscode.market.api.ExecType;
 import com.soliscode.market.api.MatchingCommand;
 import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.api.PollIdle;
+import com.soliscode.market.api.RealTime;
 import com.soliscode.market.api.RefusalReason;
 import com.soliscode.market.api.TradingState;
 import com.soliscode.market.api.Transport;
@@ -62,6 +63,8 @@ import uk.co.real_logic.artio.session.Session;
 public final class ArtioOutboundEventPoller implements Runnable {
 
     private static final Logger LOG = LoggerFactory.getLogger(ArtioOutboundEventPoller.class);
+    /// T-0271: how often the closed-order retention is applied.
+    private static final long EXPIRY_INTERVAL_MILLIS = 100L;
 
     private final Transport<MatchingCommand, MatchingEvent> sharedTransport;
     private final OrderContextStore orderContextStore;
@@ -219,8 +222,19 @@ public final class ArtioOutboundEventPoller implements Runnable {
     @Override
     public void run() {
         final PollIdle.Idler idler = PollIdle.newIdler();
+        long nextExpiry = 0L;
         while (running) {
             try {
+                // T-0271: what the closed-order retention no longer keeps is released.
+                final long now = RealTime.millis();
+                if (now >= nextExpiry) {
+                    nextExpiry = now + EXPIRY_INTERVAL_MILLIS;
+                    orderContextStore.expire(now);
+                    final OrphanOrders kept = orphans;
+                    if (kept != null && kept.expire(now)) {
+                        orphans = null;
+                    }
+                }
                 if (paused) {
                     idler.idle(0);
                     continue;
@@ -320,6 +334,11 @@ public final class ArtioOutboundEventPoller implements Runnable {
             if (gtdExpiryMonitor != null) {
                 gtdExpiryMonitor.onEvent(event, null);
             }
+            // T-0271: an execution of an order whose context is released (a late bust) still counts.
+            final Consumer<MatchingEvent> late = executionListener;
+            if (late != null) {
+                late.accept(event);
+            }
             fireDownstream(event);
             return;
         }
@@ -367,6 +386,10 @@ public final class ArtioOutboundEventPoller implements Runnable {
         // T-0269: the event's changes to the order's context are made whether or not the participant
         // is logged on (a spare following its active makes the same ones, with no session).
         final boolean reportable = execReportBuilder.fill(reported, ctx, 0, reportView);
+        // T-0271: a closed order's context is kept for the retention, then released.
+        if (event.execType() == ExecType.FILL.wireValue() || ctx.closedStatus() != 0) {
+            orderContextStore.closed(ctx, RealTime.millis());
+        }
         if (following) {
             return;
         }
@@ -405,10 +428,10 @@ public final class ArtioOutboundEventPoller implements Runnable {
         fireDownstream(reported);
     }
 
-    /// T-0246: sets a listener given, on this poller's thread, every event of an order this
-    /// session layer has a context for (fills, busts and corrections among them), before the event
-    /// is reported to the order's session. The event is only valid during the call, and the
-    /// listener must not block.
+    /// T-0246: sets a listener given, on this poller's thread, every event of an order (fills,
+    /// busts and corrections among them), before the event is reported to the order's session;
+    /// T-0271: also those of an order whose context the session layer no longer keeps. The event
+    /// is only valid during the call, and the listener must not block.
     ///
     /// @param listener the listener, or `null` for none
     public void setExecutionListener(final @Nullable Consumer<MatchingEvent> listener) {
@@ -460,6 +483,10 @@ public final class ArtioOutboundEventPoller implements Runnable {
         @Override public long fillId() { return e().fillId(); }
         @Override public int refusedCommandType() { return e().refusedCommandType(); }
         @Override public int refusalReason() { return e().refusalReason(); }
+        @Override public long streamEventId() { return e().streamEventId(); }
+        @Override public int instrumentId() { return e().instrumentId(); }
+        @Override public int side() { return e().side(); }
+        @Override public int accountId() { return e().accountId(); }
     }
 
     /// T-0219 — Handles the matching engine's refusal of a cancel or cancel/replace.

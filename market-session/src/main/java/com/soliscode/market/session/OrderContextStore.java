@@ -1,6 +1,7 @@
 package com.soliscode.market.session;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -55,11 +56,32 @@ import org.jspecify.annotations.Nullable;
 /// system-test ER-timeout flake).
 public final class OrderContextStore {
 
+    /// T-0271: how long a closed order's context is kept, by default: its late events (a fill
+    /// reported after its cancel) and late requests are answered from it.
+    public static final long DEFAULT_CONTEXT_RETENTION_MILLIS = 60_000L;
+    /// T-0271: the most closed orders whose contexts are kept, by default.
+    public static final int DEFAULT_CONTEXT_RETENTION_MAX = 200_000;
+    /// T-0271: how long a closed order's `ClOrdID` is kept, by default: until then a new order
+    /// with it is refused as a duplicate, and a cancel or replace of it answered "too late".
+    public static final long DEFAULT_CLORDID_RETENTION_MILLIS = 600_000L;
+    /// T-0271: the most closed orders whose `ClOrdID`s are kept, by default.
+    public static final int DEFAULT_CLORDID_RETENTION_MAX = 1_000_000;
+
     private final Map<Long, MutableOrderContext> byOrderId    = new ConcurrentHashMap<>();
     private final Map<String, Long>              clOrdIdIndex = new ConcurrentHashMap<>();
 
     private @Nullable OrderContextLogWriter logWriter;
     private volatile SessionJournal journal = SessionJournal.NONE;
+
+    /// T-0271: closed orders whose contexts are kept, oldest first.
+    private final ClosedRing closing = new ClosedRing();
+    /// T-0271: closed orders whose contexts are gone and whose `ClOrdID`s are still kept.
+    private final ClosedRing retired = new ClosedRing();
+    private volatile long contextRetentionMillis = DEFAULT_CONTEXT_RETENTION_MILLIS;
+    private volatile int contextRetentionMax = DEFAULT_CONTEXT_RETENTION_MAX;
+    private volatile long clOrdIdRetentionMillis = DEFAULT_CLORDID_RETENTION_MILLIS;
+    private volatile int clOrdIdRetentionMax = DEFAULT_CLORDID_RETENTION_MAX;
+
 
     /// Creates an empty order context store.
     public OrderContextStore() {}
@@ -72,6 +94,99 @@ public final class OrderContextStore {
     /// @param writer the log writer to attach; must not be null
     public void setLogWriter(final OrderContextLogWriter writer) {
         this.logWriter = writer;
+    }
+
+    /// T-0271: how long, and how many, closed orders are remembered. Their contexts for the first
+    /// window; their `ClOrdID`s for the second, which is the longer. Within the first, a closed
+    /// order's late events are reported and its late cancels and replaces answered "too late",
+    /// from its context; within the second, a new order with its `ClOrdID` is refused as a
+    /// duplicate and a cancel or replace of it answered "too late". After both, the `ClOrdID` may
+    /// be used again, and a cancel or replace of it is answered "unknown order". Whichever of the
+    /// time and the count is reached first applies.
+    ///
+    /// @param contextMillis how long a closed order's context is kept
+    /// @param contextMax the most closed orders' contexts kept
+    /// @param clOrdIdMillis how long a closed order's `ClOrdID` is kept (at least `contextMillis`)
+    /// @param clOrdIdMax the most closed orders' `ClOrdID`s kept (at least `contextMax`)
+    public void retention(final long contextMillis, final int contextMax, final long clOrdIdMillis,
+            final int clOrdIdMax) {
+        this.contextRetentionMillis = contextMillis;
+        this.contextRetentionMax = contextMax;
+        this.clOrdIdRetentionMillis = Math.max(clOrdIdMillis, contextMillis);
+        this.clOrdIdRetentionMax = Math.max(clOrdIdMax, contextMax);
+    }
+
+    /// T-0271: the order has closed (filled, cancelled, expired or rejected): its context is kept
+    /// for the retention ([#retention]), then released by [#expire]. Once for an order; a second
+    /// call does nothing.
+    ///
+    /// @param ctx the closed order's context
+    /// @param nowMillis the time
+    public void closed(final MutableOrderContext ctx, final long nowMillis) {
+        if (ctx.markRetiring()) {
+            synchronized (closing) {
+                closing.add(ctx.orderId(), null, nowMillis);
+            }
+        }
+    }
+
+    /// T-0271: releases what the retention no longer keeps: the contexts of orders closed
+    /// longer ago than the context retention (or beyond its count), whose `ClOrdID`s are kept on;
+    /// then the `ClOrdID`s of orders closed longer ago than its retention (or beyond its count).
+    /// Called often, on one thread.
+    ///
+    /// @param nowMillis the time
+    /// @return the contexts released
+    public int expire(final long nowMillis) {
+        int released = 0;
+        synchronized (closing) {
+            long before = nowMillis - contextRetentionMillis;
+            while (!closing.isEmpty() && (closing.oldestTime() <= before || closing.size() > contextRetentionMax)) {
+                long orderId = closing.oldestOrderId();
+                long at = closing.oldestTime();
+                closing.removeOldest();
+                MutableOrderContext ctx = byOrderId.remove(orderId);
+                if (ctx == null) {
+                    continue;
+                }
+                released++;
+                if (logWriter != null) {
+                    logWriter.appendRemove(orderId); // a restart does not bring it back
+                }
+                String clOrdId = ctx.clOrdId();
+                if (clOrdId != null && !clOrdId.isEmpty()) {
+                    retired.add(orderId, clOrdId, at);
+                }
+            }
+            long forget = nowMillis - clOrdIdRetentionMillis;
+            while (!retired.isEmpty() && (retired.oldestTime() <= forget || retired.size() > clOrdIdRetentionMax)) {
+                String clOrdId = retired.oldestClOrdId();
+                long orderId = retired.oldestOrderId();
+                retired.removeOldest();
+                if (clOrdId != null) {
+                    clOrdIdIndex.remove(clOrdId, orderId);
+                }
+            }
+        }
+        return released;
+    }
+
+    /// T-0271: closed orders whose contexts are kept.
+    ///
+    /// @return the count
+    public int closedContexts() {
+        synchronized (closing) {
+            return closing.size();
+        }
+    }
+
+    /// T-0271: closed orders whose `ClOrdID`s alone are kept.
+    ///
+    /// @return the count
+    public int retiredClOrdIds() {
+        synchronized (closing) {
+            return retired.size();
+        }
     }
 
     /// T-0269 (ADR 043): records every `put()`, `remove()` and `updateClOrdId()` for the session
@@ -429,6 +544,10 @@ public final class OrderContextStore {
     public void reset() {
         byOrderId.clear();
         clOrdIdIndex.clear();
+        synchronized (closing) {
+            closing.clear();
+            retired.clear();
+        }
     }
 
     /// T-0269 (ADR 043): gives every stored context to `consumer` (a spare that takes over records
@@ -494,6 +613,76 @@ public final class OrderContextStore {
         existing.updateClOrdId(newClOrdId);
         if (newClOrdId != null && !newClOrdId.isEmpty()) {
             clOrdIdIndex.put(newClOrdId, orderId);
+        }
+    }
+
+    /// T-0271: closed orders, oldest first: order id, close time and (once the context is gone)
+    /// `ClOrdID`, in arrays that grow as needed and are reused. Guarded by the `closing` lock.
+    private static final class ClosedRing {
+        private long[] orderIds = new long[1024];
+        private long[] times = new long[1024];
+        private @Nullable String[] clOrdIds = new String[1024];
+        private int head;
+        private int size;
+
+        void add(final long orderId, final @Nullable String clOrdId, final long time) {
+            if (size == orderIds.length) {
+                grow();
+            }
+            int at = (head + size) % orderIds.length;
+            orderIds[at] = orderId;
+            times[at] = time;
+            clOrdIds[at] = clOrdId;
+            size++;
+        }
+
+        boolean isEmpty() {
+            return size == 0;
+        }
+
+        int size() {
+            return size;
+        }
+
+        long oldestOrderId() {
+            return orderIds[head];
+        }
+
+        long oldestTime() {
+            return times[head];
+        }
+
+        @Nullable String oldestClOrdId() {
+            return clOrdIds[head];
+        }
+
+        void removeOldest() {
+            clOrdIds[head] = null;
+            head = (head + 1) % orderIds.length;
+            size--;
+        }
+
+        void clear() {
+            Arrays.fill(clOrdIds, null);
+            head = 0;
+            size = 0;
+        }
+
+        private void grow() {
+            int n = orderIds.length * 2;
+            long[] ids = new long[n];
+            long[] ts = new long[n];
+            String[] cl = new String[n];
+            for (int i = 0; i < size; i++) {
+                int from = (head + i) % orderIds.length;
+                ids[i] = orderIds[from];
+                ts[i] = times[from];
+                cl[i] = clOrdIds[from];
+            }
+            orderIds = ids;
+            times = ts;
+            clOrdIds = cl;
+            head = 0;
         }
     }
 }

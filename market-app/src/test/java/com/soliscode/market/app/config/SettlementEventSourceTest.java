@@ -248,4 +248,26 @@ class SettlementEventSourceTest {
                 /* pegLimitPrice */ 0L, /* placeholder */ 0);
         return new MutableOrderContext(immutable, "MSFT", null, "FIRM");
     }
+
+    /// T-0271: an execution that carries its order's attribution needs no order context (a late
+    /// bust of an order whose context the session layer released), and records the end-of-day
+    /// runs will not read again are let go.
+    @Test
+    void anExecutionCarryingItsAttribution_needsNoContext_andReleasedRecordsAreNotRead() {
+        capture.accept(event(UNKNOWN_ORDER, ExecType.FILL.wireValue(), 10_000L, 30L, 4L).attribution(MSFT, 1, 9));
+        trade(5L, 10_000L, 30L);
+        assertThat(read(0L, Long.MAX_VALUE)).hasSize(3);
+        assertThat(read(0L, 1L)).containsExactly(new FillEvent(4L, UNKNOWN_ORDER, 9, MSFT, 1, 10_000L, 30L,
+                20260106L));
+
+        capture.release(1L);
+        assertThat(capture.held()).isEqualTo(2);
+        assertThat(read(0L, Long.MAX_VALUE)).as("from the first record still held").hasSize(2);
+        assertThat(capture.lastPosition()).isEqualTo(3L);
+        capture.release(3L);
+        assertThat(capture.held()).isZero();
+        assertThat(read(0L, Long.MAX_VALUE)).isEmpty();
+        trade(6L, 10_000L, 30L);
+        assertThat(read(3L, Long.MAX_VALUE)).hasSize(2);
+    }
 }

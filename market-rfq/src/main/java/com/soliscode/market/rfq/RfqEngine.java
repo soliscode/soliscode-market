@@ -30,6 +30,7 @@ public class RfqEngine {
     private final RfqCommandConsumer commandConsumer;
     private final RfqEventPublisher eventPublisher;
     private final QuoteWindowManager windowManager;
+    private final QuoteWindowStrategy quoteWindowStrategy;
     // RFQ timer-subsystem dependency, consumed indirectly via timerStateTracker
     @SuppressWarnings({ "UnusedVariable", "unused" })
     private final PerQuoteExpiryMonitor quoteExpiryMonitor;
@@ -166,6 +167,7 @@ public class RfqEngine {
         this.executionMode = executionModeArg;
 
         this.registry = new RfqRegistry(maxConcurrentRfqs * 2);
+        this.quoteWindowStrategy = windowStrategy;
         this.windowManager =
                 new QuoteWindowManager(windowStrategy, timerCommandPublisherArg, maxTimerSeconds, clockArg);
         this.quoteExpiryMonitor = new PerQuoteExpiryMonitor(timerCommandPublisherArg);
@@ -320,6 +322,7 @@ public class RfqEngine {
         anonymizationFilter.removeAll(processor.quoteCollector());
         selectionTimeoutMonitor.cancel(rfqId);
         negotiationTimeoutMonitor.cancel(rfqId);
+        quoteWindowStrategy.onRfqClosed(rfqId); // T-0271
         processor.reset();
         processorPool.release(processor);
     }

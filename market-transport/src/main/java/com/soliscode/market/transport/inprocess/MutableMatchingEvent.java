@@ -25,6 +25,9 @@ public class MutableMatchingEvent implements MatchingEvent {
     private int refusedCommandType;
     private int refusalReason;
     private long streamEventId;
+    private int instrumentId;
+    private int side;
+    private int accountId;
 
     /// Creates a new mutable matching event with all fields zeroed.
     public MutableMatchingEvent() {}
@@ -46,6 +49,9 @@ public class MutableMatchingEvent implements MatchingEvent {
     @Override public int refusedCommandType()     { return refusedCommandType; }
     @Override public int refusalReason()          { return refusalReason; }
     @Override public long streamEventId()         { return streamEventId; }
+    @Override public int instrumentId()           { return instrumentId; }
+    @Override public int side()                   { return side; }
+    @Override public int accountId()              { return accountId; }
 
     // --- Fluent mutators ---
 
@@ -112,6 +118,18 @@ public class MutableMatchingEvent implements MatchingEvent {
     /// @return this instance for chaining
     public MutableMatchingEvent streamEventId(final long v)        { this.streamEventId = v;         return this; }
 
+    /// Sets the instrument, side and account of the order an execution belongs to (T-0271).
+    /// @param instrumentIdArg the instrument id
+    /// @param sideArg the side wire value
+    /// @param accountIdArg the account id
+    /// @return this instance for chaining
+    public MutableMatchingEvent attribution(final int instrumentIdArg, final int sideArg, final int accountIdArg) {
+        this.instrumentId = instrumentIdArg;
+        this.side = sideArg;
+        this.accountId = accountIdArg;
+        return this;
+    }
+
     /// Resets all fields to zero / empty for object reuse.
     public void reset() {
         eventType = 0;
@@ -129,6 +147,9 @@ public class MutableMatchingEvent implements MatchingEvent {
         refusedCommandType = 0;
         refusalReason = 0;
         streamEventId = 0;
+        instrumentId = 0;
+        side = 0;
+        accountId = 0;
     }
 
     @Override

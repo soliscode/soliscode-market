@@ -25,7 +25,7 @@ import com.soliscode.market.api.UnavailableRefAction;
 /// One instrument's matching venue for unit tests: a real `InstrumentProcessor` behind a
 /// `MatchingInstruments` registry, with every event it emits recorded as
 /// `{eventType, orderId, execType, fillPrice, fillQuantity, refusalReason, leavesQuantity,
-/// cumulativeQuantity, fillId}`.
+/// cumulativeQuantity, fillId, instrumentId, side, accountId}`.
 final class TestVenue {
 
     static final int INSTRUMENT = 1;
@@ -154,7 +154,8 @@ final class TestVenue {
             if (message instanceof MatchingEvent event) {
                 events.add(new long[] {event.eventType(), event.orderId(), event.execType(), event.fillPrice(),
                         event.fillQuantity(), event.refusalReason(), event.leavesQuantity(),
-                        event.cumulativeQuantity(), event.fillId()});
+                        event.cumulativeQuantity(), event.fillId(), event.instrumentId(), event.side(),
+                        event.accountId()});
             }
             return true;
         }

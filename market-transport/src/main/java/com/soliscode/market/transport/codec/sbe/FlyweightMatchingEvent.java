@@ -39,6 +39,24 @@ public class FlyweightMatchingEvent implements MatchingEvent {
     }
 
     @Override
+    public int instrumentId() {
+        int v = decoder.instrumentId();
+        return v == MatchingEventDecoder.instrumentIdNullValue() ? 0 : v;
+    }
+
+    @Override
+    public int accountId() {
+        int v = decoder.accountId();
+        return v == MatchingEventDecoder.accountIdNullValue() ? 0 : v;
+    }
+
+    @Override
+    public int side() {
+        short v = decoder.side();
+        return v == MatchingEventDecoder.sideNullValue() ? 0 : v;
+    }
+
+    @Override
     public int refusalReason() {
         short v = decoder.refusalReason();
         return v == MatchingEventDecoder.refusalReasonNullValue() ? 0 : v;

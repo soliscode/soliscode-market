@@ -117,4 +117,17 @@ class FlyweightMatchingEventTest {
         codec.decode(buf2, 0);
         assertThat(ref.orderId()).isEqualTo(222L);
     }
+
+    /// T-0271: the instrument, account and side of the order an execution belongs to cross the
+    /// SBE event.
+    @Test
+    void should_carryTheAttribution_when_encodedAndDecoded() {
+        MatchingEvent decoded = encodeDecode(partialFillEvent().attribution(3, 2, 44));
+        assertThat(decoded.instrumentId()).isEqualTo(3);
+        assertThat(decoded.side()).isEqualTo(2);
+        assertThat(decoded.accountId()).isEqualTo(44);
+        MatchingEvent none = encodeDecode(partialFillEvent());
+        assertThat(none.instrumentId()).isZero();
+        assertThat(none.accountId()).isZero();
+    }
 }

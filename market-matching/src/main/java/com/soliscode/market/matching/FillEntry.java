@@ -12,6 +12,9 @@ public final class FillEntry {
     long fillPrice;
     long fillQty;
     boolean busted;
+    int instrumentId;
+    int buyAccountId;
+    int sellAccountId;
 
     /// Creates an uninitialized fill entry (call `reset()` before use).
     public FillEntry() {}
@@ -76,8 +79,38 @@ public final class FillEntry {
     /// @param v `true` to mark as busted
     public void busted(final boolean v)        { this.busted = v; }
 
+    /// T-0271: the fill's instrument and the accounts of its two orders, for its bust or
+    /// correction events.
+    ///
+    /// @param instrumentIdArg the instrument
+    /// @param buyAccountIdArg the buying order's account
+    /// @param sellAccountIdArg the selling order's account
+    public void attribution(final int instrumentIdArg, final int buyAccountIdArg, final int sellAccountIdArg) {
+        this.instrumentId = instrumentIdArg;
+        this.buyAccountId = buyAccountIdArg;
+        this.sellAccountId = sellAccountIdArg;
+    }
+
+    /// T-0271: the fill's instrument, 0 if not known.
+    ///
+    /// @return the instrument id
+    public int instrumentId()      { return instrumentId; }
+
+    /// T-0271: the buying order's account, 0 if not known.
+    ///
+    /// @return the account id
+    public int buyAccountId()      { return buyAccountId; }
+
+    /// T-0271: the selling order's account, 0 if not known.
+    ///
+    /// @return the account id
+    public int sellAccountId()     { return sellAccountId; }
+
     /// Resets all fields for pool reuse.
     public void reset() {
+        instrumentId = 0;
+        buyAccountId = 0;
+        sellAccountId = 0;
         fillId = 0;
         buyOrderId = 0;
         sellOrderId = 0;

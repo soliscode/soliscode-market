@@ -13,6 +13,7 @@ import com.soliscode.market.api.AuctionSubPhase;
 import com.soliscode.market.api.BustEventListener;
 import com.soliscode.market.api.ConfigProvider;
 import com.soliscode.market.api.ExecType;
+import com.soliscode.market.api.Side;
 import com.soliscode.market.api.TradingState;
 
 /// Applies sequenced admin commands arriving via `InstrumentRouter`.
@@ -36,6 +37,12 @@ public final class AdminCommandProcessor {
     // Feature 022: fill index and pool for bust/correction
     private final Long2ObjectHashMap<FillEntry> fillIndex;
     private final @Nullable FillEntryPool fillEntryPool;
+    /// T-0271: the indexed fills' ids, oldest first (stale ids of fills since busted are skipped).
+    private final long[] fillOrder;
+    private int fillOrderHead;
+    private int fillOrderSize;
+    /// T-0271: fills that left the index for newer ones, never to be bustable.
+    private long evicted;
 
     // Runtime config provider for UPDATE_CONFIG commands
     private final @Nullable ConfigProvider configProvider;
@@ -90,6 +97,7 @@ public final class AdminCommandProcessor {
         this.processors     = processorsArg;
         this.fillEntryPool  = fillEntryPoolArg;
         this.fillIndex      = new Long2ObjectHashMap<>(Math.max(fillIndexCapacity, 16), 0.6f);
+        this.fillOrder      = new long[fillEntryPoolArg != null ? 2 * fillEntryPoolArg.capacity() : 1];
         this.configProvider = configProviderArg;
         this.bustEvent      = new ClobMatchingEngine.MutableMatchingEventImpl();
     }
@@ -277,22 +285,89 @@ public final class AdminCommandProcessor {
     /// @param fillQty fill quantity
     public void recordFill(final long fillId, final long buyOrderId, final long sellOrderId,
                            final long fillPrice, final long fillQty) {
+        recordFill(fillId, buyOrderId, sellOrderId, fillPrice, fillQty, 0, 0, 0);
+    }
+
+    /// Records a fill in the fill index, with its instrument and the accounts of its two orders
+    /// (T-0271: its bust or correction events carry them). The index is the bust window: when its
+    /// pool is empty, the oldest fill leaves it for this one and is no longer bustable.
+    ///
+    /// @param fillId unique fill identity
+    /// @param buyOrderId buy-side order ID
+    /// @param sellOrderId sell-side order ID
+    /// @param fillPrice fill price (fixed-point x 10,000)
+    /// @param fillQty fill quantity
+    /// @param instrumentId the fill's instrument
+    /// @param buyAccountId the buying order's account
+    /// @param sellAccountId the selling order's account
+    public void recordFill(final long fillId, final long buyOrderId, final long sellOrderId,
+                           final long fillPrice, final long fillQty, final int instrumentId,
+                           final int buyAccountId, final int sellAccountId) {
         if (fillEntryPool == null || !recording) {
             // bust/correction not enabled
             return;
         }
         FillEntry entry = fillEntryPool.claim();
-        if (entry != null) {
-            entry.fillId(fillId);
-            entry.buyOrderId(buyOrderId);
-            entry.sellOrderId(sellOrderId);
-            entry.fillPrice(fillPrice);
-            entry.fillQty(fillQty);
-            entry.busted(false);
-            fillIndex.put(fillId, entry);
-        } else {
-            log.warn("FillEntryPool exhausted; fill {} will not be bustable", fillId);
+        if (entry == null && evictOldest()) {
+            entry = fillEntryPool.claim();
         }
+        if (entry == null) {
+            return; // a pool of no capacity: nothing is bustable
+        }
+        entry.fillId(fillId);
+        entry.buyOrderId(buyOrderId);
+        entry.sellOrderId(sellOrderId);
+        entry.fillPrice(fillPrice);
+        entry.fillQty(fillQty);
+        entry.busted(false);
+        entry.attribution(instrumentId, buyAccountId, sellAccountId);
+        fillIndex.put(fillId, entry);
+        remember(fillId);
+    }
+
+    /// T-0271: fills that left the bust window for newer ones.
+    ///
+    /// @return the count
+    public long evictedFills() {
+        return evicted;
+    }
+
+    private void remember(final long fillId) {
+        if (fillOrderSize == fillOrder.length) {
+            evictOldest(); // the ring holds stale ids too: make room
+            if (fillOrderSize == fillOrder.length) {
+                fillOrderHead = (fillOrderHead + 1) % fillOrder.length;
+                fillOrderSize--;
+            }
+        }
+        fillOrder[(fillOrderHead + fillOrderSize) % fillOrder.length] = fillId;
+        fillOrderSize++;
+    }
+
+    /// Takes the oldest fill out of the index, its entry back to the pool.
+    private boolean evictOldest() {
+        while (fillOrderSize > 0) {
+            long fillId = fillOrder[fillOrderHead];
+            fillOrderHead = (fillOrderHead + 1) % fillOrder.length;
+            fillOrderSize--;
+            FillEntry entry = fillIndex.remove(fillId);
+            if (entry == null) {
+                continue; // busted or corrected since
+            }
+            if (fillEntryPool != null) {
+                fillEntryPool.release(entry);
+            }
+            evicted++;
+            if (evicted == 1L) {
+                log.warn("Bust window full: from now on each new fill makes the oldest one unbustable (the window "
+                        + "holds the last {} fills of this shard: market.matching.order-state-pool-size)",
+                        fillEntryPool != null ? fillEntryPool.capacity() : 0);
+            } else if (evicted % 1_000_000L == 0L) {
+                log.info("Bust window: {} fills have left it since start", evicted);
+            }
+            return true;
+        }
+        return false;
     }
 
     /// Returns the fill index for read access (used by InstrumentProcessor).
@@ -317,6 +392,8 @@ public final class AdminCommandProcessor {
             FillEntry entry = fillIndex.get(ids[i]);
             out.putLong(entry.fillId()).putLong(entry.buyOrderId()).putLong(entry.sellOrderId())
                     .putLong(entry.fillPrice()).putLong(entry.fillQty()).putBoolean(entry.busted());
+            // T-0271 (venue snapshot version 2)
+            out.putInt(entry.instrumentId()).putInt(entry.buyAccountId()).putInt(entry.sellAccountId());
         }
     }
 
@@ -325,6 +402,15 @@ public final class AdminCommandProcessor {
     ///
     /// @param in the snapshot
     void restoreFillIndex(final SnapshotBuffer in) {
+        restoreFillIndex(in, VenueSnapshots.VERSION);
+    }
+
+    /// As [#restoreFillIndex(SnapshotBuffer)], from a snapshot of the given format version (1
+    /// has no instruments and accounts).
+    ///
+    /// @param in the snapshot
+    /// @param version the snapshot's format version
+    void restoreFillIndex(final SnapshotBuffer in, final int version) {
         int n = in.getInt();
         for (int i = 0; i < n; i++) {
             long fillId = in.getLong();
@@ -333,7 +419,11 @@ public final class AdminCommandProcessor {
             long fillPrice = in.getLong();
             long fillQty = in.getLong();
             boolean busted = in.getBoolean();
-            recordFill(fillId, buyOrderId, sellOrderId, fillPrice, fillQty);
+            int instrumentId = version >= 2 ? in.getInt() : 0;
+            int buyAccountId = version >= 2 ? in.getInt() : 0;
+            int sellAccountId = version >= 2 ? in.getInt() : 0;
+            recordFill(fillId, buyOrderId, sellOrderId, fillPrice, fillQty, instrumentId, buyAccountId,
+                    sellAccountId);
             FillEntry entry = fillIndex.get(fillId);
             if (entry != null) {
                 entry.busted(busted);
@@ -376,6 +466,9 @@ public final class AdminCommandProcessor {
         long sellOrderId = entry.sellOrderId();
         long originalFillPrice = entry.fillPrice();
         long originalFillQty = entry.fillQty();
+        int instrumentId = entry.instrumentId();
+        int buyAccountId = entry.buyAccountId();
+        int sellAccountId = entry.sellAccountId();
 
         // Remove from index and release to pool
         fillIndex.remove(fillId);
@@ -385,11 +478,13 @@ public final class AdminCommandProcessor {
 
         // Emit BustCancel event for buy-side order
         emitBustCorrectionEvent(buyOrderId, originalFillPrice, originalFillQty,
-                                fillId, ExecType.BUST_CANCEL.wireValue());
+                                fillId, ExecType.BUST_CANCEL.wireValue(), instrumentId,
+                                Side.BUY.wireValue(), buyAccountId);
 
         // Emit BustCancel event for sell-side order
         emitBustCorrectionEvent(sellOrderId, originalFillPrice, originalFillQty,
-                                fillId, ExecType.BUST_CANCEL.wireValue());
+                                fillId, ExecType.BUST_CANCEL.wireValue(), instrumentId,
+                                Side.SELL.wireValue(), sellAccountId);
 
         if (bustEventListener != null) {
             bustEventListener.onBustedFill(fillId, originalFillPrice, originalFillQty);
@@ -414,6 +509,9 @@ public final class AdminCommandProcessor {
 
         long buyOrderId = entry.buyOrderId();
         long sellOrderId = entry.sellOrderId();
+        int instrumentId = entry.instrumentId();
+        int buyAccountId = entry.buyAccountId();
+        int sellAccountId = entry.sellAccountId();
 
         // Mark original as busted
         entry.busted(true);
@@ -428,15 +526,18 @@ public final class AdminCommandProcessor {
             entry.fillQty(correctedQty);
             entry.busted(false);
             fillIndex.put(correctedFillId, entry);
+            remember(correctedFillId);
         }
 
         // Emit BustCorrect event for buy-side order
         emitBustCorrectionEvent(buyOrderId, correctedPrice, correctedQty,
-                                fillId, ExecType.BUST_CORRECT.wireValue());
+                                fillId, ExecType.BUST_CORRECT.wireValue(), instrumentId,
+                                Side.BUY.wireValue(), buyAccountId);
 
         // Emit BustCorrect event for sell-side order
         emitBustCorrectionEvent(sellOrderId, correctedPrice, correctedQty,
-                                fillId, ExecType.BUST_CORRECT.wireValue());
+                                fillId, ExecType.BUST_CORRECT.wireValue(), instrumentId,
+                                Side.SELL.wireValue(), sellAccountId);
     }
 
     /// The id a fill is known by once it has been corrected: a later bust or correction of the
@@ -455,7 +556,8 @@ public final class AdminCommandProcessor {
     }
 
     private void emitBustCorrectionEvent(final long orderId, final long fillPrice, final long fillQty,
-                                          final long fillId, final int execType) {
+                                          final long fillId, final int execType, final int instrumentId,
+                                          final int side, final int accountId) {
         bustEvent.reset();
         bustEvent.eventType(1)
                  .orderId(orderId)
@@ -469,7 +571,8 @@ public final class AdminCommandProcessor {
                  .fillId(fillId)
                  .receiptTimestampNs(0)
                  .executionTimestampNs(now())
-                 .clOrdId("");
+                 .clOrdId("")
+                 .attribution(instrumentId, side, accountId); // T-0271
 
         // Route the event once, through any processor: routing only writes the event log and
         // hands it to the session transport, which finds the session from the orderId's upper

@@ -2,7 +2,7 @@
 <sbe:messageSchema xmlns:sbe="http://fixprotocol.io/2016/sbe"
                    package="com.soliscode.market.transport.codec.sbe.generated"
                    id="1"
-                   version="4"
+                   version="5"
                    semanticVersion="1.1"
                    description="Electronic Market SBE Message Schema"
                    byteOrder="littleEndian">
@@ -78,7 +78,7 @@
     Core event fields: bytes 0-51 (52 bytes)
     Audit enrichment: bytes 52-135 (84 bytes, Feature 028)
   -->
-  <sbe:message name="MatchingEvent" id="2" blockLength="144"
+  <sbe:message name="MatchingEvent" id="2" blockLength="152"
                description="Event from matching layer to session layer">
     <field name="eventType"           id="1"  type="uint8"  offset="0"/>
     <field name="orderId"             id="2"  type="int64"  offset="1"/>
@@ -95,12 +95,16 @@
     <field name="refusalReason"       id="14" type="uint8"  offset="51" sinceVersion="4"/>
     <field name="receiptTimestampNs"     id="9"  type="int64"  offset="52"/>
     <field name="executionTimestampNs"   id="10" type="int64"  offset="60"/>
-    <!-- 4 bytes padding at offset 68-71 -->
+    <!-- T-0271: the instrument of the order an execution belongs to, in what was padding. -->
+    <field name="instrumentId"           id="15" type="int32"  offset="68" sinceVersion="5"/>
     <field name="clOrdId"                id="11" type="char64" offset="72"/>
     <!-- T-0209: the fill identity (TradeReportID / ExecRefID), venue-unique. Older wire
          records (sinceVersion=2) read this as `0`. -->
     <field name="fillId"                 id="12" type="int64"  offset="136" sinceVersion="3"/>
-    <!-- total = 136 + 8 = 144 bytes -->
+    <!-- T-0271: the account and side of the order an execution belongs to (0 when not set). -->
+    <field name="accountId"              id="16" type="int32"  offset="144" sinceVersion="5"/>
+    <field name="side"                   id="17" type="uint8"  offset="148" sinceVersion="5"/>
+    <!-- total = 148 + 1, padded to 152 bytes -->
   </sbe:message>
 
   <!--

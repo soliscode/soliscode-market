@@ -28,4 +28,12 @@ public interface QuoteWindowStrategy {
     ///
     /// @return `true` if the window should close immediately
     boolean onQuoteReceived(long rfqId, int quoteCount);
+
+    /// T-0271: the RFQ has ended (executed, cancelled, expired or timed out): a strategy that
+    /// keeps anything for it lets it go.
+    ///
+    /// @param rfqId the RFQ
+    default void onRfqClosed(final long rfqId) {
+        // nothing kept
+    }
 }

@@ -783,9 +783,11 @@ public final class ClobMatchingEngine implements MatchingEngine {
                     tradePrintListener.onTradePrint(currentFillId, fillPx, fillQty, commandIsBuy);
                 }
                 emitFillEvent(command.orderId(), fillQty, remaining,
-                        command.quantity() - remaining, fillPx, true);
+                        command.quantity() - remaining, fillPx, true, command.side(), command.accountId());
+                // The resting order is on the other side (its entry's side is not always set).
                 emitFillEvent(resting.orderId(), fillQty, newRestingQty,
-                        0, fillPx, false);
+                        0, fillPx, false, commandIsBuy ? Side.SELL.wireValue() : Side.BUY.wireValue(),
+                        resting.accountId());
 
                 // Update resting order
                 if (newRestingQty == 0) {
@@ -1038,7 +1040,7 @@ public final class ClobMatchingEngine implements MatchingEngine {
 
     @SuppressWarnings("UnusedVariable") // aggressive reserved for future aggressor-side annotation
     private void emitFillEvent(final long orderId, final long fillQty, final long leavesQty, final long cumQty,
-                               final long fillPx, final boolean aggressive) {
+                               final long fillPx, final boolean aggressive, final int side, final int accountId) {
         int execType = leavesQty == 0
                 ? ExecType.FILL.wireValue()
                 : ExecType.PARTIAL_FILL.wireValue();
@@ -1056,7 +1058,8 @@ public final class ClobMatchingEngine implements MatchingEngine {
              .fillId(currentFillId)
              .receiptTimestampNs(0)
              .executionTimestampNs(0)
-             .clOrdId("");
+             .clOrdId("")
+             .attribution(0, side, accountId); // T-0271: the instrument is the processor's
     }
 
     /// A cancellation the venue decided on, with its reason (T-0222). The event is not a
@@ -1315,6 +1318,9 @@ public final class ClobMatchingEngine implements MatchingEngine {
         private long fillId;
         private int refusedCommandType;
         private int refusalReason;
+        private int instrumentId;
+        private int side;
+        private int accountId;
 
         @Override public int eventType()              { return eventType; }
         @Override public long orderId()               { return orderId; }
@@ -1330,6 +1336,17 @@ public final class ClobMatchingEngine implements MatchingEngine {
         @Override public long fillId()                { return fillId; }
         @Override public int refusedCommandType()     { return refusedCommandType; }
         @Override public int refusalReason()          { return refusalReason; }
+        @Override public int instrumentId()           { return instrumentId; }
+        @Override public int side()                   { return side; }
+        @Override public int accountId()              { return accountId; }
+
+        /// T-0271: the instrument, side and account of the order the execution belongs to.
+        MutableMatchingEventImpl attribution(final int instrumentIdArg, final int sideArg, final int accountIdArg) {
+            this.instrumentId = instrumentIdArg;
+            this.side = sideArg;
+            this.accountId = accountIdArg;
+            return this;
+        }
 
         MutableMatchingEventImpl eventType(final int v)             { this.eventType = v; return this; }
         MutableMatchingEventImpl orderId(final long v)              { this.orderId = v; return this; }
@@ -1357,6 +1374,9 @@ public final class ClobMatchingEngine implements MatchingEngine {
             clOrdId = ""; fillId = 0;
             refusedCommandType = 0;
             refusalReason = 0;
+            instrumentId = 0;
+            side = 0;
+            accountId = 0;
         }
 
         /// Copies every field from `src` into this entry (T-0147 — used by
@@ -1379,6 +1399,9 @@ public final class ClobMatchingEngine implements MatchingEngine {
             fillId               = src.fillId();
             refusedCommandType   = src.refusedCommandType();
             refusalReason        = src.refusalReason();
+            instrumentId         = src.instrumentId();
+            side                 = src.side();
+            accountId            = src.accountId();
         }
     }
 }

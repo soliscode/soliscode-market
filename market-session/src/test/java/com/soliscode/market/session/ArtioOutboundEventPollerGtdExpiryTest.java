@@ -127,8 +127,8 @@ class ArtioOutboundEventPollerGtdExpiryTest {
     }
 
     /// T-0246: the execution listener (the settlement capture) is given an order's event before
-    /// the event is reported to the order's session, and is not given an event of an order this
-    /// session layer has no context for.
+    /// the event is reported to the order's session; T-0271: and an event of an order this session
+    /// layer has no context for (a late bust of an order whose context it released) as well.
     @Test
     void theExecutionListener_isGivenAnOrdersEvent_beforeItIsReported() {
         List<String> seen = new ArrayList<>();
@@ -137,7 +137,8 @@ class ArtioOutboundEventPollerGtdExpiryTest {
         poller.route(event(ExecType.FILL.wireValue(), 0L, 100L));
         poller.route(event(ORDER_ID + 99, ExecType.FILL.wireValue(), 0L, 100L));
 
-        assertThat(seen).containsExactly(ExecType.FILL.wireValue() + " before 0");
+        assertThat(seen).containsExactly(ExecType.FILL.wireValue() + " before 0",
+                ExecType.FILL.wireValue() + " before 1");
         assertThat(reportedExecTypes).containsExactly(ExecType.FILL.wireValue());
     }
 
@@ -199,6 +200,16 @@ class ArtioOutboundEventPollerGtdExpiryTest {
         when(event.execType()).thenReturn(state.wireValue());
         when(event.fillPrice()).thenReturn((long) AuctionSubPhase.NONE.wireValue());
         return event;
+    }
+
+    /// T-0271: an event that ends an order marks its context closed, for the retention to
+    /// release; one that does not, does not.
+    @Test
+    void anOrdersClosingEvent_marksItsContextClosed() {
+        poller.route(event(ExecType.NEW.wireValue(), 100L, 0L));
+        assertThat(store.closedContexts()).isZero();
+        poller.route(event(ExecType.FILL.wireValue(), 0L, 100L));
+        assertThat(store.closedContexts()).isEqualTo(1);
     }
 
     private static MatchingEvent event(final int execType, final long leaves, final long cum) {

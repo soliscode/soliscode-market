@@ -610,8 +610,14 @@ public final class InstrumentProcessor implements Runnable {
     ///
     /// @param adminProc the admin command processor; must not be null
     public void setAdminCommandProcessor(final AdminCommandProcessor adminProc) {
-        matchingEngine.setFillPairListener(
-                (fillId, buyId, sellId, px, qty) -> adminProc.recordFill(fillId, buyId, sellId, px, qty));
+        // T-0271: with the instrument and the two accounts, so that a bust or correction is attributable.
+        matchingEngine.setFillPairListener((fillId, buyId, sellId, px, qty) -> adminProc.recordFill(fillId, buyId,
+                sellId, px, qty, instrumentId, accountOf(buyId), accountOf(sellId)));
+    }
+
+    private int accountOf(final long orderId) {
+        OrderState state = orderManager.getState(orderId);
+        return state != null ? state.accountId() : 0;
     }
 
     /// Enables or disables recovery mode. While `true`, `routeEvent()` skips
@@ -742,9 +748,7 @@ public final class InstrumentProcessor implements Runnable {
         this.pegTickSize     = tickSize > 0 ? tickSize : 1L;
     }
 
-    /// -------------------------------------------------------------------------
-    /// Runnable: main event loop (called by MatchingThreadPool)
-    /// -------------------------------------------------------------------------
+    // --- Runnable: main event loop (called by MatchingThreadPool) ---
 
     @Override
     @SuppressWarnings("unchecked")
@@ -777,9 +781,7 @@ public final class InstrumentProcessor implements Runnable {
         running = false;
     }
 
-    /// -------------------------------------------------------------------------
-    /// Kill-switch callbacks (called from AdminCommandProcessor on thread 0)
-    /// -------------------------------------------------------------------------
+    // --- Kill-switch callbacks (called from AdminCommandProcessor on thread 0) ---
 
     /// Cancels all orders for the given session (kill-switch).
     ///
@@ -802,9 +804,7 @@ public final class InstrumentProcessor implements Runnable {
         orderManager.cancelAllForAccount(accountId, this::routeEvent, matchingEngine);
     }
 
-    // -------------------------------------------------------------------------
-    // Command processing
-    // -------------------------------------------------------------------------
+    // --- Command processing ---
 
     /// Processes a single sequenced command. Called from the event loop
     /// and from `InstrumentRouter` for fan-out commands.
@@ -1176,9 +1176,7 @@ public final class InstrumentProcessor implements Runnable {
         processCommand(nextSeqNo, command);
     }
 
-    /// -------------------------------------------------------------------------
-    /// Internal helpers
-    /// -------------------------------------------------------------------------
+    // --- Internal helpers ---
 
     /// Handles promotion from standby to primary after lease acquisition.
     ///
@@ -1912,7 +1910,8 @@ public final class InstrumentProcessor implements Runnable {
             .refusal(src.refusedCommandType(), src.refusalReason())
             .receiptTimestampNs(src.receiptTimestampNs())
             .executionTimestampNs(src.executionTimestampNs())
-            .clOrdId(src.clOrdId());
+            .clOrdId(src.clOrdId())
+            .attribution(src.instrumentId() != 0 ? src.instrumentId() : instrumentId, src.side(), src.accountId());
         return copy;
     }
 
@@ -1928,17 +1927,16 @@ public final class InstrumentProcessor implements Runnable {
             return;
         }
 
-        // Persist to event log before routing (Rule P-04)
-        if (eventLogWriter != null) {
-            eventLogWriter.append(event);
-        }
-
         // Copy flyweight data into a stable ring-buffer entry
-        // before queuing. The engine's flyweight is reused on
-        // the next command — the copy survives until the
-        // consumer (SessionResponsePoller) reads it.
+        // before queuing (the engine's flyweight is reused on
+        // the next command), with the instrument (T-0271).
         ClobMatchingEngine.MutableMatchingEventImpl copy =
                 claimEventCopy(event);
+
+        // Persist to event log before routing (Rule P-04)
+        if (eventLogWriter != null) {
+            eventLogWriter.append(copy);
+        }
 
         // Derive sessionId from upper 16 bits of orderId
         int sessionId = (int) (copy.orderId() >>> 48);

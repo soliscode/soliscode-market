@@ -3,7 +3,8 @@ package com.soliscode.market.session;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.EnumSet;
-import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 import org.agrona.DirectBuffer;
 import org.jspecify.annotations.Nullable;
@@ -84,6 +85,8 @@ public final class ArtioFixTranslator implements VenueClockAware {
 
     // Canonical order-entry codes (OeCodes): the dialect plugin maps its wire values to these.
     // Time in force
+    /// T-0271: the most RFQs whose QuoteReqIDs are remembered.
+    private static final int RFQ_MAPPINGS = 100_000;
     private static final int FIX_TIF_DAY = OeCodes.TIF_DAY;
     private static final int FIX_TIF_GTC = OeCodes.TIF_GTC;
     private static final int FIX_TIF_OPG = OeCodes.TIF_OPG;
@@ -124,8 +127,20 @@ public final class ArtioFixTranslator implements VenueClockAware {
     private final OeFixFormatPlugin oePlugin;
     private final DecodedRequest decoded = new DecodedRequest();
     private byte[] inboundCopy = new byte[0];
-    private final HashMap<String, Long> quoteReqIdToRfqId = new HashMap<>();
-    private final HashMap<Long, String> rfqIdToQuoteReqId = new HashMap<>();
+    /// T-0271: at most [#RFQ_MAPPINGS] RFQs are remembered, the oldest forgotten first (an RFQ lives
+    /// seconds to minutes; the maps are on the library thread only).
+    private final Map<String, Long> quoteReqIdToRfqId = new LinkedHashMap<>(16, 0.75f, false) {
+        @Override
+        protected boolean removeEldestEntry(final Map.Entry<String, Long> eldest) {
+            return size() > RFQ_MAPPINGS;
+        }
+    };
+    private final Map<Long, String> rfqIdToQuoteReqId = new LinkedHashMap<>(16, 0.75f, false) {
+        @Override
+        protected boolean removeEldestEntry(final Map.Entry<Long, String> eldest) {
+            return size() > RFQ_MAPPINGS;
+        }
+    };
     private long rfqIdCounter;
 
     // Reusable per-translate-method snapshots + parser. Each method

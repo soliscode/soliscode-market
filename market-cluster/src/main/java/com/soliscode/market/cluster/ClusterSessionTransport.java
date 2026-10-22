@@ -302,7 +302,8 @@ public final class ClusterSessionTransport implements Transport<MatchingCommand,
                 .clOrdId(event.clOrdId())
                 .fillId(event.fillId())
                 .refusal(event.refusedCommandType(), event.refusalReason())
-                .streamEventId(shardTag | eventNumber);
+                .streamEventId(shardTag | eventNumber)
+                .attribution(event.instrumentId(), event.side(), event.accountId());
         written++;
     }
 }
