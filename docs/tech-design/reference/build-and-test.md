@@ -178,11 +178,20 @@ scripts/release/release.sh --caller-visible /path/to/notes.md --push
 ```
 
 - `scripts/release/system-suite.sh` runs the full system suite once and, if it ends `Failures: 0, Errors: 0` on a tree with no local changes (outside `.idea/` and `.claude/`), records that in `.git/release-evidence/<tree hash>`. A squash merge whose tree is identical to the task branch's carries the branch's record.
-- `scripts/release/release.sh` refuses to run off `master`, with local changes, or without that record. It takes the next `N` after the highest `v0.1.*` tag, runs the gated install with `-Drevision=0.1.N`, appends the release to `RELEASES.md` (commit, suite result, the caller-visible changes from the given file, and the tasks merged since the previous tag), commits that as `Release 0.1.N`, tags the commit `v0.1.N` (the tag's message is the same notes), and with `--push` pushes both.
+- `scripts/release/release.sh` refuses to run off `master`, with local changes, or without that record. It takes the next `N` after the highest `v0.1.*` tag, runs the gated install with `-Drevision=0.1.N`, appends the release to `RELEASES.md` (commit, suite result, the caller-visible changes from the given file, the settings added, removed, renamed or changed since the previous release (T-0277, `scripts/release/settings-diff.py`), and the tasks merged since the previous tag), commits that as `Release 0.1.N`, tags the commit `v0.1.N` (the tag's message is the same notes), and with `--push` pushes both.
 
 **Using a release from another project.** Depend on `com.soliscode:<module>:0.1.N`; the venue's executable jar is `com.soliscode:market-app:0.1.N:jar:boot` (in the local repository: `~/.m2/repository/com/soliscode/market-app/0.1.N/market-app-0.1.N-boot.jar`). Read `RELEASES.md`'s "Caller-visible changes" before moving to a later version. A release is installed in this machine's local Maven repository only; nothing is published to a remote registry.
 
 Tests that start a boot jar find it in the module's `target/` by pattern (`BootJars`), so they work with either version.
+
+**The settings catalog (T-0277).** Every build of `market-app` writes `META-INF/market-settings.json`: every `market.*` setting the venue reads, with its type and allowed values, its default (what the venue uses when a settings file leaves it out, or none), a description, where it applies, and whether it can be changed at runtime. It is in the venue's jar and installed as its own artifact, `com.soliscode:market-app:0.1.N:json:settings` (`~/.m2/repository/com/soliscode/market-app/0.1.N/market-app-0.1.N-settings.json`); its page is [settings.md](settings.md). It is generated in `market-app`'s `process-classes` phase by `SettingsCatalogGenerator`, from:
+- Spring's configuration processor output: the `@ConfigurationProperties` records' settings, described from their `@param` Javadoc;
+- `market-app/src/main/resources/META-INF/additional-spring-configuration-metadata.json`: the keys read directly in code (`@Value`, `Environment.getProperty`, `@ConditionalOnProperty`);
+- the records bound against `application.yml` alone, for the defaults;
+- `META-INF/market-settings-scope.yml`: where each group of settings applies;
+- the runtime-changeable keys (Feature 031's `ConfigKey`s).
+
+`SettingsCatalogTest` fails the build for a key the code reads that the catalog lacks, a setting without a description or a scope, or a `settings.md` that is not the generated page (copy `market-app/target/market-settings.md` over it). A new setting therefore needs its record's `@param`, or an entry in the additional metadata, and a scope.
 
 **Public releases (T-0272).** `release.sh --public` makes a release that a soak run vouches for. It refuses unless a full-length soak run (below) passed on a release whose commit is `HEAD` or at most `--soak-max-commits` (default 10) commits before it. The release is numbered `0.1.N` like any other; its `RELEASES.md` entry says it is public and names the soak run and its results. Every release commit also carries the soak log as it stands (`soak-log.sh`).
 

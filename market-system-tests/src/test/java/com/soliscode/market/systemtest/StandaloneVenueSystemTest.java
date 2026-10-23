@@ -100,7 +100,11 @@ class StandaloneVenueSystemTest {
         int oePort = SharedPortAllocator.allocate();
         orderEntryPort = oePort;
         int mdPort = SharedPortAllocator.allocate();
-        launch(dir, log, configuration(oePort, mdPort, ready, aeronDirectory(), ""));
+        // T-0281: a free port for the web server too, not the default 8080 another process may hold.
+        launch(dir, log, configuration(oePort, mdPort, ready, aeronDirectory(), """
+                server:
+                  port: 0
+                """));
 
         // Ready: the readiness file appears, with the ports.
         awaitFile(ready, log);

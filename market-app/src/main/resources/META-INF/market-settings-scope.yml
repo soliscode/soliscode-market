@@ -1,0 +1,337 @@
+# T-0277: where each venue setting applies. The longest matching prefix wins.
+#
+# Vocabulary used below (market.topology and the profile groups in application.yml):
+# - Topology A = SINGLE_PROCESS, Topology B = MULTI_PROCESS_LOCAL, Topology C = MULTI_MACHINE. Each runs every
+#   role (session-active, sequencer-active, matching-primary, market-data-primary, audit, rfq-active,
+#   admin-active) in one main venue process.
+# - MULTI_PROCESS_LOCAL_PRIMARY / MULTI_MACHINE_PRIMARY: the Topology B / C primary process, every role except
+#   market-data-primary.
+# - MULTI_PROCESS_LOCAL_RELAY / MULTI_MACHINE_RELAY: the market-data relay process (MarketDataRelayApplication),
+#   role market-data-primary, with only the market-data, admin-broadcast, membership and FIX market-data
+#   configurations; topology-b-ha-relay and topology-b-marketdata-standby are further relay profiles.
+# - ROLE_DRIVEN: the orchestrator names the role profiles of each process (including admin-standby,
+#   sequencer-standby, matching-standby, matching-member, market-data-standby and rfq-standby).
+# - "the main venue process" is MarketApplication in any topology, as opposed to the market-data relay process.
+scopes:
+  - prefix: market
+    applies: "Every topology and process role."
+
+  # --- market.admin -------------------------------------------------------------------------------------------
+  - prefix: market.admin
+    applies: "Every topology's admin-active and admin-standby roles in the main venue process; read only when market.admin.enabled is true (the default)."
+  - prefix: market.admin.enabled
+    applies: "Every topology's admin-active and admin-standby roles in the main venue process; switches the admin interface on (default true)."
+  - prefix: market.admin.broadcast
+    applies: "Every topology and process role, including the market-data relay process; read only when market.admin.broadcast.mode is set (PRIMARY writes the admin broadcast log, TAILER follows it)."
+  - prefix: market.admin.broadcast.mode
+    applies: "Every topology and process role, including the market-data relay process; left unset, the admin broadcast is off."
+  - prefix: market.admin.broadcast.park-nanos-on-idle
+    applies: "Every topology and process role, including the market-data relay process; read only when market.admin.broadcast.mode=TAILER."
+  - prefix: market.admin.broadcast-channel
+    applies: "Only market.topology=ROLE_DRIVEN, in the admin, session-active, matching, market-data, audit and rfq roles."
+  - prefix: market.admin.broadcast-channel.chronicle-path
+    applies: "Only market.topology=ROLE_DRIVEN, in the admin, session-active, matching, market-data, audit and rfq roles; read only when market.admin.broadcast-channel.type=CHRONICLE (the default)."
+  - prefix: market.admin.broadcast-channel.aeron
+    applies: "Only market.topology=ROLE_DRIVEN, in the admin, session-active, matching, market-data, audit and rfq roles; read only when market.admin.broadcast-channel.type=AERON."
+  - prefix: market.admin.fix
+    applies: "Bound in every main venue process, but no component reads it."
+  - prefix: market.admin.rest
+    applies: "Every topology's admin-active and admin-standby roles when market.admin.enabled is true (the default); the REST API-key filter is set up only when market.admin.rest.api-key or market.admin.rest.credentials-path is set."
+  - prefix: market.admin.rest.port
+    applies: "Bound in every main venue process, but no component reads it."
+  - prefix: market.admin.rest.bind-address
+    applies: "Validated at start-up by every main venue process; no component reads it."
+  - prefix: market.admin.rest.max-auth-failures
+    applies: "Bound in every main venue process, but no component reads it."
+  - prefix: market.admin.rest.auth-lockout-seconds
+    applies: "Bound in every main venue process, but no component reads it."
+  - prefix: market.admin.transport
+    applies: "Bound in every main venue process, but no component reads it."
+  - prefix: market.admin.transport.timeout-ms
+    applies: "Every topology's admin-active and admin-standby roles; read only when market.admin.enabled is true (the default)."
+  - prefix: market.admin.transport.tls
+    applies: "Checked at start-up by every main venue process (a warning in Topology C when off); no component reads it."
+
+  # --- market.artio -------------------------------------------------------------------------------------------
+  - prefix: market.artio
+    applies: "Every topology, in the main venue process and the market-data relay process; read only when market.artio.enabled=true (the embedded Media Driver and the market-data FIX engine)."
+  - prefix: market.artio.enabled
+    applies: "Every topology, in the main venue process and the market-data relay process."
+  - prefix: market.artio.media-driver-threading-mode
+    applies: "Every topology, in the main venue process and the market-data relay process; read only when market.artio.enabled=true and market.artio.external-driver=false."
+  - prefix: market.artio.client-liveness-timeout-seconds
+    applies: "Every topology, in the main venue process and the market-data relay process; read only when market.artio.enabled=true and market.artio.external-driver=false."
+  - prefix: market.artio.aeron-directory
+    applies: "Every topology; read by the market-data FIX engine when market.artio.enabled=true, by the session-active role's order-entry and drop-copy engines and session replication, and by the SBE market-data feed when market.md-sbe.enabled=true."
+  - prefix: market.artio.driver-timeout-seconds
+    applies: "Every topology and process role, including the market-data relay process (the guard of every Aeron client the process starts)."
+  - prefix: market.artio.termination-shutdown-timeout-seconds
+    applies: "Every topology and process role, including the market-data relay process (the guard of every Aeron client the process starts)."
+  - prefix: market.artio.engine.acceptor-bind-host
+    applies: "Every topology; read by the market-data FIX engine when market.artio.enabled=true, by the session-active role's order-entry and drop-copy engines, and by the SBE control-plane FIX engine when market.md-sbe.enabled=true."
+  - prefix: market.artio.engine.message-store
+    applies: "Bound wherever market.artio is bound, but no component reads it."
+  - prefix: market.artio.market-data
+    applies: "Every topology, in the main venue process and the market-data relay process; read only when market.artio.enabled=true."
+  - prefix: market.artio.market-data.library-poll-idle-ms
+    applies: "Every topology, in the main venue process and the market-data relay process; read only when market.md-fix.enabled is true (the default)."
+  - prefix: market.artio.market-data.port
+    applies: "Bound wherever market.artio is bound, but no component reads it (the market-data acceptor binds market.market-data.port)."
+  - prefix: market.artio.session
+    applies: "Every topology's session-active role."
+  - prefix: market.artio.session.drop-copy-port
+    applies: "Every topology's session-active role; read only when market.drop-copy.enabled=true and market.drop-copy.port is not set."
+  - prefix: market.artio.session.enabled
+    applies: "Bound wherever market.artio is bound, but no component reads it."
+  - prefix: market.artio.session.admin-port
+    applies: "Bound wherever market.artio is bound, but no component reads it."
+  - prefix: market.artio.session.rfq-port
+    applies: "Bound wherever market.artio is bound, but no component reads it."
+
+  # --- market.clock, codec, config ----------------------------------------------------------------------------
+  - prefix: market.clock
+    applies: "Every topology and process role of the main venue process (not the market-data relay process)."
+  - prefix: market.cluster
+    applies: "Only processes running the matching-member role (an Aeron Cluster member under market.topology=ROLE_DRIVEN)."
+  - prefix: market.codec
+    applies: "Topology B and C (MULTI_PROCESS_LOCAL, MULTI_MACHINE and their _PRIMARY processes) and the ROLE_DRIVEN matching-primary, matching-standby, session-active and admin-active roles; Topology A does not read it."
+  - prefix: market.config
+    applies: "Every topology and process role of the main venue process."
+  - prefix: market.config.datasource
+    applies: "Every topology and process role of the main venue process; read only when market.config.source=JDBC."
+
+  # --- market.drop-copy, eod, features ------------------------------------------------------------------------
+  - prefix: market.drop-copy
+    applies: "Every topology's session-active role; read only when market.drop-copy.enabled=true."
+  - prefix: market.drop-copy.enabled
+    applies: "Every topology's session-active role, and the readiness report of every main venue process."
+  - prefix: market.drop-copy.store-path
+    applies: "Validated at start-up by every main venue process; no component reads it."
+  - prefix: market.eod
+    applies: "Every topology's session-active role (the end-of-day run and the settlement file)."
+  - prefix: market.eod.enabled
+    applies: "Every topology's admin-active role (the daily reset scheduler); default true."
+  - prefix: market.eod.output-dir
+    applies: "Every topology's session-active role, where setting it switches settlement-file generation on, and audit role (trade-record and audit-watermark directory)."
+  - prefix: market.eod.settlement-mode
+    applies: "Every topology's session-active role, read only when market.eod.output-dir is set; validated at start-up by every main venue process."
+  - prefix: market.eod.admin-cut-time
+    applies: "Every topology's session-active role; read only when market.eod.trigger=ADMIN_CUT."
+  - prefix: market.eod.admin-cut-check-interval-ms
+    applies: "Every topology's session-active role; the check acts only when market.eod.trigger=ADMIN_CUT."
+  - prefix: market.eod.timezone
+    applies: "Bound in every main venue process, but no component reads it."
+  - prefix: market.features
+    applies: "Every topology and process role of the main venue process."
+
+  # --- market.firms, instruments, instrument-groups, lease ----------------------------------------------------
+  - prefix: market.firms
+    applies: "Every topology and process role, including the market-data relay process."
+  - prefix: market.instruments
+    applies: "Every topology and process role, including the market-data relay process."
+  - prefix: market.instrument-groups
+    applies: "Every topology and process role of the main venue process (not the market-data relay process)."
+  - prefix: market.instrument-groups.default-group-id
+    applies: "Validated at start-up by every main venue process; no component reads it."
+  - prefix: market.instrument-groups.propagation-timeout-ms
+    applies: "Bound in every main venue process, but no component reads it."
+  - prefix: market.lease
+    applies: "Only market.topology=ROLE_DRIVEN, in the matching-primary and matching-standby roles; read only when market.lease.type=ETCD."
+  - prefix: market.lease.type
+    applies: "Only market.topology=ROLE_DRIVEN, in the matching-primary and matching-standby roles (ETCD switches the etcd matching lease on); validated at start-up by every main venue process."
+
+  # --- market.market-data -------------------------------------------------------------------------------------
+  - prefix: market.market-data
+    applies: "Every topology; read by the market-data-primary and market-data-standby roles (including the market-data relay process), the matching roles and the FIX and SBE market-data subsystems."
+  - prefix: market.market-data.port
+    applies: "Every topology, in the main venue process and the market-data relay process; read only when market.artio.enabled=true and market.artio.market-data.enabled=true (the market-data FIX acceptor)."
+  - prefix: market.market-data.depth
+    applies: "Every topology; read by the market-data-primary and market-data-standby roles (including the relay process), the MULTI_PROCESS_LOCAL_PRIMARY and MULTI_MACHINE_PRIMARY relay publishers, and the FIX (market.md-fix.enabled=true) and SBE (market.md-sbe.enabled=true) market-data subsystems."
+  - prefix: market.market-data.fields
+    applies: "Every topology; read by the market-data-primary and market-data-standby roles (including the relay process), the matching roles, the Topology A, B and C bundles and the MULTI_PROCESS_LOCAL_PRIMARY and MULTI_MACHINE_PRIMARY relay publishers."
+  - prefix: market.market-data.pool-size
+    applies: "Every topology; read by the matching roles and the Topology A, B and C bundles (including their _PRIMARY processes)."
+  - prefix: market.market-data.incremental
+    applies: "Every topology; read by the matching roles, the Topology A, B and C bundles and the MULTI_PROCESS_LOCAL_PRIMARY and MULTI_MACHINE_PRIMARY relay publishers."
+  - prefix: market.market-data.incremental.enabled
+    applies: "Every topology, in the main venue process and the market-data relay process; read only when market.md-fix.enabled is true (the default)."
+  - prefix: market.market-data.incremental.delta-buffer-size
+    applies: "Validated at start-up by every main venue process; no component reads it."
+  - prefix: market.market-data.incremental.relay-delta-queue-capacity
+    applies: "Validated at start-up by every main venue process; no component reads it."
+  - prefix: market.market-data.max-subscriptions-per-session
+    applies: "Every topology, in the main venue process and the market-data relay process; read only when market.md-fix.enabled is true (the default)."
+  - prefix: market.market-data.max-symbols-per-request
+    applies: "Every topology, in the main venue process and the market-data relay process; read only when market.md-fix.enabled is true (the default)."
+  - prefix: market.market-data.max-subscriptions
+    applies: "Every topology, in the main venue process and the market-data relay process; read only when market.md-fix.enabled is true (the default)."
+  - prefix: market.market-data.max-sessions
+    applies: "Every topology, in the main venue process and the market-data relay process; read only when market.md-fix.enabled=true (set in application.yml)."
+  - prefix: market.market-data.profile
+    applies: "Every topology, in the main venue process and the market-data relay process; read only when market.md-fix.enabled=true (set in application.yml)."
+  - prefix: market.market-data.relay-channel
+    applies: "Only the split Topology B and C processes: MULTI_PROCESS_LOCAL_PRIMARY, MULTI_MACHINE_PRIMARY and the market-data relay processes MULTI_PROCESS_LOCAL_RELAY and MULTI_MACHINE_RELAY."
+  - prefix: market.market-data.relay-channel.chronicle
+    applies: "Only Topology B split processes: MULTI_PROCESS_LOCAL_PRIMARY and the MULTI_PROCESS_LOCAL_RELAY relay process (including its topology-b-ha-relay and topology-b-marketdata-standby profiles); market.market-data.relay-channel.mode must be CHRONICLE."
+  - prefix: market.market-data.relay-channel.aeron
+    applies: "Only Topology C split processes: MULTI_MACHINE_PRIMARY and the MULTI_MACHINE_RELAY relay process; market.market-data.relay-channel.mode must be AERON."
+  - prefix: market.market-data.slots
+    applies: "Every topology's market-data-primary role in the main venue process; read only when market.market-data.slots.etcd-endpoints is set."
+  - prefix: market.market-data.slots.process
+    applies: "Every topology's market-data-primary role in the main venue process when market.market-data.slots.etcd-endpoints is set, and the market-data FIX engine (market.artio.enabled=true) and SBE feed (market.md-sbe.enabled=true) of any process."
+  - prefix: market.market-data.io-threads
+    applies: "Bound in every venue process, but no component reads it."
+  - prefix: market.market-data.queue-capacity
+    applies: "Bound in every venue process, but no component reads it."
+  - prefix: market.market-data.rfq-fill-queue-capacity
+    applies: "Bound in every venue process, but no component reads it."
+  - prefix: market.market-data.sink
+    applies: "Validated at start-up by every main venue process; no component reads it."
+
+  # --- market.matching ----------------------------------------------------------------------------------------
+  - prefix: market.matching
+    applies: "Every topology's matching-primary, matching-standby and matching-member roles."
+  - prefix: market.matching.thread-count
+    applies: "Every topology's session-active role (the matching shard count)."
+  - prefix: market.matching.order-state-pool-size
+    applies: "Every topology's matching-primary, matching-standby and matching-member roles and session-active role (resting-order capacity)."
+  - prefix: market.matching.auction.entry-policy
+    applies: "Every topology's session-active role (pre-trade auction entry policy)."
+  - prefix: market.matching.peg
+    applies: "Every topology's matching-primary, matching-standby and matching-member roles and session-active role (pre-trade peg checks)."
+  - prefix: market.matching.stop-trigger-mode
+    applies: "Validated at start-up by every main venue process; no component reads it."
+  - prefix: market.matching.stop-trigger-batch-size
+    applies: "Validated at start-up by every main venue process; no component reads it."
+  - prefix: market.matching.stop-trigger-fan-out-limit
+    applies: "Bound in every venue process, but no component reads it."
+  - prefix: market.matching.pool-exhaustion-policy
+    applies: "Bound in every venue process, but no component reads it."
+
+  # --- market.md-fix, md-sbe, metrics, migration --------------------------------------------------------------
+  - prefix: market.md-fix
+    applies: "Every topology and process role, including the market-data relay process; read only when market.md-fix.enabled=true (set in application.yml)."
+  - prefix: market.md-fix.enabled
+    applies: "Every topology and process role, including the market-data relay process."
+  - prefix: market.md-fix.frame-queue
+    applies: "Bound wherever market.md-fix is bound, but no component reads it."
+  - prefix: market.md-sbe
+    applies: "Every topology and process role of the main venue process (not the market-data relay process); read only when market.md-sbe.enabled=true."
+  - prefix: market.md-sbe.enabled
+    applies: "Every topology and process role of the main venue process (not the market-data relay process)."
+  - prefix: market.md-sbe.default-plugin
+    applies: "The main venue process in every topology; read only when market.md-sbe.enabled=true and market.md-sbe.default-plugin.enabled is true (the default)."
+  - prefix: market.md-sbe.default-plugin.snapshot
+    applies: "The main venue process in every topology; read only when market.md-sbe.enabled=true and market.md-sbe.default-plugin.channels.snapshot is set."
+  - prefix: market.md-sbe.control-plane
+    applies: "The main venue process in every topology; read only when market.md-sbe.enabled=true and market.md-sbe.control-plane.type=FIX (the default), its FIX engine only with an embedded Media Driver (market.artio.enabled=true, market.artio.external-driver=false)."
+  - prefix: market.md-sbe.control-plane.type
+    applies: "The main venue process in every topology; read only when market.md-sbe.enabled=true."
+  - prefix: market.metrics
+    applies: "Bound in every main venue process, but no component reads it."
+  - prefix: market.metrics.enabled
+    applies: "Every topology and process role of the main venue process."
+  - prefix: market.migration
+    applies: "Only market.topology=ROLE_DRIVEN, in the session-active and admin-active roles; read only when market.transport.matching-channel.type=CLUSTER and market.migration.etcd-endpoints is set."
+
+  # --- market.oe-fix, order-entry, persistence, pre-trade, quiescence -----------------------------------------
+  - prefix: market.oe-fix
+    applies: "Every topology and process role of the main venue process (not the market-data relay process); read only when market.oe-fix.enabled is true (the default)."
+  - prefix: market.oe-fix.enabled
+    applies: "Every topology and process role of the main venue process (not the market-data relay process)."
+  - prefix: market.order-entry
+    applies: "Every topology's session-active role, and the readiness report of every main venue process."
+  - prefix: market.persistence
+    applies: "Topology B and C (including their _PRIMARY processes) and ROLE_DRIVEN, in the session-active, sequencer-active, sequencer-standby, matching-primary, matching-standby and audit roles; read only when market.persistence.enabled=true."
+  - prefix: market.persistence.enabled
+    applies: "Every topology of the main venue process: start-up refuses true in Topology A and false in Topology B and C; true switches persistence on in the session-active, sequencer, matching and audit roles."
+  - prefix: market.persistence.session-path
+    applies: "Every topology's session-active role; not read when market.session.replication.enabled=true."
+  - prefix: market.pre-trade
+    applies: "Every topology's session-active role."
+  - prefix: market.pre-trade.price-band
+    applies: "Validated at start-up by every main venue process; no component reads it (instrument price bands come from market.instruments)."
+  - prefix: market.pre-trade.trading-hours
+    applies: "Bound in every main venue process, but no component reads it."
+  - prefix: market.quiescence
+    applies: "Validated at start-up by every main venue process; no component reads it."
+
+  # --- market.rate-limit, readiness, rfq, risk ----------------------------------------------------------------
+  - prefix: market.rate-limit
+    applies: "Every topology's session-active, rfq-active, rfq-standby, admin-active and admin-standby roles; read only when market.rate-limit.enabled=true."
+  - prefix: market.readiness-file
+    applies: "Every topology and process role of the main venue process (a matching-member process writes it itself)."
+  - prefix: market.readiness-timeout-seconds
+    applies: "Every topology and process role of the main venue process; read only when market.readiness-file is set."
+  - prefix: market.rfq
+    applies: "Every topology's rfq-active and rfq-standby roles; read only when market.rfq.enabled=true."
+  - prefix: market.rfq.enabled
+    applies: "Every topology's rfq-active and rfq-standby roles, and the RFQ transport and lease beans of the Topology A, B and C bundles."
+  - prefix: market.rfq.quote-window
+    applies: "Every topology and process role of the main venue process (the instrument groups' RFQ defaults), and the rfq-active and rfq-standby roles when market.rfq.enabled=true."
+  - prefix: market.risk
+    applies: "Every topology's session-active role."
+  - prefix: market.risk.persist
+    applies: "Bound in every main venue process, but no component reads it."
+
+  # --- market.sequencer, session, sessions --------------------------------------------------------------------
+  - prefix: market.sequencer
+    applies: "Bound in every main venue process, but no component reads it."
+  - prefix: market.session
+    applies: "Every topology's session-active role."
+  - prefix: market.session.reference-price
+    applies: "Every topology and process role of the main venue process."
+  - prefix: market.session.store-type
+    applies: "Bound in every main venue process, but no component reads it."
+  - prefix: market.session.store-path
+    applies: "Validated at start-up by every main venue process; no component reads it."
+  - prefix: market.session.log-path
+    applies: "Bound in every main venue process, but no component reads it."
+  - prefix: market.session.cold-spare
+    applies: "Every topology's session-active role; read only when market.session.mode=COLD_SPARE."
+  - prefix: market.sessions
+    applies: "Bound in every venue process, but no component reads it."
+  - prefix: market.sessions.list
+    applies: "Every topology; read by the session-active role unless market.config.source=JDBC, by FIX market data when market.md-fix.enabled=true (including the relay process), and by market-data slots when market.market-data.slots.etcd-endpoints is set."
+  - prefix: market.sessions.acceptor-comp-id
+    applies: "Every topology and process role, including the market-data relay process."
+  - prefix: market.sessions.max-auth-failures
+    applies: "Every topology and process role of the main venue process."
+
+  # --- market.testing, topology, trading, transport, work-dir -------------------------------------------------
+  - prefix: market.testing
+    applies: "Test-only; read by every topology's session-active role and, when market.admin.broadcast.mode=TAILER, by any process including the market-data relay process."
+  - prefix: market.topology
+    applies: "Every topology and process role."
+  - prefix: market.trading-calendar
+    applies: "Every topology and process role of the main venue process."
+  - prefix: market.trading-schedule
+    applies: "Bound in every main venue process, but no component reads it."
+  - prefix: market.trading-schedule.timezone
+    applies: "Every topology and process role of the main venue process."
+  - prefix: market.trading-schedule.mode
+    applies: "Every topology's session-active and admin-active roles."
+  - prefix: market.trading-scheduler
+    applies: "Every topology's admin-active role."
+  - prefix: market.transport
+    applies: "Bound in every venue process, but no component reads it."
+  - prefix: market.transport.type
+    applies: "Validated at start-up by every main venue process (IN_PROCESS for Topology A, not IN_PROCESS for Topology B and C); no component reads it."
+  - prefix: market.transport.inbound-queue-capacity
+    applies: "Topology A, B and C (including their _PRIMARY processes), and the ROLE_DRIVEN matching-primary, matching-standby, session-active and admin-active roles."
+  - prefix: market.transport.outbound-queue-capacity
+    applies: "Topology A, B and C (including their _PRIMARY processes); ROLE_DRIVEN processes do not read it."
+  - prefix: market.transport.matching-channel
+    applies: "Only market.topology=ROLE_DRIVEN, in the matching-primary, matching-standby, session-active and admin-active roles."
+  - prefix: market.transport.matching-channel.type
+    applies: "ROLE_DRIVEN matching-primary, matching-standby, session-active and admin-active roles, and in any topology the market-data-primary role (CLUSTER switches the cluster feed on) and the session-active settlement file when market.eod.output-dir is set."
+  - prefix: market.transport.matching-channel.chronicle-path
+    applies: "Only market.topology=ROLE_DRIVEN, in the matching-primary, matching-standby, session-active and admin-active roles; read only when market.transport.matching-channel.type=CHRONICLE."
+  - prefix: market.transport.matching-channel.aeron
+    applies: "Only market.topology=ROLE_DRIVEN, in the matching-primary, matching-standby, session-active and admin-active roles; read only when market.transport.matching-channel.type=AERON."
+  - prefix: market.transport.matching-channel.cluster
+    applies: "ROLE_DRIVEN session-active and admin-active roles and, in any topology, the market-data-primary role; read only when market.transport.matching-channel.type=CLUSTER."
+  - prefix: market.transport.matching-channel.cluster.shards
+    applies: "Read when market.transport.matching-channel.type=CLUSTER by the ROLE_DRIVEN session-active and admin-active roles, the market-data-primary role and the session-active settlement file (market.eod.output-dir set), and by the SBE feed whenever market.md-sbe.enabled=true and market.market-data.slots.process is set."
+  - prefix: market.work-dir
+    applies: "Every topology, in the main venue process and the market-data relay process; read only when market.artio.enabled=true."

@@ -179,6 +179,75 @@
 
     <build>
         <plugins>
+            <!-- T-0277: Spring's configuration processor writes META-INF/spring-configuration-metadata.json,
+                 the @ConfigurationProperties records' settings described from their Javadoc, merged with
+                 META-INF/additional-spring-configuration-metadata.json (the keys read directly). -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-compiler-plugin</artifactId>
+                <configuration>
+                    <annotationProcessorPaths combine.children="append">
+                        <path>
+                            <groupId>org.springframework.boot</groupId>
+                            <artifactId>spring-boot-configuration-processor</artifactId>
+                            <version>${spring.boot.version}</version>
+                        </path>
+                    </annotationProcessorPaths>
+                </configuration>
+            </plugin>
+            <!-- T-0277: the catalog of every venue setting, generated from the code once it is
+                 compiled (Spring's configuration processor output, above, plus the defaults and
+                 scopes): META-INF/market-settings.json in the jar, and its Markdown page. -->
+            <plugin>
+                <groupId>org.codehaus.mojo</groupId>
+                <artifactId>exec-maven-plugin</artifactId>
+                <version>3.4.1</version>
+                <executions>
+                    <execution>
+                        <id>settings-catalog</id>
+                        <phase>process-classes</phase>
+                        <goals>
+                            <goal>exec</goal>
+                        </goals>
+                        <configuration>
+                            <executable>java</executable>
+                            <arguments>
+                                <argument>-cp</argument>
+                                <classpath/>
+                                <argument>com.soliscode.market.app.config.SettingsCatalogMain</argument>
+                                <argument>${project.build.outputDirectory}/META-INF/market-settings.json</argument>
+                                <argument>${project.build.directory}/market-settings.md</argument>
+                                <argument>${project.version}</argument>
+                            </arguments>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+            <!-- T-0277: the catalog as its own artifact, com.soliscode:market-app:<version>:json:settings,
+                 for callers that pin a release (the simulator). -->
+            <plugin>
+                <groupId>org.codehaus.mojo</groupId>
+                <artifactId>build-helper-maven-plugin</artifactId>
+                <version>3.6.0</version>
+                <executions>
+                    <execution>
+                        <id>attach-settings-catalog</id>
+                        <phase>package</phase>
+                        <goals>
+                            <goal>attach-artifact</goal>
+                        </goals>
+                        <configuration>
+                            <artifacts>
+                                <artifact>
+                                    <file>${project.build.outputDirectory}/META-INF/market-settings.json</file>
+                                    <type>json</type>
+                                    <classifier>settings</classifier>
+                                </artifact>
+                            </artifacts>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
             <plugin>
                 <groupId>org.springframework.boot</groupId>
                 <artifactId>spring-boot-maven-plugin</artifactId>

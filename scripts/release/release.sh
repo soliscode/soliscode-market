@@ -19,7 +19,8 @@
 #     .claude/;
 #   - this tree has a green full system suite on record (scripts/release/system-suite.sh);
 #   - for --public, a soak run as above is on record.
-# It then runs the gated install with -Drevision=0.1.N, appends the release to RELEASES.md,
+# It then runs the gated install with -Drevision=0.1.N, compares the settings catalog with the
+# previous release's (T-0277, scripts/release/settings-diff.py), appends the release to RELEASES.md,
 # refreshes the soak log (scripts/release/soak-log.sh), commits them, and tags the commit.
 set -euo pipefail
 
@@ -97,6 +98,13 @@ mvn -o -DskipTests -Djacoco.check.skip=true -Dskip.system.tests=true -Drevision=
     > "$(mktemp -t market-release-install.XXXXXX)" 2>&1 \
     || { echo "release: the gated install with -Drevision=${version} failed" >&2; exit 1; }
 
+# T-0277: what changed in the published settings catalog since the previous release.
+settings_new="market-app/target/classes/META-INF/market-settings.json"
+settings_old="${MAVEN_LOCAL_REPO:-$HOME/.m2/repository}/com/soliscode/market-app/0.1.${last:-0}/market-app-0.1.${last:-0}-settings.json"
+settings_notes="$(mktemp -t market-release-settings.XXXXXX)"
+python3 scripts/release/settings-diff.py "$settings_old" "$settings_new" > "$settings_notes" \
+    || { echo "release: the settings catalog could not be compared" >&2; exit 1; }
+
 # The tasks merged since the previous release. The first release lists none: before it, the
 # history is the git log.
 tasks=""
@@ -122,6 +130,10 @@ notes="$(mktemp -t market-release-notes.XXXXXX)"
     echo "### Caller-visible changes"
     echo
     cat "$caller_visible"
+    echo
+    echo "### Settings"
+    echo
+    cat "$settings_notes"
     echo
     echo "### Tasks"
     echo

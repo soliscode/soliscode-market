@@ -1,0 +1,1102 @@
+{
+  "properties": [
+    {
+      "name": "market.admin.broadcast-channel.type",
+      "type": "java.lang.String",
+      "defaultValue": "CHRONICLE",
+      "description": "How the admin broadcast channel crosses processes: CHRONICLE (a Chronicle Queue at market.admin.broadcast-channel.chronicle-path) or AERON (settings under market.admin.broadcast-channel.aeron.*); IN_PROCESS and any other value fail start-up. Read only when market.topology=ROLE_DRIVEN; the admin-active process writes, every other role reads."
+    },
+    {
+      "name": "market.admin.broadcast-channel.chronicle-path",
+      "type": "java.lang.String",
+      "description": "Directory of the admin broadcast's Chronicle Queue, shared by the writer and every reader. Required when market.admin.broadcast-channel.type=CHRONICLE (market.topology=ROLE_DRIVEN); start-up fails if it is unset."
+    },
+    {
+      "name": "market.admin.broadcast-channel.aeron.directory",
+      "type": "java.lang.String",
+      "description": "Aeron media driver directory the admin broadcast's client connects to. Unset: the process's embedded media driver; start-up fails if there is none. Read only when market.admin.broadcast-channel.type=AERON."
+    },
+    {
+      "name": "market.admin.broadcast-channel.aeron.broadcast-channel",
+      "type": "java.lang.String",
+      "description": "Aeron channel of the admin broadcast: the writer's publication (e.g. aeron:udp?control-mode=manual) and each reader's own endpoint. Required when market.admin.broadcast-channel.type=AERON; start-up fails if it is unset."
+    },
+    {
+      "name": "market.admin.broadcast-channel.aeron.broadcast-stream-id",
+      "type": "java.lang.Integer",
+      "defaultValue": 4001,
+      "description": "Aeron stream id of the admin broadcast. Read only when market.admin.broadcast-channel.type=AERON."
+    },
+    {
+      "name": "market.admin.broadcast-channel.aeron.broadcast-destinations",
+      "type": "java.lang.String[]",
+      "description": "Every reader's endpoint, comma-separated, that the writer (admin-active) sends the broadcast to. Unset: no destinations. Read only by the writer when market.admin.broadcast-channel.type=AERON."
+    },
+    {
+      "name": "market.admin.broadcast-channel.aeron.request-channel",
+      "type": "java.lang.String",
+      "description": "Aeron channel of the writer's replay-request endpoint, where readers ask for the broadcast's history. Required when market.admin.broadcast-channel.type=AERON; start-up fails if it is unset."
+    },
+    {
+      "name": "market.admin.broadcast-channel.aeron.request-stream-id",
+      "type": "java.lang.Integer",
+      "defaultValue": 4002,
+      "description": "Aeron stream id of the replay requests. Read only when market.admin.broadcast-channel.type=AERON."
+    },
+    {
+      "name": "market.admin.broadcast-channel.aeron.send-timeout-ms",
+      "type": "java.lang.Long",
+      "defaultValue": 2000,
+      "description": "How long, in milliseconds, the writer's send waits for a subscriber or for back-pressure to clear before it fails. Read only by the writer when market.admin.broadcast-channel.type=AERON."
+    },
+    {
+      "name": "market.admin.fix.enabled",
+      "type": "java.lang.Boolean",
+      "defaultValue": false,
+      "description": "Legacy switch for the admin FIX channel: true adds ADMIN_FIX to market.features.auxiliary-channels at start-up. Start-up fails if it is true while market.features.auxiliary-channels is set without ADMIN_FIX.",
+      "deprecation": {
+        "reason": "Use market.features.auxiliary-channels with ADMIN_FIX."
+      }
+    },
+    {
+      "name": "market.admin.rest.enabled",
+      "type": "java.lang.Boolean",
+      "defaultValue": false,
+      "description": "Legacy switch for the admin REST API: true adds ADMIN_REST to market.features.auxiliary-channels at start-up. Start-up fails if it is true while market.features.auxiliary-channels is set without ADMIN_REST.",
+      "deprecation": {
+        "reason": "Use market.features.auxiliary-channels with ADMIN_REST."
+      }
+    },
+    {
+      "name": "market.artio.driver-timeout-seconds",
+      "type": "java.lang.Long",
+      "defaultValue": 60,
+      "description": "Driver timeout, in seconds, given to every Aeron client the venue creates (Aeron's own default is 10 s). Must be positive."
+    },
+    {
+      "name": "market.artio.termination-shutdown-timeout-seconds",
+      "type": "java.lang.Long",
+      "defaultValue": 20,
+      "description": "After an Aeron client terminates with a fatal error the venue starts an orderly shutdown; if that has not finished within this many seconds the JVM is halted (exit code 70). Must be positive."
+    },
+    {
+      "name": "market.artio.market-data.sole-library",
+      "type": "java.lang.Boolean",
+      "defaultValue": true,
+      "description": "Whether the market-data FIX engine hands each accepted session to the market-data library at logon. false restores the older hand-off, in which a market-data request sent right after logon can be dropped; it exists for the in-JVM test harness only."
+    },
+    {
+      "name": "market.cluster.member-id",
+      "type": "java.lang.Integer",
+      "description": "This process's member id in the matching cluster, 0 to n-1. Required with the matching-member profile; start-up fails if it is unset."
+    },
+    {
+      "name": "market.cluster.hosts",
+      "type": "java.lang.String",
+      "description": "Each cluster member's host address, by member id, comma-separated. Required with the matching-member profile."
+    },
+    {
+      "name": "market.cluster.base-port",
+      "type": "java.lang.Integer",
+      "description": "First port of shard 0's matching cluster: member i uses base-port + 10*i + 1 to + 5. Required with the matching-member profile."
+    },
+    {
+      "name": "market.cluster.dir",
+      "type": "java.lang.String",
+      "description": "This member's directory for shard 0: its media driver, archive, cluster log and snapshots. Required with the matching-member profile."
+    },
+    {
+      "name": "market.cluster.shards",
+      "type": "java.lang.Integer",
+      "defaultValue": 1,
+      "description": "How many shards (matching clusters) this process is a member of, one member of each. With more than one, shard n (1 to shards-1) takes its settings from market.cluster.shard-{n}.*. Read only with the matching-member profile."
+    },
+    {
+      "name": "market.cluster.shard-{n}.base-port",
+      "type": "java.lang.Integer",
+      "description": "First port of shard n's matching cluster, n from 1 to market.cluster.shards - 1 (shard 0 uses market.cluster.base-port). Required for each such shard with the matching-member profile."
+    },
+    {
+      "name": "market.cluster.shard-{n}.dir",
+      "type": "java.lang.String",
+      "description": "This member's directory for shard n, n from 1 to market.cluster.shards - 1 (shard 0 uses market.cluster.dir). Required for each such shard with the matching-member profile."
+    },
+    {
+      "name": "market.cluster.output-channel",
+      "type": "java.lang.String",
+      "defaultValue": "aeron:udp?control-mode=manual",
+      "description": "Aeron channel of the cluster's output stream, which carries the events and market data to the session, admin and market-data processes; only the leader publishes. Same for every shard. Read only with the matching-member profile."
+    },
+    {
+      "name": "market.cluster.output-destinations",
+      "type": "java.lang.String[]",
+      "description": "Each consumer's endpoint (session, admin, market data) that shard 0's output stream is sent to, comma-separated. Unset: none. Read only with the matching-member profile."
+    },
+    {
+      "name": "market.cluster.shard-{n}.output-destinations",
+      "type": "java.lang.String[]",
+      "description": "Each consumer's endpoint for shard n's output stream, comma-separated, n from 1 to market.cluster.shards - 1 (shard 0 uses market.cluster.output-destinations). Unset: none. Read only with the matching-member profile."
+    },
+    {
+      "name": "market.cluster.output-stream-id",
+      "type": "java.lang.Integer",
+      "defaultValue": 4100,
+      "description": "Aeron stream id of the cluster's output stream. Read only with the matching-member profile."
+    },
+    {
+      "name": "market.cluster.output-ring",
+      "type": "java.lang.Integer",
+      "defaultValue": 32768,
+      "description": "How many output records each member keeps to serve replays; a power of two. Read only with the matching-member profile."
+    },
+    {
+      "name": "market.cluster.idle",
+      "type": "java.lang.String",
+      "defaultValue": "backoff",
+      "description": "Idle strategy of the cluster member's threads: busy (busy spin), yield, or backoff; any other value means backoff. Read only with the matching-member profile."
+    },
+    {
+      "name": "market.cluster.leader-heartbeat-timeout-ms",
+      "type": "java.lang.Long",
+      "defaultValue": 10000,
+      "description": "How long, in milliseconds, followers wait to hear from the leader before they elect another. Read only with the matching-member profile."
+    },
+    {
+      "name": "market.eod.admin-cut-check-interval-ms",
+      "type": "java.lang.Long",
+      "defaultValue": 60000,
+      "description": "Interval, in milliseconds, at which the end-of-day run is asked whether an administrative cut has passed with no end of day yet. Has an effect only when market.eod.trigger=ADMIN_CUT."
+    },
+    {
+      "name": "market.eod.enabled",
+      "type": "java.lang.Boolean",
+      "defaultValue": true,
+      "description": "Whether the admin-active process creates the end-of-day reset coordinator (EodResetScheduler); created when unset. Nothing in the venue currently calls that coordinator."
+    },
+    {
+      "name": "market.lease.etcd.key",
+      "type": "java.lang.String",
+      "defaultValue": "/market/lease/matching/shard-0",
+      "description": "etcd key of the matching lease that a primary and a standby matching process compete for. Read only when market.lease.type=ETCD, in a matching-primary or matching-standby process with market.topology=ROLE_DRIVEN."
+    },
+    {
+      "name": "market.market-data.max-sessions",
+      "type": "java.lang.Integer",
+      "defaultValue": 0,
+      "description": "Most market-data FIX sessions the venue accepts at once; 0 means no limit, and a negative value fails start-up. Read only when market.md-fix.enabled=true."
+    },
+    {
+      "name": "market.market-data.max-subscriptions",
+      "type": "java.lang.Integer",
+      "defaultValue": 0,
+      "description": "Most market-data subscriptions the venue holds across all sessions; 0 means no limit, and a negative value fails start-up."
+    },
+    {
+      "name": "market.market-data.profile.delivery-model",
+      "type": "com.soliscode.market.marketdata.fixmd.MarketDataProfile$DeliveryModel",
+      "defaultValue": "EVENTUALLY_CONSISTENT",
+      "description": "How FIX market data is delivered: AUTHORITATIVE_ON_SUBSCRIBE, EVENTUALLY_CONSISTENT (adds a periodic convergence refresh), SNAPSHOT_ONLY, INCREMENTAL_ONLY or PERIODIC_FULL. Read only when market.md-fix.enabled=true."
+    },
+    {
+      "name": "market.market-data.profile.refresh-interval-millis",
+      "type": "java.lang.Long",
+      "defaultValue": 500,
+      "description": "Interval, in milliseconds, of the periodic convergence refresh, periodic full book and periodic snapshot; 0 or less means 500. Read only when market.md-fix.enabled=true."
+    },
+    {
+      "name": "market.market-data.profile.conflation-interval-millis",
+      "type": "java.lang.Long",
+      "defaultValue": 0,
+      "description": "Conflation window, in milliseconds: the latest book is published as a snapshot once per window; 0 turns conflation off (each change is sent). A session may set its own. Read only when market.md-fix.enabled=true."
+    },
+    {
+      "name": "market.market-data.profile.latency-millis",
+      "type": "java.lang.Long",
+      "defaultValue": 0,
+      "description": "Delay, in milliseconds, added to market-data delivery; 0 adds none. Read only when market.md-fix.enabled=true."
+    },
+    {
+      "name": "market.market-data.profile.book-depth",
+      "type": "java.lang.Integer",
+      "defaultValue": 0,
+      "description": "Most price levels per side published in FIX market data; 0 or less uses market.market-data.depth (10 if that is not set either). Read only when market.md-fix.enabled=true."
+    },
+    {
+      "name": "market.market-data.profile.subscribe-consistency",
+      "type": "com.soliscode.market.marketdata.fixmd.MarketDataProfile$SubscribeConsistency",
+      "defaultValue": "CONSISTENT_CAPTURE",
+      "description": "How the initial snapshot at subscribe is taken: CONSISTENT_CAPTURE (a consistent, committed book) or BEST_EFFORT_CONVERGE (best effort; the subscriber converges through later updates). Read only when market.md-fix.enabled=true."
+    },
+    {
+      "name": "market.market-data.profile.recovery-mode",
+      "type": "com.soliscode.market.marketdata.fixmd.MarketDataProfile$RecoveryMode",
+      "defaultValue": "RESUBSCRIBE",
+      "description": "How a subscriber recovers from a sequence gap: RESUBSCRIBE (sends a new request and gets a fresh snapshot), REPLAY (the venue replays the missed range from a per-instrument ring) or PERIODIC_SNAPSHOT (the venue broadcasts full snapshots periodically). Read only when market.md-fix.enabled=true."
+    },
+    {
+      "name": "market.market-data.profile.replay-ring-slots",
+      "type": "java.lang.Integer",
+      "defaultValue": 0,
+      "description": "Size of each instrument's replay ring, in RptSeq slots (the most recent N incrementals kept); 0 or less means 1024. Used only when market.market-data.profile.recovery-mode=REPLAY and market.md-fix.enabled=true."
+    },
+    {
+      "name": "market.market-data.profile.replay-request-carrier",
+      "type": "com.soliscode.market.marketdata.fixmd.MarketDataProfile$ReplayRequestCarrier",
+      "defaultValue": "AUTO",
+      "description": "The FIX message a client uses to request a replay range: AUTO (by the session's FIX version), MARKET_DATA_REQUEST (35=V, FIX 4.x) or APPLICATION_MESSAGE_REQUEST (35=BW, FIXT.1.1). Used only when recovery-mode=REPLAY and market.md-fix.enabled=true."
+    },
+    {
+      "name": "market.market-data.profile.update-type-mismatch",
+      "type": "com.soliscode.market.marketdata.fixmd.MarketDataProfile$UpdateTypeMismatch",
+      "defaultValue": "REJECT",
+      "description": "What happens to a market-data request whose MDUpdateType (265) the delivery model does not offer: REJECT (35=Y, MDReqRejReason=6) or VENUE_MODEL_WINS (accepted and served in the venue's mode). Read only when market.md-fix.enabled=true."
+    },
+    {
+      "name": "market.market-data.profile.entry-types",
+      "type": "com.soliscode.market.marketdata.fixmd.MarketDataProfile$EntryTypePolicy",
+      "defaultValue": "HONOUR_REQUEST",
+      "description": "Whether the MDEntryType (269) list of a request decides what the subscriber receives: HONOUR_REQUEST (book for Bid/Offer, trades for Trade; an unpublished type is rejected) or IGNORE_REQUEST (every subscriber gets book and trades). Read only when market.md-fix.enabled=true."
+    },
+    {
+      "name": "market.market-data.profile.slow-consumer",
+      "type": "com.soliscode.market.marketdata.fixmd.MarketDataProfile$SlowConsumerPolicy",
+      "defaultValue": "RESYNC_AFTER_DROP",
+      "description": "What happens to a subscriber after a frame for it had to be dropped: RESYNC_AFTER_DROP (one fresh snapshot is sent), DISCONNECT (the session is disconnected) or CLIENT_RECOVERS (nothing; the client recovers by the recovery mode). Read only when market.md-fix.enabled=true."
+    },
+    {
+      "name": "market.market-data.slots.process",
+      "type": "java.lang.Integer",
+      "description": "This process's number among the market-data processes of a scaled-out market-data layer; set by the orchestrator. When set, the market-data FIX acceptor is bound only while the process holds a slot, and the SBE feed publishes the slot's line. Unset: an ordinary market-data process."
+    },
+    {
+      "name": "market.market-data.slots.etcd-endpoints",
+      "type": "java.lang.String",
+      "description": "The orchestrator's etcd endpoints, comma-separated, where the market-data slots are recorded. Setting it turns on slot following in a market-data-primary process; unset: off."
+    },
+    {
+      "name": "market.market-data.slots.key-prefix",
+      "type": "java.lang.String",
+      "description": "etcd key prefix of the market-data layer's records (<prefix>slots/<slot> and <prefix>sessions/<CompID>). Required when market.market-data.slots.etcd-endpoints is set."
+    },
+    {
+      "name": "market.market-data.slots.outbound-margin",
+      "type": "java.lang.Integer",
+      "defaultValue": 100000,
+      "description": "How far above its recorded checkpoint a resumed market-data session's outbound sequence numbers start, when it moves from another process. Read only when market.market-data.slots.etcd-endpoints is set."
+    },
+    {
+      "name": "market.matching.cancel-replace-state-gating",
+      "type": "java.lang.Boolean",
+      "defaultValue": true,
+      "description": "Whether a cancel/replace is refused in the trading states that refuse a new order (halted, suspended, uncrossing, the auction freeze windows). One setting for every instrument."
+    },
+    {
+      "name": "market.md-sbe.control-plane.inbound-library-stream",
+      "type": "java.lang.Integer",
+      "defaultValue": 11,
+      "description": "Aeron inbound library stream id of the SBE market-data control plane's FIX engine; give two market-data processes on one media driver different values. Read only when market.md-sbe.enabled=true and market.md-sbe.control-plane.type=FIX."
+    },
+    {
+      "name": "market.md-sbe.control-plane.outbound-library-stream",
+      "type": "java.lang.Integer",
+      "defaultValue": 12,
+      "description": "Aeron outbound library stream id of the SBE market-data control plane's FIX engine; give two market-data processes on one media driver different values. Read only when market.md-sbe.enabled=true and market.md-sbe.control-plane.type=FIX."
+    },
+    {
+      "name": "market.migration.etcd-endpoints",
+      "type": "java.lang.String",
+      "description": "The orchestrator's etcd endpoints, comma-separated. Setting it makes a session process follow the coordinator's instrument migrations between matching shards; needs market.transport.matching-channel.type=CLUSTER with more than one shard, else start-up fails. Unset: off."
+    },
+    {
+      "name": "market.migration.key-prefix",
+      "type": "java.lang.String",
+      "defaultValue": "/market/orchestrator/migrations/",
+      "description": "etcd key prefix of the instrument migration records. Read only when market.migration.etcd-endpoints is set."
+    },
+    {
+      "name": "market.persistence.session-path",
+      "type": "java.lang.String",
+      "description": "Directory where the order-entry FIX engine keeps its sessions (and daily sequence resets) across restarts. Unset: they go in working files that are not kept. Ignored when session replication is enabled, which keeps them in its archive."
+    },
+    {
+      "name": "market.readiness-file",
+      "type": "java.lang.String",
+      "description": "File the venue writes once it is ready (with the ports it bound); a matching cluster member writes it once it has joined the cluster and caught up. Unset: readiness is only logged."
+    },
+    {
+      "name": "market.readiness-timeout-seconds",
+      "type": "java.lang.Long",
+      "defaultValue": 60,
+      "description": "How long, in seconds, after start-up the venue waits for its FIX libraries, order-entry recovery and cluster feed before it reports that it is not ready."
+    },
+    {
+      "name": "market.session.closed-orders.context-retention",
+      "type": "java.time.Duration",
+      "defaultValue": "60s",
+      "description": "How long a closed order's context is kept; within it, late events are reported and late cancels and replaces are answered too late. Bounded also by context-max; whichever is reached first applies."
+    },
+    {
+      "name": "market.session.closed-orders.context-max",
+      "type": "java.lang.Integer",
+      "defaultValue": 200000,
+      "description": "Most closed orders whose context is kept."
+    },
+    {
+      "name": "market.session.closed-orders.clordid-retention",
+      "type": "java.time.Duration",
+      "defaultValue": "10m",
+      "description": "How long a closed order's ClOrdID is kept; within it, a new order with that ClOrdID is refused as a duplicate and a cancel or replace of it is answered too late. A value below context-retention is raised to it."
+    },
+    {
+      "name": "market.session.closed-orders.clordid-max",
+      "type": "java.lang.Integer",
+      "defaultValue": 1000000,
+      "description": "Most closed orders whose ClOrdID is kept. A value below context-max is raised to it."
+    },
+    {
+      "name": "market.session.mode",
+      "type": "java.lang.String",
+      "defaultValue": "ACTIVE",
+      "description": "Mode of an order-entry session process: ACTIVE, or COLD_SPARE (fully started, but its order-entry acceptor stays unbound until the orchestrator names its host the region's active session). COLD_SPARE needs the market.session.cold-spare.* settings."
+    },
+    {
+      "name": "market.session.cold-spare.host-id",
+      "type": "java.lang.String",
+      "description": "This process's host, as the deployment manifest names it. Required when market.session.mode=COLD_SPARE."
+    },
+    {
+      "name": "market.session.cold-spare.region",
+      "type": "java.lang.String",
+      "description": "The venue's region, whose active-session binding the spare watches. Required when market.session.mode=COLD_SPARE."
+    },
+    {
+      "name": "market.session.cold-spare.etcd-endpoints",
+      "type": "java.lang.String",
+      "description": "The orchestrator's etcd endpoints, comma-separated. Required when market.session.mode=COLD_SPARE."
+    },
+    {
+      "name": "market.session.cold-spare.key-prefix",
+      "type": "java.lang.String",
+      "defaultValue": "/market/orchestrator/session/",
+      "description": "etcd key prefix of the session binding records (<prefix><region>/active-binding). Read only when market.session.mode=COLD_SPARE."
+    },
+    {
+      "name": "market.session.replication.enabled",
+      "type": "java.lang.Boolean",
+      "defaultValue": false,
+      "description": "Whether an order-entry session process replicates its sessions to its spare (both the active and the cold spare set it). Requires market.transport.matching-channel.type=CLUSTER; when false the other market.session.replication.* keys are not read."
+    },
+    {
+      "name": "market.session.replication.archive-dir",
+      "type": "java.lang.String",
+      "description": "Directory of this process's Aeron Archive (its engine's message log and the session journal). Required when market.session.replication.enabled=true."
+    },
+    {
+      "name": "market.session.replication.archive-control-endpoint",
+      "type": "java.lang.String",
+      "description": "host:port of this process's archive control endpoint, for the other session process. Required when market.session.replication.enabled=true."
+    },
+    {
+      "name": "market.session.replication.peer-archive-control-endpoint",
+      "type": "java.lang.String",
+      "description": "host:port of the other session process's archive control endpoint. Required when market.session.replication.enabled=true."
+    },
+    {
+      "name": "market.session.replication.replay-endpoint",
+      "type": "java.lang.String",
+      "description": "host:port where this process receives the other process's journal. Required when market.session.replication.enabled=true."
+    },
+    {
+      "name": "market.session.replication.archive-id",
+      "type": "java.lang.Long",
+      "description": "The archive's id, distinct for each archive on a host. Unset: the port of market.session.replication.archive-control-endpoint. Read only when market.session.replication.enabled=true."
+    },
+    {
+      "name": "market.session.replication.journal-stream-id",
+      "type": "java.lang.Integer",
+      "defaultValue": 7401,
+      "description": "Aeron stream id of the session journal. Read only when market.session.replication.enabled=true."
+    },
+    {
+      "name": "market.session.replication.replay-stream-id",
+      "type": "java.lang.Integer",
+      "defaultValue": 7402,
+      "description": "Aeron stream id the journal is replayed on. Read only when market.session.replication.enabled=true."
+    },
+    {
+      "name": "market.session.replication.local-control-stream-id",
+      "type": "java.lang.Integer",
+      "defaultValue": 7410,
+      "description": "The archive's local control stream id; must differ from other archives on the same media driver. Read only when market.session.replication.enabled=true."
+    },
+    {
+      "name": "market.session.replication.outbound-margin",
+      "type": "java.lang.Integer",
+      "defaultValue": 100000,
+      "description": "How far above the last replicated sequence number a taken-over session's own outbound numbers start. Read only when market.session.replication.enabled=true."
+    },
+    {
+      "name": "market.session.replication.sequence-interval-ms",
+      "type": "java.lang.Long",
+      "defaultValue": 20,
+      "description": "How often, in milliseconds, the active process records its sessions' sequence numbers. Read only when market.session.replication.enabled=true."
+    },
+    {
+      "name": "market.testing.reset-enabled",
+      "type": "java.lang.Boolean",
+      "defaultValue": false,
+      "description": "Test-only: when true, the venue creates the beans that let a test harness reset venue state between tests. Off when unset; leave it off in production."
+    },
+    {
+      "name": "market.trading-scheduler.publish-market-open-on-start",
+      "type": "java.lang.Boolean",
+      "defaultValue": false,
+      "description": "Whether the trading scheduler publishes market open when it starts, instead of waiting for the scheduled opening time. Intended for tests; production relies on the schedule."
+    },
+    {
+      "name": "market.trading-scheduler.reconcile-on-start",
+      "type": "java.lang.Boolean",
+      "defaultValue": true,
+      "description": "Whether the trading scheduler, when it starts, brings each instrument to the trading state its schedule gives for that moment."
+    },
+    {
+      "name": "market.transport.matching-channel.type",
+      "type": "java.lang.String",
+      "defaultValue": "IN_PROCESS",
+      "description": "How commands and events cross between the session/admin processes and matching: IN_PROCESS (in-JVM queues, boot-only use across processes), CHRONICLE (Chronicle Queues at chronicle-path), AERON (settings under market.transport.matching-channel.aeron.*) or CLUSTER (a matching cluster, settings under market.transport.matching-channel.cluster.*). Read only when market.topology=ROLE_DRIVEN."
+    },
+    {
+      "name": "market.transport.matching-channel.chronicle-path",
+      "type": "java.lang.String",
+      "description": "Root directory of the matching channel's Chronicle Queues (commands/ and events/); the matching and session processes must use the same one. Required when market.transport.matching-channel.type=CHRONICLE."
+    },
+    {
+      "name": "market.transport.matching-channel.aeron.directory",
+      "type": "java.lang.String",
+      "description": "Aeron media driver directory the matching channel's client connects to. Unset: the process's embedded media driver; start-up fails if there is none. Read only when market.transport.matching-channel.type=AERON."
+    },
+    {
+      "name": "market.transport.matching-channel.aeron.commands-channel",
+      "type": "java.lang.String",
+      "description": "This process's Aeron channel for the commands (session to matching). Required when market.transport.matching-channel.type=AERON."
+    },
+    {
+      "name": "market.transport.matching-channel.aeron.commands-destinations",
+      "type": "java.util.List<java.lang.String>",
+      "description": "Where a session-side process sends the commands: each matching process's endpoint, comma-separated. Unset: none. Read only when market.transport.matching-channel.type=AERON."
+    },
+    {
+      "name": "market.transport.matching-channel.aeron.commands-stream-id",
+      "type": "java.lang.Integer",
+      "defaultValue": 3001,
+      "description": "Aeron stream id of the commands. Read only when market.transport.matching-channel.type=AERON."
+    },
+    {
+      "name": "market.transport.matching-channel.aeron.events-channel",
+      "type": "java.lang.String",
+      "description": "This process's Aeron channel for the events (matching to session). Required when market.transport.matching-channel.type=AERON."
+    },
+    {
+      "name": "market.transport.matching-channel.aeron.events-destinations",
+      "type": "java.util.List<java.lang.String>",
+      "description": "Where a matching process sends the events: each session-side process's endpoint, comma-separated. Unset: none. Read only when market.transport.matching-channel.type=AERON."
+    },
+    {
+      "name": "market.transport.matching-channel.aeron.events-stream-id",
+      "type": "java.lang.Integer",
+      "defaultValue": 3002,
+      "description": "Aeron stream id of the events. Read only when market.transport.matching-channel.type=AERON."
+    },
+    {
+      "name": "market.transport.matching-channel.aeron.send-timeout-ms",
+      "type": "java.lang.Long",
+      "defaultValue": 2000,
+      "description": "How long, in milliseconds, a send waits for a subscriber or for back-pressure to clear before it fails. Read only when market.transport.matching-channel.type=AERON."
+    },
+    {
+      "name": "market.transport.matching-channel.cluster.directory",
+      "type": "java.lang.String",
+      "description": "Aeron media driver directory the cluster client connects to. Unset: the process's embedded media driver; start-up fails if there is none. Read only when market.transport.matching-channel.type=CLUSTER."
+    },
+    {
+      "name": "market.transport.matching-channel.cluster.shards",
+      "type": "java.lang.Integer",
+      "defaultValue": 1,
+      "description": "How many shards (matching clusters) the venue has; shard n (1 to shards-1) takes its endpoints from market.transport.matching-channel.cluster.shard-{n}.*. Read by session, admin, market-data and end-of-day wiring when market.transport.matching-channel.type=CLUSTER."
+    },
+    {
+      "name": "market.transport.matching-channel.cluster.ingress-endpoints",
+      "type": "java.lang.String",
+      "description": "Shard 0's cluster members' ingress endpoints, as id=host:port,... Required when market.transport.matching-channel.type=CLUSTER."
+    },
+    {
+      "name": "market.transport.matching-channel.cluster.output-channel",
+      "type": "java.lang.String",
+      "description": "This process's endpoint of shard 0's cluster output stream. Required when market.transport.matching-channel.type=CLUSTER."
+    },
+    {
+      "name": "market.transport.matching-channel.cluster.shard-{n}.ingress-endpoints",
+      "type": "java.lang.String",
+      "description": "Shard n's cluster members' ingress endpoints, as id=host:port,..., n from 1 to market.transport.matching-channel.cluster.shards - 1. Required for each such shard when the type is CLUSTER."
+    },
+    {
+      "name": "market.transport.matching-channel.cluster.shard-{n}.output-channel",
+      "type": "java.lang.String",
+      "description": "This process's endpoint of shard n's output stream, n from 1 to market.transport.matching-channel.cluster.shards - 1. Required for each such shard when the type is CLUSTER."
+    },
+    {
+      "name": "market.transport.matching-channel.cluster.output-stream-id",
+      "type": "java.lang.Integer",
+      "defaultValue": 4100,
+      "description": "Aeron stream id of the clusters' output stream. Read only when market.transport.matching-channel.type=CLUSTER."
+    },
+    {
+      "name": "market.transport.matching-channel.cluster.egress-channel",
+      "type": "java.lang.String",
+      "defaultValue": "aeron:udp?endpoint=localhost:0",
+      "description": "Aeron channel where the cluster leader acknowledges this process. Read only when market.transport.matching-channel.type=CLUSTER."
+    },
+    {
+      "name": "market.transport.matching-channel.cluster.producer-id",
+      "type": "java.lang.Integer",
+      "description": "This command producer's id: the session process (shared with its cold spare) or the admin process. Required when market.transport.matching-channel.type=CLUSTER, also in a market-data process, which sends no commands."
+    },
+    {
+      "name": "market.transport.matching-channel.cluster.epoch",
+      "type": "java.lang.Integer",
+      "description": "This producer's epoch; a replacement producer starts a higher one. Unset: seconds since 2026-01-01T00:00:00Z at start. Read only when market.transport.matching-channel.type=CLUSTER."
+    },
+    {
+      "name": "market.transport.matching-channel.cluster.resend-after-ms",
+      "type": "java.lang.Long",
+      "defaultValue": 2000,
+      "description": "How long, in milliseconds, a request waits for its acknowledgement before the outbox is sent again. Read only when market.transport.matching-channel.type=CLUSTER."
+    },
+    {
+      "name": "market.work-dir",
+      "type": "java.lang.String",
+      "description": "Directory for the venue's Artio and Aeron working files (engine logs, monitoring files), created if missing and cleaned up on close. Unset: java.io.tmpdir."
+    },
+    {
+      "name": "market.admin.broadcast.log-path",
+      "description": "Chronicle Queue directory path. Required when market.admin.broadcast.mode is PRIMARY or TAILER; start-up fails without it."
+    },
+    {
+      "name": "market.admin.broadcast.mode",
+      "description": "PRIMARY = write-only (primary process); TAILER = read-only (relay/standby); DISABLED = no wiring. Unset: as DISABLED, so config changes are not passed to other processes."
+    },
+    {
+      "name": "market.admin.broadcast.park-nanos-on-idle",
+      "defaultValue": 100000,
+      "description": "tailer park-between-polls duration, in nanoseconds; values below 1000 are raised to 1000."
+    },
+    {
+      "name": "market.admin.command-rate-limit",
+      "defaultValue": 20,
+      "description": "max admin commands per second; 0 or less means the default, 20. Kill-switch and read-only commands are not limited."
+    },
+    {
+      "name": "market.admin.enabled",
+      "defaultValue": true
+    },
+    {
+      "name": "market.admin.rest.api-key",
+      "description": "API key for authentication. Unset, with market.admin.rest.credentials-path also unset: admin REST requests are not authenticated."
+    },
+    {
+      "name": "market.admin.rest.credentials-path",
+      "description": "credentials file path. When set it takes precedence over market.admin.rest.api-key, principal-name and roles, and a file that cannot be loaded fails start-up."
+    },
+    {
+      "name": "market.admin.rest.principal-name",
+      "defaultValue": "rest-admin"
+    },
+    {
+      "name": "market.admin.rest.roles",
+      "defaultValue": [],
+      "description": "role strings granted to the API-key principal. Entries are compared against ConfigKey.requiredRole at mutation time. Use VENUE_OPERATOR for a permissive default, or an empty list to refuse every typed config change. Unset: the empty list, so the API-key principal is refused every typed config change."
+    },
+    {
+      "name": "market.admin.transport.timeout-ms",
+      "defaultValue": 5000,
+      "description": "request timeout, in milliseconds. 5000 applies only when no market.admin.transport setting is given; if another one is given, leaving this out gives 0."
+    },
+    {
+      "name": "market.artio.market-data.library-poll-idle-ms",
+      "defaultValue": 0,
+      "description": "idle-strategy park duration on the library poll thread; 1 ms is reasonable for dev. 0 means busy-spin, with no park between polls."
+    },
+    {
+      "name": "market.clock.rate",
+      "defaultValue": 1.0
+    },
+    {
+      "name": "market.codec.type",
+      "defaultValue": "SBE"
+    },
+    {
+      "name": "market.config.datasource.url",
+      "description": "JDBC URL. Required when market.config.source=JDBC; start-up fails without it."
+    },
+    {
+      "name": "market.drop-copy.enabled",
+      "description": "whether drop copy is enabled. Also switched on when market.features.auxiliary-channels contains DROP_COPY, unless this is set to false."
+    },
+    {
+      "name": "market.drop-copy.port",
+      "defaultValue": 0,
+      "description": "drop copy FIX port; 0 means use market.artio.session.drop-copy-port."
+    },
+    {
+      "name": "market.drop-copy.queue-size",
+      "defaultValue": 4096
+    },
+    {
+      "name": "market.eod.admin-cut-time",
+      "description": "admin cut time (HH:mm). Required when market.eod.trigger=ADMIN_CUT; start-up fails without it."
+    },
+    {
+      "name": "market.eod.output-dir",
+      "description": "settlement output directory. Unset: settlement is not set up and no settlement files are written."
+    },
+    {
+      "name": "market.eod.settlement-mode",
+      "defaultValue": "EOD_BATCH"
+    },
+    {
+      "name": "market.eod.trigger",
+      "defaultValue": "SCHEDULE"
+    },
+    {
+      "name": "market.features.auxiliary-channels",
+      "defaultValue": [],
+      "description": "enabled values from AuxChannelFeature. Empty: no drop-copy, admin FIX or admin REST channel; market.drop-copy.enabled, market.admin.fix.enabled and market.admin.rest.enabled add them."
+    },
+    {
+      "name": "market.features.cross-and-multileg",
+      "defaultValue": [],
+      "description": "enabled values from CrossMultilegFeature. Empty: cross orders, multileg orders and security-definition requests are off."
+    },
+    {
+      "name": "market.features.exec-inst",
+      "defaultValue": [],
+      "description": "enabled values from ExecInstFeature. Empty: any order carrying an ExecInst value is rejected."
+    },
+    {
+      "name": "market.features.market-data",
+      "defaultValue": [],
+      "description": "enabled values from MarketDataFeature. Empty: no snapshot, incremental or status feeds; market.market-data.incremental.enabled=true adds SNAPSHOT and INCREMENTAL."
+    },
+    {
+      "name": "market.features.mass-operations",
+      "defaultValue": [],
+      "description": "enabled values from MassOpFeature. Empty: mass cancel, mass status and mass action requests are rejected."
+    },
+    {
+      "name": "market.features.order-types",
+      "defaultValue": [],
+      "description": "enabled values from OrderTypeFeature. Empty: no order type is enabled, so every new order is rejected."
+    },
+    {
+      "name": "market.features.peg-types",
+      "defaultValue": [],
+      "description": "enabled values from PegTypeFeature. Empty: no peg type is accepted; start-up fails if PEGGED is an enabled order type."
+    },
+    {
+      "name": "market.features.post-trade",
+      "defaultValue": [],
+      "description": "enabled values from PostTradeFeature. Empty: allocation, confirmation and multileg trade capture are off."
+    },
+    {
+      "name": "market.features.pre-trade",
+      "defaultValue": [],
+      "description": "enabled values from PreTradeFeature. Empty: no pre-trade feature is enabled."
+    },
+    {
+      "name": "market.features.quote-management",
+      "defaultValue": [],
+      "description": "enabled values from QuoteFeature. Empty: RFQ, RFS and mass-quote messages are rejected; market.rfq.enabled=true adds RFQ."
+    },
+    {
+      "name": "market.features.session-layer",
+      "defaultValue": [],
+      "description": "enabled values from SessionLayerFeature. Empty: no session-layer feature is enabled."
+    },
+    {
+      "name": "market.features.sides",
+      "defaultValue": [],
+      "description": "enabled values from SideFeature. Empty: no side is enabled, so every order is rejected."
+    },
+    {
+      "name": "market.features.time-in-force",
+      "defaultValue": [],
+      "description": "enabled values from TifFeature. Empty: orders with any TimeInForce the venue maps are rejected."
+    },
+    {
+      "name": "market.firms",
+      "description": "firm definitions. Unset: no firms or firm sessions are set up at start-up."
+    },
+    {
+      "name": "market.instrument-groups.groups",
+      "description": "YAML-declared group catalog. Unset: only the group named by market.instrument-groups.default-group-id exists, and an instrument naming any other group fails start-up."
+    },
+    {
+      "name": "market.lease.etcd.endpoints",
+      "description": "etcd endpoint URLs. Required when market.lease.type=ETCD; start-up fails without them."
+    },
+    {
+      "name": "market.market-data.fields",
+      "defaultValue": [
+        "DEPTH"
+      ],
+      "description": "enabled field groups. DEPTH is always included, whether or not it is listed."
+    },
+    {
+      "name": "market.market-data.incremental.enabled",
+      "defaultValue": false
+    },
+    {
+      "name": "market.market-data.incremental.max-delta-entries",
+      "description": "maximum per-level entries per BookDelta. Required, at least 1, once any market.market-data.incremental setting is given; start-up fails without it."
+    },
+    {
+      "name": "market.market-data.pool-size",
+      "defaultValue": 256
+    },
+    {
+      "name": "market.market-data.relay-channel.aeron.archive.control-channel",
+      "description": "archive control-request channel URI (e.g. aeron:ipc for co-located, UDP for multi-process). Unset, with no other archive setting: relay frames are not archived and the relay subscribes live. Required once any archive setting is given."
+    },
+    {
+      "name": "market.market-data.relay-channel.aeron.channel",
+      "description": "Aeron channel URI (e.g. aeron:udp?endpoint=primary-host:40456|control=primary-host:40457|control-mode=dynamic for MDC, or aeron:ipc for co-located). Required when market.market-data.relay-channel.mode=AERON; start-up fails without it."
+    },
+    {
+      "name": "market.market-data.relay-channel.aeron.driver-timeout-ms",
+      "defaultValue": 0,
+      "description": "Aeron client driver-liveness timeout in milliseconds; 0 means use market.artio.driver-timeout-seconds."
+    },
+    {
+      "name": "market.market-data.relay-channel.chronicle.path",
+      "description": "filesystem path to the queue directory, created if absent; shared between the primary writer and all relay tailers. Required when market.market-data.relay-channel.mode=CHRONICLE; start-up fails without it."
+    },
+    {
+      "name": "market.market-data.relay-channel.chronicle.roll-cycle",
+      "description": "roll cycle name (e.g. DAILY, HOURLY, MINUTELY); must match one of net.openhft.chronicle.queue.rollcycles.LegacyRollCycles. Required when market.market-data.relay-channel.mode=CHRONICLE; start-up fails without it."
+    },
+    {
+      "name": "market.market-data.relay-channel.mode",
+      "description": "channel implementation selector. Unset: no relay channel, as NONE; the split Topology B processes need CHRONICLE and the split Topology C processes need AERON, or start-up fails."
+    },
+    {
+      "name": "market.matching.iceberg.display-priority-rule",
+      "defaultValue": "SAME_PRIORITY"
+    },
+    {
+      "name": "market.matching.market-order-collar.reference",
+      "defaultValue": "LAST_TRADE"
+    },
+    {
+      "name": "market.matching.market-order-collar.width-bps",
+      "description": "collar width in basis points. Required, at least 1, when market.matching.market-order-price-protection=COLLAR; start-up fails without it."
+    },
+    {
+      "name": "market.matching.peg.default-tick-size",
+      "defaultValue": 1
+    },
+    {
+      "name": "market.matching.peg.enabled",
+      "defaultValue": false
+    },
+    {
+      "name": "market.matching.peg.enabled-types",
+      "description": "enabled peg type names (BID_PEG, ASK_PEG, MID_PEG, MARKET_PEG). Required, non-empty, when market.matching.peg.enabled=true; start-up fails without it."
+    },
+    {
+      "name": "market.matching.peg.non-continuous-phase-action",
+      "defaultValue": "HOLD_DORMANT"
+    },
+    {
+      "name": "market.matching.peg.offset-mode",
+      "defaultValue": "NO_OFFSET"
+    },
+    {
+      "name": "market.matching.peg.reprice-cascade-depth-limit",
+      "description": "maximum reprice cascade depth; must be in [1, 64]. Required when market.matching.peg.enabled=true; start-up fails without it."
+    },
+    {
+      "name": "market.matching.peg.unavailable-reference-action",
+      "defaultValue": "ACCEPT_AND_HOLD"
+    },
+    {
+      "name": "market.md-fix.dialects",
+      "description": "per-session dialect binding: SenderCompID to format id. Empty: every market-data session uses market.md-fix.default-dialect."
+    },
+    {
+      "name": "market.md-fix.plugins",
+      "description": "per-plugin entries keyed by plugin id. Empty: every market-data format plugin on the class path is loaded with no settings."
+    },
+    {
+      "name": "market.md-sbe.default-plugin.retransmission.arena-bytes",
+      "defaultValue": 0,
+      "description": "backing arena size in bytes; 0 means buffer-events times 256."
+    },
+    {
+      "name": "market.md-sbe.default-plugin.snapshot.retransmission.arena-bytes",
+      "defaultValue": 0,
+      "description": "backing arena size in bytes; 0 means buffer-events times 512."
+    },
+    {
+      "name": "market.oe-fix.dialects",
+      "description": "per-session dialect binding: SenderCompID to format id. Unset: every order-entry session uses market.oe-fix.default-dialect."
+    },
+    {
+      "name": "market.oe-fix.plugins",
+      "description": "per-plugin settings, keyed by format id. Unset: every order-entry dialect plugin on the class path is loaded with no settings."
+    },
+    {
+      "name": "market.persistence.command-log-path",
+      "description": "path to command log. Required when market.persistence.enabled=true; start-up fails without it."
+    },
+    {
+      "name": "market.persistence.enabled",
+      "description": "whether persistence is enabled. Start-up fails if it is true in Topology A (SINGLE_PROCESS) or false in Topology B and C."
+    },
+    {
+      "name": "market.persistence.event-log-path",
+      "description": "path to event log. Required when market.persistence.enabled=true; start-up fails without it."
+    },
+    {
+      "name": "market.persistence.snapshot-interval-seconds",
+      "defaultValue": 300,
+      "description": "snapshot interval in seconds; 0 or less means the default, 300."
+    },
+    {
+      "name": "market.persistence.snapshot-path",
+      "description": "path to snapshots. Required when market.persistence.enabled=true; start-up fails without it."
+    },
+    {
+      "name": "market.pre-trade.max-resting-orders",
+      "defaultValue": 1000
+    },
+    {
+      "name": "market.rate-limit.firm.allow-lazy-buckets",
+      "defaultValue": false
+    },
+    {
+      "name": "market.rate-limit.firm.capacity",
+      "defaultValue": 100
+    },
+    {
+      "name": "market.rate-limit.firm.enabled",
+      "defaultValue": false
+    },
+    {
+      "name": "market.rate-limit.firm.refill-per-second",
+      "defaultValue": 50
+    },
+    {
+      "name": "market.rate-limit.otr.action",
+      "defaultValue": "MONITOR"
+    },
+    {
+      "name": "market.rate-limit.otr.max-ratio",
+      "description": "max allowed ratio. Unset: the order-to-trade ratio is not monitored."
+    },
+    {
+      "name": "market.rate-limit.otr.window-seconds",
+      "description": "monitoring window. Required, at least 1, when market.rate-limit.otr.max-ratio is set; without it every session's logon fails."
+    },
+    {
+      "name": "market.rate-limit.session.capacity",
+      "defaultValue": 100
+    },
+    {
+      "name": "market.rate-limit.session.refill-per-second",
+      "defaultValue": 50
+    },
+    {
+      "name": "market.rate-limit.warning-threshold-pct",
+      "defaultValue": 0.0,
+      "description": "warning threshold percentage; 0 means no warning."
+    },
+    {
+      "name": "market.rate-limit.weights.cancel",
+      "defaultValue": 1.0,
+      "description": "cancel weight. Every weight is 1 when market.rate-limit.weights is left out; once any weight is set, each weight left out is 0 and that message type costs nothing."
+    },
+    {
+      "name": "market.rate-limit.weights.cancel-replace",
+      "defaultValue": 1.0,
+      "description": "cancel-replace weight. Every weight is 1 when market.rate-limit.weights is left out; once any weight is set, each weight left out is 0 and that message type costs nothing."
+    },
+    {
+      "name": "market.rate-limit.weights.new-order",
+      "defaultValue": 1.0,
+      "description": "new order weight. Every weight is 1 when market.rate-limit.weights is left out; once any weight is set, each weight left out is 0 and that message type costs nothing."
+    },
+    {
+      "name": "market.rate-limit.weights.quote",
+      "defaultValue": 1.0,
+      "description": "quote weight. Every weight is 1 when market.rate-limit.weights is left out; once any weight is set, each weight left out is 0 and that message type costs nothing."
+    },
+    {
+      "name": "market.rate-limit.weights.quote-cancel",
+      "defaultValue": 1.0,
+      "description": "quote cancel weight. Every weight is 1 when market.rate-limit.weights is left out; once any weight is set, each weight left out is 0 and that message type costs nothing."
+    },
+    {
+      "name": "market.rate-limit.weights.quote-request",
+      "defaultValue": 1.0,
+      "description": "quote request weight. Every weight is 1 when market.rate-limit.weights is left out; once any weight is set, each weight left out is 0 and that message type costs nothing."
+    },
+    {
+      "name": "market.rate-limit.weights.quote-response",
+      "defaultValue": 1.0,
+      "description": "quote response weight. Every weight is 1 when market.rate-limit.weights is left out; once any weight is set, each weight left out is 0 and that message type costs nothing."
+    },
+    {
+      "name": "market.rfq.anonymization.strategy",
+      "defaultValue": "ANONYMOUS"
+    },
+    {
+      "name": "market.rfq.execution-mode",
+      "description": "execution mode. Unset: the client selects the quote, as with EXPLICIT, but counter-offers are refused; only EXPLICIT allows negotiation."
+    },
+    {
+      "name": "market.rfq.max-concurrent-rfqs",
+      "description": "max concurrent RFQ sessions. Required, at least 1, when market.rfq.enabled=true; start-up fails without it."
+    },
+    {
+      "name": "market.rfq.max-dealers",
+      "defaultValue": 64
+    },
+    {
+      "name": "market.rfq.quote-selection.strategy",
+      "defaultValue": "BEST_PRICE"
+    },
+    {
+      "name": "market.rfq.quote-type.default-value",
+      "defaultValue": "INDICATIVE"
+    },
+    {
+      "name": "market.rfq.quote-window.default-type",
+      "defaultValue": "TIMER"
+    },
+    {
+      "name": "market.rfq.quote-window.min-dealers",
+      "defaultValue": 1
+    },
+    {
+      "name": "market.rfq.quote-window.timer-seconds",
+      "defaultValue": 15
+    },
+    {
+      "name": "market.rfq.selection-timeout-seconds",
+      "defaultValue": 10
+    },
+    {
+      "name": "market.risk.max-daily-notional",
+      "defaultValue": 0,
+      "description": "max daily notional; 0 means no limit."
+    },
+    {
+      "name": "market.risk.max-daily-qty",
+      "defaultValue": 0,
+      "description": "max daily quantity; 0 means no limit."
+    },
+    {
+      "name": "market.risk.max-firm-open-exposure",
+      "defaultValue": 0,
+      "description": "max open exposure per firm; 0 means no limit."
+    },
+    {
+      "name": "market.risk.max-gross-position",
+      "defaultValue": 0,
+      "description": "max gross position; 0 means no limit."
+    },
+    {
+      "name": "market.risk.max-net-long-position",
+      "defaultValue": 0,
+      "description": "max net long position; 0 means no limit."
+    },
+    {
+      "name": "market.risk.max-net-short-position",
+      "defaultValue": 0,
+      "description": "max net short position; 0 means no limit."
+    },
+    {
+      "name": "market.risk.max-open-exposure",
+      "defaultValue": 0,
+      "description": "max open exposure per session; 0 means no limit."
+    },
+    {
+      "name": "market.risk.max-order-notional",
+      "defaultValue": 0,
+      "description": "max single order notional; 0 means no limit."
+    },
+    {
+      "name": "market.session.exec-inst.cancel-replace-policy",
+      "defaultValue": "REJECT_ON_CHANGE"
+    },
+    {
+      "name": "market.session.mass-cancel.confirmation-timeout-seconds",
+      "defaultValue": 5
+    },
+    {
+      "name": "market.session.mass-cancel.total-affected-semantics",
+      "defaultValue": "DISPATCHED"
+    },
+    {
+      "name": "market.session.reference-price.file-path",
+      "description": "file path for FILE store type. Required when market.session.reference-price.store-type=FILE; start-up fails without it."
+    },
+    {
+      "name": "market.session.reference-price.store-type",
+      "defaultValue": "NONE"
+    },
+    {
+      "name": "market.session.reject-codes.preset",
+      "defaultValue": "FIX_SPEC"
+    },
+    {
+      "name": "market.sessions.acceptor-comp-id",
+      "defaultValue": "MARKET"
+    },
+    {
+      "name": "market.sessions.list",
+      "description": "infrastructure session list. Unset: no infrastructure sessions are set up."
+    },
+    {
+      "name": "market.sessions.max-auth-failures",
+      "defaultValue": 5,
+      "description": "max auth failures before lockout; 0 or less means the default, 5."
+    },
+    {
+      "name": "market.trading-calendar.closed-dates",
+      "description": "dates (YYYY-MM-DD, venue time zone) the market does not trade on. Unset: none."
+    },
+    {
+      "name": "market.trading-calendar.special-sessions",
+      "description": "dates on which the market opens or closes at another time than usual. Unset: none."
+    },
+    {
+      "name": "market.trading-calendar.trading-days",
+      "defaultValue": [
+        "MONDAY",
+        "TUESDAY",
+        "WEDNESDAY",
+        "THURSDAY",
+        "FRIDAY"
+      ]
+    },
+    {
+      "name": "market.trading-schedule.mode",
+      "defaultValue": "DAILY"
+    },
+    {
+      "name": "market.trading-schedule.timezone",
+      "defaultValue": "UTC"
+    }
+  ]
+}
