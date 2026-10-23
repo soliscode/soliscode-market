@@ -51,6 +51,7 @@ import com.soliscode.market.test.SharedPortAllocator;
 import com.soliscode.market.test.fix.ArtioFixTestClient;
 import com.soliscode.market.test.fix.FixTags;
 import com.soliscode.market.test.fix.FixView;
+import com.soliscode.market.test.fix.ResumingOrderEntryClient;
 import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
 import com.soliscode.market.test.time.VenueTestClock;
 import com.soliscode.market.transport.chronicle.ChronicleEventLogTailer;
@@ -393,6 +394,76 @@ class PersistenceRestartSystemTest {
             if (client2 != null) {
                 client2.stop();
             }
+            ctx2.close();
+        }
+    }
+
+    /// T-0237 (F-009 AC-P-20b) — the `Expired` report of a good-till-date order expired at recovery
+    /// reaches its owner when it logs on after the restart: its session's numbers survived the
+    /// restart (`market.persistence.session-path`), the report was kept
+    /// in the session while the owner was logged off, and the owner's resend request fetches it,
+    /// once.
+    @Test
+    void theExpiryOfAGoodTillDateOrder_atRecovery_reachesItsOwner_whenItLogsOn() throws Exception {
+        Path dir = Files.createTempDirectory("rc-gtd-expired-delivered-");
+        String commandLogPath = dir + "/commands";
+        String eventLogPath   = dir + "/events";
+        String snapshotPath   = dir + "/snapshots";
+        String sessionPath    = "--market.persistence.session-path=" + dir + "/sessions";
+        String buyId = UUID.randomUUID().toString().substring(0, 8);
+        ResumingOrderEntryClient owner = new ResumingOrderEntryClient(CLIENT_COMP_ID, ACCEPTOR_COMP_ID);
+        owner.writeDelay(Duration.ofSeconds(1));
+        long placedAtNanos;
+
+        int oePort1 = SharedPortAllocator.allocate();
+        ConfigurableApplicationContext ctx1 = startContext(
+                oePort1, SharedPortAllocator.allocate(), commandLogPath, eventLogPath, snapshotPath, sessionPath);
+        try {
+            ctx1.getBean(MarketStateManager.class).open();
+            Assertions.assertThat(owner.connect("localhost", oePort1, true, TIMEOUT)).as("logon").isTrue();
+            String expireTime = DateTimeFormatter.ofPattern("yyyyMMdd-HH:mm:ss").withZone(ZoneOffset.UTC)
+                    .format(ctx1.getBean(VenueClock.class).instant().plusSeconds(5));
+            placedAtNanos = System.nanoTime();
+            owner.send(ArtioNewOrderSingleBuilder.create().clOrdId(buyId).symbol("AAPL").side('1')
+                    .orderType('2').timeInForce('6').expireTime(expireTime).quantity("10").price("1").build());
+            Assertions.assertThat(owner.awaitReport(buyId, '0', TIMEOUT)).as("the order rests").isNotNull();
+            owner.logout();
+        } finally {
+            ctx1.close();
+        }
+
+        while (System.nanoTime() - placedAtNanos < 7_000_000_000L) {
+            LockSupport.parkNanos(50_000_000L);
+        }
+
+        int oePort2 = SharedPortAllocator.allocate();
+        ConfigurableApplicationContext ctx2 = startContext(
+                oePort2, SharedPortAllocator.allocate(), commandLogPath, eventLogPath, snapshotPath, sessionPath);
+        try {
+            ctx2.getBean(MarketStateManager.class).open();
+            GtdExpiryMonitor monitor = ctx2.getBean(GtdExpiryMonitor.class);
+            long deadline = System.nanoTime() + TIMEOUT.toNanos();
+            while (monitor.overdueExpiryPending()) {
+                Assertions.assertThat(System.nanoTime()).as("the overdue order's expiry is confirmed")
+                        .isLessThan(deadline);
+                LockSupport.parkNanos(5_000_000L);
+            }
+            Assertions.assertThat(monitor.expiredAtRecovery()).isEqualTo(1);
+
+            Assertions.assertThat(owner.reconnect("localhost", oePort2, TIMEOUT))
+                    .as("the owner logs on after the restart, continuing its numbers").isTrue();
+            ResumingOrderEntryClient.Report expired = owner.awaitReport(buyId, 'C', TIMEOUT);
+            Assertions.assertThat(expired).as("the Expired report, made while the owner was logged off").isNotNull();
+            Assertions.assertThat(expired.possDup()).as("fetched by the owner's resend request").isTrue();
+            Assertions.assertThat(owner.sequenceErrors()).as("the session continued across the restart").isZero();
+
+            owner.logout();
+            Assertions.assertThat(owner.reconnect("localhost", oePort2, TIMEOUT)).isTrue();
+            LockSupport.parkNanos(2_000_000_000L);
+            Assertions.assertThat(owner.reportsOf(buyId).stream().filter(r -> r.execType() == 'C').count())
+                    .as("delivered once").isEqualTo(1);
+        } finally {
+            owner.close();
             ctx2.close();
         }
     }

@@ -5,6 +5,7 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -55,6 +56,7 @@ import uk.co.real_logic.artio.library.SessionAcquireHandler;
 import uk.co.real_logic.artio.library.SessionAcquiredInfo;
 import uk.co.real_logic.artio.library.SessionHandler;
 import uk.co.real_logic.artio.messages.DisconnectReason;
+import uk.co.real_logic.artio.messages.SessionState;
 import uk.co.real_logic.artio.otf.MessageControl;
 import uk.co.real_logic.artio.otf.OtfMessageAcceptor;
 import uk.co.real_logic.artio.otf.OtfParser;
@@ -84,7 +86,10 @@ import uk.co.real_logic.artio.util.MutableAsciiBuffer;
 ///     intSessionId, fires drop-copy registration if needed,
 ///     enforces the recovery + quiescence + pending-cancel-all gates.
 ///   - On `onDisconnect`: fires `CancelOnDisconnect` (unless
-///     displaced), unbinds session state, removes dealer mapping.
+///     displaced), unbinds session state, removes dealer mapping, and
+///     (T-0237) asks for the session back offline ([OfflineSessions]), so
+///     the participant's reports are kept for its resend request. A
+///     session acquired offline is held there, not registered as a logon.
 ///   - `markDisplacement(String compositeKey)` — surface for
 ///     [OrderEntryAuthenticationStrategy] (slice 4 wires the
 ///     callback) to suppress cancel-on-disconnect when an
@@ -278,6 +283,9 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
     /// T-0269: sets a resumed session's sequence numbers when it is acquired, before its Logon is
     /// answered (a spare's sessions continue the replaced process's numbers).
     private volatile Consumer<Session> resumption = session -> { };
+    /// T-0237: the sessions held offline, and the daily sequence resets; none until wired.
+    private volatile @Nullable OfflineSessions offlineSessions;
+    private volatile SequenceResets sequenceResets = new SequenceResets();
     private final OtfParser inboundContextParser = new OtfParser(inboundContext, new LongDictionary());
 
     /// F-040: encodes (through the order-entry dialect plugin), frames and sends the
@@ -563,8 +571,53 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         // entry point — the actual analog of QFJ's `onLogon`.
         LOG.debug("onSessionAcquired: id={} {}", session.id(), compositeKey(session));
         resumption.accept(session);
+        // T-0237: a session held offline for its participant's reports is not a logon. A session a
+        // spare takes over offline (T-0269) is registered, as before: its logon finds it registered.
+        final OfflineSessions offline = offlineSessions;
+        if (offline != null && offline.onAcquired(session)) {
+            return this;
+        }
+        final boolean logon = session.state() != SessionState.DISCONNECTED;
+        if (offline != null && logon) {
+            sequenceResets.loggedOn(session.compositeKey().remoteCompId());
+        }
         registerSession(session);
+        // The held session is released only once the logon is registered: a report routed
+        // meanwhile finds the participant's session in one or the other (the same object, reattached).
+        if (offline != null && logon) {
+            offline.onLoggedOn(session);
+        }
         return this;
+    }
+
+    /// T-0237: holds the sessions of participants who are logged off, so that their reports are
+    /// kept for their resend request ([OfflineSessions]), and records their logons in the daily
+    /// sequence resets.
+    ///
+    /// @param offlineArg the holder
+    /// @param resetsArg the daily sequence resets
+    public void setOfflineSessions(final OfflineSessions offlineArg, final SequenceResets resetsArg) {
+        this.sequenceResets = resetsArg;
+        this.offlineSessions = offlineArg;
+    }
+
+    /// T-0237: the order-entry sessions logged on.
+    ///
+    /// @return the sessions
+    public Collection<Session> loggedOnSessions() {
+        return List.copyOf(sessionByCompositeKey.values());
+    }
+
+    /// T-0237: holds the session of a participant who has disconnected, unless the venue is
+    /// stopping or the participant is logged on again on another connection.
+    private void holdOffline(final Session session, final DisconnectReason reason) {
+        final OfflineSessions offline = offlineSessions;
+        if (offline == null || reason == DisconnectReason.ENGINE_SHUTDOWN
+                || reason == DisconnectReason.LIBRARY_DISCONNECT
+                || sessionByParticipantCompId.containsKey(session.compositeKey().remoteCompId())) {
+            return;
+        }
+        offline.hold(session.id());
     }
 
     /// Per-session registration shared between `onSessionAcquired` (initial
@@ -764,6 +817,7 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
 
         if (compositeKeyByArtioId.remove(session.id()) == null) {
             // Never-fully-acquired order-entry session; nothing to clean up.
+            holdOffline(session, reason);
             return Action.CONTINUE;
         }
         sessionByCompositeKey.remove(compositeKey);
@@ -795,6 +849,7 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         sessionByParticipantCompId.remove(ck.remoteCompId(), session);
 
         LOG.info("Session disconnected: {} reason={}", compositeKey, reason);
+        holdOffline(session, reason);
         return Action.CONTINUE;
     }
 

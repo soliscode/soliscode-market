@@ -18,12 +18,20 @@ import com.soliscode.market.refdata.InMemoryInstrumentService;
 import com.soliscode.market.session.fixoe.OeOutboundSender;
 import com.soliscode.market.session.fixoe.plugins.fix44standard.Fix44OeStandardPlugin;
 
+import uk.co.real_logic.artio.Reply;
+import uk.co.real_logic.artio.engine.FixEngine;
+import uk.co.real_logic.artio.library.FixLibrary;
+import uk.co.real_logic.artio.library.SessionAcquiredInfo;
 import uk.co.real_logic.artio.messages.DisconnectReason;
+import uk.co.real_logic.artio.messages.SessionReplyStatus;
+import uk.co.real_logic.artio.messages.SessionState;
 import uk.co.real_logic.artio.session.CompositeKey;
 import uk.co.real_logic.artio.session.Session;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -282,6 +290,41 @@ class ArtioMarketAcceptorTest {
         verify(sender, org.mockito.Mockito.times(2)).sendBusinessReject(any(), rejects.capture());
         assertThat(rejects.getAllValues()).extracting(r -> r.refMsgType().toString())
                 .containsExactly("B", "D");
+    }
+
+    /// T-0237: a session held offline for its participant's reports is not a logon.
+    @Test
+    void anOfflineSessionHeldForItsReports_isNotRegistered() {
+        FixLibrary library = mock(FixLibrary.class);
+        @SuppressWarnings("unchecked")
+        Reply<SessionReplyStatus> request = mock(Reply.class);
+        when(request.isExecuting()).thenReturn(true);
+        when(library.requestSession(anyLong(), anyInt(), anyInt(), anyLong())).thenReturn(request);
+        OfflineSessions offline = new OfflineSessions(library, mock(FixEngine.class), SENDER);
+        acceptor.setOfflineSessions(offline, new SequenceResets());
+        Session away = mockSession(SENDER, TARGET, 120L);
+        when(away.state()).thenReturn(SessionState.DISCONNECTED);
+
+        offline.hold(120L);
+        acceptor.onSessionAcquired(away, mock(SessionAcquiredInfo.class));
+
+        assertThat(acceptor.loggedInSessionIds()).isEmpty();
+        assertThat(offline.participants()).containsExactly(TARGET);
+    }
+
+    /// T-0269 with T-0237: a session a spare takes over offline is registered, as before, so that
+    /// its participant's logon finds it registered, and is not held.
+    @Test
+    void aSessionTakenOverOffline_isRegistered_notHeld() {
+        OfflineSessions offline = new OfflineSessions(mock(FixLibrary.class), mock(FixEngine.class), SENDER);
+        acceptor.setOfflineSessions(offline, new SequenceResets());
+        Session takenOver = mockSession(SENDER, TARGET, 121L);
+        when(takenOver.state()).thenReturn(SessionState.DISCONNECTED);
+
+        acceptor.onSessionAcquired(takenOver, mock(SessionAcquiredInfo.class));
+
+        assertThat(acceptor.loggedInSessionIds()).containsExactly(COMPOSITE_KEY);
+        assertThat(offline.participants()).isEmpty();
     }
 
     private ArtioMarketAcceptor acceptorSendingWith(final OeOutboundSender sender) {

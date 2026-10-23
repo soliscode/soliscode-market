@@ -217,6 +217,22 @@ public final class SessionOutboundWriter {
         }
     }
 
+    /// T-0237: serialized `Session.tryResetSequenceNumbers`. On a logged-on session it sends a
+    /// Logon with `ResetSeqNumFlag=Y`; on an offline one it writes the reset to the engine. Both go
+    /// through the library's publication.
+    ///
+    /// @param session the Artio session
+    /// @return the Aeron position; negative on backpressure/failure
+    public static long resetSequenceNumbers(final Session session) {
+        ReentrantLock lock = lockFor(publicationLock(session));
+        lock.lock();
+        try {
+            return session.tryResetSequenceNumbers();
+        } finally {
+            lock.unlock();
+        }
+    }
+
     /// T-0255: runs work that writes to `library`'s sessions (disconnects carried out after a
     /// poll, for instance) under the library's send lock.
     ///

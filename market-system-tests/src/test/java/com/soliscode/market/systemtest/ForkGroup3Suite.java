@@ -53,6 +53,7 @@ import org.junit.platform.suite.api.Suite;
         OrderCancelSystemTest.class,
         PartialMatchSystemTest.class,
         PerInstrumentRfqWindowSystemTest.class,
+        OfflineExecutionReportSystemTest.class,
         PersistenceRestartSystemTest.class,
         SbeFeedSystemTest.class,
         RecoveryRestoresBooksSystemTest.class,

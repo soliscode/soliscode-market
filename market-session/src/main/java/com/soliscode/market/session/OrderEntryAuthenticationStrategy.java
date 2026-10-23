@@ -32,8 +32,8 @@ import uk.co.real_logic.artio.validation.AuthenticationStrategy;
 /// **Wired by**: `SessionConfiguration` in `market-app` (slice 4).
 /// Until then, ships unwired alongside the QFJ-side filter.
 ///
-/// Thread safety: stateless besides the injected `PasswordAuthenticator`,
-/// which is thread-safe by contract.
+/// Thread safety: stateless besides the injected `PasswordAuthenticator`, which is thread-safe by
+/// contract, and the [SequenceResets], which are synchronized.
 public final class OrderEntryAuthenticationStrategy implements AuthenticationStrategy {
 
     private static final Logger LOG = LoggerFactory.getLogger(OrderEntryAuthenticationStrategy.class);
@@ -41,6 +41,8 @@ public final class OrderEntryAuthenticationStrategy implements AuthenticationStr
     private final PasswordAuthenticator authenticator;
     /// T-0269: told of each Logon accepted, and whether it resets the sequence numbers.
     private volatile BiConsumer<String, Boolean> logonListener = (compId, reset) -> { };
+    /// T-0237: the daily sequence resets ([#startsAfresh]).
+    private volatile SequenceResets resets = new SequenceResets();
 
     /// Creates a strategy backed by the given authenticator.
     ///
@@ -49,19 +51,33 @@ public final class OrderEntryAuthenticationStrategy implements AuthenticationStr
         this.authenticator = authenticatorArg;
     }
 
-    /// T-0269 (ADR 043): whether a Logon starts its session afresh: it resets the sequence numbers
-    /// (`ResetSeqNumFlag=Y`) or starts them at 1. Sessions keep their numbers across logons with the
-    /// session replication; a participant that starts again at 1 is taken to start afresh, as it
-    /// was when sessions did not keep them.
+    /// T-0237: sets the daily sequence resets, which decide whether a Logon at 1 continues the
+    /// session ([#startsAfresh]).
+    ///
+    /// @param resetsArg the resets
+    public void setSequenceResets(final SequenceResets resetsArg) {
+        this.resets = resetsArg;
+    }
+
+    /// T-0237 (the exchange model; T-0269, ADR 043): whether a Logon starts its session afresh.
+    /// Sessions keep their numbers across logons within a trading day, and the reports made while a
+    /// participant was logged off are fetched by its resend request. A Logon starts afresh, and gives
+    /// those up, when it resets the sequence numbers (`ResetSeqNumFlag=Y`), or starts them at 1,
+    /// unless the venue reset the participant's numbers at the end of the day while it was logged off
+    /// and this is its first Logon since ([SequenceResets]): then 1 is the number the session
+    /// expects.
     ///
     /// @param logon the Logon
     /// @return whether it starts afresh
-    public static boolean freshLogon(final AbstractLogonDecoder logon) {
-        return (logon.hasResetSeqNumFlag() && logon.resetSeqNumFlag()) || logon.header().msgSeqNum() == 1;
+    public boolean startsAfresh(final AbstractLogonDecoder logon) {
+        if (logon.hasResetSeqNumFlag() && logon.resetSeqNumFlag()) {
+            return true;
+        }
+        return logon.header().msgSeqNum() == 1 && !resets.awaitingFirstLogon(senderCompId(logon));
     }
 
     /// T-0269 (ADR 043): sets what is told of each Logon accepted (the participant's CompID, and
-    /// whether the Logon starts the session afresh, [#freshLogon]), before the session reaches the
+    /// whether the Logon starts the session afresh, [#startsAfresh]), before the session reaches the
     /// library: a spare that took the session over then starts it afresh.
     ///
     /// @param listener the listener
@@ -79,9 +95,7 @@ public final class OrderEntryAuthenticationStrategy implements AuthenticationStr
     public boolean authenticate(final AbstractLogonDecoder logon) {
         // Connecting client's CompID is on the Logon's sender side
         // (acceptor sees it as "from client" → `SenderCompID`).
-        char[] senderChars = logon.header().senderCompID();
-        int senderLen = logon.header().senderCompIDLength();
-        String senderCompId = new String(senderChars, 0, senderLen);
+        String senderCompId = senderCompId(logon);
 
         String password = logon.hasPassword()
                 ? new String(logon.password(), 0, logon.passwordLength())
@@ -91,8 +105,12 @@ public final class OrderEntryAuthenticationStrategy implements AuthenticationStr
         if (!ok) {
             LOG.warn("Rejecting Logon for {}: authentication failed", senderCompId);
         } else {
-            logonListener.accept(senderCompId, freshLogon(logon));
+            logonListener.accept(senderCompId, startsAfresh(logon));
         }
         return ok;
+    }
+
+    private static String senderCompId(final AbstractLogonDecoder logon) {
+        return new String(logon.header().senderCompID(), 0, logon.header().senderCompIDLength());
     }
 }

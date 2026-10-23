@@ -1,0 +1,193 @@
+package com.soliscode.market.session;
+
+import java.time.LocalDate;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+
+import uk.co.real_logic.artio.Reply;
+import uk.co.real_logic.artio.engine.FixEngine;
+import uk.co.real_logic.artio.engine.SessionInfo;
+import uk.co.real_logic.artio.library.FixLibrary;
+import uk.co.real_logic.artio.messages.SessionReplyStatus;
+import uk.co.real_logic.artio.messages.SessionState;
+import uk.co.real_logic.artio.session.CompositeKey;
+import uk.co.real_logic.artio.session.Session;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+/// T-0237 — the sessions of logged-off participants, held offline ([OfflineSessions]), and the
+/// daily sequence reset over them and the logged-on ones ([DailySequenceReset]).
+@Tag("unit")
+class OfflineSessionsTest {
+
+    private static final String VENUE = "MARKET";
+
+    private final FixLibrary library = mock(FixLibrary.class);
+    private final FixEngine engine = mock(FixEngine.class);
+    private final OfflineSessions offline = new OfflineSessions(library, engine, VENUE);
+
+    @Test
+    void anOfflineSession_isHeld_untilItsParticipantLogsOn() {
+        Session session = session("CLIENT1", SessionState.DISCONNECTED);
+        Reply<SessionReplyStatus> ok = completed(SessionReplyStatus.OK);
+        when(library.requestSession(eq(1L), anyInt(), anyInt(), anyLong())).thenReturn(ok);
+
+        offline.hold(1L);
+        assertThat(offline.onAcquired(session)).as("held, not a logon").isTrue();
+        assertThat(offline.participants()).containsExactly("CLIENT1");
+        assertThat(offline.sessionFor("CLIENT1")).isSameAs(session);
+
+        Session loggedOn = session("CLIENT1", SessionState.ACTIVE);
+        assertThat(offline.onAcquired(loggedOn)).as("a logon").isFalse();
+        assertThat(offline.participants()).as("held until the logon is registered").containsExactly("CLIENT1");
+        offline.onLoggedOn(loggedOn);
+        assertThat(offline.participants()).isEmpty();
+    }
+
+    /// T-0269: a spare takes its sessions over offline. They are not this holder's: the acceptor
+    /// registers them, and their participants' logons find them registered.
+    @Test
+    void anOfflineSessionNotAskedFor_isNotHeld() {
+        Session takenOver = session("CLIENT3", SessionState.DISCONNECTED);
+
+        assertThat(offline.onAcquired(takenOver)).isFalse();
+        assertThat(offline.participants()).isEmpty();
+    }
+
+    @Test
+    void aSessionNotHeldYet_isAskedForAndWaitedFor() {
+        Session session = session("CLIENT2", SessionState.DISCONNECTED);
+        Reply<Long> id = completed(42L);
+        // The library's thread acquires the session, then answers the request.
+        Reply<SessionReplyStatus> ok = answering(() -> offline.onAcquired(session));
+        when(engine.lookupSessionId(eq(VENUE), eq("CLIENT2"), any(), any(), any(), any())).thenReturn(id);
+        when(library.requestSession(eq(42L), anyInt(), anyInt(), anyLong())).thenReturn(ok);
+
+        assertThat(offline.sessionFor("CLIENT2")).isSameAs(session);
+    }
+
+    /// A session asked for when its participant disconnected is not asked for again: a report
+    /// meanwhile waits for that request.
+    @Test
+    void aSessionAskedForAlready_isNotAskedForAgain() {
+        Session session = session("CLIENT2", SessionState.DISCONNECTED);
+        Reply<Long> id = completed(42L);
+        Reply<SessionReplyStatus> ok = answering(() -> offline.onAcquired(session));
+        when(engine.lookupSessionId(eq(VENUE), eq("CLIENT2"), any(), any(), any(), any())).thenReturn(id);
+        when(library.requestSession(eq(42L), anyInt(), anyInt(), anyLong())).thenReturn(ok);
+
+        offline.hold(42L); // at the disconnect
+
+        assertThat(offline.sessionFor("CLIENT2")).isSameAs(session);
+        verify(library, times(1)).requestSession(eq(42L), anyInt(), anyInt(), anyLong());
+    }
+
+    @Test
+    void aParticipantTheEngineDoesNotKnow_hasNoSession() {
+        Reply<Long> unknown = errored();
+        when(engine.lookupSessionId(eq(VENUE), eq("NOBODY"), any(), any(), any(), any())).thenReturn(unknown);
+
+        assertThat(offline.sessionFor("NOBODY")).isNull();
+        verify(library, never()).requestSession(anyLong(), anyInt(), anyInt(), anyLong());
+    }
+
+    @Test
+    void theDailyReset_resetsEverySession_once_andPrunesTheArchive() {
+        Session loggedOn = session("ONLINE", SessionState.ACTIVE);
+        Session away = session("AWAY", SessionState.DISCONNECTED);
+        Reply<SessionReplyStatus> ok = completed(SessionReplyStatus.OK);
+        when(library.requestSession(eq(1L), anyInt(), anyInt(), anyLong())).thenReturn(ok);
+        offline.hold(1L);
+        offline.onAcquired(away);
+        SessionInfo unheld = info(7L, "UNHELD");
+        SessionInfo other = info(8L, "AWAY");
+        when(engine.allSessions()).thenReturn(List.of(unheld, other));
+        SequenceResets resets = new SequenceResets();
+        DailySequenceReset reset = new DailySequenceReset(engine, VENUE, () -> List.of(loggedOn), offline, resets);
+        LocalDate monday = LocalDate.of(2026, 1, 5);
+
+        reset.onDayEnd(monday);
+        reset.onDayEnd(monday); // another shard's marker
+
+        verify(loggedOn).tryResetSequenceNumbers();
+        verify(away).tryResetSequenceNumbers();
+        verify(engine).resetSequenceNumber(7L);
+        verify(engine, never()).resetSequenceNumber(8L);
+        verify(engine).pruneArchive(null);
+        assertThat(resets.isReset(monday)).isTrue();
+        assertThat(resets.awaitingFirstLogon("AWAY")).isTrue();
+        assertThat(resets.awaitingFirstLogon("UNHELD")).isTrue();
+        assertThat(resets.awaitingFirstLogon("ONLINE")).as("reset in its session").isFalse();
+    }
+
+    private static Session session(final String remoteCompId, final SessionState state) {
+        Session session = mock(Session.class);
+        CompositeKey key = mock(CompositeKey.class);
+        when(key.remoteCompId()).thenReturn(remoteCompId);
+        when(key.localCompId()).thenReturn(VENUE);
+        when(session.compositeKey()).thenReturn(key);
+        when(session.state()).thenReturn(state);
+        when(session.id()).thenReturn(remoteCompId.equals("CLIENT2") ? 42L : 1L);
+        return session;
+    }
+
+    private static SessionInfo info(final long id, final String remoteCompId) {
+        SessionInfo info = mock(SessionInfo.class);
+        CompositeKey key = mock(CompositeKey.class);
+        when(key.remoteCompId()).thenReturn(remoteCompId);
+        when(key.localCompId()).thenReturn(VENUE);
+        when(info.sessionKey()).thenReturn(key);
+        when(info.sessionId()).thenReturn(id);
+        return info;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static <T> Reply<T> completed(final T value) {
+        Reply<T> reply = mock(Reply.class);
+        when(reply.isExecuting()).thenReturn(false);
+        when(reply.hasCompleted()).thenReturn(true);
+        when(reply.resultIfPresent()).thenReturn(value);
+        return reply;
+    }
+
+    /// A request in flight, which the library's thread answers when it is polled again, running
+    /// `acquisition` first.
+    @SuppressWarnings("unchecked")
+    private static Reply<SessionReplyStatus> answering(final Runnable acquisition) {
+        Reply<SessionReplyStatus> reply = mock(Reply.class);
+        AtomicInteger polls = new AtomicInteger();
+        when(reply.isExecuting()).thenAnswer(call -> {
+            int poll = polls.incrementAndGet();
+            if (poll == 1) {
+                return true;
+            }
+            if (poll == 2) {
+                acquisition.run();
+            }
+            return false;
+        });
+        when(reply.hasCompleted()).thenReturn(true);
+        when(reply.resultIfPresent()).thenReturn(SessionReplyStatus.OK);
+        return reply;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static <T> Reply<T> errored() {
+        Reply<T> reply = mock(Reply.class);
+        when(reply.isExecuting()).thenReturn(false);
+        when(reply.hasCompleted()).thenReturn(false);
+        return reply;
+    }
+}

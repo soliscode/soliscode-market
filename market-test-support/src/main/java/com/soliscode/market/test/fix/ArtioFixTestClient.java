@@ -523,6 +523,12 @@ public final class ArtioFixTestClient implements SessionHandler {
         capturedMessages.clear();
     }
 
+    /// T-0237: forgets every order's queue of reports, the ones not yet awaited included: a test
+    /// that sends many orders keeps the client's own memory flat.
+    public void clearQueues() {
+        messageQueues.clear();
+    }
+
     /// Resets all arrival-time taps.
     public void clearArrivalTimes() {
         arrivalTimesNs.clear();

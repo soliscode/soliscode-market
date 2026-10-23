@@ -21,8 +21,12 @@ import org.springframework.context.annotation.Profile;
 import org.springframework.core.env.Environment;
 
 import com.soliscode.market.session.ArtioMarketAcceptor;
+import com.soliscode.market.session.DailySequenceReset;
+import com.soliscode.market.session.OfflineSessions;
 import com.soliscode.market.session.OrderEntryAuthenticationStrategy;
+import com.soliscode.market.session.SequenceResets;
 
+import io.aeron.CommonContext;
 import io.aeron.driver.MediaDriver;
 import uk.co.real_logic.artio.Reply;
 import uk.co.real_logic.artio.engine.EngineConfiguration;
@@ -93,6 +97,7 @@ public class SessionArtioLibraryConfiguration {
     /// @param boundPorts where the acceptor's port is reported once bound (T-0270)
     /// @param sessionMode `ACTIVE` (the default) or `COLD_SPARE`
     /// @param environment whether `market.order-entry.port` is given (T-0270: `0` binds a free port)
+    /// @param sessionStore where the engine keeps its sessions (T-0237)
     /// @return launched FixEngine
     @Bean(destroyMethod = "")
     public FixEngine artioOeEngine(final ArtioProperties properties,
@@ -104,14 +109,13 @@ public class SessionArtioLibraryConfiguration {
                                     final ObjectProvider<SessionReplicationArchive> replicationArchive,
                                     final BoundPorts boundPorts,
                                     final @Value("${market.session.mode:ACTIVE}") String sessionMode,
-                                    final Environment environment) {
+                                    final Environment environment,
+                                    final OrderEntrySessionStore sessionStore) {
         // Bind the OE engine to the embedded driver's aeronDirectory when present
         // (shared with the MD engine — multiple FixEngines may share a single Media
         // Driver per the F-038 setup pattern). Falls back to the configured value
         // for external-driver deployments.
-        final String aeronDir = mediaDriver != null
-                ? mediaDriver.aeronDirectoryName()
-                : properties.aeronDirectory();
+        final String aeronDir = aeronDirectory(properties, mediaDriver);
         // T-0129 slice 4c2 — OE port comes from the legacy `market.order-entry.port`
         // property (the test infrastructure sets it via SharedPortAllocator), not
         // from `market.artio.session.order-entry-port`. Mirrors the MD engine pattern
@@ -125,7 +129,99 @@ public class SessionArtioLibraryConfiguration {
         return launchEngine("oe", properties.engine().acceptorBindHost(),
                 oePort, aeronDir, authStrategy,
                 OE_INBOUND_STREAM_ID, OE_OUTBOUND_STREAM_ID, tempArtifacts, guard,
-                replicationArchive.getIfAvailable(), boundPorts.listener(BoundPorts.ORDER_ENTRY));
+                replicationArchive.getIfAvailable(), sessionStore, boundPorts.listener(BoundPorts.ORDER_ENTRY));
+    }
+
+    /// T-0237 — where the order-entry engine keeps its sessions ([OrderEntrySessionStore]):
+    /// `market.persistence.session-path`, kept across restarts; otherwise working files. A process
+    /// with the session replication (T-0269) keeps them in the replication's archive.
+    ///
+    /// @param properties Artio properties tree (the driver's directory)
+    /// @param mediaDriver embedded driver bean, or null when external
+    /// @param tempArtifacts where working files go
+    /// @param sessionPath `market.persistence.session-path`, or blank
+    /// @param replicationArchive the session replication's archive, where the process has one
+    /// @return the store
+    @Bean(destroyMethod = "close")
+    public OrderEntrySessionStore orderEntrySessionStore(final ArtioProperties properties,
+            final @Autowired(required = false) MediaDriver mediaDriver,
+            final ArtioTempArtifacts tempArtifacts,
+            final @Value("${market.persistence.session-path:}") String sessionPath,
+            final ObjectProvider<SessionReplicationArchive> replicationArchive) {
+        final String aeronDir = aeronDirectory(properties, mediaDriver);
+        if (replicationArchive.getIfAvailable() != null) {
+            return OrderEntrySessionStore.replicated(aeronDir, tempArtifacts);
+        }
+        return new OrderEntrySessionStore(sessionPath(sessionPath), aeronDir, tempArtifacts);
+    }
+
+    /// T-0237 — the daily sequence resets ([SequenceResets]), kept beside the sessions; the
+    /// authentication strategy decides with them whether a Logon at 1 continues its session.
+    ///
+    /// @param sessionStore where the sessions are kept
+    /// @param authStrategy the order-entry authentication strategy
+    /// @return the resets
+    @Bean
+    public SequenceResets orderEntrySequenceResets(final OrderEntrySessionStore sessionStore,
+            final OrderEntryAuthenticationStrategy authStrategy) {
+        SequenceResets resets = new SequenceResets(sessionStore.sequenceResetsFile());
+        authStrategy.setSequenceResets(resets);
+        return resets;
+    }
+
+    /// T-0237 — the sessions of logged-off participants, held offline so that their reports are kept
+    /// for their resend request ([OfflineSessions]).
+    ///
+    /// @param library the order-entry library
+    /// @param engine the order-entry engine
+    /// @param sessions the session settings (the venue's CompID)
+    /// @param acceptor the order-entry acceptor, which holds a session when its participant disconnects
+    /// @param resets the daily sequence resets
+    /// @return the holder
+    @Bean
+    public OfflineSessions offlineSessions(@Qualifier("artioOeLibrary") final FixLibrary library,
+            @Qualifier("artioOeEngine") final FixEngine engine, final SessionsProperties sessions,
+            @Qualifier("artioMarketAcceptor") final ArtioMarketAcceptor acceptor, final SequenceResets resets) {
+        OfflineSessions offline = new OfflineSessions(library, engine, acceptorCompId(sessions));
+        acceptor.setOfflineSessions(offline, resets);
+        return offline;
+    }
+
+    /// T-0237 — the order-entry sessions' numbers start again at 1 at each end of day
+    /// ([DailySequenceReset]), when the `EOD_CUT` marker reaches the session layer.
+    ///
+    /// @param engine the order-entry engine
+    /// @param sessions the session settings (the venue's CompID)
+    /// @param acceptor the order-entry acceptor (the sessions logged on)
+    /// @param offline the sessions held offline
+    /// @param resets the daily sequence resets
+    /// @return the reset
+    @Bean
+    public DailySequenceReset dailySequenceReset(@Qualifier("artioOeEngine") final FixEngine engine,
+            final SessionsProperties sessions, @Qualifier("artioMarketAcceptor") final ArtioMarketAcceptor acceptor,
+            final OfflineSessions offline, final SequenceResets resets) {
+        return new DailySequenceReset(engine, acceptorCompId(sessions), acceptor::loggedOnSessions, offline, resets);
+    }
+
+    private static String acceptorCompId(final SessionsProperties sessions) {
+        String compId = sessions.acceptorCompId();
+        return compId != null ? compId : "MARKET";
+    }
+
+    /// T-0237: the directory the order-entry sessions are kept in across restarts, or `null` for
+    /// working files. Only an explicit `market.persistence.session-path`: a directory derived from
+    /// the other persistence paths would be shared by every session process given the same ones,
+    /// and an archive is one process's.
+    ///
+    /// @param sessionPath `market.persistence.session-path`, or blank
+    /// @return the directory, or `null`
+    static @Nullable Path sessionPath(final String sessionPath) {
+        return sessionPath.isBlank() ? null : Path.of(sessionPath).toAbsolutePath();
+    }
+
+    private static String aeronDirectory(final ArtioProperties properties, final @Nullable MediaDriver mediaDriver) {
+        String dir = mediaDriver != null ? mediaDriver.aeronDirectoryName() : properties.aeronDirectory();
+        return dir == null || dir.isBlank() ? CommonContext.getAeronDirectoryName() : dir;
     }
 
     // -------------------------------------------------------------------
@@ -157,15 +253,13 @@ public class SessionArtioLibraryConfiguration {
                                     final AeronClientTerminationGuard guard,
                                     final BoundPorts boundPorts,
                                     final Environment environment) {
-        final String aeronDir = mediaDriver != null
-                ? mediaDriver.aeronDirectoryName()
-                : properties.aeronDirectory();
+        final String aeronDir = aeronDirectory(properties, mediaDriver);
         final int dcPort = environment.containsProperty(BoundPorts.DROP_COPY) || dropCopy.port() > 0
                 ? dropCopy.port()
                 : properties.session().dropCopyPort();
         return launchEngine("dc", properties.engine().acceptorBindHost(),
                 dcPort, aeronDir, authStrategy,
-                DC_INBOUND_STREAM_ID, DC_OUTBOUND_STREAM_ID, tempArtifacts, guard, null,
+                DC_INBOUND_STREAM_ID, DC_OUTBOUND_STREAM_ID, tempArtifacts, guard, null, null,
                 boundPorts.listener(BoundPorts.DROP_COPY));
     }
 
@@ -261,6 +355,9 @@ public class SessionArtioLibraryConfiguration {
     /// @param sessionMode `ACTIVE` (the default) or `COLD_SPARE`
     /// @param replication the session replication (T-0269), where it is enabled: started before the
     ///        acceptor is bound, so the active journals every session from its first logon
+    /// @param offline the sessions held offline (T-0237): an active process holds every session its
+    ///        engine knows before it binds, so that a report made before the participant logs on (an
+    ///        expiry at recovery) is kept for it
     /// @return the binder
     @Bean(initMethod = "bindAtStart")
     public EngineBinder artioOeEngineBinder(
@@ -268,9 +365,22 @@ public class SessionArtioLibraryConfiguration {
             @Qualifier("artioOeLibrary") final FixLibrary library,
             @Qualifier("artioOeLibraryPoller") final MdArtioLibraryConfiguration.LibraryPoller poller,
             final @Value("${market.session.mode:ACTIVE}") String sessionMode,
-            final ObjectProvider<SessionReplication> replication) {
+            final ObjectProvider<SessionReplication> replication,
+            final OfflineSessions offline) {
         replication.getIfAvailable();
-        return new EngineBinder("oe", engine, library, "COLD_SPARE".equalsIgnoreCase(sessionMode));
+        boolean coldSpare = "COLD_SPARE".equalsIgnoreCase(sessionMode);
+        if (!coldSpare) {
+            awaitConnected(library);
+            offline.holdKnown();
+        }
+        return new EngineBinder("oe", engine, library, coldSpare);
+    }
+
+    private static void awaitConnected(final FixLibrary library) {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (!library.isConnected() && System.nanoTime() < deadline) {
+            LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(1));
+        }
     }
 
     /// T-0155: DC equivalent of [#artioOeEngineBinder].
@@ -403,6 +513,7 @@ public class SessionArtioLibraryConfiguration {
                                           final ArtioTempArtifacts tempArtifacts,
                                           final AeronClientTerminationGuard guard,
                                           final @Nullable SessionReplicationArchive replication,
+                                          final @Nullable OrderEntrySessionStore sessionStore,
                                           final IntConsumer onBound) {
         final Path logDir = tempArtifacts.newPath("artio-session-" + roleTag);
         logDir.toFile().mkdirs();
@@ -435,16 +546,21 @@ public class SessionArtioLibraryConfiguration {
         if (!aeronDirectory.isBlank()) {
             cfg.aeronContext().aeronDirectoryName(aeronDirectory);
         }
-        if (replication != null) {
-            // T-0269 (ADR 043): the sessions' messages are logged, and their numbers kept across logons, so a
-            // client's resend request is answered with the messages themselves; the spare's engine holds the
-            // active's the same way (FixLibrary.followerSession). Artio keeps numbers only with both logs on.
-            // A Logon that resets, or starts again at 1, starts afresh, as before (OrderEntryAuthenticationStrategy).
-            final SessionPersistenceStrategy persistence = logon -> OrderEntryAuthenticationStrategy.freshLogon(logon)
+        if (sessionStore != null) {
+            // T-0237 (the exchange model; T-0269, ADR 043): the sessions' messages are logged, and their numbers
+            // kept across logons within a trading day, so a client's resend request is answered with the messages
+            // themselves, the reports made while it was logged off among them (OfflineSessions). Artio keeps
+            // numbers only with both logs on. A Logon that resets, or starts again at 1 (unless it is the first
+            // since the venue's end-of-day reset), starts afresh (OrderEntryAuthenticationStrategy#startsAfresh).
+            final SessionPersistenceStrategy persistence = logon -> authStrategy.startsAfresh(logon)
                     ? PersistenceLevel.TRANSIENT_SEQUENCE_NUMBERS : PersistenceLevel.PERSISTENT_SEQUENCE_NUMBERS;
             cfg.logInboundMessages(true)
                     .logOutboundMessages(true)
                     .sessionPersistenceStrategy(persistence);
+            sessionStore.configure(cfg);
+        }
+        if (replication != null) {
+            // T-0269: the spare's engine holds the active's messages the same way (FixLibrary.followerSession).
             replication.configure(cfg);
         }
 

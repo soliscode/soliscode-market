@@ -1,5 +1,6 @@
 package com.soliscode.market.session;
 
+import java.time.LocalDate;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.Consumer;
@@ -93,6 +94,9 @@ public final class ArtioOutboundEventPoller implements Runnable {
     private volatile @Nullable GtdExpiryMonitor gtdExpiryMonitor;
     private volatile @Nullable IntConsumer instrumentClosedListener;
     private volatile @Nullable Consumer<MatchingEvent> executionListener;
+    /// T-0237: the sessions held offline, by participant; none until wired.
+    private volatile Function<String, @Nullable Session> offlineSessions = compId -> null;
+    private volatile @Nullable Consumer<LocalDate> dayEndListener;
     private final ExpiredView expiredView = new ExpiredView();
     /// Reusable cancel-reject view (T-0219); owned by the poll thread.
     private final MutableOeCancelRejectView cancelRejectView = new MutableOeCancelRejectView();
@@ -295,6 +299,12 @@ public final class ArtioOutboundEventPoller implements Runnable {
             if (executions != null && !routing.following()) {
                 executions.accept(event);
             }
+            // T-0237: the order-entry sessions' numbers start again for the next day.
+            final Consumer<LocalDate> dayEnd = dayEndListener;
+            if (dayEnd != null && !routing.following()) {
+                final long date = event.fillPrice();
+                dayEnd.accept(LocalDate.of((int) (date / 10_000L), (int) (date / 100L % 100L), (int) (date % 100L)));
+            }
             return;
         }
 
@@ -418,16 +428,27 @@ public final class ArtioOutboundEventPoller implements Runnable {
             if (event.execType() == ExecType.CANCELLED.wireValue()) {
                 massCancelConfirmationSink.recordMassCancelConfirmation(event.orderId());
             }
-        } else if (event.execType() == ExecType.CANCELLED.wireValue()) {
-            // Session disconnected; if this is a CancelAll-driven cancel,
-            // clear the pending gate so the participant can reconnect.
-            // T-0148: prefer the restart-stable participant CompID — for
-            // recovered orders the encoded sessionId predates the gate's
-            // registration and would never match.
-            if (ctx.senderCompID() != null) {
-                pendingCancelAllRegistry.decrementByParticipant(ctx.senderCompID());
-            } else {
-                pendingCancelAllRegistry.decrementBySessionId(sessionId);
+        } else {
+            // T-0237: the participant is logged off. The report goes to its session held offline:
+            // Artio numbers it there and keeps it for the participant's resend request.
+            final Session away = reportable ? offlineSessionOf(ctx.senderCompID()) : null;
+            if (away != null) {
+                long pos = oeSender.sendExecutionReport(away, reportView, routing.uncertain(event));
+                if (pos < 0L) {
+                    LOG.warn("Artio backpressure on an offline ER rc={} session={}", pos, away.compositeKey());
+                }
+            }
+            if (event.execType() == ExecType.CANCELLED.wireValue()) {
+                // Session disconnected; if this is a CancelAll-driven cancel,
+                // clear the pending gate so the participant can reconnect.
+                // T-0148: prefer the restart-stable participant CompID — for
+                // recovered orders the encoded sessionId predates the gate's
+                // registration and would never match.
+                if (ctx.senderCompID() != null) {
+                    pendingCancelAllRegistry.decrementByParticipant(ctx.senderCompID());
+                } else {
+                    pendingCancelAllRegistry.decrementBySessionId(sessionId);
+                }
             }
         }
 
@@ -548,12 +569,14 @@ public final class ArtioOutboundEventPoller implements Runnable {
             orderContextStore.restoreAfterRefusal(orderId, request);
             LOG.info("Matching refused {} orderId={} reason={}",
                     cancelReplace ? "cancel/replace" : "cancel", orderId, reason);
-            if (session != null) {
+            // T-0237: to the session held offline if the participant has logged off since.
+            final Session target = session != null ? session : offlineSessionOf(ctx.senderCompID());
+            if (target != null) {
                 CancelRejects.fill(cancelRejectView, cancelReplace, CancelRejects.cxlRejReasonFor(reason), ctx,
                         request.requestClOrdId(), request.priorClOrdId(), CancelRejects.textFor(reason));
-                long pos = oeSender.sendOrderCancelReject(session, cancelRejectView);
+                long pos = oeSender.sendOrderCancelReject(target, cancelRejectView);
                 if (pos < 0L) {
-                    LOG.warn("Artio backpressure on cancel reject rc={} session={}", pos, session.compositeKey());
+                    LOG.warn("Artio backpressure on cancel reject rc={} session={}", pos, target.compositeKey());
                 }
             }
             return;
@@ -583,6 +606,34 @@ public final class ArtioOutboundEventPoller implements Runnable {
             return sessionByParticipant.apply(owner);
         }
         return session;
+    }
+
+    /// T-0237: the session held offline for a logged-off participant, or `null` if there is none.
+    /// If the participant logged on while its held session was being looked for, its logged-on
+    /// session (the same one, reattached).
+    private @Nullable Session offlineSessionOf(final @Nullable String owner) {
+        if (owner == null) {
+            return null;
+        }
+        Session away = offlineSessions.apply(owner);
+        return away != null ? away : sessionByParticipant.apply(owner);
+    }
+
+    /// T-0237: sets where the reports of a logged-off participant go: its session held offline
+    /// ([OfflineSessions#sessionFor]), which may wait a moment for the session to be held.
+    ///
+    /// @param offlineSessionsArg the participant's offline session by its CompID, or `null` if none
+    public void setOfflineSessions(final Function<String, @Nullable Session> offlineSessionsArg) {
+        this.offlineSessions = offlineSessionsArg;
+    }
+
+    /// T-0237: sets the listener told, on this poller's thread, of the end of each business day
+    /// (each `EOD_CUT` marker, by its date): the daily sequence reset ([DailySequenceReset]). Not
+    /// told on a spare following its active. It must not block for long.
+    ///
+    /// @param listener the listener, or `null` for none
+    public void setDayEndListener(final @Nullable Consumer<LocalDate> listener) {
+        this.dayEndListener = listener;
     }
 
     private void fireDownstream(final MatchingEvent event) {

@@ -62,7 +62,9 @@ class SessionOutboundWriterGuardTest {
                                     if (LIBRARY_INITIATE.matcher(t).find() && !t.contains("SessionOutboundWriter")) {
                                         offenders.add(p + ": " + t);
                                     }
-                                    if ((t.contains(".logoutAndDisconnect(") || t.contains(".requestDisconnect("))
+                                    // T-0237: a sequence reset too.
+                                    if ((t.contains(".logoutAndDisconnect(") || t.contains(".requestDisconnect(")
+                                            || t.contains(".tryResetSequenceNumbers("))
                                             && !t.contains("SessionOutboundWriter")) {
                                         offenders.add(p + ": " + t);
                                     }

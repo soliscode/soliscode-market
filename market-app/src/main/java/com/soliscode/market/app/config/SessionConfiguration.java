@@ -51,6 +51,7 @@ import com.soliscode.market.session.ArtioSecurityStatusRequestHandler;
 import com.soliscode.market.session.BestPriceCache;
 import com.soliscode.market.session.CancelOnDisconnectHandler;
 import com.soliscode.market.session.CinbBestPriceMonitor;
+import com.soliscode.market.session.DailySequenceReset;
 import com.soliscode.market.session.DailyVolumeStore;
 import com.soliscode.market.session.DropCopyDispatcher;
 import com.soliscode.market.session.DuplicateEventFilter;
@@ -64,6 +65,7 @@ import com.soliscode.market.session.KillSwitchRegistry;
 import com.soliscode.market.session.LastTradePriceCache;
 import com.soliscode.market.session.MarketStateManager;
 import com.soliscode.market.session.MassCancelTotalAffectedSemantics;
+import com.soliscode.market.session.OfflineSessions;
 import com.soliscode.market.session.OpenOrderTrackers;
 import com.soliscode.market.session.OrderContextLogWriter;
 import com.soliscode.market.session.OrderContextStore;
@@ -842,6 +844,8 @@ public class SessionConfiguration {
     /// @param oeOutboundSender order-entry dialect sender (F-040)
     /// @param gtdExpiryMonitor the good-till-date expiry monitor the poller keeps informed (T-0230)
     /// @param replicaRouting a session spare's routing (T-0269), where there is one
+    /// @param offlineSessions where a logged-off participant's reports go (T-0237)
+    /// @param dailySequenceReset the sessions' numbers start again at each end of day (T-0237)
     /// @return the Artio outbound event poller
     @Bean(initMethod = "start", destroyMethod = "stop")
     public ArtioOutboundEventPoller artioOutboundEventPoller(
@@ -856,7 +860,9 @@ public class SessionConfiguration {
             final SessionTradingStateCache sessionTradingStateCache,
             final OeOutboundSender oeOutboundSender,
             final GtdExpiryMonitor gtdExpiryMonitor,
-            final ObjectProvider<ReplicaRouting> replicaRouting) {
+            final ObjectProvider<ReplicaRouting> replicaRouting,
+            final OfflineSessions offlineSessions,
+            final DailySequenceReset dailySequenceReset) {
         // T-0219: a cancel/replace that cannot be queued gives back its exposure too.
         acceptor.setExposureReleaseHandler(exposureReleaseHandler);
         ArtioOutboundEventPoller poller = new ArtioOutboundEventPoller(
@@ -877,6 +883,10 @@ public class SessionConfiguration {
         poller.setGtdExpiryMonitor(gtdExpiryMonitor);
         // T-0269 (ADR 043): a session spare's poller follows its active's journal from the start.
         poller.setRouting(replicaRouting.getIfAvailable(() -> ReplicaRouting.ACTIVE));
+        // T-0237 (the exchange model): a logged-off participant's reports are kept for its resend
+        // request, and the sessions' numbers start again at each end of day.
+        poller.setOfflineSessions(offlineSessions::sessionFor);
+        poller.setDayEndListener(dailySequenceReset::onDayEnd);
         return poller;
     }
 

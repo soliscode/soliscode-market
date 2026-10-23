@@ -1,5 +1,8 @@
 package com.soliscode.market.session;
 
+import java.time.LocalDate;
+import java.util.List;
+
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -52,6 +55,42 @@ class OrderEntryAuthenticationStrategyTest {
         OrderEntryAuthenticationStrategy strategy = new OrderEntryAuthenticationStrategy(auth);
 
         assertThat(strategy.authenticate(mockLogon("CLIENT1", null))).isFalse();
+    }
+
+    /// T-0237 (the exchange model): a Logon continues its session unless it resets the numbers or
+    /// starts them at 1.
+    @Test
+    void aLogon_continuesItsSession_unlessItResetsOrStartsAtOne() {
+        OrderEntryAuthenticationStrategy strategy = new OrderEntryAuthenticationStrategy(new PasswordAuthenticator());
+
+        assertThat(strategy.startsAfresh(logonAt("CLIENT1", 12, false))).as("continues at 12").isFalse();
+        assertThat(strategy.startsAfresh(logonAt("CLIENT1", 12, true))).as("ResetSeqNumFlag=Y").isTrue();
+        assertThat(strategy.startsAfresh(logonAt("CLIENT1", 1, false))).as("starts again at 1").isTrue();
+    }
+
+    /// T-0237: after the venue reset a logged-off participant's numbers at the end of the day, its
+    /// first Logon, at 1, continues the session (the reports made since are numbered from 1); its
+    /// next Logon at 1 starts afresh again.
+    @Test
+    void theFirstLogonAtOne_afterTheVenueResetTheNumbersWhileLoggedOff_continues() {
+        OrderEntryAuthenticationStrategy strategy = new OrderEntryAuthenticationStrategy(new PasswordAuthenticator());
+        SequenceResets resets = new SequenceResets();
+        strategy.setSequenceResets(resets);
+        resets.reset(LocalDate.of(2026, 1, 5), List.of("CLIENT1"));
+
+        assertThat(strategy.startsAfresh(logonAt("CLIENT1", 1, false))).as("the first logon of the day").isFalse();
+        assertThat(strategy.startsAfresh(logonAt("CLIENT2", 1, false))).as("another participant").isTrue();
+        assertThat(strategy.startsAfresh(logonAt("CLIENT1", 1, true))).as("a reset is a reset").isTrue();
+        resets.loggedOn("CLIENT1");
+        assertThat(strategy.startsAfresh(logonAt("CLIENT1", 1, false))).as("a later logon at 1").isTrue();
+    }
+
+    private static AbstractLogonDecoder logonAt(final String senderCompId, final int msgSeqNum, final boolean reset) {
+        AbstractLogonDecoder logon = mockLogon(senderCompId, null);
+        when(logon.header().msgSeqNum()).thenReturn(msgSeqNum);
+        when(logon.hasResetSeqNumFlag()).thenReturn(reset);
+        when(logon.resetSeqNumFlag()).thenReturn(reset);
+        return logon;
     }
 
     /// Builds a mock `AbstractLogonDecoder` with the given SenderCompID
