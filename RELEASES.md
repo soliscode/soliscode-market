@@ -5,6 +5,27 @@ Renumbered on 2026-10-20 (T-0268): these releases were made as `1.0.N` and are n
 Each release is installed in the local Maven repository as `0.1.N` and tagged `v0.1.N`.
 See docs/tech-design/reference/build-and-test.md, "Releases".
 
+## 0.1.20 — 2026-10-23
+
+Commit `e14aed0a`. Full system suite: Tests run: 595, Failures: 0, Errors: 0, Skipped: 8.
+
+Install coordinates: `com.soliscode:<module>:0.1.20`; the venue's executable jar is
+`com.soliscode:market-app:0.1.20:jar:boot`.
+
+### Caller-visible changes
+
+- **Order-entry sequence numbers are kept across logons, and reports made while a participant is logged off reach it (T-0237, the exchange model).** See `docs/tech-design/reference/standalone-venue.md`, "Sequence numbers across logons", and Feature 014 Rule 1.
+  - **Kept across logons.** An order-entry session keeps its numbers across logons within a trading day. Before, every logon started the session again, whatever the client sent.
+  - **Missed reports.** A report made while the participant was logged off is kept for it: a fill of a resting order, an expiry (at recovery, at the close, at the order's time), a Day-order or kill-switch cancel, a bust, a refused cancel's `OrderCancelReject`. A client that logs on continuing its numbers sees the gap, and its `ResendRequest` fetches the reports, marked `PossDupFlag=Y`, with their original `ExecID`s, once.
+  - **Starting afresh, unchanged.** A Logon with `ResetSeqNumFlag=Y`, or at `MsgSeqNum=1`, starts afresh, as before, and receives nothing it missed. A client that logs on that way every time sees no change.
+  - **Each end of day** (the `EOD_CUT` marker) every session's numbers start again at 1. A logged-on client is sent a Logon with `ResetSeqNumFlag=Y`, and must answer it as FIX requires. A logged-off one logs on at 1 and is resent what was made for it since. Reports from before the end of day that it had not fetched are no longer offered.
+  - **New key `market.persistence.session-path`:** where the order-entry session state (the engine's state and its message archive) is kept across restarts. A directory of the process's own: two venues cannot share one. Without it, the state is kept in the working files for the process's life, and a restart starts every session afresh. It is not removed when the venue stops, and the archive is pruned to about a day at each end of day.
+  - **F-009 AC-P-20b is met:** the `Expired` report of a good-till-date order expired at recovery reaches its owner when it logs on after the restart.
+
+### Tasks
+
+- T-0237: reports made while a participant is logged off reach it by resend (squash of T-0237-offline-execution-reports)
+
 ## 0.1.19 — 2026-10-22
 
 Commit `3918cd5b`. Full system suite: Tests run: 592, Failures: 0, Errors: 0, Skipped: 8.
