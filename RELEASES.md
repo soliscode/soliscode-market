@@ -5,6 +5,29 @@ Renumbered on 2026-10-20 (T-0268): these releases were made as `1.0.N` and are n
 Each release is installed in the local Maven repository as `0.1.N` and tagged `v0.1.N`.
 See docs/tech-design/reference/build-and-test.md, "Releases".
 
+## 0.1.21 — 2026-10-23
+
+Commit `889f2ffa`. Full system suite: Tests run: 595, Failures: 0, Errors: 0, Skipped: 8.
+
+Install coordinates: `com.soliscode:<module>:0.1.21`; the venue's executable jar is
+`com.soliscode:market-app:0.1.21:jar:boot`.
+
+### Caller-visible changes
+
+- **A cancel of a refused request's `ClOrdID` is answered from the order, not as unknown order (T-0274, the simulator's M-15).** See `docs/system-design/system/api-contracts.md`, "A refused request's `ClOrdID` still names the order", and ADR 044.
+  - **Before:** when the matching engine refused a cancel/replace, most often because the order had just filled (`Order already terminal`), the request's `ClOrdID` was forgotten at once. A cancel of that `ClOrdID`, sent before the refusal arrived, was answered unknown order (`CxlRejReason=1`, `Unknown OrigClOrdID: <id>`) within the retention windows.
+  - **Now:** the `ClOrdID` of the order's latest refused request still names the order, for as long as the order's own `ClOrdID` is kept (`market.session.closed-orders.clordid-retention`). A cancel of it is answered too late (`CxlRejReason=0`, with the order) if the order has closed, and accepted if the order is still working.
+  - **Reuse:** a new order or a cancel/replace that reuses a refused request's `ClOrdID` is refused as a duplicate (`CxlRejReason=6` / a duplicate-`ClOrdID` reject). Before, that `ClOrdID` could be used again at once.
+  - **Within the windows, unknown order is now answered only when the `OrigClOrdID` is not one the order answers to:**
+    - a `ClOrdID` the order was renamed from by an accepted replace or cancel;
+    - an earlier refused request's `ClOrdID`, after a later request of the same order was refused too;
+    - after a restart, any `ClOrdID` except an open order's current one.
+  - A request rejected by the session layer itself was never forwarded, and its `ClOrdID` is not kept, as before.
+
+### Tasks
+
+- T-0274: a cancel of a refused request's ClOrdID is answered from the order, not as unknown order (squash of T-0274-unknown-order-within-retention)
+
 ## 0.1.20 — 2026-10-23
 
 Commit `e14aed0a`. Full system suite: Tests run: 595, Failures: 0, Errors: 0, Skipped: 8.
