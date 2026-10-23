@@ -108,7 +108,7 @@ class CancelRefusalRoutingTest {
         assertThat(order.clOrdId()).isEqualTo("ORD-1");
         assertThat(order.prevClOrdId()).isNull();
         assertThat(store.getOrderIdByClOrdId("ORD-1")).isEqualTo(ORDER_ID);
-        assertThat(store.getOrderIdByClOrdId("RPL-1")).isNegative();
+        assertThat(store.getOrderIdByClOrdId("RPL-1")).as("T-0274: still the order's").isEqualTo(ORDER_ID);
         assertThat(order.isPendingReplace()).isFalse();
         assertThat(order.pendingRequest()).isNull();
         assertThat(order.pegType()).as("peg change undone").isEqualTo((byte) 0);

@@ -590,7 +590,7 @@ The trigger `ExecType=New` is emitted before the converted order's matching swee
 
 | Cause | Raised by | `CxlRejReason (102)` | `Text (58)` |
 |---|---|---|---|
-| `OrigClOrdID` names no order the venue can resolve (it never existed on this venue) | session | 1 Unknown order | `Unknown OrigClOrdID: <id>` |
+| `OrigClOrdID` names no order the venue can resolve: it never existed on this venue, its retention has ended, or it is not one the order answers to (see "When a cancel of an order the venue knows is answered unknown order" below) | session | 1 Unknown order | `Unknown OrigClOrdID: <id>` |
 | The order is fully filled, or was cancelled, expired or rejected | session | 0 Too late to cancel | `Order already terminal` |
 | The order is no longer open in the matching engine (the request lost a race with a fill, cancel or expiry) | matching | 0 Too late to cancel | `Order already terminal` |
 | A cancel/replace is already pending for the order | session | 3 Order already in pending status | `Order is pending replace` |
@@ -604,7 +604,14 @@ The trigger `ExecType=New` is emitted before the converted order's matching swee
 | The cancel/replace would need a price level beyond the book's level limit | matching | 99 Other | `Price level limit reached` |
 | Symbol does not match the order; unknown symbol; side changed; quantity increase or reduction forbidden by the order's `ExecInst`; unsupported or changed `ExecInst`; a pre-trade check on the replacement fails; cancel/replace of a suspended order; the venue is too busy to queue the request; internal error | session | 99 Other | the cause |
 
-**A rejected or refused request leaves the order as it was (T-0219).** Whoever raises the reject, the order keeps its `ClOrdID` (the request's id is released and can never have named the order), its quantity, price, peg parameters, `ExecInst` and exposure, and a later cancel or cancel/replace against the original `ClOrdID` is processed normally. A refusal raised by the matching engine arrives after the request was forwarded; the session then undoes what forwarding changed.
+**A rejected or refused request leaves the order as it was (T-0219).** Whoever raises the reject, the order keeps its `ClOrdID`, its quantity, price, peg parameters, `ExecInst` and exposure, and a later cancel or cancel/replace against the original `ClOrdID` is processed normally. A refusal raised by the matching engine arrives after the request was forwarded; the session then undoes what forwarding changed.
+
+**A refused request's `ClOrdID` still names the order (T-0274).** A request refused by the matching engine was forwarded, so the participant may have sent a cancel of its `ClOrdID` before the refusal reached it. Most often the order has just filled and the refusal says so (`Order already terminal`). That cancel is answered as a cancel of the order: too late (`CxlRejReason=0`) if the order has closed, and accepted if it is still working. The `ClOrdID` stays the order's for as long as the order's own `ClOrdID` is kept (ADR 044), so a new order or a replace that reuses it is a duplicate. Only the latest refused request's `ClOrdID` is kept for each order. A request rejected by the session layer was never forwarded, and its `ClOrdID` is not kept.
+
+**When a cancel of an order the venue knows is answered unknown order.** Within the retention windows (ADR 044), `CxlRejReason=1` is answered only when the `OrigClOrdID` is not one the order answers to:
+- a `ClOrdID` the order has been renamed from by an accepted replace or cancel (FIX: `OrigClOrdID` names the order's current `ClOrdID`; the venue also accepts the latest refused request's, above);
+- an earlier refused request's `ClOrdID`, when a later request of the same order was refused too;
+- after a restart, any `ClOrdID` but an open order's current one.
 
 **Cancels the venue generates** (mass cancel, cancel-on-disconnect, cancel-if-not-best) can be refused by the matching engine for the same reasons. The participant asked for nothing, so nothing is sent for the order; a mass cancel's `OrderMassCancelReport (35=r)` is still sent, counting the order among those the request addressed.
 

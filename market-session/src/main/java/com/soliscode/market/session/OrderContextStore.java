@@ -157,6 +157,10 @@ public final class OrderContextStore {
                 if (clOrdId != null && !clOrdId.isEmpty()) {
                     retired.add(orderId, clOrdId, at);
                 }
+                String refused = ctx.refusedClOrdId();
+                if (refused != null) {
+                    retired.add(orderId, refused, at); // T-0274: kept as long as the order's own
+                }
             }
             long forget = nowMillis - clOrdIdRetentionMillis;
             while (!retired.isEmpty() && (retired.oldestTime() <= forget || retired.size() > clOrdIdRetentionMax)) {
@@ -333,6 +337,7 @@ public final class OrderContextStore {
         if (ctx != null && ctx.clOrdId() != null) {
             clOrdIdIndex.remove(ctx.clOrdId());
         }
+        forgetRefused(ctx);
         if (logWriter != null) {
             logWriter.appendRemove(orderId);
         }
@@ -374,6 +379,12 @@ public final class OrderContextStore {
     /// request for the same order arriving on the inbound thread sees either the pending
     /// request or the restored order, never a half-restored one.
     ///
+    /// T-0274: the request's `ClOrdID` stays known as the order's, until the order's `ClOrdID`
+    /// retention ends ([#expire]). The participant may have sent a cancel of it before the
+    /// refusal reached it, most often when the refusal is because the order has just filled: that
+    /// cancel is answered too late, not unknown order. One such `ClOrdID` is kept per order, the
+    /// latest.
+    ///
     /// @param orderId the order
     /// @param request the refused request (from [MutableOrderContext#pendingRequest()])
     public synchronized void restoreAfterRefusal(final long orderId,
@@ -382,8 +393,15 @@ public final class OrderContextStore {
         if (existing == null) {
             return;
         }
-        if (request.requestClOrdId().equals(existing.clOrdId())) {
+        String refused = request.requestClOrdId();
+        if (refused.equals(existing.clOrdId())) {
             updateClOrdId(orderId, request.priorClOrdId());
+            if (!refused.isEmpty() && clOrdIdIndex.putIfAbsent(refused, orderId) == null) {
+                String earlier = existing.refused(refused);
+                if (earlier != null) {
+                    clOrdIdIndex.remove(earlier, orderId);
+                }
+            }
         }
         existing.restoreAfterRefusal(request);
     }
@@ -598,6 +616,18 @@ public final class OrderContextStore {
         MutableOrderContext ctx = byOrderId.remove(orderId);
         if (ctx != null && ctx.clOrdId() != null) {
             clOrdIdIndex.remove(ctx.clOrdId());
+        }
+        forgetRefused(ctx);
+    }
+
+    /// T-0274: a removed order's refused request's `ClOrdID` goes with it.
+    private void forgetRefused(final @Nullable MutableOrderContext ctx) {
+        if (ctx == null) {
+            return;
+        }
+        String refused = ctx.refusedClOrdId();
+        if (refused != null) {
+            clOrdIdIndex.remove(refused, ctx.orderId());
         }
     }
 

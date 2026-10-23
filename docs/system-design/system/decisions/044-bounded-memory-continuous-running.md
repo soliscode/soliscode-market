@@ -39,6 +39,9 @@ instruments) and by configured retention windows, never by the total run time.
      reaches settlement and the drop copy (below).
    - **After both windows:** the `ClOrdID` may be used again. A cancel or replace of it is answered
      "unknown order" (`CxlRejReason=1`).
+   - The `ClOrdID` of the order's latest request refused by the matching engine is kept with the
+     order's own, for the same windows (T-0274): a cancel the participant sent of it before the
+     refusal arrived is answered as a cancel of the order.
 
    FIX scopes `ClOrdID` uniqueness to a trading day. A venue that trades continuously has none, so
    these windows are its scope. The expiry runs on the outbound event poller every 100 ms. A

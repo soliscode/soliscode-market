@@ -399,7 +399,62 @@ class CancelReplyConformanceTest {
         assertThat(order.isPendingReplace()).isFalse();
         assertThat(order.pendingRequest()).isNull();
         assertThat(orderContextStore.getOrderIdByClOrdId("ORD-1")).isEqualTo(ORDER_ID);
-        assertThat(orderContextStore.getOrderIdByClOrdId("ORD-2")).isNegative();
+        assertThat(orderContextStore.getOrderIdByClOrdId("ORD-2")).as("T-0274: still the order's")
+                .isEqualTo(ORDER_ID);
+    }
+
+    /// T-0274: the simulator's case. A maker replaces its order while the order fills: matching
+    /// has filled it, so it refuses the replace (`ORDER_NOT_OPEN`). The maker, not yet having seen
+    /// the fill or the refusal, cancels by its replace's `ClOrdID`. The cancel is answered too
+    /// late, with the order, not unknown order.
+    @Test
+    void cancelOfAReplaceRefusedBecauseTheOrderFilled_isTooLate_notUnknownOrder() {
+        MutableOrderContext order = seedOrder("ORD-1", 100);
+        translator.translateCancelReplace(replace("ORD-2", "ORD-1", "AAPL", '1', 80, "101"),
+                0, lastLength, 1, 1, "SENDER", 0, null, callback());
+        order.addFill(100, 10_000L);
+        orderContextStore.closed(order, 0L);
+        orderContextStore.restoreAfterRefusal(ORDER_ID, Objects.requireNonNull(order.pendingRequest()));
+
+        translator.translateCancel(cancel("CXL-1", "ORD-2", "AAPL"), 0, lastLength, 1, callback());
+
+        assertThat(cancelRejects).singleElement().satisfies(r -> {
+            assertThat(r.cxlRejReason()).isEqualTo(OeCodes.CXL_REJ_TOO_LATE);
+            assertThat(r.order()).isSameAs(order);
+        });
+    }
+
+    /// T-0274: a replace refused while the order is still working; a cancel by the replace's
+    /// `ClOrdID`, sent before the refusal reached the participant, cancels the order.
+    @Test
+    void cancelOfAReplaceRefusedWhileTheOrderWorks_cancelsTheOrder() {
+        MutableOrderContext order = seedOrder("ORD-1", 100);
+        translator.translateCancelReplace(replace("ORD-2", "ORD-1", "AAPL", '1', 80, "101"),
+                0, lastLength, 1, 1, "SENDER", 0, null, callback());
+        orderContextStore.restoreAfterRefusal(ORDER_ID, Objects.requireNonNull(order.pendingRequest()));
+
+        translator.translateCancel(cancel("CXL-1", "ORD-2", "AAPL"), 0, lastLength, 1, callback());
+
+        assertThat(cancelRejects).isEmpty();
+        assertThat(order.clOrdId()).isEqualTo("CXL-1");
+        assertThat(order.prevClOrdId()).isEqualTo("ORD-1");
+        assertThat(order.isCancelRequested()).isTrue();
+    }
+
+    /// T-0274: a refused replace's `ClOrdID` has been used: a later replace naming it is a
+    /// duplicate.
+    @Test
+    void replaceReusingARefusedReplacesClOrdId_isRejectedAsDuplicateClOrdId() {
+        MutableOrderContext order = seedOrder("ORD-1", 100);
+        translator.translateCancelReplace(replace("ORD-2", "ORD-1", "AAPL", '1', 80, "101"),
+                0, lastLength, 1, 1, "SENDER", 0, null, callback());
+        orderContextStore.restoreAfterRefusal(ORDER_ID, Objects.requireNonNull(order.pendingRequest()));
+
+        translator.translateCancelReplace(replace("ORD-2", "ORD-1", "AAPL", '1', 70, "101"),
+                0, lastLength, 1, 1, "SENDER", 0, null, callback());
+
+        assertThat(cancelRejects).singleElement().satisfies(r ->
+                assertThat(r.cxlRejReason()).isEqualTo(OeCodes.CXL_REJ_DUPLICATE_CL_ORD_ID));
     }
 
     // ---------------------------------------------------------------- dispatch failure

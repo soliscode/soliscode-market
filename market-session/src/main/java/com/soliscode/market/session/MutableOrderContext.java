@@ -106,6 +106,9 @@ public final class MutableOrderContext {
     /// T-0219 — the participant's cancel or cancel/replace request that has been forwarded
     /// and not yet resolved, with what is needed to undo it if it is refused; `null` if none.
     private volatile @Nullable PendingRequest pendingRequest;
+    /// T-0274 — the `ClOrdID` of this order's latest refused request, still known to the store
+    /// as this order's (a cancel of it is answered from the order); `null` if none.
+    private volatile @Nullable String refusedClOrdId;
     /// T-0271: the order has closed and its context is on its way out of the store.
     private volatile boolean retiring;
 
@@ -383,6 +386,20 @@ public final class MutableOrderContext {
 
     /// T-0219 — Forgets the pending request once it is resolved (applied, or undone).
     public void clearPendingRequest() { this.pendingRequest = null; }
+
+    /// T-0274 — The `ClOrdID` of this order's latest refused request, which the store keeps as
+    /// this order's until the order's `ClOrdID` retention ends.
+    /// @return the `ClOrdID`, or `null` if no request of this order has been refused
+    public @Nullable String refusedClOrdId() { return refusedClOrdId; }
+
+    /// T-0274 — Records the `ClOrdID` of a refused request (see [#refusedClOrdId()]).
+    /// @param clOrdId the refused request's `ClOrdID`
+    /// @return the one it replaces, or `null`
+    @Nullable String refused(final String clOrdId) {
+        String earlier = refusedClOrdId;
+        this.refusedClOrdId = clOrdId;
+        return earlier;
+    }
 
     /// T-0219 — Puts back the peg and `ExecInst` overrides and the previous-`ClOrdID` link a
     /// refused request changed, and clears its flags. The `ClOrdID` itself is restored through
