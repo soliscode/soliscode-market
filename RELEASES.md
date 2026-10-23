@@ -5,6 +5,38 @@ Renumbered on 2026-10-20 (T-0268): these releases were made as `1.0.N` and are n
 Each release is installed in the local Maven repository as `0.1.N` and tagged `v0.1.N`.
 See docs/tech-design/reference/build-and-test.md, "Releases".
 
+## 0.1.22 — 2026-10-23
+
+Commit `3e43fd98`. Full system suite: Tests run: 595, Failures: 0, Errors: 0, Skipped: 8.
+
+Install coordinates: `com.soliscode:<module>:0.1.22`; the venue's executable jar is
+`com.soliscode:market-app:0.1.22:jar:boot`.
+
+### Caller-visible changes
+
+- **Every venue setting is published with each release (T-0277, the simulator's M-17).** See `docs/tech-design/reference/settings.md` and `docs/tech-design/reference/build-and-test.md`, "The settings catalog".
+  - **New file `market-settings.json`:** in the venue's jar at `META-INF/market-settings.json`, and installed as its own artifact, `com.soliscode:market-app:0.1.N:json:settings` (`~/.m2/repository/com/soliscode/market-app/0.1.N/market-app-0.1.N-settings.json`).
+  - **For each `market.*` setting the venue reads** (389 in this release), it gives:
+    - `key`, as written in a settings file;
+    - `type`, with `allowedValues` for an enum and the form of a duration;
+    - `default`: what the venue uses when a settings file leaves the setting out, or `null` for none;
+    - `description`;
+    - `appliesTo`: the topology, profile or role that reads it, and the switch it needs;
+    - `runtimeChangeable`;
+    - `deprecated`, where it is.
+  - **Settings that have no effect are marked.** The catalog's `appliesTo` says "bound, but no component reads it" for the settings that today have no effect: for example `market.trading-schedule`'s phase times, most of `market.sessions.*`, and `market.sequencer.*`. Setting them changes nothing; #279 retires or implements them.
+  - **Defaults that misbehave are described as they are.** For example, giving one setting of a nested block zeroes or nulls its other settings. #280 fixes them.
+  - **A new "Settings" section in each release's notes,** starting with this one, lists the settings added, removed, renamed, or whose default changed since the previous release.
+  - No setting, default or behaviour of the venue changed.
+
+### Settings
+
+The first release with a published settings catalog: 389 settings, in `market-settings.json` (`META-INF/` in the venue's jar, and `com.soliscode:market-app:<version>:json:settings`). See docs/tech-design/reference/settings.md.
+
+### Tasks
+
+- T-0277: publish every venue setting, with its type, default and description, in each release (squash of T-0277-published-settings-catalog)
+
 ## 0.1.21 — 2026-10-23
 
 Commit `889f2ffa`. Full system suite: Tests run: 595, Failures: 0, Errors: 0, Skipped: 8.
