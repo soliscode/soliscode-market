@@ -1,6 +1,9 @@
 package com.soliscode.market.app.config;
 
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
@@ -22,7 +25,9 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Primary;
 import org.springframework.context.annotation.Profile;
+import org.springframework.core.env.Environment;
 
+import com.soliscode.market.api.EventLogTailer;
 import com.soliscode.market.api.EventLogTailerSupplier;
 import com.soliscode.market.api.InstrumentService;
 import com.soliscode.market.api.MatchingCommand;
@@ -86,7 +91,7 @@ import com.soliscode.market.session.ReplicaRouting;
 import com.soliscode.market.session.RestingOrderCounts;
 import com.soliscode.market.session.SessionAdminCommandHandler;
 import com.soliscode.market.session.SessionDispatcher;
-import com.soliscode.market.session.SessionEventLogWatermark;
+import com.soliscode.market.session.SessionJournalPosition;
 import com.soliscode.market.session.SessionOutboundWriter;
 import com.soliscode.market.session.SessionRateLimitContextFactory;
 import com.soliscode.market.session.SessionRegistry;
@@ -94,9 +99,12 @@ import com.soliscode.market.session.SessionTradingStateCache;
 import com.soliscode.market.session.TradePairingCoordinator;
 import com.soliscode.market.session.fixoe.OeOutboundSender;
 import com.soliscode.market.transport.admin.AdminBroadcastChannel;
+import com.soliscode.market.transport.inprocess.InMemoryEventJournal;
 import com.soliscode.market.transport.inprocess.InProcessTransport;
 import com.soliscode.market.transport.inprocess.MutableMatchingCommand;
 
+import io.micrometer.core.instrument.Gauge;
+import io.micrometer.core.instrument.MeterRegistry;
 import uk.co.real_logic.artio.library.SessionAcquireHandler;
 
 /// Wires the FIX session layer beans.
@@ -846,6 +854,14 @@ public class SessionConfiguration {
     /// @param replicaRouting a session spare's routing (T-0269), where there is one
     /// @param offlineSessions where a logged-off participant's reports go (T-0237)
     /// @param dailySequenceReset the sessions' numbers start again at each end of day (T-0237)
+    /// @param inMemoryEventJournal ADR 045: the in-memory event journal, where there is no event log
+    /// @param tailerSupplier ADR 045: opens a reader of the event log, where persistence is on
+    /// @param journalPositions ADR 045: the session's positions in the event log
+    /// @param journalRebuild ADR 045: the start-up rebuild, which the poller waits for
+    /// @param meterRegistry the meter registry, where there is one
+    /// @param journalLagAlert ADR 045: past how long behind the journal the poller warns
+    ///     (`market.session.journal.lag-alert`)
+    /// @param environment the venue's configuration
     /// @return the Artio outbound event poller
     @Bean(initMethod = "start", destroyMethod = "stop")
     public ArtioOutboundEventPoller artioOutboundEventPoller(
@@ -862,7 +878,14 @@ public class SessionConfiguration {
             final GtdExpiryMonitor gtdExpiryMonitor,
             final ObjectProvider<ReplicaRouting> replicaRouting,
             final OfflineSessions offlineSessions,
-            final DailySequenceReset dailySequenceReset) {
+            final DailySequenceReset dailySequenceReset,
+            final ObjectProvider<InMemoryEventJournal> inMemoryEventJournal,
+            final ObjectProvider<EventLogTailerSupplier> tailerSupplier,
+            final ObjectProvider<SessionJournalPosition> journalPositions,
+            final ObjectProvider<EventLogCatchUpReader> journalRebuild,
+            final ObjectProvider<MeterRegistry> meterRegistry,
+            final @Value("${market.session.journal.lag-alert:5s}") Duration journalLagAlert,
+            final Environment environment) {
         // T-0219: a cancel/replace that cannot be queued gives back its exposure too.
         acceptor.setExposureReleaseHandler(exposureReleaseHandler);
         ArtioOutboundEventPoller poller = new ArtioOutboundEventPoller(
@@ -887,7 +910,37 @@ public class SessionConfiguration {
         // request, and the sessions' numbers start again at each end of day.
         poller.setOfflineSessions(offlineSessions::sessionFor);
         poller.setDayEndListener(dailySequenceReset::onDayEnd);
+        wireEventJournal(poller, inMemoryEventJournal.getIfAvailable(), tailerSupplier.getIfAvailable(),
+                journalPositions.getIfAvailable(), journalRebuild.getIfAvailable(), environment);
+        poller.setJournalLagAlertMillis(journalLagAlert.toMillis());
+        MeterRegistry registry = meterRegistry.getIfAvailable();
+        if (registry != null) {
+            Gauge.builder("session.journal.lag.events", poller, ArtioOutboundEventPoller::journalLagEvents)
+                    .description("How many events the session layer is behind matching's event journal (ADR 045)")
+                    .register(registry);
+            Gauge.builder("session.journal.lag.millis", poller, ArtioOutboundEventPoller::journalLagMillis)
+                    .description("How long since the session layer was at the event journal's tail (ADR 045)")
+                    .register(registry);
+        }
         return poller;
+    }
+
+    /// ADR 045 — The poller reads matching's event journal: the event log (from the session's
+    /// reported position, once the start-up rebuild is done) where persistence is on, else the
+    /// in-memory journal. `ROLE_DRIVEN` processes, and the cluster topology, poll their matching
+    /// channel as before.
+    private static void wireEventJournal(final ArtioOutboundEventPoller poller,
+            final @Nullable InMemoryEventJournal inMemory, final @Nullable EventLogTailerSupplier supplier,
+            final @Nullable SessionJournalPosition positions, final @Nullable EventLogCatchUpReader rebuild,
+            final Environment environment) {
+        if ("ROLE_DRIVEN".equalsIgnoreCase(environment.getProperty("market.topology", ""))) {
+            return;
+        }
+        if (supplier != null && positions != null && rebuild != null) {
+            poller.setEventJournal(() -> supplier.openAt(positions.reported()), rebuild::rebuilt, positions);
+        } else if (inMemory != null) {
+            poller.setEventJournal(() -> inMemory.reader(0L), () -> true, null);
+        }
     }
 
     /// Creates the test reset service for integration test isolation.
@@ -973,23 +1026,44 @@ public class SessionConfiguration {
     // Session-layer crash recovery (Topology B/C)
     // -------------------------------------------------------------------------
 
-    /// Creates the session event-log watermark when persistence is enabled.
-    /// The watermark tracks the Chronicle Queue position last consumed by the
-    /// session layer so catch-up reads can resume from the correct offset.
+    /// ADR 045 — The session layer's positions in matching's event journal, when persistence is
+    /// on: `<event-log-path>-session-position`. A new file (the first start, or the first after
+    /// ADR 045) starts *reported* at the journal's tail, so nothing reported before is reported
+    /// again, and *rebuild-from* at the old watermark (`<event-log-path>-session-watermark`), if
+    /// there is one.
     ///
     /// @param persistence persistence properties (event-log path)
-    /// @return opened watermark
+    /// @param tailerSupplier opens a reader of the event log
+    /// @return the positions
     @Bean(destroyMethod = "close")
     @ConditionalOnProperty(name = "market.persistence.enabled", havingValue = "true")
-    public SessionEventLogWatermark sessionEventLogWatermark(final PersistenceProperties persistence) {
-        String path = persistence.eventLogPath() + "-session-watermark";
-        var watermark = new SessionEventLogWatermark(path);
-        try {
-            watermark.open();
-        } catch (IOException e) {
-            throw new RuntimeException("Failed to open session event-log watermark at " + path, e);
+    public SessionJournalPosition sessionJournalPosition(final PersistenceProperties persistence,
+            final ObjectProvider<EventLogTailerSupplier> tailerSupplier) {
+        SessionJournalPosition positions = SessionJournalPosition.open(
+                Path.of(persistence.eventLogPath() + "-session-position"));
+        if (positions.fresh()) {
+            long tail = 0L;
+            EventLogTailerSupplier supplier = tailerSupplier.getIfAvailable();
+            if (supplier != null) {
+                EventLogTailer reader = supplier.openAt(0L);
+                tail = Math.max(0L, reader.tailPosition());
+                reader.close();
+            }
+            positions.initialise(oldWatermark(Path.of(persistence.eventLogPath() + "-session-watermark")), tail);
         }
-        return watermark;
+        return positions;
+    }
+
+    /// The watermark the session layer kept before ADR 045, or 0.
+    private static long oldWatermark(final Path file) {
+        try {
+            if (Files.size(file) >= Long.BYTES) {
+                return ByteBuffer.wrap(Files.readAllBytes(file)).getLong();
+            }
+        } catch (IOException e) {
+            // no watermark: rebuild from the start
+        }
+        return 0L;
     }
 
     /// Creates the venue-wide `OrderIdAllocator` (ADR 022).
@@ -1094,7 +1168,7 @@ public class SessionConfiguration {
     /// `ApplicationRunner` in production) to replay session state from the
     /// matching-layer event log before the FIX acceptor begins accepting logons.
     ///
-    /// @param watermark session event-log watermark
+    /// @param positions the session's positions in the event journal (ADR 045)
     /// @param orderContextStore order context store
     /// @param artioExecutionReportBuilder execution report builder (Artio)
     /// @param duplicateEventFilter duplicate event filter
@@ -1104,7 +1178,7 @@ public class SessionConfiguration {
     @Bean
     @ConditionalOnProperty(name = "market.persistence.enabled", havingValue = "true")
     public EventLogCatchUpReader eventLogCatchUpReader(
-            final SessionEventLogWatermark watermark,
+            final SessionJournalPosition positions,
             final OrderContextStore orderContextStore,
             final ArtioExecutionReportBuilder artioExecutionReportBuilder,
             final DuplicateEventFilter duplicateEventFilter,
@@ -1116,7 +1190,7 @@ public class SessionConfiguration {
         }
         int shardCount = matching.threadCount();
         return new EventLogCatchUpReader(
-                watermark, orderContextStore, artioExecutionReportBuilder,
+                positions, orderContextStore, artioExecutionReportBuilder,
                 duplicateEventFilter, shardCount, tailerSupplier);
     }
 }

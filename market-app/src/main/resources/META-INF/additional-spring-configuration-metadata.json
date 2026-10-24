@@ -1097,6 +1097,30 @@
     {
       "name": "market.trading-schedule.timezone",
       "defaultValue": "UTC"
+    },
+    {
+      "name": "market.transport.event-journal-capacity",
+      "type": "java.lang.Integer",
+      "defaultValue": 65536,
+      "description": "ADR 045: the number of event slots of the in-memory event journal, through which matching's events reach the session layer in a process without an event log (Topology A); a power of two. Matching waits only when the session layer is this many events behind."
+    },
+    {
+      "name": "market.session.journal.lag-alert",
+      "type": "java.time.Duration",
+      "defaultValue": "5s",
+      "description": "ADR 045: past how long behind matching's event journal the session layer's outbound-event poller logs a warning (the lag is also the session.journal.lag.millis gauge)."
+    },
+    {
+      "name": "market.artio.engine.slow-consumer.max-buffer-bytes",
+      "type": "java.lang.Integer",
+      "defaultValue": 4194304,
+      "description": "ADR 045: the bytes of messages an order-entry client may leave unread before the engine disconnects it, alone (about 10,000 execution reports at the default). Everything the engine accepted is numbered and kept, so the client receives it by resend at its next logon."
+    },
+    {
+      "name": "market.artio.engine.slow-consumer.timeout",
+      "type": "java.time.Duration",
+      "defaultValue": "30s",
+      "description": "ADR 045: how long an order-entry client may stay behind on its connection before the engine disconnects it, alone; it then recovers by resend at its next logon."
     }
   ]
 }

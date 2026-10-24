@@ -1,6 +1,7 @@
 package com.soliscode.market.app.config;
 
 import org.jspecify.annotations.Nullable;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
@@ -36,6 +37,7 @@ import com.soliscode.market.matching.MatchingRecoveryCoordinator;
 import com.soliscode.market.matching.MatchingShard;
 import com.soliscode.market.matching.MatchingThreadPool;
 import com.soliscode.market.matching.VenueSnapshotter;
+import com.soliscode.market.transport.inprocess.InMemoryEventJournal;
 
 import io.micrometer.core.instrument.MeterRegistry;
 
@@ -86,6 +88,7 @@ public class MatchingConfiguration {
     ///     states that gate a new order (halted, suspended, uncrossing, the auction freeze
     ///     windows); `market.matching.cancel-replace-state-gating`, one setting for every
     ///     instrument, default `true`
+    /// @param inMemoryEventJournal ADR 045: the in-memory event journal, where there is no event log
     /// @param environment the venue's configuration; ADR 041: in a matching cluster member
     ///     (profile `matching-member`), configuration changes come through the cluster log, not
     ///     the config thread
@@ -110,10 +113,19 @@ public class MatchingConfiguration {
             final CollarKeys collarKeys,
             final @Value("${market.matching.cancel-replace-state-gating:true}")
             boolean cancelReplaceStateGating,
+            final ObjectProvider<InMemoryEventJournal> inMemoryEventJournal,
             final Environment environment) {
-        return new MatchingInstrumentsRecipe(matching, marketData, instrumentsProps, mdEventChannel, leaseManager,
-                eventLogWriter, bookChangedLogWriter, bookDeltaPool, meterRegistry, systemConfigService, collarKeys,
-                cancelReplaceStateGating, environment.acceptsProfiles(Profiles.of("matching-member")));
+        MatchingInstrumentsRecipe recipe = new MatchingInstrumentsRecipe(matching, marketData, instrumentsProps,
+                mdEventChannel, leaseManager, eventLogWriter, bookChangedLogWriter, bookDeltaPool, meterRegistry,
+                systemConfigService, collarKeys, cancelReplaceStateGating,
+                environment.acceptsProfiles(Profiles.of("matching-member")));
+        // ADR 045: matching writes its events to the journal the session layer reads (the event log,
+        // or the in-memory journal where there is none). ROLE_DRIVEN processes keep pushing them to
+        // their matching channel for now: their session process reads no journal of this process.
+        if (!"ROLE_DRIVEN".equalsIgnoreCase(environment.getProperty("market.topology", ""))) {
+            recipe.eventJournal(eventLogWriter != null ? eventLogWriter : inMemoryEventJournal.getIfAvailable());
+        }
+        return recipe;
     }
 
     /// Creates the matching layer's per-instrument processors (T-0202).

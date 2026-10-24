@@ -14,6 +14,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
@@ -116,6 +117,8 @@ import uk.co.real_logic.artio.util.MutableAsciiBuffer;
 public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquireHandler, SessionHandler {
 
     private static final Logger LOG = LoggerFactory.getLogger(ArtioMarketAcceptor.class);
+    /// ADR 045: clients the engine disconnected for not reading their reports.
+    private static final AtomicLong SLOW_CONSUMER_DISCONNECTS = new AtomicLong();
 
     // FIX MsgType single-char packed forms (Artio passes `messageType`
     // as a long-encoded little-endian char form on `onMessage`).
@@ -848,6 +851,12 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         // THIS session — a displacement re-logon has already replaced it.
         sessionByParticipantCompId.remove(ck.remoteCompId(), session);
 
+        if (reason == DisconnectReason.SLOW_CONSUMER) {
+            // ADR 045: the engine disconnected a client that did not read its reports, alone. It
+            // gets them by resend at its next logon; meanwhile they go to its session held offline.
+            long count = SLOW_CONSUMER_DISCONNECTS.incrementAndGet();
+            LOG.warn("Slow client disconnected by the engine: {} ({} so far)", compositeKey, count);
+        }
         LOG.info("Session disconnected: {} reason={}", compositeKey, reason);
         holdOffline(session, reason);
         return Action.CONTINUE;
@@ -1685,5 +1694,13 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
                 ldt.getYear(), ldt.getMonthValue(), ldt.getDayOfMonth(),
                 ldt.getHour(), ldt.getMinute(), ldt.getSecond(),
                 ldt.getNano() / 1_000_000);
+    }
+
+    /// ADR 045: how many clients the engine has disconnected for not reading their reports
+    /// (`market.artio.engine.slow-consumer.*`).
+    ///
+    /// @return the count
+    public static long slowConsumerDisconnects() {
+        return SLOW_CONSUMER_DISCONNECTS.get();
     }
 }

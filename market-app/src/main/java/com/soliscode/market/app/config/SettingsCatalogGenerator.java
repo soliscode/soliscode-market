@@ -104,7 +104,7 @@ public final class SettingsCatalogGenerator {
         Set<String> runtime = runtimeKeys();
 
         Map<String, ObjectNode> settings = new TreeMap<>();
-        for (JsonNode property : metadata.path("properties")) {
+        for (JsonNode property : merged(metadata)) {
             String key = property.path("name").asString();
             if (!key.startsWith(PREFIX)) {
                 continue;
@@ -184,6 +184,26 @@ public final class SettingsCatalogGenerator {
             keys.add(PREFIX + name);
         }
         return keys;
+    }
+
+    /// The processor's properties with the additional metadata laid over them. The processor merges
+    /// the additional file itself, but only when it runs, which an incremental build skips when no
+    /// source changed; merging here keeps the catalog current with the file whatever the build did.
+    private static List<JsonNode> merged(final JsonNode metadata) {
+        Map<String, ObjectNode> byName = new LinkedHashMap<>();
+        for (JsonNode property : metadata.path("properties")) {
+            byName.put(property.path("name").asString(), (ObjectNode) property.deepCopy());
+        }
+        for (JsonNode extra : JSON.readTree(resource(ADDITIONAL)).path("properties")) {
+            String name = extra.path("name").asString();
+            ObjectNode property = byName.computeIfAbsent(name, n -> JSON.createObjectNode().put("name", n));
+            for (String field : List.of("type", "description", "defaultValue", "deprecation")) {
+                if (extra.has(field)) {
+                    property.set(field, extra.get(field));
+                }
+            }
+        }
+        return new ArrayList<>(byName.values());
     }
 
     /// The defaults stated in the additional metadata: for the keys read directly, and for record

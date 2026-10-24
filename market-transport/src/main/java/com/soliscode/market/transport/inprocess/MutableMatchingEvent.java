@@ -130,6 +130,31 @@ public class MutableMatchingEvent implements MatchingEvent {
         return this;
     }
 
+    /// ADR 045: copies every field of `source` into this event.
+    /// @param source the event to copy
+    /// @return this instance for chaining
+    public MutableMatchingEvent copyFrom(final MatchingEvent source) {
+        this.eventType = source.eventType();
+        this.orderId = source.orderId();
+        this.execType = source.execType();
+        this.fillPrice = source.fillPrice();
+        this.fillQuantity = source.fillQuantity();
+        this.leavesQuantity = source.leavesQuantity();
+        this.cumulativeQuantity = source.cumulativeQuantity();
+        this.eventSeqNo = source.eventSeqNo();
+        this.receiptTimestampNs = source.receiptTimestampNs();
+        this.executionTimestampNs = source.executionTimestampNs();
+        clOrdId(source.clOrdId());
+        this.fillId = source.fillId();
+        this.refusedCommandType = source.refusedCommandType();
+        this.refusalReason = source.refusalReason();
+        this.streamEventId = source.streamEventId();
+        this.instrumentId = source.instrumentId();
+        this.side = source.side();
+        this.accountId = source.accountId();
+        return this;
+    }
+
     /// Resets all fields to zero / empty for object reuse.
     public void reset() {
         eventType = 0;

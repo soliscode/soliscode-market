@@ -36,6 +36,7 @@ class SbeCodecMatchingCommandTest {
                 .firmId(1)
                 .participantId(7)
                 .execInstFlags(0x05) // AON | DNI
+                .timeInForce(6) // GTD
                 .price(15000000L)
                 .stopPrice(0L)
                 .quantity(100L)
@@ -61,6 +62,7 @@ class SbeCodecMatchingCommandTest {
         assertThat(decoded.firmId()).isEqualTo(cmd.firmId());
         assertThat(decoded.participantId()).isEqualTo(cmd.participantId());
         assertThat(decoded.execInstFlags()).isEqualTo(cmd.execInstFlags());
+        assertThat(decoded.timeInForce()).as("T-0278: the time in force survives the wire").isEqualTo(6);
         assertThat(decoded.price()).isEqualTo(cmd.price());
         assertThat(decoded.stopPrice()).isEqualTo(cmd.stopPrice());
         assertThat(decoded.quantity()).isEqualTo(cmd.quantity());

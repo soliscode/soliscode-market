@@ -3,11 +3,15 @@ package com.soliscode.market.session;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.locks.LockSupport;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.IntSupplier;
 
 import org.agrona.DirectBuffer;
 
+import io.aeron.Publication;
 import uk.co.real_logic.artio.Reply;
 import uk.co.real_logic.artio.builder.Encoder;
 import uk.co.real_logic.artio.builder.SessionHeaderEncoder;
@@ -97,6 +101,14 @@ public final class SessionOutboundWriter {
     /// for at most the poll in progress. Keyed by identity; lookups of an
     /// existing entry do not allocate.
     private static final ConcurrentHashMap<Object, ReentrantLock> LOCKS = new ConcurrentHashMap<>();
+
+    /// ADR 045: how long a send the library's publication refuses (back-pressure, shared by every
+    /// session) is retried before it is given up and the caller told so. The engine being behind
+    /// clears in microseconds; this bound is for an engine that has stopped.
+    private static final long RETRY_NANOS = TimeUnit.SECONDS.toNanos(10);
+    private static final long RETRY_PARK_NANOS = TimeUnit.MICROSECONDS.toNanos(20);
+    /// ADR 045: sends retried because the publication was back-pressured.
+    private static final AtomicLong RETRIED = new AtomicLong();
 
     /// T-0269 (ADR 043): what records the sent messages for the process's spare.
     private static volatile SessionJournal journal = SessionJournal.NONE;
@@ -300,8 +312,42 @@ public final class SessionOutboundWriter {
     ///
     /// @param session the Artio session
     /// @param encoder the populated encoder (owned by the calling thread)
-    /// @return the Aeron position; negative on backpressure/failure
+    /// ADR 045: a send the library's publication refuses for a reason that clears is retried,
+    /// for up to 10 s, so that a report is not lost to back-pressure.
+    ///
+    /// @return the Aeron position; negative on failure (back-pressure that lasted the retry bound,
+    ///     or the session cannot send)
     public static long send(final Session session, final Encoder encoder) {
+        long position = trySend(session, encoder);
+        if (!retryable(position)) {
+            return position;
+        }
+        long deadline = System.nanoTime() + RETRY_NANOS;
+        RETRIED.incrementAndGet();
+        while (retryable(position) && System.nanoTime() - deadline < 0) {
+            LockSupport.parkNanos(RETRY_PARK_NANOS);
+            position = trySend(session, encoder);
+        }
+        return position;
+    }
+
+    /// ADR 045: whether a send was refused for a reason that clears (the publication is
+    /// back-pressured, or an administrative action is in progress), so it is sent again.
+    ///
+    /// @param position the send's result
+    /// @return whether to send again
+    static boolean retryable(final long position) {
+        return position == Publication.BACK_PRESSURED || position == Publication.ADMIN_ACTION;
+    }
+
+    /// ADR 045: sends retried so far because the library's publication was back-pressured.
+    ///
+    /// @return the count
+    public static long retried() {
+        return RETRIED.get();
+    }
+
+    private static long trySend(final Session session, final Encoder encoder) {
         ReentrantLock lock = lockFor(publicationLock(session));
         lock.lock();
         try {
@@ -352,8 +398,26 @@ public final class SessionOutboundWriter {
     /// @param session the Artio session
     /// @param frame the message, framed by this call with the next sequence number
     /// @param messageType Artio packed message type
-    /// @return the Aeron position; negative on backpressure/failure (the number is then unused)
+    /// ADR 045: retried as [#send(Session, Encoder)] is; each attempt frames the message again, with
+    /// the session's next number.
+    ///
+    /// @return the Aeron position; negative on failure (the number is then unused)
     public static long sendNextInSequence(final Session session, final SequencedFrame frame,
+            final long messageType) {
+        long position = trySendNextInSequence(session, frame, messageType);
+        if (!retryable(position)) {
+            return position;
+        }
+        long deadline = System.nanoTime() + RETRY_NANOS;
+        RETRIED.incrementAndGet();
+        while (retryable(position) && System.nanoTime() - deadline < 0) {
+            LockSupport.parkNanos(RETRY_PARK_NANOS);
+            position = trySendNextInSequence(session, frame, messageType);
+        }
+        return position;
+    }
+
+    private static long trySendNextInSequence(final Session session, final SequencedFrame frame,
             final long messageType) {
         ReentrantLock lock = lockFor(publicationLock(session));
         lock.lock();

@@ -33,6 +33,7 @@ public class FlyweightMatchingCommand implements MatchingCommand {
     @Override public int accountId()           { return decoder.accountId(); }
     @Override public int firmId()              { return decoder.firmId(); }
     @Override public int execInstFlags()       { return decoder.execInstFlags(); }
+    @Override public int timeInForce()         { return decoder.timeInForce(); } // T-0278
     @Override public int participantId()       { return decoder.participantId(); }
     @Override public long price()              { return decoder.price(); }
     @Override public long stopPrice()          { return decoder.stopPrice(); }

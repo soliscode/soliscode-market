@@ -69,6 +69,8 @@ scopes:
     applies: "Every topology and process role, including the market-data relay process (the guard of every Aeron client the process starts)."
   - prefix: market.artio.engine.acceptor-bind-host
     applies: "Every topology; read by the market-data FIX engine when market.artio.enabled=true, by the session-active role's order-entry and drop-copy engines, and by the SBE control-plane FIX engine when market.md-sbe.enabled=true."
+  - prefix: market.artio.engine.slow-consumer
+    applies: "Every topology's session-active role: the order-entry engine (ADR 045)."
   - prefix: market.artio.engine.message-store
     applies: "Bound wherever market.artio is bound, but no component reads it."
   - prefix: market.artio.market-data
@@ -317,6 +319,8 @@ scopes:
     applies: "Bound in every venue process, but no component reads it."
   - prefix: market.transport.type
     applies: "Validated at start-up by every main venue process (IN_PROCESS for Topology A, not IN_PROCESS for Topology B and C); no component reads it."
+  - prefix: market.transport.event-journal-capacity
+    applies: "A process without an event log (market.persistence.enabled false: Topology A), outside ROLE_DRIVEN; read by its matching and session-active roles (ADR 045)."
   - prefix: market.transport.inbound-queue-capacity
     applies: "Topology A, B and C (including their _PRIMARY processes), and the ROLE_DRIVEN matching-primary, matching-standby, session-active and admin-active roles."
   - prefix: market.transport.outbound-queue-capacity

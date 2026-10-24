@@ -104,16 +104,18 @@ sequenceDiagram
     SL->>SEQ: command
     Note over SEQ: assign seq# N<br/>append to log
     Note over ML: dequeue (seq# N)<br/>MatchingEngine: match found<br/>produce Fill events for both sides
-    ML->>SL: SPSC (aggressor)
-    ML->>FCR: SPSC (resting) — session thread
+    Note over ML: append Fill events (both sides) to the event journal (ADR 045)
+    SL->>SL: session poller reads the journal from its own position
     ML->>MDL: off-path queue
-    ML->>SL: PriceReference event (per-session SPSC) — best bid/ask update
+    ML->>SL: PriceReference event (in the journal) — best bid/ask update
     Note over SL: BestPriceCache updated<br/>used for BEST_OPPOSITE price-band check
     SL->>FCA: ExecType=Fill
     FCR->>FCR: ExecType=Fill
 ```
 
-> **PriceReference edge:** After each fill that changes the best bid or best ask, the `InstrumentProcessor` emits a `PriceReference` event (eventType=3) on each session's SPSC queue. The session layer's `BestPriceCache` is updated from this event and used for the `BEST_OPPOSITE` price-band check (Rule P-3). See §2 `PriceReference` entity and `api-contracts.md §PriceReference Event`.
+> **Outbound path (ADR 045):** matching appends every event to the shard's event journal and never waits for the session layer; the session layer's poller reads the journal from its own position and sends the reports (both sides of a fill in this diagram).
+>
+> **PriceReference edge:** After each fill that changes the best bid or best ask, the `InstrumentProcessor` emits a `PriceReference` event (eventType=3) to the event journal. The session layer's `BestPriceCache` is updated from this event and used for the `BEST_OPPOSITE` price-band check (Rule P-3). See §2 `PriceReference` entity and `api-contracts.md §PriceReference Event`.
 
 ### 3.3 Order Cancel
 
@@ -662,6 +664,7 @@ Notes:
 - The matching layer continues processing during the entire outage window; resting orders, stop triggers, and fills are unaffected
 - All fills that occurred during the outage are captured in the durable event log; event log catch-up ensures none are silently lost
 - Clients receive missed fills via standard `ResendRequest` once they reconnect; no special client logic is required
+- **ADR 045 (T-0278): catch-up and live delivery are one path.** The session poller reads the event journal from its kept positions: from *rebuild-from* it re-applies events to the order contexts without sending, up to *reported* (written after each routed event to a memory-mapped file); after that it reports as usual. `EventLogCatchUpReader` and the watermark below are retired by it; the notes below describe the pre-ADR-045 catch-up.
 - **Topology B:** event log catch-up reads the matching layer's Chronicle Queue files directly via a local `ChronicleQueueTailer` (same filesystem)
 - **Topology C:** event log catch-up connects to the `EventLogRelayServer` hosted by the matching layer process via point-to-point TCP (`market.persistence.event-log-relay.host:port`); the relay streams `MatchingEvent` entries from the session layer's watermark position; relay unavailability keeps `RecoveryHealthIndicator` PENDING and the Logon gate closed. See Feature 009 Rule P-18.
 - **CoD=false (cancel-on-disconnect disabled):** for sessions where `cancel-on-disconnect=false`, no `CancelAll` is sent on session layer crash. Resting orders remain on the book throughout the outage; fills may occur against them while the session is unavailable. On reconnect, the client's `ResendRequest` / `SequenceReset` exchange delivers all missed fill `ExecutionReport`s. The client is responsible for reconciling its internal order state against the replayed reports. No change to the recovery sequence described above — the difference is only that no orders are cancelled.
@@ -1105,8 +1108,8 @@ Each in-memory queue has an explicit overflow policy. The `BookChanged` buffer p
 | Queue | Type | Producer → Consumer | Overflow Policy |
 |-------|------|---------------------|-----------------|
 | Inbound command queue | `MpscArrayQueue` | Session threads → Sequencer (Topo B/C) or Matching (Topo A) | **Reject**: the session thread receives a `false` return from `offer()`; it sends `ExecutionReport(OrdStatus=Rejected, OrdRejReason=99, Text="Throttled — internal queue full")` back to the client. The rejection is counted via `queue.inbound.overflow` metric. |
-| Per-session outbound queue (sizing bug) | `SpscArrayQueue` | Matching thread → owning session thread | **Terminate + count**: `offer()` returns `false` immediately on the first busy cycle. Indicates `market.session.outbound-queue-size` is too small for the actual book depth. The matching thread logs an error via the MetricsReporter counter, increments `queue.outbound.overflow`, and sends `Logout(Text="Outbound queue full — session terminated")`. Fix by increasing queue size. |
-| Per-session outbound queue (slow consumer) | `SpscArrayQueue` | Matching thread → owning session thread | **Terminate + count**: `offer()` returns `false` after multiple correct cycles because the session thread fell behind (GC pause, TCP send-buffer saturation, slow FIX client). Same action as sizing bug — matching thread terminates the session with `Logout`. The client reconnects and issues `ResendRequest` to recover the gap. Blocking is explicitly rejected: it would stall all instruments on the matching thread. Drop-and-count is explicitly rejected: it would silently break FIX sequence number integrity, causing client OrdStatus to diverge from exchange state with no signal to the client. See compound risk CR-4 (T2-3 + T2-12 + LL-JIT-1) — burst workload with many price levels combined with cold JIT increases per-cycle duration and makes slow-consumer overflow more likely; sizing `market.session.outbound-queue-size` to account for `market.matching.max-price-levels-per-instrument` mitigates this. |
+| Event journal (matching → session layer, ADR 045) | Chronicle event log where persistence is on; in-memory ring (`market.transport.event-journal-capacity`, default 65,536) in Topology A; the cluster's output stream | Matching thread → session poller (each reader at its own position) | **Never dropped, matching never waits on the session layer.** The Chronicle log and the cluster stream are bounded by disk, not by a reader. The in-memory journal's writer waits (parks) only when the slowest reader is a whole ring behind, counted as `matching.journal.writer.waits` (WARN first time, then every 1,024). The session poller's lag is `session.journal.lag.events` / `.lag.millis`, WARN past `market.session.journal.lag-alert` (5 s). |
+| Session → client (Artio) | Artio library publication, then the engine's per-connection buffer | Session poller → FIX client | **Never dropped.** A send the library refuses (back-pressure, shared by all sessions) is retried until it goes through; a disconnected client's message goes to its session held offline (T-0237). A client that does not read its connection is disconnected **alone** by Artio's engine past `market.artio.engine.slow-consumer.max-buffer-bytes` (4 MiB, about 10,000 reports) or `.timeout` (30 s), counted as `session.slow-consumer.disconnects`; everything the engine accepted was numbered and archived, so the client recovers it by resend at its next logon. (Before ADR 045 this row was "per-session outbound queue: terminate + count", never built; the code dropped refused events, the #273 bug.) |
 | Audit queue (Topology A) | `SpscArrayQueue` | Matching thread → Audit consumer | **Drop + increment counter**: audit is off-critical-path. If `offer()` returns `false`, the event is dropped and `queue.audit.overflow` is incremented. The audit consumer can recover dropped events from the matching-layer event log on next restart (watermark-based catch-up). |
 | RFQ command queue | `MpscArrayQueue` | RFQ session threads → RFQ Sequencer (Topo B/C) or RFQ Engine (Topo A) | **Reject**: the session thread receives a `false` return from `offer()`; it sends `BusinessMessageReject (35=j)` with `BusinessRejectReason=4 (Application not available)` and `Text="RFQ queue full"` back to the client. The rejection is counted via `queue.rfq.overflow` metric. |
 | BookChanged buffer pool | Pool (`SpscArrayQueue`) | Matching thread → Market Data Consumer | **Drop + WARN**: when the per-instrument `DirectBuffer` pool is exhausted (all pre-allocated buffers are in-flight and have not yet been released by the market-data consumer), the matching thread drops the `BookChanged` event and does not enqueue it. A rate-limited WARN is logged including the instrument ID and current pool utilization. `market.data.pool.exhaustion.count` is incremented. The `DepthCache` for the affected instrument becomes stale — it will not reflect order book changes that occurred during the dropped event — and remains stale until the next successful `BookChanged` delivery for that instrument. |
@@ -1127,8 +1130,8 @@ NFR N-01 requires ≤ 1 ms order-to-execution-report round trip on loopback unde
 | CLOB engine sweep (no match, single price level) | — | 1–5 µs | Cache-warm path; `SortedLongKeyMap` binary search |
 | CLOB engine sweep (full match, 10 levels) | — | 5–20 µs | Multi-level traversal; stop trigger check |
 | `MatchingEvent` SBE encode | — | < 1 µs | |
-| Per-session SPSC enqueue (matching → session) | In-process | < 1 µs | |
-| SPSC dequeue on session thread | In-process | < 1 µs | |
+| Event journal append (matching, ADR 045) | In-memory ring | < 1 µs | Topology B/C: the Chronicle append counted in the delta below |
+| Event journal read on the session poller | In-process | < 1–2 µs | |
 | `ExecutionReport` construction + FIX send | — | 5–20 µs | QFJ `Message` allocation; TCP loopback write |
 | **Total estimated p99 (Topology A, no match)** | | **~15–55 µs** | Well within N-01 budget |
 | **Total estimated p99 (Topology A, 10-level sweep)** | | **~25–75 µs** | Still within N-01 budget |
@@ -1150,6 +1153,8 @@ The CLOB engine sweep (`ClobMatchingEngine.submit()`) is the innermost loop of t
 **Transport call-site isolation (same principle, Transport interface):** the same monomorphic-dispatch invariant applies to the `Transport` interface. No more than one concrete `Transport` implementation (`InProcessTransport`, `SocketTransport`, or `SharedMemoryTransport`) may be loaded on the classpath of a given JVM in production. Loading multiple Transport implementations in a single JVM (e.g. via a test profile that bundles both `InProcessTransport` and `SocketTransport`) can cause the JIT to observe bimorphic dispatch at `Transport.offer()` call sites and suppress inlining of the encode/enqueue path. Benchmark runs must use a classpath that matches the production topology being validated — mixing transport implementations in a benchmark JVM invalidates N-01 measurements.
 
 ### 4.4 InProcessTransport Buffer Ownership Protocol
+
+> **ADR 045:** matching events no longer travel by `InProcessTransport`; the transport carries commands only, and events go through the event journal (§4.1), whose slots the journal owns. The rules below apply to commands.
 
 `InProcessTransport` (Topology A) passes a `DirectBuffer` reference between the session thread and the matching thread without serialization. The following ownership rules prevent data races:
 

@@ -17,6 +17,7 @@ import com.soliscode.market.api.BookChanged;
 import com.soliscode.market.api.BookDelta;
 import com.soliscode.market.api.CommandType;
 import com.soliscode.market.api.EntryPolicy;
+import com.soliscode.market.api.EventJournal;
 import com.soliscode.market.api.EventType;
 import com.soliscode.market.api.ExecType;
 import com.soliscode.market.api.LeaseManager;
@@ -71,7 +72,6 @@ public final class InstrumentProcessor implements Runnable {
     /// Stop-trigger cascade depth limit.
     private static final int MAX_STOP_CASCADE_DEPTH = 8;
 
-    private static final int EVENT_COPY_RING_SIZE = 64;
 
     // Core per-instrument state. Package-private so `PegSupport` (the lifted
     // Feature-025 helper) can access them without indirection.
@@ -114,7 +114,8 @@ public final class InstrumentProcessor implements Runnable {
     private long collectionTimerDeadlineNanos;
 
     // Outbound transports (injected by market-app)
-    private final Transport<MatchingCommand, MatchingEvent>[] sessionTransports;
+    /// Where routed events go: the event journal, or the event log and the session transports (ADR 045).
+    private final EventRouter router;
     private final Transport<?, BookChanged> marketDataTransport;
     /// Feature 026: optional delta-emission config; null disables delta emission.
     private final @Nullable BookDeltaEmission deltaEmission;
@@ -228,33 +229,12 @@ public final class InstrumentProcessor implements Runnable {
     // Stop trigger — pre-allocated synthetic command for stop conversion (injected by market-app)
     private final SyntheticMatchingCommand syntheticCommand;
 
-    // Pre-allocated ring buffer of event copies for outbound
-    // queuing. The matching engine's result list contains flyweight
-    // MutableMatchingEventImpl objects that are reused across
-    // commands. Sending flyweight references through the SPSC
-    // queue is unsafe — the producer overwrites the flyweight
-    // before the consumer reads it under burst conditions (e.g.,
-    // stop trigger cascades). This ring buffer provides stable
-    // copies that the consumer can read at its own pace.
-    private final ClobMatchingEngine.MutableMatchingEventImpl[]
-            eventCopyRing =
-            new ClobMatchingEngine.MutableMatchingEventImpl[
-                    EVENT_COPY_RING_SIZE];
-    private int eventCopyIndex;
-
     /// T-0210: one reusable batch per stop-cascade depth (see `processTriggers`).
     @SuppressWarnings("unchecked")
     private final List<StopEntry>[] triggerBatches = new List[MAX_STOP_CASCADE_DEPTH];
     {
         for (int i = 0; i < MAX_STOP_CASCADE_DEPTH; i++) {
             triggerBatches[i] = new ArrayList<>(16);
-        }
-    }
-
-    {
-        for (int i = 0; i < EVENT_COPY_RING_SIZE; i++) {
-            eventCopyRing[i] =
-                new ClobMatchingEngine.MutableMatchingEventImpl();
         }
     }
 
@@ -418,12 +398,12 @@ public final class InstrumentProcessor implements Runnable {
         this.closingPriceStore = closingPriceStoreArg;
         this.postCloseMode = postCloseModeArg;
         this.inboundTransport = inboundTransportArg;
-        this.sessionTransports = sessionTransportsArg;
         this.marketDataTransport = marketDataTransportArg;
         this.leaseManager = leaseManagerArg;
         this.syntheticEvent = new ClobMatchingEngine.MutableMatchingEventImpl();
         this.syntheticCommand = syntheticCommandArg;
         this.eventLogWriter = eventLogWriterArg;
+        this.router = new EventRouter(instrumentIdArg, eventLogWriterArg, sessionTransportsArg);
         this.bookChangedLogWriter = bookChangedLogWriterArg;
         this.deltaEmission = deltaEmissionArg;
 
@@ -779,6 +759,14 @@ public final class InstrumentProcessor implements Runnable {
     /// Signals the event loop to stop after draining remaining commands.
     public void stop() {
         running = false;
+    }
+
+    /// ADR 045: the event journal the session layer reads; `null` to push events to the session
+    /// transports (the cluster topology). Set before the processor runs.
+    ///
+    /// @param journal the journal
+    public void setEventJournal(final @Nullable EventJournal journal) {
+        router.journal(journal);
     }
 
     // --- Kill-switch callbacks (called from AdminCommandProcessor on thread 0) ---
@@ -1892,29 +1880,6 @@ public final class InstrumentProcessor implements Runnable {
         return h;
     }
 
-    private ClobMatchingEngine.MutableMatchingEventImpl
-            claimEventCopy(final MatchingEvent src) {
-        ClobMatchingEngine.MutableMatchingEventImpl copy =
-                eventCopyRing[eventCopyIndex];
-        eventCopyIndex =
-                (eventCopyIndex + 1) & (EVENT_COPY_RING_SIZE - 1);
-        copy.eventType(src.eventType())
-            .orderId(src.orderId())
-            .execType(src.execType())
-            .fillPrice(src.fillPrice())
-            .fillQuantity(src.fillQuantity())
-            .leavesQuantity(src.leavesQuantity())
-            .cumulativeQuantity(src.cumulativeQuantity())
-            .eventSeqNo(src.eventSeqNo())
-            .fillId(src.fillId())
-            .refusal(src.refusedCommandType(), src.refusalReason())
-            .receiptTimestampNs(src.receiptTimestampNs())
-            .executionTimestampNs(src.executionTimestampNs())
-            .clOrdId(src.clOrdId())
-            .attribution(src.instrumentId() != 0 ? src.instrumentId() : instrumentId, src.side(), src.accountId());
-        return copy;
-    }
-
     void routeEvent(final MatchingEvent event) {
         if (leaseManager != null && !leaseManager.isHeld()) {
             // standby — discard
@@ -1927,29 +1892,7 @@ public final class InstrumentProcessor implements Runnable {
             return;
         }
 
-        // Copy flyweight data into a stable ring-buffer entry
-        // before queuing (the engine's flyweight is reused on
-        // the next command), with the instrument (T-0271).
-        ClobMatchingEngine.MutableMatchingEventImpl copy =
-                claimEventCopy(event);
-
-        // Persist to event log before routing (Rule P-04)
-        if (eventLogWriter != null) {
-            eventLogWriter.append(copy);
-        }
-
-        // Derive sessionId from upper 16 bits of orderId
-        int sessionId = (int) (copy.orderId() >>> 48);
-        if (sessionId >= 0 && sessionId < sessionTransports.length
-                && sessionTransports[sessionId] != null) {
-            @SuppressWarnings("unchecked")
-            Transport<MatchingEvent, MatchingCommand>
-                    sessionTransport =
-                    (Transport<MatchingEvent, MatchingCommand>)
-                            (Transport<?, ?>)
-                            sessionTransports[sessionId];
-            sessionTransport.send(copy);
-        }
+        router.route(event);
     }
 
     /// T-0219 — Reports that a cancel or cancel/replace request was refused. The order the

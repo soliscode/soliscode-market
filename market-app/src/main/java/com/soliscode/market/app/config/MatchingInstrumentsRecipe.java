@@ -9,6 +9,7 @@ import org.jspecify.annotations.Nullable;
 import com.soliscode.market.api.BookChanged;
 import com.soliscode.market.api.BookDelta;
 import com.soliscode.market.api.EntryPolicy;
+import com.soliscode.market.api.EventJournal;
 import com.soliscode.market.api.LeaseManager;
 import com.soliscode.market.api.MatchingCommand;
 import com.soliscode.market.api.MatchingEvent;
@@ -75,6 +76,8 @@ public final class MatchingInstrumentsRecipe {
     private final @Nullable MdEventChannel mdEventChannel;
     private final LeaseManager leaseManager;
     private final @Nullable EventLogWriter eventLogWriter;
+    /// ADR 045: the event journal the session layer reads; `null` to push events instead.
+    private volatile @Nullable EventJournal eventJournal;
     private final @Nullable BookChangedLogWriter bookChangedLogWriter;
     private final @Nullable BookDeltaBufferPool bookDeltaPool;
     private final @Nullable MeterRegistry meterRegistry;
@@ -264,6 +267,8 @@ public final class MatchingInstrumentsRecipe {
                     deltaEmission,
                     entryPolicy,
                     pendingQueueCapacity);
+            // ADR 045: the session layer reads the journal; nothing is pushed to it.
+            processor.setEventJournal(eventJournal);
             // Feature 035 T1-6b — defence-in-depth phase-rejection observability.
             if (meterRegistry != null) {
                 processor.setMeterRegistry(meterRegistry);
@@ -332,5 +337,15 @@ public final class MatchingInstrumentsRecipe {
     /// @return a new pool
     public BookChangedBufferPool newBookChangedPool() {
         return new BookChangedBufferPool(matching.bookChangedPoolSize(), matching.bookChangedMaxDepth());
+    }
+
+    /// ADR 045 — The event journal every processor writes to and the session layer reads: the
+    /// event log where persistence is on, the in-memory journal otherwise. `null` (the cluster
+    /// topology, and `ROLE_DRIVEN` for now) pushes events to the session transports instead. Set
+    /// before the instruments are built.
+    ///
+    /// @param journal the journal, or `null`
+    void eventJournal(final @Nullable EventJournal journal) {
+        this.eventJournal = journal;
     }
 }

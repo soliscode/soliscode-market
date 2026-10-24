@@ -8,25 +8,16 @@ import com.soliscode.market.api.EventLogTailerSupplier;
 import com.soliscode.market.api.EventType;
 import com.soliscode.market.api.MatchingEvent;
 
-/// On startup (Topology B/C): reads the matching-layer event log from the last watermark position
-/// to the current tail, rebuilding session state.
+/// The start-up rebuild of the order contexts' fill state from matching's event journal
+/// (ADR 045): the first part of the one reading of the journal that live delivery continues.
 ///
-/// Chronicle Queue dependency is a documented exception to the "depends only on market-api"
-/// rule (analogous to ADR 010 for market-sequencer).
+/// It reads the events after the kept **rebuild-from** position, up to the **reported** position
+/// ([SessionJournalPosition]), and applies each execution to its order's context through the
+/// report builder, sending nothing. Then rebuild-from moves up to reported. The outbound-event
+/// poller then reads the events after reported and reports them as usual: those the previous run
+/// made but did not report (while the session layer was down, for example) are reported then.
 ///
-/// Steps:
-///
-///   - Read watermark from `SessionEventLogWatermark`
-///   - Open Chronicle Queue tailer at watermark position
-///   - For each `MatchingEvent`: look up `MutableOrderContext` from
-///       `OrderContextStore`, pass to `ExecutionReportBuilder` to update fill tracking
-///   - Advance watermark to current tail
-///   - Call `DuplicateEventFilter.primeFromCatchUp(int, long)` per shard
-///   - Set `recoveryComplete` flag on caller
-///
-///
-///
-/// Thread safety: called from the recovery thread before any session threads start.
+/// Thread safety: called from the recovery thread before the poller starts.
 public final class EventLogCatchUpReader {
 
     /// Result returned by `catchUp()`.
@@ -37,32 +28,33 @@ public final class EventLogCatchUpReader {
 
     private static final Logger log = LoggerFactory.getLogger(EventLogCatchUpReader.class);
 
-    private final SessionEventLogWatermark watermark;
+    private final SessionJournalPosition positions;
     private final OrderContextStore orderContextStore;
     private final ArtioExecutionReportBuilder execReportBuilder;
     private final DuplicateEventFilter duplicateEventFilter;
     private final int shardCount;
 
-    /// Chronicle Queue tailer supplier — injected by market-app to avoid compile-time
-    /// dependency on Chronicle Queue classes in this interface.
+    /// Opens a reader of the events after a position — injected by market-app, which knows the
+    /// journal's form.
     private final EventLogTailerSupplier tailerSupplier;
+    private volatile boolean rebuilt;
 
-    /// Creates a catch-up reader wired to the given session-layer components.
+    /// Creates the rebuild.
     ///
-    /// @param watermarkArg the watermark tracker for the event log position
+    /// @param positionsArg the session's positions in the journal
     /// @param orderContextStoreArg the store for looking up order contexts during replay
     /// @param execReportBuilderArg the builder for replaying fill tracking
     /// @param duplicateEventFilterArg the filter to prime after catch-up
     /// @param shardCountArg the number of matching shards
-    /// @param tailerSupplierArg supplier for the event log tailer implementation
+    /// @param tailerSupplierArg opens a reader of the events after a position
     public EventLogCatchUpReader(
-            final SessionEventLogWatermark watermarkArg,
+            final SessionJournalPosition positionsArg,
             final OrderContextStore orderContextStoreArg,
             final ArtioExecutionReportBuilder execReportBuilderArg,
             final DuplicateEventFilter duplicateEventFilterArg,
             final int shardCountArg,
             final EventLogTailerSupplier tailerSupplierArg) {
-        this.watermark = watermarkArg;
+        this.positions = positionsArg;
         this.orderContextStore = orderContextStoreArg;
         this.execReportBuilder = execReportBuilderArg;
         this.duplicateEventFilter = duplicateEventFilterArg;
@@ -70,55 +62,61 @@ public final class EventLogCatchUpReader {
         this.tailerSupplier = tailerSupplierArg;
     }
 
-    /// Performs the catch-up read. Returns when the current tail is reached.
+    /// Rebuilds the fill state: the events after rebuild-from, up to reported.
     ///
     /// @return result containing the highest event sequence number seen and
     ///         the total count of events replayed
     public CatchUpResult catchUp() {
-        long startPosition = watermark.read();
-        log.info("Starting event-log catch-up from position {}", startPosition);
+        long from = positions.rebuildFrom();
+        long upTo = positions.reported();
+        log.info("Rebuilding the order contexts from the event journal: after {} up to {}", from, upTo);
 
         long[] highWatermarks = new long[shardCount];
         long eventCount = 0;
 
+        EventLogTailer tailer = tailerSupplier.openAt(from);
         try {
-            EventLogTailer tailer = tailerSupplier.openAt(startPosition);
             MatchingEvent event;
-            while ((event = tailer.poll()) != null) {
+            while (upTo > from && (event = tailer.poll()) != null) {
+                if (tailer.currentPosition() > upTo) {
+                    break; // not reported yet: the poller reports it
+                }
                 // T-0190: skip venue-state events (PHASE_CHANGE, KILL_SWITCH_ACK, PRICE_REFERENCE,
                 // the recovery fence) — their orderId field is an instrument or target id, which
                 // could collide with a real order id.
                 if (!EventType.isExecutionReport(event.eventType())) {
                     continue;
                 }
-                long orderId = event.orderId();
-                MutableOrderContext ctx = orderContextStore.get(orderId);
+                MutableOrderContext ctx = orderContextStore.get(event.orderId());
                 if (ctx != null) {
                     // Replay fill tracking — shardId 0 used during catch-up (dedup disabled)
                     execReportBuilder.build(event, ctx, 0);
                 }
-                // Track high-water mark per shard; single shard in Topology B
-                int shardId = 0;
-                if (event.eventSeqNo() > highWatermarks[shardId]) {
-                    highWatermarks[shardId] = event.eventSeqNo();
+                if (event.eventSeqNo() > highWatermarks[0]) {
+                    highWatermarks[0] = event.eventSeqNo();
                 }
                 eventCount++;
             }
-            long endPosition = tailer.currentPosition();
-            watermark.advance(endPosition);
-            log.info("Event-log catch-up complete: {} events replayed, watermark={}",
-                    eventCount, endPosition);
-        } catch (Exception e) {
-            log.error("Event-log catch-up failed", e);
-            throw new RuntimeException("Event-log catch-up failed", e);
+            positions.rebuildFrom(upTo);
+            log.info("Order contexts rebuilt: {} events applied; rebuild-from is now {}", eventCount, upTo);
+        } catch (RuntimeException e) {
+            log.error("Event-journal rebuild failed", e);
+            throw new IllegalStateException("Event-journal rebuild failed", e);
+        } finally {
+            tailer.close();
         }
 
-        // Prime duplicate filter for each shard
         for (int i = 0; i < shardCount; i++) {
             duplicateEventFilter.primeFromCatchUp(i, highWatermarks[i]);
         }
-
+        rebuilt = true;
         return new CatchUpResult(highWatermarks[0], eventCount);
     }
 
+    /// Whether the rebuild is done: the outbound-event poller reads the journal only after it.
+    ///
+    /// @return whether [#catchUp] has completed
+    public boolean rebuilt() {
+        return rebuilt;
+    }
 }

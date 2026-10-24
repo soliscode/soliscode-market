@@ -64,6 +64,7 @@ public class SbeCodec implements Codec<MatchingCommand, MatchingEvent> {
         commandEncoder.pegOffset(command.pegOffset());
         commandEncoder.pegLimitPrice(command.pegLimitPrice());
         commandEncoder.execInstFlags((short) (command.execInstFlags() & 0xFF));
+        commandEncoder.timeInForce((short) (command.timeInForce() & 0xFF)); // T-0278
         commandEncoder.participantId(command.participantId());
         return commandEncoder.encodedLength();
     }

@@ -110,6 +110,11 @@ public final class ResumingOrderEntryClient implements AutoCloseable {
     private final Object writeLock = new Object();
     private volatile @Nullable Socket socket;
     private volatile boolean connected;
+    /// ADR 045: a slow client: while set, the connection is not read, and what the venue sends
+    /// waits in the buffers between them.
+    private volatile boolean readingStopped;
+    /// The socket receive buffer of later connections, in bytes; 0 for the system's.
+    private volatile int receiveBufferBytes;
     private volatile CountDownLatch logon = new CountDownLatch(1);
     private volatile int lastLogonSeqNum;
     /// Application messages are written once this time has passed after the venue's Logon; until
@@ -136,6 +141,24 @@ public final class ResumingOrderEntryClient implements AutoCloseable {
         flusher.start();
     }
 
+    /// ADR 045: stops reading the connection, as a client too slow to take its messages does.
+    public void stopReading() {
+        readingStopped = true;
+    }
+
+    /// ADR 045: reads the connection again.
+    public void resumeReading() {
+        readingStopped = false;
+    }
+
+    /// The socket receive buffer of the connections made after this; small, it makes a client
+    /// that stops reading fill the venue's side quickly.
+    ///
+    /// @param bytes the buffer size, or 0 for the system's
+    public void receiveBufferBytes(final int bytes) {
+        this.receiveBufferBytes = bytes;
+    }
+
     /// How long after the venue's Logon application messages are first written (the session's
     /// per-logon window, T-0123); until then they are numbered and kept.
     ///
@@ -155,6 +178,9 @@ public final class ResumingOrderEntryClient implements AutoCloseable {
         Socket s = new Socket();
         try {
             s.setTcpNoDelay(true);
+            if (receiveBufferBytes > 0) {
+                s.setReceiveBufferSize(receiveBufferBytes);
+            }
             s.connect(new InetSocketAddress(host, port), 2_000);
         } catch (IOException e) {
             LOG.info("ResumingOrderEntryClient {}: no connection to {}:{} ({})", senderCompId, host, port,
@@ -368,6 +394,13 @@ public final class ResumingOrderEntryClient implements AutoCloseable {
         return venueResendRequests.get();
     }
 
+    /// Whether the connection is open.
+    ///
+    /// @return whether it is
+    public boolean isConnected() {
+        return connected;
+    }
+
     /// How many messages arrived below the next expected number without `PossDupFlag=Y`.
     ///
     /// @return the count
@@ -406,6 +439,9 @@ public final class ResumingOrderEntryClient implements AutoCloseable {
             byte[] buffer = new byte[256 * 1024];
             int filled = 0;
             while (true) {
+                while (readingStopped && !s.isClosed()) {
+                    LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(10));
+                }
                 int read = in.read(buffer, filled, buffer.length - filled);
                 if (read < 0) {
                     break;

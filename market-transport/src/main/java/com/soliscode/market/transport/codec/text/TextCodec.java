@@ -41,6 +41,7 @@ public class TextCodec implements Codec<MatchingCommand, MatchingEvent> {
         sb.append("|accountId=").append(command.accountId());
         sb.append("|firmId=").append(command.firmId());
         sb.append("|execInstFlags=").append(command.execInstFlags());
+        sb.append("|timeInForce=").append(command.timeInForce()); // T-0278
         sb.append("|participantId=").append(command.participantId());
         sb.append("|price=").append(command.price());
         sb.append("|stopPrice=").append(command.stopPrice());
@@ -139,6 +140,7 @@ public class TextCodec implements Codec<MatchingCommand, MatchingEvent> {
                 case "accountId"          -> mutableCommand.accountId(Integer.parseInt(val));
                 case "firmId"             -> mutableCommand.firmId(Integer.parseInt(val));
                 case "execInstFlags"      -> mutableCommand.execInstFlags(Integer.parseInt(val));
+                case "timeInForce"        -> mutableCommand.timeInForce(Integer.parseInt(val));
                 case "participantId"      -> mutableCommand.participantId(Integer.parseInt(val));
                 case "price"              -> mutableCommand.price(Long.parseLong(val));
                 case "stopPrice"          -> mutableCommand.stopPrice(Long.parseLong(val));

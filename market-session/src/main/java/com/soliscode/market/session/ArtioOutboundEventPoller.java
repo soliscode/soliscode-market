@@ -1,12 +1,16 @@
 package com.soliscode.market.session;
 
+import java.time.Duration;
 import java.time.LocalDate;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.locks.LockSupport;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.IntConsumer;
 import java.util.function.LongPredicate;
+import java.util.function.Supplier;
 
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -14,6 +18,7 @@ import org.slf4j.LoggerFactory;
 
 import com.soliscode.market.api.AuctionSubPhase;
 import com.soliscode.market.api.CommandType;
+import com.soliscode.market.api.EventLogTailer;
 import com.soliscode.market.api.EventType;
 import com.soliscode.market.api.ExecType;
 import com.soliscode.market.api.MatchingCommand;
@@ -115,6 +120,23 @@ public final class ArtioOutboundEventPoller implements Runnable {
     private volatile LongPredicate predecessorOrder = orderId -> false;
     /// An event [#routing] has not admitted yet; offered again before the transport is polled.
     private @Nullable MatchingEvent held;
+    /// ADR 045: opens the reader of matching's event journal, once [#journalReady] says the
+    /// start-up rebuild is done; `null` to poll the transport instead (the cluster topology).
+    private volatile @Nullable Supplier<EventLogTailer> journalOpener;
+    private volatile BooleanSupplier journalReady = () -> true;
+    /// ADR 045: the reader, once opened; on the poll thread.
+    private @Nullable EventLogTailer journalReader;
+    /// ADR 045: the session's positions in the journal; `null` where nothing is kept (Topology A).
+    private volatile @Nullable SessionJournalPosition journalPositions;
+    /// ADR 045: when the reader was last at the journal's tail, for the lag.
+    private volatile long caughtUpMillis = RealTime.millis();
+    private volatile long journalLagAlertMillis = 5_000L;
+    private long lagWarnedMillis;
+    private long sinceTailCheck;
+    /// ADR 045: the lag last measured on the poll thread, in events.
+    private volatile long lagEvents;
+    /// ADR 045: the test reset has asked for the reader to move to the journal's tail.
+    private volatile boolean skipRequested;
 
     /// Creates the poller with all collaborators.
     ///
@@ -183,7 +205,61 @@ public final class ArtioOutboundEventPoller implements Runnable {
             }
             thread = null;
         }
+        EventLogTailer reader = journalReader;
+        if (reader != null) {
+            reader.close();
+        }
         LOG.info("ArtioOutboundEventPoller stopped");
+    }
+
+    /// ADR 045 — The poller reads matching's event journal: `opener` opens the reader (of the
+    /// events after the session's reported position) once `ready` says the start-up rebuild of
+    /// the order contexts is done. `positions` (or `null`) records each event routed. Set before
+    /// [#start].
+    ///
+    /// @param opener opens the journal's reader
+    /// @param ready whether the reader may be opened
+    /// @param positions the session's positions, or `null` where none are kept
+    public void setEventJournal(final Supplier<EventLogTailer> opener, final BooleanSupplier ready,
+            final @Nullable SessionJournalPosition positions) {
+        this.journalReady = ready;
+        this.journalPositions = positions;
+        this.journalOpener = opener;
+    }
+
+    /// ADR 045: past how long behind the journal's tail the poller warns.
+    ///
+    /// @param millis the threshold
+    public void setJournalLagAlertMillis(final long millis) {
+        this.journalLagAlertMillis = millis;
+    }
+
+    /// ADR 045: how far behind the journal's tail the poller is, in events; 0 if it cannot tell.
+    ///
+    /// @return the lag
+    public long journalLagEvents() {
+        return lagEvents;
+    }
+
+    /// ADR 045: measures the lag, on the poll thread only (a journal reader is single-threaded),
+    /// and publishes it for [#journalLagEvents]. A failure to measure it costs no event.
+    private long measureLag(final EventLogTailer reader) {
+        try {
+            long tail = reader.tailPosition();
+            long lag = tail < 0 ? 0L : Math.max(0L, tail - reader.currentPosition());
+            lagEvents = lag;
+            return lag;
+        } catch (RuntimeException e) {
+            LOG.debug("Event journal lag not measured", e);
+            return -1L;
+        }
+    }
+
+    /// ADR 045: how long since the poller was last at the journal's tail; 0 while it is.
+    ///
+    /// @return the lag in milliseconds
+    public long journalLagMillis() {
+        return Math.max(0L, RealTime.millis() - caughtUpMillis);
     }
 
     /// T-0269 (ADR 043): sets how events are routed: as the active, following it (a spare), or
@@ -239,12 +315,13 @@ public final class ArtioOutboundEventPoller implements Runnable {
                         orphans = null;
                     }
                 }
+                skipIfRequested();
                 if (paused) {
                     idler.idle(0);
                     continue;
                 }
                 final ReplicaRouting r = routing;
-                MatchingEvent event = held != null ? held : sharedTransport.poll();
+                MatchingEvent event = held != null ? held : nextEvent();
                 if (event != null) {
                     if (!r.admit(event)) {
                         // T-0269: a spare holds what its active has not reported yet.
@@ -255,6 +332,7 @@ public final class ArtioOutboundEventPoller implements Runnable {
                     }
                     held = null;
                     route(event);
+                    reported();
                     final long streamEventId = event.streamEventId();
                     if (streamEventId != 0L) {
                         journal.onRouted(streamEventId);
@@ -262,6 +340,7 @@ public final class ArtioOutboundEventPoller implements Runnable {
                     r.onPolled();
                     idler.idle(1);
                 } else {
+                    caughtUpMillis = RealTime.millis();
                     routeReleasedOrphans();
                     r.onPolled();
                     idler.idle(0);
@@ -269,6 +348,82 @@ public final class ArtioOutboundEventPoller implements Runnable {
             } catch (RuntimeException e) {
                 LOG.warn("Error processing outbound event", e);
             }
+        }
+    }
+
+    /// ADR 045 — For the test reset (with the poller paused): moves the journal's reader to the
+    /// journal's tail, passing over the events the reset made, so that none reaches the next test.
+    /// The poll thread does it (a journal reader is single-threaded); this waits for it.
+    ///
+    /// @param timeout how long to wait
+    /// @return whether it was done in time
+    public boolean skipJournalToTail(final Duration timeout) {
+        skipRequested = true;
+        long deadline = System.nanoTime() + timeout.toNanos();
+        while (skipRequested && System.nanoTime() - deadline < 0) {
+            LockSupport.parkNanos(1_000_000L);
+        }
+        return !skipRequested;
+    }
+
+    private void skipIfRequested() {
+        if (!skipRequested) {
+            return;
+        }
+        EventLogTailer reader = journalReader;
+        if (reader != null) {
+            while (reader.poll() != null) {
+                // passed over: made by the reset
+            }
+            reported();
+        }
+        skipRequested = false;
+    }
+
+    /// ADR 045: the next event, from the journal once its reader is open, else from the transport.
+    private @Nullable MatchingEvent nextEvent() {
+        EventLogTailer reader = journalReader;
+        if (reader == null) {
+            Supplier<EventLogTailer> opener = journalOpener;
+            if (opener == null) {
+                return sharedTransport.poll();
+            }
+            if (!journalReady.getAsBoolean()) {
+                return null;
+            }
+            reader = opener.get();
+            journalReader = reader;
+            LOG.info("Reading the event journal after position {}", reader.currentPosition());
+        }
+        MatchingEvent event = reader.poll();
+        if (event != null) {
+            warnIfBehind(reader);
+        } else {
+            lagEvents = 0L;
+        }
+        return event;
+    }
+
+    /// ADR 045: records the event just routed as reported.
+    private void reported() {
+        EventLogTailer reader = journalReader;
+        SessionJournalPosition positions = journalPositions;
+        if (reader != null && positions != null) {
+            positions.reported(reader.currentPosition());
+        }
+    }
+
+    private void warnIfBehind(final EventLogTailer reader) {
+        if ((++sinceTailCheck & 255) == 0 && measureLag(reader) == 0L) {
+            caughtUpMillis = RealTime.millis(); // at the tail, though never idle
+            return;
+        }
+        long now = RealTime.millis();
+        long lag = now - caughtUpMillis;
+        if (lag > journalLagAlertMillis && now - lagWarnedMillis > journalLagAlertMillis) {
+            lagWarnedMillis = now;
+            LOG.warn("The session layer is {} ms ({} events) behind matching's event journal", lag,
+                    measureLag(reader));
         }
     }
 
@@ -417,8 +572,15 @@ public final class ArtioOutboundEventPoller implements Runnable {
                 // T-0152: all sends serialize through SessionOutboundWriter (inside the sender).
                 long pos = oeSender.sendExecutionReport(session, reportView, routing.uncertain(event));
                 if (pos < 0L) {
-                    LOG.warn("Artio backpressure on outbound ER rc={} session={}",
-                            pos, session.compositeKey());
+                    // ADR 045: not lost. A back-pressured send was already retried; a session that
+                    // has just disconnected sends no more, and the report goes to its session held
+                    // offline, for the participant's resend request.
+                    final Session away = offlineSessionOf(ctx.senderCompID());
+                    final long offline = away != null && away != session
+                            ? oeSender.sendExecutionReport(away, reportView, routing.uncertain(event)) : pos;
+                    if (offline < 0L) {
+                        LOG.warn("Execution report not sent rc={} session={}", pos, session.compositeKey());
+                    }
                 }
             }
             // T-0041 — after the per-order ER=4 is on the wire, record the

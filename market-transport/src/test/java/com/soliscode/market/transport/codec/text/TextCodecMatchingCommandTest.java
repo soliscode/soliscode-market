@@ -33,6 +33,7 @@ class TextCodecMatchingCommandTest {
                 .orderType(0)
                 .accountId(100)
                 .firmId(1)
+                .timeInForce(1) // GTC
                 .price(15000000L)
                 .stopPrice(0L)
                 .quantity(100L)
@@ -57,6 +58,7 @@ class TextCodecMatchingCommandTest {
         assertThat(decoded.orderType()).isEqualTo(0);
         assertThat(decoded.accountId()).isEqualTo(100);
         assertThat(decoded.firmId()).isEqualTo(1);
+        assertThat(decoded.timeInForce()).as("T-0278").isEqualTo(1);
         assertThat(decoded.price()).isEqualTo(15000000L);
         assertThat(decoded.stopPrice()).isEqualTo(0L);
         assertThat(decoded.quantity()).isEqualTo(100L);

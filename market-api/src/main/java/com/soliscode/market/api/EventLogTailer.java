@@ -6,7 +6,9 @@ import org.jspecify.annotations.Nullable;
 /// the event log.
 ///
 /// Implementations include a Chronicle Queue tailer adapter (Topology B),
-/// `EventLogRelayTransport` over TCP (Topology C), and test stubs.
+/// `EventLogRelayTransport` over TCP (Topology C), and test stubs. ADR 045: it is how the session
+/// layer reads matching's [EventJournal], live and at start-up; the event a `poll()` returns is
+/// valid until the next `poll()`.
 ///
 /// Thread safety: NOT thread-safe. Called from a single consumer thread.
 public interface EventLogTailer {
@@ -20,4 +22,16 @@ public interface EventLogTailer {
     ///
     /// @return the current log position
     long currentPosition();
+
+    /// ADR 045 — The position of the last event written to the journal this reads, for the
+    /// reader's lag; `-1` if it cannot tell.
+    ///
+    /// @return the tail position, or `-1`
+    default long tailPosition() {
+        return -1L;
+    }
+
+    /// Releases what the reader holds. The default does nothing.
+    default void close() {
+    }
 }

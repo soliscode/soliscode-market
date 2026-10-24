@@ -9,6 +9,7 @@ import net.openhft.chronicle.wire.DocumentContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.soliscode.market.api.EventJournal;
 import com.soliscode.market.api.MatchingEvent;
 
 /// Writes [MatchingEvent] frames to a Chronicle Queue event log.
@@ -26,7 +27,7 @@ import com.soliscode.market.api.MatchingEvent;
 /// The event log is the audit record -- gaps are unacceptable (Rule P-04).
 ///
 /// Thread safety: thread-safe via per-thread appenders (ThreadLocal).
-public final class EventLogWriter implements AutoCloseable {
+public final class EventLogWriter implements AutoCloseable, EventJournal {
 
     private static final Logger log =
             LoggerFactory.getLogger(EventLogWriter.class);
@@ -62,6 +63,7 @@ public final class EventLogWriter implements AutoCloseable {
     /// @return the Chronicle Queue index of the appended entry
     /// @throws RuntimeException if the append fails (FATAL -- caller
     ///         must terminate)
+    @Override
     public long append(final MatchingEvent event) {
         ExcerptAppender appender = appenderLocal.get();
         try (DocumentContext dc = appender.writingDocument()) {

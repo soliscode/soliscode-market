@@ -3,7 +3,6 @@ package com.soliscode.market.app.config;
 import java.nio.file.Path;
 
 import net.openhft.chronicle.queue.ChronicleQueue;
-import net.openhft.chronicle.queue.ExcerptTailer;
 import net.openhft.chronicle.queue.rollcycles.LegacyRollCycles;
 
 import org.jctools.queues.SpscArrayQueue;
@@ -208,11 +207,11 @@ public class TopologyBCConfiguration {
         return new EmbeddedSequencer();
     }
 
-    /// Event log tailer supplier for session-layer catch-up reads.
+    /// Event log reader supplier: the session layer's start-up rebuild and its live delivery
+    /// (ADR 045) both read the event log through it.
     ///
-    /// Opens a Chronicle Queue at `persistence.eventLogPath` and
-    /// creates a tailer positioned at the requested index. Used by
-    /// `EventLogCatchUpReader` to rebuild session state on startup.
+    /// Opens a Chronicle Queue at `persistence.eventLogPath` and a reader of the events after the
+    /// requested index.
     ///
     /// @param persistence persistence properties (event-log path)
     /// @return event log tailer supplier
@@ -223,17 +222,11 @@ public class TopologyBCConfiguration {
     public EventLogTailerSupplier eventLogTailerSupplier(
             final PersistenceProperties persistence) {
         String eventLogPath = persistence.eventLogPath();
-        return position -> {
-            ChronicleQueue queue = ChronicleQueue.singleBuilder(
-                            Path.of(eventLogPath))
-                    .rollCycle(LegacyRollCycles.DAILY)
-                    .build();
-            ExcerptTailer tailer = queue.createTailer();
-            if (position > 0) {
-                tailer.moveToIndex(position);
-            }
-            return new ChronicleEventLogTailer(tailer);
-        };
+        // ADR 045: a reader of the events after `position`, each carrying its identity in the
+        // journal (its ExecID is derived from it). It owns its queue handle and closes it.
+        return position -> ChronicleEventLogTailer.after(ChronicleQueue.singleBuilder(Path.of(eventLogPath))
+                .rollCycle(LegacyRollCycles.DAILY)
+                .build(), position, 0);
     }
 
     /// Event log relay server for Topology C remote consumers.

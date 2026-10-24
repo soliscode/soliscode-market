@@ -54,6 +54,7 @@ import org.junit.platform.suite.api.Suite;
         PartialMatchSystemTest.class,
         PerInstrumentRfqWindowSystemTest.class,
         OfflineExecutionReportSystemTest.class,
+        OutboundEventJournalSystemTest.class,
         PersistenceRestartSystemTest.class,
         SbeFeedSystemTest.class,
         RecoveryRestoresBooksSystemTest.class,

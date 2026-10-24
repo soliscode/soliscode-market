@@ -1,6 +1,7 @@
 package com.soliscode.market.app.config;
 
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.LockSupport;
@@ -98,6 +99,10 @@ public class SessionArtioLibraryConfiguration {
     /// @param sessionMode `ACTIVE` (the default) or `COLD_SPARE`
     /// @param environment whether `market.order-entry.port` is given (T-0270: `0` binds a free port)
     /// @param sessionStore where the engine keeps its sessions (T-0237)
+    /// @param slowConsumerBytes ADR 045: the bytes a client may leave unread before the engine
+    ///     disconnects it (`market.artio.engine.slow-consumer.max-buffer-bytes`)
+    /// @param slowConsumerTimeout ADR 045: how long a client may stay slow before the engine
+    ///     disconnects it (`market.artio.engine.slow-consumer.timeout`)
     /// @return launched FixEngine
     @Bean(destroyMethod = "")
     public FixEngine artioOeEngine(final ArtioProperties properties,
@@ -110,7 +115,11 @@ public class SessionArtioLibraryConfiguration {
                                     final BoundPorts boundPorts,
                                     final @Value("${market.session.mode:ACTIVE}") String sessionMode,
                                     final Environment environment,
-                                    final OrderEntrySessionStore sessionStore) {
+                                    final OrderEntrySessionStore sessionStore,
+                                    final @Value("${market.artio.engine.slow-consumer.max-buffer-bytes:4194304}")
+                                    int slowConsumerBytes,
+                                    final @Value("${market.artio.engine.slow-consumer.timeout:30s}")
+                                    Duration slowConsumerTimeout) {
         // Bind the OE engine to the embedded driver's aeronDirectory when present
         // (shared with the MD engine — multiple FixEngines may share a single Media
         // Driver per the F-038 setup pattern). Falls back to the configured value
@@ -129,7 +138,9 @@ public class SessionArtioLibraryConfiguration {
         return launchEngine("oe", properties.engine().acceptorBindHost(),
                 oePort, aeronDir, authStrategy,
                 OE_INBOUND_STREAM_ID, OE_OUTBOUND_STREAM_ID, tempArtifacts, guard,
-                replicationArchive.getIfAvailable(), sessionStore, boundPorts.listener(BoundPorts.ORDER_ENTRY));
+                replicationArchive.getIfAvailable(), sessionStore,
+                new SlowConsumerLimit(slowConsumerBytes, slowConsumerTimeout),
+                boundPorts.listener(BoundPorts.ORDER_ENTRY));
     }
 
     /// T-0237 — where the order-entry engine keeps its sessions ([OrderEntrySessionStore]):
@@ -259,7 +270,7 @@ public class SessionArtioLibraryConfiguration {
                 : properties.session().dropCopyPort();
         return launchEngine("dc", properties.engine().acceptorBindHost(),
                 dcPort, aeronDir, authStrategy,
-                DC_INBOUND_STREAM_ID, DC_OUTBOUND_STREAM_ID, tempArtifacts, guard, null, null,
+                DC_INBOUND_STREAM_ID, DC_OUTBOUND_STREAM_ID, tempArtifacts, guard, null, null, null,
                 boundPorts.listener(BoundPorts.DROP_COPY));
     }
 
@@ -514,6 +525,7 @@ public class SessionArtioLibraryConfiguration {
                                           final AeronClientTerminationGuard guard,
                                           final @Nullable SessionReplicationArchive replication,
                                           final @Nullable OrderEntrySessionStore sessionStore,
+                                          final @Nullable SlowConsumerLimit slowConsumer,
                                           final IntConsumer onBound) {
         final Path logDir = tempArtifacts.newPath("artio-session-" + roleTag);
         logDir.toFile().mkdirs();
@@ -539,6 +551,12 @@ public class SessionArtioLibraryConfiguration {
                 .monitoringFile(monitoringFile)
                 .inboundLibraryStream(inboundStreamId)
                 .outboundLibraryStream(outboundStreamId);
+        if (slowConsumer != null) {
+            // ADR 045: a client that does not read its connection is disconnected alone, past either
+            // limit; what the engine accepted is numbered and archived, so it recovers by resend.
+            cfg.senderMaxBytesInBuffer(slowConsumer.maxBufferBytes())
+                    .slowConsumerTimeoutInMs(slowConsumer.timeout().toMillis());
+        }
         bindLater(cfg, bindHost, port);
         // T-0270: the port bound (a free one, for 0) is reported for the readiness file.
         cfg.channelSupplierFactory(c -> new PortReportingChannelSupplier(c, onBound));
@@ -641,4 +659,10 @@ public class SessionArtioLibraryConfiguration {
         LOG.info("Session-layer Artio[{}] FixLibrary launched: libraryId={}", roleTag, library.libraryId());
         return library;
     }
+
+    /// ADR 045: the order-entry engine's limits on a client that does not read its connection.
+    ///
+    /// @param maxBufferBytes the bytes it may leave unread
+    /// @param timeout how long it may stay slow
+    record SlowConsumerLimit(int maxBufferBytes, Duration timeout) { }
 }

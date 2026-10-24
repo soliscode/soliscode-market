@@ -25,26 +25,25 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
-/// Unit tests for [EventLogCatchUpReader] (T-0164). A fake
-/// `EventLogTailerSupplier`/`EventLogTailer` feeds a fixed sequence of
-/// `MatchingEvent`s; the reader's replay, watermark advancement, duplicate
-/// filter priming, and error wrapping are verified.
+/// Unit tests for [EventLogCatchUpReader] (T-0164), the start-up rebuild of ADR 045. A fake
+/// `EventLogTailerSupplier`/`EventLogTailer` feeds a fixed sequence of `MatchingEvent`s at
+/// positions 1, 2, …; the rebuild's replay up to the reported position, the move of
+/// rebuild-from, duplicate filter priming, and error wrapping are verified.
 @Tag("unit")
 class EventLogCatchUpReaderTest {
 
     @TempDir
     Path tempDir;
 
-    private SessionEventLogWatermark watermark;
+    private SessionJournalPosition positions;
     private OrderContextStore orderContextStore;
     private ArtioExecutionReportBuilder execReportBuilder;
     private DuplicateEventFilter duplicateEventFilter;
 
     @BeforeEach
     void setUp() throws IOException {
-        watermark = new SessionEventLogWatermark(
-                tempDir.resolve("watermark.dat").toString());
-        watermark.open();
+        positions = SessionJournalPosition.open(tempDir.resolve("positions"));
+        positions.initialise(0L, 1_000L); // every event of the tests was reported
         orderContextStore = new OrderContextStore();
         execReportBuilder = mock(ArtioExecutionReportBuilder.class);
         duplicateEventFilter = mock(DuplicateEventFilter.class);
@@ -71,22 +70,25 @@ class EventLogCatchUpReaderTest {
         };
     }
 
-    /// Fake tailer draining a fixed deque, returning null at the tail.
+    /// Fake tailer draining a fixed deque, the events at positions 1, 2, …, returning null at the tail.
     private static final class FakeTailer implements EventLogTailer {
         private final Deque<MatchingEvent> events;
-        private final long endPosition;
+        private long position;
 
-        FakeTailer(final Deque<MatchingEvent> eventsArg, final long endPositionArg) {
+        FakeTailer(final Deque<MatchingEvent> eventsArg, final long ignored) {
             this.events = eventsArg;
-            this.endPosition = endPositionArg;
         }
 
         @Override public MatchingEvent poll() {
-            return events.poll();
+            MatchingEvent next = events.poll();
+            if (next != null) {
+                position++;
+            }
+            return next;
         }
 
         @Override public long currentPosition() {
-            return endPosition;
+            return position;
         }
     }
 
@@ -107,15 +109,16 @@ class EventLogCatchUpReaderTest {
                 event(2L, 25L, "ORD-2"),
                 event(1L, 30L, "ORD-1")));
         var reader = new EventLogCatchUpReader(
-                watermark, orderContextStore, execReportBuilder, duplicateEventFilter,
+                positions, orderContextStore, execReportBuilder, duplicateEventFilter,
                 1, position -> new FakeTailer(events, 4096L));
 
         EventLogCatchUpReader.CatchUpResult result = reader.catchUp();
 
         assertThat(result.eventCount()).isEqualTo(3);
         assertThat(result.highWatermark()).isEqualTo(30L);
-        // Watermark advanced to the tailer's end position.
-        assertThat(watermark.read()).isEqualTo(4096L);
+        // Rebuild-from moved up to the reported position.
+        assertThat(positions.rebuildFrom()).isEqualTo(1_000L);
+        assertThat(reader.rebuilt()).isTrue();
         // Filter primed with the high-water seq for shard 0.
         verify(duplicateEventFilter).primeFromCatchUp(0, 30L);
         // Every event with a known context replayed through the builder.
@@ -134,7 +137,7 @@ class EventLogCatchUpReaderTest {
                 event(EventType.PRICE_REFERENCE.wireValue(), 1L, 0L, ""),
                 event(1L, 10L, "ORD-1")));
         var reader = new EventLogCatchUpReader(
-                watermark, orderContextStore, execReportBuilder, duplicateEventFilter,
+                positions, orderContextStore, execReportBuilder, duplicateEventFilter,
                 1, position -> new FakeTailer(events, 4096L));
 
         EventLogCatchUpReader.CatchUpResult result = reader.catchUp();
@@ -153,7 +156,7 @@ class EventLogCatchUpReaderTest {
                 event(1L, 10L, "ORD-1"),
                 event(99L, 20L, "ORD-99")));
         var reader = new EventLogCatchUpReader(
-                watermark, orderContextStore, execReportBuilder, duplicateEventFilter,
+                positions, orderContextStore, execReportBuilder, duplicateEventFilter,
                 1, position -> new FakeTailer(events, 200L));
 
         EventLogCatchUpReader.CatchUpResult result = reader.catchUp();
@@ -168,7 +171,7 @@ class EventLogCatchUpReaderTest {
     @Test
     void catchUp_emptyLog_countsZero_stillPrimesFilter() {
         var reader = new EventLogCatchUpReader(
-                watermark, orderContextStore, execReportBuilder, duplicateEventFilter,
+                positions, orderContextStore, execReportBuilder, duplicateEventFilter,
                 1, position -> new FakeTailer(new ArrayDeque<>(), 0L));
 
         EventLogCatchUpReader.CatchUpResult result = reader.catchUp();
@@ -192,12 +195,49 @@ class EventLogCatchUpReaderTest {
             }
         };
         var reader = new EventLogCatchUpReader(
-                watermark, orderContextStore, execReportBuilder, duplicateEventFilter,
+                positions, orderContextStore, execReportBuilder, duplicateEventFilter,
                 1, position -> throwingTailer);
 
         assertThatThrownBy(reader::catchUp)
-                .isInstanceOf(RuntimeException.class)
-                .hasMessage("Event-log catch-up failed")
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("Event-journal rebuild failed")
                 .hasCauseInstanceOf(IllegalStateException.class);
+        assertThat(reader.rebuilt()).isFalse();
+    }
+
+    /// ADR 045: events after the reported position are left for the poller, which reports them.
+    @Test
+    void catchUp_appliesOnlyUpToTheReportedPosition() {
+        orderContextStore.put(makeCtx(1L, "ORD-1"));
+        positions.initialise(0L, 2L);
+        Deque<MatchingEvent> events = new ArrayDeque<>(List.of(
+                event(1L, 0L, "ORD-1"), event(1L, 0L, "ORD-1"), event(1L, 0L, "ORD-1")));
+        var reader = new EventLogCatchUpReader(
+                positions, orderContextStore, execReportBuilder, duplicateEventFilter,
+                1, position -> new FakeTailer(events, 0L));
+
+        EventLogCatchUpReader.CatchUpResult result = reader.catchUp();
+
+        assertThat(result.eventCount()).isEqualTo(2);
+        assertThat(positions.rebuildFrom()).isEqualTo(2L);
+        assertThat(positions.reported()).isEqualTo(2L);
+    }
+
+    /// ADR 045: the rebuild reads after rebuild-from.
+    @Test
+    void catchUp_readsAfterRebuildFrom() {
+        positions.initialise(7L, 9L);
+        long[] openedAt = new long[1];
+        var reader = new EventLogCatchUpReader(
+                positions, orderContextStore, execReportBuilder, duplicateEventFilter,
+                1, position -> {
+                    openedAt[0] = position;
+                    return new FakeTailer(new ArrayDeque<>(), 0L);
+                });
+
+        reader.catchUp();
+
+        assertThat(openedAt[0]).isEqualTo(7L);
+        assertThat(positions.rebuildFrom()).isEqualTo(9L);
     }
 }

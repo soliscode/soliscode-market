@@ -1,5 +1,6 @@
 package com.soliscode.market.app.config;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -361,6 +362,12 @@ public class TestResetService implements VenueClockAware {
         // 9. Drain again after second RESET (and the T-0048 state
         //    transitions, when applicable).
         matchingTransport.drain(event -> { }, 4096);
+        // ADR 045: the events reach the session layer through the event journal, not the
+        // transport: its reader passes over those the reset made (the poller is paused).
+        if (artioOutboundEventPoller != null
+                && !artioOutboundEventPoller.skipJournalToTail(Duration.ofSeconds(5))) {
+            log.warn("Test reset: the outbound-event poller did not move to the journal's tail in time");
+        }
 
         // 10. Drain BookChanged events, clear subscriptions, and reset depth cache.
         //     On topology-C primary the MD-acceptor lives on the relay process;

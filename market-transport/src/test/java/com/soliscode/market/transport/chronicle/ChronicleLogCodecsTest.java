@@ -129,6 +129,46 @@ class ChronicleLogCodecsTest {
         }
     }
 
+    /// ADR 045: a reader of the events after a position; each carries its journal identity; the
+    /// tail is the last entry's index, 0 for an empty log.
+    @Test
+    void chronicleEventLogTailer_after_readsTheEventsAfterAPosition_withTheirJournalIdentity() {
+        Path dir = tmp.resolve("journal");
+        try (ChronicleQueue queue = ChronicleQueue.singleBuilder(dir).rollCycle(LegacyRollCycles.DAILY).build()) {
+            ChronicleEventLogTailer empty = ChronicleEventLogTailer.after(
+                    ChronicleQueue.singleBuilder(dir).rollCycle(LegacyRollCycles.DAILY).build(), 0L, 0);
+            assertThat(empty.tailPosition()).as("an empty log's tail").isZero();
+            assertThat(empty.poll()).isNull();
+            empty.close();
+
+            ExcerptAppender appender = queue.createAppender();
+            long[] indexes = new long[3];
+            for (int i = 0; i < 3; i++) {
+                try (DocumentContext dc = appender.writingDocument()) {
+                    dc.wire().bytes().write(eventLogEntry(i + 1L, ""));
+                }
+                indexes[i] = appender.lastIndexAppended();
+            }
+
+            ChronicleEventLogTailer reader = ChronicleEventLogTailer.after(
+                    ChronicleQueue.singleBuilder(dir).rollCycle(LegacyRollCycles.DAILY).build(), indexes[0], 0);
+            assertThat(reader.tailPosition()).isEqualTo(indexes[2]);
+            MatchingEvent second = reader.poll();
+            assertThat(second).isNotNull();
+            assertThat(second.orderId()).as("read after the first").isEqualTo(2L);
+            assertThat(second.streamEventId()).isEqualTo((1L << 48) | indexes[1]);
+            assertThat(reader.currentPosition()).isEqualTo(indexes[1]);
+            assertThat(reader.poll().orderId()).isEqualTo(3L);
+            assertThat(reader.poll()).isNull();
+            reader.close();
+
+            ChronicleEventLogTailer fromStart = ChronicleEventLogTailer.after(
+                    ChronicleQueue.singleBuilder(dir).rollCycle(LegacyRollCycles.DAILY).build(), 0L, 0);
+            assertThat(fromStart.poll().orderId()).isEqualTo(1L);
+            fromStart.close();
+        }
+    }
+
     @Test
     void bookChangedCodec_emptyEntry_isNotDecoded() {
         assertThat(BookChangedLogCodec.decode(Bytes.allocateElasticOnHeap(), new BookChangedLogRecord())).isFalse();
