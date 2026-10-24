@@ -5,6 +5,51 @@ Renumbered on 2026-10-20 (T-0268): these releases were made as `1.0.N` and are n
 Each release is installed in the local Maven repository as `0.1.N` and tagged `v0.1.N`.
 See docs/tech-design/reference/build-and-test.md, "Releases".
 
+## 0.1.23 — 2026-10-24
+
+Commit `67f38bf9`. Full system suite: Tests run: 597, Failures: 0, Errors: 0, Skipped: 8.
+
+Install coordinates: `com.soliscode:<module>:0.1.23`; the venue's executable jar is
+`com.soliscode:market-app:0.1.23:jar:boot`.
+
+### Caller-visible changes
+
+- **Execution reports are never lost or repeated between matching and the session layer (T-0278, ADR 045; Topologies A, B and C).** See `docs/system-design/system/decisions/045-outbound-event-journal.md`.
+  - Matching writes its events to a journal: the event log where persistence is on (Topologies B and C), or an in-memory ring in Topology A. The session layer reads it from its own position.
+    - A burst no longer leaves orders unanswered or answered twice, which was the cause of T-0273's orders left open.
+    - A busy session layer delays reports; it does not slow matching.
+  - `ROLE_DRIVEN` deployments are unchanged until T-0283.
+- **A restart reports what the previous run had not.** In Topologies B and C, the session layer keeps two positions in the journal, in a new file `<event-log-path>-session-position`:
+  - At start-up it rebuilds its orders' fill state, then reports every event the previous run made but did not report, for example the fills made while it was down. Each goes to its participant's live session, or to the participant's held offline session to fetch by resend.
+  - Before, those fills were applied to the orders but never reported.
+  - The first start with 0.1.23 begins at the journal's current end, so nothing already reported is reported again. The old file `<event-log-path>-session-watermark` is read once and then no longer used.
+- **`ExecID`s derive from the journal** in Topologies B and C. An event has the same `ExecID` in every run, so a report repeated after a machine failure carries the `ExecID` it had.
+- **GTC and GTD orders survive the end of day after a restart (fix).**
+  - Before, an order the venue recovered from its command log (Topologies B and C) or received from another process came back as a Day order. The end of day's Day-order cancel then cancelled recovered GTC and GTD orders too.
+  - The command now carries its time in force: the SBE `MatchingCommand` is schema version 6, with `timeInForce` at offset 66. Command-log entries written before 0.1.23 still decode as DAY, so orders recovered from an older log behave as before until they are entered again.
+- **Sends to clients are not dropped.**
+  - A report the session layer's path to the engine refuses for a moment is sent again, for up to 10 s, instead of being logged and dropped.
+  - A report to a session that has just disconnected goes to its held offline session, to fetch by resend.
+- **A client too slow to read its reports is disconnected alone.** The order-entry engine disconnects a client that leaves more than `market.artio.engine.slow-consumer.max-buffer-bytes` (default 4 MiB, about 10,000 reports) unread, or stays behind for `market.artio.engine.slow-consumer.timeout` (default 30 s). Every report was numbered and kept, so the client gets them all by resend at its next logon.
+- **New settings and metrics.**
+  - Settings:
+    - `market.transport.event-journal-capacity` (default 65,536): Topology A's in-memory journal. Matching waits only when the session layer is this many events behind.
+    - `market.session.journal.lag-alert` (default `5s`).
+    - `market.artio.engine.slow-consumer.max-buffer-bytes` and `.timeout`.
+  - Metrics: `session.journal.lag.events` and `session.journal.lag.millis`.
+  - A WARN log line `Slow client disconnected by the engine: …`.
+
+### Settings
+
+- **Added** `market.artio.engine.slow-consumer.max-buffer-bytes` (integer, default `4194304`): ADR 045: the bytes of messages an order-entry client may leave unread before the engine disconnects it, alone (about 10,000 execution reports at the default). Everything the engine accepted is numbered and kept, so the client receives it by resend at its next logon.
+- **Added** `market.artio.engine.slow-consumer.timeout` (duration (e.g. 500ms, 30s, 10m, or ISO-8601 PT30S), default `30s`): ADR 045: how long an order-entry client may stay behind on its connection before the engine disconnects it, alone; it then recovers by resend at its next logon.
+- **Added** `market.session.journal.lag-alert` (duration (e.g. 500ms, 30s, 10m, or ISO-8601 PT30S), default `5s`): ADR 045: past how long behind matching's event journal the session layer's outbound-event poller logs a warning (the lag is also the session.journal.lag.millis gauge).
+- **Added** `market.transport.event-journal-capacity` (integer, default `65536`): ADR 045: the number of event slots of the in-memory event journal, through which matching's events reach the session layer in a process without an event log (Topology A); a power of two. Matching waits only when the session layer is this many events behind.
+
+### Tasks
+
+- T-0278: matching's events reach the session layer through the event journal (ADR 045) (squash of T-0278-outbound-exchange-model)
+
 ## 0.1.22 — 2026-10-23
 
 Commit `3e43fd98`. Full system suite: Tests run: 595, Failures: 0, Errors: 0, Skipped: 8.
