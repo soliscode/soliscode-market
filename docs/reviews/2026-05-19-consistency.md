@@ -1,6 +1,6 @@
 # Design Review: Consistency — 2026-05-19
 
-> Reviewer: .ai/agents/system-review/consistency-checker.md
+> Reviewer: docs/archive/ai-tooling/agents/system-review/consistency-checker.md
 > Focus: F-038 cut-over (`docs/system-design/features/038-fix-market-data-plugins/cutover.md`)
 
 ## Review Status: APPROVED WITH CONDITIONS

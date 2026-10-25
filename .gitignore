@@ -19,3 +19,7 @@ target/
 /artio-engine-*/
 /aeron-*/
 .flattened-pom.xml
+
+# Claude Code: personal settings (T-0284)
+.claude/settings.local.json
+.claude/scheduled_tasks.lock

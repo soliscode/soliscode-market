@@ -1,6 +1,6 @@
 # Design Review: Observability — 2026-05-19
 
-> Reviewer: .ai/agents/system-review/observability-reviewer.md
+> Reviewer: docs/archive/ai-tooling/agents/system-review/observability-reviewer.md
 > Focus: F-038 cut-over (`docs/system-design/features/038-fix-market-data-plugins/cutover.md` §4 + §6)
 
 ## Review Status: APPROVED WITH CONDITIONS

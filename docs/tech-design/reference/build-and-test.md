@@ -168,13 +168,14 @@ keep the machine awake yourself (`systemd-inhibit`, `caffeinate -i <command>`).
 
 Every build installs `0.1-SNAPSHOT` unless told otherwise: the poms take their version from the `revision` property (Maven's CI-friendly versions), default `0.1-SNAPSHOT`, and the flatten plugin writes the resolved version into the installed poms. Task branches therefore never touch a released version.
 
-A **release** is a build of `master` installed as `0.1.N` and tagged `v0.1.N`, made right after a task is merged. (T-0268: versions starting `1.` are kept for public releases. The first thirteen releases were made as `1.0.N` and renumbered `0.1.N` on 2026-10-20, with N unchanged and each rebuilt from its original commit.) Making one:
+A **release** is a build of `master` installed as `0.1.N` and tagged `v0.1.N`. Since T-0284 a release is made only on request, through the `/release` command (`.claude/skills/release/`), not after every merge. It covers every task merged since the previous tag, and it stays local: the tag is not pushed, and `--push` is not used. (T-0268: versions starting `1.` are kept for public releases. The first thirteen releases were made as `1.0.N` and renumbered `0.1.N` on 2026-10-20, with N unchanged and each rebuilt from its original commit.) The steps `/release` follows:
 
 ```bash
-mvn -o -DskipTests -Djacoco.check.skip=true -Dskip.system.tests=true install   # gated install (on the task branch)
+mvn -o -DskipTests -Djacoco.check.skip=true -Dskip.system.tests=true install   # gated install (on each task branch)
 scripts/release/system-suite.sh                                                # one full suite; records a green result for the tree
-# ... squash-merge to master, push ...
-scripts/release/release.sh --caller-visible /path/to/notes.md --push
+# ... squash-merge each task to master ...
+# then, on /release (on master; the suite runs again only if this tree has no record):
+scripts/release/release.sh --caller-visible /path/to/notes.md
 ```
 
 - `scripts/release/system-suite.sh` runs the full system suite once and, if it ends `Failures: 0, Errors: 0` on a tree with no local changes (outside `.idea/` and `.claude/`), records that in `.git/release-evidence/<tree hash>`. A squash merge whose tree is identical to the task branch's carries the branch's record.

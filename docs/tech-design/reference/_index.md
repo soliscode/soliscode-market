@@ -9,4 +9,5 @@ Cross-cutting Java implementation reference material. These files define convent
 | [venue-clock.md](venue-clock.md) | The venue clock (T-0218): custom clock properties (start / offset, speed factor, anchor), what follows it and what stays on real time, the `NoDirectWallClock` build rule, the time-read inventory, and the system-test clock |
 | [dependency-management.md](dependency-management.md) | Full tech stack table and rationale |
 | [framework-patterns.md](framework-patterns.md) | Spring Boot patterns, SBE/JCTools/Agrona usage, Flyway schema, Micrometer setup |
+| [static-analysis.md](static-analysis.md) | ErrorProne, NullAway and JSpecify: scope, running the checks, acting on a finding, adding a module |
 | [system-test-execution-model.md](system-test-execution-model.md) | Parallel-fork system-test execution: supported CI invocation, member-ID lease pool, idle-poller backoff, rerun backstop |

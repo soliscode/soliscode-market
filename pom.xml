@@ -564,7 +564,7 @@
                     overriding maven-compiler-plugin's compilerArgs with
                     -Xplugin:ErrorProne and adding the annotation-processor
                     paths. Full opt-in snippet and per-finding workflow are
-                    in .ai/skills/static-analysis/static-analysis.md.
+                    in docs/tech-design/reference/static-analysis.md.
                 -->
                 <plugin>
                     <groupId>com.google.errorprone</groupId>
@@ -847,7 +847,7 @@
           <errorprone.extra.opts>-XepOpt:NullAway:AcknowledgePositiveNullable</errorprone.extra.opts>
 
         Severity is ERROR (build-breaking) per the project's
-        static-analysis policy. See .ai/skills/static-analysis/ for the
+        static-analysis policy. See docs/tech-design/reference/static-analysis.md for the
         full rollout policy.
     -->
     <profiles>
@@ -861,7 +861,7 @@
             <properties>
                 <errorprone.extra.opts></errorprone.extra.opts>
                 <!-- Test code is intentionally outside ErrorProne / NullAway
-                     scope (see .ai/skills/static-analysis): tests pass null
+                     scope (see docs/tech-design/reference/static-analysis.md): tests pass null
                      to provoke defensive validation, initialise fields in
                      @BeforeEach, and stub interfaces to return null. The
                      excluded-paths pattern covers both `src/test/java` and
@@ -875,7 +875,7 @@
                     either fixed or covered by @SuppressWarnings with a
                     justification comment. Removing a check from this list is
                     a regression; don't do it without filing a paydown task
-                    first. See .ai/skills/static-analysis for the workflow.
+                    first. See docs/tech-design/reference/static-analysis.md for the workflow.
 
                     Promoted 2026-05-19 (T-0095 ratchet step, after T-0107
                     closed the last F-037 warning):

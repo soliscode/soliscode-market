@@ -133,5 +133,5 @@ Runs in 3.6 s. No Docker required.
 
 - Spike code: `market-orchestrator/src/{main,test}/java/com/soliscode/market/orchestrator/`
 - This report: `docs/spikes/T-0081-custom-orchestrator-spike.md`
-- Related task: [T-0080](../../BOARD.md) production-orchestration ADR
-- Test-infrastructure follow-on: [T-0082](../../BOARD.md) bare-process etcd test harness
+- Related task: [T-0080](https://gitlab.com/soliscode/soliscode-market/-/issues/80) production-orchestration ADR
+- Test-infrastructure follow-on: [T-0082](https://gitlab.com/soliscode/soliscode-market/-/issues/82) bare-process etcd test harness

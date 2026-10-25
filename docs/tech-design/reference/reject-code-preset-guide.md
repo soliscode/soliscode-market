@@ -166,4 +166,4 @@ The platform does not log the resolved table at startup. To verify your configur
 - `com.soliscode.market.api.RejectCause` — the cause enum
 - `com.soliscode.market.session.RejectCodePreset` — the preset enum
 - `com.soliscode.market.session.PresetRejectCodeMapper` — the configurable mapper
-- [BOARD T-0054](../../../BOARD.md) — implementation task
+- [BOARD T-0054](https://gitlab.com/soliscode/soliscode-market/-/issues/54) — implementation task

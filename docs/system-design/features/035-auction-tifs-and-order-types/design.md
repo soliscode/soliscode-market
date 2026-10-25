@@ -242,7 +242,7 @@ None — all primary design questions resolved by the user, then the design-revi
 
 ## Cross-process restart finishing (post-T-0025)
 
-T-0025 / F-035 closed leaving two related production gaps in cross-process recovery for orders submitted before a restart. Both flow from the same root — participant identity is `senderCompID` (stable, FIX-spec), not `sessionId` (ephemeral, server-assigned at logon) — and are resolved by [ADR 020](../../system/decisions/020-ownership-identity-across-restart.md) under [BOARD T-0056](../../../../BOARD.md).
+T-0025 / F-035 closed leaving two related production gaps in cross-process recovery for orders submitted before a restart. Both flow from the same root — participant identity is `senderCompID` (stable, FIX-spec), not `sessionId` (ephemeral, server-assigned at logon) — and are resolved by [ADR 020](../../system/decisions/020-ownership-identity-across-restart.md) under [BOARD T-0056](https://gitlab.com/soliscode/soliscode-market/-/issues/56).
 
 **Gap 1 — durable session-context replay.** Chunk 3 added `senderCompID` to the `OrderContextLogWriter` PUT record and re-keyed `OrderContextStore` ownership lookups, but `SessionConfiguration` was never updated to create the `OrderContextLogWriter` bean. Without the bean, `OrderContextStore.put()` does not persist (the writer is `null`), so a fresh process starts with an empty store and `findByCompIdAndClOrdId(...)` returns `Optional.empty()` for every order submitted before the restart. ADR 020 wires the existing writer under `@ConditionalOnProperty(market.persistence.enabled=true)` and orders `OrderContextStore.replay()` before `EventLogCatchUpReader.catchUp()`. No new replay machinery; the rail is already complete.
 

@@ -1,297 +1,143 @@
 # CLAUDE.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+A production-grade electronic market in Java 25 with Maven. It covers FIX 4.4 order entry over Artio, a CLOB matching engine, RFQ, market-data broadcast, audit, end of day, admin and orchestration. The repository root is the Maven multi-module project. Design documentation lives under `docs/`.
 
-## Project Overview
+## Where things are
 
-A production-grade electronic market (FIX 4.4 order entry, CLOB matching engine, market data broadcast) built in Java 25 with Maven. The repository root is the Maven multi-module project; design documentation lives under [`docs/`](docs/) and AI tooling assets (agent definitions, references, templates) live under [`.ai/`](.ai/_index.md).
+| Path | What |
+|------|------|
+| `docs/system-design/system/constitution.md` | Goals, scope, NFRs, layer-isolation laws, anti-patterns. Read before writing code. |
+| `docs/system-design/system/architecture.md` | Layers, topologies (A, B, C, cluster), data flows, threading model |
+| `docs/system-design/system/decisions/` | ADRs, one file each, with an index in `_index.md` |
+| `docs/system-design/features/NNN-*/` | Per-feature `requirements.md` and `design.md`. Read the feature's folder before designing or implementing it. |
+| `docs/system-design/system/api-contracts.md`, `domain-model.md` | Wire formats, FIX messages, order states and types |
+| `docs/tech-design/reference/` | Java conventions, build and test (`build-and-test.md`), static analysis, settings, framework patterns |
+| `docs/tech-design/modules/` | Per-module Java design |
+| `RELEASES.md` | Every release, with its caller-visible changes and settings changes |
+| `docs/archive/` | Retired material, including the old agent set (`ai-tooling/`). Nothing there is current. |
 
-## Repository Layout
+The system design (`docs/system-design/`) is language-agnostic. Java class names, libraries and Spring details belong in `docs/tech-design/`.
 
-```
-.                       — Maven multi-module root (this directory)
-├── .ai/                — AI tooling assets (agents, references, templates, skills)
-│   ├── agents/         — Agent definitions, organized by team
-│   ├── references/     — FIX/HA/state-machine reference docs
-│   ├── templates/      — Document and HOWTO templates
-│   └── skills/         — (reserved)
-├── .claude/            — Claude Code config and slash commands
-│   └── commands/       — /system-design, /tech-design, /design-review, /implement, etc.
-├── docs/               — System and tech design documentation
-├── market-*/           — Maven modules
-└── pom.xml             — multi-module parent POM
-```
+Project skills in `.claude/skills/` load when needed:
+- `gitlab-task`: the task workflow, in full.
+- `fix-protocol`: the FIX specification reference.
+- `release`: makes a local release. It runs only when the user types `/release`.
 
-## AI Tooling
+## Tasks (GitLab)
 
-- **Agents**: see [`.ai/agents/_index.md`](.ai/agents/_index.md). Organized as `system-design/`, `system-review/`, `tech-design/`, `tech-review/`, `implementation/`.
-- **Slash commands**: see [`.claude/commands/`](.claude/commands/). Each command (e.g. `/design-review`, `/tech-design`, `/implement`) dispatches to one or more agents under `.ai/agents/`.
-- **References**: see [`.ai/references/_index.md`](.ai/references/_index.md) for FIX protocol, low-latency, high-availability, observability, and state-machine specs.
-- **Templates**: see [`.ai/templates/_index.md`](.ai/templates/_index.md) for system/tech/plan document templates.
+All work is tracked as issues in `soliscode/soliscode-market` (project `82409862`). Issue IID = task number = tag `T-####`. A task's status is its state plus a `workflow::planned`, `workflow::in-progress` or `workflow::blocked` label. Load the `gitlab-task` skill for the procedure. The rules:
 
-## Documentation Structure
+- **One branch per task.** Run `git checkout -b T-####-<slug>` off `master` before the first edit, and swap the label to in-progress.
+- Progress notes go as issue comments. Decisions that are the user's go to the user.
+- **Finish:** tick every acceptance box, get a green `scripts/release/system-suite.sh` on the committed branch, squash-merge with `Closes #N`, push, close the issue, then reconcile the blocked issues.
+- **Releases** happen only when the user runs `/release`. Merging a task doesn't make one. Releases are local: never pass `--push` to `release.sh`, and don't push tags.
 
-```
-docs/
-  system-design/
-    system/          — language-agnostic architecture, domain model, API contracts, decisions
-    components/      — per-component responsibilities and domain models
-    features/        — per-feature requirements and design
-  tech-design/       — Java implementation design
-    reference/       — cross-cutting conventions, build commands, tech stack, framework patterns
-    modules/         — per-Maven-module Java design (generated by /tech-design)
-    features/        — per-feature Java implementation design (generated by /tech-design)
-  archive/         — original design/ files preserved for reference
-```
+### Ship the whole acceptance list
 
-Key files:
+When the user says to execute a filed task, the deliverable is every acceptance checkbox in its body.
 
-| File | Purpose |
-|------|---------|
-| [`docs/system-design/system/constitution.md`](docs/system-design/system/constitution.md) | Goals, scope, NFRs, layer isolation laws, anti-patterns, success criteria — read this first |
-| [`docs/system-design/system/architecture.md`](docs/system-design/system/architecture.md) | Layer diagram, topologies, data flows, threading model, config schema |
-| [`docs/system-design/system/domain-model.md`](docs/system-design/system/domain-model.md) | Core domain concepts, message types, order states, order types, TimeInForce |
-| [`docs/system-design/system/api-contracts.md`](docs/system-design/system/api-contracts.md) | Wire format field tables (language-agnostic), FIX protocol messages, TextCodec |
-| [`docs/system-design/system/decisions/`](docs/system-design/system/decisions/) | ADRs 001–011 — one file per architectural decision |
-| [`docs/tech-design/reference/java-conventions.md`](docs/tech-design/reference/java-conventions.md) | Java class names by module, data structure choices, SBE field values |
-| [`docs/tech-design/reference/build-and-test.md`](docs/tech-design/reference/build-and-test.md) | Maven commands, module graph, SBE codegen, config YAML examples |
-| [`docs/tech-design/reference/dependency-management.md`](docs/tech-design/reference/dependency-management.md) | Full tech stack table and rationale |
-| [`docs/tech-design/reference/framework-patterns.md`](docs/tech-design/reference/framework-patterns.md) | Spring Boot patterns, SBE/JCTools/Agrona usage, Flyway schema, Micrometer setup |
-| [`docs/system-design/components/`](docs/system-design/components/) | Per-component overview and domain model files |
-| [`docs/system-design/features/`](docs/system-design/features/) | Features 001–029: requirements.md, design.md |
+- Don't split it into sub-scopes, file follow-up or carryover tasks for listed work, relabel listed work "out of scope", or close the task with a box unticked.
+- If the list looks too large for one session, say so **before starting**. Ask whether to split it into filed tasks, descope it, or attempt it all.
+- A regression the work exposes is part of the task. The task doesn't close until it's fixed.
 
-### Navigation Rules
+## Build and test
 
-- **Before writing any code**, read `docs/system-design/system/constitution.md` and `docs/system-design/system/architecture.md`
-- **Before designing or implementing a feature**, read `docs/system-design/system/constitution.md` and the relevant `docs/system-design/features/NNN/` folder
-- **Java implementation details** (class names, libraries, Spring annotations) are in `docs/tech-design/` — not in `docs/system-design/system/`
-- **After completing any task**, close its GitLab issue (tick every acceptance checkbox in the description first — see "Task Tracking")
-
-## Task Tracking
-
-All work is tracked as **GitLab issues** in [`soliscode/soliscode-market`](https://gitlab.com/soliscode/soliscode-market) (project ID `82409862`, group `soliscode`). The [issue board](https://gitlab.com/soliscode/soliscode-market/-/boards) is the single source of truth for what needs to be done, what is in flight, and what is blocked. Use the GitLab MCP tools (`list_issues`, `get_issue`, `create_issue`, `update_issue`, `create_issue_link`, …) to read and edit tasks.
-
-**Task identity**: issue IID = task number; the task tag is `T-<IID zero-padded to 4>` (issue `#141` ↔ `T-0141`). Tasks T-0001…T-0140 were migrated from the legacy `BOARD.md` files on 2026-06-05 with IIDs preserved (`#20`/`#30` never existed); each migrated issue keeps its original front-matter in a fenced metadata block. The pre-migration files are archived under `docs/archive/`.
-
-### Structure
-
-A task's status is its issue state plus a `workflow::` label:
-
-| Column | Representation |
-|--------|----------------|
-| Planned | open + `workflow::planned` |
-| In Progress | open + `workflow::in-progress` |
-| Blocked | open + `workflow::blocked` + a `**Blocked by:** #N` line at the top of the description + a *relates to* link to each blocker |
-| Done | closed (no `workflow::` label); acceptance checkboxes all ticked |
-
-The board has label lists for the three open columns plus the built-in Closed list. Moving a card between lists swaps the `workflow::` label automatically.
-
-> Free-tier note: native "blocks / is blocked by" links are a GitLab Premium feature. The blocked convention here is the label + *relates to* link + `**Blocked by:**` description line — all three together, never one without the others.
-
-**Metadata** (group-level labels):
-- `feature::F-###` — the feature the task belongs to (maps to `docs/system-design/features/NNN-*/`)
-- `component:C-XXX` — one per affected component (C-MATCH, C-SESSION, C-RFQ, …)
-- plain topical labels (`performance`, `design`, `artio`, …) — curated; rarely-used tags live only in the issue text
-
-**Acceptance criteria** are a markdown task list (`- [ ]`) in the issue description; GitLab tracks completion natively.
-
-### How to work a task
-
-1. **Starting work** — create a git branch for the task (see "Git branching per task" below); swap the issue's label from `workflow::planned` to `workflow::in-progress`.
-2. **Finishing work** — tick every acceptance-criteria checkbox in the issue description (`- [x]`), remove the `workflow::` label, and close the issue (via `Closes #N` in the merge commit or `update_issue` with `state_event: close`).
-3. **Dependency reconciliation** — after closing an issue, list open `workflow::blocked` issues; for any whose `**Blocked by:**` references are now all closed, swap the label to `workflow::planned` and annotate the description line (e.g. `**Blocked by:** #91 — cleared 2026-06-05`).
-4. **Progress notes** — session-level checkpoints, closure rationale, and reconcile summaries go as **comments on the issue** (`create_issue_note`), not in repo files. The issue activity stream replaces the old BOARD-CHANGELOG.
-
-### Git branching per task
-
-**Every top-level task gets its own git branch.** The branch name MUST start with the task tag (e.g. `T-0120`); a short kebab-case slug describing the task follows. Examples:
-
-- `T-0120-artio-aeron-infrastructure`
-- `T-0121-marketdata-artio-migration`
-- `T-0035-security-status-broadcast`
-
-**When to branch.** At task-start time (step 1 of "How to work a task" above), before any code or design edits. The very first action when picking up a task is `git checkout -b T-####-<slug>` off the current main branch tip (the label swap to `workflow::in-progress` happens in GitLab at the same moment).
-
-**Scope of the branch.** All repo work for the task — code changes, design docs, related annotations — lives on the task branch. Any out-of-band fix discovered during execution that the task body covers stays on the task branch too (per the no-decomposition rule). Issue-side bookkeeping (labels, checkboxes, comments) happens in GitLab as work proceeds.
-
-**Merging.** Land the branch back to main only after every acceptance checkbox in the issue is ticked. Use a regular merge or squash per the user's preference; either way the branch name preserves the T-#### tag in `git log --first-parent`, and a `Closes #N` in the merge/squash commit closes the issue on push to a connected remote (or close it via `update_issue`).
-
-**Releasing (T-0263).** Right after a merge to `master` is pushed, make a release: `scripts/release/release.sh --caller-visible <file> --push`. It installs the merged build in the local Maven repository as `0.1.N` (downstream projects such as the simulator pin that version; `0.1-SNAPSHOT` is what every other build installs), records it in `RELEASES.md` and tags it `v0.1.N`. The file holds the release's "Caller-visible changes": anything a caller of the venue sees differently (start-up behaviour, refusals, configuration keys, defaults, file names), or "None.". The script refuses to run off `master`, with local changes, or without a green full suite on record for the tree (the squash merge's tree is the task branch's, so the branch's run counts). See `docs/tech-design/reference/build-and-test.md`, "Releases".
-
-**Sub-tasks / handoff branches.** Sub-tasks created mid-execution to track session-level progress (the harness `TaskCreate` items) live entirely on the parent task's branch; they don't get their own branches. The "one branch per top-level task" rule applies only to filed GitLab issues.
-
-**Design-only tasks.** Tasks that only edit docs (e.g. T-0119) still get their own branch — same rule. Branch name still starts with the task tag.
-
-**Don't reuse a branch across tasks.** Once a task closes and its branch is merged, that branch is done. The next task starts a fresh branch off the new main tip.
-
-### How to create a task
-
-1. `create_issue` with the title, a description containing the task body and its `- [ ]` acceptance-criteria list, and labels (`workflow::planned` or `workflow::blocked`, plus `feature::`/`component:`/topical labels). GitLab assigns the next IID automatically — no ID counter to maintain.
-2. The returned IID defines the task tag: prefix the title with it (`T-0142: <title>`) via `update_issue` so titles, branch names, and search stay consistent.
-3. If the task has a blocker: apply `workflow::blocked`, add the `**Blocked by:** #N` line at the top of the description, **and** `create_issue_link` (`relates_to`) to each blocker — all three, never a subset.
-
-### Locating tasks
-
-`get_issue` by IID (the T-number), `list_issues` filtered by `labels`/`state`/`search`, or the board UI. Title and description edits go through `update_issue`; when ticking acceptance checkboxes, edit only the `[ ]` → `[x]` characters and leave the rest of the description byte-identical.
-
-### No unilateral decomposition — ship the full acceptance list
-
-When the user instructs you to execute a filed task ("proceed with T-####", "do T-####", "finish T-####"), you ship **every** acceptance-criterion checkbox in that task's body. The pass/fail bar for the work is the task body the user already approved — not a subset you renarrow on the fly.
-
-**Forbidden mid-execution moves**:
-- Splitting a filed task into "sub-scope A / B / C" and shipping only A.
-- Filing a "follow-up" task for work the original task already enumerated.
-- Filing a "carryover" task that defers any acceptance criterion the original task listed.
-- Labeling deferred work as "out of scope" when the original task body listed it as in scope.
-- Declaring closure (closing the issue) while any acceptance checkbox is unticked.
-
-**Required posture**:
-- If the filed acceptance list is too large for one session, **say so before starting**. State which criteria will not fit, ask the user whether to (a) split into separate filed tasks before execution, (b) descope acceptance criteria from the original task, or (c) attempt the full scope anyway. Do not start until the user picks.
-- If a regression surfaces during execution (T-0110 → T-0112 pattern: the work exposes a pre-existing bug), the original task does not close until the regression is fixed. The fix is not a new task; it's part of the in-flight one.
-
-This rule overrides the natural impulse to ship a coherent slice and label the remainder. The user has consistently and explicitly stated: "don't stop before you are finished" and "no leaving work behind." Mechanically: an open `workflow::in-progress` issue with mixed-state acceptance (some `[x]`, some `[ ]`) is the failure footprint to avoid — either every box is ticked and the issue closes, or every box is empty and the task is unstarted.
-
-## Build & Run Commands
-
-All commands run from the repository root:
+All commands run from the repository root.
 
 ```bash
-mvn compile
-mvn package                          # creates target/market-0.1-SNAPSHOT.jar
-mvn exec:java -Dexec.mainClass="com.soliscode.MarketApplication"
-mvn clean
-mvn test
-mvn test -Dtest=ClassName            # single test class
-mvn test -Dtest=ClassName#methodName # single test method
-
-# System tests (install reactor first: mvn -DskipTests -Djacoco.check.skip=true install)
-mvn -pl market-system-tests test -Dskip.system.tests=false -Djacoco.skip=true       # fast iteration (~12 min, no coverage agent)
-mvn -pl market-system-tests test -Dskip.system.tests=false -Djacoco.check.skip=true # full pre-merge run (coverage on)
+mvn -pl <module> test -Djacoco.check.skip=true            # one module's unit tests
+mvn -pl <module> test -Dtest=ClassName#method             # one test
+mvn -DskipTests -Dskip.system.tests=true -Djacoco.check.skip=true install   # gated install: compile + static analysis + javadoc, all modules
+mvn -pl market-system-tests test -Dskip.system.tests=false -Djacoco.skip=true -Dtest=SomeSystemTest   # targeted system tests
+scripts/release/system-suite.sh                           # the full system suite, recorded for the tree
+java -jar market-app/target/market-app-0.1-SNAPSHOT-boot.jar   # run the venue (main class com.soliscode.market.app.MarketApplication)
 ```
 
-## Test-Execution Policy — run tests judiciously
+- **`-DskipTests` alone does not skip the system suite.** The root POM sets `skip.system.tests=false`, and `install` also runs the CVE scan (`dependency-check`). Pass `-Dskip.system.tests=true` for a jars-only install. Add `-Ddependency-check.skip=true` only when dependencies are unchanged.
+- **System tests run against the installed jars.** Re-run the gated install after code edits, before running system tests.
+- **Never `mvn install` from a git worktree.** Worktrees share `~/.m2`, and the install would swap the snapshot jars another branch's suite is using. In a worktree, use `mvn -pl <m> -am test`.
+- **Register new system tests.** A new `*SystemTest` or `*SmokeTest` must be added to a `ForkGroup*` suite (`ForkGroupMembershipTest` fails the build otherwise). A new long-running test goes in `market-soak-tests` as a `*SoakIT`.
+- **Commit before running `system-suite.sh`.** It records a green result only for a clean, committed tree, and `release.sh` requires that record.
 
-Test time is the binding constraint on iteration speed. The bar for any change is **one pass through each tier, not repetition**:
+### Test policy: one pass per tier
 
-| Tier | When | Command | Budget |
-|------|------|---------|--------|
-| 1 | while editing | `mvn -pl <touched-module> test -Djacoco.check.skip=true` | ~30 s |
-| 2a | task close | full gated install (`mvn -DskipTests -Djacoco.check.skip=true install`) | ~3 min |
-| 2b | task close | targeted system classes for the touched area (`-Dtest=...`) | ~1 min |
-| 2c | task close | **one** full suite run, through `scripts/release/system-suite.sh` (runs `mvn -pl market-system-tests test -Dskip.system.tests=false -Djacoco.skip=true` and records a green result for the tree, which the release step requires; T-0263) | ~5 min |
-| 3 | weekly, and before a public release | soak tests (`market-soak-tests`), through `scripts/release/soak-suite.sh` against a **release**; recorded per release, required by `release.sh --public` (T-0272) | hours |
+| Tier | When | What | Budget |
+|------|------|------|--------|
+| 1 | while editing | the touched modules' unit tests, all of them (not a `-Dtest` subset) | ~30 s |
+| 2a | task close | gated install (above) | ~3 min |
+| 2b | task close | targeted system test classes for the touched area | ~1 min |
+| 2c | task close | **one** full suite through `system-suite.sh` | ~5–15 min |
+| 3 | weekly, and before a public release | soak tests against a release: `scripts/release/soak-suite.sh` | hours |
 
-**Forbidden as routine** (each has burned hours historically):
-- Full-reactor `mvn test` — the gated install already covers compile + static analysis everywhere; unit tests run per touched module.
-- Repeating the full suite to "confirm" a flake or attribute a nondeterministic failure. Flakes are attributed **by signature**, not by rerun: a suite run is green iff `Failures: 0, Errors: 0`; rerun-recovered flakes matching documented families (T-0157 shared-bundle wedge — class-wide ER-timeout clusters on topology-a/-c, rerun-recovered; T-0123 per-logon window — single TopologyBMultiProcess rerun-recovered flake) are noted on those issues and do not block. A **novel** failure signature gets filed with forensics (`/tmp/tbmp-fail-*`, suite log), not re-run.
-- Multi-run soak gauntlets — only when a task's acceptance criteria explicitly demand soak, run as one unattended batch with interpretation rules agreed in advance.
-- Tier 3 as a routine check, or re-running a soak to confirm a result. A soak test is unattended, against a release, with its pass rule fixed in its code; a failure is filed with its evidence directory (`market-soak-tests/target/soak/…`). A new long-running test goes in `market-soak-tests` as a `*SoakIT` (`SoakMembershipTest` enforces it); see `docs/tech-design/reference/build-and-test.md`, "Soak tests".
+Not routine:
+- A full-reactor `mvn test`.
+- Re-running the suite to confirm or attribute a flake. A run is green iff `Failures: 0, Errors: 0`.
+  - A rerun-recovered flake that matches a documented family is noted on its issue and doesn't block: the T-0157 shared-bundle wedge, and the T-0123 per-logon window.
+  - A **novel** failure signature is filed with its forensics (suite log, `/tmp/tbmp-fail-*`), not re-run.
+- Soak runs outside tier 3, or repeated to confirm a result.
 
-## Static-Analysis Gates — Definition of Done
+## Static-analysis gates
 
-Checkstyle, NullAway, and ErrorProne are **gates, not advisories**. Treat their failures the same as compile errors.
+Checkstyle, ErrorProne and NullAway failures are build failures. Before calling Java work done:
+1. Run `mvn -pl <modules> -am validate compile`, or the gated install.
+2. Confirm zero new violations and zero new warnings. Passing unit tests is not a substitute.
 
-**Before marking any Java task complete:**
+Don't use these without the user's approval **in the current session** (approval on another task doesn't carry over):
+- `-Dcheckstyle.skip=true`
+- `-Derrorprone.severity=WARN`
+- `-Dmaven.test.skip=true` (it skips test compilation; `-DskipTests` is fine)
+- a per-file `<SuppressionSingleFilter>`
+- `@SuppressWarnings("NullAway")` or `@SuppressWarnings("checkstyle:…")` on production code
 
-1. Run `mvn -pl <touched-modules> -am validate compile` (use `-am` so upstream modules also validate). For changes that span enough modules that listing them is awkward, run from the root: `mvn -Djacoco.check.skip=true -DskipTests install`.
-2. Confirm **zero** new violations and **zero** new warnings. "The unit tests pass" is not a substitute — most violations are caught before tests even run.
-3. Pre-existing violations in code you did not touch are **never** an excuse to skip a gate. See the handling rules below.
+If a gate fires on code you didn't touch:
+1. Stop and tell the user which gate, which file and how many findings.
+2. Offer three options: (a) fix it in line, (b) file a cleanup task (the default), or (c) a narrow suppression paired with a filed issue to remove it.
 
-**Flags that are never acceptable** without explicit user approval *in the current session*:
+How to read and fix findings: `docs/tech-design/reference/static-analysis.md`.
 
-| Flag | Why it's prohibited |
-|------|---------------------|
-| `-Dcheckstyle.skip=true` | Silently locks in style debt; subsequent tasks inherit the same shortcut. |
-| `-Derrorprone.severity=WARN` | Demotes NullAway findings from gating errors to silent warnings. |
-| `-Dmaven.test.skip=true` | Skips test **compilation**, masking real type errors. (`-DskipTests` only skips execution and is fine.) |
-| `<SuppressionSingleFilter>` for a specific source file | Per-file checkstyle exemptions accrete forever; reach for them last. |
-| `@SuppressWarnings("NullAway"|"checkstyle:...")` on production code | Same; OK on tests only when the rule genuinely doesn't apply (e.g. `@TempDir` initialization). |
+## Design constraints
 
-Prior approval on a different task **does not transfer**. If a gate fires on code you did not touch:
+- **Layer isolation.** `market-session`, `-matching`, `-rfq` and `-marketdata` depend only on `market-api` at compile scope, never on transport, codec or refdata implementations. All injection happens in `market-app`. `market-sequencer` may also use `market-transport`, since it wraps Chronicle Queue (ADR 010). The authoritative graph is in `build-and-test.md` §2.
+- **Spring stays in the composition modules:** `market-app` (all DI wiring), `market-admin` (its REST/JMX surface only), and the standalone apps `market-orchestrator` and `market-event-feed`. Every other module has zero Spring imports.
+- **The hot path doesn't allocate.** The path from inbound queue through matching to outbound must not allocate per order. Use pools and pre-allocated buffers.
+- **Single-threaded per instrument.** Each instrument's `OrderBook` and `StopList` belong to one `InstrumentProcessor`, so no locking is needed.
+- **`MatchingCommand` stays small.** It carries only matching-critical fields plus audit enrichment (SBE schema in `market-transport`). Session context stays in `OrderContextStore`.
+- **Kafka stays in `market-event-feed`.** The `ban-kafka-clients` enforcer rule keeps it out of every venue module.
 
-1. Stop and tell the user. State which gate, which file, how many violations.
-2. Offer three options: (a) fix in-line, (b) file a focused cleanup task (GitLab issue), (c) accept a narrow time-boxed suppression.
-3. Default recommendation is (b). If (c) is chosen, the suppression **must** be paired with a filed GitLab issue whose acceptance criteria include removing it — no bare suppressions.
-
-`errorprone.warnings.only=true` in the root POM exists for *staged tightening per module* as each module reaches zero findings; it is not a license to ship code that fails the gate.
-
-## Java Tooling (jdtls-lsp plugin)
-
-Install the first-party `jdtls-lsp` plugin for semantic Java operations. The plugin requires the `jdtls` binary on `$PATH` (homebrew `jdtls` works):
-
-```
-/plugin install jdtls-lsp@claude-plugins-official
-```
-
-The plugin exposes a single `LSP` tool with an `operation` parameter. Calls are **position-based** (`filePath` + 1-based `line` + 1-based `character`), except `workspaceSymbol` which takes a query string.
-
-**Prefer the `LSP` tool over `Grep` for any semantic question about Java code** — types, callers, implementations, call graphs. Reserve `Grep` for textual searches (string literals, comments, non-Java files).
-
-Operations and when to use each:
-
-| Operation | Use when |
-|-----------|----------|
-| `workspaceSymbol` | Finding a class/method by name across the workspace. Replaces `Grep` for "where is `FooBar` defined". |
-| `goToDefinition` | At a known call site, jump to the declaration. |
-| `findReferences` | **Mandatory before renaming or removing** any public/package-private symbol. Lists every caller. |
-| `hover` | Inspect a symbol's resolved type, Javadoc, or method signature. |
-| `documentSymbol` | List all top-level symbols in a single file (skim structure without reading the whole file). |
-| `goToImplementation` | Find implementations of an interface or abstract method. |
-| `prepareCallHierarchy` / `incomingCalls` / `outgoingCalls` | Trace the call graph in either direction. |
-
-**Gaps the plugin does not cover** (the old MCP server had these; the plugin doesn't):
-
-- **No diagnostics operation.** Fall back to `mvn -pl <module> compile -P '!error-prone' -q` for compile-error feedback after editing, or rely on the IDE's inline diagnostics.
-- **No rename operation.** Use `findReferences` to enumerate call sites, then `Edit` (or `Edit` with `replace_all`) carefully file by file.
-
-Historical note — do **not** re-introduce the old `mcp-language-server`-based MCP setup. That wrapper mismanaged the LSP lifecycle and corrupted its workspace cache on every start. [.mcp.json](.mcp.json) has been cleared.
-
-## Module Structure
-
-The project is a multi-module Maven build (see [`docs/tech-design/reference/build-and-test.md`](docs/tech-design/reference/build-and-test.md) §2 for the authoritative dependency graph). Each module enforces compile-time layer isolation:
+## Modules
 
 | Module | Responsibility |
 |--------|----------------|
-| `market-api` | Shared domain types and interfaces — the dependency root; only a closed, documented set of sanctioned concrete utilities |
-| `market-refdata` | In-memory reference-data implementations of the api service interfaces (membership, instruments, instrument groups, system config, effective-config resolution); wired by `market-app`, used by business modules at test scope only |
-| `market-transport` | `Transport` and `Codec` implementations (`InProcessTransport`, `SbeCodec`, `TextCodec`) |
-| `market-session` | FIX session layer — Artio wiring, FIX↔Command translation, `OrderContextStore`, pre-trade checks |
-| `market-sequencer` | Assigns monotonic sequence numbers; sole writer of durable command log; one instance per matching shard |
-| `market-matching` | Order lifecycle, CLOB engine, matching thread pool, stop list, persistence |
-| `market-rfq` | RFQ lifecycle engine — quote collection, selection, anonymization, execution; pluggable strategies |
-| `market-marketdata` | Depth-of-book broadcast (FIX/SBE feeds), MD event pump, HA relay |
-| `market-audit` | Off-critical-path async logging and trade records |
-| `market-eod` | End-of-day processing — settlement positions, file generation, daily volume reset |
-| `market-event-feed-core` | Market event feed core (ADR-037) — read-only Chronicle tailers over the venue logs, projections, checkpointing, `FeedSink` output; embedded by the Kafka output and the WebUI venue plugin. No Kafka/WebUI/Spring; `ban-kafka-clients` enforcer rule keeps Kafka out of every venue module |
-| `market-event-feed` | Market event feed's Kafka output (ADR-037, T-0197) — standalone Spring Boot process (orchestrator role `event-feed`) that runs `market-event-feed-core` over a venue's logs and publishes compacted state topics and retained event topics; the only module allowed `kafka-clients` (`kafka.ban.skip`) |
-| `market-admin` | Admin interface (FIX 4.4 admin sessions + REST API + JMX) — kill switch, halt, participant management, runtime config reload |
-| `market-app` | Spring Boot entry point; DI wiring; selects Transport + Codec by topology |
-| `market-orchestrator` | Production orchestration — coordinator, agent, venue state machine (ADR 026); standalone Spring Boot app |
-| `market-test-support` | Shared test infrastructure (FIX/MD test clients, topology test base classes) |
-| `market-system-tests` | End-to-end system tests over the FIX wire (excluded from default `mvn test`) |
-| `market-container-tests` | Container/orchestration-level tests |
-| `market-perf-tests` | JMH benchmarks + latency/throughput/allocation gates |
-| `market-soak-tests` | Soak tests (hours) against a released venue jar; weekly and before public releases (T-0272) |
+| `market-api` | Shared domain types and interfaces: the dependency root |
+| `market-refdata` | In-memory reference data (membership, instruments, groups, system config). Wired by `market-app`; business modules use it at test scope only. |
+| `market-transport` | `Transport` and `Codec` implementations (in-process, SBE, text, Aeron, Chronicle), plus the event journal |
+| `market-session` | FIX session layer: Artio, FIX↔command translation, `OrderContextStore`, pre-trade checks |
+| `market-sequencer` | Sequence numbers and the durable command log, one per matching shard |
+| `market-matching` | Order lifecycle, CLOB engine, matching threads, stop list, persistence |
+| `market-cluster` | Matching as an Aeron Cluster service (ADR 041). It holds every `io.aeron.cluster` import. |
+| `market-rfq` | RFQ lifecycle: quote collection, selection, anonymization, execution |
+| `market-marketdata` | Depth-of-book broadcast (FIX and SBE), the MD event pump, the HA relay |
+| `market-audit` | Off-critical-path logging and trade records |
+| `market-eod` | End of day: settlement positions, files, daily volume reset |
+| `market-event-feed-core` | Read-only Chronicle tailers, projections, checkpoints, `FeedSink` (ADR 037). No Kafka or Spring. |
+| `market-event-feed` | The event feed's Kafka output: a standalone Spring Boot process, and the only module allowed `kafka-clients` |
+| `market-admin` | Admin interface: FIX admin sessions, REST, JMX |
+| `market-app` | The Spring Boot entry point. All DI wiring and topology selection. |
+| `market-orchestrator` | Production orchestration: coordinator, agent, venue state machine (ADR 026) |
+| `market-test-support` | Shared test infrastructure: FIX and MD test clients, topology base classes |
+| `market-system-tests` | End-to-end tests over the FIX wire (skipped by default `mvn test`) |
+| `market-container-tests` | Container and orchestration tests (opt-in) |
+| `market-perf-tests` | JMH benchmarks and latency, throughput and allocation gates |
+| `market-soak-tests` | Soak tests against a released jar (T-0272) |
 | `market-coverage` | Jacoco aggregation |
 
-`market-session`, `market-matching`, `market-rfq`, and `market-marketdata` depend only on `market-api` at compile scope — never on Transport, Codec, or reference-data implementations. All injection happens in `market-app`. `market-sequencer` is the sole exception: it depends on both `market-api` and `market-transport` because it wraps Chronicle Queue directly (see [ADR 010](docs/system-design/system/decisions/010-sequencer.md)).
+## Conventions
 
-**Spring annotation confinement**: Spring annotations live only in the application/composition modules — `market-app` (all DI wiring), `market-admin` (operator-facing `@RestController`/JMX `@Managed*` surface only; its beans are wired by `market-app`), `market-orchestrator` (standalone Spring Boot app), and `market-event-feed` (standalone Spring Boot app, the event feed's Kafka output). All other modules — including `market-event-feed-core` — contain zero Spring imports.
-
-## Documentation Conventions
-
-- **No semicolons in Mermaid diagrams**: Mermaid interprets `;` as a statement terminator, which breaks diagram rendering. Use commas or rephrase instead. This applies to node text (`["..."]`), edge labels, and `Note over` text in `sequenceDiagram` blocks.
-
-## Critical Design Constraints
-
-- **Allocation-free hot path**: execution path (inbound queue → matching → outbound queue) must not allocate heap objects per order.
-- **Minimal matching payload**: `MatchingCommand` carries only matching-critical fields (~144 bytes SBE (~72 bytes matching-critical fields + ~72 bytes audit enrichment)); session context stays in `OrderContextStore`.
-- **Single-threaded per instrument**: each instrument's `OrderBook` and `StopList` are owned by one `InstrumentProcessor`; no locking needed.
-- **Layer isolation**: business-logic modules (`market-session`, `market-matching`, `market-rfq`, `market-marketdata`, `market-audit`, `market-eod`, `market-transport`, `market-refdata`, `market-api`) must remain Spring-free. Spring annotations are confined to `market-app` (DI wiring), `market-admin`'s operator-facing REST/JMX surface, and the standalone `market-orchestrator` and `market-event-feed` apps.
-
-## Java Coding Standards
-
-- **Checkstyle**: Enforced via `config/checkstyle/checkstyle.xml`. Key rules include final parameters, final fields, and no public static fields.
-- **Code formatting**: Follows Google Java Style Guide with Eclipse formatter settings in `.settings/org.eclipse.jdt.core.prefs`.
-- **Unit tests**: All public methods must have unit tests in `market-matching-test` module.
-- **Integration tests**: End-to-end tests in `market-integration-test` module validate system behavior under realistic conditions.
+- **Java style:** checkstyle (`config/checkstyle/checkstyle.xml`) enforces it. That means final parameters and fields, no public static fields, import order, and lines up to 120 characters. Naming follows `docs/tech-design/reference/java-conventions.md`.
+- **Tests:** unit tests live in each module's `src/test/java`, tagged `@Tag("unit")` or `@Tag("integration")`. New public behaviour gets a unit test in its own module.
+- **Java navigation:** use the `LSP` tool (jdtls-lsp plugin) for semantic questions: definitions, references, implementations, call hierarchy. Run `findReferences` before renaming or removing a non-private symbol. It has no diagnostics or rename operations: compile with `mvn -pl <m> compile -q` and edit the call sites it lists.
+- **Mermaid:** no semicolons in diagrams (node text, edge labels, `Note over`). Mermaid treats `;` as a statement end.
+- **Commits:**
+  - Stage explicitly. Don't use `git commit -a` or a bare `git stash`.
+  - Never commit `.idea/dictionaries/project.xml`, or the Eclipse `.classpath`, `.factorypath` and `.settings/` changes the Java language server writes.
+- **Parallel subagents in the shared tree don't run git.** They share one HEAD, so the parent owns git, or the agents use worktree isolation.

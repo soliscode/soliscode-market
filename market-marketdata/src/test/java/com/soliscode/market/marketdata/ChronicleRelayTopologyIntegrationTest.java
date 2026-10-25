@@ -55,7 +55,7 @@ import static org.mockito.Mockito.when;
 ///         → captured 35=W / 35=X wire output
 ///
 /// Replaces the F-026-substrate-based IT that this same path used to
-/// drive. The handoff (`.ai/handoffs/T-0110-relay-channel-plugin-spi.md`
+/// drive. The handoff (`docs/archive/ai-tooling/handoffs/T-0110-relay-channel-plugin-spi.md`
 /// §11) calls for asserting wire-parity on the standby's QFJ output —
 /// snapshot then incremental, in order, with monotonic RptSeq.
 @Tag("integration")

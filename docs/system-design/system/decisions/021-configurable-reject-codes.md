@@ -42,7 +42,7 @@ Most venues fall into a small number of incumbent-style buckets. Requiring opera
 
 ### Defaults match F-035 design
 
-[Feature 035](../../features/035-auction-tifs-and-order-types/_index.md) settled on FIX-spec-correct codes during the T1 design-review sweep: `OrdRejReason=11` for coherence and price-presence violations; `OrdRejReason=4` for phase-acceptance and freeze-window violations. The `fix-spec` preset is exactly that mapping. Two minor drifts between the F-035 design and the current code (one site emits literal `8` for unsupported TIF; phase-rejection paths default to code `0` because they go through the no-code `rejectOrder(reason)` callback) are corrected as a side-effect of wiring the mapper through in Phase 2 — see [BOARD T-0054](../../../../BOARD.md).
+[Feature 035](../../features/035-auction-tifs-and-order-types/_index.md) settled on FIX-spec-correct codes during the T1 design-review sweep: `OrdRejReason=11` for coherence and price-presence violations; `OrdRejReason=4` for phase-acceptance and freeze-window violations. The `fix-spec` preset is exactly that mapping. Two minor drifts between the F-035 design and the current code (one site emits literal `8` for unsupported TIF; phase-rejection paths default to code `0` because they go through the no-code `rejectOrder(reason)` callback) are corrected as a side-effect of wiring the mapper through in Phase 2 — see [BOARD T-0054](https://gitlab.com/soliscode/soliscode-market/-/issues/54).
 
 ### Operationally low-risk
 
@@ -111,7 +111,7 @@ public interface RejectCodeMapper {
 }
 ```
 
-### Phasing (per [BOARD T-0054](../../../../BOARD.md))
+### Phasing (per [BOARD T-0054](https://gitlab.com/soliscode/soliscode-market/-/issues/54))
 
 - **Phase 1 (this ADR).** Define the enum, the interface, the `fix-spec` preset, and unit tests verifying every cause maps to the documented default. No call-site changes; the mapper exists but is unused.
 - **Phase 2.** Wire the mapper through `FIXTranslator` (and `SessionHandler` for the no-code reject path). Each hardcoded numeric site is replaced with a `RejectCause` lookup. Drifts between current code and F-035 design (the literal `8`, the `99` for unsupported Side, the missing `4` for phase rejections) are corrected by this wiring. Existing tests that assert specific codes are reviewed and updated to match the F-035-correct defaults.
@@ -128,5 +128,5 @@ public interface RejectCodeMapper {
 
 - [Feature 035 — Auction TIFs and Order Types](../../features/035-auction-tifs-and-order-types/_index.md) — the feature whose `OrdRejReason` audit catalysed this ADR; the `fix-spec` preset codifies F-035's design choices.
 - [Feature 034 — Feature Catalog](../../features/034-feature-catalog/_index.md) — the catalog gate emits unsupported-feature rejections; the mapper covers `UNSUPPORTED_*` causes.
-- [BOARD T-0054](../../../../BOARD.md) — implementation task tracking this ADR across three phases.
+- [BOARD T-0054](https://gitlab.com/soliscode/soliscode-market/-/issues/54) — implementation task tracking this ADR across three phases.
 - [`docs/tech-design/reference/reject-code-mapping.md`](../../../tech-design/reference/reject-code-mapping.md) — Java-level tech design.

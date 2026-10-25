@@ -1,6 +1,6 @@
 # Reject-Code Mapping (Java Tech Design)
 
-Companion to [ADR 021 — Configurable Per-Venue OrdRejReason Mapping](../../system-design/system/decisions/021-configurable-reject-codes.md). Implementation lives across `market-api` (the cause enum) and `market-session` (the mapper interface + the `fix-spec` default impl). Wired into `FIXTranslator` and `SessionHandler` in Phase 2 per [BOARD T-0054](../../../BOARD.md).
+Companion to [ADR 021 — Configurable Per-Venue OrdRejReason Mapping](../../system-design/system/decisions/021-configurable-reject-codes.md). Implementation lives across `market-api` (the cause enum) and `market-session` (the mapper interface + the `fix-spec` default impl). Wired into `FIXTranslator` and `SessionHandler` in Phase 2 per [BOARD T-0054](https://gitlab.com/soliscode/soliscode-market/-/issues/54).
 
 ## Class layout
 

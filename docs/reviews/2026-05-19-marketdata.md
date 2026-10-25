@@ -1,6 +1,6 @@
 # Design Review: Market Data — 2026-05-19
 
-> Reviewer: .ai/agents/system-review/market-data-validator.md
+> Reviewer: docs/archive/ai-tooling/agents/system-review/market-data-validator.md
 > Focus: F-038 cut-over (`docs/system-design/features/038-fix-market-data-plugins/cutover.md` + design.md §7)
 
 ## Market Data Validator — F-038 Cut-Over Review

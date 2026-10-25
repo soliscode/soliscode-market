@@ -185,7 +185,7 @@ The allocator is constructor-injected (or setter-injected) into `MarketAcceptor`
 
 ## Implementation phasing
 
-This ADR is delivered under [BOARD T-0057](../../../../BOARD.md). The implementation is small enough to land as one chunk:
+This ADR is delivered under [BOARD T-0057](https://gitlab.com/soliscode/soliscode-market/-/issues/57). The implementation is small enough to land as one chunk:
 
 - **Chunk 1 — `OrderIdAllocator` + `SessionHandler` wiring + tests.** New `OrderIdAllocator` class. `SessionHandler.Builder` gains the optional setter; `nextOrderId()` delegates when wired. Spring `@Bean` in `SessionConfiguration`. `MarketAcceptor` threads the allocator into the builder. Unit tests for the allocator (open/allocate/close, restart resumption, forward-buffer extension, fdatasync, corrupt-tail). Topology A continues to work via the existing per-handler counter fallback.
 - **Chunk 2 — system-test strengthening.** Re-strengthen `TopologyCStagedAuctionRecoverySystemTest.should_drainStagedMoc_atPreCloseTransition_afterRecovery`. Add the new collision-prevention edge-case system test (submit N → restart → submit M → assert no orderId collisions). Topology B equivalent.
@@ -199,5 +199,5 @@ The scope reduction (no encoding change, no documentation-wide bit-layout edits,
 - [ADR 005 — Persistence and Recovery](005-persistence-recovery.md) — establishes the pattern of small fsync-backed watermark files alongside the command log; the orderId watermark is one more such file.
 - [ADR 008 — Session Layer Design](008-session-layer-design.md) — establishes the `OrderContextStore`-keyed-by-`orderId` design; this ADR keeps the design and only changes how `orderId`'s lower 48 bits are sourced.
 - [ADR 020 — Ownership Identity Across Restart](020-ownership-identity-across-restart.md) — the paired ADR for ownership semantics across restart; ADR 022 ensures the orderId itself is unambiguous so ADR 020's fast path is correct.
-- [BOARD T-0057](../../../../BOARD.md) — implementation task tracking this ADR.
-- [BOARD T-0056](../../../../BOARD.md) — the prior task whose strengthened system test exposed the cross-process orderId collision; ADR 022 enables that strengthening.
+- [BOARD T-0057](https://gitlab.com/soliscode/soliscode-market/-/issues/57) — implementation task tracking this ADR.
+- [BOARD T-0056](https://gitlab.com/soliscode/soliscode-market/-/issues/56) — the prior task whose strengthened system test exposed the cross-process orderId collision; ADR 022 enables that strengthening.

@@ -71,7 +71,7 @@ The `ParticipantIdAllocator` file is an append-only `<senderCompID>\t<participan
 
 ## Implementation
 
-This ADR is delivered under [BOARD T-0062](../../../../BOARD.md). Implementation is divided into four chunks, each landed and verified:
+This ADR is delivered under [BOARD T-0062](https://gitlab.com/soliscode/soliscode-market/-/issues/62). Implementation is divided into four chunks, each landed and verified:
 
 - **Chunk 1 — SBE schema + interface.** SBE schema bumped to `version=2` with the `participantId` field at offset 160. `MatchingCommand` interface gains the accessor; `FlyweightMatchingCommand` and `MutableMatchingCommand` implement it. `MutableMatchingCommand` also implements the new market-api `ParticipantIdWriter` interface. SBE codec round-trip test extended.
 - **Chunk 2 — `ParticipantIdAllocator` + plumbing.** New allocator class in `market-session`. Spring `@Bean` gated on `market.persistence.enabled`. `MarketAcceptor.setParticipantIdAllocator(...)`; resolved at `onLogon` and threaded into `SessionHandler.Builder.participantId(...)`. `SessionHandler.stampParticipantId(...)` stamps the field on every outbound command. `CancelOnDisconnectHandler.setParticipantIdAllocator(...)` stamps on the CoD-fired CancelAll.
@@ -83,4 +83,4 @@ This ADR is delivered under [BOARD T-0062](../../../../BOARD.md). Implementation
 - [ADR 022 — orderId Uniqueness Across Process Restart](022-orderid-uniqueness-across-restart.md) — the prior ADR that documented this gap as a known limitation; ADR 023 closes it.
 - [ADR 020 — Ownership Identity Across Restart](020-ownership-identity-across-restart.md) — established that participant identity is `senderCompID`; this ADR brings that principle through to the matching-layer index.
 - [ADR 005 — Persistence and Recovery](005-persistence-recovery.md) — the persistence model the new allocator's append-only log adheres to (snapshot + log replay; clean-restart upgrade for breaking schema bumps).
-- [BOARD T-0062](../../../../BOARD.md) — implementation task tracking this ADR.
+- [BOARD T-0062](https://gitlab.com/soliscode/soliscode-market/-/issues/62) — implementation task tracking this ADR.

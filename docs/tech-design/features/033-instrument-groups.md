@@ -577,7 +577,7 @@ Rollback strategy per phase:
 | [F-011 RFQ Engine](../../system-design/features/011-rfq-engine/_index.md) | Extends | RFQ engine consumes group-tier overrides via the resolver; consumer wiring change in `RfqWindowStrategy` and `RfqEngine`. |
 | [F-016 Market Phases & Auctions](../../system-design/features/016-market-phases-auctions/_index.md) | Extends | TradingScheduler consumes group-tier schedule via the resolver. |
 | [F-018 Pre-Trade Risk Limits](../../system-design/features/018-pre-trade-risk-limits/README.md) | Co-evolves | F-018 owns the `RiskLimitsConfig` sub-schema; v1 ships with a placeholder. F-018 may extend without breaking the resolver contract. |
-| [T-0012 RFQ per-instrument quote-window override](../../../BOARD.md) | Unblocks | T-0012 was blocked on this feature; once landed, T-0012's `RfqWindowStrategy` change becomes a one-line resolver call. |
+| [T-0012 RFQ per-instrument quote-window override](https://gitlab.com/soliscode/soliscode-market/-/issues/12) | Unblocks | T-0012 was blocked on this feature; once landed, T-0012's `RfqWindowStrategy` change becomes a one-line resolver call. |
 | [ADR 015 Configuration Service](../../system-design/system/decisions/015-config-service.md) | Requires | Reuses the four established infrastructure primitives (ingress validation, sequencer/broadcast log propagation, overlay-on-baseline reads, listener dispatch on drain thread). |
 | [ADR 016 Instrument Groups](../../system-design/system/decisions/016-instrument-groups.md) | Owns | Cross-cutting decisions: 1:1 cardinality, single-source assignment via `Instrument.groupId`, closed group-able field set, cached resolver, auto-materialized DEFAULT, topology coverage by reuse. |
 

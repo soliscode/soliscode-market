@@ -562,7 +562,7 @@ where the user picked one over another. Sub-scope H's scope needs the
 revision called out in §6.3 — recommend amending `BOARD.md` T-0109 to
 reflect this before sub-scope C begins, so the closure path is clear.
 
-Optionally: run `/design-review F-038` against this document before
+Optionally: run a design review (the reviewers, now archived under `docs/archive/ai-tooling/agents/system-review/`) against this document before
 sub-scope C starts. The marketdata + fix + consistency reviewers are the
 most relevant; the runbook reviewer can be skipped (no operational rollout
 left to validate). The 2026-05-19 review history in
