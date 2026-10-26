@@ -355,6 +355,7 @@ public final class SessionJournalFollower implements AutoCloseable {
                 case SessionJournalRecords.SEQUENCE -> onSequence(buffer, body);
                 case SessionJournalRecords.PUT -> store.putReplica(OrderContextCodec.decode(buffer, body));
                 case SessionJournalRecords.REMOVE -> store.removeReplica(buffer.getLong(body));
+                case SessionJournalRecords.REPLACED -> store.replacedReplica(OrderContextCodec.decode(buffer, body));
                 case SessionJournalRecords.CL_ORD_ID -> store.clOrdIdReplica(buffer.getLong(body),
                         OrderContextCodec.getString(buffer, body + 8));
                 case SessionJournalRecords.ROUTED -> routing.reported(buffer.getLong(body));

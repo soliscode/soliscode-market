@@ -392,6 +392,58 @@ class OrderCancelReplaceSystemTest extends TopologyASystemTest {
         org.assertj.core.api.Assertions.assertThat(cancelled.getString(41)).isEqualTo(origId);
     }
 
+    /// T-0286 (the simulator's M-19): an order replaced to a larger quantity can be cancelled after
+    /// its fills pass the original quantity. Before, the session layer kept the original quantity:
+    /// its leaves reached 0 at a cumulative 100, and it refused the cancel itself as "Order already
+    /// terminal" while the order went on trading.
+    ///
+    /// NEW buy 100, fills of 40 and 40, replace to 180 (filled + 100), a fill of 30 (cumulative
+    /// 110, past the original 100), then cancel: the cancel is confirmed, with nothing left open.
+    @Test
+    void cancelAfterAReplaceRaisedTheQuantityAndFillsPassedTheOriginal() {
+        ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCLIENT2");
+        String origId = UUID.randomUUID().toString().substring(0, 8);
+        String replaceId = UUID.randomUUID().toString().substring(0, 8);
+        String cancelId = UUID.randomUUID().toString().substring(0, 8);
+
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
+                .clOrdId(origId).symbol("AAPL").side('1').orderType('2')
+                .quantity("100").price("100").build(), origId);
+        assertThat(artioOrderEntryClient.awaitExecReport(origId, TIMEOUT)).isNew();
+
+        sell(client2, "40");
+        sell(client2, "40");
+        artioOrderEntryClient.awaitReports(origId, 2, TIMEOUT);
+
+        artioOrderEntryClient.send(ArtioOrderCancelReplaceRequestBuilder.create()
+                .origClOrdId(origId).clOrdId(replaceId).symbol("AAPL").side('1').orderType('2')
+                .quantity(new BigDecimal("180")).price(new BigDecimal("100")).build(), replaceId);
+        FixView replaced = artioOrderEntryClient.awaitExecReportWithType(replaceId, '5', TIMEOUT);
+        assertThat(replaced).hasCumQty(new BigDecimal("80")).hasLeavesQty(new BigDecimal("100"));
+        org.assertj.core.api.Assertions.assertThat(new BigDecimal(replaced.getString(38)))
+                .as("the Replaced report's OrderQty").isEqualByComparingTo("180");
+
+        sell(client2, "30");
+        FixView fill = artioOrderEntryClient.awaitExecReportWithType(replaceId, 'F', TIMEOUT);
+        assertThat(fill).hasCumQty(new BigDecimal("110")).hasLeavesQty(new BigDecimal("70"));
+
+        artioOrderEntryClient.send(com.soliscode.market.test.fix.builder.ArtioOrderCancelRequestBuilder.create()
+                .origClOrdId(replaceId).clOrdId(cancelId).symbol("AAPL").side('1').build(), cancelId);
+        FixView cancelled = artioOrderEntryClient.awaitExecReport(cancelId, TIMEOUT);
+        org.assertj.core.api.Assertions.assertThat(cancelled.msgType())
+                .as("an execution report, not an OrderCancelReject").isEqualTo("8");
+        assertThat(cancelled).isCancelled().hasClOrdId(cancelId)
+                .hasCumQty(new BigDecimal("110")).hasLeavesQty(BigDecimal.ZERO);
+    }
+
+    private static void sell(final ArtioFixTestClient seller, final String quantity) {
+        String id = UUID.randomUUID().toString().substring(0, 8);
+        seller.send(ArtioNewOrderSingleBuilder.create()
+                .clOrdId(id).symbol("AAPL").side('2').orderType('2')
+                .quantity(quantity).price("100").build(), id);
+        seller.awaitExecReportWithType(id, 'F', TIMEOUT);
+    }
+
     /// T-0214: a cancel/replace for an order the venue does not know is rejected as a
     /// response to a cancel/replace request (434=2), "unknown order" (102=1), OrderID NONE.
     @Test

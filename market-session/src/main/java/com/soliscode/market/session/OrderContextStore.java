@@ -600,6 +600,25 @@ public final class OrderContextStore {
         updateClOrdIdDirect(orderId, clOrdId);
     }
 
+    /// T-0286 — Records that an order took a confirmed replace's terms (the context has already
+    /// taken them): in the context log, for a restart, and in the session journal, for the spare.
+    ///
+    /// @param ctx the order's context
+    public void replaced(final MutableOrderContext ctx) {
+        if (logWriter != null) {
+            logWriter.appendReplace(ctx);
+        }
+        journal.onReplaced(ctx);
+    }
+
+    /// T-0286: a spare gives its copy of an order the terms its active's confirmed replace gave
+    /// it, without recording them again.
+    ///
+    /// @param replica a context carrying the order's new terms
+    public void replacedReplica(final MutableOrderContext replica) {
+        replacedDirect(replica);
+    }
+
     // -------------------------------------------------------------------------
     // Package-private replay helpers — called by OrderContextLogWriter.replayInto()
     // to bypass the log writer during replay.
@@ -610,6 +629,16 @@ public final class OrderContextStore {
         if (ctx.clOrdId() != null && !ctx.clOrdId().isEmpty()) {
             clOrdIdIndex.put(ctx.clOrdId(), ctx.orderId());
         }
+    }
+
+    /// T-0286: the order takes the recorded terms; its leaves become `OrderQty` less `CumQty`.
+    void replacedDirect(final MutableOrderContext recorded) {
+        MutableOrderContext existing = byOrderId.get(recorded.orderId());
+        if (existing == null) {
+            return;
+        }
+        existing.applyTerms(recorded.terms());
+        existing.restateLeaves();
     }
 
     void removeDirect(final long orderId) {

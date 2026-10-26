@@ -303,6 +303,17 @@ public final class ArtioExecutionReportBuilder implements VenueClockAware {
         // (a fill, an unsolicited cancel) leaves it pending: the matching engine will refuse
         // it, and that refusal answers the participant.
         MutableOrderContext.PendingRequest pending = ctx.pendingRequest();
+        // T-0286: a confirmed replace gives the order the request's terms (its quantity, price,
+        // time in force, ...) and the leaves the engine reports, so that what the session layer
+        // checks (a cancel's "already terminal", the open-order queries) agrees with matching.
+        // Without the request (the start-up rebuild, a spare following its active) the terms come
+        // from the context log or the session journal instead.
+        if (execType == EXEC_REPLACE) {
+            if (pending != null && pending.cancelReplace() && pending.replacement() != null) {
+                ctx.applyTerms(pending.replacement());
+            }
+            ctx.replaced(event.leavesQuantity());
+        }
         if (pending != null
                 && ((execType == EXEC_REPLACE && pending.cancelReplace())
                     || (execType == EXEC_CANCELLED && !pending.cancelReplace()))) {

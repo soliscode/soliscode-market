@@ -45,6 +45,11 @@ public interface SessionJournal {
         }
 
         @Override
+        public void onReplaced(final MutableOrderContext ctx) {
+            // nothing recorded
+        }
+
+        @Override
         public void onRouted(final long streamEventId) {
             // nothing recorded
         }
@@ -82,6 +87,13 @@ public interface SessionJournal {
     /// @param orderId the order
     /// @param clOrdId the `ClOrdID`
     void onClOrdId(long orderId, String clOrdId);
+
+    /// T-0286: a replace of an order was confirmed, and its context took the replacement's terms
+    /// ([MutableOrderContext#terms()]). The spare gives its copy the same terms; its fill state is
+    /// unchanged.
+    ///
+    /// @param ctx the context
+    void onReplaced(MutableOrderContext ctx);
 
     /// The session layer has reported an event of the matching cluster's output streams, and
     /// every one before it.

@@ -34,6 +34,8 @@ public final class SessionJournalRecords {
     public static final int CL_ORD_ID = 5;
     /// An event of the matching cluster's output streams reported, with every one before it.
     public static final int ROUTED = 6;
+    /// T-0286: an order's terms after a confirmed replace, in the PUT body's layout.
+    public static final int REPLACED = 7;
 
     /// Where the type is.
     public static final int TYPE_OFFSET = 0;

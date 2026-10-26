@@ -40,6 +40,10 @@ public final class MutableOrderContext {
 
 
     private final OrderContext immutable;
+    /// T-0286 — the order's current terms: the order as entered, or as its latest replace the
+    /// matching engine confirmed. Read for the order type, time in force, price, quantities,
+    /// expiry and stop price; everything else comes from [#immutable] and the overrides below.
+    private volatile OrderContext terms;
 
     // Mutable fill tracking
     private long cumQty;
@@ -137,6 +141,7 @@ public final class MutableOrderContext {
     public MutableOrderContext(final OrderContext immutableArg, final String symbolArg,
                                final @Nullable String accountArg, final @Nullable String senderCompIDArg) {
         this.immutable = immutableArg;
+        this.terms = immutableArg;
         this.leavesQty = immutableArg.quantity();
         this.cumQty = 0;
         this.cumNotional = 0;
@@ -179,10 +184,10 @@ public final class MutableOrderContext {
     public int side()           { return immutable.side(); }
     /// Returns the domain order type.
     /// @return the order type
-    public int orderType()      { return immutable.orderType(); }
+    public int orderType()      { return terms.orderType(); }
     /// Returns the FIX TimeInForce value.
     /// @return the time-in-force
-    public int timeInForce()    { return immutable.timeInForce(); }
+    public int timeInForce()    { return terms.timeInForce(); }
     /// Returns the parsed `ExecInst` flag set (FIX tag 18) as a bitmask.
     /// See [com.soliscode.market.api.features.ExecInstFlags] for bit
     /// positions. If [#updateExecInst] has overridden the immutable
@@ -202,18 +207,19 @@ public final class MutableOrderContext {
         this.execInstOverridden = true;
         this.overrideExecInst = newMask;
     }
-    /// Returns the limit price (fixed-point x 10,000).
+    /// Returns the limit price (fixed-point x 10,000), as last confirmed (T-0286).
     /// @return the price
-    public long price()         { return immutable.price(); }
-    /// Returns the original order quantity.
+    public long price()         { return terms.price(); }
+    /// Returns the order quantity (`OrderQty`): as entered, or as the latest confirmed replace
+    /// set it (T-0286).
     /// @return the quantity
-    public long quantity()      { return immutable.quantity(); }
-    /// Returns the iceberg display quantity.
+    public long quantity()      { return terms.quantity(); }
+    /// Returns the iceberg display quantity, as last confirmed (T-0286).
     /// @return the display quantity
-    public long displayQuantity() { return immutable.displayQuantity(); }
-    /// Returns the minimum fill quantity.
+    public long displayQuantity() { return terms.displayQuantity(); }
+    /// Returns the minimum fill quantity, as last confirmed (T-0286).
     /// @return the minimum quantity
-    public long minQuantity()   { return immutable.minQuantity(); }
+    public long minQuantity()   { return terms.minQuantity(); }
     /// Returns the account identifier.
     /// @return the account identifier
     public int accountId()      { return immutable.accountId(); }
@@ -222,16 +228,16 @@ public final class MutableOrderContext {
     public int firmId()         { return immutable.firmId(); }
     /// Returns the GTD expiry time in epoch milliseconds.
     /// @return the GTD expiry time
-    public long gtdExpireAt()   { return immutable.gtdExpireAt(); }
+    public long gtdExpireAt()   { return terms.gtdExpireAt(); }
     /// Returns the receipt timestamp in nanoseconds.
     /// @return the receipt timestamp
     public long receiptTimestampNs() { return immutable.receiptTimestampNs(); }
     /// Returns the raw FIX ExpireDate string (tag 432, YYYYMMDD), or {@code null} if not GTD.
     /// @return the expire date string
-    public @Nullable String expireDate() { return immutable.expireDate(); }
+    public @Nullable String expireDate() { return terms.expireDate(); }
     /// Returns the stop trigger price (fixed-point x 10,000); 0 if not a stop order.
     /// @return the stop price
-    public long stopPx() { return immutable.stopPx(); }
+    public long stopPx() { return terms.stopPx(); }
     /// Returns the peg type wire value (Feature 025); 0=NONE.
     /// May be overridden by a subsequent cancel/replace.
     /// @return the peg type
@@ -347,13 +353,16 @@ public final class MutableOrderContext {
     /// @param firmExposureChanged whether accepting the request changed what the firm's
     ///        exposure tracker holds for the order
     /// @param priorFirmNotional what the firm tracker held for the order before, or -1
+    /// @param replacement T-0286: a cancel/replace request's terms, which the order takes when
+    ///        the matching engine confirms the replace; `null` for a cancel request
     public record PendingRequest(
             boolean cancelReplace, String requestClOrdId, String priorClOrdId,
             @Nullable String priorPrevClOrdId,
             boolean priorPegOverridden, byte priorPegType, int priorPegOffset, long priorPegLimitPrice,
             boolean priorExecInstOverridden, int priorExecInst,
             boolean sessionExposureChanged, long priorSessionNotional,
-            boolean firmExposureChanged, long priorFirmNotional) { }
+            boolean firmExposureChanged, long priorFirmNotional,
+            @Nullable OrderContext replacement) { }
 
     /// T-0219 — Returns the forwarded, unresolved cancel or cancel/replace request, or `null`.
     /// @return the pending request, or `null`
@@ -368,20 +377,64 @@ public final class MutableOrderContext {
     /// @param priorSessionNotional what the session tracker held for the order before, or -1
     /// @param firmExposureChanged whether the request changed the order's firm exposure
     /// @param priorFirmNotional what the firm tracker held for the order before, or -1
+    /// @param replacement T-0286: a cancel/replace request's terms, or `null` for a cancel
     public void beginRequest(final boolean cancelReplace, final String requestClOrdId,
                              final boolean sessionExposureChanged, final long priorSessionNotional,
-                             final boolean firmExposureChanged, final long priorFirmNotional) {
+                             final boolean firmExposureChanged, final long priorFirmNotional,
+                             final @Nullable OrderContext replacement) {
         this.pendingRequest = new PendingRequest(cancelReplace, requestClOrdId, clOrdId(), prevClOrdId,
                 pegParamsOverridden, overridePegType, overridePegOffset, overridePegLimitPrice,
                 execInstOverridden, overrideExecInst,
-                sessionExposureChanged, priorSessionNotional, firmExposureChanged, priorFirmNotional);
+                sessionExposureChanged, priorSessionNotional, firmExposureChanged, priorFirmNotional,
+                replacement);
     }
 
-    /// Records a request that changes no exposure (a cancel).
+    /// Records a request without replacement terms (as [#beginRequest(boolean, String, boolean, long,
+    /// boolean, long, OrderContext)] with `null`).
+    /// @param cancelReplace `true` for a cancel/replace request
+    /// @param requestClOrdId the request's `ClOrdID`
+    /// @param sessionExposureChanged whether the request changed the order's session exposure
+    /// @param priorSessionNotional what the session tracker held for the order before, or -1
+    /// @param firmExposureChanged whether the request changed the order's firm exposure
+    /// @param priorFirmNotional what the firm tracker held for the order before, or -1
+    public void beginRequest(final boolean cancelReplace, final String requestClOrdId,
+                             final boolean sessionExposureChanged, final long priorSessionNotional,
+                             final boolean firmExposureChanged, final long priorFirmNotional) {
+        beginRequest(cancelReplace, requestClOrdId, sessionExposureChanged, priorSessionNotional,
+                firmExposureChanged, priorFirmNotional, null);
+    }
+
+    /// Records a request that changes no exposure and no terms (a cancel).
     /// @param cancelReplace `true` for a cancel/replace request
     /// @param requestClOrdId the request's `ClOrdID`
     public void beginRequest(final boolean cancelReplace, final String requestClOrdId) {
-        beginRequest(cancelReplace, requestClOrdId, false, -1L, false, -1L);
+        beginRequest(cancelReplace, requestClOrdId, false, -1L, false, -1L, null);
+    }
+
+    /// T-0286 — The order takes a confirmed replace's terms (its order type, time in force,
+    /// price, quantities, expiry and stop price). Its fill state is unchanged.
+    /// @param replacement the terms the replace request carried
+    public void applyTerms(final OrderContext replacement) {
+        this.terms = replacement;
+    }
+
+    /// T-0286 — The order's terms, as last confirmed: what the context log and the session
+    /// journal record for a replace.
+    /// @return the terms
+    public OrderContext terms() {
+        return terms;
+    }
+
+    /// T-0286 — Sets the leaves quantity a confirmed replace reports.
+    /// @param leaves the replace event's leaves quantity
+    public synchronized void replaced(final long leaves) {
+        this.leavesQty = Math.max(0, leaves);
+    }
+
+    /// T-0286 — Sets the leaves quantity from the terms and the fills, `OrderQty` less `CumQty`:
+    /// for terms recovered from the context log or the session journal, without their event.
+    public synchronized void restateLeaves() {
+        this.leavesQty = Math.max(0, terms.quantity() - cumQty);
     }
 
     /// T-0219 — Forgets the pending request once it is resolved (applied, or undone).
@@ -460,10 +513,11 @@ public final class MutableOrderContext {
     public synchronized void reverseFill(final long fillQty, final long fillPrice) {
         cumQty = Math.max(0, cumQty - fillQty);
         cumNotional = Math.max(0, cumNotional - fillQty * fillPrice);
-        leavesQty = Math.min(immutable.quantity(), leavesQty + fillQty);
+        leavesQty = Math.min(terms.quantity(), leavesQty + fillQty);
     }
 
-    /// Returns the wrapped immutable `OrderContext`.
+    /// Returns the wrapped immutable `OrderContext`: the order as entered. Its current terms,
+    /// after a replace, are [#terms()].
     ///
     /// @return the immutable order context
     public OrderContext toImmutable() {

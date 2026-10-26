@@ -31,6 +31,8 @@ public final class OrderContextLogWriter implements AutoCloseable {
     static final byte RECORD_PUT            = 0;
     static final byte RECORD_REMOVE         = 1;
     static final byte RECORD_UPDATE_CLORDID = 2;
+    /// T-0286: a confirmed replace: the order's new terms, in the PUT record's layout.
+    static final byte RECORD_REPLACE        = 3;
 
     private static final Logger log = LoggerFactory.getLogger(OrderContextLogWriter.class);
 
@@ -81,6 +83,18 @@ public final class OrderContextLogWriter implements AutoCloseable {
         }
     }
 
+    /// T-0286 — Appends a REPLACE record: the order's terms after a confirmed replace, in the
+    /// PUT record's layout. Replay gives the order these terms and leaves its fill state alone.
+    ///
+    /// @param ctx the context, with its new terms
+    public void appendReplace(final MutableOrderContext ctx) {
+        try (DocumentContext dc = appender().writingDocument()) {
+            Bytes<?> b = dc.wire().bytes();
+            b.writeByte(RECORD_REPLACE);
+            writePutFields(b, ctx);
+        }
+    }
+
     /// Reads all records from the beginning of the log and rebuilds the
     /// given store. Calls `putDirect`, `removeDirect`, and
     /// `updateClOrdIdDirect` to bypass log writes during replay.
@@ -110,6 +124,7 @@ public final class OrderContextLogWriter implements AutoCloseable {
                             long orderId = b.readLong();
                             store.removeDirect(orderId);
                         }
+                        case RECORD_REPLACE -> store.replacedDirect(readPutFields(b));
                         case RECORD_UPDATE_CLORDID -> {
                             long orderId = b.readLong();
                             String newClOrdId = readNullableUtf8(b);

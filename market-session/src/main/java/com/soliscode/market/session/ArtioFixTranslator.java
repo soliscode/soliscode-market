@@ -832,7 +832,8 @@ public final class ArtioFixTranslator implements VenueClockAware {
             // check added), then apply it. A refusal puts all of it back.
             origCtx.beginRequest(true, clOrdId,
                     preTradeValidator.lastSessionExposureChanged(), preTradeValidator.lastPriorSessionNotional(),
-                    preTradeValidator.lastFirmExposureChanged(), preTradeValidator.lastPriorFirmNotional());
+                    preTradeValidator.lastFirmExposureChanged(), preTradeValidator.lastPriorFirmNotional(),
+                    replacementCtx);
             if (pegChanged) {
                 origCtx.updatePegParams(pegType, pegOffset, pegLimitPrice);
             }

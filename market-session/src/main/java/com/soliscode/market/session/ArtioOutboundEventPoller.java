@@ -560,6 +560,11 @@ public final class ArtioOutboundEventPoller implements Runnable {
         // T-0269: the event's changes to the order's context are made whether or not the participant
         // is logged on (a spare following its active makes the same ones, with no session).
         final boolean reportable = execReportBuilder.fill(reported, ctx, 0, reportView);
+        // T-0286: the terms a confirmed replace gave the order are recorded, for a restart and for
+        // the spare (which takes them from the record, not from a request it never saw).
+        if (reportable && !following && event.execType() == ExecType.REPLACE.wireValue()) {
+            orderContextStore.replaced(ctx);
+        }
         // T-0271: a closed order's context is kept for the retention, then released.
         if (event.execType() == ExecType.FILL.wireValue() || ctx.closedStatus() != 0) {
             orderContextStore.closed(ctx, RealTime.millis());

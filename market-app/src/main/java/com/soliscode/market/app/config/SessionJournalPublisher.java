@@ -190,6 +190,13 @@ public final class SessionJournalPublisher implements SessionJournal, AutoClosea
     }
 
     @Override
+    public void onReplaced(final MutableOrderContext ctx) {
+        UnsafeBuffer b = begin(SessionJournalRecords.REPLACED);
+        int length = OrderContextCodec.encode(ctx, b, SessionJournalRecords.BODY_OFFSET);
+        offer(b, SessionJournalRecords.BODY_OFFSET + length);
+    }
+
+    @Override
     public void onRemove(final long orderId) {
         UnsafeBuffer b = begin(SessionJournalRecords.REMOVE);
         b.putLong(SessionJournalRecords.BODY_OFFSET, orderId);
