@@ -1,5 +1,6 @@
 package com.soliscode.market.app.config;
 
+import java.time.ZoneId;
 import java.util.List;
 
 import org.jspecify.annotations.Nullable;
@@ -15,7 +16,8 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 /// All times are in the configured timezone. Per-instrument overrides
 /// replace individual phase times while keeping the same phase sequence.
 ///
-/// @param timezone IANA timezone for all schedule times
+/// @param timezone IANA timezone for all schedule times; `America/New_York` when left out, the zone
+///        the default equity schedule's times are written in (T-0280)
 /// @param preOpen pre-open phase start time
 /// @param openingAuctionCollecting opening auction collecting start time
 /// @param openingAuctionUncrossing opening auction uncrossing start time
@@ -39,6 +41,21 @@ public record TradingScheduleProperties(
         List<ScheduleOverride> overrides,
         @Nullable String mode
 ) {
+    /// The default of `timezone`: the zone of the default equity schedule
+    /// (`InstrumentsProperties.InstrumentConfig.Schedule.equityDefaults()`).
+    public static final String DEFAULT_TIMEZONE = "America/New_York";
+
+    /// Applies the default.
+    public TradingScheduleProperties {
+        timezone = timezone != null && !timezone.isBlank() ? timezone : DEFAULT_TIMEZONE;
+    }
+
+    /// The venue's time zone.
+    ///
+    /// @return the zone of `timezone`
+    public ZoneId zoneId() {
+        return ZoneId.of(timezone);
+    }
     /// Intraday auction definition.
     ///
     /// @param time auction start time

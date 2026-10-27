@@ -69,7 +69,9 @@ class BurstOfAggressiveOrdersSystemTest {
             buyer = start(venue, port, BUYER);
             seller = start(venue, port, SELLER);
             String buyId = id();
-            buyer.send(limit(buyId, '1', Integer.toString(BURSTS * BURST)), buyId);
+            // One more than every sell together, so the buy rests to the end even when no sell is
+            // refused at the full inbound queue.
+            buyer.send(limit(buyId, '1', Integer.toString(BURSTS * BURST + 1)), buyId);
             buyer.awaitExecReportWithType(buyId, '0', TIMEOUT);
 
             for (int burst = 0; burst < BURSTS; burst++) {

@@ -113,7 +113,7 @@ public record MarketProperties(
 | `market.sessions.double-logon-policy` | Enum | `FORCE_LOGOUT_OLD`, `REJECT_NEW` |
 | `market.session.store-type` | Enum | `FILE`, `MEMORY` |
 | `market.rfq.quote-window.default-type` | Enum | `TIMER`, `MIN_DEALER`, `REQUESTER_CLOSE`, `FIRST_RESPONSE` |
-| `market.rfq.quote-type.default` | Enum | `INDICATIVE`, `TRADEABLE` |
+| `market.rfq.quote-type.default-value` | Enum | `INDICATIVE`, `TRADEABLE` |
 | `market.rfq.quote-selection.strategy` | Enum | `BEST_PRICE`, `BEST_PRICE_AND_SIZE`, `WEIGHTED` |
 | `market.rfq.anonymization.strategy` | Enum | `FULL_DISCLOSURE`, `ANONYMOUS`, `POST_TRADE` |
 | `market.session.reference-price.store-type` | Enum | `NONE`, `FILE`, `JDBC` |

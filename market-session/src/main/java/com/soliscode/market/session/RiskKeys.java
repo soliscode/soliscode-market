@@ -23,88 +23,94 @@ import com.soliscode.market.api.Validator;
 /// Keys use the same dotted-path names as `LimitType.configKey()` so
 /// the legacy `ConfigProvider` bridge transparently surfaces them for
 /// `LimitResolver` reads (that consumer is still on the legacy API).
+///
+/// T-0280: every limit defaults to 0, no limit, in every process: the same as `market.risk.*` left
+/// out. 0 can be set through the admin API to turn a limit off, and a reset turns it off again.
 public final class RiskKeys {
+
+    /// The value of a limit that is off.
+    public static final long NO_LIMIT = 0L;
 
     /// Maximum net long position per account (units). Feature 018 Rule N-1.
     public static final ConfigKey<Long> MAX_NET_LONG_POSITION = new ConfigKey<>(
             "risk.max-net-long-position",
             Long.class,
-            /*default=*/1_000_000L,
+            /*default=*/NO_LIMIT,
             Mutability.LIVE,
             TakesEffect.PER_ORDER,
             ConfigRole.RISK_ADMIN,
-            positiveLong("MAX_NET_LONG_POSITION"));
+            nonNegativeLong("MAX_NET_LONG_POSITION"));
 
     /// Maximum net short position per account (units).
     public static final ConfigKey<Long> MAX_NET_SHORT_POSITION = new ConfigKey<>(
             "risk.max-net-short-position",
             Long.class,
-            /*default=*/1_000_000L,
+            /*default=*/NO_LIMIT,
             Mutability.LIVE,
             TakesEffect.PER_ORDER,
             ConfigRole.RISK_ADMIN,
-            positiveLong("MAX_NET_SHORT_POSITION"));
+            nonNegativeLong("MAX_NET_SHORT_POSITION"));
 
     /// Maximum gross position per account (units).
     public static final ConfigKey<Long> MAX_GROSS_POSITION = new ConfigKey<>(
             "risk.max-gross-position",
             Long.class,
-            /*default=*/2_000_000L,
+            /*default=*/NO_LIMIT,
             Mutability.LIVE,
             TakesEffect.PER_ORDER,
             ConfigRole.RISK_ADMIN,
-            positiveLong("MAX_GROSS_POSITION"));
+            nonNegativeLong("MAX_GROSS_POSITION"));
 
     /// Maximum daily cumulative quantity per account. Feature 018 Rule N-3.
     public static final ConfigKey<Long> MAX_DAILY_QTY = new ConfigKey<>(
             "risk.max-daily-qty",
             Long.class,
-            /*default=*/1_000_000L,
+            /*default=*/NO_LIMIT,
             Mutability.LIVE,
             TakesEffect.PER_ORDER,
             ConfigRole.RISK_ADMIN,
-            positiveLong("MAX_DAILY_QTY"));
+            nonNegativeLong("MAX_DAILY_QTY"));
 
     /// Maximum daily cumulative notional per account.
     public static final ConfigKey<Long> MAX_DAILY_NOTIONAL = new ConfigKey<>(
             "risk.max-daily-notional",
             Long.class,
-            /*default=*/100_000_000_000L,
+            /*default=*/NO_LIMIT,
             Mutability.LIVE,
             TakesEffect.PER_ORDER,
             ConfigRole.RISK_ADMIN,
-            positiveLong("MAX_DAILY_NOTIONAL"));
+            nonNegativeLong("MAX_DAILY_NOTIONAL"));
 
     /// Maximum open exposure per account.
     public static final ConfigKey<Long> MAX_OPEN_EXPOSURE = new ConfigKey<>(
             "risk.max-open-exposure",
             Long.class,
-            /*default=*/10_000_000_000L,
+            /*default=*/NO_LIMIT,
             Mutability.LIVE,
             TakesEffect.PER_ORDER,
             ConfigRole.RISK_ADMIN,
-            positiveLong("MAX_OPEN_EXPOSURE"));
+            nonNegativeLong("MAX_OPEN_EXPOSURE"));
 
     /// Maximum open exposure per firm.
     public static final ConfigKey<Long> MAX_FIRM_OPEN_EXPOSURE = new ConfigKey<>(
             "risk.max-firm-open-exposure",
             Long.class,
-            /*default=*/100_000_000_000L,
+            /*default=*/NO_LIMIT,
             Mutability.LIVE,
             TakesEffect.PER_ORDER,
             ConfigRole.RISK_ADMIN,
-            positiveLong("MAX_FIRM_OPEN_EXPOSURE"));
+            nonNegativeLong("MAX_FIRM_OPEN_EXPOSURE"));
 
     /// Maximum notional value per single order (fixed-point × 10,000).
     /// Feature 018 Rule N-4. Validated PER_ORDER at pre-trade check.
     public static final ConfigKey<Long> MAX_ORDER_NOTIONAL = new ConfigKey<>(
             "risk.max-order-notional",
             Long.class,
-            /*default=*/10_000_000_000_000L,
+            /*default=*/NO_LIMIT,
             Mutability.LIVE,
             TakesEffect.PER_ORDER,
             ConfigRole.RISK_ADMIN,
-            positiveLong("MAX_ORDER_NOTIONAL"));
+            nonNegativeLong("MAX_ORDER_NOTIONAL"));
 
     /// Lookup from `LimitType` to the typed `ConfigKey<Long>`. Built once
     /// at class load; reused by `RiskConfigReloader` and any consumer
@@ -126,11 +132,11 @@ public final class RiskKeys {
 
     private RiskKeys() {}
 
-    private static Validator<Long> positiveLong(final String name) {
-        return (v, snap) -> v == null || v <= 0L
+    private static Validator<Long> nonNegativeLong(final String name) {
+        return (v, snap) -> v == null || v < 0L
                 ? ValidationResult.reject(
                         "OUT_OF_RANGE",
-                        name + " must be positive; got " + v)
+                        name + " must be 0 (no limit) or positive; got " + v)
                 : ValidationResult.OK;
     }
 }

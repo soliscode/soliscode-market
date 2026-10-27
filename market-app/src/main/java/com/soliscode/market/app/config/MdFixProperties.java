@@ -23,8 +23,9 @@ import org.springframework.boot.context.properties.bind.ConstructorBinding;
 /// @param frameQueue      frame-queue sizing configuration
 /// @param adminPipeline   admin-pipeline configuration
 /// @param plugins         per-plugin entries keyed by plugin id
-/// @param dialects        dialect-name to dialect-class mappings
-/// @param defaultDialect  default dialect name, or empty for none
+/// @param dialects        per-session dialect binding: SenderCompID to plugin format id (such as
+///                        `fix.4.4.standard`); empty means every session uses `defaultDialect`
+/// @param defaultDialect  default plugin format id, or empty for none
 @ConfigurationProperties(prefix = "market.md-fix")
 public record MdFixProperties(
         boolean enabled,

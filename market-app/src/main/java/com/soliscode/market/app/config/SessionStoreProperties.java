@@ -154,12 +154,18 @@ public record SessionStoreProperties(
 
     /// Reference price store configuration.
     ///
-    /// @param storeType store implementation type
+    /// @param storeType store implementation type; NONE when left out, whether or not `file-path`
+    ///                  is given (T-0280)
     /// @param filePath file path for FILE store type
     public record ReferencePrice(
             ReferencePriceStoreType storeType,
             @Nullable String filePath
     ) {
+        /// Applies the default.
+        public ReferencePrice {
+            storeType = storeType != null ? storeType : ReferencePriceStoreType.NONE;
+        }
+
         /// Reference price store implementation type.
         public enum ReferencePriceStoreType {
             /// No reference price store.

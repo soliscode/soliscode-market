@@ -474,7 +474,7 @@ All `market.rfq.*` keys are ignored when `market.rfq.enabled=false`.
 | `market.rfq.quote-window.max-timer-seconds` | integer | Hard cap on requester-supplied `ExpireTime` (tag 126); requester values above this are silently capped |
 | `market.rfq.quote-window.min-dealer-count` | integer | Number of `ACTIVE_TRADEABLE` dealer quotes that trigger early window close for `MIN_DEALER` strategy |
 | `market.rfq.quote-type.require-dealer-specification` | boolean | If `true`, a `Quote` (35=S) omitting `QuoteType` (tag 537) is rejected; default `false` |
-| `market.rfq.quote-type.default` | enum | Default `QuoteType` applied when absent and not required: `INDICATIVE` or `TRADEABLE`; default `TRADEABLE` |
+| `market.rfq.quote-type.default-value` | enum | Default `QuoteType` applied when absent and not required: `INDICATIVE` or `TRADEABLE`; default `TRADEABLE` |
 | `market.rfq.quote-selection.strategy` | enum | Quote ranking strategy: `BEST_PRICE`, `BEST_PRICE_AND_SIZE`, or `WEIGHTED`; selected at startup; requires restart to change |
 | `market.rfq.anonymization.strategy` | enum | Dealer identity disclosure: `FULL_DISCLOSURE`, `ANONYMOUS`, or `POST_TRADE`; selected at startup; requires restart to change |
 | `market.rfq.execution-mode` | enum | `EXPLICIT` (requester sends `HIT_LIFT`) or `AUTO_BEST` (auto-execute top quote at window close) |

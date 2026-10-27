@@ -1,0 +1,156 @@
+package com.soliscode.market.app.config;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.springframework.boot.WebApplicationType;
+import org.springframework.boot.builder.SpringApplicationBuilder;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.context.ConfigurableApplicationContext;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/// T-0280: within a nested settings block, a setting left out takes its default whether or not the
+/// block's other settings are given. Each case binds the block given in part, as a settings file
+/// or the command line does, beside the module's `application.yml`.
+@Tag("unit")
+class PartialSettingsBlockDefaultsTest {
+
+    /// The roots under test.
+    @EnableConfigurationProperties({
+            AdminProperties.class,
+            MarketDataProperties.class,
+            MatchingProperties.class,
+            RateLimitProperties.class,
+            RfqProperties.class,
+            SessionStoreProperties.class,
+            SessionsProperties.class,
+            TradingScheduleProperties.class
+    })
+    static class TestConfig { }
+
+    private static ConfigurableApplicationContext boot(final String... settings) {
+        List<String> args = new ArrayList<>(List.of("--spring.main.banner-mode=off"));
+        args.addAll(List.of(settings));
+        return new SpringApplicationBuilder(TestConfig.class)
+                .web(WebApplicationType.NONE)
+                .run(args.toArray(new String[0]));
+    }
+
+    /// The anonymization, quote-selection and quote-type blocks have one setting each. Spring builds
+    /// a nested record only when one of its own settings is given, so a block given without its
+    /// setting (here with a misspelt key, as `quote-type: {default: TRADEABLE}` was in the
+    /// system-test profiles) binds as absent, and its reader's default applies. The records also
+    /// default a missing value themselves.
+    @Test
+    void rfqOneSettingBlocks_givenWithoutTheirSetting_bindAsAbsent_andTheRecordsDefaultTheValue() {
+        try (ConfigurableApplicationContext ctx = boot(
+                "--market.rfq.anonymization.strategie=FULL_DISCLOSURE",
+                "--market.rfq.quote-selection.strategie=WEIGHTED",
+                "--market.rfq.quote-type.default=INDICATIVE")) {
+            RfqProperties rfq = ctx.getBean(RfqProperties.class);
+            assertThat(rfq.anonymization()).isNull();
+            assertThat(rfq.quoteSelection()).isNull();
+            assertThat(rfq.quoteType()).isNull();
+        }
+        assertThat(new RfqProperties.Anonymization(null).strategy())
+                .isEqualTo(RfqProperties.Anonymization.AnonymizationStrategy.ANONYMOUS);
+        assertThat(new RfqProperties.QuoteSelection(null).strategy())
+                .isEqualTo(RfqProperties.QuoteSelection.SelectionStrategy.BEST_PRICE);
+        assertThat(new RfqProperties.QuoteType(null).defaultValue())
+                .isEqualTo(RfqProperties.QuoteType.QuoteTypeDefault.TRADEABLE);
+    }
+
+    @Test
+    void rfqQuoteWindowTimer_andPoolSizes_takeTheirDefaults_whenTheBlockIsGivenInPart() {
+        try (ConfigurableApplicationContext ctx = boot("--market.rfq.quote-window.min-dealers=2")) {
+            RfqProperties rfq = ctx.getBean(RfqProperties.class);
+            assertThat(rfq.quoteWindow()).isNotNull();
+            assertThat(rfq.quoteWindow().timerSeconds()).isEqualTo(RfqProperties.QuoteWindow.DEFAULT_TIMER_SECONDS);
+            assertThat(rfq.quoteWindow().defaultType()).isEqualTo(RfqProperties.QuoteWindow.WindowType.TIMER);
+            assertThat(rfq.quoteWindow().minDealers()).isEqualTo(2);
+            assertThat(rfq.maxConcurrentRfqs()).isEqualTo(RfqProperties.DEFAULT_MAX_CONCURRENT_RFQS);
+            assertThat(rfq.maxDealers()).isEqualTo(RfqProperties.DEFAULT_MAX_DEALERS);
+        }
+    }
+
+    @Test
+    void referencePriceStoreType_isNone_whenOnlyTheFilePathIsGiven() {
+        try (ConfigurableApplicationContext ctx = boot("--market.session.reference-price.file-path=/tmp/ref")) {
+            SessionStoreProperties.ReferencePrice rp = ctx.getBean(SessionStoreProperties.class).referencePrice();
+            assertThat(rp).isNotNull();
+            assertThat(rp.storeType()).isEqualTo(SessionStoreProperties.ReferencePrice.ReferencePriceStoreType.NONE);
+        }
+    }
+
+    @Test
+    void adminTransportTimeout_is5000_whenAnotherTransportSettingIsGiven() {
+        try (ConfigurableApplicationContext ctx = boot("--market.admin.transport.type=SOCKET")) {
+            AdminProperties.AdminTransportConfig transport = ctx.getBean(AdminProperties.class).transport();
+            assertThat(transport).isNotNull();
+            assertThat(transport.timeoutMs()).isEqualTo(AdminProperties.AdminTransportConfig.DEFAULT_TIMEOUT_MS);
+        }
+    }
+
+    @Test
+    void otrWindow_is60s_whenOnlyTheMaxRatioIsGiven() {
+        try (ConfigurableApplicationContext ctx = boot("--market.rate-limit.otr.max-ratio=10")) {
+            RateLimitProperties.Otr otr = ctx.getBean(RateLimitProperties.class).otr();
+            assertThat(otr).isNotNull();
+            assertThat(otr.windowSeconds()).isEqualTo(RateLimitProperties.Otr.DEFAULT_WINDOW_SECONDS);
+        }
+    }
+
+    @Test
+    void weightsLeftOut_are1_whenOneWeightIsGiven() {
+        try (ConfigurableApplicationContext ctx = boot("--market.rate-limit.weights.cancel=2",
+                "--market.rate-limit.weights.quote=0")) {
+            RateLimitProperties.Weights w = ctx.getBean(RateLimitProperties.class).weights();
+            assertThat(w).isNotNull();
+            assertThat(w.cancel()).isEqualTo(2.0);
+            assertThat(w.quote()).as("0 stays 0: that message type is free").isEqualTo(0.0);
+            assertThat(List.of(w.newOrder(), w.cancelReplace(), w.quoteRequest(), w.quoteResponse(), w.quoteCancel()))
+                    .containsOnly(RateLimitProperties.Weights.DEFAULT_WEIGHT);
+        }
+    }
+
+    @Test
+    void incrementalSizes_takeTheirDefaults_whenOnlyEnabledIsGiven() {
+        try (ConfigurableApplicationContext ctx = boot("--market.market-data.incremental.enabled=false")) {
+            MarketDataProperties.Incremental inc = ctx.getBean(MarketDataProperties.class).incremental();
+            assertThat(inc).isNotNull();
+            assertThat(inc.maxDeltaEntries()).isEqualTo(MarketDataProperties.Incremental.DEFAULT_MAX_DELTA_ENTRIES);
+            assertThat(inc.relayDeltaQueueCapacity())
+                    .isEqualTo(MarketDataProperties.Incremental.DEFAULT_RELAY_DELTA_QUEUE_CAPACITY);
+        }
+    }
+
+    @Test
+    void pegTypesAndCascadeDepth_takeTheirDefaults_whenOnlyEnabledIsGiven() {
+        try (ConfigurableApplicationContext ctx = boot("--market.matching.peg.enabled=true")) {
+            MatchingProperties.Peg peg = ctx.getBean(MatchingProperties.class).peg();
+            assertThat(peg).isNotNull();
+            assertThat(peg.enabledTypes()).containsExactlyElementsOf(MatchingProperties.Peg.DEFAULT_ENABLED_TYPES);
+            assertThat(peg.repriceCascadeDepthLimit())
+                    .isEqualTo(MatchingProperties.Peg.DEFAULT_REPRICE_CASCADE_DEPTH_LIMIT);
+        }
+    }
+
+    @Test
+    void authLockout_scheduleZone_andAdminRoles_takeTheirDefaults() {
+        try (ConfigurableApplicationContext ctx = boot("--market.admin.rest.api-key=k")) {
+            SessionsProperties sessions = ctx.getBean(SessionsProperties.class);
+            assertThat(sessions.maxAuthFailures()).isEqualTo(SessionsProperties.DEFAULT_MAX_AUTH_FAILURES);
+            assertThat(sessions.authFailureWindowSeconds())
+                    .isEqualTo(SessionsProperties.DEFAULT_AUTH_FAILURE_WINDOW_SECONDS);
+            assertThat(sessions.authLockoutSeconds()).isEqualTo(SessionsProperties.DEFAULT_AUTH_LOCKOUT_SECONDS);
+            assertThat(ctx.getBean(TradingScheduleProperties.class).timezone())
+                    .isEqualTo(TradingScheduleProperties.DEFAULT_TIMEZONE);
+            AdminProperties.AdminRest rest = ctx.getBean(AdminProperties.class).rest();
+            assertThat(rest).isNotNull();
+            assertThat(rest.roles()).isEmpty();
+        }
+    }
+}

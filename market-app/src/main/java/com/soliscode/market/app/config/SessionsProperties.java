@@ -15,9 +15,11 @@ import org.springframework.boot.context.properties.bind.ConstructorBinding;
 /// @param seqNumResetPolicy sequence number reset policy
 /// @param doubleLogonPolicy duplicate logon policy
 /// @param minHeartbeatInterval minimum heartbeat interval
-/// @param maxAuthFailures max auth failures before lockout
-/// @param authFailureWindowSeconds auth failure window
-/// @param authLockoutSeconds lockout duration
+/// @param maxAuthFailures failed order-entry or drop-copy Logons, within the window, that lock the
+///        SenderCompID out; 0 or less means the default, 5 (T-0280)
+/// @param authFailureWindowSeconds how long after a SenderCompID's first failed Logon the later
+///        ones count with it; 0 or less means the default, 60
+/// @param authLockoutSeconds how long a lockout lasts; 0 or less means the default, 300
 /// @param acceptorCompId default acceptor CompID
 /// @param list infrastructure session list
 /// @param gtcCarryOver Feature 029 / ADR-019. When `true` (default),
@@ -41,13 +43,26 @@ public record SessionsProperties(
         List<SessionConfig> list,
         @Nullable Boolean gtcCarryOver
 ) {
+    /// The default of `max-auth-failures`.
+    public static final int DEFAULT_MAX_AUTH_FAILURES = 5;
+    /// The default of `auth-failure-window-seconds`.
+    public static final int DEFAULT_AUTH_FAILURE_WINDOW_SECONDS = 60;
+    /// The default of `auth-lockout-seconds`.
+    public static final int DEFAULT_AUTH_LOCKOUT_SECONDS = 300;
+
     /// Canonical constructor — `@ConstructorBinding` is required
     /// because the record declares an additional convenience
     /// constructor below; without it Spring's record binding
     /// silently produces null under mixed CLI+YAML sources. See
     /// `feedback_record_constructor_binding.md`.
     @ConstructorBinding
-    public SessionsProperties { }
+    public SessionsProperties {
+        maxAuthFailures = maxAuthFailures > 0 ? maxAuthFailures : DEFAULT_MAX_AUTH_FAILURES;
+        authFailureWindowSeconds = authFailureWindowSeconds > 0
+                ? authFailureWindowSeconds : DEFAULT_AUTH_FAILURE_WINDOW_SECONDS;
+        authLockoutSeconds = authLockoutSeconds > 0 ? authLockoutSeconds : DEFAULT_AUTH_LOCKOUT_SECONDS;
+    }
+
 
     /// Pre-Feature-035 convenience constructor that defaults
     /// `gtcCarryOver` to null (interpreted as the new default

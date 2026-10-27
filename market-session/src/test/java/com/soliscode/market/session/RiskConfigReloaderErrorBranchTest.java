@@ -47,14 +47,14 @@ class RiskConfigReloaderErrorBranchTest {
     }
 
     @Test
-    void reload_skipsNonPositiveValues_neverCallsSet() {
+    void reload_ofNoLimits_setsEveryKey() {
         var svc = new StubConfigService(StubMode.OK);
         var reloader = new RiskConfigReloader(svc, 1_000L);
 
-        // RiskConfig.NONE has -1 for every limit → every key skipped.
+        // T-0280: RiskConfig.NONE has -1 for every limit; each is written as 0, which turns it off.
         reloader.reload(null);
 
-        assertThat(svc.setCount).isZero();
+        assertThat(svc.setCount).isEqualTo(LimitType.values().length);
     }
 
     private enum StubMode { OK, FAIL, HANG }

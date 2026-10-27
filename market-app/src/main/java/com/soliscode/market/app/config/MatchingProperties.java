@@ -245,25 +245,42 @@ public record MatchingProperties(
         }
     }
 
-    /// Peg order configuration (Feature 025).
+    /// Peg order configuration (Feature 025). A setting left out takes its default whether or not
+    /// the block's other settings are given (T-0280).
     ///
     /// @param enabled whether peg orders are globally enabled
-    /// @param enabledTypes enabled peg type names (BID_PEG, ASK_PEG, MID_PEG, MARKET_PEG)
+    /// @param enabledTypes enabled peg type names (BID_PEG, ASK_PEG, MID_PEG, MARKET_PEG); all four
+    ///        when left out or empty
     /// @param offsetMode offset restriction policy
     /// @param unavailableReferenceAction action when reference price is unavailable
     /// @param nonContinuousPhaseAction action during non-continuous trading phases
-    /// @param repriceCascadeDepthLimit maximum reprice cascade depth; must be in [1, 64]
+    /// @param repriceCascadeDepthLimit maximum reprice cascade depth, at most 64; 0 or less means the
+    ///        default, 8
     /// @param defaultTickSize market-wide default tick size in fixed-point units (10_000 = 1.0000);
     ///        per-instrument tickSize overrides this; 0 means use engine default of 1
     public record Peg(
             boolean enabled,
-            @Nullable List<String> enabledTypes,
+            List<String> enabledTypes,
             @Nullable OffsetMode offsetMode,
             @Nullable UnavailableReferenceAction unavailableReferenceAction,
             @Nullable NonContinuousPhaseAction nonContinuousPhaseAction,
             int repriceCascadeDepthLimit,
             long defaultTickSize
     ) {
+        /// The default of `enabled-types`: every peg type.
+        public static final List<String> DEFAULT_ENABLED_TYPES =
+                List.of("BID_PEG", "ASK_PEG", "MID_PEG", "MARKET_PEG");
+        /// The default of `reprice-cascade-depth-limit`.
+        public static final int DEFAULT_REPRICE_CASCADE_DEPTH_LIMIT = 8;
+
+        /// Applies the defaults.
+        public Peg {
+            enabledTypes = enabledTypes != null && !enabledTypes.isEmpty()
+                    ? List.copyOf(enabledTypes) : DEFAULT_ENABLED_TYPES;
+            repriceCascadeDepthLimit = repriceCascadeDepthLimit > 0
+                    ? repriceCascadeDepthLimit : DEFAULT_REPRICE_CASCADE_DEPTH_LIMIT;
+        }
+
         /// Offset restriction policy for peg orders.
         public enum OffsetMode {
             /// No offset permitted.

@@ -8,6 +8,9 @@ spring:
 # process-global session registry does not collide.
 
 market:
+  # T-0280: the tests' clocks and schedules are in UTC (the default is America/New_York).
+  trading-schedule:
+    timezone: UTC
   order-entry:
     port: 0
   market-data:

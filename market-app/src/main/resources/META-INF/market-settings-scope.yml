@@ -160,7 +160,7 @@ scopes:
   - prefix: market.market-data.incremental.delta-buffer-size
     applies: "Validated at start-up by every main venue process; no component reads it."
   - prefix: market.market-data.incremental.relay-delta-queue-capacity
-    applies: "Validated at start-up by every main venue process; no component reads it."
+    applies: "Bound in every main venue process, but no component reads it."
   - prefix: market.market-data.max-subscriptions-per-session
     applies: "Every topology, in the main venue process and the market-data relay process; read only when market.md-fix.enabled is true (the default)."
   - prefix: market.market-data.max-symbols-per-request
@@ -298,7 +298,11 @@ scopes:
   - prefix: market.sessions.acceptor-comp-id
     applies: "Every topology and process role, including the market-data relay process."
   - prefix: market.sessions.max-auth-failures
-    applies: "Every topology and process role of the main venue process."
+    applies: "Every topology's session-active role (order-entry and drop-copy Logons)."
+  - prefix: market.sessions.auth-failure-window-seconds
+    applies: "Every topology's session-active role (order-entry and drop-copy Logons)."
+  - prefix: market.sessions.auth-lockout-seconds
+    applies: "Every topology's session-active role (order-entry and drop-copy Logons)."
 
   # --- market.testing, topology, trading, transport, work-dir -------------------------------------------------
   - prefix: market.testing

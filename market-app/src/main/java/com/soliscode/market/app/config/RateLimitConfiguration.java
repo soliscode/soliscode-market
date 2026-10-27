@@ -202,7 +202,7 @@ public class RateLimitConfiguration {
             final FirmTokenBucketRegistry firmBucketRegistry,
             final RateLimitSettings settings) {
 
-        int otrWindow = rl.otr() != null ? rl.otr().windowSeconds() : 60;
+        int otrWindow = rl.otr() != null ? rl.otr().windowSeconds() : RateLimitProperties.Otr.DEFAULT_WINDOW_SECONDS;
         boolean otrEnabled = rl.otr() != null && rl.otr().maxRatio() != null;
         boolean firmEnabled = rl.firm() != null && rl.firm().enabled();
         boolean allowLazy = rl.firm() != null && rl.firm().allowLazyBuckets();

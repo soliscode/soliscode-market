@@ -2,7 +2,6 @@ package com.soliscode.market.app.config;
 
 import java.time.Clock;
 import java.time.Instant;
-import java.time.ZoneId;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -47,8 +46,7 @@ public class VenueClockConfiguration {
     @Bean
     @ConditionalOnMissingBean(Clock.class)
     public Clock venueJavaClock(final VenueClock venueClock, final TradingScheduleProperties tradingSchedule) {
-        String zone = tradingSchedule.timezone();
-        return venueClock.asClock(ZoneId.of(zone != null ? zone : "UTC"));
+        return venueClock.asClock(tradingSchedule.zoneId());
     }
 
     /// Gives the venue clock to every [VenueClockAware] bean before it is initialised, so no

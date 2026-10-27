@@ -169,16 +169,11 @@ final class MatchingPolicyResolver {
         NonContPhaseAction nonContPhaseAction = peg.nonContinuousPhaseAction() != null
                 ? mapNonContPhaseAction(peg.nonContinuousPhaseAction())
                 : NonContPhaseAction.HOLD_DORMANT;
-        int cascadeDepth = peg.repriceCascadeDepthLimit() > 0 ? peg.repriceCascadeDepthLimit() : 8;
         return new PegConfig(peg.enabled(), enabledTypes, offsetMode, unavailableRefAction,
-                nonContPhaseAction, cascadeDepth);
+                nonContPhaseAction, peg.repriceCascadeDepthLimit());
     }
 
-    private static Set<Byte> resolveEnabledPegTypes(final @Nullable List<String> names) {
-        if (names == null || names.isEmpty()) {
-            return Set.of(PegType.BID_PEG.wireValue(), PegType.ASK_PEG.wireValue(),
-                    PegType.MID_PEG.wireValue(), PegType.MARKET_PEG.wireValue());
-        }
+    private static Set<Byte> resolveEnabledPegTypes(final List<String> names) {
         Set<Byte> result = new HashSet<>();
         for (String name : names) {
             switch (name.trim().toUpperCase(Locale.ROOT)) {

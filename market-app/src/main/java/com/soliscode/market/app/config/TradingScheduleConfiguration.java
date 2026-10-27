@@ -98,12 +98,7 @@ public class TradingScheduleConfiguration {
             }
         }
 
-        ZoneId zoneId;
-        if (tradingSchedule.timezone() != null) {
-            zoneId = ZoneId.of(tradingSchedule.timezone());
-        } else {
-            zoneId = ZoneId.of("UTC");
-        }
+        ZoneId zoneId = tradingSchedule.zoneId();
         TradingScheduler scheduler = new TradingScheduler(
                 matchingTransport, sessionTradingStateCache, instrumentIds,
                 orderContextStore, dailyVolumeStore,

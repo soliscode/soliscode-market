@@ -9,6 +9,9 @@ spring:
 # (CCLIENT1) is in Firm Alpha — configured in the base topology-c-primary YAML.
 
 market:
+  # T-0280: the tests' clocks and schedules are in UTC (the default is America/New_York).
+  trading-schedule:
+    timezone: UTC
   rfq:
     enabled: true
     max-concurrent-rfqs: 64
@@ -24,5 +27,5 @@ market:
     execution-mode: EXPLICIT
     selection-timeout-seconds: 0
     quote-type:
-      default: TRADEABLE
+      default-value: TRADEABLE
     done-away-notification: false

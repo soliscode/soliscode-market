@@ -65,9 +65,6 @@ import com.soliscode.market.transport.inprocess.InProcessTransport;
 @ConditionalOnProperty(name = "market.rfq.enabled", havingValue = "true")
 public class RfqConfiguration {
 
-    private static final int DEFAULT_MAX_CONCURRENT_RFQS = 1024;
-    private static final int DEFAULT_MAX_DEALERS = 64;
-    private static final int DEFAULT_TIMER_SECONDS = 30;
     private static final int DEFAULT_SELECTION_TIMEOUT_SECONDS = 10;
     private static final int DEFAULT_NEGOTIATION_TIMEOUT_SECONDS = 5;
     private static final long DEFAULT_MAX_TIMER_SECONDS = 300L;
@@ -92,13 +89,13 @@ public class RfqConfiguration {
     @Bean
     public QuoteTypeEnforcer quoteTypeEnforcer(final RfqProperties rfq) {
         boolean requireSpec = false;
-        int defaultQuoteType = 1; // INDICATIVE
-        if (rfq.quoteType() != null && rfq.quoteType().defaultValue() != null) {
-            defaultQuoteType = switch (rfq.quoteType().defaultValue()) {
-                case INDICATIVE -> 1;
-                case TRADEABLE  -> 2;
-            };
-        }
+        // market-rfq's codes (QuoteType, tag 537): 0 indicative, 1 tradeable (T-0280).
+        RfqProperties.QuoteType quoteType = rfq.quoteType() != null
+                ? rfq.quoteType() : RfqProperties.QuoteType.defaults();
+        int defaultQuoteType = switch (quoteType.defaultValue()) {
+            case INDICATIVE -> 0;
+            case TRADEABLE  -> 1;
+        };
         return new QuoteTypeEnforcer(requireSpec, defaultQuoteType);
     }
 
@@ -109,9 +106,7 @@ public class RfqConfiguration {
     /// @return RFQ processor pool
     @Bean
     public RfqProcessorPool rfqProcessorPool(final RfqProperties rfq, final QuoteTypeEnforcer quoteTypeEnforcer) {
-        int maxRfqs = rfq.maxConcurrentRfqs() > 0 ? rfq.maxConcurrentRfqs() : DEFAULT_MAX_CONCURRENT_RFQS;
-        int maxDealers = rfq.maxDealers() > 0 ? rfq.maxDealers() : DEFAULT_MAX_DEALERS;
-        return new RfqProcessorPool(maxRfqs, maxDealers, quoteTypeEnforcer);
+        return new RfqProcessorPool(rfq.maxConcurrentRfqs(), rfq.maxDealers(), quoteTypeEnforcer);
     }
 
     /// Creates the RFQ command consumer.
@@ -262,7 +257,7 @@ public class RfqConfiguration {
             final @Autowired(required = false) InstrumentEffectiveConfigResolver effectiveConfigResolver,
             final VenueClock venueClock) {
 
-        int maxRfqs = rfq.maxConcurrentRfqs() > 0 ? rfq.maxConcurrentRfqs() : DEFAULT_MAX_CONCURRENT_RFQS;
+        int maxRfqs = rfq.maxConcurrentRfqs();
         boolean allowDealerQuoteUpdate = false;
         boolean allowNegotiation = rfq.executionMode() == RfqProperties.ExecutionMode.EXPLICIT;
         boolean doneAwayNotification = rfq.doneAwayNotification();
@@ -365,17 +360,11 @@ public class RfqConfiguration {
             final @Nullable RfqProperties rfq,
             final @Nullable InstrumentEffectiveConfigResolver resolver,
             final VenueClock venueClock) {
-        long timerSeconds = DEFAULT_TIMER_SECONDS;
-        int minDealers = 1;
-        RfqProperties.QuoteWindow.WindowType type =
-                RfqProperties.QuoteWindow.WindowType.TIMER;
-        if (rfq != null && rfq.quoteWindow() != null) {
-            timerSeconds = rfq.quoteWindow().timerSeconds();
-            minDealers = Math.max(1, rfq.quoteWindow().minDealers());
-            if (rfq.quoteWindow().defaultType() != null) {
-                type = rfq.quoteWindow().defaultType();
-            }
-        }
+        RfqProperties.QuoteWindow window = rfq != null && rfq.quoteWindow() != null
+                ? rfq.quoteWindow() : RfqProperties.QuoteWindow.defaults();
+        long timerSeconds = window.timerSeconds();
+        int minDealers = window.minDealers();
+        RfqProperties.QuoteWindow.WindowType type = window.defaultType();
         // T-0161 (Feature 039): when the effective-config resolver is present,
         // resolve the window-type + min-dealers + timer per instrument
         // (instrument → group → venue), so an operator can set MIN_DEALER on a

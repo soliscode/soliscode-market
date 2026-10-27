@@ -424,7 +424,7 @@
 
 | Method | Scenario | End-to-End Flow |
 |--------|----------|----------------|
-| `should_fail_startup_when_auto_best_with_indicative_default` | `AUTO_BEST` + `quote-type.default=INDICATIVE` | Config validation throws FATAL with exact error message text |
+| `should_fail_startup_when_auto_best_with_indicative_default` | `AUTO_BEST` + `quote-type.default-value=INDICATIVE` | Config validation throws FATAL with exact error message text |
 | `should_fail_startup_when_auto_best_with_negotiation_enabled` | `AUTO_BEST` + `allow-negotiation=true` | Config validation throws FATAL |
 | `should_fail_startup_when_auto_best_with_requester_close_window` | `AUTO_BEST` + any instrument using `REQUESTER_CLOSE` | Config validation throws FATAL |
 | `should_warn_but_not_fail_done_away_false_with_multi_dealer` | `done-away-notification=false`, multi-dealer instrument | WARN logged; validation succeeds |

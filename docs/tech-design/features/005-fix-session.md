@@ -104,9 +104,9 @@ Tracks consecutive authentication failures per `SenderCompID` and enforces locko
 ```java
 public final class AuthFailureThrottler {
 
-    private final int maxFailures;           // market.session.max-auth-failures (default 5)
-    private final int windowSeconds;         // market.session.auth-failure-window-seconds (default 60)
-    private final int lockoutSeconds;        // market.session.auth-lockout-seconds (default 300)
+    private final int maxFailures;           // market.sessions.max-auth-failures (default 5)
+    private final int windowSeconds;         // market.sessions.auth-failure-window-seconds (default 60)
+    private final int lockoutSeconds;        // market.sessions.auth-lockout-seconds (default 300)
     private final ConcurrentHashMap<String, FailureRecord> failures = new ConcurrentHashMap<>();
 
     /** Returns true if the CompID is currently locked out. */
@@ -535,9 +535,9 @@ All configuration lives in `MarketProperties` (YAML or JDBC source).
 | `market.tls.truststore-password` | string (env var) | — | — | Truststore password; set via `MARKET_TLS_TRUSTSTORE_PASSWORD` |
 | `market.tls.require-client-cert` | boolean | `true` | — | Require client certificate (mTLS) on order-entry (A) and drop-copy (C). Market data (B) is optional |
 | `market.tls.min-protocol` | enum | `TLSv1.2` | `TLSv1.2`, `TLSv1.3` | Minimum TLS protocol version |
-| `market.session.max-auth-failures` | int | 5 | — | Consecutive failed Logon attempts before CompID lockout (Rule S-09) |
-| `market.session.auth-failure-window-seconds` | int (seconds) | 60 | — | Sliding window for counting authentication failures (Rule S-09) |
-| `market.session.auth-lockout-seconds` | int (seconds) | 300 | — | Duration of CompID lockout after exceeding max-auth-failures (Rule S-09) |
+| `market.sessions.max-auth-failures` | int | 5 | — | Consecutive failed Logon attempts before CompID lockout (Rule S-09) |
+| `market.sessions.auth-failure-window-seconds` | int (seconds) | 60 | — | Sliding window for counting authentication failures (Rule S-09) |
+| `market.sessions.auth-lockout-seconds` | int (seconds) | 300 | — | Duration of CompID lockout after exceeding max-auth-failures (Rule S-09) |
 
 **QFJ global settings constructed programmatically from config:**
 

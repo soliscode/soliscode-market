@@ -11,6 +11,9 @@ spring:
   config:
     import: classpath:application-features-full.yml
 market:
+  # T-0280: the tests' clocks and schedules are in UTC (the default is America/New_York).
+  trading-schedule:
+    timezone: UTC
   matching:
     auction:
       entry-policy: STAGED

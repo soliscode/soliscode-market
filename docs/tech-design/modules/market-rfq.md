@@ -1807,7 +1807,7 @@ market:
 | `market.rfq.quote-window.max-timer-seconds` | int | `120` | Hard cap on requester ExpireTime |
 | `market.rfq.quote-window.min-dealer-count` | int | `2` | Threshold for MIN_DEALER strategy |
 | `market.rfq.quote-type.require-dealer-specification` | boolean | `false` | Require QuoteType on Quote messages |
-| `market.rfq.quote-type.default` | enum | `TRADEABLE` | Default QuoteType when absent |
+| `market.rfq.quote-type.default-value` | enum | `TRADEABLE` | Default QuoteType when absent |
 | `market.rfq.quote-selection.strategy` | enum | `BEST_PRICE` | QuoteSelectionStrategy |
 | `market.rfq.anonymization.strategy` | enum | `ANONYMOUS` | AnonymizationStrategy |
 | `market.rfq.execution-mode` | enum | `EXPLICIT` | EXPLICIT or AUTO_BEST |

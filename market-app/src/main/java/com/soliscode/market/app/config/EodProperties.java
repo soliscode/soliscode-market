@@ -12,7 +12,8 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 /// @param settlementMode T-0253: `EOD_BATCH` (default) or `CONTINUOUS`, for every instrument that
 ///        does not set its own `eod.settlement-mode` (Rules EOD-5, EOD-13; [SettlementModes])
 /// @param trigger what starts the end-of-day run: `SCHEDULE` (default; every instrument's trading
-///        day has ended) or `MANUAL` (only the admin command) (T-0238)
+///        day has ended), `MANUAL` (only the admin command) (T-0238), or `ADMIN_CUT` (at
+///        `market.eod.admin-cut-time` each trading day; T-0248)
 /// @param stateDir where the last completed business date is recorded; absent for the default
 ///        (beside the snapshot directory when persistence is enabled, otherwise in memory)
 @ConfigurationProperties(prefix = "market.eod")

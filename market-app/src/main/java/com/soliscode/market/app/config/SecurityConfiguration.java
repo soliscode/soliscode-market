@@ -1,5 +1,7 @@
 package com.soliscode.market.app.config;
 
+import java.time.Duration;
+
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -38,14 +40,16 @@ public class SecurityConfiguration {
         return new CertificateCompIdValidator(false);
     }
 
-    /// Per-CompID auth failure throttler (Rule S-09).
-    /// Lockout threshold from `market.sessions.max-auth-failures`.
+    /// Per-CompID auth failure throttler (Rule S-09), enforced on order-entry and drop-copy Logons
+    /// (T-0280). From `market.sessions.max-auth-failures`, `auth-failure-window-seconds` and
+    /// `auth-lockout-seconds`.
     ///
     /// @param sessions session policy properties
     /// @return auth failure throttler
     @Bean
     public AuthFailureThrottler authFailureThrottler(final SessionsProperties sessions) {
-        int maxFailures = sessions.maxAuthFailures() > 0 ? sessions.maxAuthFailures() : 5;
-        return new AuthFailureThrottler(maxFailures);
+        return new AuthFailureThrottler(sessions.maxAuthFailures(),
+                Duration.ofSeconds(sessions.authFailureWindowSeconds()),
+                Duration.ofSeconds(sessions.authLockoutSeconds()));
     }
 }

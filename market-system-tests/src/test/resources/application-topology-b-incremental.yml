@@ -15,6 +15,9 @@ spring:
 # writes that are absent from Topology A. The order-entry hot path therefore
 # includes the IPC and durability costs that Topology A skips.
 market:
+  # T-0280: the tests' clocks and schedules are in UTC (the default is America/New_York).
+  trading-schedule:
+    timezone: UTC
   market-data:
     incremental:
       enabled: true

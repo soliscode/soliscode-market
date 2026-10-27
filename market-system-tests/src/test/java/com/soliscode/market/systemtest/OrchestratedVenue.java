@@ -298,6 +298,7 @@ final class OrchestratedVenue {
         lines.addAll(List.of(
             // ADR 041: followers elect a new leader 2 s after the last heartbeat (Aeron's default is 10 s).
             "  cluster: { leader-heartbeat-timeout-ms: 2000 }",
+            "  trading-schedule: { timezone: UTC }",
             "  trading-scheduler:",
             "    publish-market-open-on-start: true",
             "  matching:",

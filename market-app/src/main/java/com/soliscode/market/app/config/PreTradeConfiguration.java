@@ -1,12 +1,6 @@
 package com.soliscode.market.app.config;
 
-import java.time.ZoneId;
-import java.util.HashSet;
-import java.util.List;
-import java.util.Locale;
-import java.util.Set;
 
-import org.jspecify.annotations.Nullable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -15,11 +9,6 @@ import org.springframework.context.annotation.Profile;
 import com.soliscode.market.api.EntryPolicy;
 import com.soliscode.market.api.InstrumentService;
 import com.soliscode.market.api.MembershipService;
-import com.soliscode.market.api.NonContPhaseAction;
-import com.soliscode.market.api.OffsetMode;
-import com.soliscode.market.api.PegConfig;
-import com.soliscode.market.api.PegType;
-import com.soliscode.market.api.UnavailableRefAction;
 import com.soliscode.market.session.BestPriceCache;
 import com.soliscode.market.session.DailyVolumeStore;
 import com.soliscode.market.session.FirmOpenOrderTracker;
@@ -129,71 +118,13 @@ public class PreTradeConfiguration {
 
         // T-0236: how far ahead a good-till-date expiry may fall (Rule T-4).
         if (preTrade.maxGtdDays() != null && preTrade.maxGtdDays() > 0) {
-            String zone = tradingSchedule.timezone();
-            validator.setMaxGtdDays(preTrade.maxGtdDays(), ZoneId.of(zone != null ? zone : "UTC"));
+            validator.setMaxGtdDays(preTrade.maxGtdDays(), tradingSchedule.zoneId());
         }
 
         // Feature 025: wire peg config if present
         if (matching.peg() != null) {
-            validator.setPegConfig(buildPegConfig(matching.peg()));
+            validator.setPegConfig(MatchingPolicyResolver.buildPegConfig(matching.peg()));
         }
         return validator;
-    }
-
-    private static PegConfig buildPegConfig(final MatchingProperties.Peg peg) {
-        Set<Byte> enabledTypes = resolveEnabledTypes(peg.enabledTypes());
-        OffsetMode offsetMode = peg.offsetMode() != null
-                ? mapOffsetMode(peg.offsetMode()) : OffsetMode.NO_OFFSET;
-        UnavailableRefAction unavailableRefAction = peg.unavailableReferenceAction() != null
-                ? mapUnavailableRefAction(peg.unavailableReferenceAction())
-                : UnavailableRefAction.ACCEPT_AND_HOLD;
-        NonContPhaseAction nonContPhaseAction = peg.nonContinuousPhaseAction() != null
-                ? mapNonContPhaseAction(peg.nonContinuousPhaseAction())
-                : NonContPhaseAction.HOLD_DORMANT;
-        int cascadeDepth = peg.repriceCascadeDepthLimit() > 0 ? peg.repriceCascadeDepthLimit() : 8;
-        return new PegConfig(peg.enabled(), enabledTypes, offsetMode, unavailableRefAction,
-                nonContPhaseAction, cascadeDepth);
-    }
-
-    private static Set<Byte> resolveEnabledTypes(final @Nullable List<String> names) {
-        if (names == null || names.isEmpty()) {
-            return Set.of(PegType.BID_PEG.wireValue(), PegType.ASK_PEG.wireValue(),
-                    PegType.MID_PEG.wireValue(), PegType.MARKET_PEG.wireValue());
-        }
-        Set<Byte> result = new HashSet<>();
-        for (String name : names) {
-            switch (name.trim().toUpperCase(Locale.ROOT)) {
-                case "BID_PEG"    -> result.add(PegType.BID_PEG.wireValue());
-                case "ASK_PEG"    -> result.add(PegType.ASK_PEG.wireValue());
-                case "MID_PEG"    -> result.add(PegType.MID_PEG.wireValue());
-                case "MARKET_PEG" -> result.add(PegType.MARKET_PEG.wireValue());
-                default -> { /* unknown type ignored */ }
-            }
-        }
-        return result;
-    }
-
-    private static OffsetMode mapOffsetMode(final MatchingProperties.Peg.OffsetMode mode) {
-        return switch (mode) {
-            case NO_OFFSET      -> OffsetMode.NO_OFFSET;
-            case POSITIVE_ONLY  -> OffsetMode.POSITIVE_ONLY;
-            case ANY_OFFSET     -> OffsetMode.ANY_OFFSET;
-        };
-    }
-
-    private static UnavailableRefAction mapUnavailableRefAction(
-            final MatchingProperties.Peg.UnavailableReferenceAction action) {
-        return switch (action) {
-            case ACCEPT_AND_HOLD -> UnavailableRefAction.ACCEPT_AND_HOLD;
-            case REJECT          -> UnavailableRefAction.REJECT;
-        };
-    }
-
-    private static NonContPhaseAction mapNonContPhaseAction(
-            final MatchingProperties.Peg.NonContinuousPhaseAction action) {
-        return switch (action) {
-            case HOLD_DORMANT -> NonContPhaseAction.HOLD_DORMANT;
-            case REJECT       -> NonContPhaseAction.REJECT;
-        };
     }
 }

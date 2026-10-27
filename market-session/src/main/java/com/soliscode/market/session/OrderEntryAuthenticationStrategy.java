@@ -32,23 +32,28 @@ import uk.co.real_logic.artio.validation.AuthenticationStrategy;
 /// **Wired by**: `SessionConfiguration` in `market-app` (slice 4).
 /// Until then, ships unwired alongside the QFJ-side filter.
 ///
-/// Thread safety: stateless besides the injected `PasswordAuthenticator`, which is thread-safe by
-/// contract, and the [SequenceResets], which are synchronized.
+/// Thread safety: stateless besides the injected `PasswordAuthenticator` and
+/// [AuthFailureThrottler], which are thread-safe, and the [SequenceResets], which are synchronized.
 public final class OrderEntryAuthenticationStrategy implements AuthenticationStrategy {
 
     private static final Logger LOG = LoggerFactory.getLogger(OrderEntryAuthenticationStrategy.class);
 
     private final PasswordAuthenticator authenticator;
+    /// T-0280: locks a SenderCompID out after repeated failures (`market.sessions.max-auth-failures`).
+    private final AuthFailureThrottler throttler;
     /// T-0269: told of each Logon accepted, and whether it resets the sequence numbers.
     private volatile BiConsumer<String, Boolean> logonListener = (compId, reset) -> { };
     /// T-0237: the daily sequence resets ([#startsAfresh]).
     private volatile SequenceResets resets = new SequenceResets();
 
-    /// Creates a strategy backed by the given authenticator.
+    /// Creates a strategy backed by the given authenticator and lockout.
     ///
     /// @param authenticatorArg the password authenticator
-    public OrderEntryAuthenticationStrategy(final PasswordAuthenticator authenticatorArg) {
+    /// @param throttlerArg     the auth-failure lockout
+    public OrderEntryAuthenticationStrategy(final PasswordAuthenticator authenticatorArg,
+            final AuthFailureThrottler throttlerArg) {
         this.authenticator = authenticatorArg;
+        this.throttler = throttlerArg;
     }
 
     /// T-0237: sets the daily sequence resets, which decide whether a Logon at 1 continues the
@@ -85,17 +90,24 @@ public final class OrderEntryAuthenticationStrategy implements AuthenticationStr
         this.logonListener = listener;
     }
 
-    /// Accepts the Logon iff [PasswordAuthenticator#authenticate]
-    /// returns `true` for the FIX `Username` (tag 553) +
+    /// Accepts the Logon iff the SenderCompID is not locked out and
+    /// [PasswordAuthenticator#authenticate] returns `true` for the FIX
     /// `Password` (tag 554) carried on the Logon. The
     /// connecting client's CompID — which `PasswordAuthenticator`
     /// expects as the `senderCompId` arg — is read from
     /// `decoder.header().senderCompID()`.
+    ///
+    /// T-0280: a failure is counted by the [AuthFailureThrottler], and a success clears the count.
+    /// A locked-out SenderCompID is refused without its password being checked.
     @Override
     public boolean authenticate(final AbstractLogonDecoder logon) {
         // Connecting client's CompID is on the Logon's sender side
         // (acceptor sees it as "from client" → `SenderCompID`).
         String senderCompId = senderCompId(logon);
+        if (throttler.isLockedOut(senderCompId)) {
+            LOG.warn("Rejecting Logon for {}: locked out after repeated authentication failures", senderCompId);
+            return false;
+        }
 
         String password = logon.hasPassword()
                 ? new String(logon.password(), 0, logon.passwordLength())
@@ -103,8 +115,10 @@ public final class OrderEntryAuthenticationStrategy implements AuthenticationStr
 
         boolean ok = authenticator.authenticate(senderCompId, password);
         if (!ok) {
+            throttler.recordFailure(senderCompId);
             LOG.warn("Rejecting Logon for {}: authentication failed", senderCompId);
         } else {
+            throttler.recordSuccess(senderCompId);
             logonListener.accept(senderCompId, startsAfresh(logon));
         }
         return ok;

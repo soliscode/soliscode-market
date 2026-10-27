@@ -65,6 +65,7 @@ import org.junit.platform.suite.api.Suite;
         RateLimitSystemTest.class,
         RfqMinDealerWindowSystemTest.class,
         RfqSystemTest.class,
+        RfqQuoteTypeSystemTest.class,
         SelfMatchPreventionSystemTest.class,
         SessionHaFailoverCrashAndPromoteSystemTest.class,
         SessionLogonLogoutSystemTest.class,

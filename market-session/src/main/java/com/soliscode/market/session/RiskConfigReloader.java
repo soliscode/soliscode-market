@@ -68,13 +68,9 @@ public final class RiskConfigReloader {
                 log.warn("RiskConfigReloader: no ConfigKey for LimitType {}", type);
                 continue;
             }
-            long value = effective.limitFor(type);
-            if (value <= 0) {
-                // Skip non-positive values — the validator would reject
-                // them at ingress. Operators communicate "no limit" via
-                // absence rather than zero/-1 in the typed API.
-                continue;
-            }
+            // T-0280: a limit that is off (RiskConfig uses -1 or 0) is written as 0, which turns
+            // it off in the typed API.
+            long value = Math.max(RiskKeys.NO_LIMIT, effective.limitFor(type));
             String reason = "RiskConfigReloader.reload(" + type + ")";
             CompletableFuture<Void> fut = systemConfigService.set(
                     key, value, Principal.SYSTEM, reason);

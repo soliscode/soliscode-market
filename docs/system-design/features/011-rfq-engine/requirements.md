@@ -254,9 +254,9 @@ A dealer whose quote has reached `QUOTE_EXPIRED` state (individual quote expiry,
 `market.rfq.quote-type.require-dealer-specification` (boolean, default `false`) controls whether dealers must include `QuoteType` (tag 537):
 
 - `true`: A `Quote` omitting `QuoteType` is rejected with `QuoteStatusReport` (35=AI, `QuoteStatus=5 Rejected`); `Text="QuoteType required"`
-- `false`: An absent `QuoteType` is assigned the configured default value from `market.rfq.quote-type.default` (one of `INDICATIVE` or `TRADEABLE`; default: `TRADEABLE`)
+- `false`: An absent `QuoteType` is assigned the configured default value from `market.rfq.quote-type.default-value` (one of `INDICATIVE` or `TRADEABLE`; default: `TRADEABLE`)
 
-**Startup FATAL — INDICATIVE default + AUTO_BEST:** If `market.rfq.quote-type.default=INDICATIVE` and `market.rfq.execution-mode=AUTO_BEST` are configured together, `MarketConfigValidator` emits a FATAL at startup: `'execution-mode=AUTO_BEST requires at least one tradeable quote; quote-type.default=INDICATIVE means all quotes are indicative by default. AUTO_BEST will never execute. Configure quote-type.default=TRADEABLE or use execution-mode=EXPLICIT.'` This combination is rejected rather than silently degrading to a non-executing state.
+**Startup FATAL — INDICATIVE default + AUTO_BEST:** If `market.rfq.quote-type.default-value=INDICATIVE` and `market.rfq.execution-mode=AUTO_BEST` are configured together, `MarketConfigValidator` emits a FATAL at startup: `'execution-mode=AUTO_BEST requires at least one tradeable quote; quote-type.default=INDICATIVE means all quotes are indicative by default. AUTO_BEST will never execute. Configure quote-type.default=TRADEABLE or use execution-mode=EXPLICIT.'` This combination is rejected rather than silently degrading to a non-executing state.
 
 If the dealer includes `QuoteType` (tag 537) explicitly in the `Quote` (35=S) message, that value takes precedence over the per-instrument or global configured default. The engine validates that the submitted `QuoteType` value is a permitted value (0=Indicative or 1=Tradeable); any other value causes the quote to be rejected with `QuoteStatusReport` (35=AI, `QuoteStatus=5`, `QuoteRejectReason=0 (Other)`).
 
@@ -686,7 +686,7 @@ On unplanned failover (primary crash), FIX 4.4 clients experience a TCP disconne
 | AC-RFQ-85 | Dealer sends Quote update while QUOTES_PRESENTED -> QuoteRequestReject; quote state unchanged | Unit |
 | AC-RFQ-86 | Dealer sends Quote while QUOTES_PRESENTED (new quote attempt) -> QuoteRequestReject; quote set unchanged | Unit |
 | AC-RFQ-87 | `RfqProcessorPool` exhausted: `QuoteRequestReject` (35=AG) emitted with `QuoteReqRejReason=99` and `Text="RFQ capacity exceeded"` (exact string) | Unit ([`RfqEngineEndToEndTest.should_rejectQuoteRequest_whenProcessorPoolExhausted`](../../../../market-rfq/src/test/java/com/soliscode/market/rfq/RfqEngineEndToEndTest.java), [`RfqProcessorPoolDispatchTest.should_rejectFurtherRequests_whenPoolFullySaturatedAndNoneTerminal`](../../../../market-rfq/src/test/java/com/soliscode/market/rfq/RfqProcessorPoolDispatchTest.java)) |
-| AC-RFQ-88 | `MarketConfigValidator` rejects startup with FATAL if `execution-mode=AUTO_BEST` and `quote-type.default=INDICATIVE` are configured together | Unit |
+| AC-RFQ-88 | `MarketConfigValidator` rejects startup with FATAL if `execution-mode=AUTO_BEST` and `quote-type.default-value=INDICATIVE` are configured together | Unit |
 | AC-RFQ-89 | `done-away-notification=false` with a multi-dealer instrument (allowlist > 1 entry or `min-dealer-count > 1`): `MarketConfigValidator` emits a startup WARN containing the instrument ID; startup succeeds | Unit |
 | AC-RFQ-89a | `quote-window-type=MIN_DEALER` and `min-dealer-count=1` for an instrument with eligible dealer count > 1: `MarketConfigValidator` emits a startup WARN containing the instrument ID and eligible dealer count; startup succeeds | Unit |
 | AC-RFQ-89b | `anonymization.strategy=POST_TRADE` and `done-away-notification=false` for a multi-dealer instrument: `MarketConfigValidator` emits a startup WARN containing the instrument ID; startup succeeds | Unit |
@@ -715,7 +715,7 @@ On unplanned failover (primary crash), FIX 4.4 clients experience a TCP disconne
 | `market.rfq.quote-window.max-timer-seconds` | positive integer | 120 | Hard cap on requester-supplied ExpireTime |
 | `market.rfq.quote-window.min-dealer-count` | positive integer | 2 | Minimum tradeable dealer threshold for W-2 |
 | `market.rfq.quote-type.require-dealer-specification` | boolean | `false` | Whether dealers must include QuoteType tag |
-| `market.rfq.quote-type.default` | `INDICATIVE`, `TRADEABLE` | `TRADEABLE` | Default QuoteType when absent and not required |
+| `market.rfq.quote-type.default-value` | `INDICATIVE`, `TRADEABLE` | `TRADEABLE` | Default QuoteType when absent and not required |
 | `market.rfq.quote-selection.strategy` | `BEST_PRICE`, `BEST_PRICE_AND_SIZE`, `WEIGHTED` | `BEST_PRICE` | Quote ranking strategy |
 | `market.rfq.quote-selection.weighted.price-weight` | 0.0–1.0 | required when strategy=WEIGHTED | Weight assigned to price in the WEIGHTED composite score; must be present when strategy=WEIGHTED |
 | `market.rfq.quote-selection.weighted.size-weight` | 0.0–1.0 | required when strategy=WEIGHTED | Weight assigned to size in the WEIGHTED composite score; must be present when strategy=WEIGHTED |
@@ -761,7 +761,7 @@ On unplanned failover (primary crash), FIX 4.4 clients experience a TCP disconne
 - Dealer ValidUntilTime equals window close time: accepted; quote is active until the window closes (inclusive)
 - Dealer ValidUntilTime > window close time: quote rejected with `QuoteStatusReport` (35=AI, `QuoteStatus=5`) indicating validity exceeds window
 - QuoteType absent; `require-dealer-specification=true`: quote rejected; `QuoteStatusReport` (35=AI, `QuoteStatus=5`) with `Text="QuoteType required"`
-- QuoteType absent; `require-dealer-specification=false`: `market.rfq.quote-type.default` applied
+- QuoteType absent; `require-dealer-specification=false`: `market.rfq.quote-type.default-value` applied
 - Requester sends HIT_LIFT against an INDICATIVE quote: rejected; `QuoteStatusReport` with `Text="Quote is indicative only"`
 - PASS sent by dealer who previously had an ACTIVE quote: both the active quote and the dealer's participation are removed in one atomic step
 - Requester sends COVER then HIT_LIFT for another quote: COVER is informational only; HIT_LIFT proceeds normally against any ACTIVE_TRADEABLE quote

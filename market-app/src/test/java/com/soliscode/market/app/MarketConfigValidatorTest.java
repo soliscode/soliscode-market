@@ -26,6 +26,7 @@ import com.soliscode.market.app.config.SessionsProperties;
 import com.soliscode.market.app.config.TopologyProperties;
 import com.soliscode.market.app.config.TransportProperties;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -157,7 +158,7 @@ class MarketConfigValidatorTest {
                     new TopologyProperties(topology),
                     transport, codec, matching, marketData, preTrade,
                     sessionStore, sessions, persistence, configSource,
-                    lease, instruments, rfq, admin, dropCopy, quiescence,
+                    lease, instruments, admin, dropCopy, quiescence,
                     instrumentGroups,
                     new com.soliscode.market.refdata.InMemorySystemConfigService(),
                     MarketFeatureSet.empty(), new FeatureSetValidator(),
@@ -433,11 +434,13 @@ class MarketConfigValidatorTest {
     }
 
     @Test
-    void should_fail_when_rfqEnabled_withZeroMaxConcurrentRfqs() {
+    void should_validate_when_rfqEnabled_withMaxConcurrentRfqsLeftOut() {
+        // T-0280: left out, it takes its default rather than refusing start-up.
         Cfg cfg = new Cfg();
         cfg.rfq = new RfqProperties(
                 true, 0, 5, null, null, null, null, null, 30, false);
-        assertFails(cfg, "rfq.max-concurrent-rfqs must be >= 1");
+        assertThat(cfg.rfq.maxConcurrentRfqs()).isEqualTo(RfqProperties.DEFAULT_MAX_CONCURRENT_RFQS);
+        assertValidates(cfg);
     }
 
     @Test
@@ -661,11 +664,12 @@ class MarketConfigValidatorTest {
     }
 
     @Test
-    void should_fail_when_incrementalEnabled_withZeroMaxDeltaEntries() {
+    void should_validate_when_incrementalEnabled_withMaxDeltaEntriesLeftOut() {
+        // T-0280: left out, it takes its default rather than refusing start-up.
         var inc = new MarketDataProperties.Incremental(
                 true, 0, 0, 64);
-        assertFails(topologyAWith(marketDataWithIncremental(inc)),
-                "market-data.incremental.max-delta-entries must be >= 1");
+        assertThat(inc.maxDeltaEntries()).isEqualTo(MarketDataProperties.Incremental.DEFAULT_MAX_DELTA_ENTRIES);
+        assertValidates(topologyAWith(marketDataWithIncremental(inc)));
     }
 
     @Test
@@ -686,11 +690,13 @@ class MarketConfigValidatorTest {
     }
 
     @Test
-    void should_fail_when_incrementalEnabled_withZeroRelayQueueCapacity() {
+    void should_validate_when_incrementalEnabled_withRelayQueueCapacityLeftOut() {
+        // T-0280: left out, it takes its default rather than refusing start-up.
         var inc = new MarketDataProperties.Incremental(
                 true, 32, 0, 0);
-        assertFails(topologyAWith(marketDataWithIncremental(inc)),
-                "market-data.incremental.relay-delta-queue-capacity must be >= 1");
+        assertThat(inc.relayDeltaQueueCapacity())
+                .isEqualTo(MarketDataProperties.Incremental.DEFAULT_RELAY_DELTA_QUEUE_CAPACITY);
+        assertValidates(topologyAWith(marketDataWithIncremental(inc)));
     }
 
     @Test

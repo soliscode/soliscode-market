@@ -149,12 +149,16 @@ notes="$(mktemp -t market-release-notes.XXXXXX)"
 if [[ ! -f RELEASES.md ]]; then
     printf '# Market releases\n\nEach release is installed in the local Maven repository as `0.1.N` and tagged `v0.1.N`.\nSee docs/tech-design/reference/build-and-test.md, "Releases".\n' > RELEASES.md
 fi
-# Newest first: the new section goes after the file's header (its first blank line).
+# Newest first: the new section goes after the file's header (its first blank line). It replaces
+# the "## Unreleased" section, whose caller-visible changes the release skill passed in (T-0280).
 python3 - "$notes" <<'PY'
 import sys
 notes = open(sys.argv[1]).read()
 text = open("RELEASES.md").read()
 head, sep, rest = text.partition("\n## ")
+if sep and rest.startswith("Unreleased\n"):
+    _, sep2, rest = rest.partition("\n## ")
+    sep = sep2
 new = head.rstrip("\n") + "\n" + notes + ("\n## " + rest if sep else "")
 open("RELEASES.md", "w").write(new)
 PY

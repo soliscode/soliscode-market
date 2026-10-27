@@ -12,6 +12,9 @@
 # port is NOT started — the relay has no order-entry layer.
 
 market:
+  # T-0280: the tests' clocks and schedules are in UTC (the default is America/New_York).
+  trading-schedule:
+    timezone: UTC
   config:
     source: YAML
   topology: MULTI_PROCESS_LOCAL_RELAY

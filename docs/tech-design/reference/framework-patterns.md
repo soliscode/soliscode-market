@@ -533,7 +533,7 @@ Each auto-configuration class uses `@ConditionalOnProperty(name = "market.metric
 | `market.sessions.double-logon-policy` | `FORCE_LOGOUT_OLD`, `REJECT_NEW` |
 | `market.session.store-type` | `FILE`, `MEMORY` |
 | `market.rfq.quote-window.default-type` | `TIMER`, `MIN_DEALER`, `REQUESTER_CLOSE`, `FIRST_RESPONSE` |
-| `market.rfq.quote-type.default` | `INDICATIVE`, `TRADEABLE` |
+| `market.rfq.quote-type.default-value` | `INDICATIVE`, `TRADEABLE` |
 | `market.rfq.quote-selection.strategy` | `BEST_PRICE`, `BEST_PRICE_AND_SIZE`, `WEIGHTED` |
 | `market.rfq.anonymization.strategy` | `FULL_DISCLOSURE`, `ANONYMOUS`, `POST_TRADE` |
 | `market.session.reference-price.store-type` | `NONE`, `FILE`, `JDBC` |

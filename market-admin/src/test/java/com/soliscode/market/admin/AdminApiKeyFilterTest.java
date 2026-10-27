@@ -122,18 +122,6 @@ class AdminApiKeyFilterTest {
     // ------------------------------------------------------------------
 
     @Test
-    void legacyKeyOnlyConstructor_accepts() throws ServletException, IOException {
-        AdminApiKeyFilter legacyFilter = new AdminApiKeyFilter("legacy-key");
-        Mockito.when(request.getHeader("X-Admin-Key")).thenReturn("legacy-key");
-        Mockito.when(request.getRequestURI()).thenReturn("/admin/test");
-        Mockito.when(request.getRemoteAddr()).thenReturn("127.0.0.1");
-
-        legacyFilter.doFilterInternal(request, response, chain);
-
-        Mockito.verify(chain).doFilter(request, response);
-    }
-
-    @Test
     void legacyNamedConstructor_accepts() throws ServletException, IOException {
         AdminApiKeyFilter legacyFilter = new AdminApiKeyFilter(
                 "named-key", "named-principal", List.of("VENUE_OPERATOR"));

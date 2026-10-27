@@ -26,12 +26,11 @@ class ConfigKeysRegistrarTest {
     }
 
     @Test
-    void riskRegistrar_exposesItsRiskKeys() {
+    void riskRegistrar_exposesEveryRiskKey() {
+        // T-0280: all eight, so each can be turned off and on through the admin API.
         var registrar = new RiskKeysRegistrar();
 
-        assertThat(registrar.keys()).containsExactly(
-                RiskKeys.MAX_ORDER_NOTIONAL,
-                RiskKeys.MAX_NET_LONG_POSITION,
-                RiskKeys.MAX_DAILY_QTY);
+        assertThat(registrar.keys()).containsExactlyInAnyOrderElementsOf(RiskKeys.BY_LIMIT_TYPE.values());
+        assertThat(registrar.keys()).hasSize(LimitType.values().length);
     }
 }

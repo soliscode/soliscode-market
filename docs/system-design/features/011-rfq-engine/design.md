@@ -43,7 +43,7 @@ The RFQ session layer runs on **FIX 4.4** on a dedicated port, separate from the
 | Transport interface reuse | `Transport<RfqCommand, RfqEvent>` -- same generic interface as `Transport<MatchingCommand, MatchingEvent>` | Avoids a new cross-layer communication mechanism; all transport pluggability comes for free |
 | Isolation from order book | Full isolation -- no shared liquidity | Simplest correct model; shared liquidity would require the CLOB engine to be aware of RFQ quotes, coupling two independent layers |
 | QuoteType enforcement | Configurable: require specification or apply a configurable default | Different dealer communities have different discipline; making it required is too strict for some markets, but the default must be explicit to avoid ambiguity |
-| QuoteType default | Configurable per `market.rfq.quote-type.default` (TRADEABLE or INDICATIVE) | A venue may prefer conservative default (INDICATIVE) or assume firm quotes (TRADEABLE) depending on the participant base |
+| QuoteType default | Configurable per `market.rfq.quote-type.default-value` (TRADEABLE or INDICATIVE) | A venue may prefer conservative default (INDICATIVE) or assume firm quotes (TRADEABLE) depending on the participant base |
 | Dealer pass | Explicit PASS via `Quote` with `QuoteStatus=11` | Standard FIX mechanism; avoids the ambiguity of a dealer who simply does not respond -- PASS is recorded and the dealer is definitively excluded from the RFQ |
 | ValidUntilTime cap | Dealer-supplied expiry accepted only if <= window close time | Allows dealers to post short-lived firm quotes within a longer window; but a quote that outlives the window would leave the engine in an inconsistent state |
 | DONE_AWAY notification | Configurable; default off | Informing non-winners is a courtesy that not all markets offer; making it optional avoids unnecessary messages in high-volume markets |
@@ -234,7 +234,7 @@ INSERT INTO market_config_properties VALUES ('market.rfq.quote-window.timer-seco
 INSERT INTO market_config_properties VALUES ('market.rfq.quote-window.max-timer-seconds', '120');
 INSERT INTO market_config_properties VALUES ('market.rfq.quote-window.min-dealer-count', '2');
 INSERT INTO market_config_properties VALUES ('market.rfq.quote-type.require-dealer-specification', 'false');
-INSERT INTO market_config_properties VALUES ('market.rfq.quote-type.default', 'TRADEABLE');
+INSERT INTO market_config_properties VALUES ('market.rfq.quote-type.default-value', 'TRADEABLE');
 INSERT INTO market_config_properties VALUES ('market.rfq.quote-selection.strategy', 'BEST_PRICE');
 -- Weight keys required only when strategy=WEIGHTED (shown as example values; omit for BEST_PRICE/BEST_PRICE_AND_SIZE):
 -- INSERT INTO market_config_properties VALUES ('market.rfq.quote-selection.weighted.price-weight', '0.7');

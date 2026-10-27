@@ -383,7 +383,7 @@ All new configuration keys, their types, defaults, and validation rules:
 | `market.rfq.quote-window.max-timer-seconds` | int | 120 | Positive; must be >= `timer-seconds` |
 | `market.rfq.quote-window.min-dealer-count` | int | 2 | Positive; WARN at startup if > eligible dealers for any instrument (Rule W-2) |
 | `market.rfq.quote-type.require-dealer-specification` | boolean | `false` | — |
-| `market.rfq.quote-type.default` | enum | `TRADEABLE` | One of `INDICATIVE`, `TRADEABLE`; FATAL if `INDICATIVE` and `execution-mode=AUTO_BEST` |
+| `market.rfq.quote-type.default-value` | enum | `TRADEABLE` | One of `INDICATIVE`, `TRADEABLE`; FATAL if `INDICATIVE` and `execution-mode=AUTO_BEST` |
 | `market.rfq.quote-selection.strategy` | enum | `BEST_PRICE` | One of `BEST_PRICE`, `BEST_PRICE_AND_SIZE`, `WEIGHTED` |
 | `market.rfq.quote-selection.weighted.price-weight` | double | — | Required when strategy=WEIGHTED; 0.0–1.0; sum with `size-weight` must be > 0 |
 | `market.rfq.quote-selection.weighted.size-weight` | double | — | Required when strategy=WEIGHTED |
@@ -461,7 +461,7 @@ All error responses and the class responsible for producing them:
 | W-4 targeting multiple dealers | `QuoteRequestReject (35=AG, QuoteReqRejReason=99, Text="FIRST_RESPONSE window type requires single-dealer RFQ")` | `DealerRouter` |
 | `AUTO_BEST` + `REQUESTER_CLOSE` (global or per-instrument) | FATAL at startup | `MarketConfigValidator` |
 | `AUTO_BEST` + `allow-negotiation=true` | FATAL at startup | `MarketConfigValidator` |
-| `AUTO_BEST` + `quote-type.default=INDICATIVE` | FATAL at startup | `MarketConfigValidator` |
+| `AUTO_BEST` + `quote-type.default-value=INDICATIVE` | FATAL at startup | `MarketConfigValidator` |
 | `WEIGHTED` strategy without weight keys | FATAL at startup | `MarketConfigValidator` |
 | `done-away-notification=false` + multi-dealer instrument | WARN at startup: "done-away-notification=false for multi-dealer RFQ instrument {instrumentId} — non-winning dealers will not be notified. Set done-away-notification=true for MiFID II RTS 27 best-execution compliance" | `MarketConfigValidator` |
 | `anonymization.strategy=POST_TRADE` + `done-away-notification=false` | WARN at startup: "POST_TRADE anonymization with done-away disabled — dealers receive no post-trade identity information" | `MarketConfigValidator` |

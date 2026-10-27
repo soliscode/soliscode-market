@@ -3,6 +3,8 @@ package com.soliscode.market.session;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
+import com.soliscode.market.api.Principal;
+import com.soliscode.market.api.ValidationResult;
 import com.soliscode.market.refdata.InMemoryConfigProvider;
 import com.soliscode.market.refdata.InMemorySystemConfigService;
 
@@ -57,9 +59,39 @@ class RiskConfigReloaderTest {
 
         reloader.reload(null);
 
-        // RiskConfig.NONE has -1 for every limit; the reloader skips
-        // non-positive values so the overlay stays at key defaults.
-        assertThat(svc.get(RiskKeys.MAX_ORDER_NOTIONAL))
-                .isEqualTo(RiskKeys.MAX_ORDER_NOTIONAL.defaultValue());
+        // RiskConfig.NONE has -1 for every limit; T-0280: each is written as 0, no limit, which is
+        // also every key's default.
+        assertThat(svc.get(RiskKeys.MAX_ORDER_NOTIONAL)).isEqualTo(RiskKeys.NO_LIMIT);
+        assertThat(RiskKeys.MAX_ORDER_NOTIONAL.defaultValue()).isEqualTo(RiskKeys.NO_LIMIT);
+    }
+
+    /// T-0280: every limit defaults to 0, no limit, the same as `market.risk.*` left out.
+    @Test
+    void everyLimit_defaultsToNoLimit() {
+        for (var key : RiskKeys.BY_LIMIT_TYPE.values()) {
+            assertThat(key.defaultValue()).as(key.name()).isEqualTo(RiskKeys.NO_LIMIT);
+        }
+    }
+
+    /// T-0280: a limit can be turned off (0) and on again; a reset turns it off, even where the
+    /// process was started with the limit set.
+    @Test
+    void aLimit_canBeTurnedOffAndOnAgain_andAResetTurnsItOff() throws Exception {
+        var legacy = new InMemoryConfigProvider();
+        legacy.set(LimitType.MAX_ORDER_NOTIONAL.configKey(), 5_000L);
+        var svc = new InMemorySystemConfigService(legacy);
+        var key = RiskKeys.MAX_ORDER_NOTIONAL;
+        assertThat(svc.get(key)).isEqualTo(5_000L);
+
+        svc.set(key, RiskKeys.NO_LIMIT, Principal.SYSTEM, "off").get();
+        assertThat(svc.get(key)).as("off").isEqualTo(RiskKeys.NO_LIMIT);
+        svc.set(key, 7_000L, Principal.SYSTEM, "on").get();
+        assertThat(svc.get(key)).as("on again").isEqualTo(7_000L);
+        svc.reset(key, Principal.SYSTEM, "reset").get();
+        assertThat(svc.get(key)).as("reset").isEqualTo(RiskKeys.NO_LIMIT);
+
+        assertThat(key.validator().validate(RiskKeys.NO_LIMIT, null)).as("0 is accepted")
+                .isEqualTo(ValidationResult.OK);
+        assertThat(key.validator().validate(-1L, null)).as("-1 is refused").isNotEqualTo(ValidationResult.OK);
     }
 }

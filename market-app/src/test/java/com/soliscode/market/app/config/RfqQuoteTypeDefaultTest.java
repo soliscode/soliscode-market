@@ -1,0 +1,57 @@
+package com.soliscode.market.app.config;
+
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+
+import com.soliscode.market.api.RfqCommand;
+import com.soliscode.market.rfq.QuoteTypeEnforcer;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+/// T-0280: `market.rfq.quote-type.default-value` gives a Quote without QuoteType (tag 537)
+/// market-rfq's codes: 0 indicative, 1 tradeable. Left out, it is TRADEABLE.
+@Tag("unit")
+class RfqQuoteTypeDefaultTest {
+
+    private static final int ABSENT = 0xFF;
+
+    @Test
+    void indicative_givesCode0() {
+        assertThat(defaultFor(new RfqProperties.QuoteType(RfqProperties.QuoteType.QuoteTypeDefault.INDICATIVE)))
+                .isZero();
+    }
+
+    @Test
+    void tradeable_givesCode1() {
+        assertThat(defaultFor(new RfqProperties.QuoteType(RfqProperties.QuoteType.QuoteTypeDefault.TRADEABLE)))
+                .isEqualTo(1);
+    }
+
+    @Test
+    void leftOut_isTradeable() {
+        assertThat(defaultFor(null)).isEqualTo(1);
+    }
+
+    @Test
+    void aQuoteThatStatesItsType_keepsIt() {
+        QuoteTypeEnforcer enforcer = new RfqConfiguration().quoteTypeEnforcer(rfq(null));
+        assertThat(enforcer.enforceQuoteType(quote(0))).isZero();
+        assertThat(enforcer.enforceQuoteType(quote(1))).isEqualTo(1);
+    }
+
+    private static int defaultFor(final RfqProperties.QuoteType quoteType) {
+        return new RfqConfiguration().quoteTypeEnforcer(rfq(quoteType)).enforceQuoteType(quote(ABSENT));
+    }
+
+    private static RfqProperties rfq(final RfqProperties.QuoteType quoteType) {
+        return new RfqProperties(true, 0, 0, null, quoteType, null, null, null, 0, false);
+    }
+
+    private static RfqCommand quote(final int quoteType) {
+        RfqCommand command = mock(RfqCommand.class);
+        when(command.quoteType()).thenReturn(quoteType);
+        return command;
+    }
+}

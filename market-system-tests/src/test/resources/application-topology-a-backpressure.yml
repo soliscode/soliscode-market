@@ -10,6 +10,9 @@ spring:
 # two market-data sessions (fast + slow) so the isolation assertion for
 # AC-IMD-14 has something to compare against.
 market:
+  # T-0280: the tests' clocks and schedules are in UTC (the default is America/New_York).
+  trading-schedule:
+    timezone: UTC
   market-data:
     incremental:
       enabled: true

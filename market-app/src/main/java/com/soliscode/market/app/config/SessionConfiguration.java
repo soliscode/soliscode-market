@@ -6,7 +6,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
-import java.time.ZoneId;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
@@ -53,6 +52,7 @@ import com.soliscode.market.session.ArtioMarketAcceptor;
 import com.soliscode.market.session.ArtioOutboundEventPoller;
 import com.soliscode.market.session.ArtioSecurityStatusBroadcaster;
 import com.soliscode.market.session.ArtioSecurityStatusRequestHandler;
+import com.soliscode.market.session.AuthFailureThrottler;
 import com.soliscode.market.session.BestPriceCache;
 import com.soliscode.market.session.CancelOnDisconnectHandler;
 import com.soliscode.market.session.CinbBestPriceMonitor;
@@ -426,12 +426,11 @@ public class SessionConfiguration {
                 schedules.put(cfg.id(), cfg.scheduleOrDefault());
             }
         }
-        String zone = tradingSchedule.timezone();
         Set<Integer> continuous = ScheduleMode.continuousInstruments(tradingSchedule, instrumentsProps);
         return new TradingSessions(
                 instrumentId -> schedules.getOrDefault(instrumentId,
                         InstrumentsProperties.InstrumentConfig.Schedule.equityDefaults()),
-                ZoneId.of(zone != null ? zone : "UTC"), () -> tradingCalendar, continuous::contains);
+                tradingSchedule.zoneId(), () -> tradingCalendar, continuous::contains);
     }
 
     /// Creates the session admin command handler.
@@ -574,8 +573,7 @@ public class SessionConfiguration {
                 orderContextStore, preTradeValidator, commandFactory, featureSet,
                 policy, rejectCodeMapper, defaultOeFixPlugin);
         // T-0230: an ExpireDate ends at the end of that day in the venue's time zone.
-        String zone = tradingSchedule.timezone();
-        translator.setVenueZone(ZoneId.of(zone != null ? zone : "UTC"));
+        translator.setVenueZone(tradingSchedule.zoneId());
         return translator;
     }
 
@@ -724,12 +722,16 @@ public class SessionConfiguration {
     /// every inbound Logon is authenticated before the library acquires
     /// the session.
     ///
+    /// T-0280: with the [AuthFailureThrottler], which locks a SenderCompID out after repeated
+    /// failures.
+    ///
     /// @param passwordAuthenticator the credential authenticator
+    /// @param authFailureThrottler  the auth-failure lockout
     /// @return the OE authentication strategy
     @Bean
     public OrderEntryAuthenticationStrategy orderEntryAuthenticationStrategy(
-            final PasswordAuthenticator passwordAuthenticator) {
-        return new OrderEntryAuthenticationStrategy(passwordAuthenticator);
+            final PasswordAuthenticator passwordAuthenticator, final AuthFailureThrottler authFailureThrottler) {
+        return new OrderEntryAuthenticationStrategy(passwordAuthenticator, authFailureThrottler);
     }
 
     /// T-0129 slice 4c2b — qualifier bean for the OE library's

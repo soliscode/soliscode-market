@@ -134,8 +134,7 @@ public class MarketDataPrimaryAeronConfiguration {
         broker.register(new DepthCacheUpdater(depthCacheStore));
         int maxDepth = marketData.depth() > 0 ? marketData.depth() : 10;
         MarketDataProperties.Incremental inc = marketData.incremental();
-        int maxDeltaEntries = inc != null && inc.maxDeltaEntries() > 0
-                ? inc.maxDeltaEntries() : 32;
+        int maxDeltaEntries = (inc != null ? inc : MarketDataProperties.Incremental.disabled()).maxDeltaEntries();
         broker.register(new RelayMatchingEventPublisher(
                 relayPublisher, leaseHolder, maxDeltaEntries, maxDepth));
         return broker;

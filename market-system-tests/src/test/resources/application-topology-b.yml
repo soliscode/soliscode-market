@@ -1,4 +1,7 @@
 market:
+  # T-0280: the tests' clocks and schedules are in UTC (the default is America/New_York).
+  trading-schedule:
+    timezone: UTC
   config:
     source: YAML
   topology: MULTI_PROCESS_LOCAL
@@ -79,7 +82,7 @@ market:
     execution-mode: EXPLICIT
     selection-timeout-seconds: 0
     quote-type:
-      default: TRADEABLE
+      default-value: TRADEABLE
     done-away-notification: true
   eod:
     output-dir: /tmp/market-eod-test

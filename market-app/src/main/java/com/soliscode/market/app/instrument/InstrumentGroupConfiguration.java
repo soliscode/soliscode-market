@@ -277,13 +277,9 @@ public class InstrumentGroupConfiguration {
 
         @Override
         public Duration rfqQuoteWindow() {
-            if (rfq.quoteWindow() != null) {
-                int seconds = rfq.quoteWindow().timerSeconds();
-                if (seconds > 0) {
-                    return Duration.ofSeconds(seconds);
-                }
-            }
-            return Duration.ofSeconds(15);
+            RfqProperties.QuoteWindow window = rfq.quoteWindow() != null
+                    ? rfq.quoteWindow() : RfqProperties.QuoteWindow.defaults();
+            return Duration.ofSeconds(window.timerSeconds());
         }
 
         @Override

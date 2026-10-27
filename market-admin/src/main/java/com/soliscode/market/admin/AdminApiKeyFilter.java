@@ -53,17 +53,6 @@ public class AdminApiKeyFilter extends OncePerRequestFilter {
         this.store = storeArg;
     }
 
-    /// Legacy constructor — single API key, default
-    /// `rest-admin` name, `VENUE_OPERATOR` role. Kept for
-    /// backwards compatibility with Phase 2 wiring. Feature 031 Phase 3
-    /// callers should construct an `AdminCredentialsStore` directly.
-    ///
-    /// @param expectedKey the API key value (required)
-    public AdminApiKeyFilter(final String expectedKey) {
-        this(AdminCredentialsStore.singleUser(
-                "rest-admin", expectedKey, List.of("VENUE_OPERATOR")));
-    }
-
     /// Legacy constructor — named single-user identity. Kept for
     /// backwards compatibility with Phase 2 wiring.
     ///

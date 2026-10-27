@@ -262,7 +262,7 @@ public class AdminConfiguration {
             final AdminProperties admin) {
         long timeoutMs = admin.transport() != null
                 ? admin.transport().timeoutMs()
-                : 5000L;
+                : AdminProperties.AdminTransportConfig.DEFAULT_TIMEOUT_MS;
         return new AdminHealthAggregator(
                 sequencerAdminTransport,
                 sessionAdminTransport,

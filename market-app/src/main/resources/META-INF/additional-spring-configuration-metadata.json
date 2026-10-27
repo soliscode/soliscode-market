@@ -614,12 +614,12 @@
     {
       "name": "market.admin.rest.roles",
       "defaultValue": [],
-      "description": "role strings granted to the API-key principal. Entries are compared against ConfigKey.requiredRole at mutation time. Use VENUE_OPERATOR for a permissive default, or an empty list to refuse every typed config change. Unset: the empty list, so the API-key principal is refused every typed config change."
+      "description": "role strings granted to the API-key principal. Entries are compared against ConfigKey.requiredRole at mutation time. Use VENUE_OPERATOR for a permissive default. Unset: the empty list, so the API-key principal is refused every typed config change."
     },
     {
       "name": "market.admin.transport.timeout-ms",
       "defaultValue": 5000,
-      "description": "request timeout, in milliseconds. 5000 applies only when no market.admin.transport setting is given; if another one is given, leaving this out gives 0."
+      "description": "request timeout, in milliseconds; 0 or less means the default, 5000, whether or not other market.admin.transport settings are given."
     },
     {
       "name": "market.artio.market-data.library-poll-idle-ms",
@@ -757,7 +757,12 @@
     },
     {
       "name": "market.market-data.incremental.max-delta-entries",
-      "description": "maximum per-level entries per BookDelta. Required, at least 1, once any market.market-data.incremental setting is given; start-up fails without it."
+      "defaultValue": 32,
+      "description": "maximum per-level entries per BookDelta; 0 or less means the default, 32, whether or not other market.market-data.incremental settings are given."
+    },
+    {
+      "name": "market.market-data.incremental.relay-delta-queue-capacity",
+      "defaultValue": 64
     },
     {
       "name": "market.market-data.pool-size",
@@ -810,7 +815,8 @@
     },
     {
       "name": "market.matching.peg.enabled-types",
-      "description": "enabled peg type names (BID_PEG, ASK_PEG, MID_PEG, MARKET_PEG). Required, non-empty, when market.matching.peg.enabled=true; start-up fails without it."
+      "defaultValue": ["BID_PEG", "ASK_PEG", "MID_PEG", "MARKET_PEG"],
+      "description": "enabled peg type names (BID_PEG, ASK_PEG, MID_PEG, MARKET_PEG); all four when left out or empty."
     },
     {
       "name": "market.matching.peg.non-continuous-phase-action",
@@ -822,7 +828,8 @@
     },
     {
       "name": "market.matching.peg.reprice-cascade-depth-limit",
-      "description": "maximum reprice cascade depth; must be in [1, 64]. Required when market.matching.peg.enabled=true; start-up fails without it."
+      "defaultValue": 8,
+      "description": "maximum reprice cascade depth, at most 64; 0 or less means the default, 8."
     },
     {
       "name": "market.matching.peg.unavailable-reference-action",
@@ -905,7 +912,8 @@
     },
     {
       "name": "market.rate-limit.otr.window-seconds",
-      "description": "monitoring window. Required, at least 1, when market.rate-limit.otr.max-ratio is set; without it every session's logon fails."
+      "defaultValue": 60,
+      "description": "monitoring window, in seconds; 0 or less means the default, 60, whether or not other market.rate-limit.otr settings are given."
     },
     {
       "name": "market.rate-limit.session.capacity",
@@ -923,37 +931,37 @@
     {
       "name": "market.rate-limit.weights.cancel",
       "defaultValue": 1.0,
-      "description": "cancel weight. Every weight is 1 when market.rate-limit.weights is left out; once any weight is set, each weight left out is 0 and that message type costs nothing."
+      "description": "cancel weight. A weight left out is 1, whether or not the other weights are set; 0 makes that message type cost nothing."
     },
     {
       "name": "market.rate-limit.weights.cancel-replace",
       "defaultValue": 1.0,
-      "description": "cancel-replace weight. Every weight is 1 when market.rate-limit.weights is left out; once any weight is set, each weight left out is 0 and that message type costs nothing."
+      "description": "cancel-replace weight. A weight left out is 1, whether or not the other weights are set; 0 makes that message type cost nothing."
     },
     {
       "name": "market.rate-limit.weights.new-order",
       "defaultValue": 1.0,
-      "description": "new order weight. Every weight is 1 when market.rate-limit.weights is left out; once any weight is set, each weight left out is 0 and that message type costs nothing."
+      "description": "new order weight. A weight left out is 1, whether or not the other weights are set; 0 makes that message type cost nothing."
     },
     {
       "name": "market.rate-limit.weights.quote",
       "defaultValue": 1.0,
-      "description": "quote weight. Every weight is 1 when market.rate-limit.weights is left out; once any weight is set, each weight left out is 0 and that message type costs nothing."
+      "description": "quote weight. A weight left out is 1, whether or not the other weights are set; 0 makes that message type cost nothing."
     },
     {
       "name": "market.rate-limit.weights.quote-cancel",
       "defaultValue": 1.0,
-      "description": "quote cancel weight. Every weight is 1 when market.rate-limit.weights is left out; once any weight is set, each weight left out is 0 and that message type costs nothing."
+      "description": "quote cancel weight. A weight left out is 1, whether or not the other weights are set; 0 makes that message type cost nothing."
     },
     {
       "name": "market.rate-limit.weights.quote-request",
       "defaultValue": 1.0,
-      "description": "quote request weight. Every weight is 1 when market.rate-limit.weights is left out; once any weight is set, each weight left out is 0 and that message type costs nothing."
+      "description": "quote request weight. A weight left out is 1, whether or not the other weights are set; 0 makes that message type cost nothing."
     },
     {
       "name": "market.rate-limit.weights.quote-response",
       "defaultValue": 1.0,
-      "description": "quote response weight. Every weight is 1 when market.rate-limit.weights is left out; once any weight is set, each weight left out is 0 and that message type costs nothing."
+      "description": "quote response weight. A weight left out is 1, whether or not the other weights are set; 0 makes that message type cost nothing."
     },
     {
       "name": "market.rfq.anonymization.strategy",
@@ -965,7 +973,8 @@
     },
     {
       "name": "market.rfq.max-concurrent-rfqs",
-      "description": "max concurrent RFQ sessions. Required, at least 1, when market.rfq.enabled=true; start-up fails without it."
+      "defaultValue": 1024,
+      "description": "max concurrent RFQ sessions; 0 or less means the default, 1024."
     },
     {
       "name": "market.rfq.max-dealers",
@@ -977,7 +986,7 @@
     },
     {
       "name": "market.rfq.quote-type.default-value",
-      "defaultValue": "INDICATIVE"
+      "defaultValue": "TRADEABLE"
     },
     {
       "name": "market.rfq.quote-window.default-type",
@@ -1070,7 +1079,7 @@
     {
       "name": "market.sessions.max-auth-failures",
       "defaultValue": 5,
-      "description": "max auth failures before lockout; 0 or less means the default, 5."
+      "description": "failed order-entry or drop-copy Logons, within market.sessions.auth-failure-window-seconds of the first, that lock the SenderCompID out for market.sessions.auth-lockout-seconds; 0 or less means the default, 5. A locked-out SenderCompID is refused even with the right password, and a successful Logon clears its count."
     },
     {
       "name": "market.trading-calendar.closed-dates",
@@ -1096,7 +1105,7 @@
     },
     {
       "name": "market.trading-schedule.timezone",
-      "defaultValue": "UTC"
+      "defaultValue": "America/New_York"
     },
     {
       "name": "market.transport.event-journal-capacity",

@@ -340,6 +340,8 @@ class TopologyBMultiProcessSystemTest {
                 broadcast-channel:
                   type: CHRONICLE
                   chronicle-path: %ADMIN_CHRONICLE%
+              trading-schedule:
+                timezone: UTC
               trading-scheduler:
                 publish-market-open-on-start: true
               matching:

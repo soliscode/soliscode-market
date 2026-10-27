@@ -98,9 +98,10 @@ public record AdminProperties(
     /// @param roles         role strings granted to the API-key principal.
     ///                      Entries are compared against
     ///                      `ConfigKey.requiredRole` at mutation time.
-    ///                      Use `VENUE_OPERATOR` for a permissive default,
-    ///                      or an empty list to refuse every typed config
-    ///                      change. Feature 031 Phase 2
+    ///                      Use `VENUE_OPERATOR` for a permissive default.
+    ///                      Left out, the list is empty, which refuses every
+    ///                      typed config change (T-0280: the one default).
+    ///                      Feature 031 Phase 2
     public record AdminRest(
             int port,
             String bindAddress,
@@ -111,37 +112,18 @@ public record AdminProperties(
             String principalName,
             List<String> roles
     ) {
-        /// Canonical constructor — Spring Boot's `@ConstructorBinding`
-        /// is required because the record declares an additional
-        /// convenience constructor.
+        /// Canonical constructor: applies the default of `roles`.
         @ConstructorBinding
         public AdminRest {
-        }
-
-        /// Legacy 6-arg constructor — principals/roles default to a
-        /// VENUE_OPERATOR service identity for backwards-compat with
-        /// pre-Phase-2 deployments that pre-date the role model.
-        ///
-        /// @param portArg               REST port
-        /// @param bindAddressArg        bind address
-        /// @param credentialsPathArg    credentials file path
-        /// @param maxAuthFailuresArg    max auth failures before lockout
-        /// @param authLockoutSecondsArg lockout duration in seconds
-        /// @param apiKeyArg             API key for authentication
-        public AdminRest(final int portArg, final String bindAddressArg,
-                         final String credentialsPathArg, final int maxAuthFailuresArg,
-                         final int authLockoutSecondsArg, final String apiKeyArg) {
-            this(portArg, bindAddressArg, credentialsPathArg, maxAuthFailuresArg,
-                    authLockoutSecondsArg, apiKeyArg,
-                    "rest-admin",
-                    List.of("VENUE_OPERATOR"));
+            roles = roles != null ? List.copyOf(roles) : List.of();
         }
     }
 
     /// Admin transport settings for inter-process communication.
     ///
     /// @param type transport type
-    /// @param timeoutMs request timeout
+    /// @param timeoutMs request timeout in milliseconds; 0 or less means the default, 5000, whether
+    ///                  or not the block's other settings are given (T-0280)
     /// @param sessionHost session layer host
     /// @param sessionPort session layer port
     /// @param sequencerHost sequencer host
@@ -164,6 +146,14 @@ public record AdminProperties(
             int marketDataPort,
             AdminTransportTls tls
     ) {
+        /// The default of `timeout-ms`.
+        public static final int DEFAULT_TIMEOUT_MS = 5000;
+
+        /// Applies the default.
+        public AdminTransportConfig {
+            timeoutMs = timeoutMs > 0 ? timeoutMs : DEFAULT_TIMEOUT_MS;
+        }
+
         /// Admin transport TLS settings.
         ///
         /// @param enabled whether TLS is enabled

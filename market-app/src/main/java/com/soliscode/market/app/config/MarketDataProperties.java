@@ -171,21 +171,39 @@ public record MarketDataProperties(
 
     /// Incremental market-data feed (Feature 026) settings.
     ///
+    /// A setting left out takes its default whether or not the block's other settings are given
+    /// (T-0280).
+    ///
     /// @param enabled whether the incremental feed is active
-    /// @param maxDeltaEntries maximum per-level entries per `BookDelta`
+    /// @param maxDeltaEntries maximum per-level entries per `BookDelta`; 0 or less means the
+    ///                        default, 32
     /// @param deltaBufferSize pre-allocated per-buffer size (0 = compute from `maxDeltaEntries`)
-    /// @param relayDeltaQueueCapacity relay channel delta queue capacity (per relay process)
+    /// @param relayDeltaQueueCapacity relay channel delta queue capacity (per relay process); 0 or
+    ///                                less means the default, 64
     public record Incremental(
             boolean enabled,
             int maxDeltaEntries,
             int deltaBufferSize,
             int relayDeltaQueueCapacity
     ) {
-        /// Returns a disabled configuration with recommended defaults.
+        /// The default of `max-delta-entries`.
+        public static final int DEFAULT_MAX_DELTA_ENTRIES = 32;
+        /// The default of `relay-delta-queue-capacity`.
+        public static final int DEFAULT_RELAY_DELTA_QUEUE_CAPACITY = 64;
+
+        /// Applies the defaults.
+        public Incremental {
+            maxDeltaEntries = maxDeltaEntries > 0 ? maxDeltaEntries : DEFAULT_MAX_DELTA_ENTRIES;
+            relayDeltaQueueCapacity = relayDeltaQueueCapacity > 0
+                    ? relayDeltaQueueCapacity : DEFAULT_RELAY_DELTA_QUEUE_CAPACITY;
+        }
+
+        /// Returns a disabled configuration with the defaults: the block's settings when it is
+        /// left out.
         ///
         /// @return a disabled `Incremental` config
         public static Incremental disabled() {
-            return new Incremental(false, 32, 0, 64);
+            return new Incremental(false, DEFAULT_MAX_DELTA_ENTRIES, 0, DEFAULT_RELAY_DELTA_QUEUE_CAPACITY);
         }
     }
 
@@ -253,7 +271,8 @@ public record MarketDataProperties(
         ///     Set in test harnesses that launch an embedded
         ///     `MediaDriver` and pass the directory via CLI arg.
         /// @param driverTimeoutMs Aeron client driver-liveness timeout in
-        ///     milliseconds; {@code 0} uses the Aeron default (10 000 ms).
+        ///     milliseconds; {@code 0} uses `market.artio.driver-timeout-seconds`
+        ///     (default 60 s).
         ///     Increase in test harnesses where context initialization
         ///     takes longer than the default timeout.
         /// @param archive optional Aeron Archive settings; when present the

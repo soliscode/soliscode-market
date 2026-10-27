@@ -38,7 +38,7 @@ Every FIX Logon (MsgType=A) must include `Password` (tag 554). The acceptor veri
 
 ### Rule S-09 — Authentication Failure Throttling
 
-After `market.session.max-auth-failures` (default 5) consecutive failed Logon attempts for a given `SenderCompID` within `market.session.auth-failure-window-seconds` (default 60), the acceptor blocks further Logon attempts from that CompID for `market.session.auth-lockout-seconds` (default 300 seconds / 5 minutes).
+After `market.sessions.max-auth-failures` (default 5) consecutive failed Logon attempts for a given `SenderCompID` within `market.sessions.auth-failure-window-seconds` (default 60), the acceptor blocks further Logon attempts from that CompID for `market.sessions.auth-lockout-seconds` (default 300 seconds / 5 minutes).
 
 - Blocked Logon attempts receive `RejectLogon` (Text="Account temporarily locked").
 - The lockout counter resets after a successful Logon.
@@ -189,9 +189,9 @@ Both sides of a match receive their own execution report.
 | `market.tls.truststore-password` | string (env var) | — | Truststore password; set via `MARKET_TLS_TRUSTSTORE_PASSWORD` environment variable |
 | `market.tls.require-client-cert` | boolean | `true` | Require client certificate (mTLS) on order-entry and drop-copy ports. Disable only for development/testing; production deployments should leave this enabled |
 | `market.tls.min-protocol` | `TLSv1.2`, `TLSv1.3` | `TLSv1.2` | Minimum TLS protocol version accepted |
-| `market.session.max-auth-failures` | integer | 5 | Consecutive failed Logon attempts before CompID lockout |
-| `market.session.auth-failure-window-seconds` | integer (seconds) | 60 | Sliding window for counting authentication failures |
-| `market.session.auth-lockout-seconds` | integer (seconds) | 300 | Duration of CompID lockout after exceeding max-auth-failures |
+| `market.sessions.max-auth-failures` | integer | 5 | Consecutive failed Logon attempts before CompID lockout |
+| `market.sessions.auth-failure-window-seconds` | integer (seconds) | 60 | Sliding window for counting authentication failures |
+| `market.sessions.auth-lockout-seconds` | integer (seconds) | 300 | Duration of CompID lockout after exceeding max-auth-failures |
 
 ## Edge Cases
 

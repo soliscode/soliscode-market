@@ -19,9 +19,7 @@ public final class RiskKeysRegistrar implements ConfigKeyRegistrar {
 
     @Override
     public List<ConfigKey<?>> keys() {
-        return List.of(
-                RiskKeys.MAX_ORDER_NOTIONAL,
-                RiskKeys.MAX_NET_LONG_POSITION,
-                RiskKeys.MAX_DAILY_QTY);
+        // T-0280: all eight, so each can be turned off and on through the admin API.
+        return List.copyOf(RiskKeys.BY_LIMIT_TYPE.values());
     }
 }

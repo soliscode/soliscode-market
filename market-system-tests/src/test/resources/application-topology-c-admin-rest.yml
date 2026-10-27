@@ -11,6 +11,9 @@ spring:
 # X-Admin-Api-Key header (or whatever auth mechanism is wired).
 
 market:
+  # T-0280: the tests' clocks and schedules are in UTC (the default is America/New_York).
+  trading-schedule:
+    timezone: UTC
   admin:
     enabled: true
     command-rate-limit: 100

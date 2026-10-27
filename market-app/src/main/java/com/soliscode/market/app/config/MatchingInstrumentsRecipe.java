@@ -208,7 +208,8 @@ public final class MatchingInstrumentsRecipe {
         BookDeltaBufferPool deltaPool = clusterMarketData != null ? clusterMarketData.deltaPool() : bookDeltaPool;
         MarketDataProperties.Incremental incrementalProps = marketData.incremental();
         boolean deltasEnabled = incrementalProps != null && incrementalProps.enabled() && deltaPool != null;
-        int maxDeltaEntries = incrementalProps != null ? incrementalProps.maxDeltaEntries() : 0;
+        int maxDeltaEntries = (incrementalProps != null
+                ? incrementalProps : MarketDataProperties.Incremental.disabled()).maxDeltaEntries();
         boolean orderCount = marketData.fields() != null
                 && marketData.fields().contains(FieldGroup.ORDER_COUNT);
 
@@ -329,7 +330,7 @@ public final class MatchingInstrumentsRecipe {
             final @Nullable BookDeltaBufferPool deltaPool) {
         MarketDataProperties.Incremental incremental = marketData.incremental();
         return new ClusterMarketData(bookPool, deltaPool, matching.bookChangedMaxDepth(),
-                incremental != null ? incremental.maxDeltaEntries() : 0);
+                (incremental != null ? incremental : MarketDataProperties.Incremental.disabled()).maxDeltaEntries());
     }
 
     /// A BookChanged buffer pool sized from the matching properties.

@@ -5,6 +5,43 @@ Renumbered on 2026-10-20 (T-0268): these releases were made as `1.0.N` and are n
 Each release is installed in the local Maven repository as `0.1.N` and tagged `v0.1.N`.
 See docs/tech-design/reference/build-and-test.md, "Releases".
 
+## Unreleased
+
+Merged since the last release. The next `/release` uses the caller-visible changes below and
+replaces this section with the release's own.
+
+### Caller-visible changes
+
+- **A settings block given in part no longer zeroes its other settings (T-0280).** A setting left out takes its default whether or not the other settings of its block are given:
+  - `market.admin.transport.timeout-ms` is 5000 (was 0 when another transport setting was given, so health checks timed out at once).
+  - `market.rate-limit.otr.window-seconds` is 60 (was 0 when `max-ratio` was set, and every logon failed).
+  - Each `market.rate-limit.weights.*` left out is 1 (was 0, so that message type cost nothing). An explicit 0 still makes it free.
+  - `market.market-data.incremental.max-delta-entries` is 32 and `relay-delta-queue-capacity` is 64 (start-up failed when only `enabled` was given).
+  - `market.session.reference-price.store-type` is NONE when only `file-path` is given.
+  - `market.rfq.quote-window.timer-seconds` is 15 when another quote-window setting is given (was 0).
+- **Start-up no longer refuses settings left out that now have defaults:** `market.rfq.max-concurrent-rfqs` (1024), `market.matching.peg.enabled-types` (all four peg types) and `market.matching.peg.reprice-cascade-depth-limit` (8; still at most 64). Each reader uses the same default.
+- **RFQ quote type (fix).** `market.rfq.quote-type.default-value` now maps to market-rfq's codes: INDICATIVE is 0, TRADEABLE is 1. Before, INDICATIVE behaved as tradeable and TRADEABLE sent an invalid code. The default is TRADEABLE, as the RFQ requirements state, which is how the venue already behaved; the published catalog said INDICATIVE. A venue that sets INDICATIVE now gets indicative quotes, which a requester cannot hit.
+- **Risk limits default to off in every process.** Each `risk.*` key defaults to 0 (no limit), the same as `market.risk.*` left out; processes without a seeded provider used to report 1,000,000 to 10^13. All eight keys are in the typed admin API (three were). A limit can be set to 0 through `PUT /admin/config/{key}` to turn it off, and `DELETE /admin/config/{key}` (reset) turns it off rather than on. Negative values are refused.
+- **Order-entry and drop-copy Logons are locked out after repeated failures.** After `market.sessions.max-auth-failures` (default 5) failed Logons within `auth-failure-window-seconds` (default 60), a SenderCompID's Logons are refused for `auth-lockout-seconds` (default 300), even with the right password. A successful Logon clears the count. The refusal is Artio's Logout with no Text. These settings were bound but not enforced. Failures only happen for sessions with a registered password.
+- **The trading schedule's default timezone is America/New_York**, the zone the default equity schedule's 09:30–16:30 times are written in. A venue that left `market.trading-schedule.timezone` out traded those times in UTC; set it to `UTC` to keep that.
+- **`market.admin.rest.roles` left out is the empty list everywhere.** The unused legacy constructors that granted `VENUE_OPERATOR` are removed (`AdminApiKeyFilter(String)`, the six-argument `AdminProperties.AdminRest`).
+- Javadoc and catalog descriptions corrected: `relay-channel.aeron.driver-timeout-ms` (0 uses `market.artio.driver-timeout-seconds`), `market.eod.trigger` (also `ADMIN_CUT`), `market.md-fix.dialects` (SenderCompID to format id).
+
+### Settings
+
+The release generates this part from the settings catalog; as of now:
+
+- **Changed** `market.market-data.incremental.max-delta-entries`: default none → `32`.
+- **Changed** `market.market-data.incremental.relay-delta-queue-capacity`: default none → `64`.
+- **Changed** `market.matching.peg.enabled-types`: default none → `[BID_PEG, ASK_PEG, MID_PEG, MARKET_PEG]`.
+- **Changed** `market.matching.peg.reprice-cascade-depth-limit`: default none → `8`.
+- **Changed** `market.rate-limit.otr.window-seconds`: default none → `60`.
+- **Changed** `market.rfq.max-concurrent-rfqs`: default `0` → `1024`.
+- **Changed** `market.rfq.quote-type.default-value`: default `INDICATIVE` → `TRADEABLE`.
+- **Changed** `market.sessions.auth-failure-window-seconds`: default `0` → `60`.
+- **Changed** `market.sessions.auth-lockout-seconds`: default `0` → `300`.
+- **Changed** `market.trading-schedule.timezone`: default `UTC` → `America/New_York`.
+
 ## 0.1.23 — 2026-10-24
 
 Commit `67f38bf9`. Full system suite: Tests run: 597, Failures: 0, Errors: 0, Skipped: 8.

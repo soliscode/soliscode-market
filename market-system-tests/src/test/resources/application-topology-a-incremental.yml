@@ -9,6 +9,9 @@ spring:
 # session registry does not collide with the standard topology-a context
 # running in the same JVM.
 market:
+  # T-0280: the tests' clocks and schedules are in UTC (the default is America/New_York).
+  trading-schedule:
+    timezone: UTC
   # T-0073 follow-up — bump max-resting-orders for the MD perf ITs.
   # `MarketDataLatencyIT` fires 500 non-crossing orders per scenario;
   # combined-run accumulation across 3 scenarios exceeds the default

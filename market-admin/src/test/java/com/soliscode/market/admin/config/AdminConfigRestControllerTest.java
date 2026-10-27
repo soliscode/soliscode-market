@@ -24,7 +24,10 @@ import com.soliscode.market.api.Mutability;
 import com.soliscode.market.api.Principal;
 import com.soliscode.market.api.TakesEffect;
 import com.soliscode.market.api.Validator;
+import com.soliscode.market.refdata.InMemoryConfigProvider;
 import com.soliscode.market.refdata.InMemorySystemConfigService;
+import com.soliscode.market.session.LimitType;
+import com.soliscode.market.session.RiskKeys;
 
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -216,6 +219,48 @@ class AdminConfigRestControllerTest {
         controller.resetConfigTyped("test.live.key", body, mockRequest());
 
         assertCounter("test.live.key", "success", 1.0);
+    }
+
+    // ------------------------------------------------------------------
+    // T-0280: a risk limit turned off and on again
+    // ------------------------------------------------------------------
+
+    /// A risk limit can be turned off (0) and on again through the typed API, and a reset turns it
+    /// off, even where the process was started with the limit set; a negative value is refused.
+    @Test
+    void aRiskLimit_isTurnedOffAndOnAgain_andAResetTurnsItOff() {
+        InMemoryConfigProvider seeded = new InMemoryConfigProvider();
+        seeded.set(LimitType.MAX_ORDER_NOTIONAL.configKey(), 5_000L);
+        InMemorySystemConfigService risk = new InMemorySystemConfigService(seeded,
+                catalogOf(RiskKeys.MAX_ORDER_NOTIONAL));
+        AdminConfigRestController riskController =
+                new AdminConfigRestController(risk, 100L, new SimpleMeterRegistry());
+        String key = RiskKeys.MAX_ORDER_NOTIONAL.name();
+        assertThat(risk.get(RiskKeys.MAX_ORDER_NOTIONAL)).isEqualTo(5_000L);
+
+        assertThat(riskController.updateConfigTyped(key, valueBody(0), mockRequest()).getStatusCode())
+                .as("turned off").isEqualTo(HttpStatus.OK);
+        assertThat(risk.get(RiskKeys.MAX_ORDER_NOTIONAL)).isEqualTo(RiskKeys.NO_LIMIT);
+
+        assertThat(riskController.updateConfigTyped(key, valueBody(7_000), mockRequest()).getStatusCode())
+                .as("on again").isEqualTo(HttpStatus.OK);
+        assertThat(risk.get(RiskKeys.MAX_ORDER_NOTIONAL)).isEqualTo(7_000L);
+
+        ObjectNode reset = JsonNodeFactory.instance.objectNode();
+        reset.put("reason", "reset");
+        assertThat(riskController.resetConfigTyped(key, reset, mockRequest()).getStatusCode())
+                .as("reset").isEqualTo(HttpStatus.OK);
+        assertThat(risk.get(RiskKeys.MAX_ORDER_NOTIONAL)).isEqualTo(RiskKeys.NO_LIMIT);
+
+        assertThat(riskController.updateConfigTyped(key, valueBody(-1), mockRequest()).getStatusCode()
+                .is4xxClientError()).as("negative refused").isTrue();
+    }
+
+    private static ObjectNode valueBody(final long value) {
+        ObjectNode body = JsonNodeFactory.instance.objectNode();
+        body.put("value", value);
+        body.put("reason", "risk limit test");
+        return body;
     }
 
     // ------------------------------------------------------------------

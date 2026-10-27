@@ -50,7 +50,6 @@ import com.soliscode.market.app.config.MatchingProperties;
 import com.soliscode.market.app.config.PersistenceProperties;
 import com.soliscode.market.app.config.PreTradeProperties;
 import com.soliscode.market.app.config.QuiescenceProperties;
-import com.soliscode.market.app.config.RfqProperties;
 import com.soliscode.market.app.config.SessionStoreProperties;
 import com.soliscode.market.app.config.SessionsProperties;
 import com.soliscode.market.app.config.SettlementModes;
@@ -86,7 +85,6 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
     private final ConfigSourceProperties configSource;
     private final LeaseProperties lease;
     private final InstrumentsProperties instrumentsProps;
-    private final RfqProperties rfq;
     private final AdminProperties admin;
     private final DropCopyProperties dropCopy;
     private final QuiescenceProperties quiescence;
@@ -117,7 +115,6 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
     /// @param configSourceArg        config-source properties
     /// @param leaseArg               lease properties
     /// @param instrumentsArg         instrument catalog properties
-    /// @param rfqArg                 RFQ properties
     /// @param adminArg               admin properties
     /// @param dropCopyArg            drop-copy properties
     /// @param quiescenceArg          quiescence properties
@@ -138,7 +135,6 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
                                  final ConfigSourceProperties configSourceArg,
                                  final LeaseProperties leaseArg,
                                  final InstrumentsProperties instrumentsArg,
-                                 final RfqProperties rfqArg,
                                  final AdminProperties adminArg,
                                  final DropCopyProperties dropCopyArg,
                                  final QuiescenceProperties quiescenceArg,
@@ -159,7 +155,6 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
         this.configSource = configSourceArg;
         this.lease = leaseArg;
         this.instrumentsProps = instrumentsArg;
-        this.rfq = rfqArg;
         this.admin = adminArg;
         this.dropCopy = dropCopyArg;
         this.quiescence = quiescenceArg;
@@ -192,7 +187,6 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
         validateSymbolsPerRequestConfig(errors);
         validateMatchingThreadCount(errors);
         validateLeaseTtl(errors);
-        validateRfqPoolSize(errors);
         validatePriceLevelCap(errors);
         validateStopTriggerBatchSize(errors);
         validateAdminRestBindAddress(errors);
@@ -439,18 +433,11 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
         }
         var inc = marketData.incremental();
 
-        if (inc.maxDeltaEntries() < 1) {
-            errors.add("market-data.incremental.max-delta-entries must be >= 1");
-        }
-        if (inc.relayDeltaQueueCapacity() < 1) {
-            errors.add(
-                    "market-data.incremental.relay-delta-queue-capacity must be >= 1");
-        }
         if (inc.deltaBufferSize() < 0) {
             errors.add(
                     "market-data.incremental.delta-buffer-size must be >= 0"
                             + " (0 = compute from max-delta-entries)");
-        } else if (inc.deltaBufferSize() > 0 && inc.maxDeltaEntries() >= 1) {
+        } else if (inc.deltaBufferSize() > 0) {
             // Tech-design §3.1 buffer formula:
             //   header (20 bytes) + max-delta-entries × per-entry-size
             //   per-entry-size = 28 if ORDER_COUNT enabled, else 20
@@ -522,15 +509,6 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
         int heartbeat = lease.heartbeatIntervalSeconds();
         if (ttl < 2 || heartbeat >= ttl / 2) {
             errors.add("lease heartbeat-interval must be < ttl / 2");
-        }
-    }
-
-    private void validateRfqPoolSize(final List<String> errors) {
-        if (!rfq.enabled()) {
-            return;
-        }
-        if (rfq.maxConcurrentRfqs() < 1) {
-            errors.add("rfq.max-concurrent-rfqs must be >= 1");
         }
     }
 
@@ -634,13 +612,8 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
         if (!peg.enabled()) {
             return;
         }
-        if (peg.enabledTypes() == null || peg.enabledTypes().isEmpty()) {
-            errors.add("market.matching.peg.enabled-types must contain at least one"
-                    + " type when peg is enabled");
-        }
-        int depth = peg.repriceCascadeDepthLimit();
-        if (depth < 1 || depth > 64) {
-            errors.add("market.matching.peg.reprice-cascade-depth-limit must be in range [1, 64]");
+        if (peg.repriceCascadeDepthLimit() > 64) {
+            errors.add("market.matching.peg.reprice-cascade-depth-limit must be at most 64");
         }
         if (peg.defaultTickSize() < 0) {
             errors.add("market.matching.peg.default-tick-size must be >= 0"
