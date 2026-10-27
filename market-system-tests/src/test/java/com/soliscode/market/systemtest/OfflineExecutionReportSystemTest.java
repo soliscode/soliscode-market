@@ -162,8 +162,7 @@ class OfflineExecutionReportSystemTest {
         }
     }
 
-    /// Sells `count` lots of one, each waited for: the buyer's resting order takes every one. (One
-    /// at a time: a burst from one session leaves orders unanswered, T-0273.)
+    /// Sells `count` lots of one, each waited for: the buyer's resting order takes every one.
     private static void sell(final ArtioFixTestClient seller, final int count) {
         for (int sent = 0; sent < count; sent++) {
             String id = id();
