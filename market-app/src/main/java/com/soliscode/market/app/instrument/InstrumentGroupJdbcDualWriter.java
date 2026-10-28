@@ -3,8 +3,8 @@ package com.soliscode.market.app.instrument;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
-import java.sql.Types;
 import java.time.Duration;
+import java.util.List;
 import java.util.Set;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
@@ -23,13 +23,15 @@ import com.soliscode.market.api.InstrumentGroupService;
 import com.soliscode.market.api.Principal;
 import com.soliscode.market.api.RiskLimitsConfig;
 import com.soliscode.market.api.TradingMode;
+import com.soliscode.market.app.config.JdbcUpsert;
+import com.soliscode.market.app.config.JdbcUpsert.Value;
 
 /// Feature 033 Phase E — dual-writes every successful `InstrumentGroupService`
 /// mutation to `market_instrument_groups`.
 ///
 /// Mirrors `MembershipJdbcDualWriter`: registered as a listener on the three
 /// group lifecycle events (created / updated / deleted); each event triggers
-/// an async MERGE / DELETE on a single-threaded executor. Failures are logged;
+/// an async upsert ([JdbcUpsert]) / DELETE on a single-threaded executor. Failures are logged;
 /// the admin broadcast log remains authoritative.
 ///
 /// Only active when the Spring context opts into JDBC-backed persistence
@@ -42,14 +44,12 @@ public final class InstrumentGroupJdbcDualWriter implements AutoCloseable {
     private static final Logger log = LoggerFactory.getLogger(
             InstrumentGroupJdbcDualWriter.class);
 
-    private static final String GROUP_UPSERT_SQL =
-            "MERGE INTO market_instrument_groups ("
-                    + "group_id, name, trading_schedule_json, rfq_quote_window_seconds, "
-                    + "rfq_dealers_csv, price_band_json, "
-                    + "risk_max_order_notional, risk_max_daily_notional, risk_max_order_rate, "
-                    + "session_type_eligibility_csv, "
-                    + "created_at_nanos, updated_at_nanos) "
-                    + "KEY(group_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+    /// T-0296: a portable upsert (H2 and PostgreSQL); see [JdbcUpsert].
+    private static final JdbcUpsert GROUPS = JdbcUpsert.table("market_instrument_groups", List.of("group_id"),
+            List.of("group_id", "name", "trading_schedule_json", "rfq_quote_window_seconds", "rfq_dealers_csv",
+                    "price_band_json", "risk_max_order_notional", "risk_max_daily_notional",
+                    "risk_max_order_rate", "session_type_eligibility_csv", "created_at_nanos",
+                    "updated_at_nanos"));
 
     private static final String GROUP_DELETE_SQL =
             "DELETE FROM market_instrument_groups WHERE group_id = ?";
@@ -134,22 +134,17 @@ public final class InstrumentGroupJdbcDualWriter implements AutoCloseable {
     // ------------------------------------------------------------------
 
     private void writeGroup(final InstrumentGroup group) {
-        try (Connection conn = dataSource.getConnection();
-             PreparedStatement ps = conn.prepareStatement(GROUP_UPSERT_SQL)) {
-            ps.setString(1, group.groupId());
-            ps.setString(2, group.name());
-            setNullableString(ps, 3, group.tradingScheduleJson());
-            setNullableLong(ps, 4, durationSecondsOrNull(group.rfqQuoteWindow()));
-            ps.setString(5, serializeStringSet(group.rfqDealers()));
-            setNullableString(ps, 6, group.priceBandJson());
-            RiskLimitsConfig risk = group.riskLimits();
-            setNullableLong(ps, 7, risk != null ? risk.maxOrderNotional() : null);
-            setNullableLong(ps, 8, risk != null ? risk.maxDailyNotional() : null);
-            setNullableInt(ps,  9, risk != null ? risk.maxOrderRate()     : null);
-            ps.setString(10, serializeTradingModes(group.sessionTypeEligibility()));
-            ps.setLong(11, group.createdAtNanos());
-            ps.setLong(12, group.updatedAtNanos());
-            ps.executeUpdate();
+        RiskLimitsConfig risk = group.riskLimits();
+        try (Connection conn = dataSource.getConnection()) {
+            GROUPS.write(conn, List.of(Value.text(group.groupId()), Value.text(group.name()),
+                    Value.text(group.tradingScheduleJson()),
+                    Value.bigint(durationSecondsOrNull(group.rfqQuoteWindow())),
+                    Value.text(serializeStringSet(group.rfqDealers())), Value.text(group.priceBandJson()),
+                    Value.bigint(risk != null ? risk.maxOrderNotional() : null),
+                    Value.bigint(risk != null ? risk.maxDailyNotional() : null),
+                    Value.integer(risk != null ? risk.maxOrderRate() : null),
+                    Value.text(serializeTradingModes(group.sessionTypeEligibility())),
+                    Value.bigint(group.createdAtNanos()), Value.bigint(group.updatedAtNanos())));
         } catch (SQLException ex) {
             log.error("instrument-group.jdbc.dual-writer.upsert-failed groupId={}",
                     group.groupId(), ex);
@@ -187,33 +182,6 @@ public final class InstrumentGroupJdbcDualWriter implements AutoCloseable {
             return "";
         }
         return set.stream().map(Enum::name).sorted().collect(Collectors.joining(","));
-    }
-
-    private static void setNullableString(final PreparedStatement ps, final int i, final @Nullable String v)
-            throws SQLException {
-        if (v == null) {
-            ps.setNull(i, Types.CLOB);
-        } else {
-            ps.setString(i, v);
-        }
-    }
-
-    private static void setNullableLong(final PreparedStatement ps, final int i, final @Nullable Long v)
-            throws SQLException {
-        if (v == null) {
-            ps.setNull(i, Types.BIGINT);
-        } else {
-            ps.setLong(i, v);
-        }
-    }
-
-    private static void setNullableInt(final PreparedStatement ps, final int i, final @Nullable Integer v)
-            throws SQLException {
-        if (v == null) {
-            ps.setNull(i, Types.INTEGER);
-        } else {
-            ps.setInt(i, v);
-        }
     }
 
     private static Executor defaultExecutor() {

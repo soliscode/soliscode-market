@@ -2,6 +2,7 @@ package com.soliscode.market.audit;
 
 import java.sql.Connection;
 import java.sql.PreparedStatement;
+import java.sql.ResultSet;
 import java.sql.SQLException;
 
 import javax.sql.DataSource;
@@ -15,16 +16,9 @@ import com.soliscode.market.api.PriceScale;
 /// Writes trade records to `market_trade_records` via JDBC.
 ///
 /// Used in Topology B/C. The key method is
-/// `.writeInTransaction(Connection, TradeRecord)`, which uses the
-/// caller's open connection to issue an idempotent INSERT:
-///
-/// ```
-/// INSERT INTO market_trade_records
-///     (shard_id, seq_no, order_id, instrument_id, side,
-///      fill_price, fill_qty, cum_qty, leaves_qty, timestamp_nanos)
-/// VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-/// ON CONFLICT (shard_id, seq_no) DO NOTHING
-/// ```
+/// `.writeInTransaction(Connection, TradeRecord, int, long)`, which uses the
+/// caller's open connection to insert the record once per shard and event-log position: a
+/// replay of the same event inserts nothing. The SQL runs on H2 and PostgreSQL (T-0296).
 ///
 /// Thread safety: called from the `audit-consumer` thread only. No
 /// synchronisation required.
@@ -32,18 +26,24 @@ public class JdbcTradeRecordWriter implements TradeRecordWriterImpl {
 
     private static final Logger log = LoggerFactory.getLogger(JdbcTradeRecordWriter.class);
 
+    /// A record with no shard and sequence (the non-transactional path): its shard_id and seq_no
+    /// are NULL, which the unique constraint never matches.
     private static final String INSERT_SQL =
         "INSERT INTO market_trade_records " +
         "(order_id, instrument_id, side, fill_price, fill_qty, cum_qty, leaves_qty, timestamp_nanos) " +
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?) " +
-        "ON CONFLICT DO NOTHING";
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?)";
+
+    /// T-0296: a record is inserted unless its (shard, sequence) is already recorded, checked by
+    /// [#EXISTS_SQL] first. Portable, unlike `ON CONFLICT … DO NOTHING`, which H2 does not accept
+    /// with a column list; the writer runs on one thread, so the check and the insert do not race.
+    private static final String EXISTS_SQL =
+        "SELECT 1 FROM market_trade_records WHERE shard_id = ? AND seq_no = ?";
 
     private static final String INSERT_WITH_SHARD_SQL =
         "INSERT INTO market_trade_records " +
         "(shard_id, seq_no, order_id, instrument_id, side," +
         " fill_price, fill_qty, cum_qty, leaves_qty, timestamp_nanos) " +
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
-        "ON CONFLICT (shard_id, seq_no) DO NOTHING";
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
 
     private final @Nullable DataSource dataSource;
 
@@ -92,8 +92,18 @@ public class JdbcTradeRecordWriter implements TradeRecordWriterImpl {
     /// @param shardId shard that produced this event
     /// @param seqNo sequence number within the shard
     /// @throws SQLException on JDBC error
+    @Override
     public void writeInTransaction(final Connection conn, final TradeRecord record, final int shardId, final long seqNo)
             throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement(EXISTS_SQL)) {
+            ps.setInt(1, shardId);
+            ps.setLong(2, seqNo);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (rs.next()) {
+                    return;
+                }
+            }
+        }
         try (PreparedStatement ps = conn.prepareStatement(INSERT_WITH_SHARD_SQL)) {
             ps.setInt(1, shardId);
             ps.setLong(2, seqNo);

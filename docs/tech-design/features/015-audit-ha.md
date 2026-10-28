@@ -376,7 +376,7 @@ All configuration is bound from `MarketProperties` in `market-app` and injected 
 
 ## Flyway Migration
 
-A new Flyway migration (`V5__add_audit_watermarks.sql` or the next available version number) creates the watermark table and adds the idempotent conflict key to `market_trade_records`:
+The tables are created by `market-app`'s Flyway migration `V9__jdbc_tables_portable.sql` (T-0296). The original design below proposed a V5 that was never written:
 
 ```sql
 -- V5__add_audit_watermarks.sql
@@ -458,7 +458,7 @@ Structured log events (SLF4J / Log4j2, audit-consumer thread):
 | AC-AU-07 | Watermark before earliest retained segment: alert logged, resumes from earliest, reports gap | `AuditRecoveryCoordinator.runCatchUp` retention gap handling; `audit.watermark.gap.total` metric |
 | AC-AU-08 | Topology A: drains in-memory queue; no watermark or catch-up | Retained `Supplier<MatchingEvent>` constructor path in `AuditEventConsumer`; no-op watermark |
 | AC-AU-09 | Catch-up at 10 000 fills/s for 30 s downtime completes in under 30 s | Round-robin drain loop processes entries at memory-mapped read throughput (>>300 000 entries/s); no explicit sleep between entries |
-| AC-AU-10 | No fill duplicated in `market_trade_records` after rolling restart | `INSERT ... ON CONFLICT (shard_id, seq_no) DO NOTHING` in `JdbcTradeRecordWriter.writeInTransaction` |
+| AC-AU-10 | No fill duplicated in `market_trade_records` after rolling restart | `JdbcTradeRecordWriter.writeInTransaction(conn, record, shardId, seqNo)` skips a record whose (shard, event-log index) is recorded (T-0296: portable check-then-insert in place of `ON CONFLICT … DO NOTHING`) |
 
 ---
 

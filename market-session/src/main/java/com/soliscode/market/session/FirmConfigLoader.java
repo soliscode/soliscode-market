@@ -4,8 +4,10 @@ import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.HashSet;
 import java.util.Set;
 
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -51,7 +53,8 @@ public final class FirmConfigLoader {
     private void loadFirms(final Connection connection) throws SQLException {
         try (Statement stmt = connection.createStatement();
                 ResultSet rs = stmt.executeQuery(
-                        "SELECT firm_id, firm_name, smp_enabled FROM market_firms")) {
+                        "SELECT firm_id, name, smp_enabled, suspended, created_at_nanos, updated_at_nanos "
+                                + "FROM market_firms")) {
             int count = 0;
             while (rs.next()) {
                 int firmId = rs.getInt("firm_id");
@@ -62,10 +65,10 @@ public final class FirmConfigLoader {
                 }
                 Firm firm = new Firm(
                         firmId,
-                        rs.getString("firm_name"),
+                        rs.getString("name"),
                         rs.getBoolean("smp_enabled"),
-                        false,
-                        0L, 0L);
+                        rs.getBoolean("suspended"),
+                        rs.getLong("created_at_nanos"), rs.getLong("updated_at_nanos"));
                 membershipService.applyFirmCreated(firm, Principal.SYSTEM);
                 count++;
             }
@@ -73,11 +76,15 @@ public final class FirmConfigLoader {
         }
     }
 
+    /// T-0296: the sessions `MembershipJdbcDualWriter` writes to `market_sessions` (it read a
+    /// `market_participants` table, which no migration creates, and firms by a `firm_name`
+    /// column, which `market_firms` does not have). Removed sessions are not loaded.
     private void loadParticipants(final Connection connection) throws SQLException {
         try (Statement stmt = connection.createStatement();
                 ResultSet rs = stmt.executeQuery(
-                        "SELECT sender_comp_id, target_comp_id, firm_id, session_type, cancel_on_disconnect "
-                                + "FROM market_participants")) {
+                        "SELECT sender_comp_id, target_comp_id, firm_id, session_type, allowed_instrument_ids, "
+                                + "cancel_on_disconnect, created_at_nanos, updated_at_nanos "
+                                + "FROM market_sessions WHERE NOT removed")) {
             int count = 0;
             while (rs.next()) {
                 String senderCompId = rs.getString("sender_comp_id");
@@ -85,6 +92,7 @@ public final class FirmConfigLoader {
                 int firmId = rs.getInt("firm_id");
                 String sessionTypeName = rs.getString("session_type");
                 boolean cancelOnDisconnect = rs.getBoolean("cancel_on_disconnect");
+                Set<Integer> allowed = instrumentIds(rs.getString("allowed_instrument_ids"));
 
                 if (firmId > 0) {
                     // Firm-affiliated sessions route through MembershipService
@@ -95,9 +103,9 @@ public final class FirmConfigLoader {
                         Session session = new Session(
                                 targetCompId, senderCompId, firmId,
                                 SessionType.valueOf(sessionTypeName),
-                                Set.of(),
+                                allowed,
                                 cancelOnDisconnect,
-                                false, 0L, 0L);
+                                false, rs.getLong("created_at_nanos"), rs.getLong("updated_at_nanos"));
                         membershipService.applySessionAdded(session, Principal.SYSTEM);
                     }
                 } else {
@@ -107,7 +115,7 @@ public final class FirmConfigLoader {
                     SessionRegistry.SessionInfo info = new SessionRegistry.SessionInfo(
                             senderCompId, targetCompId, 0,
                             SessionRegistry.SessionType.valueOf(sessionTypeName),
-                            Set.of(),
+                            allowed,
                             cancelOnDisconnect);
                     sessionRegistry.register(info);
                 }
@@ -115,5 +123,20 @@ public final class FirmConfigLoader {
             }
             log.info("Loaded {} sessions from JDBC", count);
         }
+    }
+
+    /// The ids in a comma-separated list, as `MembershipJdbcDualWriter` writes them; empty for
+    /// none (every instrument).
+    private static Set<Integer> instrumentIds(final @Nullable String csv) {
+        if (csv == null || csv.isBlank()) {
+            return Set.of();
+        }
+        Set<Integer> ids = new HashSet<>();
+        for (String id : csv.split(",", -1)) {
+            if (!id.isBlank()) {
+                ids.add(Integer.parseInt(id.trim()));
+            }
+        }
+        return Set.copyOf(ids);
     }
 }

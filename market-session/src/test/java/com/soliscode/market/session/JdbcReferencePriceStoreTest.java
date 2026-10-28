@@ -90,23 +90,47 @@ class JdbcReferencePriceStoreTest {
         assertThat(cache.size()).isZero();
     }
 
+    /// T-0296: an update by instrument, then an insert when no row was updated; the source is
+    /// written as 'CLOB' or 'RFQ' and the time as a TIMESTAMP, the columns' types.
     @Test
-    void persistEntry_bindsParametersAndExecutesUpsert() throws SQLException {
-        PreparedStatement ps = mock(PreparedStatement.class);
+    void persistEntry_updatesThenInserts_withTheColumnsTypes() throws SQLException {
+        PreparedStatement update = mock(PreparedStatement.class);
+        PreparedStatement insert = mock(PreparedStatement.class);
         when(dataSource.getConnection()).thenReturn(connection);
-        when(connection.prepareStatement(anyString())).thenReturn(ps);
+        when(connection.prepareStatement(org.mockito.ArgumentMatchers.startsWith("UPDATE"))).thenReturn(update);
+        when(connection.prepareStatement(org.mockito.ArgumentMatchers.startsWith("INSERT"))).thenReturn(insert);
+        when(update.executeUpdate()).thenReturn(0);
 
         var store = new JdbcReferencePriceStore(dataSource);
         store.persistEntry(42, 11_000L, 22_000L, 1);
 
-        verify(ps).setInt(1, 42);
-        verify(ps).setLong(2, 11_000L);
-        verify(ps).setLong(3, 22_000L);
-        verify(ps).setInt(4, 1);
-        // Parameter 5 is System.currentTimeMillis() — match on the index only.
-        verify(ps).setLong(org.mockito.ArgumentMatchers.eq(5),
-                org.mockito.ArgumentMatchers.anyLong());
-        verify(ps).executeUpdate();
+        verify(update).setLong(1, 11_000L);
+        verify(update).setLong(2, 22_000L);
+        verify(update).setString(3, "RFQ");
+        verify(update).setTimestamp(org.mockito.ArgumentMatchers.eq(4),
+                org.mockito.ArgumentMatchers.any(java.sql.Timestamp.class));
+        verify(update).setInt(5, 42);
+        verify(insert).setInt(1, 42);
+        verify(insert).setLong(2, 11_000L);
+        verify(insert).setLong(3, 22_000L);
+        verify(insert).setString(4, "RFQ");
+        verify(insert).setTimestamp(org.mockito.ArgumentMatchers.eq(5),
+                org.mockito.ArgumentMatchers.any(java.sql.Timestamp.class));
+        verify(insert).executeUpdate();
+    }
+
+    @Test
+    void persistEntry_whenTheRowExists_onlyUpdates() throws SQLException {
+        PreparedStatement update = mock(PreparedStatement.class);
+        when(dataSource.getConnection()).thenReturn(connection);
+        when(connection.prepareStatement(org.mockito.ArgumentMatchers.startsWith("UPDATE"))).thenReturn(update);
+        when(update.executeUpdate()).thenReturn(1);
+
+        new JdbcReferencePriceStore(dataSource).persistEntry(42, 11_000L, 0L, 0);
+
+        verify(update).setString(3, "CLOB");
+        verify(connection, org.mockito.Mockito.never())
+                .prepareStatement(org.mockito.ArgumentMatchers.startsWith("INSERT"));
     }
 
     @Test

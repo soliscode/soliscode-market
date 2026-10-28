@@ -1,8 +1,8 @@
 package com.soliscode.market.app.membership;
 
 import java.sql.Connection;
-import java.sql.PreparedStatement;
 import java.sql.SQLException;
+import java.util.List;
 import java.util.Set;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
@@ -20,13 +20,15 @@ import com.soliscode.market.api.Firm;
 import com.soliscode.market.api.MembershipService;
 import com.soliscode.market.api.Principal;
 import com.soliscode.market.api.Session;
+import com.soliscode.market.app.config.JdbcUpsert;
+import com.soliscode.market.app.config.JdbcUpsert.Value;
 
 /// Feature 031 Phase 3b.2-deferred — dual-writes every successful
 /// `MembershipService` mutation to `market_firms` / `market_accounts`.
 ///
 /// Registered as a listener on every lifecycle event (firm
 /// created/updated/suspended/resumed; account created/updated/closed); each
-/// event triggers an async `MERGE INTO ...` on a single-threaded executor.
+/// event triggers an async upsert ([JdbcUpsert]) on a single-threaded executor.
 /// Failures are logged; the broadcast log remains authoritative.
 ///
 /// Only active when the Spring context opts into JDBC-backed persistence
@@ -38,24 +40,19 @@ public final class MembershipJdbcDualWriter implements AutoCloseable {
     private static final Logger log = LoggerFactory.getLogger(
             MembershipJdbcDualWriter.class);
 
-    private static final String FIRM_UPSERT_SQL =
-            "MERGE INTO market_firms (firm_id, name, smp_enabled, suspended, "
-                    + "created_at_nanos, updated_at_nanos) "
-                    + "KEY(firm_id) VALUES (?, ?, ?, ?, ?, ?)";
+    /// T-0296: portable upserts (H2 and PostgreSQL); see [JdbcUpsert].
+    private static final JdbcUpsert FIRMS = JdbcUpsert.table("market_firms", List.of("firm_id"),
+            List.of("firm_id", "name", "smp_enabled", "suspended", "created_at_nanos", "updated_at_nanos"));
 
-    private static final String ACCOUNT_UPSERT_SQL =
-            "MERGE INTO market_accounts (account_id, firm_id, name, closed, "
-                    + "max_order_notional, max_open_exposure, "
-                    + "max_net_long_position, max_net_short_position, "
-                    + "max_gross_position, max_daily_qty, max_daily_notional, "
-                    + "created_at_nanos, updated_at_nanos) "
-                    + "KEY(account_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+    private static final JdbcUpsert ACCOUNTS = JdbcUpsert.table("market_accounts", List.of("account_id"),
+            List.of("account_id", "firm_id", "name", "closed", "max_order_notional", "max_open_exposure",
+                    "max_net_long_position", "max_net_short_position", "max_gross_position", "max_daily_qty",
+                    "max_daily_notional", "created_at_nanos", "updated_at_nanos"));
 
-    private static final String SESSION_UPSERT_SQL =
-            "MERGE INTO market_sessions (sender_comp_id, target_comp_id, firm_id, "
-                    + "session_type, allowed_instrument_ids, cancel_on_disconnect, "
-                    + "removed, created_at_nanos, updated_at_nanos) "
-                    + "KEY(sender_comp_id, target_comp_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)";
+    private static final JdbcUpsert SESSIONS = JdbcUpsert.table("market_sessions",
+            List.of("sender_comp_id", "target_comp_id"),
+            List.of("sender_comp_id", "target_comp_id", "firm_id", "session_type", "allowed_instrument_ids",
+                    "cancel_on_disconnect", "removed", "created_at_nanos", "updated_at_nanos"));
 
     private final DataSource dataSource;
     private final Executor executor;
@@ -201,15 +198,10 @@ public final class MembershipJdbcDualWriter implements AutoCloseable {
     // ------------------------------------------------------------------
 
     private void writeFirm(final Firm firm) {
-        try (Connection conn = dataSource.getConnection();
-             PreparedStatement ps = conn.prepareStatement(FIRM_UPSERT_SQL)) {
-            ps.setInt(1, firm.id());
-            ps.setString(2, firm.name());
-            ps.setBoolean(3, firm.smpEnabled());
-            ps.setBoolean(4, firm.suspended());
-            ps.setLong(5, firm.createdAtNanos());
-            ps.setLong(6, firm.updatedAtNanos());
-            ps.executeUpdate();
+        try (Connection conn = dataSource.getConnection()) {
+            FIRMS.write(conn, List.of(Value.integer(firm.id()), Value.text(firm.name()),
+                    Value.bool(firm.smpEnabled()), Value.bool(firm.suspended()),
+                    Value.bigint(firm.createdAtNanos()), Value.bigint(firm.updatedAtNanos())));
         } catch (SQLException ex) {
             log.error("membership.jdbc.dual-writer.firm-failed firmId={}",
                     firm.id(), ex);
@@ -217,22 +209,14 @@ public final class MembershipJdbcDualWriter implements AutoCloseable {
     }
 
     private void writeAccount(final Account account) {
-        try (Connection conn = dataSource.getConnection();
-             PreparedStatement ps = conn.prepareStatement(ACCOUNT_UPSERT_SQL)) {
-            ps.setInt(1, account.id());
-            ps.setInt(2, account.firmId());
-            ps.setString(3, account.name());
-            ps.setBoolean(4, account.closed());
-            ps.setLong(5, account.maxOrderNotional());
-            ps.setLong(6, account.maxOpenExposure());
-            ps.setLong(7, account.maxNetLongPosition());
-            ps.setLong(8, account.maxNetShortPosition());
-            ps.setLong(9, account.maxGrossPosition());
-            ps.setLong(10, account.maxDailyQty());
-            ps.setLong(11, account.maxDailyNotional());
-            ps.setLong(12, account.createdAtNanos());
-            ps.setLong(13, account.updatedAtNanos());
-            ps.executeUpdate();
+        try (Connection conn = dataSource.getConnection()) {
+            ACCOUNTS.write(conn, List.of(Value.integer(account.id()), Value.integer(account.firmId()),
+                    Value.text(account.name()), Value.bool(account.closed()),
+                    Value.bigint(account.maxOrderNotional()), Value.bigint(account.maxOpenExposure()),
+                    Value.bigint(account.maxNetLongPosition()), Value.bigint(account.maxNetShortPosition()),
+                    Value.bigint(account.maxGrossPosition()), Value.bigint(account.maxDailyQty()),
+                    Value.bigint(account.maxDailyNotional()), Value.bigint(account.createdAtNanos()),
+                    Value.bigint(account.updatedAtNanos())));
         } catch (SQLException ex) {
             log.error("membership.jdbc.dual-writer.account-failed accountId={}",
                     account.id(), ex);
@@ -240,18 +224,12 @@ public final class MembershipJdbcDualWriter implements AutoCloseable {
     }
 
     private void writeSession(final Session session) {
-        try (Connection conn = dataSource.getConnection();
-             PreparedStatement ps = conn.prepareStatement(SESSION_UPSERT_SQL)) {
-            ps.setString(1, session.senderCompId());
-            ps.setString(2, session.targetCompId());
-            ps.setInt(3, session.firmId());
-            ps.setString(4, session.sessionType().name());
-            ps.setString(5, serializeInstrumentIds(session.allowedInstrumentIds()));
-            ps.setBoolean(6, session.cancelOnDisconnect());
-            ps.setBoolean(7, session.removed());
-            ps.setLong(8, session.createdAtNanos());
-            ps.setLong(9, session.updatedAtNanos());
-            ps.executeUpdate();
+        try (Connection conn = dataSource.getConnection()) {
+            SESSIONS.write(conn, List.of(Value.text(session.senderCompId()), Value.text(session.targetCompId()),
+                    Value.integer(session.firmId()), Value.text(session.sessionType().name()),
+                    Value.text(serializeInstrumentIds(session.allowedInstrumentIds())),
+                    Value.bool(session.cancelOnDisconnect()), Value.bool(session.removed()),
+                    Value.bigint(session.createdAtNanos()), Value.bigint(session.updatedAtNanos())));
         } catch (SQLException ex) {
             log.error("membership.jdbc.dual-writer.session-failed key={}",
                     session.senderCompId() + "/" + session.targetCompId(), ex);

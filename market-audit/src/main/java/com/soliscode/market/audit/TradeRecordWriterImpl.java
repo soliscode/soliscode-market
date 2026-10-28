@@ -32,6 +32,22 @@ interface TradeRecordWriterImpl {
         write(record);
     }
 
+    /// Writes a trade record within an already-open transaction, identified by the shard that
+    /// produced it and its position in that shard's event log, so that a replay writes it once
+    /// (T-0296).
+    ///
+    /// Default implementation delegates to `.writeInTransaction(Connection, TradeRecord)`.
+    ///
+    /// @param conn    an open JDBC connection with autoCommit=false
+    /// @param record  the trade record to write; must not be null
+    /// @param shardId the shard that produced the event
+    /// @param seqNo   the event's position in the shard's event log
+    /// @throws SQLException on JDBC error
+    default void writeInTransaction(final Connection conn, final TradeRecord record, final int shardId,
+            final long seqNo) throws SQLException {
+        writeInTransaction(conn, record);
+    }
+
     /// Writes a batch of trade records atomically.
     ///
     /// Default implementation delegates to `.write(TradeRecord)`

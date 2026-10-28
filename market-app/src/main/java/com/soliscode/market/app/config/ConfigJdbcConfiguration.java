@@ -6,9 +6,9 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.ApplicationListener;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.context.event.EventListener;
 
 import com.soliscode.market.api.ConfigKeyCatalog;
 import com.soliscode.market.api.InstrumentGroupService;
@@ -45,26 +45,26 @@ public class ConfigJdbcConfiguration {
     /// @return the dual-writer
     @Bean(destroyMethod = "close")
     public ConfigJdbcDualWriter configJdbcDualWriter(final DataSource dataSource) {
-        // H2 and PostgreSQL via MERGE; fallback for other dialects happens
-        // inside the writer. Default true works on H2 (our test dialect)
-        // and PostgreSQL 15+ (our production target).
-        return new ConfigJdbcDualWriter(dataSource, /*mergeSupportedArg=*/true);
+        return new ConfigJdbcDualWriter(dataSource);
     }
 
     /// Registers the dual-writer as a listener on every typed key once
     /// the context is fully initialized (so the catalog has all
     /// registrars contributed to it).
     ///
-    /// @param event        Spring's application-ready signal
+    /// T-0296: a listener bean taking its collaborators as arguments. An `@EventListener` method
+    /// may take only the event; with more parameters Spring refused the configuration and a venue
+    /// on the JDBC source did not start.
+    ///
     /// @param dualWriter   the dual-writer
     /// @param service      the system config service
     /// @param catalog      the catalog
-    @EventListener
-    public void onApplicationReady(final ApplicationReadyEvent event,
-                                   final ConfigJdbcDualWriter dualWriter,
-                                   final SystemConfigService service,
-                                   final ConfigKeyCatalog catalog) {
-        dualWriter.register(service, catalog);
+    /// @return the listener
+    @Bean
+    public ApplicationListener<ApplicationReadyEvent> configJdbcDualWriterRegistrar(
+            final ConfigJdbcDualWriter dualWriter, final SystemConfigService service,
+            final ConfigKeyCatalog catalog) {
+        return event -> dualWriter.register(service, catalog);
     }
 
     /// Feature 031 Phase 3b.2-deferred — dual-writes firm + account
@@ -82,14 +82,13 @@ public class ConfigJdbcConfiguration {
     /// Registers the membership dual-writer as a listener on the
     /// membership service once the context is fully initialized.
     ///
-    /// @param event             Spring's application-ready signal
     /// @param membershipDualWriter the dual-writer
     /// @param membershipService    the membership service
-    @EventListener
-    public void onMembershipReady(final ApplicationReadyEvent event,
-                                  final MembershipJdbcDualWriter membershipDualWriter,
-                                  final MembershipService membershipService) {
-        membershipDualWriter.register(membershipService);
+    /// @return the listener
+    @Bean
+    public ApplicationListener<ApplicationReadyEvent> membershipJdbcDualWriterRegistrar(
+            final MembershipJdbcDualWriter membershipDualWriter, final MembershipService membershipService) {
+        return event -> membershipDualWriter.register(membershipService);
     }
 
     /// Feature 033 Phase E — dual-writes instrument-group mutations into
@@ -107,14 +106,14 @@ public class ConfigJdbcConfiguration {
     /// Registers the instrument-group dual-writer as a listener on the
     /// group service once the context is fully initialized.
     ///
-    /// @param event                  Spring's application-ready signal
     /// @param instrumentGroupDualWriter the dual-writer
     /// @param instrumentGroupService    the group service
-    @EventListener
-    public void onInstrumentGroupReady(final ApplicationReadyEvent event,
-                                        final InstrumentGroupJdbcDualWriter instrumentGroupDualWriter,
-                                        final InstrumentGroupService instrumentGroupService) {
-        instrumentGroupDualWriter.register(instrumentGroupService);
+    /// @return the listener
+    @Bean
+    public ApplicationListener<ApplicationReadyEvent> instrumentGroupJdbcDualWriterRegistrar(
+            final InstrumentGroupJdbcDualWriter instrumentGroupDualWriter,
+            final InstrumentGroupService instrumentGroupService) {
+        return event -> instrumentGroupDualWriter.register(instrumentGroupService);
     }
 
     /// The audit projector bean. Created only when an

@@ -157,7 +157,9 @@ public class AuditEventConsumer {
         try (Connection conn = ds.getConnection()) {
             conn.setAutoCommit(false);
             TradeRecord record = toTradeRecord(event);
-            tradeRecordWriter.writeInTransaction(conn, record);
+            // T-0296: identified by shard and event-log index, so that a replay after a crash
+            // between commit and the in-memory watermark advance writes the trade once.
+            tradeRecordWriter.writeInTransaction(conn, record, shard.shardId(), index);
             shard.watermark().persistInTransaction(conn);
             conn.commit();
             shard.watermark().advance(index);

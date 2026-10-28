@@ -57,6 +57,16 @@ replaces this section with the release's own.
   - **Admin REST instrument JSON uses decimal strings:** `tick`, `lowestPrice` and `highestPrice` (e.g. `"tick": "0.01"`) on GET, POST and PATCH. `tickSize`, `minPrice` and `maxPrice` are refused with 400.
   - **Event-feed Kafka rows are version 2** and carry prices as decimal strings: the instruments' `tick`, `lowestPrice` and `highestPrice`, the book's `bidNPx`/`askNPx`, trade stats' `vwap` and `lastPx`, `referencePrice`, and the `trades` records' `px`.
   - **Audit trade records and EOD correction files carry decimal prices;** the audit JDBC `fill_price` column is `DECIMAL(19,9)`.
+- **A venue with a JDBC config source starts (T-0296).** It never started before:
+  - **Start-up:** Spring refused the JDBC configuration (event listeners with several parameters), so no venue with `market.config.source=JDBC` started, on any database.
+  - **The start-up readers work:** firms and sessions are loaded from `market_firms` and `market_sessions`; they were read from a `firm_name` column and a `market_participants` table that don't exist. The RFQ dealer allowlist table `rfq_dealer_allowlist` is now created; operators fill it.
+  - **PostgreSQL:** start-up failed with Flyway's "Unsupported Database"; Flyway's PostgreSQL module is now included.
+  - **An empty database:** migration V6 failed because V1 had already created `market_sessions`. V6 now replaces V1's unused session tables.
+  - **The JDBC writers' SQL runs on PostgreSQL and H2:** config, firms, accounts, sessions, instrument groups, reference prices, and the audit trade records and watermark. Their upserts used SQL that ran on only one of the two.
+  - **Reference prices are written:** every write used to fail on a foreign key to the empty `market_instruments` table, and on two mistyped columns.
+  - **The audit tables and `rfq_dealer_allowlist` are created** by migration V9; no migration created them before.
+  - **The audit consumer keeps every trade:** it wrote each record with shard 0 and sequence 0, so all but the first were dropped as duplicates. Records are now keyed by their shard and event-log position, so a replay writes each once.
+  - **A database that stopped at V5** (V6 failed on it) migrates on the next start. On PostgreSQL the failed V6 left nothing behind. On H2, run `flyway repair` first to clear the failed V6 entry.
 
 ### Settings
 

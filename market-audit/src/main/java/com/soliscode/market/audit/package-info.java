@@ -20,7 +20,7 @@
 ///       current tail before entering live-tail mode.
 ///   - `TradeRecordWriter` - Interface for writing fill records for both counterparties
 ///       to a durable output. Implementations: `FileTradeRecordWriter` and
-///       `JdbcTradeRecordWriter` (with idempotent INSERT ON CONFLICT DO NOTHING).
+///       `JdbcTradeRecordWriter` (idempotent per shard and event-log position).
 ///   - `TradeRecord` - Immutable value record for a single trade side: orderId,
 ///       instrumentId, side, fillPrice, fillQuantity, cumulativeQuantity, leavesQuantity,
 ///       and nanosecond timestamp.

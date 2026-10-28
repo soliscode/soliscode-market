@@ -6,6 +6,14 @@
 -- `removed` tracks soft-delete: sessions are never physically deleted.
 -- `allowed_instrument_ids` stores a comma-separated list of integer instrument IDs;
 -- empty string means all instruments are permitted.
+--
+-- T-0296: V1 created an earlier `market_sessions` (and `market_session_instruments`, which
+-- references it) that no code writes or reads. This migration replaces them; it used to create
+-- `market_sessions` a second time, so it failed on every database V1 created and has never been
+-- applied anywhere. Both old tables are empty.
+
+DROP TABLE market_session_instruments;
+DROP TABLE market_sessions;
 
 CREATE TABLE market_sessions (
     sender_comp_id         VARCHAR(64)   NOT NULL,

@@ -29,6 +29,12 @@
     </properties>
 
     <dependencies>
+        <!-- T-0296: JdbcConfigSourceSystemTest runs a venue on an in-memory H2 database -->
+        <dependency>
+            <groupId>com.h2database</groupId>
+            <artifactId>h2</artifactId>
+            <scope>test</scope>
+        </dependency>
         <!-- T-0158: JUnit 5 suite engine for the ForkGroup*Suite fork-affinity
              partition (see forkgroups package). Version managed by the JUnit
              BOM via spring-boot-dependencies. -->

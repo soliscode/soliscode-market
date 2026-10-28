@@ -5,7 +5,8 @@ import java.util.Map;
 
 import org.jspecify.annotations.Nullable;
 
-/// Verifies FIX Password (tag 554) against bcrypt hashes from the `market_sessions` JDBC table.
+/// Verifies FIX Password (tag 554) against the hashes registered at startup through
+/// [#register] (from the session settings). It reads no database (T-0296).
 ///
 /// Plaintext password is discarded immediately after comparison. Hashes are loaded at startup
 /// and held in an immutable map; no JDBC calls occur on the hot path.

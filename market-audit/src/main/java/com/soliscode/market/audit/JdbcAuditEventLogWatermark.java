@@ -72,13 +72,22 @@ public class JdbcAuditEventLogWatermark implements AuditEventLogWatermark {
     /// @param conn an open JDBC connection with autoCommit=false
     /// @throws SQLException on JDBC error
     public void persistInTransaction(final Connection conn) throws SQLException {
+        // T-0296: update, then insert if the shard has no row yet, which runs on H2 and PostgreSQL
+        // (ON CONFLICT … DO UPDATE is PostgreSQL only). One consumer writes each shard's row.
+        int updated;
         try (PreparedStatement ps = conn.prepareStatement(
-                "INSERT INTO audit_watermarks (shard_id, position, updated_at) VALUES (?, ?, now()) " +
-                "ON CONFLICT (shard_id) DO UPDATE SET position = ?, updated_at = now()")) {
-            ps.setInt(1, shardId);
-            ps.setLong(2, currentPosition);
-            ps.setLong(3, currentPosition);
-            ps.executeUpdate();
+                "UPDATE audit_watermarks SET position = ?, updated_at = CURRENT_TIMESTAMP WHERE shard_id = ?")) {
+            ps.setLong(1, currentPosition);
+            ps.setInt(2, shardId);
+            updated = ps.executeUpdate();
+        }
+        if (updated == 0) {
+            try (PreparedStatement ps = conn.prepareStatement(
+                    "INSERT INTO audit_watermarks (shard_id, position, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP)")) {
+                ps.setInt(1, shardId);
+                ps.setLong(2, currentPosition);
+                ps.executeUpdate();
+            }
         }
     }
 

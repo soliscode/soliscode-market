@@ -15,7 +15,7 @@ Persistence is active only in Topology B (multi-process, single machine) and Top
 | Session OrderContext log | Chronicle Queue (memory-mapped append-only) | OS page-cache (no fsync) | 104-byte fixed-length binary records |
 | BookChanged event log | Chronicle Queue (memory-mapped append-only) | OS page-cache (no fsync) | Derived data; ~512 bytes variable; Topology B only |
 | Venue snapshots (T-0210) | One binary file per snapshot, all instruments | Periodic (`snapshot-interval-seconds`, default 300 s); newest two kept | `VenueSnapshots` format (complete matching state + fill index) with CRC32 trailer |
-| Configuration (JDBC mode) | PostgreSQL (production) / H2 (test) | Transactional | Flyway-managed schema; tables for properties, instruments, sessions |
+| Configuration (JDBC mode) | PostgreSQL (production) / H2 (test) | Transactional | Flyway-managed schema (§2, §3) |
 | Watermarks | Small metadata files | Updated after each event batch | `SessionEventLogWatermark` (session), `AuditEventLogWatermark` (audit). The matching layer has none since T-0210: its recovery point is the venue snapshot's sequence number |
 | Reference prices | File (CSV) or JDBC table | On shutdown and periodic | Selected by `market.session.reference-price.store-type` |
 
@@ -82,29 +82,45 @@ In Topology A (`market.topology=single-process`):
 | pb_reference | VARCHAR(20) | No | LAST_TRADE or BEST_OPPOSITE |
 | pb_width_bps | INTEGER | No | Price band width in basis points |
 
+Every table after a migration from an empty database (T-0296). The JDBC writers project the
+admin broadcast log into these tables. A venue on the JDBC source reads four of them at start-up:
+the firms and sessions (`FirmConfigLoader`), the RFQ dealer allowlist (`DealerListLoader`) and
+the reference prices.
+
+| Table | Created by | Written by | Key |
+|-------|------------|------------|-----|
+| `market_config_properties` | V1 | `ConfigJdbcDualWriter` | `key` |
+| `market_instruments` | V1 (`tick_size` BIGINT since V8) | nothing yet (#294) | `id` |
+| `market_reference_prices` | V2, rebuilt by V9 | `JdbcReferencePriceStore` (also read at start) | `instrument_id` |
+| `market_firm_config` | V3 | nothing | `firm_id`, `config_key` |
+| `market_config_audit` | V4 | `ConfigAuditProjector` | `id` |
+| `market_firms`, `market_accounts` | V5 | `MembershipJdbcDualWriter` (firms read at start) | `firm_id`; `account_id` |
+| `market_sessions` | V6 (replacing V1's) | `MembershipJdbcDualWriter` (read at start, removed ones skipped) | `sender_comp_id`, `target_comp_id` |
+| `market_instrument_groups` | V7 | `InstrumentGroupJdbcDualWriter` | `group_id` |
+| `market_price_scale` | V8 | the migration (one row, `9`) | |
+| `market_trade_records` | V9 | `JdbcTradeRecordWriter` | unique (`shard_id`, `seq_no`) |
+| `audit_watermarks` | V9 | `JdbcAuditEventLogWatermark` | `shard_id` |
+| `rfq_dealer_allowlist` | V9 | operators (read at start by `DealerListLoader`) | `instrument_id`, `dealer_comp_id` |
+
 #### market_sessions
 
 | Field | Type | Indexed? | Description |
 |-------|------|----------|-------------|
 | sender_comp_id | VARCHAR(64) | Yes (PK, composite) | FIX SenderCompID |
 | target_comp_id | VARCHAR(64) | Yes (PK, composite) | FIX TargetCompID |
-| heartbeat_interval | INTEGER | No | Default 30 |
-| cancel_on_disconnect | BOOLEAN | No | Default TRUE |
-
-#### market_session_instruments
-
-| Field | Type | Indexed? | Description |
-|-------|------|----------|-------------|
-| sender_comp_id | VARCHAR(64) | Yes (PK, composite) | FK to market_sessions |
-| target_comp_id | VARCHAR(64) | Yes (PK, composite) | FK to market_sessions |
-| instrument_id | INTEGER | Yes (PK, composite) | FK to market_instruments |
+| firm_id | INT | Yes | Owning firm |
+| session_type | VARCHAR(32) | No | `SessionType` name |
+| allowed_instrument_ids | VARCHAR(1024) | No | Comma-separated ids; empty = all |
+| cancel_on_disconnect | BOOLEAN | No | |
+| removed | BOOLEAN | No | Soft delete |
+| created_at_nanos, updated_at_nanos | BIGINT | No | |
 
 #### market_reference_prices
 
 | Field | Type | Indexed? | Description |
 |-------|------|----------|-------------|
-| instrument_id | INTEGER | Yes (PK) | FK to market_instruments |
-| clob_last_px | BIGINT | No | Last CLOB trade price |
+| instrument_id | INTEGER | Yes (PK) | Instrument id (no foreign key: instruments come from the settings and the broadcast) |
+| clob_last_px | BIGINT | No | Last CLOB trade price (`PriceScale`, 10⁹) |
 | rfq_last_px | BIGINT | No | Last RFQ trade price |
 | last_update_source | VARCHAR(4) | No | 'CLOB' or 'RFQ' |
 | updated_at | TIMESTAMP | No | Default CURRENT_TIMESTAMP |
@@ -142,10 +158,15 @@ Naming convention: `{snapshot-path}/venue-{seqNo, 20 digits}.snap`, written to a
 | Versioned SQL scripts | Flyway | Scripts named `V{N}__{description}.sql`; applied at startup; idempotent; H2 used for test scope |
 
 Migration files:
-- `V1__init_config_tables.sql` -- creates `market_config_properties`, `market_instruments`, `market_sessions`, `market_session_instruments`
-- `V2__add_reference_prices.sql` -- creates `market_reference_prices`
+- `V1__init_config_tables.sql`: `market_config_properties`, `market_instruments`, and an early `market_sessions` and `market_session_instruments` that V6 replaces
+- `V2__add_reference_prices.sql`: `market_reference_prices`
+- `V3__add_firm_config.sql`, `V4__add_config_audit.sql`, `V5__add_membership_tables.sql`
+- `V6__add_sessions_table.sql`: drops V1's session tables and creates `market_sessions` (T-0296: it used to create it a second time and failed on every database)
+- `V7__add_instrument_groups_table.sql`: `market_instrument_groups` (JSON columns VARCHAR(65536), which both databases accept)
+- `V8__price_scale_9.sql`: reference prices to 10⁹, `market_price_scale`
+- `V9__jdbc_tables_portable.sql`: rebuilds `market_reference_prices` without its foreign key, and creates the audit tables and `rfq_dealer_allowlist`
 
-Production uses PostgreSQL; test scope uses H2 with the same Flyway migrations.
+Production uses PostgreSQL, through Flyway's `flyway-database-postgresql` module (Flyway 10+ has no PostgreSQL support in `flyway-core`); tests use H2 in PostgreSQL mode. The writers' SQL is portable: an upsert is an `UPDATE` by key followed by an `INSERT` when no row was updated (`JdbcUpsert`), because H2's `MERGE … KEY(…)` and PostgreSQL's `ON CONFLICT … DO UPDATE` each run on one database only. `H2JdbcSchemaContractTest` and `PostgresJdbcSchemaContractTest` (PostgreSQL 16 in a container, skipped without Docker) migrate an empty database and run every writer and start-up reader; `JdbcConfigSourceSystemTest` starts a venue on the JDBC source.
 
 ## 4. Recovery
 

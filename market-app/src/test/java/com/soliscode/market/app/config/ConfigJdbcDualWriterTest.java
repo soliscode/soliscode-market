@@ -74,7 +74,7 @@ class ConfigJdbcDualWriterTest {
         // Synchronous executor so the test doesn't need to poll.
         Executor sync = Runnable::run;
         writer = new ConfigJdbcDualWriter(
-                ds, /*mergeSupported=*/true, sync, /*ownsExecutor=*/false);
+                ds, sync, /*ownsExecutor=*/false);
         writer.register(svc, catalog);
 
         svc.set(KEY, 5_000_000L,
@@ -88,7 +88,7 @@ class ConfigJdbcDualWriterTest {
     void multipleSets_upsertSingleRow() throws Exception {
         InMemorySystemConfigService svc = new InMemorySystemConfigService();
         writer = new ConfigJdbcDualWriter(
-                ds, /*mergeSupported=*/true, Runnable::run, false);
+                ds, Runnable::run, false);
         writer.register(svc, new SingletonCatalog(KEY));
 
         Principal p = new Principal("alice", Set.of("VENUE_OPERATOR"), "t");
@@ -106,7 +106,7 @@ class ConfigJdbcDualWriterTest {
         AtomicInteger executorCalls = new AtomicInteger();
         Executor counting = r -> { executorCalls.incrementAndGet(); r.run(); };
         writer = new ConfigJdbcDualWriter(
-                ds, /*mergeSupported=*/true, counting, false);
+                ds, counting, false);
         writer.register(svc, new SingletonCatalog(KEY));
 
         // applyReplayed fires listeners with ChangeSource.REPLAY.

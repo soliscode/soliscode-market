@@ -1,0 +1,257 @@
+package com.soliscode.market.app.config;
+
+import java.sql.Connection;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
+import java.time.Duration;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Optional;
+import java.util.Set;
+
+import javax.sql.DataSource;
+
+import org.flywaydb.core.Flyway;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import com.soliscode.market.api.ConfigKey;
+import com.soliscode.market.api.ConfigKeyCatalog;
+import com.soliscode.market.api.ConfigRole;
+import com.soliscode.market.api.FieldOverride;
+import com.soliscode.market.api.GroupUpdate;
+import com.soliscode.market.api.Mutability;
+import com.soliscode.market.api.NewAccountRequest;
+import com.soliscode.market.api.NewFirmRequest;
+import com.soliscode.market.api.NewGroupRequest;
+import com.soliscode.market.api.NewSessionRequest;
+import com.soliscode.market.api.Principal;
+import com.soliscode.market.api.RiskLimitsConfig;
+import com.soliscode.market.api.SessionType;
+import com.soliscode.market.api.TakesEffect;
+import com.soliscode.market.api.TradingMode;
+import com.soliscode.market.api.Validator;
+import com.soliscode.market.app.instrument.InstrumentGroupJdbcDualWriter;
+import com.soliscode.market.app.membership.MembershipJdbcDualWriter;
+import com.soliscode.market.audit.JdbcAuditEventLogWatermark;
+import com.soliscode.market.audit.JdbcTradeRecordWriter;
+import com.soliscode.market.audit.TradeRecord;
+import com.soliscode.market.refdata.InMemoryInstrumentGroupService;
+import com.soliscode.market.refdata.InMemoryMembershipService;
+import com.soliscode.market.refdata.InMemorySystemConfigService;
+import com.soliscode.market.session.DealerListLoader;
+import com.soliscode.market.session.FirmConfigLoader;
+import com.soliscode.market.session.JdbcReferencePriceStore;
+import com.soliscode.market.session.LastTradePriceCache;
+import com.soliscode.market.session.SessionRegistry;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/// T-0296: the venue's JDBC schema contract, run on each database it supports.
+///
+/// The Flyway migrations build the schema from an empty database, and every JDBC writer then
+/// writes, and rewrites, its rows: config, membership (firms, accounts, sessions), instrument
+/// groups, reference prices and the audit trade records and watermark. Each test starts from an
+/// empty database ([#emptyDatabase]).
+abstract class JdbcSchemaContract {
+
+    private static final Principal OPERATOR =
+            new Principal("alice", Set.of("VENUE_OPERATOR", "RISK_ADMIN"), "test:jdbc-contract");
+
+    private static final ConfigKey<Long> KEY = new ConfigKey<>("test.risk.max-order-notional", Long.class,
+            1_000_000L, Mutability.LIVE, TakesEffect.PER_ORDER, ConfigRole.VENUE_OPERATOR, Validator.alwaysValid());
+
+    private DataSource ds;
+
+    /// An empty database.
+    ///
+    /// @return its data source
+    /// @throws Exception if it cannot be prepared
+    protected abstract DataSource emptyDatabase() throws Exception;
+
+    @BeforeEach
+    void migrate() throws Exception {
+        ds = emptyDatabase();
+        Flyway.configure().dataSource(ds).locations("classpath:db/migration").load().migrate();
+    }
+
+    @Test
+    void theMigrations_buildTheSchemaFromAnEmptyDatabase() throws Exception {
+        assertThat(Flyway.configure().dataSource(ds).locations("classpath:db/migration").load().info().current()
+                .getVersion().getVersion()).isEqualTo("9");
+        assertThat(count("SELECT COUNT(*) FROM market_price_scale WHERE decimals = 9")).isEqualTo(1);
+        for (String table : List.of("market_config_properties", "market_instruments", "market_reference_prices",
+                "market_firm_config", "market_config_audit", "market_firms", "market_accounts", "market_sessions",
+                "market_instrument_groups", "market_trade_records", "audit_watermarks", "rfq_dealer_allowlist")) {
+            assertThat(count("SELECT COUNT(*) FROM " + table)).as(table).isZero();
+        }
+    }
+
+    /// A database migrated before T-0296 stopped at V5: V6 failed on it. It now migrates to the
+    /// latest, with V1's unused session tables replaced.
+    @Test
+    void aDatabaseThatStoppedAtV5_migratesToTheLatest() throws Exception {
+        DataSource stopped = emptyDatabase();
+        Flyway.configure().dataSource(stopped).locations("classpath:db/migration").target("5").load().migrate();
+        Flyway latest = Flyway.configure().dataSource(stopped).locations("classpath:db/migration").load();
+        assertThat(latest.migrate().success).isTrue();
+        assertThat(latest.info().current().getVersion().getVersion()).isEqualTo("9");
+        ds = stopped;
+        assertThat(count("SELECT COUNT(*) FROM market_sessions")).isZero();
+    }
+
+    @Test
+    void theMembershipWriter_writesAndRewritesFirmsAccountsAndSessions() throws Exception {
+        InMemoryMembershipService svc = new InMemoryMembershipService();
+        try (MembershipJdbcDualWriter writer = new MembershipJdbcDualWriter(ds, Runnable::run, false)) {
+            writer.register(svc);
+            svc.createFirm(new NewFirmRequest(1, "Alpha", true), OPERATOR, "onboard").get();
+            svc.suspendFirm(1, OPERATOR, "compliance").get();
+            svc.createAccount(new NewAccountRequest(10, 1, "BOOK-A", 5_000_000L, 0, 0, 0, 0, 0, 0),
+                    OPERATOR, "onboard").get();
+            svc.closeAccount(10, OPERATOR, "closed").get();
+            svc.addSession(new NewSessionRequest("CLIENT-1", "MARKET", 1, SessionType.ORDER_ENTRY, Set.of(3, 1),
+                    true), OPERATOR, "onboard").get();
+            // NewSessionRequest names the target CompID first: this session's sender is MARKET.
+            svc.removeSession("MARKET", "CLIENT-1", OPERATOR, "offboard").get();
+        }
+        assertThat(text("SELECT name FROM market_firms WHERE firm_id = 1 AND suspended")).isEqualTo("Alpha");
+        assertThat(count("SELECT COUNT(*) FROM market_accounts WHERE account_id = 10 AND closed"
+                + " AND max_order_notional = 5000000")).isEqualTo(1);
+        assertThat(text("SELECT allowed_instrument_ids FROM market_sessions WHERE sender_comp_id = 'MARKET'"
+                + " AND target_comp_id = 'CLIENT-1' AND removed AND cancel_on_disconnect")).isEqualTo("1,3");
+    }
+
+    /// The firms and sessions written to the database are what a venue on the JDBC source loads
+    /// at its next start (`FirmConfigLoader`); a removed session is not loaded.
+    @Test
+    void firmsAndSessionsWritten_areLoadedAtTheNextStart() throws Exception {
+        InMemoryMembershipService before = new InMemoryMembershipService();
+        try (MembershipJdbcDualWriter writer = new MembershipJdbcDualWriter(ds, Runnable::run, false)) {
+            writer.register(before);
+            before.createFirm(new NewFirmRequest(2, "Bravo", false), OPERATOR, "onboard").get();
+            before.addSession(new NewSessionRequest("CLIENT-2", "MARKET", 2, SessionType.ORDER_ENTRY, Set.of(5),
+                    false), OPERATOR, "onboard").get();
+            before.addSession(new NewSessionRequest("CLIENT-3", "MARKET", 2, SessionType.ORDER_ENTRY, Set.of(),
+                    false), OPERATOR, "onboard").get();
+            before.removeSession("MARKET", "CLIENT-3", OPERATOR, "offboard").get();
+        }
+
+        InMemoryMembershipService after = new InMemoryMembershipService();
+        try (Connection conn = ds.getConnection()) {
+            new FirmConfigLoader(after, new SessionRegistry()).loadFromJdbc(conn);
+        }
+        assertThat(after.findFirm(2)).hasValueSatisfying(f -> assertThat(f.name()).isEqualTo("Bravo"));
+        assertThat(after.findSession("MARKET", "CLIENT-2"))
+                .hasValueSatisfying(s -> assertThat(s.allowedInstrumentIds()).containsExactly(5));
+        assertThat(after.findSession("MARKET", "CLIENT-3")).as("removed").isEmpty();
+    }
+
+    /// The RFQ dealer allowlist an operator fills is what a venue on the JDBC source loads.
+    @Test
+    void theDealerAllowlist_isLoadedAtStart() throws Exception {
+        SessionRegistry registry = new SessionRegistry();
+        registry.register(new SessionRegistry.SessionInfo("MARKET", "DEALER1", 3,
+                SessionRegistry.SessionType.ORDER_ENTRY, Set.of(), false));
+        try (Connection conn = ds.getConnection(); Statement st = conn.createStatement()) {
+            st.execute("INSERT INTO rfq_dealer_allowlist (instrument_id, dealer_comp_id) VALUES (2, 'DEALER1')");
+        }
+        DealerListLoader loader = new DealerListLoader(registry, new HashMap<>());
+        try (Connection conn = ds.getConnection()) {
+            loader.loadFromJdbc(conn);
+        }
+        assertThat(loader.buildInstrumentDealerMap()).containsOnlyKeys(2);
+    }
+
+    @Test
+    void theGroupWriter_writesAndRewritesAGroup_withNulls() throws Exception {
+        InMemoryInstrumentGroupService svc = new InMemoryInstrumentGroupService();
+        try (InstrumentGroupJdbcDualWriter writer = new InstrumentGroupJdbcDualWriter(ds, Runnable::run, false)) {
+            writer.register(svc);
+            svc.createGroup(new NewGroupRequest("UST", "Treasuries", null, Duration.ofSeconds(30), Set.of("D1"),
+                    null, new RiskLimitsConfig(1_000_000L, null, null), Set.of(TradingMode.ORDER)),
+                    OPERATOR, "create").get();
+            svc.updateGroup("UST", new GroupUpdate("US Treasuries", FieldOverride.keep(),
+                    FieldOverride.set(Duration.ofSeconds(45)), FieldOverride.keep(), FieldOverride.keep(),
+                    FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep()),
+                    OPERATOR, "rename").get();
+        }
+        assertThat(count("SELECT COUNT(*) FROM market_instrument_groups WHERE group_id = 'UST'"
+                + " AND name = 'US Treasuries' AND rfq_quote_window_seconds = 45 AND trading_schedule_json IS NULL"
+                + " AND risk_max_daily_notional IS NULL AND risk_max_order_notional = 1000000")).isEqualTo(1);
+    }
+
+    @Test
+    void theConfigWriter_writesAndRewritesAKey() throws Exception {
+        InMemorySystemConfigService svc = new InMemorySystemConfigService();
+        try (ConfigJdbcDualWriter writer = new ConfigJdbcDualWriter(ds, Runnable::run, false)) {
+            writer.register(svc, new OneKey(KEY));
+            svc.set(KEY, 5L, OPERATOR, "first").get();
+            svc.set(KEY, 6L, OPERATOR, "second").get();
+        }
+        assertThat(text("SELECT value FROM market_config_properties WHERE key = '" + KEY.name() + "'"))
+                .isEqualTo("6");
+    }
+
+    @Test
+    void theReferencePriceStore_writesRewritesAndReadsPrices_ofInstrumentsNotInTheTable() throws Exception {
+        JdbcReferencePriceStore store = new JdbcReferencePriceStore(ds);
+        store.persistEntry(7, 99_515_625_000L, 0L, 0);
+        store.persistEntry(7, 99_503_906_250L, 100_000_000_000L, 1);
+        LastTradePriceCache cache = new LastTradePriceCache(16);
+        store.loadInto(cache);
+        assertThat(cache.getLastPrice(7)).isEqualTo(99_503_906_250L);
+        assertThat(text("SELECT last_update_source FROM market_reference_prices WHERE instrument_id = 7"))
+                .isEqualTo("RFQ");
+    }
+
+    @Test
+    void theAuditWriters_writeTradeRecordsAndAdvanceTheWatermark() throws Exception {
+        JdbcTradeRecordWriter writer = new JdbcTradeRecordWriter(ds);
+        JdbcAuditEventLogWatermark watermark = new JdbcAuditEventLogWatermark(ds, 0);
+        try (Connection conn = ds.getConnection()) {
+            conn.setAutoCommit(false);
+            writer.writeInTransaction(conn, new TradeRecord(101L, 42, 0, 99_515_625_000L, 100L, 100L, 0L, 1L), 0, 1L);
+            writer.writeInTransaction(conn, new TradeRecord(101L, 42, 0, 99_515_625_000L, 100L, 100L, 0L, 1L), 0, 1L);
+            watermark.advance(1L);
+            watermark.persistInTransaction(conn);
+            watermark.advance(2L);
+            watermark.persistInTransaction(conn);
+            conn.commit();
+        }
+        assertThat(count("SELECT COUNT(*) FROM market_trade_records WHERE fill_price = 99.515625"))
+                .as("one row: the repeat is a duplicate").isEqualTo(1);
+        assertThat(count("SELECT position FROM audit_watermarks WHERE shard_id = 0")).isEqualTo(2);
+    }
+
+    private long count(final String sql) throws SQLException {
+        try (Connection conn = ds.getConnection(); Statement st = conn.createStatement();
+             ResultSet rs = st.executeQuery(sql)) {
+            assertThat(rs.next()).as(sql).isTrue();
+            return rs.getLong(1);
+        }
+    }
+
+    private String text(final String sql) throws SQLException {
+        try (Connection conn = ds.getConnection(); Statement st = conn.createStatement();
+             ResultSet rs = st.executeQuery(sql)) {
+            assertThat(rs.next()).as(sql).isTrue();
+            return rs.getString(1);
+        }
+    }
+
+    /// A catalog of one key.
+    private record OneKey(ConfigKey<?> key) implements ConfigKeyCatalog {
+        @Override
+        public Optional<ConfigKey<?>> find(final String name) {
+            return name.equals(key.name()) ? Optional.of(key) : Optional.empty();
+        }
+
+        @Override
+        public Collection<ConfigKey<?>> all() {
+            return List.of(key);
+        }
+    }
+}

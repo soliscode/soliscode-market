@@ -81,7 +81,7 @@ class FirmConfigLoaderTest {
             return cursor.current != null;
         });
         when(rs.getInt("firm_id")).thenAnswer(inv -> cursor.current.firmId());
-        when(rs.getString("firm_name")).thenAnswer(inv -> cursor.current.name());
+        when(rs.getString("name")).thenAnswer(inv -> cursor.current.name());
         when(rs.getBoolean("smp_enabled")).thenAnswer(inv -> cursor.current.smp());
         return rs;
     }

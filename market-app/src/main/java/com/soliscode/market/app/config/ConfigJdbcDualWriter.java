@@ -1,9 +1,9 @@
 package com.soliscode.market.app.config;
 
 import java.sql.Connection;
-import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import java.util.Collection;
+import java.util.List;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -20,14 +20,14 @@ import com.soliscode.market.api.ConfigChangeListener;
 import com.soliscode.market.api.ConfigKey;
 import com.soliscode.market.api.ConfigKeyCatalog;
 import com.soliscode.market.api.SystemConfigService;
+import com.soliscode.market.app.config.JdbcUpsert.Value;
 
 /// Feature 031 Phase 3 — dual-writes every typed-config mutation to the
 /// `market_config_properties` SQL table.
 ///
 /// Registered as a `ConfigChangeListener` on every key in the catalog;
-/// each successful REST-sourced mutation triggers an asynchronous
-/// `UPDATE market_config_properties SET value = ? WHERE key = ?` via a
-/// single-threaded executor. Failure is logged; the broadcast log
+/// each successful REST-sourced mutation triggers an asynchronous upsert
+/// ([JdbcUpsert]) via a single-threaded executor. Failure is logged; the broadcast log
 /// remains the authoritative source.
 ///
 /// Log-first contract (per ADR 015): the sequencer/broadcast append is
@@ -42,38 +42,27 @@ public final class ConfigJdbcDualWriter implements AutoCloseable {
 
     private static final Logger log = LoggerFactory.getLogger(ConfigJdbcDualWriter.class);
 
-    private static final String UPSERT_SQL =
-            "MERGE INTO market_config_properties (key, value) KEY(key) VALUES (?, ?)";
-    private static final String UPDATE_SQL =
-            "UPDATE market_config_properties SET value = ? WHERE key = ?";
-    private static final String INSERT_SQL =
-            "INSERT INTO market_config_properties (key, value) VALUES (?, ?)";
+    /// T-0296: a portable upsert (H2 and PostgreSQL); see [JdbcUpsert].
+    private static final JdbcUpsert PROPERTIES = JdbcUpsert.table("market_config_properties", List.of("key"),
+            List.of("key", "value"));
 
     private final DataSource dataSource;
     private final Executor executor;
     private final boolean ownsExecutor;
-    private final boolean mergeSupported;
 
     /// Creates a dual-writer with the default single-daemon-thread executor.
     ///
-    /// @param dataSourceArg      the JDBC DataSource for writes
-    /// @param mergeSupportedArg  true when the JDBC dialect supports the
-    ///                        `MERGE ... KEY(key) VALUES(?, ?)` syntax
-    ///                        (H2, PostgreSQL via ON CONFLICT — see
-    ///                        dialect note below). When false, falls
-    ///                        back to UPDATE-then-INSERT-on-miss.
-    public ConfigJdbcDualWriter(final DataSource dataSourceArg, final boolean mergeSupportedArg) {
-        this(dataSourceArg, mergeSupportedArg, defaultExecutor(), true);
+    /// @param dataSourceArg the JDBC DataSource for writes
+    public ConfigJdbcDualWriter(final DataSource dataSourceArg) {
+        this(dataSourceArg, defaultExecutor(), true);
     }
 
     /// Creates a dual-writer with a caller-supplied executor (tests).
     ///
     /// @param dataSourceArg     the JDBC DataSource
-    /// @param mergeSupportedArg whether MERGE is available
     /// @param executorArg       the executor to dispatch writes on
     /// @param ownsExecutorArg   true if `close()` should shut it down
     public ConfigJdbcDualWriter(final DataSource dataSourceArg,
-                                final boolean mergeSupportedArg,
                                 final Executor executorArg,
                                 final boolean ownsExecutorArg) {
         if (dataSourceArg == null) {
@@ -83,7 +72,6 @@ public final class ConfigJdbcDualWriter implements AutoCloseable {
             throw new IllegalArgumentException("executor is required");
         }
         this.dataSource = dataSourceArg;
-        this.mergeSupported = mergeSupportedArg;
         this.executor = executorArg;
         this.ownsExecutor = ownsExecutorArg;
     }
@@ -130,28 +118,7 @@ public final class ConfigJdbcDualWriter implements AutoCloseable {
 
     private void writeThrough(final String key, final @Nullable String value) {
         try (Connection conn = dataSource.getConnection()) {
-            if (mergeSupported) {
-                try (PreparedStatement ps = conn.prepareStatement(UPSERT_SQL)) {
-                    ps.setString(1, key);
-                    ps.setString(2, value == null ? "" : value);
-                    ps.executeUpdate();
-                }
-                return;
-            }
-            // Portable fallback: UPDATE; if 0 rows affected, INSERT.
-            int updated;
-            try (PreparedStatement ps = conn.prepareStatement(UPDATE_SQL)) {
-                ps.setString(1, value == null ? "" : value);
-                ps.setString(2, key);
-                updated = ps.executeUpdate();
-            }
-            if (updated == 0) {
-                try (PreparedStatement ps = conn.prepareStatement(INSERT_SQL)) {
-                    ps.setString(1, key);
-                    ps.setString(2, value == null ? "" : value);
-                    ps.executeUpdate();
-                }
-            }
+            PROPERTIES.write(conn, List.of(Value.text(key), Value.text(value == null ? "" : value)));
         } catch (SQLException ex) {
             log.error("config.jdbc.dual-writer.failed key={} value={}",
                     key, value, ex);

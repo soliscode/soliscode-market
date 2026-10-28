@@ -5,6 +5,7 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.sql.Timestamp;
 
 import javax.sql.DataSource;
 
@@ -29,15 +30,16 @@ public final class JdbcReferencePriceStore implements VenueClockAware, Reference
             "SELECT instrument_id, clob_last_px, rfq_last_px, last_update_source "
                     + "FROM market_reference_prices";
 
-    private static final String UPSERT_SQL =
+    /// T-0296: an update, then an insert if no row was updated, so that the store runs on H2 and on
+    /// PostgreSQL (`ON CONFLICT … DO UPDATE` is PostgreSQL only). The store writes from one thread.
+    private static final String UPDATE_SQL =
+            "UPDATE market_reference_prices SET clob_last_px = ?, rfq_last_px = ?, last_update_source = ?, "
+                    + "updated_at = ? WHERE instrument_id = ?";
+
+    private static final String INSERT_SQL =
             "INSERT INTO market_reference_prices "
                     + "(instrument_id, clob_last_px, rfq_last_px, last_update_source, updated_at) "
-                    + "VALUES (?, ?, ?, ?, ?) "
-                    + "ON CONFLICT (instrument_id) DO UPDATE SET "
-                    + "clob_last_px = EXCLUDED.clob_last_px, "
-                    + "rfq_last_px = EXCLUDED.rfq_last_px, "
-                    + "last_update_source = EXCLUDED.last_update_source, "
-                    + "updated_at = EXCLUDED.updated_at";
+                    + "VALUES (?, ?, ?, ?, ?)";
 
     private final DataSource dataSource;
 
@@ -89,19 +91,34 @@ public final class JdbcReferencePriceStore implements VenueClockAware, Reference
     /// Upserts reference prices for a single instrument. Called by market-app during shutdown.
     ///
     /// @param instrumentId the instrument identifier
-    /// @param clobLastPx the last CLOB trade price (fixed-point x 10,000)
-    /// @param rfqLastPx the last RFQ trade price (fixed-point x 10,000)
+    /// @param clobLastPx the last CLOB trade price ([com.soliscode.market.api.PriceScale])
+    /// @param rfqLastPx the last RFQ trade price ([com.soliscode.market.api.PriceScale])
     /// @param lastUpdateSource the source that last updated the price (0=CLOB, 1=RFQ)
     public void persistEntry(final int instrumentId, final long clobLastPx, final long rfqLastPx,
             final int lastUpdateSource) {
-        try (Connection conn = dataSource.getConnection();
-                PreparedStatement ps = conn.prepareStatement(UPSERT_SQL)) {
-            ps.setInt(1, instrumentId);
-            ps.setLong(2, clobLastPx);
-            ps.setLong(3, rfqLastPx);
-            ps.setInt(4, lastUpdateSource);
-            ps.setLong(5, venueClock.millis());
-            ps.executeUpdate();
+        // T-0296: the column holds 'CLOB' or 'RFQ', and updated_at is a TIMESTAMP.
+        String source = lastUpdateSource == 1 ? "RFQ" : "CLOB";
+        Timestamp updatedAt = new Timestamp(venueClock.millis());
+        try (Connection conn = dataSource.getConnection()) {
+            int updated;
+            try (PreparedStatement ps = conn.prepareStatement(UPDATE_SQL)) {
+                ps.setLong(1, clobLastPx);
+                ps.setLong(2, rfqLastPx);
+                ps.setString(3, source);
+                ps.setTimestamp(4, updatedAt);
+                ps.setInt(5, instrumentId);
+                updated = ps.executeUpdate();
+            }
+            if (updated == 0) {
+                try (PreparedStatement ps = conn.prepareStatement(INSERT_SQL)) {
+                    ps.setInt(1, instrumentId);
+                    ps.setLong(2, clobLastPx);
+                    ps.setLong(3, rfqLastPx);
+                    ps.setString(4, source);
+                    ps.setTimestamp(5, updatedAt);
+                    ps.executeUpdate();
+                }
+            }
         } catch (SQLException e) {
             log.error("Failed to persist reference price for instrumentId={}", instrumentId, e);
         }

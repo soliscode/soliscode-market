@@ -8,19 +8,23 @@
 -- write is in-flight. External tools querying this table may briefly see
 -- stale state after a mutation. Live processes read through the in-memory
 -- overlay and are unaffected.
+--
+-- T-0296: the JSON columns are VARCHAR(65536), which H2 and PostgreSQL both accept (they were
+-- CLOB, which PostgreSQL has no type for). V6 failed on every database before this, so no
+-- database has applied this migration.
 
 CREATE TABLE market_instrument_groups (
     group_id                       VARCHAR(64)   PRIMARY KEY,
     name                           VARCHAR(256)  NOT NULL,
     -- Three-state group-able fields. NULL means "no override at the group
     -- tier" — the resolver falls through to the venue default.
-    trading_schedule_json          CLOB              NULL,
+    trading_schedule_json          VARCHAR(65536)    NULL,
     rfq_quote_window_seconds       BIGINT            NULL,
     -- Comma-separated CompID list (same convention as
     -- market_sessions.allowed_instrument_ids). Empty string means
     -- "no override at the group tier" (the resolver falls through).
     rfq_dealers_csv                VARCHAR(2048) NOT NULL DEFAULT '',
-    price_band_json                CLOB              NULL,
+    price_band_json                VARCHAR(65536)    NULL,
     -- F-018 placeholder fields. NULL means no override; F-018 may
     -- extend the schema with additional columns without touching the
     -- dual-writer contract.

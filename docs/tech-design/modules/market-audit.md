@@ -52,7 +52,7 @@ All classes reside in a single flat package. No sub-packages.
 | `ShardTailerState` | Record | Value holder grouping per-shard objects for the round-robin loop: `shardId`, `ExcerptTailer`, `JdbcAuditEventLogWatermark`, and a `consecutiveCorrupt` counter (mutable `int[]` of length 1). Used only by `AuditEventConsumer` in Topology B/C. |
 | `TradeRecordWriter` | Interface | Writes fill records (both counterparties) to a durable output. Fully asynchronous -- never called from the matching thread. Includes a default `writeInTransaction(Connection, TradeRecord)` method to support the transactional watermark update pattern. |
 | `FileTradeRecordWriter` | Class | `TradeRecordWriter` implementation that appends records to a rolling log file. Used in Topology A. |
-| `JdbcTradeRecordWriter` | Class | `TradeRecordWriter` implementation that writes to the `market_trade_records` PostgreSQL table via JDBC. Overrides `writeInTransaction(Connection, TradeRecord)` to use the caller's open connection with `INSERT ... ON CONFLICT (shard_id, seq_no) DO NOTHING` for idempotency. Used in Topology B/C. |
+| `JdbcTradeRecordWriter` | Class | `TradeRecordWriter` implementation that writes to the `market_trade_records` PostgreSQL table via JDBC. `writeInTransaction(Connection, TradeRecord, shardId, seqNo)` uses the caller's open connection and inserts the record unless its (shard, event-log index) is already recorded, so a replay writes it once; the check and insert run on H2 and PostgreSQL (T-0296). `AuditEventConsumer` passes the shard and the event's index. Used in Topology B/C. |
 | `TradeRecord` | Record | Immutable value object representing a single trade side: orderId, instrumentId, side, fillPrice, fillQuantity, cumulativeQuantity, leavesQuantity, timestampNanos. |
 | `TradeRecordFormatter` | Class | Formats a `TradeRecord` into the output representation (CSV or JSON Lines). Pre-allocates a `StringBuilder` to avoid per-record allocation. |
 | `AuditMetrics` | Class | Holds references to off-heap counter slot IDs for audit-specific metrics. Counter slots are claimed at startup from the shared `CountersManager` and incremented by `AuditEventConsumer`. Includes slots for Feature 015 metrics: `audit.corrupt.entries.total`, `audit.watermark.gap.total`, `audit.catchup.events.processed`, and per-shard lag gauges. |
@@ -1030,13 +1030,13 @@ On restart, the audit consumer:
 5. Emits `AUDIT_CATCHUP_STARTED` and `AUDIT_CATCHUP_COMPLETE` structured log events
 6. Enters live-tail mode
 
-Because the Chronicle Queue event log is the authoritative audit source, the audit consumer can always recover from any downtime -- even if it exits before fully draining its queue. The `INSERT ... ON CONFLICT (shard_id, seq_no) DO NOTHING` in `JdbcTradeRecordWriter` prevents duplicate records when entries are re-delivered.
+Because the Chronicle Queue event log is the authoritative audit source, the audit consumer can always recover from any downtime -- even if it exits before fully draining its queue. `JdbcTradeRecordWriter` skips a record whose (shard, event-log index) is already in `market_trade_records`, so re-delivered entries are not duplicated (T-0296; before, the consumer wrote every record with shard 0 and sequence 0, so all but the first were dropped).
 
 ---
 
 ## 10. Database Schema
 
-The audit module requires the following tables, created by Flyway migrations applied at startup by `market-app`:
+The audit module requires the following tables, created by `market-app`'s Flyway migration `V9__jdbc_tables_portable.sql` (T-0296; no migration created them before). The SQL below is the original design; see V9 for the tables as created:
 
 ```sql
 -- V5__add_audit_watermarks.sql (or next available version)

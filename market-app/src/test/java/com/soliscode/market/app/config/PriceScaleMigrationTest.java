@@ -19,20 +19,16 @@ class PriceScaleMigrationTest {
     @Test
     void referencePricesWrittenAtFourDecimals_areConvertedToNine() throws Exception {
         JdbcDataSource ds = new JdbcDataSource();
-        ds.setUrl("jdbc:h2:mem:price-scale-" + System.nanoTime() + ";MODE=PostgreSQL;DB_CLOSE_DELAY=-1");
-        // The tables V8 changes, as V1 and V2 create them; the database is then baselined at V7.
+        ds.setUrl("jdbc:h2:mem:price-scale-" + System.nanoTime()
+                + ";MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1;NON_KEYWORDS=KEY,VALUE");
+        Flyway.configure().dataSource(ds).locations("classpath:db/migration").target("7").load().migrate();
         try (Connection conn = ds.getConnection(); Statement st = conn.createStatement()) {
-            st.execute("CREATE TABLE market_instruments (id INTEGER PRIMARY KEY, symbol VARCHAR(20) NOT NULL,"
-                    + " tick_size INTEGER NOT NULL, min_price BIGINT, max_price BIGINT)");
-            st.execute("CREATE TABLE market_reference_prices (instrument_id INTEGER NOT NULL PRIMARY KEY,"
-                    + " clob_last_px BIGINT NOT NULL, rfq_last_px BIGINT, last_update_source VARCHAR(4) NOT NULL)");
             st.execute("INSERT INTO market_instruments (id, symbol, tick_size) VALUES (1, 'UST10Y', 1)");
             st.execute("INSERT INTO market_reference_prices (instrument_id, clob_last_px, rfq_last_px,"
                     + " last_update_source) VALUES (1, 995156, 1000000, 'CLOB')");
         }
 
-        Flyway.configure().dataSource(ds).locations("classpath:db/migration")
-                .baselineOnMigrate(true).baselineVersion("7").load().migrate();
+        Flyway.configure().dataSource(ds).locations("classpath:db/migration").load().migrate();
 
         try (Connection conn = ds.getConnection(); Statement st = conn.createStatement()) {
             try (ResultSet rs = st.executeQuery("SELECT clob_last_px, rfq_last_px FROM market_reference_prices")) {
