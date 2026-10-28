@@ -55,10 +55,16 @@ public final class PreTradeValidator implements VenueClockAware {
     static final String FIRM_OPEN_EXPOSURE_EXCEEDED = "Firm open exposure limit exceeded";
     static final String POSITION_LIMIT_EXCEEDED = "Position limit exceeded";
     static final String DAILY_VOLUME_EXCEEDED = "Daily volume limit exceeded";
+    /// T-0288: the refusals of an RFQ price outside the instrument's limits ([#validateRfqPrice]).
+    static final String BID_PX_BELOW_MINIMUM = "BidPx below minimum";
+    static final String BID_PX_ABOVE_MAXIMUM = "BidPx above maximum";
+    static final String OFFER_PX_BELOW_MINIMUM = "OfferPx below minimum";
+    static final String OFFER_PX_ABOVE_MAXIMUM = "OfferPx above maximum";
     private static final Set<String> EXCEEDS_LIMIT = Set.of(PRICE_BELOW_MINIMUM, PRICE_ABOVE_MAXIMUM,
             PEG_LIMIT_PRICE_BELOW_MINIMUM, PEG_LIMIT_PRICE_ABOVE_MAXIMUM, PRICE_OUTSIDE_BAND,
             QUANTITY_BELOW_MINIMUM, QUANTITY_ABOVE_MAXIMUM, ORDER_NOTIONAL_EXCEEDED, OPEN_EXPOSURE_EXCEEDED,
-            FIRM_OPEN_EXPOSURE_EXCEEDED, POSITION_LIMIT_EXCEEDED, DAILY_VOLUME_EXCEEDED);
+            FIRM_OPEN_EXPOSURE_EXCEEDED, POSITION_LIMIT_EXCEEDED, DAILY_VOLUME_EXCEEDED,
+            BID_PX_BELOW_MINIMUM, BID_PX_ABOVE_MAXIMUM, OFFER_PX_BELOW_MINIMUM, OFFER_PX_ABOVE_MAXIMUM);
     // Longer than any venue day (a 25-hour day when clocks go back).
     private static final long MILLIS_PER_DAY_AT_MOST = 26L * 60 * 60 * 1000;
     private static final String MSG_TYPE_CANCEL = "F";
@@ -930,6 +936,38 @@ public final class PreTradeValidator implements VenueClockAware {
         // engine itself enforces the concurrent-RFQ limit (AC-RFQ-87).
 
         // all checks passed
+        return null;
+    }
+
+    /// T-0288: checks a price on an RFQ `Quote (35=S)` or `QuoteResponse (35=AJ)` as an order's price
+    /// is checked (Feature 004 Rules P-1 to P-3): not negative, a multiple of the instrument's tick,
+    /// and within its minimum and maximum price. A price of 0 is the side not quoted, and passes.
+    ///
+    /// @param instrumentId the RFQ's instrument
+    /// @param bid          `true` for `BidPx (132)`, `false` for `OfferPx (133)`
+    /// @param price        the price, fixed-point x10,000
+    /// @return `null` if the price passes, or the rejection reason
+    public @Nullable String validateRfqPrice(final int instrumentId, final boolean bid, final long price) {
+        String field = bid ? "BidPx" : "OfferPx";
+        if (price < 0) {
+            return field + " must not be negative";
+        }
+        if (price == 0) {
+            return null;
+        }
+        Instrument instCfg = instrumentService.findInstrument(instrumentId).orElse(null);
+        if (instCfg == null) {
+            return null;
+        }
+        if (instCfg.tickSize() > 0 && price % instCfg.tickSize() != 0) {
+            return field + " not a multiple of tick size";
+        }
+        if (instCfg.minPrice() > 0 && price < instCfg.minPrice()) {
+            return bid ? BID_PX_BELOW_MINIMUM : OFFER_PX_BELOW_MINIMUM;
+        }
+        if (instCfg.maxPrice() > 0 && price > instCfg.maxPrice()) {
+            return bid ? BID_PX_ABOVE_MAXIMUM : OFFER_PX_ABOVE_MAXIMUM;
+        }
         return null;
     }
 

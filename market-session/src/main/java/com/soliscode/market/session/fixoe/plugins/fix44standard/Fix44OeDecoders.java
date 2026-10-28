@@ -1,7 +1,10 @@
 package com.soliscode.market.session.fixoe.plugins.fix44standard;
 
+import org.jspecify.annotations.Nullable;
+
 import com.soliscode.market.api.fixoe.spi.OeCancelReplaceView;
 import com.soliscode.market.api.fixoe.spi.OeCancelView;
+import com.soliscode.market.api.fixoe.spi.OeDecimals;
 import com.soliscode.market.api.fixoe.spi.OeMassCancelView;
 
 import uk.co.real_logic.artio.ValidationError;
@@ -43,8 +46,6 @@ final class Fix44OeDecoders {
     private static final int TAG_PEG_PRICE_TYPE = 1094;
     private static final int TAG_PEG_PRICE_LIMIT = 1096;
 
-    private static final int PRICE_DECIMALS = 4;
-
     private Fix44OeDecoders() { }
 
     /// Parses `OrdType (40)`: a single digit is its numeric value, any other single character
@@ -60,34 +61,20 @@ final class Fix44OeDecoders {
         return buffer.getInt(offset, offset + length);
     }
 
-    private static double parseDouble(final AsciiBuffer buffer, final int offset, final int length) {
-        return Double.parseDouble(buffer.getAscii(offset, length));
-    }
-
-    private static long toFixedPoint(final DecimalFloat df, final AsciiBuffer buffer,
-                                     final int offset, final int length) {
+    /// Reads a FIX decimal field exactly into units of `10^-decimals` ([OeDecimals#toFixedPoint]):
+    /// 0 for an empty field, [OeDecimals#TOO_LARGE] for more digits than a `long` holds.
+    static long exact(final DecimalFloat df, final AsciiBuffer buffer, final int offset, final int length,
+            final int decimals) {
         if (length <= 0) {
             return 0L;
         }
         df.reset();
-        buffer.getFloat(df, offset, length);
-        long mantissa = df.value();
-        int scale = df.scale();
-        if (scale == PRICE_DECIMALS) {
-            return mantissa;
+        try {
+            buffer.getFloat(df, offset, length);
+        } catch (ArithmeticException e) {
+            return OeDecimals.TOO_LARGE;
         }
-        if (scale < PRICE_DECIMALS) {
-            return mantissa * pow10(PRICE_DECIMALS - scale);
-        }
-        return mantissa / pow10(scale - PRICE_DECIMALS);
-    }
-
-    private static long pow10(final int exp) {
-        long v = 1L;
-        for (int i = 0; i < exp; i++) {
-            v *= 10L;
-        }
-        return v;
+        return OeDecimals.toFixedPoint(df.value(), df.scale(), decimals);
     }
 
     /// No-op base for the acceptor lifecycle, group and error callbacks.
@@ -157,6 +144,8 @@ final class Fix44OeDecoders {
         private int pegOffset;
         private boolean pegPriceLimitSet;
         private long pegPriceLimit;
+        private @Nullable String inexact;
+        private boolean inexactTooLarge;
 
         void reset() {
             symbol.reset();
@@ -188,6 +177,53 @@ final class Fix44OeDecoders {
             pegOffset = 0;
             pegPriceLimitSet = false;
             pegPriceLimit = 0L;
+            inexact = null;
+            inexactTooLarge = false;
+        }
+
+        /// A price, exactly; on failure 0, and the problem kept for the reject.
+        private long price(final String field, final AsciiBuffer buffer, final int offset, final int length) {
+            long v = exact(decimal, buffer, offset, length, OeDecimals.PRICE_DECIMALS);
+            if (OeDecimals.isValue(v)) {
+                return v;
+            }
+            String sent = buffer.getAscii(offset, length);
+            note(v == OeDecimals.TOO_LARGE ? OeDecimals.tooLarge(field, sent)
+                    : OeDecimals.tooManyDecimals(field, sent), v == OeDecimals.TOO_LARGE);
+            return 0L;
+        }
+
+        /// A quantity, exactly; on failure 0, and the problem kept for the reject.
+        private long quantity(final String field, final AsciiBuffer buffer, final int offset, final int length) {
+            long v = exact(decimal, buffer, offset, length, 0);
+            if (OeDecimals.isValue(v)) {
+                return v;
+            }
+            String sent = buffer.getAscii(offset, length);
+            note(v == OeDecimals.TOO_LARGE ? OeDecimals.tooLarge(field, sent) : OeDecimals.notWhole(field, sent),
+                    v == OeDecimals.TOO_LARGE);
+            return 0L;
+        }
+
+        /// The peg offset in whole ticks; on failure 0, and the problem kept for the reject.
+        private int pegOffset(final AsciiBuffer buffer, final int offset, final int length) {
+            long v = exact(decimal, buffer, offset, length, 0);
+            if (v == OeDecimals.INEXACT) {
+                note(OeDecimals.PEG_OFFSET_NOT_WHOLE_TICKS, false);
+                return 0;
+            }
+            if (!OeDecimals.isValue(v) || v > Integer.MAX_VALUE || v < Integer.MIN_VALUE) {
+                note(OeDecimals.tooLarge("PegOffsetValue", buffer.getAscii(offset, length)), true);
+                return 0;
+            }
+            return (int) v;
+        }
+
+        private void note(final String text, final boolean tooLarge) {
+            if (inexact == null) {
+                inexact = text;
+                inexactTooLarge = tooLarge;
+            }
         }
 
         @Override
@@ -215,20 +251,20 @@ final class Fix44OeDecoders {
                     tifSet = true;
                 }
                 case TAG_PRICE -> {
-                    price = toFixedPoint(decimal, buffer, offset, length);
+                    price = price("Price", buffer, offset, length);
                     priceSet = true;
                 }
                 case TAG_STOP_PX -> {
-                    stopPx = toFixedPoint(decimal, buffer, offset, length);
+                    stopPx = price("StopPx", buffer, offset, length);
                     stopPxSet = true;
                 }
-                case TAG_ORDER_QTY -> orderQty = (long) parseDouble(buffer, offset, length);
+                case TAG_ORDER_QTY -> orderQty = quantity("OrderQty", buffer, offset, length);
                 case TAG_MAX_FLOOR -> {
-                    maxFloor = (long) parseDouble(buffer, offset, length);
+                    maxFloor = quantity("MaxFloor", buffer, offset, length);
                     maxFloorSet = true;
                 }
                 case TAG_MIN_QTY -> {
-                    minQty = (long) parseDouble(buffer, offset, length);
+                    minQty = quantity("MinQty", buffer, offset, length);
                     minQtySet = true;
                 }
                 case TAG_PEG_PRICE_TYPE -> {
@@ -236,11 +272,11 @@ final class Fix44OeDecoders {
                     pegPriceTypeSet = true;
                 }
                 case TAG_PEG_OFFSET_VALUE -> {
-                    pegOffset = (int) Math.round(parseDouble(buffer, offset, length));
+                    pegOffset = pegOffset(buffer, offset, length);
                     pegOffsetSet = true;
                 }
                 case TAG_PEG_PRICE_LIMIT -> {
-                    pegPriceLimit = toFixedPoint(decimal, buffer, offset, length);
+                    pegPriceLimit = price("PegPriceLimit", buffer, offset, length);
                     pegPriceLimitSet = true;
                 }
                 default -> {
@@ -317,6 +353,10 @@ final class Fix44OeDecoders {
         @Override public boolean hasExpireTime() { return expireTime.present(); }
 
         @Override public CharSequence expireTime() { return expireTime; }
+
+        @Override public @Nullable String inexactValue() { return inexact; }
+
+        @Override public boolean inexactValueTooLarge() { return inexactTooLarge; }
     }
 
     /// Decoder and view for `OrderCancelRequest (35=F)`.

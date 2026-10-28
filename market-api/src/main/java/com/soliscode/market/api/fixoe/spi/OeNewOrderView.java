@@ -1,5 +1,7 @@
 package com.soliscode.market.api.fixoe.spi;
 
+import org.jspecify.annotations.Nullable;
+
 /// Read-only, dialect-agnostic view of a decoded `NewOrderSingle (35=D)` (F-040 / ADR-036).
 /// The plugin fills a reusable instance during [OeFixFormatPlugin#decodeApplicationMessage],
 /// mapping its dialect's tags and wire values to the fields here, and hands it to
@@ -193,5 +195,24 @@ public interface OeNewOrderView {
     /// @return `ExpireTime (126)`, or empty
     default CharSequence expireTime() {
         return "";
+    }
+
+    /// T-0288: why a price or quantity in the message cannot be held exactly, or `null` when every
+    /// one can. The plugin converts each with [OeDecimals] and never truncates or rounds; on the
+    /// first that fails it keeps the text ([OeDecimals#tooManyDecimals], [OeDecimals#tooLarge],
+    /// [OeDecimals#notWhole], [OeDecimals#PEG_OFFSET_NOT_WHOLE_TICKS]), and the platform rejects
+    /// the order with it before any other check.
+    ///
+    /// @return the reject text, or `null`
+    default @Nullable String inexactValue() {
+        return null;
+    }
+
+    /// T-0288: whether [#inexactValue] is a value too large to hold (rejected as exceeding a
+    /// limit) rather than one with too many decimals.
+    ///
+    /// @return `true` for a value too large to hold
+    default boolean inexactValueTooLarge() {
+        return false;
     }
 }

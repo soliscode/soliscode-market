@@ -86,12 +86,12 @@ class RfqQuoteTypeSystemTest extends TopologyASystemTest {
 
         indicativeDealer.send(ArtioQuoteBuilder.create()
                 .quoteReqId(broadcast1.getString(FixTags.QUOTE_REQ_ID))
-                .quoteId("7411").symbol("MSFT").bidPx("10.00").offerPx("10.01").orderQty(100)
+                .quoteId("7411").symbol("MSFT").bidPx("10").offerPx("11").orderQty(100)
                 .quoteType(0)
                 .build());
         defaultDealer.send(ArtioQuoteBuilder.create()
                 .quoteReqId(broadcast2.getString(FixTags.QUOTE_REQ_ID))
-                .quoteId("7412").symbol("MSFT").bidPx("10.00").offerPx("10.05").orderQty(100)
+                .quoteId("7412").symbol("MSFT").bidPx("10").offerPx("15").orderQty(100)
                 .build());
         assertThat(accepted(indicativeDealer, "7411")).as("the indicative quote accepted").isTrue();
         assertThat(accepted(defaultDealer, "7412")).as("the quote without QuoteType accepted").isTrue();

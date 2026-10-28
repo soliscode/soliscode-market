@@ -141,6 +141,13 @@ public final class ArtioFixTranslator implements VenueClockAware {
             return size() > RFQ_MAPPINGS;
         }
     };
+    /// T-0288: each RFQ's instrument, for the checks on its quotes' prices.
+    private final Map<Long, Integer> rfqIdToInstrumentId = new LinkedHashMap<>(16, 0.75f, false) {
+        @Override
+        protected boolean removeEldestEntry(final Map.Entry<Long, Integer> eldest) {
+            return size() > RFQ_MAPPINGS;
+        }
+    };
     private long rfqIdCounter;
 
     // Reusable per-translate-method snapshots + parser. Each method
@@ -329,6 +336,15 @@ public final class ArtioFixTranslator implements VenueClockAware {
             final RejectionCallback rejectCallback) {
         try {
             OeNewOrderView a = decode(MSG_TYPE_NEW_ORDER_SINGLE, buffer, offset, length).newOrder();
+
+            // T-0288: a price or quantity the venue cannot hold exactly is refused, never truncated.
+            String inexact = a.inexactValue();
+            if (inexact != null) {
+                rejectWithCause(rejectCallback, orderId,
+                        a.inexactValueTooLarge() ? RejectCause.EXCEEDS_LIMIT : RejectCause.VALIDATION_FAILED,
+                        inexact);
+                return null;
+            }
 
             if (!a.hasSymbol()) {
                 rejectWithCause(rejectCallback, orderId,
@@ -661,6 +677,12 @@ public final class ArtioFixTranslator implements VenueClockAware {
             }
 
             MutableOrderContext origCtx = orderContextStore.get(orderId);
+            // T-0288: a price or quantity the venue cannot hold exactly is refused, never truncated.
+            String inexact = a.inexactValue();
+            if (inexact != null) {
+                rejectCallback.rejectCancel(OeCodes.CXL_REJ_OTHER, origCtx, inexact);
+                return null;
+            }
             if (origCtx == null || origCtx.leavesQty() == 0) {
                 rejectCallback.rejectCancel(OeCodes.CXL_REJ_TOO_LATE, origCtx, "Order already terminal");
                 return null;
@@ -954,6 +976,14 @@ public final class ArtioFixTranslator implements VenueClockAware {
             quoteRequestParser.onMessage(buffer, offset, length);
             QuoteRequestAcceptor a = quoteRequestAcceptor;
 
+            // T-0288: a quantity the venue cannot hold exactly is refused, never truncated.
+            String inexact = a.inexact;
+            if (inexact != null) {
+                rejectWithCause(rejectCallback, 0,
+                        a.inexactTooLarge ? RejectCause.EXCEEDS_LIMIT : RejectCause.VALIDATION_FAILED, inexact);
+                return null;
+            }
+
             String quoteReqId = a.quoteReqId();
             String symbol = a.symbol();
             int instrumentId = instrumentService.resolveInstrumentId(symbol);
@@ -976,6 +1006,7 @@ public final class ArtioFixTranslator implements VenueClockAware {
             long rfqId = ++rfqIdCounter;
             quoteReqIdToRfqId.put(quoteReqId, rfqId);
             rfqIdToQuoteReqId.put(rfqId, quoteReqId);
+            rfqIdToInstrumentId.put(rfqId, instrumentId);
 
             MutableRfqCommand cmd = new MutableRfqCommand();
             cmd.commandType(1)
@@ -1016,6 +1047,13 @@ public final class ArtioFixTranslator implements VenueClockAware {
             }
 
             long quoteId = a.quoteIdSet ? a.quoteId : 0L;
+            // T-0288: a price or size the venue cannot hold exactly, or a price the order book would
+            // refuse, is refused with a rejecting QuoteStatusReport.
+            String refusal = a.inexact != null ? a.inexact : rfqPriceRefusal(rfqId, a.bidPx, a.offerPx);
+            if (refusal != null) {
+                rejectCallback.rejectQuote(quoteReqId, quoteId, refusal);
+                return null;
+            }
             long bidPx = a.bidPxSet ? a.bidPx : 0L;
             long askPx = a.offerPxSet ? a.offerPx : 0L;
             long bidSize = a.bidSizeSet ? a.bidSize : 0L;
@@ -1100,6 +1138,18 @@ public final class ArtioFixTranslator implements VenueClockAware {
                 return null;
             }
 
+            // T-0288: as on a Quote; a QuoteResponse becomes an order, so it is refused as one.
+            if (a.inexact != null) {
+                rejectWithCause(rejectCallback, 0,
+                        a.inexactTooLarge ? RejectCause.EXCEEDS_LIMIT : RejectCause.VALIDATION_FAILED, a.inexact);
+                return null;
+            }
+            String priceRefusal = rfqPriceRefusal(rfqId, a.bidPx, a.offerPx);
+            if (priceRefusal != null) {
+                rejectWithCause(rejectCallback, 0, inferValidationCause(priceRefusal), priceRefusal);
+                return null;
+            }
+
             long quoteId = a.quoteIdSet ? a.quoteId : 0L;
             int quoteRespType = a.quoteRespTypeSet ? a.quoteRespType : 0;
 
@@ -1137,7 +1187,18 @@ public final class ArtioFixTranslator implements VenueClockAware {
         Long rfqId = quoteReqIdToRfqId.remove(quoteReqId);
         if (rfqId != null) {
             rfqIdToQuoteReqId.remove(rfqId);
+            rfqIdToInstrumentId.remove(rfqId);
         }
+    }
+
+    /// T-0288: why an RFQ price is refused ([PreTradeValidator#validateRfqPrice]), or `null`.
+    private @Nullable String rfqPriceRefusal(final long rfqId, final long bidPx, final long offerPx) {
+        Integer instrumentId = rfqIdToInstrumentId.get(rfqId);
+        if (instrumentId == null) {
+            return bidPx < 0 ? "BidPx must not be negative" : offerPx < 0 ? "OfferPx must not be negative" : null;
+        }
+        String bid = preTradeValidator.validateRfqPrice(instrumentId, true, bidPx);
+        return bid != null ? bid : preTradeValidator.validateRfqPrice(instrumentId, false, offerPx);
     }
 
     private @Nullable Long resolveRfqId(final String quoteReqId) {
@@ -1558,6 +1619,17 @@ public final class ArtioFixTranslator implements VenueClockAware {
         default void rejectCancel(final int cxlRejReason, final @Nullable MutableOrderContext order,
                                   final String reason) {
             rejectCancel(reason);
+        }
+
+        /// T-0288 — Sends a rejection for a `Quote (35=S)`: a `QuoteStatusReport (35=AI)` with
+        /// `QuoteStatus=5 (Rejected)` and the reason in `Text (58)`. The default calls
+        /// [#rejectOrder].
+        ///
+        /// @param quoteReqId the quote's `QuoteReqID (131)`
+        /// @param quoteId    the quote's `QuoteID (117)`, or 0
+        /// @param reason     rejection reason text
+        default void rejectQuote(final String quoteReqId, final long quoteId, final String reason) {
+            rejectOrder(0, reason);
         }
 
         /// Fired when an inbound 35=D carries `ExecInst='S' (Suspend)`

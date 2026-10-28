@@ -66,7 +66,7 @@ class TopologyCRfqSystemTest extends TopologyCRelaySystemTest {
         dealerClient.send(ArtioQuoteBuilder.create()
                 .quoteReqId(broadcast.getString(FixTags.QUOTE_REQ_ID))
                 .quoteId(quoteId).symbol("MSFT")
-                .bidPx("10.00").offerPx("10.05").orderQty(100)
+                .bidPx("10").offerPx("15").orderQty(100)
                 .quoteType(1)
                 .build());
 
@@ -145,7 +145,7 @@ class TopologyCRfqSystemTest extends TopologyCRelaySystemTest {
         dealerClient.send(ArtioQuoteBuilder.create()
                 .quoteReqId(broadcast.getString(FixTags.QUOTE_REQ_ID))
                 .quoteId(quoteId).symbol("MSFT")
-                .bidPx("10.00").offerPx("10.05").orderQty(100)
+                .bidPx("10").offerPx("15").orderQty(100)
                 .quoteType(1)
                 .build());
 
@@ -195,7 +195,7 @@ class TopologyCRfqSystemTest extends TopologyCRelaySystemTest {
         dealerClient.send(ArtioQuoteBuilder.create()
                 .quoteReqId(broadcast1.getString(FixTags.QUOTE_REQ_ID))
                 .quoteId(winningQuoteId).symbol("MSFT")
-                .bidPx("10.00").offerPx("10.05").orderQty(100)
+                .bidPx("10").offerPx("15").orderQty(100)
                 .quoteType(1)
                 .build());
         assertThat(dealerClient.awaitMessage("AI", LONG_TIMEOUT)).isNotNull();
@@ -204,7 +204,7 @@ class TopologyCRfqSystemTest extends TopologyCRelaySystemTest {
         dealerClient2.send(ArtioQuoteBuilder.create()
                 .quoteReqId(broadcast2.getString(FixTags.QUOTE_REQ_ID))
                 .quoteId(losingQuoteId).symbol("MSFT")
-                .bidPx("10.00").offerPx("10.10").orderQty(100)
+                .bidPx("10").offerPx("20").orderQty(100)
                 .quoteType(1)
                 .build());
         assertThat(dealerClient2.awaitMessage("AI", LONG_TIMEOUT)).isNotNull();

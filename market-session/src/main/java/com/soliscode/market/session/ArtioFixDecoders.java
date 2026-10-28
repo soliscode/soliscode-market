@@ -2,6 +2,10 @@ package com.soliscode.market.session;
 
 import java.nio.charset.StandardCharsets;
 
+import org.jspecify.annotations.Nullable;
+
+import com.soliscode.market.api.fixoe.spi.OeDecimals;
+
 import uk.co.real_logic.artio.ValidationError;
 import uk.co.real_logic.artio.fields.AsciiFieldFlyweight;
 import uk.co.real_logic.artio.fields.DecimalFloat;
@@ -42,48 +46,27 @@ final class ArtioFixDecoders {
 
     private ArtioFixDecoders() { }
 
-    /// Parses an ASCII numeric (integer or floating-point) into `double`.
+    /// Reads a FIX decimal field exactly into units of `10^-decimals` ([OeDecimals#toFixedPoint]):
+    /// 0 for an empty field, [OeDecimals#TOO_LARGE] for more digits than a `long` holds.
     ///
-    /// @param buffer ASCII buffer holding the field
-    /// @param offset start offset within `buffer`
-    /// @param length field length in bytes
-    /// @return the parsed double
-    static double parseDouble(final AsciiBuffer buffer, final int offset, final int length) {
-        return Double.parseDouble(buffer.getAscii(offset, length));
-    }
-
-    /// Reads an ASCII decimal field into `df` and re-scales to fixed-point
-    /// x 10,000.
-    ///
-    /// @param df reusable `DecimalFloat` (caller resets before passing)
-    /// @param buffer ASCII buffer holding the field
-    /// @param offset start offset within `buffer`
-    /// @param length field length in bytes
-    /// @return the fixed-point value
-    static long toFixedPoint(final DecimalFloat df, final AsciiBuffer buffer,
-                              final int offset, final int length) {
+    /// @param df       reusable `DecimalFloat`
+    /// @param buffer   ASCII buffer holding the field
+    /// @param offset   start offset within `buffer`
+    /// @param length   field length in bytes
+    /// @param decimals the decimals the result holds
+    /// @return the value, or [OeDecimals#INEXACT] / [OeDecimals#TOO_LARGE]
+    static long exact(final DecimalFloat df, final AsciiBuffer buffer, final int offset, final int length,
+            final int decimals) {
         if (length <= 0) {
             return 0L;
         }
         df.reset();
-        buffer.getFloat(df, offset, length);
-        long mantissa = df.value();
-        int scale = df.scale();
-        if (scale == 4) {
-            return mantissa;
+        try {
+            buffer.getFloat(df, offset, length);
+        } catch (ArithmeticException e) {
+            return OeDecimals.TOO_LARGE;
         }
-        if (scale < 4) {
-            return mantissa * pow10(4 - scale);
-        }
-        return mantissa / pow10(scale - 4);
-    }
-
-    static long pow10(final int exp) {
-        long v = 1L;
-        for (int i = 0; i < exp; i++) {
-            v *= 10L;
-        }
-        return v;
+        return OeDecimals.toFixedPoint(df.value(), df.scale(), decimals);
     }
 
     // ==================================================================
@@ -92,6 +75,49 @@ final class ArtioFixDecoders {
     // ==================================================================
 
     abstract static class AbstractAcceptor implements OtfMessageAcceptor {
+        /// T-0288: why a price or quantity in the message cannot be held exactly, or `null`.
+        @Nullable String inexact;
+        /// T-0288: whether [#inexact] is a value too large to hold.
+        boolean inexactTooLarge;
+        private final DecimalFloat exactDecimal = new DecimalFloat();
+
+        /// Clears the problem kept from the previous message.
+        void resetInexact() {
+            inexact = null;
+            inexactTooLarge = false;
+        }
+
+        /// A price, exactly; on failure 0, and the problem kept for the reject.
+        long price(final String field, final AsciiBuffer buffer, final int offset, final int length) {
+            long v = exact(exactDecimal, buffer, offset, length, OeDecimals.PRICE_DECIMALS);
+            if (OeDecimals.isValue(v)) {
+                return v;
+            }
+            String sent = buffer.getAscii(offset, length);
+            note(v == OeDecimals.TOO_LARGE ? OeDecimals.tooLarge(field, sent)
+                    : OeDecimals.tooManyDecimals(field, sent), v == OeDecimals.TOO_LARGE);
+            return 0L;
+        }
+
+        /// A quantity, exactly; on failure 0, and the problem kept for the reject.
+        long quantity(final String field, final AsciiBuffer buffer, final int offset, final int length) {
+            long v = exact(exactDecimal, buffer, offset, length, 0);
+            if (OeDecimals.isValue(v)) {
+                return v;
+            }
+            String sent = buffer.getAscii(offset, length);
+            note(v == OeDecimals.TOO_LARGE ? OeDecimals.tooLarge(field, sent) : OeDecimals.notWhole(field, sent),
+                    v == OeDecimals.TOO_LARGE);
+            return 0L;
+        }
+
+        private void note(final String text, final boolean tooLarge) {
+            if (inexact == null) {
+                inexact = text;
+                inexactTooLarge = tooLarge;
+            }
+        }
+
         @Override
         public MessageControl onNext() {
             return MessageControl.CONTINUE;
@@ -140,6 +166,7 @@ final class ArtioFixDecoders {
         long orderQty;
 
         void reset() {
+            resetInexact();
             quoteReqIdLen = 0;
             symbolLen = 0;
             sideSet = false;
@@ -170,7 +197,7 @@ final class ArtioFixDecoders {
                     sideSet = true;
                 }
                 case TAG_ORDER_QTY -> {
-                    orderQty = (long) parseDouble(buffer, offset, length);
+                    orderQty = quantity("OrderQty", buffer, offset, length);
                     orderQtySet = true;
                 }
                 default -> {
@@ -204,9 +231,9 @@ final class ArtioFixDecoders {
         boolean quoteTypeSet;
         int quoteType;
 
-        private final DecimalFloat decimal = new DecimalFloat();
 
         void reset() {
+            resetInexact();
             quoteReqIdLen = 0;
             quoteIdSet = false;
             quoteId = 0L;
@@ -241,23 +268,23 @@ final class ArtioFixDecoders {
                     quoteIdSet = true;
                 }
                 case TAG_BID_PX -> {
-                    bidPx = toFixedPoint(decimal, buffer, offset, length);
+                    bidPx = price("BidPx", buffer, offset, length);
                     bidPxSet = true;
                 }
                 case TAG_OFFER_PX -> {
-                    offerPx = toFixedPoint(decimal, buffer, offset, length);
+                    offerPx = price("OfferPx", buffer, offset, length);
                     offerPxSet = true;
                 }
                 case TAG_BID_SIZE -> {
-                    bidSize = (long) parseDouble(buffer, offset, length);
+                    bidSize = quantity("BidSize", buffer, offset, length);
                     bidSizeSet = true;
                 }
                 case TAG_OFFER_SIZE -> {
-                    offerSize = (long) parseDouble(buffer, offset, length);
+                    offerSize = quantity("OfferSize", buffer, offset, length);
                     offerSizeSet = true;
                 }
                 case TAG_ORDER_QTY -> {
-                    orderQty = (long) parseDouble(buffer, offset, length);
+                    orderQty = quantity("OrderQty", buffer, offset, length);
                     orderQtySet = true;
                 }
                 case TAG_QUOTE_TYPE -> {
@@ -283,6 +310,7 @@ final class ArtioFixDecoders {
         boolean quoteReqIdSet;
 
         void reset() {
+            resetInexact();
             quoteReqIdLen = 0;
             quoteReqIdSet = false;
         }
@@ -322,9 +350,9 @@ final class ArtioFixDecoders {
         boolean orderQtySet;
         long orderQty;
 
-        private final DecimalFloat decimal = new DecimalFloat();
 
         void reset() {
+            resetInexact();
             quoteReqIdLen = 0;
             quoteIdSet = false;
             quoteId = 0L;
@@ -359,15 +387,15 @@ final class ArtioFixDecoders {
                     quoteRespTypeSet = true;
                 }
                 case TAG_BID_PX -> {
-                    bidPx = toFixedPoint(decimal, buffer, offset, length);
+                    bidPx = price("BidPx", buffer, offset, length);
                     bidPxSet = true;
                 }
                 case TAG_OFFER_PX -> {
-                    offerPx = toFixedPoint(decimal, buffer, offset, length);
+                    offerPx = price("OfferPx", buffer, offset, length);
                     offerPxSet = true;
                 }
                 case TAG_ORDER_QTY -> {
-                    orderQty = (long) parseDouble(buffer, offset, length);
+                    orderQty = quantity("OrderQty", buffer, offset, length);
                     orderQtySet = true;
                 }
                 default -> {

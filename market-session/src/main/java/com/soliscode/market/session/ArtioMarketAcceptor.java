@@ -39,6 +39,7 @@ import com.soliscode.market.api.fixoe.spi.OeCodes;
 import com.soliscode.market.api.fixoe.spi.OeExecType;
 import com.soliscode.market.api.fixoe.spi.OeOrdStatus;
 import com.soliscode.market.session.artiogen.builder.OrderMassCancelReportEncoder;
+import com.soliscode.market.session.artiogen.builder.QuoteStatusReportEncoder;
 import com.soliscode.market.session.artiogen.decoder.OrderMassStatusRequestDecoder;
 import com.soliscode.market.session.artiogen.decoder.SecurityStatusRequestDecoder;
 import com.soliscode.market.session.features.SessionMsgTypeFeatureMap;
@@ -124,6 +125,8 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
     // as a long-encoded little-endian char form on `onMessage`).
     private static final int BUSINESS_REJECT_UNSUPPORTED_MESSAGE_TYPE = 3;
     private static final int BUSINESS_REJECT_CONDITIONALLY_REQUIRED_FIELD_MISSING = 5;
+    /// T-0288: `QuoteStatus (297)` of a refused quote.
+    private static final int QUOTE_STATUS_REJECTED = 5;
 
     private static final long MSG_TYPE_NEW_ORDER_SINGLE      = 'D';
     private static final long MSG_TYPE_ORDER_CANCEL_REQUEST  = 'F';
@@ -1415,6 +1418,13 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
             }
 
             @Override
+            public void rejectQuote(final String quoteReqId, final long quoteId, final String reason) {
+                LOG.warn("Quote rejected session={} quoteReqId={} quoteId={} reason={}",
+                        compositeKey, quoteReqId, quoteId, reason);
+                sendQuoteReject(session, quoteReqId, quoteId, reason);
+            }
+
+            @Override
             public void rejectCancel(final String reason) {
                 rejectCancel(OeCodes.CXL_REJ_OTHER, null, reason);
             }
@@ -1468,6 +1478,29 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         } catch (RuntimeException e) {
             LOG.error("Failed to send order reject session={} orderId={}",
                     session.compositeKey(), orderId, e);
+        }
+    }
+
+    /// T-0288: sends `QuoteStatusReport (35=AI)` with `QuoteStatus=5 (Rejected)` for a refused
+    /// `Quote (35=S)`, echoing its QuoteReqID and QuoteID, with the reason in `Text (58)`. FIX 4.4's
+    /// QuoteStatusReport has no `QuoteRejectReason (300)`. Off the hot path: a fresh encoder per
+    /// reject.
+    private void sendQuoteReject(final Session session, final String quoteReqId, final long quoteId,
+                                 final String reason) {
+        try {
+            QuoteStatusReportEncoder enc = new QuoteStatusReportEncoder();
+            enc.quoteReqID(quoteReqId);
+            if (quoteId > 0) {
+                enc.quoteID(Long.toString(quoteId));
+            }
+            enc.quoteStatus(QUOTE_STATUS_REJECTED);
+            enc.text(reason);
+            final long pos = SessionOutboundWriter.send(session, enc);
+            if (pos < 0L) {
+                LOG.warn("Artio backpressure on quote reject rc={} session={}", pos, session.compositeKey());
+            }
+        } catch (RuntimeException e) {
+            LOG.error("Failed to send quote reject session={} quoteReqId={}", session.compositeKey(), quoteReqId, e);
         }
     }
 

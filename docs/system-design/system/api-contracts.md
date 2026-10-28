@@ -523,6 +523,10 @@ full-refresh subscriber no longer receives book `35=X`.
 | 17 | ExecID | Server-assigned execution identity; required on every `ExecutionReport`; unique across the lifetime of the system |
 | 434 | CxlRejResponseTo | 1=OrderCancelRequest, 2=OrderCancelReplaceRequest, set from the type of the rejected request |
 
+#### Prices and quantities are held exactly (T-0288)
+
+The venue holds prices to 4 decimals (fixed-point × 10,000) and quantities as whole numbers. A price or quantity on an inbound message that it cannot hold exactly (more decimals, a fractional quantity, or a value too large) is rejected with the reason in `Text (58)`. It is never truncated or rounded. Trailing zeros are fine. The rules and texts are Feature 004 Rule P-0; RFQ prices are also checked against the instrument's tick and limits (Rule RF-P).
+
 #### RFQ Key FIX Fields
 
 | Tag | Name | Notes |
@@ -531,7 +535,7 @@ full-refresh subscriber no longer receives book `35=X`.
 | 117 | QuoteID | Dealer-assigned quote identity on `Quote`; echoed in `QuoteStatusReport` and `QuotePresented` events |
 | 693 | QuoteRespID | Client-assigned identity on `QuoteResponse`; echoed in the execution confirmation |
 | 297 | QuoteStatus | Used in `QuoteStatusReport (35=AI)`: `0`=Accepted (quote entered the RFQ session); `5`=Rejected (quote rejected by RFQ engine); `7`=Expired (timer-based expiry — `ValidUntilTime` elapsed, window closed with no trade, or RFQ cancelled/expired); `10`=Pending (dealer invitation — sent to each invited dealer when an RFQ window opens, `Text="Invitation to quote"`; FIX certification note: no standard FIX 4.4 "Invited" value exists; `10` is the closest semantically appropriate value); `16`=Active (two distinct usages — see disambiguation note below); `17`=Canceled (done-away notification — requester traded with another dealer, `Text="Done Away"`) |
-| 300 | QuoteRejectReason | Used in `QuoteStatusReport (35=AI)` when `QuoteStatus=5`. FIX 4.4 tag-300 values used by this system: `0`=Other (catch-all for all cases including authorization failures and late submissions — use `Text` (tag 58) to communicate the specific reason; e.g. `Text="Quote window has closed"` for late submissions); `5`=UnknownQuote (quote references an RFQ session the engine does not recognise); `6`=DuplicateQuote (dealer already submitted a quote for this RFQ; only one quote per dealer is permitted per session). **Note:** FIX 4.4 tag 300 value `4` = `InsufficientCredit` — this system does not use value `4`. Value `9` (NotAuthorizedToQuoteSecurity) belongs to tag 658 (`QuoteRequestRejectReason`), not tag 300 — it must not be encoded in `QuoteStatusReport`. |
+| 300 | QuoteRejectReason | **Not sent (T-0288):** the venue's FIX 4.4 dictionary does not declare tag 300 on `QuoteStatusReport`, so a rejecting report (`QuoteStatus=5`) carries the reason in `Text (58)` only. The values below are the intended mapping if the tag is added. Intended use: in `QuoteStatusReport (35=AI)` when `QuoteStatus=5`. FIX 4.4 tag-300 values used by this system: `0`=Other (catch-all for all cases including authorization failures and late submissions — use `Text` (tag 58) to communicate the specific reason; e.g. `Text="Quote window has closed"` for late submissions); `5`=UnknownQuote (quote references an RFQ session the engine does not recognise); `6`=DuplicateQuote (dealer already submitted a quote for this RFQ; only one quote per dealer is permitted per session). **Note:** FIX 4.4 tag 300 value `4` = `InsufficientCredit` — this system does not use value `4`. Value `9` (NotAuthorizedToQuoteSecurity) belongs to tag 658 (`QuoteRequestRejectReason`), not tag 300 — it must not be encoded in `QuoteStatusReport`. |
 | 537 | QuoteType | `0`=Indicative (non-binding); `1`=Tradeable (binding, eligible for auto-selection) |
 
 ##### QuoteStatus=16 (Active) — Client Disambiguation (Sequencing Risk)

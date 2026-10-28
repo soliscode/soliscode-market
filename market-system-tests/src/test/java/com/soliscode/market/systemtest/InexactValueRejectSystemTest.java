@@ -1,0 +1,122 @@
+package com.soliscode.market.systemtest;
+
+import java.time.Duration;
+import java.util.UUID;
+import java.util.concurrent.locks.LockSupport;
+
+import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+
+import com.soliscode.market.test.TopologyASystemTest;
+import com.soliscode.market.test.fix.ArtioFixTestClient;
+import com.soliscode.market.test.fix.FixTags;
+import com.soliscode.market.test.fix.FixView;
+import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
+import com.soliscode.market.test.fix.builder.ArtioQuoteBuilder;
+import com.soliscode.market.test.fix.builder.ArtioQuoteCancelBuilder;
+import com.soliscode.market.test.fix.builder.ArtioQuoteRequestBuilder;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/// T-0288: over the FIX wire, a price the venue cannot hold exactly is refused with the reason,
+/// never truncated. The venue holds 4 decimals; 99.515625 (99 and 33/64, a Treasury price in
+/// 64ths) has 6. Before, it became 99.5156 and, on AAPL's 0.0001 tick, was accepted.
+///
+/// Runs against the shared `topology-a` context.
+@Tag("system")
+class InexactValueRejectSystemTest extends TopologyASystemTest {
+
+    private static final Duration TIMEOUT = Duration.ofSeconds(10);
+
+    @Test
+    void anOrderAtAPriceWithMoreDecimalsThanTheVenueHolds_isRejectedWithTheReason() {
+        String clOrdId = UUID.randomUUID().toString().substring(0, 12);
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
+                .clOrdId(clOrdId).symbol("AAPL").side('1').orderType('2')
+                .quantity("100").price("99.515625").build(), clOrdId);
+
+        FixView report = artioOrderEntryClient.awaitExecReport(clOrdId, TIMEOUT);
+
+        assertThat(report.getString(FixTags.ORD_STATUS)).isEqualTo("8");
+        assertThat(report.getString(FixTags.TEXT)).isEqualTo("Price 99.515625 has more decimals than the venue's 4");
+        assertThat(report.getInt(FixTags.ORD_REJ_REASON)).isZero();
+    }
+
+    @Test
+    void aFractionalQuantity_isRejectedWithTheReason() {
+        String clOrdId = UUID.randomUUID().toString().substring(0, 12);
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
+                .clOrdId(clOrdId).symbol("AAPL").side('1').orderType('2')
+                .quantity("100.5").price("99.5").build(), clOrdId);
+
+        FixView report = artioOrderEntryClient.awaitExecReport(clOrdId, TIMEOUT);
+
+        assertThat(report.getString(FixTags.ORD_STATUS)).isEqualTo("8");
+        assertThat(report.getString(FixTags.TEXT)).isEqualTo("OrderQty 100.5 is not a whole number");
+    }
+
+    @Test
+    void aQuoteAtAPriceWithMoreDecimalsThanTheVenueHolds_isRefusedWithARejectingStatusReport() {
+        ArtioFixTestClient dealer = additionalArtioOrderEntryClient("ARTIOCLIENT2");
+        dealer.clearCaptured();
+        String requestId = UUID.randomUUID().toString().substring(0, 8);
+        artioOrderEntryClient.send(ArtioQuoteRequestBuilder.create()
+                .quoteReqId(requestId).symbol("MSFT").side('1').orderQty(100).build());
+        String quoteReqId = "";
+        try {
+            FixView invitation = dealer.awaitMessage("AI", TIMEOUT);
+            quoteReqId = invitation.getString(FixTags.QUOTE_REQ_ID);
+            dealer.clearCaptured();
+
+            dealer.send(ArtioQuoteBuilder.create()
+                    .quoteReqId(quoteReqId).quoteId("28801").symbol("MSFT")
+                    .bidPx("10.123456").offerPx("11").orderQty(100)
+                    .build());
+
+            FixView refusal = statusReport(dealer, "28801");
+            assertThat(refusal).as("a QuoteStatusReport for QuoteID 28801").isNotNull();
+            assertThat(refusal.getInt(FixTags.QUOTE_STATUS)).as("Rejected").isEqualTo(5);
+            assertThat(refusal.getString(FixTags.TEXT))
+                    .isEqualTo("BidPx 10.123456 has more decimals than the venue's 4");
+            assertThat(refusal.getString(FixTags.QUOTE_REQ_ID)).isEqualTo(quoteReqId);
+        } finally {
+            // The refused quote leaves the RFQ open until it is cancelled or its window expires. Cancel
+            // it and wait for the dealer's notice of its end, so that a late notice cannot be read as
+            // the next RFQ test's invitation.
+            artioOrderEntryClient.send(ArtioQuoteCancelBuilder.create().quoteReqId(requestId).build());
+            awaitEndNotice(dealer, quoteReqId);
+            dealer.clearCaptured();
+        }
+    }
+
+    /// Waits, without failing, for the dealer's report that the RFQ ended (cancelled or expired): a
+    /// QuoteStatusReport for it that is not about the refused quote.
+    private static void awaitEndNotice(final ArtioFixTestClient dealer, final String quoteReqId) {
+        long deadline = System.nanoTime() + TIMEOUT.toNanos();
+        while (!quoteReqId.isEmpty() && System.nanoTime() < deadline) {
+            for (FixView m : dealer.capturedMessages()) {
+                if ("AI".equals(m.msgType()) && quoteReqId.equals(m.getString(FixTags.QUOTE_REQ_ID))
+                        && !(m.isSetField(FixTags.QUOTE_ID) && "28801".equals(m.getString(FixTags.QUOTE_ID)))) {
+                    return;
+                }
+            }
+            LockSupport.parkNanos(Duration.ofMillis(50).toNanos());
+        }
+    }
+
+    /// The dealer's QuoteStatusReport naming the quote, or `null` if none arrives in time.
+    private static @Nullable FixView statusReport(final ArtioFixTestClient dealer, final String quoteId) {
+        long deadline = System.nanoTime() + TIMEOUT.toNanos();
+        while (System.nanoTime() < deadline) {
+            for (FixView m : dealer.capturedMessages()) {
+                if ("AI".equals(m.msgType()) && m.isSetField(FixTags.QUOTE_ID)
+                        && quoteId.equals(m.getString(FixTags.QUOTE_ID))) {
+                    return m;
+                }
+            }
+            LockSupport.parkNanos(Duration.ofMillis(50).toNanos());
+        }
+        return null;
+    }
+}

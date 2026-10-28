@@ -62,7 +62,25 @@ NOS = `NewOrderSingle`; C/R = `OrderCancelReplaceRequest`; Cancel = `OrderCancel
 
 > **Out of scope — Margin / Buying Power:** Exchange-side margin checking and buying power enforcement are not implemented in v1. The pre-trade risk framework (Rules N-1 through N-4) covers per-order notional caps, open exposure, position limits, and daily volume/notional limits, which are the primary risk controls for an exchange operator. Margin and buying power calculations — which require knowledge of a participant's collateral, portfolio, and credit lines held at a clearing house or prime broker — are the responsibility of the participant's own risk systems and their clearing relationship. If a participant's clearing firm requires pre-trade margin enforcement at the exchange layer, this must be addressed via a future feature.
 
-**RFQ messages** (`QuoteRequest`, `Quote`, `QuoteResponse`) run a separate validation sequence: RF-1 first, then RF-2 or RF-3 (depending on message type), then RF-4, RF-5, RF-N-1D (`Quote` only), RF-6, RF-N-1, RF-N-3, RF-N-4, RF-WT-1 (where applicable). All other rules (P-1..WT-1) do not apply to RFQ messages unless explicitly noted in the rule.
+**RFQ messages** (`QuoteRequest`, `Quote`, `QuoteResponse`) run a separate validation sequence: RF-1 first, then RF-2 or RF-3 (depending on message type), then RF-4, RF-5, RF-N-1D (`Quote` only), RF-6, RF-N-1, RF-N-3, RF-N-4, RF-WT-1 (where applicable). All other rules (P-1..WT-1) do not apply to RFQ messages unless explicitly noted in the rule. P-0 and RF-P apply to them.
+
+**Rule RF-P — RFQ prices (T-0288).** `BidPx (132)` and `OfferPx (133)` on a `Quote` or `QuoteResponse` are checked like an order's price against the RFQ's instrument: not negative (`"BidPx must not be negative"`), a multiple of the tick (`"BidPx not a multiple of tick size"`), and within the minimum and maximum price (`"BidPx below minimum"`, `"BidPx above maximum"`, `OrdRejReason=3`). The same texts apply with `OfferPx`. A price of 0 is the side not quoted. A refused `Quote` gets a `QuoteStatusReport` with `QuoteStatus=5`; a refused `QuoteResponse` gets an `ExecutionReport` reject.
+
+### Rule P-0 — Values Held Exactly (T-0288)
+
+Applies to: every price and quantity on an inbound order-entry or RFQ message, before any other rule.
+
+- **Prices:** `Price (44)`, `StopPx (99)` and `PegPriceLimit (1096)` on orders, and `BidPx (132)` and `OfferPx (133)` on `Quote` and `QuoteResponse`.
+- **Quantities:** `OrderQty (38)`, `MinQty (110)` and `MaxFloor (111)`, and on RFQ messages `OrderQty`, `BidSize (134)` and `OfferSize (135)`.
+
+The venue holds prices to 4 decimals and quantities as whole numbers. A value it cannot hold exactly is rejected. It is never truncated or rounded:
+- a price with more decimals than the venue holds: `Text="<Field> <value> has more decimals than the venue's 4"`, `OrdRejReason=0`. Trailing zeros are not extra decimals: `99.50000` is accepted as `99.5`;
+- a quantity that is not a whole number: `Text="<Field> <value> is not a whole number"`, `OrdRejReason=0`;
+- a value too large to hold: `Text="<Field> <value> is too large for the venue to hold"`, `OrdRejReason=3`.
+
+`<value>` is the value as sent. A `PegOffsetValue (211)` that is not a whole number of ticks is rejected as Feature 025 specifies. An `OrderCancelReplaceRequest` with such a value gets an `OrderCancelReject` with the same Text. A refused `Quote` gets a `QuoteStatusReport` with `QuoteStatus=5 (Rejected)` and the Text.
+
+Rationale: real markets refuse what they cannot hold, and never change what the client sent. Before T-0288 the venue truncated extra decimals silently (`99.515625` became `99.5156`, `100.010001` landed on the 0.01 tick and was accepted) and truncated fractional quantities (`100.5` became 100).
 
 ### Rule P-1 — Tick-Size Conformance
 
@@ -1101,6 +1119,8 @@ The following table maps each pre-trade rule to the specific `OrdRejReason` code
 
 | Rule | Description | OrdRejReason | Text |
 |------|-------------|-------------|------|
+| P-0 | Price or quantity the venue cannot hold exactly | 0; 3 | "<Field> <value> has more decimals than the venue's 4"; "<Field> <value> is not a whole number"; too large to hold (3): "<Field> <value> is too large for the venue to hold" |
+| RF-P | RFQ price fails the tick, sign or limit check | 0; 3 | "BidPx not a multiple of tick size", "BidPx must not be negative"; (3) "BidPx below minimum", "BidPx above maximum" (likewise `OfferPx`) |
 | P-1 | Tick-size non-conformance | 0 | "Price not a multiple of tick size" (a peg's limit price: "Peg limit price not a multiple of tick size") |
 | P-2 (below min) | Price below minimum | 3 | "Price below minimum" (a peg's limit price: "Peg limit price below minimum") |
 | P-2 (above max) | Price above maximum | 3 | "Price above maximum" (a peg's limit price: "Peg limit price above maximum") |

@@ -39,6 +39,7 @@ import org.junit.platform.suite.api.Suite;
         HaltLifecycleSystemTest.class,
         IOCOrderSystemTest.class,
         IcebergOrderSystemTest.class,
+        InexactValueRejectSystemTest.class,
         KillSwitchSystemTest.class,
         MarketDataAfterFillSystemTest.class,
         MarketDataDepthSystemTest.class,
