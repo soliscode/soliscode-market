@@ -17,7 +17,7 @@ import static com.soliscode.market.test.assertion.MarketAssertions.assertThat;
 /// T-0015 phase 2 third batch tier 3: Topology-C port of `FatFingerSystemTest`.
 /// Activates the `topology-c-collar` overlay profile which sets
 /// `market-order-price-protection=COLLAR` with 100 bps width and
-/// `LAST_TRADE` reference. The default tick-size for AAPL is 1.0, so a 1%
+/// `LAST_TRADE` reference. The default tick for AAPL is 1.0, so a 1%
 /// band on a 100.0 last-trade price is exactly ±1.0 tick.
 ///
 /// T-0131 — transport migrated to Artio.

@@ -15,6 +15,7 @@ import com.soliscode.market.api.Account;
 import com.soliscode.market.api.Firm;
 import com.soliscode.market.api.Instrument;
 import com.soliscode.market.api.MatchingCommand;
+import com.soliscode.market.api.PriceScale;
 import com.soliscode.market.api.Principal;
 import com.soliscode.market.api.RfqCommand;
 import com.soliscode.market.api.TradingMode;
@@ -39,10 +40,10 @@ import static org.mockito.Mockito.mock;
 class ArtioFixTranslatorExactValuesTest {
 
     private static final String QUOTE_REQ_ID = "QR-288";
-    /// 0.01 tick, prices 1.00 to 1000.00 (fixed-point x10,000).
-    private static final long TICK = 100L;
-    private static final long MIN_PRICE = 10_000L;
-    private static final long MAX_PRICE = 10_000_000L;
+    /// 0.01 tick, prices 1.00 to 1000.00 (fixed-point x10^9).
+    private static final long TICK = PriceScale.parse("0.01");
+    private static final long MIN_PRICE = PriceScale.parse("1");
+    private static final long MAX_PRICE = PriceScale.parse("1000");
 
     @SuppressWarnings("NullAway")
     private ArtioFixTranslator translator;
@@ -83,23 +84,31 @@ class ArtioFixTranslatorExactValuesTest {
 
     @Test
     void aPriceWithMoreDecimalsThanTheVenueHolds_isRejectedWithTheReason() {
-        assertThat(newOrder(order("C-1", 100).price(99515625L, 6), 1L)).isNull();
-        assertThat(rejections).containsExactly("ORDER:Price 99.515625 has more decimals than the venue's 4");
+        assertThat(newOrder(order("C-1", 100).price(995156250001L, 10), 1L)).isNull();
+        assertThat(rejections).containsExactly("ORDER:Price 99.5156250001 has more decimals than the venue's 9");
         assertThat(codes).as("the code of a tick failure: OrdRejReason 0").containsExactly(0);
     }
 
     @Test
+    void aBinaryTickPrice_isHeldExactly_andJudgedOnlyAgainstTheTick() {
+        // 99.515625 (1/64ths) had more decimals than the old scale's 4; now it is exact, and the
+        // only objection is the instrument's 0.01 tick.
+        assertThat(newOrder(order("C-1B", 100).price(99515625L, 6), 1L)).isNull();
+        assertThat(rejections).containsExactly("ORDER:Price not a multiple of tick size");
+    }
+
+    @Test
     void aPriceThatTruncatedOntoATick_isNowRejected() {
-        // 100.010001 used to become 100.01, on the 0.01 tick, and was accepted.
-        assertThat(newOrder(order("C-2", 100).price(100010001L, 6), 2L)).isNull();
-        assertThat(rejections).containsExactly("ORDER:Price 100.010001 has more decimals than the venue's 4");
+        // 100.0100000001 truncated would be 100.01, on the 0.01 tick; it is refused instead.
+        assertThat(newOrder(order("C-2", 100).price(1000100000001L, 10), 2L)).isNull();
+        assertThat(rejections).containsExactly("ORDER:Price 100.0100000001 has more decimals than the venue's 9");
     }
 
     @Test
     void trailingZeros_areNotExtraDecimals() {
-        assertThat(newOrder(order("C-3", 100).price(10050000L, 5), 3L)).isNotNull();
+        assertThat(newOrder(order("C-3", 100).price(1005000000000L, 10), 3L)).isNotNull();
         assertThat(rejections).isEmpty();
-        assertThat(acceptedPrice).as("100.50000").isEqualTo(1_005_000L);
+        assertThat(acceptedPrice).as("100.5000000000").isEqualTo(PriceScale.parse("100.5"));
     }
 
     @Test
@@ -147,7 +156,7 @@ class ArtioFixTranslatorExactValuesTest {
         enc.side('1');
         enc.ordType('2');
         enc.orderQtyData().orderQty(100L, 0);
-        enc.price(10012345L, 5);
+        enc.price(1001234500001L, 10);
         enc.transactTime("20260101-00:00:00.000".getBytes(StandardCharsets.US_ASCII));
         ArtioOutboundTestSupport.EncodedFrame f = ArtioOutboundTestSupport.encode(enc);
 
@@ -156,7 +165,7 @@ class ArtioFixTranslatorExactValuesTest {
 
         assertThat(cmd).isNull();
         assertThat(rejections).containsExactly("CANCEL:" + OeCodes.CXL_REJ_OTHER
-                + ":Price 100.12345 has more decimals than the venue's 4");
+                + ":Price 100.1234500001 has more decimals than the venue's 9");
     }
 
     // ------------------------------------------------------------------- RFQ
@@ -179,9 +188,9 @@ class ArtioFixTranslatorExactValuesTest {
     @Test
     void aQuoteWithAnInexactPrice_isRefusedWithARejectingStatusReport() {
         openRfq();
-        assertThat(quote(quoteMsg("7").bidPx(100123456L, 6).offerPx(101L, 0))).isNull();
-        assertThat(rejections).containsExactly("QUOTE:" + QUOTE_REQ_ID + ":7:BidPx 100.123456 has more decimals "
-                + "than the venue's 4");
+        assertThat(quote(quoteMsg("7").bidPx(1001234567891L, 10).offerPx(101L, 0))).isNull();
+        assertThat(rejections).containsExactly("QUOTE:" + QUOTE_REQ_ID + ":7:BidPx 100.1234567891 has more "
+                + "decimals than the venue's 9");
     }
 
     @Test
@@ -213,7 +222,7 @@ class ArtioFixTranslatorExactValuesTest {
         openRfq();
         RfqCommand cmd = quote(quoteMsg("5").bidPx(10001L, 2).offerPx(10101L, 2));
         assertThat(rejections).isEmpty();
-        assertThat(Objects.requireNonNull(cmd).bidPrice()).isEqualTo(1_000_100L);
+        assertThat(Objects.requireNonNull(cmd).bidPrice()).isEqualTo(PriceScale.parse("100.01"));
     }
 
     @Test
@@ -223,10 +232,10 @@ class ArtioFixTranslatorExactValuesTest {
         enc.offerPx(1000001L, 4);
         assertThat(quoteResponse(enc)).isNull();
         QuoteResponseEncoder inexact = quoteResponse("6");
-        inexact.offerPx(1000001L, 5);
+        inexact.offerPx(10000000001L, 10);
         assertThat(quoteResponse(inexact)).isNull();
         assertThat(rejections).containsExactly("ORDER:OfferPx not a multiple of tick size",
-                "ORDER:OfferPx 10.00001 has more decimals than the venue's 4");
+                "ORDER:OfferPx 1.0000000001 has more decimals than the venue's 9");
     }
 
     // --------------------------------------------------------------- helpers

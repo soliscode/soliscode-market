@@ -74,7 +74,7 @@ instruments) and by configured retention windows, never by the total run time.
    first eviction is logged once at WARN, then a count every million. This replaces a WARN for
    every fill. Each indexed fill keeps its instrument and the two accounts, so its bust or
    correction events carry them. The venue snapshot's format version is 2; version 1 is still
-   read.
+   read. (ADR 046 later moved it to version 3, at the price scale of 10⁹, and refuses 1 and 2.)
 
 5. **The rest:**
    - The session layer's QuoteReqID-to-RFQ maps keep the last 100,000 RFQs. An RFQ lives seconds

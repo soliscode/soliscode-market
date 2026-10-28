@@ -342,6 +342,53 @@ class MarketConfigValidatorTest {
         assertFails(groups, "market.instrument-groups.groups[UST].contract-multiplier must be 1 or more; got -1");
     }
 
+    /// T-0290 (ADR 046): an instrument at the venue's 9 decimals, its prices as decimals.
+    @SuppressWarnings("NullAway")
+    private static InstrumentsProperties.InstrumentConfig priced(final Integer tickSize, final Long minPrice,
+            final Long maxPrice, final String tick, final String lowest, final String highest) {
+        return new InstrumentsProperties.InstrumentConfig(1, "UST10Y", tickSize, minPrice, maxPrice, null, null,
+                null, null, null, 0, null, null, null, null, null, null, null, null, tick, lowest, highest);
+    }
+
+    private static Cfg withInstrument(final InstrumentsProperties.InstrumentConfig inst) {
+        Cfg cfg = new Cfg();
+        cfg.instruments = new InstrumentsProperties(List.of(inst));
+        return cfg;
+    }
+
+    @Test
+    void theRetiredRawPriceKeys_areRefused_withTheDecimalToSet() {
+        assertFails(withInstrument(priced(100, null, null, null, null, null)),
+                "market.instruments[UST10Y].tick-size was retired by T-0290 (ADR 046): tick-size: 100 is 0.01;"
+                        + " set tick: \"0.01\"");
+        assertFails(withInstrument(priced(null, 10_000L, null, "0.01", null, null)),
+                "min-price: 10000 is 1; set lowest-price: \"1\"");
+        assertFails(withInstrument(priced(null, null, 10_000_000L, "0.01", null, null)),
+                "max-price: 10000000 is 1000; set highest-price: \"1000\"");
+    }
+
+    @Test
+    void aTick_isRequired_andMustBeAPositiveDecimalTheVenueCanHold() {
+        assertFails(withInstrument(priced(null, null, null, null, null, null)),
+                "market.instruments[UST10Y].tick is required");
+        assertFails(withInstrument(priced(null, null, null, "0", null, null)), ".tick must be positive");
+        assertFails(withInstrument(priced(null, null, null, "0.0000000001", null, null)), ".tick");
+        assertFails(withInstrument(priced(null, null, null, "a cent", null, null)), ".tick");
+    }
+
+    @Test
+    void binaryTicks_andDecimalLimits_validate() {
+        for (String tick : new String[] {"0.00390625", "0.0078125", "0.015625", "0.01", "1"}) {
+            assertValidates(withInstrument(priced(null, null, null, tick, "0.00390625", "200")));
+        }
+    }
+
+    @Test
+    void aLowestPriceAboveTheHighest_isRefused() {
+        assertFails(withInstrument(priced(null, null, null, "0.01", "200", "100")),
+                ".lowest-price 200 is above highest-price 100");
+    }
+
     // ------------------------------------------------------------------
     // Feature 033 — instrument-group validation
     // ------------------------------------------------------------------

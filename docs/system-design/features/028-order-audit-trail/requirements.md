@@ -62,7 +62,7 @@ Each audit record contains the following fields. Field names are domain terms; w
 | `executionTimestampNs` | Nanosecond wall-clock timestamp at matching-layer command application onset; zero when the event was produced entirely in the session layer (i.e., rejections that never reached the matching layer) |
 | `instrumentId` | Integer instrument identifier |
 | `side` | Buy or Sell |
-| `fillPrice` | Fill price (fixed-point × 10,000); zero for non-fill events |
+| `fillPrice` | Fill price (fixed-point × 10⁹); zero for non-fill events |
 | `fillQuantity` | Fill quantity; zero for non-fill events |
 | `leavesQuantity` | Remaining open quantity after this event |
 | `cumulativeQuantity` | Total filled quantity to date after this event |

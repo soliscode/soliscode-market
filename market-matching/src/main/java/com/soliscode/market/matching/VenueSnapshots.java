@@ -25,8 +25,11 @@ public final class VenueSnapshots {
 
     /// `VSNP`.
     static final int MAGIC = 0x5653_4E50;
-    /// Format version. T-0271: 2 adds each indexed fill's instrument and accounts; 1 is read too.
-    static final int VERSION = 2;
+    /// Format version. T-0271: 2 adds each indexed fill's instrument and accounts. T-0290 (ADR 046):
+    /// 3 is the layout of 2 with every price at the scale of 10⁹; 1 and 2 (prices at 10⁴) are refused.
+    static final int VERSION = 3;
+    /// The oldest version read: 3, the first at the price scale of 10⁹.
+    private static final int OLDEST_READ = 3;
     private static final int END = 0x0E4D_E4D0;
 
     private VenueSnapshots() {
@@ -106,6 +109,11 @@ public final class VenueSnapshots {
         int version = in.getInt();
         if (magic != MAGIC) {
             throw new IllegalStateException("Not a venue snapshot (magic " + Integer.toHexString(magic) + ")");
+        }
+        if (version >= 1 && version < OLDEST_READ) {
+            throw new IllegalStateException("Venue snapshot version " + version + " holds prices at 4 decimals;"
+                    + " the venue now holds them to 9 (ADR 046) and would misread it. Start without it: move or"
+                    + " delete the snapshot directory (T-0290).");
         }
         if (version < 1 || version > VERSION) {
             throw new IllegalStateException("Unsupported venue snapshot version " + version);

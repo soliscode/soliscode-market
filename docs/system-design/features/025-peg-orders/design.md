@@ -60,7 +60,7 @@ Peg orders extend the CLOB matching engine with dynamically repriced limit order
 |-------|------|-------------|
 | `pegType` | `byte` | 0=NONE, 1=BID_PEG, 2=ASK_PEG, 3=MID_PEG, 4=MARKET_PEG |
 | `pegOffset` | `int` | Signed tick offset; 0 = no offset |
-| `pegLimitPrice` | `long` | Price cap (fixed-point × 10,000); 0 = no cap |
+| `pegLimitPrice` | `long` | Price cap (fixed-point × 10⁹); 0 = no cap |
 | `isDormant` | `boolean` | True when the order is in `DormantPegList` rather than the order book |
 | `pegIndexSlot` | `int` | Position of this order's ID in its per-type peg index array; -1 when not in any index (dormant or non-peg) |
 
@@ -75,7 +75,7 @@ The `MatchingCommand` is extended by 16 bytes as specified in Rule PEG-17. The c
 | Peg type | `uint8` | 1 byte | 0=NONE, 1=BID_PEG, 2=ASK_PEG, 3=MID_PEG, 4=MARKET_PEG |
 | Padding | — | 3 bytes | Alignment to 4-byte boundary |
 | Peg offset | `int32` | 4 bytes | Signed integer ticks; 0 = no offset |
-| Peg limit price (cap) | `int64` | 8 bytes | Fixed-point × 10,000; 0 = no cap |
+| Peg limit price (cap) | `int64` | 8 bytes | Fixed-point × 10⁹; 0 = no cap |
 
 Cancel commands do not carry peg fields (peg type = 0, offset = 0, cap = 0). A `CancelReplace` command carries the new peg parameters only if the replace request modifies them; if unchanged, they are set to 0 and the matching layer retains the stored values from `OrderState`.
 
@@ -138,7 +138,7 @@ computeEffectivePrice(orderId, bestBid, bestAsk):
     referencePrice = getReferencePrice(state.pegType, state.side, bestBid, bestAsk)
     if referencePrice == ABSENT:
         return ABSENT
-    tickSize = instrument.tickSize
+    tickSize = instrument.tick          // always the instrument's tick (ADR 046)
     rawPrice = referencePrice + (state.pegOffset * tickSize)
     if state.pegLimitPrice != 0:
         if state.side == BUY:

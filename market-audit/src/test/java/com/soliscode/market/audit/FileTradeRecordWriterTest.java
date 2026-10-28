@@ -10,6 +10,8 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import com.soliscode.market.api.PriceScale;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 
@@ -24,7 +26,7 @@ class FileTradeRecordWriterTest {
     }
 
     private TradeRecord sample() {
-        return new TradeRecord(42L, 1, 0, 10000L, 100L, 100L, 0L, 999_000_000L);
+        return new TradeRecord(42L, 1, 0, PriceScale.UNIT, 100L, 100L, 0L, 999_000_000L);
     }
 
     @Test
@@ -41,7 +43,7 @@ class FileTradeRecordWriterTest {
             .toList();
         assertThat(files).hasSize(1);
         String content = Files.readString(files.get(0));
-        assertThat(content).contains("42,1,0,10000,100,100,0,999000000");
+        assertThat(content).contains("42,1,0,1,100,100,0,999000000");
     }
 
     @Test
@@ -49,7 +51,7 @@ class FileTradeRecordWriterTest {
         FileTradeRecordWriter writer = new FileTradeRecordWriter(
             tempDir, TradeRecordFormatter.Format.CSV, new AuditMetrics());
         writer.write(sample());
-        writer.write(new TradeRecord(99L, 2, 1, 20000L, 50L, 50L, 0L, 0L));
+        writer.write(new TradeRecord(99L, 2, 1, 2 * PriceScale.UNIT, 50L, 50L, 0L, 0L));
         writer.flush();
         writer.close();
 

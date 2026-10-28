@@ -307,8 +307,8 @@ Tests Rules P-4 (step 13), P-1 (step 14), P-2 (step 15), P-3 (step 16), P-AGG-1 
 | `should_accept_when_priceIsMultipleOfTickSize` | price % tickSize == 0 → accepted | AC-PT-02 |
 | `should_reject_stopLimit_when_stopPriceNotMultipleOfTickSize` | Stop-limit: stop price fails P-1 | AC-PT-03 |
 | `should_reject_stopLimit_when_limitPriceNotMultipleOfTickSize` | Stop-limit: limit price fails P-1 | AC-PT-03 |
-| `should_reject_when_priceBelowMinPrice` | price < min-price → `OrdRejReason=3`, Text="Price below minimum" | AC-PT-04 |
-| `should_reject_when_priceAboveMaxPrice` | price > max-price → `OrdRejReason=3`, Text="Price above maximum" | AC-PT-05 |
+| `should_reject_when_priceBelowMinPrice` | price < lowest-price → `OrdRejReason=3`, Text="Price below minimum" | AC-PT-04 |
+| `should_reject_when_priceAboveMaxPrice` | price > highest-price → `OrdRejReason=3`, Text="Price above maximum" | AC-PT-05 |
 | `should_accept_when_priceWithinPriceBand_lastTradeReference` | Price within band, LAST_TRADE ref → accepted | AC-PT-06 |
 | `should_reject_when_priceOutsidePriceBand_lastTradeReference` | Price outside band → `OrdRejReason=3`, Text="Price outside permitted band" | AC-PT-07 |
 | `should_skip_priceBandCheck_when_noLastTradeAvailable` | No last trade (cold start) → check skipped, order accepted | AC-PT-08 |
@@ -850,13 +850,13 @@ PreTradeAssertions.assertThat(result)
 
 ### Fixed-Point Price Convention
 
-All price values in tests use the fixed-point convention `price × 10,000`:
+All price values in tests use the fixed-point convention `price × 10⁹` (`PriceScale.UNIT`, ADR 046):
 
 | Human price | Fixed-point value |
 |-------------|------------------|
-| 10.00 | 100_000 |
-| 10.01 | 100_100 |
-| 100.00 | 1_000_000 |
+| 10.00 | 10_000_000_000 |
+| 10.01 | 10_010_000_000 |
+| 100.00 | 100_000_000_000 |
 
 This convention is consistent with the domain model and prevents confusion in test data.
 

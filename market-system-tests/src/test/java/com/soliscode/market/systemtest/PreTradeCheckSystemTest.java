@@ -19,8 +19,8 @@ import static com.soliscode.market.test.assertion.MarketAssertions.assertThat;
 ///
 /// Covers tick-size violation, price band breach, duplicate ClOrdID rejection,
 /// and minimum order quantity enforcement. All tests use the default Topology A
-/// config: AAPL with tick-size=1, min-price=1, max-price=1000000,
-/// min-qty=1, max-qty=1000000, lot-size=1.
+/// config: AAPL with tick="1", lowest-price="0.0001", highest-price="1000",
+/// min-qty=1, max-qty=10000000, lot-size=1.
 ///
 /// T-0131 wave-5 migration — Artio-native; uses the new
 /// `handlInst(char)` builder method for the HandlInst rejection test.
@@ -34,7 +34,7 @@ class PreTradeCheckSystemTest extends TopologyASystemTest {
     }
 
     /// ST-046: A limit order whose price is not a multiple of the instrument tick size
-    /// is rejected. AAPL tick-size=1, so price=100.5 is invalid.
+    /// is rejected. AAPL tick=1, so price=100.5 is invalid.
     @Test
     void tickSizeViolationRejected() {
         String clOrdId = UUID.randomUUID().toString().substring(0, 8);
@@ -56,8 +56,8 @@ class PreTradeCheckSystemTest extends TopologyASystemTest {
                 .hasCumQty(BigDecimal.ZERO);
     }
 
-    /// ST-047: A limit order whose price exceeds the instrument max-price band
-    /// is rejected. AAPL max-price=1000000, so price=1100000 is invalid.
+    /// ST-047: A limit order whose price exceeds the instrument highest-price band
+    /// is rejected. AAPL highest-price=1000, so price=1100000 is invalid.
     /// T-0264: with `OrdRejReason=3` (Exceeds limit), Rule P-2.
     @Test
     void priceBeyondMaxPriceBandRejected() {
@@ -218,7 +218,7 @@ class PreTradeCheckSystemTest extends TopologyASystemTest {
                 .hasCumQty(BigDecimal.ZERO);
     }
 
-    /// ST-207: Limit buy with Price=0 is rejected. AAPL min-price=1,
+    /// ST-207: Limit buy with Price=0 is rejected. AAPL lowest-price=0.0001,
     /// so price=0 violates the minimum price constraint.
     @Test
     void limitOrderPriceZeroRejected() {
@@ -266,7 +266,7 @@ class PreTradeCheckSystemTest extends TopologyASystemTest {
                 .hasText("Quantity above maximum");
     }
 
-    /// ST-209: Price below min-price (1) is rejected.
+    /// ST-209: Price below lowest-price (0.0001) is rejected.
     ///
     /// **Note**: with `price=0` on a LIMIT order, the rejection
     /// surfaces as `MISSING_REQUIRED_PRICE` (T-0054 / ADR 021 maps to

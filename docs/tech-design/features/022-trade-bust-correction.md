@@ -56,7 +56,7 @@ The `AdminCommand` fixed block grows from 28 bytes to 52 bytes by appending thre
 | 16 | 4 | parameter | int32 | unchanged |
 | 20 | 8 | correlationId | int64 | unchanged |
 | **28** | 8 | fillId | int64 | **new** — fill to bust or correct; 0 for all other command types |
-| **36** | 8 | correctedPrice | int64 | **new** — corrected fill price (× 10,000); 0 for bust or if price unchanged |
+| **36** | 8 | correctedPrice | int64 | **new** — corrected fill price (× 10⁹); 0 for bust or if price unchanged |
 | **44** | 8 | correctedQty | int64 | **new** — corrected fill quantity; 0 for bust or if quantity unchanged |
 | **52** | | **Total** | | |
 
@@ -146,7 +146,7 @@ public interface FillRecordStore {
      *
      * @param fillId        unique fill identity (= TradeReportID)
      * @param execId        the ExecID assigned to the fill execution report
-     * @param fillPrice     fill price fixed-point × 10,000
+     * @param fillPrice     fill price fixed-point × 10⁹
      * @param fillQty       fill quantity
      * @param buyOrderId    order identity of the buy side
      * @param sellOrderId   order identity of the sell side
@@ -328,7 +328,7 @@ public BustCorrectionValidator(
  * Validates a bust or correction request before forwarding to the sequencer.
  *
  * @param fillId         the fill to bust or correct (= TradeReportID)
- * @param correctedPrice corrected price (fixed-point × 10,000); 0 for bust or unchanged
+ * @param correctedPrice corrected price (fixed-point × 10⁹); 0 for bust or unchanged
  * @param correctedQty   corrected quantity; 0 for bust or unchanged
  * @param isBust         true for BUST_TRADE, false for CORRECT_TRADE
  * @return null if valid; AdminErrorBody describing the rejection otherwise
@@ -567,7 +567,7 @@ The generated report sets:
 - `TradeReportTransType` (tag 487) = `transType`
 - `OrigTradeReportID` (tag 572) = `String.valueOf(fillRecord.fillId())`
 - `TradeReportID` (tag 571) = a new unique ID from `TradeReportIdGenerator`
-- `LastPx` (tag 31) = `lastPx / 10_000.0` (formatted as a decimal string)
+- `LastPx` (tag 31) = `PriceScale.format(lastPx)`: the price at full precision without trailing zeros (ADR 046)
 - `LastQty` (tag 32) = `lastQty`
 - `TransactTime` (tag 60) = UTC timestamp formatted per FIX 4.4
 

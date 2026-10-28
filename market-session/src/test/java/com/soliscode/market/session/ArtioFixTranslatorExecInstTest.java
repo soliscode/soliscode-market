@@ -16,6 +16,7 @@ import com.soliscode.market.api.Firm;
 import com.soliscode.market.api.Instrument;
 import com.soliscode.market.api.MatchingCommand;
 import com.soliscode.market.api.OrderContext;
+import com.soliscode.market.api.PriceScale;
 import com.soliscode.market.api.Principal;
 import com.soliscode.market.api.TradingMode;
 import com.soliscode.market.api.TradingState;
@@ -167,7 +168,7 @@ class ArtioFixTranslatorExecInstTest {
 
     @Test
     void pdiBuy_atOrAboveBestAsk_rejected() {
-        bestPriceCache.update(1, 99_000L, 100_000L);
+        bestPriceCache.update(1, PriceScale.parse("9.9"), PriceScale.parse("10"));
 
         NewOrderSingleEncoder nos = buildLimitNos("C-003", '1', 100L, "10");
         nos.execInst("6");
@@ -181,7 +182,7 @@ class ArtioFixTranslatorExecInstTest {
 
     @Test
     void pdiBuy_belowBestAsk_accepted() {
-        bestPriceCache.update(1, 99_000L, 100_000L);
+        bestPriceCache.update(1, PriceScale.parse("9.9"), PriceScale.parse("10"));
 
         // Price 9.99 — below best ask of 10.00.
         NewOrderSingleEncoder nos = buildLimitNosAtScaledPrice("C-004", '1', 100L, 999L, 2);
@@ -406,7 +407,7 @@ class ArtioFixTranslatorExecInstTest {
         OrderContext immutable = new OrderContext(
                 orderId, clOrdId, 1, 1,
                 0, 0, 0,
-                100_000L, qty, 0L, 0L, 1, 1, 0L, 0L, null, 0L, (byte) 0, 0, 0L, execInst);
+                10L * PriceScale.UNIT, qty, 0L, 0L, 1, 1, 0L, 0L, null, 0L, (byte) 0, 0, 0L, execInst);
         MutableOrderContext ctx = new MutableOrderContext(immutable, symbol, "ACCT1");
         orderContextStore.put(ctx);
     }

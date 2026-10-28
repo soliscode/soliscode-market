@@ -36,23 +36,38 @@ final class FixTagWriterTest {
 
     @Test
     void writePriceTrimsTrailingZeros() {
-        final byte[] buf = new byte[16];
-        final int end = FixTagWriter.writePriceField(buf, 0, 270, 1_005_000L);
-        assertThat(payload(buf, end)).isEqualTo("270=100.5");
+        assertThat(price(100_500_000_000L)).isEqualTo("270=100.5");
     }
 
     @Test
     void writePriceWholeNumberHasNoDecimal() {
-        final byte[] buf = new byte[16];
-        final int end = FixTagWriter.writePriceField(buf, 0, 270, 1_000_000L);
-        assertThat(payload(buf, end)).isEqualTo("270=100");
+        assertThat(price(100_000_000_000L)).isEqualTo("270=100");
     }
 
     @Test
     void writePriceFractional() {
-        final byte[] buf = new byte[16];
-        final int end = FixTagWriter.writePriceField(buf, 0, 270, 12_345L);
-        assertThat(payload(buf, end)).isEqualTo("270=1.2345");
+        assertThat(price(1_234_500_000L)).isEqualTo("270=1.2345");
+    }
+
+    @Test
+    void writePriceBinaryFractionUsesSixDecimals() {
+        assertThat(price(99_515_625_000L)).isEqualTo("270=99.515625");
+    }
+
+    @Test
+    void writePriceOneTwoHundredFiftySixth() {
+        assertThat(price(3_906_250L)).isEqualTo("270=0.00390625");
+    }
+
+    @Test
+    void writePriceSmallestTickHasNineDecimals() {
+        assertThat(price(1L)).isEqualTo("270=0.000000001");
+    }
+
+    @Test
+    void writePriceNegative() {
+        assertThat(price(-99_515_625_000L)).isEqualTo("270=-99.515625");
+        assertThat(price(-1L)).isEqualTo("270=-0.000000001");
     }
 
     @Test
@@ -67,6 +82,14 @@ final class FixTagWriterTest {
         final byte[] buf = new byte[8];
         final int end = FixTagWriter.writeCharField(buf, 0, 269, '0');
         assertThat(payload(buf, end)).isEqualTo("269=0");
+    }
+
+    /// Writes `270=<price>` for `fixedPoint` (×10⁹) and returns the payload.
+    private static String price(final long fixedPoint) {
+        final byte[] buf = new byte[40];
+        final int end = FixTagWriter.writePriceField(buf, 0, 270, fixedPoint);
+        assertThat(buf[end - 1]).isEqualTo(SOH);
+        return payload(buf, end);
     }
 
     /// Returns the `tag=value` payload at `buf[0..end-1)`, stripping the

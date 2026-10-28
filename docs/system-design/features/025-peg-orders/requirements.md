@@ -60,7 +60,7 @@ The permissible offset range is controlled by `market.matching.peg.offset-mode`:
 | `POSITIVE_ONLY` | Offset must be >= 0; negative offset rejected at the session layer |
 | `ANY_OFFSET` | Any signed integer offset is permitted |
 
-Offset is expressed in whole ticks. A non-integer-tick offset (i.e., an offset value that is not a multiple of the instrument's tick size when converted to fixed-point price units) is rejected at the session layer with `OrdRejReason=0`, `Text="Peg offset must be a whole number of ticks"`.
+Offset is expressed in whole ticks of the instrument's configured `tick`; there is no separate peg tick and no default (ADR 046 retired `market.matching.peg.default-tick-size`, which start-up now refuses). A non-integer-tick offset (i.e., an offset value that is not a multiple of the instrument's tick when converted to fixed-point price units) is rejected at the session layer with `OrdRejReason=0`, `Text="Peg offset must be a whole number of ticks"`.
 
 When `NO_OFFSET` is active and an order specifies a non-zero offset, the session layer rejects with `OrdRejReason=11`, `Text="Peg offset not permitted in NO_OFFSET mode"`.
 
@@ -266,7 +266,7 @@ The `MatchingCommand` is extended with three new fields to carry peg order param
 | Peg type | Unsigned 8-bit integer | 1 byte | 0=NONE (non-peg), 1=BID_PEG, 2=ASK_PEG, 3=MID_PEG, 4=MARKET_PEG |
 | *(padding)* | — | 3 bytes | Alignment |
 | Peg offset | Signed 32-bit integer | 4 bytes | Signed integer ticks; 0 = no offset |
-| Peg limit price (cap) | Signed 64-bit integer | 8 bytes | Fixed-point × 10,000; 0 = no cap |
+| Peg limit price (cap) | Signed 64-bit integer | 8 bytes | Fixed-point × 10⁹; 0 = no cap |
 
 These fields extend the existing `MatchingCommand` layout. Non-peg orders carry `pegType=0`, `pegOffset=0`, `pegLimitPrice=0`.
 

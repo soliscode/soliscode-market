@@ -31,6 +31,7 @@ import com.soliscode.market.api.InstrumentService;
 import com.soliscode.market.api.InstrumentUpdate;
 import com.soliscode.market.api.NewInstrumentRequest;
 import com.soliscode.market.api.PriceBasis;
+import com.soliscode.market.api.PriceScale;
 import com.soliscode.market.api.Principal;
 import com.soliscode.market.api.RfqWindowType;
 import com.soliscode.market.api.RiskLimitsConfig;
@@ -92,7 +93,8 @@ public class AdminInstrumentRestController {
     /// @return 200 with `{"instruments": [...]}`
     @GetMapping(value = "/instruments", produces = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<?> listInstruments() {
-        return ResponseEntity.ok(Map.of("instruments", instrumentService.allInstruments()));
+        return ResponseEntity.ok(Map.of("instruments",
+                instrumentService.allInstruments().stream().map(InstrumentJson::of).toList()));
     }
 
     /// Returns a single instrument by id.
@@ -102,7 +104,7 @@ public class AdminInstrumentRestController {
     @GetMapping(value = "/instruments/{id}", produces = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<?> getInstrument(final @PathVariable("id") int id) {
         return instrumentService.findInstrument(id)
-                .<ResponseEntity<?>>map(instr -> ResponseEntity.ok(Map.of("instrument", instr)))
+                .<ResponseEntity<?>>map(instr -> ResponseEntity.ok(Map.of("instrument", InstrumentJson.of(instr))))
                 .orElseGet(() -> ResponseEntity.status(404).body(
                         Map.of("code", "NOT_FOUND", "reason", "unknown instrument " + id)));
     }
@@ -133,10 +135,25 @@ public class AdminInstrumentRestController {
         if (id == null || symbol == null) {
             return badRequest("MISSING_FIELD", "id and symbol are required");
         }
-        Long tickSize = optLong(body, "tickSize");
+        String retired = retiredPriceField(body);
+        if (retired != null) {
+            return badRequest("INVALID", retired);
+        }
+        Long tickSize;
+        long minPrice;
+        long maxPrice;
+        try {
+            tickSize = optPrice(body, "tick");
+            Long lowest = optPrice(body, "lowestPrice");
+            Long highest = optPrice(body, "highestPrice");
+            minPrice = lowest != null ? lowest : 0L;
+            maxPrice = highest != null ? highest : 0L;
+        } catch (IllegalArgumentException ex) {
+            return badRequest("INVALID", ex.getMessage() != null ? ex.getMessage() : "invalid price");
+        }
         Long lotSize  = optLong(body, "lotSize");
         if (tickSize == null || lotSize == null) {
-            return badRequest("MISSING_FIELD", "tickSize and lotSize are required");
+            return badRequest("MISSING_FIELD", "tick and lotSize are required");
         }
         String tradingModeStr = optString(body, "tradingMode");
         if (tradingModeStr == null) {
@@ -148,8 +165,6 @@ public class AdminInstrumentRestController {
         } catch (IllegalArgumentException ex) {
             return badRequest("INVALID", "unknown tradingMode: " + tradingModeStr);
         }
-        long minPrice        = readLong(body, "minPrice");
-        long maxPrice        = readLong(body, "maxPrice");
         long maxOrderSize    = readLong(body, "maxOrderSize");
         long minQty          = readLong(body, "minQty");
         long maxQty          = readLong(body, "maxQty");
@@ -189,9 +204,20 @@ public class AdminInstrumentRestController {
         if (reason == null) {
             return badRequest("MISSING_REASON", "reason is mandatory for instrument mutations");
         }
-        Long tickSize        = optLong(body, "tickSize");
-        Long minPrice        = optLong(body, "minPrice");
-        Long maxPrice        = optLong(body, "maxPrice");
+        String retired = retiredPriceField(body);
+        if (retired != null) {
+            return badRequest("INVALID", retired);
+        }
+        Long tickSize;
+        Long minPrice;
+        Long maxPrice;
+        try {
+            tickSize = optPrice(body, "tick");
+            minPrice = optPrice(body, "lowestPrice");
+            maxPrice = optPrice(body, "highestPrice");
+        } catch (IllegalArgumentException ex) {
+            return badRequest("INVALID", ex.getMessage() != null ? ex.getMessage() : "invalid price");
+        }
         Long lotSize         = optLong(body, "lotSize");
         Long maxOrderSize    = optLong(body, "maxOrderSize");
         Long minQty          = optLong(body, "minQty");
@@ -398,6 +424,37 @@ public class AdminInstrumentRestController {
         return reason.isBlank() ? null : reason;
     }
 
+    /// T-0290: a price field as a decimal string (ADR 046), or `null` when absent.
+    private static @Nullable Long optPrice(final @Nullable JsonNode body, final String field) {
+        if (body == null || !body.hasNonNull(field)) {
+            return null;
+        }
+        JsonNode n = body.get(field);
+        if (!n.isString()) {
+            throw new IllegalArgumentException(field + " must be a decimal string, e.g. \"0.01\"");
+        }
+        try {
+            return PriceScale.parse(n.asString());
+        } catch (IllegalArgumentException ex) {
+            throw new IllegalArgumentException(field + " " + ex.getMessage(), ex);
+        }
+    }
+
+    /// T-0290: the refusal of a retired raw-unit price field, or `null` when none is given.
+    private static @Nullable String retiredPriceField(final @Nullable JsonNode body) {
+        if (body == null) {
+            return null;
+        }
+        String[][] renamed = {{"tickSize", "tick"}, {"minPrice", "lowestPrice"}, {"maxPrice", "highestPrice"}};
+        for (String[] r : renamed) {
+            if (body.has(r[0])) {
+                return r[0] + " was retired by T-0290 (ADR 046): give " + r[1]
+                        + " as a decimal string instead, e.g. \"" + r[1] + "\": \"0.01\"";
+            }
+        }
+        return null;
+    }
+
     private static @Nullable String optString(final @Nullable JsonNode body, final String field) {
         return body != null && body.hasNonNull(field) ? body.get(field).asString() : null;
     }
@@ -475,7 +532,8 @@ public class AdminInstrumentRestController {
     private <T> ResponseEntity<?> awaitEntity(final CompletableFuture<T> future, final String label) {
         try {
             T entity = future.get(timeoutMs, TimeUnit.MILLISECONDS);
-            return ResponseEntity.ok(Map.of("code", "OK", "entity", entity));
+            Object shown = entity instanceof Instrument instrument ? InstrumentJson.of(instrument) : entity;
+            return ResponseEntity.ok(Map.of("code", "OK", "entity", shown));
         } catch (ExecutionException ex) {
             return translateFailure(ex.getCause(), label);
         } catch (TimeoutException te) {

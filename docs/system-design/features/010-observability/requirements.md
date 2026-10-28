@@ -98,7 +98,7 @@ Bound automatically by JVM binders. Key metrics:
 | `book.bid.levels` | Gauge | `instrumentId` | Number of distinct bid price levels |
 | `book.ask.levels` | Gauge | `instrumentId` | Number of distinct ask price levels |
 | `book.trade.volume.total` | Counter | `instrumentId` | Cumulative fill quantity since startup |
-| `book.trade.notional.total` | Counter | `instrumentId` | Cumulative fill notional (qty x price / 10,000) since startup |
+| `book.trade.notional.total` | Counter | `instrumentId` | Cumulative fill notional, in currency × 10,000 (Feature 018 Rule NV-1), since startup |
 
 ### HA / Replication (Topology B/C only)
 

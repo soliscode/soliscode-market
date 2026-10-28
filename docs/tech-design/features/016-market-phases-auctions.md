@@ -66,7 +66,7 @@ For a `PhaseChange` event, the existing fields carry:
 | `eventType` | 4 |
 | `orderId` | `instrumentId` (int32 packed into low 32 bits) |
 | `execType` | `TradingState` ordinal (uint8) |
-| `fillPrice` | Closing price (int64 fixed-point × 10,000); non-zero only when `execType` = CLOSING_AUCTION or POST_CLOSE ordinal, carrying the recorded official close price for `MDEntryType=5` publication |
+| `fillPrice` | Closing price (int64 fixed-point × 10⁹); non-zero only when `execType` = CLOSING_AUCTION or POST_CLOSE ordinal, carrying the recorded official close price for `MDEntryType=5` publication |
 | All other fields | Zero |
 
 The market data layer's `BookChangeConsumer` already drains a separate SPSC queue for fill events and `PriceReference` events. It will also drain `PhaseChange` events from a dedicated small SPSC queue (one per instrument partition, capacity = 16, drop-on-full). The matching thread writes to this queue after emitting a state transition; the market data thread reads it and updates `DepthCacheEntry.tradingStatus` and `DepthCacheEntry.closePx`.
@@ -170,7 +170,7 @@ public interface AuctionStrategy {
      *
      * @param bids  read-only view of bid side (SortedLongKeyMap<ArrayDeque<OrderEntry>>)
      * @param asks  read-only view of ask side
-     * @param referencePrice  last trade price or prior close (fixed-point x 10,000);
+     * @param referencePrice  last trade price or prior close (fixed-point × 10⁹);
      *                        0 = unavailable (used for MIN_SURPLUS tie-breaking)
      * @param result  pre-allocated output holder owned by AuctionManager; strategy writes
      *                hasCrossing, auctionPrice, fills[0..fillCount-1] into this object.
@@ -197,7 +197,7 @@ public final class AuctionResult {
     public static final int MAX_AUCTION_FILLS = 1024;   // configurable via market.auction.max-fills
 
     public boolean hasCrossing;
-    public long    auctionPrice;                        // fixed-point x 10,000; 0 if hasCrossing=false
+    public long    auctionPrice;                        // fixed-point × 10⁹; 0 if hasCrossing=false
     public final AuctionFill[] fills;                   // pre-allocated; valid entries: [0, fillCount)
     public int     fillCount;
 
@@ -324,12 +324,16 @@ public class MaxVolumeMidpointAuctionStrategy implements AuctionStrategy {
     /**
      * Same volume maximization as MaxVolumeAuctionStrategy.
      * Tie-breaking: midpoint of the contiguous range of prices that all yield
-     * the same maximum executable volume.  No reference price needed.
+     * the same maximum executable volume, rounded to the instrument's tick
+     * (nearest tick, ties to the lower price; ADR 046).  No reference price needed.
      */
     @Override
-    public void uncross(OrderBook bids, OrderBook asks, long referencePrice, AuctionResult result) { ... }
+    public AuctionResult uncross(SortedLongKeyMap<ArrayDeque<?>> bids, SortedLongKeyMap<ArrayDeque<?>> asks,
+                                 long referencePrice, long tick) { ... }
 }
 ```
+
+`AuctionManager` passes the instrument's tick to `AuctionStrategy.uncross(bids, asks, referencePrice, tick)` (T-0290); the default method ignores it, so only a strategy that derives a price needs it.
 
 **Module:** `market-matching`
 
@@ -352,7 +356,7 @@ public class CircuitBreakerMonitor {
     /**
      * Evaluate circuit breaker after a fill sweep.
      *
-     * @param fillPrice     price of the triggering fill (fixed-point x 10,000)
+     * @param fillPrice     price of the triggering fill (fixed-point × 10⁹)
      * @param referencePrice current reference price (last auction or last trade)
      * @param intradayAuctionCount  count of intraday auctions already run today
      * @param lastAuctionEndNanos   System.nanoTime() of last auction completion; 0=none
@@ -392,7 +396,7 @@ private final CircuitBreakerReference referenceType;
 private final long thresholdBps;
 private final long cooldownNanos;   // cooldownSeconds * 1_000_000_000L
 private final int  maxIntradayAuctions;
-private long  referencePrice;       // fixed-point x 10,000; updated on auction/fill
+private long  referencePrice;       // fixed-point × 10⁹; updated on auction/fill
 private long  lastAuctionEndNanos;  // System.nanoTime() at last auction completion
 ```
 

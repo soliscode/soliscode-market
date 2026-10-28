@@ -18,6 +18,7 @@ import org.springframework.stereotype.Component;
 
 import com.soliscode.market.api.ConfigKey;
 import com.soliscode.market.api.ConfigKeyCatalog;
+import com.soliscode.market.api.PriceScale;
 import com.soliscode.market.api.SystemConfigService;
 import com.soliscode.market.api.ValidationResult;
 import com.soliscode.market.api.features.AuxChannelFeature;
@@ -181,6 +182,7 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
         validateEtcdEndpoints(errors);
         validateInstrumentUniqueness(errors);
         validateContractMultipliers(errors);
+        validateInstrumentPrices(errors);
         validateSessionUniqueness(errors);
         validateMarketDataDepth(errors);
         validateIncrementalConfig(errors);
@@ -400,6 +402,61 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
             if (inst.symbol() != null && !symbols.add(inst.symbol())) {
                 errors.add("Duplicate instrument symbol: " + inst.symbol());
             }
+        }
+    }
+
+    /// T-0290 (ADR 046): every instrument states its tick, and its price limits, as decimals the
+    /// venue can hold at 9 decimals; the raw-unit keys are refused with the decimal to set instead.
+    private void validateInstrumentPrices(final List<String> errors) {
+        if (instrumentsProps.instruments() == null) {
+            return;
+        }
+        for (var inst : instrumentsProps.instruments()) {
+            String at = "market.instruments[" + inst.symbol() + "]";
+            if (inst.tickSize() != null) {
+                String decimal = InstrumentsProperties.InstrumentConfig.fromRawUnits(inst.tickSize());
+                errors.add(at + ".tick-size was retired by T-0290 (ADR 046): tick-size: " + inst.tickSize()
+                        + " is " + decimal + "; set tick: \"" + decimal + "\"");
+            }
+            if (inst.minPrice() != null) {
+                String decimal = InstrumentsProperties.InstrumentConfig.fromRawUnits(inst.minPrice());
+                errors.add(at + ".min-price was retired by T-0290 (ADR 046): min-price: " + inst.minPrice() + " is "
+                        + decimal + "; set lowest-price: \"" + decimal + "\"");
+            }
+            if (inst.maxPrice() != null) {
+                String decimal = InstrumentsProperties.InstrumentConfig.fromRawUnits(inst.maxPrice());
+                errors.add(at + ".max-price was retired by T-0290 (ADR 046): max-price: " + inst.maxPrice() + " is "
+                        + decimal + "; set highest-price: \"" + decimal + "\"");
+            }
+            if (inst.tickSize() != null || inst.minPrice() != null || inst.maxPrice() != null) {
+                continue;
+            }
+            if (inst.tick() == null) {
+                errors.add(at + ".tick is required: the price increment as a decimal, e.g. \"0.01\"");
+            }
+            long tick = price(errors, at + ".tick", inst.tick());
+            if (inst.tick() != null && tick <= 0) {
+                errors.add(at + ".tick must be positive; got " + inst.tick());
+            }
+            long lowest = price(errors, at + ".lowest-price", inst.lowestPrice());
+            long highest = price(errors, at + ".highest-price", inst.highestPrice());
+            if (lowest > 0 && highest > 0 && lowest > highest) {
+                errors.add(at + ".lowest-price " + inst.lowestPrice() + " is above highest-price "
+                        + inst.highestPrice());
+            }
+        }
+    }
+
+    /// The configured decimal as a price, or 0 when absent or refused (the refusal is added).
+    private static long price(final List<String> errors, final String key, final @Nullable String decimal) {
+        if (decimal == null) {
+            return 0L;
+        }
+        try {
+            return PriceScale.parse(decimal);
+        } catch (IllegalArgumentException e) {
+            errors.add(key + " " + e.getMessage());
+            return 0L;
         }
     }
 
@@ -638,9 +695,9 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
         if (peg.repriceCascadeDepthLimit() > 64) {
             errors.add("market.matching.peg.reprice-cascade-depth-limit must be at most 64");
         }
-        if (peg.defaultTickSize() < 0) {
-            errors.add("market.matching.peg.default-tick-size must be >= 0"
-                    + " (0 means use engine default of 1)");
+        if (peg.defaultTickSize() != 0) {
+            errors.add("market.matching.peg.default-tick-size was retired by T-0290 (ADR 046): a peg order uses"
+                    + " its instrument's tick (market.instruments[*].tick); remove it");
         }
     }
 

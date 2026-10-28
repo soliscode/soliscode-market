@@ -46,16 +46,30 @@ public class AuctionManager {
     /// @param isClosingAuction whether this is a closing auction (updates closing price store)
     ///
     /// @return the uncrossing result; `AuctionResult.hasCrossing()` is false when no fills
-    @SuppressWarnings({"unchecked", "rawtypes"})
     public AuctionResult runAuction(final OrderBook bids, final OrderBook asks, final long referencePrice,
                                     final boolean isClosingAuction) {
+        return runAuction(bids, asks, referencePrice, isClosingAuction, 1L);
+    }
+
+    /// As [#runAuction(OrderBook, OrderBook, long, boolean)], with the instrument's tick, so the
+    /// strategy keeps a price it derives on the tick (T-0290).
+    ///
+    /// @param bids bid order book (read-only; strategy must not modify)
+    /// @param asks ask order book (read-only; strategy must not modify)
+    /// @param referencePrice last trade price for tiebreaking; 0 if unavailable
+    /// @param isClosingAuction whether this is a closing auction (updates closing price store)
+    /// @param tick the instrument's tick
+    /// @return the uncrossing result
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    public AuctionResult runAuction(final OrderBook bids, final OrderBook asks, final long referencePrice,
+                                    final boolean isClosingAuction, final long tick) {
         // The AuctionStrategy interface uses SortedLongKeyMap<ArrayDeque<?>> for generality.
         // Our OrderBook holds SortedLongKeyMap<ArrayDeque<OrderEntry>>. The cast is safe:
         // the strategy treats entries as Object and does not write to the map.
         SortedLongKeyMap<ArrayDeque<?>> bidMap = (SortedLongKeyMap) bids.levels();
         SortedLongKeyMap<ArrayDeque<?>> askMap = (SortedLongKeyMap) asks.levels();
 
-        AuctionResult result = strategy.uncross(bidMap, askMap, referencePrice);
+        AuctionResult result = strategy.uncross(bidMap, askMap, referencePrice, tick);
 
         if (result.hasCrossing()
                 && isClosingAuction) {

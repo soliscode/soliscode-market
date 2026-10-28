@@ -78,7 +78,7 @@ OrderBookFixture.withAsksAndQuantities(long[] prices, long[] qtys)
 OrderBookFixture.empty()
 ```
 
-Price values are in fixed-point × 10,000 (e.g., `100_0000L` = price 100.0000).
+Price values are in fixed-point × 10⁹ (e.g., `100_000_000_000L` = price 100.0).
 
 ### `AuctionFillAssert`
 
@@ -516,14 +516,14 @@ Not required for this feature. All tests use in-memory data structures only.
 
 ### Fixed-Point Price Encoding
 
-All prices use fixed-point × 10,000. Example constants for use across test fixtures:
+All prices use fixed-point × 10⁹. Example constants for use across test fixtures:
 
 ```
 // Defined in a shared test utility class AuctionTestPrices (market-matching test sources)
-static final long P100 = 100_0000L;  // price 100.0000
-static final long P101 = 101_0000L;
-static final long P99  =  99_0000L;
-static final long P50  =  50_0000L;
+static final long P100 = 100 * PriceScale.UNIT;  // price 100.0
+static final long P101 = 101 * PriceScale.UNIT;
+static final long P99  =  99 * PriceScale.UNIT;
+static final long P50  =  50 * PriceScale.UNIT;
 ```
 
 ### Time Representation

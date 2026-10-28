@@ -7,6 +7,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
+import com.soliscode.market.api.Notional;
 import com.soliscode.market.session.FirmOpenOrderTracker;
 import com.soliscode.market.session.OpenOrderTrackers;
 import com.soliscode.market.test.TopologyASystemTest;
@@ -48,7 +49,7 @@ class PreTradeRiskLimitSystemTest extends TopologyASystemTest {
     @Test
     void maxOrderNotionalCap_rejectsOverLimit() {
         /// topology-a.yml sets max-order-notional to 10_000_000_000_000 (10 trillion
-        /// fixed-point). An order with qty=1, price=1_000_000_000.00 would have
+        /// notional units, currency x 10^4). An order with qty=1, price=1_000_000_000.00 would have
         /// notional = 1 * 10_000_000_000_000 which equals the limit exactly.
         /// We can't easily craft a single order that exceeds 10 trillion notional
         /// with normal prices, so instead we confirm the wiring is live by
@@ -203,7 +204,8 @@ class PreTradeRiskLimitSystemTest extends TopologyASystemTest {
     @Test
     void repeatedAmendsOfOneOrder_areNotRejectedForExposure_andLeaveNothingBehind() {
         long baseline = openOrderTracker.totalExposure();
-        // The instrument's highest price, 1,000.00, is 10^7 in fixed point; x 400,000 = 4 * 10^12.
+        // At the instrument's highest price, 1,000.00, 400,000 is $4 * 10^8: 4 * 10^12 in notional units
+        // (currency x 10^4, whatever the price scale).
         String currentId = uniqueId();
         artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(currentId).symbol("AAPL").side('1').orderType('2')
@@ -225,7 +227,7 @@ class PreTradeRiskLimitSystemTest extends TopologyASystemTest {
             assertThat(replaced.getChar(FixTags.EXEC_TYPE))
                     .as("amend to %d is accepted, not rejected for exposure", quantity)
                     .isEqualTo('5');
-            long notional = quantity * 10_000_000L;
+            long notional = quantity * 1_000L * Notional.CURRENCY_SCALE;
             assertThat(openOrderTracker.totalExposure() - baseline)
                     .as("session exposure after the amend to %d", quantity).isEqualTo(notional);
             assertThat(firmOpenOrderTracker.notionalOf(venueOrderId))

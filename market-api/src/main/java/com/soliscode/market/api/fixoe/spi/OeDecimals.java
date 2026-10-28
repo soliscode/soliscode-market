@@ -1,5 +1,7 @@
 package com.soliscode.market.api.fixoe.spi;
 
+import com.soliscode.market.api.PriceScale;
+
 /// Exact conversion of a decoded FIX decimal (a mantissa and a count of decimal places) into the
 /// venue's fixed-point units, and the reject texts for a value the venue cannot hold (T-0288).
 ///
@@ -11,8 +13,8 @@ package com.soliscode.market.api.fixoe.spi;
 /// The conversion allocates nothing; only the reject texts do, on the reject path.
 public final class OeDecimals {
 
-    /// The decimals the venue holds in a price: fixed-point x10,000.
-    public static final int PRICE_DECIMALS = 4;
+    /// The decimals the venue holds in a price ([PriceScale#DECIMALS], ADR 046).
+    public static final int PRICE_DECIMALS = PriceScale.DECIMALS;
 
     /// [#toFixedPoint] result: the value has more decimals than requested.
     public static final long INEXACT = Long.MIN_VALUE;
@@ -73,7 +75,7 @@ public final class OeDecimals {
     }
 
     /// The reject text for a price with more decimals than the venue holds, e.g.
-    /// `Price 99.515625 has more decimals than the venue's 4`.
+    /// `Price 99.5156251 has more decimals than the venue's 9`.
     ///
     /// @param field the field's FIX name
     /// @param value the value as sent

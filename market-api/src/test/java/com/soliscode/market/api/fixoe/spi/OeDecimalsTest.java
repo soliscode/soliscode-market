@@ -14,23 +14,27 @@ class OeDecimalsTest {
 
     @Test
     void aPriceWithTheVenuesDecimalsOrFewer_isExact() {
-        assertThat(OeDecimals.toFixedPoint(995156, 4, PRICE)).isEqualTo(995156L);
-        assertThat(OeDecimals.toFixedPoint(9951, 2, PRICE)).isEqualTo(995100L);
-        assertThat(OeDecimals.toFixedPoint(100, 0, PRICE)).isEqualTo(1_000_000L);
-        assertThat(OeDecimals.toFixedPoint(-25, 1, PRICE)).isEqualTo(-25_000L);
+        assertThat(OeDecimals.toFixedPoint(995156, 4, PRICE)).isEqualTo(99_515_600_000L);
+        assertThat(OeDecimals.toFixedPoint(9951, 2, PRICE)).isEqualTo(99_510_000_000L);
+        assertThat(OeDecimals.toFixedPoint(100, 0, PRICE)).isEqualTo(100_000_000_000L);
+        assertThat(OeDecimals.toFixedPoint(-25, 1, PRICE)).isEqualTo(-2_500_000_000L);
+        assertThat(OeDecimals.toFixedPoint(99515625, 6, PRICE)).as("99.515625").isEqualTo(99_515_625_000L);
+        assertThat(OeDecimals.toFixedPoint(390625, 8, PRICE)).as("1/256").isEqualTo(3_906_250L);
+        assertThat(OeDecimals.toFixedPoint(1953125, 9, PRICE)).as("1/512").isEqualTo(1_953_125L);
     }
 
     @Test
     void trailingZerosPastTheVenuesDecimals_areExact() {
-        assertThat(OeDecimals.toFixedPoint(9950000, 5, PRICE)).as("99.50000").isEqualTo(995000L);
-        assertThat(OeDecimals.toFixedPoint(100_000_000, 8, PRICE)).as("1.00000000").isEqualTo(10_000L);
+        assertThat(OeDecimals.toFixedPoint(9950000, 5, PRICE)).as("99.50000").isEqualTo(99_500_000_000L);
+        assertThat(OeDecimals.toFixedPoint(1_000_000_000_000L, 12, PRICE)).as("1.000000000000")
+                .isEqualTo(1_000_000_000L);
     }
 
     @Test
     void morePlacesThanTheVenueHolds_isInexact_neverTruncated() {
-        assertThat(OeDecimals.toFixedPoint(99515625, 6, PRICE)).as("99.515625").isEqualTo(OeDecimals.INEXACT);
-        assertThat(OeDecimals.toFixedPoint(100010001, 6, PRICE)).as("100.010001").isEqualTo(OeDecimals.INEXACT);
-        assertThat(OeDecimals.toFixedPoint(-1, 5, PRICE)).as("-0.00001, which truncated to 0")
+        assertThat(OeDecimals.toFixedPoint(9951562501L, 10, PRICE)).as("0.9951562501")
+                .isEqualTo(OeDecimals.INEXACT);
+        assertThat(OeDecimals.toFixedPoint(-1, 10, PRICE)).as("-0.0000000001, which truncated to 0")
                 .isEqualTo(OeDecimals.INEXACT);
         assertThat(OeDecimals.toFixedPoint(1, 30, PRICE)).isEqualTo(OeDecimals.INEXACT);
         assertThat(OeDecimals.toFixedPoint(0, 30, PRICE)).isZero();
@@ -63,8 +67,8 @@ class OeDecimalsTest {
 
     @Test
     void theRejectTexts_nameTheFieldAndTheValueAsSent() {
-        assertThat(OeDecimals.tooManyDecimals("Price", "99.515625"))
-                .isEqualTo("Price 99.515625 has more decimals than the venue's 4");
+        assertThat(OeDecimals.tooManyDecimals("Price", "99.5156250001"))
+                .isEqualTo("Price 99.5156250001 has more decimals than the venue's 9");
         assertThat(OeDecimals.tooLarge("OrderQty", "99999999999999999999"))
                 .isEqualTo("OrderQty 99999999999999999999 is too large for the venue to hold");
         assertThat(OeDecimals.notWhole("MinQty", "10.5")).isEqualTo("MinQty 10.5 is not a whole number");

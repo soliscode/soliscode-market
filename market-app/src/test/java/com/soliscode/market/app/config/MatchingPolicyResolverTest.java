@@ -192,20 +192,21 @@ class MatchingPolicyResolverTest {
                 true, null, null, null, null, 8, 5L);
         List<InstrumentsProperties.InstrumentConfig> instruments = List.of(
                 inst(1, 0, 0),    // shard 0 but tick 0 — skipped
-                inst(2, 25, 0),   // shard 0, positive — wins
+                inst(2, 25, 0),   // shard 0, positive (0.0025) — wins
                 inst(3, 50, 0));  // later, ignored
 
-        assertThat(MatchingPolicyResolver.resolveTickSize(instruments, 0, peg)).isEqualTo(25L);
+        assertThat(MatchingPolicyResolver.resolveTickSize(instruments, 0, peg)).isEqualTo(2_500_000L);
     }
 
     @Test
-    void resolveTickSize_noMatch_fallsBackToPegDefault() {
+    void resolveTickSize_noMatch_fallsBackToOne_thePegDefaultTickBeingRetired() {
+        // T-0290: peg.default-tick-size is retired (the validator refuses it), so it is not read.
         MatchingProperties.Peg peg = new MatchingProperties.Peg(
                 true, null, null, null, null, 8, 7L);
         // Only shard-1 instruments configured; resolving shard 0 falls through.
         List<InstrumentsProperties.InstrumentConfig> instruments = List.of(inst(1, 10, 1));
 
-        assertThat(MatchingPolicyResolver.resolveTickSize(instruments, 0, peg)).isEqualTo(7L);
+        assertThat(MatchingPolicyResolver.resolveTickSize(instruments, 0, peg)).isEqualTo(1L);
     }
 
     @Test

@@ -40,8 +40,8 @@ SBE's code generator runs as a Maven plugin at `generate-sources` phase. The XML
 | orderType | uint8 | 1 byte | 0=Limit, 1=Market, 2=IOC, 3=FOK, 4=Stop, 5=StopLimit |
 | accountId | int32 | 4 bytes | Integer account ID; 0 if not supplied or SMP=NONE |
 | firmId | int32 | 4 bytes | Integer firm ID; 0 if not configured |
-| price | int64 | 8 bytes | Fixed-point x 10,000; 0 for market orders |
-| stopPrice | int64 | 8 bytes | Fixed-point x 10,000; 0 if not applicable |
+| price | int64 | 8 bytes | Fixed-point × 10⁹; 0 for market orders |
+| stopPrice | int64 | 8 bytes | Fixed-point × 10⁹; 0 if not applicable |
 | quantity | int64 | 8 bytes | Order quantity |
 | displayQty | int64 | 8 bytes | Iceberg display clip size; 0 = non-iceberg |
 | minQuantity | int64 | 8 bytes | Minimum fill quantity; 0 if not specified |
@@ -56,7 +56,7 @@ SBE's code generator runs as a Maven plugin at `generate-sources` phase. The XML
 | templateId (event type) | uint8 | 1 byte | 1=ExecReport, 2=BookChanged (off-path), 3=PriceReference |
 | orderId | int64 | 8 bytes | Key into session-layer OrderContextStore |
 | execType | uint8 | 1 byte | 0=New, 1=PartialFill, 2=Fill, 3=Cancelled, 4=Rejected, 5=Replace, 6=Expired |
-| fillPrice | int64 | 8 bytes | Fixed-point x 10,000; 0 if no fill |
+| fillPrice | int64 | 8 bytes | Fixed-point × 10⁹; 0 if no fill |
 | fillQuantity | int64 | 8 bytes | 0 if no fill |
 | leavesQuantity | int64 | 8 bytes | Remaining open quantity |
 | cumulativeQuantity | int64 | 8 bytes | Total filled quantity to date |
@@ -69,8 +69,8 @@ SBE's code generator runs as a Maven plugin at `generate-sources` phase. The XML
 | templateId | uint8 | 1 byte | 3=PriceReference |
 | *(padding)* | -- | 3 bytes | Alignment |
 | instrumentId | int32 | 4 bytes | |
-| bestBidPrice | int64 | 8 bytes | Fixed-point x 10,000; 0 if no bid |
-| bestAskPrice | int64 | 8 bytes | Fixed-point x 10,000; 0 if no ask |
+| bestBidPrice | int64 | 8 bytes | Fixed-point × 10⁹; 0 if no bid |
+| bestAskPrice | int64 | 8 bytes | Fixed-point × 10⁹; 0 if no ask |
 
 ### BookChanged Event (variable size)
 
@@ -101,7 +101,7 @@ Total: `8 + (bidCount + askCount) x 16` bytes. Max = `8 + depth x 32` bytes.
 | quoteId | int64 | 8 bytes | 0 if not applicable |
 | instrumentId | int32 | 4 bytes | 0 for timer commands |
 | *(padding)* | -- | 4 bytes | |
-| bidPrice | int64 | 8 bytes | Fixed-point x 10,000 |
+| bidPrice | int64 | 8 bytes | Fixed-point × 10⁹ |
 | askPrice | int64 | 8 bytes | |
 | bidQuantity | int64 | 8 bytes | |
 | askQuantity | int64 | 8 bytes | |
@@ -120,7 +120,7 @@ Total: `8 + (bidCount + askCount) x 16` bytes. Max = `8 + depth x 32` bytes.
 | instrumentId | int32 | 4 bytes | |
 | side | uint8 | 1 byte | 0=Buy, 1=Sell |
 | *(padding)* | -- | 3 bytes | |
-| price | int64 | 8 bytes | Fixed-point x 10,000 |
+| price | int64 | 8 bytes | Fixed-point × 10⁹ |
 | quantity | int64 | 8 bytes | |
 
 ### AdminCommand (32 bytes, templateId=7)
@@ -173,9 +173,25 @@ Total: `8 + (bidCount + askCount) x 16` bytes. Max = `8 + depth x 32` bytes.
 
 ## 4. Versioning and Evolution
 
-- All internal prices are signed 64-bit integer fixed-point values (price x 10,000)
+- All internal prices are signed 64-bit integer fixed-point values (price × 10⁹), one venue-wide scale held in `com.soliscode.market.api.PriceScale` (`DECIMALS = 9`, `UNIT = 1_000_000_000L`); every encoder, decoder and formatter reads it (ADR 046)
 - Unused fields for a given command/event type are set to zero
 - SBE schema is the source of truth; generated codecs are regenerated at build time
+
+### Price scale and version guards (ADR 046, T-0290)
+
+| Format or store | Version / guard | At 10⁹ |
+|-----------------|-----------------|--------|
+| Transport SBE schema (`market-messages.xml`) | `version="7"` | Price fields keep `int64`; the unit changed. Bodies travel without a header, so every process of a venue is upgraded together. `BustCorrectionEvent.buyCumNotional`/`sellCumNotional` are not carried (0) |
+| SBE market-data schema (`md-sbe-v1.xml`, id 200) | `version="2"`, `semanticVersion="2.0"` | `Price` is a composite: `int64` mantissa, constant `int8` exponent −9 |
+| Admin broadcast frame | `MADC` version 2 | Instrument JSON in the decimal form; version 1 refused |
+| Venue snapshots | `VSNP` version 3 | Versions 1 and 2 refused |
+| Command log, event log (BookChanged and order-context logs under it), Aeron Archive | `price-scale` marker file holding `9` (`PriceScaleMarker`) | Written when the store is empty; a store with data and no marker is refused with a message to start it empty |
+| Event-feed checkpoint | `@price-scale=9` line | Missing or different: the feed cold-starts from the start of its sources |
+| Reference-price store | FILE: `# price-scale 9` header; JDBC: Flyway V8 | Migrated, not refused: an old file or table is multiplied by 10⁵ |
+| Event-feed Kafka state rows (book, trade-stats, instrument-status, reference data) | row version 2 | Prices as decimal strings (`tick`, `lowestPrice`, `highestPrice`, `bidNPx`/`askNPx`, `vwap`, `lastPx`, `referencePrice`). The `trades` record (version 2) carries `px` as a decimal string too |
+| Audit trade records (CSV, JSON), EOD corrections file | — | Prices as decimal strings; audit JDBC `fill_price` is `DECIMAL(19,9)` |
+
+`cumNotional` (from which AvgPx is computed) is a 128-bit sum (`WideSum`) in the order context and never crosses a process. AvgPx is `cumNotional / cumQty` rounded half up to 10⁻⁹.
 
 ## 5. Performance Characteristics
 

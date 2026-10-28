@@ -810,7 +810,7 @@ market:
   instruments:
     - id: 1
       symbol: AAPL
-      tick-size: 1
+      tick: "0.0001"
       risk:
         max-net-long-position: -1   # no per-instrument override
 ```

@@ -256,8 +256,8 @@ public record MatchingProperties(
     /// @param nonContinuousPhaseAction action during non-continuous trading phases
     /// @param repriceCascadeDepthLimit maximum reprice cascade depth, at most 64; 0 or less means the
     ///        default, 8
-    /// @param defaultTickSize market-wide default tick size in fixed-point units (10_000 = 1.0000);
-    ///        per-instrument tickSize overrides this; 0 means use engine default of 1
+    /// @param defaultTickSize retired by T-0290 (ADR 046): a peg order uses its instrument's tick;
+    ///        start-up refuses a value other than 0 (absent)
     public record Peg(
             boolean enabled,
             List<String> enabledTypes,

@@ -352,7 +352,7 @@
 | `MarketDataPoint` | Record | `market-marketdata` | `market-marketdata`, `market-sink-*` | Instrument identity, timestamp, depth arrays for time-series persistence |
 | `SortedLongKeyMap<V>` | Data structure | `market-api` | `market-matching` | Allocation-free sorted map from long keys to values; backed by pre-allocated parallel arrays with binary search |
 | `MarketProperties` | Record | `market-app` | `market-app`, all modules (via injection) | Typed nested Java record holding all `market.*` configuration |
-| Price | Value (long) | `market-api` | All modules | Signed 64-bit integer fixed-point (price x 10,000); e.g. $1.23 = 12300 |
+| Price | Value (long) | `market-api` | All modules | Signed 64-bit integer fixed-point (price × 10⁹); e.g. $1.23 = 1,230,000,000 |
 | Order identity | Value (long) | `market-api` | All modules | Upper 16 bits = session identity, lower 48 bits = per-session counter |
 | Session identity | Value (int) | `market-api` | All modules | Unsigned 16-bit integer assigned at logon |
 | Instrument identity | Value (int) | `market-api` | All modules | Signed 32-bit integer mapped from symbol at startup |

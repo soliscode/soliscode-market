@@ -1345,7 +1345,7 @@ public final class InstrumentProcessor implements Runnable {
             AuctionResult result = auctionManager.runAuction(
                     matchingEngine.bids(), matchingEngine.asks(),
                     matchingEngine.lastTradePx(),
-                    target == TradingState.CLOSING_AUCTION);
+                    target == TradingState.CLOSING_AUCTION, pegTickSize);
 
             // T-0190: the auction/UNCROSSING transition happened first, so it is reported first.
             // Emitted after it, the auto-transition below is the state a consumer applying

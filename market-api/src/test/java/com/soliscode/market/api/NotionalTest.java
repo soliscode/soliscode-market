@@ -12,24 +12,25 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class NotionalTest {
 
     private static final long DOLLAR = Notional.CURRENCY_SCALE;
+    private static final long PX = PriceScale.UNIT;
 
     @Test
     void perUnit_isQuantityTimesPrice() {
-        // 100 shares at $25.50 (× 10,000) = $2,550.
-        assertThat(Notional.of(100, 255_000, PriceBasis.PER_UNIT, 1)).isEqualTo(2_550 * DOLLAR);
+        // 100 shares at $25.50 = $2,550.
+        assertThat(Notional.of(100, 25_500_000_000L, PriceBasis.PER_UNIT, 1)).isEqualTo(2_550 * DOLLAR);
     }
 
     @Test
     void aTreasuryOrderOfOneMillionFaceAt99Point5_is995Thousand() {
-        assertThat(Notional.of(1_000_000, 995_000, PriceBasis.PERCENT_OF_PAR, 1)).isEqualTo(995_000 * DOLLAR);
-        assertThat(NotionalBasis.of(PriceBasis.PERCENT_OF_PAR, null).notional(1_000_000, 995_000))
+        assertThat(Notional.of(1_000_000, 99_500_000_000L, PriceBasis.PERCENT_OF_PAR, 1)).isEqualTo(995_000 * DOLLAR);
+        assertThat(NotionalBasis.of(PriceBasis.PERCENT_OF_PAR, null).notional(1_000_000, 99_500_000_000L))
                 .isEqualTo(995_000 * DOLLAR);
     }
 
     @Test
     void theMultiplier_scalesTheNotional() {
         // 2 contracts of a 50× future at 4,000.25.
-        assertThat(Notional.of(2, 40_002_500, PriceBasis.PER_UNIT, 50)).isEqualTo(400_025 * DOLLAR);
+        assertThat(Notional.of(2, 4_000_250_000_000L, PriceBasis.PER_UNIT, 50)).isEqualTo(400_025 * DOLLAR);
     }
 
     @Test
@@ -45,8 +46,8 @@ class NotionalTest {
     void aNotionalThatDoesNotFit_isTooLarge_neverWrapped() {
         assertThat(Notional.of(Long.MAX_VALUE, Long.MAX_VALUE, PriceBasis.PER_UNIT, 1))
                 .isEqualTo(Notional.TOO_LARGE);
-        assertThat(Notional.of(1_000_000_000_000L, 10_000_000_000L, PriceBasis.PER_UNIT, 1))
-                .as("$10bn notional x 1e12 at today's scale").isEqualTo(Notional.TOO_LARGE);
+        assertThat(Notional.of(1_000_000_000_000L, 1_000_000L * PX, PriceBasis.PER_UNIT, 1))
+                .as("a trillion units at $1m").isEqualTo(Notional.TOO_LARGE);
         assertThat(Notional.of(1L << 40, 1L << 40, PriceBasis.PER_UNIT, Long.MAX_VALUE))
                 .as("the multiplier pushes it past 128 bits").isEqualTo(Notional.TOO_LARGE);
         // At 10^9 and a trillion face, the notional itself is too large.
@@ -56,13 +57,13 @@ class NotionalTest {
 
     @Test
     void aNegativePrice_countsByItsMagnitude() {
-        assertThat(Notional.of(10, -25_000, PriceBasis.PER_UNIT, 1)).isEqualTo(25 * DOLLAR);
+        assertThat(Notional.of(10, -2_500_000_000L, PriceBasis.PER_UNIT, 1)).isEqualTo(25 * DOLLAR);
         assertThat(Notional.of(1, Long.MIN_VALUE, PriceBasis.PER_UNIT, 1)).isPositive();
     }
 
     @Test
     void nothingTraded_isZero() {
-        assertThat(Notional.of(0, 995_000, PriceBasis.PERCENT_OF_PAR, 1)).isZero();
+        assertThat(Notional.of(0, 99_500_000_000L, PriceBasis.PERCENT_OF_PAR, 1)).isZero();
         assertThat(Notional.of(100, 0, PriceBasis.PER_UNIT, 1)).isZero();
     }
 

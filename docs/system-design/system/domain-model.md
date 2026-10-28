@@ -14,8 +14,8 @@
 | Instrument identity | Integer | Integer identifier mapped from symbol at startup |
 | Side | Enum | Buy or sell |
 | Order type | Enum | Limit, market, IOC, FOK, stop, stop-limit (see Order Types table below) |
-| Price | 64-bit signed integer fixed-point (× 10,000) | Limit price; zero for market orders; e.g. $1.23 = 12300 |
-| Stop price | 64-bit signed integer fixed-point (× 10,000) | Trigger price on a stop or stop-limit order; activates when the last trade price crosses it; zero if not applicable |
+| Price | 64-bit signed integer fixed-point (× 10⁹) | Limit price; zero for market orders; e.g. $1.23 = 1,230,000,000 |
+| Stop price | 64-bit signed integer fixed-point (× 10⁹) | Trigger price on a stop or stop-limit order; activates when the last trade price crosses it; zero if not applicable |
 | Quantity | Integer | Order quantity |
 | TimeInForce | Enum | Day, GTC, IOC, FOK, GTD (see TimeInForce Values table below) |
 | Account | Integer | Used for self-match prevention detection |
@@ -68,7 +68,7 @@ A stateful FIX connection identified by a sender/target identity pair.
 
 | Field | Type | Description |
 |-------|------|-------------|
-| Fill price | 64-bit signed integer fixed-point (× 10,000) | Agreed price of the match |
+| Fill price | 64-bit signed integer fixed-point (× 10⁹) | Agreed price of the match |
 | Fill quantity | Integer | Quantity matched |
 | Buy order identity | Integer | The buy order in the match |
 | Sell order identity | Integer | The sell order in the match |
@@ -106,8 +106,8 @@ A Request-for-Quote session: a requester asks one or more dealers for a price; d
 |-------|------|-------------|
 | Quote identity | Integer | Identifies a specific quote within an RFQ |
 | Dealer session identity | Integer | Session identity of the quoting dealer |
-| Bid price | 64-bit signed integer fixed-point (× 10,000) | Dealer's bid price; zero if one-sided ask quote |
-| Ask price | 64-bit signed integer fixed-point (× 10,000) | Dealer's ask price; zero if one-sided bid quote |
+| Bid price | 64-bit signed integer fixed-point (× 10⁹) | Dealer's bid price; zero if one-sided ask quote |
+| Ask price | 64-bit signed integer fixed-point (× 10⁹) | Dealer's ask price; zero if one-sided bid quote |
 | Quantity | Integer | Quoted quantity |
 | State | Enum | Per-dealer participation state (see table below) |
 
@@ -386,8 +386,8 @@ A minimal message sent from the session layer to the matching layer containing o
 | Order identity | Monotonic integer; upper bits encode session identity, lower bits encode per-session counter |
 | Side | Buy or sell |
 | Order type | Limit, market, IOC, FOK, stop, stop-limit |
-| Price | Fixed-point × 10,000; zero for market orders |
-| Stop price | Fixed-point × 10,000; zero if not applicable |
+| Price | Fixed-point × 10⁹; zero for market orders |
+| Stop price | Fixed-point × 10⁹; zero if not applicable |
 | Quantity | Order quantity |
 | Account | Used for self-match prevention detection |
 
@@ -405,8 +405,8 @@ A message sent from the session layer to the RFQ engine containing only fields n
 | Dealer session identity | Session identity of the quoting dealer; present on SUBMIT_QUOTE and WITHDRAW_QUOTE |
 | Side | Buy, sell, or two-sided (for indicative RFQs) |
 | Quantity | Requested or quoted quantity |
-| Bid price | Dealer's bid price (fixed-point × 10,000); zero if one-sided ask quote |
-| Ask price | Dealer's ask price (fixed-point × 10,000); zero if one-sided bid quote |
+| Bid price | Dealer's bid price (fixed-point × 10⁹); zero if one-sided ask quote |
+| Ask price | Dealer's ask price (fixed-point × 10⁹); zero if one-sided bid quote |
 | Expiry | UTC epoch milliseconds; present on NEW_RFQ if requester supplies a deadline |
 | Quote window type | Overrides global default for this RFQ; zero/absent = use global config |
 
@@ -450,7 +450,7 @@ A minimal message returned from the matching layer to the session layer containi
 | Event type | Execution report or book-changed notification or price reference |
 | Order identity | Key into the session layer's order-context store |
 | Execution type | New, partial fill, fill, cancelled, rejected, or replace |
-| Fill price | Fixed-point × 10,000; zero if no fill this event |
+| Fill price | Fixed-point × 10⁹; zero if no fill this event |
 | Fill quantity | Quantity of this fill; zero if no fill |
 | Leaves quantity | Remaining open quantity after this event |
 | Cumulative quantity | Total filled quantity to date |
@@ -466,7 +466,7 @@ A message returned from the RFQ engine to the session layer.
 | Quote identity | Present on QUOTE_STATUS_UPDATE, QUOTES_PRESENTED entries, TRADE_EXECUTED |
 | Requester session identity | Target for QUOTES_PRESENTED, RFQ_EXPIRED, RFQ_CANCELLED events |
 | Dealer session identity | Target for DEALER_INVITED, QUOTE_STATUS_UPDATE, QUOTE_REJECTED events; winning dealer for TRADE_EXECUTED |
-| Executed price | Fixed-point × 10,000; present on TRADE_EXECUTED |
+| Executed price | Fixed-point × 10⁹; present on TRADE_EXECUTED |
 | Executed quantity | Present on TRADE_EXECUTED |
 | Anonymized dealer id | Opaque identifier replacing the real dealer id in QUOTES_PRESENTED when anonymization is active |
 
@@ -484,8 +484,8 @@ An event sent from the matching layer to each session's inbound queue whenever t
 
 | Name | Representation | Description |
 |------|---------------|-------------|
-| Price | 64-bit signed integer fixed-point (price × 10,000) | Eliminates floating-point rounding; e.g. $1.23 = 12300 |
-| Stop price | 64-bit signed integer fixed-point (× 10,000) | Trigger price on a stop or stop-limit order; activates when the last trade price crosses it |
+| Price | 64-bit signed integer fixed-point (price × 10⁹) | Eliminates floating-point rounding; e.g. $1.23 = 1,230,000,000 |
+| Stop price | 64-bit signed integer fixed-point (× 10⁹) | Trigger price on a stop or stop-limit order; activates when the last trade price crosses it |
 | Order identity | Signed 64-bit integer | Upper 16 bits = session identity, lower 48 bits = per-session counter |
 | Session identity | Unsigned 16-bit integer | Assigned at logon; encoded in the upper 16 bits of order identities |
 | Instrument identity | Signed 32-bit integer | Integer symbol mapping from config |

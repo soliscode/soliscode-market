@@ -31,7 +31,7 @@ class Fix44OeDecodersExactTest {
 
     @Test
     void exactValues_areRead_andNothingIsReported() {
-        field(44, "99.5156");
+        field(44, "99.515625");
         field(99, "99.50000");
         field(38, "100");
         field(110, "10.0");
@@ -39,30 +39,31 @@ class Fix44OeDecodersExactTest {
         field(211, "-2");
         field(1096, "101");
 
-        assertThat(decoder.price()).isEqualTo(995156L);
-        assertThat(decoder.stopPx()).isEqualTo(995000L);
+        assertThat(decoder.price()).isEqualTo(99_515_625_000L);
+        assertThat(decoder.stopPx()).isEqualTo(99_500_000_000L);
         assertThat(decoder.orderQty()).isEqualTo(100L);
         assertThat(decoder.minQty()).isEqualTo(10L);
         assertThat(decoder.displayQty()).isEqualTo(50L);
         assertThat(decoder.pegOffset()).isEqualTo(-2);
-        assertThat(decoder.pegLimitPrice()).isEqualTo(1_010_000L);
+        assertThat(decoder.pegLimitPrice()).isEqualTo(101_000_000_000L);
         assertThat(decoder.inexactValue()).isNull();
     }
 
     @Test
     void aPriceWithMoreDecimals_isReported_neverTruncated() {
-        field(44, "99.515625");
-        assertThat(decoder.inexactValue()).isEqualTo("Price 99.515625 has more decimals than the venue's 4");
+        field(44, "99.5156250001");
+        assertThat(decoder.inexactValue())
+                .isEqualTo("Price 99.5156250001 has more decimals than the venue's 9");
         assertThat(decoder.inexactValueTooLarge()).isFalse();
     }
 
     @Test
     void eachPriceField_isNamedInTheReport() {
-        field(99, "1.00001");
-        assertThat(decoder.inexactValue()).startsWith("StopPx 1.00001 ");
+        field(99, "1.0000000001");
+        assertThat(decoder.inexactValue()).startsWith("StopPx 1.0000000001 ");
         decoder.reset();
-        field(1096, "-0.00001");
-        assertThat(decoder.inexactValue()).startsWith("PegPriceLimit -0.00001 ");
+        field(1096, "-0.0000000001");
+        assertThat(decoder.inexactValue()).startsWith("PegPriceLimit -0.0000000001 ");
     }
 
     @Test

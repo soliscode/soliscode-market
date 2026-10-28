@@ -157,20 +157,20 @@
           "type": "string"
         },
         {
-          "id": "tickSize",
-          "type": "int64"
+          "id": "tick",
+          "type": "string"
         },
         {
           "id": "lotSize",
           "type": "int64"
         },
         {
-          "id": "minPrice",
-          "type": "int64"
+          "id": "lowestPrice",
+          "type": "string"
         },
         {
-          "id": "maxPrice",
-          "type": "int64"
+          "id": "highestPrice",
+          "type": "string"
         },
         {
           "id": "minQty",
@@ -251,7 +251,7 @@
         },
         {
           "id": "referencePrice",
-          "type": "int64"
+          "type": "string"
         },
         {
           "id": "referencePriceSource",
@@ -582,7 +582,7 @@
         },
         {
           "id": "bid1Px",
-          "type": "int64"
+          "type": "string"
         },
         {
           "id": "bid1Qty",
@@ -590,7 +590,7 @@
         },
         {
           "id": "bid2Px",
-          "type": "int64"
+          "type": "string"
         },
         {
           "id": "bid2Qty",
@@ -598,7 +598,7 @@
         },
         {
           "id": "bid3Px",
-          "type": "int64"
+          "type": "string"
         },
         {
           "id": "bid3Qty",
@@ -606,7 +606,7 @@
         },
         {
           "id": "bid4Px",
-          "type": "int64"
+          "type": "string"
         },
         {
           "id": "bid4Qty",
@@ -614,7 +614,7 @@
         },
         {
           "id": "bid5Px",
-          "type": "int64"
+          "type": "string"
         },
         {
           "id": "bid5Qty",
@@ -622,7 +622,7 @@
         },
         {
           "id": "bid6Px",
-          "type": "int64"
+          "type": "string"
         },
         {
           "id": "bid6Qty",
@@ -630,7 +630,7 @@
         },
         {
           "id": "bid7Px",
-          "type": "int64"
+          "type": "string"
         },
         {
           "id": "bid7Qty",
@@ -638,7 +638,7 @@
         },
         {
           "id": "bid8Px",
-          "type": "int64"
+          "type": "string"
         },
         {
           "id": "bid8Qty",
@@ -646,7 +646,7 @@
         },
         {
           "id": "bid9Px",
-          "type": "int64"
+          "type": "string"
         },
         {
           "id": "bid9Qty",
@@ -654,7 +654,7 @@
         },
         {
           "id": "bid10Px",
-          "type": "int64"
+          "type": "string"
         },
         {
           "id": "bid10Qty",
@@ -662,7 +662,7 @@
         },
         {
           "id": "ask1Px",
-          "type": "int64"
+          "type": "string"
         },
         {
           "id": "ask1Qty",
@@ -670,7 +670,7 @@
         },
         {
           "id": "ask2Px",
-          "type": "int64"
+          "type": "string"
         },
         {
           "id": "ask2Qty",
@@ -678,7 +678,7 @@
         },
         {
           "id": "ask3Px",
-          "type": "int64"
+          "type": "string"
         },
         {
           "id": "ask3Qty",
@@ -686,7 +686,7 @@
         },
         {
           "id": "ask4Px",
-          "type": "int64"
+          "type": "string"
         },
         {
           "id": "ask4Qty",
@@ -694,7 +694,7 @@
         },
         {
           "id": "ask5Px",
-          "type": "int64"
+          "type": "string"
         },
         {
           "id": "ask5Qty",
@@ -702,7 +702,7 @@
         },
         {
           "id": "ask6Px",
-          "type": "int64"
+          "type": "string"
         },
         {
           "id": "ask6Qty",
@@ -710,7 +710,7 @@
         },
         {
           "id": "ask7Px",
-          "type": "int64"
+          "type": "string"
         },
         {
           "id": "ask7Qty",
@@ -718,7 +718,7 @@
         },
         {
           "id": "ask8Px",
-          "type": "int64"
+          "type": "string"
         },
         {
           "id": "ask8Qty",
@@ -726,7 +726,7 @@
         },
         {
           "id": "ask9Px",
-          "type": "int64"
+          "type": "string"
         },
         {
           "id": "ask9Qty",
@@ -734,7 +734,7 @@
         },
         {
           "id": "ask10Px",
-          "type": "int64"
+          "type": "string"
         },
         {
           "id": "ask10Qty",
@@ -779,11 +779,11 @@
         },
         {
           "id": "vwap",
-          "type": "float64"
+          "type": "string"
         },
         {
           "id": "lastPx",
-          "type": "int64"
+          "type": "string"
         },
         {
           "id": "lastQty",
@@ -1033,16 +1033,16 @@
               "ref": "tradingMode"
             },
             {
-              "ref": "tickSize"
+              "ref": "tick"
             },
             {
               "ref": "lotSize"
             },
             {
-              "ref": "minPrice"
+              "ref": "lowestPrice"
             },
             {
-              "ref": "maxPrice"
+              "ref": "highestPrice"
             },
             {
               "ref": "minQty"
@@ -1586,8 +1586,7 @@
             {
               "ref": "bid1Px",
               "flashOnChange": true,
-              "align": "right",
-              "format": "#,##0"
+              "align": "right"
             },
             {
               "ref": "bid1Qty",
@@ -1598,8 +1597,7 @@
             {
               "ref": "ask1Px",
               "flashOnChange": true,
-              "align": "right",
-              "format": "#,##0"
+              "align": "right"
             },
             {
               "ref": "ask1Qty",
@@ -1610,8 +1608,7 @@
             {
               "ref": "bid2Px",
               "flashOnChange": true,
-              "align": "right",
-              "format": "#,##0"
+              "align": "right"
             },
             {
               "ref": "bid2Qty",
@@ -1622,8 +1619,7 @@
             {
               "ref": "ask2Px",
               "flashOnChange": true,
-              "align": "right",
-              "format": "#,##0"
+              "align": "right"
             },
             {
               "ref": "ask2Qty",
@@ -1634,8 +1630,7 @@
             {
               "ref": "bid3Px",
               "flashOnChange": true,
-              "align": "right",
-              "format": "#,##0"
+              "align": "right"
             },
             {
               "ref": "bid3Qty",
@@ -1646,8 +1641,7 @@
             {
               "ref": "ask3Px",
               "flashOnChange": true,
-              "align": "right",
-              "format": "#,##0"
+              "align": "right"
             },
             {
               "ref": "ask3Qty",
@@ -1658,8 +1652,7 @@
             {
               "ref": "bid4Px",
               "flashOnChange": true,
-              "align": "right",
-              "format": "#,##0"
+              "align": "right"
             },
             {
               "ref": "bid4Qty",
@@ -1670,8 +1663,7 @@
             {
               "ref": "ask4Px",
               "flashOnChange": true,
-              "align": "right",
-              "format": "#,##0"
+              "align": "right"
             },
             {
               "ref": "ask4Qty",
@@ -1682,8 +1674,7 @@
             {
               "ref": "bid5Px",
               "flashOnChange": true,
-              "align": "right",
-              "format": "#,##0"
+              "align": "right"
             },
             {
               "ref": "bid5Qty",
@@ -1694,8 +1685,7 @@
             {
               "ref": "ask5Px",
               "flashOnChange": true,
-              "align": "right",
-              "format": "#,##0"
+              "align": "right"
             },
             {
               "ref": "ask5Qty",
@@ -1740,7 +1730,6 @@
             },
             {
               "ref": "vwap",
-              "format": "#,##0.00",
               "align": "right"
             },
             {

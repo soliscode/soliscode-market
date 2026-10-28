@@ -140,8 +140,8 @@
 
 | Method | Scenario | Validates |
 |--------|----------|-----------|
-| `encodesSingleAddEntry` | One ADD entry: bid, price=10000000 (=1000.0000), qty=5, rptSeq=42 | Encoded bytes contain `279=0\x01` (ADD); `270=10000000\x01`; `271=5\x01`; `83=42\x01` |
-| `encodesSingleDeleteEntry` | One DELETE entry: ask, price=10000000, qty=0, rptSeq=7 | Encoded bytes contain `279=2\x01`; `271=0\x01` |
+| `encodesSingleAddEntry` | One ADD entry: bid, price=1000000000000 (=1000.0), qty=5, rptSeq=42 | Encoded bytes contain `279=0\x01` (ADD); `270=1000\x01`; `271=5\x01`; `83=42\x01` |
+| `encodesSingleDeleteEntry` | One DELETE entry: ask, price=1000000000000, qty=0, rptSeq=7 | Encoded bytes contain `279=2\x01`; `271=0\x01` |
 | `encodesMultipleEntries` | Three entries: ADD bid, MODIFY ask, DELETE bid | `268=3\x01` (NoMDEntries); each entry's `279=` tag present with correct ordinal |
 | `mdReqIdSplitSeg1EndsBefore262` | Encode any delta | `seg1` ends before the `262=` tag; `seg1` + `"262="` + any value + SOH + `seg2` forms a valid FIX body |
 | `mdReqIdSplitSeg2StartsAfterMdReqIdValue` | Call encode; reconstruct with a test MDReqID | Reassembled bytes parse correctly and contain the substituted MDReqID value |
@@ -326,7 +326,7 @@ public class DeltaEncoderBenchmark {
     @Setup
     public void setup() {
         encoder = new DeltaEncoder(/* maxBodySize */ 2048, /* orderCountEnabled */ false);
-        delta = BookDeltaFixtures.singleAddBid(10000000L, 100L, 1L, 1);
+        delta = BookDeltaFixtures.singleAddBid(1_000_000_000_000L, 100L, 1L, 1);
     }
 
     @Benchmark
@@ -414,7 +414,7 @@ market:
   instruments:
     - id: 1
       symbol: AAPL
-      tick-size: 1
+      tick: "0.0001"
   sessions:
     - sender-comp-id: MARKET
       target-comp-id: CLIENT1

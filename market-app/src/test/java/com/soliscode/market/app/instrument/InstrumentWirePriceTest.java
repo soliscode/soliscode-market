@@ -12,10 +12,10 @@ class InstrumentWirePriceTest {
 
     @Test
     void aConfiguredPrice_isShownAsTheWirePrice() {
-        assertThat(InstrumentConfiguration.InstrumentBootstrap.wirePrice(100L)).isEqualTo("0.01");
-        assertThat(InstrumentConfiguration.InstrumentBootstrap.wirePrice(10_000L)).isEqualTo("1");
-        assertThat(InstrumentConfiguration.InstrumentBootstrap.wirePrice(15_000_000L)).isEqualTo("1500");
-        assertThat(InstrumentConfiguration.InstrumentBootstrap.wirePrice(1L)).isEqualTo("0.0001");
-        assertThat(InstrumentConfiguration.InstrumentBootstrap.wirePrice(2_301_550L)).isEqualTo("230.155");
+        assertThat(InstrumentConfiguration.InstrumentBootstrap.wirePrice(10_000_000L)).isEqualTo("0.01");
+        assertThat(InstrumentConfiguration.InstrumentBootstrap.wirePrice(1_000_000_000L)).isEqualTo("1");
+        assertThat(InstrumentConfiguration.InstrumentBootstrap.wirePrice(1_500_000_000_000L)).isEqualTo("1500");
+        assertThat(InstrumentConfiguration.InstrumentBootstrap.wirePrice(1L)).isEqualTo("0.000000001");
+        assertThat(InstrumentConfiguration.InstrumentBootstrap.wirePrice(3_906_250L)).isEqualTo("0.00390625");
     }
 }

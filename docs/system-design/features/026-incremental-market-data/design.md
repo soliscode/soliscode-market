@@ -60,7 +60,7 @@ Each `BookDelta` event carries:
 - **Instrument identity** — identifies the book that changed.
 - **Sequence number** — the same per-instrument monotonic counter shared with `BookChanged`. The counter increments for every `BookDelta` or `BookChanged` event emitted for the instrument. It starts at 1 when the matching process starts and does not reset within a session.
 - **Type byte** — the one-byte prefix on the shared queue distinguishing a `BookDelta` buffer from a `BookChanged` buffer.
-- **One or more level entries**, each containing: side (buy or sell), price (fixed-point × 10,000), aggregate quantity after the operation (zero on DELETE), update action (ADD, MODIFY, or DELETE), and optionally order count (when the `ORDER_COUNT` field group is enabled).
+- **One or more level entries**, each containing: side (buy or sell), price (fixed-point × 10⁹), aggregate quantity after the operation (zero on DELETE), update action (ADD, MODIFY, or DELETE), and optionally order count (when the `ORDER_COUNT` field group is enabled).
 
 The buffer is pre-allocated from a per-instrument `BookDelta` pool at startup. The pool is sized to hold `market.market-data.incremental.delta-buffer-size` bytes per buffer, computed from `max-delta-entries` at startup if not explicitly configured.
 

@@ -248,12 +248,12 @@ class RecoveryRestoresBooksSystemTest {
                         "--market.persistence.snapshot-interval-seconds=" + snapshotIntervalSeconds,
                         // Two instruments (a list property is replaced as a whole).
                         "--market.instruments[0].id=1", "--market.instruments[0].symbol=AAPL",
-                        "--market.instruments[0].tick-size=10000", "--market.instruments[0].min-price=1",
-                        "--market.instruments[0].max-price=10000000", "--market.instruments[0].min-qty=1",
+                        "--market.instruments[0].tick=1", "--market.instruments[0].lowest-price=0.0001",
+                        "--market.instruments[0].highest-price=1000", "--market.instruments[0].min-qty=1",
                         "--market.instruments[0].max-qty=10000000", "--market.instruments[0].lot-size=1",
                         "--market.instruments[1].id=2", "--market.instruments[1].symbol=MSFT",
-                        "--market.instruments[1].tick-size=10000", "--market.instruments[1].min-price=1",
-                        "--market.instruments[1].max-price=10000000", "--market.instruments[1].min-qty=1",
+                        "--market.instruments[1].tick=1", "--market.instruments[1].lowest-price=0.0001",
+                        "--market.instruments[1].highest-price=1000", "--market.instruments[1].min-qty=1",
                         "--market.instruments[1].max-qty=10000000", "--market.instruments[1].lot-size=1");
     }
 }

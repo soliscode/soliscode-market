@@ -158,7 +158,7 @@ The core defines the **row shapes** (entity, key, fields) and the Kafka output m
 
 | Topic type | Key | Source |
 |------------|-----|--------|
-| `trades` | instrumentId | One record per execution report — each side of every fill, and every bust (ExecType 7) and correction (ExecType 8) report — joined to the command log on `orderId` for instrumentId and side (the `trade-stats` join; busts and corrections take them from its fill history). Fields: `eventSeqNo` (the report's event-log index — the dedup key), `instrumentId`, `orderId`, `side`, `execType`, `fillId`, `px`, `qty`, `leavesQty` *(T-0192)* |
+| `trades` | instrumentId | One record per execution report — each side of every fill, and every bust (ExecType 7) and correction (ExecType 8) report — joined to the command log on `orderId` for instrumentId and side (the `trade-stats` join; busts and corrections take them from its fill history). Fields: `eventSeqNo` (the report's event-log index — the dedup key), `instrumentId`, `orderId`, `side`, `execType`, `fillId`, `px` (a decimal string, record version 2: T-0290), `qty`, `leavesQty` *(T-0192)* |
 | `admin-audit` | what changed: `instrument:<id>`, `session:<id>`, `firm:<id>`, `account:<id>`, `fill:<id>`, `<entity>:<id>`, `config:<key>` or `venue` | One record per admin mutation on the admin broadcast: entity and config frames, market open/close, venue reset, and `ADMIN_AUDIT` frames for the commands routed by the admin router (halt, resume, suspend, auctions, kill switches and release, participant suspension, bust, correct). Fields: `auditSeq` (the broadcast index — the dedup key), `action`, `target`, `principal`, `roles`, `reason`, `correlationId`, plus the command's fields or a `detail` string *(T-0192)* |
 
 **Record rules.**
@@ -169,6 +169,7 @@ The core defines the **row shapes** (entity, key, fields) and the Kafka output m
 4. Every value carries `v` (schema version), `srcSeq` (source queue index / `eventSeqNo`) and `ts` (source timestamp), so consumers can order, deduplicate, and detect staleness.
 5. Partitioning is by key, which preserves per-entity ordering. Cross-entity consistency is eventual.
 6. **A row carries its own key column(s) as fields** (e.g. `feed-status`, keyed `feed`, has a `feed` field). WebUI requires every key column to be present in the row; the WebUI SPI conformance kit enforces it. *(Added by T-0198.)*
+7. **Prices in state rows are decimal strings** (`bid1Px`, `vwap`, `lastPx`, `referencePrice`, `tick`, `lowestPrice`, `highestPrice`), so a consumer never assumes the venue's scale; those rows are `v: 2`. The checkpoint records the price scale (`@price-scale=9`), and one without it makes the feed rebuild from the start of its sources. *(Added by T-0290, ADR 046.)*
 
 ### 4. Consistency, restart, and replay
 

@@ -200,7 +200,7 @@ Additional fields required for these command types:
 | Field | Type | Description |
 |-------|------|-------------|
 | `fillId` | int64 | Identity of the fill to bust or correct (maps to `TradeReportID`) |
-| `correctedPrice` | int64 | Corrected fill price (fixed-point × 10,000); zero for a bust or if price is unchanged |
+| `correctedPrice` | int64 | Corrected fill price (fixed-point × 10⁹); zero for a bust or if price is unchanged |
 | `correctedQty` | int64 | Corrected fill quantity; zero for a bust or if quantity is unchanged |
 
 These fields are appended to the `AdminCommand` SBE schema as optional tail fields. For command types other than `BUST_TRADE` and `CORRECT_TRADE`, these fields are zero.

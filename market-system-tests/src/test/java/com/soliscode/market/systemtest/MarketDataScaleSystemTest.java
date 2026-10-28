@@ -232,8 +232,8 @@ class MarketDataScaleSystemTest {
                 "--market.artio.market-data.sole-library=" + (setting("sole-library", 1) != 0)));
         for (int i = 0; i < INSTRUMENTS; i++) {
             String p = "--market.instruments[" + i + "].";
-            args.addAll(List.of(p + "id=" + (i + 1), p + "symbol=SYM" + i, p + "tick-size=100",
-                    p + "min-price=1", p + "max-price=100000000", p + "min-qty=1", p + "max-qty=1000000",
+            args.addAll(List.of(p + "id=" + (i + 1), p + "symbol=SYM" + i, p + "tick=0.01",
+                    p + "lowest-price=0.0001", p + "highest-price=10000", p + "min-qty=1", p + "max-qty=1000000",
                     p + "lot-size=1", p + "shard=0"));
         }
         for (int s = 0; s < SESSIONS; s++) {

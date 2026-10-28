@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Test;
 import com.soliscode.market.admin.AdminCommandRouter;
 import com.soliscode.market.admin.SimpleAdminCommand;
 import com.soliscode.market.api.AdminCommandType;
+import com.soliscode.market.api.PriceScale;
 import com.soliscode.market.test.TopologyCRelaySystemTest;
 import com.soliscode.market.test.fix.ArtioFixTestClient;
 import com.soliscode.market.test.fix.FixTags;
@@ -111,7 +112,7 @@ class TopologyCTradeBustSystemTest extends TopologyCRelaySystemTest {
                 .isNotEmpty();
         long fillId = Long.parseLong(tradeReportId);
 
-        long correctedPriceFixed = 99 * 10_000L;
+        long correctedPriceFixed = 99L * PriceScale.UNIT;
         adminCommandRouter().route(
                 new SimpleAdminCommand()
                         .withCommandType(AdminCommandType.CORRECT_TRADE.wireValue())

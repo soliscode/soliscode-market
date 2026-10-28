@@ -103,7 +103,7 @@ public interface BookChanged {
 ```java
 public record FillEvent(
     int  instrumentId,
-    long fillPrice,    // fixed-point × 10,000
+    long fillPrice,    // fixed-point × 10⁹
     long fillQty
 ) {}
 ```
@@ -213,7 +213,7 @@ Implementations:
 | `TradingStatusWriter` | `TRADING_STATUS` | 326 (SecurityTradingStatus) as a top-level field |
 | `SessionStatsWriter` | `SESSION_STATS` | Additional entries: 269=7 (High), 269=8 (Low), 269=4 (Opening), 269=5 (Closing), 269=B (TradeVolume); entries with zero price omitted |
 
-`DepthWriter` is responsible for price formatting (fixed-point int64 → ASCII decimal string, e.g. `12300` → `"1.23"`). Price formatting is the dominant encode cost; all other writers are comparatively trivial.
+`DepthWriter` is responsible for price formatting (fixed-point int64 at × 10⁹ → ASCII decimal string at full precision, trailing zeros dropped, e.g. `1230000000` → `"1.23"`, `99515625000` → `"99.515625"`). Price formatting is the dominant encode cost; all other writers are comparatively trivial.
 
 ### `market-marketdata` — `FieldGroup` Enum
 

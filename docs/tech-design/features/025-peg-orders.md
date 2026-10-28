@@ -55,7 +55,7 @@ The existing 72-byte layout gains a 16-byte peg extension appended after the exi
 | **pegType** | **14** | **uint8** | **1** | **0=NONE, 1=BID_PEG, 2=ASK_PEG, 3=MID_PEG, 4=MARKET_PEG** |
 | *(padding)* | — | — | 3 | Alignment to 4-byte boundary for pegOffset |
 | **pegOffset** | **15** | **int32** | **4** | **Signed tick offset; 0 = no offset** |
-| **pegLimitPrice** | **16** | **int64** | **8** | **Fixed-point × 10,000 cap; 0 = no cap** |
+| **pegLimitPrice** | **16** | **int64** | **8** | **Fixed-point × 10⁹ cap; 0 = no cap** |
 | **Total** | | | **88** | |
 
 Cancel commands carry `pegType=0, pegOffset=0, pegLimitPrice=0`. A CancelReplace command carries non-zero peg fields only when the replace request explicitly changes those parameters; zero values signal "retain stored value" to the matching layer.
@@ -247,7 +247,7 @@ public interface MatchingCommand {
     // ... existing methods ...
     byte    pegType();         // 0=NONE, 1=BID_PEG, 2=ASK_PEG, 3=MID_PEG, 4=MARKET_PEG
     int     pegOffset();       // signed tick offset; 0 = no offset
-    long    pegLimitPrice();   // fixed-point × 10,000 price cap; 0 = no cap
+    long    pegLimitPrice();   // fixed-point × 10⁹ price cap; 0 = no cap
 }
 ```
 
@@ -277,7 +277,7 @@ public final class OrderState {
     // --- Peg fields (Feature 025) ---
     public byte    pegType;          // PegType.wireValue; 0=NONE for non-peg orders
     public int     pegOffset;        // signed tick offset; 0 = no offset
-    public long    pegLimitPrice;    // price cap fixed-point × 10,000; 0 = no cap
+    public long    pegLimitPrice;    // price cap fixed-point × 10⁹; 0 = no cap
     public boolean isDormant;        // true when in DormantPegList rather than order book
     public int     pegIndexSlot;     // position in pegIndex sub-array; -1 when not indexed
 
@@ -831,6 +831,8 @@ if (pegConfig.cascadeDepthLimit < 1 || pegConfig.cascadeDepthLimit > 64) {
     errors.add("market.matching.peg.reprice-cascade-depth-limit must be in range [1, 64]");
 }
 ```
+
+The peg tick is always the instrument's `tick` (`MatchingPolicyResolver` reads `InstrumentConfig.tickUnits()`). `market.matching.peg.default-tick-size` is retired (ADR 046, T-0290): `MarketConfigValidator` refuses it at start-up.
 
 ### 9.5 `InstrumentRegistry` extension — `market-session`
 

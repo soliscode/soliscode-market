@@ -592,7 +592,7 @@ int firmId        = ctx.firmId();
 int instrumentId  = ctx.instrumentId();
 Side side         = ctx.side();
 long fillQty      = event.fillQuantity();
-long fillNotional = event.fillPrice() * fillQty;  // fixed-point x10000 x qty
+long fillNotional = event.fillPrice() * fillQty;  // price units (× 10⁹) × qty
 
 openOrderTracker.onFill(ctx.orderId(), event.fillPrice(), fillQty, event.leavesQuantity());
 if (firmId != 0 && firmOpenOrderTracker != null) {

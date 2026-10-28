@@ -282,7 +282,7 @@ The 7 order-state transition scenarios from Rules TB-4 and TB-5 are:
 | `buildBustCorrection_correction_setsTransType2` | `transType=2` | `TradeReportTransType` = `2` |
 | `buildBustCorrection_setsOrigTradeReportId` | Valid fill record | `OrigTradeReportID` (tag 572) = `String.valueOf(fillRecord.fillId())` |
 | `buildBustCorrection_assignsNewTradeReportId` | Two successive calls | `TradeReportID` (tag 571) values differ (monotonic) |
-| `buildBustCorrection_setsLastPxAndLastQty` | Bust: original price; Correction: corrected price | `LastPx` = provided `lastPx / 10_000.0`; `LastQty` = provided `lastQty` |
+| `buildBustCorrection_setsLastPxAndLastQty` | Bust: original price; Correction: corrected price | `LastPx` = `PriceScale.format(lastPx)` (full precision, no trailing zeros); `LastQty` = provided `lastQty` |
 | `buildBustCorrection_setsTransactTime` | | `TransactTime` (tag 60) present and parseable as UTC timestamp |
 | `buildBustCorrection_includesBothNoSidesGroups` | | `NoSides` group count = 2; buy side `OrderID` matches `buyCtx.orderId()`; sell side matches `sellCtx.orderId()` |
 

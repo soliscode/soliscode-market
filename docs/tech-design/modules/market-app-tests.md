@@ -136,14 +136,14 @@
 | `should_bind_topology_multiProcessLocal` | `MULTI_PROCESS_LOCAL` | `props.topology() == Topology.MULTI_PROCESS_LOCAL` |
 | `should_bind_transportType_inProcess` | `market.transport.type=IN_PROCESS` | `props.transport().type() == IN_PROCESS` |
 | `should_bind_codecType_sbe` | `market.codec.type=SBE` | `props.codec().type() == SBE` |
-| `should_bind_instrument_list` | YAML instruments list with 2 entries | `props.instruments().size() == 2`; id/symbol/tickSize populated |
+| `should_bind_instrument_list` | YAML instruments list with 2 entries | `props.instruments().size() == 2`; id/symbol/tick populated |
 | `should_bind_session_list` | YAML sessions list with 1 entry | `props.sessions().list().get(0)` has correct `senderCompId` and `cancelOnDisconnect` |
 | `should_bind_rfq_quoteWindow_timer` | `market.rfq.quote-window.default-type=TIMER` | `props.rfq().quoteWindow().defaultType() == WindowType.TIMER` |
 | `should_bind_persistence_paths` | YAML persistence section | `commandLogPath`, `eventLogPath`, `snapshotPath` non-null |
 | `should_default_metrics_to_disabled` | `market.metrics.enabled` absent | `props.metrics().enabled() == false` |
 | `should_default_rfq_to_disabled` | `market.rfq.enabled` absent | `props.rfq().enabled() == false` |
 | `should_bind_lease_etcd_endpoints` | YAML list of etcd endpoints | `props.lease().etcd().endpoints()` contains expected URLs |
-| `should_bind_nullable_instrument_fields` | instrument with no `minPrice`, no `maxPrice` | `minPrice()` and `maxPrice()` return null |
+| `should_bind_nullable_instrument_fields` | instrument with no `lowest-price`, no `highest-price` | `lowestPrice()` and `highestPrice()` return null |
 | `should_bind_session_allowedInstruments_wildcard` | `allowed-instruments: "*"` | `props.sessions().list().get(0).allowedInstruments().equals("*")` |
 | `should_reject_unknown_topology_value` | `market.topology=INVALID_VALUE` | binding throws `BindException` or context fails to load |
 | `should_bind_admin_enabled_default_true` | `market.admin.enabled` absent | `props.admin().enabled() == true` |
@@ -464,7 +464,7 @@ market:
   instruments:
     - id: 1
       symbol: AAPL
-      tick-size: 1
+      tick: "0.0001"
       shard: 0
   lease:
     type: IN_MEMORY

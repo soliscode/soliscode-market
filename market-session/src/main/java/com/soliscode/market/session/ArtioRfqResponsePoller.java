@@ -11,6 +11,7 @@ import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.soliscode.market.api.PriceScale;
 import com.soliscode.market.api.RfqEvent;
 import com.soliscode.market.session.artiogen.builder.ExecutionReportEncoder;
 import com.soliscode.market.session.artiogen.builder.QuoteStatusReportEncoder;
@@ -43,8 +44,7 @@ public final class ArtioRfqResponsePoller implements Runnable {
     private static final Logger LOG = LoggerFactory.getLogger(ArtioRfqResponsePoller.class);
     private static final long IDLE_PARK_NANOS = 100_000L;
 
-    // Fixed-point price scale (matches PRICE_SCALE in QFJ side: 10_000 → 4 dp).
-    private static final int PRICE_SCALE = 4;
+
 
     // FIX QuoteStatus values (FIX 4.4 dictionary).
     private static final int QUOTE_STATUS_ACCEPTED = 0;
@@ -292,11 +292,11 @@ public final class ArtioRfqResponsePoller implements Runnable {
         enc.execType('F');
         enc.ordStatus('2');
         enc.side(event.side() == 0 ? '1' : '2');
-        enc.lastPx(event.price(), PRICE_SCALE);
+        enc.lastPx(PriceScale.mantissa(event.price()), PriceScale.exponent(event.price()));
         enc.lastQty(event.quantity(), 0);
         enc.leavesQty(0L, 0);
         enc.cumQty(event.quantity(), 0);
-        enc.avgPx(event.price(), PRICE_SCALE);
+        enc.avgPx(PriceScale.mantissa(event.price()), PriceScale.exponent(event.price()));
         return enc;
     }
 

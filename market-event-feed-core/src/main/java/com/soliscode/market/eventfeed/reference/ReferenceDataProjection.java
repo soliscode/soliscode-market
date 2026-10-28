@@ -15,6 +15,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.soliscode.market.api.AdminCommandType;
+import com.soliscode.market.api.PriceScale;
 import com.soliscode.market.eventfeed.FeedRow;
 import com.soliscode.market.eventfeed.FeedSink;
 import com.soliscode.market.eventfeed.Projection;
@@ -26,6 +27,7 @@ import com.soliscode.market.transport.admin.AdminBroadcastFrame;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 /// Projects the admin broadcast into the reference-data state tables (ADR-037 §3, T-0189):
 /// `instruments`, `instrument-groups`, `firms`, `accounts`, `sessions` and `config`.
@@ -53,7 +55,9 @@ import tools.jackson.databind.json.JsonMapper;
 public final class ReferenceDataProjection implements Projection<AdminBroadcastFrame.Decoded>, StatefulProjection {
 
     /// Row schema version of every reference-data entity.
-    public static final int ROW_VERSION = 1;
+    /// T-0290 (ADR 046): 2, an instrument's prices as decimal strings (`tick`, `lowestPrice`,
+    /// `highestPrice`).
+    public static final int ROW_VERSION = 2;
 
     private static final Logger log = LoggerFactory.getLogger(ReferenceDataProjection.class);
     private static final JsonMapper JSON = JsonMapper.builder().build();
@@ -305,7 +309,25 @@ public final class ReferenceDataProjection implements Projection<AdminBroadcastF
         if (ReferenceEntities.SESSIONS.equals(entity)) {
             row.string(ReferenceEntities.SESSION_KEY_COLUMN, keyOf(entity, node));
         }
-        return JsonRows.addFields(node, row).build();
+        return JsonRows.addFields(ReferenceEntities.INSTRUMENTS.equals(entity) ? decimalPrices(node) : node, row)
+                .build();
+    }
+
+    /// T-0290 (ADR 046): an instrument's JSON with its prices as decimal strings, named as admin REST
+    /// names them: `tickSize` → `tick`, `minPrice` → `lowestPrice`, `maxPrice` → `highestPrice`.
+    private static JsonNode decimalPrices(final JsonNode node) {
+        if (!(node instanceof ObjectNode object)) {
+            return node;
+        }
+        ObjectNode copy = object.deepCopy();
+        String[][] renamed = {{"tickSize", "tick"}, {"minPrice", "lowestPrice"}, {"maxPrice", "highestPrice"}};
+        for (String[] r : renamed) {
+            JsonNode value = copy.remove(r[0]);
+            if (value != null && value.isNumber() && (value.asLong() > 0 || "tick".equals(r[1]))) {
+                copy.put(r[1], PriceScale.format(value.asLong()));
+            }
+        }
+        return copy;
     }
 
     private static String requireText(final JsonNode node, final String field) {

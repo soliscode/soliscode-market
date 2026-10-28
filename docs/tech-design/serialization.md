@@ -139,7 +139,7 @@ Unused fields for a given command type are set to zero. For example, a Cancel co
 
 `eventSeqNo` is the Chronicle Queue index assigned by `EventLogWriter` immediately after the event is appended to the matching event log. It is monotonically increasing per shard. The session layer uses it to discard duplicate events after an unplanned matching-layer failover (see Feature 009 Rule P-17). In Topology A (no event log), `eventSeqNo` is set to `0`.
 
-**PhaseChange event field usage** (`eventType=5`): `orderId` carries `instrumentId` (int32 packed into low 32 bits). `execType` carries the `TradingState` ordinal (uint8). `fillPrice` carries the closing price (int64 fixed-point × 10,000) when the state is CLOSING_AUCTION or POST_CLOSE (for `MDEntryType=5` publication); zero otherwise. Audit fields (`receiptTimestampNs`, `executionTimestampNs`, `clOrdId`) are zero for PhaseChange events.
+**PhaseChange event field usage** (`eventType=5`): `orderId` carries `instrumentId` (int32 packed into low 32 bits). `execType` carries the `TradingState` ordinal (uint8). `fillPrice` carries the closing price (int64 fixed-point × 10⁹) when the state is CLOSING_AUCTION or POST_CLOSE (for `MDEntryType=5` publication); zero otherwise. Audit fields (`receiptTimestampNs`, `executionTimestampNs`, `clOrdId`) are zero for PhaseChange events.
 
 **KillSwitchAck event field usage** (`eventType=6`): instructs the session layer to forward a kill switch signal to the RFQ engine. `execType` (offset 9, uint8) carries the scope discriminator (0=Session, 1=Firm, 2=Account). `orderId` (offset 1, int64) carries the target identifier (sessionId, firmId, or accountId cast to int64). All other fields (including audit fields) are zero. `eventSeqNo=0` on KillSwitchAck events causes the `DuplicateEventFilter` to treat them as always-deliver (same as PriceReference events).
 
@@ -487,13 +487,13 @@ Callers must consume all field values before the next decode. This is naturally 
 
 Development and debugging codec. Lives in `market-transport`. May allocate (acceptable since it is never used on the production hot path).
 
-Encodes commands and events as pipe-delimited `key=value` pairs, one message per line. Numbers are decimal integers. Prices are fixed-point * 10,000 (no decimal representation). Enums use human-readable text names.
+Encodes commands and events as pipe-delimited `key=value` pairs, one message per line. Numbers are decimal integers. Prices are fixed-point × 10⁹ (no decimal representation). Enums use human-readable text names.
 
 ```
-type=NewOrder|instId=1|orderId=281474976710656|side=B|orderType=Limit|acct=42|firmId=0|px=1230000|stopPx=0|qty=100|displayQty=0|minQty=0
-type=ExecReport|orderId=281474976710656|execType=PartialFill|lastPx=1230000|lastQty=40|leavesQty=60|cumQty=40
-type=BookChanged|instId=1|bidPx1=1230000|bidQty1=500|askPx1=1231000|askQty1=300
-type=PriceReference|instId=1|bestBidPx=1230000|bestAskPx=1231000
+type=NewOrder|instId=1|orderId=281474976710656|side=B|orderType=Limit|acct=42|firmId=0|px=123000000000|stopPx=0|qty=100|displayQty=0|minQty=0
+type=ExecReport|orderId=281474976710656|execType=PartialFill|lastPx=123000000000|lastQty=40|leavesQty=60|cumQty=40
+type=BookChanged|instId=1|bidPx1=123000000000|bidQty1=500|askPx1=123100000000|askQty1=300
+type=PriceReference|instId=1|bestBidPx=123000000000|bestAskPx=123100000000
 ```
 
 **Coverage:** TextCodec supports `MatchingCommand`, `MatchingEvent`, `BookChanged`, and `PriceReference` only. RfqCommand and RfqEvent are not supported -- the RFQ engine uses SbeCodec in Topology B/C and direct object references in Topology A. AdminCommand and AdminResponse are encoded separately by the dedicated admin transport and are not handled by this codec.
@@ -518,7 +518,7 @@ Both codecs must produce semantically identical results for the same input. Cons
 
 3. **Enum value source of truth:** The `market-api` enums (`CommandType`, `ExecType`, `OrderType`, `Side`) carry both the SBE wire value (sequential integer) and the text label. TextCodec uses the enum name; SbeCodec uses `wireValue()`.
 
-4. **Price representation:** Both codecs transmit prices as raw fixed-point integers (price * 10,000). Neither codec applies any scaling or decimal conversion.
+4. **Price representation:** Both codecs transmit prices as raw fixed-point integers (price × 10⁹, `PriceScale`, ADR 046). Neither codec applies any scaling or decimal conversion. The schema versions and store guards for the scale are listed in [cross-cutting/serialization.md §4](cross-cutting/serialization.md#price-scale-and-version-guards-adr-046-t-0290).
 
 5. **Testing strategy:** Integration tests encode a message with one codec and decode with the other, verifying field-level equality. This catches any drift between the two implementations.
 

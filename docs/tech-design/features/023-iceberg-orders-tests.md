@@ -56,7 +56,7 @@ Builds `MutableMatchingCommand` instances for iceberg tests. Provides fluent met
 MutableMatchingCommand cmd = IcebergCommandBuilder.newIcebergBuy()
     .orderId(1001L)
     .instrumentId(1)
-    .price(10000L)          // 1.0000 in fixed-point
+    .price(1_000_000_000L)  // 1.0 (price × 10⁹)
     .quantity(100L)
     .displayQuantity(10L)
     .sessionId(1)

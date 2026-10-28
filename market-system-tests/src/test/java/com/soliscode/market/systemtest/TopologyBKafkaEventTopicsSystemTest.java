@@ -21,6 +21,7 @@ import com.soliscode.market.admin.AdminCommandRouter;
 import com.soliscode.market.admin.SimpleAdminCommand;
 import com.soliscode.market.api.AdminCommandType;
 import com.soliscode.market.api.KillSwitchScope;
+import com.soliscode.market.api.PriceScale;
 import com.soliscode.market.api.Principal;
 import com.soliscode.market.api.SystemConfigService;
 import com.soliscode.market.eventfeed.VenuePaths;
@@ -128,7 +129,7 @@ class TopologyBKafkaEventTopicsSystemTest {
         // While the feed is down: a bust, a correction, a kill switch and its release, a config change.
         admin(router, AdminCommandType.BUST_TRADE, "erroneous print", c -> c.withFillId(bustFill));
         admin(router, AdminCommandType.CORRECT_TRADE, "wrong price", c -> c.withFillId(correctFill)
-                .withCorrectedPrice(99L * 10_000L).withCorrectedQty(5));
+                .withCorrectedPrice(99L * PriceScale.UNIT).withCorrectedQty(5));
         admin(router, AdminCommandType.KILL_SWITCH_ACCOUNT, "runaway algo", c -> c.withAccountId(UNUSED_ACCOUNT));
         admin(router, AdminCommandType.UNBLOCK_TARGET, "algo fixed", c -> c.withAccountId(UNUSED_ACCOUNT)
                 .withParameter(KillSwitchScope.ACCOUNT.wireValue()));

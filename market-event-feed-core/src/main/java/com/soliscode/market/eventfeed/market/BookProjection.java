@@ -5,6 +5,7 @@ import java.util.function.LongSupplier;
 import org.agrona.collections.Int2ObjectHashMap;
 import org.agrona.collections.IntArrayList;
 
+import com.soliscode.market.api.PriceScale;
 import com.soliscode.market.eventfeed.FeedRow;
 import com.soliscode.market.eventfeed.FeedSink;
 import com.soliscode.market.eventfeed.Projection;
@@ -32,7 +33,8 @@ public final class BookProjection implements Projection<BookChangedLogRecord>, S
     /// Entity name.
     public static final String ENTITY = "book";
 
-    private static final int ROW_VERSION = 1;
+    /// T-0290 (ADR 046): 2, the prices as decimal strings.
+    private static final int ROW_VERSION = 2;
 
     private final int depth;
     private final long intervalMillis;
@@ -172,8 +174,8 @@ public final class BookProjection implements Projection<BookChangedLogRecord>, S
                 .int64("bidLevels", slot.bidLevels)
                 .int64("askLevels", slot.askLevels);
         for (int i = 0; i < depth; i++) {
-            row.int64(bidPx[i], slot.bidPx[i]).int64(bidQty[i], slot.bidQty[i])
-                    .int64(askPx[i], slot.askPx[i]).int64(askQty[i], slot.askQty[i]);
+            row.string(bidPx[i], PriceScale.format(slot.bidPx[i])).int64(bidQty[i], slot.bidQty[i])
+                    .string(askPx[i], PriceScale.format(slot.askPx[i])).int64(askQty[i], slot.askQty[i]);
         }
         sink.upsert(ENTITY, Integer.toString(instrumentId), row.build());
     }

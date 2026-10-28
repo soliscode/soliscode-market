@@ -2,21 +2,23 @@
 
 T-0258. For anyone writing a venue's `market.instruments[]` and its limits, by hand or by generating them (the simulator project does). See [build-and-test.md](build-and-test.md) for running the venue, and Feature 004's section "The Limits a Participant Meets" for the limits.
 
-## Prices: four decimals, fixed point
+## Prices: nine decimals, configured as decimals
 
-A price on the wire (`Price (44)`, `StopPx (99)`, `LastPx (31)`, …) is a decimal number of the instrument's currency. Inside the venue every price is a `long` with **four implied decimals**: the wire price multiplied by 10,000. A wire price with more than four decimals is truncated to four.
+A price on the wire (`Price (44)`, `StopPx (99)`, `LastPx (31)`, …) is a decimal number of the instrument's currency. Inside the venue every price is a `long` with **nine implied decimals**: the wire price multiplied by 10⁹ (`PriceScale.UNIT`, ADR 046). That holds every decimal tick down to 0.000000001 and every binary tick down to 1/512 exactly: 1/256 (0.00390625) is 3,906,250 units. A wire price with more than nine decimals is rejected, never truncated (Feature 004 Rule P-0).
 
-**Every price-valued setting is in the internal unit:**
+**Price-valued instrument settings are decimal strings**, so they do not depend on the scale:
 
 | Setting | Unit | Example: 1.00 |
 |---------|------|----------------|
-| `market.instruments[*].tick-size` | internal (×10,000) | `10000` |
-| `market.instruments[*].min-price`, `max-price` | internal (×10,000) | `10000` |
-| `market.risk.max-order-notional`, `max-open-exposure`, `max-firm-open-exposure`, `max-daily-notional` | internal price × quantity | 1.00 × 100 shares = `1000000` |
+| `market.instruments[*].tick` (required) | decimal, at most 9 places | `"1.00"` |
+| `market.instruments[*].lowest-price`, `highest-price` (optional) | decimal, at most 9 places | `"1"` |
+| `market.risk.max-order-notional`, `max-open-exposure`, `max-firm-open-exposure`, `max-daily-notional` | currency × 10,000 (Feature 018 Rule NV-1) | 1.00 × 100 shares = `1000000` |
 | `market.pre-trade.price-band.width-bps`, `market.matching.market-order-collar.width-bps`, `aggressiveness.max-bps` | basis points (no price unit) | — |
 | `market.instruments[*].aggressiveness.max-ticks` | ticks of the instrument | — |
 
 Quantities (`min-qty`, `max-qty`, `lot-size`, `OrderQty`) are whole units: no implied decimals.
+
+**The raw-unit keys are retired.** `tick-size`, `min-price` and `max-price` (integers in 0.0001 units) and `market.matching.peg.default-tick-size` are refused at start-up, with the decimal to set instead, for example `market.instruments[0].tick-size was retired by T-0290 (ADR 046): tick-size: 100 is 0.01; set tick: "0.01"`. A tick or price limit with more than nine decimals is refused too. A peg order moves in whole ticks of the instrument's `tick`.
 
 **A worked example: US equities quoted in cents, $10 to $1,500.**
 
@@ -25,23 +27,38 @@ market:
   instruments:
     - id: 1
       symbol: AAPL
-      tick-size: 100          # 0.01
-      min-price: 100000       # 10.00
-      max-price: 15000000     # 1,500.00
+      tick: "0.01"
+      lowest-price: "10"
+      highest-price: "1500"
       min-qty: 1
       max-qty: 1000000
       lot-size: 1
       shard: 0
 ```
 
-A participant then sends `44=230.15` (internally `2301500`). A price of `230.155` is `2301550`, which is not a multiple of the tick (`100`), so it is refused with "Price not a multiple of tick size"; `230.15501` would be truncated to `230.155` first.
+A participant then sends `44=230.15` (internally `230150000000`). A price of `230.155` is not a multiple of the tick, so it is refused with "Price not a multiple of tick size"; `230.1550000001` has more than nine decimals and is refused with "Price 230.1550000001 has more decimals than the venue's 9".
 
-**A configuration written in ticks instead** (`tick-size: 1`, prices sent as whole numbers of cents, `44=23015`) also works, because every bound scales with it, but the venue then believes the price is 23,015.00, and anything quoted in currency (market data, notional limits, settlement) is in that unit too. Most system-test profiles use `tick-size: 10000` (1.00); three (`topology-a-execinst-allow`, `topology-a-mass-cancel-confirmed`, `topology-a-mass-cancel-dispatched`) use `tick-size: 1` (0.0001), which their start-up lines now show.
+**A U.S. Treasury in 1/256 of a point**, quoted as a percent of par:
 
-At start-up the venue logs each instrument in wire terms, so a mis-scaled configuration shows:
+```yaml
+    - id: 2
+      symbol: UST10Y
+      tick: "0.00390625"     # 1/256
+      lowest-price: "90"
+      highest-price: "110"
+      price-basis: PERCENT_OF_PAR
+```
+
+`44=99.515625` (99-16+) is accepted; `44=99.5156` is refused as off the tick.
+
+**A configuration written in ticks instead** (`tick: "1"`, prices sent as whole numbers of cents, `44=23015`) also works, because every bound scales with it, but the venue then believes the price is 23,015.00, and anything quoted in currency (market data, notional limits, settlement) is in that unit too. Most system-test profiles use `tick: "1"`; three (`topology-a-execinst-allow`, `topology-a-mass-cancel-confirmed`, `topology-a-mass-cancel-dispatched`) use `tick: "0.0001"`.
+
+The admin REST API (`GET`/`POST /admin/instruments`, `PATCH /admin/instruments/{id}`) takes and returns the same three values as decimal strings: `tick`, `lowestPrice`, `highestPrice`. The old raw-unit fields (`tickSize`, `minPrice`, `maxPrice`) are refused with `400`.
+
+At start-up the venue logs each instrument in wire terms:
 
 ```
-Instrument AAPL (id 1): tick 0.01, price 10 to 1500 on the wire (configured tick-size 100, min-price 100000, max-price 15000000; 1.0 = 10000)
+Instrument AAPL (id 1): tick 0.01, price 10 to 1500 (prices to 9 decimals)
 ```
 
 ## Sizing

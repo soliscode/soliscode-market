@@ -36,7 +36,7 @@ Key builder methods:
 MatchingCommandBuilder.newOrder()
     .orderType(OrderType.IOC)        // or FOK, LIMIT, MARKET
     .side(Side.BUY)
-    .price(10_000_00)                // fixed-point: price × 10,000
+    .price(100_000_000_000L)         // 100.00 (price × 10⁹)
     .quantity(100)
     .accountId(1)
     .firmId(10)

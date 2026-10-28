@@ -19,6 +19,8 @@ public final class FixTags {
 
     /// FIX tag 1 — Account.
     public static final int ACCOUNT                  = 1;
+    /// FIX tag 6 — AvgPx.
+    public static final int AVG_PX                   = 6;
     /// FIX tag 380 — BusinessRejectReason.
     public static final int BUSINESS_REJECT_REASON   = 380;
     /// FIX tag 11 — ClOrdID.
@@ -77,6 +79,8 @@ public final class FixTags {
     public static final int PEG_LIMIT_PRICE          = 1096;
     /// FIX tag 1094 — PegPriceType.
     public static final int PEG_PRICE_TYPE           = 1094;
+    /// FIX tag 44 — Price.
+    public static final int PRICE                    = 44;
     /// FIX tag 117 — QuoteID.
     public static final int QUOTE_ID                 = 117;
     /// FIX tag 131 — QuoteReqID.

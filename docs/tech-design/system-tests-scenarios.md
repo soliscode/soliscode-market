@@ -106,7 +106,7 @@ Scenarios are grouped by test class. Each test class extends either `TopologyASy
 **Topology:** A
 **Test method:** `rejectedOrderHasCorrectFields()`
 
-**Setup:** Single session `CLIENT1`, instrument `AAPL`, market configured with pre-trade tick-size=0.01.
+**Setup:** Single session `CLIENT1`, instrument `AAPL`, market configured with `tick: "0.01"`.
 
 **Steps:**
 - Send: `NewOrderSingle` — ClOrdID=ORD1, Symbol=AAPL, Side=Buy, OrdType=Limit, Price=100.005 (not a multiple of tick), OrderQty=100
@@ -114,7 +114,7 @@ Scenarios are grouped by test class. Each test class extends either `TopologyASy
 
 **Teardown:** None.
 
-**Notes:** Verifies rejected ER fields. This scenario uses tick-size as the rejection trigger since it is always available in Topology A without additional state.
+**Notes:** Verifies rejected ER fields. This scenario uses the tick as the rejection trigger since it is always available in Topology A without additional state.
 
 ---
 
@@ -983,7 +983,7 @@ Scenarios are grouped by test class. Each test class extends either `TopologyASy
 **Topology:** A
 **Test method:** `tickSizeViolationRejected()`
 
-**Setup:** Single session `CLIENT1`, instrument `AAPL`, tick-size=0.05.
+**Setup:** Single session `CLIENT1`, instrument `AAPL`, `tick: "0.05"`.
 
 **Steps:**
 - Send: `NewOrderSingle` — ClOrdID=ORD1, Side=Buy, OrdType=Limit, Price=100.01 (not multiple of 0.05)
@@ -993,13 +993,13 @@ Scenarios are grouped by test class. Each test class extends either `TopologyASy
 
 ---
 
-#### ST-047 — Price outside max-price band: ExecType=Rejected, OrdRejReason=3
+#### ST-047 — Price above highest-price: ExecType=Rejected, OrdRejReason=3
 
 **ACs:** AC-PT-05
 **Topology:** A
 **Test method:** `priceBeyondMaxPriceBandRejected()`
 
-**Setup:** Single session `CLIENT1`, instrument `AAPL` with `max-price=200.00`.
+**Setup:** Single session `CLIENT1`, instrument `AAPL` with `highest-price: "200.00"`.
 
 **Steps:**
 - Send: `NewOrderSingle` — Price=250.00
@@ -1145,13 +1145,13 @@ Scenarios are grouped by test class. Each test class extends either `TopologyASy
 
 ---
 
-#### ST-056 — Cancel/replace changing price to non-tick-size: OrderCancelReject
+#### ST-056 — Cancel/replace changing price off the tick: OrderCancelReject
 
 **ACs:** AC-PT-26
 **Topology:** A
 **Test method:** `cancelReplaceNonTickPriceRejected()`
 
-**Setup:** Single session `CLIENT1`, tick-size=0.05.
+**Setup:** Single session `CLIENT1`, `tick: "0.05"`.
 
 **Steps:**
 - Send: buy limit 100 @ 100.00; Assert: ExecType=New
@@ -1998,7 +1998,7 @@ Scenarios are grouped by test class. Each test class extends either `TopologyASy
 **Topology:** A
 **Test method:** `pegOffsetNotTickMultipleRejected()`
 
-**Setup:** Single session `CLIENT1`, tick-size=0.05.
+**Setup:** Single session `CLIENT1`, `tick: "0.05"`.
 
 **Steps:**
 - Send: peg buy, PegOffsetValue=-0.03 (not multiple of 0.05)
@@ -3448,7 +3448,7 @@ Scenarios ST-200 through ST-219 were identified during implementation review. Th
 
 #### ST-207 — Limit order with Price=0 rejected
 
-**ACs:** Pre-trade price validation (implicit, min-price check)
+**ACs:** Pre-trade price validation (implicit, lowest-price check)
 **Topology:** A
 **Test method:** `zeroLimitPriceRejected()`
 
@@ -3460,7 +3460,7 @@ Scenarios ST-200 through ST-219 were identified during implementation review. Th
 
 **Teardown:** None.
 
-**Notes:** A limit order with Price=0 is economically nonsensical. Should be caught by min-price validation or explicit zero-price guard.
+**Notes:** A limit order with Price=0 is economically nonsensical. Should be caught by lowest-price validation or explicit zero-price guard.
 
 ---
 
@@ -3482,13 +3482,13 @@ Scenarios ST-200 through ST-219 were identified during implementation review. Th
 
 ---
 
-#### ST-209 — Price below min-price rejected
+#### ST-209 — Price below lowest-price rejected
 
 **ACs:** AC-PT-04
 **Topology:** A
 **Test method:** `priceBelowMinPriceRejected()`
 
-**Setup:** Single session `CLIENT1`, instrument `AAPL` with `min-price=1.00`.
+**Setup:** Single session `CLIENT1`, instrument `AAPL` with `lowest-price: "1.00"`.
 
 **Steps:**
 - Send: `NewOrderSingle` — Price=0.50, Side=Buy, OrdType=Limit, OrderQty=100
@@ -3496,7 +3496,7 @@ Scenarios ST-200 through ST-219 were identified during implementation review. Th
 
 **Teardown:** None.
 
-**Notes:** Complements ST-047 (max-price) by testing the lower bound. AC-PT-04 specifies Price below min-price is rejected with OrdRejReason=3.
+**Notes:** Complements ST-047 (highest-price) by testing the lower bound. AC-PT-04 specifies Price below lowest-price is rejected with OrdRejReason=3.
 
 ---
 

@@ -79,7 +79,7 @@
 | Peg order | An order that automatically reprices to track the best bid, best ask, or midpoint. |
 | pendingReplace | A boolean flag on OrderContext set when a CancelReplaceRequest is forwarded to the matching queue; subsequent cancel or replace requests are rejected while set. |
 | Pre-trade checks | Validations applied in the session layer before order entry: tick-size conformance, price bounds, price band, quantity bounds, lot-size conformance, TransactTime staleness, trading hours, and GTD expiry. |
-| Price | A 64-bit signed integer fixed-point value (price multiplied by 10,000) eliminating floating-point rounding; e.g. $1.23 = 12300. |
+| Price | A 64-bit signed integer fixed-point value (price multiplied by 10⁹: 9 decimals, one scale for every instrument, ADR 046) eliminating floating-point rounding; e.g. $1.23 = 1,230,000,000. |
 | Price band | A pre-trade validation check comparing the order price against a configurable market reference (e.g. best opposite price) to reject orders outside acceptable bounds. |
 | PriceReference | An event sent from the matching layer to each session's inbound queue whenever the best bid or best ask changes, used by the session layer's price-band validator. |
 | Price-time priority | The matching algorithm where orders are first sorted by price (best price first) then by arrival time (earliest first). |
@@ -109,6 +109,7 @@
 | Stop-limit order | An order that rests in the stop list until the last trade price crosses its stop price, at which point it converts to a limit order at the specified limit price. FIX OrdType=4. |
 | Stop price | A 64-bit signed integer fixed-point trigger price on a stop or stop-limit order; activates when the last trade price crosses it. |
 | TextCodec | A human-readable codec using pipe-delimited key=value pairs, one message per line; used for debugging and testing. Covers MatchingCommand, MatchingEvent, BookChanged, and PriceReference only. |
+| Tick | An instrument's minimum price increment, configured as a decimal string (`tick: "0.01"`, `tick: "0.00390625"`) of at most 9 decimals. Every limit and stop price must be a multiple of it; a peg order moves in whole ticks. |
 | TimeInForce | An enumeration controlling order lifetime: Day, GTC, IOC, FOK, or GTD. Encoded in FIX tag 59. |
 | Topology A | Single-process deployment where all layers share one process; in-process transport passes object references directly; no codec or persistence; intended for development, testing, and simulation. |
 | Topology B | Multi-process single-machine deployment where each layer runs in its own process, connected by socket or high-performance shared-memory transport. |

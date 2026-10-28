@@ -33,7 +33,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 class SbeDefaultPluginTest {
 
     private static final int SCHEMA_ID = 200;
-    private static final int SCHEMA_VERSION = 1;
+    /// Schema version 2 (ADR 046): prices are a `Price` composite, exponent −9.
+    private static final int SCHEMA_VERSION = 2;
 
     private InMemoryChannelBinding channel;
     private SbeDefaultPlugin plugin;
@@ -48,7 +49,7 @@ class SbeDefaultPluginTest {
     @Test
     void identity_matchesSchemaConstants() {
         assertThat(plugin.formatId()).isEqualTo("venue.default");
-        assertThat(plugin.schemaVersion()).isEqualTo(1);
+        assertThat(plugin.schemaVersion()).isEqualTo(SCHEMA_VERSION);
         assertThat(plugin.channels()).containsExactly(channel);
         assertThat(plugin.router().channelFor(42)).isEqualTo("live");
     }
@@ -56,8 +57,8 @@ class SbeDefaultPluginTest {
     @Test
     void onBookChanged_emitsSnapshotFullRefresh_withCorrectFields() {
         plugin.onBookChanged(new TestBookChanged(7L, 42,
-                new long[]{100_0000L, 99_0000L}, new long[]{10, 20},
-                new long[]{101_0000L, 102_0000L}, new long[]{15, 25}));
+                new long[]{100_000_000_000L, 99_000_000_000L}, new long[]{10, 20},
+                new long[]{101_000_000_000L, 102_000_000_000L}, new long[]{15, 25}));
 
         DecodedHeader hdr = decodeHeader();
         assertThat(hdr.templateId).isEqualTo(SnapshotFullRefreshDecoder.TEMPLATE_ID);
@@ -76,18 +77,18 @@ class SbeDefaultPluginTest {
         assertThat(bids.count()).isEqualTo(2);
         bids.next();
         assertThat(bids.level()).isEqualTo((short) 0);
-        assertThat(bids.price()).isEqualTo(100_0000L);
+        assertThat(bids.price().mantissa()).isEqualTo(100_000_000_000L);
         assertThat(bids.quantity()).isEqualTo(10L);
         bids.next();
         assertThat(bids.level()).isEqualTo((short) 1);
-        assertThat(bids.price()).isEqualTo(99_0000L);
+        assertThat(bids.price().mantissa()).isEqualTo(99_000_000_000L);
 
         SnapshotFullRefreshDecoder.AsksDecoder asks = dec.asks();
         assertThat(asks.count()).isEqualTo(2);
         asks.next();
-        assertThat(asks.price()).isEqualTo(101_0000L);
+        assertThat(asks.price().mantissa()).isEqualTo(101_000_000_000L);
         asks.next();
-        assertThat(asks.price()).isEqualTo(102_0000L);
+        assertThat(asks.price().mantissa()).isEqualTo(102_000_000_000L);
     }
 
     @Test
@@ -95,7 +96,7 @@ class SbeDefaultPluginTest {
         plugin.onBookDelta(new TestBookDelta(11L, 42,
                 new int[]{0, 1},               // side: BUY, SELL
                 new int[]{0, 2},               // action: NEW, DELETE
-                new long[]{100_0000L, 101_0000L},
+                new long[]{100_000_000_000L, 101_000_000_000L},
                 new long[]{10, 0}));
 
         DecodedHeader hdr = decodeHeader();
@@ -113,7 +114,7 @@ class SbeDefaultPluginTest {
         entries.next();
         assertThat(entries.side()).isEqualTo(Side.BUY);
         assertThat(entries.action()).isEqualTo(UpdateAction.NEW);
-        assertThat(entries.price()).isEqualTo(100_0000L);
+        assertThat(entries.price().mantissa()).isEqualTo(100_000_000_000L);
         assertThat(entries.quantity()).isEqualTo(10L);
         entries.next();
         assertThat(entries.side()).isEqualTo(Side.SELL);
@@ -122,7 +123,7 @@ class SbeDefaultPluginTest {
 
     @Test
     void onTrade_emitsTradeReport_withCorrectFields() {
-        plugin.onTrade(new MdSbeTrade(42, 999L, 100_5000L, 50L, true, 1_700_000_000L));
+        plugin.onTrade(new MdSbeTrade(42, 999L, 100_500_000_000L, 50L, true, 1_700_000_000L));
 
         DecodedHeader hdr = decodeHeader();
         assertThat(hdr.templateId).isEqualTo(TradeReportDecoder.TEMPLATE_ID);
@@ -133,7 +134,8 @@ class SbeDefaultPluginTest {
         assertThat(dec.seqNum()).isEqualTo(1L);
         assertThat(dec.instrumentId()).isEqualTo(42);
         assertThat(dec.tradeId()).isEqualTo(999L);
-        assertThat(dec.price()).isEqualTo(100_5000L);
+        assertThat(dec.price().mantissa()).isEqualTo(100_500_000_000L);
+        assertThat(dec.price().exponent()).isEqualTo((byte) -9);
         assertThat(dec.quantity()).isEqualTo(50L);
         assertThat(dec.aggressorSide()).isEqualTo(Side.BUY);
         assertThat(dec.executionTime()).isEqualTo(1_700_000_000L);
@@ -176,8 +178,8 @@ class SbeDefaultPluginTest {
         plugin.onBookChanged(new TestBookChanged(1, 42,
                 new long[]{}, new long[]{}, new long[]{}, new long[]{}));
         plugin.onBookDelta(new TestBookDelta(2, 42,
-                new int[]{0}, new int[]{0}, new long[]{100_0000L}, new long[]{10}));
-        plugin.onTrade(new MdSbeTrade(42, 1L, 100_0000L, 5L, true, 0L));
+                new int[]{0}, new int[]{0}, new long[]{100_000_000_000L}, new long[]{10}));
+        plugin.onTrade(new MdSbeTrade(42, 1L, 100_000_000_000L, 5L, true, 0L));
         plugin.onSecurityState(new MdSbeSecurityStateEvent(
                 42, MdSbeSecurityState.TRADING, 0, 0L));
         plugin.onSystemEvent(new MdSbeSystemEvent(MdSbeSystemEvent.CODE_SESSION_START, 0L));

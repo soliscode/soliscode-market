@@ -211,7 +211,7 @@ class Fix44MarketDataStockDecoderConformanceTest {
 
     private static IncrementalRefreshEvent delta(final long rptSeq) {
         // {side, updateAction, price, quantity}
-        final long[][] entries = {{0, 0, 100_5000L, 50}, {1, 2, 101_0000L, 25}};
+        final long[][] entries = {{0, 0, 100_500_000_000L, 50}, {1, 2, 101_000_000_000L, 25}};
         return new IncrementalRefreshEvent() {
             @Override public int instrumentId() { return 1; }
             @Override public CharSequence symbol() { return "AAPL"; }
@@ -238,8 +238,8 @@ class Fix44MarketDataStockDecoderConformanceTest {
     }
 
     private static SnapshotEvent snapshot(final long rptSeq, final long lastTradeId) {
-        final long[][] bids = {{99_5000L, 10}, {99_0000L, 5}};
-        final long[][] asks = {{100_5000L, 8}};
+        final long[][] bids = {{99_500_000_000L, 10}, {99_000_000_000L, 5}};
+        final long[][] asks = {{100_500_000_000L, 8}};
         return new SnapshotEvent() {
             @Override public int instrumentId() { return 1; }
             @Override public CharSequence symbol() { return "AAPL"; }
@@ -259,7 +259,7 @@ class Fix44MarketDataStockDecoderConformanceTest {
             @Override public OptionalInt haltStatus() { return OptionalInt.of(2); }
             @Override public @Nullable Object pluginLocalState() { return null; }
             @Override public long lastTradeId() { return lastTradeId; }
-            @Override public long lastTradePrice() { return 100_0000L; }
+            @Override public long lastTradePrice() { return 100_000_000_000L; }
             @Override public long lastTradeQuantity() { return 7L; }
         };
     }
@@ -270,7 +270,7 @@ class Fix44MarketDataStockDecoderConformanceTest {
             @Override public CharSequence symbol() { return "AAPL"; }
             @Override public long rptSeq() { return tradeId; }
             @Override public FillEvent fill() { throw new UnsupportedOperationException("primitives only"); }
-            @Override public long price() { return 100_5000L; }
+            @Override public long price() { return 100_500_000_000L; }
             @Override public long quantity() { return 10L; }
             @Override public long sendingTimeNanos() { return 0L; }
             @Override public @Nullable Object pluginLocalState() { return null; }

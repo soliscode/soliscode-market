@@ -797,8 +797,8 @@ class PersistenceRestartSystemTest {
         String[][] instruments = {{"AAPL", "2", "EOD_BATCH"}, {"MSFT", "1", "CONTINUOUS"}};
         for (int i = 0; i < instruments.length; i++) {
             String p = "--market.instruments[" + i + "].";
-            args.addAll(List.of(p + "id=" + (i + 1), p + "symbol=" + instruments[i][0], p + "tick-size=10000",
-                    p + "min-price=1", p + "max-price=10000000", p + "min-qty=1", p + "max-qty=10000000",
+            args.addAll(List.of(p + "id=" + (i + 1), p + "symbol=" + instruments[i][0], p + "tick=1",
+                    p + "lowest-price=0.0001", p + "highest-price=1000", p + "min-qty=1", p + "max-qty=10000000",
                     p + "lot-size=1", p + "shard=0", p + "eod.settlement-lag-days=" + instruments[i][1],
                     p + "eod.settlement-mode=" + instruments[i][2]));
         }
@@ -861,8 +861,8 @@ class PersistenceRestartSystemTest {
         String[][] instruments = {{"AAPL", "2", "EOD_BATCH"}, {"MSFT", "1", "CONTINUOUS"}};
         for (int i = 0; i < instruments.length; i++) {
             String p = "--market.instruments[" + i + "].";
-            settings.addAll(List.of(p + "id=" + (i + 1), p + "symbol=" + instruments[i][0], p + "tick-size=10000",
-                    p + "min-price=1", p + "max-price=10000000", p + "min-qty=1", p + "max-qty=10000000",
+            settings.addAll(List.of(p + "id=" + (i + 1), p + "symbol=" + instruments[i][0], p + "tick=1",
+                    p + "lowest-price=0.0001", p + "highest-price=1000", p + "min-qty=1", p + "max-qty=10000000",
                     p + "lot-size=1", p + "shard=0", p + "eod.settlement-lag-days=" + instruments[i][1],
                     p + "eod.settlement-mode=" + instruments[i][2]));
         }

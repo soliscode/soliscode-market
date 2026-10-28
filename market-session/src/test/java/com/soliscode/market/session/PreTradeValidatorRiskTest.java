@@ -10,8 +10,10 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.api.Instrument;
+import com.soliscode.market.api.Notional;
 import com.soliscode.market.api.OrderContext;
 import com.soliscode.market.api.OrderType;
+import com.soliscode.market.api.PriceScale;
 import com.soliscode.market.api.Principal;
 import com.soliscode.market.api.Side;
 import com.soliscode.market.api.TradingMode;
@@ -29,6 +31,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 @Tag("unit")
 class PreTradeValidatorRiskTest {
 
+    /// A price of 1.00: an order of N costs N × 10,000 in notional units (currency × 10,000).
+    private static final long ONE = PriceScale.UNIT;
     private static final long ORDER_ID = (1L << 48) | 1L;
     private static final int FIRM = 10;
 
@@ -111,8 +115,8 @@ class PreTradeValidatorRiskTest {
         RiskConfig config = new RiskConfig(-1, -1, -1, -1, -1, -1, -1, 1_000_000L);
         PreTradeValidator validator = makeValidator(config);
 
-        // price=10000, qty=200 => notional = 2,000,000 > 1,000,000
-        String result = validate(validator, buyOrder(10_000L, 200L), 0);
+        // price=1.00, qty=200 => notional = 2,000,000 > 1,000,000
+        String result = validate(validator, buyOrder(ONE, 200L), 0);
         assertThat(result).contains("Order notional exceeds maximum");
     }
 
@@ -121,8 +125,8 @@ class PreTradeValidatorRiskTest {
         RiskConfig config = new RiskConfig(-1, -1, -1, -1, -1, -1, -1, 1_000_000L);
         PreTradeValidator validator = makeValidator(config);
 
-        // price=10000, qty=50 => notional = 500,000 <= 1,000,000
-        String result = validate(validator, buyOrder(10_000L, 50L), 0);
+        // price=1.00, qty=50 => notional = 500,000 <= 1,000,000
+        String result = validate(validator, buyOrder(ONE, 50L), 0);
         assertThat(result).isNull();
     }
 
@@ -132,7 +136,7 @@ class PreTradeValidatorRiskTest {
         PreTradeValidator validator = makeValidator(config);
 
         // Very large order should pass when limit is -1
-        String result = validate(validator, buyOrder(100_000L, 100_000L), 0);
+        String result = validate(validator, buyOrder(10L * ONE, 100_000L), 0);
         assertThat(result).isNull();
     }
 
@@ -147,8 +151,8 @@ class PreTradeValidatorRiskTest {
         openOrderTracker.tryAddOrder(1, 1L, 400_000L);
         PreTradeValidator validator = makeValidatorWithTracker(config, openOrderTracker);
 
-        // New order notional = 10_000 * 20 = 200_000; projected = 400_000 + 200_000 = 600,000 > 500,000
-        String result = validate(validator, buyOrder(10_000L, 20L), 0);
+        // New order notional = 1.00 * 20 (x 10,000) = 200_000; projected = 400_000 + 200_000 = 600,000 > 500,000
+        String result = validate(validator, buyOrder(ONE, 20L), 0);
         assertThat(result).contains("Open exposure limit exceeded");
     }
 
@@ -159,8 +163,8 @@ class PreTradeValidatorRiskTest {
         openOrderTracker.tryAddOrder(1, 1L, 200_000L);
         PreTradeValidator validator = makeValidatorWithTracker(config, openOrderTracker);
 
-        // New order notional = 10_000 * 20 = 200_000; projected = 200_000 + 200_000 = 400,000 <= 500,000
-        String result = validate(validator, buyOrder(10_000L, 20L), 0);
+        // New order notional = 1.00 * 20 (x 10,000) = 200_000; projected = 200_000 + 200_000 = 400,000 <= 500,000
+        String result = validate(validator, buyOrder(ONE, 20L), 0);
         assertThat(result).isNull();
     }
 
@@ -174,8 +178,8 @@ class PreTradeValidatorRiskTest {
         firmOpenOrderTracker.tryAddOrder(10, 77L, 900_000L);
         PreTradeValidator validator = makeValidatorWithFirmTracker(config, firmOpenOrderTracker);
 
-        // New order notional = 10_000 * 20 = 200,000 would breach 1M limit
-        String result = validate(validator, buyOrderWithFirm(10_000L, 20L, 10), 10);
+        // New order notional = 1.00 * 20 (x 10,000) = 200,000 would breach 1M limit
+        String result = validate(validator, buyOrderWithFirm(ONE, 20L, 10), 10);
         assertThat(result).contains("Firm open exposure limit exceeded");
     }
 
@@ -186,8 +190,8 @@ class PreTradeValidatorRiskTest {
         firmOpenOrderTracker.tryAddOrder(10, 77L, 500_000L);
         PreTradeValidator validator = makeValidatorWithFirmTracker(config, firmOpenOrderTracker);
 
-        // New order notional = 10_000 * 20 = 200,000; total = 700,000 <= 1M
-        String result = validate(validator, buyOrderWithFirm(10_000L, 20L, 10), 10);
+        // New order notional = 1.00 * 20 (x 10,000) = 200,000; total = 700,000 <= 1M
+        String result = validate(validator, buyOrderWithFirm(ONE, 20L, 10), 10);
         assertThat(result).isNull();
     }
 
@@ -215,15 +219,16 @@ class PreTradeValidatorRiskTest {
         PreTradeValidator validator = exposureValidator(100_000_000L, 100_000_000L,
                 new RiskConfig(-1, -1, -1, -1, -1, 100_000_000L, 100_000_000L, -1));
 
-        assertThat(validate(validator, buyOrderWithFirm(10_000L, 20L, FIRM), FIRM)).isNull();
+        assertThat(validate(validator, buyOrderWithFirm(ONE, 20L, FIRM), FIRM)).isNull();
         assertExposure(200_000L);
 
         // Before T-0221 each of these left the previous notional counted as well.
         for (int i = 1; i <= 5; i++) {
-            long price = 10_000L + i * 100L;
+            long cents = 100L + i;
+            long price = cents * ONE / 100L;
             long qty = 20L + i;
             assertThat(replace(validator, price, qty)).as("replace %d", i).isNull();
-            assertExposure(price * qty);
+            assertExposure(cents * qty * Notional.CURRENCY_SCALE / 100L);
         }
         assertThat(openOrderTracker.ordersTracked()).isEqualTo(1);
 
@@ -236,20 +241,20 @@ class PreTradeValidatorRiskTest {
     void replace_isCheckedAgainstTheLimitOnTheDifference() {
         PreTradeValidator validator = exposureValidator(500_000L, 500_000L,
                 new RiskConfig(-1, -1, -1, -1, -1, 500_000L, 500_000L, -1));
-        assertThat(validate(validator, buyOrderWithFirm(10_000L, 40L, FIRM), FIRM)).isNull();
+        assertThat(validate(validator, buyOrderWithFirm(ONE, 40L, FIRM), FIRM)).isNull();
         assertExposure(400_000L);
 
         // 400,000 -> 450,000 adds 50,000: within the limit. (Counted as a second order it
         // would have been 850,000 and rejected.)
-        assertThat(replace(validator, 10_000L, 45L)).isNull();
+        assertThat(replace(validator, ONE, 45L)).isNull();
         assertExposure(450_000L);
 
         // 450,000 -> 600,000 would breach it: rejected, and nothing changes.
-        assertThat(replace(validator, 10_000L, 60L)).isEqualTo("Open exposure limit exceeded");
+        assertThat(replace(validator, ONE, 60L)).isEqualTo("Open exposure limit exceeded");
         assertExposure(450_000L);
 
         // A reduction is always accepted.
-        assertThat(replace(validator, 10_000L, 10L)).isNull();
+        assertThat(replace(validator, ONE, 10L)).isNull();
         assertExposure(100_000L);
     }
 
@@ -257,9 +262,9 @@ class PreTradeValidatorRiskTest {
     void replace_rejectedOnTheFirmLimit_leavesTheSessionExposureAsItWas() {
         PreTradeValidator validator = exposureValidator(10_000_000L, 500_000L,
                 new RiskConfig(-1, -1, -1, -1, -1, 10_000_000L, 500_000L, -1));
-        assertThat(validate(validator, buyOrderWithFirm(10_000L, 40L, FIRM), FIRM)).isNull();
+        assertThat(validate(validator, buyOrderWithFirm(ONE, 40L, FIRM), FIRM)).isNull();
 
-        assertThat(replace(validator, 10_000L, 60L)).isEqualTo("Firm open exposure limit exceeded");
+        assertThat(replace(validator, ONE, 60L)).isEqualTo("Firm open exposure limit exceeded");
 
         assertExposure(400_000L);
         assertThat(validator.lastSessionExposureChanged()).isFalse();
@@ -274,9 +279,9 @@ class PreTradeValidatorRiskTest {
                 new RiskConfig(-1, -1, -1, -1, -1, 100_000_000L, 100_000_000L, -1));
         RestingOrderCounts counts = new RestingOrderCounts(1, 0, 0);
         validator.setRestingOrderCounts(counts);
-        assertThat(validate(validator, buyOrderWithFirm(10_000L, 20L, FIRM), FIRM)).isNull();
+        assertThat(validate(validator, buyOrderWithFirm(ONE, 20L, FIRM), FIRM)).isNull();
 
-        assertThat(replace(validator, 10_100L, 20L)).isNull();
+        assertThat(replace(validator, PriceScale.parse("1.01"), 20L)).isNull();
         assertThat(counts.countOfSession(1)).isEqualTo(1);
     }
 
@@ -290,7 +295,7 @@ class PreTradeValidatorRiskTest {
         counts.tryAdd(77L, 1, FIRM);
         validator.setRestingOrderCounts(counts);
 
-        assertThat(validate(validator, buyOrderWithFirm(10_000L, 20L, FIRM), FIRM))
+        assertThat(validate(validator, buyOrderWithFirm(ONE, 20L, FIRM), FIRM))
                 .isEqualTo("Maximum resting order count exceeded: session");
 
         assertExposure(0L);
@@ -302,10 +307,10 @@ class PreTradeValidatorRiskTest {
         // Daily quantity limit 50: the order (20) passes, a replace to 60 does not.
         PreTradeValidator validator = exposureValidator(100_000_000L, 100_000_000L,
                 new RiskConfig(-1, -1, -1, 50L, -1, 100_000_000L, 100_000_000L, -1));
-        assertThat(validate(validator, buyOrderWithFirm(10_000L, 20L, FIRM), FIRM)).isNull();
+        assertThat(validate(validator, buyOrderWithFirm(ONE, 20L, FIRM), FIRM)).isNull();
         assertExposure(200_000L);
 
-        assertThat(replace(validator, 10_000L, 60L)).isEqualTo("Daily volume limit exceeded");
+        assertThat(replace(validator, ONE, 60L)).isEqualTo("Daily volume limit exceeded");
 
         assertExposure(200_000L);
         assertThat(openOrderTracker.notionalOf(ORDER_ID)).isEqualTo(200_000L);
@@ -317,7 +322,7 @@ class PreTradeValidatorRiskTest {
         PreTradeValidator validator = exposureValidator(100_000_000L, 100_000_000L,
                 new RiskConfig(-1, -1, -1, 50L, -1, 100_000_000L, 100_000_000L, -1));
 
-        assertThat(validate(validator, buyOrderWithFirm(10_000L, 60L, FIRM), FIRM))
+        assertThat(validate(validator, buyOrderWithFirm(ONE, 60L, FIRM), FIRM))
                 .isEqualTo("Daily volume limit exceeded");
 
         assertExposure(0L);
@@ -330,7 +335,7 @@ class PreTradeValidatorRiskTest {
         PreTradeValidator validator = makeValidator(config);
 
         // firmId=0 => skip firm exposure check
-        String result = validate(validator, buyOrder(10_000L, 200L), 0);
+        String result = validate(validator, buyOrder(ONE, 200L), 0);
         assertThat(result).isNull();
     }
 
@@ -344,7 +349,7 @@ class PreTradeValidatorRiskTest {
         positionStore.onFill(1, 1, 0, 90L);
 
         // Buy 20 => projected net long = 110 > 100
-        String result = validate(validator, buyOrder(10_000L, 20L), 0);
+        String result = validate(validator, buyOrder(ONE, 20L), 0);
         assertThat(result).contains("Position limit exceeded");
     }
 
@@ -356,7 +361,7 @@ class PreTradeValidatorRiskTest {
         positionStore.onFill(1, 1, 0, 50L);
 
         // Buy 20 => projected net long = 70 <= 100
-        String result = validate(validator, buyOrder(10_000L, 20L), 0);
+        String result = validate(validator, buyOrder(ONE, 20L), 0);
         assertThat(result).isNull();
     }
 
@@ -368,7 +373,7 @@ class PreTradeValidatorRiskTest {
         positionStore.onFill(1, 1, 1, 90L);
 
         // Sell 20 => projected net short = 110 > 100
-        String result = validate(validator, sellOrder(10_000L, 20L), 0);
+        String result = validate(validator, sellOrder(ONE, 20L), 0);
         assertThat(result).contains("Position limit exceeded");
     }
 
@@ -378,7 +383,7 @@ class PreTradeValidatorRiskTest {
         PreTradeValidator validator = makeValidator(config);
         positionStore.onFill(1, 1, 0, 999_999L);
 
-        String result = validate(validator, buyOrder(10_000L, 999_999L), 0);
+        String result = validate(validator, buyOrder(ONE, 999_999L), 0);
         assertThat(result).isNull();
     }
 
@@ -391,7 +396,7 @@ class PreTradeValidatorRiskTest {
         dailyVolumeStore.onFill(1, 1, 90L, 0L);
 
         // Buy 20 => projected daily qty = 90 + 20 = 110 > 100
-        String result = validate(validator, buyOrder(10_000L, 20L), 0);
+        String result = validate(validator, buyOrder(ONE, 20L), 0);
         assertThat(result).contains("Daily volume limit exceeded");
     }
 
@@ -401,8 +406,8 @@ class PreTradeValidatorRiskTest {
         PreTradeValidator validator = makeValidator(config);
         dailyVolumeStore.onFill(1, 1, 0L, 900_000L);
 
-        // Buy: price=10_000, qty=20 => notional=200_000; projected = 900_000 + 200_000 > 1M
-        String result = validate(validator, buyOrder(10_000L, 20L), 0);
+        // Buy: price=1.00, qty=20 => notional=200_000; projected = 900_000 + 200_000 > 1M
+        String result = validate(validator, buyOrder(ONE, 20L), 0);
         assertThat(result).contains("Daily volume limit exceeded");
     }
 
@@ -413,7 +418,7 @@ class PreTradeValidatorRiskTest {
         dailyVolumeStore.onFill(1, 1, 50L, 250_000L);
 
         // Buy: qty=20, notional=10_000*20=200_000; projected qty=70<=100, notional=450_000<=1M
-        String result = validate(validator, buyOrder(10_000L, 20L), 0);
+        String result = validate(validator, buyOrder(ONE, 20L), 0);
         assertThat(result).isNull();
     }
 
@@ -423,7 +428,7 @@ class PreTradeValidatorRiskTest {
         PreTradeValidator validator = makeValidator(config);
         dailyVolumeStore.onFill(1, 1, 999_999L, 999_999_999L);
 
-        String result = validate(validator, buyOrder(10_000L, 20L), 0);
+        String result = validate(validator, buyOrder(ONE, 20L), 0);
         assertThat(result).isNull();
     }
 
@@ -435,7 +440,7 @@ class PreTradeValidatorRiskTest {
         PreTradeValidator validator = makeValidatorNullStores(config);
 
         // Even with tight position limits, null store means check is skipped
-        String result = validate(validator, buyOrder(10_000L, 999L), 0);
+        String result = validate(validator, buyOrder(ONE, 999L), 0);
         assertThat(result).isNull();
     }
 
@@ -444,7 +449,7 @@ class PreTradeValidatorRiskTest {
         RiskConfig config = new RiskConfig(-1, -1, -1, 1L, 1L, -1, -1, -1);
         PreTradeValidator validator = makeValidatorNullStores(config);
 
-        String result = validate(validator, buyOrder(10_000L, 999L), 0);
+        String result = validate(validator, buyOrder(ONE, 999L), 0);
         assertThat(result).isNull();
     }
 
@@ -453,7 +458,7 @@ class PreTradeValidatorRiskTest {
         RiskConfig config = new RiskConfig(-1, -1, -1, -1, -1, 1L, -1, -1);
         PreTradeValidator validator = makeValidatorNullStores(config);
 
-        String result = validate(validator, buyOrder(10_000L, 999L), 0);
+        String result = validate(validator, buyOrder(ONE, 999L), 0);
         assertThat(result).isNull();
     }
 
@@ -479,7 +484,7 @@ class PreTradeValidatorRiskTest {
                         new FirmTokenBucketRegistry(), false, null, null, null),
                 Long.MAX_VALUE, Long.MAX_VALUE, Integer.MAX_VALUE);
 
-        String result = validate(validator, buyOrder(10_000L, 999L), 0);
+        String result = validate(validator, buyOrder(ONE, 999L), 0);
         assertThat(result).isNull();
     }
 

@@ -424,8 +424,8 @@ class MarketDataLayerSystemTest {
         String aapl = "      shard: 0\n";
         int at = overlay.indexOf(aapl);
         overlay = overlay.substring(0, at + aapl.length())
-            + "    - { id: 2, symbol: MSFT, tick-size: 1, min-price: 1, max-price: 1000000, min-qty: 1, "
-            + "max-qty: 1000000, lot-size: 1, shard: 1 }\n"
+            + "    - { id: 2, symbol: MSFT, tick: \"0.0001\", lowest-price: \"0.0001\", highest-price: \"100\", "
+            + "min-qty: 1, max-qty: 1000000, lot-size: 1, shard: 1 }\n"
             + overlay.substring(at + aapl.length());
         String sessions = "      sessions:\n";
         int firm = overlay.indexOf(sessions);

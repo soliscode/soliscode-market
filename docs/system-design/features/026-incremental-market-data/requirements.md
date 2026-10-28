@@ -30,7 +30,7 @@ The matching layer emits a `BookDelta` event whenever a book-changing operation 
 - **Sequence number** — a per-instrument monotonic counter shared with `BookChanged`; the same counter increments for every `BookChanged` or `BookDelta` event emitted for the instrument. The counter starts at 1 when the matching process starts and does not reset within a session.
 - **One or more level entries**, each containing:
   - **Side** — Buy or Sell.
-  - **Price** — the affected price level (fixed-point × 10,000).
+  - **Price** — the affected price level (fixed-point × 10⁹).
   - **New aggregate quantity** — the total quantity resting at this price level after the operation; zero means the level has been deleted entirely.
   - **Update action** — ADD (new level appearing), MODIFY (existing level quantity changed), or DELETE (level fully removed, quantity zero).
   - **Order count** (optional) — the number of resting orders at the level after the operation; present only when the `ORDER_COUNT` field group is enabled.

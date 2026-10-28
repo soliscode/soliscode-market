@@ -1,6 +1,7 @@
 package com.soliscode.market.audit;
 
 import java.io.PrintWriter;
+import java.math.BigDecimal;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -26,7 +27,7 @@ class JdbcTradeRecordWriterTest {
     private static final String CREATE_TABLE =
         "CREATE TABLE IF NOT EXISTS market_trade_records (" +
         "  order_id BIGINT, instrument_id INT, side INT," +
-        "  fill_price BIGINT, fill_qty BIGINT, cum_qty BIGINT, leaves_qty BIGINT, timestamp_nanos BIGINT," +
+        "  fill_price DECIMAL(19,9), fill_qty BIGINT, cum_qty BIGINT, leaves_qty BIGINT, timestamp_nanos BIGINT," +
         "  shard_id INT DEFAULT 0, seq_no BIGINT DEFAULT 0," +
         "  CONSTRAINT uq_shard_seq UNIQUE (shard_id, seq_no)" +
         ")";
@@ -48,7 +49,7 @@ class JdbcTradeRecordWriterTest {
     }
 
     private TradeRecord sampleRecord() {
-        return new TradeRecord(101L, 42, 0, 10000L, 100L, 100L, 0L, 123456789L);
+        return new TradeRecord(101L, 42, 0, 99_515_625_000L, 100L, 100L, 0L, 123456789L);
     }
 
     private int rowCount() throws SQLException {
@@ -73,7 +74,7 @@ class JdbcTradeRecordWriterTest {
             assertThat(rs.getLong("order_id")).isEqualTo(101L);
             assertThat(rs.getInt("instrument_id")).isEqualTo(42);
             assertThat(rs.getInt("side")).isEqualTo(0);
-            assertThat(rs.getLong("fill_price")).isEqualTo(10000L);
+            assertThat(rs.getBigDecimal("fill_price")).isEqualByComparingTo(new BigDecimal("99.515625"));
             assertThat(rs.getLong("fill_qty")).isEqualTo(100L);
             assertThat(rs.getLong("cum_qty")).isEqualTo(100L);
             assertThat(rs.getLong("leaves_qty")).isEqualTo(0L);

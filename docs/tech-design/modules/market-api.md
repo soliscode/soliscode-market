@@ -514,6 +514,16 @@ public interface AuctionStrategy {
             SortedLongKeyMap<java.util.ArrayDeque<?>> bids,
             SortedLongKeyMap<java.util.ArrayDeque<?>> asks,
             long referencePrice);
+
+    /** T-0290 (ADR 046): as above, knowing the instrument's tick (1 or more) so that a
+     *  derived price (the midpoint) is on it. The default ignores the tick. */
+    default AuctionResult uncross(
+            SortedLongKeyMap<java.util.ArrayDeque<?>> bids,
+            SortedLongKeyMap<java.util.ArrayDeque<?>> asks,
+            long referencePrice,
+            long tick) {
+        return uncross(bids, asks, referencePrice);
+    }
 }
 ```
 
@@ -1119,10 +1129,10 @@ public interface MatchingCommand {
      */
     int firmId();
 
-    /** Limit price; fixed-point x 10,000; 0 for market orders. */
+    /** Limit price; fixed-point × 10⁹; 0 for market orders. */
     long price();
 
-    /** Stop trigger price; fixed-point x 10,000; 0 if not applicable. */
+    /** Stop trigger price; fixed-point × 10⁹; 0 if not applicable. */
     long stopPrice();
 
     /** Order quantity in shares/contracts. */
@@ -1148,8 +1158,8 @@ public interface MatchingCommand {
 | orderType | uint8 | 1 | NewOrder | |
 | accountId | int32 | 4 | NewOrder | For SMP detection; 0 = no account |
 | firmId | int32 | 4 | NewOrder | For firm-level SMP; 0 = not configured |
-| price | int64 | 8 | NewOrder, CancelReplace | Fixed-point x 10,000 |
-| stopPrice | int64 | 8 | NewOrder (Stop/StopLimit) | Fixed-point x 10,000 |
+| price | int64 | 8 | NewOrder, CancelReplace | Fixed-point × 10⁹ |
+| stopPrice | int64 | 8 | NewOrder (Stop/StopLimit) | Fixed-point × 10⁹ |
 | quantity | int64 | 8 | NewOrder, CancelReplace | |
 | displayQuantity | int64 | 8 | NewOrder (iceberg) | 0 = non-iceberg |
 | minQuantity | int64 | 8 | NewOrder | 0 = not specified |
@@ -1182,7 +1192,7 @@ public interface MatchingEvent {
     /** 0=New, 1=PartialFill, 2=Fill, 3=Cancelled, 4=Rejected, 5=Replace, 6=Expired */
     int execType();
 
-    /** Fixed-point x 10,000; 0 if no fill this event. */
+    /** Fixed-point × 10⁹; 0 if no fill this event. */
     long fillPrice();
 
     /** Quantity of this fill; 0 if no fill. */
@@ -1275,10 +1285,10 @@ public interface PriceReference {
 
     int instrumentId();
 
-    /** Fixed-point x 10,000; 0 if no bid liquidity. */
+    /** Fixed-point × 10⁹; 0 if no bid liquidity. */
     long bestBidPrice();
 
-    /** Fixed-point x 10,000; 0 if no ask liquidity. */
+    /** Fixed-point × 10⁹; 0 if no ask liquidity. */
     long bestAskPrice();
 }
 ```
@@ -1321,7 +1331,7 @@ public interface FillEvent {
     int instrumentId();
 
     /**
-     * Execution price; fixed-point x 10,000.
+     * Execution price; fixed-point × 10⁹.
      *
      * <p>Used to update {@code DepthCacheEntry.lastPx} for the LAST_TRADE field group
      * and cumulative notional for the SESSION_STATS field group.</p>
@@ -1396,10 +1406,10 @@ public interface RfqCommand {
     /** Integer instrument identity; 0 for timer commands. */
     int instrumentId();
 
-    /** Dealer's bid price; fixed-point x 10,000; 0 if not applicable. */
+    /** Dealer's bid price; fixed-point × 10⁹; 0 if not applicable. */
     long bidPrice();
 
-    /** Dealer's ask price; fixed-point x 10,000; 0 if not applicable. */
+    /** Dealer's ask price; fixed-point × 10⁹; 0 if not applicable. */
     long askPrice();
 
     /** Bid quantity; 0 if not applicable. */
@@ -1429,8 +1439,8 @@ public interface RfqCommand {
 | quoteId | int64 | 8 | 16 | 0 if not applicable |
 | instrumentId | int32 | 4 | 24 | 0 for timer commands |
 | *(padding)* | — | 4 | 28 | Alignment |
-| bidPrice | int64 | 8 | 32 | Fixed-point × 10,000; 0 if not applicable |
-| askPrice | int64 | 8 | 40 | Fixed-point × 10,000; 0 if not applicable |
+| bidPrice | int64 | 8 | 32 | Fixed-point × 10⁹; 0 if not applicable |
+| askPrice | int64 | 8 | 40 | Fixed-point × 10⁹; 0 if not applicable |
 | bidQuantity | int64 | 8 | 48 | 0 if not applicable |
 | askQuantity | int64 | 8 | 56 | 0 if not applicable |
 | quantity | int64 | 8 | 64 | Requested, quoted, or execution quantity |
@@ -1474,7 +1484,7 @@ public interface RfqEvent {
     /** 0=Buy, 1=Sell; 0 if not applicable. */
     int side();
 
-    /** Fixed-point x 10,000; set for QuotePresented and TradeExecuted. */
+    /** Fixed-point × 10⁹; set for QuotePresented and TradeExecuted. */
     long price();
 
     /** Set for QuoteRequestBroadcast, QuotePresented, TradeExecuted. */
@@ -1501,10 +1511,10 @@ public interface Quote {
 
     int dealerSessionId();
 
-    /** Fixed-point x 10,000; 0 if one-sided ask quote. */
+    /** Fixed-point × 10⁹; 0 if one-sided ask quote. */
     long bidPrice();
 
-    /** Fixed-point x 10,000; 0 if one-sided bid quote. */
+    /** Fixed-point × 10⁹; 0 if one-sided bid quote. */
     long askPrice();
 
     long quantity();
@@ -1537,7 +1547,7 @@ public interface AuctionResult {
 
     /**
      * The single uniform execution price for this auction.
-     * Fixed-point × 10,000. Returns 0 when {@link #hasCrossing()} is false.
+     * Fixed-point × 10⁹. Returns 0 when {@link #hasCrossing()} is false.
      */
     long auctionPrice();
 
@@ -1606,7 +1616,8 @@ public class OrderContext {
     private int timeInForce;         // FIX TimeInForce value
     private boolean pendingReplace;
     private long cumQty;
-    private long cumNotional;        // For AvgPx computation
+    private long cumNotionalHi;      // For AvgPx computation: a 128-bit sum (WideSum, ADR 046)
+    private long cumNotionalLo;
     private long leavesQty;
 
     // Accessors and mutators omitted for brevity.
@@ -1799,6 +1810,19 @@ public interface LongObjConsumer<V> {
 ```
 
 ---
+
+### 6.2 PriceScale and WideSum (ADR 046, T-0290)
+
+`PriceScale` is the venue's one price scale: every price is an `int64` count of 10⁻⁹ (`DECIMALS = 9`, `UNIT = 1_000_000_000L`), so 1/256 is 3,906,250 and every binary tick down to 1/512 is exact. No other class defines a scale; `OeDecimals.PRICE_DECIMALS` and `Notional` read it.
+
+| Method | Purpose |
+|--------|---------|
+| `format(long)` / `appendTo(StringBuilder, long)` | The price as a decimal without trailing zeros (`99.515625`, `100`), as it appears on FIX, in settings, admin REST and the venue's records; `appendTo` does not allocate |
+| `mantissa(long)`, `exponent(long)` | The digits and decimals for an allocation-free FIX encoder |
+| `parse(String)`, `parseNullable(String)` | A decimal to a price, exactly; refuses more than 9 decimals or a value too large |
+| `toBigDecimal(long)` | Exact `BigDecimal`, for a JDBC `DECIMAL(19, 9)` column |
+
+`WideSum` is allocation-free arithmetic on a signed 128-bit value held as two `long`s: an order's cumulative `quantity × price`, which outgrows a `long` at 10⁹ once the quantity passes about 9 × 10⁷ at a price of 100. `divideRoundHalfUp` gives AvgPx, the quotient rounded half up to the price scale.
 
 ## 7. Type Relationships and Module Consumption
 

@@ -150,7 +150,7 @@ Configuration is provided via a `@TestPropertySource` YAML snippet or a `MarketP
 
 **Scope:** Session layer → EmbeddedSequencer → MatchingLayer → Session layer (Topology A end-to-end)
 **Topology:** A
-**Setup:** Single instrument (AAPL, tickSize=1), one FIX session (CLIENT1), `MarketStateManager` OPEN
+**Setup:** Single instrument (AAPL, `tick: "0.0001"`), one FIX session (CLIENT1), `MarketStateManager` OPEN
 
 | Method | Scenario | End-to-End Flow |
 |--------|----------|----------------|
@@ -159,7 +159,7 @@ Configuration is provided via a `@TestPropertySource` YAML snippet or a `MarketP
 | `should_assignOrderId_with_sessionIdInUpperBits` | Order ID encoding | Captures `OrderID` (tag 37) from exec report; verifies upper 16 bits equal the assigned `sessionId` |
 | `should_storeOrderContext_when_newOrderAccepted` | `OrderContextStore` populated | After exec type New, `OrderContextStore` contains entry for the returned `OrderID`; `ClOrdID` secondary index resolves correctly |
 | `should_rejectOrder_when_symbolUnknown` | Unknown instrument | `FIXTranslator` cannot resolve symbol; `PreTradeValidator` emits `BusinessMessageReject` before command is enqueued |
-| `should_rejectOrder_when_tickSizeViolation` | Tick size | Price not a multiple of `tickSize`; exec report `ExecType=Rejected`, `OrdRejReason=5` |
+| `should_rejectOrder_when_tickSizeViolation` | Tick size | Price not a multiple of the instrument's `tick`; exec report `ExecType=Rejected`, `OrdRejReason=5` |
 | `should_rejectOrder_when_quantityBelowMinimum` | Min quantity | Configured `minQty` exceeded; rejected before matching layer |
 | `should_rejectOrder_when_marketIsClosed` | Market closed | `MarketStateManager.isClosed()=true`; rejected with `OrdRejReason=2` |
 | `should_reportBidDepthOne_after_restingLimitBuy` | Order book state | `InProcessMatchingDriver.bidDepth(AAPL)` returns 1 after accepted limit buy |
@@ -489,9 +489,9 @@ Configuration is provided via a `@TestPropertySource` YAML snippet or a `MarketP
 | Method | Scenario | End-to-End Flow |
 |--------|----------|----------------|
 | `should_reject_when_killSwitch_active_step0` | Step 0 | Kill switch active → immediate rejection before any other check |
-| `should_reject_when_tickSize_violated` | Tick size | Price not multiple of `tickSize` → `ExecType=Rejected`, `OrdRejReason=5` |
-| `should_reject_when_price_exceeds_maxPrice` | Price bounds | Price > `maxPrice` → rejection |
-| `should_reject_when_price_below_minPrice` | Price bounds low | Price < `minPrice` → rejection |
+| `should_reject_when_tickSize_violated` | Tick size | Price not a multiple of `tick` → `ExecType=Rejected`, `OrdRejReason=5` |
+| `should_reject_when_price_exceeds_maxPrice` | Price bounds | Price > `highest-price` → rejection |
+| `should_reject_when_price_below_minPrice` | Price bounds low | Price < `lowest-price` → rejection |
 | `should_reject_when_priceBand_exceeded_lastTrade` | Price band (LAST_TRADE) | `LastTradePriceCache.clobLastPx` is set; order price deviates more than `widthBps` → rejection |
 | `should_reject_when_priceBand_exceeded_bestOpposite` | Price band (BEST_OPPOSITE) | `BestPriceCache` populated from `PriceReference` events; band check against best opposite side |
 | `should_reject_when_quantity_exceeds_maxQty` | Quantity bounds | Quantity > `maxQty` → rejection |
@@ -668,9 +668,9 @@ market:
   instruments:
     - id: 1
       symbol: AAPL
-      tick-size: 1
-      min-price: 1
-      max-price: 9999990000
+      tick: "0.0001"
+      lowest-price: "0.0001"
+      highest-price: "999999"
       min-qty: 1
       max-qty: 1000000
       lot-size: 1
@@ -711,7 +711,7 @@ market:
   instruments:
     - id: 1
       symbol: AAPL
-      tick-size: 1
+      tick: "0.0001"
       execution-mode: BOTH   # CLOB + RFQ
 ```
 

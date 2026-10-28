@@ -55,9 +55,9 @@ market:
   instruments:
     - id: 1
       symbol: AAPL
-      tick-size: 10000
-      min-price: 1
-      max-price: 10000000
+      tick: "1"
+      lowest-price: "0.0001"
+      highest-price: "1000"
       min-qty: 1
       max-qty: 10000000
       lot-size: 1
@@ -66,207 +66,207 @@ market:
     # relay's market-data acceptor can resolve symbols ported tests subscribe to.
     - id: 2
       symbol: MSFT
-      tick-size: 10000
-      min-price: 1
-      max-price: 10000000
+      tick: "1"
+      lowest-price: "0.0001"
+      highest-price: "1000"
       min-qty: 1
       max-qty: 10000000
       lot-size: 1
       shard: 0
     - id: 3
       symbol: GOOG
-      tick-size: 10000
-      min-price: 1
-      max-price: 10000000
+      tick: "1"
+      lowest-price: "0.0001"
+      highest-price: "1000"
       min-qty: 1
       max-qty: 10000000
       lot-size: 1
       shard: 0
     - id: 4
       symbol: TSLA
-      tick-size: 10000
-      min-price: 1
-      max-price: 10000000
+      tick: "1"
+      lowest-price: "0.0001"
+      highest-price: "1000"
       min-qty: 1
       max-qty: 10000000
       lot-size: 1
       shard: 0
     - id: 5
       symbol: NVDA
-      tick-size: 10000
-      min-price: 1
-      max-price: 10000000
+      tick: "1"
+      lowest-price: "0.0001"
+      highest-price: "1000"
       min-qty: 1
       max-qty: 10000000
       lot-size: 1
       shard: 0
     - id: 6
       symbol: INTC
-      tick-size: 10000
-      min-price: 1
-      max-price: 10000000
+      tick: "1"
+      lowest-price: "0.0001"
+      highest-price: "1000"
       min-qty: 1
       max-qty: 10000000
       lot-size: 1
       shard: 0
     - id: 7
       symbol: AMD
-      tick-size: 10000
-      min-price: 1
-      max-price: 10000000
+      tick: "1"
+      lowest-price: "0.0001"
+      highest-price: "1000"
       min-qty: 1
       max-qty: 10000000
       lot-size: 1
       shard: 0
     - id: 8
       symbol: META
-      tick-size: 10000
-      min-price: 1
-      max-price: 10000000
+      tick: "1"
+      lowest-price: "0.0001"
+      highest-price: "1000"
       min-qty: 1
       max-qty: 10000000
       lot-size: 1
       shard: 0
     - id: 14
       symbol: ORCL
-      tick-size: 10000
-      min-price: 1
-      max-price: 10000000
+      tick: "1"
+      lowest-price: "0.0001"
+      highest-price: "1000"
       min-qty: 1
       max-qty: 10000000
       lot-size: 1
       shard: 0
     - id: 15
       symbol: CRM
-      tick-size: 10000
-      min-price: 1
-      max-price: 10000000
+      tick: "1"
+      lowest-price: "0.0001"
+      highest-price: "1000"
       min-qty: 1
       max-qty: 10000000
       lot-size: 1
       shard: 0
     - id: 16
       symbol: ADBE
-      tick-size: 10000
-      min-price: 1
-      max-price: 10000000
+      tick: "1"
+      lowest-price: "0.0001"
+      highest-price: "1000"
       min-qty: 1
       max-qty: 10000000
       lot-size: 1
       shard: 0
     - id: 17
       symbol: IBM
-      tick-size: 10000
-      min-price: 1
-      max-price: 10000000
+      tick: "1"
+      lowest-price: "0.0001"
+      highest-price: "1000"
       min-qty: 1
       max-qty: 10000000
       lot-size: 1
       shard: 0
     - id: 18
       symbol: CSCO
-      tick-size: 10000
-      min-price: 1
-      max-price: 10000000
+      tick: "1"
+      lowest-price: "0.0001"
+      highest-price: "1000"
       min-qty: 1
       max-qty: 10000000
       lot-size: 1
       shard: 0
     - id: 19
       symbol: DELL
-      tick-size: 10000
-      min-price: 1
-      max-price: 10000000
+      tick: "1"
+      lowest-price: "0.0001"
+      highest-price: "1000"
       min-qty: 1
       max-qty: 10000000
       lot-size: 1
       shard: 0
     - id: 20
       symbol: JPM
-      tick-size: 10000
-      min-price: 1
-      max-price: 10000000
+      tick: "1"
+      lowest-price: "0.0001"
+      highest-price: "1000"
       min-qty: 1
       max-qty: 10000000
       lot-size: 1
       shard: 0
     - id: 21
       symbol: BAC
-      tick-size: 10000
-      min-price: 1
-      max-price: 10000000
+      tick: "1"
+      lowest-price: "0.0001"
+      highest-price: "1000"
       min-qty: 1
       max-qty: 10000000
       lot-size: 1
       shard: 0
     - id: 22
       symbol: WFC
-      tick-size: 10000
-      min-price: 1
-      max-price: 10000000
+      tick: "1"
+      lowest-price: "0.0001"
+      highest-price: "1000"
       min-qty: 1
       max-qty: 10000000
       lot-size: 1
       shard: 0
     - id: 23
       symbol: GS
-      tick-size: 10000
-      min-price: 1
-      max-price: 10000000
+      tick: "1"
+      lowest-price: "0.0001"
+      highest-price: "1000"
       min-qty: 1
       max-qty: 10000000
       lot-size: 1
       shard: 0
     - id: 24
       symbol: DOW
-      tick-size: 10000
-      min-price: 1
-      max-price: 10000000
+      tick: "1"
+      lowest-price: "0.0001"
+      highest-price: "1000"
       min-qty: 1
       max-qty: 10000000
       lot-size: 1
       shard: 0
     - id: 25
       symbol: WMT
-      tick-size: 10000
-      min-price: 1
-      max-price: 10000000
+      tick: "1"
+      lowest-price: "0.0001"
+      highest-price: "1000"
       min-qty: 1
       max-qty: 10000000
       lot-size: 1
       shard: 0
     - id: 26
       symbol: VZ
-      tick-size: 10000
-      min-price: 1
-      max-price: 10000000
+      tick: "1"
+      lowest-price: "0.0001"
+      highest-price: "1000"
       min-qty: 1
       max-qty: 10000000
       lot-size: 1
       shard: 0
     - id: 27
       symbol: AON
-      tick-size: 10000
-      min-price: 1
-      max-price: 10000000
+      tick: "1"
+      lowest-price: "0.0001"
+      highest-price: "1000"
       min-qty: 1
       max-qty: 10000000
       lot-size: 1
       shard: 0
     - id: 28
       symbol: BLK
-      tick-size: 10000
-      min-price: 1
-      max-price: 10000000
+      tick: "1"
+      lowest-price: "0.0001"
+      highest-price: "1000"
       min-qty: 1
       max-qty: 10000000
       lot-size: 1
       shard: 0
     - id: 29
       symbol: VLO
-      tick-size: 10000
-      min-price: 1
-      max-price: 10000000
+      tick: "1"
+      lowest-price: "0.0001"
+      highest-price: "1000"
       min-qty: 1
       max-qty: 10000000
       lot-size: 1

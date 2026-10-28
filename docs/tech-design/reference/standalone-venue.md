@@ -51,7 +51,7 @@ market:
   trading-schedule:
     timezone: America/New_York                         # (5)
   instruments:                                         # (6)
-    - { id: 1, symbol: AAPL, tick-size: 100, min-price: 100000, max-price: 15000000,
+    - { id: 1, symbol: AAPL, tick: "0.01", lowest-price: "10", highest-price: "1500",
         min-qty: 1, max-qty: 1000000, lot-size: 1, shard: 0 }
   firms:                                               # (7)
     - name: "Firm A"
@@ -71,7 +71,7 @@ market:
 3. **Readiness** (below). Optional; without it the venue only logs `VENUE_READY`.
 4. **Risk limits.** The venue refuses to start if `max-net-long-position`, `max-daily-qty` or `max-order-notional` is not positive ("typed key 'risk.max-net-long-position' failed baseline validation"); set them, and the others, high when a scenario does not test them. See Feature 004, "The Limits a Participant Meets".
 5. **Trading hours.** The venue trades only inside its schedule (default: open 09:30 with its opening auction, close 16:00 with its closing auction, post-close until 16:30, in this zone, on the trading days of the venue's calendar), and a venue started outside it comes up closed (T-0242). `market.trading-scheduler.publish-market-open-on-start: true` opens the market-wide gate at start instead of at the first scheduled open. For a venue that trades around the clock, set `market.trading-schedule.mode: CONTINUOUS` (or `schedule-mode: CONTINUOUS` on one instrument). The market is then open and the instruments are `CONTINUOUS` from start whatever the time, with no auction, no close and no end of day unless an operator runs one (`POST /admin/end-of-day`) or (T-0248) the venue has an administrative cut: `market.eod.trigger: ADMIN_CUT` with `market.eod.admin-cut-time: "HH:mm"` runs it at that time on each trading day, in the venue's zone, while trading goes on (Feature 029 Rule EOD-1a), and good-till-date orders expire at their own time (Feature 016 Rule PH-15, T-0256).
-6. **Instruments.** Prices are in the venue's internal unit (×10,000): [instrument-configuration.md](instrument-configuration.md).
+6. **Instruments.** `tick`, `lowest-price` and `highest-price` are decimal strings; the raw-unit `tick-size`, `min-price` and `max-price` are refused (ADR 046): [instrument-configuration.md](instrument-configuration.md).
 7. **Firms and their order-entry sessions.** One firm per participant lets every participant trade with every other whatever the self-match-prevention settings (Feature 001); participants in one firm may be stopped from trading with each other.
 8. **The acceptor's CompID and the market-data sessions.**
 

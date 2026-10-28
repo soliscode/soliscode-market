@@ -47,7 +47,7 @@ final class CrossedBookGuard {
         LOG.info("Instrument {}: book crossed on entering {} from {} (bestBid={} bestAsk={}); uncrossing first",
                 processor.instrumentId, target, from, engine.bids().bestPrice(), engine.asks().bestPrice());
         AuctionResult result = processor.auctionManager().runAuction(
-                engine.bids(), engine.asks(), engine.lastTradePx(), false);
+                engine.bids(), engine.asks(), engine.lastTradePx(), false, processor.pegTickSize);
         if (result.hasCrossing()) {
             processor.applyAuctionFills(result);
             processor.emitPriceReference(result.executionPrice(), InstrumentProcessor.PRICE_REFERENCE_AUCTION_UNCROSS);

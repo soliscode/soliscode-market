@@ -120,7 +120,7 @@
 | Side (matching) | Enum (Buy, Sell) | `side` | `uint8` (0=Buy, 1=Sell) | FIX uses 1=Buy, 2=Sell; SBE uses 0/1 |
 | Side (RFQ) | Enum (Buy, Sell, TwoWay) | `side` | `uint8` (0=Buy, 1=Sell, 2=TwoWay) | Extended for RFQ |
 | ExecType | Enum (New, PartialFill, Fill, Cancelled, Rejected, Replace, Expired) | `execType` | `uint8` (0-6) | FIX 4.4 uses symbolic values (0, F, 4, 5, 8, C); SBE retains FIX 4.2 numeric values for partial vs full fill distinction |
-| Price | 64-bit fixed-point (x 10,000) | `price` | `int64` | Identical representation |
+| Price | 64-bit fixed-point (× 10⁹, ADR 046) | `price` | `int64` | Identical representation |
 | Order identity | Signed 64-bit (upper 16 = sessionId, lower 48 = counter) | `orderId` | `int64` | Identical representation; FIX wire OrderID is decimal string of this value |
 
 ## 4. Feature Traceability

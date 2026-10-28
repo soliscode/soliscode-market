@@ -29,6 +29,7 @@ import com.soliscode.market.api.NewFirmRequest;
 import com.soliscode.market.api.NewGroupRequest;
 import com.soliscode.market.api.NewInstrumentRequest;
 import com.soliscode.market.api.NewSessionRequest;
+import com.soliscode.market.api.PriceScale;
 import com.soliscode.market.api.Principal;
 import com.soliscode.market.api.SessionType;
 import com.soliscode.market.api.SystemConfigService;
@@ -102,8 +103,10 @@ class TopologyBReferenceDataFeedSystemTest {
                 1_000L, 1_000L, 2_000L, 10_000L, 10_000_000L), ADMIN, "t0189").get();
         membership.addSession(new NewSessionRequest("FEEDT1", "FEEDS1", 901, SessionType.ORDER_ENTRY,
                 Set.of(1), false), ADMIN, "t0189").get();
-        instruments.createInstrument(new NewInstrumentRequest(901, "FEED901", 10_000L, 1L, 10_000_000L, 1L, 0L,
-                TradingMode.ORDER, 1L, 10_000_000L, false, null, 0, 0L, null), ADMIN, "t0189").get();
+        // Tick 1, prices 0.0001 to 1000, at the venue's price scale (ADR 046).
+        instruments.createInstrument(new NewInstrumentRequest(901, "FEED901", PriceScale.UNIT,
+                PriceScale.UNIT / 10_000L, 1_000L * PriceScale.UNIT, 1L, 0L, TradingMode.ORDER,
+                1L, 10_000_000L, false, null, 0, 0L, null), ADMIN, "t0189").get();
         groups.createGroup(new NewGroupRequest("feed-g1", "Feed G1", null, null, null, null, null, null, null,
                 null), ADMIN, "t0189").get();
         config.set(liveKey, config.get(liveKey), ADMIN, "t0189").get();

@@ -364,7 +364,7 @@ On reconnect, the client must re-subscribe with a new `MarketDataRequest`. On th
 | 83 | RptSeq | Per-instrument monotonic sequence number from the `BookChanged` buffer (starts at 1, increments on every published event). Subscribers use this field to detect gaps: a discontinuity in `RptSeq` values for the same symbol indicates that one or more `BookChanged` events were dropped during pool exhaustion. A full snapshot on reconnect implicitly resets the subscriber's baseline. |
 | 268 | NoMDEntries | Total entry count (depth entries + optional trade entry) |
 | 269 | MDEntryType | 0 = Bid, 1 = Offer |
-| 270 | MDEntryPx | Price (fixed-point / 10,000 -> decimal string) |
+| 270 | MDEntryPx | Price (fixed-point ÷ 10⁹ → decimal string at full precision, trailing zeros dropped) |
 | 271 | MDEntrySize | Aggregate quantity at this level |
 
 Bid levels are published first (descending price), then ask levels (ascending price). If `bidCount = 0` or `askCount = 0` for a given instrument, those sides are omitted from `NoMDEntries`.

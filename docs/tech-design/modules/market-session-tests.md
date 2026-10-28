@@ -903,15 +903,15 @@ market:
   instruments:
     - id: 1
       symbol: AAPL
-      tick-size: 1
-      min-price: 1
-      max-price: 9999990000
+      tick: "0.0001"
+      lowest-price: "0.0001"
+      highest-price: "999999"
       min-qty: 1
       max-qty: 1000000
       lot-size: 1
     - id: 2
       symbol: MSFT
-      tick-size: 100      # tick size 0.01 * 10000 = 100 fixed-point
+      tick: "0.01"      # 0.01 = 10_000_000 at the venue scale (× 10⁹)
   sessions:
     - sender-comp-id: MARKET
       target-comp-id: TEST_CLIENT

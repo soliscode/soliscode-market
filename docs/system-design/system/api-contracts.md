@@ -15,7 +15,7 @@ The system uses three wire format strategies depending on the transport layer an
 - **FIX 4.4 protocol:** The external API between participants and the system uses FIX 4.4 tag-value encoding for all inbound and outbound messages.
 - **TextCodec (human-readable):** Pipe-delimited `key=value` pairs, one message per line. Used for debugging and testing. Covers MatchingCommand, MatchingEvent, BookChanged, PriceReference, RfqCommand, and RfqEvent. When `market.codec.type=TEXT` and `market.rfq.enabled=true`, the RFQ engine uses TextCodec for both RfqCommand and RfqEvent encoding.
 
-All internal prices are represented as signed 64-bit integer fixed-point values (price × 10,000); e.g. $1.23 = 12300. Numbers are decimal integers. Unused fields for a given command/event type are set to zero.
+All internal prices are represented as signed 64-bit integer fixed-point values (price × 10⁹); e.g. $1.23 = 1,230,000,000. Numbers are decimal integers. Unused fields for a given command/event type are set to zero.
 
 ---
 
@@ -35,8 +35,8 @@ Sent from the session layer to the matching layer via the inbound MPSC transport
 | Order type | Unsigned 8-bit integer | 1 byte | 0=Limit, 1=Market, 2=IOC, 3=FOK, 4=Stop, 5=StopLimit |
 | Account identity | Signed 32-bit integer | 4 bytes | Integer account ID mapped by session layer from FIX tag 1 (Account); 0 if no account supplied or SMP=NONE |
 | Firm identity | Signed 32-bit integer | 4 bytes | Integer firm ID mapped by session layer from `ParticipantRegistry.firmId`; 0 if firm-level SMP is not configured |
-| Price | Signed 64-bit integer | 8 bytes | Fixed-point × 10,000; 0 for market orders |
-| Stop price | Signed 64-bit integer | 8 bytes | Fixed-point × 10,000; 0 if not applicable |
+| Price | Signed 64-bit integer | 8 bytes | Fixed-point × 10⁹; 0 for market orders |
+| Stop price | Signed 64-bit integer | 8 bytes | Fixed-point × 10⁹; 0 if not applicable |
 | Quantity | Signed 64-bit integer | 8 bytes | Order quantity in shares/contracts |
 | Display quantity | Signed 64-bit integer | 8 bytes | Iceberg display clip size; 0 = non-iceberg (regular order); see [Feature 023](../features/023-iceberg-orders/requirements.md) |
 | Minimum quantity | Signed 64-bit integer | 8 bytes | Minimum fill quantity per execution (FIX tag 110); 0 if not specified |
@@ -63,7 +63,7 @@ Sent from the matching layer to the session layer via the per-session SPSC trans
 | Event type | Unsigned 8-bit integer | 1 byte | 1=ExecReport, 2=BookChanged (off-path), 3=PriceReference (session SPSC), 4=BustCorrection (session SPSC) |
 | Order identity | Signed 64-bit integer | 8 bytes | Key into session-layer order-context store |
 | Execution type | Unsigned 8-bit integer | 1 byte | 0=New, 1=PartialFill, 2=Fill, 3=Cancelled, 4=Rejected, 5=Replace, 6=Expired |
-| Fill price | Signed 64-bit integer | 8 bytes | Fixed-point × 10,000; 0 if no fill this event |
+| Fill price | Signed 64-bit integer | 8 bytes | Fixed-point × 10⁹; 0 if no fill this event |
 | Fill quantity | Signed 64-bit integer | 8 bytes | Quantity of this fill; 0 if no fill |
 | Leaves quantity | Signed 64-bit integer | 8 bytes | Remaining open quantity |
 | Cumulative quantity | Signed 64-bit integer | 8 bytes | Total filled quantity to date |
@@ -112,8 +112,8 @@ Emitted by the instrument processor whenever the best bid or best ask price chan
 | Event type | Unsigned 8-bit integer | 1 byte | 3=PriceReference |
 | *(padding)* | — | 3 bytes | Alignment |
 | Instrument identity | Signed 32-bit integer | 4 bytes | |
-| Best bid price | Signed 64-bit integer | 8 bytes | Fixed-point × 10,000; 0 if no bid |
-| Best ask price | Signed 64-bit integer | 8 bytes | Fixed-point × 10,000; 0 if no ask |
+| Best bid price | Signed 64-bit integer | 8 bytes | Fixed-point × 10⁹; 0 if no bid |
+| Best ask price | Signed 64-bit integer | 8 bytes | Fixed-point × 10⁹; 0 if no ask |
 | **Total** | | **24 bytes** | |
 
 **Semantics:**
@@ -138,12 +138,12 @@ Sent from the matching layer to the session layer via the per-session SPSC trans
 | Sell order identity | Signed 64-bit integer | 8 bytes | Key into session-layer `OrderContextStore` for the sell-side order |
 | Buy cumQty | Signed 64-bit integer | 8 bytes | Adjusted cumulative quantity for the buy order after bust/correction |
 | Buy leavesQty | Signed 64-bit integer | 8 bytes | Adjusted remaining open quantity for the buy order |
-| Buy cumNotional | Signed 64-bit integer | 8 bytes | Adjusted cumulative notional for the buy order (fixed-point × 10,000); session layer uses `cumNotional / cumQty` to recompute `AvgPx` |
+| Buy cumNotional | Signed 64-bit integer | 8 bytes | Not carried (always 0, ADR 046): no process reads it; each side recomputes `AvgPx` from its own order context |
 | Buy OrdStatus | Unsigned 8-bit integer | 1 byte | Post-adjustment order status (SBE numeric: 0=New, 1=PartiallyFilled, 2=Filled, 3=Cancelled) |
 | *(padding)* | — | 7 bytes | Alignment to 8-byte boundary |
 | Sell cumQty | Signed 64-bit integer | 8 bytes | Adjusted cumulative quantity for the sell order after bust/correction |
 | Sell leavesQty | Signed 64-bit integer | 8 bytes | Adjusted remaining open quantity for the sell order |
-| Sell cumNotional | Signed 64-bit integer | 8 bytes | Adjusted cumulative notional for the sell order (fixed-point × 10,000) |
+| Sell cumNotional | Signed 64-bit integer | 8 bytes | Not carried (always 0, ADR 046) |
 | Sell OrdStatus | Unsigned 8-bit integer | 1 byte | Post-adjustment order status (same SBE numeric values as Buy OrdStatus) |
 | *(padding)* | — | 7 bytes | Alignment to 8-byte boundary |
 | Original exec ID | Fixed ASCII string | 64 bytes | `ExecID` of the original fill `ExecutionReport`; copied by the matching layer from the fill record store at event emission time; the session layer echoes this as `ExecRefID` (FIX tag 19) in the bust/correction `ExecutionReport` without a separate store lookup |
@@ -177,9 +177,9 @@ Carries up to `market.market-data.depth` price levels per side. Since `depth` is
 | Bid level count | Unsigned 8-bit integer | 1 byte | Number of bid levels in this message (≤ `depth`); fewer when book has less liquidity |
 | Ask level count | Unsigned 8-bit integer | 1 byte | Number of ask levels in this message (≤ `depth`) |
 | *(padding)* | — | 2 bytes | Alignment |
-| Bid prices | Signed 64-bit integer array | bidCount × 8 bytes | Fixed-point × 10,000; best bid first (descending price) |
+| Bid prices | Signed 64-bit integer array | bidCount × 8 bytes | Fixed-point × 10⁹; best bid first (descending price) |
 | Bid quantities | Signed 64-bit integer array | bidCount × 8 bytes | Aggregate quantity at each bid price level |
-| Ask prices | Signed 64-bit integer array | askCount × 8 bytes | Fixed-point × 10,000; best ask first (ascending price) |
+| Ask prices | Signed 64-bit integer array | askCount × 8 bytes | Fixed-point × 10⁹; best ask first (ascending price) |
 | Ask quantities | Signed 64-bit integer array | askCount × 8 bytes | Aggregate quantity at each ask price level |
 | Bid order counts | Signed 32-bit integer array | bidCount × 4 bytes | **ORDER_COUNT field group only.** Number of resting orders at each bid price level (FIX tag 346). Absent when ORDER_COUNT is not enabled. |
 | Ask order counts | Signed 32-bit integer array | askCount × 4 bytes | **ORDER_COUNT field group only.** Number of resting orders at each ask price level (FIX tag 346). Absent when ORDER_COUNT is not enabled. |
@@ -218,7 +218,7 @@ Buffers are pre-allocated from a per-instrument pool at startup, sized to `16 + 
 | Side | Unsigned 8-bit integer | 1 byte | 0=Buy, 1=Sell |
 | Update action | Unsigned 8-bit integer | 1 byte | 0=ADD (new level inserted), 1=MODIFY (quantity updated at existing level), 2=DELETE (level removed) |
 | *(padding / order count)* | — | 6 bytes | **ORDER_COUNT disabled:** 6 bytes padding. **ORDER_COUNT enabled:** 2 bytes padding followed by `Order count` (signed 32-bit integer, 4 bytes) carrying the resting order count at this level (FIX tag 346). Entry size is 24 bytes in both configurations. |
-| Price | Signed 64-bit integer | 8 bytes | Fixed-point × 10,000; the price level that changed |
+| Price | Signed 64-bit integer | 8 bytes | Fixed-point × 10⁹; the price level that changed |
 | Quantity | Signed 64-bit integer | 8 bytes | Aggregate quantity at this level after the operation; 0 on DELETE |
 | **Per entry total** | | **24 bytes** | Fixed regardless of ORDER_COUNT configuration |
 
@@ -247,8 +247,8 @@ Sent from the session layer to the RFQ engine via the inbound MPSC transport cha
 | Quote identity | Signed 64-bit integer | 8 bytes | Mapped from FIX tag 117 (QuoteID); 0 if not applicable |
 | Instrument identity | Signed 32-bit integer | 4 bytes | Integer symbol mapping from config; 0 for timer commands |
 | *(padding)* | — | 4 bytes | Alignment |
-| Bid price | Signed 64-bit integer | 8 bytes | Fixed-point × 10,000; 0 if not applicable |
-| Ask price | Signed 64-bit integer | 8 bytes | Fixed-point × 10,000; 0 if not applicable |
+| Bid price | Signed 64-bit integer | 8 bytes | Fixed-point × 10⁹; 0 if not applicable |
+| Ask price | Signed 64-bit integer | 8 bytes | Fixed-point × 10⁹; 0 if not applicable |
 | Bid quantity | Signed 64-bit integer | 8 bytes | 0 if not applicable |
 | Ask quantity | Signed 64-bit integer | 8 bytes | 0 if not applicable |
 | Quantity | Signed 64-bit integer | 8 bytes | QuoteRequest: requested qty; QuoteResponse: execution qty; 0 otherwise |
@@ -273,7 +273,7 @@ Sent from the RFQ engine to the session layer via the per-session SPSC transport
 | Instrument identity | Signed 32-bit integer | 4 bytes | |
 | Side | Unsigned 8-bit integer | 1 byte | 0=Buy, 1=Sell; 0 if not applicable |
 | *(padding)* | — | 3 bytes | Alignment |
-| Price | Signed 64-bit integer | 8 bytes | Fixed-point × 10,000; set for QuotePresented and TradeExecuted |
+| Price | Signed 64-bit integer | 8 bytes | Fixed-point × 10⁹; set for QuotePresented and TradeExecuted |
 | Quantity | Signed 64-bit integer | 8 bytes | Set for DEALER_INVITED, QuotePresented, and TradeExecuted |
 | **Total** | | **48 bytes** | |
 
@@ -513,7 +513,7 @@ full-refresh subscriber no longer receives book `35=X`.
 | 1 | Account | Used for self-match prevention detection |
 | 14 | CumQty | Total filled quantity |
 | 151 | LeavesQty | Quantity still open for execution. `0` on every report whose `OrdStatus` is Canceled, Rejected or Expired, whoever ended the order (the participant, self-match prevention, an IOC/FOK/market residual, a mass cancel, the venue): an order that has ended has nothing left open. What was cancelled is `OrderQty (38)` less `CumQty (14)`. (T-0227: several unsolicited cancels used to carry the cancelled quantity here.) |
-| 6 | AvgPx | Average fill price (computed from cumulative notional) |
+| 6 | AvgPx | Average fill price: cumulative notional ÷ `CumQty`, rounded half up to 9 decimals (ADR 046) |
 | 31 | LastPx | Fill price for this event |
 | 32 | LastQty | Fill quantity for this event |
 | 58 | Text | Human-readable rejection reason |
@@ -525,7 +525,9 @@ full-refresh subscriber no longer receives book `35=X`.
 
 #### Prices and quantities are held exactly (T-0288)
 
-The venue holds prices to 4 decimals (fixed-point × 10,000) and quantities as whole numbers. A price or quantity on an inbound message that it cannot hold exactly (more decimals, a fractional quantity, or a value too large) is rejected with the reason in `Text (58)`. It is never truncated or rounded. Trailing zeros are fine. The rules and texts are Feature 004 Rule P-0; RFQ prices are also checked against the instrument's tick and limits (Rule RF-P).
+The venue holds prices to 9 decimals (fixed-point × 10⁹, ADR 046) and quantities as whole numbers. A price or quantity on an inbound message that it cannot hold exactly (more decimals, a fractional quantity, or a value too large) is rejected with the reason in `Text (58)`. It is never truncated or rounded. Trailing zeros are fine. The rules and texts are Feature 004 Rule P-0; RFQ prices are also checked against the instrument's tick and limits (Rule RF-P).
+
+**Price precision (ADR 046).** Every price the venue accepts or sends is held to 9 decimals, one scale for every instrument. On FIX (order entry, drop copy, RFQ, market data) a price is sent at full precision with trailing zeros dropped: `99.515625`, `100`, `10.5`. A price with more than 9 decimals, or not a multiple of the instrument's tick, is rejected (Rules P-0, P-1). Until SecurityList and SecurityDefinition are supported (#294), a client learns an instrument's tick from the venue's published configuration or from admin REST (`GET /admin/instruments`, where `tick`, `lowestPrice` and `highestPrice` are decimal strings). The SBE market-data feed (schema version 2) carries each price as a `Price` composite: an `int64` mantissa with a constant exponent of −9.
 
 #### RFQ Key FIX Fields
 
@@ -640,7 +642,7 @@ The internal `orderId` (a signed 64-bit integer with session and counter bits) i
 1. **ExecType mapping:** SBE numeric values are translated to FIX 4.4 wire values — `1` (PartialFill) and `2` (Fill) both become `F` (Trade); SBE `3` (Cancelled) becomes FIX `4`; SBE `4` (Rejected) becomes FIX `8`; SBE `6` (Expired) becomes `C`. Only `0` (New) and `5` (Replace) have identical SBE and FIX 4.4 wire values.
 2. **OrdStatus derivation:** `OrdStatus` is derived from `leavesQty` and `execType` — not copied from the SBE event. If `leavesQty > 0` and the event is a fill, `OrdStatus=1` (Partially Filled); if `leavesQty = 0` and the event is a fill, `OrdStatus=2` (Filled).
 3. **OrderID/ExecID assignment:** Internal `orderId` is converted to decimal string for tag 37; `ExecID` is generated from the session layer's monotonic counter.
-4. **AvgPx computation:** Computed from `OrderContext.cumNotional / OrderContext.cumQty`; never carried on the matching wire format.
+4. **AvgPx computation:** `OrderContext.cumNotional / OrderContext.cumQty`, where `cumNotional` is a 128-bit sum, rounded half up to the price scale (10⁻⁹); never carried on the matching wire format.
 5. **OrderContext enrichment:** `ClOrdID`, `Symbol`, `Side`, `Account`, and other session-level fields are read from `OrderContext` — not from the `MatchingEvent`.
 
 #### TradeCaptureReport (MsgType=AE) — Drop Copy
@@ -674,7 +676,7 @@ Sent to drop copy sessions (port C) for every fill. Each report describes a sing
 
 ### Human-Readable Codec Format (TextCodec)
 
-When the text codec is active, commands and events are encoded as pipe-delimited `key=value` pairs, one message per line. Numbers are decimal integers; prices are fixed-point × 10,000 (e.g. 123.00 → `1230000`); symbolic enums (side, orderType, execType) are human-readable text names.
+When the text codec is active, commands and events are encoded as pipe-delimited `key=value` pairs, one message per line. Numbers are decimal integers; prices are fixed-point × 10⁹ (e.g. 123.00 → `123000000000`); symbolic enums (side, orderType, execType) are human-readable text names.
 
 #### MatchingCommand Field Mapping
 
@@ -710,7 +712,7 @@ When the text codec is active, commands and events are encoded as pipe-delimited
 
 ```
 # NewOrder — limit buy
-type=NewOrder|instId=1|orderId=281474976710656|side=B|orderType=Limit|acct=42|px=1230000|stopPx=0|qty=100
+type=NewOrder|instId=1|orderId=281474976710656|side=B|orderType=Limit|acct=42|px=123000000000|stopPx=0|qty=100
 
 # NewOrder — market sell (no price)
 type=NewOrder|instId=1|orderId=281474976710657|side=S|orderType=Market|acct=42|px=0|stopPx=0|qty=50
@@ -719,7 +721,7 @@ type=NewOrder|instId=1|orderId=281474976710657|side=S|orderType=Market|acct=42|p
 type=Cancel|instId=1|orderId=281474976710656
 
 # CancelReplace — price change only
-type=CancelReplace|instId=1|orderId=281474976710656|side=B|px=1240000|qty=100
+type=CancelReplace|instId=1|orderId=281474976710656|side=B|px=124000000000|qty=100
 
 # CancelAll — session disconnect
 type=CancelAll|sessId=1
@@ -728,16 +730,16 @@ type=CancelAll|sessId=1
 type=ExecReport|orderId=281474976710656|execType=New|lastPx=0|lastQty=0|leavesQty=100|cumQty=0
 
 # ExecReport — partial fill
-type=ExecReport|orderId=281474976710656|execType=PartialFill|lastPx=1230000|lastQty=40|leavesQty=60|cumQty=40
+type=ExecReport|orderId=281474976710656|execType=PartialFill|lastPx=123000000000|lastQty=40|leavesQty=60|cumQty=40
 
 # ExecReport — cancelled
 type=ExecReport|orderId=281474976710656|execType=Cancelled|lastPx=0|lastQty=0|leavesQty=0|cumQty=40
 
 # BookChanged — depth=2
-type=BookChanged|instId=1|bidPx1=1230000|bidQty1=500|bidPx2=1229000|bidQty2=200|askPx1=1231000|askQty1=300|askPx2=1232000|askQty2=150
+type=BookChanged|instId=1|bidPx1=123000000000|bidQty1=500|bidPx2=122900000000|bidQty2=200|askPx1=123100000000|askQty1=300|askPx2=123200000000|askQty2=150
 
 # PriceReference
-type=PriceReference|instId=1|bestBidPx=1230000|bestAskPx=1231000
+type=PriceReference|instId=1|bestBidPx=123000000000|bestAskPx=123100000000
 ```
 
 #### RfqCommand Field Mapping
@@ -763,7 +765,7 @@ type=PriceReference|instId=1|bestBidPx=1230000|bestAskPx=1231000
 |---------------|--------|-------|
 | `DEALER_INVITED` | `type`, `targSessId`, `rfqId`, `instId`, `side`, `qty` | Sent to each eligible dealer; `side` is the requested side |
 | `QuoteStatusUpdate` | `type`, `targSessId`, `rfqId`, `quoteId`, `status` | `status=0` accepted; `status=5` rejected; sent to the quoting dealer |
-| `QuotePresented` | `type`, `targSessId`, `rfqId`, `quoteId`, `side`, `px`, `qty` | One event per presented quote; sent to requester; `px` is fixed-point × 10,000 |
+| `QuotePresented` | `type`, `targSessId`, `rfqId`, `quoteId`, `side`, `px`, `qty` | One event per presented quote; sent to requester; `px` is fixed-point × 10⁹ |
 | `TradeExecuted` | `type`, `targSessId`, `rfqId`, `quoteId`, `side`, `px`, `qty` | Sent to both requester and winning dealer; `px` is the executed price |
 | `RfqCancelled` | `type`, `targSessId`, `rfqId`, `status` | `status` encodes cancellation reason code; 0 if none |
 | `QuoteExpired` | `type`, `targSessId`, `rfqId`, `quoteId` | `quoteId=0` for session-level expiry (all dealers terminal); non-zero for per-quote `ValidUntilTime` expiry |
@@ -781,7 +783,7 @@ type=PriceReference|instId=1|bestBidPx=1230000|bestAskPx=1231000
 type=QuoteRequest|sessId=1|side=Buy|rfqId=9000000001|instId=5|qty=1000
 
 # Quote — dealer submits two-sided quote
-type=Quote|sessId=2|rfqId=9000000001|quoteId=8000000001|instId=5|bidPx=1229000|bidQty=1000|askPx=1231000|askQty=1000
+type=Quote|sessId=2|rfqId=9000000001|quoteId=8000000001|instId=5|bidPx=122900000000|bidQty=1000|askPx=123100000000|askQty=1000
 
 # QuoteCancel — dealer withdraws their quote
 type=QuoteCancel|sessId=2|rfqId=9000000001|quoteId=8000000001
@@ -790,7 +792,7 @@ type=QuoteCancel|sessId=2|rfqId=9000000001|quoteId=8000000001
 type=QuoteResponse|sessId=1|rfqId=9000000001|quoteId=8000000001|side=Buy|px=0|qty=0
 
 # QuoteResponse — requester counters a quote
-type=QuoteResponse|sessId=1|rfqId=9000000001|quoteId=8000000001|side=Buy|px=1230000|qty=1000
+type=QuoteResponse|sessId=1|rfqId=9000000001|quoteId=8000000001|side=Buy|px=123000000000|qty=1000
 
 # TimerExpiry — window timer fired
 type=TimerExpiry|rfqId=9000000001|quoteId=0|timerType=WindowExpired
@@ -802,10 +804,10 @@ type=DEALER_INVITED|targSessId=2|rfqId=9000000001|instId=5|side=Buy|qty=1000
 type=QuoteStatusUpdate|targSessId=2|rfqId=9000000001|quoteId=8000000001|status=0
 
 # QuotePresented — requester sees a quote
-type=QuotePresented|targSessId=1|rfqId=9000000001|quoteId=8000000001|side=Buy|px=1231000|qty=1000
+type=QuotePresented|targSessId=1|rfqId=9000000001|quoteId=8000000001|side=Buy|px=123100000000|qty=1000
 
 # TradeExecuted — both sides notified
-type=TradeExecuted|targSessId=1|rfqId=9000000001|quoteId=8000000001|side=Buy|px=1231000|qty=1000
+type=TradeExecuted|targSessId=1|rfqId=9000000001|quoteId=8000000001|side=Buy|px=123100000000|qty=1000
 
 # RfqCancelled — session-level cancellation
 type=RfqCancelled|targSessId=1|rfqId=9000000001|status=0

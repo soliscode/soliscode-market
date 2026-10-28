@@ -157,7 +157,7 @@ class AdminApiSystemTest extends TopologyASystemTest {
         /// end — LimitResolver is a singleton shared with sibling tests.
         RiskConfig original = riskConfig;
         try {
-            /// Order at price 99 × qty 100 = notional 99,000,000 fixed-point.
+            /// Order at price 99 × qty 100 = notional 99,000,000 (currency x 10^4).
             /// The startup max-order-notional is 10 trillion, so this passes.
             String preReloadId = uniqueId();
             artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()

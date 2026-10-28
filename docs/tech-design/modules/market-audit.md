@@ -612,7 +612,7 @@ public record TradeRecord(
     long orderId,
     int instrumentId,
     int side,            // 0=Buy, 1=Sell (SBE convention)
-    long fillPrice,      // Fixed-point x 10,000
+    long fillPrice,      // Fixed-point × 10⁹
     long fillQuantity,
     long cumulativeQuantity,
     long leavesQuantity,
@@ -668,8 +668,8 @@ public class TradeRecordFormatter {
     private void formatCsv(TradeRecord record) {
         buffer.append(record.orderId()).append(',')
               .append(record.instrumentId()).append(',')
-              .append(record.side()).append(',')
-              .append(record.fillPrice()).append(',')
+              .append(record.side()).append(',');
+        PriceScale.appendTo(buffer, record.fillPrice()).append(',')   // decimal, ADR 046
               .append(record.fillQuantity()).append(',')
               .append(record.cumulativeQuantity()).append(',')
               .append(record.leavesQuantity()).append(',')
@@ -680,7 +680,8 @@ public class TradeRecordFormatter {
         buffer.append("{\"orderId\":").append(record.orderId())
               .append(",\"instrumentId\":").append(record.instrumentId())
               .append(",\"side\":").append(record.side())
-              .append(",\"fillPrice\":").append(record.fillPrice())
+              .append(",\"fillPrice\":\"");
+        PriceScale.appendTo(buffer, record.fillPrice()).append('"')      // decimal string, ADR 046
               .append(",\"fillQuantity\":").append(record.fillQuantity())
               .append(",\"cumulativeQuantity\":").append(record.cumulativeQuantity())
               .append(",\"leavesQuantity\":").append(record.leavesQuantity())
@@ -772,6 +773,9 @@ public class FileTradeRecordWriter implements TradeRecordWriter {
  * VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
  * ON CONFLICT (shard_id, seq_no) DO NOTHING
  * </pre>
+ *
+ * <p>{@code fill_price} is {@code DECIMAL(19, 9)}: the price exactly, written from
+ * {@code PriceScale.toBigDecimal} (ADR 046).</p>
  *
  * <p>The {@code seq_no} is the Chronicle Queue index for the entry, which is
  * monotonically increasing per shard and unique. This satisfies the idempotency

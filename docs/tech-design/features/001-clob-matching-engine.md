@@ -34,10 +34,10 @@ No new SBE templates are required for this feature. The existing `MatchingComman
 | `MatchingCommand` | `side` | 0=Buy, 1=Sell | Which book side to match |
 | `MatchingCommand` | `accountId` | int32 | SMP detection key (ACCOUNT mode) |
 | `MatchingCommand` | `firmId` | int32 | SMP detection key (FIRM mode) |
-| `MatchingCommand` | `price` | int64 fixed-point × 10,000 | Limit price; 0 for market orders |
-| `MatchingCommand` | `stopPrice` | int64 fixed-point × 10,000 | Stop trigger; 0 if not applicable |
+| `MatchingCommand` | `price` | int64 fixed-point × 10⁹ | Limit price; 0 for market orders |
+| `MatchingCommand` | `stopPrice` | int64 fixed-point × 10⁹ | Stop trigger; 0 if not applicable |
 | `MatchingEvent` | `execType` | 0=New, 1=PartialFill, 2=Fill, 3=Cancelled, 4=Rejected, 5=Replace, 6=Expired | Fill/status discrimination |
-| `MatchingEvent` | `fillPrice` | int64 fixed-point × 10,000 | Resting order's price (Rule 3) |
+| `MatchingEvent` | `fillPrice` | int64 fixed-point × 10⁹ | Resting order's price (Rule 3) |
 
 ---
 
@@ -262,7 +262,7 @@ void reset()
 
 ```java
 private long orderId;
-private long price;        // fixed-point x 10,000; determined at book insert time
+private long price;        // fixed-point × 10⁹; determined at book insert time
 private long quantity;     // current resting quantity (decremented on partial fill)
 private long entryNanos;   // monotonic nanoseconds; FIFO tiebreaker within price level
 private int  accountId;    // SMP detection (ACCOUNT mode)
@@ -449,7 +449,7 @@ private final int cascadeDepthLimit;
 
 ```java
 private long orderId;
-private long stopPrice;      // trigger price (fixed-point x 10,000)
+private long stopPrice;      // trigger price (fixed-point × 10⁹)
 private int  orderType;      // STOP (4) or STOP_LIMIT (5)
 private long limitPrice;     // for StopLimit: limit price after trigger conversion
 private int  side;           // 0=Buy, 1=Sell

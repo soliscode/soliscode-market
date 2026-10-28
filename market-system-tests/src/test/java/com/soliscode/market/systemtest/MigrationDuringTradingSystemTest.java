@@ -259,9 +259,9 @@ class MigrationDuringTradingSystemTest {
         return overlay.substring(0, at + aapl.length())
             + "    - id: 2\n"
             + "      symbol: MSFT\n"
-            + "      tick-size: 1\n"
-            + "      min-price: 1\n"
-            + "      max-price: 1000000\n"
+            + "      tick: \"0.0001\"\n"
+            + "      lowest-price: \"0.0001\"\n"
+            + "      highest-price: \"100\"\n"
             + "      min-qty: 1\n"
             + "      max-qty: 1000000\n"
             + "      lot-size: 1\n"

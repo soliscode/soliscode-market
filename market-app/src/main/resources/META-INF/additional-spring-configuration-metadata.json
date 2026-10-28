@@ -748,7 +748,7 @@
     },
     {
       "name": "market.instruments",
-      "description": "instrument definitions; null when the list is absent. Each instrument may set price-basis (PER_UNIT: notional = quantity x price x multiplier; PERCENT_OF_PAR: the price is a percent of face value and the quantity is face value, so the notional is divided by 100) and contract-multiplier (1 or more; start-up fails otherwise) for the notional limits (T-0289). Absent, the instrument's group's apply, else PER_UNIT and 1. Both can be changed at runtime through PATCH /admin/instruments/{id} (priceBasis, contractMultiplier)."
+      "description": "instrument definitions; null when the list is absent. Each instrument sets its prices as decimal strings (T-0290, ADR 046; prices are held to 9 decimals): tick (required, e.g. \"0.01\" or \"0.00390625\"), lowest-price and highest-price (absent: no limit). The raw 0.0001-unit keys tick-size, min-price and max-price are retired, and start-up refuses them with the decimal to set instead. Each instrument may set price-basis (PER_UNIT: notional = quantity x price x multiplier; PERCENT_OF_PAR: the price is a percent of face value and the quantity is face value, so the notional is divided by 100) and contract-multiplier (1 or more; start-up fails otherwise) for the notional limits (T-0289). Absent, the instrument's group's apply, else PER_UNIT and 1. Both can be changed at runtime through PATCH /admin/instruments/{id} (priceBasis, contractMultiplier)."
     },
     {
       "name": "market.lease.etcd.endpoints",
@@ -817,7 +817,8 @@
     },
     {
       "name": "market.matching.peg.default-tick-size",
-      "defaultValue": 1
+      "description": "Retired by T-0290 (ADR 046): a peg order uses its instrument's tick (market.instruments[*].tick). Start-up refuses it when set.",
+      "deprecation": {"level": "error", "reason": "Retired by T-0290: the instrument's tick applies.", "replacement": "market.instruments[*].tick"}
     },
     {
       "name": "market.matching.peg.enabled",

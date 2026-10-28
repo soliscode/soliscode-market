@@ -47,7 +47,7 @@ Each resting stop order in the stop list is a `StopEntry`:
 | Field | Description |
 |-------|-------------|
 | `orderId` | Internal order identity |
-| `stopPrice` | Trigger price (fixed-point x 10,000) |
+| `stopPrice` | Trigger price (fixed-point × 10⁹) |
 | `orderType` | `STOP` (converts to market on trigger) or `STOP_LIMIT` (converts to limit) |
 | `limitPrice` | For `STOP_LIMIT` orders only: the limit price after conversion |
 | `side` | Buy or sell |

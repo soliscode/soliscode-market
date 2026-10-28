@@ -315,7 +315,7 @@ class HeapSoakIT {
         y.append("  instruments:\n");
         for (int i = 0; i < INSTRUMENTS; i++) {
             y.append("  - { id: ").append(i + 1).append(", symbol: \"").append(symbol(i))
-                    .append("\", tick-size: 10000, min-price: 10000, max-price: 1000000000000, min-qty: 1, ")
+                    .append("\", tick: \"1\", lowest-price: \"1\", highest-price: \"100000000\", min-qty: 1, ")
                     .append("max-qty: 100000000, lot-size: 1, shard: 0 }\n");
         }
         y.append("  firms:\n");

@@ -50,8 +50,11 @@ public final class SbeDefaultPlugin implements MdSbeFormatPlugin {
     /// Stable identity. Bumping to v2 means a new schema; v1 stays
     /// available on a separate channel during the migration window.
     public static final String FORMAT_ID = "venue.default";
-    /// Schema version of this plugin's SBE wire format.
-    public static final int SCHEMA_VERSION = 1;
+    /// Schema version of this plugin's SBE wire format — the version every
+    /// message header carries, taken from the generated codec so the version
+    /// the control plane advertises can never drift from the wire (schema
+    /// version 2 since ADR 046 / T-0290: prices are a mantissa with exponent −9).
+    public static final int SCHEMA_VERSION = MessageHeaderEncoder.SCHEMA_VERSION;
 
     /// Default per-plugin encode buffer size. 8 KB fits a 50-level
     /// snapshot per side comfortably.
@@ -249,19 +252,19 @@ public final class SbeDefaultPlugin implements MdSbeFormatPlugin {
         SnapshotFullRefreshEncoder.BidsEncoder bids =
                 snapEnc.bidsCount(event.bidLevelCount());
         for (int i = 0; i < event.bidLevelCount(); i++) {
-            bids.next()
-                    .level((short) i)
-                    .price(event.bidPrice(i))
-                    .quantity(event.bidQuantity(i))
+            var entry = bids.next()
+                    .level((short) i);
+            entry.price().mantissa(event.bidPrice(i));
+            entry.quantity(event.bidQuantity(i))
                     .orderCount(0);
         }
         SnapshotFullRefreshEncoder.AsksEncoder asks =
                 snapEnc.asksCount(event.askLevelCount());
         for (int i = 0; i < event.askLevelCount(); i++) {
-            asks.next()
-                    .level((short) i)
-                    .price(event.askPrice(i))
-                    .quantity(event.askQuantity(i))
+            var entry = asks.next()
+                    .level((short) i);
+            entry.price().mantissa(event.askPrice(i));
+            entry.quantity(event.askQuantity(i))
                     .orderCount(0);
         }
 
@@ -294,19 +297,19 @@ public final class SbeDefaultPlugin implements MdSbeFormatPlugin {
         SnapshotFullRefreshEncoder.BidsEncoder bids =
                 snapshotRefreshEnc.bidsCount(event.bidLevelCount());
         for (int i = 0; i < event.bidLevelCount(); i++) {
-            bids.next()
-                    .level((short) i)
-                    .price(event.bidPrice(i))
-                    .quantity(event.bidQuantity(i))
+            var entry = bids.next()
+                    .level((short) i);
+            entry.price().mantissa(event.bidPrice(i));
+            entry.quantity(event.bidQuantity(i))
                     .orderCount(0);
         }
         SnapshotFullRefreshEncoder.AsksEncoder asks =
                 snapshotRefreshEnc.asksCount(event.askLevelCount());
         for (int i = 0; i < event.askLevelCount(); i++) {
-            asks.next()
-                    .level((short) i)
-                    .price(event.askPrice(i))
-                    .quantity(event.askQuantity(i))
+            var entry = asks.next()
+                    .level((short) i);
+            entry.price().mantissa(event.askPrice(i));
+            entry.quantity(event.askQuantity(i))
                     .orderCount(0);
         }
 
@@ -329,12 +332,12 @@ public final class SbeDefaultPlugin implements MdSbeFormatPlugin {
         IncrementalRefreshEncoder.EntriesEncoder entries =
                 incEnc.entriesCount(event.entryCount());
         for (int i = 0; i < event.entryCount(); i++) {
-            entries.next()
+            var entry = entries.next()
                     .side(event.side(i) == 0 ? Side.BUY : Side.SELL)
                     .action(actionFromWire(event.updateAction(i)))
-                    .level((short) 0)  // BookDelta doesn't carry level; subscriber re-derives
-                    .price(event.price(i))
-                    .quantity(event.quantity(i));
+                    .level((short) 0);  // BookDelta doesn't carry level; subscriber re-derives
+            entry.price().mantissa(event.price(i));
+            entry.quantity(event.quantity(i));
         }
 
         int length = MessageHeaderEncoder.ENCODED_LENGTH + incEnc.encodedLength();
@@ -349,10 +352,10 @@ public final class SbeDefaultPlugin implements MdSbeFormatPlugin {
                 .sendTime(System.nanoTime())
                 .instrumentId(trade.instrumentId())
                 .tradeId(trade.tradeId())
-                .price(trade.price())
                 .quantity(trade.quantity())
                 .aggressorSide(trade.aggressorIsBuy() ? Side.BUY : Side.SELL)
                 .executionTime(trade.executionTimeNanos());
+        tradeEnc.price().mantissa(trade.price());
 
         int length = MessageHeaderEncoder.ENCODED_LENGTH + tradeEnc.encodedLength();
         publishAndCapture(seqNum, length);

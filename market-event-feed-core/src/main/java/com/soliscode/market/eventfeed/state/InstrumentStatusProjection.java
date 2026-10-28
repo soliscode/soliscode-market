@@ -9,6 +9,7 @@ import org.jspecify.annotations.Nullable;
 import com.soliscode.market.api.AuctionSubPhase;
 import com.soliscode.market.api.EventType;
 import com.soliscode.market.api.MatchingEvent;
+import com.soliscode.market.api.PriceScale;
 import com.soliscode.market.api.TradingState;
 import com.soliscode.market.eventfeed.FeedRow;
 import com.soliscode.market.eventfeed.FeedSink;
@@ -42,7 +43,8 @@ public final class InstrumentStatusProjection implements Projection<MatchingEven
     /// `PRICE_REFERENCE` source code: an auction's execution price.
     public static final int SOURCE_AUCTION_UNCROSS = 2;
 
-    private static final int ROW_VERSION = 1;
+    /// T-0290 (ADR 046): 2, the reference price as a decimal string.
+    private static final int ROW_VERSION = 2;
 
     private final LongSupplier clock;
     private final Map<Integer, Status> statuses = new HashMap<>();
@@ -137,7 +139,7 @@ public final class InstrumentStatusProjection implements Projection<MatchingEven
                         || state == TradingState.INTRADAY_AUCTION
                         || state == TradingState.CLOSING_AUCTION);
         if (status.referencePrice > 0L) {
-            row.int64("referencePrice", status.referencePrice)
+            row.string("referencePrice", PriceScale.format(status.referencePrice))
                     .string("referencePriceSource", status.referenceSource == SOURCE_AUCTION_UNCROSS
                             ? "AUCTION_UNCROSS" : "LAST_TRADE");
         }

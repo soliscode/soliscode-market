@@ -6,6 +6,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 
 import com.soliscode.market.api.MatchingEvent;
+import com.soliscode.market.api.PriceScale;
 import com.soliscode.market.api.features.ExecInstFlags;
 import com.soliscode.market.session.artiogen.builder.TradeCaptureReportEncoder;
 import com.soliscode.market.session.artiogen.builder.TradeCaptureReportEncoder.SidesGroupEncoder;
@@ -29,7 +30,7 @@ import com.soliscode.market.session.artiogen.builder.TradeCaptureReportEncoder.S
 public final class ArtioTradeCaptureReportBuilder {
 
     @SuppressWarnings("UnusedVariable") // fixed-point scale, reachable once price conversion lands
-    private static final long PRICE_SCALE = 10_000L;
+
 
     private final TradeReportIdGenerator tradeReportIdGenerator;
 
@@ -57,7 +58,8 @@ public final class ArtioTradeCaptureReportBuilder {
         TradeCaptureReportEncoder encoder = new TradeCaptureReportEncoder();
         encoder.tradeReportID(tradeReportIdGenerator.next());
         encoder.tradeReportTransType(transType);
-        encoder.lastPx(aggressorEvent.fillPrice(), 4);
+        final long lastPx = aggressorEvent.fillPrice();
+        encoder.lastPx(PriceScale.mantissa(lastPx), PriceScale.exponent(lastPx));
         encoder.lastQty(aggressorEvent.fillQuantity(), 0);
         encoder.tradeDate(toTradeDate(transactTimeMs).getBytes(StandardCharsets.US_ASCII));
         encoder.transactTime(toUtcTimestamp(transactTimeMs).getBytes(StandardCharsets.US_ASCII));
@@ -142,7 +144,8 @@ public final class ArtioTradeCaptureReportBuilder {
         TradeCaptureReportEncoder encoder = new TradeCaptureReportEncoder();
         encoder.tradeReportID(tradeReportIdGenerator.next());
         encoder.tradeReportTransType(record.transType());
-        encoder.lastPx(record.lastPrice(), 4);
+        final long lastPx = record.lastPrice();
+        encoder.lastPx(PriceScale.mantissa(lastPx), PriceScale.exponent(lastPx));
         encoder.lastQty(record.lastQuantity(), 0);
         encoder.tradeDate(toTradeDate(record.transactTimeMs()).getBytes(StandardCharsets.US_ASCII));
         encoder.transactTime(toUtcTimestamp(record.transactTimeMs()).getBytes(StandardCharsets.US_ASCII));

@@ -526,7 +526,7 @@ market:
   instruments:
     - id: 1
       symbol: AAPL
-      tick-size: 1
+      tick: "0.0001"
   firms:
     - name: "Default Firm"
       sessions:

@@ -694,7 +694,7 @@ Value object representing a resting order in the `OrderBook`. Pooled by `OrderEn
 public final class OrderEntry {
 
     private long orderId;
-    private long price;          // fixed-point x 10,000
+    private long price;          // fixed-point × 10⁹
     private long quantity;       // current resting quantity
     private long entryNanos;     // monotonic nanosecond timestamp for FIFO priority
     private int accountId;       // for SMP detection
@@ -716,7 +716,7 @@ Value object representing a resting stop or stop-limit order in the `StopList`. 
 public final class StopEntry {
 
     private long orderId;
-    private long stopPrice;      // trigger price (fixed-point x 10,000)
+    private long stopPrice;      // trigger price (fixed-point × 10⁹)
     private int orderType;       // STOP (4) or STOP_LIMIT (5)
     private long limitPrice;     // for StopLimit: limit price after conversion
     private int side;            // 0=Buy, 1=Sell

@@ -271,9 +271,9 @@ class StandaloneVenueSystemTest {
                   instruments:
                     - id: 1
                       symbol: AAPL
-                      tick-size: 100
-                      min-price: 100000
-                      max-price: 15000000
+                      tick: "0.01"
+                      lowest-price: "10"
+                      highest-price: "1500"
                       min-qty: 1
                       max-qty: 1000000
                       lot-size: 1

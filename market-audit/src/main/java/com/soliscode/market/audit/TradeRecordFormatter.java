@@ -1,5 +1,7 @@
 package com.soliscode.market.audit;
 
+import com.soliscode.market.api.PriceScale;
+
 /// Formats TradeRecord instances into the configured output representation.
 ///
 /// Two formats are supported:
@@ -51,8 +53,9 @@ public class TradeRecordFormatter {
     private void formatCsv(final TradeRecord record) {
         buffer.append(record.orderId()).append(',')
               .append(record.instrumentId()).append(',')
-              .append(record.side()).append(',')
-              .append(record.fillPrice()).append(',')
+              .append(record.side()).append(',');
+        // T-0290 (ADR 046): the price as a decimal, without the scale implied.
+        PriceScale.appendTo(buffer, record.fillPrice()).append(',')
               .append(record.fillQuantity()).append(',')
               .append(record.cumulativeQuantity()).append(',')
               .append(record.leavesQuantity()).append(',')
@@ -63,7 +66,8 @@ public class TradeRecordFormatter {
         buffer.append("{\"orderId\":").append(record.orderId())
               .append(",\"instrumentId\":").append(record.instrumentId())
               .append(",\"side\":").append(record.side())
-              .append(",\"fillPrice\":").append(record.fillPrice())
+              .append(",\"fillPrice\":\"");
+        PriceScale.appendTo(buffer, record.fillPrice()).append('"')
               .append(",\"fillQuantity\":").append(record.fillQuantity())
               .append(",\"cumulativeQuantity\":").append(record.cumulativeQuantity())
               .append(",\"leavesQuantity\":").append(record.leavesQuantity())

@@ -95,7 +95,7 @@ Identity rules:
 | `cumQty` | 14 | Each fill event | `cumQty += lastQty` |
 | `cumNotional` | (internal) | Each fill event | `cumNotional += lastPx × lastQty` |
 | `leavesQty` | 151 | Each fill event | `leavesQty -= lastQty` |
-| `avgPx` | 6 | Computed at report time | `cumNotional / cumQty` (fixed-point, rounded to 4 decimal places) |
+| `avgPx` | 6 | Computed at report time | `cumNotional / cumQty` (fixed-point, rounded half up to 9 decimals; ADR 046) |
 | `lastPx` | 31 | Each fill event | From fill event |
 | `lastQty` | 32 | Each fill event | From fill event |
 | `transactTime` | 60 | Every execution report | Server-side UTC timestamp of the state change, set by `OrderManager` at report generation time; required (Y) per FIX 4.4 ExecutionReport spec |

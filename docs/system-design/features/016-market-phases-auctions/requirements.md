@@ -269,7 +269,7 @@ The default `AuctionStrategy` implementation selects the price that **maximizes 
 
 ### Rule AU-3 — MAX_VOLUME_MIDPOINT Strategy
 
-An alternative strategy that selects the price maximizing executable volume, with ties broken by the **midpoint** of the range of prices that yield maximum volume. No reference price needed for tie-breaking.
+An alternative strategy that selects the price maximizing executable volume, with ties broken by the **midpoint** of the range of prices that yield maximum volume. No reference price needed for tie-breaking. The midpoint is rounded to the instrument's tick: to the nearest tick, and on a tie to the lower price (ADR 046), so every price the venue derives is on the tick.
 
 ### Rule AU-4 — Auction Fill Rules
 

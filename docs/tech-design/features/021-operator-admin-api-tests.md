@@ -576,7 +576,7 @@ market:
   instruments:
     - id: 1
       symbol: AAPL
-      tick-size: 1
+      tick: "0.0001"
   topology: SINGLE_PROCESS
 ```
 

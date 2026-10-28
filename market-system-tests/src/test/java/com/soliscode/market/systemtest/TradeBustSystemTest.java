@@ -10,6 +10,7 @@ import com.soliscode.market.admin.AdminCommandRouter;
 import com.soliscode.market.admin.SimpleAdminCommand;
 import com.soliscode.market.api.AdminCommandType;
 import com.soliscode.market.api.AuctionSubPhase;
+import com.soliscode.market.api.PriceScale;
 import com.soliscode.market.api.TradingState;
 import com.soliscode.market.app.config.TradingScheduler;
 import com.soliscode.market.test.TopologyASystemTest;
@@ -171,8 +172,8 @@ class TradeBustSystemTest extends TopologyASystemTest {
                 .isNotEmpty();
         long fillId = Long.parseLong(tradeReportId);
 
-        // Correct fill price from 100 to 99 (fixed-point × 10,000 = 990,000)
-        long correctedPriceFixed = 99 * 10_000L;
+        // Correct fill price from 100 to 99, at the venue's price scale (ADR 046)
+        long correctedPriceFixed = 99L * PriceScale.UNIT;
         adminCommandRouter.route(
                 new SimpleAdminCommand()
                         .withCommandType(AdminCommandType.CORRECT_TRADE.wireValue())

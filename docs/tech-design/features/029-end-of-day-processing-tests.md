@@ -501,13 +501,13 @@ market:
   instruments:
     - id: 1
       symbol: AAPL
-      tick-size: 1
+      tick: "0.0001"
       eod:
         settlement-mode: EOD_BATCH
         settlement-lag-days: 2
     - id: 2
       symbol: MSFT
-      tick-size: 1
+      tick: "0.0001"
       eod:
         settlement-mode: CONTINUOUS
         settlement-lag-days: 2

@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.api.AuctionSubPhase;
 import com.soliscode.market.api.EventType;
+import com.soliscode.market.api.PriceScale;
 import com.soliscode.market.api.TradingState;
 import com.soliscode.market.eventfeed.sink.InMemoryFeedSink;
 import com.soliscode.market.eventfeed.source.OpenResult;
@@ -44,11 +45,11 @@ class InstrumentStatusProjectionTest {
         assertThat(sink.rows(InstrumentStatusProjection.ENTITY)).as("no row before a phase is known").isEmpty();
 
         projection.onRecord(phase(1, TradingState.HALTED, AuctionSubPhase.NONE), 4L, sink);
-        assertThat(row("1")).containsEntry("referencePrice", 150_0000L)
+        assertThat(row("1")).containsEntry("referencePrice", px(150_0000L))
                 .containsEntry("referencePriceSource", "LAST_TRADE");
 
         projection.onRecord(reference(1, 151_0000L, InstrumentStatusProjection.SOURCE_AUCTION_UNCROSS), 5L, sink);
-        assertThat(row("1")).containsEntry("referencePrice", 151_0000L)
+        assertThat(row("1")).containsEntry("referencePrice", px(151_0000L))
                 .containsEntry("referencePriceSource", "AUCTION_UNCROSS").containsEntry("tradingState", "HALTED");
     }
 
@@ -83,7 +84,7 @@ class InstrumentStatusProjectionTest {
 
         restored.onRecord(reference(1, 150_0000L, InstrumentStatusProjection.SOURCE_PHASE_CHANGE), 2L, sink);
 
-        assertThat(row("1")).containsEntry("tradingState", "HALTED").containsEntry("referencePrice", 150_0000L)
+        assertThat(row("1")).containsEntry("tradingState", "HALTED").containsEntry("referencePrice", px(150_0000L))
                 .containsEntry("srcSeq", 2L);
     }
 
@@ -100,5 +101,10 @@ class InstrumentStatusProjectionTest {
     private static MutableMatchingEvent reference(final int instrumentId, final long price, final int source) {
         return new MutableMatchingEvent().eventType(EventType.PRICE_REFERENCE.wireValue()).orderId(instrumentId)
                 .execType(source).fillPrice(price);
+    }
+
+    /// A price as the feed writes it: a decimal string (T-0290, row v2).
+    private static String px(final long price) {
+        return PriceScale.format(price);
     }
 }

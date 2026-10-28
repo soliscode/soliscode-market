@@ -13,13 +13,14 @@ def cols(*pairs): return [{"id":a,"type":b} for a,b in pairs]
 book_cols=[("instrumentId",I),("bidLevels",I),("askLevels",I)]
 for side in ("bid","ask"):
     for n in range(1,11):
-        book_cols += [(f"{side}{n}Px",I),(f"{side}{n}Qty",I)]
+        book_cols += [(f"{side}{n}Px",S),(f"{side}{n}Qty",I)]
+# T-0290 (ADR 046): prices are decimal strings (row v2), held exactly to 9 decimals.
 ENV=[("v",I),("srcSeq",I),("ts",I)]
 tables=[
  ("feed-status",["feed"],[("feed",S),("sinkAccepting",B),("lastCommitTs",I),("projectionErrors",I)]
    +[(f"{s}{f}",t) for s in ("commandLog","adminBroadcast","eventLog","bookChanged") for f,t in (("Open",B),("Pos",I),("Lag",I),("Gap",B))]),
- ("instruments",["id"],[("id",I),("symbol",S),("groupId",S),("tradingMode",S),("tickSize",I),("lotSize",I),("minPrice",I),("maxPrice",I),("minQty",I),("maxQty",I),("maxOrderSize",I),("priceBandEnabled",B),("priceBandWidthBps",I),("halted",B),("suspended",B)]),
- ("instrument-status",["instrumentId"],[("instrumentId",I),("tradingState",S),("subPhase",S),("halted",B),("suspended",B),("auction",B),("referencePrice",I),("referencePriceSource",S)]),
+ ("instruments",["id"],[("id",I),("symbol",S),("groupId",S),("tradingMode",S),("tick",S),("lotSize",I),("lowestPrice",S),("highestPrice",S),("minQty",I),("maxQty",I),("maxOrderSize",I),("priceBandEnabled",B),("priceBandWidthBps",I),("halted",B),("suspended",B)]),
+ ("instrument-status",["instrumentId"],[("instrumentId",I),("tradingState",S),("subPhase",S),("halted",B),("suspended",B),("auction",B),("referencePrice",S),("referencePriceSource",S)]),
  ("instrument-groups",["groupId"],[("groupId",S),("name",S),("rfqMinDealers",I),("sessionTypeEligibility",S)]),
  ("firms",["id"],[("id",I),("name",S),("smpEnabled",B),("suspended",B)]),
  ("accounts",["id"],[("id",I),("firmId",I),("name",S),("closed",B),("maxOrderNotional",I),("maxOpenExposure",I),("maxDailyQty",I),("maxDailyNotional",I)]),
@@ -27,7 +28,7 @@ tables=[
  ("config",["name"],[("name",S),("value",S),("type",S),("mutability",S),("takesEffect",S),("requiredRole",S)]),
  ("kill-switch",["blockKey"],[("blockKey",S),("scope",S),("targetId",I),("confirmed",B),("commandSeq",I)]),
  ("book",["instrumentId"],book_cols),
- ("trade-stats",["instrumentId"],[("instrumentId",I),("tradeCount",I),("volume",I),("vwap",F),("lastPx",I),("lastQty",I)]),
+ ("trade-stats",["instrumentId"],[("instrumentId",I),("tradeCount",I),("volume",I),("vwap",S),("lastPx",S),("lastQty",I)]),
 ]
 def table_defs(prod):
     out=[]
@@ -128,10 +129,10 @@ panels=[
  {"id":"panel.book","title":"Order Book","description":"Top of book per instrument, conflated.",
   "view":table_view("book","book",colref(["instrumentId","bidLevels","askLevels"]
       +[f"{s}{n}{f}" for n in range(1,6) for s in ("bid","ask") for f in ("Px","Qty")],
-      **{f"{s}{n}{f}":{"flashOnChange":True,"align":"right","format":"#,##0"} for n in range(1,6) for s in ("bid","ask") for f in ("Px","Qty")}),"instrumentId")},
+      **{f"{s}{n}{f}":({"flashOnChange":True,"align":"right"} if f=="Px" else {"flashOnChange":True,"align":"right","format":"#,##0"}) for n in range(1,6) for s in ("bid","ask") for f in ("Px","Qty")}),"instrumentId")},
  {"id":"panel.trade-stats","title":"Trade Stats","description":"Per-instrument trade statistics, conflated.",
   "view":table_view("stats","trade-stats",colref([c for c,_ in tables[10][2]],
-      tradeCount={"flashOnChange":True,"align":"right"},volume={"format":"#,##0","align":"right"},vwap={"format":"#,##0.00","align":"right"}),"instrumentId")},
+      tradeCount={"flashOnChange":True,"align":"right"},volume={"format":"#,##0","align":"right"},vwap={"align":"right"}),"instrumentId")},
 ]
 def definition(prod):
     ds_venue = ({"id":"venue","plugin":"soliscode.kafka-consumer","adapterGroup":"monolith",

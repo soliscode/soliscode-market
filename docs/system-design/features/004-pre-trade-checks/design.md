@@ -12,7 +12,7 @@ QuickFIX/J is responsible for FIX protocol-level validation (message format, req
 
 **In scope:**
 - Tick-size conformance for limit and stop prices
-- Absolute price bounds (min-price / max-price) — optional, per-instrument
+- Absolute price bounds (lowest-price / highest-price) — optional, per-instrument
 - Price band check relative to a configurable market reference — optional, per-instrument
 - Minimum and maximum order quantity
 - Lot-size conformance

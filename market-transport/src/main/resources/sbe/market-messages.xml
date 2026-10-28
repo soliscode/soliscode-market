@@ -2,11 +2,17 @@
 <sbe:messageSchema xmlns:sbe="http://fixprotocol.io/2016/sbe"
                    package="com.soliscode.market.transport.codec.sbe.generated"
                    id="1"
-                   version="6"
-                   semanticVersion="1.1"
+                   version="7"
+                   semanticVersion="2.0"
                    description="Electronic Market SBE Message Schema"
                    byteOrder="littleEndian">
 
+  <!-- Schema version 7 (ADR 046, T-0290): every price field (int64) is at the venue's price scale
+       of 10^9 (com.soliscode.market.api.PriceScale), no longer 10^4. Layouts are unchanged; the
+       meaning of a unit changed. Messages travel as bodies without a header, so nothing on the wire
+       tells the versions apart: every process of a venue is upgraded together.
+       BustCorrectionEvent's buyCumNotional and sellCumNotional are not carried (0): no process
+       reads them; AvgPx is recomputed from each side's own order context. -->
   <types>
     <type name="char64"  primitiveType="char" length="64"/>
     <type name="char256" primitiveType="char" length="256"/>

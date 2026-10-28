@@ -53,7 +53,7 @@ Message nos = FIXMessageBuilder.newOrderSingle()
     .symbol("AAPL")
     .side(Side.BUY)
     .orderQty(100)
-    .price(15000L)           // price × 10,000
+    .price(1_500_000_000L)   // 1.50 (price × 10⁹)
     .ordType(OrdType.LIMIT)
     .timeInForce(TimeInForce.DAY)
     .handlInst('1')
@@ -582,7 +582,7 @@ market:
   instruments:
     - id: 1
       symbol: AAPL
-      tick-size: 1
+      tick: "0.0001"
   sessions:
     - sender-comp-id: MARKET
       target-comp-id: CLIENT1

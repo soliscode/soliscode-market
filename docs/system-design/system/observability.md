@@ -84,7 +84,7 @@ A dedicated background `MetricsReporter` thread wakes at a configurable interval
 | `book.bid_levels` | Gauge | `instrumentId` | Number of distinct bid price levels |
 | `book.ask_levels` | Gauge | `instrumentId` | Number of distinct ask price levels |
 | `book.trade_volume.total` | Counter | `instrumentId` | Cumulative fill quantity since startup |
-| `book.trade_notional.total` | Counter | `instrumentId` | Cumulative fill notional (qty x price / 10,000) since startup |
+| `book.trade_notional.total` | Counter | `instrumentId` | Cumulative fill notional, in currency × 10,000 (Feature 018 Rule NV-1), since startup |
 
 **Error Rates (session threads -> MetricsReporter)**
 

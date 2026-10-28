@@ -9,6 +9,7 @@ import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
+import com.soliscode.market.api.PriceScale;
 import com.soliscode.market.api.fixoe.spi.OeCancelReplaceView;
 import com.soliscode.market.api.fixoe.spi.OeCancelView;
 import com.soliscode.market.api.fixoe.spi.OeCodes;
@@ -80,9 +81,9 @@ class Fix44OeStandardPluginTest {
         assertThat(v.hasTimeInForce()).isTrue();
         assertThat(v.timeInForce()).isEqualTo(OeCodes.TIF_GTD);
         assertThat(v.hasPrice()).isTrue();
-        assertThat(v.price()).isEqualTo(1_005_000L);
+        assertThat(v.price()).isEqualTo(PriceScale.parse("100.5"));
         assertThat(v.hasStopPx()).isTrue();
-        assertThat(v.stopPx()).isEqualTo(992_500L);
+        assertThat(v.stopPx()).isEqualTo(PriceScale.parse("99.25"));
         assertThat(v.orderQty()).isEqualTo(250L);
         assertThat(v.hasDisplayQty()).isTrue();
         assertThat(v.displayQty()).isEqualTo(50L);
@@ -97,7 +98,7 @@ class Fix44OeStandardPluginTest {
         assertThat(v.hasPegOffset()).isTrue();
         assertThat(v.pegOffset()).isEqualTo(-2);
         assertThat(v.hasPegLimitPrice()).isTrue();
-        assertThat(v.pegLimitPrice()).isEqualTo(1_011_250L);
+        assertThat(v.pegLimitPrice()).isEqualTo(PriceScale.parse("101.125"));
         assertThat(v.hasExpireDate()).isTrue();
         assertThat(v.expireDate().toString()).isEqualTo("20260331");
     }
@@ -158,7 +159,7 @@ class Fix44OeStandardPluginTest {
         assertThat(v.origClOrdId().toString()).isEqualTo("ORD-1");
         assertThat(v.symbol().toString()).isEqualTo("AAPL");
         assertThat(v.orderQty()).isEqualTo(80L);
-        assertThat(v.price()).isEqualTo(997_500L);
+        assertThat(v.price()).isEqualTo(PriceScale.parse("99.75"));
         assertThat(v.hasOrderType()).isFalse();
         assertThat(v.hasTimeInForce()).isFalse();
     }

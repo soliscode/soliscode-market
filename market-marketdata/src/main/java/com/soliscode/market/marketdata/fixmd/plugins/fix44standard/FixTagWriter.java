@@ -1,5 +1,7 @@
 package com.soliscode.market.marketdata.fixmd.plugins.fix44standard;
 
+import com.soliscode.market.api.PriceScale;
+
 /// Allocation-free helpers for writing `tag=value\x01` pairs to a `byte[]`.
 ///
 /// All methods return the post-write offset so callers chain them positionally.
@@ -71,29 +73,25 @@ final class FixTagWriter {
         return digitStart + digits;
     }
 
-    /// Writes a FIX fixed-point price (`value × 10_000`) as `int.frac` with no
-    /// trailing zeros beyond the fractional digits significant for the value.
-    /// Allocates no auxiliary scratch.
-    static int writePrice(final byte[] buf, final int offset, final long fixedPoint) {
-        final boolean negative = fixedPoint < 0L;
-        long abs = negative ? -fixedPoint : fixedPoint;
+    /// Writes a price ([PriceScale], 9 decimals) as `int.frac` with no trailing zeros
+    /// (ADR 046). Allocates no auxiliary scratch.
+    static int writePrice(final byte[] buf, final int offset, final long price) {
+        final boolean negative = price < 0L;
+        long abs = negative ? -price : price;
         int pos = offset;
         if (negative) {
             buf[pos++] = '-';
         }
-        final long whole = abs / 10_000L;
-        final long frac = abs % 10_000L;
+        final long whole = abs / PriceScale.UNIT;
+        long frac = abs % PriceScale.UNIT;
         pos = writeLong(buf, pos, whole);
         if (frac > 0L) {
             buf[pos++] = '.';
-            // Always 4-digit fractional part (zero-padded), then strip trailing zeros.
-            final int fracStart = pos;
-            buf[pos++] = (byte) ('0' + (int) (frac / 1000L));
-            buf[pos++] = (byte) ('0' + (int) ((frac / 100L) % 10L));
-            buf[pos++] = (byte) ('0' + (int) ((frac / 10L) % 10L));
-            buf[pos++] = (byte) ('0' + (int) (frac % 10L));
-            while (pos > fracStart + 1 && buf[pos - 1] == '0') {
-                pos--;
+            long divisor = PriceScale.UNIT;
+            while (frac != 0L) {
+                divisor /= 10L;
+                buf[pos++] = (byte) ('0' + (int) (frac / divisor));
+                frac %= divisor;
             }
         }
         return pos;

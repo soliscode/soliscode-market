@@ -948,7 +948,9 @@ public final class ClobMatchingEngine implements MatchingEngine {
                 long refPrice = resolveCollarReference(command.side());
                 if (refPrice > 0) {
                     // Collar band: refPrice +/- (refPrice * collarWidthBps / 10_000)
-                    long band = refPrice * collarWidthBps / 10_000;
+                    // T-0290: bounded, so a large price cannot overflow (ADR 046 §2).
+                    long band = refPrice > Long.MAX_VALUE / collarWidthBps
+                            ? Long.MAX_VALUE / 2 : refPrice * collarWidthBps / 10_000;
                     if (command.side() == Side.BUY.wireValue()) {
                         // Buy market: reject fill if resting ask exceeds refPrice + band
                         return restingPrice <= refPrice + band;

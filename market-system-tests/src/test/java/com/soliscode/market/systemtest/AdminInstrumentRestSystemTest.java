@@ -106,7 +106,7 @@ class AdminInstrumentRestSystemTest extends AdminRestTopologyASystemTest {
     @Test
     void createInstrument_withValidKey_returns200_andInstrumentVisible() throws Exception {
         String body = """
-                {"id": 501, "symbol": "TEST501", "tickSize": 10000, "lotSize": 1,
+                {"id": 501, "symbol": "TEST501", "tick": "1", "lotSize": 1,
                  "tradingMode": "ORDER", "reason": "phase5 integration test"}
                 """;
         HttpResponse<String> response = post("/admin/instruments", body, VALID_KEY);
@@ -122,7 +122,7 @@ class AdminInstrumentRestSystemTest extends AdminRestTopologyASystemTest {
         assertThat(instrumentService.findInstrumentBySymbol("TEST501")).isPresent();
         var created = instrumentService.findInstrument(501).orElseThrow();
         assertThat(created.symbol()).isEqualTo("TEST501");
-        assertThat(created.tickSize()).isEqualTo(10000L);
+        assertThat(created.tickSize()).isEqualTo(1_000_000_000L);
         assertThat(created.tradingMode()).isEqualTo(TradingMode.ORDER);
         assertThat(created.halted()).isFalse();
         assertThat(created.suspended()).isFalse();
@@ -131,7 +131,7 @@ class AdminInstrumentRestSystemTest extends AdminRestTopologyASystemTest {
     @Test
     void createInstrument_missingReason_returns400() throws Exception {
         String body = """
-                {"id": 502, "symbol": "TEST502", "tickSize": 10000, "lotSize": 1,
+                {"id": 502, "symbol": "TEST502", "tick": "1", "lotSize": 1,
                  "tradingMode": "ORDER"}
                 """;
         HttpResponse<String> response = post("/admin/instruments", body, VALID_KEY);
@@ -142,7 +142,7 @@ class AdminInstrumentRestSystemTest extends AdminRestTopologyASystemTest {
 
     @Test
     void createInstrument_missingRequiredField_returns400() throws Exception {
-        // No tickSize
+        // No tick
         String body = """
                 {"id": 503, "symbol": "TEST503", "lotSize": 1,
                  "tradingMode": "ORDER", "reason": "test"}
@@ -161,7 +161,7 @@ class AdminInstrumentRestSystemTest extends AdminRestTopologyASystemTest {
     void updateInstrument_partialUpdate_preservesOtherFields() throws Exception {
         assertThat(post("/admin/instruments",
                 """
-                {"id": 504, "symbol": "UPDT504", "tickSize": 10000, "lotSize": 1,
+                {"id": 504, "symbol": "UPDT504", "tick": "1", "lotSize": 1,
                  "tradingMode": "ORDER", "reason": "setup"}
                 """, VALID_KEY).statusCode()).isEqualTo(200);
 
@@ -175,7 +175,7 @@ class AdminInstrumentRestSystemTest extends AdminRestTopologyASystemTest {
                 .isEqualTo(TradingMode.BOTH);
         assertThat(updated.tickSize())
                 .as("tick size preserved across partial update")
-                .isEqualTo(10000L);
+                .isEqualTo(1_000_000_000L);
         assertThat(updated.lotSize())
                 .as("lot size preserved across partial update")
                 .isEqualTo(1L);

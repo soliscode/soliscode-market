@@ -409,7 +409,7 @@ int closeCount()
 | `sessionStatsWriter_should_writeLowPx_when_lowPxNonZero` | `lowPx=9000` | `"MDEntryType=8"`, `"270=9000"` present |
 | `sessionStatsWriter_should_writeVolume_when_totalVolumeNonZero` | `totalVolume=500000` | `"MDEntryType=B"`, `"271=500000"` present |
 | `sessionStatsWriter_should_omitVolume_when_totalVolumeIsZero` | `totalVolume=0` | No `"MDEntryType=B"` |
-| `sessionStatsWriter_should_writeOpenPx_when_openPxNonZero` | `openPx=10000` | `"MDEntryType=4"` and `"270=10000"` present |
+| `sessionStatsWriter_should_writeOpenPx_when_openPxNonZero` | `openPx=1000000000` (1.0) | `"MDEntryType=4"` and `"270=1"` present |
 
 ---
 
@@ -702,10 +702,10 @@ market:
   instruments:
     - id: 1
       symbol: AAPL
-      tick-size: 1
+      tick: "0.0001"
     - id: 2
       symbol: MSFT
-      tick-size: 1
+      tick: "0.0001"
 ```
 
 ```java

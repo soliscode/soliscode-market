@@ -12,7 +12,7 @@ import com.soliscode.market.test.fix.FixView;
 ///
 /// assertThat(execReport).isNew().hasClOrdId("ORD-001");
 /// assertThatSnapshot(snapshot).hasBidLevels(1).hasAskLevels(0);
-/// assertThatEvent(event).isFill().hasFillPrice(10000L);
+/// assertThatEvent(event).isFill().hasFillPrice(PriceScale.UNIT); // 1.0 at the venue's price scale
 /// ```
 public final class MarketAssertions {
 

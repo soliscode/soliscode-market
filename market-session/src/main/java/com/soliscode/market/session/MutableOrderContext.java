@@ -3,6 +3,7 @@ package com.soliscode.market.session;
 import org.jspecify.annotations.Nullable;
 
 import com.soliscode.market.api.OrderContext;
+import com.soliscode.market.api.WideSum;
 
 /// Mutable session-layer context for a live order. Wraps the immutable `OrderContext` from
 /// `market-api` and adds mutable fill-tracking fields managed by
@@ -47,8 +48,10 @@ public final class MutableOrderContext {
 
     // Mutable fill tracking
     private long cumQty;
-    // fixed-point x 10,000
-    private long cumNotional;
+    // T-0290: the cumulative quantity × price as a signed 128-bit sum ([WideSum]); at the price
+    // scale of 10⁹ it outgrows a long (ADR 046).
+    private long cumNotionalHi;
+    private long cumNotionalLo;
     private long leavesQty;
     private volatile boolean pendingReplace;
     // resolved from InstrumentService at order-entry time
@@ -144,7 +147,8 @@ public final class MutableOrderContext {
         this.terms = immutableArg;
         this.leavesQty = immutableArg.quantity();
         this.cumQty = 0;
-        this.cumNotional = 0;
+        this.cumNotionalHi = 0;
+        this.cumNotionalLo = 0;
         this.pendingReplace = false;
         this.symbol = symbolArg;
         this.account = accountArg;
@@ -292,9 +296,15 @@ public final class MutableOrderContext {
     /// Returns the cumulative filled quantity.
     /// @return the cumulative quantity
     public synchronized long cumQty()      { return cumQty; }
-    /// Returns the cumulative filled notional (fixed-point x 10,000).
-    /// @return the cumulative notional
-    public synchronized long cumNotional() { return cumNotional; }
+    /// Returns the average fill price: the cumulative quantity × price over the cumulative
+    /// quantity, rounded half up to the price scale (ADR 046, Feature 002); 0 before any fill.
+    /// @return the average price ([com.soliscode.market.api.PriceScale])
+    public synchronized long averagePrice() {
+        if (cumQty <= 0 || WideSum.isNegative(cumNotionalHi)) {
+            return 0L;
+        }
+        return WideSum.divideRoundHalfUp(cumNotionalHi, cumNotionalLo, cumQty);
+    }
     /// Returns the remaining (leaves) quantity.
     /// @return the leaves quantity
     public synchronized long leavesQty()   { return leavesQty; }
@@ -498,10 +508,13 @@ public final class MutableOrderContext {
     /// Records a fill: increments cumQty and cumNotional, decrements leavesQty.
     ///
     /// @param fillQty quantity filled
-    /// @param fillPrice fixed-point price x 10,000
+    /// @param fillPrice the fill price ([com.soliscode.market.api.PriceScale])
     public synchronized void addFill(final long fillQty, final long fillPrice) {
         cumQty += fillQty;
-        cumNotional += fillQty * fillPrice;
+        long pHi = WideSum.productHi(fillQty, fillPrice);
+        long pLo = WideSum.productLo(fillQty, fillPrice);
+        cumNotionalHi = WideSum.addHi(cumNotionalHi, cumNotionalLo, pHi, pLo);
+        cumNotionalLo = WideSum.addLo(cumNotionalLo, pLo);
         leavesQty = Math.max(0, leavesQty - fillQty);
     }
 
@@ -509,10 +522,17 @@ public final class MutableOrderContext {
     /// Used by `ExecutionReportBuilder` when processing `BUST_CANCEL` events.
     ///
     /// @param fillQty quantity to reverse
-    /// @param fillPrice fixed-point price x 10,000
+    /// @param fillPrice the fill price ([com.soliscode.market.api.PriceScale])
     public synchronized void reverseFill(final long fillQty, final long fillPrice) {
         cumQty = Math.max(0, cumQty - fillQty);
-        cumNotional = Math.max(0, cumNotional - fillQty * fillPrice);
+        long pLo = WideSum.productLo(fillQty, fillPrice);
+        long nHi = WideSum.negateHi(WideSum.productHi(fillQty, fillPrice), pLo);
+        long nLo = WideSum.negateLo(pLo);
+        long hi = WideSum.addHi(cumNotionalHi, cumNotionalLo, nHi, nLo);
+        long lo = WideSum.addLo(cumNotionalLo, nLo);
+        boolean below = WideSum.isNegative(hi);
+        cumNotionalHi = below ? 0L : hi;
+        cumNotionalLo = below ? 0L : lo;
         leavesQty = Math.min(terms.quantity(), leavesQty + fillQty);
     }
 

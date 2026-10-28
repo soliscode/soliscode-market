@@ -20,8 +20,8 @@ import com.soliscode.market.test.fix.builder.ArtioQuoteRequestBuilder;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// T-0288: over the FIX wire, a price the venue cannot hold exactly is refused with the reason,
-/// never truncated. The venue holds 4 decimals; 99.515625 (99 and 33/64, a Treasury price in
-/// 64ths) has 6. Before, it became 99.5156 and, on AAPL's 0.0001 tick, was accepted.
+/// never truncated. The venue holds 9 decimals (T-0290, ADR 046); 99.5156250001 has 10. Before
+/// T-0288 the extra decimals were dropped and the order accepted.
 ///
 /// Runs against the shared `topology-a` context.
 @Tag("system")
@@ -34,12 +34,13 @@ class InexactValueRejectSystemTest extends TopologyASystemTest {
         String clOrdId = UUID.randomUUID().toString().substring(0, 12);
         artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(clOrdId).symbol("AAPL").side('1').orderType('2')
-                .quantity("100").price("99.515625").build(), clOrdId);
+                .quantity("100").price("99.5156250001").build(), clOrdId);
 
         FixView report = artioOrderEntryClient.awaitExecReport(clOrdId, TIMEOUT);
 
         assertThat(report.getString(FixTags.ORD_STATUS)).isEqualTo("8");
-        assertThat(report.getString(FixTags.TEXT)).isEqualTo("Price 99.515625 has more decimals than the venue's 4");
+        assertThat(report.getString(FixTags.TEXT))
+                .isEqualTo("Price 99.5156250001 has more decimals than the venue's 9");
         assertThat(report.getInt(FixTags.ORD_REJ_REASON)).isZero();
     }
 
@@ -71,14 +72,14 @@ class InexactValueRejectSystemTest extends TopologyASystemTest {
 
             dealer.send(ArtioQuoteBuilder.create()
                     .quoteReqId(quoteReqId).quoteId("28801").symbol("MSFT")
-                    .bidPx("10.123456").offerPx("11").orderQty(100)
+                    .bidPx("10.1234567891").offerPx("11").orderQty(100)
                     .build());
 
             FixView refusal = statusReport(dealer, "28801");
             assertThat(refusal).as("a QuoteStatusReport for QuoteID 28801").isNotNull();
             assertThat(refusal.getInt(FixTags.QUOTE_STATUS)).as("Rejected").isEqualTo(5);
             assertThat(refusal.getString(FixTags.TEXT))
-                    .isEqualTo("BidPx 10.123456 has more decimals than the venue's 4");
+                    .isEqualTo("BidPx 10.1234567891 has more decimals than the venue's 9");
             assertThat(refusal.getString(FixTags.QUOTE_REQ_ID)).isEqualTo(quoteReqId);
         } finally {
             // The refused quote leaves the RFQ open until it is cancelled or its window expires. Cancel

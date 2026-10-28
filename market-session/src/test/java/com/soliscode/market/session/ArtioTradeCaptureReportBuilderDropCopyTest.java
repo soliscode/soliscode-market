@@ -37,7 +37,7 @@ class ArtioTradeCaptureReportBuilderDropCopyTest {
             final DropCopyTradeRecord.DropCopySideSnapshot passive) {
         // 2023-11-14T22:13:20Z
         return new DropCopyTradeRecord(
-                0, 12_3450L, 50L, 1_700_000_000_000L, 1, 2, "AAPL", aggressor, passive);
+                0, 12_345_000_000L, 50L, 1_700_000_000_000L, 1, 2, "AAPL", aggressor, passive);
     }
 
     private TradeCaptureReportDecoder decodeFrom(final TradeCaptureReportEncoder encoder) {

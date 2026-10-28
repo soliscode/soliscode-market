@@ -33,7 +33,7 @@ No new SBE templates are required. The existing `MatchingCommand` (templateId=1,
 |---------|-------|-------------------|-------|
 | `MatchingCommand` | `commandType` | 2=Cancel, 3=CancelReplace | New order path already covered by Feature 001 |
 | `MatchingEvent` | `execType` | 0=New, 1=PartialFill, 2=Fill, 3=Cancelled, 4=Rejected, 5=Replace, 6=Expired | Full set used by this feature |
-| `MatchingEvent` | `fillPrice` | int64 fixed-point × 10,000 | Non-zero only on PartialFill and Fill events |
+| `MatchingEvent` | `fillPrice` | int64 fixed-point × 10⁹ | Non-zero only on PartialFill and Fill events |
 | `MatchingEvent` | `fillQuantity` | int64 | Non-zero only on PartialFill and Fill events |
 | `MatchingEvent` | `leavesQuantity` | int64 | Present on every event |
 | `MatchingEvent` | `cumulativeQuantity` | int64 | Present on every event; updated by matching layer |
@@ -180,7 +180,8 @@ public final class OrderContext {
 
     // Feature 002 additions
     private long   cumQty;         // accumulated filled quantity
-    private long   cumNotional;    // accumulated (fillPrice × fillQty); used to compute avgPx
+    private long   cumNotionalHi;  // accumulated (fillPrice × fillQty) as a 128-bit sum (WideSum, T-0290)
+    private long   cumNotionalLo;  //   high and low words; used to compute avgPx
     private boolean pendingReplace; // true when a CancelReplaceRequest is in-flight
 
     // For stop trigger report: OrdType to emit in the trigger ExecType=New
@@ -189,7 +190,7 @@ public final class OrderContext {
 }
 ```
 
-`cumNotional` is stored as a long in fixed-point × 10,000 × quantity units. `avgPx` is computed on demand by `ExecutionReportBuilder` as `cumNotional / cumQty`, converted to `BigDecimal` for the FIX `AvgPx` field.
+`cumNotional` is the sum of `fillPrice × fillQty` in price units (× 10⁹) × quantity, held as a signed 128-bit value in two `long`s (`WideSum`, ADR 046): at 10⁹ a `long` would overflow once the quantity passes about 9 × 10⁷ at a price of 100. `avgPx` is computed on demand as `cumNotional / cumQty` rounded half up to the price scale (`WideSum.divideRoundHalfUp`) and sent on FIX at full precision without trailing zeros. It never crosses a process.
 
 ---
 
@@ -548,7 +549,7 @@ The client sees: `ExecutionReport(ExecType=F, OrdStatus=Filled)` followed by `Or
 | AC-OL-10 | `FIXTranslator` | `newQty < ctx.cumQty()` → `OrderCancelReject` | New qty < cumQty on cancel/replace |
 | AC-OL-11 | `OrderManager`, `InstrumentProcessor`, `ExecutionReportBuilder` | Stop accepted → ExecType=New(Stop); trigger → `MutableMatchingEvent` with `orderType=Market/Limit`, `execType=New`; fill reports follow | Stop trigger sequence |
 | AC-OL-12 | `FIXTranslator`, `OrderManager`, `StopList` | Cancel of stop order in stop list: `processCancel()` calls `stopList.remove()`; emits ExecType=Cancelled | Stop cancel before trigger |
-| AC-OL-13 | `ExecutionReportBuilder` | AvgPx = cumNotional / cumQty; cumNotional accumulated as `fillPrice × fillQty` (fixed-point) | AvgPx correctness across multiple fills |
+| AC-OL-13 | `ExecutionReportBuilder` | AvgPx = cumNotional / cumQty, rounded half up to 10⁻⁹; cumNotional (128-bit) accumulated as `fillPrice × fillQty` (fixed-point) | AvgPx correctness across multiple fills |
 | AC-OL-14 | `OrderManager` | Each state-transition path emits exactly one `MutableMatchingEvent`; no path emits two events for the same state change | One report per event |
 | AC-OL-15 | `FIXTranslator` (via `PreTradeValidator`) | Unknown symbol → `ExecType=Rejected` via `rejectUnknownSymbol()`; no further reports | Rejected order produces no additional reports |
 | AC-OL-16 | `FIXTranslator`, `ExecutionReportBuilder` | Second cancel/replace while `pendingReplace=true` → `OrderCancelReject(3)` immediately; original replace proceeds; `ExecType=Replace` emitted on confirmation | pendingReplace guard AC |

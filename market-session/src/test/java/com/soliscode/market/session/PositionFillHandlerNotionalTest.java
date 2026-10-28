@@ -11,6 +11,7 @@ import com.soliscode.market.api.NotionalBasis;
 import com.soliscode.market.api.OrderContext;
 import com.soliscode.market.api.OrderType;
 import com.soliscode.market.api.PriceBasis;
+import com.soliscode.market.api.PriceScale;
 import com.soliscode.market.api.Side;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -28,7 +29,7 @@ class PositionFillHandlerNotionalTest {
         DailyVolumeStore day = new DailyVolumeStore();
         OrderContextStore orders = new OrderContextStore();
         OrderContext ctx = new OrderContext(7L, "T-1", 2, 1, Side.BUY.wireValue(), OrderType.LIMIT.wireValue(), 0,
-                995_000L, 1_000_000L, 0L, 0L, 1, 0, 0L, 0L, null, 0L, (byte) 0, 0, 0L, 0);
+                PriceScale.parse("99.5"), 1_000_000L, 0L, 0L, 1, 0, 0L, 0L, null, 0L, (byte) 0, 0, 0L, 0);
         orders.put(new MutableOrderContext(ctx, "UST10Y", null, "SENDER"));
         PositionFillHandler handler = new PositionFillHandler(new PositionStore(), day, orders);
         handler.setNotionalBasisLookup(new EffectiveConfigLookup() {
@@ -45,7 +46,7 @@ class PositionFillHandlerNotionalTest {
         MatchingEvent fill = mock(MatchingEvent.class);
         when(fill.orderId()).thenReturn(7L);
         when(fill.execType()).thenReturn(2);
-        when(fill.fillPrice()).thenReturn(995_000L);
+        when(fill.fillPrice()).thenReturn(PriceScale.parse("99.5"));
         when(fill.fillQuantity()).thenReturn(1_000_000L);
 
         handler.onEvent(fill);

@@ -1,5 +1,6 @@
 package com.soliscode.market.app.config;
 
+import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.LocalTime;
 import java.util.List;
@@ -9,6 +10,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.bind.ConstructorBinding;
 
 import com.soliscode.market.api.PriceBasis;
+import com.soliscode.market.api.PriceScale;
 
 /// Binds the `market.instruments` list of per-instrument definitions
 /// (T-0145 — formerly the `MarketProperties.instruments` root component
@@ -25,9 +27,10 @@ public record InstrumentsProperties(
     ///
     /// @param id instrument ID
     /// @param symbol instrument symbol
-    /// @param tickSize minimum tick size
-    /// @param minPrice minimum price
-    /// @param maxPrice maximum price
+    /// @param tickSize retired (T-0290, ADR 046): the tick in raw 0.0001 units. Start-up refuses it
+    ///        and gives the decimal [#tick] to set instead.
+    /// @param minPrice retired (T-0290): the lowest price in raw 0.0001 units; see [#lowestPrice]
+    /// @param maxPrice retired (T-0290): the highest price in raw 0.0001 units; see [#highestPrice]
     /// @param minQty minimum order quantity
     /// @param maxQty maximum order quantity
     /// @param lotSize lot size
@@ -47,10 +50,14 @@ public record InstrumentsProperties(
     ///        `PERCENT_OF_PAR`; null = the group's, else `PER_UNIT`
     /// @param contractMultiplier T-0289: the contract multiplier in the notional, 1 or more;
     ///        null = the group's, else 1
+    /// @param tick T-0290: the price increment as a decimal, e.g. `"0.01"` or `"0.00390625"`
+    ///        (1/256); required, at most 9 decimals
+    /// @param lowestPrice T-0290: the lowest price an order may have, as a decimal; null = no limit
+    /// @param highestPrice T-0290: the highest price an order may have, as a decimal; null = no limit
     public record InstrumentConfig(
             int id,
             String symbol,
-            int tickSize,
+            @Nullable Integer tickSize,
             @Nullable Long minPrice,
             @Nullable Long maxPrice,
             @Nullable Long minQty,
@@ -66,7 +73,10 @@ public record InstrumentsProperties(
             @Nullable EodInstrument eod,
             @Nullable String scheduleMode,
             @Nullable PriceBasis priceBasis,
-            @Nullable Long contractMultiplier
+            @Nullable Long contractMultiplier,
+            @Nullable String tick,
+            @Nullable String lowestPrice,
+            @Nullable String highestPrice
     ) {
         /// The settlement lag of an instrument that configures none (T+2).
         public static final int DEFAULT_SETTLEMENT_LAG_DAYS = 2;
@@ -232,6 +242,73 @@ public record InstrumentsProperties(
             this(idArg, symbolArg, tickSizeArg, minPriceArg, maxPriceArg, minQtyArg, maxQtyArg,
                     lotSizeArg, priceBandArg, minDisplayQtyArg, shardArg, tradingModeArg,
                     rfqArg, groupIdArg, scheduleArg, eodArg, scheduleModeArg, null, null);
+        }
+
+        /// The configuration in the form before T-0290: the tick and price limits in raw 0.0001
+        /// units, as Java callers (tests) built it. They are converted to the decimal form.
+        ///
+        /// @param idArg                 instrument id
+        /// @param symbolArg             instrument symbol
+        /// @param tickSizeArg           tick in 0.0001 units
+        /// @param minPriceArg           lowest price in 0.0001 units, or null for no limit
+        /// @param maxPriceArg           highest price in 0.0001 units, or null for no limit
+        /// @param minQtyArg             minimum order quantity, or null
+        /// @param maxQtyArg             maximum order quantity, or null
+        /// @param lotSizeArg            lot size, or null
+        /// @param priceBandArg          price-band settings, or null
+        /// @param minDisplayQtyArg      minimum display quantity, or null
+        /// @param shardArg              matching shard assignment
+        /// @param tradingModeArg        trading mode, or null
+        /// @param rfqArg                RFQ configuration, or null
+        /// @param groupIdArg            instrument-group id, or null
+        /// @param scheduleArg           trading schedule, or null
+        /// @param eodArg                settlement settings, or null
+        /// @param scheduleModeArg       `DAILY` or `CONTINUOUS`, or null
+        /// @param priceBasisArg         price basis, or null
+        /// @param contractMultiplierArg contract multiplier, or null
+        public InstrumentConfig(final int idArg, final String symbolArg, final int tickSizeArg,
+                                final @Nullable Long minPriceArg, final @Nullable Long maxPriceArg,
+                                final @Nullable Long minQtyArg, final @Nullable Long maxQtyArg,
+                                final @Nullable Integer lotSizeArg, final @Nullable PriceBandInstrument priceBandArg,
+                                final @Nullable Integer minDisplayQtyArg, final int shardArg,
+                                final @Nullable String tradingModeArg, final @Nullable RfqInstrumentConfig rfqArg,
+                                final @Nullable String groupIdArg, final @Nullable Schedule scheduleArg,
+                                final @Nullable EodInstrument eodArg, final @Nullable String scheduleModeArg,
+                                final @Nullable PriceBasis priceBasisArg, final @Nullable Long contractMultiplierArg) {
+            this(idArg, symbolArg, null, null, null, minQtyArg, maxQtyArg, lotSizeArg, priceBandArg,
+                    minDisplayQtyArg, shardArg, tradingModeArg, rfqArg, groupIdArg, scheduleArg, eodArg,
+                    scheduleModeArg, priceBasisArg, contractMultiplierArg,
+                    fromRawUnits((long) tickSizeArg), minPriceArg != null ? fromRawUnits(minPriceArg) : null,
+                    maxPriceArg != null ? fromRawUnits(maxPriceArg) : null);
+        }
+
+        /// A value in the retired raw 0.0001 units as a decimal: `10000` is `"1"`.
+        ///
+        /// @param rawUnits the value × 10,000
+        /// @return the decimal
+        public static String fromRawUnits(final long rawUnits) {
+            return BigDecimal.valueOf(rawUnits, 4).stripTrailingZeros().toPlainString();
+        }
+
+        /// The tick as a price ([PriceScale]); 0 when [#tick] is absent (start-up refuses that).
+        ///
+        /// @return the tick
+        public long tickUnits() {
+            return tick != null ? PriceScale.parse(tick) : 0L;
+        }
+
+        /// The lowest price as a price ([PriceScale]); 0 when there is no limit.
+        ///
+        /// @return the lowest price, or 0
+        public long lowestPriceUnits() {
+            return lowestPrice != null ? PriceScale.parse(lowestPrice) : 0L;
+        }
+
+        /// The highest price as a price ([PriceScale]); 0 when there is no limit.
+        ///
+        /// @return the highest price, or 0
+        public long highestPriceUnits() {
+            return highestPrice != null ? PriceScale.parse(highestPrice) : 0L;
         }
 
         /// The instrument's settlement lag (Feature 029 Rule EOD-12): the number of business

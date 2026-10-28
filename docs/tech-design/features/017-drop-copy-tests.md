@@ -337,7 +337,7 @@ market:
   instruments:
     - id: 1
       symbol: AAPL
-      tick-size: 1
+      tick: "0.0001"
   sessions:
     - sender-comp-id: EXCHANGE
       target-comp-id: FIRMA-OE
@@ -371,7 +371,7 @@ market:
   instruments:
     - id: 1
       symbol: AAPL
-      tick-size: 1
+      tick: "0.0001"
   sessions:
     - sender-comp-id: EXCHANGE
       target-comp-id: FIRMA-OE

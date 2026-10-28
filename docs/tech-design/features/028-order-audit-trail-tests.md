@@ -510,7 +510,7 @@ market:
   instruments:
     - id: 1
       symbol: AAPL
-      tick-size: 1
+      tick: "0.0001"
   sessions:
     - sender-comp-id: MARKET
       target-comp-id: CLIENT1

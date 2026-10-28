@@ -54,7 +54,7 @@ MatchingCommand cmd = new MatchingCommandBuilder().build();
 // Override specific fields for test scenario
 MatchingCommand sell = new MatchingCommandBuilder()
     .side(Side.SELL)
-    .price(1_010_000)  // 101.0000
+    .price(101_000_000_000L)  // 101.0 (price × 10⁹)
     .quantity(50)
     .build();
 ```

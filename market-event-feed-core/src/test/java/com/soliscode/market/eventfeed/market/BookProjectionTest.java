@@ -8,6 +8,7 @@ import net.openhft.chronicle.bytes.Bytes;
 
 import org.junit.jupiter.api.Test;
 
+import com.soliscode.market.api.PriceScale;
 import com.soliscode.market.eventfeed.sink.InMemoryFeedSink;
 import com.soliscode.market.eventfeed.source.OpenResult;
 import com.soliscode.market.transport.chronicle.BookChangedLogCodec;
@@ -29,11 +30,11 @@ class BookProjectionTest {
 
         assertThat(row(7)).containsEntry("instrumentId", 7L).containsEntry("bidLevels", 2L)
                 .containsEntry("askLevels", 1L)
-                .containsEntry("bid1Px", 100L).containsEntry("bid1Qty", 5L)
-                .containsEntry("bid2Px", 99L).containsEntry("bid2Qty", 7L)
-                .containsEntry("bid3Px", 0L).containsEntry("bid3Qty", 0L)
-                .containsEntry("ask1Px", 101L).containsEntry("ask1Qty", 2L)
-                .containsEntry("ask2Px", 0L).containsEntry("srcSeq", 11L);
+                .containsEntry("bid1Px", px(100L)).containsEntry("bid1Qty", 5L)
+                .containsEntry("bid2Px", px(99L)).containsEntry("bid2Qty", 7L)
+                .containsEntry("bid3Px", px(0L)).containsEntry("bid3Qty", 0L)
+                .containsEntry("ask1Px", px(101L)).containsEntry("ask1Qty", 2L)
+                .containsEntry("ask2Px", px(0L)).containsEntry("srcSeq", 11L);
     }
 
     @Test
@@ -41,7 +42,7 @@ class BookProjectionTest {
         projection.onRecord(book(7, new long[][] {{100, 1}, {99, 1}, {98, 1}, {97, 1}}, new long[0][]), 1L, sink);
         projection.onTick(now.get(), sink);
 
-        assertThat(row(7)).containsEntry("bidLevels", 3L).containsEntry("bid3Px", 98L).doesNotContainKey("bid4Px");
+        assertThat(row(7)).containsEntry("bidLevels", 3L).containsEntry("bid3Px", px(98L)).doesNotContainKey("bid4Px");
     }
 
     @Test
@@ -105,7 +106,7 @@ class BookProjectionTest {
 
         projection.onRecord(book(7, new long[][] {{90, 1}}, new long[0][]), 9L, sink);
         projection.onTick(now.get(), sink);
-        assertThat(row(7)).containsEntry("bid1Px", 90L);
+        assertThat(row(7)).containsEntry("bid1Px", px(90L));
     }
 
     @Test
@@ -120,7 +121,7 @@ class BookProjectionTest {
         now.addAndGet(250);
         restored.onTick(now.get(), sink);
 
-        assertThat(row(7)).containsEntry("bid1Px", 101L).containsEntry("bid1Qty", 6L).containsEntry("srcSeq", 2L);
+        assertThat(row(7)).containsEntry("bid1Px", px(101L)).containsEntry("bid1Qty", 6L).containsEntry("srcSeq", 2L);
     }
 
     private Map<String, Object> row(final int instrumentId) {
@@ -139,5 +140,10 @@ class BookProjectionTest {
         BookChangedLogRecord record = new BookChangedLogRecord();
         BookChangedLogCodec.decode(bytes, record);
         return record;
+    }
+
+    /// A price as the feed writes it: a decimal string (T-0290, row v2).
+    private static String px(final long price) {
+        return PriceScale.format(price);
     }
 }

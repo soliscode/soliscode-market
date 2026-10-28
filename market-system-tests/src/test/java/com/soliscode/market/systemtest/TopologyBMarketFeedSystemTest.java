@@ -21,6 +21,7 @@ import org.springframework.boot.WebApplicationType;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.context.ConfigurableApplicationContext;
 
+import com.soliscode.market.api.PriceScale;
 import com.soliscode.market.app.MarketApplication;
 import com.soliscode.market.eventfeed.FeedRow;
 import com.soliscode.market.eventfeed.FeedRuntime;
@@ -49,13 +50,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 ///
 /// A standalone Topology B venue (persistence on) runs with the feed over its logs. Orders rest on
 /// several levels of both sides of AAPL; once a FIX full-refresh snapshot (35=W) shows the book, the
-/// feed's `book` row must hold the same levels, prices (fixed-point, ×10 000) and quantities, best
-/// first. Then a crossing order trades and the `trade-stats` row must show it.
+/// feed's `book` row must hold the same levels, prices (decimal strings since ADR 046, as the FIX
+/// snapshot shows them) and quantities, best first. Then a crossing order trades and the
+/// `trade-stats` row must show it.
 @Tag("system")
 class TopologyBMarketFeedSystemTest {
 
     private static final Duration TIMEOUT = Duration.ofSeconds(30);
-    private static final long PRICE_SCALE = 10_000L;
     private static final int AAPL = 1;
     private static final int OE_INBOUND_STREAM_ID = 13;
     private static final int OE_OUTBOUND_STREAM_ID = 14;
@@ -116,16 +117,16 @@ class TopologyBMarketFeedSystemTest {
                 row -> Long.valueOf(3L).equals(row.get("bidLevels")) && Long.valueOf(2L).equals(row.get("askLevels")));
         for (int i = 0; i < bids.size(); i++) {
             assertThat(book).as("bid level %d", i + 1)
-                    .containsEntry("bid" + (i + 1) + "Px", bids.get(i)[0] * PRICE_SCALE)
+                    .containsEntry("bid" + (i + 1) + "Px", PriceScale.format(bids.get(i)[0]))
                     .containsEntry("bid" + (i + 1) + "Qty", bids.get(i)[1]);
         }
         for (int i = 0; i < asks.size(); i++) {
             assertThat(book).as("ask level %d", i + 1)
-                    .containsEntry("ask" + (i + 1) + "Px", asks.get(i)[0] * PRICE_SCALE)
+                    .containsEntry("ask" + (i + 1) + "Px", PriceScale.format(asks.get(i)[0]))
                     .containsEntry("ask" + (i + 1) + "Qty", asks.get(i)[1]);
         }
-        assertThat(book).containsEntry("bid1Px", 99L * PRICE_SCALE).containsEntry("bid1Qty", 15L)
-                .containsEntry("ask1Px", 101L * PRICE_SCALE);
+        assertThat(book).containsEntry("bid1Px", "99").containsEntry("bid1Qty", 15L)
+                .containsEntry("ask1Px", "101");
 
         // A sell of 12 at 99 trades 10 then 2 against the two resting orders at 99.
         String sell = send('2', 99, 12);
@@ -134,11 +135,11 @@ class TopologyBMarketFeedSystemTest {
         }
         Map<String, Object> stats = awaitRow(sink, TradeStatsProjection.ENTITY,
                 row -> Long.valueOf(2L).equals(row.get("tradeCount")));
-        assertThat(stats).containsEntry("volume", 12L).containsEntry("lastPx", 99L * PRICE_SCALE)
-                .containsEntry("lastQty", 2L).containsEntry("vwap", (double) 99L * PRICE_SCALE);
+        assertThat(stats).containsEntry("volume", 12L).containsEntry("lastPx", "99")
+                .containsEntry("lastQty", 2L).containsEntry("vwap", "99");
         Map<String, Object> after = awaitRow(sink, BookProjection.ENTITY,
                 row -> Long.valueOf(3L).equals(row.get("bid1Qty")));
-        assertThat(after).containsEntry("bid1Px", 99L * PRICE_SCALE).containsEntry("bidLevels", 3L);
+        assertThat(after).containsEntry("bid1Px", "99").containsEntry("bidLevels", 3L);
     }
 
     // ------------------------------------------------------------------
@@ -155,7 +156,8 @@ class TopologyBMarketFeedSystemTest {
         return id;
     }
 
-    /// The (price, size) entries of one side of a 35=W, in message order (best first).
+    /// The (price, size) entries of one side of a 35=W, in message order (best first); the price at
+    /// the venue's scale ([PriceScale]).
     private static List<long[]> levels(final FixView snapshot, final char entryType) {
         String[] fields = new String(((ArtioFixView) snapshot).bytes(), StandardCharsets.US_ASCII).split("\u0001");
         List<long[]> levels = new ArrayList<>();
@@ -171,7 +173,7 @@ class TopologyBMarketFeedSystemTest {
             if (tag == FixTags.MD_ENTRY_TYPE) {
                 type = value.charAt(0);
             } else if (tag == FixTags.MD_ENTRY_PX) {
-                price = (long) Double.parseDouble(value);
+                price = PriceScale.parse(value);
             } else if (tag == FixTags.MD_ENTRY_SIZE && type == entryType) {
                 levels.add(new long[] {price, (long) Double.parseDouble(value)});
             }

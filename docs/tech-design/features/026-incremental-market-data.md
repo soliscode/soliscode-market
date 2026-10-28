@@ -55,7 +55,7 @@ The `BookDelta` event uses the same pre-allocated `DirectBuffer` pooling model a
 | — Side | uint8 | 1 byte | 0=Buy, 1=Sell |
 | — Update action | uint8 | 1 byte | 0=ADD, 1=MODIFY, 2=DELETE |
 | — Padding | — | 2 bytes | Alignment |
-| — Price | int64 | 8 bytes | Fixed-point × 10,000 |
+| — Price | int64 | 8 bytes | Fixed-point × 10⁹ |
 | — Quantity | int64 | 8 bytes | Aggregate quantity at this level after the operation; 0 on DELETE |
 | — Order count | int32 | 4 bytes | `ORDER_COUNT` group only; absent (buffer not allocated for this field) when group disabled |
 | — Padding | — | 4 bytes | `ORDER_COUNT` group only; alignment |
@@ -117,7 +117,7 @@ public interface BookDelta {
     int    instrumentId();
     int    entryCount();
     int    side(int entry);          // 0=Buy, 1=Sell
-    long   price(int entry);         // fixed-point x10000
+    long   price(int entry);         // fixed-point × 10⁹
     long   quantity(int entry);      // aggregate qty after operation; 0 on DELETE
     int    updateAction(int entry);  // UpdateAction ordinal: 0=ADD, 1=MODIFY, 2=DELETE
     // ORDER_COUNT group only (returns 0 when group disabled)

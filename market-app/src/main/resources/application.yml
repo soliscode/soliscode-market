@@ -201,9 +201,9 @@ market:
   instruments:
     - id: 1
       symbol: AAPL
-      tick-size: 1
-      min-price: 1
-      max-price: 1000000
+      tick: "0.0001"
+      lowest-price: "0.0001"
+      highest-price: "100"
       min-qty: 1
       max-qty: 1000000
       lot-size: 1

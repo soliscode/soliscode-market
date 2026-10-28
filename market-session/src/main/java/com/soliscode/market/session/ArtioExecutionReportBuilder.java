@@ -12,6 +12,7 @@ import com.soliscode.market.api.Instrument;
 import com.soliscode.market.api.InstrumentService;
 import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.api.PegType;
+import com.soliscode.market.api.PriceScale;
 import com.soliscode.market.api.RefusalReason;
 import com.soliscode.market.api.VenueClock;
 import com.soliscode.market.api.VenueClockAware;
@@ -101,10 +102,6 @@ public final class ArtioExecutionReportBuilder implements VenueClockAware {
     /// T-0045 — `OrdStatus=9 (Suspended)`.
     private static final char FIX_ORDSTATUS_SUSPENDED     = '9';
 
-    // Fixed-point scale for price conversion (matches QFJ-side
-    // PRICE_SCALE = 10_000 → 4 decimal places).
-    private static final int PRICE_SCALE = 4;
-
     private final ExecIdGenerator execIdGenerator;
     private final DuplicateEventFilter duplicateEventFilter;
     private final InstrumentService instrumentService;
@@ -133,10 +130,6 @@ public final class ArtioExecutionReportBuilder implements VenueClockAware {
         this.lastTradePriceCache = lastTradePriceCacheArg;
     }
 
-    /// Sets the per-session rate-limit context. Called by the session
-    /// handler at Logon.
-    ///
-    /// @param ctx the rate-limit context, or `null` to clear
     /// Replaces the clock behind `TransactTime (60)`. Test-only.
     ///
     /// @param clockArg epoch-millisecond clock
@@ -218,9 +211,11 @@ public final class ArtioExecutionReportBuilder implements VenueClockAware {
         populateInstrumentAndOrderShape(encoder, ctx, leavesQty);
 
         if (event.fillQuantity() > 0) {
-            encoder.lastPx(event.fillPrice(), PRICE_SCALE);
+            final long lastPx = event.fillPrice();
+            encoder.lastPx(PriceScale.mantissa(lastPx), PriceScale.exponent(lastPx));
             encoder.lastQty(event.fillQuantity(), 0);
-            encoder.avgPx(computeAvgPxFixed(ctx), PRICE_SCALE);
+            final long avgPx = computeAvgPxFixed(ctx);
+            encoder.avgPx(PriceScale.mantissa(avgPx), PriceScale.exponent(avgPx));
             // T-0129 slice 4c2e — fillId echoed on TradeReportID (571,
             // standard FIX 4.4) so tests / bust/correct lookups can
             // correlate. The QFJ-side wrote this to tag 1003 (non-standard
@@ -229,7 +224,7 @@ public final class ArtioExecutionReportBuilder implements VenueClockAware {
                 encoder.tradeReportID(Long.toString(event.fillId()));
             }
         } else {
-            encoder.avgPx(0, PRICE_SCALE);
+            encoder.avgPx(0, 0);
         }
 
         // T-0046: stamp the session-originated cancel text (e.g.
@@ -540,7 +535,8 @@ public final class ArtioExecutionReportBuilder implements VenueClockAware {
                 : deriveOrderStatusForStatus(leavesQty, cumQty));
         encoder.clOrdID(ctx.clOrdId());
         populateInstrumentAndOrderShape(encoder, ctx, leavesQty);
-        encoder.avgPx(cumQty > 0 ? computeAvgPxFixed(ctx) : 0, PRICE_SCALE);
+        final long avgPx = cumQty > 0 ? computeAvgPxFixed(ctx) : 0;
+        encoder.avgPx(PriceScale.mantissa(avgPx), PriceScale.exponent(avgPx));
         encoder.massStatusReqID(massStatusReqId);
         return encoder;
     }
@@ -583,7 +579,8 @@ public final class ArtioExecutionReportBuilder implements VenueClockAware {
         // For cancel-of-suspended, LeavesQty is 0 (terminal).
         populateInstrumentAndOrderShape(encoder, ctx,
                 execType == FIX_EXEC_CANCELLED ? 0L : leavesQty);
-        encoder.avgPx(cumQty > 0 ? computeAvgPxFixed(ctx) : 0, PRICE_SCALE);
+        final long avgPx = cumQty > 0 ? computeAvgPxFixed(ctx) : 0;
+        encoder.avgPx(PriceScale.mantissa(avgPx), PriceScale.exponent(avgPx));
         return encoder;
     }
 
@@ -600,11 +597,11 @@ public final class ArtioExecutionReportBuilder implements VenueClockAware {
         encoder.ordType(domainToFixOrdType(ctx.orderType()));
         encoder.orderQtyData().orderQty(ctx.quantity(), 0);
         if (ctx.price() > 0) {
-            encoder.price(ctx.price(), PRICE_SCALE);
+            encoder.price(PriceScale.mantissa(ctx.price()), PriceScale.exponent(ctx.price()));
         }
         encoder.timeInForce((char) ('0' + ctx.timeInForce()));
         if (ctx.stopPx() > 0) {
-            encoder.stopPx(ctx.stopPx(), PRICE_SCALE);
+            encoder.stopPx(PriceScale.mantissa(ctx.stopPx()), PriceScale.exponent(ctx.stopPx()));
         }
         if (ctx.expireDate() != null) {
             encoder.expireDate(ctx.expireDate().getBytes(StandardCharsets.US_ASCII));
@@ -630,7 +627,8 @@ public final class ArtioExecutionReportBuilder implements VenueClockAware {
                 encoder.pegInstructions().pegOffsetValue(ctx.pegOffset(), 0);
             }
             if (ctx.pegLimitPrice() != 0L) {
-                encoder.pegLimitPrice(ctx.pegLimitPrice(), PRICE_SCALE);
+                final long cap = ctx.pegLimitPrice();
+                encoder.pegLimitPrice(PriceScale.mantissa(cap), PriceScale.exponent(cap));
             }
         }
     }
@@ -735,10 +733,7 @@ public final class ArtioExecutionReportBuilder implements VenueClockAware {
     }
 
     private static long computeAvgPxFixed(final MutableOrderContext ctx) {
-        if (ctx.cumQty() == 0) {
-            return 0L;
-        }
-        return ctx.cumNotional() / ctx.cumQty();
+        return ctx.averagePrice();
     }
 
     /// Current wall-clock as FIX UTC timestamp ASCII

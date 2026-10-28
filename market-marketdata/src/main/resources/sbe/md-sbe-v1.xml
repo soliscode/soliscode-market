@@ -5,14 +5,16 @@
   See docs/system-design/features/037-sbe-market-data-feed/design.md §3
   for design rationale and the message-by-message documentation.
 
-  schemaId=200, version=1, byteOrder=littleEndian.
+  schemaId=200, version=2, byteOrder=littleEndian.
+  Version 2 (ADR 046, T-0290): Price is a composite stating its exponent, -9. The file keeps its
+  v1 name and generated package; the version is in the schema and every message header.
   templateIds 1..5 ship in v1; 6+ reserved for future schema versions.
 -->
 <sbe:messageSchema xmlns:sbe="http://fixprotocol.io/2016/sbe"
                    package="com.soliscode.market.marketdata.sbe.v1.generated"
                    id="200"
-                   version="1"
-                   semanticVersion="1.0"
+                   version="2"
+                   semanticVersion="2.0"
                    description="Venue default SBE Market Data wire schema (F-037)"
                    byteOrder="littleEndian">
 
@@ -58,7 +60,12 @@
       <validValue name="MARKET_STATE_CHANGE">5</validValue>
     </enum>
 
-    <type name="Price"        primitiveType="int64"/>
+    <!-- ADR 046 (T-0290), schema version 2: a price is mantissa × 10^exponent, the exponent a
+         constant -9 (the venue's price scale), so the scale is stated in the schema. -->
+    <composite name="Price" description="Price: mantissa x 10^-9">
+      <type name="mantissa" primitiveType="int64"/>
+      <type name="exponent" primitiveType="int8" presence="constant">-9</type>
+    </composite>
     <type name="Quantity"     primitiveType="int64"/>
     <type name="SeqNum"       primitiveType="uint64"/>
     <type name="Timestamp"    primitiveType="uint64"/>

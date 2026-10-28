@@ -3,6 +3,7 @@ package com.soliscode.market.session.fixoe.plugins.fix44standard;
 import java.nio.charset.StandardCharsets;
 
 import com.soliscode.market.api.PegType;
+import com.soliscode.market.api.PriceScale;
 import com.soliscode.market.api.features.ExecInstFlags;
 import com.soliscode.market.api.fixoe.spi.OeCancelRejectView;
 import com.soliscode.market.api.fixoe.spi.OeCodes;
@@ -27,7 +28,7 @@ import com.soliscode.market.api.fixoe.spi.OeRejectView;
 final class Fix44OeEncoders {
 
     private static final byte SOH = 0x01;
-    private static final int PRICE_DECIMALS = 4;
+    private static final int PRICE_DECIMALS = PriceScale.DECIMALS;
     /// Bytes reserved for the tags, separators and numeric values of the largest message.
     private static final int FIXED_RESERVE = 512;
 
@@ -297,7 +298,7 @@ final class Fix44OeEncoders {
         return p;
     }
 
-    /// Writes a fixed-point x10,000 value as a decimal with no trailing zeros.
+    /// Writes a price ([PriceScale]) as a decimal with no trailing zeros.
     private static int tagDecimal(final byte[] out, final int posIn, final byte[] tag,
                                   final long scaledValue) {
         int p = posIn;
@@ -309,7 +310,7 @@ final class Fix44OeEncoders {
             v = -v;
         }
         int decimals = PRICE_DECIMALS;
-        long divisor = 10_000L;
+        long divisor = PriceScale.UNIT;
         p = writeLong(out, p, v / divisor);
         long fraction = v % divisor;
         if (fraction != 0) {

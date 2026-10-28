@@ -31,7 +31,7 @@ The system supports multiple configurable instruments from the start, each with 
 - Execution reports for all order lifecycle events
 - Multiple instruments configured via a config file; each instrument has its own order book
 - Configurable market depth market data on a **separate port** from order entry; depth is a server-wide setting; all subscribers receive the same depth
-- Prices represented internally as 64-bit fixed-point values (price × 10,000)
+- Prices represented internally as 64-bit fixed-point values (price × 10⁹, 9 decimals, one venue-wide scale; ADR 046)
 - Object pooling and pre-allocated data structures on the execution critical path to eliminate per-order heap allocation
 - Asynchronous logging (allocation-free on the calling thread) via a dedicated logging thread
 - Non-execution work (market data broadcast, audit/trade reporting) handled off the matching thread

@@ -84,15 +84,15 @@ public final class Notional {
         return quotient;
     }
 
-    /// The notional of `quantity` at `price` on today's price scale (× 10,000).
+    /// The notional of `quantity` at `price` on the venue's price scale ([PriceScale], ADR 046).
     ///
     /// @param quantity   the quantity (0 or more)
-    /// @param price      the price, fixed-point × 10,000
+    /// @param price      the price, at [PriceScale#DECIMALS] decimals
     /// @param basis      what the price is a price of
     /// @param multiplier the contract multiplier (1 or more)
     /// @return the notional in currency × 10,000, or [#TOO_LARGE]
     public static long of(final long quantity, final long price, final PriceBasis basis, final long multiplier) {
-        return of(quantity, price, CURRENCY_DECIMALS, basis, multiplier);
+        return of(quantity, price, PriceScale.DECIMALS, basis, multiplier);
     }
 
     /// Adds two notionals or running totals (each 0 or more), saturating at `Long.MAX_VALUE`

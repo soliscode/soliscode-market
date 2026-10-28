@@ -30,7 +30,7 @@ market:
   instruments:
     - id: 1
       symbol: LAG0
-      tick-size: 1
+      tick: "0.0001"
       shard: 0
       eod:
         settlement-lag-days: 0
@@ -38,7 +38,7 @@ market:
       schedule-mode: DAILY
     - id: 2
       symbol: LAG1
-      tick-size: 1
+      tick: "0.0001"
       shard: 0
       eod:
         settlement-lag-days: 1
@@ -46,5 +46,5 @@ market:
         settlement-mode: CONTINUOUS
     - id: 3
       symbol: NOLAG
-      tick-size: 1
+      tick: "0.0001"
       shard: 0

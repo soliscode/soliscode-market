@@ -52,7 +52,7 @@ PegOrderTestFixture withUnavailableRefAction(UnavailableRefAction action)
 PegOrderTestFixture withNonContPhaseAction(NonContPhaseAction action)
 PegOrderTestFixture withCascadeDepthLimit(int limit)
 PegOrderTestFixture withEnabledTypes(PegType... types)
-PegOrderTestFixture withTickSize(long tickSize)        // fixed-point, e.g. 100L for 0.01
+PegOrderTestFixture withTickSize(long tickSize)        // raw units; 0.01 at the venue scale is 10_000_000L
 
 // Command submission
 long submitLimitOrder(Side side, long price, long qty)
@@ -449,9 +449,9 @@ market:
   instruments:
     - id: 1
       symbol: AAPL
-      tick-size: 1        # 1 = 0.0001 in fixed-point (price × 10,000); override per test for readability
-      min-price: 1
-      max-price: 9999990000
+      tick: "0.0001"        # a decimal (ADR 046); override per test for readability
+      lowest-price: "0.0001"
+      highest-price: "999999"
       min-qty: 1
       max-qty: 1000000
       lot-size: 1
@@ -467,7 +467,7 @@ market:
 
 **Notes for test authors:**
 
-- Use a tick size of `100` (representing 0.01) in most tests so prices like `100_00` (10000) map cleanly to human-readable "100.00". The fixture `withTickSize(100L)` sets this.
+- Matching-layer tests work in raw units, so any consistent tick works: the tables above use a tick of `100` with prices like `100_00`, which read as "100.00" in ticks. At the venue scale (10⁹, ADR 046) a real 0.01 tick is `10_000_000` (`PriceScale.UNIT / 100`).
 - For cascade tests, set `cascadeDepthLimit=2` or `3` to make cascade scenarios deterministic and fast.
 - For price-cap band tests, use `pb-reference=LAST_TRADE` and inject a `LastTradePriceCache` stub returning a known value, or set `pb-enabled=false` on the `PegValidationTestFixture` and enable it only for AC-PEG-28/29.
 - QuickFIX/J session settings for `PegOrderFIXTranslationTest` must include `checkUserDefinedFields=N` in the test session configuration to allow tags 1094 and 1096 to pass the FIX 4.4 DataDictionary check.

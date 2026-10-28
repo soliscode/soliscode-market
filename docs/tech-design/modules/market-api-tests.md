@@ -143,7 +143,7 @@ OrderContext build()
 | `should_clearPendingReplace_when_rejectedEventArrives` | Set then clear on Rejected | `false` |
 | `should_notClearPendingReplace_when_partialFillArrives` | Set, partial fill arrives | Field remains `true` |
 | `should_accumulateCumQty_on_successive_partial_fills` | Two partial fills of qty 100 each | `cumQty` = 200 |
-| `should_accumulateCumNotional_for_avgPxComputation` | Fill at price 10000 (i.e. 1.0000), qty 50 | `cumNotional` = 50 * 10000 |
+| `should_accumulateCumNotional_for_avgPxComputation` | Fill at price 1000000000 (i.e. 1.0), qty 50 | `cumNotional` (128-bit) = 50 × 1000000000; `averagePrice()` = 1000000000 |
 | `should_decreaseLeavesQty_on_each_partial_fill` | Order qty 300, two fills of 100 | `leavesQty` = 100 |
 | `should_setLeavesQtyToZero_on_full_fill` | Order qty 100, fill qty 100 | `leavesQty` = 0 |
 | `should_preserveClOrdId_as_string` | Set `clOrdId = "ABC-123"` | Retrieved as `"ABC-123"` (no interning) |

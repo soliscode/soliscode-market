@@ -26,7 +26,7 @@ import org.jspecify.annotations.Nullable;
 /// Record layout (little-endian):
 /// ```
 /// [0]   magic                : uint32 ("MADC" = 0x4344414D LE)
-/// [4]   version              : uint8  (currently 1)
+/// [4]   version              : uint8  (currently 2; T-0290: 2 carries prices at the scale of 10^9)
 /// [5]   commandType          : uint8  (AdminCommandType wire value)
 /// [6]   reserved             : uint16 (zero)
 /// [8]   correlationId        : int64
@@ -65,8 +65,9 @@ public final class AdminBroadcastFrame {
     /// Magic bytes "MADC" — Market Admin Direct Command.
     public static final int MAGIC = 0x4344414D;
 
-    /// Current record format version.
-    public static final byte VERSION = 1;
+    /// Current record format version. T-0290 (ADR 046): 2, whose instrument and price payloads are
+    /// at the price scale of 10⁹; version 1 records (10⁴) are refused, not misread.
+    public static final byte VERSION = 2;
 
     /// Maximum serialized record size. Any attempt to encode a record
     /// larger than this throws `IllegalArgumentException`; any tailer
@@ -347,6 +348,11 @@ public final class AdminBroadcastFrame {
                     "bad magic: 0x" + Integer.toHexString(magic));
         }
         byte version = buf.get();
+        if (version == 1) {
+            throw new IllegalArgumentException("admin broadcast record version 1 holds prices at 4 decimals; the venue"
+                    + " now holds them to 9 (ADR 046) and would misread it. Start the admin broadcast channel empty"
+                    + " (T-0290)");
+        }
         if (version != VERSION) {
             throw new IllegalArgumentException("unsupported version: " + version);
         }

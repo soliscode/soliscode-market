@@ -150,14 +150,16 @@ A plugin jar ships:
 
 The venue's `MdSubsystemBootstrap` Spring `@Configuration` class invokes `ServiceLoader.load(MdSbeFormatPlugin.class)` and `ServiceLoader.load(MdSbeControlPlane.class)` at boot, validates uniqueness (Rule PLG-3), registers each plugin's channels with the dispatcher, and starts the plugins.
 
-## 3. Default SBE Schema (v1)
+## 3. Default SBE Schema (v2)
+
+Schema version 2 (ADR 046, T-0290) makes `Price` a composite that states its scale: an `int64` mantissa with a constant exponent of −9, the venue's price scale. A decoder generated from the schema reads the price correctly, and the header's `version=2` tells a version 1 decoder that it cannot read the message. Layouts are unchanged: the mantissa occupies the 8 bytes the v1 `int64` did.
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
 <sbe:messageSchema xmlns:sbe="http://fixprotocol.io/2016/sbe"
                    package="com.soliscode.market.marketdata.sbe.v1"
-                   id="200" version="1"
-                   semanticVersion="1.0"
+                   id="200" version="2"
+                   semanticVersion="2.0"
                    description="Venue default MD wire schema"
                    byteOrder="littleEndian">
 
@@ -190,7 +192,10 @@ The venue's `MdSubsystemBootstrap` Spring `@Configuration` class invokes `Servic
             <validValue name="AUCTION_CLOSING">5</validValue>
             <validValue name="CLOSED">6</validValue>
         </enum>
-        <type name="Price"      primitiveType="int64"/>  <!-- fixed-point × 10000 -->
+        <composite name="Price">                  <!-- mantissa × 10^-9 -->
+            <type name="mantissa" primitiveType="int64"/>
+            <type name="exponent" primitiveType="int8" presence="constant">-9</type>
+        </composite>
         <type name="Quantity"   primitiveType="int64"/>
         <type name="SeqNum"     primitiveType="uint64"/>
         <type name="Timestamp"  primitiveType="uint64"/> <!-- nanos since epoch -->

@@ -224,7 +224,7 @@ class MarketDataThroughputIT extends IncrementalTopologyASystemTest {
     }
 
     /// Pre-allocated synthetic delta: 1 entry, side=0 (bid), updateAction=0
-    /// (New), price=100.50 in fixed-point, quantity=10. Matches the shape
+    /// (New), price=100.50 at the venue's price scale (x10^9), quantity=10. Matches the shape
     /// `Fix44StandardPlugin` emits for a single new bid-level event.
     private static BookDelta makeSyntheticDelta() {
         return new BookDelta() {
@@ -234,7 +234,7 @@ class MarketDataThroughputIT extends IncrementalTopologyASystemTest {
             @Override public int entryCount() { return 1; }
             @Override public int side(final int entry) { return 0; }
             @Override public int updateAction(final int entry) { return 0; }
-            @Override public long price(final int entry) { return 100_5000L; }
+            @Override public long price(final int entry) { return 100_500_000_000L; }
             @Override public long quantity(final int entry) { return 10L; }
             @Override public int orderCount(final int entry) { return 0; }
         };

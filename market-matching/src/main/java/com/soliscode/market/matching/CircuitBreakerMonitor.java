@@ -59,7 +59,9 @@ public final class CircuitBreakerMonitor {
             return false;
         }
 
-        long band = (referencePrice * bandWidthBps) / 10_000L;
+        // T-0290: bounded, so a large price cannot overflow (ADR 046 §2).
+        long band = bandWidthBps > 0 && referencePrice > Long.MAX_VALUE / bandWidthBps
+                ? Long.MAX_VALUE / 2 : (referencePrice * bandWidthBps) / 10_000L;
         long upper = referencePrice + band;
         long lower = referencePrice - band;
 

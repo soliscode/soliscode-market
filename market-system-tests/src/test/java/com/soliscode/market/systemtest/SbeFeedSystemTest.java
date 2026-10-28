@@ -3,7 +3,9 @@ package com.soliscode.market.systemtest;
 import java.nio.file.Files;
 import java.time.Duration;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -15,6 +17,11 @@ import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.context.ConfigurableApplicationContext;
 
 import com.soliscode.market.api.AuctionSubPhase;
+import com.soliscode.market.api.FieldOverride;
+import com.soliscode.market.api.InstrumentService;
+import com.soliscode.market.api.InstrumentUpdate;
+import com.soliscode.market.api.PriceScale;
+import com.soliscode.market.api.Principal;
 import com.soliscode.market.api.TradingState;
 import com.soliscode.market.app.MarketApplication;
 import com.soliscode.market.app.config.TradingScheduler;
@@ -50,6 +57,8 @@ class SbeFeedSystemTest {
     private static final int OE_OUTBOUND_STREAM_ID = 14;
     private static final int AAPL = 1;
     private static final int MSFT = 2;
+    private static final Principal ADMIN =
+            new Principal("rest-admin", Set.of("VENUE_OPERATOR"), "test:price-scale");
 
     private static ConfigurableApplicationContext venue;
     private static ArtioFixTestClient buyer;
@@ -168,8 +177,39 @@ class SbeFeedSystemTest {
         SbeFeedTestClient.Trade trade = feed.awaitTrade(t -> t.tradeId() == tradeId, TIMEOUT);
 
         assertThat(trade.instrumentId()).isEqualTo(MSFT);
-        assertThat(trade.price()).isEqualTo(50 * 10_000L);
+        assertThat(trade.price()).isEqualTo(50 * PriceScale.UNIT);
         assertThat(trade.quantity()).isEqualTo(7);
+    }
+
+    /// T-0290 (ADR 046): a price in 256ths is published exactly, at 9 decimals (schema version 2's
+    /// `Price` composite). MSFT's tick is set to 1/256 for the test and put back after.
+    @Test
+    void aTradeAtABinaryFraction_isPublishedExactly() throws Exception {
+        long tick = PriceScale.parse("0.00390625");
+        tick(MSFT, tick);
+        try {
+            String buyId = id();
+            String sellId = id();
+            buyer.send(limit(buyId, "MSFT", '1', "3", "99.50390625"), buyId);
+            buyer.awaitExecReport(buyId, TIMEOUT);
+            seller.send(limit(sellId, "MSFT", '2', "3", "99.50390625"), sellId);
+            FixView fill = seller.awaitExecReportWithType(sellId, 'F', TIMEOUT);
+            long tradeId = Long.parseLong(fill.getString(FixTags.TRADE_REPORT_ID));
+
+            SbeFeedTestClient.Trade trade = feed.awaitTrade(t -> t.tradeId() == tradeId, TIMEOUT);
+
+            assertThat(trade.price()).as("99.50390625 at 9 decimals").isEqualTo(99_503_906_250L);
+        } finally {
+            tick(MSFT, PriceScale.UNIT);
+        }
+    }
+
+    private static void tick(final int instrumentId, final long tick) throws Exception {
+        venue.getBean(InstrumentService.class).updateInstrument(instrumentId, new InstrumentUpdate(
+                tick, null, null, null, null, null, null, null, null, null, null, null, null,
+                FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(),
+                FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(),
+                FieldOverride.keep(), FieldOverride.keep()), ADMIN, "binary tick test").get(5, TimeUnit.SECONDS);
     }
 
     /// T-0234 (wire test moved here): a trade made by an auction uncross is published on the SBE
@@ -191,7 +231,7 @@ class SbeFeedSystemTest {
         long tradeId = Long.parseLong(fill.getString(FixTags.TRADE_REPORT_ID));
         SbeFeedTestClient.Trade trade = feed.awaitTrade(t -> t.tradeId() == tradeId, TIMEOUT);
         assertThat(trade.instrumentId()).isEqualTo(AAPL);
-        assertThat(trade.price()).isEqualTo(104 * 10_000L);
+        assertThat(trade.price()).isEqualTo(104 * PriceScale.UNIT);
         assertThat(trade.quantity()).isEqualTo(9);
     }
 

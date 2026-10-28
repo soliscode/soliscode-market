@@ -112,7 +112,7 @@ All REST endpoints are served on the management HTTP port (`market.admin.rest.po
 |--------|------|-------------|--------|----------------|
 | `GET` | `/admin/instruments/{symbol}/state` | Current trading state | Matching | `SecurityStatusRequest` (35=e), `SubscriptionRequestType=1` |
 | `GET` | `/admin/instruments/{symbol}/book` | Resting order count, top-of-book | Matching | REST-only |
-| `GET` | `/admin/instruments` | All instruments with current states | Matching | REST-only |
+| `GET` | `/admin/instruments` | All instruments with current states; prices (`tick`, `lowestPrice`, `highestPrice`) are decimal strings (ADR 046) | Matching | REST-only |
 | `GET` | `/admin/sessions` | All connected sessions with status | Session | REST-only |
 | `GET` | `/admin/sessions/{compId}` | Session detail (rate limit, open orders, OTR) | Session | `UserRequest` (35=BE), `UserRequestType=7` |
 | `GET` | `/admin/participants/{compId}` | Participant state (suspended, authorized symbols) | Session | REST-only |

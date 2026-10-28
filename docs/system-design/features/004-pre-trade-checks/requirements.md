@@ -73,8 +73,8 @@ Applies to: every price and quantity on an inbound order-entry or RFQ message, b
 - **Prices:** `Price (44)`, `StopPx (99)` and `PegPriceLimit (1096)` on orders, and `BidPx (132)` and `OfferPx (133)` on `Quote` and `QuoteResponse`.
 - **Quantities:** `OrderQty (38)`, `MinQty (110)` and `MaxFloor (111)`, and on RFQ messages `OrderQty`, `BidSize (134)` and `OfferSize (135)`.
 
-The venue holds prices to 4 decimals and quantities as whole numbers. A value it cannot hold exactly is rejected. It is never truncated or rounded:
-- a price with more decimals than the venue holds: `Text="<Field> <value> has more decimals than the venue's 4"`, `OrdRejReason=0`. Trailing zeros are not extra decimals: `99.50000` is accepted as `99.5`;
+The venue holds prices to 9 decimals (ADR 046) and quantities as whole numbers. A value it cannot hold exactly is rejected. It is never truncated or rounded:
+- a price with more decimals than the venue holds: `Text="<Field> <value> has more decimals than the venue's 9"`, `OrdRejReason=0`. Trailing zeros are not extra decimals: `99.50000` is accepted as `99.5`;
 - a quantity that is not a whole number: `Text="<Field> <value> is not a whole number"`, `OrdRejReason=0`;
 - a value too large to hold: `Text="<Field> <value> is too large for the venue to hold"`, `OrdRejReason=3`.
 
@@ -86,21 +86,21 @@ Rationale: real markets refuse what they cannot hold, and never change what the 
 
 Applies to: any order whose `OrderType.requiresParticipantPrice()` is true (LIMIT, IOC, FOK, STOP_LIMIT, LOO, LOC). Does not apply to MARKET, STOP, MOO, MOC — these have no participant-supplied limit price. The `requiresParticipantPrice()` flag is defined in [Feature 035 — Auction TIFs and Order Types](../035-auction-tifs-and-order-types/). Stop price on STOP and STOP_LIMIT orders is also validated under this rule.
 
-Prices and `tick-size` are compared in the venue's internal unit: the wire price × 10,000 (four implied decimals), the unit every price-valued setting is written in. See [instrument-configuration.md](../../../tech-design/reference/instrument-configuration.md) (T-0258).
+Prices and the instrument's `tick` are compared in the venue's internal unit: the wire price × 10⁹ (nine implied decimals, ADR 046). Price-valued instrument settings (`tick`, `lowest-price`, `highest-price`) are written as decimals and converted to that unit at start-up. See [instrument-configuration.md](../../../tech-design/reference/instrument-configuration.md) (T-0258).
 
-A price is tick-size conformant if `price mod tick-size == 0`. If the remainder is non-zero, reject with `OrdRejReason=0`, `Text="Price not a multiple of tick size"`.
+A price is tick-size conformant if `price mod tick == 0`. If the remainder is non-zero, reject with `OrdRejReason=0`, `Text="Price not a multiple of tick size"`.
 
 Market-priced orders (MARKET, STOP, MOO, MOC) carry no participant limit price; tick-size conformance does not apply.
 
-All price values are in internal fixed-point representation (price × 10,000).
+All price values are in internal fixed-point representation (price × 10⁹).
 
 ### Rule P-2 — Absolute Price Bounds (Optional)
 
 Applies to: any order whose `OrderType.requiresParticipantPrice()` is true (LIMIT, IOC, FOK, STOP_LIMIT, LOO, LOC). Does not apply to MARKET, STOP, MOO, MOC — these have no participant-supplied limit price. Stop price on STOP and STOP_LIMIT orders is also validated under this rule. The `requiresParticipantPrice()` flag is defined in [Feature 035](../035-auction-tifs-and-order-types/).
 
-If `min-price` is configured and `price < min-price`, reject with `OrdRejReason=3`, `Text="Price below minimum"`.
+If `lowest-price` is configured and `price < lowest-price`, reject with `OrdRejReason=3`, `Text="Price below minimum"`.
 
-If `max-price` is configured and `price > max-price`, reject with `OrdRejReason=3`, `Text="Price above maximum"`.
+If `highest-price` is configured and `price > highest-price`, reject with `OrdRejReason=3`, `Text="Price above maximum"`.
 
 Either bound may be configured independently.
 
@@ -195,11 +195,9 @@ If the peg type is absent or not one of the supported values, reject with `OrdRe
 
 Applies to: peg orders carrying a non-zero peg offset (NOS and C/R). Checked at step 14a.
 
-If a peg offset is present and non-zero, it must be a whole number of ticks: `|offset| mod tick-size == 0`. A zero offset is always valid (unbiased peg). (The FIX encoding of peg offset is specified in [Feature 025](../025-peg-orders/).)
+If a peg offset is present and non-zero, it must be a whole number of ticks: `|offset| mod tick == 0`. A zero offset is always valid (unbiased peg). (The FIX encoding of peg offset is specified in [Feature 025](../025-peg-orders/).)
 
 If the offset is non-conformant, reject with `OrdRejReason=0`, `Text="Peg offset not a multiple of tick size"`.
-
-If `tick-size` is not configured for the instrument, this check is skipped.
 
 Market orders do not use peg offsets; this rule does not apply to them.
 
@@ -792,8 +790,8 @@ When an `OrderCancelReplaceRequest` is received:
 | AC-PT-01 | Limit order with price not a multiple of tick size → ExecType=Rejected, OrdRejReason=0 | Unit |
 | AC-PT-02 | Limit order with price exactly a multiple of tick size → accepted | Unit |
 | AC-PT-03 | Stop-limit order: both limit price and stop price validated for tick size; either violation rejects | Unit |
-| AC-PT-04 | Price below configured min-price → ExecType=Rejected, OrdRejReason=3 | Unit |
-| AC-PT-05 | Price above configured max-price → ExecType=Rejected, OrdRejReason=3 | Unit |
+| AC-PT-04 | Price below configured lowest-price → ExecType=Rejected, OrdRejReason=3 | Unit |
+| AC-PT-05 | Price above configured highest-price → ExecType=Rejected, OrdRejReason=3 | Unit |
 | AC-PT-06 | Price within band (LAST_TRADE reference) → accepted | Unit |
 | AC-PT-07 | Price outside band (LAST_TRADE reference) → ExecType=Rejected, OrdRejReason=3 | Unit |
 | AC-PT-08 | Price band check skipped when no last trade exists (cold start) → order accepted | Unit |
@@ -991,9 +989,9 @@ When an `OrderCancelReplaceRequest` is received:
 | `market.pre-trade.ssr-no-bid-action` | `REJECT`, `SKIP` | `REJECT` | Behaviour when SSR is enabled and no best bid is available (`BestPriceCache.bestBidPx ≤ 0`): `REJECT` rejects the short sell order; `SKIP` accepts it with a WARN log. Only evaluated when `ssr-enforcement=true`. |
 | `market.pre-trade.firm-level-smp` | boolean | false | Enable firm-level wash trade prevention |
 | `market.pre-trade.market-phase-enforcement` | boolean | false | Enable market phase / order type restrictions |
-| `market.instruments[*].tick-size` | long | required | Tick size for the instrument (fixed-point) |
-| `market.instruments[*].min-price` | long | (not configured) | Minimum price bound |
-| `market.instruments[*].max-price` | long | (not configured) | Maximum price bound |
+| `market.instruments[*].tick` | decimal string | required | Tick size for the instrument, e.g. `"0.01"`; at most 9 decimals |
+| `market.instruments[*].lowest-price` | decimal string | (not configured) | Minimum price bound |
+| `market.instruments[*].highest-price` | decimal string | (not configured) | Maximum price bound |
 | `market.instruments[*].price-band.enabled` | boolean | false | Enable price band check |
 | `market.instruments[*].price-band.reference` | `LAST_TRADE`, `BEST_OPPOSITE` | `LAST_TRADE` | Reference price for price band |
 | `market.instruments[*].price-band.width-bps` | integer ≥ 1 | required (when enabled) | Price band width in basis points |
@@ -1022,7 +1020,7 @@ A summary for operators and for callers that generate a venue's configuration (t
 | Position (N-3) | account and instrument | `market.risk.max-net-long-position`, `-net-short-`, `-gross-` | `max-net-long-position` required (positive), the others none | `Position limit exceeded` | 3 |
 | Daily volume (N-4) | account and instrument | `market.risk.max-daily-qty`, `max-daily-notional` | `max-daily-qty` required (positive), `max-daily-notional` none | `Daily volume limit exceeded` | 3 |
 | Message rate (R-1, R-1F, OTR) | session, firm | `market.rate-limit.*` | off (`enabled: false`) | `Rate limit exceeded: session message rate` / `…: firm message rate` / `…: order-to-trade ratio …` | 0 |
-| Price bounds (P-2) | instrument | `market.instruments[*].min-price`, `max-price` | none | `Price below minimum` / `Price above maximum` | 3 |
+| Price bounds (P-2) | instrument | `market.instruments[*].lowest-price`, `highest-price` | none | `Price below minimum` / `Price above maximum` | 3 |
 | Price band (P-3) | instrument or venue | `market.pre-trade.price-band.*` | off | `Price outside allowed price band` | 3 |
 | Matching queue full | venue | `market.transport.inbound-queue-capacity` | 4,096 | `Venue busy - request not processed (queue full)` | 0 |
 
@@ -1119,7 +1117,7 @@ The following table maps each pre-trade rule to the specific `OrdRejReason` code
 
 | Rule | Description | OrdRejReason | Text |
 |------|-------------|-------------|------|
-| P-0 | Price or quantity the venue cannot hold exactly | 0; 3 | "<Field> <value> has more decimals than the venue's 4"; "<Field> <value> is not a whole number"; too large to hold (3): "<Field> <value> is too large for the venue to hold" |
+| P-0 | Price or quantity the venue cannot hold exactly | 0; 3 | "<Field> <value> has more decimals than the venue's 9"; "<Field> <value> is not a whole number"; too large to hold (3): "<Field> <value> is too large for the venue to hold" |
 | RF-P | RFQ price fails the tick, sign or limit check | 0; 3 | "BidPx not a multiple of tick size", "BidPx must not be negative"; (3) "BidPx below minimum", "BidPx above maximum" (likewise `OfferPx`) |
 | P-1 | Tick-size non-conformance | 0 | "Price not a multiple of tick size" (a peg's limit price: "Peg limit price not a multiple of tick size") |
 | P-2 (below min) | Price below minimum | 3 | "Price below minimum" (a peg's limit price: "Peg limit price below minimum") |

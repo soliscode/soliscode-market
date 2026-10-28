@@ -201,7 +201,7 @@ final class MdFixDeliveryContractTest {
     @Test
     void trade_fullRefreshSubscriberSeesTheLastTradeInItsNextSnapshot() {
         dispatcher.setSnapshotEventSource(snapshotSource);
-        snapshotSource.lastTrade(777L, 100_5000L, 10L);
+        snapshotSource.lastTrade(777L, 100_500_000_000L, 10L);
         addSubscription(42, "CLIENT-B", "MD-B", false, BOOK);
         addSubscription(42, "CLIENT-C", "MD-C", false, BOOK | TRADE_IN_SNAPSHOT);
 
@@ -217,7 +217,7 @@ final class MdFixDeliveryContractTest {
     @Test
     void trade_tradesOnlyFullRefreshSubscriberIsSentASnapshotWithTheTradeAndNoLevels() {
         dispatcher.setSnapshotEventSource(snapshotSource);
-        snapshotSource.lastTrade(777L, 100_5000L, 10L);
+        snapshotSource.lastTrade(777L, 100_500_000_000L, 10L);
         addSubscription(42, "CLIENT-T", "MD-T", false, TRADE_IN_SNAPSHOT);
 
         dispatcher.dispatchTradePrint(42, tradeEvent(42, "INST-42", 777L));
@@ -375,7 +375,7 @@ final class MdFixDeliveryContractTest {
 
     private static IncrementalRefreshEvent deltaEvent(
             final int instrumentId, final String symbol, final long rptSeq) {
-        final int[][] entries = { { 0, 0, 100_5000, 50 } };
+        final long[][] entries = { { 0, 0, 100_500_000_000L, 50 } };
         return new IncrementalRefreshEvent() {
             @Override public int instrumentId() { return instrumentId; }
             @Override public CharSequence symbol() { return symbol; }
@@ -385,8 +385,8 @@ final class MdFixDeliveryContractTest {
                     @Override public long sequenceNumber() { return rptSeq; }
                     @Override public int instrumentId() { return instrumentId; }
                     @Override public int entryCount() { return entries.length; }
-                    @Override public int side(final int i) { return entries[i][0]; }
-                    @Override public int updateAction(final int i) { return entries[i][1]; }
+                    @Override public int side(final int i) { return (int) entries[i][0]; }
+                    @Override public int updateAction(final int i) { return (int) entries[i][1]; }
                     @Override public long price(final int i) { return entries[i][2]; }
                     @Override public long quantity(final int i) { return entries[i][3]; }
                     @Override public int orderCount(final int i) { return 0; }
@@ -403,7 +403,7 @@ final class MdFixDeliveryContractTest {
             @Override public CharSequence symbol() { return symbol; }
             @Override public long rptSeq() { return tradeId; }
             @Override public FillEvent fill() { return new FillEvent(0L, 0L, 0, 0, 0, 0L, 0L, 0L); }
-            @Override public long price() { return 100_5000L; }
+            @Override public long price() { return 100_500_000_000L; }
             @Override public long quantity() { return 10L; }
             @Override public long sendingTimeNanos() { return 0L; }
             @Override public Object pluginLocalState() { return null; }
@@ -470,9 +470,9 @@ final class MdFixDeliveryContractTest {
                         @Override public int instrumentId() { return instId; }
                         @Override public int bidLevelCount() { return 1; }
                         @Override public int askLevelCount() { return 1; }
-                        @Override public long bidPrice(final int level) { return 99_5000L; }
+                        @Override public long bidPrice(final int level) { return 99_500_000_000L; }
                         @Override public long bidQuantity(final int level) { return 10L; }
-                        @Override public long askPrice(final int level) { return 100_5000L; }
+                        @Override public long askPrice(final int level) { return 100_500_000_000L; }
                         @Override public long askQuantity(final int level) { return 8L; }
                     };
                 }

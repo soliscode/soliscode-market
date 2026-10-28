@@ -42,8 +42,8 @@ No new SBE templates are required. The existing `MatchingCommand` (templateId=1,
 | Message | Field | Wire code | Significance for Feature 007 |
 |---------|-------|-----------|------------------------------|
 | `MatchingCommand` | `orderType` | 4=Stop, 5=StopLimit | Routing in `OrderManager` to `StopList.add()` |
-| `MatchingCommand` | `stopPrice` | int64 fixed-point × 10,000, offset=33 | Trigger price stored in `StopEntry.stopPrice` |
-| `MatchingCommand` | `price` | int64 fixed-point × 10,000, offset=25 | Limit price for `STOP_LIMIT` orders stored in `StopEntry.limitPrice` |
+| `MatchingCommand` | `stopPrice` | int64 fixed-point × 10⁹, offset=33 | Trigger price stored in `StopEntry.stopPrice` |
+| `MatchingCommand` | `price` | int64 fixed-point × 10⁹, offset=25 | Limit price for `STOP_LIMIT` orders stored in `StopEntry.limitPrice` |
 | `MatchingCommand` | `accountId` | int32, offset=17 | Carried into the synthetic command for SMP evaluation |
 | `MatchingCommand` | `firmId` | int32, offset=21 | Carried into the synthetic command for SMP evaluation |
 | `MatchingCommand` | `sessionId` | uint16, offset=1 | Used to route the trigger `ExecType=New` report to the correct session SPSC |
@@ -82,7 +82,7 @@ Complete state:
 
 ```java
 private long orderId;
-private long stopPrice;      // trigger price (fixed-point x 10,000)
+private long stopPrice;      // trigger price (fixed-point × 10⁹)
 private int  orderType;      // STOP (4) or STOP_LIMIT (5)
 private long limitPrice;     // for StopLimit: limit price after trigger conversion; 0 for Stop
 private int  side;           // 0=Buy, 1=Sell
@@ -466,7 +466,7 @@ public record Matching(
 
 ### Scenario: Notional Guard Triggers (optional, `stopTriggerMaxNotional=5_000_000`)
 
-1. Stop buy order: `quantity=10_000`, triggered at `highPx=600` (price × 10,000 = 6_000_000).
+1. Stop buy order: `quantity=10_000`, triggered at `highPx=600` (raw price units).
 2. `estimatedNotional = 10_000 × 600 = 6_000_000 > 5_000_000`.
 3. Trigger New is **not** emitted. Instead, emit `ExecType=Cancelled, OrdRejReason=3, Text="Triggered stop cancelled — notional cap exceeded at trigger time"`.
 4. `StopEntry` advanced to `REMOVED`; returned to pool.

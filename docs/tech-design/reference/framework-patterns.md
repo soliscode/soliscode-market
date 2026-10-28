@@ -424,7 +424,7 @@ INSERT INTO market_config_properties (key, value) VALUES
 INSERT INTO market_instruments
     (id, symbol, tick_size, min_price, max_price, min_qty, max_qty, lot_size,
      pb_enabled, pb_reference, pb_width_bps) VALUES
-  (1, 'AAPL', 1, 1, 9999990000, 1, 1000000, 1, TRUE, 'BEST_OPPOSITE', 300),
+  (1, 'AAPL', 100000, 100000, 999999000000000, 1, 1000000, 1, TRUE, 'BEST_OPPOSITE', 300),  -- raw × 10⁹ (ADR 046)
   (2, 'MSFT', 1, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
 
 INSERT INTO market_sessions

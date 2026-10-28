@@ -446,9 +446,9 @@ public record MarketProperties(
     public record InstrumentConfig(
         int id,
         String symbol,
-        int tickSize,
-        Long minPrice,                         // nullable -- no constraint if absent
-        Long maxPrice,
+        String tick,                           // decimal, e.g. "0.01"; required (ADR 046)
+        String lowestPrice,                    // decimal; nullable -- no constraint if absent
+        String highestPrice,
         Long minQty,
         Long maxQty,
         Integer lotSize,
@@ -855,8 +855,8 @@ public class SessionRegistryConfiguration {
         var registry = new InstrumentRegistry();
         for (var cfg : props.instruments()) {
             registry.register(
-                cfg.id(), cfg.symbol(), cfg.tickSize(),
-                cfg.minPrice(), cfg.maxPrice(),
+                cfg.id(), cfg.symbol(), cfg.tickUnits(),           // decimals parsed to × 10⁹
+                cfg.lowestPriceUnits(), cfg.highestPriceUnits(),
                 cfg.minQty(), cfg.maxQty(),
                 cfg.lotSize(), cfg.priceBand(),
                 cfg.minDisplayQty(), cfg.shard());

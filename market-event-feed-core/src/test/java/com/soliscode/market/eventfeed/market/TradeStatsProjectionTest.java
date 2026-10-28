@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Test;
 import com.soliscode.market.api.CommandType;
 import com.soliscode.market.api.EventType;
 import com.soliscode.market.api.ExecType;
+import com.soliscode.market.api.PriceScale;
 import com.soliscode.market.api.Side;
 import com.soliscode.market.eventfeed.sink.InMemoryFeedSink;
 import com.soliscode.market.eventfeed.source.CommandLogRecords;
@@ -44,23 +45,24 @@ class TradeStatsProjectionTest {
 
         trade(1, 2, 100, 10, F1, 0);
         assertThat(row()).containsEntry("tradeCount", 1L).containsEntry("volume", 10L)
-                .containsEntry("vwap", 100.0).containsEntry("lastPx", 100L).containsEntry("lastQty", 10L);
+                .containsEntry("vwap", px(100L)).containsEntry("lastPx", px(100L)).containsEntry("lastQty", 10L);
 
         trade(3, 4, 110, 30, F2, 0);
         assertThat(row()).containsEntry("tradeCount", 2L).containsEntry("volume", 40L)
-                .containsEntry("vwap", 107.5).containsEntry("lastPx", 110L).containsEntry("lastQty", 30L);
+                .containsEntry("vwap", px(108L)) // 107.5 units, rounded half up
+                .containsEntry("lastPx", px(110L)).containsEntry("lastQty", 30L);
 
         both(ExecType.BUST_CANCEL, 3, 4, 110, 30, F2); // bust the last trade: "last" falls back
         assertThat(row()).containsEntry("tradeCount", 1L).containsEntry("volume", 10L)
-                .containsEntry("vwap", 100.0).containsEntry("lastPx", 100L).containsEntry("lastQty", 10L);
+                .containsEntry("vwap", px(100L)).containsEntry("lastPx", px(100L)).containsEntry("lastQty", 10L);
 
         both(ExecType.BUST_CORRECT, 1, 2, 105, 8, F1); // correct the first trade to 8 @ 105
         assertThat(row()).containsEntry("tradeCount", 1L).containsEntry("volume", 8L)
-                .containsEntry("vwap", 105.0).containsEntry("lastPx", 105L).containsEntry("lastQty", 8L);
+                .containsEntry("vwap", px(105L)).containsEntry("lastPx", px(105L)).containsEntry("lastQty", 8L);
 
         both(ExecType.BUST_CANCEL, 1, 2, 105, 8, F1 ^ Long.MIN_VALUE); // bust the corrected trade
         assertThat(row()).containsEntry("tradeCount", 0L).containsEntry("volume", 0L)
-                .containsEntry("vwap", 0.0).containsEntry("lastPx", 0L).containsEntry("lastQty", 0L);
+                .containsEntry("vwap", px(0L)).containsEntry("lastPx", px(0L)).containsEntry("lastQty", 0L);
     }
 
     @Test
@@ -70,7 +72,7 @@ class TradeStatsProjectionTest {
 
         trade(1, 2, 50, 6, 0L, 0);
 
-        assertThat(row()).containsEntry("tradeCount", 1L).containsEntry("volume", 6L).containsEntry("vwap", 50.0);
+        assertThat(row()).containsEntry("tradeCount", 1L).containsEntry("volume", 6L).containsEntry("vwap", px(50L));
     }
 
     @Test
@@ -86,7 +88,8 @@ class TradeStatsProjectionTest {
         projection.eventLog().onTick(now.get(), sink);
         assertThat(row()).containsEntry("tradeCount", 1L);
         order(9, Side.BUY);
-        assertThat(row()).containsEntry("tradeCount", 2L).containsEntry("volume", 13L).containsEntry("lastPx", 101L);
+        assertThat(row()).containsEntry("tradeCount", 2L).containsEntry("volume", 13L)
+                .containsEntry("lastPx", px(101L));
     }
 
     @Test
@@ -260,13 +263,21 @@ class TradeStatsProjectionTest {
     }
 
     /// The trade records emitted so far, as "eventSeqNo side execType fillId px qty instrumentId"; the
-    /// eventSeqNo is the report's event-log index (here, `seq`).
+    /// eventSeqNo is the report's event-log index (here, `seq`). The record's `px` is a decimal string
+    /// (T-0290, version 2); it is shown here in price units.
     private List<String> trades() {
         return sink.events(TradeStatsProjection.TRADES).stream().map(e -> {
             Map<String, Object> r = e.record().fields();
             assertThat(e.key()).isEqualTo(r.get("instrumentId").toString());
+            assertThat(r.get("px")).isInstanceOf(String.class);
+            long px = PriceScale.parse((String) r.get("px"));
             return r.get("eventSeqNo") + " " + r.get("side") + " " + r.get("execType") + " "
-                    + r.get("fillId") + " " + r.get("px") + " " + r.get("qty") + " " + r.get("instrumentId");
+                    + r.get("fillId") + " " + px + " " + r.get("qty") + " " + r.get("instrumentId");
         }).toList();
+    }
+
+    /// A price as the feed writes it: a decimal string (T-0290, row v2).
+    private static String px(final long price) {
+        return PriceScale.format(price);
     }
 }

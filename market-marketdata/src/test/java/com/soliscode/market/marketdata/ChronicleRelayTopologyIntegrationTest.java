@@ -179,8 +179,8 @@ final class ChronicleRelayTopologyIntegrationTest {
         //    RelayMatchingEventPublisher encodes + writes a MATCHING_EVENT
         //    frame to the relay channel.
         BookChanged snapshot1 = bookChanged(INSTRUMENT, /*seq=*/1L,
-                new long[]{99_5000L}, new long[]{10L},
-                new long[]{100_5000L}, new long[]{8L});
+                new long[]{99_500_000_000L}, new long[]{10L},
+                new long[]{100_500_000_000L}, new long[]{8L});
         primaryBroker.onBookChanged(INSTRUMENT, snapshot1);
 
         // 3. Standby drains every available frame from the relay channel.
@@ -202,7 +202,7 @@ final class ChronicleRelayTopologyIntegrationTest {
         //    same relay channel, decoded by the standby, dispatched to the
         //    bridge, written to the FIX sink.
         BookDelta delta = bookDelta(INSTRUMENT, /*seq=*/2L,
-                /*side=*/0, /*action=*/1 /*MODIFY*/, /*price=*/99_5000L, /*qty=*/25L);
+                /*side=*/0, /*action=*/1 /*MODIFY*/, /*price=*/99_500_000_000L, /*qty=*/25L);
         primaryBroker.onBookDelta(INSTRUMENT, delta);
         pollStandbyFramesUntilEmpty();
         drainStandbyWriters();
@@ -245,7 +245,7 @@ final class ChronicleRelayTopologyIntegrationTest {
         // bid level 0 quantity reflects the MODIFY (25L), not the initial 10L.
         DepthCacheEntry standbyEntry = standbyStore.get(INSTRUMENT);
         assertThat(standbyEntry).isNotNull();
-        assertThat(standbyEntry.bidPrice(0)).isEqualTo(99_5000L);
+        assertThat(standbyEntry.bidPrice(0)).isEqualTo(99_500_000_000L);
         assertThat(standbyEntry.bidQty(0)).isEqualTo(25L);
         assertThat(standbyEntry.lastSequenceNumber()).isEqualTo(2L);
     }
@@ -263,8 +263,8 @@ final class ChronicleRelayTopologyIntegrationTest {
         // Seed an initial BookChanged so the standby's cache has state and
         // the bridge's onBookChanged transitions the subscriber to ACTIVE.
         BookChanged seed = bookChanged(INSTRUMENT, /*seq=*/1L,
-                new long[]{99_5000L}, new long[]{10L},
-                new long[]{100_5000L}, new long[]{8L});
+                new long[]{99_500_000_000L}, new long[]{10L},
+                new long[]{100_500_000_000L}, new long[]{8L});
         primaryBroker.onBookChanged(INSTRUMENT, seed);
         pollStandbyFramesUntilEmpty();
         bridge.drainPendingInitialSnapshots();
@@ -304,8 +304,8 @@ final class ChronicleRelayTopologyIntegrationTest {
                 "MD-A".getBytes(StandardCharsets.US_ASCII));
         assertThat(subscribed).isTrue();
         BookChanged seed = bookChanged(INSTRUMENT, /*seq=*/1L,
-                new long[]{99_5000L}, new long[]{10L},
-                new long[]{100_5000L}, new long[]{8L});
+                new long[]{99_500_000_000L}, new long[]{10L},
+                new long[]{100_500_000_000L}, new long[]{8L});
         primaryBroker.onBookChanged(INSTRUMENT, seed);
         pollStandbyFramesUntilEmpty();
         bridge.drainPendingInitialSnapshots();
@@ -339,8 +339,8 @@ final class ChronicleRelayTopologyIntegrationTest {
                 "MD-A".getBytes(StandardCharsets.US_ASCII));
         assertThat(subscribed).isTrue();
         BookChanged seed = bookChanged(INSTRUMENT, /*seq=*/1L,
-                new long[]{99_5000L}, new long[]{10L},
-                new long[]{100_5000L}, new long[]{8L});
+                new long[]{99_500_000_000L}, new long[]{10L},
+                new long[]{100_500_000_000L}, new long[]{8L});
         primaryBroker.onBookChanged(INSTRUMENT, seed);
         pollStandbyFramesUntilEmpty();
         bridge.drainPendingInitialSnapshots();
@@ -349,7 +349,7 @@ final class ChronicleRelayTopologyIntegrationTest {
 
         // 2. Primary fires onTrade; expect a 0x03 MATCHING_EVENT on the relay.
         primaryBroker.onTrade(INSTRUMENT, /*tradeId=*/9999L,
-                /*price=*/100_5000L, /*quantity=*/250L,
+                /*price=*/100_500_000_000L, /*quantity=*/250L,
                 /*aggressorIsBuy=*/true, /*executionTimeNanos=*/123_456_789L);
 
         // 3. Standby drains; bridge.onTrade fires → 35=X.

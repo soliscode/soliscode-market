@@ -9,8 +9,8 @@ package com.soliscode.market.marketdata.spi;
 /// - `tradeId` — venue-unique trade identifier. Stable across feeds
 ///   so a subscriber correlating with `35=AE TradeCaptureReport` on
 ///   another channel sees the same id.
-/// - `price` — execution price, fixed-point × 10000 (matches the SBE
-///   wire type).
+/// - `price` — execution price, fixed-point × 10⁹ (`PriceScale.UNIT`;
+///   the SBE wire `Price` mantissa, exponent −9).
 /// - `quantity` — executed quantity.
 /// - `aggressorIsBuy` — `true` if the buy side was the aggressor;
 ///   `false` if the sell side was the aggressor. SBE encoder maps to
@@ -20,7 +20,7 @@ package com.soliscode.market.marketdata.spi;
 ///
 /// @param instrumentId the matching-layer instrument that traded
 /// @param tradeId venue-unique trade identifier, stable across feeds
-/// @param price execution price, fixed-point × 10000
+/// @param price execution price, fixed-point × 10⁹
 /// @param quantity executed quantity
 /// @param aggressorIsBuy `true` if the buy side was the aggressor, `false` if the sell side was
 /// @param executionTimeNanos venue-side execution timestamp (nanos since epoch)

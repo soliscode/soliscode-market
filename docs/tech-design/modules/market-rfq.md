@@ -1515,7 +1515,7 @@ public class RfqTradeReporter {
      * Reports a completed RFQ trade.
      *
      * @param instrumentId  integer instrument identifier
-     * @param price         execution price, fixed-point x 10,000
+     * @param price         execution price, fixed-point × 10⁹
      * @param quantity      executed quantity
      * @param side          RFQ side wire value (used for session-layer update)
      */

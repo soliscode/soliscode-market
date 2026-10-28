@@ -72,7 +72,8 @@ public final class SbeFeedTestClient implements AutoCloseable {
     /// @param seqNum the channel sequence number
     /// @param instrumentId the instrument
     /// @param tradeId the venue's trade (fill) id
-    /// @param price the price (fixed-point x 10,000)
+    /// @param price the price at the venue's scale: the ×10⁹ mantissa of the `Price` composite
+    ///              (`PriceScale`, ADR 046)
     /// @param quantity the quantity
     public record Trade(long seqNum, int instrumentId, long tradeId, long price, long quantity) {
     }
@@ -362,7 +363,7 @@ public final class SbeFeedTestClient implements AutoCloseable {
         int body = offset + MessageHeaderDecoder.ENCODED_LENGTH;
         if (header.templateId() == TradeReportDecoder.TEMPLATE_ID) {
             trade.wrap(buffer, body, header.blockLength(), header.version());
-            trades.add(new Trade(trade.seqNum(), (int) trade.instrumentId(), trade.tradeId(), trade.price(),
+            trades.add(new Trade(trade.seqNum(), (int) trade.instrumentId(), trade.tradeId(), trade.price().mantissa(),
                     trade.quantity()));
         } else if (header.templateId() == SnapshotFullRefreshDecoder.TEMPLATE_ID) {
             snapshot.wrap(buffer, body, header.blockLength(), header.version());

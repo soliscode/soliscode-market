@@ -396,9 +396,9 @@ Per-instrument config (list); each instrument has:
 |-----|------|-------------|
 | `id` | integer | Internal instrument identifier |
 | `symbol` | string | FIX symbol (tag 55) |
-| `tick-size` | integer | Minimum price increment (fixed-point × 10,000); always required |
-| `min-price` | integer | Optional lower price bound |
-| `max-price` | integer | Optional upper price bound |
+| `tick` | decimal string | Minimum price increment, e.g. `"0.01"`, at most 9 decimals; always required (ADR 046) |
+| `lowest-price` | decimal string | Optional lower price bound |
+| `highest-price` | decimal string | Optional upper price bound |
 | `min-qty` | integer | Optional minimum order quantity |
 | `max-qty` | integer | Optional maximum order quantity |
 | `lot-size` | integer | Optional; 1 = no constraint |

@@ -517,9 +517,9 @@ All new configuration keys live under `market.pre-trade.*` and `market.instrumen
 
 | Key | Type | Default | Purpose |
 |-----|------|---------|---------|
-| `tick-size` | long | required | P-1: tick size (fixed-point) |
-| `min-price` | long | (absent) | P-2: optional minimum price bound |
-| `max-price` | long | (absent) | P-2: optional maximum price bound |
+| `tick` | decimal string | required | P-1: tick size, e.g. `"0.01"`, at most 9 decimals (ADR 046) |
+| `lowest-price` | decimal string | (absent) | P-2: optional minimum price bound |
+| `highest-price` | decimal string | (absent) | P-2: optional maximum price bound |
 | `price-band.enabled` | boolean | false | P-3: enable price band |
 | `price-band.reference` | `LAST_TRADE` / `BEST_OPPOSITE` | `LAST_TRADE` | P-3: reference price source |
 | `price-band.width-bps` | int ≥ 1 | required when enabled | P-3: band width in basis points |

@@ -114,7 +114,7 @@ class EodProcessorTest {
 
     @Test
     void should_logPostSnapshotBust_withoutException() {
-        BustEvent bust = new BustEvent(5L, 1L, 1, 1, 0, 10000L, 100L);
+        BustEvent bust = new BustEvent(5L, 1L, 1, 1, 0, 99_515_625_000L, 100L);
         // Should not throw
         processor.handlePostSnapshotBust(bust, BDATE);
     }
@@ -157,18 +157,18 @@ class EodProcessorTest {
         Path settlementFile = tempDir.resolve("settlement_" + BDATE + "_0.csv");
         Files.writeString(settlementFile, "businessDate,accountId\n2025-01-15,1\n");
 
-        BustEvent bust = new BustEvent(5L, 1L, 1, 1, 0, 10000L, 100L);
+        BustEvent bust = new BustEvent(5L, 1L, 1, 1, 0, 99_515_625_000L, 100L);
         processor.handlePostSnapshotBust(bust, BDATE);
 
         Path correctionsFile = tempDir.resolve("corrections-" + BDATE + ".csv");
         assertThat(correctionsFile).exists();
         String content = Files.readString(correctionsFile);
-        assertThat(content).contains("1,10000,100");
+        assertThat(content).contains("1,99.515625,100");
     }
 
     @Test
     void should_noOp_onPostSnapshotBust_whenSettlementFileAbsent() {
-        BustEvent bust = new BustEvent(5L, 1L, 1, 1, 0, 10000L, 100L);
+        BustEvent bust = new BustEvent(5L, 1L, 1, 1, 0, 99_515_625_000L, 100L);
         processor.handlePostSnapshotBust(bust, BDATE);
 
         Path correctionsFile = tempDir.resolve("corrections-" + BDATE + ".csv");

@@ -362,7 +362,7 @@ market:
     - id: 1
       symbol: AAPL
       group-id: US_LARGE_CAP
-      tick-size: 100
+      tick: "0.01"
       lot-size: 1
       trading-mode: BOTH
 ```

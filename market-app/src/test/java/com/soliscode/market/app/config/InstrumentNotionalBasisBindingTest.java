@@ -27,11 +27,11 @@ class InstrumentNotionalBasisBindingTest {
                 .web(WebApplicationType.NONE)
                 .run("--spring.main.banner-mode=off",
                         "--market.instruments[0].id=1", "--market.instruments[0].symbol=UST10Y",
-                        "--market.instruments[0].tick-size=1", "--market.instruments[0].shard=0",
+                        "--market.instruments[0].tick=0.0001", "--market.instruments[0].shard=0",
                         "--market.instruments[0].price-basis=PERCENT_OF_PAR",
                         "--market.instruments[0].contract-multiplier=1",
                         "--market.instruments[1].id=2", "--market.instruments[1].symbol=AAPL",
-                        "--market.instruments[1].tick-size=1", "--market.instruments[1].shard=0",
+                        "--market.instruments[1].tick=0.0001", "--market.instruments[1].shard=0",
                         "--market.instrument-groups.groups[0].group-id=FUT",
                         "--market.instrument-groups.groups[0].name=Futures",
                         "--market.instrument-groups.groups[0].contract-multiplier=50")) {

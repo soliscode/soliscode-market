@@ -55,7 +55,7 @@ class AdminInstrumentRestControllerMutationTest {
         ObjectNode body = JsonNodeFactory.instance.objectNode();
         body.put("id", 1);
         body.put("symbol", "AAPL");
-        body.put("tickSize", 100L);
+        body.put("tick", "0.01");
         body.put("lotSize", 1L);
         body.put("tradingMode", "ORDER");
         body.put("reason", "listing");
@@ -74,7 +74,7 @@ class AdminInstrumentRestControllerMutationTest {
         ObjectNode body = JsonNodeFactory.instance.objectNode();
         body.put("id", 1);
         body.put("symbol", "AAPL");
-        body.put("tickSize", 100L);
+        body.put("tick", "0.01");
         body.put("lotSize", 1L);
         body.put("tradingMode", "ORDER");
 
@@ -89,7 +89,7 @@ class AdminInstrumentRestControllerMutationTest {
     @Test
     void createInstrument_missingIdSymbol_returns400() {
         ObjectNode body = JsonNodeFactory.instance.objectNode();
-        body.put("tickSize", 100L);
+        body.put("tick", "0.01");
         body.put("lotSize", 1L);
         body.put("tradingMode", "ORDER");
         body.put("reason", "listing");
@@ -103,7 +103,7 @@ class AdminInstrumentRestControllerMutationTest {
     }
 
     @Test
-    void createInstrument_missingTickSizeLotSize_returns400() {
+    void createInstrument_missingTickLotSize_returns400() {
         ObjectNode body = JsonNodeFactory.instance.objectNode();
         body.put("id", 1);
         body.put("symbol", "AAPL");
@@ -123,7 +123,7 @@ class AdminInstrumentRestControllerMutationTest {
         ObjectNode body = JsonNodeFactory.instance.objectNode();
         body.put("id", 1);
         body.put("symbol", "AAPL");
-        body.put("tickSize", 100L);
+        body.put("tick", "0.01");
         body.put("lotSize", 1L);
         body.put("reason", "listing");
 
@@ -140,7 +140,7 @@ class AdminInstrumentRestControllerMutationTest {
         ObjectNode body = JsonNodeFactory.instance.objectNode();
         body.put("id", 1);
         body.put("symbol", "AAPL");
-        body.put("tickSize", 100L);
+        body.put("tick", "0.01");
         body.put("lotSize", 1L);
         body.put("tradingMode", "BOGUS");
         body.put("reason", "listing");
@@ -153,6 +153,44 @@ class AdminInstrumentRestControllerMutationTest {
         assertThat(rb.get("code")).isEqualTo("INVALID");
     }
 
+    /// T-0290 (ADR 046): the retired raw-unit fields, a number, or more decimals than the venue's
+    /// 9 are refused with 400, never truncated.
+    @Test
+    @SuppressWarnings("unchecked")
+    void createInstrument_refusesRetiredFieldsAndInexactPrices() {
+        ObjectNode retired = createBody(1, "AAPL");
+        retired.put("tickSize", 100L);
+        ResponseEntity<?> r1 = controller.createInstrument(retired, request);
+        assertThat(r1.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(((Map<String, Object>) r1.getBody()).get("reason").toString()).contains("tickSize");
+
+        ObjectNode number = createBody(1, "AAPL");
+        number.put("tick", 0.01);
+        assertThat(controller.createInstrument(number, request).getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+
+        ObjectNode inexact = createBody(1, "AAPL");
+        inexact.put("tick", "0.0000000001");
+        ResponseEntity<?> r3 = controller.createInstrument(inexact, request);
+        assertThat(r3.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(((Map<String, Object>) r3.getBody()).get("reason").toString()).contains("more than 9 decimals");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void aBinaryTick_isCreatedAndPatchedExactly() {
+        ObjectNode body = createBody(1, "UST10Y");
+        body.put("tick", "0.00390625");
+        body.put("highestPrice", "200");
+        assertThat(controller.createInstrument(body, request).getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(instrumentService.findInstrument(1).orElseThrow().tickSize()).isEqualTo(3_906_250L);
+        assertThat(instrumentService.findInstrument(1).orElseThrow().maxPrice()).isEqualTo(200_000_000_000L);
+
+        ObjectNode patch = reasonBody("finer");
+        patch.put("tick", "0.0078125");
+        assertThat(controller.updateInstrument(1, patch, request).getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(instrumentService.findInstrument(1).orElseThrow().tickSize()).isEqualTo(7_812_500L);
+    }
+
     // ------------------------------------------------------------------
     // PATCH /admin/instruments/{id} — updateInstrument
     // ------------------------------------------------------------------
@@ -162,7 +200,7 @@ class AdminInstrumentRestControllerMutationTest {
         createInstrumentFixture(1, "AAPL");
 
         ObjectNode body = JsonNodeFactory.instance.objectNode();
-        body.put("tickSize", 200L);
+        body.put("tick", "0.02");
         body.put("reason", "adjusted");
 
         ResponseEntity<?> response = controller.updateInstrument(1, body, request);
@@ -175,7 +213,7 @@ class AdminInstrumentRestControllerMutationTest {
         createInstrumentFixture(1, "AAPL");
 
         ObjectNode body = JsonNodeFactory.instance.objectNode();
-        body.put("tickSize", 200L);
+        body.put("tick", "0.02");
 
         ResponseEntity<?> response = controller.updateInstrument(1, body, request);
 
@@ -473,7 +511,7 @@ class AdminInstrumentRestControllerMutationTest {
         ObjectNode body = JsonNodeFactory.instance.objectNode();
         body.put("id", id);
         body.put("symbol", symbol);
-        body.put("tickSize", 100L);
+        body.put("tick", "0.01");
         body.put("lotSize", 1L);
         body.put("tradingMode", "ORDER");
         body.put("reason", "create");

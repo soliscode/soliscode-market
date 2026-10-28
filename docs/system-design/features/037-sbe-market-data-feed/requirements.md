@@ -79,6 +79,8 @@ Schema upgrades MUST NOT:
 - Change the type of an existing field.
 - Repurpose an existing templateId for a different message.
 
+The default schema's version 2 (ADR 046) is the one exception: `Price` became a composite with an `int64` mantissa and a constant exponent of −9, and its unit changed from 10⁻⁴ to 10⁻⁹. The venue emits only version 2; a version 1 decoder must reject messages whose header version is 2, and consumers regenerate their decoders from the v2 schema.
+
 Decoder code MUST tolerate trailing unknown bytes (read until `blockLength`, ignore the rest) so a v1 decoder reading a v2 message works for the v1 fields. This is the standard SBE evolution rule; we document it here so third-party plugins know the contract.
 
 #### Rule WIR-7 — Endianness

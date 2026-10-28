@@ -11,6 +11,7 @@ import com.soliscode.market.api.ExecType;
 import com.soliscode.market.api.Instrument;
 import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.api.OrderContext;
+import com.soliscode.market.api.PriceScale;
 import com.soliscode.market.api.Principal;
 import com.soliscode.market.api.TradingMode;
 import com.soliscode.market.refdata.InMemoryInstrumentService;
@@ -26,6 +27,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 @Tag("unit")
 class ArtioExecutionReportBuilderTest {
 
+    private static final long PX_1 = PriceScale.UNIT;
+    private static final long PX_1_5 = PriceScale.parse("1.5");
+    private static final long PX_2 = 2L * PriceScale.UNIT;
+    private static final long PX_9_5 = PriceScale.parse("9.5");
+
     private ArtioExecutionReportBuilder builder;
     private DuplicateEventFilter filter;
     private LastTradePriceCache lastTradePriceCache;
@@ -35,7 +41,7 @@ class ArtioExecutionReportBuilderTest {
         filter = new DuplicateEventFilter(2);
         InMemoryInstrumentService instrumentService = new InMemoryInstrumentService();
         instrumentService.applyInstrumentCreated(
-                new Instrument(1, "AAPL", 100, 0, 0, 1, 0, TradingMode.ORDER,
+                new Instrument(1, "AAPL", PriceScale.parse("0.01"), 0, 0, 1, 0, TradingMode.ORDER,
                         0, 0, false, null, 0, 0, false, false, "DEFAULT", 0, 0),
                 Principal.SYSTEM);
         lastTradePriceCache = new LastTradePriceCache(16);
@@ -63,7 +69,7 @@ class ArtioExecutionReportBuilderTest {
     private MutableOrderContext makeCtx() {
         OrderContext immutable = new OrderContext(
                 (1L << 48) | 1L, "ORD-001", 1, 1, 0, 0, 0,
-                10000L, 100L, 0L, 0L, 0, 0, 0L, 0L, null, 0L, (byte) 0, 0, 0L, 0);
+                PX_1, 100L, 0L, 0L, 0, 0, 0L, 0L, null, 0L, (byte) 0, 0, 0L, 0);
         return new MutableOrderContext(immutable, "AAPL", "ACC1");
     }
 
@@ -86,14 +92,14 @@ class ArtioExecutionReportBuilderTest {
     @Test
     void should_mapSbePartialFill_to_fixExecTypeF() {
         ExecutionReportEncoder encoder = Objects.requireNonNull(
-                builder.build(event(ExecType.PARTIAL_FILL.wireValue(), 10000, 50, 50, 2), makeCtx(), 0));
+                builder.build(event(ExecType.PARTIAL_FILL.wireValue(), PX_1, 50, 50, 2), makeCtx(), 0));
         assertThat(decode(encoder).execType()).isEqualTo('F');
     }
 
     @Test
     void should_mapSbeFill_to_fixExecTypeF() {
         ExecutionReportEncoder encoder = Objects.requireNonNull(
-                builder.build(event(ExecType.FILL.wireValue(), 10000, 100, 0, 3), makeCtx(), 0));
+                builder.build(event(ExecType.FILL.wireValue(), PX_1, 100, 0, 3), makeCtx(), 0));
         assertThat(decode(encoder).execType()).isEqualTo('F');
     }
 
@@ -137,14 +143,14 @@ class ArtioExecutionReportBuilderTest {
     @Test
     void should_deriveOrdStatusFilled_when_leavesQtyZero_and_fill() {
         ExecutionReportEncoder encoder = Objects.requireNonNull(
-                builder.build(event(ExecType.FILL.wireValue(), 10000, 100, 0, 8), makeCtx(), 0));
+                builder.build(event(ExecType.FILL.wireValue(), PX_1, 100, 0, 8), makeCtx(), 0));
         assertThat(decode(encoder).ordStatus()).isEqualTo('2');
     }
 
     @Test
     void should_deriveOrdStatusPartiallyFilled_when_leavesQtyPositive() {
         ExecutionReportEncoder encoder = Objects.requireNonNull(
-                builder.build(event(ExecType.PARTIAL_FILL.wireValue(), 10000, 50, 50, 9), makeCtx(), 0));
+                builder.build(event(ExecType.PARTIAL_FILL.wireValue(), PX_1, 50, 50, 9), makeCtx(), 0));
         assertThat(decode(encoder).ordStatus()).isEqualTo('1');
     }
 
@@ -153,23 +159,23 @@ class ArtioExecutionReportBuilderTest {
     @Test
     void should_updateCumQty_when_fillReceived() {
         MutableOrderContext ctx = makeCtx();
-        builder.build(event(ExecType.PARTIAL_FILL.wireValue(), 10000, 50, 50, 10), ctx, 0);
+        builder.build(event(ExecType.PARTIAL_FILL.wireValue(), PX_1, 50, 50, 10), ctx, 0);
         assertThat(ctx.cumQty()).isEqualTo(50);
     }
 
     @Test
     void should_updateCumNotional_when_fillReceived() {
         MutableOrderContext ctx = makeCtx();
-        builder.build(event(ExecType.PARTIAL_FILL.wireValue(), 10000, 10, 90, 11), ctx, 0);
-        assertThat(ctx.cumNotional()).isEqualTo(10L * 10000L);
+        builder.build(event(ExecType.PARTIAL_FILL.wireValue(), PX_1, 10, 90, 11), ctx, 0);
+        assertThat(ctx.averagePrice()).isEqualTo(PX_1);
     }
 
     @Test
     void should_computeAvgPx_from_cumNotional_and_cumQty() {
         MutableOrderContext ctx = makeCtx();
-        builder.build(event(ExecType.PARTIAL_FILL.wireValue(), 10000, 50, 50, 12), ctx, 0);
+        builder.build(event(ExecType.PARTIAL_FILL.wireValue(), PX_1, 50, 50, 12), ctx, 0);
         ExecutionReportEncoder encoder = Objects.requireNonNull(
-                builder.build(event(ExecType.FILL.wireValue(), 20000, 50, 0, 13), ctx, 0));
+                builder.build(event(ExecType.FILL.wireValue(), PX_2, 50, 0, 13), ctx, 0));
         double avgPx = decode(encoder).avgPx().toDouble();
         assertThat(avgPx).isCloseTo(1.5, Offset.offset(0.001));
     }
@@ -187,7 +193,7 @@ class ArtioExecutionReportBuilderTest {
     @Test
     void should_setLastPxAndLastQty_when_fillEvent() {
         ExecutionReportEncoder encoder = Objects.requireNonNull(
-                builder.build(event(ExecType.FILL.wireValue(), 15000, 100, 0, 15), makeCtx(), 0));
+                builder.build(event(ExecType.FILL.wireValue(), PX_1_5, 100, 0, 15), makeCtx(), 0));
         ExecutionReportDecoder decoder = decode(encoder);
         assertThat(decoder.hasLastPx()).isTrue();
         assertThat(decoder.hasLastQty()).isTrue();
@@ -224,7 +230,7 @@ class ArtioExecutionReportBuilderTest {
     void should_notClearPendingReplace_when_partialFill() {
         MutableOrderContext ctx = makeCtx();
         ctx.setPendingReplace(true);
-        builder.build(event(ExecType.PARTIAL_FILL.wireValue(), 10000, 50, 50, 19), ctx, 0);
+        builder.build(event(ExecType.PARTIAL_FILL.wireValue(), PX_1, 50, 50, 19), ctx, 0);
         assertThat(ctx.isPendingReplace()).isTrue();
     }
 
@@ -242,8 +248,8 @@ class ArtioExecutionReportBuilderTest {
 
     @Test
     void should_feedLastTradePrice_when_fillOccurs() {
-        builder.build(event(ExecType.FILL.wireValue(), 15000, 100, 0, 21), makeCtx(), 0);
-        assertThat(lastTradePriceCache.getLastPrice(1)).isEqualTo(15000L);
+        builder.build(event(ExecType.FILL.wireValue(), PX_1_5, 100, 0, 21), makeCtx(), 0);
+        assertThat(lastTradePriceCache.getLastPrice(1)).isEqualTo(PX_1_5);
     }
 
     // --- OTR monitor ---
@@ -252,7 +258,7 @@ class ArtioExecutionReportBuilderTest {
     void should_recordTrade_on_otrMonitor_when_fill() {
         OrderToTradeMonitor otr = new OrderToTradeMonitor(300);
         builder.setSessionRateLimitCtx(new SessionRateLimitContext(null, otr));
-        builder.build(event(ExecType.FILL.wireValue(), 10000, 100, 0, 22), makeCtx(), 0);
+        builder.build(event(ExecType.FILL.wireValue(), PX_1, 100, 0, 22), makeCtx(), 0);
         assertThat(otr.currentRatio()).isLessThan(Double.POSITIVE_INFINITY);
     }
 
@@ -277,7 +283,7 @@ class ArtioExecutionReportBuilderTest {
     void should_omitAccountTag_when_accountAbsent() {
         OrderContext immutable = new OrderContext(
                 (1L << 48) | 1L, "ORD-001", 1, 1, 0, 0, 0,
-                10000L, 100L, 0L, 0L, 0, 0, 0L, 0L, null, 0L, (byte) 0, 0, 0L, 0);
+                PX_1, 100L, 0L, 0L, 0, 0, 0L, 0L, null, 0L, (byte) 0, 0, 0L, 0);
         MutableOrderContext ctx = new MutableOrderContext(immutable, "AAPL", null);
         ExecutionReportEncoder encoder = Objects.requireNonNull(
                 builder.build(event(ExecType.NEW.wireValue(), 0, 0, 100, 25), ctx, 0));
@@ -372,7 +378,7 @@ class ArtioExecutionReportBuilderTest {
     void should_emitExpireDate_when_gtdOrderWithExpireDate() {
         OrderContext immutable = new OrderContext(
                 (1L << 48) | 1L, "ORD-GTD", 1, 1, 0, 0, 6,
-                10000L, 100L, 0L, 0L, 0, 0, System.currentTimeMillis() + 86_400_000L, 0L,
+                PX_1, 100L, 0L, 0L, 0, 0, System.currentTimeMillis() + 86_400_000L, 0L,
                 "20261231", 0L, (byte) 0, 0, 0L, 0);
         MutableOrderContext ctx = new MutableOrderContext(immutable, "AAPL", null);
         ExecutionReportEncoder encoder = Objects.requireNonNull(
@@ -395,7 +401,7 @@ class ArtioExecutionReportBuilderTest {
     void should_emitStopPx_when_stopOrder() {
         OrderContext immutable = new OrderContext(
                 (1L << 48) | 1L, "ORD-STOP", 1, 1, 0, 4, 0,
-                10000L, 100L, 0L, 0L, 0, 0, 0L, 0L, null, 95000L, (byte) 0, 0, 0L, 0);
+                PX_1, 100L, 0L, 0L, 0, 0, 0L, 0L, null, PX_9_5, (byte) 0, 0, 0L, 0);
         MutableOrderContext ctx = new MutableOrderContext(immutable, "AAPL", null);
         ExecutionReportEncoder encoder = Objects.requireNonNull(
                 builder.build(event(ExecType.NEW.wireValue(), 0, 0, 100, 41), ctx, 0));
@@ -430,7 +436,7 @@ class ArtioExecutionReportBuilderTest {
     @Test
     void buildOrderStatus_setsOrdStatusPartialFill_whenCumQtyPositiveAndLeavesPositive() {
         MutableOrderContext ctx = makeCtx();
-        ctx.addFill(40L, 10000L);
+        ctx.addFill(40L, PX_1);
         ExecutionReportDecoder decoder = decode(builder.buildOrderStatus(ctx, "MS-REQ-2"));
         assertThat(decoder.ordStatus()).isEqualTo('1');
         assertThat(decoder.cumQty().toDouble()).isEqualTo(40.0);
@@ -511,7 +517,7 @@ class ArtioExecutionReportBuilderTest {
     private MutableOrderContext makeCtxWithSide(final int domainSide) {
         OrderContext immutable = new OrderContext(
                 (1L << 48) | 1L, "ORD-001", 1, 1, domainSide, 0, 0,
-                10000L, 100L, 0L, 0L, 0, 0, 0L, 0L, null, 0L, (byte) 0, 0, 0L, 0);
+                PX_1, 100L, 0L, 0L, 0, 0, 0L, 0L, null, 0L, (byte) 0, 0, 0L, 0);
         return new MutableOrderContext(immutable, "AAPL", "ACC1");
     }
 

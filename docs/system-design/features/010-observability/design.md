@@ -74,8 +74,8 @@ JSON Lines: one JSON object per line, UTF-8 encoded. Each log entry is a complet
 | `side` | string | `BUY` or `SELL` |
 | `orderType` | string | `LIMIT`, `MARKET`, `STOP`, `STOP_LIMIT` |
 | `tif` | string | `DAY`, `GTC`, `IOC`, `FOK`, `GTD` |
-| `px` | long | Price, fixed-point x 10,000 (e.g. `1230000` = 123.00) |
-| `stopPx` | long | Stop trigger price, fixed-point x 10,000; absent for non-stop orders |
+| `px` | long | Price, fixed-point × 10⁹ (e.g. `123000000000` = 123.00) |
+| `stopPx` | long | Stop trigger price, fixed-point × 10⁹; absent for non-stop orders |
 | `qty` | long | Order quantity |
 | `lastPx` | long | Fill price for this event; `0` for non-fill events |
 | `lastQty` | long | Fill quantity for this event; `0` for non-fill events |

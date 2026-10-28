@@ -25,7 +25,7 @@ class MutableOrderContextTest {
         ctx.addFill(40L, 10000L);
         ctx.reverseFill(20L, 10000L);
         assertThat(ctx.cumQty()).isEqualTo(20L);
-        assertThat(ctx.cumNotional()).isEqualTo(200_000L);
+        assertThat(ctx.averagePrice()).isEqualTo(10_000L);
         assertThat(ctx.leavesQty()).isEqualTo(80L);
     }
 
@@ -35,7 +35,7 @@ class MutableOrderContextTest {
         ctx.addFill(10L, 10000L);
         ctx.reverseFill(999L, 10000L);
         assertThat(ctx.cumQty()).isEqualTo(0L);
-        assertThat(ctx.cumNotional()).isEqualTo(0L);
+        assertThat(ctx.averagePrice()).isZero();
     }
 
     @Test

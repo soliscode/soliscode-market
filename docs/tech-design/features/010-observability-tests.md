@@ -224,7 +224,7 @@ Dependencies: real `ClobMatchingEngine`, real `CountersManager`, mock `Transport
 | `processNewOrder_updatesOpenOrdersGauge` | Submit a resting limit order | `openOrdersSlot` for the instrument equals 1 |
 | `matchingFill_updatesBidAskLevelGauges` | Submit orders that consume all levels | `bidLevelsSlot` or `askLevelsSlot` decrements accordingly |
 | `matchingFill_accumulatesTradeVolumeSlot` | Submit two crossing orders at qty=50 | `tradeVolumeTotalSlot` >= 50 |
-| `matchingFill_accumulatesTradeNotionalSlot` | Crossing orders at qty=100, price=1230000 | `tradeNotionalTotalSlot` = 100 * 1230000 / 10_000 = 12300 |
+| `matchingFill_accumulatesTradeNotionalSlot` | Crossing orders at qty=100, price=123000000000 (123.00) | `tradeNotionalTotalSlot` = 100 × 123.00 in currency × 10,000 = 123000000 |
 | `sampledCommand_recordsLatencySample` | `latencySampleRate=1`; submit one command | `LatencyRingBuffer.sampleCount()` = 1, `latencyRingBuffer.max() > 0` |
 | `unsampledCommand_doesNotRecordLatencySample` | `latencySampleRate=1000`; submit 999 commands | `LatencyRingBuffer.sampleCount()` = 0 |
 | `mpscQueueDepthWrittenAtDrainStart` | Enqueue 5 commands; start drain loop | `queueMpscDepthSlot` written with value >= 0 before first command is processed |
@@ -523,7 +523,7 @@ market:
   instruments:
     - id: 1
       symbol: AAPL
-      tick-size: 100
+      tick: "0.01"
   sessions:
     - sender-comp-id: MARKET
       target-comp-id: CLIENT1

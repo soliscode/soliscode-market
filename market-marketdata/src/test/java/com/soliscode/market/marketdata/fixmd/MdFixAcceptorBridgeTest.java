@@ -645,7 +645,7 @@ final class MdFixAcceptorBridgeTest {
         capture.clear();
 
         bridge.onTrade(42, /*tradeId=*/777L,
-                /*price=*/100_5000L, /*quantity=*/250L,
+                /*price=*/100_500_000_000L, /*quantity=*/250L,
                 /*aggressorIsBuy=*/true, /*executionTimeNanos=*/0L);
         drainWriters();
 
@@ -665,7 +665,7 @@ final class MdFixAcceptorBridgeTest {
         depthCacheStore.register(42, makeEntry(42, "INST-42"));
         bridge.onSubscribeArtio(artioSession, 42, MD_REQ_ID);
 
-        bridge.onTrade(42, 1L, 100_0000L, 10L, true, 0L);
+        bridge.onTrade(42, 1L, 100_000_000_000L, 10L, true, 0L);
         drainWriters();
 
         assertThat(capture.messages).isEmpty();
@@ -675,7 +675,7 @@ final class MdFixAcceptorBridgeTest {
     void onTradeNoOpWhenDepthCacheEmpty() {
         bridge.onSubscribeArtio(artioSession, 42, MD_REQ_ID);
 
-        bridge.onTrade(42, 1L, 100_0000L, 10L, true, 0L);
+        bridge.onTrade(42, 1L, 100_000_000_000L, 10L, true, 0L);
         drainWriters();
 
         assertThat(capture.messages).isEmpty();
@@ -813,8 +813,8 @@ final class MdFixAcceptorBridgeTest {
     private static DepthCacheEntry makeEntry(final int instrumentId, final String symbol) {
         final DepthCacheEntry e = new DepthCacheEntry(8, symbol,
                 java.util.EnumSet.allOf(FieldGroup.class));
-        e.applyDelta(simpleDelta(instrumentId, 0, 0, 99_5000L, 10L));
-        e.applyDelta(simpleDelta(instrumentId, 0, 1, 100_5000L, 8L));
+        e.applyDelta(simpleDelta(instrumentId, 0, 0, 99_500_000_000L, 10L));
+        e.applyDelta(simpleDelta(instrumentId, 0, 1, 100_500_000_000L, 8L));
         return e;
     }
 
@@ -853,7 +853,7 @@ final class MdFixAcceptorBridgeTest {
             @Override public int entryCount() { return 1; }
             @Override public int side(final int i) { return 0; }
             @Override public int updateAction(final int i) { return 0; }
-            @Override public long price(final int i) { return 100_5000L; }
+            @Override public long price(final int i) { return 100_500_000_000L; }
             @Override public long quantity(final int i) { return 50L; }
             @Override public int orderCount(final int i) { return 0; }
         };

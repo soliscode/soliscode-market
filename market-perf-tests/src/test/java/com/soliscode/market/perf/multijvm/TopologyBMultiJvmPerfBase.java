@@ -299,9 +299,9 @@ public abstract class TopologyBMultiJvmPerfBase {
               instruments:
                 - id: 1
                   symbol: AAPL
-                  tick-size: 10000
-                  min-price: 1
-                  max-price: 10000000
+                  tick: "1"
+                  lowest-price: "0.0001"
+                  highest-price: "1000"
                   min-qty: 1
                   max-qty: 1000000
                   lot-size: 1

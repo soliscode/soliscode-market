@@ -53,7 +53,7 @@ Fill tracking fields are maintained in `OrderContext` in the session layer and u
 | `cumQty` | long | Updated by each fill event: `cumQty += lastQty` |
 | `cumNotional` | long | Updated by each fill event: `cumNotional += lastPx * lastQty` |
 | `leavesQty` | long | Updated by each fill event: `leavesQty -= lastQty` |
-| `avgPx` | long | Computed at report time: `cumNotional / cumQty` (fixed-point, rounded to 4 decimal places) |
+| `avgPx` | long | Computed at report time: `cumNotional / cumQty` (fixed-point, rounded half up to 9 decimals; ADR 046) |
 
 **Invariants:**
 - `avgPx` is computed by `ExecutionReportBuilder` in the session layer from `cumNotional / cumQty`; it is never carried over the matching wire format

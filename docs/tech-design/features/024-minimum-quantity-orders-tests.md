@@ -47,7 +47,7 @@ Builds `OrderEntry` instances for use in `OrderBook` insertion. All fields defau
 // Usage pattern:
 OrderEntry resting = OrderEntryFixture.limitBuy()
     .orderId(1L)
-    .price(10000L)        // 1.0000 in fixed-point
+    .price(1_000_000_000L) // 1.0 (price × 10⁹)
     .quantity(200L)
     .minQty(100L)
     .sessionId(1)
@@ -70,7 +70,7 @@ Produces `MutableMatchingCommand` instances representing aggressive orders sent 
 MutableMatchingCommand aggressive = MutableMatchingCommandFixture.newOrder()
     .side(Side.BUY)
     .orderType(OrderType.LIMIT)
-    .price(10000L)
+    .price(1_000_000_000L)
     .quantity(50L)
     .minQty(0L)
     .instrumentId(1)

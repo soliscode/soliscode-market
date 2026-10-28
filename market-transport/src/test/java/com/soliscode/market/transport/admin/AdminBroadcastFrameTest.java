@@ -120,6 +120,20 @@ class AdminBroadcastFrameTest {
                 .hasMessageContaining("magic");
     }
 
+    /// T-0290 (ADR 046): a version 1 record holds prices at 4 decimals and is refused, not misread.
+    @Test
+    void decode_refusesAVersion1Record() {
+        byte[] buf = new byte[1024];
+        int len = AdminBroadcastFrame.encode(buf, UPDATE, 7L, 1L, "alice", List.of(), "",
+                List.of(new AdminBroadcastFrame.Entry("risk.max-order-notional", AdminBroadcastFrame.TypeTag.LONG,
+                        AdminBroadcastFrame.encodeLong(5L))));
+        assertThat(buf[4]).isEqualTo(AdminBroadcastFrame.VERSION);
+        buf[4] = 1;
+        assertThatThrownBy(() -> AdminBroadcastFrame.decode(buf, 0, len))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("version 1 holds prices at 4 decimals");
+    }
+
     @Test
     void encode_rejectsEmptyEntries() {
         byte[] buf = new byte[256];

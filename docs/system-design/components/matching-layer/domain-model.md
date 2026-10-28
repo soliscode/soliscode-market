@@ -27,7 +27,7 @@ Each resting limit order in the book is represented as an `OrderEntry`:
 | Field | Type | Description |
 |-------|------|-------------|
 | `orderId` | long | Internal order identity |
-| `price` | long | Fixed-point x 10,000 |
+| `price` | long | Fixed-point × 10⁹ |
 | `quantity` | long | Current resting quantity |
 | `entryNanos` | long | Monotonic nanosecond timestamp when the order entered the book; determines FIFO priority within a price level |
 
@@ -57,7 +57,7 @@ Stop and stop-limit orders rest in the stop list (not the order book) until trig
 | Field | Type | Description |
 |-------|------|-------------|
 | `orderId` | long | Internal order identity |
-| `stopPrice` | long | Trigger price (fixed-point x 10,000) |
+| `stopPrice` | long | Trigger price (fixed-point × 10⁹) |
 | `orderType` | OrderType | Stop (converts to market on trigger) or StopLimit (converts to limit on trigger) |
 | `limitPrice` | long | For StopLimit orders: the limit price to use after trigger |
 | `side` | Side | Buy or sell |

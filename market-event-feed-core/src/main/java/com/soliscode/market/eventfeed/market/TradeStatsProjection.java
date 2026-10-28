@@ -16,6 +16,7 @@ import com.soliscode.market.api.EventType;
 import com.soliscode.market.api.ExecType;
 import com.soliscode.market.api.MatchingCommand;
 import com.soliscode.market.api.MatchingEvent;
+import com.soliscode.market.api.PriceScale;
 import com.soliscode.market.api.Side;
 import com.soliscode.market.eventfeed.FeedRow;
 import com.soliscode.market.eventfeed.FeedSink;
@@ -47,8 +48,8 @@ import com.soliscode.market.eventfeed.source.OpenResult;
 /// reset daily. (Since T-0247 the event log carries an `EOD_CUT` marker at each end of day, which a
 /// daily reset could use.)
 ///
-/// Columns: `instrumentId`, `tradeCount`, `volume`, `vwap` (fixed-point price units, 0 without
-/// trades), `lastPx`, `lastQty`.
+/// Columns: `instrumentId`, `tradeCount`, `volume`, `vwap` and `lastPx` (decimal strings, T-0290;
+/// `vwap` is 0 without trades), `lastQty`.
 ///
 /// **Trade records (T-0192).** The same join also feeds the `trades` event stream: one record per
 /// execution report — each side of every fill, and every bust and correction report — keyed by
@@ -72,8 +73,10 @@ public final class TradeStatsProjection implements StatefulProjection {
     public static final String TRADES = "trades";
 
     private static final Logger LOG = LoggerFactory.getLogger(TradeStatsProjection.class);
-    private static final int ROW_VERSION = 1;
-    private static final int TRADE_VERSION = 1;
+    /// T-0290 (ADR 046): 2, the prices as decimal strings.
+    private static final int ROW_VERSION = 2;
+    /// T-0290 (ADR 046): 2, `px` as a decimal string.
+    private static final int TRADE_VERSION = 2;
     private static final long MISSING = -1L;
     private static final int RECENT_FILLS = 16;
     private static final int MAX_PENDING = 100_000;
@@ -344,7 +347,7 @@ public final class TradeStatsProjection implements StatefulProjection {
                         .string("side", side == Side.SELL.wireValue() ? "SELL" : "BUY")
                         .string("execType", execTypeName(report.execType()))
                         .int64("fillId", report.fillId())
-                        .int64("px", report.price())
+                        .string("px", PriceScale.format(report.price()))
                         .int64("qty", report.qty())
                         .int64("leavesQty", report.leaves())
                         .build());
@@ -540,8 +543,9 @@ public final class TradeStatsProjection implements StatefulProjection {
                                 .int64("instrumentId", instrumentId)
                                 .int64("tradeCount", s.tradeCount)
                                 .int64("volume", s.volume)
-                                .float64("vwap", s.volume == 0 ? 0.0 : s.notional / s.volume)
-                                .int64("lastPx", s.lastPx)
+                                .string("vwap", PriceScale.format(
+                                        s.volume == 0 ? 0L : Math.round(s.notional / s.volume)))
+                                .string("lastPx", PriceScale.format(s.lastPx))
                                 .int64("lastQty", s.lastQty)
                                 .build());
                 s.lastEmitMillis = nowMillis;

@@ -4,7 +4,7 @@
 
 Four matching-specific design choices:
 
-1. **Price representation:** Prices are stored as 64-bit signed integers scaled by 10,000 (e.g. $1.23 = 12300). No floating-point arithmetic is used in the matching layer.
+1. **Price representation:** Prices are stored as 64-bit signed integers scaled by 10,000 (e.g. $1.23 = 12300). ADR 046 changed the scale to 10⁹ ($1.23 = 1,230,000,000). No floating-point arithmetic is used in the matching layer.
 2. **Stop activation:** Last trade price crosses the stop trigger price.
 3. **GC avoidance:** Object pools and pre-allocated data structures on the hot path; non-critical work offloaded to separate threads.
 4. **Crossed-book guard:** An invariant check runs after every `submit()` call and throws immediately if a crossed state is detected.

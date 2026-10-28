@@ -112,7 +112,7 @@ final class MatchingPolicyResolver {
 
     /// Resolves the tick size for a shard: the first configured instrument
     /// on the shard with a positive tick size wins; otherwise the peg
-    /// block's `defaultTickSize`, falling back to the engine default of 1.
+    /// instrument's configured tick (T-0290: the peg block's `defaultTickSize` is retired).
     ///
     /// @param instruments configured instrument list (null permitted)
     /// @param shard the matching shard
@@ -124,17 +124,18 @@ final class MatchingPolicyResolver {
             final MatchingProperties.Peg peg) {
         if (instruments != null) {
             for (InstrumentsProperties.InstrumentConfig cfg : instruments) {
-                if (cfg.shard() == shard && cfg.tickSize() > 0) {
-                    return (long) cfg.tickSize();
+                if (cfg.shard() == shard && cfg.tickUnits() > 0) {
+                    return cfg.tickUnits();
                 }
             }
         }
-        long defaultTick = peg.defaultTickSize();
-        return defaultTick > 0 ? defaultTick : 1L;
+        // T-0290: market.matching.peg.default-tick-size is retired (start-up refuses it); every
+        // instrument has a tick, so this is reached only for a shard or id with no instrument.
+        return 1L;
     }
 
     /// T-0202: resolves the peg tick size of one instrument — its configured `tickSize`, else the
-    /// peg block's `defaultTickSize`, falling back to the engine default of 1.
+    /// peg instrument's configured tick (T-0290: the peg block's `defaultTickSize` is retired).
     ///
     /// @param instruments configured instrument list (null permitted)
     /// @param instrumentId the instrument
@@ -146,13 +147,14 @@ final class MatchingPolicyResolver {
             final MatchingProperties.Peg peg) {
         if (instruments != null) {
             for (InstrumentsProperties.InstrumentConfig cfg : instruments) {
-                if (cfg.id() == instrumentId && cfg.tickSize() > 0) {
-                    return (long) cfg.tickSize();
+                if (cfg.id() == instrumentId && cfg.tickUnits() > 0) {
+                    return cfg.tickUnits();
                 }
             }
         }
-        long defaultTick = peg.defaultTickSize();
-        return defaultTick > 0 ? defaultTick : 1L;
+        // T-0290: market.matching.peg.default-tick-size is retired (start-up refuses it); every
+        // instrument has a tick, so this is reached only for a shard or id with no instrument.
+        return 1L;
     }
 
     /// Builds the engine `PegConfig` from the `market.matching.peg` block.

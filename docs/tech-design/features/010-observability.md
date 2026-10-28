@@ -274,7 +274,7 @@ Trade volume and notional are accumulated counters:
 ```java
 // After each fill event
 countersManager.incrementCounterBy(slots.tradeVolumeTotalSlot(), fillQty);
-// notional = fillQty * fillPrice / 10_000 (integer arithmetic)
+// notional in currency × 10,000 (Feature 018 Rule NV-1): fillQty * fillPrice / 100_000 at the price scale of 10⁹
 countersManager.incrementCounterBy(slots.tradeNotionalTotalSlot(), notional);
 ```
 

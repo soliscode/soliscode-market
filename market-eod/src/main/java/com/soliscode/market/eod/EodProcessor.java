@@ -26,6 +26,7 @@ import com.soliscode.market.api.CorrectionEvent;
 import com.soliscode.market.api.EodCutEvent;
 import com.soliscode.market.api.EodEventSource;
 import com.soliscode.market.api.FillEvent;
+import com.soliscode.market.api.PriceScale;
 import com.soliscode.market.api.RealTime;
 
 /// Reads a business date's events from the settlement event source, accumulates its fills,
@@ -392,8 +393,9 @@ public class EodProcessor {
             } else {
                 content.append("fillId,fillPrice,fillQty\n");
             }
-            content.append(event.fillSeqNo()).append(',')
-                   .append(event.fillPrice()).append(',')
+            content.append(event.fillSeqNo()).append(',');
+            // T-0290 (ADR 046): the price as a decimal, without the scale implied.
+            PriceScale.appendTo(content, event.fillPrice()).append(',')
                    .append(event.fillQuantity()).append('\n');
             Files.writeString(tempFile, content, StandardCharsets.UTF_8);
             Files.move(tempFile, finalFile, StandardCopyOption.ATOMIC_MOVE,

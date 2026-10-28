@@ -40,6 +40,7 @@ import org.junit.platform.suite.api.Suite;
         IOCOrderSystemTest.class,
         IcebergOrderSystemTest.class,
         InexactValueRejectSystemTest.class,
+        BinaryTickPriceSystemTest.class,
         KillSwitchSystemTest.class,
         MarketDataAfterFillSystemTest.class,
         MarketDataDepthSystemTest.class,

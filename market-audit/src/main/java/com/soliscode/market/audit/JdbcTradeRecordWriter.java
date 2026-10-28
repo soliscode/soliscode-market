@@ -10,6 +10,8 @@ import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.soliscode.market.api.PriceScale;
+
 /// Writes trade records to `market_trade_records` via JDBC.
 ///
 /// Used in Topology B/C. The key method is
@@ -106,7 +108,8 @@ public class JdbcTradeRecordWriter implements TradeRecordWriterImpl {
         ps.setLong(col++, record.orderId());
         ps.setInt(col++, record.instrumentId());
         ps.setInt(col++, record.side());
-        ps.setLong(col++, record.fillPrice());
+        // T-0290 (ADR 046): fill_price is DECIMAL(19, 9), the price exactly.
+        ps.setBigDecimal(col++, PriceScale.toBigDecimal(record.fillPrice()));
         ps.setLong(col++, record.fillQuantity());
         ps.setLong(col++, record.cumulativeQuantity());
         ps.setLong(col++, record.leavesQuantity());

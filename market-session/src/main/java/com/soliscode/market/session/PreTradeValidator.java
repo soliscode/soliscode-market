@@ -1277,7 +1277,10 @@ public final class PreTradeValidator implements VenueClockAware {
             return null;
         }
 
-        long bandWidth = referencePrice * instCfg.priceBandWidthBps() / 10_000L;
+        int bps = instCfg.priceBandWidthBps();
+        // T-0290: bounded like the collar, so a large price cannot overflow (ADR 046 §2).
+        long bandWidth = bps > 0 && referencePrice > Long.MAX_VALUE / bps
+                ? Long.MAX_VALUE / 2 : referencePrice * bps / 10_000L;
         long lower = referencePrice - bandWidth;
         long upper = referencePrice + bandWidth;
 

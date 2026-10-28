@@ -92,8 +92,27 @@ class AdminInstrumentRestControllerGetTest {
 
         @SuppressWarnings("unchecked")
         Map<String, Object> body = (Map<String, Object>) response.getBody();
-        Instrument instr = (Instrument) body.get("instrument");
-        assertThat(instr.symbol()).isEqualTo("AAPL");
+        @SuppressWarnings("unchecked")
+        Map<String, Object> instr = (Map<String, Object>) body.get("instrument");
+        assertThat(instr.get("symbol")).isEqualTo("AAPL");
+    }
+
+    /// T-0290 (ADR 046): prices are decimal strings, exact at 9 decimals; a limit of 0 is omitted.
+    @Test
+    @SuppressWarnings({"NullAway", "unchecked"})
+    void getInstrument_showsPricesAsDecimalStrings() {
+        instrumentService.applyInstrumentCreated(new Instrument(3, "UST10Y",
+                3_906_250L, 90_000_000_000L, 0L, 1L, 0L,
+                TradingMode.ORDER,
+                0L, 0L,
+                false, null, 0,
+                0L, false, false, "DEFAULT", 0L, 0L), SYSTEM);
+
+        Map<String, Object> instr = (Map<String, Object>) ((Map<String, Object>) controller.getInstrument(3)
+                .getBody()).get("instrument");
+        assertThat(instr.get("tick")).isEqualTo("0.00390625");
+        assertThat(instr.get("lowestPrice")).isEqualTo("90");
+        assertThat(instr).doesNotContainKeys("highestPrice", "tickSize", "minPrice", "maxPrice");
     }
 
     // ------------------------------------------------------------------

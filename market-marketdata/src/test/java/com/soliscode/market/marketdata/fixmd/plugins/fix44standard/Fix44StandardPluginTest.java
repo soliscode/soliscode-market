@@ -50,9 +50,9 @@ final class Fix44StandardPluginTest {
     @Test
     void incrementalRefreshBodyEmitsSymbolAndDecimalPrice() {
         final int len = plugin.encodeIncrementalRefreshBody(
-                event(42, 100L, new int[][] {
-                        { 0, 0, 100_5000, 50 },
-                        { 1, 1, 101_0000, 25 },
+                event(42, 100L, new long[][] {
+                        { 0, 0, 100_500_000_000L, 50 },
+                        { 1, 1, 101_000_000_000L, 25 },
                 }), buf, 0);
 
         final Map<String, String> tags = parseTags(buf, 0, len);
@@ -69,8 +69,8 @@ final class Fix44StandardPluginTest {
     @Test
     void snapshotFullRefreshAggregatesBidsAndAsks() {
         final int len = plugin.encodeSnapshotFullRefreshBody(
-                snapshotEvent(7, 200L, new long[][] { { 99_5000, 10 }, { 99_0000, 5 } },
-                        new long[][] { { 100_5000, 8 } }),
+                snapshotEvent(7, 200L, new long[][] { { 99_500_000_000L, 10 }, { 99_000_000_000L, 5 } },
+                        new long[][] { { 100_500_000_000L, 8 } }),
                 buf, 0);
 
         final Map<String, String> tags = parseTags(buf, 0, len);
@@ -84,7 +84,7 @@ final class Fix44StandardPluginTest {
     @Test
     void tradePrintBodyEmitsTradeEntry() {
         final FillEvent fill = new FillEvent(
-                1L, 99L, 11, 7, 0, 100_5000L, 10L, 20260519L);
+                1L, 99L, 11, 7, 0, 100_500_000_000L, 10L, 20260519L);
         final int len = plugin.encodeTradePrintBody(
                 tradeEvent(7, 300L, fill), buf, 0);
 
@@ -104,9 +104,9 @@ final class Fix44StandardPluginTest {
     @Test
     void incrementalRefresh_putsTheInstrumentInsideEachEntry_afterActionAndType() {
         final int len = plugin.encodeIncrementalRefreshBody(
-                event(42, 100L, new int[][] {
-                        { 0, 0, 100_5000, 50 },
-                        { 1, 1, 101_0000, 25 },
+                event(42, 100L, new long[][] {
+                        { 0, 0, 100_500_000_000L, 50 },
+                        { 1, 1, 101_000_000_000L, 25 },
                 }), buf, 0);
 
         assertThat(text(len)).isEqualTo("35=X|83=100|268=2|"
@@ -117,14 +117,14 @@ final class Fix44StandardPluginTest {
     @Test
     void incrementalRefresh_withNoSequence_carriesNoRptSeq() {
         final int len = plugin.encodeIncrementalRefreshBody(
-                event(42, 0L, new int[][] {{ 0, 0, 100_0000, 5 }}), buf, 0);
+                event(42, 0L, new long[][] {{ 0, 0, 100_000_000_000L, 5 }}), buf, 0);
 
         assertThat(text(len)).isEqualTo("35=X|268=1|279=0|269=0|55=INST-42|270=100|271=5|");
     }
 
     @Test
     void tradePrint_isOneNewTradeEntry_withTheTradeIdAsEntryId_andNoRptSeq() {
-        final FillEvent fill = new FillEvent(1L, 99L, 11, 7, 0, 100_5000L, 10L, 20260519L);
+        final FillEvent fill = new FillEvent(1L, 99L, 11, 7, 0, 100_500_000_000L, 10L, 20260519L);
 
         final int len = plugin.encodeTradePrintBody(tradeEvent(7, 300L, fill), buf, 0);
 
@@ -138,8 +138,8 @@ final class Fix44StandardPluginTest {
         // snapshot entry for it.
         final int len = plugin.encodeSnapshotFullRefreshBody(
                 snapshotEvent(7, 200L,
-                        new long[][] { { 99_5000, 10 } },
-                        new long[][] { { 100_5000, 8 } },
+                        new long[][] { { 99_500_000_000L, 10 } },
+                        new long[][] { { 100_500_000_000L, 8 } },
                         java.util.OptionalInt.of(2)),
                 buf, 0);
 
@@ -151,7 +151,7 @@ final class Fix44StandardPluginTest {
         // T-0216. No trade id: FIX 4.4 has no MDEntryID in a snapshot entry.
         final int len = plugin.encodeSnapshotFullRefreshBody(
                 withLastTrade(snapshotEvent(7, 200L,
-                        new long[][] { { 99_5000, 10 } }, new long[][] { { 100_5000, 8 } }), true),
+                        new long[][] { { 99_500_000_000L, 10 } }, new long[][] { { 100_500_000_000L, 8 } }), true),
                 buf, 0);
 
         assertThat(text(len)).isEqualTo(
@@ -162,7 +162,7 @@ final class Fix44StandardPluginTest {
     void tradesOnlySnapshot_hasTheTradeAndNoLevels() {
         final int len = plugin.encodeSnapshotFullRefreshBody(
                 withLastTrade(snapshotEvent(7, 200L,
-                        new long[][] { { 99_5000, 10 } }, new long[][] { { 100_5000, 8 } }), false),
+                        new long[][] { { 99_500_000_000L, 10 } }, new long[][] { { 100_500_000_000L, 8 } }), false),
                 buf, 0);
 
         assertThat(text(len)).isEqualTo("35=W|83=200|55=INST-7|268=1|269=2|270=100|271=5|");
@@ -272,7 +272,7 @@ final class Fix44StandardPluginTest {
         return parseTags(outBuf, 0, len);
     }
 
-    private static IncrementalRefreshEvent event(final int instrumentId, final long rptSeq, final int[][] entries) {
+    private static IncrementalRefreshEvent event(final int instrumentId, final long rptSeq, final long[][] entries) {
         return new IncrementalRefreshEvent() {
             @Override public int instrumentId() { return instrumentId; }
             @Override public CharSequence symbol() { return "INST-" + instrumentId; }
@@ -282,8 +282,8 @@ final class Fix44StandardPluginTest {
                     @Override public long sequenceNumber() { return rptSeq; }
                     @Override public int instrumentId() { return instrumentId; }
                     @Override public int entryCount() { return entries.length; }
-                    @Override public int side(final int i) { return entries[i][0]; }
-                    @Override public int updateAction(final int i) { return entries[i][1]; }
+                    @Override public int side(final int i) { return (int) entries[i][0]; }
+                    @Override public int updateAction(final int i) { return (int) entries[i][1]; }
                     @Override public long price(final int i) { return entries[i][2]; }
                     @Override public long quantity(final int i) { return entries[i][3]; }
                     @Override public int orderCount(final int i) { return 0; }
@@ -305,7 +305,7 @@ final class Fix44StandardPluginTest {
             @Override public java.util.OptionalInt haltStatus() { return base.haltStatus(); }
             @Override public Object pluginLocalState() { return null; }
             @Override public long lastTradeId() { return 777L; }
-            @Override public long lastTradePrice() { return 100_0000L; }
+            @Override public long lastTradePrice() { return 100_000_000_000L; }
             @Override public long lastTradeQuantity() { return 5L; }
             @Override public boolean includesBook() { return book; }
         };

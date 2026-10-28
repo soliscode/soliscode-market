@@ -81,8 +81,10 @@ public class PersistenceConfiguration {
     /// @return event log writer
     @Bean(destroyMethod = "close")
     public EventLogWriter eventLogWriter(final PersistenceProperties persistence) {
-        return new EventLogWriter(
-                Objects.requireNonNull(persistence.eventLogPath()));
+        String path = Objects.requireNonNull(persistence.eventLogPath());
+        // T-0290 (ADR 046): never misread an event log written at another price scale.
+        PriceScaleMarker.require(Path.of(path), "event log");
+        return new EventLogWriter(path);
     }
 
     /// Creates the book-changed log writer. The log directory is
@@ -94,6 +96,7 @@ public class PersistenceConfiguration {
     @Bean(destroyMethod = "close")
     public BookChangedLogWriter bookChangedLogWriter(
             final PersistenceProperties persistence) {
+        PriceScaleMarker.require(Path.of(Objects.requireNonNull(persistence.eventLogPath())), "event log");
         String dir = Objects.requireNonNull(persistence.eventLogPath())
                 + "/book-changed";
         return new BookChangedLogWriter(dir);
@@ -139,8 +142,9 @@ public class PersistenceConfiguration {
     public CommandLogReplayer commandLogReplayer(
             final PersistenceProperties persistence,
             final Codec<MatchingCommand, MatchingEvent> codec) {
-        return new SequencerLogReplayer(
-                Objects.requireNonNull(persistence.commandLogPath()), codec);
+        String path = Objects.requireNonNull(persistence.commandLogPath());
+        PriceScaleMarker.require(Path.of(path), "command log");
+        return new SequencerLogReplayer(path, codec);
     }
 
     /// Creates the matching recovery coordinator. Recovery runs
@@ -183,6 +187,7 @@ public class PersistenceConfiguration {
             final Codec<MatchingCommand, MatchingEvent> codec) {
         String path = Objects.requireNonNull(
                 persistence.commandLogPath());
+        PriceScaleMarker.require(Path.of(path), "command log");
         return new PersistentCommandLogger(path, codec);
     }
 
@@ -202,6 +207,7 @@ public class PersistenceConfiguration {
     public OrderContextLogWriter orderContextLogWriter(
             final PersistenceProperties persistence,
             final OrderContextStore orderContextStore) {
+        PriceScaleMarker.require(Path.of(Objects.requireNonNull(persistence.eventLogPath())), "event log");
         String contextLogPath = Objects.requireNonNull(
                 persistence.eventLogPath()) + "/session-context";
         OrderContextLogWriter writer = new OrderContextLogWriter(contextLogPath);

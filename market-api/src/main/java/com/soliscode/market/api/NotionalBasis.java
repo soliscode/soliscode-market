@@ -32,10 +32,10 @@ public record NotionalBasis(PriceBasis priceBasis, long multiplier) {
                 multiplier != null ? multiplier : 1L);
     }
 
-    /// The notional of `quantity` at `price` (× 10,000) on this basis ([Notional#of]).
+    /// The notional of `quantity` at `price` on this basis ([Notional#of]).
     ///
     /// @param quantity the quantity
-    /// @param price    the price, fixed-point × 10,000
+    /// @param price    the price, at the venue's scale ([PriceScale])
     /// @return the notional in currency × 10,000, or [Notional#TOO_LARGE]
     public long notional(final long quantity, final long price) {
         return Notional.of(quantity, price, priceBasis, multiplier);

@@ -67,11 +67,11 @@ class ArtioTradeCaptureReportBuilderTest {
     void should_buildTradeCaptureReportWithMsgTypeAE_andRequiredFields() {
         MutableOrderContext aggressor = ctx(1001L, "AGG-1", /* BUY  */ 0, /* firm */ 1);
         MutableOrderContext resting   = ctx(2002L, "PAS-1", /* SELL */ 1, /* firm */ 2);
-        aggressor.addFill(50L, 12_3450L);
-        resting.addFill(50L, 12_3450L);
+        aggressor.addFill(50L, 12_345_000_000L);
+        resting.addFill(50L, 12_345_000_000L);
 
-        MatchingEvent aggEvt = fillEvent(1001L, 12_3450L, 50L, 0L);
-        MatchingEvent resEvt = fillEvent(2002L, 12_3450L, 50L, 0L);
+        MatchingEvent aggEvt = fillEvent(1001L, 12_345_000_000L, 50L, 0L);
+        MatchingEvent resEvt = fillEvent(2002L, 12_345_000_000L, 50L, 0L);
 
         // 2023-11-14T22:13:20Z
         long ts = 1_700_000_000_000L;

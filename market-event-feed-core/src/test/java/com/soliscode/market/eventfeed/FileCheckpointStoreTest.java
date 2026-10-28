@@ -57,6 +57,23 @@ class FileCheckpointStoreTest {
         assertThat(new FileCheckpointStore(file, List.of()).load()).isEqualTo(Checkpoint.EMPTY);
     }
 
+    /// T-0290 (ADR 046): a checkpoint without the price-scale line was written with prices at 4
+    /// decimals; its projection state would be misread, so the feed cold-starts.
+    @Test
+    void aCheckpointWrittenBeforeThePriceScale_coldStarts() throws Exception {
+        Path file = tmp.resolve("checkpoint");
+        new FileCheckpointStore(file, List.of()).save(Checkpoint.of(Map.of("event-log", 7L)));
+        assertThat(Files.readAllLines(file)).contains("@price-scale=9");
+        assertThat(new FileCheckpointStore(file, List.of()).load().positions()).containsEntry("event-log", 7L);
+
+        List<String> old = Files.readAllLines(file).stream().filter(l -> !l.startsWith("@price-scale")).toList();
+        Files.write(file, old);
+        assertThat(new FileCheckpointStore(file, List.of()).load()).isEqualTo(Checkpoint.EMPTY);
+
+        Files.write(file, old.stream().map(l -> l.startsWith("event-log") ? "@price-scale=4\n" + l : l).toList());
+        assertThat(new FileCheckpointStore(file, List.of()).load()).isEqualTo(Checkpoint.EMPTY);
+    }
+
     @Test
     void fileInsideAVenueDirectory_isRejected() {
         Path venue = tmp.resolve("venue/event-log");

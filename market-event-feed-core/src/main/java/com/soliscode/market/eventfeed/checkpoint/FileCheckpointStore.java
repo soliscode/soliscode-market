@@ -18,6 +18,8 @@ import java.util.TreeMap;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.soliscode.market.api.PriceScale;
+
 /// A [CheckpointStore] backed by one feed-owned text file of `source=index` lines, plus one
 /// `@state.<key>=<base64>` line per stateful projection (T-0197), replaced atomically (write to a
 /// sibling temp file, then rename).
@@ -34,6 +36,8 @@ public final class FileCheckpointStore implements CheckpointStore {
 
     private static final String HEADER = "# market-event-feed checkpoint v2";
     private static final String STATE_PREFIX = "@state.";
+    /// T-0290 (ADR 046): the line recording the price scale the projections' state was written at.
+    private static final String PRICE_SCALE = "@price-scale";
 
     private final Path file;
 
@@ -69,6 +73,7 @@ public final class FileCheckpointStore implements CheckpointStore {
         try {
             Map<String, Long> positions = new LinkedHashMap<>();
             Map<String, byte[]> states = new LinkedHashMap<>();
+            String scale = null;
             for (String line : Files.readAllLines(file, StandardCharsets.UTF_8)) {
                 String trimmed = line.strip();
                 if (trimmed.isEmpty() || trimmed.startsWith("#")) {
@@ -80,11 +85,19 @@ public final class FileCheckpointStore implements CheckpointStore {
                 }
                 String name = trimmed.substring(0, eq);
                 String value = trimmed.substring(eq + 1);
-                if (name.startsWith(STATE_PREFIX)) {
+                if (name.equals(PRICE_SCALE)) {
+                    scale = value;
+                } else if (name.startsWith(STATE_PREFIX)) {
                     states.put(name.substring(STATE_PREFIX.length()), Base64.getDecoder().decode(value));
                 } else {
                     positions.put(name, Long.parseLong(value));
                 }
+            }
+            if (!Integer.toString(PriceScale.DECIMALS).equals(scale)) {
+                log.warn("checkpoint {} was written before T-0290, with prices at 4 decimals; the venue now holds"
+                        + " them to {} (ADR 046). Cold-starting from the start of the sources.", file,
+                        PriceScale.DECIMALS);
+                return Checkpoint.EMPTY;
             }
             return new Checkpoint(positions, states);
         } catch (IOException | RuntimeException e) {
@@ -97,6 +110,7 @@ public final class FileCheckpointStore implements CheckpointStore {
     public void save(final Checkpoint checkpoint) {
         List<String> lines = new ArrayList<>();
         lines.add(HEADER);
+        lines.add(PRICE_SCALE + "=" + PriceScale.DECIMALS);
         new TreeMap<>(checkpoint.positions()).forEach((source, index) -> lines.add(source + "=" + index));
         new TreeMap<>(checkpoint.states()).forEach((key, state) ->
                 lines.add(STATE_PREFIX + key + "=" + Base64.getEncoder().encodeToString(state)));
