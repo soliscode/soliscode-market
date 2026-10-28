@@ -241,6 +241,12 @@
                          to ship flaky product code — the product is correct;
                          this covers harness scheduling jitter only. -->
                     <rerunFailingTestsCount>2</rerunFailingTestsCount>
+                    <!-- T-0295: a fork that has not finished in 40 minutes is killed. The longest
+                         fork group takes about 16 minutes. ForkStallWatchdog (META-INF/services)
+                         stops a fork that makes no test progress for 10 minutes, after writing a
+                         thread dump to target/fork-stalls; this limit is the backstop for a fork the
+                         watchdog cannot stop. -->
+                    <forkedProcessTimeoutInSeconds>2400</forkedProcessTimeoutInSeconds>
                     <!-- T-0092: the chaos scenarios run nightly only (-Pnightly). -->
                     <excludedGroups>nightly</excludedGroups>
 

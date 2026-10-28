@@ -283,6 +283,11 @@ public class ArtioInfrastructureConfiguration {
             cfg.aeronContext().aeronDirectoryName(properties.aeronDirectory());
         }
 
+        // T-0295: an engine that waits too long to close says so.
+        cfg.archiverIdleStrategy(new ArchiverStallReporter("md-engine",
+                () -> cfg.aeronContext().aeronDirectoryName()));
+        // T-0295: not while another engine's publications are still on its library streams.
+        DriverCounters.awaitStreamsFree("md-engine", cfg);
         guard.protect(cfg, "md-engine");
         FixEngine engine = FixEngine.launch(cfg);
         LOG.info("Artio FixEngine launched: logFileDir={} marketDataEnabled={}",

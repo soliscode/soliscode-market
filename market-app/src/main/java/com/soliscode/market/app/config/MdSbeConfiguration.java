@@ -609,6 +609,11 @@ public class MdSbeConfiguration {
                 .outboundLibraryStream(outboundStream)
                 .bindTo(artioProperties.engine().acceptorBindHost(), port);
         cfg.aeronContext().aeronDirectoryName(mediaDriver.aeronDirectoryName());
+        // T-0295: an engine that waits too long to close says so.
+        cfg.archiverIdleStrategy(new ArchiverStallReporter("md-sbe-control-plane-engine",
+                () -> cfg.aeronContext().aeronDirectoryName()));
+        // T-0295: not while another engine's publications are still on its library streams.
+        DriverCounters.awaitStreamsFree("md-sbe-control-plane-engine", cfg);
         guard.protect(cfg, "md-sbe-control-plane-engine");
         final FixEngine engine = FixEngine.launch(cfg);
         LOG.info("SBE control-plane Artio FixEngine launched: port={} logDir={}", port, logDir);

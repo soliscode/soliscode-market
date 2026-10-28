@@ -2364,6 +2364,17 @@ Spring bean initialization order is critical for correctness. The following `@De
 
 `MarketAcceptor`, `MarketDataAcceptor`, and the RFQ FIX acceptor implement `SmartLifecycle` with a high phase value (e.g. `Integer.MAX_VALUE - 10`) to ensure they start last and stop first during shutdown.
 
+### Artio engines on a shared media driver (T-0295)
+
+Each Artio engine the venue launches (order entry, drop copy, market data, SBE control plane) gets two guards:
+
+- **`DriverCounters.awaitStreamsFree`**, called just before `FixEngine.launch`. For an engine that logs messages (the order-entry engine, and an engine with session replication), it waits until no IPC publication on the engine's two library streams remains on its media driver. After 30 s it fails start-up with the publications listed. That is longer than Aeron's default client timeout plus its publication linger, so a crashed predecessor's publications are gone by then.
+  - **Why it's needed.** An engine indexes every FIX message on its library streams. For each one, Artio waits for the message's archive recording with no limit (`RecordingIdLookup.getRecordingId`). A publication another engine left on those streams is never recorded by this engine. If that publication still holds unread messages, the new engine joins it there, and its indexer waits for good. The replayer shares the indexer's thread, so the framer blocks behind it: no session logs on, no library connects, and `FixEngine.close` never returns.
+  - **When it can happen.** Aeron keeps a closed IPC publication until it is read to the end or lingers out (5 s by default), and keeps a dead client's publications until the driver times the client out. So an engine started right after another engine on the same streams closed or crashed is at risk. That includes the next Topology C test bundle on the fork's shared driver (the T-0295 incident), and a venue restarted quickly on a media driver that outlives it.
+  - Only an engine that logs messages indexes them, so only it can wedge this way. An engine that logs nothing starts at once. That is needed because the market-data engines of the venue processes on one orchestrated host share the host's driver and the default streams 1 and 2 side by side.
+  - A second engine that logs messages, configured on the same streams on one driver, now fails start-up instead of cross-talking. Engines side by side on one driver should use different streams (T-0199).
+- **`ArchiverStallReporter`**, set as the engine's `archiverIdleStrategy`. Artio's waits (for a recording, for the framer to close) spin on this idle strategy. A thread that has waited 2 s is logged once at ERROR as `ARTIO ENGINE WAITING`, with its stack and the driver's publication, subscription and recording counters (`DriverCounters.describe`). A publication or image with no recording for its session is what the engine waits for. The wait itself is unchanged. Each thread also gets its own backoff state, where Artio shares one `BackoffIdleStrategy` across its archiver, framer and closing threads.
+
 ---
 
 ## 15. Auto-Configuration Modules

@@ -1,3 +1,4 @@
 com.soliscode.market.systemtest.ForkTempDirListener
 com.soliscode.market.systemtest.MachineSuspendGuard
 com.soliscode.market.systemtest.VenueTestClockListener
+com.soliscode.market.systemtest.ForkStallWatchdog

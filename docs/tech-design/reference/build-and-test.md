@@ -160,6 +160,27 @@ Two safeguards are built into the harness (`MachineSuspendGuard`, a JUnit Platfo
 On Linux, or for runs outside the system-test module (perf tests, a locally running venue),
 keep the machine awake yourself (`systemd-inhibit`, `caffeinate -i <command>`).
 
+### A fork that stops making progress is stopped (T-0295)
+
+On 2026-10-27 a suite run sat idle for 80 minutes. A Topology C test venue's order-entry engine had wedged (below), and closing it before the next class waited for good. Nothing bounded either wait. Two limits now do:
+
+- **`ForkStallWatchdog`**, a JUnit Platform `LauncherSessionListener` like `MachineSuspendGuard`, notes every test started or finished in its fork. After 10 minutes with neither (`-Dmarket.test.stall-limit-seconds=<n>` changes the limit; the longest test takes about 2.5 minutes), it:
+  1. writes every thread's full stack, with the locks each holds and waits on, to `market-system-tests/target/fork-stalls/fork-stall-<pid>-<time>.txt`;
+  2. logs `FORK STALLED: … Thread dump in <file>` at ERROR;
+  3. halts the fork. Surefire reports it as a crashed fork, and the run fails within minutes.
+- **`forkedProcessTimeoutInSeconds` = 2400** in the surefire configuration kills a fork that has not finished in 40 minutes (the longest fork group takes about 16). It is the backstop for a fork the watchdog cannot stop.
+
+A run that ends this way is a failed run. The dump in `target/fork-stalls` is its forensics.
+
+**The wedge itself, and why it no longer happens.** The Topology C bundles in a fork share one media driver (T-0053), and every order-entry engine uses library streams 13 and 14.
+1. When a bundle closed, its engine's inbound publication still held its last messages (the logouts it sent while closing), unread. Aeron keeps a closed publication until it is read to the end or lingers out.
+2. The next bundle's engine, started a second later, joined that publication and indexed those messages.
+3. Artio looks up each indexed message's archive recording and waits for it with no limit. This publication was never recorded by the new engine, so the indexer waited for good. The framer then blocked behind it: no session logged on, no library connected, and the engine could not be closed.
+
+Two changes in `market-app` address it (see [market-app.md](../modules/market-app.md#artio-engines-on-a-shared-media-driver-t-0295)):
+- an engine that logs messages (the order-entry engine) does not start while its library streams still carry publications on its media driver;
+- an engine thread that waits more than 2 s is logged as `ARTIO ENGINE WAITING`, with the driver's counters.
+
 ### Running a venue from outside the project (T-0257)
 
 [standalone-venue.md](standalone-venue.md): the command, the JVM flags, the minimum configuration, the readiness file (`market.readiness-file`) and stopping with SIGTERM.

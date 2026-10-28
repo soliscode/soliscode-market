@@ -582,6 +582,11 @@ public class SessionArtioLibraryConfiguration {
             replication.configure(cfg);
         }
 
+        // T-0295: an engine that waits too long for an archive recording, or to close, says so.
+        cfg.archiverIdleStrategy(new ArchiverStallReporter(roleTag + "-engine",
+                () -> cfg.aeronContext().aeronDirectoryName()));
+        // T-0295: not while another engine's publications are still on its library streams.
+        DriverCounters.awaitStreamsFree(roleTag + "-engine", cfg);
         guard.protect(cfg, roleTag + "-engine");
         FixEngine engine = FixEngine.launch(cfg);
         LOG.info("Session-layer Artio FixEngine[{}] launched: {}:{} logFileDir={}",
