@@ -34,6 +34,8 @@ import org.jspecify.annotations.Nullable;
 /// @param rfqQuoteWindowType       resolved RFQ quote-window type
 ///                                 (TIMER / FIRST_RESPONSE)
 /// @param rfqMinDealers            resolved minimum dealer count required
+/// @param priceBasis               resolved price basis for the notional (T-0289); PER_UNIT by default
+/// @param contractMultiplier       resolved contract multiplier for the notional (T-0289); 1 by default
 ///                                 before RFQ selection
 /// @param sourceTier               per-field origin metadata for
 ///                                 introspection
@@ -48,8 +50,38 @@ public record InstrumentEffectiveConfig(
         Set<TradingMode> sessionTypeEligibility,
         RfqWindowType rfqQuoteWindowType,
         int rfqMinDealers,
+        PriceBasis priceBasis,
+        long contractMultiplier,
         Map<GroupableField<?>, ResolutionTier> sourceTier
 ) {
+
+    /// The config before T-0289: the price basis is PER_UNIT and the multiplier 1.
+    ///
+    /// @param instrumentIdArg          instrument id
+    /// @param groupIdArg               group id
+    /// @param tradingScheduleJsonArg   resolved schedule
+    /// @param rfqQuoteWindowArg        resolved RFQ window duration
+    /// @param rfqDealersArg            resolved RFQ dealers
+    /// @param priceBandJsonArg         resolved price band
+    /// @param riskLimitsArg            resolved risk limits
+    /// @param sessionTypeEligibilityArg resolved session eligibility
+    /// @param rfqQuoteWindowTypeArg    resolved RFQ window type
+    /// @param rfqMinDealersArg         resolved MIN_DEALER threshold
+    /// @param sourceTierArg            per-field origin metadata
+    public InstrumentEffectiveConfig(final int instrumentIdArg, final String groupIdArg,
+                                     final @Nullable String tradingScheduleJsonArg,
+                                     final Duration rfqQuoteWindowArg,
+                                     final Set<String> rfqDealersArg,
+                                     final @Nullable String priceBandJsonArg,
+                                     final RiskLimitsConfig riskLimitsArg,
+                                     final Set<TradingMode> sessionTypeEligibilityArg,
+                                     final RfqWindowType rfqQuoteWindowTypeArg,
+                                     final int rfqMinDealersArg,
+                                     final Map<GroupableField<?>, ResolutionTier> sourceTierArg) {
+        this(instrumentIdArg, groupIdArg, tradingScheduleJsonArg, rfqQuoteWindowArg, rfqDealersArg,
+                priceBandJsonArg, riskLimitsArg, sessionTypeEligibilityArg, rfqQuoteWindowTypeArg,
+                rfqMinDealersArg, PriceBasis.PER_UNIT, 1L, sourceTierArg);
+    }
 
     /// Back-compatible constructor without the T-0161 RFQ window-type /
     /// min-dealers fields (default TIMER / 1).
@@ -73,7 +105,7 @@ public record InstrumentEffectiveConfig(
                                      final Map<GroupableField<?>, ResolutionTier> sourceTierArg) {
         this(instrumentIdArg, groupIdArg, tradingScheduleJsonArg, rfqQuoteWindowArg, rfqDealersArg,
                 priceBandJsonArg, riskLimitsArg, sessionTypeEligibilityArg,
-                RfqWindowType.TIMER, 1, sourceTierArg);
+                RfqWindowType.TIMER, 1, PriceBasis.PER_UNIT, 1L, sourceTierArg);
     }
 
     /// Returns the resolved value for the given typed field.
@@ -111,6 +143,12 @@ public record InstrumentEffectiveConfig(
         }
         if (field == GroupableField.RFQ_MIN_DEALERS) {
             return (T) Integer.valueOf(rfqMinDealers);
+        }
+        if (field == GroupableField.PRICE_BASIS) {
+            return (T) priceBasis;
+        }
+        if (field == GroupableField.CONTRACT_MULTIPLIER) {
+            return (T) Long.valueOf(contractMultiplier);
         }
         throw new IllegalArgumentException("unknown GroupableField: " + field);
     }

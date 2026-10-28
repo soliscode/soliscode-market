@@ -20,4 +20,15 @@ public interface EffectiveConfigLookup {
     /// @param <T>          the field's value type
     /// @return the resolved value, or null
     <T> @Nullable T effectiveValue(int instrumentId, GroupableField<T> field);
+
+    /// T-0289: the notional basis of `instrumentId` (its price basis and contract multiplier),
+    /// read without boxing. The default resolves the two fields through [#effectiveValue].
+    ///
+    /// @param instrumentId the instrument
+    /// @return the basis; PER_UNIT and 1 when no tier defines them
+    default NotionalBasis notionalBasis(final int instrumentId) {
+        PriceBasis basis = effectiveValue(instrumentId, GroupableField.PRICE_BASIS);
+        Long multiplier = effectiveValue(instrumentId, GroupableField.CONTRACT_MULTIPLIER);
+        return NotionalBasis.of(basis, multiplier);
+    }
 }

@@ -57,6 +57,14 @@ public final class GroupableField<T> {
     public static final GroupableField<Integer> RFQ_MIN_DEALERS =
             new GroupableField<>("RFQ_MIN_DEALERS", Integer.class);
 
+    /// What the instrument's price is a price of, for its notional (T-0289).
+    public static final GroupableField<PriceBasis> PRICE_BASIS =
+            new GroupableField<>("PRICE_BASIS", PriceBasis.class);
+
+    /// The contract multiplier in the instrument's notional, 1 or more (T-0289).
+    public static final GroupableField<Long> CONTRACT_MULTIPLIER =
+            new GroupableField<>("CONTRACT_MULTIPLIER", Long.class);
+
     private final String name;
     private final Class<T> type;
 

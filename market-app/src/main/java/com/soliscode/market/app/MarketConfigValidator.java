@@ -180,6 +180,7 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
         validateJdbcDatasource(errors);
         validateEtcdEndpoints(errors);
         validateInstrumentUniqueness(errors);
+        validateContractMultipliers(errors);
         validateSessionUniqueness(errors);
         validateMarketDataDepth(errors);
         validateIncrementalConfig(errors);
@@ -398,6 +399,28 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
             }
             if (inst.symbol() != null && !symbols.add(inst.symbol())) {
                 errors.add("Duplicate instrument symbol: " + inst.symbol());
+            }
+        }
+    }
+
+    /// T-0289: a contract multiplier, on an instrument or a group, is 1 or more.
+    private void validateContractMultipliers(final List<String> errors) {
+        if (instrumentsProps.instruments() != null) {
+            for (var inst : instrumentsProps.instruments()) {
+                Long m = inst.contractMultiplier();
+                if (m != null && m < 1) {
+                    errors.add("market.instruments[" + inst.symbol() + "].contract-multiplier must be 1 or more; got "
+                            + m);
+                }
+            }
+        }
+        if (instrumentGroups.groups() != null) {
+            for (InstrumentGroupsProperties.GroupConfig g : instrumentGroups.groups()) {
+                Long m = g.contractMultiplier();
+                if (m != null && m < 1) {
+                    errors.add("market.instrument-groups.groups[" + g.groupId()
+                            + "].contract-multiplier must be 1 or more; got " + m);
+                }
             }
         }
     }

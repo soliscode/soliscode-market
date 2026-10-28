@@ -1,5 +1,7 @@
 package com.soliscode.market.session;
 
+import com.soliscode.market.api.Notional;
+
 /// Tracks daily cumulative filled quantity and notional for a single
 /// (accountId/firmId, instrumentId) pair. Reset at market open.
 ///
@@ -28,8 +30,8 @@ public final class DailyVolumeRecord {
     /// @param fillQty the filled quantity to add
     /// @param fillNotional the filled notional value to add
     public synchronized void addFill(final long fillQty, final long fillNotional) {
-        dailyCumQty += fillQty;
-        dailyCumNotional += fillNotional;
+        dailyCumQty = Notional.add(dailyCumQty, fillQty);
+        dailyCumNotional = Notional.add(dailyCumNotional, fillNotional);
     }
 
     /// Resets to zero (market open or admin reset).
@@ -58,10 +60,10 @@ public final class DailyVolumeRecord {
     /// @return `true` if within limits; `false` if breached
     public synchronized boolean checkLimits(final long orderQty, final long orderNotional,
                                             final long maxDailyQty, final long maxDailyNotional) {
-        if (maxDailyQty > 0 && dailyCumQty + orderQty > maxDailyQty) {
+        if (maxDailyQty > 0 && Notional.add(dailyCumQty, orderQty) > maxDailyQty) {
             return false;
         }
-        if (maxDailyNotional > 0 && dailyCumNotional + orderNotional > maxDailyNotional) {
+        if (maxDailyNotional > 0 && Notional.add(dailyCumNotional, orderNotional) > maxDailyNotional) {
             return false;
         }
         return true;

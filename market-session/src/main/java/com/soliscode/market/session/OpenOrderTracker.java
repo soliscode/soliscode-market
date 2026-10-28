@@ -3,6 +3,8 @@ package com.soliscode.market.session;
 import java.util.HashMap;
 import java.util.Map;
 
+import com.soliscode.market.api.Notional;
+
 /// Tracks one session's open order exposure for Rule N-2 (open exposure running sum).
 ///
 /// One per session, held by [OpenOrderTrackers], which serialises access to it (T-0260: there
@@ -28,15 +30,15 @@ public final class OpenOrderTracker {
     /// Attempts to add a new order. Returns `false` if the exposure limit would be exceeded.
     ///
     /// @param orderId the order identity
-    /// @param notional the notional value (price * qty)
+    /// @param notional the notional value ([Notional], currency × 10,000)
     ///
     /// @return `true` if the order was added; `false` if rejected
     public boolean tryAddOrder(final long orderId, final long notional) {
-        if (maxOpenExposure > 0 && totalExposure + notional > maxOpenExposure) {
+        if (maxOpenExposure > 0 && Notional.add(totalExposure, notional) > maxOpenExposure) {
             return false;
         }
         orderNotionals.put(orderId, notional);
-        totalExposure += notional;
+        totalExposure = Notional.add(totalExposure, notional);
         return true;
     }
 
@@ -62,7 +64,7 @@ public final class OpenOrderTracker {
         }
         if (priorNotional >= 0) {
             orderNotionals.put(orderId, priorNotional);
-            totalExposure += priorNotional;
+            totalExposure = Notional.add(totalExposure, priorNotional);
         } else {
             orderNotionals.remove(orderId);
         }
@@ -92,11 +94,11 @@ public final class OpenOrderTracker {
         }
         long delta = newNotional - oldNotional;
         // A change that lowers the total is never refused (T-0221).
-        if (maxOpenExposure > 0 && delta > 0 && totalExposure + delta > maxOpenExposure) {
+        if (maxOpenExposure > 0 && delta > 0 && Notional.add(totalExposure, delta) > maxOpenExposure) {
             return false;
         }
         orderNotionals.put(orderId, newNotional);
-        totalExposure += delta;
+        totalExposure = Notional.add(totalExposure, delta);
         return true;
     }
 

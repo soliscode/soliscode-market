@@ -17,6 +17,8 @@ import com.soliscode.market.api.GroupableField;
 import com.soliscode.market.api.InstrumentEffectiveConfig;
 import com.soliscode.market.api.InstrumentGroup;
 import com.soliscode.market.api.InstrumentGroupCatalog;
+import com.soliscode.market.api.NotionalBasis;
+import com.soliscode.market.api.PriceBasis;
 import com.soliscode.market.api.ResolutionTier;
 import com.soliscode.market.api.RfqWindowType;
 import com.soliscode.market.api.RiskLimitsConfig;
@@ -79,6 +81,8 @@ public final class InstrumentEffectiveConfigResolver implements EffectiveConfigL
     /// @param sessionTypeEligibility instrument-level eligibility override
     /// @param rfqQuoteWindowType    instrument-level RFQ window-type override (T-0162)
     /// @param rfqMinDealers         instrument-level MIN_DEALER threshold override (T-0162)
+    /// @param priceBasis            instrument-level price basis for the notional (T-0289)
+    /// @param contractMultiplier    instrument-level contract multiplier for the notional (T-0289)
     public record InstrumentOverrides(
             String groupId,
             @Nullable String tradingScheduleJson,
@@ -88,8 +92,34 @@ public final class InstrumentEffectiveConfigResolver implements EffectiveConfigL
             @Nullable RiskLimitsConfig riskLimits,
             @Nullable Set<TradingMode> sessionTypeEligibility,
             @Nullable RfqWindowType rfqQuoteWindowType,
-            @Nullable Integer rfqMinDealers
+            @Nullable Integer rfqMinDealers,
+            @Nullable PriceBasis priceBasis,
+            @Nullable Long contractMultiplier
     ) {
+
+        /// The overrides before T-0289: no price basis or contract multiplier.
+        ///
+        /// @param groupIdArg                the assigned group id
+        /// @param tradingScheduleJsonArg    schedule override
+        /// @param rfqQuoteWindowArg         RFQ window override
+        /// @param rfqDealersArg             RFQ dealer override
+        /// @param priceBandJsonArg          price-band override
+        /// @param riskLimitsArg             risk-limit override
+        /// @param sessionTypeEligibilityArg eligibility override
+        /// @param rfqQuoteWindowTypeArg     RFQ window-type override
+        /// @param rfqMinDealersArg          MIN_DEALER threshold override
+        public InstrumentOverrides(final String groupIdArg,
+                                   final @Nullable String tradingScheduleJsonArg,
+                                   final @Nullable Duration rfqQuoteWindowArg,
+                                   final @Nullable Set<String> rfqDealersArg,
+                                   final @Nullable String priceBandJsonArg,
+                                   final @Nullable RiskLimitsConfig riskLimitsArg,
+                                   final @Nullable Set<TradingMode> sessionTypeEligibilityArg,
+                                   final @Nullable RfqWindowType rfqQuoteWindowTypeArg,
+                                   final @Nullable Integer rfqMinDealersArg) {
+            this(groupIdArg, tradingScheduleJsonArg, rfqQuoteWindowArg, rfqDealersArg, priceBandJsonArg,
+                    riskLimitsArg, sessionTypeEligibilityArg, rfqQuoteWindowTypeArg, rfqMinDealersArg, null, null);
+        }
 
         /// Back-compatible constructor without the T-0162 RFQ window-type /
         /// min-dealers instrument-tier overrides (they default to `null` —
@@ -110,7 +140,7 @@ public final class InstrumentEffectiveConfigResolver implements EffectiveConfigL
                                    final @Nullable RiskLimitsConfig riskLimitsArg,
                                    final @Nullable Set<TradingMode> sessionTypeEligibilityArg) {
             this(groupIdArg, tradingScheduleJsonArg, rfqQuoteWindowArg, rfqDealersArg,
-                    priceBandJsonArg, riskLimitsArg, sessionTypeEligibilityArg, null, null);
+                    priceBandJsonArg, riskLimitsArg, sessionTypeEligibilityArg, null, null, null, null);
         }
     }
 
@@ -158,6 +188,20 @@ public final class InstrumentEffectiveConfigResolver implements EffectiveConfigL
         ///
         /// @return the venue-default minimum dealer count
         int rfqMinDealers();
+
+        /// T-0289: venue-default price basis (resolution floor): PER_UNIT.
+        ///
+        /// @return the venue-default price basis
+        default PriceBasis priceBasis() {
+            return PriceBasis.PER_UNIT;
+        }
+
+        /// T-0289: venue-default contract multiplier (resolution floor): 1.
+        ///
+        /// @return the venue-default contract multiplier
+        default long contractMultiplier() {
+            return 1L;
+        }
     }
 
     /// Listener fired on the rebuild thread for each field whose resolved
@@ -181,6 +225,9 @@ public final class InstrumentEffectiveConfigResolver implements EffectiveConfigL
 
     private final ConcurrentHashMap<Integer, InstrumentEffectiveConfig> cache =
             new ConcurrentHashMap<>();
+    /// T-0289: each cached instrument's notional basis, kept beside its config so the order path
+    /// reads it without allocating.
+    private final ConcurrentHashMap<Integer, NotionalBasis> notionalBases = new ConcurrentHashMap<>();
     private final InstrumentOverridesLookup instrumentLookup;
     private final InstrumentGroupCatalog groupCatalog;
     private final VenueDefaultsLookup venueDefaults;
@@ -212,9 +259,29 @@ public final class InstrumentEffectiveConfigResolver implements EffectiveConfigL
         InstrumentEffectiveConfig ec = cache.get(instrumentId);
         if (ec == null) {
             ec = resolve(instrumentId);
-            cache.put(instrumentId, ec);
+            store(instrumentId, ec);
         }
         return ec;
+    }
+
+    /// T-0289: the instrument's notional basis, from the cached config; allocation-free once cached.
+    ///
+    /// @param instrumentId the instrument id
+    /// @return the basis
+    @Override
+    public NotionalBasis notionalBasis(final int instrumentId) {
+        NotionalBasis basis = notionalBases.get(instrumentId);
+        if (basis == null) {
+            effective(instrumentId);
+            basis = notionalBases.getOrDefault(instrumentId, NotionalBasis.DEFAULT);
+        }
+        return basis;
+    }
+
+    private void store(final int instrumentId, final InstrumentEffectiveConfig ec) {
+        cache.put(instrumentId, ec);
+        notionalBases.put(instrumentId, ec.priceBasis() == PriceBasis.PER_UNIT && ec.contractMultiplier() == 1L
+                ? NotionalBasis.DEFAULT : new NotionalBasis(ec.priceBasis(), ec.contractMultiplier()));
     }
 
     /// Returns the resolved value for one typed field.
@@ -242,7 +309,7 @@ public final class InstrumentEffectiveConfigResolver implements EffectiveConfigL
     public void rebuildForInstrument(final int instrumentId, final ChangeSource source) {
         InstrumentEffectiveConfig oldEc = cache.get(instrumentId);
         InstrumentEffectiveConfig newEc = resolve(instrumentId);
-        cache.put(instrumentId, newEc);
+        store(instrumentId, newEc);
         if (oldEc != null) {
             fireFieldDiffs(instrumentId, oldEc, newEc, source);
         }
@@ -275,6 +342,7 @@ public final class InstrumentEffectiveConfigResolver implements EffectiveConfigL
     /// @param instrumentId the instrument whose cache entry to remove
     public void evict(final int instrumentId) {
         cache.remove(instrumentId);
+        notionalBases.remove(instrumentId);
     }
 
     // ------------------------------------------------------------------
@@ -346,11 +414,22 @@ public final class InstrumentEffectiveConfigResolver implements EffectiveConfigL
                 group != null ? group.rfqMinDealers() : null,
                 venueDefaults.rfqMinDealers(),
                 GroupableField.RFQ_MIN_DEALERS, tier);
+        // T-0289: the notional basis, instrument → group → venue.
+        PriceBasis priceBasis = pickNonNull(
+                overrides != null ? overrides.priceBasis() : null,
+                group != null ? group.priceBasis() : null,
+                venueDefaults.priceBasis(),
+                GroupableField.PRICE_BASIS, tier);
+        Long multiplier = pickNonNull(
+                overrides != null ? overrides.contractMultiplier() : null,
+                group != null ? group.contractMultiplier() : null,
+                venueDefaults.contractMultiplier(),
+                GroupableField.CONTRACT_MULTIPLIER, tier);
 
         return new InstrumentEffectiveConfig(
                 instrumentId, groupId,
                 schedule, window, dealers, band, risk, eligibility,
-                windowType, minDealers,
+                windowType, minDealers, priceBasis, multiplier,
                 Map.copyOf(tier));
     }
 
@@ -393,6 +472,10 @@ public final class InstrumentEffectiveConfigResolver implements EffectiveConfigL
                 oldEc.rfqQuoteWindowType(), newEc.rfqQuoteWindowType(), source);
         fireIfChanged(instrumentId, GroupableField.RFQ_MIN_DEALERS,
                 oldEc.rfqMinDealers(), newEc.rfqMinDealers(), source);
+        fireIfChanged(instrumentId, GroupableField.PRICE_BASIS,
+                oldEc.priceBasis(), newEc.priceBasis(), source);
+        fireIfChanged(instrumentId, GroupableField.CONTRACT_MULTIPLIER,
+                oldEc.contractMultiplier(), newEc.contractMultiplier(), source);
     }
 
     private void fireIfChanged(final int instrumentId, final GroupableField<?> field,

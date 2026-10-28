@@ -738,7 +738,17 @@
     },
     {
       "name": "market.instrument-groups.groups",
-      "description": "YAML-declared group catalog. Unset: only the group named by market.instrument-groups.default-group-id exists, and an instrument naming any other group fails start-up."
+      "description": "YAML-declared group catalog. Unset: only the group named by market.instrument-groups.default-group-id exists, and an instrument naming any other group fails start-up. Each group may set price-basis (PER_UNIT or PERCENT_OF_PAR) and contract-multiplier (1 or more; start-up fails otherwise) for its instruments' notional (T-0289); an instrument's own setting wins, and absent both, an instrument is PER_UNIT with multiplier 1."
+    },
+    {
+      "name": "market.pre-trade.market-order-notional.no-reference",
+      "type": "com.soliscode.market.session.MarketOrderNoReference",
+      "defaultValue": "REJECT",
+      "description": "What a market order counts at against the notional limits when it has no reference price: no collar bound or best opposite price, and no last trade or seeded previous close (T-0289). REJECT refuses it while a notional limit applies, as real venues do until a price exists; MAX_PRICE counts it at the instrument's max-price, the most it can fill at, and refuses it when the instrument has none; ALLOW counts it as 0, so it passes the notional limits."
+    },
+    {
+      "name": "market.instruments",
+      "description": "instrument definitions; null when the list is absent. Each instrument may set price-basis (PER_UNIT: notional = quantity x price x multiplier; PERCENT_OF_PAR: the price is a percent of face value and the quantity is face value, so the notional is divided by 100) and contract-multiplier (1 or more; start-up fails otherwise) for the notional limits (T-0289). Absent, the instrument's group's apply, else PER_UNIT and 1. Both can be changed at runtime through PATCH /admin/instruments/{id} (priceBasis, contractMultiplier)."
     },
     {
       "name": "market.lease.etcd.endpoints",
@@ -1007,7 +1017,7 @@
     {
       "name": "market.risk.max-daily-notional",
       "defaultValue": 0,
-      "description": "max daily notional; 0 means no limit."
+      "description": "max daily notional per account (the day's fills plus the order), in currency x 10,000 whatever the price scale ($10,000,000 is 100000000000); 0 means no limit. Fills count on the instrument's price basis and contract multiplier (T-0289)."
     },
     {
       "name": "market.risk.max-daily-qty",
@@ -1017,7 +1027,7 @@
     {
       "name": "market.risk.max-firm-open-exposure",
       "defaultValue": 0,
-      "description": "max open exposure per firm; 0 means no limit."
+      "description": "max open exposure per firm: the notional of its open orders, in currency x 10,000 whatever the price scale ($10,000,000 is 100000000000); 0 means no limit."
     },
     {
       "name": "market.risk.max-gross-position",
@@ -1037,12 +1047,12 @@
     {
       "name": "market.risk.max-open-exposure",
       "defaultValue": 0,
-      "description": "max open exposure per session; 0 means no limit."
+      "description": "max open exposure per session: the notional of its open orders, in currency x 10,000 whatever the price scale ($10,000,000 is 100000000000); 0 means no limit."
     },
     {
       "name": "market.risk.max-order-notional",
       "defaultValue": 0,
-      "description": "max single order notional; 0 means no limit."
+      "description": "max single order notional, in currency x 10,000 whatever the price scale ($10,000,000 is 100000000000); 0 means no limit. The notional is quantity x price x the instrument's contract-multiplier, divided by 100 for price-basis PERCENT_OF_PAR; a market order counts at its reference price: a buy at the collar's upper bound when the collar is on, else the best ask, else the last trade; a sell at the best bid, else the last trade; with none, it is refused while a notional limit applies (T-0289)."
     },
     {
       "name": "market.session.exec-inst.cancel-replace-policy",

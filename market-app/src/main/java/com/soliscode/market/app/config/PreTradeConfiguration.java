@@ -1,6 +1,7 @@
 package com.soliscode.market.app.config;
 
 
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -9,6 +10,9 @@ import org.springframework.context.annotation.Profile;
 import com.soliscode.market.api.EntryPolicy;
 import com.soliscode.market.api.InstrumentService;
 import com.soliscode.market.api.MembershipService;
+import com.soliscode.market.api.SystemConfigService;
+import com.soliscode.market.matching.CollarKeys;
+import com.soliscode.market.refdata.InstrumentEffectiveConfigResolver;
 import com.soliscode.market.session.BestPriceCache;
 import com.soliscode.market.session.DailyVolumeStore;
 import com.soliscode.market.session.FirmOpenOrderTracker;
@@ -62,6 +66,9 @@ public class PreTradeConfiguration {
     /// @param preTrade pre-trade properties
     /// @param matching matching properties
     /// @param tradingSchedule trading schedule properties (the venue's time zone)
+    /// @param effectiveConfig T-0289: each instrument's price basis and contract multiplier, when wired
+    /// @param collarKeys T-0289: the market-order collar's keys, when this process has them
+    /// @param systemConfig T-0289: the typed config service holding the collar's settings
     /// @return pre-trade validator
     @Bean
     public PreTradeValidator preTradeValidator(
@@ -82,7 +89,10 @@ public class PreTradeConfiguration {
             final DailyVolumeStore dailyVolumeStore,
             final PreTradeProperties preTrade,
             final MatchingProperties matching,
-            final TradingScheduleProperties tradingSchedule) {
+            final TradingScheduleProperties tradingSchedule,
+            final ObjectProvider<InstrumentEffectiveConfigResolver> effectiveConfig,
+            final ObjectProvider<CollarKeys> collarKeys,
+            final ObjectProvider<SystemConfigService> systemConfig) {
 
         int maxRestingOrders = preTrade.maxRestingOrders() > 0
                 ? preTrade.maxRestingOrders()
@@ -119,6 +129,19 @@ public class PreTradeConfiguration {
         // T-0236: how far ahead a good-till-date expiry may fall (Rule T-4).
         if (preTrade.maxGtdDays() != null && preTrade.maxGtdDays() > 0) {
             validator.setMaxGtdDays(preTrade.maxGtdDays(), tradingSchedule.zoneId());
+        }
+
+        // T-0289: the notional limits count each instrument on its price basis and multiplier, and a
+        // market buy at the collar's upper bound when the collar is on.
+        InstrumentEffectiveConfigResolver resolver = effectiveConfig.getIfAvailable();
+        if (resolver != null) {
+            validator.setNotionalBasisLookup(resolver);
+        }
+        validator.setMarketOrderNoReference(preTrade.marketOrderNoReference());
+        CollarKeys keys = collarKeys.getIfAvailable();
+        SystemConfigService config = systemConfig.getIfAvailable();
+        if (keys != null && config != null) {
+            validator.setMarketOrderCollar(new CollarForNotional(config, keys));
         }
 
         // Feature 025: wire peg config if present

@@ -216,6 +216,39 @@ class AdminInstrumentRestControllerMutationTest {
         assertThat(rb.get("code")).isEqualTo("INVALID");
     }
 
+    @Test
+    void updateInstrument_setsThePriceBasisAndMultiplier_T0289() {
+        createInstrumentFixture(1, "UST10Y");
+
+        ObjectNode body = JsonNodeFactory.instance.objectNode();
+        body.put("priceBasis", "PERCENT_OF_PAR");
+        body.put("contractMultiplier", 1L);
+        body.put("reason", "a Treasury");
+
+        ResponseEntity<?> response = controller.updateInstrument(1, body, request);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        var overrides = instrumentService.findInstrument(1).orElseThrow().configOverrides();
+        assertThat(overrides.priceBasis()).isEqualTo(com.soliscode.market.api.PriceBasis.PERCENT_OF_PAR);
+        assertThat(overrides.contractMultiplier()).isEqualTo(1L);
+    }
+
+    @Test
+    void updateInstrument_unknownPriceBasis_orMultiplierBelowOne_returns400() {
+        createInstrumentFixture(1, "UST10Y");
+
+        ObjectNode unknown = JsonNodeFactory.instance.objectNode();
+        unknown.put("priceBasis", "PER_BOND");
+        unknown.put("reason", "typo");
+        ResponseEntity<?> response = controller.updateInstrument(1, unknown, request);
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+
+        ObjectNode zero = JsonNodeFactory.instance.objectNode();
+        zero.put("contractMultiplier", 0L);
+        zero.put("reason", "zero");
+        assertThat(controller.updateInstrument(1, zero, request).getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+    }
+
     // ------------------------------------------------------------------
     // POST /admin/instruments/{id}/halt
     // ------------------------------------------------------------------

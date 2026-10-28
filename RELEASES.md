@@ -33,6 +33,16 @@ replaces this section with the release's own.
   - **A peg offset that is not whole ticks** is rejected (`Peg offset must be a whole number of ticks`), as Feature 025 specified. It used to be rounded.
   - **A value too large to hold** is rejected with `OrdRejReason=3` and `… is too large for the venue to hold`. It used to be either "Internal error" or a value that had silently wrapped around.
   - **RFQ quote prices** are now checked like order prices: sign, the instrument's tick, and its minimum and maximum price. Before, they weren't checked at all. A `Quote` refused for its prices or sizes gets a `QuoteStatusReport` with `QuoteStatus=5 (Rejected)` and the reason in Text. A refused `QuoteResponse` gets an `ExecutionReport` reject, as it would as an order.
+- **Notional limits count each instrument on its price basis and contract multiplier, and market orders now count against them (T-0289).**
+  - **New per-instrument settings:** `price-basis` (`PER_UNIT`, the default, or `PERCENT_OF_PAR`) and `contract-multiplier` (1 or more, default 1). They can be set on `market.instruments[*]`, on `market.instrument-groups.groups[*]` as a group default, or at runtime with `PATCH /admin/instruments/{id}` (`priceBasis`, `contractMultiplier`). The instrument's own value wins, then its group's. Under `PERCENT_OF_PAR` the quantity is face value and the price is a percent of par: $1,000,000 face at 99.5 counts as $995,000. It used to count as $99,500,000, so bond orders hit limits 100× too early.
+  - **Units stated:** every notional limit (`market.risk.max-order-notional`, `max-open-exposure`, `max-firm-open-exposure`, `max-daily-notional`, and their `risk.*` keys) is in currency × 10,000, whatever the price scale: $10,000,000 is 100000000000. Existing limits on per-unit instruments keep their meaning.
+  - **Market orders count against the limits.** They are counted at their reference price, the highest they can fill at:
+    - a buy at the market-order collar's upper bound when the collar is on, otherwise the best ask, otherwise the last trade;
+    - a sell at the best bid, otherwise the last trade.
+
+    Before, a market order counted as 0 and passed every notional limit.
+  - **A market order with no reference price** (an empty book and no last trade or seeded previous close, as before the first trade of the day) is refused while a notional limit applies, with `No reference price for the market order's notional` and `OrdRejReason=3`. That includes MOO and MOC orders. The new setting `market.pre-trade.market-order-notional.no-reference` changes this: `REJECT` is the default, `MAX_PRICE` counts the order at the instrument's max price, and `ALLOW` counts it as 0. A venue with notional limits that takes auction orders before its first trade should configure the reference-price store (the previous close) or choose `MAX_PRICE`.
+  - **A notional too large to hold is refused** (fails closed), instead of wrapping negative and passing the limit. Running totals saturate instead of wrapping.
 - **An engine that waits too long says so.** A FIX engine thread that waits more than 2 s for an archive recording, or for its framer to close, is logged once at ERROR as `ARTIO ENGINE WAITING`, with its stack and the media driver's counters.
 
 ### Settings

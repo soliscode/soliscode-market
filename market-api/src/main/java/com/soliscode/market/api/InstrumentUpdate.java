@@ -42,6 +42,8 @@ import org.jspecify.annotations.Nullable;
 /// @param sessionTypeEligibility three-state instrument-level session-type eligibility override
 /// @param rfqQuoteWindowType     three-state instrument-level RFQ window-type override
 /// @param rfqMinDealers          three-state instrument-level MIN_DEALER threshold override
+/// @param priceBasis             three-state instrument-level price-basis override (T-0289)
+/// @param contractMultiplier     three-state instrument-level contract-multiplier override (T-0289)
 public record InstrumentUpdate(
         @Nullable Long tickSize,
         @Nullable Long minPrice,
@@ -63,8 +65,56 @@ public record InstrumentUpdate(
         FieldOverride<RiskLimitsConfig> riskLimits,
         FieldOverride<Set<TradingMode>> sessionTypeEligibility,
         FieldOverride<RfqWindowType> rfqQuoteWindowType,
-        FieldOverride<Integer> rfqMinDealers
+        FieldOverride<Integer> rfqMinDealers,
+        FieldOverride<PriceBasis> priceBasis,
+        FieldOverride<Long> contractMultiplier
 ) {
+
+    /// The update before T-0289: the price basis and contract multiplier are kept.
+    ///
+    /// @param tickSizeArg               new tick size; null = unchanged
+    /// @param minPriceArg               new minimum price; null = unchanged
+    /// @param maxPriceArg               new maximum price; null = unchanged
+    /// @param lotSizeArg                new lot size; null = unchanged
+    /// @param maxOrderSizeArg           new maximum order size; null = unchanged
+    /// @param tradingModeArg            new trading mode; null = unchanged
+    /// @param minQtyArg                 new minimum quantity; null = unchanged
+    /// @param maxQtyArg                 new maximum quantity; null = unchanged
+    /// @param priceBandEnabledArg       new price-band flag; null = unchanged
+    /// @param priceBandReferenceArg     new price-band reference; null = unchanged
+    /// @param priceBandWidthBpsArg      new price-band width in bps; null = unchanged
+    /// @param minDisplayQtyArg          new minimum display quantity; null = unchanged
+    /// @param groupIdArg                new group assignment; null = unchanged
+    /// @param tradingScheduleJsonArg    schedule override
+    /// @param rfqQuoteWindowArg         RFQ quote-window override
+    /// @param rfqDealersArg             RFQ dealer allow-list override
+    /// @param priceBandJsonArg          price-band override
+    /// @param riskLimitsArg             risk-limit override
+    /// @param sessionTypeEligibilityArg session-type eligibility override
+    /// @param rfqQuoteWindowTypeArg     RFQ window-type override
+    /// @param rfqMinDealersArg          MIN_DEALER threshold override
+    public InstrumentUpdate(final @Nullable Long tickSizeArg, final @Nullable Long minPriceArg,
+                            final @Nullable Long maxPriceArg, final @Nullable Long lotSizeArg,
+                            final @Nullable Long maxOrderSizeArg, final @Nullable TradingMode tradingModeArg,
+                            final @Nullable Long minQtyArg, final @Nullable Long maxQtyArg,
+                            final @Nullable Boolean priceBandEnabledArg,
+                            final @Nullable String priceBandReferenceArg,
+                            final @Nullable Integer priceBandWidthBpsArg,
+                            final @Nullable Long minDisplayQtyArg, final @Nullable String groupIdArg,
+                            final FieldOverride<String> tradingScheduleJsonArg,
+                            final FieldOverride<Duration> rfqQuoteWindowArg,
+                            final FieldOverride<Set<String>> rfqDealersArg,
+                            final FieldOverride<String> priceBandJsonArg,
+                            final FieldOverride<RiskLimitsConfig> riskLimitsArg,
+                            final FieldOverride<Set<TradingMode>> sessionTypeEligibilityArg,
+                            final FieldOverride<RfqWindowType> rfqQuoteWindowTypeArg,
+                            final FieldOverride<Integer> rfqMinDealersArg) {
+        this(tickSizeArg, minPriceArg, maxPriceArg, lotSizeArg, maxOrderSizeArg, tradingModeArg,
+                minQtyArg, maxQtyArg, priceBandEnabledArg, priceBandReferenceArg, priceBandWidthBpsArg,
+                minDisplayQtyArg, groupIdArg, tradingScheduleJsonArg, rfqQuoteWindowArg, rfqDealersArg,
+                priceBandJsonArg, riskLimitsArg, sessionTypeEligibilityArg, rfqQuoteWindowTypeArg, rfqMinDealersArg,
+                FieldOverride.keep(), FieldOverride.keep());
+    }
 
     /// Back-compatible constructor without the Feature 033 / T-0162
     /// per-instrument override fields (they default to `keep()`). Existing
@@ -96,7 +146,8 @@ public record InstrumentUpdate(
                 minQtyArg, maxQtyArg, priceBandEnabledArg, priceBandReferenceArg, priceBandWidthBpsArg,
                 minDisplayQtyArg, groupIdArg,
                 FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(),
-                FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep());
+                FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(),
+                FieldOverride.keep(), FieldOverride.keep());
     }
 
     /// Returns true if every field is unchanged — i.e. the update is a no-op.
@@ -115,6 +166,8 @@ public record InstrumentUpdate(
                 && riskLimits.isKeep()
                 && sessionTypeEligibility.isKeep()
                 && rfqQuoteWindowType.isKeep()
-                && rfqMinDealers.isKeep();
+                && rfqMinDealers.isKeep()
+                && priceBasis.isKeep()
+                && contractMultiplier.isKeep();
     }
 }

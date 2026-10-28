@@ -37,6 +37,12 @@ market:
     iceberg:
       display-priority-rule: SAME_PRIORITY
   pre-trade:
+    # T-0289: these venues' notional limits are on, and their auction and recovery tests send market,
+    # MOO and MOC orders before anything has traded. Count such an order at the instrument's
+    # max-price rather than refuse it. The venue default, REJECT, is covered by
+    # PreTradeValidatorNotionalTest.
+    market-order-notional:
+      no-reference: MAX_PRICE
     max-resting-orders: 512
   market-data:
     port: 0

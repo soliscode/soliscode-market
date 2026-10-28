@@ -28,6 +28,8 @@ import org.jspecify.annotations.Nullable;
 /// @param sessionTypeEligibility instrument-level session-type eligibility override
 /// @param rfqQuoteWindowType     instrument-level RFQ window-type override (T-0161 field set)
 /// @param rfqMinDealers          instrument-level MIN_DEALER threshold override (T-0161 field set)
+/// @param priceBasis             instrument-level price basis for the notional (T-0289)
+/// @param contractMultiplier     instrument-level contract multiplier for the notional (T-0289)
 public record InstrumentConfigOverrides(
         @Nullable String tradingScheduleJson,
         @Nullable Duration rfqQuoteWindow,
@@ -36,7 +38,9 @@ public record InstrumentConfigOverrides(
         @Nullable RiskLimitsConfig riskLimits,
         @Nullable Set<TradingMode> sessionTypeEligibility,
         @Nullable RfqWindowType rfqQuoteWindowType,
-        @Nullable Integer rfqMinDealers
+        @Nullable Integer rfqMinDealers,
+        @Nullable PriceBasis priceBasis,
+        @Nullable Long contractMultiplier
 ) {
 
     /// The empty override set — every field `null` (no instrument-level
@@ -44,7 +48,29 @@ public record InstrumentConfigOverrides(
     /// created without per-instrument config and for back-compatible
     /// construction / deserialization.
     public static final InstrumentConfigOverrides NONE =
-            new InstrumentConfigOverrides(null, null, null, null, null, null, null, null);
+            new InstrumentConfigOverrides(null, null, null, null, null, null, null, null, null, null);
+
+    /// The override set before T-0289: no price basis or contract multiplier.
+    ///
+    /// @param tradingScheduleJsonArg    trading-schedule override
+    /// @param rfqQuoteWindowArg         RFQ quote-window override
+    /// @param rfqDealersArg             RFQ dealer allow-list override
+    /// @param priceBandJsonArg          price-band override
+    /// @param riskLimitsArg             risk-limit override
+    /// @param sessionTypeEligibilityArg session-type eligibility override
+    /// @param rfqQuoteWindowTypeArg     RFQ window-type override
+    /// @param rfqMinDealersArg          MIN_DEALER threshold override
+    public InstrumentConfigOverrides(final @Nullable String tradingScheduleJsonArg,
+                                     final @Nullable Duration rfqQuoteWindowArg,
+                                     final @Nullable Set<String> rfqDealersArg,
+                                     final @Nullable String priceBandJsonArg,
+                                     final @Nullable RiskLimitsConfig riskLimitsArg,
+                                     final @Nullable Set<TradingMode> sessionTypeEligibilityArg,
+                                     final @Nullable RfqWindowType rfqQuoteWindowTypeArg,
+                                     final @Nullable Integer rfqMinDealersArg) {
+        this(tradingScheduleJsonArg, rfqQuoteWindowArg, rfqDealersArg, priceBandJsonArg, riskLimitsArg,
+                sessionTypeEligibilityArg, rfqQuoteWindowTypeArg, rfqMinDealersArg, null, null);
+    }
 
     /// Returns true if every field is `null` — i.e. there is no
     /// instrument-level override at any group-able field.
@@ -58,6 +84,8 @@ public record InstrumentConfigOverrides(
                 && riskLimits == null
                 && sessionTypeEligibility == null
                 && rfqQuoteWindowType == null
-                && rfqMinDealers == null;
+                && rfqMinDealers == null
+                && priceBasis == null
+                && contractMultiplier == null;
     }
 }

@@ -332,6 +332,10 @@ public class InMemoryInstrumentGroupService implements VenueClockAware, Instrume
         if (request.name() == null || request.name().isBlank()) {
             return new IllegalArgumentException("INVALID_REQUEST: name must not be blank");
         }
+        if (request.contractMultiplier() != null && request.contractMultiplier() < 1) {
+            return new IllegalArgumentException("INVALID_REQUEST: contract multiplier must be 1 or more; got "
+                    + request.contractMultiplier());
+        }
         return null;
     }
 
@@ -356,6 +360,11 @@ public class InMemoryInstrumentGroupService implements VenueClockAware, Instrume
         if (who == null || !hasUpdateRole(who, update)) {
             return new IllegalArgumentException(
                     "FORBIDDEN: principal lacks required role for these fields");
+        }
+        Long multiplier = update.contractMultiplier().isSet() ? update.contractMultiplier().value() : null;
+        if (multiplier != null && multiplier < 1) {
+            return new IllegalArgumentException("INVALID_REQUEST: contract multiplier must be 1 or more; got "
+                    + multiplier);
         }
         return null;
     }
@@ -410,6 +419,8 @@ public class InMemoryInstrumentGroupService implements VenueClockAware, Instrume
                 request.sessionTypeEligibility(),
                 request.rfqQuoteWindowType(),
                 request.rfqMinDealers(),
+                request.priceBasis(),
+                request.contractMultiplier(),
                 nowNanos,
                 nowNanos);
     }
@@ -433,10 +444,12 @@ public class InMemoryInstrumentGroupService implements VenueClockAware, Instrume
         var eligibility = pick(update.sessionTypeEligibility(), existing.sessionTypeEligibility());
         var windowType = pick(update.rfqQuoteWindowType(), existing.rfqQuoteWindowType());
         var minDealers = pick(update.rfqMinDealers(), existing.rfqMinDealers());
+        var priceBasis = pick(update.priceBasis(), existing.priceBasis());
+        var multiplier = pick(update.contractMultiplier(), existing.contractMultiplier());
         return new InstrumentGroup(
                 existing.groupId(), name,
                 schedule, window, dealers, band, risk, eligibility,
-                windowType, minDealers,
+                windowType, minDealers, priceBasis, multiplier,
                 existing.createdAtNanos(), nowNanos);
     }
 
@@ -471,6 +484,8 @@ public class InMemoryInstrumentGroupService implements VenueClockAware, Instrume
                 && update.sessionTypeEligibility().isKeep()
                 && update.rfqQuoteWindowType().isKeep()
                 && update.rfqMinDealers().isKeep()
+                && update.priceBasis().isKeep()
+                && update.contractMultiplier().isKeep()
                 && !update.riskLimits().isKeep();
         return risksOnly && who.hasRole(ConfigRole.RISK_ADMIN.name());
     }

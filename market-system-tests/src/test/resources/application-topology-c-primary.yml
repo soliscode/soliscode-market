@@ -43,6 +43,12 @@ market:
     iceberg:
       display-priority-rule: SAME_PRIORITY
   pre-trade:
+    # T-0289: these venues' notional limits are on, and their auction and recovery tests send market,
+    # MOO and MOC orders before anything has traded. Count such an order at the instrument's
+    # max-price rather than refuse it. The venue default, REJECT, is covered by
+    # PreTradeValidatorNotionalTest.
+    market-order-notional:
+      no-reference: MAX_PRICE
     # T-0126 sub-scope B: throughput ITs drive O(100k) orders per scenario
     # through the matching engine to feed the relay channel. 512 cap was
     # tuned for functional system tests; the perf-relay run needs headroom

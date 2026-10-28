@@ -21,6 +21,8 @@ import org.jspecify.annotations.Nullable;
 /// @param sessionTypeEligibility optional session-type eligibility
 /// @param rfqQuoteWindowType    optional RFQ window-type override (T-0161)
 /// @param rfqMinDealers         optional MIN_DEALER threshold override (T-0161)
+/// @param priceBasis            optional price basis for the notional (T-0289)
+/// @param contractMultiplier    optional contract multiplier for the notional (T-0289)
 public record NewGroupRequest(
         String groupId,
         String name,
@@ -31,8 +33,35 @@ public record NewGroupRequest(
         @Nullable RiskLimitsConfig riskLimits,
         @Nullable Set<TradingMode> sessionTypeEligibility,
         @Nullable RfqWindowType rfqQuoteWindowType,
-        @Nullable Integer rfqMinDealers
+        @Nullable Integer rfqMinDealers,
+        @Nullable PriceBasis priceBasis,
+        @Nullable Long contractMultiplier
 ) {
+
+    /// The request before T-0289: no price basis or contract multiplier.
+    ///
+    /// @param groupIdArg               group identifier
+    /// @param nameArg                  group name
+    /// @param tradingScheduleJsonArg   schedule override
+    /// @param rfqQuoteWindowArg        RFQ quote-window override
+    /// @param rfqDealersArg            RFQ dealer allow-list
+    /// @param priceBandJsonArg         price-band override
+    /// @param riskLimitsArg            risk-limit overrides
+    /// @param sessionTypeEligibilityArg session-type eligibility
+    /// @param rfqQuoteWindowTypeArg    RFQ window-type override
+    /// @param rfqMinDealersArg         MIN_DEALER threshold override
+    public NewGroupRequest(final String groupIdArg, final String nameArg,
+                           final @Nullable String tradingScheduleJsonArg,
+                           final @Nullable Duration rfqQuoteWindowArg,
+                           final @Nullable Set<String> rfqDealersArg,
+                           final @Nullable String priceBandJsonArg,
+                           final @Nullable RiskLimitsConfig riskLimitsArg,
+                           final @Nullable Set<TradingMode> sessionTypeEligibilityArg,
+                           final @Nullable RfqWindowType rfqQuoteWindowTypeArg,
+                           final @Nullable Integer rfqMinDealersArg) {
+        this(groupIdArg, nameArg, tradingScheduleJsonArg, rfqQuoteWindowArg, rfqDealersArg, priceBandJsonArg,
+                riskLimitsArg, sessionTypeEligibilityArg, rfqQuoteWindowTypeArg, rfqMinDealersArg, null, null);
+    }
 
     /// Back-compatible constructor without the T-0161 RFQ window-type /
     /// min-dealers fields (they default to absent).
@@ -53,6 +82,6 @@ public record NewGroupRequest(
                            final @Nullable RiskLimitsConfig riskLimitsArg,
                            final @Nullable Set<TradingMode> sessionTypeEligibilityArg) {
         this(groupIdArg, nameArg, tradingScheduleJsonArg, rfqQuoteWindowArg, rfqDealersArg,
-                priceBandJsonArg, riskLimitsArg, sessionTypeEligibilityArg, null, null);
+                priceBandJsonArg, riskLimitsArg, sessionTypeEligibilityArg, null, null, null, null);
     }
 }

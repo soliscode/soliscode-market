@@ -57,6 +57,7 @@ import org.junit.platform.suite.api.Suite;
         OfflineExecutionReportSystemTest.class,
         BurstOfAggressiveOrdersSystemTest.class,
         OutboundEventJournalSystemTest.class,
+        PercentOfParNotionalSystemTest.class,
         PersistenceRestartSystemTest.class,
         SbeFeedSystemTest.class,
         RecoveryRestoresBooksSystemTest.class,

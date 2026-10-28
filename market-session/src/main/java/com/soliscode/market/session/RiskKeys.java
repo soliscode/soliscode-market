@@ -71,7 +71,8 @@ public final class RiskKeys {
             ConfigRole.RISK_ADMIN,
             nonNegativeLong("MAX_DAILY_QTY"));
 
-    /// Maximum daily cumulative notional per account.
+    /// Maximum daily cumulative notional per account (the day's fills plus the order). In currency × 10,000
+    /// ([com.soliscode.market.api.Notional]): $10,000,000 is 100,000,000,000. 0 = no limit.
     public static final ConfigKey<Long> MAX_DAILY_NOTIONAL = new ConfigKey<>(
             "risk.max-daily-notional",
             Long.class,
@@ -81,7 +82,8 @@ public final class RiskKeys {
             ConfigRole.RISK_ADMIN,
             nonNegativeLong("MAX_DAILY_NOTIONAL"));
 
-    /// Maximum open exposure per account.
+    /// Maximum open exposure per account: the notional of its open orders. In currency × 10,000
+    /// ([com.soliscode.market.api.Notional]): $10,000,000 is 100,000,000,000. 0 = no limit.
     public static final ConfigKey<Long> MAX_OPEN_EXPOSURE = new ConfigKey<>(
             "risk.max-open-exposure",
             Long.class,
@@ -91,7 +93,8 @@ public final class RiskKeys {
             ConfigRole.RISK_ADMIN,
             nonNegativeLong("MAX_OPEN_EXPOSURE"));
 
-    /// Maximum open exposure per firm.
+    /// Maximum open exposure per firm: the notional of its open orders. In currency × 10,000
+    /// ([com.soliscode.market.api.Notional]): $10,000,000 is 100,000,000,000. 0 = no limit.
     public static final ConfigKey<Long> MAX_FIRM_OPEN_EXPOSURE = new ConfigKey<>(
             "risk.max-firm-open-exposure",
             Long.class,
@@ -101,7 +104,9 @@ public final class RiskKeys {
             ConfigRole.RISK_ADMIN,
             nonNegativeLong("MAX_FIRM_OPEN_EXPOSURE"));
 
-    /// Maximum notional value per single order (fixed-point × 10,000).
+    /// Maximum notional per single order. In currency × 10,000 ([com.soliscode.market.api.Notional]): $10,000,000 is
+    /// 100,000,000,000. 0 = no limit. A market order counts at its reference price
+    /// (T-0289).
     /// Feature 018 Rule N-4. Validated PER_ORDER at pre-trade check.
     public static final ConfigKey<Long> MAX_ORDER_NOTIONAL = new ConfigKey<>(
             "risk.max-order-notional",

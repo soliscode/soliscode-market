@@ -398,6 +398,11 @@ public class InMemoryInstrumentService implements VenueClockAware, InstrumentSer
         if (update.rfqMinDealers().isSet() && minDealers != null && minDealers <= 0) {
             return new IllegalArgumentException("rfqMinDealers must be positive: " + minDealers);
         }
+        // T-0289: a contract multiplier is 1 or more.
+        Long multiplier = update.contractMultiplier().value();
+        if (update.contractMultiplier().isSet() && multiplier != null && multiplier < 1) {
+            return new IllegalArgumentException("contractMultiplier must be 1 or more: " + multiplier);
+        }
         return null;
     }
 
@@ -524,7 +529,9 @@ public class InMemoryInstrumentService implements VenueClockAware, InstrumentSer
                 pick(update.riskLimits(), ex.riskLimits()),
                 pick(update.sessionTypeEligibility(), ex.sessionTypeEligibility()),
                 pick(update.rfqQuoteWindowType(), ex.rfqQuoteWindowType()),
-                pick(update.rfqMinDealers(), ex.rfqMinDealers()));
+                pick(update.rfqMinDealers(), ex.rfqMinDealers()),
+                pick(update.priceBasis(), ex.priceBasis()),
+                pick(update.contractMultiplier(), ex.contractMultiplier()));
 
         return new Instrument(
                 existing.id(), existing.symbol(),

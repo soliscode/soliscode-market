@@ -497,7 +497,7 @@ Configuration is provided via a `@TestPropertySource` YAML snippet or a `MarketP
 | `should_reject_when_quantity_exceeds_maxQty` | Quantity bounds | Quantity > `maxQty` → rejection |
 | `should_reject_when_quantity_below_minQty` | Min quantity | Quantity < `minQty` → rejection |
 | `should_reject_when_lotSize_not_multiple` | Lot size | Quantity not multiple of `lotSize` → rejection |
-| `should_reject_when_notionalExceedsPerOrderCap_N1` | Notional cap | `price × qty / 10000 > maxOrderNotional` → rejection |
+| `should_reject_when_notionalExceedsPerOrderCap_N1` | Notional cap | The order's notional (`qty × price × multiplier`, ÷ 100 for PERCENT_OF_PAR; both it and `maxOrderNotional` in currency × 10,000, T-0289) `> maxOrderNotional` → rejection |
 | `should_reject_when_firmNotionalCapExceeded` | Firm notional | Aggregate open exposure > `maxFirmOpenExposure` → rejection |
 | `should_reject_when_transactTime_stale` | TransactTime staleness | `TransactTime` > configured staleness threshold → rejection |
 | `should_reject_when_outside_tradingHours` | Trading hours | `ManualClock` set to before open time → `OrdRejReason=2` |

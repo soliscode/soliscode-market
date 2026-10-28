@@ -46,6 +46,7 @@ import com.soliscode.market.api.fixoe.spi.OeFixFormatPlugin;
 import com.soliscode.market.marketdata.DepthCacheStore;
 import com.soliscode.market.marketdata.MarketDataArtioAcceptor;
 import com.soliscode.market.matching.CollarKeys;
+import com.soliscode.market.refdata.InstrumentEffectiveConfigResolver;
 import com.soliscode.market.session.ArtioExecutionReportBuilder;
 import com.soliscode.market.session.ArtioFixTranslator;
 import com.soliscode.market.session.ArtioMarketAcceptor;
@@ -825,13 +826,21 @@ public class SessionConfiguration {
     /// @param positionStore position store
     /// @param dailyVolumeStore daily volume store
     /// @param orderContextStore order context store
+    /// @param effectiveConfig T-0289: each instrument's price basis and contract multiplier, when wired
     /// @return position fill handler
     @Bean
     public PositionFillHandler positionFillHandler(
             final PositionStore positionStore,
             final DailyVolumeStore dailyVolumeStore,
-            final OrderContextStore orderContextStore) {
-        return new PositionFillHandler(positionStore, dailyVolumeStore, orderContextStore);
+            final OrderContextStore orderContextStore,
+            final ObjectProvider<InstrumentEffectiveConfigResolver> effectiveConfig) {
+        PositionFillHandler handler = new PositionFillHandler(positionStore, dailyVolumeStore, orderContextStore);
+        // T-0289: a fill's daily notional on its instrument's basis.
+        InstrumentEffectiveConfigResolver resolver = effectiveConfig.getIfAvailable();
+        if (resolver != null) {
+            handler.setNotionalBasisLookup(resolver);
+        }
+        return handler;
     }
 
     /// T-0129 slice 4c2b — Artio outbound event poller (replaces the

@@ -95,7 +95,9 @@ public class InstrumentGroupConfiguration {
                         g.rfqDealers(),
                         g.priceBandJson(),
                         toRiskLimits(g.riskLimits()),
-                        toTradingModeSet(g.sessionTypeEligibility()));
+                        toTradingModeSet(g.sessionTypeEligibility()),
+                        null, null,
+                        g.priceBasis(), g.contractMultiplier());
                 InstrumentGroup built = InMemoryInstrumentGroupService.buildGroup(req, 0L);
                 svc.applyGroupCreated(built, Principal.SYSTEM, ChangeSource.STARTUP_BASELINE);
             }
@@ -153,7 +155,9 @@ public class InstrumentGroupConfiguration {
                                 o.riskLimits(),
                                 o.sessionTypeEligibility(),
                                 o.rfqQuoteWindowType(),
-                                o.rfqMinDealers());
+                                o.rfqMinDealers(),
+                                o.priceBasis(),
+                                o.contractMultiplier());
                     })
                     .orElse(null);
         };

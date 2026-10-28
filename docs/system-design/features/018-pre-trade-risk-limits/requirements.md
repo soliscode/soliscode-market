@@ -59,11 +59,11 @@ A `participantId` is distinct from a session identity. A single participant may 
 | `memberParticipantIds` | set of integers | All `participantId` values belonging to this firm |
 | `maxFirmOpenExposure` | long | Per-firm aggregate open exposure limit; zero = no limit for this firm |
 | `maxOrdersPerSecond` | integer | Per-firm rate limit; zero = no limit for this firm |
-| `maxOrderNotional` | long | Per-firm per-order notional cap; zero = no limit for this firm |
+| `maxOrderNotional` | long | Per-firm per-order notional cap, in currency × 10,000 (Rule NV-1); zero = no limit for this firm |
 | `maxNetLongPosition` | long | Per-firm aggregate net long position limit; zero = not configured |
 | `maxNetShortPosition` | long | Per-firm aggregate net short position limit; zero = not configured |
 | `maxGrossPosition` | long | Per-firm aggregate gross position limit; zero = not configured |
-| `maxDailyNotional` | long | Per-firm daily traded notional limit; zero = not configured |
+| `maxDailyNotional` | long | Per-firm daily traded notional limit, in currency × 10,000 (Rule NV-1); zero = not configured |
 | `maxDailyQty` | long | Per-firm daily traded quantity limit; zero = not configured |
 
 When a session's `SenderCompID` maps to a participant with a non-zero `firmId`, firm-level accumulators (`FirmOpenOrderTracker`, `FirmPositionStore`, `FirmDailyVolumeStore`) are also maintained for that firm. Sessions with no `firmId` (zero) are not subject to firm-level checks.
@@ -85,6 +85,23 @@ When an order arrives with a FIX Account field (tag 1) different from the partic
 If no account-scoped limit is configured for a given `(accountId, instrumentId)` pair, the participant-scoped limit applies. If no participant-scoped limit is configured, the firm-scoped limit applies. If none is configured at any scope, the check is skipped for that scope.
 
 ---
+
+### Rule NV-1 — Notional: Units, Basis and Overflow (T-0289)
+
+Every notional limit (`max-order-notional`, `max-open-exposure`, `max-firm-open-exposure`, `max-daily-notional`) and every notional the venue tracks is in **currency × 10,000**, whatever the price scale: $10,000,000 is 100,000,000,000.
+
+- **An order's or fill's notional** is `|quantity × price| × contract-multiplier`. It is divided by 100 when the instrument's price basis is `PERCENT_OF_PAR`, and truncated. Under `PERCENT_OF_PAR` the price is a percent of face value and the quantity is face value: $1,000,000 face at 99.5 is $995,000.
+  - `price-basis` (`PER_UNIT` by default, or `PERCENT_OF_PAR`) and `contract-multiplier` (1 by default; 1 or more) are set per instrument (`market.instruments[*]`, or at runtime with `PATCH /admin/instruments/{id}`) or per instrument group (`market.instrument-groups.groups[*]`). The instrument's own value wins, then its group's, then the default.
+- **What price an order counts at:**
+  - a priced order: its price;
+  - a stop order without a price: its stop price;
+  - a market order: its reference price, the highest it can fill at. For a buy that is the collar's upper bound when the market-order collar is on (its reference plus the width), otherwise the best ask, otherwise the last trade. For a sell it is the best bid, otherwise the last trade.
+  - A market order with no reference price is handled by `market.pre-trade.market-order-notional.no-reference`. Before T-0289 a market order counted as 0 and passed every notional limit.
+    - `REJECT` (the default) refuses it while any notional limit applies: `"No reference price for the market order's notional"`, `OrdRejReason=3`. Real venues refuse a market order until a price exists.
+    - `MAX_PRICE` counts it at the instrument's max price, the most it can fill at, and refuses it when the instrument has none.
+    - `ALLOW` counts it as 0.
+  - With the reference-price store configured (`market.session.reference-price`), the seeded previous close is the last trade until the first trade of the day, so MOO orders before the open count at it.
+- **Overflow:** the product is computed in 128 bits, so a notional that fits is exact even when `quantity × price` alone would not fit 64 bits. A notional that does not fit exceeds every limit, so the order is refused (fails closed). Running totals saturate at the largest value rather than wrap, so a total can never turn negative and let orders through.
 
 ### Rule PS-1 — PositionStore Structure
 
@@ -140,7 +157,7 @@ If neither per-instrument nor global limit is configured for a given scope, the 
 | Field | Description |
 |-------|-------------|
 | `dailyCumQty` | Total filled quantity since market open |
-| `dailyCumNotional` | Total filled notional (price × qty, in fixed-point × 10,000) since market open |
+| `dailyCumNotional` | Total filled notional since market open, in currency × 10,000 on each instrument's basis (Rule NV-1) |
 
 `DailyVolumeStore` is updated from `MatchingEvent` fill notifications in the same fashion as `PositionStore`. Both quantity and notional are updated on each partial fill and full fill event.
 
@@ -175,7 +192,7 @@ On session-process startup, `DailyVolumeStore` is initialized as follows:
 | `restingCount` | Number of orders currently resting (working or partially filled) for this session |
 | `restingNotional` | Sum of `price × leavesQty` for all resting orders for this session |
 
-`OpenOrderTracker` is per-session (not per-participant or per-firm). When a new order is accepted, `restingCount` is incremented and `restingNotional` increases by `price × orderQty`. When a fill event arrives, `restingNotional` is reduced by `fillPrice × fillQty`. When a cancel or expire event arrives, the order's remaining notional is removed entirely. The `restingCount` decreases when an order is fully filled, cancelled, or expired.
+`OpenOrderTracker` is per-session (not per-participant or per-firm). When a new order is accepted, `restingCount` is incremented and `restingNotional` increases by the order's notional (Rule NV-1). When a fill event arrives, `restingNotional` is reduced by `fillPrice × fillQty`. When a cancel or expire event arrives, the order's remaining notional is removed entirely. The `restingCount` decreases when an order is fully filled, cancelled, or expired.
 
 `FirmOpenOrderTracker` aggregates open exposure across all sessions belonging to the same firm. It is keyed on `firmId` and maintained by the same fill/cancel/expire event path.
 

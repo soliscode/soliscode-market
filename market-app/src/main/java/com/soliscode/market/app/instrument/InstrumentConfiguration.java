@@ -156,8 +156,11 @@ public class InstrumentConfiguration {
                 // former static `rfqWindowsBySymbol` map in the resolver wiring;
                 // runtime changes thereafter flow through `UPDATE_INSTRUMENT`.
                 Duration rfqWindow = (cfg.rfq() != null) ? cfg.rfq().quoteWindow() : null;
-                InstrumentConfigOverrides overrides = rfqWindow != null
-                        ? new InstrumentConfigOverrides(null, rfqWindow, null, null, null, null, null, null)
+                // T-0289: the price basis and contract multiplier are instrument-tier overrides too.
+                InstrumentConfigOverrides overrides =
+                        rfqWindow != null || cfg.priceBasis() != null || cfg.contractMultiplier() != null
+                        ? new InstrumentConfigOverrides(null, rfqWindow, null, null, null, null, null, null,
+                                cfg.priceBasis(), cfg.contractMultiplier())
                         : InstrumentConfigOverrides.NONE;
 
                 Instrument instrument = new Instrument(

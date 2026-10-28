@@ -8,6 +8,8 @@ import org.jspecify.annotations.Nullable;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.bind.ConstructorBinding;
 
+import com.soliscode.market.api.PriceBasis;
+
 /// `market.instrument-groups.*` — Feature 033 instrument-groups
 /// configuration block (T-0145 — formerly the
 /// `MarketProperties.InstrumentGroups` nested record).
@@ -64,6 +66,11 @@ public record InstrumentGroupsProperties(
     /// @param priceBandJson         optional price-band override (opaque JSON)
     /// @param riskLimits            optional risk-limit overrides
     /// @param sessionTypeEligibility optional session-type eligibility filter
+    /// @param priceBasis            optional price basis of the group's instruments, for their notional
+    ///                              (T-0289): `PER_UNIT` or `PERCENT_OF_PAR`; absent = the venue default
+    ///                              `PER_UNIT`
+    /// @param contractMultiplier    optional contract multiplier of the group's instruments, 1 or more
+    ///                              (T-0289); absent = 1
     public record GroupConfig(
             String groupId,
             String name,
@@ -72,8 +79,37 @@ public record InstrumentGroupsProperties(
             @Nullable Set<String> rfqDealers,
             @Nullable String priceBandJson,
             @Nullable RiskLimitsYaml riskLimits,
-            @Nullable Set<String> sessionTypeEligibility
-    ) {}
+            @Nullable Set<String> sessionTypeEligibility,
+            @Nullable PriceBasis priceBasis,
+            @Nullable Long contractMultiplier
+    ) {
+
+        /// Canonical constructor: `@ConstructorBinding` is required because the record declares a
+        /// convenience constructor; without it Spring binds nothing.
+        @ConstructorBinding
+        public GroupConfig { }
+
+        /// The group before T-0289: no price basis or contract multiplier.
+        ///
+        /// @param groupIdArg                group identifier
+        /// @param nameArg                   operator-readable group name
+        /// @param tradingScheduleJsonArg    optional schedule override
+        /// @param rfqQuoteWindowArg         optional RFQ quote-window override
+        /// @param rfqDealersArg             optional RFQ dealer allow-list
+        /// @param priceBandJsonArg          optional price-band override
+        /// @param riskLimitsArg             optional risk-limit overrides
+        /// @param sessionTypeEligibilityArg optional session-type eligibility filter
+        public GroupConfig(final String groupIdArg, final String nameArg,
+                           final @Nullable String tradingScheduleJsonArg,
+                           final @Nullable Duration rfqQuoteWindowArg,
+                           final @Nullable Set<String> rfqDealersArg,
+                           final @Nullable String priceBandJsonArg,
+                           final @Nullable RiskLimitsYaml riskLimitsArg,
+                           final @Nullable Set<String> sessionTypeEligibilityArg) {
+            this(groupIdArg, nameArg, tradingScheduleJsonArg, rfqQuoteWindowArg, rfqDealersArg, priceBandJsonArg,
+                    riskLimitsArg, sessionTypeEligibilityArg, null, null);
+        }
+    }
 
     /// YAML view of `com.soliscode.market.api.RiskLimitsConfig`. v1
     /// placeholder shape — F-018 owns the schema.

@@ -168,14 +168,14 @@ Every setting the venue reads, with its type, default, and where it applies. The
 | Setting | Type | Default | Runtime | Applies to | Description |
 |---|---|---|---|---|---|
 | `market.instrument-groups.default-group-id` | string | — |  | Validated at start-up by every main venue process; no component reads it. | implicit-DEFAULT group id (default `"DEFAULT"`) |
-| `market.instrument-groups.groups` | list of InstrumentGroupsProperties$GroupConfig | — |  | Every topology and process role of the main venue process (not the market-data relay process). | YAML-declared group catalog. Unset: only the group named by market.instrument-groups.default-group-id exists, and an instrument naming any other group fails start-up. |
+| `market.instrument-groups.groups` | list of InstrumentGroupsProperties$GroupConfig | — |  | Every topology and process role of the main venue process (not the market-data relay process). | YAML-declared group catalog. Unset: only the group named by market.instrument-groups.default-group-id exists, and an instrument naming any other group fails start-up. Each group may set price-basis (PER_UNIT or PERCENT_OF_PAR) and contract-multiplier (1 or more; start-up fails otherwise) for its instruments' notional (T-0289); an instrument's own setting wins, and absent both, an instrument is PER_UNIT with multiplier 1. |
 | `market.instrument-groups.propagation-timeout-ms` | long | — |  | Bound in every main venue process, but no component reads it. | wait bound on `CompletableFuture` returned from create/update/delete (default 5000ms) |
 
 ## `market.instruments`
 
 | Setting | Type | Default | Runtime | Applies to | Description |
 |---|---|---|---|---|---|
-| `market.instruments` | list of InstrumentsProperties$InstrumentConfig | `[{id: 1, symbol: AAPL, tick-size: 1, min-price: 1, max-price: 1000000, min-qty: 1, max-qty: 1000000, lot-size: 1, shard: 0}]` |  | Every topology and process role, including the market-data relay process. | instrument definitions; null when the list is absent |
+| `market.instruments` | list of InstrumentsProperties$InstrumentConfig | `[{id: 1, symbol: AAPL, tick-size: 1, min-price: 1, max-price: 1000000, min-qty: 1, max-qty: 1000000, lot-size: 1, shard: 0}]` |  | Every topology and process role, including the market-data relay process. | instrument definitions; null when the list is absent. Each instrument may set price-basis (PER_UNIT: notional = quantity x price x multiplier; PERCENT_OF_PAR: the price is a percent of face value and the quantity is face value, so the notional is divided by 100) and contract-multiplier (1 or more; start-up fails otherwise) for the notional limits (T-0289). Absent, the instrument's group's apply, else PER_UNIT and 1. Both can be changed at runtime through PATCH /admin/instruments/{id} (priceBasis, contractMultiplier). |
 
 ## `market.lease`
 
@@ -363,6 +363,7 @@ Every setting the venue reads, with its type, default, and where it applies. The
 
 | Setting | Type | Default | Runtime | Applies to | Description |
 |---|---|---|---|---|---|
+| `market.pre-trade.market-order-notional.no-reference` | enum: REJECT, MAX_PRICE, ALLOW | `REJECT` |  | Every topology's session-active role. | What a market order counts at against the notional limits when it has no reference price: no collar bound or best opposite price, and no last trade or seeded previous close (T-0289). REJECT refuses it while a notional limit applies, as real venues do until a price exists; MAX_PRICE counts it at the instrument's max-price, the most it can fill at, and refuses it when the instrument has none; ALLOW counts it as 0, so it passes the notional limits. |
 | `market.pre-trade.max-firm-resting-orders` | integer | — |  | Every topology's session-active role. | max resting orders per firm, across its sessions (Rule R-2, T-0260); absent or not positive for no limit |
 | `market.pre-trade.max-gtd-days` | integer | — |  | Every topology's session-active role. | how many calendar days ahead a good-till-date order's expiry may fall (F-004 Rule T-4); absent or not positive for no limit |
 | `market.pre-trade.max-resting-orders` | integer | `1000` |  | Every topology's session-active role. | max resting orders per session (Rule R-2); 0 or absent for the default, 1,000 |
@@ -438,14 +439,14 @@ Every setting the venue reads, with its type, default, and where it applies. The
 
 | Setting | Type | Default | Runtime | Applies to | Description |
 |---|---|---|---|---|---|
-| `market.risk.max-daily-notional` | long | `0` | yes | Every topology's session-active role. | max daily notional; 0 means no limit. |
+| `market.risk.max-daily-notional` | long | `0` | yes | Every topology's session-active role. | max daily notional per account (the day's fills plus the order), in currency x 10,000 whatever the price scale ($10,000,000 is 100000000000); 0 means no limit. Fills count on the instrument's price basis and contract multiplier (T-0289). |
 | `market.risk.max-daily-qty` | long | `0` | yes | Every topology's session-active role. | max daily quantity; 0 means no limit. |
-| `market.risk.max-firm-open-exposure` | long | `0` | yes | Every topology's session-active role. | max open exposure per firm; 0 means no limit. |
+| `market.risk.max-firm-open-exposure` | long | `0` | yes | Every topology's session-active role. | max open exposure per firm: the notional of its open orders, in currency x 10,000 whatever the price scale ($10,000,000 is 100000000000); 0 means no limit. |
 | `market.risk.max-gross-position` | long | `0` | yes | Every topology's session-active role. | max gross position; 0 means no limit. |
 | `market.risk.max-net-long-position` | long | `0` | yes | Every topology's session-active role. | max net long position; 0 means no limit. |
 | `market.risk.max-net-short-position` | long | `0` | yes | Every topology's session-active role. | max net short position; 0 means no limit. |
-| `market.risk.max-open-exposure` | long | `0` | yes | Every topology's session-active role. | max open exposure per session; 0 means no limit. |
-| `market.risk.max-order-notional` | long | `0` | yes | Every topology's session-active role. | max single order notional; 0 means no limit. |
+| `market.risk.max-open-exposure` | long | `0` | yes | Every topology's session-active role. | max open exposure per session: the notional of its open orders, in currency x 10,000 whatever the price scale ($10,000,000 is 100000000000); 0 means no limit. |
+| `market.risk.max-order-notional` | long | `0` | yes | Every topology's session-active role. | max single order notional, in currency x 10,000 whatever the price scale ($10,000,000 is 100000000000); 0 means no limit. The notional is quantity x price x the instrument's contract-multiplier, divided by 100 for price-basis PERCENT_OF_PAR; a market order counts at its reference price: a buy at the collar's upper bound when the collar is on, else the best ask, else the last trade; a sell at the best bid, else the last trade; with none, it is refused while a notional limit applies (T-0289). |
 | `market.risk.persist.enabled` | boolean | — |  | Bound in every main venue process, but no component reads it. | whether risk persistence is enabled |
 | `market.risk.persist.flush-interval-ms` | integer | — |  | Bound in every main venue process, but no component reads it. | flush interval in milliseconds |
 

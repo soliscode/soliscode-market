@@ -30,6 +30,7 @@ import com.soliscode.market.api.Instrument;
 import com.soliscode.market.api.InstrumentService;
 import com.soliscode.market.api.InstrumentUpdate;
 import com.soliscode.market.api.NewInstrumentRequest;
+import com.soliscode.market.api.PriceBasis;
 import com.soliscode.market.api.Principal;
 import com.soliscode.market.api.RfqWindowType;
 import com.soliscode.market.api.RiskLimitsConfig;
@@ -221,6 +222,21 @@ public class AdminInstrumentRestController {
         FieldOverride<Set<String>> rfqDealers = stringSetOverride(body, "rfqDealers");
         FieldOverride<String> priceBandJson = stringOverride(body, "priceBandJson");
         FieldOverride<Integer> rfqMinDealers = intOverride(body, "rfqMinDealers");
+        // T-0289: the notional basis. contractMultiplier is 1 or more (checked by the service).
+        FieldOverride<Long> contractMultiplier = longOverride(body, "contractMultiplier");
+        FieldOverride<PriceBasis> priceBasis;
+        if (body == null || !body.has("priceBasis")) {
+            priceBasis = FieldOverride.keep();
+        } else if (body.get("priceBasis").isNull()) {
+            priceBasis = FieldOverride.clear();
+        } else {
+            String pb = body.get("priceBasis").asString();
+            try {
+                priceBasis = FieldOverride.set(PriceBasis.valueOf(pb));
+            } catch (IllegalArgumentException ex) {
+                return badRequest("INVALID", "unknown priceBasis: " + pb + " (PER_UNIT or PERCENT_OF_PAR)");
+            }
+        }
 
         FieldOverride<RfqWindowType> rfqQuoteWindowType;
         if (body == null || !body.has("rfqQuoteWindowType")) {
@@ -274,7 +290,8 @@ public class AdminInstrumentRestController {
                 minQty, maxQty, priceBandEnabled, priceBandReference, priceBandWidthBps,
                 minDisplayQty, groupId,
                 tradingScheduleJson, rfqQuoteWindow, rfqDealers, priceBandJson,
-                riskLimits, sessionTypeEligibility, rfqQuoteWindowType, rfqMinDealers);
+                riskLimits, sessionTypeEligibility, rfqQuoteWindowType, rfqMinDealers,
+                priceBasis, contractMultiplier);
         if (update.isEmpty()) {
             return badRequest("EMPTY_UPDATE",
                     "update body must include at least one field to change");
@@ -406,6 +423,15 @@ public class AdminInstrumentRestController {
         }
         JsonNode n = body.get(field);
         return n.isNull() ? FieldOverride.clear() : FieldOverride.set(n.asInt());
+    }
+
+    /// Reads a three-state long override (T-0289).
+    private static FieldOverride<Long> longOverride(final @Nullable JsonNode body, final String field) {
+        if (body == null || !body.has(field)) {
+            return FieldOverride.keep();
+        }
+        JsonNode n = body.get(field);
+        return n.isNull() ? FieldOverride.clear() : FieldOverride.set(n.asLong());
     }
 
     /// Reads a three-state RFQ quote-window override expressed as whole

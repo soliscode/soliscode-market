@@ -325,6 +325,23 @@ class MarketConfigValidatorTest {
         assertFails(cfg, "Duplicate instrument symbol: AAPL");
     }
 
+    @Test
+    void should_fail_when_aContractMultiplierIsBelowOne() {
+        // T-0289: on an instrument and on a group.
+        var inst = new InstrumentsProperties.InstrumentConfig(
+                1, "UST10Y", 1, null, null, null, null, null, null, null, 0, null, null, null,
+                null, null, null, com.soliscode.market.api.PriceBasis.PERCENT_OF_PAR, 0L);
+        Cfg cfg = new Cfg();
+        cfg.instruments = new InstrumentsProperties(List.of(inst));
+        assertFails(cfg, "market.instruments[UST10Y].contract-multiplier must be 1 or more; got 0");
+        var g = new InstrumentGroupsProperties.GroupConfig(
+                "UST", "Treasuries", null, null, null, null, null, null,
+                com.soliscode.market.api.PriceBasis.PERCENT_OF_PAR, -1L);
+        Cfg groups = new Cfg();
+        groups.instrumentGroups = new InstrumentGroupsProperties(null, null, List.of(g));
+        assertFails(groups, "market.instrument-groups.groups[UST].contract-multiplier must be 1 or more; got -1");
+    }
+
     // ------------------------------------------------------------------
     // Feature 033 — instrument-group validation
     // ------------------------------------------------------------------

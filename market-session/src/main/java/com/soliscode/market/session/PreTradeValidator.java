@@ -7,17 +7,21 @@ import java.util.Set;
 import org.jspecify.annotations.Nullable;
 
 import com.soliscode.market.api.AuctionSubPhase;
+import com.soliscode.market.api.EffectiveConfigLookup;
 import com.soliscode.market.api.EntryPolicy;
 import com.soliscode.market.api.Firm;
 import com.soliscode.market.api.Instrument;
 import com.soliscode.market.api.InstrumentService;
 import com.soliscode.market.api.MembershipService;
 import com.soliscode.market.api.NonContPhaseAction;
+import com.soliscode.market.api.Notional;
+import com.soliscode.market.api.NotionalBasis;
 import com.soliscode.market.api.OffsetMode;
 import com.soliscode.market.api.OrderContext;
 import com.soliscode.market.api.OrderType;
 import com.soliscode.market.api.PegConfig;
 import com.soliscode.market.api.PegType;
+import com.soliscode.market.api.Side;
 import com.soliscode.market.api.TimeInForce;
 import com.soliscode.market.api.TradingMode;
 import com.soliscode.market.api.TradingState;
@@ -55,6 +59,9 @@ public final class PreTradeValidator implements VenueClockAware {
     static final String FIRM_OPEN_EXPOSURE_EXCEEDED = "Firm open exposure limit exceeded";
     static final String POSITION_LIMIT_EXCEEDED = "Position limit exceeded";
     static final String DAILY_VOLUME_EXCEEDED = "Daily volume limit exceeded";
+    /// T-0289: the refusal of a market order whose notional cannot be judged while a notional
+    /// limit applies: no collar bound, best opposite price or last trade to count it at.
+    static final String MARKET_ORDER_NO_REFERENCE_PRICE = "No reference price for the market order's notional";
     /// T-0288: the refusals of an RFQ price outside the instrument's limits ([#validateRfqPrice]).
     static final String BID_PX_BELOW_MINIMUM = "BidPx below minimum";
     static final String BID_PX_ABOVE_MAXIMUM = "BidPx above maximum";
@@ -64,7 +71,10 @@ public final class PreTradeValidator implements VenueClockAware {
             PEG_LIMIT_PRICE_BELOW_MINIMUM, PEG_LIMIT_PRICE_ABOVE_MAXIMUM, PRICE_OUTSIDE_BAND,
             QUANTITY_BELOW_MINIMUM, QUANTITY_ABOVE_MAXIMUM, ORDER_NOTIONAL_EXCEEDED, OPEN_EXPOSURE_EXCEEDED,
             FIRM_OPEN_EXPOSURE_EXCEEDED, POSITION_LIMIT_EXCEEDED, DAILY_VOLUME_EXCEEDED,
-            BID_PX_BELOW_MINIMUM, BID_PX_ABOVE_MAXIMUM, OFFER_PX_BELOW_MINIMUM, OFFER_PX_ABOVE_MAXIMUM);
+            BID_PX_BELOW_MINIMUM, BID_PX_ABOVE_MAXIMUM, OFFER_PX_BELOW_MINIMUM, OFFER_PX_ABOVE_MAXIMUM,
+            MARKET_ORDER_NO_REFERENCE_PRICE);
+    /// T-0289: [#orderNotional] result for a market order with no reference price.
+    private static final long NO_REFERENCE = -1L;
     // Longer than any venue day (a 25-hour day when clocks go back).
     private static final long MILLIS_PER_DAY_AT_MOST = 26L * 60 * 60 * 1000;
     private static final String MSG_TYPE_CANCEL = "F";
@@ -100,6 +110,12 @@ public final class PreTradeValidator implements VenueClockAware {
 
     // Peg order configuration (Feature 025) — set after construction; DISABLED until wired
     private PegConfig pegConfig = PegConfig.DISABLED;
+    /// T-0289: each instrument's notional basis; `null` counts every instrument per unit, × 1.
+    private volatile @Nullable EffectiveConfigLookup notionalBases;
+    /// T-0289: the market-order collar, for a market buy's notional.
+    private volatile MarketOrderCollar marketOrderCollar = MarketOrderCollar.OFF;
+    /// T-0289: what a market order with no reference price counts at.
+    private volatile MarketOrderNoReference marketOrderNoReference = MarketOrderNoReference.REJECT;
 
     // T-0219 / T-0221 — what the most recent validate() call changed in the exposure trackers:
     // whether it touched each of them, and what was tracked for the order before it did (-1 for
@@ -303,6 +319,29 @@ public final class PreTradeValidator implements VenueClockAware {
     /// @param config the peg configuration; use `PegConfig.DISABLED` to disable peg support
     public void setPegConfig(final PegConfig config) {
         this.pegConfig = config;
+    }
+
+    /// T-0289: where each instrument's price basis and contract multiplier come from, for the
+    /// notional limits.
+    ///
+    /// @param lookup the effective-config lookup
+    public void setNotionalBasisLookup(final EffectiveConfigLookup lookup) {
+        this.notionalBases = lookup;
+    }
+
+    /// T-0289: the market-order collar, for the notional of a market buy.
+    ///
+    /// @param collar the collar view; [MarketOrderCollar#OFF] when there is none
+    public void setMarketOrderCollar(final MarketOrderCollar collar) {
+        this.marketOrderCollar = collar;
+    }
+
+    /// T-0289: what a market order with no reference price counts at against the notional limits
+    /// (`market.pre-trade.market-order-notional.no-reference`).
+    ///
+    /// @param rule the rule; REJECT by default
+    public void setMarketOrderNoReference(final MarketOrderNoReference rule) {
+        this.marketOrderNoReference = rule;
     }
 
     /// Whether the most recent [#validate] call changed what the session's exposure tracker
@@ -760,13 +799,19 @@ public final class PreTradeValidator implements VenueClockAware {
 
             int accountId = ctx.accountId();
             int side = ctx.side();
+            // T-0289: the order's notional in currency × 10,000 on the instrument's basis
+            // ([Notional]); Notional.TOO_LARGE exceeds every limit, and NO_REFERENCE is a market
+            // order with nothing to count it at, refused while a notional limit applies.
+            long orderNotional = limitResolver != null ? orderNotional(ctx, instCfg, instrumentId, price, qty) : 0L;
 
             // Step 23: Notional value cap (N-1)
             if (limitResolver != null) {
                 long maxOrderNotional = limitResolver.resolve(
                         LimitType.MAX_ORDER_NOTIONAL, accountId, 0, firmId, instrumentId);
                 if (maxOrderNotional > 0) {
-                    long orderNotional = price * qty;
+                    if (orderNotional == NO_REFERENCE) {
+                        return MARKET_ORDER_NO_REFERENCE_PRICE;
+                    }
                     if (orderNotional > maxOrderNotional) {
                         return ORDER_NOTIONAL_EXCEEDED;
                     }
@@ -783,7 +828,9 @@ public final class PreTradeValidator implements VenueClockAware {
                 long maxExposure = limitResolver.resolve(
                         LimitType.MAX_OPEN_EXPOSURE, accountId, 0, firmId, instrumentId);
                 if (maxExposure > 0) {
-                    long orderNotional = price * qty;
+                    if (orderNotional == NO_REFERENCE) {
+                        return MARKET_ORDER_NO_REFERENCE_PRICE;
+                    }
                     long prior = openOrderTracker.notionalOf(ctx.orderId());
                     // T-0221: a cancel/replace changes the total by the difference from what
                     // is tracked for the order; it is not a second order.
@@ -804,7 +851,10 @@ public final class PreTradeValidator implements VenueClockAware {
                 long maxFirmExposure = limitResolver.resolve(
                         LimitType.MAX_FIRM_OPEN_EXPOSURE, accountId, 0, firmId, instrumentId);
                 if (maxFirmExposure > 0) {
-                    long orderNotional = price * qty;
+                    if (orderNotional == NO_REFERENCE) {
+                        undoExposure(ctx.orderId(), firmId);
+                        return MARKET_ORDER_NO_REFERENCE_PRICE;
+                    }
                     long prior = firmOpenOrderTracker.notionalOf(ctx.orderId());
                     if (!firmOpenOrderTracker.tryReplaceOrder(firmId, ctx.orderId(), orderNotional)) {
                         // Put the per-session tracker back as step 24 found it.
@@ -842,9 +892,12 @@ public final class PreTradeValidator implements VenueClockAware {
                 long maxDailyNotional = limitResolver.resolve(
                         LimitType.MAX_DAILY_NOTIONAL, accountId, 0, firmId, instrumentId);
                 if (maxDailyQty > 0 || maxDailyNotional > 0) {
-                    long orderNotional = price * qty;
+                    if (maxDailyNotional > 0 && orderNotional == NO_REFERENCE) {
+                        undoExposure(ctx.orderId(), firmId);
+                        return MARKET_ORDER_NO_REFERENCE_PRICE;
+                    }
                     if (!dailyVolumeStore.checkLimits(accountId, instrumentId,
-                            qty, orderNotional, maxDailyQty, maxDailyNotional)) {
+                            qty, Math.max(0L, orderNotional), maxDailyQty, maxDailyNotional)) {
                         undoExposure(ctx.orderId(), firmId);
                         return DAILY_VOLUME_EXCEEDED;
                     }
@@ -937,6 +990,69 @@ public final class PreTradeValidator implements VenueClockAware {
 
         // all checks passed
         return null;
+    }
+
+    /// T-0289: the order's notional for the limits, in currency × 10,000 on the instrument's
+    /// basis ([Notional]). A priced order counts at its price; a stop order without one at its
+    /// stop price; a market order at its reference price ([#marketReferencePrice]), and with none,
+    /// as [MarketOrderNoReference] says.
+    ///
+    /// @return the notional, [Notional#TOO_LARGE], or [#NO_REFERENCE] for a market order refused for
+    ///         having no reference price
+    private long orderNotional(final OrderContext ctx, final Instrument instCfg, final int instrumentId,
+            final long price, final long qty) {
+        long at = price != 0 ? price : ctx.stopPx();
+        if (at == 0) {
+            at = marketReferencePrice(instrumentId, ctx.side());
+            if (at == 0) {
+                switch (marketOrderNoReference) {
+                    case ALLOW -> {
+                        return 0L;
+                    }
+                    case MAX_PRICE -> {
+                        if (instCfg.maxPrice() <= 0) {
+                            return NO_REFERENCE;
+                        }
+                        at = instCfg.maxPrice();
+                    }
+                    default -> {
+                        return NO_REFERENCE;
+                    }
+                }
+            }
+        }
+        EffectiveConfigLookup bases = notionalBases;
+        NotionalBasis basis = bases != null ? bases.notionalBasis(instrumentId) : NotionalBasis.DEFAULT;
+        return basis.notional(qty, at);
+    }
+
+    /// T-0289: the price a market order's notional is counted at, the highest it can fill at.
+    ///
+    /// - A buy: the collar's upper bound when the collar is on (its reference, the last trade or
+    ///   the best ask, plus the width), otherwise the best ask, otherwise the last trade.
+    /// - A sell: the best bid, otherwise the last trade. A sell fills at bids, so the collar's
+    ///   lower bound would only lower the count.
+    ///
+    /// @param instrumentId the instrument
+    /// @param side         the domain side (0 buy, 1 sell)
+    /// @return the price, fixed-point × 10,000, or 0 when there is none
+    long marketReferencePrice(final int instrumentId, final int side) {
+        long last = Math.max(0L, lastTradePriceCache.getLastPrice(instrumentId));
+        if (side == Side.BUY.wireValue()) {
+            long ask = Math.max(0L, bestPriceCache.getBestAsk(instrumentId));
+            MarketOrderCollar collar = marketOrderCollar;
+            int width = collar.widthBps();
+            if (width > 0) {
+                long reference = collar.referenceIsLastTrade() && last > 0 ? last : ask;
+                if (reference > 0) {
+                    long band = reference > Long.MAX_VALUE / width ? Long.MAX_VALUE : reference * width / 10_000L;
+                    return Notional.add(reference, band);
+                }
+            }
+            return ask > 0 ? ask : last;
+        }
+        long bid = Math.max(0L, bestPriceCache.getBestBid(instrumentId));
+        return bid > 0 ? bid : last;
     }
 
     /// T-0288: checks a price on an RFQ `Quote (35=S)` or `QuoteResponse (35=AJ)` as an order's price

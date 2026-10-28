@@ -5,6 +5,8 @@ import java.util.concurrent.ConcurrentHashMap;
 
 import org.jspecify.annotations.Nullable;
 
+import com.soliscode.market.api.Notional;
+
 /// Rule N-2F: per-firm aggregate open exposure tracker.
 ///
 /// Holds, for each firm, the sum of the notional of its open orders across all of the firm's
@@ -59,10 +61,10 @@ public final class FirmOpenOrderTracker {
         synchronized (record) {
             OrderEntry current = byOrderId.get(orderId);
             long delta = newNotional - (current != null ? current.notional : 0L);
-            if (limit > 0 && delta > 0 && record.runningSum + delta > limit) {
+            if (limit > 0 && delta > 0 && Notional.add(record.runningSum, delta) > limit) {
                 return false;
             }
-            record.runningSum += delta;
+            record.runningSum = Notional.add(record.runningSum, delta);
             byOrderId.put(orderId, new OrderEntry(firmId, newNotional));
         }
         return true;
@@ -104,7 +106,7 @@ public final class FirmOpenOrderTracker {
         synchronized (record) {
             OrderEntry current = byOrderId.get(orderId);
             record.runningSum = Math.max(0L,
-                    record.runningSum + priorNotional - (current != null ? current.notional : 0L));
+                    Notional.add(record.runningSum, priorNotional) - (current != null ? current.notional : 0L));
             byOrderId.put(orderId, new OrderEntry(firmId, priorNotional));
         }
     }

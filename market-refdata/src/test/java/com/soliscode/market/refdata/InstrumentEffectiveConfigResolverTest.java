@@ -19,6 +19,8 @@ import com.soliscode.market.api.GroupUpdate;
 import com.soliscode.market.api.GroupableField;
 import com.soliscode.market.api.InstrumentEffectiveConfig;
 import com.soliscode.market.api.NewGroupRequest;
+import com.soliscode.market.api.NotionalBasis;
+import com.soliscode.market.api.PriceBasis;
 import com.soliscode.market.api.Principal;
 import com.soliscode.market.api.ResolutionTier;
 import com.soliscode.market.api.RfqWindowType;
@@ -114,6 +116,50 @@ class InstrumentEffectiveConfigResolverTest {
                 .isEqualTo(ResolutionTier.INSTRUMENT);
         assertThat(ec.sourceTier().get(GroupableField.RFQ_MIN_DEALERS))
                 .isEqualTo(ResolutionTier.INSTRUMENT);
+    }
+
+    @Test
+    void notionalBasis_isPerUnitTimesOne_whenNoTierSetsIt() {
+        overridesA.set(new InstrumentEffectiveConfigResolver.InstrumentOverrides(
+                "DEFAULT", null, null, null, null, null, null));
+        assertThat(resolver.notionalBasis(1)).isSameAs(NotionalBasis.DEFAULT);
+        assertThat(resolver.effective(1).sourceTier().get(GroupableField.PRICE_BASIS)).isEqualTo(ResolutionTier.VENUE);
+    }
+
+    @Test
+    void notionalBasis_comesFromTheGroup_andTheInstrumentWins() {
+        // T-0289: a Treasury group, percent of par; one instrument in it sets its own multiplier.
+        groupService.createGroup(new NewGroupRequest(
+                "UST", "Treasuries", null, null, null, null, null, null, null, null,
+                PriceBasis.PERCENT_OF_PAR, null), OPERATOR, "create");
+        overridesA.set(new InstrumentEffectiveConfigResolver.InstrumentOverrides(
+                "UST", null, null, null, null, null, null, null, null, null, 10L));
+
+        InstrumentEffectiveConfig ec = resolver.effective(1);
+        assertThat(ec.priceBasis()).isEqualTo(PriceBasis.PERCENT_OF_PAR);
+        assertThat(ec.contractMultiplier()).isEqualTo(10L);
+        assertThat(ec.sourceTier().get(GroupableField.PRICE_BASIS)).isEqualTo(ResolutionTier.GROUP);
+        assertThat(ec.sourceTier().get(GroupableField.CONTRACT_MULTIPLIER)).isEqualTo(ResolutionTier.INSTRUMENT);
+        assertThat(resolver.notionalBasis(1)).isEqualTo(new NotionalBasis(PriceBasis.PERCENT_OF_PAR, 10L));
+        assertThat(resolver.effectiveValue(1, GroupableField.CONTRACT_MULTIPLIER)).isEqualTo(10L);
+    }
+
+    @Test
+    void notionalBasis_followsARebuild() {
+        overridesA.set(new InstrumentEffectiveConfigResolver.InstrumentOverrides(
+                "DEFAULT", null, null, null, null, null, null));
+        assertThat(resolver.notionalBasis(1)).isSameAs(NotionalBasis.DEFAULT);
+        overridesA.set(new InstrumentEffectiveConfigResolver.InstrumentOverrides(
+                "DEFAULT", null, null, null, null, null, null, null, null, PriceBasis.PERCENT_OF_PAR, null));
+        resolver.rebuildForInstrument(1, ChangeSource.REST);
+        assertThat(resolver.notionalBasis(1).priceBasis()).isEqualTo(PriceBasis.PERCENT_OF_PAR);
+    }
+
+    @Test
+    void aGroupWithAMultiplierBelowOne_isRefused() {
+        Throwable refused = groupService.validateCreateGroup(new NewGroupRequest(
+                "BAD", "Bad", null, null, null, null, null, null, null, null, null, 0L), OPERATOR, "create");
+        assertThat(refused).hasMessageContaining("contract multiplier must be 1 or more");
     }
 
     @Test
