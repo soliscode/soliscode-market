@@ -58,7 +58,8 @@ public final class ArtioRfqResponsePoller implements Runnable {
 
     private final MpscArrayQueue<RfqEvent> outboundQueue;
     private final Map<Integer, Session> sessionIdToFixSession;
-    private final SessionRegistry sessionRegistry;
+    /// T-0301: each client's own ids, put on the messages it is sent.
+    private RfqIds rfqIds = new RfqIds(1);
     private volatile boolean running = true;
     private @Nullable Thread thread;
 
@@ -71,14 +72,21 @@ public final class ArtioRfqResponsePoller implements Runnable {
     ///
     /// @param outboundQueueArg the MPSC queue to drain
     /// @param sessionIdToFixSessionArg maps int sessionId to Artio Session
-    /// @param sessionRegistryArg participant metadata
+    /// @param sessionRegistryArg participant metadata (no longer read: T-0301 routes by the
+    ///     target's session or dealer id only)
     public ArtioRfqResponsePoller(
             final MpscArrayQueue<RfqEvent> outboundQueueArg,
             final Map<Integer, Session> sessionIdToFixSessionArg,
             final SessionRegistry sessionRegistryArg) {
         this.outboundQueue = outboundQueueArg;
         this.sessionIdToFixSession = sessionIdToFixSessionArg;
-        this.sessionRegistry = sessionRegistryArg;
+    }
+
+    /// T-0301: sets the RFQ id store shared with the translator.
+    ///
+    /// @param rfqIdsArg the store
+    public void setRfqIds(final RfqIds rfqIdsArg) {
+        this.rfqIds = rfqIdsArg;
     }
 
     /// Starts the background poller thread.
@@ -136,9 +144,6 @@ public final class ArtioRfqResponsePoller implements Runnable {
         while (it.hasNext()) {
             PendingEvent p = it.next();
             Session fixSession = sessionIdToFixSession.get(p.targetId);
-            if (fixSession == null) {
-                fixSession = resolveByFirmId(p.targetId);
-            }
             if (fixSession != null) {
                 it.remove();
                 try {
@@ -182,9 +187,6 @@ public final class ArtioRfqResponsePoller implements Runnable {
         int targetId = event.targetSessionId();
         Session fixSession = sessionIdToFixSession.get(targetId);
         if (fixSession == null) {
-            fixSession = resolveByFirmId(targetId);
-        }
-        if (fixSession == null) {
             // T-0129 slice 4c2h — dealer session may not be registered
             // yet (race between RFQ broadcast and Artio's
             // onSessionAcquired completing). Stash for retry.
@@ -207,17 +209,28 @@ public final class ArtioRfqResponsePoller implements Runnable {
         }
     }
 
-    /// Scans active sessions to find one whose firmId matches the target.
-    /// Used when the DealerRouter stores firmIds (assigned at startup)
-    /// rather than integer sessionIds (assigned at logon).
-    private @Nullable Session resolveByFirmId(final int firmId) {
-        for (Map.Entry<Integer, Session> entry : sessionIdToFixSession.entrySet()) {
-            SessionRegistry.SessionInfo info = sessionRegistry.getBySessionId(entry.getKey());
-            if (info != null && info.firmId() == firmId) {
-                return entry.getValue();
-            }
+    /// T-0301: the QuoteReqID the target knows the RFQ by: the requester's own, or for a dealer
+    /// the venue's RFQ id (`R` and digits).
+    String quoteReqIdFor(final RfqEvent event) {
+        RfqIds.Rfq rfq = rfqIds.rfq(event.rfqId());
+        if (rfq != null && rfq.requesterSessionId() == event.targetSessionId()) {
+            return rfq.quoteReqId();
         }
-        return null;
+        return RfqIds.venueRfqId(event.rfqId());
+    }
+
+    /// T-0301: the QuoteID the target knows the quote by: for the requester the venue's QuoteID
+    /// (`Q` and digits), for the dealer its own; `null` when the event names no quote.
+    @Nullable String quoteIdFor(final RfqEvent event) {
+        if (event.quoteId() <= 0) {
+            return null;
+        }
+        RfqIds.Rfq rfq = rfqIds.rfq(event.rfqId());
+        if (rfq != null && rfq.requesterSessionId() == event.targetSessionId()) {
+            return RfqIds.venueQuoteId(event.quoteId());
+        }
+        RfqIds.Quote quote = rfqIds.quote(event.quoteId());
+        return quote != null ? quote.dealerQuoteId() : RfqIds.venueQuoteId(event.quoteId());
     }
 
     private void dispatch(final RfqEvent event, final Session fixSession) {
@@ -255,7 +268,7 @@ public final class ArtioRfqResponsePoller implements Runnable {
     /// QuoteStatus=10 (Pending).
     QuoteStatusReportEncoder buildQuoteRequestBroadcast(final RfqEvent event) {
         QuoteStatusReportEncoder enc = new QuoteStatusReportEncoder();
-        enc.quoteReqID(Long.toString(event.rfqId()));
+        enc.quoteReqID(quoteReqIdFor(event));
         enc.quoteStatus(QUOTE_STATUS_PENDING);
         return enc;
     }
@@ -264,9 +277,10 @@ public final class ArtioRfqResponsePoller implements Runnable {
     /// status code.
     QuoteStatusReportEncoder buildQuoteStatusUpdate(final RfqEvent event) {
         QuoteStatusReportEncoder enc = new QuoteStatusReportEncoder();
-        enc.quoteReqID(Long.toString(event.rfqId()));
-        if (event.quoteId() > 0) {
-            enc.quoteID(Long.toString(event.quoteId()));
+        enc.quoteReqID(quoteReqIdFor(event));
+        String quoteId = quoteIdFor(event);
+        if (quoteId != null) {
+            enc.quoteID(quoteId);
         }
         enc.quoteStatus(event.status());
         return enc;
@@ -276,9 +290,10 @@ public final class ArtioRfqResponsePoller implements Runnable {
     /// (Accepted).
     QuoteStatusReportEncoder buildQuotePresented(final RfqEvent event) {
         QuoteStatusReportEncoder enc = new QuoteStatusReportEncoder();
-        enc.quoteReqID(Long.toString(event.rfqId()));
-        if (event.quoteId() > 0) {
-            enc.quoteID(Long.toString(event.quoteId()));
+        enc.quoteReqID(quoteReqIdFor(event));
+        String quoteId = quoteIdFor(event);
+        if (quoteId != null) {
+            enc.quoteID(quoteId);
         }
         enc.quoteStatus(QUOTE_STATUS_ACCEPTED);
         return enc;
@@ -307,7 +322,7 @@ public final class ArtioRfqResponsePoller implements Runnable {
     /// terminal events emit `QuoteStatus=7` (Expired).
     QuoteStatusReportEncoder buildRfqTerminal(final RfqEvent event) {
         QuoteStatusReportEncoder enc = new QuoteStatusReportEncoder();
-        enc.quoteReqID(Long.toString(event.rfqId()));
+        enc.quoteReqID(quoteReqIdFor(event));
         if (event.status() == 3) {
             enc.quoteStatus(QUOTE_STATUS_CANCELED);
             enc.text("Done Away");
@@ -321,9 +336,10 @@ public final class ArtioRfqResponsePoller implements Runnable {
     /// (Expired).
     QuoteStatusReportEncoder buildQuoteExpired(final RfqEvent event) {
         QuoteStatusReportEncoder enc = new QuoteStatusReportEncoder();
-        enc.quoteReqID(Long.toString(event.rfqId()));
-        if (event.quoteId() > 0) {
-            enc.quoteID(Long.toString(event.quoteId()));
+        enc.quoteReqID(quoteReqIdFor(event));
+        String quoteId = quoteIdFor(event);
+        if (quoteId != null) {
+            enc.quoteID(quoteId);
         }
         enc.quoteStatus(QUOTE_STATUS_EXPIRED);
         return enc;

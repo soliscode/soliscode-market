@@ -4,7 +4,6 @@ import org.jspecify.annotations.Nullable;
 
 import com.soliscode.market.api.RfqCommand;
 import com.soliscode.market.api.RfqSessionState;
-import com.soliscode.market.api.RfqStage;
 
 /// Per-RFQ state machine managing the lifecycle of a single RFQ session.
 ///
@@ -31,6 +30,9 @@ public class RfqProcessor {
 
     private final QuoteCollector quoteCollector;
     private final QuoteTypeEnforcer quoteTypeEnforcer;
+    /// T-0301: the dealers invited to this RFQ; only they may quote on it.
+    private final int[] invitedDealers;
+    private int invitedCount;
 
     /// Creates a processor with the given dealer capacity and quote type enforcer.
     ///
@@ -39,6 +41,7 @@ public class RfqProcessor {
     public RfqProcessor(final int maxDealers, final QuoteTypeEnforcer quoteTypeEnforcerArg) {
         this.quoteCollector = new QuoteCollector(maxDealers);
         this.quoteTypeEnforcer = quoteTypeEnforcerArg;
+        this.invitedDealers = new int[maxDealers];
         this.state = null; // uninitialized until open()
     }
 
@@ -60,10 +63,50 @@ public class RfqProcessor {
         this.windowCloseTimeEpochMs = windowManager.openWindow(rfqId, instrumentId, 0);
 
         int[] dealers = dealerRouter.resolveEligibleDealers(instrumentId);
+        invitedCount = 0;
         for (int dealerSessionId : dealers) {
+            if (dealerSessionId == requesterSessionId || invitedCount == invitedDealers.length) {
+                continue;
+            }
+            invitedDealers[invitedCount++] = dealerSessionId;
             publisher.publishQuoteRequestBroadcast(
                 dealerSessionId, rfqId, instrumentId, side, requestedQuantity);
         }
+    }
+
+    /// T-0301: whether the dealer was invited to quote on this RFQ.
+    ///
+    /// @param dealerSessionId the id the engine knows the dealer by
+    /// @return `true` if invited
+    public boolean isInvited(final int dealerSessionId) {
+        for (int i = 0; i < invitedCount; i++) {
+            if (invitedDealers[i] == dealerSessionId) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// T-0301: whether the session opened this RFQ.
+    ///
+    /// @param sessionId a session id
+    /// @return `true` for the RFQ's requester
+    public boolean isRequester(final int sessionId) {
+        return sessionId == requesterSessionId;
+    }
+
+    /// T-0301: the requester's session.
+    ///
+    /// @return the requester's session id
+    public int requesterSessionId() {
+        return requesterSessionId;
+    }
+
+    /// T-0301: the RFQ's instrument.
+    ///
+    /// @return the instrument id
+    public int instrumentId() {
+        return instrumentId;
     }
 
     /// Processes an incoming Quote from a dealer.
@@ -76,6 +119,11 @@ public class RfqProcessor {
     public void onQuote(final RfqCommand command, final QuoteWindowManager windowManager,
                         final RfqEventPublisher publisher,
                         final boolean allowDealerQuoteUpdate, final int quantityMatchingPolicy) {
+        if (!isInvited(command.sessionId())) {
+            publisher.publishQuoteStatusUpdate(command.sessionId(), rfqId,
+                command.quoteId(), 5 /* Rejected */, "Not invited to quote on this RFQ");
+            return;
+        }
         if (state != RfqSessionState.OPEN && state != RfqSessionState.NEGOTIATING) {
             publisher.publishQuoteReject(command.sessionId(), rfqId,
                 "RFQ not accepting quotes");
@@ -143,12 +191,10 @@ public class RfqProcessor {
     ///
     /// @param quoteId the quote to execute against
     /// @param publisher outbound event publisher
-    /// @param filter anonymization filter for dealer identity
     /// @param reporter trade fill reporter
     /// @param doneAwayNotification whether to notify losing dealers
     public void onHitLift(final long quoteId, final RfqEventPublisher publisher,
-                          final AnonymizationFilter filter, final RfqTradeReporter reporter,
-                          final boolean doneAwayNotification) {
+                          final RfqTradeReporter reporter, final boolean doneAwayNotification) {
         if (state != RfqSessionState.QUOTES_PRESENTED
                 && state != RfqSessionState.NEGOTIATING) {
             publisher.publishQuoteReject(requesterSessionId, rfqId,
@@ -177,9 +223,9 @@ public class RfqProcessor {
 
         publisher.publishTradeExecuted(requesterSessionId, rfqId, instrumentId,
             side, execPrice, execQty);
-        int realDealerId = filter.revealIfAllowed(quote.quoteId(),
-            quote.dealerSessionId(), RfqStage.TRADE_EXECUTION);
-        publisher.publishTradeExecuted(realDealerId, rfqId, instrumentId,
+        // T-0301: each fill goes to its owner's session whatever the anonymization strategy;
+        // anonymization only decides which identities the other side is shown.
+        publisher.publishTradeExecuted(quote.dealerSessionId(), rfqId, instrumentId,
             oppositeSide(side), execPrice, execQty);
 
         reporter.reportTrade(instrumentId, execPrice, execQty);
@@ -314,6 +360,43 @@ public class RfqProcessor {
         notifyAllDealersExpired(publisher);
     }
 
+    /// T-0301: a dealer's QuoteCancel. Withdraws the dealer's quote named (`quoteId`), or its live
+    /// quote on this RFQ (`quoteId` 0). The dealer is told (QuoteStatus 1, Canceled for Symbol, or
+    /// 4, Canceled All; 9, Quote Not Found, when it has no such quote), and the requester is told
+    /// the quote was removed (QuoteStatus 6).
+    ///
+    /// @param dealerSessionId the id the engine knows the dealer by
+    /// @param quoteId the quote, or 0 for the dealer's live quote
+    /// @param publisher outbound event publisher
+    /// @param acknowledgeMissing whether to report "not found" when the dealer has no live quote
+    public void onDealerCancel(final int dealerSessionId, final long quoteId, final RfqEventPublisher publisher,
+                               final boolean acknowledgeMissing) {
+        QuoteEntry quote = quoteId != 0 ? quoteCollector.getByQuoteId(quoteId)
+                : quoteCollector.liveQuoteOf(dealerSessionId);
+        if (quote == null || quote.dealerSessionId() != dealerSessionId || !quote.isActive()) {
+            if (acknowledgeMissing) {
+                publisher.publishQuoteStatusUpdate(dealerSessionId, rfqId, quoteId,
+                    9 /* Quote Not Found */, "No live quote of this session");
+            }
+            return;
+        }
+        long withdrawn = quote.quoteId();
+        quoteCollector.withdrawByDealer(dealerSessionId);
+        publisher.publishQuoteStatusUpdate(dealerSessionId, rfqId, withdrawn,
+            quoteId != 0 ? 1 /* Canceled for Symbol */ : 4 /* Canceled All */, null);
+        publisher.publishQuoteStatusUpdate(requesterSessionId, rfqId, withdrawn,
+            6 /* Removed from Market */, "Quote withdrawn by the dealer");
+        if (state == RfqSessionState.NEGOTIATING && dealerSessionId == counterTargetDealerSessionId) {
+            counterTargetDealerSessionId = 0;
+            counterTargetQuoteId = 0;
+            this.state = RfqSessionState.QUOTES_PRESENTED;
+        }
+        if (state == RfqSessionState.QUOTES_PRESENTED && quoteCollector.tradeableQuoteCount() == 0) {
+            this.state = RfqSessionState.EXPIRED;
+            publisher.publishRfqExpired(requesterSessionId, rfqId, "No tradeable quotes remaining");
+        }
+    }
+
     /// Handles dealer disconnect (rfq-cancel-on-disconnect=true).
     ///
     /// @param dealerSessionId the disconnected dealer's session ID
@@ -407,6 +490,7 @@ public class RfqProcessor {
         this.state = null;
         this.counterTargetDealerSessionId = 0;
         this.counterTargetQuoteId = 0;
+        this.invitedCount = 0;
         this.quoteCollector.reset();
     }
 

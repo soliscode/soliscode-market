@@ -79,15 +79,28 @@ Each `SenderCompID` is assigned a role in `ParticipantRegistry`:
 
 Per-instrument dealer lists restrict which `DEALER` participants may respond to RFQs for that instrument. If no per-instrument list is configured, all `DEALER` participants are eligible.
 
+**As implemented (T-0301).** The role is a property of each order-entry session: `rfq-role` (`REQUESTER`, `DEALER` or `BOTH`, the default) on `market.firms[*].sessions[*]` and `market.sessions.list[*]`, the `rfq_role` column of `market_sessions` (migration V11), and `rfqRole` on the admin API's session endpoints (`POST /admin/firms/{firmId}/sessions`, `PATCH /admin/sessions/{senderCompId}/{targetCompId}`). A message the role does not allow is refused with `BusinessMessageReject` (35=j), `BusinessRejectReason=6` (Not Authorized), naming the role:
+- a `DEALER` session may not send QuoteRequest or QuoteResponse;
+- a `REQUESTER` session may not send Quote or QuoteCancel.
+
+Who may act on a given RFQ is checked as well:
+- Only the dealers invited to an RFQ may quote on it; a quote from another session is refused with QuoteStatusReport `QuoteStatus=5`, `Text="Not invited to quote on this RFQ"`. The requester is never invited to its own RFQ, even when its role is `BOTH`.
+- Only the RFQ's requester may hit, counter or pass. A session names RFQs by its own QuoteReqIDs, so a QuoteResponse naming another session's RFQ is refused as unknown (`BusinessRejectReason=1`).
+- A dealer's QuoteCancel withdraws only its own quotes. A requester's QuoteCancel on its RFQ is refused (`BusinessRejectReason=6`): it ends the RFQ with QuoteResponse `QuoteRespType=6` (Pass) (ADR 047).
+
 ### Rule RF-D-1 — Duplicate QuoteRequest Rejection
 
 A `QuoteRequest` (35=R) whose `QuoteReqID` (tag 131) matches an active (non-terminal) RFQ already registered in `RfqRegistry` is rejected with `QuoteRequestReject` (35=AG), `QuoteReqRejReason=99 (Other)`, `Text="Duplicate QuoteReqID — an active RFQ with this ID already exists"`. The existing RFQ is unaffected.
 
 A `QuoteReqID` may be reused once the previous RFQ with that ID has reached a terminal state (`EXECUTED`, `EXPIRED`, or `CANCELLED`).
 
+**As implemented (T-0301, ADR 047).** QuoteReqIDs are per session: two sessions may use the same one. A session may not use one again while the venue remembers it, the RFQ open or ended: the venue remembers the last 100,000 RFQs, with their quotes and ids, and forgets the oldest first. The refusal is an ExecutionReport reject, `Text="Duplicate QuoteReqID: …"`, until RQ-2 (#302) moves RFQ refusals to `QuoteRequestReject` (35=AG). The same holds for a dealer's QuoteIDs and a requester's QuoteRespIDs, which share one id space per session with its ClOrdIDs: an id the session has used as any of the three is refused as another.
+
 ### Rule RF-D-2 — Concurrent RFQ Limit Per Requester+Instrument
 
 A `QuoteRequest` from requester session X targeting instrument Y is rejected if session X already has an active (non-terminal) RFQ for instrument Y, subject to `market.rfq.max-concurrent-rfqs-per-requester-instrument` (default: 1). Rejection uses `QuoteRequestReject` (35=AG), `QuoteReqRejReason=99`, `Text="Concurrent RFQ limit exceeded for this requester+instrument combination"`. Setting the limit to 0 disables the check.
+
+**As implemented (T-0301).** The limit is read and enforced by the RFQ engine. Until RQ-2 (#302) the refusal reaches the requester as the engine's RFQ reject (a QuoteStatusReport), not yet as 35=AG.
 
 ### Rule RF-7 — Zero Eligible Dealers Rejection
 

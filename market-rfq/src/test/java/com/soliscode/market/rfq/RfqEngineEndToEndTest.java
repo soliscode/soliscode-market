@@ -220,7 +220,7 @@ class RfqEngineEndToEndTest {
     /// ---------------------------------------------------------------------
 
     @Test
-    void should_cancelRfq_whenRequesterSendsQuoteCancelWhileOpen() {
+    void should_notCancelTheRfq_whenTheRequesterSendsQuoteCancel() {
         long rfqId = 1234L;
         engine.onCommand(TestRfqCommand.quoteRequest(
                 rfqId, REQUESTER_SESSION, INSTRUMENT, /* BUY */ 0, 100L));
@@ -228,8 +228,11 @@ class RfqEngineEndToEndTest {
         publisher.events().clear();
         engine.onCommand(TestRfqCommand.requesterCancel(rfqId, REQUESTER_SESSION));
 
-        // The processor is back in the pool — RFQ has reached a terminal state.
-        assertThat(pool.available()).isEqualTo(4);
+        // T-0301 (ADR 047): a QuoteCancel withdraws its sender's own quotes; the requester has none,
+        // and ends its RFQ with QuoteResponse Pass instead. The RFQ is still open.
+        assertThat(pool.available()).isEqualTo(3);
+        assertThat(publisher.eventsByMethod("QuoteStatusUpdate"))
+                .singleElement().satisfies(e -> assertThat(e.status()).as("Quote Not Found").isEqualTo(9));
     }
 
     /// ---------------------------------------------------------------------
@@ -270,10 +273,12 @@ class RfqEngineEndToEndTest {
     /// ---------------------------------------------------------------------
 
     @Test
-    void should_ignoreQuoteCancel_whenRfqNotFound() {
+    void should_reportQuoteNotFound_whenAQuoteCancelNamesNoRfq() {
         engine.onCommand(TestRfqCommand.requesterCancel(777L, REQUESTER_SESSION));
 
-        assertThat(publisher.events()).isEmpty();
+        // T-0301: the sender is told (QuoteStatus 9), not left guessing.
+        assertThat(publisher.eventsByMethod("QuoteStatusUpdate"))
+                .singleElement().satisfies(e -> assertThat(e.status()).isEqualTo(9));
     }
 
     /// ---------------------------------------------------------------------

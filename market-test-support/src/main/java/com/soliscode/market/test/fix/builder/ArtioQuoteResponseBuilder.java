@@ -1,5 +1,7 @@
 package com.soliscode.market.test.fix.builder;
 
+import java.util.UUID;
+
 import com.soliscode.market.session.artiogen.builder.QuoteResponseEncoder;
 
 /// Artio-native fluent builder for FIX 4.4 `QuoteResponse (35=AJ)` —
@@ -16,11 +18,9 @@ import com.soliscode.market.session.artiogen.builder.QuoteResponseEncoder;
 /// T-0131 / T-0136 — RFQ test-harness Artio migration.
 public final class ArtioQuoteResponseBuilder {
 
-    /// FIX 4.4 spec requires QuoteRespID(693); the venue ignores it but
-    /// the strict encoder refuses to emit without it. Stamp a constant
-    /// placeholder.
-    private static final String DUMMY_QUOTE_RESP_ID = "0";
-
+    /// T-0301: a QuoteRespID (693) is the requester's own id and may not be reused by its session
+    /// (one id space with its ClOrdIDs and QuoteIDs), so each builder has its own unless one is set.
+    private String quoteRespId = "QR-RESP-" + UUID.randomUUID();
     private String quoteReqId = "";
     private String quoteId = "";
     private int quoteRespType = Integer.MIN_VALUE;
@@ -31,6 +31,14 @@ public final class ArtioQuoteResponseBuilder {
     /// @return a new builder
     public static ArtioQuoteResponseBuilder create() {
         return new ArtioQuoteResponseBuilder();
+    }
+
+    /// `QuoteRespID (693)` — the requester's id for this response.
+    /// @param value the QuoteRespID
+    /// @return this builder
+    public ArtioQuoteResponseBuilder quoteRespId(final String value) {
+        this.quoteRespId = value;
+        return this;
     }
 
     /// `QuoteReqID (131)` — the RFQ session being responded to.
@@ -61,7 +69,7 @@ public final class ArtioQuoteResponseBuilder {
     /// @return the populated encoder
     public QuoteResponseEncoder build() {
         QuoteResponseEncoder encoder = new QuoteResponseEncoder();
-        encoder.quoteRespID(DUMMY_QUOTE_RESP_ID);
+        encoder.quoteRespID(quoteRespId);
         encoder.quoteReqID(quoteReqId);
         encoder.quoteID(quoteId);
         if (quoteRespType != Integer.MIN_VALUE) {

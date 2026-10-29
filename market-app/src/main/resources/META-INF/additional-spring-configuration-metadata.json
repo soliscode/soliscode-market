@@ -734,7 +734,7 @@
     },
     {
       "name": "market.firms",
-      "description": "firm definitions. Unset: no firms or firm sessions are set up at start-up."
+      "description": "firm definitions. Unset: no firms or firm sessions are set up at start-up. Each firm session may set rfq-role (T-0301, Feature 011 Rule RF-PR): REQUESTER (may request quotes, not quote), DEALER (may quote, not request) or BOTH, the default."
     },
     {
       "name": "market.instrument-groups.groups",
@@ -997,6 +997,12 @@
       "description": "max concurrent RFQ sessions; 0 or less means the default, 1024."
     },
     {
+      "name": "market.rfq.max-concurrent-rfqs-per-requester-instrument",
+      "type": "java.lang.Integer",
+      "defaultValue": 1,
+      "description": "T-0301 (Feature 011 Rule RF-D-2): the most live RFQs one requester session may have open on one instrument; a QuoteRequest beyond it is refused. 0 means no limit."
+    },
+    {
       "name": "market.rfq.max-dealers",
       "defaultValue": 64
     },
@@ -1094,7 +1100,7 @@
     },
     {
       "name": "market.sessions.list",
-      "description": "infrastructure session list. Unset: no infrastructure sessions are set up."
+      "description": "infrastructure session list. Unset: no infrastructure sessions are set up. Each session may set rfq-role (T-0301, Feature 011 Rule RF-PR): REQUESTER, DEALER or BOTH, the default."
     },
     {
       "name": "market.sessions.max-auth-failures",

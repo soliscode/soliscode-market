@@ -51,6 +51,11 @@ class PerInstrumentRfqWindowSystemTest extends TopologyASystemTest {
     private static final Principal ADMIN =
             new Principal("rest-admin", Set.of("VENUE_OPERATOR"), "test:per-instrument");
 
+    /// T-0301: a dealer may not reuse a QuoteID (one id space per session), so each test instance,
+    /// and each rerun, quotes with ids of its own.
+    private final String q8301 = "8301-" + UUID.randomUUID().toString().substring(0, 8);
+    private final String q8302 = "8302-" + UUID.randomUUID().toString().substring(0, 8);
+
     /// Group tier = TIMER 30s (would not close early); instrument tier =
     /// MIN_DEALER=2 / 10s (must win).
     @BeforeEach
@@ -117,7 +122,7 @@ class PerInstrumentRfqWindowSystemTest extends TopologyASystemTest {
         // Dealer 1 quotes TRADEABLE
         dealer1.send(ArtioQuoteBuilder.create()
                 .quoteReqId(broadcast1.getString(FixTags.QUOTE_REQ_ID))
-                .quoteId("8301").symbol(SYMBOL)
+                .quoteId(q8301).symbol(SYMBOL)
                 .bidPx("10").offerPx("15").orderQty(100)
                 .quoteType(1)
                 .build());
@@ -129,7 +134,7 @@ class PerInstrumentRfqWindowSystemTest extends TopologyASystemTest {
         dealer2.clearCaptured();
         dealer2.send(ArtioQuoteBuilder.create()
                 .quoteReqId(broadcast2.getString(FixTags.QUOTE_REQ_ID))
-                .quoteId("8302").symbol(SYMBOL)
+                .quoteId(q8302).symbol(SYMBOL)
                 .bidPx("11").offerPx("13").orderQty(100)
                 .quoteType(1)
                 .build());
@@ -137,7 +142,7 @@ class PerInstrumentRfqWindowSystemTest extends TopologyASystemTest {
 
         // Requester HIT_LIFT on dealer 2's better quote (ask 13)
         artioOrderEntryClient.send(ArtioQuoteResponseBuilder.create()
-                .quoteReqId(quoteReqId).quoteId("8302").quoteRespType(1)
+                .quoteReqId(quoteReqId).quoteId(q8302).quoteRespType(1)
                 .build());
 
         FixView fill = artioOrderEntryClient.awaitMessage("8", LONG_TIMEOUT);

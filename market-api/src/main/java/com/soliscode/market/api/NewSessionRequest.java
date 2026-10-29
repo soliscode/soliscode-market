@@ -12,14 +12,32 @@ import java.util.Set;
 /// @param sessionType         FIX session classification
 /// @param allowedInstrumentIds set of instrument IDs; null / empty = all allowed
 /// @param cancelOnDisconnect  cancel-on-disconnect flag
+/// @param rfqRole             what the session may do in RFQ (T-0301); `null` = `BOTH`
 public record NewSessionRequest(
         String targetCompId,
         String senderCompId,
         int firmId,
         SessionType sessionType,
         Set<Integer> allowedInstrumentIds,
-        boolean cancelOnDisconnect
+        boolean cancelOnDisconnect,
+        RfqRole rfqRole
 ) {
+
+    /// A request as before T-0301, with the RFQ role `BOTH`.
+    ///
+    /// @param targetCompIdArg the client CompID
+    /// @param senderCompIdArg the acceptor CompID
+    /// @param firmIdArg the owning firm
+    /// @param sessionTypeArg the session's classification
+    /// @param allowedInstrumentIdsArg the instruments it may trade; empty = all
+    /// @param cancelOnDisconnectArg whether its orders are cancelled on disconnect
+    public NewSessionRequest(final String targetCompIdArg, final String senderCompIdArg, final int firmIdArg,
+            final SessionType sessionTypeArg, final Set<Integer> allowedInstrumentIdsArg,
+            final boolean cancelOnDisconnectArg) {
+        this(targetCompIdArg, senderCompIdArg, firmIdArg, sessionTypeArg, allowedInstrumentIdsArg,
+                cancelOnDisconnectArg,
+                RfqRole.BOTH);
+    }
 
     /// Compact constructor validating required fields.
     public NewSessionRequest {
@@ -37,5 +55,8 @@ public record NewSessionRequest(
         Objects.requireNonNull(sessionType, "sessionType");
         allowedInstrumentIds = allowedInstrumentIds != null
                 ? Set.copyOf(allowedInstrumentIds) : Set.of();
+        if (rfqRole == null) {
+            rfqRole = RfqRole.BOTH;
+        }
     }
 }

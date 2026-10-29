@@ -44,6 +44,11 @@ class RfqQuoteTypeSystemTest extends TopologyASystemTest {
     private static final Principal ADMIN =
             new Principal("rest-admin", Set.of("VENUE_OPERATOR"), "test:quote-type");
 
+    /// T-0301: a dealer may not reuse a QuoteID (one id space per session), so each test instance,
+    /// and each rerun, quotes with ids of its own.
+    private final String q7411 = "7411-" + UUID.randomUUID().toString().substring(0, 8);
+    private final String q7412 = "7412-" + UUID.randomUUID().toString().substring(0, 8);
+
     @BeforeEach
     void longerWindow(final @Autowired InstrumentGroupService groupService) throws Exception {
         groupService.updateGroup(GROUP, new GroupUpdate(
@@ -86,15 +91,15 @@ class RfqQuoteTypeSystemTest extends TopologyASystemTest {
 
         indicativeDealer.send(ArtioQuoteBuilder.create()
                 .quoteReqId(broadcast1.getString(FixTags.QUOTE_REQ_ID))
-                .quoteId("7411").symbol("MSFT").bidPx("10").offerPx("11").orderQty(100)
+                .quoteId(q7411).symbol("MSFT").bidPx("10").offerPx("11").orderQty(100)
                 .quoteType(0)
                 .build());
         defaultDealer.send(ArtioQuoteBuilder.create()
                 .quoteReqId(broadcast2.getString(FixTags.QUOTE_REQ_ID))
-                .quoteId("7412").symbol("MSFT").bidPx("10").offerPx("15").orderQty(100)
+                .quoteId(q7412).symbol("MSFT").bidPx("10").offerPx("15").orderQty(100)
                 .build());
-        assertThat(accepted(indicativeDealer, "7411")).as("the indicative quote accepted").isTrue();
-        assertThat(accepted(defaultDealer, "7412")).as("the quote without QuoteType accepted").isTrue();
+        assertThat(accepted(indicativeDealer, q7411)).as("the indicative quote accepted").isTrue();
+        assertThat(accepted(defaultDealer, q7412)).as("the quote without QuoteType accepted").isTrue();
 
         // The window closes; with a tradeable quote among them, the quotes are presented.
         LockSupport.parkNanos(Math.max(0, sent + WINDOW.toNanos() + Duration.ofSeconds(1).toNanos()
@@ -102,13 +107,13 @@ class RfqQuoteTypeSystemTest extends TopologyASystemTest {
         artioOrderEntryClient.clearCaptured();
 
         artioOrderEntryClient.send(ArtioQuoteResponseBuilder.create()
-                .quoteReqId(quoteReqId).quoteId("7411").quoteRespType(1).build());
+                .quoteReqId(quoteReqId).quoteId(q7411).quoteRespType(1).build());
         LockSupport.parkNanos(Duration.ofSeconds(2).toNanos());
         assertThat(artioOrderEntryClient.capturedMessages().stream().filter(m -> "8".equals(m.msgType())))
                 .as("no fill against the indicative quote").isEmpty();
 
         artioOrderEntryClient.send(ArtioQuoteResponseBuilder.create()
-                .quoteReqId(quoteReqId).quoteId("7412").quoteRespType(1).build());
+                .quoteReqId(quoteReqId).quoteId(q7412).quoteRespType(1).build());
         assertThat(artioOrderEntryClient.awaitMessage("8", TIMEOUT))
                 .as("the fill against the quote without QuoteType (tradeable by default)").isNotNull();
     }

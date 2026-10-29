@@ -17,15 +17,26 @@ import org.jspecify.annotations.Nullable;
 ///                             pass an explicit empty set if you want to
 ///                             widen to all (vs. null = no change)
 /// @param cancelOnDisconnect   new COD flag, or null to leave unchanged
+/// @param rfqRole              new RFQ role (T-0301), or null to leave unchanged
 public record SessionUpdate(
         @Nullable Set<Integer> allowedInstrumentIds,
-        @Nullable Boolean cancelOnDisconnect
+        @Nullable Boolean cancelOnDisconnect,
+        @Nullable RfqRole rfqRole
 ) {
+
+    /// An update as before T-0301, leaving the RFQ role unchanged.
+    ///
+    /// @param allowedInstrumentIdsArg new allowed-instrument set, or null
+    /// @param cancelOnDisconnectArg new COD flag, or null
+    public SessionUpdate(final @Nullable Set<Integer> allowedInstrumentIdsArg,
+            final @Nullable Boolean cancelOnDisconnectArg) {
+        this(allowedInstrumentIdsArg, cancelOnDisconnectArg, null);
+    }
 
     /// Returns true if every field is null — i.e. the update is a no-op.
     ///
     /// @return `true` when no field is set and the update would change nothing
     public boolean isEmpty() {
-        return allowedInstrumentIds == null && cancelOnDisconnect == null;
+        return allowedInstrumentIds == null && cancelOnDisconnect == null && rfqRole == null;
     }
 }

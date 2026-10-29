@@ -131,6 +131,7 @@ public class SessionRegistryConfiguration {
                 firmId,
                 sessionType,
                 allowedInstruments,
-                session.cancelOnDisconnect()));
+                session.cancelOnDisconnect(),
+                session.rfqRoleOrDefault()));
     }
 }

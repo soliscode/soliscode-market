@@ -44,6 +44,8 @@ final class ArtioFixDecoders {
     static final int TAG_OFFER_SIZE       = 135;
     static final int TAG_QUOTE_TYPE       = 537;
     static final int TAG_QUOTE_RESP_TYPE  = 694;
+    static final int TAG_QUOTE_RESP_ID    = 693;
+    static final int TAG_QUOTE_CANCEL_TYPE = 298;
 
     static final int FIELD_BUFFER_SIZE = 64;
 
@@ -241,7 +243,9 @@ final class ArtioFixDecoders {
         final byte[] quoteReqIdBuf = new byte[FIELD_BUFFER_SIZE];
         int quoteReqIdLen;
         boolean quoteIdSet;
-        long quoteId;
+        /// T-0301: the QuoteID as sent; alphanumeric, as FIX allows.
+        final byte[] quoteIdBuf = new byte[FIELD_BUFFER_SIZE];
+        int quoteIdLen;
         boolean bidPxSet;
         long bidPx;
         boolean offerPxSet;
@@ -260,7 +264,7 @@ final class ArtioFixDecoders {
             resetInexact();
             quoteReqIdLen = 0;
             quoteIdSet = false;
-            quoteId = 0L;
+            quoteIdLen = 0;
             bidPxSet = false;
             bidPx = 0L;
             offerPxSet = false;
@@ -279,6 +283,10 @@ final class ArtioFixDecoders {
             return new String(quoteReqIdBuf, 0, quoteReqIdLen, StandardCharsets.US_ASCII);
         }
 
+        String quoteId() {
+            return new String(quoteIdBuf, 0, quoteIdLen, StandardCharsets.US_ASCII);
+        }
+
         @Override
         public MessageControl onField(final int tag, final AsciiBuffer buffer,
                                        final int offset, final int length) {
@@ -288,7 +296,8 @@ final class ArtioFixDecoders {
                     buffer.getBytes(quoteReqIdBuf, offset, quoteReqIdLen);
                 }
                 case TAG_QUOTE_ID -> {
-                    quoteId = Long.parseLong(buffer.getAscii(offset, length));
+                    quoteIdLen = Math.min(length, quoteIdBuf.length);
+                    buffer.getBytes(quoteIdBuf, offset, quoteIdLen);
                     quoteIdSet = true;
                 }
                 case TAG_BID_PX -> {
@@ -332,24 +341,44 @@ final class ArtioFixDecoders {
         final byte[] quoteReqIdBuf = new byte[FIELD_BUFFER_SIZE];
         int quoteReqIdLen;
         boolean quoteReqIdSet;
+        /// T-0301: the quote withdrawn and how (1 one quote, 4 all the dealer's quotes).
+        final byte[] quoteIdBuf = new byte[FIELD_BUFFER_SIZE];
+        int quoteIdLen;
+        int quoteCancelType;
 
         void reset() {
             resetInexact();
             quoteReqIdLen = 0;
             quoteReqIdSet = false;
+            quoteIdLen = 0;
+            quoteCancelType = 0;
         }
 
         String quoteReqId() {
             return new String(quoteReqIdBuf, 0, quoteReqIdLen, StandardCharsets.US_ASCII);
         }
 
+        String quoteId() {
+            return new String(quoteIdBuf, 0, quoteIdLen, StandardCharsets.US_ASCII);
+        }
+
         @Override
         public MessageControl onField(final int tag, final AsciiBuffer buffer,
                                        final int offset, final int length) {
-            if (tag == TAG_QUOTE_REQ_ID) {
-                quoteReqIdLen = Math.min(length, quoteReqIdBuf.length);
-                buffer.getBytes(quoteReqIdBuf, offset, quoteReqIdLen);
-                quoteReqIdSet = true;
+            switch (tag) {
+                case TAG_QUOTE_REQ_ID -> {
+                    quoteReqIdLen = Math.min(length, quoteReqIdBuf.length);
+                    buffer.getBytes(quoteReqIdBuf, offset, quoteReqIdLen);
+                    quoteReqIdSet = true;
+                }
+                case TAG_QUOTE_ID -> {
+                    quoteIdLen = Math.min(length, quoteIdBuf.length);
+                    buffer.getBytes(quoteIdBuf, offset, quoteIdLen);
+                }
+                case TAG_QUOTE_CANCEL_TYPE -> quoteCancelType = buffer.getInt(offset, offset + length);
+                default -> {
+                    // ignored
+                }
             }
             return MessageControl.CONTINUE;
         }
@@ -364,9 +393,14 @@ final class ArtioFixDecoders {
         final byte[] quoteReqIdBuf = new byte[FIELD_BUFFER_SIZE];
         int quoteReqIdLen;
         boolean quoteIdSet;
-        long quoteId;
+        /// T-0301: the QuoteID as sent; alphanumeric, as FIX allows.
+        final byte[] quoteIdBuf = new byte[FIELD_BUFFER_SIZE];
+        int quoteIdLen;
         boolean quoteRespTypeSet;
         int quoteRespType;
+        /// T-0301: the requester's QuoteRespID.
+        final byte[] quoteRespIdBuf = new byte[FIELD_BUFFER_SIZE];
+        int quoteRespIdLen;
         boolean bidPxSet;
         long bidPx;
         boolean offerPxSet;
@@ -379,9 +413,10 @@ final class ArtioFixDecoders {
             resetInexact();
             quoteReqIdLen = 0;
             quoteIdSet = false;
-            quoteId = 0L;
+            quoteIdLen = 0;
             quoteRespTypeSet = false;
             quoteRespType = 0;
+            quoteRespIdLen = 0;
             bidPxSet = false;
             bidPx = 0L;
             offerPxSet = false;
@@ -394,6 +429,14 @@ final class ArtioFixDecoders {
             return new String(quoteReqIdBuf, 0, quoteReqIdLen, StandardCharsets.US_ASCII);
         }
 
+        String quoteId() {
+            return new String(quoteIdBuf, 0, quoteIdLen, StandardCharsets.US_ASCII);
+        }
+
+        String quoteRespId() {
+            return new String(quoteRespIdBuf, 0, quoteRespIdLen, StandardCharsets.US_ASCII);
+        }
+
         @Override
         public MessageControl onField(final int tag, final AsciiBuffer buffer,
                                        final int offset, final int length) {
@@ -403,12 +446,17 @@ final class ArtioFixDecoders {
                     buffer.getBytes(quoteReqIdBuf, offset, quoteReqIdLen);
                 }
                 case TAG_QUOTE_ID -> {
-                    quoteId = Long.parseLong(buffer.getAscii(offset, length));
+                    quoteIdLen = Math.min(length, quoteIdBuf.length);
+                    buffer.getBytes(quoteIdBuf, offset, quoteIdLen);
                     quoteIdSet = true;
                 }
                 case TAG_QUOTE_RESP_TYPE -> {
                     quoteRespType = buffer.getInt(offset, offset + length);
                     quoteRespTypeSet = true;
+                }
+                case TAG_QUOTE_RESP_ID -> {
+                    quoteRespIdLen = Math.min(length, quoteRespIdBuf.length);
+                    buffer.getBytes(quoteRespIdBuf, offset, quoteRespIdLen);
                 }
                 case TAG_BID_PX -> {
                     bidPx = price("BidPx", buffer, offset, length);

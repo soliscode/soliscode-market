@@ -16,14 +16,15 @@ import com.soliscode.market.api.Quote;
 /// Thread safety: NOT thread-safe. Single-threaded access from RfqProcessor.
 public class QuoteCollector {
 
-    private final QuoteEntry[] entries;  // pre-allocated
+    private final QuoteEntry[] entries;  // pre-allocated, one slot per dealer that quoted or passed
     private int count;
     private int tradeableCount;
     private @Nullable String lastRejectReason;
 
-    // Parallel arrays for O(1) dealer lookup
+    // T-0301: per slot, the dealer and its flags. Dealers are found by a scan of at most
+    // `maxDealers` slots: the ids the engine knows dealers by are not small session numbers (a
+    // dealer id starts at 0x10000000), so they cannot index an array.
     private final int[] dealerSessionIds;
-    private final int[] dealerToIndex;   // sparse index by dealerSessionId (1-based; 0 = not present)
     private final boolean[] passedDealers;
     private final boolean[] counteredDealers;
 
@@ -40,11 +41,32 @@ public class QuoteCollector {
             entries[i] = new QuoteEntry();
         }
         this.dealerSessionIds = new int[maxDealers];
-        this.dealerToIndex = new int[65536]; // sparse by sessionId
-        this.passedDealers = new boolean[65536];
-        this.counteredDealers = new boolean[65536];
+        this.passedDealers = new boolean[maxDealers];
+        this.counteredDealers = new boolean[maxDealers];
         this.tradeableList = new ArrayList<>(maxDealers);
         this.allActiveList = new ArrayList<>(maxDealers);
+    }
+
+    /// The dealer's slot, or -1.
+    private int slotOf(final int dealerSessionId) {
+        for (int i = 0; i < count; i++) {
+            if (dealerSessionIds[i] == dealerSessionId) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    /// The dealer's slot, claimed if it has none; -1 when every slot is taken.
+    private int claimSlot(final int dealerSessionId) {
+        int slot = slotOf(dealerSessionId);
+        if (slot >= 0 || count >= entries.length) {
+            return slot;
+        }
+        dealerSessionIds[count] = dealerSessionId;
+        passedDealers[count] = false;
+        counteredDealers[count] = false;
+        return count++;
     }
 
     /// Adds or replaces a quote from a dealer.
@@ -62,44 +84,37 @@ public class QuoteCollector {
                                 final long bidPrice, final long askPrice, final long quantity,
                                 final int quoteType, final long validUntilTime,
                                 final boolean allowUpdate) {
+        int existing = slotOf(dealerSessionId);
         // Q-S-4: check if dealer has PASSED
-        if (passedDealers[dealerSessionId]) {
+        if (existing >= 0 && passedDealers[existing]) {
             lastRejectReason = "Dealer has passed; cannot resubmit";
             return false;
         }
-
-        int existingIdx = dealerToIndex[dealerSessionId];
-        if (existingIdx > 0 && entries[existingIdx - 1].isActive()) {
+        if (existing >= 0 && entries[existing].isActive()) {
             // Q-S-2: existing active quote
             if (!allowUpdate) {
                 lastRejectReason = "Duplicate quote; updates not allowed";
                 return false;
             }
             // Replace existing
-            QuoteEntry existing = entries[existingIdx - 1];
-            if (existing.isTradeable()) {
+            QuoteEntry entry = entries[existing];
+            if (entry.isTradeable()) {
                 tradeableCount--;
             }
-            existing.update(quoteId, bidPrice, askPrice, quantity,
-                           quoteType, validUntilTime);
-            if (existing.isTradeable()) {
+            entry.update(quoteId, bidPrice, askPrice, quantity, quoteType, validUntilTime);
+            if (entry.isTradeable()) {
                 tradeableCount++;
             }
             return true;
         }
 
-        // New quote from this dealer
-        if (count >= entries.length) {
+        int slot = claimSlot(dealerSessionId);
+        if (slot < 0) {
             lastRejectReason = "Maximum dealer capacity reached";
             return false;
         }
-
-        QuoteEntry entry = entries[count];
-        entry.set(dealerSessionId, quoteId, bidPrice, askPrice, quantity,
-                  quoteType, validUntilTime);
-        dealerSessionIds[count] = dealerSessionId;
-        dealerToIndex[dealerSessionId] = count + 1; // 1-based
-        count++;
+        QuoteEntry entry = entries[slot];
+        entry.set(dealerSessionId, quoteId, bidPrice, askPrice, quantity, quoteType, validUntilTime);
         if (entry.isTradeable()) {
             tradeableCount++;
         }
@@ -110,27 +125,42 @@ public class QuoteCollector {
     ///
     /// @param dealerSessionId the dealer's session identifier
     public void passByDealer(final int dealerSessionId) {
-        passedDealers[dealerSessionId] = true;
-        int idx = dealerToIndex[dealerSessionId];
-        if (idx > 0 && entries[idx - 1].isActive()) {
-            if (entries[idx - 1].isTradeable()) {
+        int slot = claimSlot(dealerSessionId);
+        if (slot < 0) {
+            return;
+        }
+        passedDealers[slot] = true;
+        if (entries[slot].isActive()) {
+            if (entries[slot].isTradeable()) {
                 tradeableCount--;
             }
-            entries[idx - 1].markPassed();
+            entries[slot].markPassed();
         }
     }
 
-    /// Withdraws the dealer's active quote (e.g. on disconnect).
+    /// Withdraws the dealer's active quote (e.g. on disconnect, or its QuoteCancel).
     ///
     /// @param dealerSessionId the dealer's session identifier
-    public void withdrawByDealer(final int dealerSessionId) {
-        int idx = dealerToIndex[dealerSessionId];
-        if (idx > 0 && entries[idx - 1].isActive()) {
-            if (entries[idx - 1].isTradeable()) {
-                tradeableCount--;
-            }
-            entries[idx - 1].markWithdrawn();
+    /// @return `true` if the dealer had a live quote, now withdrawn
+    public boolean withdrawByDealer(final int dealerSessionId) {
+        int slot = slotOf(dealerSessionId);
+        if (slot < 0 || !entries[slot].isActive()) {
+            return false;
         }
+        if (entries[slot].isTradeable()) {
+            tradeableCount--;
+        }
+        entries[slot].markWithdrawn();
+        return true;
+    }
+
+    /// T-0301: the dealer's live quote on this RFQ.
+    ///
+    /// @param dealerSessionId the dealer's session identifier
+    /// @return its active quote, or `null`
+    public @Nullable QuoteEntry liveQuoteOf(final int dealerSessionId) {
+        int slot = slotOf(dealerSessionId);
+        return slot >= 0 && entries[slot].isActive() ? entries[slot] : null;
     }
 
     /// Marks the quote as expired by quote ID.
@@ -174,14 +204,18 @@ public class QuoteCollector {
     /// @param dealerSessionId the dealer's session identifier
     /// @return `true` if countered
     public boolean wasCountered(final int dealerSessionId) {
-        return counteredDealers[dealerSessionId];
+        int slot = slotOf(dealerSessionId);
+        return slot >= 0 && counteredDealers[slot];
     }
 
     /// Marks the dealer as having been countered.
     ///
     /// @param dealerSessionId the dealer's session identifier
     public void markCountered(final int dealerSessionId) {
-        counteredDealers[dealerSessionId] = true;
+        int slot = claimSlot(dealerSessionId);
+        if (slot >= 0) {
+            counteredDealers[slot] = true;
+        }
     }
 
     /// Iterates over all dealers with active quotes, invoking the callback for each.
@@ -225,10 +259,9 @@ public class QuoteCollector {
     /// Resets all state for reuse in a new RFQ session.
     public void reset() {
         for (int i = 0; i < count; i++) {
-            int sid = dealerSessionIds[i];
-            dealerToIndex[sid] = 0;
-            passedDealers[sid] = false;
-            counteredDealers[sid] = false;
+            dealerSessionIds[i] = 0;
+            passedDealers[i] = false;
+            counteredDealers[i] = false;
             entries[i].reset();
         }
         count = 0;

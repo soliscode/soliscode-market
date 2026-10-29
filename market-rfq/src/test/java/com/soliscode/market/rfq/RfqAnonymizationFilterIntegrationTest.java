@@ -98,23 +98,20 @@ class RfqAnonymizationFilterIntegrationTest {
     /// ---------------------------------------------------------------------
 
     @Test
-    void should_routeDealerSideTradeExecutedToMaskedId_underAnonymousStrategy() {
+    void should_routeDealerSideTradeExecutedToTheDealer_underAnonymousStrategy() {
         buildEngine(new AnonymousStrategy());
         driveToExecuted();
 
         List<CapturedEvent> trades = tradeEvents();
         assertThat(trades).hasSize(2);
 
-        // Requester side: real requester sessionId.
+        // T-0301 (#292): each fill goes to its owner whatever the strategy. Anonymization decides
+        // which identities the other side is shown, never where a report is delivered; before, the
+        // dealer's fill went to an id derived from the quote, which could be another participant's.
         assertThat(trades).anyMatch(e -> e.targetSessionId() == REQUESTER_SESSION);
-
-        // Dealer side: targetSessionId is the lower 16 bits of quoteId, NOT the
-        // real dealer sessionId. The masked id must differ from the real one
-        // (ensured by QUOTE_ID choice above).
-        int expectedMasked = (int) (QUOTE_ID & 0xFFFF);
-        assertThat(expectedMasked).isNotEqualTo(DEALER_SESSION);
-        assertThat(trades).anyMatch(e -> e.targetSessionId() == expectedMasked);
-        assertThat(trades).noneMatch(e -> e.targetSessionId() == DEALER_SESSION);
+        assertThat(trades).anyMatch(e -> e.targetSessionId() == DEALER_SESSION);
+        int masked = (int) (QUOTE_ID & 0xFFFF);
+        assertThat(trades).noneMatch(e -> e.targetSessionId() == masked);
     }
 
     /// ---------------------------------------------------------------------

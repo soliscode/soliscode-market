@@ -7,6 +7,8 @@ import java.util.Set;
 import org.agrona.collections.Int2ObjectHashMap;
 import org.jspecify.annotations.Nullable;
 
+import com.soliscode.market.api.RfqRole;
+
 /// Maps session SenderCompID/TargetCompID to firmId and session
 /// metadata.
 ///
@@ -255,6 +257,7 @@ public final class SessionRegistry {
     ///        may trade; empty means all allowed
     /// @param cancelOnDisconnect `true` if open orders should be
     ///        cancelled on disconnect
+    /// @param rfqRole what the session may do in RFQ (T-0301, Feature 011 Rule RF-PR)
     public record SessionInfo(
             String senderCompId,
             String targetCompId,
@@ -262,8 +265,25 @@ public final class SessionRegistry {
             SessionType sessionType,
             // empty = all instruments allowed
             Set<Integer> allowedInstrumentIds,
-            boolean cancelOnDisconnect
-    ) {}
+            boolean cancelOnDisconnect,
+            RfqRole rfqRole
+    ) {
+
+        /// A session as before T-0301, with the RFQ role `BOTH`.
+        ///
+        /// @param senderCompIdArg the acceptor CompID
+        /// @param targetCompIdArg the client CompID
+        /// @param firmIdArg the owning firm
+        /// @param sessionTypeArg the session's function
+        /// @param allowedInstrumentIdsArg the instruments it may trade; empty = all
+        /// @param cancelOnDisconnectArg whether its orders are cancelled on disconnect
+        public SessionInfo(final String senderCompIdArg, final String targetCompIdArg, final int firmIdArg,
+                final SessionType sessionTypeArg, final Set<Integer> allowedInstrumentIdsArg,
+                final boolean cancelOnDisconnectArg) {
+            this(senderCompIdArg, targetCompIdArg, firmIdArg, sessionTypeArg, allowedInstrumentIdsArg,
+                    cancelOnDisconnectArg, RfqRole.BOTH);
+        }
+    }
 
     /// Classification of FIX session function.
     public enum SessionType {

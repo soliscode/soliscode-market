@@ -45,6 +45,11 @@ class RfqMinDealerWindowSystemTest extends TopologyASystemTest {
     private static final Principal ADMIN =
             new Principal("rest-admin", Set.of("VENUE_OPERATOR"), "test:min-dealer");
 
+    /// T-0301: a dealer may not reuse a QuoteID (one id space per session), so each test instance,
+    /// and each rerun, quotes with ids of its own.
+    private final String q7301 = "7301-" + UUID.randomUUID().toString().substring(0, 8);
+    private final String q7302 = "7302-" + UUID.randomUUID().toString().substring(0, 8);
+
     /// Switches MSFT's group to MIN_DEALER=2 with a 10s outer window so the
     /// early close (on the 2nd quote) is distinguishable from the timer.
     @BeforeEach
@@ -97,7 +102,7 @@ class RfqMinDealerWindowSystemTest extends TopologyASystemTest {
         // Dealer 1 quotes TRADEABLE
         dealer1.send(ArtioQuoteBuilder.create()
                 .quoteReqId(broadcast1.getString(FixTags.QUOTE_REQ_ID))
-                .quoteId("7301").symbol("MSFT")
+                .quoteId(q7301).symbol("MSFT")
                 .bidPx("10").offerPx("15").orderQty(100)
                 .quoteType(1)
                 .build());
@@ -108,7 +113,7 @@ class RfqMinDealerWindowSystemTest extends TopologyASystemTest {
         dealer2.clearCaptured();
         dealer2.send(ArtioQuoteBuilder.create()
                 .quoteReqId(broadcast2.getString(FixTags.QUOTE_REQ_ID))
-                .quoteId("7302").symbol("MSFT")
+                .quoteId(q7302).symbol("MSFT")
                 .bidPx("11").offerPx("13").orderQty(100)
                 .quoteType(1)
                 .build());
@@ -116,7 +121,7 @@ class RfqMinDealerWindowSystemTest extends TopologyASystemTest {
 
         // Requester HIT_LIFT on dealer 2's better quote (ask 13)
         artioOrderEntryClient.send(ArtioQuoteResponseBuilder.create()
-                .quoteReqId(quoteReqId).quoteId("7302").quoteRespType(1)
+                .quoteReqId(quoteReqId).quoteId(q7302).quoteRespType(1)
                 .build());
 
         FixView fill = artioOrderEntryClient.awaitMessage("8", LONG_TIMEOUT);

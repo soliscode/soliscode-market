@@ -238,7 +238,7 @@ public class MembershipConfiguration {
                             resolveSessionType(sc),
                             Set.of(),  // allowed instruments — YAML "*" = all
                             sc.cancelOnDisconnect(),
-                            false, 0L, 0L);
+                            false, 0L, 0L, sc.rfqRoleOrDefault());
                     overlay.applySessionAdded(session, Principal.SYSTEM);
                 }
             }
@@ -254,7 +254,8 @@ public class MembershipConfiguration {
                     session.firmId(),
                     SessionRegistry.SessionType.valueOf(session.sessionType().name()),
                     session.allowedInstrumentIds(),
-                    session.cancelOnDisconnect());
+                    session.cancelOnDisconnect(),
+                    session.rfqRole());
         }
 
         private static SessionType resolveSessionType(final SessionsProperties.SessionConfig session) {

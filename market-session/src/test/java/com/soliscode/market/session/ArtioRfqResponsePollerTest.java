@@ -34,12 +34,17 @@ class ArtioRfqResponsePollerTest {
     }
 
     private static RfqEvent event(final int type, final int targetId, final int status) {
+        return event(type, targetId, status, 1L, 99L);
+    }
+
+    private static RfqEvent event(final int type, final int targetId, final int status, final long rfqId,
+            final long quoteId) {
         return new RfqEvent() {
             @Override public int eventType()       { return type; }
             @Override public int targetSessionId() { return targetId; }
             @Override public int status()          { return status; }
-            @Override public long rfqId()          { return 1L; }
-            @Override public long quoteId()        { return 99L; }
+            @Override public long rfqId()          { return rfqId; }
+            @Override public long quoteId()        { return quoteId; }
             @Override public int instrumentId()    { return 1; }
             @Override public int side()            { return 0; }
             @Override public long price()          { return 100_0000L; }
@@ -99,43 +104,44 @@ class ArtioRfqResponsePollerTest {
     }
 
     @Test
-    void poller_resolvesByFirmId_whenSessionIdNotInMap() {
+    void anEventForATargetWithNoSession_isNeverSentToASessionOfTheSameFirmId() {
+        // T-0301 (#292): the poller used to fall back to a session whose firm id equalled the
+        // target, so an event for a target id that was not a logged-on session (the winning
+        // dealer's fill under ANONYMOUS went to such an id) could reach another participant.
         MpscArrayQueue<RfqEvent> queue = new MpscArrayQueue<>(16);
         Session fixSession = mockSession();
         Map<Integer, Session> sessionMap = new HashMap<>();
         sessionMap.put(5, fixSession);
-
         SessionRegistry registry = new SessionRegistry();
         registry.register(new SessionRegistry.SessionInfo(
-                "MARKET", "DEALER1", 5, SessionRegistry.SessionType.ORDER_ENTRY,
-                Set.of(), false));
+                "MARKET", "DEALER1", 6, SessionRegistry.SessionType.ORDER_ENTRY, Set.of(), false));
         registry.bindSessionId(5, Objects.requireNonNull(registry.get("MARKET", "DEALER1")));
-
         ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(queue, sessionMap, registry);
-        // targetId=5 matches firmId via the registered SessionInfo.
-        queue.offer(event(2, 5));
 
+        queue.offer(event(2, 6));
         poller.drainAll();
 
-        assertThat(queue.isEmpty()).isTrue();
-        verify(fixSession).trySend(any(QuoteStatusReportEncoder.class));
+        verifyNoInteractions(fixSession);
     }
 
     @Test
-    void poller_resolvesByFirmId_misses_doesNotSend() {
-        MpscArrayQueue<RfqEvent> queue = new MpscArrayQueue<>(16);
-        Session fixSession = mockSession();
-        Map<Integer, Session> sessionMap = new HashMap<>();
-        sessionMap.put(5, fixSession);
+    void theRequester_seesItsOwnQuoteReqId_andTheVenuesQuoteIds() {
+        RfqIds ids = new RfqIds(4);
+        long rfqId = ids.openRfq(42, "MY-QR", 1);
+        long quoteId = ids.newQuote(7, "DLR-Q", rfqId);
+        ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(new MpscArrayQueue<>(1), Map.of(),
+                new SessionRegistry());
+        poller.setRfqIds(ids);
 
-        SessionRegistry registry = new SessionRegistry();
-        ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(queue, sessionMap, registry);
-        queue.offer(event(2, 6)); // no matching firmId in registry
+        RfqEvent toRequester = event(2, 42, 0, rfqId, quoteId);
+        assertThat(poller.quoteReqIdFor(toRequester)).isEqualTo("MY-QR");
+        assertThat(poller.quoteIdFor(toRequester)).isEqualTo("Q" + quoteId);
 
-        poller.drainAll();
+        RfqEvent toDealer = event(2, 7, 0, rfqId, quoteId);
+        assertThat(poller.quoteReqIdFor(toDealer)).isEqualTo("R" + rfqId);
+        assertThat(poller.quoteIdFor(toDealer)).isEqualTo("DLR-Q");
 
-        assertThat(queue.isEmpty()).isTrue();
-        verifyNoInteractions(fixSession);
+        assertThat(poller.quoteIdFor(event(2, 7, 0, rfqId, 0L))).as("no quote").isNull();
     }
 
     @Test

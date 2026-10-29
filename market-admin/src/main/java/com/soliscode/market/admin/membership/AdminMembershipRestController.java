@@ -34,6 +34,7 @@ import com.soliscode.market.api.NewAccountRequest;
 import com.soliscode.market.api.NewFirmRequest;
 import com.soliscode.market.api.NewSessionRequest;
 import com.soliscode.market.api.Principal;
+import com.soliscode.market.api.RfqRole;
 import com.soliscode.market.api.Session;
 import com.soliscode.market.api.SessionType;
 import com.soliscode.market.api.SessionUpdate;
@@ -392,7 +393,10 @@ public class AdminMembershipRestController {
     /// ```
     /// {"targetCompId": "CLIENT1", "senderCompId": "MARKET",
     ///  "sessionType": "ORDER_ENTRY", "cancelOnDisconnect": true,
-    ///  "reason": "new client onboarding"}
+    ///  "rfqRole": "BOTH", "reason": "new client onboarding"}
+    /// ```
+    /// `rfqRole` (T-0301) is `REQUESTER`, `DEALER` or `BOTH` (the default).
+    /// ```
     /// ```
     ///
     /// @param firmId  firm id from the URL
@@ -432,10 +436,18 @@ public class AdminMembershipRestController {
         }
         boolean cancelOnDisconnect = body.hasNonNull("cancelOnDisconnect")
                 && body.get("cancelOnDisconnect").asBoolean();
+        String rfqRoleStr = optString(body, "rfqRole");
+        RfqRole rfqRole;
+        try {
+            rfqRole = rfqRoleStr != null ? RfqRole.valueOf(rfqRoleStr) : RfqRole.BOTH;
+        } catch (IllegalArgumentException ex) {
+            return badRequest("INVALID", "unknown rfqRole: " + rfqRoleStr
+                    + " (REQUESTER, DEALER or BOTH)");
+        }
         NewSessionRequest req;
         try {
             req = new NewSessionRequest(targetCompId, senderCompId, firmId,
-                    sessionType, Set.of(), cancelOnDisconnect);
+                    sessionType, Set.of(), cancelOnDisconnect, rfqRole);
         } catch (IllegalArgumentException ex) {
             return badRequest("INVALID", String.valueOf(ex.getMessage()));
         }
@@ -466,7 +478,18 @@ public class AdminMembershipRestController {
         }
         Boolean cancelOnDisconnect = (body != null && body.hasNonNull("cancelOnDisconnect"))
                 ? body.get("cancelOnDisconnect").asBoolean() : null;
-        SessionUpdate update = new SessionUpdate(null, cancelOnDisconnect);
+        // T-0301: the session's RFQ role.
+        String rfqRoleStr = body != null ? optString(body, "rfqRole") : null;
+        RfqRole rfqRole = null;
+        if (rfqRoleStr != null) {
+            try {
+                rfqRole = RfqRole.valueOf(rfqRoleStr);
+            } catch (IllegalArgumentException ex) {
+                return badRequest("INVALID", "unknown rfqRole: " + rfqRoleStr
+                        + " (REQUESTER, DEALER or BOTH)");
+            }
+        }
+        SessionUpdate update = new SessionUpdate(null, cancelOnDisconnect, rfqRole);
         if (update.isEmpty()) {
             return badRequest("EMPTY_UPDATE",
                     "update body must include at least one field to change");

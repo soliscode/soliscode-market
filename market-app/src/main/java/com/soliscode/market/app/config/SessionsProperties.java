@@ -6,6 +6,8 @@ import org.jspecify.annotations.Nullable;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.bind.ConstructorBinding;
 
+import com.soliscode.market.api.RfqRole;
+
 /// `market.sessions.*` FIX session policies (T-0145 — formerly the
 /// `MarketProperties.Sessions` nested record). The nested
 /// [SessionConfig] record is also referenced by
@@ -142,6 +144,8 @@ public record SessionsProperties(
     /// @param marketDataSlot T-0266: for a market-data session of a venue whose market-data layer
     ///        is scaled out (`market.market-data.slots.*`), the slot that serves it: its process
     ///        refuses the session's logon on any other slot; null = none assigned
+    /// @param rfqRole T-0301 (Feature 011 Rule RF-PR): what the session may do in RFQ, `REQUESTER`,
+    ///        `DEALER` or `BOTH`; null = `BOTH`
     public record SessionConfig(
             @Nullable String senderCompId,
             String targetCompId,
@@ -150,7 +154,8 @@ public record SessionsProperties(
             @Nullable String allowedInstruments,
             @Nullable String sessionType,
             @Nullable Long conflationIntervalMillis,
-            @Nullable Integer marketDataSlot
+            @Nullable Integer marketDataSlot,
+            @Nullable RfqRole rfqRole
     ) {
         /// Canonical constructor — `@ConstructorBinding` is required because the record has a
         /// convenience constructor (see `PropertiesBindingTest`).
@@ -187,6 +192,31 @@ public record SessionsProperties(
                 final @Nullable Long conflationIntervalMillisArg) {
             this(senderCompIdArg, targetCompIdArg, heartbeatIntervalArg, cancelOnDisconnectArg,
                     allowedInstrumentsArg, sessionTypeArg, conflationIntervalMillisArg, null);
+        }
+
+        /// Pre-T-0301 convenience constructor (the RFQ role `BOTH`).
+        ///
+        /// @param senderCompIdArg acceptor CompID (sender side)
+        /// @param targetCompIdArg initiator CompID (target side)
+        /// @param heartbeatIntervalArg heartbeat interval in seconds
+        /// @param cancelOnDisconnectArg whether to cancel orders on disconnect
+        /// @param allowedInstrumentsArg comma-separated allowed instrument IDs
+        /// @param sessionTypeArg session type (ORDER_ENTRY, MARKET_DATA, DROP_COPY)
+        /// @param conflationIntervalMillisArg the session's conflation interval, or null
+        /// @param marketDataSlotArg the session's market-data slot, or null
+        public SessionConfig(final @Nullable String senderCompIdArg, final String targetCompIdArg,
+                final int heartbeatIntervalArg, final boolean cancelOnDisconnectArg,
+                final @Nullable String allowedInstrumentsArg, final @Nullable String sessionTypeArg,
+                final @Nullable Long conflationIntervalMillisArg, final @Nullable Integer marketDataSlotArg) {
+            this(senderCompIdArg, targetCompIdArg, heartbeatIntervalArg, cancelOnDisconnectArg,
+                    allowedInstrumentsArg, sessionTypeArg, conflationIntervalMillisArg, marketDataSlotArg, null);
+        }
+
+        /// The session's RFQ role, `BOTH` when not set.
+        ///
+        /// @return the RFQ role
+        public RfqRole rfqRoleOrDefault() {
+            return rfqRole != null ? rfqRole : RfqRole.BOTH;
         }
     }
 }

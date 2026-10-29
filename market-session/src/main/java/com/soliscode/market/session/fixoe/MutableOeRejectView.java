@@ -34,6 +34,19 @@ public final class MutableOeRejectView implements OeRejectView {
         this.text = textArg;
     }
 
+    /// T-0301 — Fills the view with the id the rejected message carried (BusinessRejectRefID).
+    ///
+    /// @param refMsgTypeArg the rejected message's type
+    /// @param businessRejectReasonArg the business reject reason code
+    /// @param refIdArg the rejected message's id (empty for none)
+    /// @param textArg the reject text (empty for none)
+    public void set(final CharSequence refMsgTypeArg, final int businessRejectReasonArg,
+                    final CharSequence refIdArg, final CharSequence textArg) {
+        set(refMsgTypeArg, businessRejectReasonArg, textArg);
+        this.hasRefId = refIdArg.length() > 0;
+        this.refId = refIdArg;
+    }
+
     @Override
     public CharSequence refMsgType() {
         return refMsgType;

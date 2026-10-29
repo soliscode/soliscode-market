@@ -117,6 +117,10 @@ market:
       strategy: ANONYMOUS
     execution-mode: EXPLICIT
     selection-timeout-seconds: 0
+    # T-0301: the RFQ tests share one requester session, and an RFQ whose window closes with quotes
+    # stays open until a selection timeout ends it (RQ-3); the per-requester cap (default 1) is
+    # covered by RfqAuthorizationTest.
+    max-concurrent-rfqs-per-requester-instrument: 0
     quote-type:
       default-value: TRADEABLE
     done-away-notification: true
@@ -226,6 +230,8 @@ market:
           heartbeat-interval: 30
           cancel-on-disconnect: true
           allowed-instruments: "*"
+          # T-0301: a dealer-only RFQ session, not in MSFT's dealer list (RfqAuthorizationSystemTest).
+          rfq-role: DEALER
     - name: "Firm Epsilon"
       id: 5
       sessions:

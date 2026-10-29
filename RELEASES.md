@@ -12,11 +12,35 @@ replaces this section with the release's own.
 
 ### Caller-visible changes
 
+- **RFQ: who may do what (T-0301, RQ-1 of the RFQ roadmap; ADR 047).** Nothing checked this before: any session's QuoteCancel ended any RFQ, a dealer could hit or cancel the requester's RFQ, uninvited sessions could quote, and QuoteReqIDs were shared across sessions.
+  - **Ids are per session, and RFQ ids are in two spaces.**
+    - A requester's QuoteReqID is its own. Two sessions may use the same one, and a session may not use one twice ("Duplicate QuoteReqID").
+    - Dealers now see the venue's RFQ id as the QuoteReqID, `R` followed by digits (was a bare number), and quote on it.
+    - Messages to the requester carry its own QuoteReqID (was the venue's number).
+    - QuoteIDs and QuoteRespIDs may be alphanumeric (a non-numeric QuoteID used to be refused) and are echoed as sent.
+    - A session's ClOrdIDs, the QuoteIDs it sends as a dealer and the QuoteRespIDs it sends as a requester are one id space: an id used as one cannot be used again as any of them. Clients must send a fresh QuoteID for each quote, and a fresh QuoteRespID for each response.
+  - **Only the requester may hit, counter or pass.** A QuoteResponse from any other session names an RFQ it does not have and is refused (BusinessMessageReject, 380=1).
+  - **Only invited dealers may quote.** Another session's quote is refused (QuoteStatusReport 297=5). The requester is never invited to its own RFQ.
+  - **A QuoteCancel is the dealer's.**
+    - It withdraws the dealer's own quote: QuoteCancelType 1 with its QuoteID, or 4 for all its quotes, on the RFQ named or on every RFQ. The dealer is told (297=1, 4, or 9 when it has no such quote) and the requester is told the quote was removed (297=6).
+    - A requester's QuoteCancel is refused (35=j, 380=6); a requester ends its RFQ with QuoteResponse QuoteRespType 6 (Pass).
+  - **The winning dealer receives its fill under every anonymization strategy.** Under ANONYMOUS, the default, it was sent to an id derived from the quote, which could be another participant's.
+  - **New: RFQ roles per session.** `rfq-role` is `REQUESTER`, `DEALER` or `BOTH` (the default). It can be set on `market.firms[*].sessions[*]` and `market.sessions.list[*]`, as the `rfq_role` column of `market_sessions` (migration V11) with the JDBC source, and as `rfqRole` on the admin API's session endpoints. A message the role does not allow is refused (35=j, 380=6).
+  - **New: live RFQs per requester and instrument are capped** by `market.rfq.max-concurrent-rfqs-per-requester-instrument` (default 1; 0 for no limit). It is a documented setting that was not read before.
+  - **Until RQ-2 (#302)** the requester is not yet shown quotes with the venue's QuoteIDs, so a QuoteResponse may also name the dealer's own QuoteID when exactly one quote on the RFQ carries it.
 - **Market orders trade again when nothing has traded yet and a notional limit is set (T-0323, a 0.1.24 regression).** The session layer's best bid and ask were never updated after the QFJ layer was retired, so a market order before an instrument's first trade had no reference price and was refused (`OrdRejReason=3`, "No reference price for the market order's notional") under `market.pre-trade.market-order-notional.no-reference: REJECT`, the default. Matching now sends each instrument's best prices to the session layer whenever they change, and a market order is counted at the best opposite price, as 0.1.24's notes describe. The same prices now also reach the other checks that read them, each of which saw an empty book before:
   - a price band with `reference: BEST_OPPOSITE` is measured from the best opposite price (it was skipped);
   - a peg order is refused for want of a reference only when its reference side is really empty (with `unavailable-reference-action: REJECT`, every midpoint, bid, ask and market peg was refused);
   - `ExecInst=6` (PDI) refuses an order that would take the best opposite price (it never did);
   - `ExecInst=d` (CINB) orders are cancelled when they are no longer at the best ("CINB: no longer at best"; they never were).
+
+### Settings
+
+The release generates this part from the settings catalog; as of now:
+
+- **Added** `market.rfq.max-concurrent-rfqs-per-requester-instrument` (integer, default `1`).
+- **Changed** `market.firms` and `market.sessions.list`: each session may set `rfq-role`.
+
 
 ## 0.1.24 — 2026-10-29
 

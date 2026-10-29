@@ -908,7 +908,7 @@ public class InMemoryMembershipService implements VenueClockAware, MembershipSto
                 request.targetCompId(), request.senderCompId(),
                 request.firmId(), request.sessionType(),
                 request.allowedInstrumentIds(), request.cancelOnDisconnect(),
-                false, nowNanos, nowNanos);
+                false, nowNanos, nowNanos, request.rfqRole());
     }
 
     /// Apply a `SessionUpdate` to an existing session, returning the
@@ -927,7 +927,8 @@ public class InMemoryMembershipService implements VenueClockAware, MembershipSto
                 update.cancelOnDisconnect() != null
                         ? update.cancelOnDisconnect() : existing.cancelOnDisconnect(),
                 existing.removed(),
-                existing.createdAtNanos(), nowNanos);
+                existing.createdAtNanos(), nowNanos,
+                update.rfqRole() != null ? update.rfqRole() : existing.rfqRole());
     }
 
     // ------------------------------------------------------------------

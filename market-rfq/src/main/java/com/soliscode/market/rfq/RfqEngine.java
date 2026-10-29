@@ -1,5 +1,8 @@
 package com.soliscode.market.rfq;
 
+import java.util.ArrayList;
+import java.util.List;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -26,6 +29,11 @@ public class RfqEngine {
     private static final int DRAIN_LIMIT = 64;
 
     private final RfqRegistry registry;
+    /// T-0301: RFQs that ended during a dealer's "withdraw all", released after the scan.
+    private final List<RfqProcessor> terminalScratch;
+    /// T-0301 (Feature 011 Rule RF-D-2): the limit on live RFQs per requester and instrument; 0 = none.
+    /// The venue sets it from `market.rfq.max-concurrent-rfqs-per-requester-instrument` (default 1).
+    private int maxPerRequesterInstrument;
     private final RfqProcessorPool processorPool;
     private final RfqCommandConsumer commandConsumer;
     private final RfqEventPublisher eventPublisher;
@@ -167,6 +175,7 @@ public class RfqEngine {
         this.executionMode = executionModeArg;
 
         this.registry = new RfqRegistry(maxConcurrentRfqs * 2);
+        this.terminalScratch = new ArrayList<>(maxConcurrentRfqs);
         this.quoteWindowStrategy = windowStrategy;
         this.windowManager =
                 new QuoteWindowManager(windowStrategy, timerCommandPublisherArg, maxTimerSeconds, clockArg);
@@ -204,6 +213,14 @@ public class RfqEngine {
     }
 
     private void onQuoteRequest(final RfqCommand command) {
+        // T-0301 (Feature 011 Rule RF-D-2): at most this many live RFQs per requester and
+        // instrument (0 = no limit).
+        if (maxPerRequesterInstrument > 0
+                && liveRfqs(command.sessionId(), command.instrumentId()) >= maxPerRequesterInstrument) {
+            eventPublisher.publishReject(command.sessionId(), command.rfqId(),
+                "Concurrent RFQ limit exceeded for this requester+instrument combination");
+            return;
+        }
         RfqProcessor processor = processorPool.claim();
         if (processor == null) {
             eventPublisher.publishReject(command.sessionId(), command.rfqId(),
@@ -245,23 +262,54 @@ public class RfqEngine {
         }
     }
 
+    /// T-0301 (ADR 047): a QuoteCancel is the dealer's. It withdraws the dealer's quote named, or
+    /// its live quote on the RFQ named (quote id 0), or on every RFQ (RFQ id 0). A requester ends its
+    /// RFQ with QuoteResponse Pass; the session layer refuses a requester's QuoteCancel.
     private void onQuoteCancel(final RfqCommand command) {
-        RfqProcessor processor = registry.get(command.rfqId());
-        if (processor == null) {
+        int dealer = command.sessionId();
+        if (command.rfqId() == 0) {
+            terminalScratch.clear();
+            registry.forEach(processor -> {
+                processor.onDealerCancel(dealer, 0, eventPublisher, false);
+                if (processor.isTerminal()) {
+                    terminalScratch.add(processor);
+                }
+            });
+            for (RfqProcessor processor : terminalScratch) {
+                releaseProcessor(processor);
+            }
+            terminalScratch.clear();
             return;
         }
-
-        /// QuoteCancel from requester = cancel RFQ
-        /// TODO: narrow to requester once session routing is wired
-        @SuppressWarnings("ComplexBooleanConstant")
-        boolean fromRequester = command.sessionId() == 0 || true;
-        if (fromRequester) {
-            processor.onRequesterCancel(eventPublisher);
+        RfqProcessor processor = registry.get(command.rfqId());
+        if (processor == null) {
+            eventPublisher.publishQuoteStatusUpdate(dealer, command.rfqId(), command.quoteId(),
+                9 /* Quote Not Found */, "Unknown RFQ");
+            return;
         }
-
+        processor.onDealerCancel(dealer, command.quoteId(), eventPublisher, true);
         if (processor.isTerminal()) {
             releaseProcessor(processor);
         }
+    }
+
+    /// T-0301: the requester's live RFQs on the instrument.
+    private int liveRfqs(final int requesterSessionId, final int instrumentId) {
+        int[] live = {0};
+        registry.forEach(processor -> {
+            if (!processor.isTerminal() && processor.isRequester(requesterSessionId)
+                    && processor.instrumentId() == instrumentId) {
+                live[0]++;
+            }
+        });
+        return live[0];
+    }
+
+    /// T-0301 (Feature 011 Rule RF-D-2): sets the limit on live RFQs per requester and instrument.
+    ///
+    /// @param limit the limit; 0 for none
+    public void setMaxConcurrentRfqsPerRequesterInstrument(final int limit) {
+        this.maxPerRequesterInstrument = limit;
     }
 
     private void onQuoteResponse(final RfqCommand command) {
@@ -271,6 +319,12 @@ public class RfqEngine {
                 "Unknown RFQ");
             return;
         }
+        // T-0301: only the RFQ's requester may hit, counter or pass.
+        if (!processor.isRequester(command.sessionId())) {
+            eventPublisher.publishQuoteReject(command.sessionId(), command.rfqId(),
+                "Only the RFQ's requester may respond to its quotes");
+            return;
+        }
 
         /// QuoteRespType determines action:
         /// 0=HIT/LIFT (execute), 1=COUNTER, 5=PASS, 6=DONE_AWAY (pass variant)
@@ -278,7 +332,7 @@ public class RfqEngine {
 
         switch (quoteRespType) {
             case 0 -> processor.onHitLift(command.quoteId(), eventPublisher,
-                    anonymizationFilter, tradeReporter, doneAwayNotification);
+                    tradeReporter, doneAwayNotification);
             case 1 -> processor.onCounter(command, eventPublisher, allowNegotiation);
             case 5, 6 -> processor.onRequesterPass(eventPublisher);
             default -> log.warn("Unknown QuoteRespType: {} for rfqId={}", quoteRespType, command.rfqId());

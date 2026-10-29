@@ -563,7 +563,8 @@ extension tags are used.
 - RFQ runs on the **order-entry sessions**. There is no separate RFQ port.
 - Each session has an RFQ role: `REQUESTER`, `DEALER` or `BOTH` (Feature 011 Rule RF-PR) [RQ-1].
   A message the session's role does not allow is refused with BusinessMessageReject (35=j),
-  BusinessRejectReason 6 (Not Authorized).
+  BusinessRejectReason 6 (Not Authorized). It is set per session: `rfq-role` in the settings, the
+  `rfq_role` column with the JDBC source, `rfqRole` on the admin API; `BOTH` when not set.
 - An instrument takes RFQs when its trading mode is `RFQ` or `BOTH`. It is named as on every
   order-entry message: by Symbol (55), or by SecurityID (48) with SecurityIDSource (22)
   (Feature 041).
@@ -706,6 +707,10 @@ The venue executes at the quote's price on the requester's side [RQ-2]. The same
 be sent as **NewOrderSingle (35=D)** with OrdType (40) `D` (Previously Quoted), QuoteID (117) the
 venue's QuoteID, Side, OrderQty, Price (44) equal to the quote's price, ClOrdID (11) [RQ-15].
 Whichever of an acceptance and a withdrawal or expiry reaches the venue first decides [RQ-15].
+
+*Until RQ-2.* The requester is not yet shown quotes with the venue's QuoteIDs, so until RQ-2 the
+venue also takes the dealer's own QuoteID on a QuoteResponse, when exactly one quote on the RFQ
+carries it.
 
 **6. Fills** (venue → requester and dealer: ExecutionReport 35=8) [RQ-2, RQ-6]
 

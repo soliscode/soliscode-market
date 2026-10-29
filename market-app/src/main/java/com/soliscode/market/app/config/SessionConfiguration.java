@@ -91,6 +91,7 @@ import com.soliscode.market.session.RejectCodeMapper;
 import com.soliscode.market.session.RejectCodePreset;
 import com.soliscode.market.session.ReplicaRouting;
 import com.soliscode.market.session.RestingOrderCounts;
+import com.soliscode.market.session.RfqIds;
 import com.soliscode.market.session.SessionAdminCommandHandler;
 import com.soliscode.market.session.SessionDispatcher;
 import com.soliscode.market.session.SessionJournalPosition;
@@ -119,6 +120,9 @@ import uk.co.real_logic.artio.library.SessionAcquireHandler;
 @Configuration
 @Profile("session-active")
 public class SessionConfiguration {
+
+    /// T-0301: how many RFQs (and their quotes and ids) are remembered, the oldest forgotten first.
+    private static final int RFQ_ID_CAPACITY = 100_000;
 
     /// Creates session configuration.
     public SessionConfiguration() {}
@@ -458,6 +462,15 @@ public class SessionConfiguration {
     /// sessionLayerAdminCommandHandler bean is defined in AdminConfiguration
     /// (canonical location) — do not duplicate here.
 
+    /// T-0301: the RFQ ids, the clients' own and the venue's, shared by the translator (which
+    /// claims them) and the RFQ response poller (which puts each client's own ids on its messages).
+    ///
+    /// @return the RFQ id store
+    @Bean
+    public RfqIds rfqIds() {
+        return new RfqIds(RFQ_ID_CAPACITY);
+    }
+
     /// T-0129 slice 4b — Artio FIX translator used by [ArtioMarketAcceptor]
     /// to decode inbound participant orders / cancels / replaces / quotes
     /// into [MatchingCommand] / [RfqCommand] values.
@@ -476,6 +489,7 @@ public class SessionConfiguration {
     /// @param defaultOeFixPlugin the order-entry dialect plugin that decodes inbound orders (F-040)
     /// @param tradingSchedule supplies the venue time zone an `ExpireDate` ends in (T-0230)
     /// @param tradingSessions T-0291: the instruments' trading dates, for GTD expiry
+    /// @param rfqIds the RFQ ids shared with the RFQ response poller (T-0301)
     /// @return the Artio FIX translator
     @Bean
     public ArtioFixTranslator artioFixTranslator(
@@ -489,7 +503,8 @@ public class SessionConfiguration {
             final SessionStoreProperties sessionStore,
             final OeFixFormatPlugin defaultOeFixPlugin,
             final TradingScheduleProperties tradingSchedule,
-            final TradingSessions tradingSessions) {
+            final TradingSessions tradingSessions,
+            final RfqIds rfqIds) {
 
         ArtioFixTranslator.MatchingCommandFactory commandFactory =
                 new ArtioFixTranslator.MatchingCommandFactory() {
@@ -576,6 +591,8 @@ public class SessionConfiguration {
                 instrumentService, membershipService, sessionRegistry,
                 orderContextStore, preTradeValidator, commandFactory, featureSet,
                 policy, rejectCodeMapper, defaultOeFixPlugin);
+        // T-0301: the RFQ ids are shared with the RFQ response poller.
+        translator.setRfqIds(rfqIds);
         // T-0230: an ExpireDate ends at the end of that day in the venue's time zone.
         translator.setVenueZone(tradingSchedule.zoneId());
         // T-0291: a GTD order given only its ExpireDate expires at that trading day's session end.

@@ -30,6 +30,8 @@ import java.util.Set;
 /// @param removed      true once the session has been removed (soft-delete)
 /// @param createdAtNanos wall-clock nanos of creation (0 for YAML seed)
 /// @param updatedAtNanos wall-clock nanos of the most recent mutation
+/// @param rfqRole      what the session may do in RFQ (T-0301, Feature 011 Rule RF-PR);
+///                     `null` is read as `BOTH`
 public record Session(
         String targetCompId,
         String senderCompId,
@@ -39,8 +41,28 @@ public record Session(
         boolean cancelOnDisconnect,
         boolean removed,
         long createdAtNanos,
-        long updatedAtNanos
+        long updatedAtNanos,
+        RfqRole rfqRole
 ) {
+
+    /// The session as before T-0301, with the RFQ role `BOTH`.
+    ///
+    /// @param targetCompIdArg the client CompID
+    /// @param senderCompIdArg the acceptor CompID
+    /// @param firmIdArg the owning firm
+    /// @param sessionTypeArg the session's classification
+    /// @param allowedInstrumentIdsArg the instruments it may trade; empty = all
+    /// @param cancelOnDisconnectArg whether its orders are cancelled on disconnect
+    /// @param removedArg whether it has been removed
+    /// @param createdAtNanosArg when it was created
+    /// @param updatedAtNanosArg when it was last changed
+    public Session(final String targetCompIdArg, final String senderCompIdArg, final int firmIdArg,
+            final SessionType sessionTypeArg, final Set<Integer> allowedInstrumentIdsArg,
+            final boolean cancelOnDisconnectArg, final boolean removedArg, final long createdAtNanosArg,
+            final long updatedAtNanosArg) {
+        this(targetCompIdArg, senderCompIdArg, firmIdArg, sessionTypeArg, allowedInstrumentIdsArg,
+                cancelOnDisconnectArg, removedArg, createdAtNanosArg, updatedAtNanosArg, RfqRole.BOTH);
+    }
 
     /// Compact constructor validating identity and linkage.
     public Session {
@@ -59,6 +81,10 @@ public record Session(
         // Normalize null allowed-instruments to empty set.
         allowedInstrumentIds = allowedInstrumentIds != null
                 ? Set.copyOf(allowedInstrumentIds) : Set.of();
+        // T-0301: a session stored or broadcast before the role existed reads as BOTH.
+        if (rfqRole == null) {
+            rfqRole = RfqRole.BOTH;
+        }
     }
 
     /// Returns a copy of this session marked as removed and stamped with the
@@ -69,6 +95,6 @@ public record Session(
     public Session withRemoved(final long timestampNanos) {
         return new Session(targetCompId, senderCompId, firmId, sessionType,
                 allowedInstrumentIds, cancelOnDisconnect, true,
-                createdAtNanos, timestampNanos);
+                createdAtNanos, timestampNanos, rfqRole);
     }
 }

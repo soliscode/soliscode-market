@@ -77,6 +77,7 @@ class MembershipJdbcDualWriterTest {
                         removed                BOOLEAN       NOT NULL DEFAULT FALSE,
                         created_at_nanos       BIGINT        NOT NULL,
                         updated_at_nanos       BIGINT        NOT NULL,
+                        rfq_role               VARCHAR(16)   DEFAULT 'BOTH' NOT NULL,
                         PRIMARY KEY (sender_comp_id, target_comp_id)
                     )""");
         }

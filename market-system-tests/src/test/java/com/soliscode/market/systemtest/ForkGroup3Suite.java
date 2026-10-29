@@ -71,6 +71,7 @@ import org.junit.platform.suite.api.Suite;
         PriceTimePrioritySystemTest.class,
         RateLimitSystemTest.class,
         RfqMinDealerWindowSystemTest.class,
+        RfqAuthorizationSystemTest.class,
         RfqSystemTest.class,
         RfqQuoteTypeSystemTest.class,
         SelfMatchPreventionSystemTest.class,

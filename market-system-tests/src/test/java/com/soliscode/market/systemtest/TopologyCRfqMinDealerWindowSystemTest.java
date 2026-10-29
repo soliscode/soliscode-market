@@ -36,6 +36,11 @@ class TopologyCRfqMinDealerWindowSystemTest extends TopologyCRelaySystemTest {
     private static final Duration TIMEOUT = Duration.ofSeconds(20);
     private static final Duration LONG_TIMEOUT = Duration.ofSeconds(10);
 
+    /// T-0301: a dealer may not reuse a QuoteID (one id space per session), so each test instance,
+    /// and each rerun, quotes with ids of its own.
+    private final String q7301 = "7301-" + UUID.randomUUID().toString().substring(0, 8);
+    private final String q7302 = "7302-" + UUID.randomUUID().toString().substring(0, 8);
+
     private ArtioFixTestClient dealer1;
     private ArtioFixTestClient dealer2;
 
@@ -74,7 +79,7 @@ class TopologyCRfqMinDealerWindowSystemTest extends TopologyCRelaySystemTest {
 
         dealer1.send(ArtioQuoteBuilder.create()
                 .quoteReqId(broadcast1.getString(FixTags.QUOTE_REQ_ID))
-                .quoteId("7301").symbol("MSFT")
+                .quoteId(q7301).symbol("MSFT")
                 .bidPx("10").offerPx("15").orderQty(100)
                 .quoteType(1)
                 .build());
@@ -83,14 +88,14 @@ class TopologyCRfqMinDealerWindowSystemTest extends TopologyCRelaySystemTest {
         dealer2.clearCaptured();
         dealer2.send(ArtioQuoteBuilder.create()
                 .quoteReqId(broadcast2.getString(FixTags.QUOTE_REQ_ID))
-                .quoteId("7302").symbol("MSFT")
+                .quoteId(q7302).symbol("MSFT")
                 .bidPx("11").offerPx("13").orderQty(100)
                 .quoteType(1)
                 .build());
         assertThat(dealer2.awaitMessage("AI", TIMEOUT)).isNotNull();
 
         artioOrderEntryClient.send(ArtioQuoteResponseBuilder.create()
-                .quoteReqId(quoteReqId).quoteId("7302").quoteRespType(1)
+                .quoteReqId(quoteReqId).quoteId(q7302).quoteRespType(1)
                 .build());
 
         FixView fill = artioOrderEntryClient.awaitMessage("8", LONG_TIMEOUT);

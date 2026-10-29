@@ -38,6 +38,11 @@ class TopologyCRfqSystemTest extends TopologyCRelaySystemTest {
 
     private static final Duration LONG_TIMEOUT = Duration.ofSeconds(10);
 
+    /// T-0301: a dealer may not reuse a QuoteID (one id space per session), so each test instance,
+    /// and each rerun, quotes with ids of its own.
+    private final String q7001 = "7001-" + UUID.randomUUID().toString().substring(0, 8);
+    private final String q9001 = "9001-" + UUID.randomUUID().toString().substring(0, 8);
+
     private ArtioFixTestClient dealerClient;
     private ArtioFixTestClient dealerClient2;
 
@@ -62,7 +67,7 @@ class TopologyCRfqSystemTest extends TopologyCRelaySystemTest {
         assertThat(broadcast).isNotNull();
         assertThat(broadcast.getString(FixTags.QUOTE_REQ_ID)).isNotBlank();
 
-        String quoteId = "7001";
+        String quoteId = q7001;
         dealerClient.send(ArtioQuoteBuilder.create()
                 .quoteReqId(broadcast.getString(FixTags.QUOTE_REQ_ID))
                 .quoteId(quoteId).symbol("MSFT")
@@ -101,12 +106,31 @@ class TopologyCRfqSystemTest extends TopologyCRelaySystemTest {
         FixView broadcast = dealerClient.awaitMessage("AI", LONG_TIMEOUT);
         assertThat(broadcast).isNotNull();
 
+        // T-0301 (ADR 047): a QuoteCancel is the dealer's; the requester's is refused, and the
+        // requester ends its RFQ with QuoteResponse QuoteRespType 6 (Pass).
         artioOrderEntryClient.send(ArtioQuoteCancelBuilder.create()
                 .quoteReqId(quoteReqId)
                 .build());
+        FixView refused = artioOrderEntryClient.awaitMessage("j", LONG_TIMEOUT);
+        assertThat(refused.getString(380)).as("BusinessRejectReason: Not Authorized").isEqualTo("6");
 
-        FixView dealerNotify = dealerClient.awaitMessage("AI", LONG_TIMEOUT);
-        assertThat(dealerNotify).isNotNull();
+        artioOrderEntryClient.send(ArtioQuoteResponseBuilder.create()
+                .quoteReqId(quoteReqId).quoteRespType(6)
+                .build());
+        String venueQuoteReqId = broadcast.getString(FixTags.QUOTE_REQ_ID);
+        String late = "LATE-" + uniqueId();
+        long deadline = System.nanoTime() + LONG_TIMEOUT.toNanos();
+        boolean refusedAfterPass = false;
+        while (!refusedAfterPass && System.nanoTime() < deadline) {
+            dealerClient.clearCaptured();
+            dealerClient.send(ArtioQuoteBuilder.create()
+                    .quoteReqId(venueQuoteReqId).quoteId(late + System.nanoTime()).symbol("MSFT")
+                    .bidPx("10").offerPx("15").orderQty(100).quoteType(1)
+                    .build());
+            FixView ack = dealerClient.awaitMessage("AI", LONG_TIMEOUT);
+            refusedAfterPass = "5".equals(ack.getString(297));
+        }
+        assertThat(refusedAfterPass).as("after the pass the RFQ takes no quotes").isTrue();
     }
 
     @Test
@@ -141,7 +165,7 @@ class TopologyCRfqSystemTest extends TopologyCRelaySystemTest {
         FixView broadcast = dealerClient.awaitMessage("AI", LONG_TIMEOUT);
         assertThat(broadcast).isNotNull();
 
-        String quoteId = "9001";
+        String quoteId = q9001;
         dealerClient.send(ArtioQuoteBuilder.create()
                 .quoteReqId(broadcast.getString(FixTags.QUOTE_REQ_ID))
                 .quoteId(quoteId).symbol("MSFT")

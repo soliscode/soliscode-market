@@ -5,6 +5,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.HashSet;
+import java.util.Locale;
 import java.util.Set;
 
 import org.jspecify.annotations.Nullable;
@@ -14,6 +15,7 @@ import org.slf4j.LoggerFactory;
 import com.soliscode.market.api.Firm;
 import com.soliscode.market.api.MembershipStore;
 import com.soliscode.market.api.Principal;
+import com.soliscode.market.api.RfqRole;
 import com.soliscode.market.api.Session;
 import com.soliscode.market.api.SessionType;
 
@@ -83,7 +85,7 @@ public final class FirmConfigLoader {
         try (Statement stmt = connection.createStatement();
                 ResultSet rs = stmt.executeQuery(
                         "SELECT sender_comp_id, target_comp_id, firm_id, session_type, allowed_instrument_ids, "
-                                + "cancel_on_disconnect, created_at_nanos, updated_at_nanos "
+                                + "cancel_on_disconnect, created_at_nanos, updated_at_nanos, rfq_role "
                                 + "FROM market_sessions WHERE NOT removed")) {
             int count = 0;
             while (rs.next()) {
@@ -93,6 +95,8 @@ public final class FirmConfigLoader {
                 String sessionTypeName = rs.getString("session_type");
                 boolean cancelOnDisconnect = rs.getBoolean("cancel_on_disconnect");
                 Set<Integer> allowed = instrumentIds(rs.getString("allowed_instrument_ids"));
+                // T-0301 (V11): the session's RFQ role; absent or unknown reads as BOTH.
+                RfqRole rfqRole = rfqRole(rs.getString("rfq_role"));
 
                 if (firmId > 0) {
                     // Firm-affiliated sessions route through MembershipService
@@ -105,7 +109,7 @@ public final class FirmConfigLoader {
                                 SessionType.valueOf(sessionTypeName),
                                 allowed,
                                 cancelOnDisconnect,
-                                false, rs.getLong("created_at_nanos"), rs.getLong("updated_at_nanos"));
+                                false, rs.getLong("created_at_nanos"), rs.getLong("updated_at_nanos"), rfqRole);
                         membershipService.applySessionAdded(session, Principal.SYSTEM);
                     }
                 } else {
@@ -116,7 +120,8 @@ public final class FirmConfigLoader {
                             senderCompId, targetCompId, 0,
                             SessionRegistry.SessionType.valueOf(sessionTypeName),
                             allowed,
-                            cancelOnDisconnect);
+                            cancelOnDisconnect,
+                            rfqRole);
                     sessionRegistry.register(info);
                 }
                 count++;
@@ -138,5 +143,17 @@ public final class FirmConfigLoader {
             }
         }
         return Set.copyOf(ids);
+    }
+
+    private static RfqRole rfqRole(final @Nullable String name) {
+        if (name == null) {
+            return RfqRole.BOTH;
+        }
+        try {
+            return RfqRole.valueOf(name.trim().toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException e) {
+            log.warn("Unknown rfq_role '{}' in market_sessions; using BOTH", name);
+            return RfqRole.BOTH;
+        }
     }
 }

@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -14,6 +15,7 @@ import com.soliscode.market.api.Firm;
 import com.soliscode.market.api.Instrument;
 import com.soliscode.market.api.Principal;
 import com.soliscode.market.api.RfqCommand;
+import com.soliscode.market.api.RfqRole;
 import com.soliscode.market.api.TradingMode;
 import com.soliscode.market.api.TradingState;
 import com.soliscode.market.refdata.InMemoryInstrumentService;
@@ -27,13 +29,22 @@ import uk.co.real_logic.artio.builder.Encoder;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/// Mirror of `FIXTranslatorRfqTest` exercising [ArtioFixTranslator] —
-/// Artio-native message construction (T-0131 closure, zero-QFJ).
+/// [ArtioFixTranslator] on RFQ messages (Artio-native construction, T-0131). T-0301: the two id
+/// spaces (each client's own ids; the venue's `R…` RFQ ids and `Q…` quote ids), the RFQ roles,
+/// and who may act on an RFQ (ADR 047, api-contracts "RFQ over FIX 4.4").
 @Tag("unit")
 class ArtioFixTranslatorRfqTest {
 
     private static final int INSTRUMENT_ID = 1;
     private static final String QUOTE_REQ_ID = "QR-001";
+    /// Sessions: 1 a requester, 2 a dealer, 3 another requester, 4 a requester only, 5 a dealer only.
+    private static final int REQUESTER = 1;
+    private static final int DEALER = 2;
+    private static final int OTHER = 3;
+    private static final int REQUESTER_ONLY = 4;
+    private static final int DEALER_ONLY = 5;
+    /// The id the engine knows the dealer by.
+    private static final int DEALER_ID = 0x10000001;
 
     @SuppressWarnings("NullAway")
     private ArtioFixTranslator translator;
@@ -55,11 +66,11 @@ class ArtioFixTranslatorRfqTest {
                 Principal.SYSTEM);
 
         SessionRegistry sessionRegistry = new SessionRegistry();
-        sessionRegistry.register(new SessionRegistry.SessionInfo(
-                "MARKET", "CLIENT1", 0, SessionRegistry.SessionType.ORDER_ENTRY,
-                Set.of(), true));
-        sessionRegistry.bindSessionId(1,
-                Objects.requireNonNull(sessionRegistry.get("MARKET", "CLIENT1")));
+        register(sessionRegistry, REQUESTER, "CLIENT1", RfqRole.BOTH);
+        register(sessionRegistry, DEALER, "DEALER1", RfqRole.BOTH);
+        register(sessionRegistry, OTHER, "CLIENT2", RfqRole.BOTH);
+        register(sessionRegistry, REQUESTER_ONLY, "BUYSIDE", RfqRole.REQUESTER);
+        register(sessionRegistry, DEALER_ONLY, "SELLSIDE", RfqRole.DEALER);
 
         MarketStateManager msm = new MarketStateManager();
         msm.open();
@@ -81,176 +92,247 @@ class ArtioFixTranslatorRfqTest {
                 new ArtioStubMatchingCommandFactory());
     }
 
-    private RfqCommand callQuoteRequest(final Encoder enc) {
-        ArtioOutboundTestSupport.EncodedFrame f = ArtioOutboundTestSupport.encode(enc);
-        return translator.translateQuoteRequest(
-                f.buffer(), f.offset(), f.length(), 1, 0, "CLIENT1", rejectCallback());
+    private static void register(final SessionRegistry registry, final int sessionId, final String compId,
+            final RfqRole role) {
+        registry.register(new SessionRegistry.SessionInfo(
+                "MARKET", compId, 0, SessionRegistry.SessionType.ORDER_ENTRY, Set.of(), true, role));
+        registry.bindSessionId(sessionId, Objects.requireNonNull(registry.get("MARKET", compId)));
     }
 
-    private RfqCommand callQuote(final Encoder enc) {
-        ArtioOutboundTestSupport.EncodedFrame f = ArtioOutboundTestSupport.encode(enc);
-        return translator.translateQuote(f.buffer(), f.offset(), f.length(), 2, rejectCallback());
-    }
-
-    private RfqCommand callQuoteCancel(final Encoder enc) {
-        ArtioOutboundTestSupport.EncodedFrame f = ArtioOutboundTestSupport.encode(enc);
-        return translator.translateQuoteCancel(f.buffer(), f.offset(), f.length(), 1, rejectCallback());
-    }
-
-    private RfqCommand callQuoteResponse(final Encoder enc) {
-        ArtioOutboundTestSupport.EncodedFrame f = ArtioOutboundTestSupport.encode(enc);
-        return translator.translateQuoteResponse(f.buffer(), f.offset(), f.length(), 3, rejectCallback());
-    }
+    // ---------------------------------------------------------------- QuoteRequest
 
     @Test
-    void translateQuoteRequest_happyPath_returnsRfqCommand() {
-        QuoteRequestEncoder enc = quoteRequest(QUOTE_REQ_ID, "AAPL", '1', 10L);
-
-        RfqCommand cmd = Objects.requireNonNull(callQuoteRequest(enc));
+    void aQuoteRequest_opensAnRfq() {
+        RfqCommand cmd = Objects.requireNonNull(
+                callQuoteRequest(REQUESTER, quoteRequest(QUOTE_REQ_ID, "AAPL", '1', 10L)));
 
         assertThat(rejections).isEmpty();
         assertThat(cmd.commandType()).isEqualTo(1);
         assertThat(cmd.instrumentId()).isEqualTo(INSTRUMENT_ID);
         assertThat(cmd.quantity()).isEqualTo(10L);
-        assertThat(cmd.rfqId()).isGreaterThan(0L);
+        assertThat(cmd.side()).as("buy").isEqualTo(0);
+        assertThat(translator.rfqIds().rfq(cmd.rfqId())).isNotNull()
+                .extracting(RfqIds.Rfq::quoteReqId).isEqualTo(QUOTE_REQ_ID);
     }
 
     @Test
-    void translateQuoteRequest_unknownSymbol_rejectsRequest() {
-        QuoteRequestEncoder enc = quoteRequest(QUOTE_REQ_ID, "ZZZZ", '\0', 0L);
-
-        RfqCommand cmd = callQuoteRequest(enc);
-
-        assertThat(cmd).isNull();
-        assertThat(rejections).hasSize(1);
-        assertThat(rejections.get(0)).contains("Unknown symbol");
-    }
-
-    @Test
-    void translateQuoteRequest_buySide_setsDomainSideZero() {
-        QuoteRequestEncoder enc = quoteRequest(QUOTE_REQ_ID, "AAPL", '1', 5L);
-
-        RfqCommand cmd = Objects.requireNonNull(callQuoteRequest(enc));
-
-        assertThat(cmd.side()).isEqualTo(0);
-    }
-
-    @Test
-    void translateQuoteRequest_sellSide_setsDomainSideOne() {
-        QuoteRequestEncoder enc = quoteRequest("QR-SELL", "AAPL", '2', 5L);
-
-        RfqCommand cmd = Objects.requireNonNull(callQuoteRequest(enc));
-
+    void aSellRequest_hasDomainSideOne() {
+        RfqCommand cmd = Objects.requireNonNull(callQuoteRequest(REQUESTER, quoteRequest("QR-SELL", "AAPL", '2', 5L)));
         assertThat(cmd.side()).isEqualTo(1);
     }
 
     @Test
-    void translateQuote_happyPath_returnsRfqCommand() {
-        long rfqId = seedRfq(QUOTE_REQ_ID);
+    void anUnknownSymbol_isRefused() {
+        assertThat(callQuoteRequest(REQUESTER, quoteRequest(QUOTE_REQ_ID, "ZZZZ", '\0', 0L))).isNull();
+        assertThat(rejections).singleElement().asString().contains("Unknown symbol");
+    }
 
-        QuoteEncoder enc = quote(QUOTE_REQ_ID, "1", "100", "101", 10L, 10L);
-        RfqCommand cmd = Objects.requireNonNull(callQuote(enc));
+    @Test
+    void aQuoteReqId_isPerSession_andADuplicateIsRefused() {
+        seedRfq(REQUESTER, QUOTE_REQ_ID);
 
+        assertThat(callQuoteRequest(REQUESTER, quoteRequest(QUOTE_REQ_ID, "AAPL", '1', 5L))).isNull();
+        assertThat(rejections).singleElement().asString().contains("Duplicate QuoteReqID");
+        rejections.clear();
+
+        assertThat(callQuoteRequest(OTHER, quoteRequest(QUOTE_REQ_ID, "AAPL", '1', 5L)))
+                .as("another session's own id").isNotNull();
+        assertThat(rejections).isEmpty();
+    }
+
+    @Test
+    void aDealerOnlySession_mayNotRequest() {
+        assertThat(callQuoteRequest(DEALER_ONLY, quoteRequest(QUOTE_REQ_ID, "AAPL", '1', 5L))).isNull();
+        assertThat(rejections).singleElement().asString().startsWith("BMR:6:");
+    }
+
+    // ---------------------------------------------------------------- Quote
+
+    @Test
+    void aDealerQuotes_onTheVenuesRfqId_withItsOwnAlphanumericQuoteId() {
+        long rfqId = seedRfq(REQUESTER, QUOTE_REQ_ID);
+
+        RfqCommand cmd = Objects.requireNonNull(
+                callQuote(DEALER, quote(RfqIds.venueRfqId(rfqId), "DLR-Q-1", "100", "101", 10L, 10L)));
+
+        assertThat(rejections).isEmpty();
         assertThat(cmd.commandType()).isEqualTo(2);
         assertThat(cmd.rfqId()).isEqualTo(rfqId);
-        assertThat(cmd.bidPrice()).isGreaterThan(0L);
-        assertThat(cmd.askPrice()).isGreaterThan(0L);
+        assertThat(cmd.sessionId()).as("the engine's id for the dealer").isEqualTo(DEALER_ID);
+        assertThat(translator.rfqIds().quote(cmd.quoteId())).isNotNull()
+                .extracting(RfqIds.Quote::dealerQuoteId).isEqualTo("DLR-Q-1");
     }
 
     @Test
-    void translateQuote_unknownQuoteReqId_rejectsQuote() {
-        QuoteEncoder enc = quote("UNKNOWN-QR", "0", "100", "101", 10L, 10L);
+    void aQuote_onTheRequestersOwnId_isUnknown() {
+        seedRfq(REQUESTER, QUOTE_REQ_ID);
 
-        RfqCommand cmd = callQuote(enc);
-
-        assertThat(cmd).isNull();
-        assertThat(rejections).hasSize(1);
-        assertThat(rejections.get(0)).contains("Unknown QuoteReqID");
+        assertThat(callQuote(DEALER, quote(QUOTE_REQ_ID, "Q1", "100", "101", 10L, 10L))).isNull();
+        assertThat(rejections).singleElement().asString().contains("Unknown QuoteReqID");
     }
 
     @Test
-    void translateQuoteCancel_happyPath_returnsRfqCommand() {
-        seedRfq(QUOTE_REQ_ID);
+    void aDealerMayNotReuseAQuoteId() {
+        long rfqId = seedRfq(REQUESTER, QUOTE_REQ_ID);
+        Objects.requireNonNull(callQuote(DEALER, quote(RfqIds.venueRfqId(rfqId), "DLR-Q-1", "100", "101", 10L, 10L)));
 
-        QuoteCancelEncoder enc = quoteCancel(QUOTE_REQ_ID);
-        RfqCommand cmd = Objects.requireNonNull(callQuoteCancel(enc));
+        assertThat(callQuote(DEALER, quote(RfqIds.venueRfqId(rfqId), "DLR-Q-1", "99", "101", 10L, 10L))).isNull();
+        assertThat(rejections).singleElement().asString().contains("has already been used");
+    }
+
+    @Test
+    void aRequesterOnlySession_mayNotQuote() {
+        long rfqId = seedRfq(REQUESTER, QUOTE_REQ_ID);
+
+        assertThat(callQuote(REQUESTER_ONLY, quote(RfqIds.venueRfqId(rfqId), "X1", "100", "101", 10L, 10L))).isNull();
+        assertThat(rejections).singleElement().asString().startsWith("BMR:6:");
+    }
+
+    // ---------------------------------------------------------------- QuoteCancel
+
+    @Test
+    void aDealerWithdrawsItsOwnQuote() {
+        long rfqId = seedRfq(REQUESTER, QUOTE_REQ_ID);
+        RfqCommand quoted = Objects.requireNonNull(
+                callQuote(DEALER, quote(RfqIds.venueRfqId(rfqId), "DLR-Q-1", "100", "101", 10L, 10L)));
+
+        RfqCommand cmd = Objects.requireNonNull(
+                callQuoteCancel(DEALER, quoteCancel(RfqIds.venueRfqId(rfqId), "DLR-Q-1", 1)));
 
         assertThat(cmd.commandType()).isEqualTo(3);
+        assertThat(cmd.rfqId()).isEqualTo(rfqId);
+        assertThat(cmd.quoteId()).isEqualTo(quoted.quoteId());
+        assertThat(cmd.sessionId()).isEqualTo(DEALER_ID);
     }
 
     @Test
-    void translateQuoteCancel_unknownQuoteReqId_rejectsCancel() {
-        QuoteCancelEncoder enc = quoteCancel("UNKNOWN-QR");
+    void aDealerCannotWithdrawAnotherDealersQuote() {
+        long rfqId = seedRfq(REQUESTER, QUOTE_REQ_ID);
+        Objects.requireNonNull(callQuote(DEALER, quote(RfqIds.venueRfqId(rfqId), "DLR-Q-1", "100", "101", 10L, 10L)));
 
-        RfqCommand cmd = callQuoteCancel(enc);
-
-        assertThat(cmd).isNull();
-        assertThat(rejections).hasSize(1);
-        assertThat(rejections.get(0)).contains("CANCEL");
+        assertThat(callQuoteCancel(OTHER, quoteCancel(RfqIds.venueRfqId(rfqId), "DLR-Q-1", 1))).isNull();
+        assertThat(rejections).singleElement().asString().startsWith("QUOTE:9:");
     }
 
     @Test
-    void translateQuoteResponse_hitLift_returnsCommandWithEngineZero() {
-        long rfqId = seedRfq(QUOTE_REQ_ID);
+    void cancelAll_withdrawsEveryQuoteOfTheDealerOnTheRfq() {
+        long rfqId = seedRfq(REQUESTER, QUOTE_REQ_ID);
 
-        QuoteResponseEncoder enc = quoteResponse(QUOTE_REQ_ID, "1", 1);
-        RfqCommand cmd = Objects.requireNonNull(callQuoteResponse(enc));
+        RfqCommand cmd = Objects.requireNonNull(
+                callQuoteCancel(DEALER, quoteCancel(RfqIds.venueRfqId(rfqId), "ANY", 4)));
+
+        assertThat(cmd.rfqId()).isEqualTo(rfqId);
+        assertThat(cmd.quoteId()).as("all the dealer's quotes").isZero();
+    }
+
+    @Test
+    void aRequestersQuoteCancel_onItsOwnRfq_isRefused() {
+        seedRfq(REQUESTER, QUOTE_REQ_ID);
+
+        assertThat(callQuoteCancel(REQUESTER, quoteCancel(QUOTE_REQ_ID, "0", 4))).isNull();
+        assertThat(rejections).singleElement().asString()
+                .startsWith("BMR:6:").contains("QuoteResponse QuoteRespType 6 (Pass)");
+    }
+
+    // ---------------------------------------------------------------- QuoteResponse
+
+    @Test
+    void theRequesterHits_byTheVenuesQuoteId() {
+        long rfqId = seedRfq(REQUESTER, QUOTE_REQ_ID);
+        RfqCommand quoted = Objects.requireNonNull(
+                callQuote(DEALER, quote(RfqIds.venueRfqId(rfqId), "DLR-Q-1", "100", "101", 10L, 10L)));
+
+        RfqCommand cmd = Objects.requireNonNull(callQuoteResponse(REQUESTER,
+                quoteResponse(QUOTE_REQ_ID, "RESP-1", RfqIds.venueQuoteId(quoted.quoteId()), 1)));
 
         assertThat(cmd.commandType()).isEqualTo(4);
         assertThat(cmd.rfqId()).isEqualTo(rfqId);
-        assertThat(cmd.side()).isEqualTo(0);
+        assertThat(cmd.quoteId()).isEqualTo(quoted.quoteId());
+        assertThat(cmd.side()).as("hit/lift").isEqualTo(0);
     }
 
     @Test
-    void translateQuoteResponse_counter_returnsCommandWithEngineOne() {
-        seedRfq(QUOTE_REQ_ID);
+    void untilQuotesArePresented_theDealersOwnQuoteIdIsTaken() {
+        long rfqId = seedRfq(REQUESTER, QUOTE_REQ_ID);
+        RfqCommand quoted = Objects.requireNonNull(
+                callQuote(DEALER, quote(RfqIds.venueRfqId(rfqId), "DLR-Q-1", "100", "101", 10L, 10L)));
 
-        QuoteResponseEncoder enc = quoteResponse(QUOTE_REQ_ID, "2", 2);
-        // bidPx (132)
+        RfqCommand cmd = Objects.requireNonNull(
+                callQuoteResponse(REQUESTER, quoteResponse(QUOTE_REQ_ID, "RESP-1", "DLR-Q-1", 1)));
+
+        assertThat(cmd.quoteId()).isEqualTo(quoted.quoteId());
+    }
+
+    @Test
+    void aCounter_carriesItsPrice() {
+        long rfqId = seedRfq(REQUESTER, QUOTE_REQ_ID);
+        RfqCommand quoted = Objects.requireNonNull(
+                callQuote(DEALER, quote(RfqIds.venueRfqId(rfqId), "DLR-Q-1", "100", "101", 10L, 10L)));
+        QuoteResponseEncoder enc = quoteResponse(QUOTE_REQ_ID, "RESP-2", RfqIds.venueQuoteId(quoted.quoteId()), 2);
         enc.bidPx(995L, 1);
 
-        RfqCommand cmd = Objects.requireNonNull(callQuoteResponse(enc));
+        RfqCommand cmd = Objects.requireNonNull(callQuoteResponse(REQUESTER, enc));
 
-        assertThat(cmd.side()).isEqualTo(1);
+        assertThat(cmd.side()).as("counter").isEqualTo(1);
         assertThat(cmd.bidPrice()).isGreaterThan(0L);
     }
 
     @Test
-    void translateQuoteResponse_unknownQuoteReqId_rejectsResponse() {
-        QuoteResponseEncoder enc = quoteResponse("UNKNOWN-QR", "0", 1);
+    void anotherSession_cannotRespondToTheRequestersRfq() {
+        long rfqId = seedRfq(REQUESTER, QUOTE_REQ_ID);
 
-        RfqCommand cmd = callQuoteResponse(enc);
-
-        assertThat(cmd).isNull();
-        assertThat(rejections).hasSize(1);
-        assertThat(rejections.get(0)).contains("Unknown QuoteReqID");
+        assertThat(callQuoteResponse(DEALER, quoteResponse(QUOTE_REQ_ID, "RESP-1", "Q1", 1)))
+                .as("the requester's id is not the dealer's").isNull();
+        assertThat(callQuoteResponse(DEALER, quoteResponse(RfqIds.venueRfqId(rfqId), "RESP-2", "Q1", 1)))
+                .as("nor is the venue's").isNull();
+        assertThat(rejections).hasSize(2).allMatch(r -> r.startsWith("BMR:1:"));
     }
 
     @Test
-    void clearRfqMapping_removesMapping_soSubsequentQuoteFails() {
-        seedRfq(QUOTE_REQ_ID);
-        translator.clearRfqMapping(QUOTE_REQ_ID);
+    void aQuoteRespId_mayNotBeReused() {
+        long rfqId = seedRfq(REQUESTER, QUOTE_REQ_ID);
+        RfqCommand quoted = Objects.requireNonNull(
+                callQuote(DEALER, quote(RfqIds.venueRfqId(rfqId), "DLR-Q-1", "100", "101", 10L, 10L)));
+        String venueQuoteId = RfqIds.venueQuoteId(quoted.quoteId());
+        Objects.requireNonNull(callQuoteResponse(REQUESTER, quoteResponse(QUOTE_REQ_ID, "RESP-1", venueQuoteId, 1)));
 
-        QuoteEncoder enc = quote(QUOTE_REQ_ID, "0", "100", "101", 10L, 10L);
-        RfqCommand cmd = callQuote(enc);
-
-        assertThat(cmd).isNull();
-        assertThat(rejections).hasSize(1);
+        assertThat(callQuoteResponse(REQUESTER, quoteResponse(QUOTE_REQ_ID, "RESP-1", venueQuoteId, 1))).isNull();
+        assertThat(rejections).singleElement().asString().contains("QuoteRespID RESP-1 has already been used");
     }
 
     @Test
-    void resolveRfqId_viaNumericEchoBack_succeedsForDealer() {
-        long rfqId = seedRfq(QUOTE_REQ_ID);
-
-        QuoteEncoder enc = quote(Long.toString(rfqId), "0", "100", "101", 10L, 10L);
-        RfqCommand cmd = Objects.requireNonNull(callQuote(enc));
-
-        assertThat(cmd.rfqId()).isEqualTo(rfqId);
+    void aDealerOnlySession_mayNotRespond() {
+        assertThat(callQuoteResponse(DEALER_ONLY, quoteResponse(QUOTE_REQ_ID, "R1", "Q1", 1))).isNull();
+        assertThat(rejections).singleElement().asString().startsWith("BMR:6:");
     }
 
-    private long seedRfq(final String quoteReqId) {
-        QuoteRequestEncoder enc = quoteRequest(quoteReqId, "AAPL", '1', 5L);
-        RfqCommand cmd = Objects.requireNonNull(callQuoteRequest(enc));
+    // ---------------------------------------------------------------- helpers
+
+    private @Nullable RfqCommand callQuoteRequest(final int sessionId, final Encoder enc) {
+        ArtioOutboundTestSupport.EncodedFrame f = ArtioOutboundTestSupport.encode(enc);
+        return translator.translateQuoteRequest(
+                f.buffer(), f.offset(), f.length(), sessionId, 0, "CLIENT1", rejectCallback());
+    }
+
+    private @Nullable RfqCommand callQuote(final int sessionId, final Encoder enc) {
+        ArtioOutboundTestSupport.EncodedFrame f = ArtioOutboundTestSupport.encode(enc);
+        return translator.translateQuote(f.buffer(), f.offset(), f.length(), sessionId,
+                sessionId == DEALER ? DEALER_ID : sessionId, rejectCallback());
+    }
+
+    private @Nullable RfqCommand callQuoteCancel(final int sessionId, final Encoder enc) {
+        ArtioOutboundTestSupport.EncodedFrame f = ArtioOutboundTestSupport.encode(enc);
+        return translator.translateQuoteCancel(f.buffer(), f.offset(), f.length(), sessionId,
+                sessionId == DEALER ? DEALER_ID : sessionId, rejectCallback());
+    }
+
+    private @Nullable RfqCommand callQuoteResponse(final int sessionId, final Encoder enc) {
+        ArtioOutboundTestSupport.EncodedFrame f = ArtioOutboundTestSupport.encode(enc);
+        return translator.translateQuoteResponse(f.buffer(), f.offset(), f.length(), sessionId, rejectCallback());
+    }
+
+    private long seedRfq(final int sessionId, final String quoteReqId) {
+        RfqCommand cmd = Objects.requireNonNull(callQuoteRequest(sessionId, quoteRequest(quoteReqId, "AAPL", '1', 5L)));
         rejections.clear();
         return cmd.rfqId();
     }
@@ -260,8 +342,19 @@ class ArtioFixTranslatorRfqTest {
             @Override public void rejectOrder(final long orderId, final String reason) {
                 rejections.add("ORDER:" + reason);
             }
+
             @Override public void rejectCancel(final String reason) {
                 rejections.add("CANCEL:" + reason);
+            }
+
+            @Override public void rejectQuote(final String quoteReqId, final @Nullable String quoteId,
+                    final int quoteStatus, final String reason) {
+                rejections.add("QUOTE:" + quoteStatus + ":" + reason);
+            }
+
+            @Override public void rejectBusiness(final int businessRejectReason, final String refId,
+                    final String reason) {
+                rejections.add("BMR:" + businessRejectReason + ":" + reason);
             }
         };
     }
@@ -294,20 +387,18 @@ class ArtioFixTranslatorRfqTest {
         return enc;
     }
 
-    private static QuoteCancelEncoder quoteCancel(final String quoteReqId) {
+    private static QuoteCancelEncoder quoteCancel(final String quoteReqId, final String quoteId, final int type) {
         QuoteCancelEncoder enc = new QuoteCancelEncoder();
         enc.quoteReqID(quoteReqId);
-        // Required by strict encoder.
-        enc.quoteID("0");
-        enc.quoteCancelType(1);
+        enc.quoteID(quoteId);
+        enc.quoteCancelType(type);
         return enc;
     }
 
-    private static QuoteResponseEncoder quoteResponse(final String quoteReqId, final String quoteId,
-                                                       final int quoteRespType) {
+    private static QuoteResponseEncoder quoteResponse(final String quoteReqId, final String quoteRespId,
+                                                       final String quoteId, final int quoteRespType) {
         QuoteResponseEncoder enc = new QuoteResponseEncoder();
-        // Required by strict encoder.
-        enc.quoteRespID("0");
+        enc.quoteRespID(quoteRespId);
         enc.quoteReqID(quoteReqId);
         enc.quoteID(quoteId);
         enc.quoteRespType(quoteRespType);

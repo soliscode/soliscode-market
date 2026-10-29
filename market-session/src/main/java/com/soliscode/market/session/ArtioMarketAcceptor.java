@@ -129,7 +129,6 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
     private static final int BUSINESS_REJECT_UNSUPPORTED_MESSAGE_TYPE = 3;
     private static final int BUSINESS_REJECT_CONDITIONALLY_REQUIRED_FIELD_MISSING = 5;
     /// T-0288: `QuoteStatus (297)` of a refused quote.
-    private static final int QUOTE_STATUS_REJECTED = 5;
 
     private static final long MSG_TYPE_NEW_ORDER_SINGLE      = 'D';
     private static final long MSG_TYPE_ORDER_CANCEL_REQUEST  = 'F';
@@ -1022,11 +1021,13 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
                 dispatchRfq(cmd, session, "R");
             } else if (messageType == MSG_TYPE_QUOTE) {
                 RfqCommand cmd = artioFixTranslator.translateQuote(
-                        buffer, offset, length, intSessionId, rejectCallback);
+                        buffer, offset, length, intSessionId, rfqDealerId(participantCompId, intSessionId),
+                        rejectCallback);
                 dispatchRfq(cmd, session, "S");
             } else if (messageType == MSG_TYPE_QUOTE_CANCEL) {
                 RfqCommand cmd = artioFixTranslator.translateQuoteCancel(
-                        buffer, offset, length, intSessionId, rejectCallback);
+                        buffer, offset, length, intSessionId, rfqDealerId(participantCompId, intSessionId),
+                        rejectCallback);
                 dispatchRfq(cmd, session, "Z");
             } else if (messageType == MSG_TYPE_QUOTE_RESPONSE) {
                 RfqCommand cmd = artioFixTranslator.translateQuoteResponse(
@@ -1465,10 +1466,24 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
             }
 
             @Override
-            public void rejectQuote(final String quoteReqId, final long quoteId, final String reason) {
-                LOG.warn("Quote rejected session={} quoteReqId={} quoteId={} reason={}",
-                        compositeKey, quoteReqId, quoteId, reason);
-                sendQuoteReject(session, quoteReqId, quoteId, reason);
+            public void rejectQuote(final String quoteReqId, final @Nullable String quoteId, final int quoteStatus,
+                                    final String reason) {
+                LOG.warn("Quote rejected session={} quoteReqId={} quoteId={} status={} reason={}",
+                        compositeKey, quoteReqId, quoteId, quoteStatus, reason);
+                sendQuoteReject(session, quoteReqId, quoteId, quoteStatus, reason);
+            }
+
+            @Override
+            public void rejectBusiness(final int businessRejectReason, final String refId, final String reason) {
+                LOG.warn("RFQ message refused session={} msgType={} reason={} refId={} text={}",
+                        compositeKey, msgTypeToString(messageType), businessRejectReason, refId, reason);
+                MutableOeRejectView reject = new MutableOeRejectView();
+                reject.set(msgTypeToString(messageType), businessRejectReason, refId, reason);
+                final long pos = oeSender.sendBusinessReject(session, reject);
+                if (pos < 0L) {
+                    LOG.warn("Backpressure sending BusinessMessageReject rc={} session={}",
+                            pos, session.compositeKey());
+                }
             }
 
             @Override
@@ -1532,15 +1547,22 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
     /// `Quote (35=S)`, echoing its QuoteReqID and QuoteID, with the reason in `Text (58)`. FIX 4.4's
     /// QuoteStatusReport has no `QuoteRejectReason (300)`. Off the hot path: a fresh encoder per
     /// reject.
-    private void sendQuoteReject(final Session session, final String quoteReqId, final long quoteId,
-                                 final String reason) {
+    /// T-0301: the id the RFQ engine knows a dealer by: its dealer id (from the instruments'
+    /// dealer lists), under which it is invited and its reports are routed, else its session id.
+    private int rfqDealerId(final String participantCompId, final int intSessionId) {
+        Integer dealerId = dealerCompIdToId.get(participantCompId);
+        return dealerId != null ? dealerId : intSessionId;
+    }
+
+    private void sendQuoteReject(final Session session, final String quoteReqId, final @Nullable String quoteId,
+                                 final int quoteStatus, final String reason) {
         try {
             QuoteStatusReportEncoder enc = new QuoteStatusReportEncoder();
             enc.quoteReqID(quoteReqId);
-            if (quoteId > 0) {
-                enc.quoteID(Long.toString(quoteId));
+            if (quoteId != null && !quoteId.isEmpty()) {
+                enc.quoteID(quoteId);
             }
-            enc.quoteStatus(QUOTE_STATUS_REJECTED);
+            enc.quoteStatus(quoteStatus);
             enc.text(reason);
             final long pos = SessionOutboundWriter.send(session, enc);
             if (pos < 0L) {

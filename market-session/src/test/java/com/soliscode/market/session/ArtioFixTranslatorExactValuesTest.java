@@ -40,6 +40,9 @@ import static org.mockito.Mockito.mock;
 class ArtioFixTranslatorExactValuesTest {
 
     private static final String QUOTE_REQ_ID = "QR-288";
+    /// T-0301: the venue's id for the RFQ each test opens (the first, in a fresh translator),
+    /// which is the QuoteReqID dealers quote on.
+    private static final String VENUE_RFQ = "R1";
     /// 0.01 tick, prices 1.00 to 1000.00 (fixed-point x10^9).
     private static final long TICK = PriceScale.parse("0.01");
     private static final long MIN_PRICE = PriceScale.parse("1");
@@ -189,7 +192,7 @@ class ArtioFixTranslatorExactValuesTest {
     void aQuoteWithAnInexactPrice_isRefusedWithARejectingStatusReport() {
         openRfq();
         assertThat(quote(quoteMsg("7").bidPx(1001234567891L, 10).offerPx(101L, 0))).isNull();
-        assertThat(rejections).containsExactly("QUOTE:" + QUOTE_REQ_ID + ":7:BidPx 100.1234567891 has more "
+        assertThat(rejections).containsExactly("QUOTE:" + VENUE_RFQ + ":7:BidPx 100.1234567891 has more "
                 + "decimals than the venue's 9");
     }
 
@@ -199,7 +202,7 @@ class ArtioFixTranslatorExactValuesTest {
         QuoteEncoder enc = quoteMsg("8").bidPx(100L, 0).offerPx(101L, 0);
         enc.bidSize(105L, 1);
         assertThat(quote(enc)).isNull();
-        assertThat(rejections).containsExactly("QUOTE:" + QUOTE_REQ_ID + ":8:BidSize 10.5 is not a whole number");
+        assertThat(rejections).containsExactly("QUOTE:" + VENUE_RFQ + ":8:BidSize 10.5 is not a whole number");
     }
 
     @Test
@@ -211,10 +214,10 @@ class ArtioFixTranslatorExactValuesTest {
         assertThat(quote(quoteMsg("3").bidPx(5L, 1).offerPx(101L, 0))).as("0.5, below 1.00").isNull();
         assertThat(quote(quoteMsg("4").bidPx(100L, 0).offerPx(2000L, 0))).as("above 1000.00").isNull();
         assertThat(rejections).containsExactly(
-                "QUOTE:" + QUOTE_REQ_ID + ":1:BidPx not a multiple of tick size",
-                "QUOTE:" + QUOTE_REQ_ID + ":2:OfferPx must not be negative",
-                "QUOTE:" + QUOTE_REQ_ID + ":3:BidPx below minimum",
-                "QUOTE:" + QUOTE_REQ_ID + ":4:OfferPx above maximum");
+                "QUOTE:" + VENUE_RFQ + ":1:BidPx not a multiple of tick size",
+                "QUOTE:" + VENUE_RFQ + ":2:OfferPx must not be negative",
+                "QUOTE:" + VENUE_RFQ + ":3:BidPx below minimum",
+                "QUOTE:" + VENUE_RFQ + ":4:OfferPx above maximum");
     }
 
     @Test
@@ -274,7 +277,7 @@ class ArtioFixTranslatorExactValuesTest {
 
     private static QuoteEncoder quoteMsg(final String quoteId) {
         QuoteEncoder enc = new QuoteEncoder();
-        enc.quoteReqID(QUOTE_REQ_ID);
+        enc.quoteReqID(VENUE_RFQ);
         enc.quoteID(quoteId);
         enc.bidSize(10L, 0);
         enc.offerSize(10L, 0);
@@ -283,7 +286,7 @@ class ArtioFixTranslatorExactValuesTest {
 
     private @Nullable RfqCommand quote(final Encoder enc) {
         ArtioOutboundTestSupport.EncodedFrame f = ArtioOutboundTestSupport.encode(enc);
-        return translator.translateQuote(f.buffer(), f.offset(), f.length(), 2, callback());
+        return translator.translateQuote(f.buffer(), f.offset(), f.length(), 2, 2, callback());
     }
 
     private static QuoteResponseEncoder quoteResponse(final String quoteId) {
@@ -297,7 +300,7 @@ class ArtioFixTranslatorExactValuesTest {
 
     private @Nullable RfqCommand quoteResponse(final Encoder enc) {
         ArtioOutboundTestSupport.EncodedFrame f = ArtioOutboundTestSupport.encode(enc);
-        return translator.translateQuoteResponse(f.buffer(), f.offset(), f.length(), 3, callback());
+        return translator.translateQuoteResponse(f.buffer(), f.offset(), f.length(), 1, callback());
     }
 
     private ArtioFixTranslator.RejectionCallback callback() {
@@ -325,7 +328,8 @@ class ArtioFixTranslatorExactValuesTest {
             }
 
             @Override
-            public void rejectQuote(final String quoteReqId, final long quoteId, final String reason) {
+            public void rejectQuote(final String quoteReqId, final @Nullable String quoteId, final int quoteStatus,
+                                    final String reason) {
                 rejections.add("QUOTE:" + quoteReqId + ":" + quoteId + ":" + reason);
             }
         };

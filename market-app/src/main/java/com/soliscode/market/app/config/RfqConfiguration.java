@@ -14,6 +14,7 @@ import org.jctools.queues.MpscArrayQueue;
 import org.jspecify.annotations.Nullable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -54,6 +55,7 @@ import com.soliscode.market.session.ArtioMarketAcceptor;
 import com.soliscode.market.session.ArtioRfqResponsePoller;
 import com.soliscode.market.session.DealerListLoader;
 import com.soliscode.market.session.FirmConfigLoader;
+import com.soliscode.market.session.RfqIds;
 import com.soliscode.market.session.SessionRegistry;
 import com.soliscode.market.transport.inprocess.InProcessTransport;
 
@@ -242,6 +244,7 @@ public class RfqConfiguration {
     /// @param effectiveConfigResolver per-instrument effective-config resolver
     ///     (null when group-tier config is disabled)
     /// @param venueClock the venue clock RFQ windows and timeouts run on (T-0218)
+    /// @param maxPerRequesterInstrument the limit on live RFQs per requester and instrument (T-0301)
     /// @return RFQ engine
     @Bean
     public RfqEngine rfqEngine(
@@ -255,7 +258,9 @@ public class RfqConfiguration {
             final RfqTimerCommandPublisher timerCommandPublisher,
             final QuoteTypeEnforcer quoteTypeEnforcer,
             final @Autowired(required = false) InstrumentEffectiveConfigResolver effectiveConfigResolver,
-            final VenueClock venueClock) {
+            final VenueClock venueClock,
+            final @Value("${market.rfq.max-concurrent-rfqs-per-requester-instrument:1}")
+                    int maxPerRequesterInstrument) {
 
         int maxRfqs = rfq.maxConcurrentRfqs();
         boolean allowDealerQuoteUpdate = false;
@@ -278,7 +283,7 @@ public class RfqConfiguration {
         // Anonymization strategy
         var anonymizationStrategy = resolveAnonymizationStrategy(rfq);
 
-        return new RfqEngine(
+        RfqEngine engine = new RfqEngine(
                 processorPool,
                 commandConsumer,
                 eventPublisher,
@@ -300,6 +305,9 @@ public class RfqConfiguration {
                 negotiationTimeoutSeconds,
                 DEFAULT_MAX_TIMER_SECONDS,
                 venueClock);
+        // T-0301 (Feature 011 Rule RF-D-2): live RFQs per requester and instrument (0 = no limit).
+        engine.setMaxConcurrentRfqsPerRequesterInstrument(Math.max(0, maxPerRequesterInstrument));
+        return engine;
     }
 
     /// Daemon thread running the RFQ engine's drain loop.
@@ -342,14 +350,19 @@ public class RfqConfiguration {
     /// @param rfqOutboundQueue outbound event queue
     /// @param acceptor Artio market acceptor (source of the live `Session` map)
     /// @param sessionRegistry participant registry
+    /// @param rfqIds the RFQ ids shared with the translator (T-0301)
     /// @return RFQ response poller
     @Bean(initMethod = "start", destroyMethod = "stop")
     public ArtioRfqResponsePoller rfqResponsePoller(
             final MpscArrayQueue<RfqEvent> rfqOutboundQueue,
             final ArtioMarketAcceptor acceptor,
-            final SessionRegistry sessionRegistry) {
-        return new ArtioRfqResponsePoller(
+            final SessionRegistry sessionRegistry,
+            final RfqIds rfqIds) {
+        ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(
                 rfqOutboundQueue, acceptor.idToSessionMap(), sessionRegistry);
+        // T-0301: each client's own RFQ ids on the messages it is sent.
+        poller.setRfqIds(rfqIds);
+        return poller;
     }
 
     /// -------------------------------------------------------------------------

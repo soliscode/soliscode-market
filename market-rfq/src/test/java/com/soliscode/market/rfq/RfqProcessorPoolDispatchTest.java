@@ -136,9 +136,9 @@ class RfqProcessorPoolDispatchTest {
         }
         assertThat(pool.available()).isZero();
 
-        // Cancel one in the middle and re-issue: pool should have 1 free slot
-        // and the next claim is allowed.
-        engine.onCommand(TestRfqCommand.requesterCancel(2L, REQUESTER_SESSION));
+        // End one in the middle and re-issue: pool should have 1 free slot
+        // and the next claim is allowed. (T-0301: the requester passes; a QuoteCancel is the dealer's.)
+        engine.onCommand(TestRfqCommand.requesterPass(2L, REQUESTER_SESSION));
         assertThat(pool.available()).isEqualTo(1);
 
         engine.onCommand(TestRfqCommand.quoteRequest(
@@ -150,7 +150,8 @@ class RfqProcessorPoolDispatchTest {
     void should_releaseProcessor_onCancel() {
         engine.onCommand(TestRfqCommand.quoteRequest(
                 1L, REQUESTER_SESSION, INSTRUMENT, 0, 100L));
-        engine.onCommand(TestRfqCommand.requesterCancel(1L, REQUESTER_SESSION));
+        // T-0301: the requester ends its RFQ by passing (a QuoteCancel is the dealer's).
+        engine.onCommand(TestRfqCommand.requesterPass(1L, REQUESTER_SESSION));
         assertThat(pool.available()).isEqualTo(POOL_SIZE);
     }
 

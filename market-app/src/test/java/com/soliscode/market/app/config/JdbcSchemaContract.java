@@ -34,6 +34,7 @@ import com.soliscode.market.api.NewGroupRequest;
 import com.soliscode.market.api.NewSessionRequest;
 import com.soliscode.market.api.PriceScale;
 import com.soliscode.market.api.Principal;
+import com.soliscode.market.api.RfqRole;
 import com.soliscode.market.api.RiskLimitsConfig;
 import com.soliscode.market.api.SecurityIdSource;
 import com.soliscode.market.api.SessionType;
@@ -92,7 +93,7 @@ abstract class JdbcSchemaContract {
     @Test
     void theMigrations_buildTheSchemaFromAnEmptyDatabase() throws Exception {
         assertThat(Flyway.configure().dataSource(ds).locations("classpath:db/migration").load().info().current()
-                .getVersion().getVersion()).isEqualTo("10");
+                .getVersion().getVersion()).isEqualTo("11");
         assertThat(count("SELECT COUNT(*) FROM market_price_scale WHERE decimals = 9")).isEqualTo(1);
         for (String table : List.of("market_config_properties", "market_instruments", "market_reference_prices",
                 "market_firm_config", "market_config_audit", "market_firms", "market_accounts", "market_sessions",
@@ -109,7 +110,7 @@ abstract class JdbcSchemaContract {
         Flyway.configure().dataSource(stopped).locations("classpath:db/migration").target("5").load().migrate();
         Flyway latest = Flyway.configure().dataSource(stopped).locations("classpath:db/migration").load();
         assertThat(latest.migrate().success).isTrue();
-        assertThat(latest.info().current().getVersion().getVersion()).isEqualTo("10");
+        assertThat(latest.info().current().getVersion().getVersion()).isEqualTo("11");
         ds = stopped;
         assertThat(count("SELECT COUNT(*) FROM market_sessions")).isZero();
     }
@@ -145,7 +146,7 @@ abstract class JdbcSchemaContract {
             writer.register(before);
             before.createFirm(new NewFirmRequest(2, "Bravo", false), OPERATOR, "onboard").get();
             before.addSession(new NewSessionRequest("CLIENT-2", "MARKET", 2, SessionType.ORDER_ENTRY, Set.of(5),
-                    false), OPERATOR, "onboard").get();
+                    false, RfqRole.DEALER), OPERATOR, "onboard").get();
             before.addSession(new NewSessionRequest("CLIENT-3", "MARKET", 2, SessionType.ORDER_ENTRY, Set.of(),
                     false), OPERATOR, "onboard").get();
             before.removeSession("MARKET", "CLIENT-3", OPERATOR, "offboard").get();
@@ -157,7 +158,10 @@ abstract class JdbcSchemaContract {
         }
         assertThat(after.findFirm(2)).hasValueSatisfying(f -> assertThat(f.name()).isEqualTo("Bravo"));
         assertThat(after.findSession("MARKET", "CLIENT-2"))
-                .hasValueSatisfying(s -> assertThat(s.allowedInstrumentIds()).containsExactly(5));
+                .hasValueSatisfying(s -> {
+                    assertThat(s.allowedInstrumentIds()).containsExactly(5);
+                    assertThat(s.rfqRole()).as("T-0301: the RFQ role (V11)").isEqualTo(RfqRole.DEALER);
+                });
         assertThat(after.findSession("MARKET", "CLIENT-3")).as("removed").isEmpty();
     }
 

@@ -1,5 +1,7 @@
 package com.soliscode.market.rfq;
 
+import java.util.function.Consumer;
+
 import org.agrona.collections.Long2ObjectHashMap;
 import org.jspecify.annotations.Nullable;
 
@@ -41,6 +43,13 @@ public class RfqRegistry {
     /// @return the removed processor, or `null`
     public RfqProcessor remove(final long rfqId) {
         return map.remove(rfqId);
+    }
+
+    /// T-0301: calls `action` for every RFQ held.
+    ///
+    /// @param action the action
+    public void forEach(final Consumer<RfqProcessor> action) {
+        map.values().forEach(action);
     }
 
     /// Returns the number of active RFQ entries.

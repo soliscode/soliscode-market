@@ -8,11 +8,9 @@ import com.soliscode.market.session.artiogen.builder.QuoteCancelEncoder;
 /// T-0131 / T-0136 — RFQ test-harness Artio migration.
 public final class ArtioQuoteCancelBuilder {
 
-    /// FIX 4.4 spec requires QuoteID(117); the venue's translateQuoteCancel
-    /// keys on QuoteReqID and ignores QuoteID, but the Artio strict encoder
-    /// refuses to emit without it. Stamp a constant placeholder.
-    private static final String DUMMY_QUOTE_ID = "0";
-
+    /// FIX 4.4 requires QuoteID (117). T-0301: with QuoteCancelType 1 it names the dealer's quote to
+    /// withdraw; with 4 (cancel all, the default here) the venue ignores it.
+    private String quoteId = "0";
     private String quoteReqId = "";
     private int quoteCancelType = Integer.MIN_VALUE;
 
@@ -32,6 +30,14 @@ public final class ArtioQuoteCancelBuilder {
         return this;
     }
 
+    /// `QuoteID (117)` — the dealer's own quote to withdraw (with QuoteCancelType 1).
+    /// @param value the QuoteID
+    /// @return this builder
+    public ArtioQuoteCancelBuilder quoteId(final String value) {
+        this.quoteId = value;
+        return this;
+    }
+
     /// `QuoteCancelType (298)`. Optional; venue defaults to per-session cancel.
     /// @param value the QuoteCancelType int
     /// @return this builder
@@ -45,7 +51,7 @@ public final class ArtioQuoteCancelBuilder {
     public QuoteCancelEncoder build() {
         QuoteCancelEncoder encoder = new QuoteCancelEncoder();
         encoder.quoteReqID(quoteReqId);
-        encoder.quoteID(DUMMY_QUOTE_ID);
+        encoder.quoteID(quoteId);
         // QuoteCancelType (298) is required by FIX 4.4. The venue's
         // translateQuoteCancel ignores it (correlates on QuoteReqID); default
         // to '4' = Cancel all quotes for the QuoteReqID if the caller doesn't
