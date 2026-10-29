@@ -10,7 +10,9 @@
   On the MD path this is informational: inbound 35=V/35=BW is parsed by a
   generic OTF tag-walk and outbound bytes are plugin-emitted, with the engine's
   messageValidationStrategy=none(), so the dictionary is not consulted for
-  validation. It is shipped so the plugin no longer falls back to a minimal stub
+  validation. Feature 041 RD-5 (T-0294): the Instrument component's reference fields
+  (48/22/167/541/225/223) follow Symbol on 35=W/X/f for an instrument that has them.
+  It is shipped so the plugin no longer falls back to a minimal stub
   and so third-party tooling has a real schema for the venue's 5.0 SP2 MD dialect.
 -->
 <fix type="FIX" major="5" minor="0" servicepack="2">
@@ -33,6 +35,12 @@
         <message name="MarketDataSnapshotFullRefresh" msgtype="W" msgcat="app">
             <field name="MDReqID" required="N"/>
             <field name="Symbol" required="Y"/>
+            <field name="SecurityID" required="N"/>
+            <field name="SecurityIDSource" required="N"/>
+            <field name="SecurityType" required="N"/>
+            <field name="MaturityDate" required="N"/>
+            <field name="IssueDate" required="N"/>
+            <field name="CouponRate" required="N"/>
             <field name="RptSeq" required="N"/>
             <group name="NoMDEntries" required="Y">
                 <field name="MDEntryType" required="Y"/>
@@ -49,6 +57,12 @@
                 <field name="MDEntryType" required="N"/>
                 <field name="MDEntryID" required="N"/>
                 <field name="Symbol" required="N"/>
+                <field name="SecurityID" required="N"/>
+                <field name="SecurityIDSource" required="N"/>
+                <field name="SecurityType" required="N"/>
+                <field name="MaturityDate" required="N"/>
+                <field name="IssueDate" required="N"/>
+                <field name="CouponRate" required="N"/>
                 <field name="MDEntryPx" required="N"/>
                 <field name="MDEntrySize" required="N"/>
             </group>
@@ -57,6 +71,12 @@
         <message name="SecurityStatus" msgtype="f" msgcat="app">
             <field name="RptSeq" required="N"/>
             <field name="Symbol" required="Y"/>
+            <field name="SecurityID" required="N"/>
+            <field name="SecurityIDSource" required="N"/>
+            <field name="SecurityType" required="N"/>
+            <field name="MaturityDate" required="N"/>
+            <field name="IssueDate" required="N"/>
+            <field name="CouponRate" required="N"/>
             <field name="SecurityTradingStatus" required="N"/>
             <field name="HaltReason" required="N"/>
         </message>
@@ -109,7 +129,9 @@
         <field number="8" name="BeginString" type="STRING"/>
         <field number="9" name="BodyLength" type="LENGTH"/>
         <field number="10" name="CheckSum" type="STRING"/>
+        <field number="22" name="SecurityIDSource" type="STRING"/>
         <field number="34" name="MsgSeqNum" type="SEQNUM"/>
+        <field number="48" name="SecurityID" type="STRING"/>
         <field number="35" name="MsgType" type="STRING">
             <value enum="W" description="MARKET_DATA_SNAPSHOT_FULL_REFRESH"/>
             <value enum="X" description="MARKET_DATA_INCREMENTAL_REFRESH"/>
@@ -126,6 +148,9 @@
         <field number="56" name="TargetCompID" type="STRING"/>
         <field number="58" name="Text" type="STRING"/>
         <field number="83" name="RptSeq" type="INT"/>
+        <field number="167" name="SecurityType" type="STRING"/>
+        <field number="223" name="CouponRate" type="PERCENTAGE"/>
+        <field number="225" name="IssueDate" type="LOCALMKTDATE"/>
         <field number="146" name="NoRelatedSym" type="NUMINGROUP"/>
         <field number="262" name="MDReqID" type="STRING"/>
         <field number="263" name="SubscriptionRequestType" type="CHAR"/>
@@ -151,6 +176,7 @@
         <field number="327" name="HaltReason" type="INT"/>
         <field number="336" name="TradingSessionID" type="STRING"/>
         <field number="340" name="TradSesStatus" type="INT"/>
+        <field number="541" name="MaturityDate" type="LOCALMKTDATE"/>
         <field number="1128" name="ApplVerID" type="STRING"/>
         <field number="1137" name="DefaultApplVerID" type="STRING"/>
         <field number="1182" name="ApplBegSeqNum" type="SEQNUM"/>

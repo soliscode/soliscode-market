@@ -37,6 +37,23 @@ public interface InstrumentService {
     /// @return the instrument, or empty
     Optional<Instrument> findInstrumentBySymbol(String symbol);
 
+    /// Returns the instrument a SecurityID (48) and SecurityIDSource (22) identify, or empty if
+    /// none does (Feature 041). The default scans [#allInstruments]; the in-memory service
+    /// overrides it with an index.
+    ///
+    /// @param source     the SecurityIDSource
+    /// @param securityId the SecurityID
+    /// @return the instrument, or empty
+    default Optional<Instrument> findInstrumentBySecurityId(final SecurityIdSource source,
+            final String securityId) {
+        for (Instrument i : allInstruments()) {
+            if (source == i.reference().securityIdSource() && securityId.equals(i.reference().securityId())) {
+                return Optional.of(i);
+            }
+        }
+        return Optional.empty();
+    }
+
     /// Returns an immutable snapshot of all instruments.
     ///
     /// @return snapshot of the current instrument map

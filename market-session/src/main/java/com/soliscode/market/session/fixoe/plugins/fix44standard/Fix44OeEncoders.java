@@ -2,6 +2,7 @@ package com.soliscode.market.session.fixoe.plugins.fix44standard;
 
 import java.nio.charset.StandardCharsets;
 
+import com.soliscode.market.api.InstrumentReference;
 import com.soliscode.market.api.PegType;
 import com.soliscode.market.api.PriceScale;
 import com.soliscode.market.api.features.ExecInstFlags;
@@ -54,6 +55,14 @@ final class Fix44OeEncoders {
     private static final byte[] T_PRICE = bytes("44=");
     private static final byte[] T_SIDE = bytes("54=");
     private static final byte[] T_SYMBOL = bytes("55=");
+    private static final byte[] T_SECURITY_ID = bytes("48=");
+    private static final byte[] T_SECURITY_ID_SOURCE = bytes("22=");
+    private static final byte[] T_SECURITY_TYPE = bytes("167=");
+    private static final byte[] T_MATURITY_DATE = bytes("541=");
+    private static final byte[] T_ISSUE_DATE = bytes("225=");
+    private static final byte[] T_COUPON_RATE = bytes("223=");
+    private static final long[] POW10 = {1L, 10L, 100L, 1_000L, 10_000L, 100_000L, 1_000_000L, 10_000_000L,
+        100_000_000L, 1_000_000_000L};
     private static final byte[] T_TEXT = bytes("58=");
     private static final byte[] T_TIME_IN_FORCE = bytes("59=");
     private static final byte[] T_TRANSACT_TIME = bytes("60=");
@@ -83,7 +92,8 @@ final class Fix44OeEncoders {
                 ? ExecInstFlags.toFixString(v.execInstFlags()) : "";
         int variable = v.execId().length() + v.clOrdId().length() + v.origClOrdId().length()
                 + v.symbol().length() + v.expireDate().length() + v.account().length()
-                + v.text().length() + v.massStatusReqId().length() + execInst.length();
+                + v.text().length() + v.massStatusReqId().length() + execInst.length()
+                + referenceLength(v.instrumentReference());
         if (offset < 0 || out.length - offset < FIXED_RESERVE + variable) {
             return -1;
         }
@@ -112,6 +122,7 @@ final class Fix44OeEncoders {
         }
         if (v.hasSymbol()) {
             p = tagText(out, p, T_SYMBOL, v.symbol());
+            p = instrumentReference(out, p, v.instrumentReference());
         }
         p = tagLong(out, p, T_SIDE, v.side());
         final boolean details = v.hasOrderDetails();
@@ -252,6 +263,37 @@ final class Fix44OeEncoders {
             case MARKET_PEG -> side == OeCodes.SIDE_BUY ? 4 : 5;
             default -> 0;
         };
+    }
+
+    /// Feature 041: the Instrument component's reference fields, in the component's order.
+    private static int instrumentReference(final byte[] out, final int posIn, final InstrumentReference r) {
+        int p = posIn;
+        if (r.securityId() != null && r.securityIdSource() != null) {
+            p = tagText(out, p, T_SECURITY_ID, r.securityId());
+            p = tagText(out, p, T_SECURITY_ID_SOURCE, r.securityIdSource().fixValue());
+        }
+        if (r.securityType() != null) {
+            p = tagText(out, p, T_SECURITY_TYPE, r.securityType());
+        }
+        if (r.fixMaturityDate() != null) {
+            p = tagText(out, p, T_MATURITY_DATE, r.fixMaturityDate());
+        }
+        if (r.fixIssueDate() != null) {
+            p = tagText(out, p, T_ISSUE_DATE, r.fixIssueDate());
+        }
+        if (r.couponRate() != null) {
+            // At most 9 decimals (validated), so it is exact at the price scale.
+            p = tagDecimal(out, p, T_COUPON_RATE, r.couponMantissa() * POW10[PRICE_DECIMALS - r.couponScale()]);
+        }
+        return p;
+    }
+
+    private static int referenceLength(final InstrumentReference r) {
+        if (r.isEmpty()) {
+            return 0;
+        }
+        return (r.securityId() != null ? r.securityId().length() : 0)
+                + (r.securityType() != null ? r.securityType().length() : 0) + 64;
     }
 
     private static int field(final byte[] out, final int posIn, final byte[] content) {

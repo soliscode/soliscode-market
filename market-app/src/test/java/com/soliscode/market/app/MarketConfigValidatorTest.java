@@ -383,6 +383,37 @@ class MarketConfigValidatorTest {
         }
     }
 
+    /// Feature 041 RD-2 (T-0294): reference data is checked at start-up, naming the field.
+    @Test
+    void anInstrumentsReferenceData_isValidated_andACusipIdentifiesOneInstrument() {
+        InstrumentsProperties.InstrumentConfig.ReferenceConfig good = new InstrumentsProperties.InstrumentConfig
+                .ReferenceConfig("TNOTE", "91282CJL6", com.soliscode.market.api.SecurityIdSource.CUSIP, "4.5",
+                "2033-11-15", null, "USD");
+        assertValidates(withInstrument(withReference(1, "UST10Y", good)));
+
+        var badDigit = new InstrumentsProperties.InstrumentConfig.ReferenceConfig(null, "91282CJL7",
+                com.soliscode.market.api.SecurityIdSource.CUSIP, null, null, null, null);
+        assertFails(withInstrument(withReference(1, "UST10Y", badDigit)),
+                "market.instruments[UST10Y].reference.security-id 91282CJL7 has the wrong check digit");
+
+        var badDate = new InstrumentsProperties.InstrumentConfig.ReferenceConfig(null, null, null, null,
+                "15/11/2033", null, null);
+        assertFails(withInstrument(withReference(1, "UST10Y", badDate)),
+                "market.instruments[UST10Y].reference.maturity-date 15/11/2033 is not a date (YYYY-MM-DD)");
+
+        Cfg twice = new Cfg();
+        twice.instruments = new InstrumentsProperties(List.of(withReference(1, "UST10Y", good),
+                withReference(2, "UST10Y-OLD", good)));
+        assertFails(twice, "market.instruments[UST10Y-OLD].reference.security-id 91282CJL6 also identifies UST10Y");
+    }
+
+    @SuppressWarnings("NullAway")
+    private static InstrumentsProperties.InstrumentConfig withReference(final int id, final String symbol,
+            final InstrumentsProperties.InstrumentConfig.ReferenceConfig reference) {
+        return new InstrumentsProperties.InstrumentConfig(id, symbol, null, null, null, null, null, null, null, null,
+                0, null, null, null, null, null, null, null, null, "0.00390625", null, null, reference);
+    }
+
     @Test
     void aLowestPriceAboveTheHighest_isRefused() {
         assertFails(withInstrument(priced(null, null, null, "0.01", "200", "100")),

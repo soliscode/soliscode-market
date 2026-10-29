@@ -2,9 +2,11 @@ package com.soliscode.market.app;
 
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 
 import org.jspecify.annotations.Nullable;
@@ -18,6 +20,7 @@ import org.springframework.stereotype.Component;
 
 import com.soliscode.market.api.ConfigKey;
 import com.soliscode.market.api.ConfigKeyCatalog;
+import com.soliscode.market.api.InstrumentReference;
 import com.soliscode.market.api.PriceScale;
 import com.soliscode.market.api.SystemConfigService;
 import com.soliscode.market.api.ValidationResult;
@@ -183,6 +186,7 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
         validateInstrumentUniqueness(errors);
         validateContractMultipliers(errors);
         validateInstrumentPrices(errors);
+        validateInstrumentReferences(errors);
         validateSessionUniqueness(errors);
         validateMarketDataDepth(errors);
         validateIncrementalConfig(errors);
@@ -443,6 +447,35 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
             if (lowest > 0 && highest > 0 && lowest > highest) {
                 errors.add(at + ".lowest-price " + inst.lowestPrice() + " is above highest-price "
                         + inst.highestPrice());
+            }
+        }
+    }
+
+    /// Feature 041 RD-2 (T-0294): each instrument's reference data is well formed, and a security
+    /// id identifies one instrument.
+    private void validateInstrumentReferences(final List<String> errors) {
+        if (instrumentsProps.instruments() == null) {
+            return;
+        }
+        Map<String, String> seen = new HashMap<>();
+        for (var inst : instrumentsProps.instruments()) {
+            String at = "market.instruments[" + inst.symbol() + "].reference";
+            InstrumentReference reference;
+            try {
+                reference = inst.referenceOrNone();
+            } catch (IllegalArgumentException e) {
+                errors.add(at + "." + e.getMessage());
+                continue;
+            }
+            for (String problem : reference.problems()) {
+                errors.add(at + "." + problem);
+            }
+            if (reference.securityId() != null && reference.securityIdSource() != null) {
+                String key = reference.securityIdSource() + " " + reference.securityId();
+                String other = seen.putIfAbsent(key, inst.symbol());
+                if (other != null) {
+                    errors.add(at + ".security-id " + reference.securityId() + " also identifies " + other);
+                }
             }
         }
     }

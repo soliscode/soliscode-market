@@ -18,6 +18,8 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 
+import com.soliscode.market.api.InstrumentService;
+import com.soliscode.market.api.features.MarketFeatureSet;
 import com.soliscode.market.marketdata.DepthCacheStore;
 import com.soliscode.market.marketdata.MarketDataArtioAcceptor;
 import com.soliscode.market.marketdata.MarketDataLeaseHolder;
@@ -25,6 +27,7 @@ import com.soliscode.market.marketdata.MdEventPump;
 import com.soliscode.market.marketdata.fixmd.MdArtioFixWriterPool;
 import com.soliscode.market.marketdata.fixmd.MdFixAcceptorBridge;
 import com.soliscode.market.marketdata.fixmd.metrics.MdFixMetrics;
+import com.soliscode.market.session.InstrumentDiscovery;
 import com.soliscode.market.session.SessionOutboundWriter;
 
 import uk.co.real_logic.artio.engine.FixEngine;
@@ -189,6 +192,11 @@ public class MdArtioLibraryConfiguration {
     /// @param slotControl T-0266: in a market-data process of a scaled-out layer, resumes a session
     ///        recorded by another process before its Logon is answered
     /// @param sessionStates T-0266: where, in such a process, a session's requests are recorded
+    /// @param instrumentServiceProvider Feature 041 RD-4: the venue's instruments, by which a request
+    ///        may name an instrument by `SecurityID`
+    /// @param discoveryProvider Feature 041 RD-6: the venue's instrument discovery; when the process
+    ///        has none (no order-entry layer) one is made over the instruments
+    /// @param featuresProvider Feature 041 RD-7: the feature catalog gating 35=x and 35=c
     /// @return the session-acquire handler
     @Bean
     public SessionAcquireHandler mdArtioSessionAcquireHandler(
@@ -196,15 +204,27 @@ public class MdArtioLibraryConfiguration {
             final ObjectProvider<MdApplVerIdValidator> applVerIdValidatorProvider,
             final MdArtioSessions mdArtioSessions,
             final ObjectProvider<MarketDataSlotControl> slotControl,
-            final ObjectProvider<MdSessionStates> sessionStates) {
+            final ObjectProvider<MdSessionStates> sessionStates,
+            final ObjectProvider<InstrumentService> instrumentServiceProvider,
+            final ObjectProvider<InstrumentDiscovery> discoveryProvider,
+            final ObjectProvider<MarketFeatureSet> featuresProvider) {
         final MdApplVerIdValidator applVerIdValidator = applVerIdValidatorProvider.getIfAvailable();
+        final InstrumentService instrumentService = instrumentServiceProvider.getIfAvailable();
+        InstrumentDiscovery discovery = discoveryProvider.getIfAvailable();
+        if (discovery == null && instrumentService != null) {
+            discovery = new InstrumentDiscovery(instrumentService);
+        }
+        final InstrumentDiscovery mdDiscovery = discovery;
+        final MarketFeatureSet features = featuresProvider.getIfAvailable();
         return (session, acquiredInfo) -> {
             LOG.info("MD Artio session acquired: id={} compId={}/{}",
                     session.id(), session.compositeKey().localCompId(), session.compositeKey().remoteCompId());
             mdArtioSessions.onAcquired(session);
             MarketDataSlotControl control = slotControl.getIfAvailable();
             List<byte[]> replay = control != null ? control.resume(session) : List.of();
-            return new MdArtioSessionHandler(receiver, applVerIdValidator, sessionStates.getIfAvailable(), replay);
+            return new MdArtioSessionHandler(receiver, applVerIdValidator, sessionStates.getIfAvailable(), replay,
+                    instrumentService,
+                    mdDiscovery != null ? new MdInstrumentDiscoveryResponder(mdDiscovery, features) : null);
         };
     }
 

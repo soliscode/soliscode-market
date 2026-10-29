@@ -117,7 +117,7 @@ public final class ArtioSecurityStatusBroadcaster
         if (inst.isEmpty()) {
             return;
         }
-        final SecurityStatusEncoder encoder = buildMessage(inst.get().symbol(), state, 0);
+        final SecurityStatusEncoder encoder = buildMessage(inst.get(), state, 0);
         deliver(encoder, sessionId);
     }
 
@@ -132,20 +132,21 @@ public final class ArtioSecurityStatusBroadcaster
             log.debug("Suppressing 35=f for unknown instrumentId={}", instrumentId);
             return;
         }
-        final String symbol = inst.get().symbol();
         for (final String sessionId : loggedInSessions.loggedInSessionIds()) {
             if (isOptedOut(sessionId)) {
                 continue;
             }
-            final SecurityStatusEncoder encoder = buildMessage(symbol, newState, reasonCode);
+            final SecurityStatusEncoder encoder = buildMessage(inst.get(), newState, reasonCode);
             deliver(encoder, sessionId);
         }
     }
 
-    private static SecurityStatusEncoder buildMessage(final String symbol, final TradingState state,
+    private static SecurityStatusEncoder buildMessage(final Instrument instrument, final TradingState state,
                                                        final int reasonCode) {
         final SecurityStatusEncoder encoder = new SecurityStatusEncoder();
-        encoder.instrument().symbol(symbol);
+        encoder.instrument().symbol(instrument.symbol());
+        // Feature 041: the reference fields; this message allocates its encoder anyway.
+        new FixInstrumentFields().reference(encoder.instrument(), instrument.reference());
         encoder.securityTradingStatus(tradingStateTo326(state));
         // FIX 327 HaltReason — single-character standard type. Maps
         // reason codes 0–9 by ASCII offset (the QFJ-side writes them

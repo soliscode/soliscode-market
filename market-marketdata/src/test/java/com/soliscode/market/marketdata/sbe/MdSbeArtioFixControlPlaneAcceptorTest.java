@@ -6,6 +6,7 @@ import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.agrona.MutableDirectBuffer;
@@ -15,6 +16,9 @@ import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.api.BookChanged;
 import com.soliscode.market.api.BookDelta;
+import com.soliscode.market.api.Instrument;
+import com.soliscode.market.api.InstrumentService;
+import com.soliscode.market.api.SecurityIdSource;
 import com.soliscode.market.marketdata.DepthCacheEntry;
 import com.soliscode.market.marketdata.DepthCacheStore;
 import com.soliscode.market.marketdata.FieldGroup;
@@ -50,6 +54,8 @@ class MdSbeArtioFixControlPlaneAcceptorTest {
     private static final String TARGET = "FIRMA";
     private static final String SESSION_KEY = "FIX.4.4:" + SENDER + "->" + TARGET;
     private static final int RETRANSMISSION_PORT = 14010;
+    /// Feature 041: the CUSIP of [#SYMBOL] in the SecurityID tests.
+    private static final String CUSIP = "912828XG0";
 
     private DepthCacheStore depthCacheStore;
     private FixControlPlane controlPlane;
@@ -406,6 +412,92 @@ class MdSbeArtioFixControlPlaneAcceptorTest {
         }
     }
 
+    // ------------------------------------------------------------------
+    // Feature 041 RD-4: an instrument named by SecurityID (48) + SecurityIDSource (22)
+    // ------------------------------------------------------------------
+
+    /// The acceptor over an instrument service where AAPL has the CUSIP [#CUSIP].
+    private CapturingAcceptor securityIdAcceptor() {
+        final Instrument aapl = mock(Instrument.class);
+        when(aapl.symbol()).thenReturn(SYMBOL);
+        when(aapl.id()).thenReturn(INSTRUMENT_ID);
+        final InstrumentService instruments = mock(InstrumentService.class);
+        when(instruments.findInstrumentBySecurityId(SecurityIdSource.CUSIP, CUSIP)).thenReturn(Optional.of(aapl));
+        when(instruments.findInstrumentBySecurityId(SecurityIdSource.CUSIP, "000000000")).thenReturn(Optional.empty());
+        return new CapturingAcceptor(controlPlane, depthCacheStore, RETRANSMISSION_PORT, instruments);
+    }
+
+    private void sendRequest(final MdSbeArtioFixControlPlaneAcceptor target, final String mdReqId,
+                             final String entries) {
+        final char soh = (char) SOH;
+        final String body = "35=V" + soh + "34=2" + soh + "49=FIRMA" + soh + "56=VENUE" + soh
+                + "52=20260105-12:00:00.000" + soh + "262=" + mdReqId + soh + "263=1" + soh + "264=0" + soh
+                + "146=1" + soh + entries.replace('|', soh);
+        final String unchecked = "8=FIX.4.4" + soh + "9=" + body.length() + soh + body;
+        int sum = 0;
+        for (final byte b : unchecked.getBytes(StandardCharsets.US_ASCII)) {
+            sum += b & 0xFF;
+        }
+        final byte[] frame = (unchecked + "10=" + String.format("%03d", sum & 0xFF) + soh)
+                .getBytes(StandardCharsets.US_ASCII);
+        target.onMessage(new org.agrona.concurrent.UnsafeBuffer(frame), 0, frame.length, 1, session, 0,
+                'V', 0L, 0L, mock(uk.co.real_logic.artio.library.OnMessageInfo.class));
+    }
+
+    @Test
+    void securityId_namesTheInstrument_andIsServedAsItsSymbol() {
+        final CapturingAcceptor target = securityIdAcceptor();
+
+        sendRequest(target, "REQ-S1", "48=" + CUSIP + "|22=1|");
+
+        assertThat(target.captured).hasSize(1);
+        final Map<Integer, String> fields = target.captured.get(0).fields();
+        assertThat(fields).doesNotContainKey(281);
+        assertThat(fields).containsKey(MdSbeArtioFixControlPlaneAcceptor.TAG_RETRANSMISSION_PORT);
+        assertThat(controlPlane.subscribedInstruments(SESSION_KEY)).contains(INSTRUMENT_ID);
+    }
+
+    @Test
+    void securityId_withTheMatchingSymbol_isServed() {
+        final CapturingAcceptor target = securityIdAcceptor();
+
+        sendRequest(target, "REQ-S2", "55=" + SYMBOL + "|48=" + CUSIP + "|22=1|");
+
+        assertThat(target.captured.get(0).fields()).doesNotContainKey(281);
+    }
+
+    @Test
+    void unknownSecurityId_isRejectedAsAnUnknownSymbol() {
+        final CapturingAcceptor target = securityIdAcceptor();
+
+        sendRequest(target, "REQ-S3", "48=000000000|22=1|");
+
+        final Map<Integer, String> fields = target.captured.get(0).fields();
+        assertThat(fields).containsEntry(281, "0")
+                .containsEntry(58, "Unknown SecurityID 000000000 (SecurityIDSource 1)");
+    }
+
+    @Test
+    void securityIdNamingAnotherInstrumentThanTheSymbol_isRejected() {
+        final CapturingAcceptor target = securityIdAcceptor();
+
+        sendRequest(target, "REQ-S4", "55=MSFT|48=" + CUSIP + "|22=1|");
+
+        final Map<Integer, String> fields = target.captured.get(0).fields();
+        assertThat(fields).containsEntry(281, "0")
+                .containsEntry(58, "SecurityID " + CUSIP + " (SecurityIDSource 1) is not Symbol MSFT");
+    }
+
+    @Test
+    void securityIdWithoutItsSource_isRejected() {
+        final CapturingAcceptor target = securityIdAcceptor();
+
+        sendRequest(target, "REQ-S5", "48=" + CUSIP + "|");
+
+        final Map<Integer, String> fields = target.captured.get(0).fields();
+        assertThat(fields).doesNotContainKey(281).containsEntry(58, "SecurityID requires SecurityIDSource");
+    }
+
     /// Two instruments (AAPL = 5, MSFT = 6) on a control plane with the given entitlements.
     private void twoInstruments(final FixControlPlane.Entitlements entitlements) {
         depthCacheStore = new DepthCacheStore(8);
@@ -450,6 +542,11 @@ class MdSbeArtioFixControlPlaneAcceptorTest {
         CapturingAcceptor(final FixControlPlane cp, final DepthCacheStore dcs,
                           final int retransmissionPort) {
             super(cp, dcs, retransmissionPort);
+        }
+
+        CapturingAcceptor(final FixControlPlane cp, final DepthCacheStore dcs,
+                          final int retransmissionPort, final InstrumentService instruments) {
+            super(cp, dcs, retransmissionPort, (s, frame, messageType) -> 0L, instruments);
         }
 
         @Override

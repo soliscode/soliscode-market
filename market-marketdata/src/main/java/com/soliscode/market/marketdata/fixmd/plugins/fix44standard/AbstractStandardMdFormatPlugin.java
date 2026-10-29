@@ -4,6 +4,9 @@ import org.jspecify.annotations.Nullable;
 
 import com.soliscode.market.api.BookChanged;
 import com.soliscode.market.api.BookDelta;
+import com.soliscode.market.api.InstrumentReference;
+import com.soliscode.market.api.PriceScale;
+import com.soliscode.market.api.SecurityIdSource;
 import com.soliscode.market.api.Session;
 import com.soliscode.market.api.fixmd.spi.MdFixFormatPlugin;
 import com.soliscode.market.api.fixmd.spi.MdRejectReason;
@@ -58,6 +61,17 @@ public abstract class AbstractStandardMdFormatPlugin implements MdFixFormatPlugi
     private static final int TAG_MSG_TYPE = 35;
     private static final int TAG_RPT_SEQ = 83;
     private static final int TAG_SYMBOL = 55;
+    // Feature 041 RD-5: the Instrument component's reference fields, in its FIX 4.4 order.
+    private static final int TAG_SECURITY_ID = 48;
+    private static final int TAG_SECURITY_ID_SOURCE = 22;
+    private static final int TAG_SECURITY_TYPE = 167;
+    private static final int TAG_MATURITY_DATE = 541;
+    private static final int TAG_ISSUE_DATE = 225;
+    private static final int TAG_COUPON_RATE = 223;
+    /// `10^k` for `k` = 0..9, to put a coupon's mantissa at the price scale's 9 decimals.
+    private static final long[] POWERS_OF_TEN = {
+        1L, 10L, 100L, 1_000L, 10_000L, 100_000L, 1_000_000L, 10_000_000L, 100_000_000L, 1_000_000_000L,
+    };
     private static final int TAG_NO_MD_ENTRIES = 268;
     private static final int TAG_MD_ENTRY_TYPE = 269;
     private static final int TAG_MD_ENTRY_PX = 270;
@@ -120,6 +134,7 @@ public abstract class AbstractStandardMdFormatPlugin implements MdFixFormatPlugi
         final BookDelta delta = event.delta();
         final int count = delta.entryCount();
         final CharSequence symbol = event.symbol();
+        final InstrumentReference reference = event.reference();
         pos = FixTagWriter.writeIntField(buf, pos, TAG_NO_MD_ENTRIES, count);
         for (int i = 0; i < count; i++) {
             final char entryType = delta.side(i) == 0 ? MD_ENTRY_TYPE_BID : MD_ENTRY_TYPE_OFFER;
@@ -127,6 +142,7 @@ public abstract class AbstractStandardMdFormatPlugin implements MdFixFormatPlugi
                     (char) ('0' + delta.updateAction(i)));
             pos = FixTagWriter.writeCharField(buf, pos, TAG_MD_ENTRY_TYPE, entryType);
             pos = FixTagWriter.writeStringField(buf, pos, TAG_SYMBOL, symbol);
+            pos = writeReference(buf, pos, reference);
             pos = FixTagWriter.writePriceField(buf, pos, TAG_MD_ENTRY_PX, delta.price(i));
             pos = FixTagWriter.writeLongField(buf, pos, TAG_MD_ENTRY_SIZE, delta.quantity(i));
         }
@@ -148,6 +164,7 @@ public abstract class AbstractStandardMdFormatPlugin implements MdFixFormatPlugi
             pos = FixTagWriter.writeLongField(buf, pos, TAG_RPT_SEQ, event.rptSeq());
         }
         pos = FixTagWriter.writeStringField(buf, pos, TAG_SYMBOL, event.symbol());
+        pos = writeReference(buf, pos, event.reference());
 
         final BookChanged depth = event.depth();
         final boolean book = event.includesBook();
@@ -191,6 +208,7 @@ public abstract class AbstractStandardMdFormatPlugin implements MdFixFormatPlugi
             pos = FixTagWriter.writeLongField(buf, pos, TAG_MD_ENTRY_ID, event.tradeId());
         }
         pos = FixTagWriter.writeStringField(buf, pos, TAG_SYMBOL, event.symbol());
+        pos = writeReference(buf, pos, event.reference());
         pos = FixTagWriter.writePriceField(buf, pos, TAG_MD_ENTRY_PX, event.price());
         pos = FixTagWriter.writeLongField(buf, pos, TAG_MD_ENTRY_SIZE, event.quantity());
         return pos - offset;
@@ -205,6 +223,7 @@ public abstract class AbstractStandardMdFormatPlugin implements MdFixFormatPlugi
             pos = FixTagWriter.writeLongField(buf, pos, TAG_RPT_SEQ, event.rptSeq());
         }
         pos = FixTagWriter.writeStringField(buf, pos, TAG_SYMBOL, event.symbol());
+        pos = writeReference(buf, pos, event.reference());
         pos = FixTagWriter.writeIntField(buf, pos, TAG_SECURITY_TRADING_STATUS, event.tradingStatus());
         final int haltReason = event.haltReason();
         if (haltReason != 0) {
@@ -222,6 +241,47 @@ public abstract class AbstractStandardMdFormatPlugin implements MdFixFormatPlugi
         pos = FixTagWriter.writeStringField(buf, pos, TAG_TRADING_SESSION_ID, event.tradingSessionId());
         pos = FixTagWriter.writeCharField(buf, pos, TAG_TRAD_SES_STATUS, event.tradSesStatus());
         return pos - offset;
+    }
+
+    /// Feature 041 RD-5: the instrument's reference fields that it has, after `Symbol (55)`, in
+    /// the Instrument component's order: `48 22 167 541 225 223`. Nothing for an instrument
+    /// without reference data, so its messages are unchanged. Allocation-free: the dates are the
+    /// reference's precomputed `YYYYMMDD` strings and the coupon is written from its mantissa.
+    ///
+    /// @param buf       output buffer
+    /// @param offset    write offset
+    /// @param reference the instrument's reference data
+    /// @return the post-write offset
+    private static int writeReference(final byte[] buf, final int offset, final InstrumentReference reference) {
+        if (reference.isEmpty()) {
+            return offset;
+        }
+        int pos = offset;
+        final String securityId = reference.securityId();
+        final SecurityIdSource source = reference.securityIdSource();
+        if (securityId != null && source != null) {
+            pos = FixTagWriter.writeStringField(buf, pos, TAG_SECURITY_ID, securityId);
+            pos = FixTagWriter.writeStringField(buf, pos, TAG_SECURITY_ID_SOURCE, source.fixValue());
+        }
+        final String securityType = reference.securityType();
+        if (securityType != null) {
+            pos = FixTagWriter.writeStringField(buf, pos, TAG_SECURITY_TYPE, securityType);
+        }
+        final String maturity = reference.fixMaturityDate();
+        if (maturity != null) {
+            pos = FixTagWriter.writeStringField(buf, pos, TAG_MATURITY_DATE, maturity);
+        }
+        final String issue = reference.fixIssueDate();
+        if (issue != null) {
+            pos = FixTagWriter.writeStringField(buf, pos, TAG_ISSUE_DATE, issue);
+        }
+        final int couponScale = reference.couponScale();
+        if (reference.couponRate() != null && couponScale <= PriceScale.DECIMALS) {
+            // At most 100 with at most 9 decimals: the scaled value fits a long.
+            pos = FixTagWriter.writePriceField(buf, pos, TAG_COUPON_RATE,
+                    reference.couponMantissa() * POWERS_OF_TEN[PriceScale.DECIMALS - couponScale]);
+        }
+        return pos;
     }
 
     @Override

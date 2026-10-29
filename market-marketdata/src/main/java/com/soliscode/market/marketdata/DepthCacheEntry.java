@@ -7,6 +7,7 @@ import org.jspecify.annotations.Nullable;
 
 import com.soliscode.market.api.BookChanged;
 import com.soliscode.market.api.BookDelta;
+import com.soliscode.market.api.InstrumentReference;
 
 /// Pre-allocated depth state for a single instrument.
 ///
@@ -28,6 +29,8 @@ public class DepthCacheEntry {
 
     private final int depth;
     private final String symbol;
+    /// Feature 041 RD-5: the instrument's reference data, written into its FIX market data.
+    private final InstrumentReference reference;
 
     // DEPTH (always present)
     private int bidCount;
@@ -75,8 +78,20 @@ public class DepthCacheEntry {
     /// @param symbolArg the instrument symbol
     /// @param enabledGroups field groups to enable for this entry
     public DepthCacheEntry(final int depthArg, final String symbolArg, final Set<FieldGroup> enabledGroups) {
+        this(depthArg, symbolArg, enabledGroups, InstrumentReference.NONE);
+    }
+
+    /// Creates a new depth cache entry for an instrument with reference data (Feature 041 RD-5).
+    ///
+    /// @param depthArg maximum number of price levels per side
+    /// @param symbolArg the instrument symbol
+    /// @param enabledGroups field groups to enable for this entry
+    /// @param referenceArg the instrument's reference data, [InstrumentReference#NONE] for none
+    public DepthCacheEntry(final int depthArg, final String symbolArg, final Set<FieldGroup> enabledGroups,
+                           final InstrumentReference referenceArg) {
         this.depth = depthArg;
         this.symbol = symbolArg;
+        this.reference = referenceArg;
         this.bidPrices = new long[depthArg];
         this.bidQtys = new long[depthArg];
         this.askPrices = new long[depthArg];
@@ -334,6 +349,11 @@ public class DepthCacheEntry {
     ///
     /// @return the symbol string
     public String symbol() { return symbol; }
+
+    /// Returns the instrument's reference data (Feature 041 RD-5).
+    ///
+    /// @return the reference data; [InstrumentReference#NONE] when there is none
+    public InstrumentReference reference() { return reference; }
 
     /// Returns the current number of bid levels.
     ///

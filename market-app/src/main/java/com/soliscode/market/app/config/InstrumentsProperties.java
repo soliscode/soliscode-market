@@ -2,15 +2,19 @@ package com.soliscode.market.app.config;
 
 import java.math.BigDecimal;
 import java.time.Duration;
+import java.time.LocalDate;
 import java.time.LocalTime;
+import java.time.format.DateTimeParseException;
 import java.util.List;
 
 import org.jspecify.annotations.Nullable;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.bind.ConstructorBinding;
 
+import com.soliscode.market.api.InstrumentReference;
 import com.soliscode.market.api.PriceBasis;
 import com.soliscode.market.api.PriceScale;
+import com.soliscode.market.api.SecurityIdSource;
 
 /// Binds the `market.instruments` list of per-instrument definitions
 /// (T-0145 — formerly the `MarketProperties.instruments` root component
@@ -54,6 +58,8 @@ public record InstrumentsProperties(
     ///        (1/256); required, at most 9 decimals
     /// @param lowestPrice T-0290: the lowest price an order may have, as a decimal; null = no limit
     /// @param highestPrice T-0290: the highest price an order may have, as a decimal; null = no limit
+    /// @param reference Feature 041 (T-0294): the instrument's reference data (security type and id,
+    ///        coupon, dates, currency); null = none
     public record InstrumentConfig(
             int id,
             String symbol,
@@ -76,7 +82,8 @@ public record InstrumentsProperties(
             @Nullable Long contractMultiplier,
             @Nullable String tick,
             @Nullable String lowestPrice,
-            @Nullable String highestPrice
+            @Nullable String highestPrice,
+            @Nullable ReferenceConfig reference
     ) {
         /// The settlement lag of an instrument that configures none (T+2).
         public static final int DEFAULT_SETTLEMENT_LAG_DAYS = 2;
@@ -87,6 +94,47 @@ public record InstrumentsProperties(
         /// produces null under mixed CLI+YAML sources.
         @ConstructorBinding
         public InstrumentConfig { }
+
+        /// The instrument without reference data (before T-0294).
+        ///
+        /// @param idArg                 instrument id
+        /// @param symbolArg             instrument symbol
+        /// @param tickSizeArg           retired raw tick size (refused when set)
+        /// @param minPriceArg           retired raw minimum price (refused when set)
+        /// @param maxPriceArg           retired raw maximum price (refused when set)
+        /// @param minQtyArg             minimum order quantity, or null
+        /// @param maxQtyArg             maximum order quantity, or null
+        /// @param lotSizeArg            lot size, or null
+        /// @param priceBandArg          price-band settings, or null
+        /// @param minDisplayQtyArg      minimum display quantity, or null
+        /// @param shardArg              matching shard assignment
+        /// @param tradingModeArg        trading mode, or null
+        /// @param rfqArg                RFQ configuration, or null
+        /// @param groupIdArg            instrument group, or null
+        /// @param scheduleArg           trading schedule, or null
+        /// @param eodArg                settlement settings, or null
+        /// @param scheduleModeArg       `DAILY` or `CONTINUOUS`, or null
+        /// @param priceBasisArg         price basis, or null
+        /// @param contractMultiplierArg contract multiplier, or null
+        /// @param tickArg               the tick as a decimal
+        /// @param lowestPriceArg        the lowest price as a decimal, or null
+        /// @param highestPriceArg       the highest price as a decimal, or null
+        public InstrumentConfig(final int idArg, final String symbolArg, final @Nullable Integer tickSizeArg,
+                                final @Nullable Long minPriceArg, final @Nullable Long maxPriceArg,
+                                final @Nullable Long minQtyArg, final @Nullable Long maxQtyArg,
+                                final @Nullable Integer lotSizeArg, final @Nullable PriceBandInstrument priceBandArg,
+                                final @Nullable Integer minDisplayQtyArg, final int shardArg,
+                                final @Nullable String tradingModeArg, final @Nullable RfqInstrumentConfig rfqArg,
+                                final @Nullable String groupIdArg, final @Nullable Schedule scheduleArg,
+                                final @Nullable EodInstrument eodArg, final @Nullable String scheduleModeArg,
+                                final @Nullable PriceBasis priceBasisArg, final @Nullable Long contractMultiplierArg,
+                                final @Nullable String tickArg, final @Nullable String lowestPriceArg,
+                                final @Nullable String highestPriceArg) {
+            this(idArg, symbolArg, tickSizeArg, minPriceArg, maxPriceArg, minQtyArg, maxQtyArg, lotSizeArg,
+                    priceBandArg, minDisplayQtyArg, shardArg, tradingModeArg, rfqArg, groupIdArg, scheduleArg, eodArg,
+                    scheduleModeArg, priceBasisArg, contractMultiplierArg, tickArg, lowestPriceArg, highestPriceArg,
+                    null);
+        }
 
         /// Pre-Feature-035 convenience constructor preserving the
         /// 14-arg shape (no `schedule`). Defaults `schedule` to null;
@@ -326,6 +374,60 @@ public record InstrumentsProperties(
                         + lag + " is negative");
             }
             return lag;
+        }
+
+        /// The instrument's reference data, or none.
+        ///
+        /// @return the reference data
+        /// @throws IllegalArgumentException if a coupon or date does not parse (start-up refuses it)
+        public InstrumentReference referenceOrNone() {
+            return reference != null ? reference.toReference() : InstrumentReference.NONE;
+        }
+
+        /// Per-instrument reference data (Feature 041, T-0294), in the settings' form.
+        ///
+        /// @param securityType     FIX SecurityType (167), e.g. `TNOTE`
+        /// @param securityId       FIX SecurityID (48), e.g. a CUSIP
+        /// @param securityIdSource FIX SecurityIDSource (22)
+        /// @param couponRate       CouponRate (223), a percent as a decimal string, e.g. `"4.125"`
+        /// @param maturityDate     MaturityDate (541), `YYYY-MM-DD`
+        /// @param issueDate        IssueDate (225), `YYYY-MM-DD`
+        /// @param currency         Currency (15), ISO 4217
+        public record ReferenceConfig(
+                @Nullable String securityType,
+                @Nullable String securityId,
+                @Nullable SecurityIdSource securityIdSource,
+                @Nullable String couponRate,
+                @Nullable String maturityDate,
+                @Nullable String issueDate,
+                @Nullable String currency) {
+
+            /// The reference data.
+            ///
+            /// @return the reference data
+            /// @throws IllegalArgumentException naming the field, if a coupon or date does not parse
+            public InstrumentReference toReference() {
+                return new InstrumentReference(securityType, securityId, securityIdSource,
+                        couponRate == null ? null : decimal("coupon-rate", couponRate),
+                        maturityDate == null ? null : date("maturity-date", maturityDate),
+                        issueDate == null ? null : date("issue-date", issueDate), currency);
+            }
+
+            private static BigDecimal decimal(final String key, final String value) {
+                try {
+                    return new BigDecimal(value.trim());
+                } catch (NumberFormatException e) {
+                    throw new IllegalArgumentException(key + " " + value + " is not a decimal", e);
+                }
+            }
+
+            private static LocalDate date(final String key, final String value) {
+                try {
+                    return LocalDate.parse(value.trim());
+                } catch (DateTimeParseException e) {
+                    throw new IllegalArgumentException(key + " " + value + " is not a date (YYYY-MM-DD)", e);
+                }
+            }
         }
 
         /// Per-instrument settlement settings (Feature 029).

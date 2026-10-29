@@ -113,6 +113,23 @@ public interface MdRequestReceiver {
                                      final boolean tooManySymbols, final String text) {
     }
 
+    /// Feature 041 RD-4 — a request naming an instrument by `SecurityID (48)` and
+    /// `SecurityIDSource (22)` that the venue cannot resolve: the pair is unknown, or it and the
+    /// entry's `Symbol (55)` name different instruments (`unknownInstrument`), or one of the two
+    /// tags is given without the other. The default does nothing; the production adapter answers
+    /// with a `MarketDataRequestReject (35=Y)`.
+    ///
+    /// @param session           the acquired Artio session
+    /// @param mdReqIdAscii      `MDReqID (262)` bytes (US-ASCII)
+    /// @param mdReqIdLength     valid bytes in `mdReqIdAscii`
+    /// @param unknownInstrument `true` for an unknown or mismatched instrument (the unknown-symbol
+    ///                          reason), `false` for a malformed pair
+    /// @param text              the reason, for `Text (58)`
+    default void onInstrumentRefused(final Session session,
+                                     final byte[] mdReqIdAscii, final int mdReqIdLength,
+                                     final boolean unknownInstrument, final String text) {
+    }
+
     /// Unsubscribe (`SubscriptionRequestType=2`).
     ///
     /// @param session       the acquired Artio session

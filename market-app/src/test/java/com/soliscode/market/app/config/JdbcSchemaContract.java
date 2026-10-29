@@ -1,10 +1,12 @@
 package com.soliscode.market.app.config;
 
+import java.math.BigDecimal;
 import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.Duration;
+import java.time.LocalDate;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
@@ -22,23 +24,30 @@ import com.soliscode.market.api.ConfigKeyCatalog;
 import com.soliscode.market.api.ConfigRole;
 import com.soliscode.market.api.FieldOverride;
 import com.soliscode.market.api.GroupUpdate;
+import com.soliscode.market.api.Instrument;
+import com.soliscode.market.api.InstrumentReference;
+import com.soliscode.market.api.InstrumentUpdate;
 import com.soliscode.market.api.Mutability;
 import com.soliscode.market.api.NewAccountRequest;
 import com.soliscode.market.api.NewFirmRequest;
 import com.soliscode.market.api.NewGroupRequest;
 import com.soliscode.market.api.NewSessionRequest;
+import com.soliscode.market.api.PriceScale;
 import com.soliscode.market.api.Principal;
 import com.soliscode.market.api.RiskLimitsConfig;
+import com.soliscode.market.api.SecurityIdSource;
 import com.soliscode.market.api.SessionType;
 import com.soliscode.market.api.TakesEffect;
 import com.soliscode.market.api.TradingMode;
 import com.soliscode.market.api.Validator;
 import com.soliscode.market.app.instrument.InstrumentGroupJdbcDualWriter;
+import com.soliscode.market.app.instrument.InstrumentJdbcStore;
 import com.soliscode.market.app.membership.MembershipJdbcDualWriter;
 import com.soliscode.market.audit.JdbcAuditEventLogWatermark;
 import com.soliscode.market.audit.JdbcTradeRecordWriter;
 import com.soliscode.market.audit.TradeRecord;
 import com.soliscode.market.refdata.InMemoryInstrumentGroupService;
+import com.soliscode.market.refdata.InMemoryInstrumentService;
 import com.soliscode.market.refdata.InMemoryMembershipService;
 import com.soliscode.market.refdata.InMemorySystemConfigService;
 import com.soliscode.market.session.DealerListLoader;
@@ -46,6 +55,9 @@ import com.soliscode.market.session.FirmConfigLoader;
 import com.soliscode.market.session.JdbcReferencePriceStore;
 import com.soliscode.market.session.LastTradePriceCache;
 import com.soliscode.market.session.SessionRegistry;
+
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -80,7 +92,7 @@ abstract class JdbcSchemaContract {
     @Test
     void theMigrations_buildTheSchemaFromAnEmptyDatabase() throws Exception {
         assertThat(Flyway.configure().dataSource(ds).locations("classpath:db/migration").load().info().current()
-                .getVersion().getVersion()).isEqualTo("9");
+                .getVersion().getVersion()).isEqualTo("10");
         assertThat(count("SELECT COUNT(*) FROM market_price_scale WHERE decimals = 9")).isEqualTo(1);
         for (String table : List.of("market_config_properties", "market_instruments", "market_reference_prices",
                 "market_firm_config", "market_config_audit", "market_firms", "market_accounts", "market_sessions",
@@ -97,7 +109,7 @@ abstract class JdbcSchemaContract {
         Flyway.configure().dataSource(stopped).locations("classpath:db/migration").target("5").load().migrate();
         Flyway latest = Flyway.configure().dataSource(stopped).locations("classpath:db/migration").load();
         assertThat(latest.migrate().success).isTrue();
-        assertThat(latest.info().current().getVersion().getVersion()).isEqualTo("9");
+        assertThat(latest.info().current().getVersion().getVersion()).isEqualTo("10");
         ds = stopped;
         assertThat(count("SELECT COUNT(*) FROM market_sessions")).isZero();
     }
@@ -163,6 +175,47 @@ abstract class JdbcSchemaContract {
             loader.loadFromJdbc(conn);
         }
         assertThat(loader.buildInstrumentDealerMap()).containsOnlyKeys(2);
+    }
+
+    /// Feature 041 RD-8: an instrument edited at runtime has its edit after a restart; its halted
+    /// state does not survive.
+    @Test
+    void anInstrumentEditedAtRuntime_keepsItsEdit_afterARestart() throws Exception {
+        ObjectMapper mapper = JsonMapper.builder().build();
+        InMemoryInstrumentService before = seededFromSettings();
+        try (InstrumentJdbcStore store = new InstrumentJdbcStore(ds, mapper, Runnable::run, false)) {
+            store.loadInto(before);
+            assertThat(count("SELECT COUNT(*) FROM market_instruments")).as("filled from the settings").isEqualTo(1);
+            store.register(before);
+            InstrumentReference ust = new InstrumentReference("TNOTE", "91282CJL6", SecurityIdSource.CUSIP,
+                    new BigDecimal("4.5"), LocalDate.of(2033, 11, 15), LocalDate.of(2023, 11, 15), "USD");
+            before.updateInstrument(1, new InstrumentUpdate(3_906_250L, null, null, null, null, null, null, null,
+                    null, null, null, null, null, FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(),
+                    FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(),
+                    FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(), FieldOverride.set(ust)),
+                    OPERATOR, "1/256 and its CUSIP").get();
+            before.haltInstrument(1, OPERATOR, "halt").get();
+        }
+        assertThat(text("SELECT security_id FROM market_instruments WHERE id = 1")).isEqualTo("91282CJL6");
+
+        InMemoryInstrumentService after = seededFromSettings();
+        try (InstrumentJdbcStore store = new InstrumentJdbcStore(ds, mapper, Runnable::run, false)) {
+            store.loadInto(after);
+        }
+        Instrument restarted = after.findInstrument(1).orElseThrow();
+        assertThat(restarted.tickSize()).isEqualTo(3_906_250L);
+        assertThat(restarted.reference().securityId()).isEqualTo("91282CJL6");
+        assertThat(restarted.reference().couponRate()).isEqualByComparingTo("4.5");
+        assertThat(restarted.halted()).as("trading state is not restored").isFalse();
+        assertThat(after.findInstrumentBySecurityId(SecurityIdSource.CUSIP, "91282CJL6")).isPresent();
+    }
+
+    /// One instrument, as the settings would seed it.
+    private static InMemoryInstrumentService seededFromSettings() {
+        InMemoryInstrumentService svc = new InMemoryInstrumentService();
+        svc.applyInstrumentCreated(new Instrument(1, "UST10Y", PriceScale.UNIT, 0L, 0L, 1L, 0L, TradingMode.ORDER,
+                1L, 0L, false, null, 0, 0L, false, false, "DEFAULT", 0L, 0L), Principal.SYSTEM);
+        return svc;
     }
 
     @Test

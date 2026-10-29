@@ -929,6 +929,8 @@
     <field name="ExpirationCycle" required="N"/>
     <field name="RoundLot" required="N"/>
     <field name="MinTradeVol" required="N"/>
+    <!-- Feature 041 (T-0294): the tick, a FIX 5.0 field the venue sends on FIX 4.4 -->
+    <field name="MinPriceIncrement" required="N"/>
   </message>
   <message name="SecurityTypeRequest" msgtype="v" msgcat="app">
     <field name="SecurityReqID" required="Y"/>
@@ -1006,6 +1008,8 @@
       <component name="YieldData" required="N"/>
       <field name="RoundLot" required="N"/>
       <field name="MinTradeVol" required="N"/>
+      <!-- Feature 041 (T-0294): the tick, a FIX 5.0 field the venue sends on FIX 4.4 -->
+      <field name="MinPriceIncrement" required="N"/>
       <field name="TradingSessionID" required="N"/>
       <field name="TradingSessionSubID" required="N"/>
       <field name="ExpirationCycle" required="N"/>
@@ -5923,6 +5927,8 @@
     </field>
     <field number="570" name="PreviouslyReported" type="BOOLEAN"/>
     <field number="571" name="TradeReportID" type="STRING"/>
+    <!-- Feature 041 (T-0294): MinPriceIncrement, a FIX 5.0 field (the instrument's tick) -->
+    <field number="969" name="MinPriceIncrement" type="PRICE"/>
     <field number="1094" name="PegPriceType" type="INT"/>
     <field number="1096" name="PegLimitPrice" type="PRICE"/>
     <field number="572" name="TradeReportRefID" type="STRING"/>

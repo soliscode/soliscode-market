@@ -42,6 +42,7 @@ import org.junit.platform.suite.api.Suite;
         InexactValueRejectSystemTest.class,
         BinaryTickPriceSystemTest.class,
         JdbcConfigSourceSystemTest.class,
+        InstrumentReferenceSystemTest.class,
         KillSwitchSystemTest.class,
         MarketDataAfterFillSystemTest.class,
         MarketDataDepthSystemTest.class,

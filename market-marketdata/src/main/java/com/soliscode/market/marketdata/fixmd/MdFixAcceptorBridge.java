@@ -18,6 +18,7 @@ import org.slf4j.LoggerFactory;
 import com.soliscode.market.api.BookChanged;
 import com.soliscode.market.api.BookDelta;
 import com.soliscode.market.api.FillEvent;
+import com.soliscode.market.api.InstrumentReference;
 import com.soliscode.market.api.MatchingEventListener;
 import com.soliscode.market.api.Session;
 import com.soliscode.market.api.SessionType;
@@ -579,7 +580,7 @@ public final class MdFixAcceptorBridge implements MatchingEventListener {
     public void onBookDelta(final int instrumentId, final BookDelta delta) {
         final DepthCacheEntry entry = depthCacheStore.get(instrumentId);
         final CharSequence symbol = entry != null ? entry.symbol() : "";
-        incFlyweight.wrap(instrumentId, symbol, delta);
+        incFlyweight.wrap(instrumentId, symbol, entry != null ? entry.reference() : InstrumentReference.NONE, delta);
         dispatcher.dispatchIncrementalRefresh(instrumentId, incFlyweight);
     }
 
@@ -609,7 +610,7 @@ public final class MdFixAcceptorBridge implements MatchingEventListener {
             return;
         }
         rememberState(instrumentId, state, reasonCode);
-        secStatusFlyweight.wrap(instrumentId, entry.symbol(),
+        secStatusFlyweight.wrap(instrumentId, entry.symbol(), entry.reference(),
                 entry.lastSequenceNumber(), state, reasonCode, eventTimeNanos);
         dispatcher.dispatchSecurityStatus(instrumentId, secStatusFlyweight);
     }
@@ -639,7 +640,7 @@ public final class MdFixAcceptorBridge implements MatchingEventListener {
             return null;
         }
         final LastState last = lastStateByInstrument.get(instrumentId);
-        resyncStatusFlyweight.wrap(instrumentId, entry.symbol(), entry.lastSequenceNumber(),
+        resyncStatusFlyweight.wrap(instrumentId, entry.symbol(), entry.reference(), entry.lastSequenceNumber(),
                 last != null ? last.state : TradingState.CONTINUOUS, last != null ? last.reasonCode : 0, 0L);
         return resyncStatusFlyweight;
     }
@@ -688,7 +689,7 @@ public final class MdFixAcceptorBridge implements MatchingEventListener {
         if (entry == null) {
             return null;
         }
-        initialStatusFlyweight.wrap(instrumentId, entry.symbol(), entry.lastSequenceNumber(),
+        initialStatusFlyweight.wrap(instrumentId, entry.symbol(), entry.reference(), entry.lastSequenceNumber(),
                 last.state, last.reasonCode, 0L);
         return initialStatusFlyweight;
     }
@@ -723,7 +724,7 @@ public final class MdFixAcceptorBridge implements MatchingEventListener {
         last.tradeId = tradeId;
         last.tradePrice = price;
         last.tradeQuantity = quantity;
-        tradeFlyweight.wrap(instrumentId, entry.symbol(), tradeId, price, quantity,
+        tradeFlyweight.wrap(instrumentId, entry.symbol(), entry.reference(), tradeId, price, quantity,
                 executionTimeNanos);
         dispatcher.dispatchTradePrint(instrumentId, tradeFlyweight);
     }
@@ -965,16 +966,20 @@ public final class MdFixAcceptorBridge implements MatchingEventListener {
     private static final class IncrementalRefreshFlyweight implements IncrementalRefreshEvent {
         private int instrumentId;
         private CharSequence symbol = "";
+        private InstrumentReference reference = InstrumentReference.NONE;
         private @Nullable BookDelta delta;
 
-        void wrap(final int instrumentIdArg, final CharSequence symbolArg, final BookDelta deltaArg) {
+        void wrap(final int instrumentIdArg, final CharSequence symbolArg, final InstrumentReference referenceArg,
+                  final BookDelta deltaArg) {
             this.instrumentId = instrumentIdArg;
             this.symbol = symbolArg;
+            this.reference = referenceArg;
             this.delta = deltaArg;
         }
 
         @Override public int instrumentId() { return instrumentId; }
         @Override public CharSequence symbol() { return symbol; }
+        @Override public InstrumentReference reference() { return reference; }
         @Override public long rptSeq() { return wrapped().sequenceNumber(); }
         @Override public BookDelta delta() { return wrapped(); }
         @Override public long sendingTimeNanos() { return 0L; }
@@ -1022,6 +1027,7 @@ public final class MdFixAcceptorBridge implements MatchingEventListener {
 
         @Override public int instrumentId() { return instrumentId; }
         @Override public CharSequence symbol() { return wrapped().symbol(); }
+        @Override public InstrumentReference reference() { return wrapped().reference(); }
         @Override public long rptSeq() { return rptSeqOverride; }
         @Override public BookChanged depth() {
             return externalDepth != null ? externalDepth : cachedDepth;
@@ -1122,16 +1128,18 @@ public final class MdFixAcceptorBridge implements MatchingEventListener {
 
         private int instrumentId;
         private CharSequence symbol = "";
+        private InstrumentReference reference = InstrumentReference.NONE;
         private long tradeId;
         private long price;
         private long quantity;
         private long sendingTimeNanos;
 
-        void wrap(final int instrumentIdArg, final CharSequence symbolArg,
+        void wrap(final int instrumentIdArg, final CharSequence symbolArg, final InstrumentReference referenceArg,
                   final long tradeIdArg, final long priceArg, final long quantityArg,
                   final long sendingTimeNanosArg) {
             this.instrumentId = instrumentIdArg;
             this.symbol = symbolArg;
+            this.reference = referenceArg;
             this.tradeId = tradeIdArg;
             this.price = priceArg;
             this.quantity = quantityArg;
@@ -1140,6 +1148,7 @@ public final class MdFixAcceptorBridge implements MatchingEventListener {
 
         @Override public int instrumentId() { return instrumentId; }
         @Override public CharSequence symbol() { return symbol; }
+        @Override public InstrumentReference reference() { return reference; }
         @Override public long rptSeq() { return tradeId; }
         @Override public long tradeId() { return tradeId; }
         @Override public FillEvent fill() { return EMPTY_FILL; }
@@ -1167,16 +1176,18 @@ public final class MdFixAcceptorBridge implements MatchingEventListener {
     private static final class SecurityStatusFlyweight implements SecurityStatusEvent {
         private int instrumentId;
         private CharSequence symbol = "";
+        private InstrumentReference reference = InstrumentReference.NONE;
         private long rptSeq;
         private int tradingStatus;
         private long sendingTimeNanos;
         private int reasonCode;
 
-        void wrap(final int instrumentIdArg, final CharSequence symbolArg,
+        void wrap(final int instrumentIdArg, final CharSequence symbolArg, final InstrumentReference referenceArg,
                   final long rptSeqArg, final TradingState state,
                   final int reasonCodeArg, final long sendingTimeNanosArg) {
             this.instrumentId = instrumentIdArg;
             this.symbol = symbolArg;
+            this.reference = referenceArg;
             this.rptSeq = rptSeqArg;
             this.tradingStatus = tradingStateTo326(state);
             this.reasonCode = reasonCodeArg;
@@ -1185,6 +1196,7 @@ public final class MdFixAcceptorBridge implements MatchingEventListener {
 
         @Override public int instrumentId() { return instrumentId; }
         @Override public CharSequence symbol() { return symbol; }
+        @Override public InstrumentReference reference() { return reference; }
         @Override public long rptSeq() { return rptSeq; }
         @Override public int tradingStatus() { return tradingStatus; }
         @Override public int haltReason() { return reasonCode; }

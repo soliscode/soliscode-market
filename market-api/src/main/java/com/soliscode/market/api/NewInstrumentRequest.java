@@ -10,9 +10,9 @@ import org.jspecify.annotations.Nullable;
 ///
 /// @param id                 unique positive instrument identifier
 /// @param symbol             FIX Symbol (tag 55); non-blank, unique
-/// @param tickSize           minimum price increment (fixed-point × 10,000); must be positive
-/// @param minPrice           minimum price (fixed-point × 10,000); 0 = no minimum
-/// @param maxPrice           maximum price (fixed-point × 10,000); 0 = no maximum
+/// @param tickSize           minimum price increment ([PriceScale]); must be positive
+/// @param minPrice           minimum price ([PriceScale]); 0 = no minimum
+/// @param maxPrice           maximum price ([PriceScale]); 0 = no maximum
 /// @param lotSize            minimum order quantity; must be positive
 /// @param maxOrderSize       maximum single-order quantity; 0 = no limit
 /// @param tradingMode        ORDER, RFQ, or BOTH
@@ -24,6 +24,7 @@ import org.jspecify.annotations.Nullable;
 /// @param minDisplayQty      minimum iceberg display quantity; 0 = no minimum
 /// @param groupId            instrument group assignment (Feature 033); null →
 ///                           `InstrumentGroup.DEFAULT_GROUP_ID`
+/// @param reference          reference data (Feature 041); null → none
 public record NewInstrumentRequest(
         int id,
         String symbol,
@@ -39,8 +40,43 @@ public record NewInstrumentRequest(
         @Nullable String priceBandReference,
         int priceBandWidthBps,
         long minDisplayQty,
-        @Nullable String groupId
+        @Nullable String groupId,
+        @Nullable InstrumentReference reference
 ) {
+
+    /// A request without reference data (before T-0294).
+    ///
+    /// @param idArg                 unique positive instrument identifier
+    /// @param symbolArg             FIX Symbol (tag 55)
+    /// @param tickSizeArg           minimum price increment ([PriceScale]); positive
+    /// @param minPriceArg           minimum price; 0 = no minimum
+    /// @param maxPriceArg           maximum price; 0 = no maximum
+    /// @param lotSizeArg            minimum order quantity; positive
+    /// @param maxOrderSizeArg       maximum single-order quantity; 0 = no limit
+    /// @param tradingModeArg        ORDER, RFQ, or BOTH
+    /// @param minQtyArg             minimum order quantity
+    /// @param maxQtyArg             maximum order quantity; 0 = no limit
+    /// @param priceBandEnabledArg   true to enable price-band validation
+    /// @param priceBandReferenceArg reference type; required if enabled
+    /// @param priceBandWidthBpsArg  price band width in basis points
+    /// @param minDisplayQtyArg      minimum iceberg display quantity; 0 = no minimum
+    /// @param groupIdArg            instrument group assignment; null = default group
+    public NewInstrumentRequest(final int idArg, final String symbolArg, final long tickSizeArg,
+            final long minPriceArg, final long maxPriceArg, final long lotSizeArg, final long maxOrderSizeArg,
+            final TradingMode tradingModeArg, final long minQtyArg, final long maxQtyArg,
+            final boolean priceBandEnabledArg, final @Nullable String priceBandReferenceArg,
+            final int priceBandWidthBpsArg, final long minDisplayQtyArg, final @Nullable String groupIdArg) {
+        this(idArg, symbolArg, tickSizeArg, minPriceArg, maxPriceArg, lotSizeArg, maxOrderSizeArg, tradingModeArg,
+                minQtyArg, maxQtyArg, priceBandEnabledArg, priceBandReferenceArg, priceBandWidthBpsArg,
+                minDisplayQtyArg, groupIdArg, null);
+    }
+
+    /// The requested reference data, or none.
+    ///
+    /// @return the reference data
+    public InstrumentReference referenceOrNone() {
+        return reference != null ? reference : InstrumentReference.NONE;
+    }
 
     /// Returns the requested groupId, or `InstrumentGroup.DEFAULT_GROUP_ID`
     /// when null. Convenience for callers that don't want to handle the

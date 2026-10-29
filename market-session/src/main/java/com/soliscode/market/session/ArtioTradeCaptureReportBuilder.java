@@ -5,6 +5,10 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 
+import org.jspecify.annotations.Nullable;
+
+import com.soliscode.market.api.Instrument;
+import com.soliscode.market.api.InstrumentService;
 import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.api.PriceScale;
 import com.soliscode.market.api.features.ExecInstFlags;
@@ -33,12 +37,35 @@ public final class ArtioTradeCaptureReportBuilder {
 
 
     private final TradeReportIdGenerator tradeReportIdGenerator;
+    private final @Nullable InstrumentService instrumentService;
+    private final FixInstrumentFields instrumentFields = new FixInstrumentFields();
 
     /// Creates a builder backed by the given ID generator.
     ///
     /// @param tradeReportIdGeneratorArg the trade report ID source
     public ArtioTradeCaptureReportBuilder(final TradeReportIdGenerator tradeReportIdGeneratorArg) {
+        this(tradeReportIdGeneratorArg, null);
+    }
+
+    /// Creates a builder that also writes each instrument's reference data (Feature 041).
+    ///
+    /// @param tradeReportIdGeneratorArg the trade report ID source
+    /// @param instrumentServiceArg      where the instrument's reference data comes from, or `null`
+    public ArtioTradeCaptureReportBuilder(final TradeReportIdGenerator tradeReportIdGeneratorArg,
+            final @Nullable InstrumentService instrumentServiceArg) {
         this.tradeReportIdGenerator = tradeReportIdGeneratorArg;
+        this.instrumentService = instrumentServiceArg;
+    }
+
+    /// Feature 041: the Instrument component's reference fields for the instrument with `symbol`.
+    private void reference(final TradeCaptureReportEncoder encoder, final String symbol) {
+        if (instrumentService == null) {
+            return;
+        }
+        Instrument instrument = instrumentService.findInstrumentBySymbol(symbol).orElse(null);
+        if (instrument != null) {
+            instrumentFields.reference(encoder.instrument(), instrument.reference());
+        }
     }
 
     /// Builds a `TradeCaptureReport` from an aggressor/passive fill pair.
@@ -71,6 +98,7 @@ public final class ArtioTradeCaptureReportBuilder {
         // Symbol comes from the aggressor context (passive side carries
         // the same symbol by construction in CLOB matching).
         encoder.instrument().symbol(aggressorCtx.symbol());
+        reference(encoder, aggressorCtx.symbol());
 
         SidesGroupEncoder aggressorGroup = encoder.sidesGroup(2);
         populateSideGroup(aggressorGroup, aggressorCtx, aggressorEvent);
@@ -151,6 +179,7 @@ public final class ArtioTradeCaptureReportBuilder {
         encoder.transactTime(toUtcTimestamp(record.transactTimeMs()).getBytes(StandardCharsets.US_ASCII));
         encoder.previouslyReported(false);
         encoder.instrument().symbol(record.symbol());
+        reference(encoder, record.symbol());
 
         SidesGroupEncoder aggressorGroup = encoder.sidesGroup(2);
         populateSideGroup(aggressorGroup, record.aggressorSide());

@@ -33,6 +33,7 @@ import io.aeron.logbuffer.ControlledFragmentHandler.Action;
 import uk.co.real_logic.artio.Reply;
 import uk.co.real_logic.artio.builder.AbstractLogonEncoder;
 import uk.co.real_logic.artio.builder.AbstractLogoutEncoder;
+import uk.co.real_logic.artio.builder.Encoder;
 import uk.co.real_logic.artio.fixt.FixDictionaryImpl;
 import uk.co.real_logic.artio.fixt.builder.LogonEncoder;
 import uk.co.real_logic.artio.library.FixLibrary;
@@ -386,6 +387,51 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
             subscribeSendNanos.putIfAbsent(reqId, System.nanoTime());
             sendMarketDataRequest(reqId, symbol, '1' /* SNAPSHOT_UPDATES */, 0 /* FULL_REFRESH */);
             activeSubscriptions.add(symbol);
+        }
+    }
+
+    /// Feature 041 (T-0294): subscribes to the instrument a SecurityID (48) and SecurityIDSource (22)
+    /// identify, without its Symbol; the snapshots arrive under the Symbol the venue reports,
+    /// `symbol`.
+    ///
+    /// @param symbol     the Symbol the venue reports the instrument under
+    /// @param securityId the SecurityID
+    /// @param source     the SecurityIDSource FIX value, e.g. `"1"` for CUSIP
+    /// @return the request's `MDReqID`
+    public String subscribeBySecurityId(final String symbol, final String securityId, final String source) {
+        synchronized (this) {
+            snapshotQueues.putIfAbsent(symbol, new LinkedBlockingQueue<>());
+            String reqId = "MDREQ-" + (++reqIdCounter);
+            subscribeSendNanos.putIfAbsent(reqId, System.nanoTime());
+            MarketDataRequestEncoder enc = new MarketDataRequestEncoder();
+            if (fixtDefaultApplVerId != null) {
+                enc.header().beginString("FIXT.1.1");
+            }
+            enc.mDReqID(reqId);
+            enc.subscriptionRequestType('1');
+            enc.marketDepth(5);
+            enc.mDUpdateType(0);
+            enc.mDEntryTypesGroup(2).mDEntryType('0').next().mDEntryType('1');
+            MarketDataRequestEncoder.RelatedSymGroupEncoder sym = enc.relatedSymGroup(1);
+            sym.instrument().securityID(securityId);
+            sym.instrument().securityIDSource(source);
+            send(enc);
+            activeSubscriptions.add(symbol);
+            return reqId;
+        }
+    }
+
+    /// Feature 041 (T-0294): sends an application message as it is, e.g. a SecurityListRequest; on
+    /// a FIXT.1.1 session its BeginString is set to FIXT.1.1.
+    ///
+    /// @param encoder the message
+    public void send(final Encoder encoder) {
+        if (fixtDefaultApplVerId != null) {
+            encoder.header().beginString("FIXT.1.1");
+        }
+        long result = SessionOutboundWriter.send(sessionOrThrow(), encoder);
+        if (result < 0) {
+            throw new IllegalStateException("send(" + encoder.getClass().getSimpleName() + ") returned " + result);
         }
     }
 
@@ -1198,6 +1244,10 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
             // T-0177: ApplicationMessageReport — retransmission complete.
             allMessages.add(view);
             applicationMessageReportQueue.offer(view);
+        } else if ("y".equals(msgType) || "d".equals(msgType) || "j".equals(msgType)) {
+            // Feature 041: SecurityList, SecurityDefinition, and the BusinessMessageReject that
+            // refuses a disabled one; read through capturedMessages().
+            allMessages.add(view);
         }
         return Action.CONTINUE;
     }

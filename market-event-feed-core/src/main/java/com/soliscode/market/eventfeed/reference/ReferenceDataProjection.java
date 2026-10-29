@@ -327,6 +327,20 @@ public final class ReferenceDataProjection implements Projection<AdminBroadcastF
                 copy.put(r[1], PriceScale.format(value.asLong()));
             }
         }
+        // Feature 041: the reference data as admin REST shows it. Its derived FIX forms and the
+        // `empty` flag Jackson writes for `isEmpty()` are left out, and an empty block is dropped;
+        // the coupon is a decimal string.
+        if (copy.get("reference") instanceof ObjectNode reference) {
+            reference.remove(List.of("couponMantissa", "couponScale", "fixMaturityDate", "fixIssueDate", "empty"));
+            JsonNode coupon = reference.get("couponRate");
+            if (coupon != null && coupon.isNumber()) {
+                reference.put("couponRate", coupon.decimalValue().stripTrailingZeros().toPlainString());
+            }
+            reference.properties().removeIf(e -> e.getValue().isNull());
+            if (reference.isEmpty()) {
+                copy.remove("reference");
+            }
+        }
         return copy;
     }
 

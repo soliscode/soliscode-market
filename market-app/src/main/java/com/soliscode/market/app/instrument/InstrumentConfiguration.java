@@ -9,6 +9,7 @@ import jakarta.annotation.PostConstruct;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -96,12 +97,15 @@ public class InstrumentConfiguration {
     ///
     /// @param overlay the in-memory overlay to seed
     /// @param instrumentsProps instrument catalog properties (source of `market.instruments[]`)
+    /// @param jdbcStore Feature 041: the instrument store on the JDBC source, applied after the
+    ///        settings
     /// @return the bootstrap runner
     @Bean
     public InstrumentBootstrap instrumentBootstrap(
             final InMemoryInstrumentService overlay,
-            final InstrumentsProperties instrumentsProps) {
-        return new InstrumentBootstrap(overlay, instrumentsProps);
+            final InstrumentsProperties instrumentsProps,
+            final ObjectProvider<InstrumentJdbcStore> jdbcStore) {
+        return new InstrumentBootstrap(overlay, instrumentsProps, jdbcStore.getIfAvailable());
     }
 
     /// Seeds `market.instruments[]` into `InMemoryInstrumentService` at
@@ -112,6 +116,7 @@ public class InstrumentConfiguration {
 
         private final InMemoryInstrumentService overlay;
         private final InstrumentsProperties instrumentsProps;
+        private final @Nullable InstrumentJdbcStore jdbcStore;
 
         /// Creates the bootstrap runner.
         ///
@@ -119,14 +124,33 @@ public class InstrumentConfiguration {
         /// @param instrumentsPropsArg instrument catalog properties
         public InstrumentBootstrap(final InMemoryInstrumentService overlayArg,
                                    final InstrumentsProperties instrumentsPropsArg) {
+            this(overlayArg, instrumentsPropsArg, null);
+        }
+
+        /// Creates the bootstrap runner with the JDBC instrument store (Feature 041).
+        ///
+        /// @param overlayArg the service to seed
+        /// @param instrumentsPropsArg instrument catalog properties
+        /// @param jdbcStoreArg the store applied after the settings, or `null`
+        public InstrumentBootstrap(final InMemoryInstrumentService overlayArg,
+                                   final InstrumentsProperties instrumentsPropsArg,
+                                   final @Nullable InstrumentJdbcStore jdbcStoreArg) {
             this.overlay = overlayArg;
             this.instrumentsProps = instrumentsPropsArg;
+            this.jdbcStore = jdbcStoreArg;
         }
 
         /// Called by Spring after construction; seeds `market.instruments[]`
         /// into the overlay.
         @PostConstruct
         public void seed() {
+            seedFromSettings();
+            if (jdbcStore != null) {
+                jdbcStore.loadInto(overlay);
+            }
+        }
+
+        private void seedFromSettings() {
             if (instrumentsProps.instruments() == null) {
                 return;
             }
@@ -179,7 +203,8 @@ public class InstrumentConfiguration {
                         groupId,
                         0L,
                         0L,
-                        overrides);
+                        overrides,
+                        cfg.referenceOrNone());
                 overlay.applyInstrumentCreated(instrument, Principal.SYSTEM);
                 // T-0258, T-0290: the instrument's tick and price bounds as a participant sees them.
                 LOG.info("Instrument {} (id {}): tick {}, price {} to {} (prices to {} decimals)",

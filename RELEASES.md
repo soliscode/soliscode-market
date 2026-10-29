@@ -67,7 +67,16 @@ replaces this section with the release's own.
   - **The audit tables and `rfq_dealer_allowlist` are created** by migration V9; no migration created them before.
   - **The audit consumer keeps every trade:** it wrote each record with shard 0 and sequence 0, so all but the first were dropped as duplicates. Records are now keyed by their shard and event-log position, so a replay writes each once.
   - **A database that stopped at V5** (V6 failed on it) migrates on the next start. On PostgreSQL the failed V6 left nothing behind. On H2, run `flyway repair` first to clear the failed V6 entry.
-
+- **Instruments can carry reference data, and clients can discover instruments and their ticks (T-0294, Feature 041).**
+  - **New per-instrument settings:** `market.instruments[*].reference` with `security-type` (FIX 167, e.g. `TNOTE`), `security-id` and `security-id-source` (`CUSIP`, `SEDOL`, `ISIN`, `RIC`, `EXCHANGE_SYMBOL`), `coupon-rate` (a percent, as a decimal string), `maturity-date` and `issue-date` (`YYYY-MM-DD`) and `currency`. Start-up refuses a CUSIP or ISIN with a wrong check digit, a security id given to two instruments, and other malformed values, naming the field. Admin REST takes and shows the same as `reference` on `/admin/instruments` (`null` on PATCH clears it).
+  - **Orders, cancels, replaces, mass cancels, RFQ requests and market-data requests may name the instrument by SecurityID (48) and SecurityIDSource (22)**, instead of or as well as Symbol. An unknown or mismatched pair is rejected with the reason.
+  - **Outbound messages carry the Instrument component's reference fields** (48, 22, 167, 541, 225, 223) for instruments that have them: ExecutionReport, TradeCaptureReport, SecurityStatus and FIX market data. Instruments without reference data are unchanged on the wire.
+  - **SecurityListRequest (35=x) and SecurityDefinitionRequest (35=c) are answered** on the order-entry and market-data ports. The answers are a SecurityList (35=y) and a SecurityDefinition (35=d), with each instrument's MinPriceIncrement (969, its tick), RoundLot and reference data. They are gated by the catalog values `SECURITY_LIST_REQUEST` (new) and `SECURITY_DEFINITION_REQUEST`, which are now implemented; the full feature profile enables both.
+  - **With the JDBC config source, instrument edits survive a restart.**
+    - Every instrument create and update is stored in `market_instruments` (migration V10).
+    - At start-up, the stored configuration replaces the settings' for each instrument: tick, limits, trading mode, price band, group, overrides and reference data. Halted and suspended are not restored.
+    - An empty table is first filled from the settings.
+    - An instrument stored but missing from the settings is loaded with a warning; it cannot trade, because matching and market data are configured from the settings.
 ### Settings
 
 The release generates this part from the settings catalog; as of now:

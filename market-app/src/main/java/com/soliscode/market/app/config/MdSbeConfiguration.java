@@ -25,6 +25,7 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.core.env.Environment;
 
+import com.soliscode.market.api.InstrumentService;
 import com.soliscode.market.api.MembershipService;
 import com.soliscode.market.marketdata.ClusterFeedSequence;
 import com.soliscode.market.marketdata.DepthCacheSnapshotProvider;
@@ -544,6 +545,7 @@ public class MdSbeConfiguration {
     /// @param fixControlPlane the in-tree control plane bean
     /// @param depthCacheStore symbol-resolution backing store
     /// @param props           MD-SBE configuration tree
+    /// @param instrumentService Feature 041 RD-4: where a request's `SecurityID (48)` is looked up
     /// @return the acceptor
     @Bean
     @ConditionalOnProperty(prefix = "market.md-sbe.control-plane",
@@ -551,10 +553,11 @@ public class MdSbeConfiguration {
     public MdSbeArtioFixControlPlaneAcceptor mdSbeFixControlPlaneAcceptor(
             final FixControlPlane fixControlPlane,
             final DepthCacheStore depthCacheStore,
-            final MdSbeProperties props) {
+            final MdSbeProperties props,
+            final ObjectProvider<InstrumentService> instrumentService) {
         final MdSbeProperties.ControlPlane.Fix fix = props.controlPlane().fix();
-        return new MdSbeArtioFixControlPlaneAcceptor(
-                fixControlPlane, depthCacheStore, fix.retransmissionPort(), LockedArtioFrameSender.INSTANCE);
+        return new MdSbeArtioFixControlPlaneAcceptor(fixControlPlane, depthCacheStore, fix.retransmissionPort(),
+                LockedArtioFrameSender.INSTANCE, instrumentService.getIfAvailable());
     }
 
     /// T-0122 — dedicated Artio {@link FixEngine} for the SBE MD control

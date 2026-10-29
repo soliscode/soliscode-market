@@ -302,6 +302,18 @@ public final class MdArtioRequestAdapter implements MdRequestReceiver {
                 tooManySymbols ? REJ_LIMIT_EXCEEDED : REJ_NO_REASON, text);
     }
 
+    /// Feature 041 RD-4: refuses a request whose `SecurityID` cannot be resolved, with
+    /// `MDReqRejReason=0` (unknown symbol) for an unknown or mismatched instrument and with no
+    /// reason for a malformed pair; `Text (58)` says which.
+    @Override
+    public void onInstrumentRefused(final Session session,
+                                    final byte[] mdReqIdAscii, final int mdReqIdLength,
+                                    final boolean unknownInstrument, final String text) {
+        Objects.requireNonNull(session, "session");
+        sendRequestReject(session, copyOf(mdReqIdAscii, mdReqIdLength),
+                unknownInstrument ? REJ_UNKNOWN_SYMBOL : REJ_NO_REASON, text);
+    }
+
     @Override
     public void onUnsubscribe(final Session session,
                               final byte[] symbolAscii, final int symbolLength,

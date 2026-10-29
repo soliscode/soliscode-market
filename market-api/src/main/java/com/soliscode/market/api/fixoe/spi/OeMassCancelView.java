@@ -24,4 +24,18 @@ public interface OeMassCancelView {
     ///
     /// @return `Symbol (55)` (empty if session-scoped)
     CharSequence symbol();
+
+    /// Feature 041: `SecurityID (48)`, an alternative to `Symbol (55)`; empty when absent.
+    ///
+    /// @return the security id, or empty
+    default CharSequence securityId() {
+        return "";
+    }
+
+    /// Feature 041: `SecurityIDSource (22)`, the scheme `SecurityID` belongs to; empty when absent.
+    ///
+    /// @return the source's FIX value, or empty
+    default CharSequence securityIdSource() {
+        return "";
+    }
 }

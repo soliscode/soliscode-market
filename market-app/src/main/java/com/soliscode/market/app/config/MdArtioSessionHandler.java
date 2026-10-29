@@ -10,6 +10,8 @@ import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.soliscode.market.api.InstrumentService;
+import com.soliscode.market.marketdata.fixmd.MdRequestInstruments;
 import com.soliscode.market.marketdata.fixmd.MdRequestedEntryTypes;
 
 import io.aeron.logbuffer.ControlledFragmentHandler.Action;
@@ -41,6 +43,14 @@ import uk.co.real_logic.artio.util.AsciiBuffer;
 /// **Threading.** All callbacks fire on the [uk.co.real_logic.artio.library.FixLibrary]
 /// poll thread. The receiver must be thread-compatible (single writer).
 ///
+/// **Feature 041 (T-0294).** A request may name an instrument by `SecurityID (48)` and
+/// `SecurityIDSource (22)` instead of, or as well as, `Symbol (55)` (RD-4): the pair is resolved
+/// through the venue's [InstrumentService] to the instrument's symbol before dispatch, and an
+/// unknown, mismatched or half pair is refused through
+/// [MdRequestReceiver#onInstrumentRefused]. `SecurityListRequest (35=x)` and
+/// `SecurityDefinitionRequest (35=c)` are answered by an [MdInstrumentDiscoveryResponder]
+/// (RD-6) when one is wired.
+///
 /// Step 1 of T-0121: this handler emits the dispatch via the
 /// [MdRequestReceiver] contract; the bridge wire-through to
 /// [com.soliscode.market.marketdata.fixmd.MdFixAcceptorBridge] lands in
@@ -71,6 +81,10 @@ public final class MdArtioSessionHandler implements SessionHandler {
     private final @Nullable MdSessionStates states;
     /// T-0266: the requests of a session restored from its recorded state, made again when it starts.
     private List<byte[]> pendingReplay;
+    /// Feature 041 RD-4: where a request's `SecurityID` is looked up, or `null` (none is known).
+    private final @Nullable InstrumentService instrumentService;
+    /// Feature 041 RD-6: answers 35=x / 35=c, or `null` (they are ignored, as before).
+    private final @Nullable MdInstrumentDiscoveryResponder discovery;
 
     /// Creates the session handler without per-message `ApplVerID` validation.
     ///
@@ -100,6 +114,26 @@ public final class MdArtioSessionHandler implements SessionHandler {
     public MdArtioSessionHandler(final MdRequestReceiver receiverArg,
                                  final @Nullable MdApplVerIdValidator applVerIdValidatorArg,
                                  final @Nullable MdSessionStates statesArg, final List<byte[]> replayArg) {
+        this(receiverArg, applVerIdValidatorArg, statesArg, replayArg, null, null);
+    }
+
+    /// Feature 041 (T-0294): creates the session handler with the venue's instruments, by which a
+    /// request may name an instrument by `SecurityID`, and its instrument discovery.
+    ///
+    /// @param receiverArg          dispatch target for decoded subscribe / unsubscribe
+    /// @param applVerIdValidatorArg per-message `ApplVerID (1128)` validator, or `null`
+    /// @param statesArg            where the session's open requests are recorded, or `null`
+    /// @param replayArg            the restored session's requests, made again at its start
+    /// @param instrumentServiceArg where a `SecurityID (48)` is looked up, or `null`: a request
+    ///                             naming one is then refused as an unknown instrument
+    /// @param discoveryArg         answers 35=x and 35=c, or `null` to ignore them
+    public MdArtioSessionHandler(final MdRequestReceiver receiverArg,
+                                 final @Nullable MdApplVerIdValidator applVerIdValidatorArg,
+                                 final @Nullable MdSessionStates statesArg, final List<byte[]> replayArg,
+                                 final @Nullable InstrumentService instrumentServiceArg,
+                                 final @Nullable MdInstrumentDiscoveryResponder discoveryArg) {
+        this.instrumentService = instrumentServiceArg;
+        this.discovery = discoveryArg;
         this.receiver = Objects.requireNonNull(receiverArg, "receiver");
         this.applVerIdValidator = applVerIdValidatorArg;
         this.states = statesArg;
@@ -122,6 +156,13 @@ public final class MdArtioSessionHandler implements SessionHandler {
                             final int sequenceIndex, final long messageType,
                             final long timestampInNs, final long position,
                             final OnMessageInfo messageInfo) {
+        if (MdInstrumentDiscoveryResponder.handles(messageType)) {
+            final MdInstrumentDiscoveryResponder responder = discovery;
+            if (responder != null) {
+                responder.onMessage(messageType, buffer, offset, length, session);
+            }
+            return Action.CONTINUE;
+        }
         final boolean marketDataRequest = messageType == MSG_TYPE_MARKET_DATA_REQUEST;
         final boolean applicationMessageRequest = messageType == MSG_TYPE_APPLICATION_MESSAGE_REQUEST;
         if (!marketDataRequest && !applicationMessageRequest) {
@@ -204,6 +245,10 @@ public final class MdArtioSessionHandler implements SessionHandler {
     }
 
     private void dispatch(final Session session) {
+        if (acceptor.instruments().namesSecurityId() && acceptor.mdReqIdLength() > 0
+                && !resolveSecurityIds(session)) {
+            return;
+        }
         if (acceptor.symbolLength() == 0 || acceptor.mdReqIdLength() == 0) {
             LOG.warn("Discarding 35=V with missing Symbol/MDReqID: session={} symbolLen={} mdReqIdLen={}",
                     session.id(), acceptor.symbolLength(), acceptor.mdReqIdLength());
@@ -240,6 +285,27 @@ public final class MdArtioSessionHandler implements SessionHandler {
             LOG.warn("Discarding 35=V with unsupported SubscriptionRequestType=0x{}: session={}",
                     Integer.toHexString(subType & 0xFF), session.id());
         }
+    }
+
+    /// Feature 041 RD-4 — resolves the entries of a request that names an instrument by
+    /// `SecurityID` to their instruments' symbols, which then stand in the acceptor for the
+    /// request's own. A request the venue cannot resolve is refused.
+    ///
+    /// @return `true` to dispatch the request; `false` if it was refused
+    private boolean resolveSecurityIds(final Session session) {
+        final MdRequestInstruments entries = acceptor.instruments();
+        if (entries.overflow()) {
+            acceptor.useSymbols(null);
+            return true;
+        }
+        if (!entries.resolve(instrumentService)) {
+            LOG.info("MD request rejected (instrument): session={} text={}", session.id(), entries.refusal());
+            receiver.onInstrumentRefused(session, acceptor.mdReqIdBuffer(), acceptor.mdReqIdLength(),
+                    entries.refusalUnknownInstrument(), entries.refusal());
+            return false;
+        }
+        acceptor.useSymbols(entries.resolvedSymbols());
+        return true;
     }
 
     /// T-0231 — a `35=V` naming more than one symbol. (Before T-0231 each `Symbol (55)` in the
@@ -357,12 +423,45 @@ public final class MdArtioSessionHandler implements SessionHandler {
         private int noRelatedSym;
         private long applBegSeqNo;
         private long applEndSeqNo;
+        /// Feature 041 RD-4: the request's entries, by Symbol and by SecurityID.
+        private final MdRequestInstruments instruments = new MdRequestInstruments();
 
         MdRequestOtfAcceptor() { }
+
+        /// The request's entries, by `Symbol` and by `SecurityID` (Feature 041 RD-4).
+        MdRequestInstruments instruments() {
+            return instruments;
+        }
+
+        /// Feature 041 RD-4: replaces the request's symbols with those its entries resolved to.
+        ///
+        /// @param resolved the symbols in request order, or `null` if the request had more
+        ///                 entries than are read, which marks it as naming too many symbols
+        void useSymbols(final String @Nullable [] resolved) {
+            if (resolved == null) {
+                symbolOverflow = true;
+                return;
+            }
+            symbolCount = 0;
+            symbolLength = 0;
+            for (String symbol : resolved) {
+                final byte[] bytes = symbol.getBytes(StandardCharsets.US_ASCII);
+                final int copy = Math.min(bytes.length, FIELD_BUFFER_SIZE);
+                System.arraycopy(bytes, 0, symbolBuffer, 0, copy);
+                symbolLength = copy;
+                if (symbolCount < MAX_SYMBOLS) {
+                    System.arraycopy(bytes, 0, symbolsBuffer, symbolCount * FIELD_BUFFER_SIZE, copy);
+                    symbolLengths[symbolCount++] = copy;
+                } else {
+                    symbolOverflow = true;
+                }
+            }
+        }
 
         /// Clears the accumulated field state. Called by
         /// [MdArtioSessionHandler#onMessage] before each parse.
         void reset() {
+            instruments.reset();
             symbolLength = 0;
             symbolCount = 0;
             symbolOverflow = false;
@@ -435,6 +534,7 @@ public final class MdArtioSessionHandler implements SessionHandler {
         @Override
         public MessageControl onField(final int tag, final AsciiBuffer buffer,
                                        final int offset, final int length) {
+            instruments.onField(tag, buffer, offset, length);
             switch (tag) {
                 case TAG_SYMBOL -> {
                     final int copy = Math.min(length, symbolBuffer.length);

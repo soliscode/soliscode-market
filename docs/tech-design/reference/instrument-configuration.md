@@ -61,6 +61,34 @@ At start-up the venue logs each instrument in wire terms:
 Instrument AAPL (id 1): tick 0.01, price 10 to 1500 (prices to 9 decimals)
 ```
 
+## Reference data (Feature 041)
+
+An instrument may describe what it is, beyond its trading rules. A U.S. Treasury note defined by its CUSIP:
+
+```yaml
+market:
+  instruments:
+    - id: 3
+      symbol: UST10Y
+      tick: "0.00390625"            # 1/256 of a point
+      lowest-price: "50"
+      highest-price: "150"
+      shard: 0
+      reference:
+        security-type: TNOTE        # FIX SecurityType (167)
+        security-id: "91282CJL6"    # FIX SecurityID (48)
+        security-id-source: CUSIP   # FIX SecurityIDSource (22): CUSIP, SEDOL, ISIN, RIC, EXCHANGE_SYMBOL
+        coupon-rate: "4.5"          # FIX CouponRate (223), a percent
+        maturity-date: "2033-11-15" # FIX MaturityDate (541)
+        issue-date: "2023-11-15"    # FIX IssueDate (225)
+        currency: USD               # FIX Currency (15)
+```
+
+- **Validation at start-up.** A CUSIP's and an ISIN's check digit is checked. A security id needs its source, and identifies one instrument. The currency is three upper-case letters, the coupon is 0 to 100 with at most 9 decimals, and the issue date is not after the maturity date. A problem stops start-up and names the field, e.g. `market.instruments[UST10Y].reference.security-id 91282CJL7 has the wrong check digit (expected 6) for CUSIP`.
+- **Admin REST** takes the same block as `reference` (camel case: `securityIdSource`, `couponRate`, …) on `POST` and `PATCH /admin/instruments`; `"reference": null` clears it.
+- **Clients** may name the instrument by SecurityID with SecurityIDSource, and SecurityList / SecurityDefinition report the block with the instrument's tick as MinPriceIncrement (969). See `api-contracts.md`.
+- **JDBC config source.** Instrument edits (tick, limits, reference data, …) are stored in `market_instruments` and are applied over the settings at the next start.
+
 ## Sizing
 
 Measured on 2026-10-14 (Topology A, JDK 25, a fresh JVM per measurement, heap used after a full collection, the venue started and idle, no orders):

@@ -1,0 +1,50 @@
+# Feature 041 / T-0294: topology-a with a U.S. Treasury note defined by its CUSIP, for
+# InstrumentReferenceSystemTest. A list in a later profile replaces the earlier one, so AAPL and
+# MSFT are repeated as topology-a defines them.
+market:
+  instruments:
+    - id: 1
+      symbol: AAPL
+      tick: "1"
+      lowest-price: "0.0001"
+      highest-price: "1000"
+      min-qty: 1
+      max-qty: 10000000
+      lot-size: 1
+      shard: 0
+    - id: 2
+      symbol: MSFT
+      tick: "1"
+      lowest-price: "0.0001"
+      highest-price: "1000"
+      min-qty: 1
+      max-qty: 10000000
+      lot-size: 1
+      shard: 0
+      trading-mode: BOTH
+      eod:
+        settlement-lag-days: 1
+      group-id: MDGRP
+      rfq:
+        dealers:
+          - CLIENT2
+          - CLIENT3
+          - ARTIOCLIENT2
+          - ARTIOCLIENT3
+    - id: 3
+      symbol: UST10Y
+      tick: "0.00390625"
+      lowest-price: "50"
+      highest-price: "150"
+      min-qty: 1
+      max-qty: 100000000
+      lot-size: 1
+      shard: 0
+      reference:
+        security-type: TNOTE
+        security-id: "91282CJL6"
+        security-id-source: CUSIP
+        coupon-rate: "4.5"
+        maturity-date: "2033-11-15"
+        issue-date: "2023-11-15"
+        currency: USD

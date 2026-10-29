@@ -527,7 +527,21 @@ full-refresh subscriber no longer receives book `35=X`.
 
 The venue holds prices to 9 decimals (fixed-point × 10⁹, ADR 046) and quantities as whole numbers. A price or quantity on an inbound message that it cannot hold exactly (more decimals, a fractional quantity, or a value too large) is rejected with the reason in `Text (58)`. It is never truncated or rounded. Trailing zeros are fine. The rules and texts are Feature 004 Rule P-0; RFQ prices are also checked against the instrument's tick and limits (Rule RF-P).
 
-**Price precision (ADR 046).** Every price the venue accepts or sends is held to 9 decimals, one scale for every instrument. On FIX (order entry, drop copy, RFQ, market data) a price is sent at full precision with trailing zeros dropped: `99.515625`, `100`, `10.5`. A price with more than 9 decimals, or not a multiple of the instrument's tick, is rejected (Rules P-0, P-1). Until SecurityList and SecurityDefinition are supported (#294), a client learns an instrument's tick from the venue's published configuration or from admin REST (`GET /admin/instruments`, where `tick`, `lowestPrice` and `highestPrice` are decimal strings). The SBE market-data feed (schema version 2) carries each price as a `Price` composite: an `int64` mantissa with a constant exponent of −9.
+**Price precision (ADR 046).** Every price the venue accepts or sends is held to 9 decimals, one scale for every instrument. On FIX (order entry, drop copy, RFQ, market data) a price is sent at full precision with trailing zeros dropped: `99.515625`, `100`, `10.5`. A price with more than 9 decimals, or not a multiple of the instrument's tick, is rejected (Rules P-0, P-1). A client learns an instrument's tick from SecurityList or SecurityDefinition (MinPriceIncrement, 969), or from admin REST (`GET /admin/instruments`, where `tick`, `lowestPrice` and `highestPrice` are decimal strings).
+
+**Instrument reference data and discovery (Feature 041, T-0294).** An instrument may have a reference block: SecurityType (167), SecurityID (48) with SecurityIDSource (22: `1` CUSIP, `2` SEDOL, `4` ISIN, `5` RIC, `8` exchange symbol), CouponRate (223), MaturityDate (541), IssueDate (225) and Currency (15).
+- **Naming an instrument.** NewOrderSingle, OrderCancelRequest, OrderCancelReplaceRequest, OrderMassCancelRequest, QuoteRequest and MarketDataRequest name it by Symbol (55), by SecurityID with SecurityIDSource, or by both, which must agree.
+  - An unknown pair is rejected as an unknown instrument: `Unknown SecurityID <id> (SecurityIDSource <n>)`.
+  - A pair naming another instrument than the Symbol is rejected: `SecurityID <id> (SecurityIDSource <n>) is not Symbol <s>`.
+  - A SecurityID without its source, or the reverse, is rejected: `SecurityID requires SecurityIDSource`.
+- **Reports.** ExecutionReport, TradeCaptureReport, SecurityStatus and FIX market data carry Symbol and, for an instrument with a reference block, 48, 22, 167, 541, 225 and 223.
+- **SecurityListRequest (35=x)** is answered with a SecurityList (35=y).
+  - SecurityListRequestType (559) 4 lists every instrument; 0 lists the one named.
+  - Each entry carries the Instrument component, Currency, RoundLot (561, the lot size) and MinPriceIncrement (969, the tick), with TotNoRelatedSym (393) and LastFragment (893) = Y.
+  - SecurityRequestResult (560) is 0, 2 (none found) or 1 (unsupported request type).
+- **SecurityDefinitionRequest (35=c)** naming one instrument is answered with a SecurityDefinition (35=d): SecurityResponseType (323) 1 with the same fields, or 6 when the venue has no such instrument.
+- **Where and when.** Both are answered on the order-entry and market-data ports, gated by the catalog values `SECURITY_LIST_REQUEST` and `SECURITY_DEFINITION_REQUEST`.
+- **MinPriceIncrement** is a FIX 5.0 field the venue sends as an extension on FIX 4.4. The price precision follows from it: a FIX price is a decimal string, and the venue holds 9 decimals. The SBE market-data feed (schema version 2) carries each price as a `Price` composite: an `int64` mantissa with a constant exponent of −9.
 
 #### RFQ Key FIX Fields
 

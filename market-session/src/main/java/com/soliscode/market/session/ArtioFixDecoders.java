@@ -33,6 +33,9 @@ final class ArtioFixDecoders {
     static final int TAG_ORDER_QTY        = 38;
     static final int TAG_SIDE             = 54;
     static final int TAG_SYMBOL           = 55;
+    /// Feature 041: SecurityID (48) and SecurityIDSource (22), alternatives to Symbol.
+    static final int TAG_SECURITY_ID      = 48;
+    static final int TAG_SECURITY_ID_SOURCE = 22;
     static final int TAG_QUOTE_ID         = 117;
     static final int TAG_QUOTE_REQ_ID     = 131;
     static final int TAG_BID_PX           = 132;
@@ -160,6 +163,11 @@ final class ArtioFixDecoders {
         int quoteReqIdLen;
         final byte[] symbolBuf = new byte[FIELD_BUFFER_SIZE];
         int symbolLen;
+        /// Feature 041: SecurityID (48) and SecurityIDSource (22), alternatives to Symbol.
+        final byte[] securityIdBuf = new byte[FIELD_BUFFER_SIZE];
+        int securityIdLen;
+        final byte[] securityIdSourceBuf = new byte[FIELD_BUFFER_SIZE];
+        int securityIdSourceLen;
         boolean sideSet;
         int side;
         boolean orderQtySet;
@@ -169,6 +177,8 @@ final class ArtioFixDecoders {
             resetInexact();
             quoteReqIdLen = 0;
             symbolLen = 0;
+            securityIdLen = 0;
+            securityIdSourceLen = 0;
             sideSet = false;
             side = 0;
             orderQtySet = false;
@@ -180,6 +190,12 @@ final class ArtioFixDecoders {
         }
         String symbol() { return new String(symbolBuf, 0, symbolLen, StandardCharsets.US_ASCII); }
 
+        String securityId() { return new String(securityIdBuf, 0, securityIdLen, StandardCharsets.US_ASCII); }
+
+        String securityIdSource() {
+            return new String(securityIdSourceBuf, 0, securityIdSourceLen, StandardCharsets.US_ASCII);
+        }
+
         @Override
         public MessageControl onField(final int tag, final AsciiBuffer buffer,
                                        final int offset, final int length) {
@@ -187,6 +203,14 @@ final class ArtioFixDecoders {
                 case TAG_QUOTE_REQ_ID -> {
                     quoteReqIdLen = Math.min(length, quoteReqIdBuf.length);
                     buffer.getBytes(quoteReqIdBuf, offset, quoteReqIdLen);
+                }
+                case TAG_SECURITY_ID -> {
+                    securityIdLen = Math.min(length, securityIdBuf.length);
+                    buffer.getBytes(securityIdBuf, offset, securityIdLen);
+                }
+                case TAG_SECURITY_ID_SOURCE -> {
+                    securityIdSourceLen = Math.min(length, securityIdSourceBuf.length);
+                    buffer.getBytes(securityIdSourceBuf, offset, securityIdSourceLen);
                 }
                 case TAG_SYMBOL -> {
                     symbolLen = Math.min(length, symbolBuf.length);

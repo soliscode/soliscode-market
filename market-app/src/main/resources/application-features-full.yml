@@ -60,7 +60,7 @@ market:
       - MASS_ACTION
     quote-management:
       - RFQ
-    cross-and-multileg: []       # all values currently UNIMPLEMENTED (T-0031)
+    cross-and-multileg: [SECURITY_DEFINITION_REQUEST, SECURITY_LIST_REQUEST]  # CROSS, MULTILEG: T-0031
     post-trade: []               # all values currently UNIMPLEMENTED (T-0033)
     market-data:
       - SNAPSHOT

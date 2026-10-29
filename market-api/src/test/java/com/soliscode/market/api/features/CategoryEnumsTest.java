@@ -146,8 +146,11 @@ class CategoryEnumsTest {
     }
 
     @Test
-    void everyCrossMultilegIsUnimplementedT0031() {
-        assertAllUnimplemented("T-0031", CrossMultilegFeature.values());
+    void crossAndMultilegAreUnimplementedT0031_andInstrumentDiscoveryIsImplemented() {
+        assertUnimplemented("T-0031", CrossMultilegFeature.CROSS, CrossMultilegFeature.MULTILEG);
+        // Feature 041 (T-0294): single-instrument definitions and lists.
+        assertImplemented(CrossMultilegFeature.SECURITY_DEFINITION_REQUEST);
+        assertImplemented(CrossMultilegFeature.SECURITY_LIST_REQUEST);
     }
 
     @Test

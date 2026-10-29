@@ -29,10 +29,12 @@ final class Fix44OeDecoders {
     private static final int TAG_CL_ORD_ID = 11;
     private static final int TAG_EXEC_INST = 18;
     private static final int TAG_HANDL_INST = 21;
+    private static final int TAG_SECURITY_ID_SOURCE = 22;
     private static final int TAG_ORDER_QTY = 38;
     private static final int TAG_ORD_TYPE = 40;
     private static final int TAG_ORIG_CL_ORD_ID = 41;
     private static final int TAG_PRICE = 44;
+    private static final int TAG_SECURITY_ID = 48;
     private static final int TAG_SIDE = 54;
     private static final int TAG_SYMBOL = 55;
     private static final int TAG_TIME_IN_FORCE = 59;
@@ -115,6 +117,8 @@ final class Fix44OeDecoders {
     /// the two share their order fields; `OrigClOrdID (41)` is only on the replace.
     static final class OrderDecoder extends AbstractAcceptor implements OeCancelReplaceView {
         private final AsciiField symbol = new AsciiField();
+        private final AsciiField securityId = new AsciiField();
+        private final AsciiField securityIdSource = new AsciiField();
         private final AsciiField clOrdId = new AsciiField();
         private final AsciiField origClOrdId = new AsciiField();
         private final AsciiField account = new AsciiField();
@@ -149,6 +153,8 @@ final class Fix44OeDecoders {
 
         void reset() {
             symbol.reset();
+            securityId.reset();
+            securityIdSource.reset();
             clOrdId.reset();
             origClOrdId.reset();
             account.reset();
@@ -231,6 +237,8 @@ final class Fix44OeDecoders {
                                       final int offset, final int length) {
             switch (tag) {
                 case TAG_SYMBOL -> symbol.set(buffer, offset, length);
+                case TAG_SECURITY_ID -> securityId.set(buffer, offset, length);
+                case TAG_SECURITY_ID_SOURCE -> securityIdSource.set(buffer, offset, length);
                 case TAG_CL_ORD_ID -> clOrdId.set(buffer, offset, length);
                 case TAG_ORIG_CL_ORD_ID -> origClOrdId.set(buffer, offset, length);
                 case TAG_ACCOUNT -> account.set(buffer, offset, length);
@@ -293,6 +301,10 @@ final class Fix44OeDecoders {
         @Override public boolean hasSymbol() { return symbol.present(); }
 
         @Override public CharSequence symbol() { return symbol; }
+
+        @Override public CharSequence securityId() { return securityId; }
+
+        @Override public CharSequence securityIdSource() { return securityIdSource; }
 
         @Override public int side() { return side; }
 
@@ -362,11 +374,15 @@ final class Fix44OeDecoders {
     /// Decoder and view for `OrderCancelRequest (35=F)`.
     static final class CancelDecoder extends AbstractAcceptor implements OeCancelView {
         private final AsciiField symbol = new AsciiField();
+        private final AsciiField securityId = new AsciiField();
+        private final AsciiField securityIdSource = new AsciiField();
         private final AsciiField clOrdId = new AsciiField();
         private final AsciiField origClOrdId = new AsciiField();
 
         void reset() {
             symbol.reset();
+            securityId.reset();
+            securityIdSource.reset();
             clOrdId.reset();
             origClOrdId.reset();
         }
@@ -376,6 +392,8 @@ final class Fix44OeDecoders {
                                       final int offset, final int length) {
             switch (tag) {
                 case TAG_SYMBOL -> symbol.set(buffer, offset, length);
+                case TAG_SECURITY_ID -> securityId.set(buffer, offset, length);
+                case TAG_SECURITY_ID_SOURCE -> securityIdSource.set(buffer, offset, length);
                 case TAG_CL_ORD_ID -> clOrdId.set(buffer, offset, length);
                 case TAG_ORIG_CL_ORD_ID -> origClOrdId.set(buffer, offset, length);
                 default -> {
@@ -390,16 +408,24 @@ final class Fix44OeDecoders {
         @Override public CharSequence origClOrdId() { return origClOrdId; }
 
         @Override public CharSequence symbol() { return symbol; }
+
+        @Override public CharSequence securityId() { return securityId; }
+
+        @Override public CharSequence securityIdSource() { return securityIdSource; }
     }
 
     /// Decoder and view for `OrderMassCancelRequest (35=q)`.
     static final class MassCancelDecoder extends AbstractAcceptor implements OeMassCancelView {
         private final AsciiField symbol = new AsciiField();
+        private final AsciiField securityId = new AsciiField();
+        private final AsciiField securityIdSource = new AsciiField();
         private final AsciiField clOrdId = new AsciiField();
         private char massCancelRequestType;
 
         void reset() {
             symbol.reset();
+            securityId.reset();
+            securityIdSource.reset();
             clOrdId.reset();
             massCancelRequestType = 0;
         }
@@ -409,6 +435,8 @@ final class Fix44OeDecoders {
                                       final int offset, final int length) {
             switch (tag) {
                 case TAG_SYMBOL -> symbol.set(buffer, offset, length);
+                case TAG_SECURITY_ID -> securityId.set(buffer, offset, length);
+                case TAG_SECURITY_ID_SOURCE -> securityIdSource.set(buffer, offset, length);
                 case TAG_CL_ORD_ID -> clOrdId.set(buffer, offset, length);
                 case TAG_MASS_CANCEL_REQ_TYPE -> {
                     if (length > 0) {
@@ -429,5 +457,9 @@ final class Fix44OeDecoders {
         @Override public boolean hasSymbol() { return symbol.present(); }
 
         @Override public CharSequence symbol() { return symbol; }
+
+        @Override public CharSequence securityId() { return securityId; }
+
+        @Override public CharSequence securityIdSource() { return securityIdSource; }
     }
 }

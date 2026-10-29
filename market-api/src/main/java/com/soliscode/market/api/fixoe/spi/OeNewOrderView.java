@@ -33,6 +33,20 @@ public interface OeNewOrderView {
     /// @return `Symbol (55)` (empty if absent); the platform resolves it to an instrument
     CharSequence symbol();
 
+    /// Feature 041: `SecurityID (48)`, an alternative to `Symbol (55)`; empty when absent.
+    ///
+    /// @return the security id, or empty
+    default CharSequence securityId() {
+        return "";
+    }
+
+    /// Feature 041: `SecurityIDSource (22)`, the scheme `SecurityID` belongs to; empty when absent.
+    ///
+    /// @return the source's FIX value, or empty
+    default CharSequence securityIdSource() {
+        return "";
+    }
+
     /// Returns the canonical side code ([OeCodes] `SIDE_*`); 0 if absent, and an unrecognised wire value is
     /// passed through so the platform rejects it.
     ///

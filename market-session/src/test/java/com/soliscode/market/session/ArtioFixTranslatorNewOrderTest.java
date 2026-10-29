@@ -13,9 +13,12 @@ import org.junit.jupiter.api.Test;
 import com.soliscode.market.api.Account;
 import com.soliscode.market.api.Firm;
 import com.soliscode.market.api.Instrument;
+import com.soliscode.market.api.InstrumentConfigOverrides;
+import com.soliscode.market.api.InstrumentReference;
 import com.soliscode.market.api.MatchingCommand;
 import com.soliscode.market.api.OrderContext;
 import com.soliscode.market.api.Principal;
+import com.soliscode.market.api.SecurityIdSource;
 import com.soliscode.market.api.TradingMode;
 import com.soliscode.market.api.TradingState;
 import com.soliscode.market.refdata.InMemoryInstrumentService;
@@ -71,6 +74,7 @@ class ArtioFixTranslatorNewOrderTest {
         msm.open();
         SessionTradingStateCache tc = new SessionTradingStateCache();
         tc.setState(1, TradingState.CONTINUOUS);
+        tc.setState(2, TradingState.CONTINUOUS);
 
         preTradeValidator = new PreTradeValidator(
                 instrumentService, new LastTradePriceCache(16), new BestPriceCache(16),
@@ -120,6 +124,98 @@ class ArtioFixTranslatorNewOrderTest {
         assertThat(cmd).isNull();
         assertThat(rejections).hasSize(1);
         assertThat(rejections.get(0)).contains("Unknown symbol");
+    }
+
+    // ------------------------------------------------------------------
+    // Feature 041 RD-4: naming the instrument by SecurityID
+    // ------------------------------------------------------------------
+
+    private void treasury() {
+        instrumentService.applyInstrumentCreated(new Instrument(2, "UST10Y", 1, 0, 0, 1, 0, TradingMode.ORDER,
+                0, 0, false, null, 0, 0, false, false, "DEFAULT", 0, 0, InstrumentConfigOverrides.NONE,
+                new InstrumentReference("TNOTE", "91282CJL6", SecurityIdSource.CUSIP, null, null, null, "USD")),
+                Principal.SYSTEM);
+    }
+
+    private @Nullable MatchingCommand order(final long orderId, final @Nullable String symbol,
+            final @Nullable String securityId, final @Nullable String source) {
+        NewOrderSingleEncoder enc = new NewOrderSingleEncoder();
+        enc.clOrdID("C-SID-" + orderId);
+        enc.handlInst('1');
+        if (symbol != null) {
+            enc.instrument().symbol(symbol);
+        }
+        if (securityId != null) {
+            enc.instrument().securityID(securityId);
+        }
+        if (source != null) {
+            enc.instrument().securityIDSource(source);
+        }
+        enc.side('1');
+        enc.ordType('2');
+        enc.orderQtyData().orderQty(100, 0);
+        enc.price(10, 0);
+        enc.transactTime("20260101-00:00:00.000".getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+        ArtioOutboundTestSupport.EncodedFrame f = encode(enc);
+        return translator.translateNewOrder(f.buffer(), f.offset(), f.length(), 1, orderId, 0, "CLIENT1", 0, null,
+                rejectCallback());
+    }
+
+    @Test
+    void anOrderNamingTheInstrumentBySecurityIdAlone_isAccepted_andItsContextHasTheSymbol() {
+        treasury();
+        MatchingCommand cmd = Objects.requireNonNull(order(30L, null, "91282CJL6", "1"));
+        assertThat(rejections).isEmpty();
+        assertThat(cmd.instrumentId()).isEqualTo(2);
+        assertThat(Objects.requireNonNull(orderContextStore.get(30L)).symbol()).isEqualTo("UST10Y");
+    }
+
+    @Test
+    void anOrderNamingBoth_isAccepted_whenTheyAgree() {
+        treasury();
+        assertThat(order(31L, "UST10Y", "91282CJL6", "1")).isNotNull();
+        assertThat(rejections).isEmpty();
+    }
+
+    @Test
+    void anUnknownMismatchedOrHalfGivenSecurityId_isRejectedWithTheReason() {
+        treasury();
+        assertThat(order(32L, null, "912810TM0", "1")).isNull();
+        assertThat(order(33L, "AAPL", "91282CJL6", "1")).isNull();
+        assertThat(order(34L, null, "91282CJL6", null)).isNull();
+        assertThat(order(35L, null, null, "1")).isNull();
+        assertThat(order(36L, null, "91282CJL6", "Z")).isNull();
+        assertThat(order(37L, null, null, null)).isNull();
+        assertThat(rejections).containsExactly(
+                "ORDER:Unknown SecurityID 912810TM0 (SecurityIDSource 1)",
+                "ORDER:SecurityID 91282CJL6 (SecurityIDSource 1) is not Symbol AAPL",
+                "ORDER:SecurityID requires SecurityIDSource",
+                "ORDER:SecurityIDSource requires SecurityID",
+                "ORDER:Unsupported SecurityIDSource Z",
+                "ORDER:Symbol required");
+    }
+
+    @Test
+    void aCancelNamingTheOrdersInstrumentBySecurityId_isAccepted_andAnotherInstrumentsIsAMismatch() {
+        treasury();
+        seedOrder(40L, "C-040", "UST10Y", 100L);
+        OrderCancelRequestEncoder ocr = new OrderCancelRequestEncoder();
+        ocr.clOrdID("C-040-X");
+        ocr.origClOrdID("C-040");
+        ocr.instrument().securityID("91282CJL6");
+        ocr.instrument().securityIDSource("1");
+        ocr.side('1');
+        ocr.transactTime("20260101-00:00:00.000".getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+        ArtioOutboundTestSupport.EncodedFrame f = encode(ocr);
+        assertThat(translator.translateCancel(f.buffer(), f.offset(), f.length(), 1, rejectCallback())).isNotNull();
+        assertThat(rejections).isEmpty();
+
+        seedOrder(41L, "C-041", "AAPL", 100L);
+        ocr.clOrdID("C-041-X");
+        ocr.origClOrdID("C-041");
+        f = encode(ocr);
+        assertThat(translator.translateCancel(f.buffer(), f.offset(), f.length(), 1, rejectCallback())).isNull();
+        assertThat(rejections).containsExactly("CANCEL:Symbol mismatch");
     }
 
     @Test

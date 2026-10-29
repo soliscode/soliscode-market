@@ -67,6 +67,7 @@ import com.soliscode.market.session.ExecInstCancelReplacePolicy;
 import com.soliscode.market.session.ExposureReleaseHandler;
 import com.soliscode.market.session.FirmOpenOrderTracker;
 import com.soliscode.market.session.GtdExpiryMonitor;
+import com.soliscode.market.session.InstrumentDiscovery;
 import com.soliscode.market.session.KillSwitchRegistry;
 import com.soliscode.market.session.LastTradePriceCache;
 import com.soliscode.market.session.MarketStateManager;
@@ -805,6 +806,21 @@ public class SessionConfiguration {
                 new ArtioSecurityStatusRequestHandler(broadcaster, cache, instrumentService);
         acceptor.setSecurityStatusRequestHandler(handler);
         return handler;
+    }
+
+    /// Feature 041 (T-0294): instrument discovery, answering `SecurityListRequest (35=x)` and
+    /// `SecurityDefinitionRequest (35=c)` on the order-entry port (each gated by the feature
+    /// catalog) and, through the same bean, on the market-data port.
+    ///
+    /// @param instrumentService the venue's instruments
+    /// @param acceptor          the order-entry acceptor to install it on
+    /// @return the discovery service
+    @Bean
+    public InstrumentDiscovery instrumentDiscovery(final InstrumentService instrumentService,
+                                                   final ArtioMarketAcceptor acceptor) {
+        InstrumentDiscovery discovery = new InstrumentDiscovery(instrumentService);
+        acceptor.setInstrumentDiscovery(discovery);
+        return discovery;
     }
 
     /// Creates the exposure release handler for fill processing.

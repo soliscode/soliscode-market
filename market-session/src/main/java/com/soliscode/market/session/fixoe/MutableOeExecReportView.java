@@ -1,5 +1,6 @@
 package com.soliscode.market.session.fixoe;
 
+import com.soliscode.market.api.InstrumentReference;
 import com.soliscode.market.api.fixoe.spi.OeExecReportView;
 import com.soliscode.market.api.fixoe.spi.OeExecType;
 import com.soliscode.market.api.fixoe.spi.OeOrdStatus;
@@ -26,6 +27,7 @@ public final class MutableOeExecReportView implements OeExecReportView {
     private long execRefId;
     private boolean hasSymbol;
     private CharSequence symbol = "";
+    private InstrumentReference instrumentReference = InstrumentReference.NONE;
     private int side;
     private boolean hasOrderDetails;
     private long transactTimeMillis;
@@ -76,6 +78,7 @@ public final class MutableOeExecReportView implements OeExecReportView {
         execRefId = 0L;
         hasSymbol = false;
         symbol = "";
+        instrumentReference = InstrumentReference.NONE;
         side = 0;
         hasOrderDetails = false;
         transactTimeMillis = 0L;
@@ -159,6 +162,13 @@ public final class MutableOeExecReportView implements OeExecReportView {
     public void execRefId(final long execRefIdArg) {
         this.execRefId = execRefIdArg;
         this.hasExecRefId = true;
+    }
+
+    /// Feature 041: sets the instrument's reference data.
+    ///
+    /// @param referenceArg the reference data
+    public void instrumentReference(final InstrumentReference referenceArg) {
+        this.instrumentReference = referenceArg;
     }
 
     /// Sets the symbol (and marks it present).
@@ -361,6 +371,11 @@ public final class MutableOeExecReportView implements OeExecReportView {
     @Override
     public CharSequence symbol() {
         return symbol;
+    }
+
+    @Override
+    public InstrumentReference instrumentReference() {
+        return instrumentReference;
     }
 
     @Override

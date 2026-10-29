@@ -5,6 +5,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Profile;
 
+import com.soliscode.market.api.InstrumentService;
 import com.soliscode.market.session.ArtioTradeCaptureReportBuilder;
 import com.soliscode.market.session.DropCopyConsumerThread;
 import com.soliscode.market.session.DropCopyDispatcher;
@@ -42,11 +43,12 @@ public class DropCopyConfiguration {
     /// drop copy consumer thread.
     ///
     /// @param tradeReportIdGenerator generator for unique trade report IDs
+    /// @param instrumentService      Feature 041: the instruments' reference data
     /// @return the trade capture report builder
     @Bean
     public ArtioTradeCaptureReportBuilder artioTradeCaptureReportBuilder(
-            final TradeReportIdGenerator tradeReportIdGenerator) {
-        return new ArtioTradeCaptureReportBuilder(tradeReportIdGenerator);
+            final TradeReportIdGenerator tradeReportIdGenerator, final InstrumentService instrumentService) {
+        return new ArtioTradeCaptureReportBuilder(tradeReportIdGenerator, instrumentService);
     }
 
     /// Creates the drop copy event dispatcher.

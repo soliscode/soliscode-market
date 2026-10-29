@@ -11,11 +11,13 @@ import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.soliscode.market.api.InstrumentService;
 import com.soliscode.market.api.RealTime;
 import com.soliscode.market.marketdata.DepthCacheEntry;
 import com.soliscode.market.marketdata.DepthCacheStore;
 import com.soliscode.market.marketdata.fixmd.ArtioFrameSender;
 import com.soliscode.market.marketdata.fixmd.MdArtioFixFramer;
+import com.soliscode.market.marketdata.fixmd.MdRequestInstruments;
 import com.soliscode.market.marketdata.spi.MdSbeChannelAccess;
 
 import io.aeron.Publication;
@@ -57,7 +59,9 @@ import uk.co.real_logic.artio.util.AsciiBuffer;
 /// **Symbol resolution.** Inbound requests carry `Symbol (55)`;
 /// `FixControlPlane.requestSubscribe` takes `int instrumentId`. The
 /// acceptor reuses F-026's pattern: scan `DepthCacheStore` for an entry
-/// whose `symbol()` matches.
+/// whose `symbol()` matches. Feature 041 RD-4 (T-0294): an entry may name its instrument by
+/// `SecurityID (48)` and `SecurityIDSource (22)` instead of, or as well as, `Symbol`; the pair is
+/// looked up in the venue's [InstrumentService] and the instrument's symbol is used.
 ///
 /// **Session-key compatibility.** {@link FixControlPlane} keys
 /// subscriptions by an opaque session-id string and
@@ -124,6 +128,8 @@ public class MdSbeArtioFixControlPlaneAcceptor implements SessionHandler {
     private final FixControlPlane controlPlane;
     private final DepthCacheStore depthCacheStore;
     private final int retransmissionPort;
+    /// Feature 041 RD-4: where a request's `SecurityID` is looked up, or `null` (none is known).
+    private final @Nullable InstrumentService instrumentService;
 
     private final OtfParser parser;
     private final RequestParserAcceptor parserAcceptor;
@@ -163,6 +169,28 @@ public class MdSbeArtioFixControlPlaneAcceptor implements SessionHandler {
             final DepthCacheStore depthCacheStoreArg,
             final int retransmissionPortArg,
             final ArtioFrameSender senderArg) {
+        this(controlPlaneArg, depthCacheStoreArg, retransmissionPortArg, senderArg, null);
+    }
+
+    /// Constructs the acceptor with the sender its replies go through and the instruments a
+    /// request may name by `SecurityID` (Feature 041 RD-4).
+    ///
+    /// @param controlPlaneArg the F-037 control plane
+    /// @param depthCacheStoreArg symbol resolution backing store
+    /// @param retransmissionPortArg venue-wide retransmission port advertised
+    ///                               in accept replies (tag 10004); zero
+    ///                               omits the tag
+    /// @param senderArg sends a framed reply, serialised with every other send on the session's
+    ///                  publication
+    /// @param instrumentServiceArg where a `SecurityID (48)` is looked up, or `null`: a request
+    ///                             naming one is then refused as an unknown instrument
+    public MdSbeArtioFixControlPlaneAcceptor(
+            final FixControlPlane controlPlaneArg,
+            final DepthCacheStore depthCacheStoreArg,
+            final int retransmissionPortArg,
+            final ArtioFrameSender senderArg,
+            final @Nullable InstrumentService instrumentServiceArg) {
+        this.instrumentService = instrumentServiceArg;
         this.sender = Objects.requireNonNull(senderArg, "sender");
         this.controlPlane = Objects.requireNonNull(controlPlaneArg, "controlPlane");
         this.depthCacheStore = Objects.requireNonNull(depthCacheStoreArg, "depthCacheStore");
@@ -190,6 +218,10 @@ public class MdSbeArtioFixControlPlaneAcceptor implements SessionHandler {
         parserAcceptor.reset();
         parser.onMessage(buffer, offset, length);
         try {
+            if (parserAcceptor.instruments().namesSecurityId()) {
+                handleSecurityIdRequest(session);
+                return Action.CONTINUE;
+            }
             if (parserAcceptor.symbolCount() > 1 || parserAcceptor.symbolOverflow()) {
                 // T-0232: a request naming several symbols is served for all of them.
                 handleMultiSymbolRequest(session,
@@ -350,6 +382,39 @@ public class MdSbeArtioFixControlPlaneAcceptor implements SessionHandler {
             }
         }
         LOG.info("SBE control plane accept: session={} symbols={}", session.id(), instruments.keySet());
+    }
+
+    /// Feature 041 RD-4 — a `35=V` naming an instrument by `SecurityID (48)` and
+    /// `SecurityIDSource (22)`. Each entry is resolved to its instrument's symbol, and the request
+    /// is then served as one naming those symbols. An unknown pair, or a pair and a `Symbol`
+    /// naming different instruments, is rejected with `MDReqRejReason=0` (unknown symbol); a
+    /// `SecurityID` without its source, or the reverse, with no reason code.
+    private void handleSecurityIdRequest(final Session session) {
+        final MdRequestInstruments entries = parserAcceptor.instruments();
+        final byte[] mdReqId = parserAcceptor.mdReqIdBuffer();
+        final int mdReqIdLen = parserAcceptor.mdReqIdLength();
+        final byte subType = parserAcceptor.subscriptionRequestType();
+        if (mdReqIdLen == 0) {
+            LOG.warn("SBE control plane: discarding 35=V with no MDReqID, session={}", session.id());
+            return;
+        }
+        if (entries.overflow()) {
+            handleMultiSymbolRequest(session, null, mdReqId, mdReqIdLen, subType);
+            return;
+        }
+        if (!entries.resolve(instrumentService)) {
+            LOG.info("SBE control plane reject (instrument): session={} text={}", session.id(), entries.refusal());
+            sendReject(session, mdReqId, mdReqIdLen,
+                    entries.refusalUnknownInstrument() ? REJ_UNKNOWN_SYMBOL : -1, entries.refusal());
+            return;
+        }
+        final String[] symbols = entries.resolvedSymbols();
+        if (symbols.length == 1) {
+            final byte[] symbol = symbols[0].getBytes(StandardCharsets.US_ASCII);
+            handleMarketDataRequest(session, symbol, symbol.length, mdReqId, mdReqIdLen, subType);
+        } else {
+            handleMultiSymbolRequest(session, symbols, mdReqId, mdReqIdLen, subType);
+        }
     }
 
     private void handleSubscribe(final Session session,
@@ -721,10 +786,18 @@ public class MdSbeArtioFixControlPlaneAcceptor implements SessionHandler {
         private int symbolLength;
         private int mdReqIdLength;
         private byte subscriptionRequestType;
+        /// Feature 041 RD-4: the request's entries, by Symbol and by SecurityID.
+        private final MdRequestInstruments instruments = new MdRequestInstruments();
 
         RequestParserAcceptor() { }
 
+        /// The request's entries, by `Symbol` and by `SecurityID` (Feature 041 RD-4).
+        MdRequestInstruments instruments() {
+            return instruments;
+        }
+
         void reset() {
+            instruments.reset();
             symbolLength = 0;
             symbolCount = 0;
             symbolOverflow = false;
@@ -785,6 +858,7 @@ public class MdSbeArtioFixControlPlaneAcceptor implements SessionHandler {
         @Override
         public MessageControl onField(final int tag, final AsciiBuffer buffer,
                                        final int offset, final int length) {
+            instruments.onField(tag, buffer, offset, length);
             switch (tag) {
                 case TAG_SYMBOL -> {
                     final int copy = Math.min(length, symbolBuffer.length);

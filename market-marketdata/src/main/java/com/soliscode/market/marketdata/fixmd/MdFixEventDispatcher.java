@@ -14,6 +14,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.soliscode.market.api.BookChanged;
+import com.soliscode.market.api.InstrumentReference;
 import com.soliscode.market.api.fixmd.spi.MdFixFormatPlugin;
 import com.soliscode.market.api.fixmd.spi.PluginManifest;
 import com.soliscode.market.api.fixmd.spi.events.IncrementalRefreshEvent;
@@ -1082,6 +1083,7 @@ public final class MdFixEventDispatcher {
 
         @Override public int instrumentId() { return event().instrumentId(); }
         @Override public CharSequence symbol() { return event().symbol(); }
+        @Override public InstrumentReference reference() { return event().reference(); }
         @Override public long rptSeq() { return event().rptSeq(); }
         @Override public BookChanged depth() { return event().depth(); }
         @Override public long sendingTimeNanos() { return event().sendingTimeNanos(); }

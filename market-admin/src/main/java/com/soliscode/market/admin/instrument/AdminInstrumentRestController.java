@@ -27,6 +27,7 @@ import org.springframework.web.bind.annotation.RestController;
 import com.soliscode.market.admin.AdminApiKeyFilter;
 import com.soliscode.market.api.FieldOverride;
 import com.soliscode.market.api.Instrument;
+import com.soliscode.market.api.InstrumentReference;
 import com.soliscode.market.api.InstrumentService;
 import com.soliscode.market.api.InstrumentUpdate;
 import com.soliscode.market.api.NewInstrumentRequest;
@@ -177,10 +178,13 @@ public class AdminInstrumentRestController {
         String groupId       = optString(body, "groupId");
         NewInstrumentRequest req;
         try {
+            // Feature 041: optional reference data.
+            InstrumentReference reference = body.hasNonNull("reference")
+                    ? InstrumentJson.parseReference(body.get("reference")) : null;
             req = new NewInstrumentRequest(id, symbol, tickSize, minPrice, maxPrice, lotSize,
                     maxOrderSize, tradingMode, minQty, maxQty,
                     priceBandEnabled, priceBandReference, priceBandWidthBps, minDisplayQty,
-                    groupId);
+                    groupId, reference);
         } catch (IllegalArgumentException e) {
             return badRequest("INVALID", e.getMessage() != null ? e.getMessage() : "invalid request");
         }
@@ -311,13 +315,27 @@ public class AdminInstrumentRestController {
             riskLimits = FieldOverride.set(new RiskLimitsConfig(maxOrderNotional, maxDailyNotional, maxOrderRate));
         }
 
+        // Feature 041: `reference` absent keeps it, null clears it, an object replaces it.
+        FieldOverride<InstrumentReference> reference;
+        if (body == null || !body.has("reference")) {
+            reference = FieldOverride.keep();
+        } else if (body.get("reference").isNull()) {
+            reference = FieldOverride.set(InstrumentReference.NONE);
+        } else {
+            try {
+                reference = FieldOverride.set(InstrumentJson.parseReference(body.get("reference")));
+            } catch (IllegalArgumentException ex) {
+                return badRequest("INVALID", ex.getMessage() != null ? ex.getMessage() : "invalid reference");
+            }
+        }
+
         InstrumentUpdate update = new InstrumentUpdate(
                 tickSize, minPrice, maxPrice, lotSize, maxOrderSize, tradingMode,
                 minQty, maxQty, priceBandEnabled, priceBandReference, priceBandWidthBps,
                 minDisplayQty, groupId,
                 tradingScheduleJson, rfqQuoteWindow, rfqDealers, priceBandJson,
                 riskLimits, sessionTypeEligibility, rfqQuoteWindowType, rfqMinDealers,
-                priceBasis, contractMultiplier);
+                priceBasis, contractMultiplier, reference);
         if (update.isEmpty()) {
             return badRequest("EMPTY_UPDATE",
                     "update body must include at least one field to change");

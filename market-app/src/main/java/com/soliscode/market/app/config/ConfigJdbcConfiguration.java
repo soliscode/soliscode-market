@@ -12,11 +12,15 @@ import org.springframework.context.annotation.Configuration;
 
 import com.soliscode.market.api.ConfigKeyCatalog;
 import com.soliscode.market.api.InstrumentGroupService;
+import com.soliscode.market.api.InstrumentService;
 import com.soliscode.market.api.MembershipService;
 import com.soliscode.market.api.SystemConfigService;
 import com.soliscode.market.app.instrument.InstrumentGroupJdbcDualWriter;
+import com.soliscode.market.app.instrument.InstrumentJdbcStore;
 import com.soliscode.market.app.membership.MembershipJdbcDualWriter;
 import com.soliscode.market.transport.admin.AdminBroadcastChannel;
+
+import tools.jackson.databind.ObjectMapper;
 
 /// Feature 031 Phase 3 — JDBC-source wiring for the config subsystem.
 ///
@@ -114,6 +118,28 @@ public class ConfigJdbcConfiguration {
             final InstrumentGroupJdbcDualWriter instrumentGroupDualWriter,
             final InstrumentGroupService instrumentGroupService) {
         return event -> instrumentGroupDualWriter.register(instrumentGroupService);
+    }
+
+    /// Feature 041 RD-8 (T-0294): the instrument store. `InstrumentBootstrap` loads it after the
+    /// settings seed the instruments; the listener below writes later changes through.
+    ///
+    /// @param dataSource the JDBC `DataSource`
+    /// @param mapper     the JSON mapper
+    /// @return the store
+    @Bean(destroyMethod = "close")
+    public InstrumentJdbcStore instrumentJdbcStore(final DataSource dataSource, final ObjectMapper mapper) {
+        return new InstrumentJdbcStore(dataSource, mapper);
+    }
+
+    /// Registers the instrument store on the instrument service once the context is ready.
+    ///
+    /// @param store             the store
+    /// @param instrumentService the instrument service
+    /// @return the listener
+    @Bean
+    public ApplicationListener<ApplicationReadyEvent> instrumentJdbcStoreRegistrar(
+            final InstrumentJdbcStore store, final InstrumentService instrumentService) {
+        return event -> store.register(instrumentService);
     }
 
     /// The audit projector bean. Created only when an

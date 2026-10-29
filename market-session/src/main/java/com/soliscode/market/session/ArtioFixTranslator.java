@@ -11,6 +11,7 @@ import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.soliscode.market.api.Instrument;
 import com.soliscode.market.api.InstrumentService;
 import com.soliscode.market.api.MatchingCommand;
 import com.soliscode.market.api.MembershipService;
@@ -19,6 +20,7 @@ import com.soliscode.market.api.OrderType;
 import com.soliscode.market.api.PegType;
 import com.soliscode.market.api.RejectCause;
 import com.soliscode.market.api.RfqCommand;
+import com.soliscode.market.api.SecurityIdSource;
 import com.soliscode.market.api.VenueClock;
 import com.soliscode.market.api.VenueClockAware;
 import com.soliscode.market.api.features.AuxChannelFeature;
@@ -113,6 +115,12 @@ public final class ArtioFixTranslator implements VenueClockAware {
     private static final long MSG_TYPE_ORDER_CANCEL_REPLACE = 'G';
     private static final long MSG_TYPE_ORDER_MASS_CANCEL = 'q';
 
+    /// Feature 041: why the last [#resolveInstrument] found no instrument (reject text).
+    private String instrumentRefusal = "";
+    /// Feature 041: the reject cause for [#instrumentRefusal].
+    private RejectCause instrumentRefusalCause = RejectCause.UNKNOWN_SYMBOL;
+    /// Feature 041: the symbol of the instrument the last [#resolveInstrument] found.
+    private String resolvedSymbol = "";
     private final InstrumentService instrumentService;
     private final MembershipService membershipService;
     @SuppressWarnings("UnusedVariable") // wired for future per-session FIX validation
@@ -346,18 +354,13 @@ public final class ArtioFixTranslator implements VenueClockAware {
                 return null;
             }
 
-            if (!a.hasSymbol()) {
-                rejectWithCause(rejectCallback, orderId,
-                        RejectCause.VALIDATION_FAILED, "Symbol required");
-                return null;
-            }
-            String symbol = a.symbol().toString();
-            int instrumentId = instrumentService.resolveInstrumentId(symbol);
+            // Feature 041 RD-4: by Symbol, by SecurityID, or both.
+            int instrumentId = resolveInstrument(a.hasSymbol(), a.symbol(), a.securityId(), a.securityIdSource());
             if (instrumentId < 0) {
-                rejectWithCause(rejectCallback, orderId,
-                        RejectCause.UNKNOWN_SYMBOL, "Unknown symbol: " + symbol);
+                rejectWithCause(rejectCallback, orderId, instrumentRefusalCause, instrumentRefusal);
                 return null;
             }
+            String symbol = resolvedSymbol;
 
             if (a.hasHandlInst() && a.handlInst() != 1) {
                 rejectWithCause(rejectCallback, orderId,
@@ -609,7 +612,15 @@ public final class ArtioFixTranslator implements VenueClockAware {
                 return null;
             }
 
+            // Feature 041 RD-4: the order's instrument, by Symbol or by SecurityID.
             String symbol = a.symbol().toString();
+            if (a.securityId().length() > 0 || a.securityIdSource().length() > 0) {
+                if (resolveInstrument(!symbol.isEmpty(), a.symbol(), a.securityId(), a.securityIdSource()) < 0) {
+                    rejectCallback.rejectCancel(OeCodes.CXL_REJ_OTHER, ctx, instrumentRefusal);
+                    return null;
+                }
+                symbol = resolvedSymbol;
+            }
             if (!symbol.equals(ctx.symbol())) {
                 rejectCallback.rejectCancel(OeCodes.CXL_REJ_OTHER, ctx, "Symbol mismatch");
                 return null;
@@ -708,15 +719,21 @@ public final class ArtioFixTranslator implements VenueClockAware {
                 return null;
             }
 
-            String symbol = a.symbol().toString();
-            if (!symbol.equals(origCtx.symbol())) {
+            // Feature 041 RD-4: the order's instrument, by Symbol or by SecurityID. A Symbol alone is
+            // checked against the order first, as before.
+            boolean bySecurityId = a.securityId().length() > 0 || a.securityIdSource().length() > 0;
+            if (!bySecurityId && !a.symbol().toString().equals(origCtx.symbol())) {
                 rejectCallback.rejectCancel(OeCodes.CXL_REJ_OTHER, origCtx, "Symbol mismatch");
                 return null;
             }
-
-            int instrumentId = instrumentService.resolveInstrumentId(symbol);
+            int instrumentId = resolveInstrument(a.hasSymbol(), a.symbol(), a.securityId(), a.securityIdSource());
             if (instrumentId < 0) {
-                rejectCallback.rejectCancel(OeCodes.CXL_REJ_OTHER, origCtx, "Unknown symbol: " + symbol);
+                rejectCallback.rejectCancel(OeCodes.CXL_REJ_OTHER, origCtx, instrumentRefusal);
+                return null;
+            }
+            String symbol = resolvedSymbol;
+            if (!symbol.equals(origCtx.symbol())) {
+                rejectCallback.rejectCancel(OeCodes.CXL_REJ_OTHER, origCtx, "Symbol mismatch");
                 return null;
             }
 
@@ -925,14 +942,15 @@ public final class ArtioFixTranslator implements VenueClockAware {
             char massCancelRequestType = a.massCancelRequestType();
 
             if (massCancelRequestType == '1') {
-                if (!a.hasSymbol()) {
+                if (!a.hasSymbol() && a.securityId().length() == 0) {
                     rejectCallback.rejectCancel(
                             "MassCancelRequestType=1 (CancelOrdersForASecurity) "
-                                    + "requires Symbol (tag 55)");
+                                    + "requires Symbol (tag 55) or SecurityID (tag 48)");
                     return null;
                 }
-                String symbol = a.symbol().toString();
-                int instrumentId = instrumentService.resolveInstrumentId(symbol);
+                // Feature 041 RD-4: by Symbol or SecurityID; an unknown one cancels nothing.
+                int instrumentId = resolveInstrument(a.hasSymbol(), a.symbol(), a.securityId(), a.securityIdSource());
+                String symbol = instrumentId >= 0 ? resolvedSymbol : a.symbol().toString();
                 Integer instrumentIdBox = instrumentId < 0 ? null : Integer.valueOf(instrumentId);
                 return new MassCancelRequestDescriptor(
                         clOrdId, massCancelRequestType, symbol, instrumentIdBox);
@@ -951,6 +969,62 @@ public final class ArtioFixTranslator implements VenueClockAware {
             rejectCallback.rejectCancel("Internal error");
             return null;
         }
+    }
+
+    // ==================================================================
+    // Instrument resolution — Feature 041
+    // ==================================================================
+
+    /// Feature 041 RD-4: the instrument a message names by `Symbol (55)`, by `SecurityID (48)` and
+    /// `SecurityIDSource (22)`, or by both, which must name the same instrument.
+    ///
+    /// @param hasSymbol whether Symbol was present
+    /// @param symbol    Symbol, or empty
+    /// @param securityId       SecurityID, or empty
+    /// @param securityIdSource SecurityIDSource, or empty
+    /// @return the instrument id, with its symbol in [#resolvedSymbol]; or -1, with the reason in
+    ///         [#instrumentRefusal] and [#instrumentRefusalCause]
+    int resolveInstrument(final boolean hasSymbol, final CharSequence symbol, final CharSequence securityId,
+            final CharSequence securityIdSource) {
+        boolean hasId = securityId.length() > 0;
+        if (hasId != (securityIdSource.length() > 0)) {
+            return refuse(RejectCause.VALIDATION_FAILED,
+                    hasId ? "SecurityID requires SecurityIDSource" : "SecurityIDSource requires SecurityID");
+        }
+        String bySymbolName = hasSymbol ? symbol.toString() : "";
+        int bySymbol = hasSymbol ? instrumentService.resolveInstrumentId(bySymbolName) : -1;
+        if (!hasId) {
+            if (!hasSymbol) {
+                return refuse(RejectCause.VALIDATION_FAILED, "Symbol required");
+            }
+            if (bySymbol < 0) {
+                return refuse(RejectCause.UNKNOWN_SYMBOL, "Unknown symbol: " + bySymbolName);
+            }
+            resolvedSymbol = bySymbolName;
+            return bySymbol;
+        }
+        String id = securityId.toString();
+        SecurityIdSource source = SecurityIdSource.fromFix(securityIdSource);
+        if (source == null) {
+            return refuse(RejectCause.VALIDATION_FAILED, "Unsupported SecurityIDSource " + securityIdSource);
+        }
+        Instrument byId = instrumentService.findInstrumentBySecurityId(source, id).orElse(null);
+        if (byId == null) {
+            return refuse(RejectCause.UNKNOWN_SYMBOL,
+                    "Unknown SecurityID " + id + " (SecurityIDSource " + securityIdSource + ")");
+        }
+        if (hasSymbol && bySymbol != byId.id()) {
+            return refuse(RejectCause.UNKNOWN_SYMBOL, "SecurityID " + id + " (SecurityIDSource " + securityIdSource
+                    + ") is not Symbol " + bySymbolName);
+        }
+        resolvedSymbol = byId.symbol();
+        return byId.id();
+    }
+
+    private int refuse(final RejectCause cause, final String reason) {
+        instrumentRefusalCause = cause;
+        instrumentRefusal = reason;
+        return -1;
     }
 
     // ==================================================================
@@ -985,10 +1059,12 @@ public final class ArtioFixTranslator implements VenueClockAware {
             }
 
             String quoteReqId = a.quoteReqId();
-            String symbol = a.symbol();
-            int instrumentId = instrumentService.resolveInstrumentId(symbol);
+            // Feature 041 RD-4: by Symbol, by SecurityID, or both.
+            String requestedSymbol = a.symbol();
+            int instrumentId = resolveInstrument(!requestedSymbol.isEmpty(), requestedSymbol, a.securityId(),
+                    a.securityIdSource());
             if (instrumentId < 0) {
-                rejectCallback.rejectOrder(0, "Unknown symbol: " + symbol);
+                rejectCallback.rejectOrder(0, instrumentRefusal);
                 return null;
             }
 

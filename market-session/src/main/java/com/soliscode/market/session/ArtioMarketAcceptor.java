@@ -41,6 +41,8 @@ import com.soliscode.market.api.fixoe.spi.OeOrdStatus;
 import com.soliscode.market.session.artiogen.builder.OrderMassCancelReportEncoder;
 import com.soliscode.market.session.artiogen.builder.QuoteStatusReportEncoder;
 import com.soliscode.market.session.artiogen.decoder.OrderMassStatusRequestDecoder;
+import com.soliscode.market.session.artiogen.decoder.SecurityDefinitionRequestDecoder;
+import com.soliscode.market.session.artiogen.decoder.SecurityListRequestDecoder;
 import com.soliscode.market.session.artiogen.decoder.SecurityStatusRequestDecoder;
 import com.soliscode.market.session.features.SessionMsgTypeFeatureMap;
 import com.soliscode.market.session.fixoe.MutableOeCancelRejectView;
@@ -51,6 +53,7 @@ import com.soliscode.market.session.fixoe.OeOutboundSender;
 
 import io.aeron.logbuffer.ControlledFragmentHandler.Action;
 import uk.co.real_logic.artio.ValidationError;
+import uk.co.real_logic.artio.builder.Encoder;
 import uk.co.real_logic.artio.dictionary.LongDictionary;
 import uk.co.real_logic.artio.fields.AsciiFieldFlyweight;
 import uk.co.real_logic.artio.library.OnMessageInfo;
@@ -134,6 +137,9 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
     private static final long MSG_TYPE_ORDER_MASS_CANCEL     = 'q';
     private static final long MSG_TYPE_ORDER_MASS_STATUS     = ('A' | ((long) 'F' << 8));
     private static final long MSG_TYPE_SECURITY_STATUS_REQ   = 'e';
+    /// Feature 041: SecurityDefinitionRequest and SecurityListRequest.
+    private static final long MSG_TYPE_SECURITY_DEFINITION_REQ = 'c';
+    private static final long MSG_TYPE_SECURITY_LIST_REQ     = 'x';
     private static final long MSG_TYPE_QUOTE_REQUEST         = 'R';
     private static final long MSG_TYPE_QUOTE                 = 'S';
     private static final long MSG_TYPE_QUOTE_CANCEL          = 'Z';
@@ -271,11 +277,16 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
     /// Optional handler for inbound `SecurityStatusRequest (35=e)`.
     /// Wired post-construction; slice 4 binds the Artio sibling.
     private volatile @Nullable ArtioSecurityStatusRequestHandler securityStatusRequestHandler;
+    /// Feature 041: answers SecurityListRequest and SecurityDefinitionRequest; `null` refuses them.
+    private volatile @Nullable InstrumentDiscovery instrumentDiscovery;
 
     /// Reusable decoder for inbound `SecurityStatusRequest (35=e)`. Reset
     /// before each decode. Thread-safe in the single-threaded library
     /// poll thread that owns [SessionHandler] callbacks.
     private final SecurityStatusRequestDecoder securityStatusRequestDecoder = new SecurityStatusRequestDecoder();
+    private final SecurityListRequestDecoder securityListRequestDecoder = new SecurityListRequestDecoder();
+    private final SecurityDefinitionRequestDecoder securityDefinitionRequestDecoder =
+            new SecurityDefinitionRequestDecoder();
 
     /// Reusable decoder for inbound `OrderMassStatusRequest (35=AF)`.
     private final OrderMassStatusRequestDecoder massStatusRequestDecoder = new OrderMassStatusRequestDecoder();
@@ -485,6 +496,14 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
     /// @param handler the request handler, or `null` to disable
     public void setSecurityStatusRequestHandler(final @Nullable ArtioSecurityStatusRequestHandler handler) {
         this.securityStatusRequestHandler = handler;
+    }
+
+    /// Feature 041 (T-0294): wires instrument discovery, which answers `SecurityListRequest (35=x)`
+    /// and `SecurityDefinitionRequest (35=c)` (each also gated by the feature catalog).
+    ///
+    /// @param discovery the discovery service, or `null` to refuse both
+    public void setInstrumentDiscovery(final @Nullable InstrumentDiscovery discovery) {
+        this.instrumentDiscovery = discovery;
     }
 
     /// Returns the string-projection composite keys of currently
@@ -1019,6 +1038,9 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
                 handleMassCancel(buffer, offset, length, intSessionId, session, rejectCallback);
             } else if (messageType == MSG_TYPE_ORDER_MASS_STATUS) {
                 handleMassStatus(buffer, offset, length, intSessionId, session);
+            } else if ((messageType == MSG_TYPE_SECURITY_LIST_REQ || messageType == MSG_TYPE_SECURITY_DEFINITION_REQ)
+                    && instrumentDiscovery != null) {
+                handleInstrumentDiscovery(messageType, buffer, offset, length, session);
             } else {
                 // T-0261: an application message the venue does not handle is refused, as FIX asks
                 // (BusinessMessageReject, BusinessRejectReason 3), not passed over in silence.
@@ -1355,6 +1377,31 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
                 LOG.warn("Artio backpressure on MassStatus ER rc={} session={}", pos, session.compositeKey());
             }
         });
+    }
+
+    /// Feature 041: answers a `SecurityListRequest (35=x)` with a `SecurityList (35=y)`, or a
+    /// `SecurityDefinitionRequest (35=c)` with a `SecurityDefinition (35=d)`.
+    private void handleInstrumentDiscovery(final long messageType, final DirectBuffer buffer, final int offset,
+                                           final int length, final Session session) {
+        InstrumentDiscovery discovery = instrumentDiscovery;
+        if (discovery == null) {
+            return;
+        }
+        Encoder answer;
+        if (messageType == MSG_TYPE_SECURITY_LIST_REQ) {
+            securityListRequestDecoder.reset();
+            securityListRequestDecoder.decode(new MutableAsciiBuffer(buffer), offset, length);
+            answer = discovery.securityList(securityListRequestDecoder);
+        } else {
+            securityDefinitionRequestDecoder.reset();
+            securityDefinitionRequestDecoder.decode(new MutableAsciiBuffer(buffer), offset, length);
+            answer = discovery.securityDefinition(securityDefinitionRequestDecoder);
+        }
+        long pos = SessionOutboundWriter.send(session, answer);
+        if (pos < 0L) {
+            LOG.warn("Artio backpressure on instrument discovery reply rc={} session={}", pos,
+                    session.compositeKey());
+        }
     }
 
     /// Decodes the inbound `SecurityStatusRequest (35=e)` bytes and hands

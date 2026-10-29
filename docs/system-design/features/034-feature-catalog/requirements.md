@@ -129,7 +129,8 @@ Cross orders and multi-leg instruments.
 |-------|----------------|--------|-------|
 | `CROSS`                        | s (`NewOrderCross`)                                | T-0031 | |
 | `MULTILEG`                     | AB (`NewOrderMultileg`) + AC (`MultilegOrderCancelReplace`) | T-0031 | Requires `SECURITY_DEFINITION_REQUEST` |
-| `SECURITY_DEFINITION_REQUEST`  | c (`SecurityDefinitionRequest`) + d (`SecurityDefinition`) | T-0031 | Multi-leg constructs depend on this |
+| `SECURITY_DEFINITION_REQUEST`  | c (`SecurityDefinitionRequest`) + d (`SecurityDefinition`) | Implemented for single instruments (T-0294, Feature 041); multileg definitions T-0031 | Multi-leg constructs depend on this |
+| `SECURITY_LIST_REQUEST`        | x (`SecurityListRequest`) + y (`SecurityList`) | Implemented (T-0294, Feature 041) | Instrument discovery with MinPriceIncrement (969) |
 
 ### 2.9 `post-trade`
 

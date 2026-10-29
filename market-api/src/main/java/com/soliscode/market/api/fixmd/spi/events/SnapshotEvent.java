@@ -5,6 +5,7 @@ import java.util.OptionalInt;
 import org.jspecify.annotations.Nullable;
 
 import com.soliscode.market.api.BookChanged;
+import com.soliscode.market.api.InstrumentReference;
 
 /// Read-only view handed to
 /// [com.soliscode.market.api.fixmd.spi.MdFixFormatPlugin#encodeSnapshotFullRefreshBody]
@@ -22,6 +23,15 @@ public interface SnapshotEvent {
     ///
     /// @return the instrument symbol; never `null`
     CharSequence symbol();
+
+    /// The instrument's reference data (Feature 041 RD-5), written after `Symbol (55)` as
+    /// SecurityID, SecurityIDSource, SecurityType, MaturityDate, IssueDate and CouponRate. The
+    /// default has none, and an event without any is encoded as before.
+    ///
+    /// @return the reference data; never `null`, [InstrumentReference#NONE] when there is none
+    default InstrumentReference reference() {
+        return InstrumentReference.NONE;
+    }
 
     /// Returns the per-instrument monotonic `RptSeq` value to emit on the wire
     /// (FIX tag 83).

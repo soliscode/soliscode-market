@@ -191,6 +191,46 @@ class AdminInstrumentRestControllerMutationTest {
         assertThat(instrumentService.findInstrument(1).orElseThrow().tickSize()).isEqualTo(7_812_500L);
     }
 
+    /// Feature 041 (T-0294): reference data is created, shown on GET, cleared by `null`, and
+    /// refused with 400 when invalid.
+    @Test
+    @SuppressWarnings("unchecked")
+    void referenceData_isCreatedShownAndCleared_andInvalidDataIsRefused() {
+        ObjectNode body = createBody(7, "UST10Y");
+        body.put("tick", "0.00390625");
+        ObjectNode ref = body.putObject("reference");
+        ref.put("securityType", "TNOTE");
+        ref.put("securityId", "91282CJL6");
+        ref.put("securityIdSource", "CUSIP");
+        ref.put("couponRate", "4.5");
+        ref.put("maturityDate", "2033-11-15");
+        ref.put("currency", "USD");
+        assertThat(controller.createInstrument(body, request).getStatusCode()).isEqualTo(HttpStatus.OK);
+
+        Map<String, Object> shown = (Map<String, Object>) ((Map<String, Object>) controller.getInstrument(7)
+                .getBody()).get("instrument");
+        assertThat((Map<String, Object>) shown.get("reference")).containsEntry("securityId", "91282CJL6")
+                .containsEntry("securityIdSource", "CUSIP").containsEntry("couponRate", "4.5")
+                .containsEntry("maturityDate", "2033-11-15").containsEntry("currency", "USD")
+                .doesNotContainKey("issueDate");
+
+        ObjectNode bad = reasonBody("bad cusip");
+        bad.putObject("reference").put("securityId", "91282CJL7").put("securityIdSource", "CUSIP");
+        ResponseEntity<?> refused = controller.updateInstrument(7, bad, request);
+        assertThat(refused.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(refused.getBody().toString()).contains("wrong check digit");
+
+        ObjectNode badSource = reasonBody("bad source");
+        badSource.putObject("reference").put("securityId", "X").put("securityIdSource", "TICKER");
+        assertThat(controller.updateInstrument(7, badSource, request).getStatusCode())
+                .isEqualTo(HttpStatus.BAD_REQUEST);
+
+        ObjectNode clear = reasonBody("delist reference");
+        clear.putNull("reference");
+        assertThat(controller.updateInstrument(7, clear, request).getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(instrumentService.findInstrument(7).orElseThrow().reference().isEmpty()).isTrue();
+    }
+
     // ------------------------------------------------------------------
     // PATCH /admin/instruments/{id} — updateInstrument
     // ------------------------------------------------------------------

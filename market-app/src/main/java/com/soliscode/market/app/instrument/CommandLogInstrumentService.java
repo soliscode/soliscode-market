@@ -16,6 +16,7 @@ import com.soliscode.market.api.InstrumentService;
 import com.soliscode.market.api.InstrumentUpdate;
 import com.soliscode.market.api.NewInstrumentRequest;
 import com.soliscode.market.api.Principal;
+import com.soliscode.market.api.SecurityIdSource;
 import com.soliscode.market.api.VenueClock;
 import com.soliscode.market.api.VenueClockAware;
 import com.soliscode.market.refdata.InMemoryInstrumentService;
@@ -93,6 +94,10 @@ public final class CommandLogInstrumentService implements VenueClockAware, Instr
         return inner.findInstrumentBySymbol(s);
     }
     @Override public Collection<Instrument> allInstruments()                 { return inner.allInstruments(); }
+    @Override public Optional<Instrument>   findInstrumentBySecurityId(final SecurityIdSource source,
+                                                                      final String id) {
+        return inner.findInstrumentBySecurityId(source, id);
+    }
     @Override public int                    resolveInstrumentId(final String s) {
         return inner.resolveInstrumentId(s);
     }

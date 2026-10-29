@@ -74,6 +74,30 @@ class ReferenceDataProjectionTest {
                 .containsEntry("removed", true).containsEntry("sessionKey", "S1/T1");
     }
 
+    /// Feature 041: an instrument's reference data is in its row as admin REST shows it, without
+    /// the record's derived FIX forms; an empty block adds nothing.
+    @Test
+    void anInstrumentsReferenceData_isInItsRow_withoutTheDerivedFixForms() {
+        admin.defaults();
+        projection.onSourceReset(OpenResult.COLD_START, sink);
+        apply(AdminCommandType.UPDATE_INSTRUMENT, "3", "{\"id\":3,\"symbol\":\"UST10Y\","
+                + "\"tickSize\":3906250,\"reference\":{\"securityType\":\"TNOTE\",\"securityId\":\"91282CJL6\","
+                + "\"securityIdSource\":\"CUSIP\",\"couponRate\":4.50,\"maturityDate\":\"2033-11-15\","
+                + "\"issueDate\":null,\"currency\":\"USD\",\"couponMantissa\":45,\"couponScale\":1,"
+                + "\"fixMaturityDate\":\"20331115\",\"fixIssueDate\":null,\"empty\":false}}", 5L);
+        assertThat(sink.row(ReferenceEntities.INSTRUMENTS, "3").orElseThrow().fields())
+                .containsEntry("tick", "0.00390625").containsEntry("referenceSecurityId", "91282CJL6")
+                .containsEntry("referenceSecurityIdSource", "CUSIP").containsEntry("referenceCouponRate", "4.5")
+                .containsEntry("referenceMaturityDate", "2033-11-15")
+                .doesNotContainKeys("referenceCouponMantissa", "referenceFixMaturityDate", "referenceIssueDate");
+
+        apply(AdminCommandType.UPDATE_INSTRUMENT, "3", "{\"id\":3,\"symbol\":\"UST10Y\","
+                + "\"tickSize\":3906250,\"reference\":{\"securityType\":null,\"couponMantissa\":0,"
+                + "\"couponScale\":0,\"empty\":true}}", 6L);
+        assertThat(sink.row(ReferenceEntities.INSTRUMENTS, "3").orElseThrow().fields().keySet())
+                .noneMatch(k -> k.startsWith("reference"));
+    }
+
     @Test
     void configSet_keepsSnapshotMetadata_andReset_rereadsTheKey() {
         admin.defaults();

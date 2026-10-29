@@ -102,7 +102,8 @@ public class MarketDataPrimaryAeronConfiguration {
         if (instrumentsProps.instruments() != null) {
             for (var instrument : instrumentsProps.instruments()) {
                 store.register(instrument.id(),
-                        new DepthCacheEntry(depth, instrument.symbol(), enabledGroups));
+                        new DepthCacheEntry(depth, instrument.symbol(), enabledGroups,
+                                instrument.referenceOrNone()));
             }
         }
         return store;

@@ -1,5 +1,7 @@
 package com.soliscode.market.api.fixoe.spi;
 
+import com.soliscode.market.api.InstrumentReference;
+
 /// Read-only, dialect-agnostic source view of an `ExecutionReport (35=8)` (F-040 /
 /// ADR-036). The platform fills a reusable instance from a matching event +
 /// `OrderContext` and passes it to
@@ -73,6 +75,15 @@ public interface OeExecReportView {
     ///
     /// @return `Symbol (55)`
     CharSequence symbol();
+
+    /// Feature 041: the instrument's reference data, written after Symbol as the Instrument
+    /// component's SecurityID, SecurityIDSource, SecurityType, MaturityDate, IssueDate and
+    /// CouponRate; [InstrumentReference#NONE] writes none of them.
+    ///
+    /// @return the reference data
+    default InstrumentReference instrumentReference() {
+        return InstrumentReference.NONE;
+    }
 
     /// Returns the canonical side code ([OeCodes] `SIDE_*`).
     ///

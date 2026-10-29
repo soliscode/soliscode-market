@@ -397,6 +397,29 @@ final class MdArtioRequestAdapterTest {
                 .contains("Too many symbols in request");
     }
 
+    /// Feature 041 RD-4: an unknown or mismatched SecurityID is refused as an unknown symbol.
+    @Test
+    void anUnknownInstrumentBySecurityId_isRejectedWithTheUnknownSymbolReason() {
+        final MdArtioRequestAdapter adapter = newAdapter(true, null, null);
+
+        adapter.onInstrumentRefused(session, ascii("REQ-9"), 5, true,
+                "Unknown SecurityID 912828XG0 (SecurityIDSource 1)");
+
+        assertThat(captureRejectWire()).contains("35=Y").contains("262=REQ-9").contains("|281=0|")
+                .contains("58=Unknown SecurityID 912828XG0 (SecurityIDSource 1)|");
+    }
+
+    /// Feature 041 RD-4: half a SecurityID pair is refused with no MDReqRejReason.
+    @Test
+    void halfASecurityIdPair_isRejectedWithNoReason() {
+        final MdArtioRequestAdapter adapter = newAdapter(true, null, null);
+
+        adapter.onInstrumentRefused(session, ascii("REQ-A"), 5, false, "SecurityID requires SecurityIDSource");
+
+        assertThat(captureRejectWire()).contains("35=Y").contains("262=REQ-A").doesNotContain("281=")
+                .contains("58=SecurityID requires SecurityIDSource|");
+    }
+
     private MdArtioRequestAdapter newAdapter(final boolean incremental,
                                               final Integer maxSubsPerSession,
                                               final Integer maxSymbolsPerRequest) {

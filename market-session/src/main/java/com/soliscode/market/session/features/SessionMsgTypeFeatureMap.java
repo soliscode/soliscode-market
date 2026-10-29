@@ -52,6 +52,9 @@ public final class SessionMsgTypeFeatureMap {
             Map.entry("AC", CrossMultilegFeature.MULTILEG),     // MultilegOrderCancelReplace
             Map.entry("c",  CrossMultilegFeature.SECURITY_DEFINITION_REQUEST),
             Map.entry("d",  CrossMultilegFeature.SECURITY_DEFINITION_REQUEST),
+            // Feature 041 (T-0294): instrument discovery.
+            Map.entry("x",  CrossMultilegFeature.SECURITY_LIST_REQUEST),
+            Map.entry("y",  CrossMultilegFeature.SECURITY_LIST_REQUEST),
 
             // Post-trade (T-0033)
             Map.entry("J",  PostTradeFeature.ALLOCATION),

@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -14,10 +15,12 @@ import org.jspecify.annotations.Nullable;
 import com.soliscode.market.api.FieldOverride;
 import com.soliscode.market.api.Instrument;
 import com.soliscode.market.api.InstrumentConfigOverrides;
+import com.soliscode.market.api.InstrumentReference;
 import com.soliscode.market.api.InstrumentService;
 import com.soliscode.market.api.InstrumentUpdate;
 import com.soliscode.market.api.NewInstrumentRequest;
 import com.soliscode.market.api.Principal;
+import com.soliscode.market.api.SecurityIdSource;
 import com.soliscode.market.api.TradingMode;
 import com.soliscode.market.api.VenueClock;
 import com.soliscode.market.api.VenueClockAware;
@@ -47,6 +50,8 @@ public class InMemoryInstrumentService implements VenueClockAware, InstrumentSer
 
     private final ConcurrentHashMap<Integer, Instrument> byId     = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, Instrument>  bySymbol = new ConcurrentHashMap<>();
+    /// Feature 041: by SecurityIDSource and SecurityID ([#securityKey]).
+    private final ConcurrentHashMap<String, Instrument>  bySecurityId = new ConcurrentHashMap<>();
 
     private final List<InstrumentCreatedListener>    createdListeners    = new CopyOnWriteArrayList<>();
     private final List<InstrumentUpdatedListener>    updatedListeners    = new CopyOnWriteArrayList<>();
@@ -84,6 +89,11 @@ public class InMemoryInstrumentService implements VenueClockAware, InstrumentSer
     @Override
     public Optional<Instrument> findInstrumentBySymbol(final String symbol) {
         return Optional.ofNullable(bySymbol.get(symbol));
+    }
+
+    @Override
+    public Optional<Instrument> findInstrumentBySecurityId(final SecurityIdSource source, final String securityId) {
+        return Optional.ofNullable(bySecurityId.get(securityKey(source, securityId)));
     }
 
     @Override
@@ -246,8 +256,7 @@ public class InMemoryInstrumentService implements VenueClockAware, InstrumentSer
     /// @param instrument the new instrument entity
     /// @param by         the principal performing the operation
     public void applyInstrumentCreated(final Instrument instrument, final Principal by) {
-        byId.put(instrument.id(), instrument);
-        bySymbol.put(instrument.symbol(), instrument);
+        index(instrument);
         for (InstrumentCreatedListener l : createdListeners) {
             l.onInstrumentCreated(instrument, by);
         }
@@ -260,8 +269,7 @@ public class InMemoryInstrumentService implements VenueClockAware, InstrumentSer
     /// @param current  post-update entity
     /// @param by       the principal performing the operation
     public void applyInstrumentUpdated(final Instrument previous, final Instrument current, final Principal by) {
-        byId.put(current.id(), current);
-        bySymbol.put(current.symbol(), current);
+        index(current);
         for (InstrumentUpdatedListener l : updatedListeners) {
             l.onInstrumentUpdated(previous, current, by);
         }
@@ -274,8 +282,7 @@ public class InMemoryInstrumentService implements VenueClockAware, InstrumentSer
     /// @param by         the principal performing the operation
     /// @param reason     the halt reason for audit
     public void applyInstrumentHalted(final Instrument instrument, final Principal by, final String reason) {
-        byId.put(instrument.id(), instrument);
-        bySymbol.put(instrument.symbol(), instrument);
+        index(instrument);
         for (InstrumentHaltedListener l : haltedListeners) {
             l.onInstrumentHalted(instrument, by, reason);
         }
@@ -288,8 +295,7 @@ public class InMemoryInstrumentService implements VenueClockAware, InstrumentSer
     /// @param by         the principal performing the operation
     /// @param reason     the resume reason for audit
     public void applyInstrumentResumed(final Instrument instrument, final Principal by, final String reason) {
-        byId.put(instrument.id(), instrument);
-        bySymbol.put(instrument.symbol(), instrument);
+        index(instrument);
         for (InstrumentResumedListener l : resumedListeners) {
             l.onInstrumentResumed(instrument, by, reason);
         }
@@ -302,8 +308,7 @@ public class InMemoryInstrumentService implements VenueClockAware, InstrumentSer
     /// @param by         the principal performing the operation
     /// @param reason     the suspension reason for audit
     public void applyInstrumentSuspended(final Instrument instrument, final Principal by, final String reason) {
-        byId.put(instrument.id(), instrument);
-        bySymbol.put(instrument.symbol(), instrument);
+        index(instrument);
         for (InstrumentSuspendedListener l : suspendedListeners) {
             l.onInstrumentSuspended(instrument, by, reason);
         }
@@ -316,8 +321,7 @@ public class InMemoryInstrumentService implements VenueClockAware, InstrumentSer
     /// @param by         the principal performing the operation
     /// @param reason     the unsuspend reason for audit
     public void applyInstrumentUnsuspended(final Instrument instrument, final Principal by, final String reason) {
-        byId.put(instrument.id(), instrument);
-        bySymbol.put(instrument.symbol(), instrument);
+        index(instrument);
         for (InstrumentUnsuspendedListener l : unsuspendedListeners) {
             l.onInstrumentUnsuspended(instrument, by, reason);
         }
@@ -364,7 +368,7 @@ public class InMemoryInstrumentService implements VenueClockAware, InstrumentSer
             return new IllegalArgumentException(
                     "instrument symbol already exists: " + request.symbol());
         }
-        return null;
+        return referenceProblem(request.id(), request.referenceOrNone());
     }
 
     /// Validates the inputs and returns `null` if valid, otherwise a throwable describing the violation.
@@ -402,6 +406,10 @@ public class InMemoryInstrumentService implements VenueClockAware, InstrumentSer
         Long multiplier = update.contractMultiplier().value();
         if (update.contractMultiplier().isSet() && multiplier != null && multiplier < 1) {
             return new IllegalArgumentException("contractMultiplier must be 1 or more: " + multiplier);
+        }
+        InstrumentReference reference = update.reference().value();
+        if (update.reference().isSet() && reference != null) {
+            return referenceProblem(instrumentId, reference);
         }
         return null;
     }
@@ -489,7 +497,9 @@ public class InMemoryInstrumentService implements VenueClockAware, InstrumentSer
                 false,
                 request.groupIdOrDefault(),
                 nowNanos,
-                nowNanos);
+                nowNanos,
+                InstrumentConfigOverrides.NONE,
+                request.referenceOrNone());
     }
 
     /// Applies the non-null fields of `update` to `existing` and returns the
@@ -538,7 +548,8 @@ public class InMemoryInstrumentService implements VenueClockAware, InstrumentSer
                 tickSize, minPrice, maxPrice, lotSize, maxOrderSize, mode,
                 minQty, maxQty, bandEnabled, bandRef, bandWidthBps, minDisplayQty,
                 existing.halted(), existing.suspended(), groupId,
-                existing.createdAtNanos(), nowNanos, overrides);
+                existing.createdAtNanos(), nowNanos, overrides,
+                Objects.requireNonNullElse(pick(update.reference(), existing.reference()), InstrumentReference.NONE));
     }
 
     /// Resolves one three-state [FieldOverride] against the existing value:
@@ -555,6 +566,48 @@ public class InMemoryInstrumentService implements VenueClockAware, InstrumentSer
     // ------------------------------------------------------------------
     // Internals
     // ------------------------------------------------------------------
+
+    /// Puts the instrument in every index, dropping its previous SecurityID entry if the id
+    /// changed.
+    private void index(final Instrument instrument) {
+        Instrument previous = byId.put(instrument.id(), instrument);
+        bySymbol.put(instrument.symbol(), instrument);
+        if (previous != null) {
+            String old = securityKey(previous.reference());
+            if (old != null && !old.equals(securityKey(instrument.reference()))) {
+                bySecurityId.remove(old, previous);
+            }
+        }
+        String key = securityKey(instrument.reference());
+        if (key != null) {
+            bySecurityId.put(key, instrument);
+        }
+    }
+
+    private static @Nullable String securityKey(final InstrumentReference reference) {
+        return reference.securityId() != null && reference.securityIdSource() != null
+                ? securityKey(reference.securityIdSource(), reference.securityId()) : null;
+    }
+
+    private static String securityKey(final SecurityIdSource source, final String securityId) {
+        return source.fixValue() + ':' + securityId;
+    }
+
+    /// Feature 041 RD-2: the reference block's problems, and a SecurityID that identifies another
+    /// instrument.
+    private @Nullable Throwable referenceProblem(final int instrumentId, final InstrumentReference reference) {
+        List<String> problems = reference.problems();
+        if (!problems.isEmpty()) {
+            return new IllegalArgumentException("reference: " + String.join("; ", problems));
+        }
+        String key = securityKey(reference);
+        Instrument other = key != null ? bySecurityId.get(key) : null;
+        if (other != null && other.id() != instrumentId) {
+            return new IllegalArgumentException("reference: security-id " + reference.securityId()
+                    + " already identifies instrument " + other.symbol());
+        }
+        return null;
+    }
 
     private @Nullable Throwable validateStateChange(final int instrumentId, final String reason) {
         if (reason == null || reason.isBlank()) {

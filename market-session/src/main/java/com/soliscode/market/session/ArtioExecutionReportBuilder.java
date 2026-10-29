@@ -9,6 +9,7 @@ import java.util.function.LongSupplier;
 import org.jspecify.annotations.Nullable;
 
 import com.soliscode.market.api.Instrument;
+import com.soliscode.market.api.InstrumentReference;
 import com.soliscode.market.api.InstrumentService;
 import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.api.PegType;
@@ -106,6 +107,8 @@ public final class ArtioExecutionReportBuilder implements VenueClockAware {
     private final DuplicateEventFilter duplicateEventFilter;
     private final InstrumentService instrumentService;
     private final LastTradePriceCache lastTradePriceCache;
+    /// Feature 041: writes the Instrument component's reference fields.
+    private final FixInstrumentFields instrumentFields = new FixInstrumentFields();
 
     // Per-session rate-limit context — set by the session handler at Logon.
     private @Nullable SessionRateLimitContext sessionRateLimitCtx;
@@ -466,6 +469,7 @@ public final class ArtioExecutionReportBuilder implements VenueClockAware {
     private void fillInstrumentAndOrderShape(final MutableOeExecReportView view,
                                              final MutableOrderContext ctx, final long leavesQty) {
         view.symbol(ctx.symbol());
+        view.instrumentReference(referenceOf(ctx.instrumentId()));
         view.side(ctx.side() == 0 ? OeCodes.SIDE_BUY : OeCodes.SIDE_SELL);
         view.orderDetails(ctx.orderType(), ctx.quantity(), ctx.timeInForce(), clock.getAsLong());
         if (ctx.price() > 0) {
@@ -584,6 +588,12 @@ public final class ArtioExecutionReportBuilder implements VenueClockAware {
         return encoder;
     }
 
+    /// Feature 041: the instrument's reference data, or none if it is unknown.
+    private InstrumentReference referenceOf(final int instrumentId) {
+        Instrument instrument = instrumentService.findInstrument(instrumentId).orElse(null);
+        return instrument != null ? instrument.reference() : InstrumentReference.NONE;
+    }
+
     /// Shared "all the order-shape fields" populator — Symbol, Side,
     /// HandlInst, OrdType, OrderQty, Price, TimeInForce, StopPx,
     /// ExpireDate, TransactTime, CumQty, LeavesQty, Account, ExecInst,
@@ -592,6 +602,7 @@ public final class ArtioExecutionReportBuilder implements VenueClockAware {
                                                         final MutableOrderContext ctx,
                                                         final long leavesQty) {
         encoder.instrument().symbol(ctx.symbol());
+        instrumentFields.reference(encoder.instrument(), referenceOf(ctx.instrumentId()));
         encoder.side(domainSideToFixSide(ctx.side()));
         encoder.handlInst('1');
         encoder.ordType(domainToFixOrdType(ctx.orderType()));

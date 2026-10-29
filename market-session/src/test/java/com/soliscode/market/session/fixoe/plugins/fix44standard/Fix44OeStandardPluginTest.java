@@ -1,6 +1,8 @@
 package com.soliscode.market.session.fixoe.plugins.fix44standard;
 
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.ServiceLoader;
@@ -9,7 +11,9 @@ import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
+import com.soliscode.market.api.InstrumentReference;
 import com.soliscode.market.api.PriceScale;
+import com.soliscode.market.api.SecurityIdSource;
 import com.soliscode.market.api.fixoe.spi.OeCancelReplaceView;
 import com.soliscode.market.api.fixoe.spi.OeCancelView;
 import com.soliscode.market.api.fixoe.spi.OeCodes;
@@ -227,6 +231,29 @@ class Fix44OeStandardPluginTest {
         reject.set("D", 3, "Unsupported");
         n = plugin.encodeBusinessRejectBody(reject, out, 0);
         assertThat(text(out, 0, n)).isEqualTo("35=j|372=D|380=3|58=Unsupported|");
+    }
+
+    /// Feature 041 RD-5: an instrument's reference data follows Symbol on the ExecutionReport.
+    @Test
+    void anExecutionReport_carriesTheInstrumentsReferenceFields_afterSymbol() {
+        byte[] out = new byte[2048];
+        MutableOeExecReportView report = new MutableOeExecReportView();
+        report.orderId(42L);
+        report.execId("7");
+        report.execType(OeExecType.NEW);
+        report.ordStatus(OeOrdStatus.NEW);
+        report.clOrdId("ORD-1");
+        report.symbol("UST10Y");
+        report.instrumentReference(new InstrumentReference("TNOTE", "91282CJL6", SecurityIdSource.CUSIP,
+                new BigDecimal("4.125"), LocalDate.of(2033, 11, 15), LocalDate.of(2023, 11, 15), "USD"));
+        report.side(OeCodes.SIDE_BUY);
+        int n = plugin.encodeExecutionReportBody(report, out, 0);
+        assertThat(text(out, 0, n)).contains(
+                "|55=UST10Y|48=91282CJL6|22=1|167=TNOTE|541=20331115|225=20231115|223=4.125|54=1|");
+
+        report.instrumentReference(InstrumentReference.NONE);
+        n = plugin.encodeExecutionReportBody(report, out, 0);
+        assertThat(text(out, 0, n)).as("none without reference data").contains("|55=UST10Y|54=1|");
     }
 
     @Test
