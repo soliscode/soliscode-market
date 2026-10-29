@@ -25,17 +25,17 @@ import com.soliscode.market.api.features.ExecInstFlags;
 ///
 /// **Idempotency.** The `cancelText` field doubles as a "cancel
 /// dispatched" marker: an order whose text is already set is skipped,
-/// so a duplicate `BestPriceCache.update` (e.g. multiple sessions
-/// draining the same PriceReference fanout) cannot dispatch a second
+/// so a repeated best-price change cannot dispatch a second
 /// Cancel for the same order. Orders that are currently pending a
 /// cancel/replace are also skipped to avoid colliding with the
 /// in-flight replace.
 ///
-/// **Threading.** `BestPriceCache.update` is called from the QFJ
-/// session thread (T1) while draining `PriceReference` events. The
-/// monitor's [#onBestPriceChange] therefore runs on T1; the
-/// dispatch into the matching layer is the same single-thread
-/// hand-off pattern used by `SessionHandler.handleMassCancelForSymbol`.
+/// **Threading.** `BestPriceCache.update` is called from the outbound
+/// event poller's thread as it reads matching's `BEST_PRICES` events
+/// (T-0323), so [#onBestPriceChange] runs there. It reads the order
+/// contexts (safe for concurrent readers) and sends each cancel as a
+/// new command through the session dispatcher, as the GTD expiry
+/// monitor does from its own thread.
 ///
 /// Singleton — wired by `SessionConfiguration` alongside
 /// [BestPriceCache] and [OrderContextStore].

@@ -319,7 +319,7 @@ public class SessionConfiguration {
 
     /// T-0046 — Wires the CINB monitor and registers it as the
     /// [BestPriceCache] change listener. The monitor runs on the
-    /// session thread (T1) inside [BestPriceCache#update]; on every
+    /// outbound event poller's thread inside [BestPriceCache#update] (T-0323); on every
     /// best-bid or best-ask change for an instrument it scans
     /// [OrderContextStore] for resting CINB orders that are no
     /// longer at the best and dispatches a session-originated Cancel
@@ -885,6 +885,7 @@ public class SessionConfiguration {
     /// @param replicaRouting a session spare's routing (T-0269), where there is one
     /// @param offlineSessions where a logged-off participant's reports go (T-0237)
     /// @param dailySequenceReset the sessions' numbers start again at each end of day (T-0237)
+    /// @param bestPriceCache the best bid and ask the poller keeps from matching's events (T-0323)
     /// @param inMemoryEventJournal ADR 045: the in-memory event journal, where there is no event log
     /// @param tailerSupplier ADR 045: opens a reader of the event log, where persistence is on
     /// @param journalPositions ADR 045: the session's positions in the event log
@@ -910,6 +911,7 @@ public class SessionConfiguration {
             final ObjectProvider<ReplicaRouting> replicaRouting,
             final OfflineSessions offlineSessions,
             final DailySequenceReset dailySequenceReset,
+            final BestPriceCache bestPriceCache,
             final ObjectProvider<InMemoryEventJournal> inMemoryEventJournal,
             final ObjectProvider<EventLogTailerSupplier> tailerSupplier,
             final ObjectProvider<SessionJournalPosition> journalPositions,
@@ -941,6 +943,8 @@ public class SessionConfiguration {
         // request, and the sessions' numbers start again at each end of day.
         poller.setOfflineSessions(offlineSessions::sessionFor);
         poller.setDayEndListener(dailySequenceReset::onDayEnd);
+        // T-0323: the best bid and ask matching reports, for the pre-trade checks and CINB.
+        poller.setBestPriceCache(bestPriceCache);
         wireEventJournal(poller, inMemoryEventJournal.getIfAvailable(), tailerSupplier.getIfAvailable(),
                 journalPositions.getIfAvailable(), journalRebuild.getIfAvailable(), environment);
         poller.setJournalLagAlertMillis(journalLagAlert.toMillis());

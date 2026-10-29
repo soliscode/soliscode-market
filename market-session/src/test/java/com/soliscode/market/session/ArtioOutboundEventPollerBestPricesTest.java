@@ -1,0 +1,80 @@
+package com.soliscode.market.session;
+
+import java.util.HashMap;
+
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+
+import com.soliscode.market.api.EventType;
+import com.soliscode.market.api.MatchingCommand;
+import com.soliscode.market.api.MatchingEvent;
+import com.soliscode.market.api.Transport;
+import com.soliscode.market.session.fixoe.OeOutboundSender;
+import com.soliscode.market.session.fixoe.plugins.fix44standard.Fix44OeStandardPlugin;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+
+/// T-0323 — the outbound-event poller keeps the best-price cache from matching's `BEST_PRICES`
+/// events, and does not treat them as order events.
+@Tag("unit")
+class ArtioOutboundEventPollerBestPricesTest {
+
+    private final BestPriceCache cache = new BestPriceCache(4);
+    private final OrderContextStore orders = mock(OrderContextStore.class);
+
+    @SuppressWarnings("unchecked")
+    private ArtioOutboundEventPoller poller() {
+        ArtioOutboundEventPoller poller = new ArtioOutboundEventPoller(
+                (Transport<MatchingCommand, MatchingEvent>) mock(Transport.class),
+                orders, mock(ArtioExecutionReportBuilder.class), new HashMap<>(),
+                mock(PendingCancelAllRegistry.class), null, null, null, new SessionTradingStateCache(),
+                mock(ArtioMarketAcceptor.class), participant -> null,
+                new OeOutboundSender(new Fix44OeStandardPlugin()));
+        poller.setBestPriceCache(cache);
+        return poller;
+    }
+
+    @Test
+    void bestPrices_updateTheCache_perInstrument() {
+        ArtioOutboundEventPoller poller = poller();
+
+        poller.route(bestPrices(7, 99_500_000_000L, 0L));
+        poller.route(bestPrices(8, 10_000_000_000L, 10_010_000_000L));
+
+        assertThat(cache.getBestBid(7)).isEqualTo(99_500_000_000L);
+        assertThat(cache.getBestAsk(7)).as("no offer yet").isZero();
+        assertThat(cache.getBestBid(8)).isEqualTo(10_000_000_000L);
+        assertThat(cache.getBestAsk(8)).isEqualTo(10_010_000_000L);
+
+        poller.route(bestPrices(7, 99_500_000_000L, 100_000_000_000L));
+        assertThat(cache.getBestAsk(7)).isEqualTo(100_000_000_000L);
+        verifyNoInteractions(orders);
+    }
+
+    @Test
+    void withoutACache_theEventIsStillNotAnOrderEvent() {
+        @SuppressWarnings("unchecked")
+        ArtioOutboundEventPoller poller = new ArtioOutboundEventPoller(
+                (Transport<MatchingCommand, MatchingEvent>) mock(Transport.class),
+                orders, mock(ArtioExecutionReportBuilder.class), new HashMap<>(),
+                mock(PendingCancelAllRegistry.class), null, null, null, new SessionTradingStateCache(),
+                mock(ArtioMarketAcceptor.class), participant -> null,
+                new OeOutboundSender(new Fix44OeStandardPlugin()));
+
+        poller.route(bestPrices(7, 1L, 2L));
+
+        verifyNoInteractions(orders);
+    }
+
+    private static MatchingEvent bestPrices(final int instrumentId, final long bid, final long ask) {
+        MatchingEvent event = mock(MatchingEvent.class);
+        when(event.eventType()).thenReturn(EventType.BEST_PRICES.wireValue());
+        when(event.orderId()).thenReturn((long) instrumentId);
+        when(event.fillPrice()).thenReturn(bid);
+        when(event.fillQuantity()).thenReturn(ask);
+        return event;
+    }
+}

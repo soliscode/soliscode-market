@@ -102,6 +102,8 @@ public final class ArtioOutboundEventPoller implements Runnable {
     /// T-0237: the sessions held offline, by participant; none until wired.
     private volatile Function<String, @Nullable Session> offlineSessions = compId -> null;
     private volatile @Nullable Consumer<LocalDate> dayEndListener;
+    /// T-0323: kept up to date from matching's `BEST_PRICES` events; `null` until wired.
+    private volatile @Nullable BestPriceCache bestPrices;
     private final ExpiredView expiredView = new ExpiredView();
     /// Reusable cancel-reject view (T-0219); owned by the poll thread.
     private final MutableOeCancelRejectView cancelRejectView = new MutableOeCancelRejectView();
@@ -445,6 +447,15 @@ public final class ArtioOutboundEventPoller implements Runnable {
         // (decoder pattern lifted from SessionResponsePoller#handlePhaseChange).
         if (event.eventType() == EventType.PHASE_CHANGE.wireValue()) {
             handlePhaseChange(event);
+            return;
+        }
+        if (event.eventType() == EventType.BEST_PRICES.wireValue()) {
+            // T-0323: the instrument's best bid (fillPrice) and ask (fillQuantity), for the
+            // pre-trade checks. Applied by a spare that follows too, so it is current on takeover.
+            final BestPriceCache cache = bestPrices;
+            if (cache != null) {
+                cache.update((int) event.orderId(), event.fillPrice(), event.fillQuantity());
+            }
             return;
         }
         if (event.eventType() == EventType.EOD_CUT.wireValue()) {
@@ -792,6 +803,14 @@ public final class ArtioOutboundEventPoller implements Runnable {
     /// @param offlineSessionsArg the participant's offline session by its CompID, or `null` if none
     public void setOfflineSessions(final Function<String, @Nullable Session> offlineSessionsArg) {
         this.offlineSessions = offlineSessionsArg;
+    }
+
+    /// T-0323: sets the cache this poller keeps up to date from matching's `BEST_PRICES` events,
+    /// on this poller's thread (the cache's one writer).
+    ///
+    /// @param cache the session layer's best-price cache, or `null` for none
+    public void setBestPriceCache(final @Nullable BestPriceCache cache) {
+        this.bestPrices = cache;
     }
 
     /// T-0237: sets the listener told, on this poller's thread, of the end of each business day

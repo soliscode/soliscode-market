@@ -1,5 +1,8 @@
 package com.soliscode.market.session;
 
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
+
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -70,5 +73,41 @@ class BestPriceCacheTest {
         assertThat(prices).isNotNull();
         assertThat(prices.bestBidPx()).isEqualTo(10000L);
         assertThat(prices.bestAskPx()).isEqualTo(10100L);
+    }
+
+    /// T-0323: the poller's thread writes while the order-entry thread reads. New instruments
+    /// arriving while a reader reads never break the read, and every written price is then seen.
+    @Test
+    void aReaderOnAnotherThread_neverFails_whileInstrumentsAreAdded() throws InterruptedException {
+        AtomicBoolean done = new AtomicBoolean();
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        Thread reader = new Thread(() -> {
+            try {
+                while (!done.get()) {
+                    for (int id = 0; id < 500; id++) {
+                        long bid = cache.getBestBid(id);
+                        if (bid != 0L && bid != id + 1L) {
+                            throw new AssertionError("instrument " + id + " read " + bid);
+                        }
+                        cache.isPriceAvailable((byte) 1, 0, id);
+                    }
+                }
+            } catch (Throwable t) {
+                failure.set(t);
+            }
+        });
+        reader.start();
+        for (int id = 0; id < 500; id++) {
+            cache.update(id, id + 1L, id + 2L);
+        }
+        done.set(true);
+        reader.join();
+
+        assertThat(failure.get()).isNull();
+        assertThat(cache.size()).isEqualTo(500);
+        for (int id = 0; id < 500; id++) {
+            assertThat(cache.getBestBid(id)).isEqualTo(id + 1L);
+            assertThat(cache.getBestAsk(id)).isEqualTo(id + 2L);
+        }
     }
 }

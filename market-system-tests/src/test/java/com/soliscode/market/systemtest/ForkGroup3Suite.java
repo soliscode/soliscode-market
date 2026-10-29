@@ -43,6 +43,7 @@ import org.junit.platform.suite.api.Suite;
         BinaryTickPriceSystemTest.class,
         JdbcConfigSourceSystemTest.class,
         TreasuryWeekSystemTest.class,
+        BestPricesSystemTest.class,
         InstrumentReferenceSystemTest.class,
         KillSwitchSystemTest.class,
         MarketDataAfterFillSystemTest.class,

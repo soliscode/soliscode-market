@@ -216,6 +216,13 @@ public final class InstrumentProcessor implements Runnable {
     private final ClobMatchingEngine.MutableMatchingEventImpl venueEvent =
             new ClobMatchingEngine.MutableMatchingEventImpl();
 
+    /// T-0323: reusable envelope for `BEST_PRICES`, and the best bid and ask last sent in one
+    /// (`-1` = none sent yet, so the next check sends whatever the book holds).
+    private final ClobMatchingEngine.MutableMatchingEventImpl bestPricesEvent =
+            new ClobMatchingEngine.MutableMatchingEventImpl();
+    private long sentBestBid = -1L;
+    private long sentBestAsk = -1L;
+
     /// T-0190: the admin transition token of the `STATE_TRANSITION` being applied (0 if none),
     /// echoed in `leavesQuantity` of the `PHASE_CHANGE`s it emits.
     private long transitionToken;
@@ -800,6 +807,36 @@ public final class InstrumentProcessor implements Runnable {
     /// @param seqNo the assigned sequence number
     /// @param command the decoded matching command
     public void processCommand(final long seqNo, final MatchingCommand command) {
+        applyCommand(seqNo, command);
+        publishBestPricesIfChanged();
+    }
+
+    /// T-0323: sends the instrument's best bid and ask to the session layer
+    /// ([EventType#BEST_PRICES]) when either differs from the last sent. Called after every
+    /// command, and when matching starts or takes over. Does nothing during recovery replay or on
+    /// a standby; what they skip is sent by the next call once this process is primary.
+    void publishBestPricesIfChanged() {
+        if (recoveryMode || (leaseManager != null && !leaseManager.isHeld())) {
+            return;
+        }
+        long bid = matchingEngine.bids().isEmpty() ? 0L : matchingEngine.bids().bestPrice();
+        long ask = matchingEngine.asks().isEmpty() ? 0L : matchingEngine.asks().bestPrice();
+        if (bid == sentBestBid && ask == sentBestAsk) {
+            return;
+        }
+        sentBestBid = bid;
+        sentBestAsk = ask;
+        bestPricesEvent.reset();
+        bestPricesEvent.eventType(EventType.BEST_PRICES.wireValue())
+                .orderId(instrumentId & 0xFFFF_FFFFL)
+                .fillPrice(bid)
+                .fillQuantity(ask)
+                .executionTimestampNs(matchingEngine.clock().nanos())
+                .clOrdId("");
+        routeEvent(bestPricesEvent);
+    }
+
+    private void applyCommand(final long seqNo, final MatchingCommand command) {
         // 1. Idempotency guard
         if (seqNo <= lastAppliedSeqNo) {
             return;
@@ -1245,6 +1282,10 @@ public final class InstrumentProcessor implements Runnable {
         emitPhaseChange(stateStore.getState(), stateStore.getSubPhase(),
                 stateStore.getAuctionUncrossDeadlineNanos(), 0L);
         emitPriceReference(matchingEngine.lastTradePx(), PRICE_REFERENCE_PHASE_CHANGE);
+        // T-0323: the session layer's best prices, as the book stands now.
+        sentBestBid = -1L;
+        sentBestAsk = -1L;
+        publishBestPricesIfChanged();
     }
 
     void handleStateTransition(final TradingState target, final AuctionSubPhase subPhase) {

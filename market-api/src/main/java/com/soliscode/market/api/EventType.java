@@ -20,7 +20,13 @@ public enum EventType {
     /// per `EOD_CUT` command. `fillPrice` is the business date (`yyyymmdd`), `eventSeqNo` and
     /// `leavesQuantity` the command's sequence number; `orderId` is 0. Every event before it on its
     /// shard belongs to that day or an earlier one, every event after it to a later one.
-    EOD_CUT(7);
+    EOD_CUT(7),
+    /// T-0323: an instrument's best bid and best ask after a command that changed either, and once
+    /// when matching starts or takes over. `orderId` is the instrument id, `fillPrice` the best bid
+    /// and `fillQuantity` the best ask (fixed-point, `PriceScale`), each 0 when that side of the
+    /// book is empty. The session layer keeps them for its pre-trade checks (a market order's
+    /// notional, price bands against the opposite side, peg availability, cancel-if-not-best).
+    BEST_PRICES(8);
 
     private final int wireValue;
 
@@ -38,8 +44,8 @@ public enum EventType {
     /// Returns whether an event-log / matching-event `eventType` is an execution report: an order
     /// ack, fill, cancel, reject, replace, expire, bust or correction (T-0190). Readers that act on
     /// orders (session catch-up, audit) must skip every other type — `PHASE_CHANGE`,
-    /// `KILL_SWITCH_ACK`, `PRICE_REFERENCE`, `EOD_CUT`, the recovery fence — whose `orderId` / `execType`
-    /// fields carry other data. `0` is accepted as an unset legacy value.
+    /// `KILL_SWITCH_ACK`, `PRICE_REFERENCE`, `EOD_CUT`, `BEST_PRICES`, the recovery fence — whose
+    /// `orderId` / `execType` fields carry other data. `0` is accepted as an unset legacy value.
     ///
     /// @param eventType the event's type discriminator
     /// @return `true` for execution reports

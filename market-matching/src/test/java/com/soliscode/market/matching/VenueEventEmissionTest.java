@@ -187,6 +187,53 @@ class VenueEventEmissionTest {
     }
 
     @Test
+    void bestPrices_areSent_whenACommandChangesThem_andNotOtherwise() {
+        dispatch(buy(101, AAPL, PRICE));
+        dispatch(buy(102, AAPL, PRICE - 100));
+        dispatch(sell(103, AAPL, PRICE + 500));
+
+        assertThat(logged(EventType.BEST_PRICES))
+                .extracting(MatchingEvent::orderId, MatchingEvent::fillPrice, MatchingEvent::fillQuantity)
+                .as("a lower bid behind the best changes nothing")
+                .containsExactly(
+                        tuple((long) AAPL, PRICE, 0L),
+                        tuple((long) AAPL, PRICE, PRICE + 500));
+        assertThat(session.count(EventType.BEST_PRICES)).as("delivered to the session layer").isEqualTo(2L);
+    }
+
+    @Test
+    void aTradeThatEmptiesASide_sendsZeroForIt() {
+        dispatch(buy(101, MSFT, PRICE));
+        dispatch(sell(102, MSFT, PRICE));
+
+        List<MatchingEvent> best = logged(EventType.BEST_PRICES);
+        MatchingEvent last = best.get(best.size() - 1);
+        assertThat(last.orderId()).isEqualTo((long) MSFT);
+        assertThat(last.fillPrice()).as("no bid left").isZero();
+        assertThat(last.fillQuantity()).as("no ask left").isZero();
+    }
+
+    @Test
+    void start_sendsEveryInstrumentsBestPrices_asTheBookStands() {
+        dispatch(buy(101, AAPL, PRICE));
+        int before = logged(EventType.BEST_PRICES).size();
+
+        instruments.start();
+
+        List<MatchingEvent> best = logged(EventType.BEST_PRICES);
+        assertThat(best.subList(before, best.size()))
+                .extracting(MatchingEvent::orderId, MatchingEvent::fillPrice, MatchingEvent::fillQuantity)
+                .containsExactly(tuple((long) AAPL, PRICE, 0L), tuple((long) MSFT, 0L, 0L));
+    }
+
+    @Test
+    void noBestPrices_inRecoveryMode() {
+        instruments.setRecoveryMode(true);
+        dispatch(buy(101, AAPL, PRICE));
+        assertThat(logged(EventType.BEST_PRICES)).isEmpty();
+    }
+
+    @Test
     void nothingIsAnnounced_inRecoveryMode() {
         instruments.setRecoveryMode(true);
         instruments.start();

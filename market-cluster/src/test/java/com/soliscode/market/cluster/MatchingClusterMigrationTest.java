@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.api.CommandType;
+import com.soliscode.market.api.EventType;
 import com.soliscode.market.api.ExecType;
 import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.api.OrderType;
@@ -164,6 +165,10 @@ class MatchingClusterMigrationTest {
     private void drainEvents(final ShardedClusterTransport venue) {
         MatchingEvent event;
         while ((event = venue.poll()) != null) {
+            // T-0323: venue events (best prices, phase changes) carry other data in execType.
+            if (!EventType.isExecutionReport(event.eventType())) {
+                continue;
+            }
             if (event.execType() == ExecType.NEW.wireValue()) {
                 newAcks.merge(event.orderId(), 1, Integer::sum);
             }

@@ -5,6 +5,19 @@ Renumbered on 2026-10-20 (T-0268): these releases were made as `1.0.N` and are n
 Each release is installed in the local Maven repository as `0.1.N` and tagged `v0.1.N`.
 See docs/tech-design/reference/build-and-test.md, "Releases".
 
+## Unreleased
+
+Merged since the last release. The next `/release` uses the caller-visible changes below and
+replaces this section with the release's own.
+
+### Caller-visible changes
+
+- **Market orders trade again when nothing has traded yet and a notional limit is set (T-0323, a 0.1.24 regression).** The session layer's best bid and ask were never updated after the QFJ layer was retired, so a market order before an instrument's first trade had no reference price and was refused (`OrdRejReason=3`, "No reference price for the market order's notional") under `market.pre-trade.market-order-notional.no-reference: REJECT`, the default. Matching now sends each instrument's best prices to the session layer whenever they change, and a market order is counted at the best opposite price, as 0.1.24's notes describe. The same prices now also reach the other checks that read them, each of which saw an empty book before:
+  - a price band with `reference: BEST_OPPOSITE` is measured from the best opposite price (it was skipped);
+  - a peg order is refused for want of a reference only when its reference side is really empty (with `unavailable-reference-action: REJECT`, every midpoint, bid, ask and market peg was refused);
+  - `ExecInst=6` (PDI) refuses an order that would take the best opposite price (it never did);
+  - `ExecInst=d` (CINB) orders are cancelled when they are no longer at the best ("CINB: no longer at best"; they never were).
+
 ## 0.1.24 — 2026-10-29
 
 Commit `2bfa1997`. Full system suite: Tests run: 618, Failures: 0, Errors: 0, Skipped: 8, Flakes: 2.

@@ -1,0 +1,72 @@
+# T-0323: topology-a for BestPricesSystemTest. Every reader of the session layer's best bid and
+# ask is switched on, each on its own instrument so that each starts with prices in its book and
+# no trade: a market order counted against the notional limits with no other reference (REJECT),
+# a price band against the opposite side, a midpoint peg refused without its reference, and the
+# PDI and CINB execution instructions. A list in a later profile replaces the earlier one: this
+# venue lists only these five instruments.
+market:
+  pre-trade:
+    market-order-notional:
+      no-reference: REJECT
+  matching:
+    peg:
+      enabled: true
+      enabled-types:
+        - BID_PEG
+        - ASK_PEG
+        - MID_PEG
+        - MARKET_PEG
+      offset-mode: ANY_OFFSET
+      unavailable-reference-action: REJECT
+      non-continuous-phase-action: HOLD_DORMANT
+      reprice-cascade-depth-limit: 8
+  instruments:
+    - id: 11
+      symbol: BPMKT
+      tick: "1"
+      lowest-price: "1"
+      highest-price: "1000"
+      min-qty: 1
+      max-qty: 10000000
+      lot-size: 1
+      shard: 0
+    - id: 12
+      symbol: BPBAND
+      tick: "1"
+      lowest-price: "1"
+      highest-price: "1000"
+      min-qty: 1
+      max-qty: 10000000
+      lot-size: 1
+      shard: 0
+      price-band:
+        enabled: true
+        reference: BEST_OPPOSITE
+        width-bps: 500
+    - id: 13
+      symbol: BPPEG
+      tick: "1"
+      lowest-price: "1"
+      highest-price: "1000"
+      min-qty: 1
+      max-qty: 10000000
+      lot-size: 1
+      shard: 0
+    - id: 14
+      symbol: BPPDI
+      tick: "1"
+      lowest-price: "1"
+      highest-price: "1000"
+      min-qty: 1
+      max-qty: 10000000
+      lot-size: 1
+      shard: 0
+    - id: 15
+      symbol: BPCINB
+      tick: "1"
+      lowest-price: "1"
+      highest-price: "1000"
+      min-qty: 1
+      max-qty: 10000000
+      lot-size: 1
+      shard: 0

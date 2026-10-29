@@ -60,7 +60,7 @@ Sent from the matching layer to the session layer via the per-session SPSC trans
 
 | Field | Data type | Size | Notes |
 |-------|-----------|------|-------|
-| Event type | Unsigned 8-bit integer | 1 byte | 1=ExecReport, 2=BookChanged (off-path), 3=PriceReference (session SPSC), 4=BustCorrection (session SPSC) |
+| Event type | Unsigned 8-bit integer | 1 byte | 1=ExecReport, 2=BookChanged (off-path), 3=PriceReference (last trade or auction price, event log only; T-0190), 4=BustCorrection, 5=PhaseChange, 6=KillSwitchAck, 7=EodCut, 8=BestPrices (T-0323). Readers that act on orders take only 1 (`EventType.isExecutionReport`) |
 | Order identity | Signed 64-bit integer | 8 bytes | Key into session-layer order-context store |
 | Execution type | Unsigned 8-bit integer | 1 byte | 0=New, 1=PartialFill, 2=Fill, 3=Cancelled, 4=Rejected, 5=Replace, 6=Expired |
 | Fill price | Signed 64-bit integer | 8 bytes | Fixed-point × 10⁹; 0 if no fill this event |
@@ -103,23 +103,25 @@ The `executionType` field uses internal numeric values. The SBE codec translates
 
 **Note:** SBE values `1` (PartialFill) and `2` (Fill) are internal-only identifiers; both translate to FIX 4.4 `ExecType=F (Trade)` on the wire. They must not be confused with FIX 4.2 wire values `1` and `2` (which had the same labels) — those FIX 4.2 values are never emitted by this system.
 
-### PriceReference Event (Matching Layer → Session Layer, per-session SPSC)
+### BestPrices Event (Matching Layer → Session Layer, through the event journal; T-0323)
 
-Emitted by the instrument processor whenever the best bid or best ask price changes for an instrument — the same trigger as the BookChanged event. Received by the session layer's best-price cache to support the `BEST_OPPOSITE` price band check in pre-trade validation. In single-process topology this is a direct object reference; in multi-process topology it is encoded on the same SPSC transport channel as execution reports.
+An instrument's best bid and best ask, sent after any command that changes either, and once when
+matching starts or takes over (so a session layer that restarts gets them without waiting for the
+book to move). It travels in the `MatchingEvent` envelope through the event journal (ADR 045), as
+every event the session layer reads. Not sent during recovery replay or by a standby.
 
-| Field | Data type | Size | Notes |
-|-------|-----------|------|-------|
-| Event type | Unsigned 8-bit integer | 1 byte | 3=PriceReference |
-| *(padding)* | — | 3 bytes | Alignment |
-| Instrument identity | Signed 32-bit integer | 4 bytes | |
-| Best bid price | Signed 64-bit integer | 8 bytes | Fixed-point × 10⁹; 0 if no bid |
-| Best ask price | Signed 64-bit integer | 8 bytes | Fixed-point × 10⁹; 0 if no ask |
-| **Total** | | **24 bytes** | |
+| Field | Envelope field | Notes |
+|-------|----------------|-------|
+| Event type | `eventType` | 8 (`BEST_PRICES`) |
+| Instrument identity | `orderId` | The instrument id |
+| Best bid price | `fillPrice` | Fixed-point × 10⁹; 0 if no bid |
+| Best ask price | `fillQuantity` | Fixed-point × 10⁹; 0 if no ask |
+| Time | `executionTimestampNs` | Matching's clock |
 
 **Semantics:**
-- Emitted on the same trigger as BookChanged (best bid or best ask price change)
-- Used by session layer's price-band validator for BEST_OPPOSITE check
-- Best bid/ask price of 0 indicates no liquidity on that side
+- The session layer's best-price cache keeps the latest for each instrument. Its readers: a market order's notional when nothing has traded (Feature 018, T-0289), the price band against the opposite side, peg reference availability, the PDI check, and the CINB monitor, which cancels a resting CINB order no longer at the best.
+- Before T-0323 a per-session PriceReference event (type 3) carried these prices; it stopped being sent when the QFJ session layer was retired, and type 3 now carries the last trade or auction price (T-0190).
+
 
 ### BustCorrectionEvent (Matching Layer → Session Layer)
 
