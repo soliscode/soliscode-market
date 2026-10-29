@@ -537,7 +537,8 @@ class PersistenceRestartSystemTest {
             Assertions.assertThat(tasks.get("schedule/1/OPEN").nextFiring())
                     .as("armed for Tuesday's open").isEqualTo(Instant.parse("2026-01-06T09:30:00Z"));
             Assertions.assertThat(tasks.get("gtd-expiry/monitor/1-registered").nextFiring())
-                    .as("next week's order, at the end of its date").isEqualTo(Instant.parse("2026-01-13T00:00:00Z"));
+                    .as("next week's order, at the end of its date's session (T-0291)")
+                    .isEqualTo(Instant.parse("2026-01-12T16:30:00Z"));
             Assertions.assertThat(tasks).containsKeys("poll/end-of-day/admin-cut-check");
         } finally {
             ctx2.close();

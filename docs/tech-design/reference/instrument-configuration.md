@@ -89,6 +89,40 @@ market:
 - **Clients** may name the instrument by SecurityID with SecurityIDSource, and SecurityList / SecurityDefinition report the block with the instrument's tick as MinPriceIncrement (969). See `api-contracts.md`.
 - **JDBC config source.** Instrument edits (tick, limits, reference data, …) are stored in `market_instruments` and are applied over the settings at the next start.
 
+## The Treasury week (Feature 016 Rule PH-16)
+
+U.S. Treasuries trade from 18:30 New York time the evening before each trading day to 17:30 on it, with no auctions. Monday's session opens on Sunday evening, and nothing opens on Friday evening. For every instrument of the venue:
+
+```yaml
+market:
+  trading-schedule:
+    timezone: America/New_York
+    open-time: "18:30"
+    post-close-end-time: "17:30"  # the close: without auctions, the session's end
+    opens-previous-day: true      # the open is on the calendar day before the trading date
+    auctions: NONE                # no calls and no pre-close: CLOSED -> CONTINUOUS -> CLOSED
+    break-state: PRE_OPEN         # 17:30-18:30: orders rest until the open (CLOSED: refused)
+  trading-calendar:
+    closed-dates: [2026-11-26]    # no session opens on Wednesday evening, 2026-11-25
+    special-sessions:
+      - date: 2026-11-27
+        close: "13:00"            # an early close: the session ends at 13:00
+  instruments:
+    - id: 3
+      symbol: UST10Y
+      eod:
+        settlement-lag-days: 1    # T+1
+```
+
+The same keys go under `market.instruments[*].schedule` for one instrument, and win over the venue's. What follows from them:
+
+- **The trading date** of Sunday 19:00 and of Monday 17:29 is Monday. From Monday's close on, it is Tuesday. Drop copy's `TradeDate (75)`, the settlement rows and the end of day use it.
+- **Good-till-date.** `ExpireDate=20260202` expires at 17:30 on 2 February, when that session closes.
+- **The end of day** for a date runs after that date's 17:30 close. With `break-state: PRE_OPEN` it then moves the instrument to `PRE_OPEN` (`SecurityTradingStatus` 21). With `CLOSED` the instrument stays at 18 until the open.
+- **Checked at start-up.** The open must be after the close on the clock, so a session is shorter than 24 hours. An evening open without `opens-previous-day` is refused too, e.g. `market.instruments[UST10Y].schedule.open-time 18:30 must be before post-close-end-time 17:30 (set opens-previous-day for a session that opens the evening before)`.
+
+A week can be tested without waiting by moving the venue clock (`venue-clock.md`) to just before each boundary. `TreasuryWeekSystemTest` runs a week in about 30 seconds that way.
+
 ## Sizing
 
 Measured on 2026-10-14 (Topology A, JDK 25, a fresh JVM per measurement, heap used after a full collection, the venue started and idle, no orders):

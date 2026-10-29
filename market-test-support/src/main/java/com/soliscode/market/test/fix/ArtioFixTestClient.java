@@ -673,6 +673,21 @@ public final class ArtioFixTestClient implements SessionHandler {
         return senderCompId;
     }
 
+    /// T-0291: how many times the session's sequence numbers have been reset: Artio's sequence
+    /// index, which a Logon with `ResetSeqNumFlag (141)=Y` moves on.
+    ///
+    /// @return the sequence index
+    public int sequenceIndex() {
+        return sessionOrThrow().sequenceIndex();
+    }
+
+    /// T-0291: the sequence number of the last message received from the venue.
+    ///
+    /// @return the last received `MsgSeqNum (34)`
+    public int lastReceivedSequenceNumber() {
+        return sessionOrThrow().lastReceivedMsgSeqNum();
+    }
+
     // --- SessionHandler (Artio inbound callbacks) ---
 
     @Override

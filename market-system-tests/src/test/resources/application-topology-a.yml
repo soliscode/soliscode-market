@@ -121,7 +121,9 @@ market:
       default-value: TRADEABLE
     done-away-notification: true
   eod:
-    output-dir: /tmp/market-eod-test
+    # One directory per test JVM (java.io.tmpdir is per fork): forks share the test clock, so
+    # their settlement files would have the same names, and the first one written would stay.
+    output-dir: ${java.io.tmpdir}/market-eod-test
     admin-cut-time: "23:59"
     timezone: UTC
   instruments:

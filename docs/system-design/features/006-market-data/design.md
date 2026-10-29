@@ -391,7 +391,7 @@ Added as an additional entry in `NoMDEntries` after bid and ask levels. Omitted 
 
 | FIX Tag | Field | Value |
 |---------|-------|-------|
-| 326 | SecurityTradingStatus | Current trading phase (see Feature 016): 2=Trading, 17=PreOpen, 18=OpeningAuction, etc. |
+| 326 | SecurityTradingStatus | Current trading phase, mapped as in Feature 016 ("TradingState to FIX SecurityTradingStatus"): 17=Ready to trade, 21=Pre-open, 18=Closed (not available for trading), 2=Halt, etc. |
 
 Added as a top-level field (not within `NoMDEntries`).
 

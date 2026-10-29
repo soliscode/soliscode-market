@@ -381,6 +381,26 @@ A venue with any instrument in `CONTINUOUS` mode opens the market (`MARKET_STATE
 
 **As implemented.** `ScheduleMode` resolves each instrument's mode; `TradingSessions` gives `CONTINUOUS` at every moment, no next open and no ended day for a continuous instrument; `TradingScheduler.setContinuousInstruments` arms nothing for them and puts them in `CONTINUOUS` at start; `EndOfDayRun` waits only on the daily instruments.
 
+### Rule PH-16 — Sessions That Open the Evening Before, Without Auctions (T-0291)
+
+A trading day's session may open on the calendar day before it, as U.S. Treasuries do: Monday's session opens at 18:30 New York time on Sunday and runs to 17:30 on Monday; Tuesday's opens at 18:30 on Monday. Three settings, on `market.trading-schedule` for the venue and on `market.instruments[*].schedule` for one instrument (the instrument's value wins), describe such a session:
+
+- `opens-previous-day` (default `false`): the open time is on the calendar day before the trading date. Every other time of the schedule (the calls, the pre-close, the post-close end) is on the trading date. The session must be shorter than 24 hours: the open must be after the post-close end, on the clock.
+- `auctions` (`ALL`, the default, or `NONE`): with `NONE` the instrument has no opening, intraday or closing call and no pre-close. It goes from `CLOSED` straight to `CONTINUOUS` at the open, and from `CONTINUOUS` to `CLOSED` at `post-close-end-time`, its close. The other times may be left out. A special session's close (Rule PH-14) is then the session's end.
+- `break-state` (`PRE_OPEN`, the default, or `CLOSED`): the state the instrument waits in between its close and its next open, after the end of day (Feature 029 Rule EOD-16). With `PRE_OPEN` orders are taken in the break (Rule PH-2), as for an equity; with `CLOSED` they are refused until the next open.
+
+**Which day.** The *trading date* of an instant is the date of the session in progress, or of the next session to open. For a Treasury, Sunday 19:00 and Monday 17:29 are Monday; Monday 17:30 (the break) and Monday 22:00 are Tuesday; Friday after the close, and the weekend, are the next Monday. The trading calendar (Rule PH-14) is read for trading dates: a closed Monday has no session opening on Sunday evening, and nothing opens on Friday evening because Saturday is no trading day. The trading date is:
+
+- the `TradeDate (75)` of trade capture reports and drop copy;
+- the date a good-till-date order's `ExpireDate (432)` names: the order expires at the end of that date's session (17:30 on the date for a Treasury), not at midnight (Feature 004 Rule TIF-2);
+- the business date of the end-of-day run that follows the session's close (Feature 029 Rule EOD-1a), and the trade date of its settlement rows.
+
+**Start-up check.** A schedule whose times are out of session order (a call before the open, a closing call before the pre-close, the open after the close without `opens-previous-day`, a previous-day session of 24 hours or more) stops the venue at start-up, naming `market.instruments[<symbol>].schedule.<key>` and what is wrong.
+
+**As implemented.** `InstrumentsProperties.InstrumentConfig.Schedule` places each time on its date (`dateOf`, `at`); `TradingSessions` reads the session windows of the trading date and the next, gives the trading date and each session's end, and implements `TradingDates` for the session layer; `TradingScheduler` arms only the open and the close for an instrument without auctions; `EndOfDayRun` moves to `PRE_OPEN` only instruments whose break state is `PRE_OPEN`.
+
+**Testing without waiting.** No test waits for a real evening. The unit tests compute states, next opens and trading dates at chosen instants; the scheduler tests start the venue clock a moment before a boundary; the system test (`TreasuryWeekSystemTest`) moves the venue clock (`venue-clock.md`) to half a second before each boundary of a week (Sunday's open, Monday's close and break, Monday evening's open, Friday's close, the weekend, the next Sunday) and runs the week in about 30 seconds.
+
 ### Rule PH-12 — Indicative Equilibrium Price (IEP) — Not In Scope for v1
 
 IEP publication is not in scope for v1. During the order accumulation phases (`PRE_OPEN`, `INTRADAY_AUCTION` collection, `PRE_CLOSE`), no Indicative Equilibrium Price is published to the market data feed. Subscribers see only the standard depth snapshot (bid/ask price levels per Rule D-03 in Feature 006) reflecting current book state. The expected auction clearing price is not broadcast until uncrossing completes and the final auction price is published per Rule PH-3 step 7, Rule PH-5, or Rule PH-7.
@@ -611,6 +631,9 @@ description.
 | `market.trading-scheduler.reconcile-on-start` | boolean | `true` | Whether the scheduler brings each instrument to its scheduled state when it starts (Rule PH-14, "Start-up"). |
 | `market.trading-schedule.mode` | `DAILY`, `CONTINUOUS` | `DAILY` | The venue's schedule mode: the daily schedule, or continuous trading from start to stop (Rule PH-15). |
 | `market.instruments[*].schedule-mode` | `DAILY`, `CONTINUOUS` | the venue's | One instrument's schedule mode, overriding the venue's (Rule PH-15). |
+| `market.trading-schedule.opens-previous-day` | boolean | `false` | The open is on the calendar day before the trading date (Rule PH-16). `market.instruments[*].schedule.opens-previous-day` overrides it. |
+| `market.trading-schedule.auctions` | `ALL`, `NONE` | `ALL` | `NONE`: no calls and no pre-close; the open and the close only (Rule PH-16). Overridden by `market.instruments[*].schedule.auctions`. |
+| `market.trading-schedule.break-state` | `PRE_OPEN`, `CLOSED` | `PRE_OPEN` | The state between the close and the next open, after the end of day (Rule PH-16). Overridden by `market.instruments[*].schedule.break-state`. |
 
 A value that cannot be read, or a calendar that is not valid, stops the venue at start-up with the key and the value in the message.
 

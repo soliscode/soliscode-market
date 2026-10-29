@@ -77,6 +77,16 @@ replaces this section with the release's own.
     - At start-up, the stored configuration replaces the settings' for each instrument: tick, limits, trading mode, price band, group, overrides and reference data. Halted and suspended are not restored.
     - An empty table is first filled from the settings.
     - An instrument stored but missing from the settings is loaded with a warning; it cannot trade, because matching and market data are configured from the settings.
+- **Sessions that open the evening before, without auctions: the U.S. Treasury week (T-0291, Feature 016 Rule PH-16).**
+  - **New settings**, on `market.trading-schedule` for the venue and on `market.instruments[*].schedule` for one instrument:
+    - `opens-previous-day` (default `false`): the open is on the calendar day before the trading date.
+    - `auctions` (`ALL`, the default, or `NONE`): `NONE` has no calls and no pre-close. The instrument goes `CLOSED` → `CONTINUOUS` at the open and back to `CLOSED` at `post-close-end-time`.
+    - `break-state` (`PRE_OPEN`, the default, or `CLOSED`): the state between the close and the next open.
+    - A Treasury venue sets `open-time: "18:30"`, `post-close-end-time: "17:30"`, `opens-previous-day: true` and `auctions: NONE`. Monday's session then opens on Sunday at 18:30, and nothing opens on Friday evening. Example in `docs/tech-design/reference/instrument-configuration.md`.
+  - **The trading date** is used for drop copy's `TradeDate (75)`, for the settlement rows, for the end of day's business date, and for good-till-date expiry. A trade at 19:00 on Sunday is dated Monday. `ExpireDate=D` expires when D's session ends, e.g. 17:30 on D for a Treasury. Same-day sessions behave as before.
+  - **Schedules are checked at start-up.** Start-up fails when a schedule's times are out of session order, naming `market.instruments[<symbol>].schedule.<key>`. That covers an evening open without `opens-previous-day`, and a previous-day session of 24 hours or more.
+- **`SecurityTradingStatus (326)` corrected (T-0291).** A closed instrument now reports 18 (Not available for trading), not 2 (Trading halt). A pre-open instrument reports 21 (Pre-open), not 20 (Unknown or invalid). This applies on order entry and FIX market data. A client that read 2 as "closed" must read 18; halted and suspended are still 2. These are the values Feature 016 always specified.
+
 ### Settings
 
 The release generates this part from the settings catalog; as of now:
@@ -90,6 +100,9 @@ The release generates this part from the settings catalog; as of now:
 - **Changed** `market.rfq.quote-type.default-value`: default `INDICATIVE` → `TRADEABLE`.
 - **Changed** `market.sessions.auth-failure-window-seconds`: default `0` → `60`.
 - **Changed** `market.sessions.auth-lockout-seconds`: default `0` → `300`.
+- **Added** `market.trading-schedule.auctions`: default `ALL`.
+- **Added** `market.trading-schedule.break-state`: default `PRE_OPEN`.
+- **Added** `market.trading-schedule.opens-previous-day`: default `false`.
 - **Changed** `market.trading-schedule.timezone`: default `UTC` → `America/New_York`.
 
 ## 0.1.23 — 2026-10-24

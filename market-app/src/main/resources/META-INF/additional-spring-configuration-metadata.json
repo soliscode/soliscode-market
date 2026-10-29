@@ -748,7 +748,7 @@
     },
     {
       "name": "market.instruments",
-      "description": "instrument definitions; null when the list is absent. Each instrument sets its prices as decimal strings (T-0290, ADR 046; prices are held to 9 decimals): tick (required, e.g. \"0.01\" or \"0.00390625\"), lowest-price and highest-price (absent: no limit). The raw 0.0001-unit keys tick-size, min-price and max-price are retired, and start-up refuses them with the decimal to set instead. Each instrument may set price-basis (PER_UNIT: notional = quantity x price x multiplier; PERCENT_OF_PAR: the price is a percent of face value and the quantity is face value, so the notional is divided by 100) and contract-multiplier (1 or more; start-up fails otherwise) for the notional limits (T-0289). Absent, the instrument's group's apply, else PER_UNIT and 1. Both can be changed at runtime through PATCH /admin/instruments/{id} (priceBasis, contractMultiplier). Each instrument may set reference (Feature 041, T-0294): security-type (FIX 167, e.g. TNOTE), security-id and security-id-source (CUSIP, SEDOL, ISIN, RIC, EXCHANGE_SYMBOL; a CUSIP's or ISIN's check digit is checked, and an id identifies one instrument), coupon-rate (a percent, as a decimal string), maturity-date and issue-date (YYYY-MM-DD), and currency (ISO 4217). Clients can then name the instrument by SecurityID (48) and SecurityIDSource (22), and SecurityList and SecurityDefinition report it."
+      "description": "instrument definitions; null when the list is absent. Each instrument sets its prices as decimal strings (T-0290, ADR 046; prices are held to 9 decimals): tick (required, e.g. \"0.01\" or \"0.00390625\"), lowest-price and highest-price (absent: no limit). The raw 0.0001-unit keys tick-size, min-price and max-price are retired, and start-up refuses them with the decimal to set instead. Each instrument may set price-basis (PER_UNIT: notional = quantity x price x multiplier; PERCENT_OF_PAR: the price is a percent of face value and the quantity is face value, so the notional is divided by 100) and contract-multiplier (1 or more; start-up fails otherwise) for the notional limits (T-0289). Absent, the instrument's group's apply, else PER_UNIT and 1. Both can be changed at runtime through PATCH /admin/instruments/{id} (priceBasis, contractMultiplier). Each instrument may set reference (Feature 041, T-0294): security-type (FIX 167, e.g. TNOTE), security-id and security-id-source (CUSIP, SEDOL, ISIN, RIC, EXCHANGE_SYMBOL; a CUSIP's or ISIN's check digit is checked, and an id identifies one instrument), coupon-rate (a percent, as a decimal string), maturity-date and issue-date (YYYY-MM-DD), and currency (ISO 4217). Clients can then name the instrument by SecurityID (48) and SecurityIDSource (22), and SecurityList and SecurityDefinition report it. An instrument's schedule may set opens-previous-day (T-0291: the session for trading date D opens on D-1 at open-time, so a schedule can run Sunday evening to Friday afternoon with the trading-days calendar; times at or after open-time fall on D-1, earlier ones on D, and post-close-end-time must be before open-time), auctions (ALL or NONE: no opening, closing or intraday call, continuous from the open to post-close-end-time, which is the only other time needed) and break-state (PRE_OPEN, orders accepted from the end of day until the open, or CLOSED); each defaults to market.trading-schedule's. Start-up refuses a schedule whose times are out of session order."
     },
     {
       "name": "market.lease.etcd.endpoints",
@@ -818,7 +818,11 @@
     {
       "name": "market.matching.peg.default-tick-size",
       "description": "Retired by T-0290 (ADR 046): a peg order uses its instrument's tick (market.instruments[*].tick). Start-up refuses it when set.",
-      "deprecation": {"level": "error", "reason": "Retired by T-0290: the instrument's tick applies.", "replacement": "market.instruments[*].tick"}
+      "deprecation": {
+        "level": "error",
+        "reason": "Retired by T-0290: the instrument's tick applies.",
+        "replacement": "market.instruments[*].tick"
+      }
     },
     {
       "name": "market.matching.peg.enabled",
@@ -826,7 +830,12 @@
     },
     {
       "name": "market.matching.peg.enabled-types",
-      "defaultValue": ["BID_PEG", "ASK_PEG", "MID_PEG", "MARKET_PEG"],
+      "defaultValue": [
+        "BID_PEG",
+        "ASK_PEG",
+        "MID_PEG",
+        "MARKET_PEG"
+      ],
       "description": "enabled peg type names (BID_PEG, ASK_PEG, MID_PEG, MARKET_PEG); all four when left out or empty."
     },
     {
@@ -1113,6 +1122,18 @@
     {
       "name": "market.trading-schedule.mode",
       "defaultValue": "DAILY"
+    },
+    {
+      "name": "market.trading-schedule.opens-previous-day",
+      "defaultValue": false
+    },
+    {
+      "name": "market.trading-schedule.auctions",
+      "defaultValue": "ALL"
+    },
+    {
+      "name": "market.trading-schedule.break-state",
+      "defaultValue": "PRE_OPEN"
     },
     {
       "name": "market.trading-schedule.timezone",

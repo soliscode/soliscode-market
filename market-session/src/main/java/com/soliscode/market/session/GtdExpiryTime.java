@@ -7,12 +7,17 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 
+import org.jspecify.annotations.Nullable;
+
+import com.soliscode.market.api.TradingDates;
+
 /// T-0230 — when a good-till-date order expires, from its `ExpireDate (432)` and
 /// `ExpireTime (126)`.
 ///
 ///   - With an `ExpireTime` (a FIX UTC timestamp, `YYYYMMDD-HH:MM:SS[.sss]`): at that instant.
-///   - With only an `ExpireDate` (`YYYYMMDD`): at the end of that day in the venue's time zone,
-///     that is, at midnight starting the next day.
+///   - With only an `ExpireDate` (`YYYYMMDD`): at the end of that trading day's session where the
+///     instrument's trading dates are known (T-0291), otherwise at the end of that day in the
+///     venue's time zone, that is, at midnight starting the next day.
 ///
 /// Thread safety: stateless.
 final class GtdExpiryTime {
@@ -31,6 +36,37 @@ final class GtdExpiryTime {
     /// @param venueZone the venue's time zone
     /// @return the expiry, or [#INVALID] if neither field gives a readable time
     static long epochMillis(final CharSequence expireDate, final CharSequence expireTime, final ZoneId venueZone) {
+        return epochMillis(expireDate, expireTime, venueZone, null, -1);
+    }
+
+    /// T-0291: as [#epochMillis(CharSequence, CharSequence, ZoneId)], but an order with only an
+    /// `ExpireDate` that is a trading day of the instrument expires at the end of that trading
+    /// day's session: for a session that opens the evening before its date, the session of that
+    /// date, not midnight. A date that is not a trading day expires at the end of the day.
+    ///
+    /// @param expireDate `ExpireDate (432)`, or empty
+    /// @param expireTime `ExpireTime (126)`, or empty
+    /// @param venueZone the venue's time zone
+    /// @param tradingDates the instruments' trading dates, or `null`
+    /// @param instrumentId the order's instrument
+    /// @return the expiry, or [#INVALID] if neither field gives a readable time
+    static long epochMillis(final CharSequence expireDate, final CharSequence expireTime, final ZoneId venueZone,
+            final @Nullable TradingDates tradingDates, final int instrumentId) {
+        if (expireTime.length() == 0 && expireDate.length() == 8 && tradingDates != null) {
+            try {
+                Instant end = tradingDates.sessionEnd(instrumentId, date(expireDate, 0));
+                if (end != null) {
+                    return end.toEpochMilli();
+                }
+            } catch (DateTimeException | NumberFormatException e) {
+                return INVALID;
+            }
+        }
+        return midnightOrTimestamp(expireDate, expireTime, venueZone);
+    }
+
+    private static long midnightOrTimestamp(final CharSequence expireDate, final CharSequence expireTime,
+            final ZoneId venueZone) {
         try {
             if (expireTime.length() > 0) {
                 return utcTimestamp(expireTime);

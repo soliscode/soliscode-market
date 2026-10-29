@@ -211,6 +211,13 @@ What does not hold:
 - A day's boundaries are no longer the same every day: the scheduler arms each day's
   boundaries from that day's schedule, and re-arms when the calendar changes, including a
   change to today's open or close.
+- A session may open on the evening before its trading date (T-0291, Feature 016 Rule PH-16).
+  Each time of a schedule is placed on a date: the open on the day before the trading date
+  when `opens-previous-day` is set, every other time on the trading date. The scheduler, the
+  next open, the end of day, good-till-date expiry and drop copy's trade date all read the same
+  trading date, and the calendar is consulted for trading dates, not for the calendar day a
+  boundary falls on. An instrument without auctions has two boundaries a day, its open and its
+  close, and one whose break state is `CLOSED` is not moved to `PRE_OPEN` by the end of day.
 - One more reference-data entity follows the admin-broadcast path, with its REST endpoints,
   tailer, dual writer and Flyway migration.
 
@@ -224,6 +231,7 @@ What does not hold:
 | #238 | End of day: the idempotent command, the schedule trigger and the operator trigger |
 | #256 | Continuous trading mode: an instrument, or a venue, with no schedule and no scheduled tasks |
 | #254 | End of day: every missed trading day caught up, in order |
+| #291 | Sessions that open the evening before, without auctions, with a configurable break state; the trading date for TradeDate, good-till-date and settlement |
 
 ## Related
 

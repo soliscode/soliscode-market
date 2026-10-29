@@ -609,7 +609,10 @@ public class TradingScheduler {
     }
 
     /// The first occurrence of a boundary later than `after`: on a trading day, at the time
-    /// that day's schedule gives it (which a special open or close may have moved).
+    /// that day's schedule gives it (which a special open or close may have moved). A session that
+    /// opens the previous day (T-0291) has its open on the evening before its trading date; the
+    /// dates are looked at in order from `after`'s, and each one's boundaries are later than the
+    /// day before's, so the first found is the next.
     ///
     /// @return the occurrence, or `null` if no trading day within a year holds it
     private @Nullable Occurrence nextOccurrence(final int instrumentId, final Boundary boundary,
@@ -632,7 +635,9 @@ public class TradingScheduler {
             if (time == null) {
                 continue;
             }
-            Instant at = date.atTime(time).atZone(zoneId).toInstant();
+            // T-0291: on the trading date's calendar date, or the evening before it in a session
+            // that opens the previous day.
+            Instant at = schedule.at(date, time, zoneId);
             if (at.isAfter(after)) {
                 return new Occurrence(at, schedule, time);
             }
@@ -672,7 +677,7 @@ public class TradingScheduler {
             case PRE_CLOSE -> {
                 transition(instrumentId, TradingState.PRE_CLOSE, AuctionSubPhase.NONE, 0L, SCHEDULED_MARKER);
                 long deadlineNanos = deadlineCalculator
-                        .nextClosingUncrossNanos(occurrence.schedule().closingUncrossTime());
+                        .nextClosingUncrossNanos(occurrence.schedule().closingUncross());
                 transition(instrumentId, TradingState.CLOSING_AUCTION,
                         AuctionSubPhase.COLLECTING, deadlineNanos, SCHEDULED_MARKER);
             }
@@ -701,14 +706,18 @@ public class TradingScheduler {
                 List.of(OPEN, OPENING_UNCROSS, PRE_CLOSE, CLOSING_UNCROSS, POST_CLOSE_END);
 
         /// When this boundary falls in `schedule`, or `null` if that day does not hold it (an
-        /// intraday auction outside a special session's hours).
+        /// intraday auction outside a special session's hours, or any call on a day without
+        /// auctions: T-0291).
         @Nullable LocalTime timeIn(final InstrumentsProperties.InstrumentConfig.Schedule schedule,
                 final @Nullable LocalTime intradayAuction) {
+            if (schedule.noAuctions() && this != OPEN && this != POST_CLOSE_END) {
+                return null;
+            }
             return switch (this) {
                 case OPEN -> schedule.openTime();
-                case OPENING_UNCROSS -> schedule.openingUncrossTime();
-                case PRE_CLOSE -> schedule.preCloseTime();
-                case CLOSING_UNCROSS -> schedule.closingUncrossTime();
+                case OPENING_UNCROSS -> schedule.openingUncross();
+                case PRE_CLOSE -> schedule.preClose();
+                case CLOSING_UNCROSS -> schedule.closingUncross();
                 case POST_CLOSE_END -> schedule.postCloseEndTime();
                 case INTRADAY_AUCTION -> intradayAuction != null
                         && schedule.intradayAuctionTimesOrEmpty().contains(intradayAuction) ? intradayAuction : null;
@@ -893,7 +902,7 @@ public class TradingScheduler {
     /// @param instrumentId instrument ID
     public void triggerOpeningAuctionCollecting(final int instrumentId) {
         long deadlineNanos = deadlineCalculator.nextOpeningUncrossNanos(
-                scheduleFor(instrumentId).openingUncrossTime());
+                scheduleFor(instrumentId).openingUncross());
         moveTo(instrumentId, TradingState.OPENING_AUCTION,
                 AuctionSubPhase.COLLECTING, deadlineNanos);
     }
@@ -911,7 +920,7 @@ public class TradingScheduler {
     /// @param instrumentId instrument ID
     public void triggerClosingAuctionCollecting(final int instrumentId) {
         long deadlineNanos = deadlineCalculator.nextClosingUncrossNanos(
-                scheduleFor(instrumentId).closingUncrossTime());
+                scheduleFor(instrumentId).closingUncross());
         moveTo(instrumentId, TradingState.CLOSING_AUCTION,
                 AuctionSubPhase.COLLECTING, deadlineNanos);
     }

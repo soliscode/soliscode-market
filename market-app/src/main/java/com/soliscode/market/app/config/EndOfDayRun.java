@@ -23,6 +23,7 @@ import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.api.TradingState;
 import com.soliscode.market.api.Transport;
 import com.soliscode.market.api.VenueClock;
+import com.soliscode.market.app.config.InstrumentsProperties.InstrumentConfig.BreakState;
 import com.soliscode.market.session.DailyVolumeStore;
 import com.soliscode.market.transport.inprocess.MutableMatchingCommand;
 
@@ -37,7 +38,7 @@ import com.soliscode.market.transport.inprocess.MutableMatchingCommand;
 ///   2. runs the settlement cut for `D` up to that marker, where settlement is configured,
 ///   3. resets the daily volume counters,
 ///   4. moves each instrument that is outside its trading hours to `PRE_OPEN`, for its next
-///      trading day,
+///      trading day, unless its schedule's break state is `CLOSED` (T-0291),
 ///   5. records `D` in the [EndOfDayLedger].
 ///
 /// A run for a date the ledger already holds does nothing and says so. That is what makes the
@@ -226,7 +227,9 @@ public final class EndOfDayRun {
             // An instrument still in its session (an operator ran end of day early, or a day
             // that was missed is caught up mid-session) keeps trading; the schedule moves it.
             // T-0250: marked as the schedule's move, so that a halted instrument stays halted.
-            if (sessions.stateAt(instrumentId, now).state() == TradingState.CLOSED) {
+            // T-0291: an instrument whose break is CLOSED stays closed until its open.
+            if (sessions.stateAt(instrumentId, now).state() == TradingState.CLOSED
+                    && sessions.breakState(instrumentId) == BreakState.PRE_OPEN) {
                 MutableMatchingCommand preOpen = new MutableMatchingCommand()
                         .commandType(CommandType.STATE_TRANSITION.wireValue())
                         .instrumentId(instrumentId)
@@ -269,7 +272,7 @@ public final class EndOfDayRun {
         }
         // A later session has opened since that day ended: this close belongs to the session
         // now running (its closing uncross, before its post-close end), not to that day.
-        if (sessions.nextOpenMillis(instrumentId, sessions.sessionEnd(instrumentId, ended)) <= now.toEpochMilli()) {
+        if (sessions.nextOpenMillis(instrumentId, sessions.sessionEndOf(instrumentId, ended)) <= now.toEpochMilli()) {
             return;
         }
         boolean first;

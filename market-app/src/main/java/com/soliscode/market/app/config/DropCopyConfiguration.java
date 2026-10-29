@@ -1,5 +1,6 @@
 package com.soliscode.market.app.config;
 
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -44,11 +45,16 @@ public class DropCopyConfiguration {
     ///
     /// @param tradeReportIdGenerator generator for unique trade report IDs
     /// @param instrumentService      Feature 041: the instruments' reference data
+    /// @param tradingSessions        T-0291: the instruments' trading dates, for `TradeDate (75)`
     /// @return the trade capture report builder
     @Bean
     public ArtioTradeCaptureReportBuilder artioTradeCaptureReportBuilder(
-            final TradeReportIdGenerator tradeReportIdGenerator, final InstrumentService instrumentService) {
-        return new ArtioTradeCaptureReportBuilder(tradeReportIdGenerator, instrumentService);
+            final TradeReportIdGenerator tradeReportIdGenerator, final InstrumentService instrumentService,
+            final ObjectProvider<TradingSessions> tradingSessions) {
+        ArtioTradeCaptureReportBuilder builder = new ArtioTradeCaptureReportBuilder(tradeReportIdGenerator,
+                instrumentService);
+        builder.setTradingDates(tradingSessions.getIfAvailable());
+        return builder;
     }
 
     /// Creates the drop copy event dispatcher.

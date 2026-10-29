@@ -148,8 +148,9 @@ class ArtioSecurityStatusBroadcasterTest {
 
     @Test
     void mapping_coversFullFix326Vocabulary() {
-        assertThat(ArtioSecurityStatusBroadcaster.tradingStateTo326(TradingState.CLOSED)).isEqualTo(2);
-        assertThat(ArtioSecurityStatusBroadcaster.tradingStateTo326(TradingState.PRE_OPEN)).isEqualTo(20);
+        // T-0291: not available for trading, and pre-open.
+        assertThat(ArtioSecurityStatusBroadcaster.tradingStateTo326(TradingState.CLOSED)).isEqualTo(18);
+        assertThat(ArtioSecurityStatusBroadcaster.tradingStateTo326(TradingState.PRE_OPEN)).isEqualTo(21);
         assertThat(ArtioSecurityStatusBroadcaster.tradingStateTo326(TradingState.OPENING_AUCTION)).isEqualTo(21);
         assertThat(ArtioSecurityStatusBroadcaster.tradingStateTo326(TradingState.CONTINUOUS)).isEqualTo(17);
         assertThat(ArtioSecurityStatusBroadcaster.tradingStateTo326(TradingState.INTRADAY_AUCTION)).isEqualTo(21);

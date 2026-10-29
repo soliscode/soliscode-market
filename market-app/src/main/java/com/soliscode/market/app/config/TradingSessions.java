@@ -12,6 +12,7 @@ import org.jspecify.annotations.Nullable;
 
 import com.soliscode.market.api.AuctionSubPhase;
 import com.soliscode.market.api.TradingCalendar;
+import com.soliscode.market.api.TradingDates;
 import com.soliscode.market.api.TradingState;
 import com.soliscode.market.app.config.InstrumentsProperties.InstrumentConfig.Schedule;
 
@@ -26,7 +27,7 @@ import com.soliscode.market.app.config.InstrumentsProperties.InstrumentConfig.Sc
 /// different processes; each builds one of these from the same configuration.
 ///
 /// Thread safety: safe for concurrent use; it holds no state of its own.
-public final class TradingSessions {
+public final class TradingSessions implements TradingDates {
 
     /// How many days ahead the next open is looked for.
     private static final int DAYS_AHEAD = 366;
@@ -81,10 +82,14 @@ public final class TradingSessions {
 
     /// The state the schedule gives the instrument at `at`.
     ///
-    ///   - `CLOSED` on a day that does not trade, before the day's open, and from the day's
-    ///     closing uncross on.
-    ///   - `CONTINUOUS` from the open until the pre-close.
+    ///   - `CLOSED` outside every trading day's session: on a day that does not trade, before a
+    ///     session's open, and from its closing uncross on.
+    ///   - `CONTINUOUS` from the open until the pre-close; on a day without auctions (T-0291),
+    ///     until the post-close end.
     ///   - `CLOSING_AUCTION` (collecting) from the pre-close until the closing uncross.
+    ///
+    /// The session of trading date D runs from its open, on D−1 in a session that opens the
+    /// previous day (T-0291), to its post-close end on D.
     ///
     /// An opening or intraday auction is not a state the schedule "gives": a call that was not
     /// opened at its time is not opened late. An instrument that trades continuously is
@@ -97,32 +102,31 @@ public final class TradingSessions {
         if (continuous.test(instrumentId)) {
             return ScheduledState.CONTINUOUS;
         }
-        LocalDate date = at.atZone(zone).toLocalDate();
-        if (!calendar.get().isTradingDay(date)) {
+        LocalDate local = at.atZone(zone).toLocalDate();
+        for (LocalDate date = local; !date.isAfter(local.plusDays(1)); date = date.plusDays(1)) {
+            Schedule day = tradingDaySchedule(instrumentId, date);
+            if (day == null) {
+                continue;
+            }
+            Instant open = day.at(date, day.openTime(), zone);
+            Instant end = day.at(date, day.postCloseEndTime(), zone);
+            if (at.isBefore(open) || !at.isBefore(end)) {
+                continue;
+            }
+            if (day.noAuctions() || at.isBefore(day.at(date, day.preClose(), zone))) {
+                return ScheduledState.CONTINUOUS;
+            }
+            if (at.isBefore(day.at(date, day.closingUncross(), zone))) {
+                return new ScheduledState(TradingState.CLOSING_AUCTION, AuctionSubPhase.COLLECTING,
+                        day.closingUncross());
+            }
             return ScheduledState.CLOSED;
-        }
-        Schedule day;
-        try {
-            day = scheduleOn(instrumentId, date);
-        } catch (IllegalArgumentException e) {
-            return ScheduledState.CLOSED;
-        }
-        LocalTime time = at.atZone(zone).toLocalTime();
-        if (time.isBefore(day.openTime())) {
-            return ScheduledState.CLOSED;
-        }
-        if (time.isBefore(day.preCloseTime())) {
-            return ScheduledState.CONTINUOUS;
-        }
-        if (time.isBefore(day.closingUncrossTime())) {
-            return new ScheduledState(TradingState.CLOSING_AUCTION, AuctionSubPhase.COLLECTING,
-                    day.closingUncrossTime());
         }
         return ScheduledState.CLOSED;
     }
 
-    /// The next time the instrument opens for continuous trading, later than `after`: on a
-    /// trading day, at that day's open.
+    /// The next time the instrument opens for continuous trading, later than `after`: a trading
+    /// day's open, on the evening before it in a session that opens the previous day (T-0291).
     ///
     /// @param instrumentId the instrument
     /// @param after the moment to look from
@@ -132,19 +136,13 @@ public final class TradingSessions {
         if (continuous.test(instrumentId)) {
             return Long.MAX_VALUE;
         }
-        TradingCalendar days = calendar.get();
         LocalDate date = after.atZone(zone).toLocalDate();
         for (int i = 0; i <= DAYS_AHEAD; i++, date = date.plusDays(1)) {
-            if (!days.isTradingDay(date)) {
+            Schedule day = tradingDaySchedule(instrumentId, date);
+            if (day == null) {
                 continue;
             }
-            LocalTime open;
-            try {
-                open = scheduleOn(instrumentId, date).openTime();
-            } catch (IllegalArgumentException e) {
-                continue;
-            }
-            Instant at = date.atTime(open).atZone(zone).toInstant();
+            Instant at = day.at(date, day.openTime(), zone);
             if (at.isAfter(after)) {
                 return at.toEpochMilli();
             }
@@ -163,19 +161,10 @@ public final class TradingSessions {
         if (continuous.test(instrumentId)) {
             return null;
         }
-        TradingCalendar days = calendar.get();
         LocalDate date = at.atZone(zone).toLocalDate();
         for (int i = 0; i <= DAYS_AHEAD; i++, date = date.minusDays(1)) {
-            if (!days.isTradingDay(date)) {
-                continue;
-            }
-            LocalTime end;
-            try {
-                end = scheduleOn(instrumentId, date).postCloseEndTime();
-            } catch (IllegalArgumentException e) {
-                continue;
-            }
-            if (!date.atTime(end).atZone(zone).toInstant().isAfter(at)) {
+            Schedule day = tradingDaySchedule(instrumentId, date);
+            if (day != null && !day.at(date, day.postCloseEndTime(), zone).isAfter(at)) {
                 return date;
             }
         }
@@ -188,8 +177,60 @@ public final class TradingSessions {
     /// @param date a trading day
     /// @return the instant
     /// @throws IllegalArgumentException if the date's special session leaves the instrument no valid day
-    public Instant sessionEnd(final int instrumentId, final LocalDate date) {
-        return date.atTime(scheduleOn(instrumentId, date).postCloseEndTime()).atZone(zone).toInstant();
+    public Instant sessionEndOf(final int instrumentId, final LocalDate date) {
+        Schedule day = scheduleOn(instrumentId, date);
+        return day.at(date, day.postCloseEndTime(), zone);
+    }
+
+    @Override
+    public @Nullable Instant sessionEnd(final int instrumentId, final LocalDate date) {
+        if (continuous.test(instrumentId)) {
+            return null;
+        }
+        Schedule day = tradingDaySchedule(instrumentId, date);
+        return day == null ? null : day.at(date, day.postCloseEndTime(), zone);
+    }
+
+    /// T-0291: the trading date of `at`, the earliest trading day whose session has not ended by
+    /// then; an instrument that trades continuously, the calendar date in the venue's zone.
+    ///
+    /// @param instrumentId the instrument
+    /// @param at the moment
+    /// @return the trading date
+    @Override
+    public LocalDate tradingDateAt(final int instrumentId, final Instant at) {
+        LocalDate local = at.atZone(zone).toLocalDate();
+        if (continuous.test(instrumentId)) {
+            return local;
+        }
+        LocalDate date = local;
+        for (int i = 0; i <= DAYS_AHEAD; i++, date = date.plusDays(1)) {
+            Schedule day = tradingDaySchedule(instrumentId, date);
+            if (day != null && day.at(date, day.postCloseEndTime(), zone).isAfter(at)) {
+                return date;
+            }
+        }
+        return local;
+    }
+
+    /// T-0291: the state the instrument is in from its end of day until its next open.
+    ///
+    /// @param instrumentId the instrument
+    /// @return the break state
+    public InstrumentsProperties.InstrumentConfig.BreakState breakState(final int instrumentId) {
+        return usualSchedules.apply(instrumentId).breakStateOrDefault();
+    }
+
+    /// The instrument's schedule on `date` if it is a trading day with a valid schedule.
+    private @Nullable Schedule tradingDaySchedule(final int instrumentId, final LocalDate date) {
+        if (!calendar.get().isTradingDay(date)) {
+            return null;
+        }
+        try {
+            return scheduleOn(instrumentId, date);
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
     }
 
     /// Whether `date` is a trading day of the venue's calendar (T-0254).

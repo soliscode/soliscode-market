@@ -187,6 +187,7 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
         validateContractMultipliers(errors);
         validateInstrumentPrices(errors);
         validateInstrumentReferences(errors);
+        validateSchedules(errors);
         validateSessionUniqueness(errors);
         validateMarketDataDepth(errors);
         validateIncrementalConfig(errors);
@@ -447,6 +448,22 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
             if (lowest > 0 && highest > 0 && lowest > highest) {
                 errors.add(at + ".lowest-price " + inst.lowestPrice() + " is above highest-price "
                         + inst.highestPrice());
+            }
+        }
+    }
+
+    /// T-0291: each instrument's schedule has its times in session order and a session shorter than
+    /// 24 hours, counting a session that opens the previous day from its evening open.
+    private void validateSchedules(final List<String> errors) {
+        if (instrumentsProps.instruments() == null) {
+            return;
+        }
+        for (var inst : instrumentsProps.instruments()) {
+            if (inst.schedule() == null) {
+                continue;
+            }
+            for (String problem : inst.schedule().problems()) {
+                errors.add("market.instruments[" + inst.symbol() + "].schedule." + problem);
             }
         }
     }

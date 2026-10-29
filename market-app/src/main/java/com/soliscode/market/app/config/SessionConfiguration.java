@@ -425,7 +425,7 @@ public class SessionConfiguration {
         Map<Integer, InstrumentsProperties.InstrumentConfig.Schedule> schedules = new HashMap<>();
         if (instrumentsProps.instruments() != null) {
             for (InstrumentsProperties.InstrumentConfig cfg : instrumentsProps.instruments()) {
-                schedules.put(cfg.id(), cfg.scheduleOrDefault());
+                schedules.put(cfg.id(), cfg.scheduleWith(tradingSchedule));
             }
         }
         Set<Integer> continuous = ScheduleMode.continuousInstruments(tradingSchedule, instrumentsProps);
@@ -475,6 +475,7 @@ public class SessionConfiguration {
     /// @param sessionStore session-store properties (ExecInst policy)
     /// @param defaultOeFixPlugin the order-entry dialect plugin that decodes inbound orders (F-040)
     /// @param tradingSchedule supplies the venue time zone an `ExpireDate` ends in (T-0230)
+    /// @param tradingSessions T-0291: the instruments' trading dates, for GTD expiry
     /// @return the Artio FIX translator
     @Bean
     public ArtioFixTranslator artioFixTranslator(
@@ -487,7 +488,8 @@ public class SessionConfiguration {
             final RejectCodeMapper rejectCodeMapper,
             final SessionStoreProperties sessionStore,
             final OeFixFormatPlugin defaultOeFixPlugin,
-            final TradingScheduleProperties tradingSchedule) {
+            final TradingScheduleProperties tradingSchedule,
+            final TradingSessions tradingSessions) {
 
         ArtioFixTranslator.MatchingCommandFactory commandFactory =
                 new ArtioFixTranslator.MatchingCommandFactory() {
@@ -576,6 +578,8 @@ public class SessionConfiguration {
                 policy, rejectCodeMapper, defaultOeFixPlugin);
         // T-0230: an ExpireDate ends at the end of that day in the venue's time zone.
         translator.setVenueZone(tradingSchedule.zoneId());
+        // T-0291: a GTD order given only its ExpireDate expires at that trading day's session end.
+        translator.setTradingDates(tradingSessions);
         return translator;
     }
 

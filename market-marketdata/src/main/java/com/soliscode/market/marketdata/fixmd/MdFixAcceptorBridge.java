@@ -752,8 +752,9 @@ public final class MdFixAcceptorBridge implements MatchingEventListener {
     /// from `char` to `int` so the full FIX 326 vocabulary (including
     /// two-digit values 17/18/20/21/22) round-trips through the plugin.
     ///
-    ///   `CLOSED`                    → `2`  (TradingHalt)
-    ///   `PRE_OPEN`, `PRE_CLOSE`     → `20` (PreOpen)
+    ///   `CLOSED`                    → `18` (NotAvailableForTrading; T-0291, was 2)
+    ///   `PRE_OPEN`                  → `21` (PreOpen; T-0291, was 20)
+    ///   `PRE_CLOSE`                 → `20` (UnknownOrInvalid)
     ///   `OPENING_AUCTION`,
     ///   `INTRADAY_AUCTION`          → `21` (PreCross)
     ///   `CONTINUOUS`                → `17` (ReadyToTrade)
@@ -764,8 +765,10 @@ public final class MdFixAcceptorBridge implements MatchingEventListener {
     ///                                       compliance-driven suspension)
     static int tradingStateTo326(final TradingState state) {
         return switch (state) {
-            case CLOSED            -> 2;
-            case PRE_OPEN          -> 20;
+            // T-0291: FIX values for the closed and pre-open states (they were 2 "Trading halt" and
+            // 20 "Unknown or invalid").
+            case CLOSED            -> 18;
+            case PRE_OPEN          -> 21;
             case OPENING_AUCTION   -> 21;
             case CONTINUOUS        -> 17;
             case INTRADAY_AUCTION  -> 21;

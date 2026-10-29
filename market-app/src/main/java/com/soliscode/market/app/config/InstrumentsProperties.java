@@ -2,9 +2,12 @@ package com.soliscode.market.app.config;
 
 import java.math.BigDecimal;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
+import java.time.ZoneId;
 import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
 import java.util.List;
 
 import org.jspecify.annotations.Nullable;
@@ -458,6 +461,15 @@ public record InstrumentsProperties(
             return schedule != null ? schedule : Schedule.equityDefaults();
         }
 
+        /// T-0291: the instrument's schedule with the venue's defaults for the session keys it
+        /// leaves out (`opens-previous-day`, `auctions`, `break-state`).
+        ///
+        /// @param venue the venue's `market.trading-schedule`
+        /// @return the resolved schedule
+        public Schedule scheduleWith(final TradingScheduleProperties venue) {
+            return scheduleOrDefault().withVenueDefaults(venue);
+        }
+
         /// Per-instrument trading schedule (Feature 035 / TD-24).
         /// All times are in the venue zone supplied by
         /// `market.trading-schedule.timezone`. The `intradayAuctionTimes`
@@ -467,24 +479,182 @@ public record InstrumentsProperties(
         /// @param openingUncrossTime     opening-auction uncross moment
         /// @param preCloseTime           pre-close phase start
         /// @param closingUncrossTime     closing-auction uncross moment
-        /// @param postCloseEndTime       post-close phase end (CLOSED)
+        /// @param postCloseEndTime       post-close phase end (CLOSED); the end of the trading day
         /// @param intradayAuctionTimes   ordered list of intraday auction times
+        /// @param opensPreviousDay       T-0291: the session for trading date D opens on D−1 at
+        ///                               `openTime` (every time at or after the open falls on D−1,
+        ///                               every earlier one on D); `null` = the venue's default
+        /// @param auctions               T-0291: `ALL` (the default) or `NONE`, a day with no
+        ///                               opening, closing or intraday call: continuous from the
+        ///                               open to the post-close end; `null` = the venue's default
+        /// @param breakState             T-0291: the state from the end of day until the next open,
+        ///                               `PRE_OPEN` (the default: orders accepted) or `CLOSED`;
+        ///                               `null` = the venue's default
         public record Schedule(
                 LocalTime openTime,
-                LocalTime openingUncrossTime,
-                LocalTime preCloseTime,
-                LocalTime closingUncrossTime,
+                @Nullable LocalTime openingUncrossTime,
+                @Nullable LocalTime preCloseTime,
+                @Nullable LocalTime closingUncrossTime,
                 LocalTime postCloseEndTime,
-                @Nullable List<LocalTime> intradayAuctionTimes
+                @Nullable List<LocalTime> intradayAuctionTimes,
+                @Nullable Boolean opensPreviousDay,
+                @Nullable Auctions auctions,
+                @Nullable BreakState breakState
         ) {
             /// Canonical constructor — `@ConstructorBinding` is required
             /// because the record exposes a convenience constructor; per
-            /// the project's nested-record fragility note.
+            /// the project's nested-record fragility note. T-0291: a day without auctions needs
+            /// only its open and post-close end; its other times are the post-close end.
             @ConstructorBinding
             public Schedule {
                 if (intradayAuctionTimes == null) {
                     intradayAuctionTimes = List.of();
                 }
+                if (auctions == Auctions.NONE) {
+                    intradayAuctionTimes = List.of();
+                    openingUncrossTime = openingUncrossTime != null ? openingUncrossTime : openTime;
+                    preCloseTime = preCloseTime != null ? preCloseTime : postCloseEndTime;
+                    closingUncrossTime = closingUncrossTime != null ? closingUncrossTime : postCloseEndTime;
+                }
+            }
+
+            /// A schedule before T-0291: the session opens on its trading date, with auctions.
+            ///
+            /// @param openTimeArg             opening continuous-trading start
+            /// @param openingUncrossTimeArg   opening-auction uncross moment
+            /// @param preCloseTimeArg         pre-close phase start
+            /// @param closingUncrossTimeArg   closing-auction uncross moment
+            /// @param postCloseEndTimeArg     post-close phase end
+            /// @param intradayAuctionTimesArg intraday auction times, or `null`
+            public Schedule(final LocalTime openTimeArg, final LocalTime openingUncrossTimeArg,
+                    final LocalTime preCloseTimeArg, final LocalTime closingUncrossTimeArg,
+                    final LocalTime postCloseEndTimeArg, final @Nullable List<LocalTime> intradayAuctionTimesArg) {
+                this(openTimeArg, openingUncrossTimeArg, preCloseTimeArg, closingUncrossTimeArg, postCloseEndTimeArg,
+                        intradayAuctionTimesArg, null, null, null);
+            }
+
+            /// This schedule with the venue's defaults for the T-0291 keys it leaves out.
+            ///
+            /// @param venue the venue's `market.trading-schedule`
+            /// @return the resolved schedule
+            public Schedule withVenueDefaults(final TradingScheduleProperties venue) {
+                return new Schedule(openTime, openingUncrossTime, preCloseTime, closingUncrossTime, postCloseEndTime,
+                        intradayAuctionTimes,
+                        opensPreviousDay != null ? opensPreviousDay : venue.opensPreviousDayOrDefault(),
+                        auctions != null ? auctions : venue.auctionsOrDefault(),
+                        breakState != null ? breakState : venue.breakStateOrDefault());
+            }
+
+            /// Whether the session for a trading date opens the evening before it.
+            ///
+            /// @return `true` if it does
+            public boolean previousDay() {
+                return Boolean.TRUE.equals(opensPreviousDay);
+            }
+
+            /// Whether the day has no auction calls.
+            ///
+            /// @return `true` for `auctions: NONE`
+            public boolean noAuctions() {
+                return auctions == Auctions.NONE;
+            }
+
+            /// The state from the end of day until the next open.
+            ///
+            /// @return the break state; `PRE_OPEN` when not set
+            public BreakState breakStateOrDefault() {
+                return breakState != null ? breakState : BreakState.PRE_OPEN;
+            }
+
+            /// The calendar date a time of this schedule falls on in the session of trading date
+            /// `tradingDate`: the day before for a time at or after the open in a session that
+            /// opens the previous day, otherwise the trading date itself.
+            ///
+            /// @param tradingDate the session's trading date
+            /// @param time a time of this schedule
+            /// @return the calendar date
+            public LocalDate dateOf(final LocalDate tradingDate, final LocalTime time) {
+                return previousDay() && !time.isBefore(openTime) ? tradingDate.minusDays(1) : tradingDate;
+            }
+
+            /// The instant a time of this schedule falls at in the session of trading date
+            /// `tradingDate` ([#dateOf]).
+            ///
+            /// @param tradingDate the session's trading date
+            /// @param time a time of this schedule
+            /// @param zone the venue's time zone
+            /// @return the instant
+            public Instant at(final LocalDate tradingDate, final LocalTime time, final ZoneId zone) {
+                return dateOf(tradingDate, time).atTime(time).atZone(zone).toInstant();
+            }
+
+            /// The opening uncross; the open on a day without auctions.
+            ///
+            /// @return the time
+            public LocalTime openingUncross() {
+                return openingUncrossTime != null ? openingUncrossTime : openTime;
+            }
+
+            /// The pre-close; the post-close end on a day without auctions.
+            ///
+            /// @return the time
+            public LocalTime preClose() {
+                return preCloseTime != null ? preCloseTime : postCloseEndTime;
+            }
+
+            /// The closing uncross; the post-close end on a day without auctions.
+            ///
+            /// @return the time
+            public LocalTime closingUncross() {
+                return closingUncrossTime != null ? closingUncrossTime : postCloseEndTime;
+            }
+
+            /// What is wrong with this schedule (T-0291): its times out of session order (open,
+            /// opening uncross, pre-close, closing uncross, post-close end, counted from the open),
+            /// or a session of 24 hours or more. A same-day schedule may put its opening uncross
+            /// before the open (a pre-open call); its other times must be in order.
+            ///
+            /// @return the problems; empty when the schedule is valid
+            public List<String> problems() {
+                List<String> problems = new ArrayList<>();
+                long open = sessionNanos(openTime);
+                long preClose = sessionNanos(preClose());
+                long closingUncross = sessionNanos(closingUncross());
+                long end = sessionNanos(postCloseEndTime);
+                if (previousDay()) {
+                    if (!postCloseEndTime.isBefore(openTime)) {
+                        problems.add("post-close-end-time " + postCloseEndTime + " must be before open-time "
+                                + openTime + " in a session that opens the previous day (the session is 24 hours"
+                                + " or more otherwise)");
+                        return problems;
+                    }
+                    if (sessionNanos(openingUncross()) < open) {
+                        problems.add("opening-uncross-time " + openingUncross() + " is before the open");
+                    }
+                } else if (!openTime.isBefore(postCloseEndTime)) {
+                    problems.add("open-time " + openTime + " must be before post-close-end-time " + postCloseEndTime
+                            + " (set opens-previous-day for a session that opens the evening before)");
+                    return problems;
+                }
+                if (!noAuctions()) {
+                    if (preClose < open) {
+                        problems.add("pre-close-time " + preClose() + " is before the open");
+                    }
+                    if (closingUncross < preClose) {
+                        problems.add("closing-uncross-time " + closingUncross() + " is before the pre-close");
+                    }
+                    if (end < closingUncross) {
+                        problems.add("post-close-end-time " + postCloseEndTime + " is before the closing uncross");
+                    }
+                }
+                return problems;
+            }
+
+            /// Nanoseconds from the open to `time` within the session: a previous-day session's
+            /// times before the open are on the next calendar day.
+            private long sessionNanos(final LocalTime time) {
+                long nanos = time.toNanoOfDay();
+                return previousDay() && time.isBefore(openTime) ? nanos + Duration.ofDays(1).toNanos() : nanos;
             }
 
             /// Returns equity-style US-ET defaults: 09:30 open,
@@ -509,6 +679,22 @@ public record InstrumentsProperties(
             public List<LocalTime> intradayAuctionTimesOrEmpty() {
                 return intradayAuctionTimes != null ? intradayAuctionTimes : List.of();
             }
+        }
+
+        /// T-0291: whether a trading day has auction calls.
+        public enum Auctions {
+            /// Opening, closing and intraday calls as the schedule gives them (the default).
+            ALL,
+            /// No calls: continuous from the open to the post-close end.
+            NONE
+        }
+
+        /// T-0291: the state from the end of day until the next open.
+        public enum BreakState {
+            /// Orders are accepted and rest until the open (the default).
+            PRE_OPEN,
+            /// Orders are refused until the open.
+            CLOSED
         }
 
         /// Per-instrument price band settings.

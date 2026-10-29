@@ -317,6 +317,12 @@ scopes:
     applies: "Every topology and process role of the main venue process."
   - prefix: market.trading-schedule.mode
     applies: "Every topology's session-active and admin-active roles."
+  - prefix: market.trading-schedule.opens-previous-day
+    applies: "Every topology's session-active and admin-active roles, as the default of each instrument's schedule."
+  - prefix: market.trading-schedule.auctions
+    applies: "Every topology's session-active and admin-active roles, as the default of each instrument's schedule."
+  - prefix: market.trading-schedule.break-state
+    applies: "Every topology's session-active and admin-active roles, as the default of each instrument's schedule."
   - prefix: market.trading-scheduler
     applies: "Every topology's admin-active role."
   - prefix: market.transport

@@ -21,6 +21,7 @@ import com.soliscode.market.api.PegType;
 import com.soliscode.market.api.RejectCause;
 import com.soliscode.market.api.RfqCommand;
 import com.soliscode.market.api.SecurityIdSource;
+import com.soliscode.market.api.TradingDates;
 import com.soliscode.market.api.VenueClock;
 import com.soliscode.market.api.VenueClockAware;
 import com.soliscode.market.api.features.AuxChannelFeature;
@@ -177,6 +178,8 @@ public final class ArtioFixTranslator implements VenueClockAware {
 
     /// T-0230: the venue's time zone, in which an `ExpireDate` ends; see [#setVenueZone].
     private volatile ZoneId venueZone = ZoneOffset.UTC;
+    /// T-0291: the instruments' trading dates, for a GTD order given only its ExpireDate.
+    private volatile @Nullable TradingDates tradingDates;
 
     /// Creates a translator wired to the given session-layer services.
     /// Full constructor mirroring the QFJ {@code FIXTranslator}'s; see that class for
@@ -290,6 +293,14 @@ public final class ArtioFixTranslator implements VenueClockAware {
     /// @param venueZoneArg the venue's time zone
     public void setVenueZone(final ZoneId venueZoneArg) {
         this.venueZone = venueZoneArg;
+    }
+
+    /// T-0291: sets the instruments' trading dates, so that a good-till-date order given only an
+    /// `ExpireDate` expires at the end of that trading day's session.
+    ///
+    /// @param tradingDatesArg the trading dates, or `null` for the end of the calendar day
+    public void setTradingDates(final @Nullable TradingDates tradingDatesArg) {
+        this.tradingDates = tradingDatesArg;
     }
 
     private static MarketFeatureSet permissiveFeatureSet() {
@@ -460,8 +471,8 @@ public final class ArtioFixTranslator implements VenueClockAware {
                 // T-0230: the expiry is what the order says (it used to be a day from now whatever
                 // the date). An order that says nothing readable gets a past expiry and is
                 // rejected by the pre-trade check (F-004 Rule T-4).
-                gtdExpireAt = GtdExpiryTime.epochMillis(
-                        a.hasExpireDate() ? a.expireDate() : "", a.hasExpireTime() ? a.expireTime() : "", venueZone);
+                gtdExpireAt = GtdExpiryTime.epochMillis(a.hasExpireDate() ? a.expireDate() : "",
+                        a.hasExpireTime() ? a.expireTime() : "", venueZone, tradingDates, instrumentId);
                 expireDate = a.hasExpireDate() ? a.expireDate().toString() : null;
             }
 
@@ -847,7 +858,7 @@ public final class ArtioFixTranslator implements VenueClockAware {
             long replacementExpireAt = fixTif != FIX_TIF_GTD ? 0L
                     : a.hasExpireDate() || a.hasExpireTime()
                             ? GtdExpiryTime.epochMillis(a.hasExpireDate() ? a.expireDate() : "",
-                                    a.hasExpireTime() ? a.expireTime() : "", venueZone)
+                                    a.hasExpireTime() ? a.expireTime() : "", venueZone, tradingDates, instrumentId)
                             : origCtx.gtdExpireAt();
             OrderContext replacementCtx = new OrderContext(
                     orderId, clOrdId, instrumentId, sessionId,

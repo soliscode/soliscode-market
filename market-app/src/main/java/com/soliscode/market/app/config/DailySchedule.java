@@ -52,32 +52,35 @@ final class DailySchedule {
             return usual;
         }
         LocalTime open = usual.openTime();
-        LocalTime openingUncross = usual.openingUncrossTime();
+        LocalTime openingUncross = usual.openingUncross();
         if (specialOpen != null) {
             Duration moved = Duration.between(usual.openTime(), specialOpen);
             open = specialOpen;
-            openingUncross = shift(usual.openingUncrossTime(), moved, "opening uncross");
+            openingUncross = shift(usual.openingUncross(), moved, "opening uncross");
         }
-        LocalTime preClose = usual.preCloseTime();
-        LocalTime closingUncross = usual.closingUncrossTime();
+        LocalTime preClose = usual.preClose();
+        LocalTime closingUncross = usual.closingUncross();
         LocalTime postCloseEnd = usual.postCloseEndTime();
         if (specialClose != null) {
-            Duration moved = Duration.between(usual.closingUncrossTime(), specialClose);
-            preClose = shift(usual.preCloseTime(), moved, "pre-close");
+            Duration moved = Duration.between(usual.closingUncross(), specialClose);
+            preClose = shift(usual.preClose(), moved, "pre-close");
             closingUncross = specialClose;
             postCloseEnd = shift(usual.postCloseEndTime(), moved, "post-close end");
         }
-        if (!open.isBefore(preClose)) {
+        // T-0291: in a session that opens the previous day, the open is in the evening and the
+        // pre-close the next day, so a pre-close earlier in the day than the open is in order.
+        if (!usual.previousDay() && !open.isBefore(preClose)) {
             throw new IllegalArgumentException("the open (" + open + ") is not earlier than the pre-close ("
                     + preClose + ")");
         }
         List<LocalTime> intraday = new ArrayList<>();
         for (LocalTime auction : usual.intradayAuctionTimesOrEmpty()) {
-            if (!auction.isBefore(open) && auction.isBefore(preClose)) {
+            if (usual.previousDay() || (!auction.isBefore(open) && auction.isBefore(preClose))) {
                 intraday.add(auction);
             }
         }
-        return new Schedule(open, openingUncross, preClose, closingUncross, postCloseEnd, List.copyOf(intraday));
+        return new Schedule(open, openingUncross, preClose, closingUncross, postCloseEnd, List.copyOf(intraday),
+                usual.opensPreviousDay(), usual.auctions(), usual.breakState());
     }
 
     private static LocalTime shift(final LocalTime time, final Duration by, final String what) {

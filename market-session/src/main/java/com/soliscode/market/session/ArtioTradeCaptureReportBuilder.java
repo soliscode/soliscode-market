@@ -4,6 +4,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
 
 import org.jspecify.annotations.Nullable;
 
@@ -11,6 +12,7 @@ import com.soliscode.market.api.Instrument;
 import com.soliscode.market.api.InstrumentService;
 import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.api.PriceScale;
+import com.soliscode.market.api.TradingDates;
 import com.soliscode.market.api.features.ExecInstFlags;
 import com.soliscode.market.session.artiogen.builder.TradeCaptureReportEncoder;
 import com.soliscode.market.session.artiogen.builder.TradeCaptureReportEncoder.SidesGroupEncoder;
@@ -38,6 +40,7 @@ public final class ArtioTradeCaptureReportBuilder {
 
     private final TradeReportIdGenerator tradeReportIdGenerator;
     private final @Nullable InstrumentService instrumentService;
+    private volatile @Nullable TradingDates tradingDates;
     private final FixInstrumentFields instrumentFields = new FixInstrumentFields();
 
     /// Creates a builder backed by the given ID generator.
@@ -88,7 +91,7 @@ public final class ArtioTradeCaptureReportBuilder {
         final long lastPx = aggressorEvent.fillPrice();
         encoder.lastPx(PriceScale.mantissa(lastPx), PriceScale.exponent(lastPx));
         encoder.lastQty(aggressorEvent.fillQuantity(), 0);
-        encoder.tradeDate(toTradeDate(transactTimeMs).getBytes(StandardCharsets.US_ASCII));
+        encoder.tradeDate(tradeDate(aggressorCtx.instrumentId(), transactTimeMs).getBytes(StandardCharsets.US_ASCII));
         encoder.transactTime(toUtcTimestamp(transactTimeMs).getBytes(StandardCharsets.US_ASCII));
         encoder.previouslyReported(false);
         // FIX 4.4 requires the Instrument component (tag 55 Symbol) on
@@ -141,6 +144,29 @@ public final class ArtioTradeCaptureReportBuilder {
         }
     }
 
+    /// T-0291: sets where the trading date comes from; without it, a trade is dated by its UTC
+    /// calendar date.
+    ///
+    /// @param tradingDatesArg the instruments' trading dates
+    public void setTradingDates(final @Nullable TradingDates tradingDatesArg) {
+        this.tradingDates = tradingDatesArg;
+    }
+
+    /// `TradeDate (75)`: the trade's trading date (T-0291), which for a session that opens the
+    /// evening before its date is not the calendar date; the UTC date without trading dates.
+    private String tradeDate(final int instrumentId, final long epochMs) {
+        TradingDates dates = tradingDates;
+        if (dates == null || instrumentId < 0) {
+            return toTradeDate(epochMs);
+        }
+        return dates.tradingDateAt(instrumentId, Instant.ofEpochMilli(epochMs))
+                .format(DateTimeFormatter.BASIC_ISO_DATE);
+    }
+
+    private int instrumentIdOf(final String symbol) {
+        return instrumentService == null ? -1 : instrumentService.resolveInstrumentId(symbol);
+    }
+
     private static String toTradeDate(final long epochMs) {
         LocalDateTime ldt = LocalDateTime.ofInstant(Instant.ofEpochMilli(epochMs), ZoneOffset.UTC);
         return String.format("%04d%02d%02d",
@@ -175,7 +201,8 @@ public final class ArtioTradeCaptureReportBuilder {
         final long lastPx = record.lastPrice();
         encoder.lastPx(PriceScale.mantissa(lastPx), PriceScale.exponent(lastPx));
         encoder.lastQty(record.lastQuantity(), 0);
-        encoder.tradeDate(toTradeDate(record.transactTimeMs()).getBytes(StandardCharsets.US_ASCII));
+        encoder.tradeDate(tradeDate(instrumentIdOf(record.symbol()), record.transactTimeMs())
+                .getBytes(StandardCharsets.US_ASCII));
         encoder.transactTime(toUtcTimestamp(record.transactTimeMs()).getBytes(StandardCharsets.US_ASCII));
         encoder.previouslyReported(false);
         encoder.instrument().symbol(record.symbol());

@@ -1,0 +1,42 @@
+# T-0291: topology-a with the U.S. Treasury week, for TreasuryWeekSystemTest. Two notes trade from
+# 18:30 New York time the evening before each trading day to 17:30, without auctions; the break
+# between sessions is PRE_OPEN for UST10Y (orders rest until the open) and CLOSED for UST2Y.
+# Settlement is T+1. A list in a later profile replaces the earlier one: this venue lists only the
+# two notes, so that its end of day waits on their sessions alone (an equity's day would end at
+# 16:30 too, and the test moves the clock past it).
+market:
+  instruments:
+    - id: 3
+      symbol: UST10Y
+      tick: "0.00390625"
+      lowest-price: "50"
+      highest-price: "150"
+      min-qty: 1
+      max-qty: 100000000
+      lot-size: 1
+      shard: 0
+      eod:
+        settlement-lag-days: 1
+      schedule:
+        open-time: "18:30"
+        post-close-end-time: "17:30"
+        opens-previous-day: true
+        auctions: NONE
+        break-state: PRE_OPEN
+    - id: 4
+      symbol: UST2Y
+      tick: "0.00390625"
+      lowest-price: "50"
+      highest-price: "150"
+      min-qty: 1
+      max-qty: 100000000
+      lot-size: 1
+      shard: 0
+      eod:
+        settlement-lag-days: 1
+      schedule:
+        open-time: "18:30"
+        post-close-end-time: "17:30"
+        opens-previous-day: true
+        auctions: NONE
+        break-state: CLOSED

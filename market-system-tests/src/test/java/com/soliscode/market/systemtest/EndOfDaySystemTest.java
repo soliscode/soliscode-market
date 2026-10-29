@@ -12,6 +12,7 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 
 import com.soliscode.market.admin.AdminCommandRouter;
 import com.soliscode.market.admin.SimpleAdminCommand;
@@ -54,14 +55,17 @@ class EndOfDaySystemTest extends TopologyASystemTest {
     @Autowired
     private AdminCommandRouter adminCommandRouter;
 
+    @Value("${market.eod.output-dir}")
+    private String settlementDir;
+
     private Path outputDir;
 
     @BeforeEach
     void cleanOutputDir() throws IOException {
-        outputDir = Paths.get("/tmp/market-eod-test");
+        outputDir = Paths.get(settlementDir);
         Files.createDirectories(outputDir);
         // Only this class's own files, the ones dated 2026-04-09 and 2026-04-10: the directory is
-        // shared with venues in other forks, whose settlement cuts and files must be left alone.
+        // this fork's, shared with the other classes that run in it.
         try (Stream<Path> entries = Files.list(outputDir)) {
             entries.filter(p -> p.getFileName().toString().contains("2026-04-")).forEach(p -> {
                 try {

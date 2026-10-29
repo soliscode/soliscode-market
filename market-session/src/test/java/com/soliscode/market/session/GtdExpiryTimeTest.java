@@ -1,11 +1,14 @@
 package com.soliscode.market.session;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+
+import com.soliscode.market.api.TradingDates;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -26,6 +29,32 @@ class GtdExpiryTimeTest {
         assertThat(at("", "20260105-15:30:00", ZoneOffset.UTC)).isEqualTo(Instant.parse("2026-01-05T15:30:00Z"));
         assertThat(at("20260109", "20260105-15:30:00.250", ZoneId.of("America/New_York")))
                 .isEqualTo(Instant.parse("2026-01-05T15:30:00.250Z"));
+    }
+
+    /// T-0291: with the instrument's trading dates, an ExpireDate expires at the end of that trading
+    /// day's session (a Treasury's ends at 17:30 New York); a date that is not a trading day, and
+    /// an ExpireTime, are as before.
+    @Test
+    void anExpireDate_expiresAtItsTradingDaysSessionEnd_whenTheTradingDatesAreKnown() {
+        ZoneId ny = ZoneId.of("America/New_York");
+        TradingDates dates = new TradingDates() {
+            @Override
+            public LocalDate tradingDateAt(final int instrumentId, final Instant at) {
+                return at.atZone(ny).toLocalDate();
+            }
+
+            @Override
+            public Instant sessionEnd(final int instrumentId, final LocalDate date) {
+                return date.getDayOfWeek().getValue() <= 5 ? date.atTime(17, 30).atZone(ny).toInstant() : null;
+            }
+        };
+        assertThat(Instant.ofEpochMilli(GtdExpiryTime.epochMillis("20260202", "", ny, dates, 3)))
+                .isEqualTo(Instant.parse("2026-02-02T22:30:00Z"));
+        assertThat(Instant.ofEpochMilli(GtdExpiryTime.epochMillis("20260207", "", ny, dates, 3)))
+                .as("a Saturday: the end of the day").isEqualTo(Instant.parse("2026-02-08T05:00:00Z"));
+        assertThat(Instant.ofEpochMilli(GtdExpiryTime.epochMillis("20260202", "20260202-15:00:00", ny, dates, 3)))
+                .isEqualTo(Instant.parse("2026-02-02T15:00:00Z"));
+        assertThat(GtdExpiryTime.epochMillis("2026O202", "", ny, dates, 3)).isEqualTo(GtdExpiryTime.INVALID);
     }
 
     @Test

@@ -171,8 +171,10 @@ public final class ArtioSecurityStatusBroadcaster
     /// @return FIX `SecurityTradingStatus (326)` numeric code
     static int tradingStateTo326(final TradingState state) {
         return switch (state) {
-            case CLOSED            -> 2;
-            case PRE_OPEN          -> 20;
+            // T-0291: FIX values for the closed and pre-open states (they were 2 "Trading halt" and
+            // 20 "Unknown or invalid").
+            case CLOSED            -> 18;
+            case PRE_OPEN          -> 21;
             case OPENING_AUCTION   -> 21;
             case CONTINUOUS        -> 17;
             case INTRADAY_AUCTION  -> 21;

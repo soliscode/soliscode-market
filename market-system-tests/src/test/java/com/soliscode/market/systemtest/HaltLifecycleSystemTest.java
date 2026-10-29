@@ -147,11 +147,12 @@ class HaltLifecycleSystemTest extends TopologyASystemTest {
 
     @Test
     void haltLifecycle_emitsFullFix326Vocabulary() {
-        // Lock in two of the multi-digit 326 codes T-0035's SPI widening unlocked.
-        sessionTradingStateCache.setState(INSTRUMENT_AAPL, TradingState.PRE_OPEN);
-        awaitSecurityStatus("AAPL", 20, TIMEOUT);
+        // Lock in two of the multi-digit 326 codes T-0035's SPI widening unlocked. T-0291: closed is
+        // 18 (Not available for trading) and pre-open 21 (Pre-open); they were 2 and 20.
+        sessionTradingStateCache.setState(INSTRUMENT_AAPL, TradingState.CLOSED);
+        awaitSecurityStatus("AAPL", 18, TIMEOUT);
 
-        sessionTradingStateCache.setState(INSTRUMENT_AAPL, TradingState.OPENING_AUCTION);
+        sessionTradingStateCache.setState(INSTRUMENT_AAPL, TradingState.PRE_OPEN);
         awaitSecurityStatus("AAPL", 21, TIMEOUT);
     }
 
