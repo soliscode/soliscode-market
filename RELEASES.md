@@ -5,13 +5,17 @@ Renumbered on 2026-10-20 (T-0268): these releases were made as `1.0.N` and are n
 Each release is installed in the local Maven repository as `0.1.N` and tagged `v0.1.N`.
 See docs/tech-design/reference/build-and-test.md, "Releases".
 
-## Unreleased
+## 0.1.24 — 2026-10-29
 
-Merged since the last release. The next `/release` uses the caller-visible changes below and
-replaces this section with the release's own.
+Commit `2bfa1997`. Full system suite: Tests run: 618, Failures: 0, Errors: 0, Skipped: 8, Flakes: 2.
+
+Install coordinates: `com.soliscode:<module>:0.1.24`; the venue's executable jar is
+`com.soliscode:market-app:0.1.24:jar:boot`.
 
 ### Caller-visible changes
 
+- **A replaced order's cancel is no longer refused as "Order already terminal" (T-0286).** After a replace that raised OrderQty, the session layer kept the original terms, so once the fills passed the original quantity it refused cancels itself while the order went on trading (the simulator's M-19). A confirmed replace now gives the session layer the new OrderQty, Price and TimeInForce and the engine's leaves. That also corrects the OrderQty, Price and TimeInForce echoed in reports, the OrdStatus on cancel rejects, and resting counts, mass cancel, cancel-on-disconnect and the kill switch for replaced orders.
+- **A burst of aggressive orders from one session is answered in full (T-0273).** Every order of a burst is acknowledged and filled once, or refused with a reason when the inbound queue is full. No report is lost or sent twice. The cause was removed by ADR 045 (0.1.23); this release adds the test that holds it.
 - **A settings block given in part no longer zeroes its other settings (T-0280).** A setting left out takes its default whether or not the other settings of its block are given:
   - `market.admin.transport.timeout-ms` is 5000 (was 0 when another transport setting was given, so health checks timed out at once).
   - `market.rate-limit.otr.window-seconds` is 60 (was 0 when `max-ratio` was set, and every logon failed).
@@ -89,10 +93,14 @@ replaces this section with the release's own.
 
 ### Settings
 
-The release generates this part from the settings catalog; as of now:
-
+- **Added** `market.pre-trade.market-order-notional.no-reference` (enum, default `REJECT`): What a market order counts at against the notional limits when it has no reference price: no collar bound or best opposite price, and no last trade or seeded previous close (T-0289). REJECT refuses it while a notional limit applies, as real venues do until a price exists; MAX_PRICE counts it at the instrument's max-price, the most it can fill at, and refuses it when the instrument has none; ALLOW counts it as 0, so it passes the notional limits.
+- **Added** `market.trading-schedule.auctions` (enum, default `ALL`): T-0291: the default of an instrument schedule's `auctions` (`ALL` when left out)
+- **Added** `market.trading-schedule.break-state` (enum, default `PRE_OPEN`): T-0291: the default of an instrument schedule's `break-state` (`PRE_OPEN` when left out)
+- **Added** `market.trading-schedule.opens-previous-day` (boolean, default `false`): T-0291: the default of an instrument schedule's `opens-previous-day` (false when left out)
+- **Changed** `market.instruments`: default `[{id: 1, symbol: AAPL, tick-size: 1, min-price: 1, max-price: 1000000, min-qty: 1, max-qty: 1000000, lot-size: 1, shard: 0}]` → `[{id: 1, symbol: AAPL, tick: 0.0001, lowest-price: 0.0001, highest-price: 100, min-qty: 1, max-qty: 1000000, lot-size: 1, shard: 0}]`.
 - **Changed** `market.market-data.incremental.max-delta-entries`: default none → `32`.
 - **Changed** `market.market-data.incremental.relay-delta-queue-capacity`: default none → `64`.
+- **Changed** `market.matching.peg.default-tick-size`: default `1` → none.
 - **Changed** `market.matching.peg.enabled-types`: default none → `[BID_PEG, ASK_PEG, MID_PEG, MARKET_PEG]`.
 - **Changed** `market.matching.peg.reprice-cascade-depth-limit`: default none → `8`.
 - **Changed** `market.rate-limit.otr.window-seconds`: default none → `60`.
@@ -100,10 +108,21 @@ The release generates this part from the settings catalog; as of now:
 - **Changed** `market.rfq.quote-type.default-value`: default `INDICATIVE` → `TRADEABLE`.
 - **Changed** `market.sessions.auth-failure-window-seconds`: default `0` → `60`.
 - **Changed** `market.sessions.auth-lockout-seconds`: default `0` → `300`.
-- **Added** `market.trading-schedule.auctions`: default `ALL`.
-- **Added** `market.trading-schedule.break-state`: default `PRE_OPEN`.
-- **Added** `market.trading-schedule.opens-previous-day`: default `false`.
 - **Changed** `market.trading-schedule.timezone`: default `UTC` → `America/New_York`.
+
+### Tasks
+
+- T-0291: the Treasury week: a session that opens the evening before its trading date, without auctions, with a configurable break state; the trading date for TradeDate, GTD and settlement; 326 CLOSED=18, PRE_OPEN=21 (squash of T-0291-treasury-week)
+- T-0294: instrument reference data and discovery (Feature 041): CUSIP/ISIN, coupon, maturity; SecurityID on order entry and market data; SecurityList and SecurityDefinition with MinPriceIncrement; JDBC instrument store (squash of T-0294-bond-reference-data)
+- T-0296: a venue on the JDBC config source starts, on an empty database and on PostgreSQL; JDBC writers and readers portable; audit keeps every trade (squash of T-0296-migrations-from-empty)
+- T-0290: prices held to 9 decimals venue-wide (ADR 046); binary ticks to 1/512 exact, old data refused, settings in decimals (squash of T-0290-price-scale)
+- T-0289: notional by instrument (price basis, contract multiplier), overflow-safe and failing closed; market orders counted (squash of T-0289-instrument-notional)
+- T-0288: a price or quantity the venue cannot hold exactly is rejected with the reason, never truncated; RFQ prices checked like order prices (squash of T-0288-reject-inexact-prices)
+- T-0295: a Topology C engine no longer wedges on its predecessor's publication; long engine waits are reported; a stalled test fork is stopped (squash of T-0295-artio-engine-wedge)
+- T-0280: setting defaults that misbehave are fixed: partial blocks, RFQ quote type, risk limits, auth lockout, schedule zone (squash of T-0280-setting-defaults)
+- T-0273: a burst of aggressive orders from one session is answered in full (squash of T-0273-burst-orders-verified)
+- T-0286: a confirmed replace gives the session layer's order context the replacement's terms and the engine's leaves (squash of T-0286-replace-updates-order-context)
+- T-0284: streamline the Claude Code setup: correct CLAUDE.md, retire the build-from-scratch agents and commands, real skills; releases only on /release (squash of T-0284-claude-setup-streamline)
 
 ## 0.1.23 — 2026-10-24
 
