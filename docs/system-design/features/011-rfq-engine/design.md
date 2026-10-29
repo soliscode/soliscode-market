@@ -6,12 +6,12 @@ The RFQ engine is a separate deployable component (`market-rfq`) that manages th
 
 The RFQ engine communicates with the session layer through the same `Transport<RfqCommand, RfqEvent>` interface used by the matching engine, making it topology-transparent: it can run in the same JVM as the session layer (topology A) or as a separate process (topologies B and C).
 
-The RFQ session layer runs on **FIX 4.4** on a dedicated port, separate from the order entry port. Both ports use FIX 4.4; they are kept separate to maintain distinct acceptor configurations, independent sequence number spaces, and a clean separation between order entry clients and RFQ participants.
+RFQ runs on **standard FIX 4.4** on the order-entry sessions, governed by each session's RFQ role. The wire contract is `api-contracts.md`, "RFQ over FIX 4.4" (ADR 047, T-0300), which replaced the dedicated RFQ port and the QuoteStatusReport-based messages this design first specified.
 
 ## Scope
 
 **In scope:**
-- FIX 4.4 acceptor on a dedicated RFQ port; FIX 4.4 order entry port unchanged
+- RFQ on the FIX 4.4 order-entry sessions, standard FIX 4.4 RFQ messages (ADR 047)
 - Multi-dealer and single-dealer RFQ workflows
 - Four configurable quote window strategies: timer, min-dealer-threshold, requester-controlled, first-response
 - Quote submission, update, withdrawal, and explicit dealer pass (QuoteStatus=11)
@@ -38,7 +38,7 @@ The RFQ session layer runs on **FIX 4.4** on a dedicated port, separate from the
 
 | Question | Decision | Rationale |
 |----------|----------|-----------|
-| FIX version for RFQ | FIX 4.4 on a dedicated port; order entry also uses FIX 4.4 | Ports are kept separate for distinct acceptor configurations and independent sequence number spaces; running multiple QuickFIX/J acceptors simultaneously is standard practice |
+| FIX version for RFQ | Standard FIX 4.4 on the order-entry sessions (ADR 047, superseding a dedicated RFQ port) | One session per participant, as FXall-style venues run; the FIX 4.4 RFQ messages already describe a venue between requesters and dealers |
 | Separate JVM vs. in-process | Separate deployable; runs in same JVM in topology A via `InProcessTransport` | Consistent with matching engine model; topology is a deployment detail, not a code difference |
 | Transport interface reuse | `Transport<RfqCommand, RfqEvent>` -- same generic interface as `Transport<MatchingCommand, MatchingEvent>` | Avoids a new cross-layer communication mechanism; all transport pluggability comes for free |
 | Isolation from order book | Full isolation -- no shared liquidity | Simplest correct model; shared liquidity would require the CLOB engine to be aware of RFQ quotes, coupling two independent layers |

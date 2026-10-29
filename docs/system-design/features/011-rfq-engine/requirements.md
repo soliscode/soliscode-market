@@ -7,16 +7,22 @@
 
 ## Rules
 
-### Rule RF-FIX — FIX Protocol Version
+### Rule RF-FIX — FIX Protocol Version and the Wire Contract (rewritten by T-0300, ADR 047)
 
-The RFQ workflow uses **FIX 4.4** on a dedicated port, separate from the order entry port. Both ports run FIX 4.4; they are kept separate to maintain distinct acceptor configurations (separate session identifiers, CompID pairs, independent sequence number spaces) and to enable per-port access control for different client populations.
+RFQ uses **standard FIX 4.4** on the **order-entry sessions**; there is no separate RFQ port. Each session's RFQ role (Rule RF-PR) decides which RFQ messages it may send. The messages, fields, enumerations and refusals are defined by `api-contracts.md`, "RFQ over FIX 4.4", and every value there is in the FIX 4.4 dictionary:
 
-The session layer runs two FIX 4.4 acceptors: one on the order entry port and one on the RFQ port. Both share the same `ParticipantRegistry` and `InstrumentStateStore`. QuickFIX/J supports multiple acceptors in the same JVM.
+| Direction | Messages |
+|-----------|----------|
+| Requester → venue | QuoteRequest (35=R), QuoteResponse (35=AJ: hit/lift, counter, pass), NewOrderSingle (35=D, OrdType=D, accepting a quote), QuoteStatusRequest (35=a) |
+| Venue → requester | QuoteStatusReport (35=AI: RFQ open, quote removed or expired, RFQ ended), QuoteRequestReject (35=AG), Quote (35=S: each dealer quote), ExecutionReport (35=8) |
+| Venue → dealer | QuoteRequest (35=R: the invitation), QuoteStatusReport (35=AI: quote accepted, rejected, cancelled), QuoteResponse (35=AJ: done away, cover, expired, pass, counter), ExecutionReport (35=8) |
+| Dealer → venue | Quote (35=S), QuoteCancel (35=Z), QuoteRequestReject (35=AG, reason 10 Pass: declining), QuoteStatusRequest (35=a) |
 
-| Port | FIX version | Messages |
-|------|------------|---------|
-| Order entry | FIX 4.4 | NewOrderSingle, OrderCancelRequest, OrderCancelReplaceRequest, ExecutionReport, ... |
-| RFQ | FIX 4.4 | QuoteRequest (35=R), Quote (35=S), QuoteStatusReport (35=AI), QuoteCancel (35=Z), QuoteRequestReject (35=AG), QuoteResponse (35=AJ), QuoteStatusRequest (35=a), ExecutionReport (35=8) |
+**The contract supersedes the message details of the rules below where they differ.** Rules written before ADR 047 name QuoteStatusReport as the invitation and as the carrier of counters and done-away notices, QuoteStatus 16 (Active) and 17 (Canceled) (FIX 5.0 values), a dealer's pass as a Quote with QuoteStatus 11 (not in the FIX 4.4 Quote), the requester's QuoteCancel, and a dedicated RFQ port. Their lifecycle and business rules stand; their messages are those of the contract. The roadmap's tasks (RQ-1 to RQ-18) bring each rule's text into line as they build it.
+
+### Rule RF-TS — RFQs Follow the Order Book (T-0300, ADR 047)
+
+An RFQ can be opened, quoted and accepted only while its instrument is in `CONTINUOUS` trading. A `QuoteRequest` for an instrument in any other state is refused with `QuoteRequestReject` (35=AG, `QuoteRequestRejectReason=2`, Exchange Closed). When the instrument leaves `CONTINUOUS` (its scheduled close, a `PRE_OPEN` or `CLOSED` break, a halt, a suspension), every open RFQ on it ends at once, and the requester and every invited dealer are told it was ended by the venue, with the reason. No RFQ or quote outlives its trading session, as no Day order does; the end-of-day run (Feature 029) has no RFQ step. Decided by the user on 2026-10-29; separate RFQ trading hours were considered and not adopted.
 
 ### Rule RF-QSR — QuoteStatusRequest Handling
 
@@ -599,7 +605,7 @@ On unplanned failover (primary crash), FIX 4.4 clients experience a TCP disconne
 | AC-RFQ-05 | Quote from dealer not in per-instrument allowlist -> `QuoteStatusReport` (35=AI, `QuoteStatus=5 Rejected`) | Unit |
 | AC-RFQ-06 | Quote submitted within open window -> `QuoteStatusReport` (35=AI, `QuoteStatus=0 Accepted`) sent to dealer | Unit |
 | AC-RFQ-07 | Quote submitted after window closes -> `QuoteStatusReport` (35=AI, `QuoteStatus=5`, `QuoteRejectReason=0 (Other)`, `Text="Quote window has closed"`) | Unit |
-| AC-RFQ-08 | RFQ messages accepted on FIX 4.4 RFQ port; order entry messages accepted on FIX 4.4 order entry port | Integration |
+| AC-RFQ-08 | RFQ messages accepted on the FIX 4.4 order-entry sessions by session role, as `api-contracts.md` "RFQ over FIX 4.4" specifies (ADR 047; was: on a dedicated RFQ port) | System |
 | AC-RFQ-09 | Timer-based window (W-1): closes after configured seconds; quotes presented | Integration |
 | AC-RFQ-10 | W-1: requester's ExpireTime overrides default timer (within max-timer-seconds cap) | Unit |
 | AC-RFQ-11 | W-1: requester's ExpireTime exceeds max-timer-seconds -> capped at maximum | Unit |
@@ -708,7 +714,7 @@ On unplanned failover (primary crash), FIX 4.4 clients experience a TCP disconne
 | Parameter | Values | Default | Description |
 |-----------|--------|---------|-------------|
 | `market.rfq.enabled` | boolean | `true` | Enable RFQ engine |
-| `market.rfq.fix-port` | integer | required | FIX 4.4 RFQ acceptor port |
+| `market.rfq.fix-port` | — | — | **Retired by ADR 047**: RFQ runs on the order-entry sessions. |
 | `market.rfq.quote-window.default-type` | `TIMER`, `MIN_DEALER`, `REQUESTER_CLOSE`, `FIRST_RESPONSE` | `TIMER` | Default quote window strategy |
 | `market.rfq.quote-window.timer-seconds` | positive integer | 30 | Timer-based window duration |
 | `market.rfq.timer-batch-size` | integer | 50 | Maximum number of timer expiry events processed per timer thread iteration. Caps burst processing to prevent a large batch of simultaneous window expirations from monopolizing the timer thread. |
@@ -730,7 +736,12 @@ On unplanned failover (primary crash), FIX 4.4 clients experience a TCP disconne
 | `market.rfq.recovery-timeout-seconds` | positive integer (0 = disabled) | 0 | Maximum time in seconds the RFQ engine waits for command log replay to complete during recovery. If the timeout elapses before `lastAppliedRfqSeqNo` reaches the log tail, the process logs FATAL and exits. Setting to 0 disables the timeout (RFQ engine waits indefinitely for replay to complete). Should be set to a positive value in production; analogous to `market.persistence.matching-recovery-timeout-seconds`. |
 | `market.rfq.negotiation-timeout-seconds` | integer (0 = disabled) | 0 | Per-counter timeout; 0 = window timer is sole backstop |
 | `market.rfq.selection-timeout-seconds` | integer (0 = disabled) | 0 | Max seconds in QUOTES_PRESENTED before forced EXPIRED. `selection-timeout-seconds` must be greater than or equal to `negotiation-timeout-seconds`; if `selection-timeout-seconds < negotiation-timeout-seconds`, `MarketConfigValidator` emits a WARN at startup: `'selection-timeout-seconds < negotiation-timeout-seconds: a COUNTER initiated near the selection timeout may expire before the negotiation timer fires, leaving the counter-target dealer without an explicit rejection notification'`. **Specific race scenario:** When `selection-timeout-seconds < negotiation-timeout-seconds`, a requester may initiate a counter near the end of the selection window. The selection timer fires (RFQ → EXPIRED) before the negotiation timer fires. The targeted dealer's quote remains in COUNTERED state with no cleanup transition, because the RFQ is EXPIRED and no state machine handler reverts COUNTERED quotes. The dealer does not receive a QuoteStatusReport (QuoteStatus=7 Expired) for the COUNTERED quote, producing a dealer-side open position against a trade that never executed. Operators must set `selection-timeout-seconds > negotiation-timeout-seconds + buffer`. |
-| `market.rfq.done-away-notification` | boolean | `false` | Whether non-selected dealers receive DONE_AWAY. **Note:** the default value `false` diverges from industry standard practice (Bloomberg TSOX and Tradeweb default to done-away notifications enabled). Production venues serving buy-side clients expecting MiFID II-compliant post-trade transparency should consider setting `done-away-notification=true`. |
+| `market.rfq.dealer-feedback` | `NONE`, `TRADED_AWAY`, `COVER`, `BEST` | `TRADED_AWAY` | What losing dealers learn when the RFQ trades (ADR 047; `api-contracts.md`, "What losing dealers learn"). Per instrument and group too. Replaces `done-away-notification` (RQ-14). |
+| `market.rfq.quote-presentation` | `LIVE`, `SEALED` | `LIVE` | When the requester sees quotes: each as it arrives and executable at once, or all when quoting closes (ADR 047). Per instrument and group too. |
+| `market.rfq.show-size-to-dealers` | boolean | `true` | Whether the invitation carries the quantity (RQ-12). Per instrument and group too. |
+| `market.rfq.dealers-per-request.min`, `.max` | integers | `1`, `market.rfq.max-dealers` | Bounds on the dealers one request may reach (RQ-11). Per instrument and group too. |
+| `market.rfq.id-retention` | duration | as `market.session.closed-orders.clordid-retention` | How long a requester's QuoteReqID, a dealer's QuoteID and a QuoteRespID stay reserved after their RFQ ends (RQ-1). |
+| `market.rfq.done-away-notification` | boolean | `false` | **To be retired by RQ-14** in favour of `dealer-feedback`. Whether non-selected dealers receive DONE_AWAY. **Note:** the default value `false` diverges from industry standard practice (Bloomberg TSOX and Tradeweb default to done-away notifications enabled). Production venues serving buy-side clients expecting MiFID II-compliant post-trade transparency should consider setting `done-away-notification=true`. |
 | `market.sessions[].rfq-cancel-on-disconnect` | boolean | `true` | Per-dealer-session: withdraw quotes on disconnect |
 | `market.instruments[].trading-mode` | `ORDER`, `RFQ`, `BOTH` | `ORDER` | Per-instrument trading mode |
 | `market.instruments[].rfq.quote-window-type` | `TIMER`, `MIN_DEALER`, `REQUESTER_CLOSE`, `FIRST_RESPONSE` | (global default) | Per-instrument window strategy override |
@@ -790,7 +801,7 @@ On unplanned failover (primary crash), FIX 4.4 clients experience a TCP disconne
 | Feature | Relationship |
 |---------|-------------|
 | [004 -- Pre-Trade Checks](../004-pre-trade-checks/) | RFQ pre-trade validation rules (RF-1..RF-6) integrated into shared `PreTradeValidator` pipeline |
-| [005 -- FIX Session](../005-fix-session/) | FIX 4.4 acceptor on dedicated RFQ port; shared `ParticipantRegistry` and `InstrumentStateStore` |
+| [005 -- FIX Session](../005-fix-session/) | RFQ on the FIX 4.4 order-entry sessions (ADR 047); shared `ParticipantRegistry` and `InstrumentStateStore` |
 | [006 -- Market Data](../006-market-data/) | RFQ trade print published to market data feed; quote prices remain private |
 | [008 -- Cancel-on-Disconnect](../008-cancel-on-disconnect/) | Dealer `rfq-cancel-on-disconnect` mirrors order-entry CoD pattern; `PendingWithdrawAll` Logon gating |
 | [009 -- Persistence](../009-persistence/) | RFQ sequencer log; standby log tailing; snapshot and recovery |

@@ -66,9 +66,9 @@ flowchart LR
 **RQ-0. The rules of engagement for RFQ over FIX.** One document, in `api-contracts.md`, that
 both this venue and the simulator build against: each flow message by message (request, invitation,
 quote, presentation, acceptance, fills, notices to the other dealers, cancels, rejects), the fields
-and enumerations of each, the reject reasons, and the FIX 5.0 SP2 tags the venue takes as
-extensions on FIX 4.4 sessions (TargetParties or a Parties role for named dealers, RespondentType,
-QuoteRespType 7 and 8). With an ADR recording the decisions below (see "Decisions").
+and enumerations of each, and the reject reasons. Built by T-0300 as `api-contracts.md`, "RFQ
+over FIX 4.4", with ADR 047: the FIX 4.4 dictionary covers the core without extension tags (named
+dealers are Parties with PartyRole 35), so extensions wait for the phases that need them. With an ADR recording the decisions below (see "Decisions").
 
 - *Why first:* the simulator writes its actors against the contract, not against today's
   behaviour, and every later item is checked against it.
@@ -299,11 +299,14 @@ Taken by the user on 2026-10-29:
    defines them, with a few FIX 5.0 SP2 tags as documented extensions (named dealers,
    RespondentType, QuoteRespType 7 and 8), as FXall and Bloomberg do. QuoteStatusReport (35=AI)
    keeps its FIX role: the status of a request or a quote. This settles #292's open question.
+   (T-0300 found the core needs no extension tags; ADR 047.)
 2. **RFQ runs on order-entry sessions**, as the code does today, governed by each session's role
    (requester, dealer or both). The dedicated RFQ port is retired from Feature 011's design.
 3. **Fixed income first after the core**: Phase 4, then FX (Phase 5), then the specialized markets
    (Phase 6).
 4. **What a restart does with an open RFQ** is left to the RQ-6 ADR.
+5. **Quote presentation is configurable** (2026-10-29): `LIVE`, each quote shown as it arrives,
+   or `SEALED`, all shown when quoting closes; per instrument, group or venue, default `LIVE`.
 
 ## Working with the simulator
 
