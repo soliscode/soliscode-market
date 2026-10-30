@@ -34,6 +34,7 @@ import com.soliscode.market.api.NewInstrumentRequest;
 import com.soliscode.market.api.PriceBasis;
 import com.soliscode.market.api.PriceScale;
 import com.soliscode.market.api.Principal;
+import com.soliscode.market.api.QuotePresentation;
 import com.soliscode.market.api.RfqWindowType;
 import com.soliscode.market.api.RiskLimitsConfig;
 import com.soliscode.market.api.TradingMode;
@@ -282,6 +283,21 @@ public class AdminInstrumentRestController {
             }
         }
 
+        // T-0303: when the instrument's RFQ requesters are shown the quotes.
+        FieldOverride<QuotePresentation> rfqQuotePresentation;
+        if (body == null || !body.has("rfqQuotePresentation")) {
+            rfqQuotePresentation = FieldOverride.keep();
+        } else if (body.get("rfqQuotePresentation").isNull()) {
+            rfqQuotePresentation = FieldOverride.clear();
+        } else {
+            String qp = body.get("rfqQuotePresentation").asString();
+            try {
+                rfqQuotePresentation = FieldOverride.set(QuotePresentation.valueOf(qp));
+            } catch (IllegalArgumentException ex) {
+                return badRequest("INVALID", "unknown rfqQuotePresentation: " + qp + " (LIVE or SEALED)");
+            }
+        }
+
         FieldOverride<Set<TradingMode>> sessionTypeEligibility;
         if (body == null || !body.has("sessionTypeEligibility")) {
             sessionTypeEligibility = FieldOverride.keep();
@@ -335,7 +351,7 @@ public class AdminInstrumentRestController {
                 minDisplayQty, groupId,
                 tradingScheduleJson, rfqQuoteWindow, rfqDealers, priceBandJson,
                 riskLimits, sessionTypeEligibility, rfqQuoteWindowType, rfqMinDealers,
-                priceBasis, contractMultiplier, reference);
+                priceBasis, contractMultiplier, reference, rfqQuotePresentation);
         if (update.isEmpty()) {
             return badRequest("EMPTY_UPDATE",
                     "update body must include at least one field to change");

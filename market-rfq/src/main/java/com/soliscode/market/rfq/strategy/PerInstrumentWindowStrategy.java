@@ -75,8 +75,14 @@ public final class PerInstrumentWindowStrategy implements QuoteWindowStrategy {
             byRfq.put(rfqId, new Pending(type, minDealers));
         }
 
-        if (type == RfqWindowType.REQUESTER_CLOSE && requestedExpiry > 0) {
+        // T-0303 (Feature 011 Rule W-1): the request's ExpireTime, when it gives one, sets the close
+        // whatever the window type; the window manager caps it at max-timer-seconds.
+        if (requestedExpiry > 0) {
             return requestedExpiry;
+        }
+        // T-0303 (Rule W-3): the requester closes the window by acting; the cap is its safety bound.
+        if (type == RfqWindowType.REQUESTER_CLOSE) {
+            return Long.MAX_VALUE;
         }
         return clock.millis() + timerSeconds * 1000L;
     }

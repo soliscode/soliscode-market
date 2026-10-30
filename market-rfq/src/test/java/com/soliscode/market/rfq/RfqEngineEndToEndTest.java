@@ -260,11 +260,14 @@ class RfqEngineEndToEndTest {
 
         engine.onCommand(quote);
 
-        assertThat(publisher.eventsByMethod("QuoteReject"))
+        // T-0303: an RFQ the engine no longer holds has ended; the dealer's quote is refused naming it.
+        assertThat(publisher.eventsByMethod("QuoteStatusUpdate"))
                 .singleElement()
                 .satisfies(e -> {
                     assertThat(e.rfqId()).isEqualTo(999L);
-                    assertThat(e.text()).isEqualTo("Unknown RFQ");
+                    assertThat(e.quoteId()).isEqualTo(1L);
+                    assertThat(e.status()).isEqualTo(5);
+                    assertThat(e.text()).isEqualTo("Quote window has closed");
                 });
     }
 
@@ -282,7 +285,7 @@ class RfqEngineEndToEndTest {
     }
 
     /// ---------------------------------------------------------------------
-    /// 8. QuoteResponse (HIT_LIFT) for unknown RFQ → QuoteReject
+    /// 8. QuoteResponse (HIT_LIFT) for unknown RFQ → ExecutionReport reject (T-0303)
     /// ---------------------------------------------------------------------
 
     @Test
@@ -291,7 +294,8 @@ class RfqEngineEndToEndTest {
 
         engine.onCommand(hitLift);
 
-        assertThat(publisher.eventsByMethod("QuoteReject"))
+        // T-0303: an acceptance of an RFQ that has ended is an ExecutionReport reject.
+        assertThat(publisher.eventsByMethod("ResponseRejected"))
                 .singleElement()
                 .satisfies(e -> assertThat(e.rfqId()).isEqualTo(888L));
     }

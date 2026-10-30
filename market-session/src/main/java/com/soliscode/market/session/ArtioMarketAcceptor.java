@@ -144,6 +144,9 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
     private static final long MSG_TYPE_QUOTE                 = 'S';
     private static final long MSG_TYPE_QUOTE_CANCEL          = 'Z';
     private static final long MSG_TYPE_QUOTE_RESPONSE        = ('A' | ((long) 'J' << 8));
+    /// T-0303: a dealer's pass (QuoteRequestReject, reason 10) and QuoteStatusRequest.
+    private static final long MSG_TYPE_QUOTE_REQUEST_REJECT  = ('A' | ((long) 'G' << 8));
+    private static final long MSG_TYPE_QUOTE_STATUS_REQUEST  = 'a';
     // T-0261: the session-level messages (Artio's, not the venue's).
     private static final long MSG_TYPE_HEARTBEAT             = '0';
     private static final long MSG_TYPE_TEST_REQUEST          = '1';
@@ -174,6 +177,13 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
     private final ArtioFixTranslator artioFixTranslator;
     private final ArtioExecutionReportBuilder execReportBuilder;
     private final PendingCancelAllRegistry pendingCancelAllRegistry;
+    /// T-0303 (Feature 011 Rule DC-3): dealers whose RFQ quotes are being withdrawn.
+    private volatile RfqLogonGate rfqLogonGate = new RfqLogonGate();
+    /// T-0303: sessions disconnected because the membership removed them.
+    private final Set<String> removedSessions = ConcurrentHashMap.newKeySet();
+    /// T-0303: dealer sessions registered while their participant was away (acquired offline); the
+    /// participant's logon on them invites it to RFQs.
+    private final Set<String> registeredAway = ConcurrentHashMap.newKeySet();
     @SuppressWarnings("UnusedVariable")
     private final FeatureSetHolder featureSet;
     @SuppressWarnings("UnusedVariable")
@@ -555,6 +565,9 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
             return false;
         }
         markDisplacement(compositeKey);
+        // T-0303: a removed session is not coming back: its RFQ quotes are withdrawn, unlike on a
+        // re-logon displacement.
+        removedSessions.add(compositeKey);
         LOG.info("Disconnecting session {} reason='{}'", compositeKey, reason);
         SessionOutboundWriter.logoutAndDisconnect(session);
         return true;
@@ -624,6 +637,13 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
     public void setOfflineSessions(final OfflineSessions offlineArg, final SequenceResets resetsArg) {
         this.sequenceResets = resetsArg;
         this.offlineSessions = offlineArg;
+    }
+
+    /// T-0303: the RFQ logon gate shared with the RFQ response poller (Feature 011 Rule DC-3).
+    ///
+    /// @param gate the gate
+    public void setRfqLogonGate(final RfqLogonGate gate) {
+        this.rfqLogonGate = gate;
     }
 
     /// T-0237: the order-entry sessions logged on.
@@ -706,10 +726,20 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
             // perhaps as a new object.
             Session registered = sessionByCompositeKey.get(compositeKey);
             Integer intId = intSessionIdByCompositeKey.get(compositeKey);
+            Integer takenOverDealer = dealerCompIdToId.get(targetCompId);
             if (registered != null && registered != session && intId != null) {
                 sessionByCompositeKey.put(compositeKey, session);
                 sessionByIntId.put(intId, session);
+                if (takenOverDealer != null) {
+                    sessionByIntId.put(takenOverDealer, session);
+                }
                 LOG.info("Session taken over offline is logged on: {}", compositeKey);
+            }
+            // T-0303: a dealer's session registered while it was away (Artio reattaches the same
+            // object, or hands a new one): at its logon it is invited again, once.
+            if (takenOverDealer != null && intId != null && session.state() != SessionState.DISCONNECTED
+                    && registeredAway.remove(compositeKey)) {
+                sendRfqSessionCommand(8 /* SESSION_UP */, intId, takenOverDealer, 0);
             }
             return;
         }
@@ -751,6 +781,13 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         Integer dealerId = dealerCompIdToId.get(targetCompId);
         if (dealerId != null) {
             sessionByIntId.put(dealerId, session);
+            // T-0303: a dealer logged on is invited to the RFQs opened from now on; not a session a
+            // spare acquires offline in a takeover (T-0269), whose participant is away.
+            if (session.state() != SessionState.DISCONNECTED) {
+                sendRfqSessionCommand(8 /* SESSION_UP */, intSessionId, dealerId, 0);
+            } else {
+                registeredAway.add(compositeKey);
+            }
         }
 
         LOG.info("Session logged on: {} intSessionId={}", compositeKey, intSessionId);
@@ -785,6 +822,13 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         }
         if (pendingCancelAllRegistry.contains(senderCompId, targetCompId)) {
             LOG.warn("Rejecting logon — pending CancelAll: {}", compositeKey);
+            SessionOutboundWriter.logoutAndDisconnect(session);
+            return true;
+        }
+        // T-0303 (Feature 011 Rule DC-3): a dealer whose quotes are still being withdrawn waits.
+        Integer gatedDealer = dealerCompIdToId.get(targetCompId);
+        if (gatedDealer != null && rfqLogonGate.isPending(gatedDealer)) {
+            LOG.warn("Rejecting logon — RFQ quotes being withdrawn: {}", compositeKey);
             SessionOutboundWriter.logoutAndDisconnect(session);
             return true;
         }
@@ -855,11 +899,29 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
             sessionRegistry.unbindSessionId(intSessionId);
 
             // Cancel-on-disconnect (skipped on authenticated displacement).
-            if (displacedSessions.remove(compositeKey)) {
+            boolean displaced = displacedSessions.remove(compositeKey);
+            if (displaced) {
                 LOG.info("Skipping cancel-on-disconnect for displaced session {}", compositeKey);
             } else {
                 cancelOnDisconnectHandler.onDisconnect(
                         intSessionId, ck.localCompId(), ck.remoteCompId());
+            }
+            // T-0303 (Feature 011 Rules DC-1, DC-2): the RFQs the session requested end; as a dealer,
+            // its quotes are withdrawn when its rfq-cancel-on-disconnect is on (not on a displacement:
+            // the participant is back already), and its logon waits until they are (Rule DC-3).
+            Integer dealerOrNull = dealerCompIdToId.get(ck.remoteCompId());
+            int rfqDealer = dealerOrNull != null ? dealerOrNull : 0;
+            SessionRegistry.SessionInfo rfqInfo = sessionRegistry.get(ck.localCompId(), ck.remoteCompId());
+            boolean removed = removedSessions.remove(compositeKey);
+            registeredAway.remove(compositeKey);
+            boolean withdraw = rfqDealer != 0
+                    && (removed || (!displaced && (rfqInfo == null || rfqInfo.rfqCancelOnDisconnect())));
+            if (withdraw) {
+                rfqLogonGate.withdrawing(rfqDealer);
+            }
+            if (!sendRfqSessionCommand(7 /* SESSION_DOWN */, intSessionId, rfqDealer, withdraw ? 1 : 0)
+                    && withdraw) {
+                rfqLogonGate.withdrawn(rfqDealer);
             }
         }
 
@@ -1034,6 +1096,16 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
                 RfqCommand cmd = artioFixTranslator.translateQuoteResponse(
                         buffer, offset, length, intSessionId, rejectCallback);
                 dispatchRfq(cmd, session, "AJ");
+            } else if (messageType == MSG_TYPE_QUOTE_REQUEST_REJECT) {
+                RfqCommand cmd = artioFixTranslator.translateQuoteRequestReject(
+                        buffer, offset, length, intSessionId, rfqDealerId(participantCompId, intSessionId),
+                        rejectCallback);
+                dispatchRfq(cmd, session, "AG");
+            } else if (messageType == MSG_TYPE_QUOTE_STATUS_REQUEST) {
+                RfqCommand cmd = artioFixTranslator.translateQuoteStatusRequest(
+                        buffer, offset, length, intSessionId, rfqDealerId(participantCompId, intSessionId),
+                        rejectCallback);
+                dispatchRfq(cmd, session, "a");
             } else if (messageType == MSG_TYPE_SECURITY_STATUS_REQ) {
                 handleSecurityStatusRequest(buffer, offset, length, compositeKey);
             } else if (messageType == MSG_TYPE_ORDER_MASS_CANCEL) {
@@ -1425,6 +1497,26 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         }
     }
 
+    /// T-0303: tells the RFQ engine a session went down (7) or logged on (8).
+    ///
+    /// @return whether the engine's queue took the command
+    private boolean sendRfqSessionCommand(final int type, final int intSessionId, final int dealerId,
+                                          final int side) {
+        // The RFQ transport is absent when RFQ is disabled (market.rfq.enabled false).
+        final @Nullable Transport<RfqCommand, RfqEvent> transport = rfqTransport;
+        if (transport == null) {
+            return false;
+        }
+        MutableRfqCommand cmd = new MutableRfqCommand();
+        cmd.commandType(type).sessionId(intSessionId).dealerId(dealerId).side(side);
+        boolean sent = transport.send(cmd);
+        if (!sent) {
+            LOG.error("RFQ session command dropped (queue full): type={} sessionId={} dealerId={}",
+                    type, intSessionId, dealerId);
+        }
+        return sent;
+    }
+
     private void dispatchRfq(final @Nullable RfqCommand cmd,
             final Session session, final String msgTypeStr) {
         if (cmd == null) {
@@ -1488,6 +1580,18 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
                 final long pos = SessionOutboundWriter.send(session, enc);
                 if (pos < 0L) {
                     LOG.warn("Backpressure sending QuoteRequestReject rc={} session={}", pos, session.compositeKey());
+                }
+            }
+
+            @Override
+            public void rejectQuoteStatusRequest(final String quoteStatusReqId, final String reason) {
+                QuoteStatusReportEncoder enc = new QuoteStatusReportEncoder();
+                enc.quoteStatusReqID(quoteStatusReqId);
+                enc.quoteStatus(9 /* Quote Not Found */);
+                enc.text(reason);
+                final long pos = SessionOutboundWriter.send(session, enc);
+                if (pos < 0L) {
+                    LOG.warn("Backpressure sending QuoteStatusReport rc={} session={}", pos, session.compositeKey());
                 }
             }
 

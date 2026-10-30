@@ -9,6 +9,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.bind.ConstructorBinding;
 
 import com.soliscode.market.api.PriceBasis;
+import com.soliscode.market.api.QuotePresentation;
 
 /// `market.instrument-groups.*` — Feature 033 instrument-groups
 /// configuration block (T-0145 — formerly the
@@ -71,6 +72,8 @@ public record InstrumentGroupsProperties(
     ///                              `PER_UNIT`
     /// @param contractMultiplier    optional contract multiplier of the group's instruments, 1 or more
     ///                              (T-0289); absent = 1
+    /// @param rfqQuotePresentation  optional RFQ quote presentation of the group's instruments, `LIVE` or
+    ///                              `SEALED` (T-0303); absent = the venue's `market.rfq.quote-presentation`
     public record GroupConfig(
             String groupId,
             String name,
@@ -81,13 +84,39 @@ public record InstrumentGroupsProperties(
             @Nullable RiskLimitsYaml riskLimits,
             @Nullable Set<String> sessionTypeEligibility,
             @Nullable PriceBasis priceBasis,
-            @Nullable Long contractMultiplier
+            @Nullable Long contractMultiplier,
+            @Nullable QuotePresentation rfqQuotePresentation
     ) {
 
         /// Canonical constructor: `@ConstructorBinding` is required because the record declares a
         /// convenience constructor; without it Spring binds nothing.
         @ConstructorBinding
         public GroupConfig { }
+
+        /// The group before T-0303: no RFQ quote presentation.
+        ///
+        /// @param groupIdArg                group identifier
+        /// @param nameArg                   operator-readable group name
+        /// @param tradingScheduleJsonArg    optional schedule override
+        /// @param rfqQuoteWindowArg         optional RFQ quote-window override
+        /// @param rfqDealersArg             optional RFQ dealer allow-list
+        /// @param priceBandJsonArg          optional price-band override
+        /// @param riskLimitsArg             optional risk-limit overrides
+        /// @param sessionTypeEligibilityArg optional session-type eligibility filter
+        /// @param priceBasisArg             optional price basis
+        /// @param contractMultiplierArg     optional contract multiplier
+        public GroupConfig(final String groupIdArg, final String nameArg,
+                           final @Nullable String tradingScheduleJsonArg,
+                           final @Nullable Duration rfqQuoteWindowArg,
+                           final @Nullable Set<String> rfqDealersArg,
+                           final @Nullable String priceBandJsonArg,
+                           final @Nullable RiskLimitsYaml riskLimitsArg,
+                           final @Nullable Set<String> sessionTypeEligibilityArg,
+                           final @Nullable PriceBasis priceBasisArg,
+                           final @Nullable Long contractMultiplierArg) {
+            this(groupIdArg, nameArg, tradingScheduleJsonArg, rfqQuoteWindowArg, rfqDealersArg, priceBandJsonArg,
+                    riskLimitsArg, sessionTypeEligibilityArg, priceBasisArg, contractMultiplierArg, null);
+        }
 
         /// The group before T-0289: no price basis or contract multiplier.
         ///

@@ -1,5 +1,6 @@
 package com.soliscode.market.session;
 
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -23,7 +24,9 @@ import com.soliscode.market.refdata.InMemoryMembershipService;
 import com.soliscode.market.session.artiogen.builder.QuoteCancelEncoder;
 import com.soliscode.market.session.artiogen.builder.QuoteEncoder;
 import com.soliscode.market.session.artiogen.builder.QuoteRequestEncoder;
+import com.soliscode.market.session.artiogen.builder.QuoteRequestRejectEncoder;
 import com.soliscode.market.session.artiogen.builder.QuoteResponseEncoder;
+import com.soliscode.market.session.artiogen.builder.QuoteStatusRequestEncoder;
 
 import uk.co.real_logic.artio.builder.Encoder;
 
@@ -45,6 +48,10 @@ class ArtioFixTranslatorRfqTest {
     private static final int DEALER_ONLY = 5;
     /// The id the engine knows the dealer by.
     private static final int DEALER_ID = 0x10000001;
+    /// T-0303: UTC timestamps for ExpireTime and ValidUntilTime.
+    private static final String FUTURE = "20991231-00:00:00";
+    private static final String PAST = "20000101-00:00:00";
+    private static final long FUTURE_MS = 4_102_358_400_000L;
 
     @SuppressWarnings("NullAway")
     private ArtioFixTranslator translator;
@@ -339,15 +346,119 @@ class ArtioFixTranslatorRfqTest {
         RfqCommand quoted = Objects.requireNonNull(
                 callQuote(DEALER, quote(RfqIds.venueRfqId(rfqId), "DLR-Q-9", "100", "101", 10L, 10L)));
 
-        Objects.requireNonNull(callQuoteResponse(REQUESTER,
+        RfqCommand hit = Objects.requireNonNull(callQuoteResponse(REQUESTER,
                 quoteResponse(QUOTE_REQ_ID, "HIT-1", RfqIds.venueQuoteId(quoted.quoteId()), 1)));
-        assertThat(translator.rfqIds().hit(rfqId)).isEqualTo("HIT-1");
+        // T-0303: each acceptance carries its own reference; its answer echoes its own QuoteRespID.
+        assertThat(translator.rfqIds().response(hit.requestRef())).isEqualTo("HIT-1");
+        assertThat(hit.instrumentId()).isEqualTo(INSTRUMENT_ID);
     }
 
     @Test
     void aDealerOnlySession_mayNotRespond() {
         assertThat(callQuoteResponse(DEALER_ONLY, quoteResponse(QUOTE_REQ_ID, "R1", "Q1", 1))).isNull();
         assertThat(rejections).singleElement().asString().startsWith("BMR:6:");
+    }
+
+    // ---------------------------------------------------------------- T-0303
+
+    @Test
+    void aRequestsExpireTime_isPassedOn_inTheFuture_andRefusedOtherwise() {
+        QuoteRequestEncoder future = quoteRequest("QR-F", "AAPL", '1', 5L);
+        future.relatedSymGroup(1).expireTime(FUTURE.getBytes(StandardCharsets.US_ASCII));
+        RfqCommand cmd = Objects.requireNonNull(callQuoteRequest(REQUESTER, future));
+        assertThat(cmd.expireTimeMs()).isEqualTo(FUTURE_MS);
+
+        QuoteRequestEncoder past = quoteRequest("QR-P", "AAPL", '1', 5L);
+        past.relatedSymGroup(1).expireTime(PAST.getBytes(StandardCharsets.US_ASCII));
+        assertThat(callQuoteRequest(REQUESTER, past)).isNull();
+        QuoteRequestEncoder garbage = quoteRequest("QR-G", "AAPL", '1', 5L);
+        garbage.relatedSymGroup(1).expireTime("tomorrow".getBytes(StandardCharsets.US_ASCII));
+        assertThat(callQuoteRequest(REQUESTER, garbage)).isNull();
+
+        assertThat(rejections).containsExactly("AG:4:ExpireTime (126) has passed",
+                "AG:99:ExpireTime (126) is not a UTCTimestamp: tomorrow");
+    }
+
+    @Test
+    void aQuotesValidUntilTime_isPassedOn_orRefusedWhenUnreadable() {
+        long rfqId = seedRfq(REQUESTER, QUOTE_REQ_ID);
+        QuoteEncoder valid = quote(RfqIds.venueRfqId(rfqId), "V-1", "100", "101", 5L, 5L);
+        valid.validUntilTime(FUTURE.getBytes(StandardCharsets.US_ASCII));
+        assertThat(Objects.requireNonNull(callQuote(DEALER, valid)).expireTimeMs()).isEqualTo(FUTURE_MS);
+
+        QuoteEncoder garbage = quote(RfqIds.venueRfqId(rfqId), "V-2", "100", "101", 5L, 5L);
+        garbage.validUntilTime("soon".getBytes(StandardCharsets.US_ASCII));
+        assertThat(callQuote(DEALER, garbage)).isNull();
+        assertThat(rejections).containsExactly("QUOTE:5:ValidUntilTime (62) is not a UTCTimestamp: soon");
+    }
+
+    @Test
+    void aDealersPass_isAQuoteRequestRejectWithReason10() {
+        long rfqId = seedRfq(REQUESTER, QUOTE_REQ_ID);
+
+        RfqCommand pass = Objects.requireNonNull(callPass(DEALER, pass(RfqIds.venueRfqId(rfqId), 10)));
+        assertThat(pass.commandType()).isEqualTo(6);
+        assertThat(pass.sessionId()).as("the dealer id").isEqualTo(DEALER_ID);
+        assertThat(pass.rfqId()).isEqualTo(rfqId);
+
+        assertThat(callPass(DEALER, pass(RfqIds.venueRfqId(rfqId), 1))).isNull();
+        assertThat(callPass(DEALER, pass("R999999", 10))).isNull();
+        assertThat(callPass(REQUESTER_ONLY, pass(RfqIds.venueRfqId(rfqId), 10))).isNull();
+        assertThat(rejections).extracting(r -> r.substring(0, 6)).containsExactly("BMR:0:", "BMR:1:", "BMR:6:");
+    }
+
+    @Test
+    void aStatusRequest_namesTheInstrumentAndTheQuote_asTheSessionKnowsThem() {
+        long rfqId = seedRfq(REQUESTER, QUOTE_REQ_ID);
+        RfqCommand quoted = Objects.requireNonNull(
+                callQuote(DEALER, quote(RfqIds.venueRfqId(rfqId), "DLR-S-1", "100", "101", 5L, 5L)));
+
+        RfqCommand own = Objects.requireNonNull(callStatus(DEALER, statusRequest("SR-1", "AAPL", "DLR-S-1")));
+        assertThat(own.commandType()).isEqualTo(10);
+        assertThat(own.instrumentId()).isEqualTo(INSTRUMENT_ID);
+        assertThat(own.quoteId()).isEqualTo(quoted.quoteId());
+        assertThat(own.dealerId()).isEqualTo(DEALER_ID);
+        assertThat(translator.rfqIds().statusRequest(own.requestRef())).isEqualTo("SR-1");
+
+        RfqCommand shown = Objects.requireNonNull(callStatus(REQUESTER,
+                statusRequest("SR-2", "AAPL", RfqIds.venueQuoteId(quoted.quoteId()))));
+        assertThat(shown.quoteId()).isEqualTo(quoted.quoteId());
+
+        assertThat(callStatus(REQUESTER, statusRequest("SR-3", "AAPL", "NOPE"))).isNull();
+        assertThat(callStatus(REQUESTER, statusRequest("SR-4", "ZZZZ", ""))).isNull();
+        assertThat(rejections).extracting(r -> r.substring(0, r.indexOf(':', 5)))
+                .containsExactly("QSR9:SR-3", "QSR9:SR-4");
+    }
+
+    private @Nullable RfqCommand callPass(final int sessionId, final Encoder enc) {
+        ArtioOutboundTestSupport.EncodedFrame f = ArtioOutboundTestSupport.encode(enc);
+        return translator.translateQuoteRequestReject(f.buffer(), f.offset(), f.length(), sessionId,
+                sessionId == DEALER ? DEALER_ID : sessionId, rejectCallback());
+    }
+
+    private @Nullable RfqCommand callStatus(final int sessionId, final Encoder enc) {
+        ArtioOutboundTestSupport.EncodedFrame f = ArtioOutboundTestSupport.encode(enc);
+        return translator.translateQuoteStatusRequest(f.buffer(), f.offset(), f.length(), sessionId,
+                sessionId == DEALER ? DEALER_ID : sessionId, rejectCallback());
+    }
+
+    private static QuoteRequestRejectEncoder pass(final String quoteReqId, final int reason) {
+        QuoteRequestRejectEncoder enc = new QuoteRequestRejectEncoder();
+        enc.quoteReqID(quoteReqId);
+        enc.quoteRequestRejectReason(reason);
+        enc.relatedSymGroup(1).instrument().symbol("AAPL");
+        return enc;
+    }
+
+    private static QuoteStatusRequestEncoder statusRequest(final String id, final String symbol,
+                                                           final String quoteId) {
+        QuoteStatusRequestEncoder enc = new QuoteStatusRequestEncoder();
+        enc.quoteStatusReqID(id);
+        enc.instrument().symbol(symbol);
+        if (!quoteId.isEmpty()) {
+            enc.quoteID(quoteId);
+        }
+        return enc;
     }
 
     // ---------------------------------------------------------------- helpers
@@ -404,6 +515,10 @@ class ArtioFixTranslatorRfqTest {
             @Override public void rejectQuoteRequest(final String quoteReqId, final String symbol,
                     final int reason, final String text) {
                 rejections.add("AG:" + reason + ":" + text);
+            }
+
+            @Override public void rejectQuoteStatusRequest(final String quoteStatusReqId, final String reason) {
+                rejections.add("QSR9:" + quoteStatusReqId + ":" + reason);
             }
         };
     }

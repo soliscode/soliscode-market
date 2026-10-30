@@ -11,7 +11,21 @@ public enum RfqCommandType {
     /// Quote response from requester (FIX 35=AJ).
     QUOTE_RESPONSE(4),
     /// Synthetic timer expiry (no FIX origin).
-    TIMER_EXPIRY(5);
+    TIMER_EXPIRY(5),
+    /// T-0303: a dealer declines to quote (FIX 35=AG, QuoteRequestRejectReason 10, Pass).
+    DEALER_PASS(6),
+    /// T-0303: a session went down: its RFQs as requester end, and its quotes as dealer are
+    /// withdrawn when its `rfq-cancel-on-disconnect` is on ([RfqCommand#side] 1).
+    SESSION_DOWN(7),
+    /// T-0303: a session logged on: as a dealer it is invited to the RFQs opened from now on.
+    SESSION_UP(8),
+    /// T-0303: an instrument left continuous trading; its open RFQs end ([RfqCommand#side] 1 for a
+    /// halt or suspension, 0 for a close or a break).
+    INSTRUMENT_CLOSED(9),
+    /// T-0303: a QuoteStatusRequest (FIX 35=a).
+    STATUS_REQUEST(10),
+    /// T-0303: an instrument entered continuous trading; RFQs may open on it again.
+    INSTRUMENT_OPEN(11);
 
     private final int wireValue;
 

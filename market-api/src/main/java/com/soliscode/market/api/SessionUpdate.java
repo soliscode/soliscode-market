@@ -18,11 +18,23 @@ import org.jspecify.annotations.Nullable;
 ///                             widen to all (vs. null = no change)
 /// @param cancelOnDisconnect   new COD flag, or null to leave unchanged
 /// @param rfqRole              new RFQ role (T-0301), or null to leave unchanged
+/// @param rfqCancelOnDisconnect new RFQ cancel-on-disconnect flag (T-0303), or null to leave unchanged
 public record SessionUpdate(
         @Nullable Set<Integer> allowedInstrumentIds,
         @Nullable Boolean cancelOnDisconnect,
-        @Nullable RfqRole rfqRole
+        @Nullable RfqRole rfqRole,
+        @Nullable Boolean rfqCancelOnDisconnect
 ) {
+
+    /// An update as before T-0303, leaving the RFQ cancel-on-disconnect flag unchanged.
+    ///
+    /// @param allowedInstrumentIdsArg new allowed-instrument set, or null
+    /// @param cancelOnDisconnectArg new COD flag, or null
+    /// @param rfqRoleArg new RFQ role, or null
+    public SessionUpdate(final @Nullable Set<Integer> allowedInstrumentIdsArg,
+            final @Nullable Boolean cancelOnDisconnectArg, final @Nullable RfqRole rfqRoleArg) {
+        this(allowedInstrumentIdsArg, cancelOnDisconnectArg, rfqRoleArg, null);
+    }
 
     /// An update as before T-0301, leaving the RFQ role unchanged.
     ///
@@ -37,6 +49,7 @@ public record SessionUpdate(
     ///
     /// @return `true` when no field is set and the update would change nothing
     public boolean isEmpty() {
-        return allowedInstrumentIds == null && cancelOnDisconnect == null && rfqRole == null;
+        return allowedInstrumentIds == null && cancelOnDisconnect == null && rfqRole == null
+                && rfqCancelOnDisconnect == null;
     }
 }

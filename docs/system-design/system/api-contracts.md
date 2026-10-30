@@ -558,16 +558,34 @@ builds each part is named in brackets, e.g. [RQ-2]. Where the venue differs from
 the venue is wrong. Every message and value below is in the FIX 4.4 dictionary as it stands; no
 extension tags are used.
 
-**As built (T-0302, RQ-2).** The messages of the flow are the ones below: the invitation (35=R),
-the acknowledgement and every status (35=AI), the presented quotes (35=S, under the venue's
-QuoteIDs, which are the only ones a requester can accept by), QuoteRequestReject (35=AG) for a
-refused request, QuoteResponse (35=AJ) for what a dealer is told, and fills with OrdType `D`.
+**As built (T-0302 RQ-2, T-0303 RQ-3).** The messages of the flow are the ones below: the
+invitation (35=R), the acknowledgement and every status (35=AI), the presented quotes (35=S, under
+the venue's QuoteIDs, which are the only ones a requester can accept by), QuoteRequestReject
+(35=AG) for a refused request and for a dealer's pass, QuoteResponse (35=AJ) for what a dealer is
+told, QuoteStatusRequest (35=a), and fills with OrdType `D`. The lifecycle of 3, 7 and 10 is built:
+`LIVE` and `SEALED` presentation, revisions, withdrawals, passes, ValidUntilTime, ExpireTime, the
+selection timeout, the requester-closed window, AUTO_BEST, disconnects and the instrument's close.
 Where the venue still differs:
-- Quotes are presented when quoting closes, as with `SEALED`; `quote-presentation` and `LIVE`
-  are RQ-3.
 - No message names a firm (NoPartyIDs): named dealers are RQ-11, disclosure is RQ-13.
 - The invitation does not carry QuoteType (537): a request's QuoteType is not passed on, and
-  dealers' quote types follow `market.rfq.quote-type` (RQ-3).
+  dealers' quote types follow `market.rfq.quote-type`. No roadmap item has taken this yet.
+- A dealer that has passed, withdrawn or let its quote expire is not told the RFQ's end again (it
+  had its answer); the table in 7 lists it among "each invited dealer without one".
+- Under `SEALED`, a requester-closed window (W-3) closes only at its safety bound,
+  `quote-window.max-timer-seconds`: the requester sees no quote to accept before then.
+- A QuoteStatusRequest, and a QuoteCancel with QuoteCancelType 1, name a dealer's quotes by the
+  QuoteIDs of its current session: after a reconnect, quotes that survived it
+  (`rfq-cancel-on-disconnect` off) are not known by their QuoteIDs to the new session, and are
+  answered 297=9. QuoteCancelType 4 with the venue's QuoteReqID withdraws them.
+- Under AUTO_BEST the requester's fill carries its QuoteReqID as ClOrdID. QuoteReqIDs are not in
+  the session's shared id space, so it can equal one of the requester's order ClOrdIDs; OrdType `D`
+  tells the RFQ report apart.
+- Under AUTO_BEST a requester-closed window (W-3) closes at its safety bound, unless every dealer is
+  done sooner: the requester may not accept.
+- A refused acceptance's ExecutionReport has OrderID `R<n>-1`, the same as the requester's fill,
+  and ExecID `R<n>-X<k>`, where `k` restarts with the venue (RQ-6).
+- A dealer whose quotes are being withdrawn after its disconnect is refused at logon until that is
+  done (Feature 011 Rule DC-3), at most 10 s.
 - A fill's ExecID is `R<n>-E1` (requester) or `R<n>-E2` (dealer) and its OrderID `R<n>-1` or
   `R<n>-2`; neither survives a restart, and there is no TradeReportID yet (RQ-6).
 - The QuoteRespIDs the venue sends dealers are `R<n>-N<k>`; `k` restarts with the venue (RQ-6).
@@ -729,7 +747,7 @@ Whichever of an acceptance and a withdrawal or expiry reaches the venue first de
 | Tag | Field | Requester's report | Dealer's report |
 |-----|-------|--------------------|-----------------|
 | 37 | OrderID | The venue's id for the requester's side of the trade | The venue's id for the dealer's side |
-| 11 | ClOrdID | The QuoteRespID (or the NewOrderSingle's ClOrdID) | The dealer's QuoteID |
+| 11 | ClOrdID | The QuoteRespID (or the NewOrderSingle's ClOrdID); under AUTO_BEST, where the requester sends none, its QuoteReqID | The dealer's QuoteID |
 | 693 | QuoteRespID | The requester's QuoteRespID | absent |
 | 17 | ExecID | Per report (ADR 045) | Per report |
 | 571 | TradeReportID | The trade's id | The same |
@@ -771,7 +789,8 @@ trading; see 10). Each party is told once:
 **Which the requester was told about.** To the requester, a QuoteStatusReport carrying a
 QuoteID (117) is about that one quote: 6 (Removed from Market) when the dealer revised or
 withdrew it, 7 (Expired) when its ValidUntilTime passed. One without a QuoteID is about the
-whole RFQ: 0 (open), 4, 6 or 7 as in the table above.
+whole RFQ: 0 (open), 4, 6 or 7 as in the table above, or 5 (Rejected) for a Counter or Pass that
+reached it after it ended (see "Refusals").
 
 A QuoteResponse to a dealer carries QuoteRespID (the venue's), QuoteReqID (the venue's),
 QuoteID (the dealer's, when it had a quote), QuoteRespType, the instrument, and Price (44) where
@@ -844,16 +863,21 @@ The reason is always in Text (58), in the words of Feature 011.
 | QuoteRequest: instrument not in an RFQ mode, or not in continuous trading (closed, in a break, halted, suspended) | QuoteRequestReject | 658 = 2 (Exchange Closed) |
 | QuoteRequest: quantity not whole, over limits, or the requester's concurrent-RFQ cap reached | QuoteRequestReject | 658 = 3 (Quote Request Exceeds Limit) |
 | QuoteRequest: a price field more precise than the venue holds | QuoteRequestReject | 658 = 5 (Invalid Price) |
+| QuoteRequest: an ExpireTime already past | QuoteRequestReject | 658 = 4 (Too Late to Enter) |
+| QuoteRequest: an ExpireTime that is not a UTCTimestamp | QuoteRequestReject | 658 = 99 (Other) |
+| Dealer's QuoteRequestReject with a reason other than 10 (Pass) | BusinessMessageReject | 380 = 0 (Other) |
+| QuoteStatusRequest naming an instrument or a QuoteID the venue does not know for the session | QuoteStatusReport | 297 = 9 (Quote Not Found), QuoteStatusReqID echoed |
 | QuoteRequest: the session is not a requester, or names a dealer it may not ask | QuoteRequestReject | 658 = 6 (Not Authorized to Request Quote) |
 | QuoteRequest: no eligible dealer, or fewer than the minimum, or more than the maximum | QuoteRequestReject | 658 = 8 (No Market for Instrument) |
 | QuoteRequest: duplicate QuoteReqID, the venue's RFQ capacity full, any other | QuoteRequestReject | 658 = 99 (Other) |
-| Quote: not invited, quoting closed, the side the requester needs missing, a price of 0, off tick, more precise than the venue holds, ValidUntilTime past the RFQ's, a QuoteID the session has already used (as a QuoteID, ClOrdID or QuoteRespID) | QuoteStatusReport | 297 = 5 (Rejected) |
+| Quote: not invited, quoting closed, the side the requester needs missing, a price of 0, off tick, more precise than the venue holds, ValidUntilTime past the RFQ's, already past or not a UTCTimestamp, the dealer has passed, a revision where `allow-dealer-quote-update` is off, a QuoteID the session has already used (as a QuoteID, ClOrdID or QuoteRespID) | QuoteStatusReport | 297 = 5 (Rejected) |
 | QuoteCancel: no such live quote of the session's | QuoteStatusReport | 297 = 9 (Quote Not Found) |
 | QuoteResponse or NewOrderSingle (D): the quote is no longer live (withdrawn, expired, revised, or the RFQ already traded), indicative, or the quantity or side does not fit | ExecutionReport | 150 = 8, 39 = 8, OrdType `D`, OrdRejReason 0, ClOrdID the QuoteRespID (or the order's ClOrdID) |
 | QuoteResponse: a QuoteRespID the session has already used (as a QuoteRespID, ClOrdID or QuoteID) | ExecutionReport | 150 = 8, OrdRejReason 6 (Duplicate Order) |
 | QuoteResponse or NewOrderSingle (D): a credit or risk limit | ExecutionReport | 150 = 8, OrdRejReason 3 (Order Exceeds Limit) [RQ-8] |
 | QuoteResponse: the session did not make that RFQ; QuoteRespType 3, 4, 5 from a requester; QuoteRespType absent | BusinessMessageReject (35=j) | 380 = 6 (Not Authorized), or 0 (Other) for an unsupported type, BusinessRejectRefID the QuoteRespID |
 | Any RFQ message naming a QuoteReqID or QuoteID the venue does not know for this session | BusinessMessageReject | 380 = 1 (Unknown ID) |
+| QuoteResponse Counter or Pass on an RFQ that has ended | QuoteStatusReport | 297 = 5 (Rejected), no QuoteID, Text "The RFQ has ended" |
 | A requester's QuoteCancel | BusinessMessageReject | 380 = 6 (Not Authorized), Text "A requester ends its RFQ with QuoteResponse QuoteRespType 6 (Pass)" |
 
 ##### Settings that change what is on the wire

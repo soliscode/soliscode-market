@@ -258,6 +258,8 @@ public final class SessionRegistry {
     /// @param cancelOnDisconnect `true` if open orders should be
     ///        cancelled on disconnect
     /// @param rfqRole what the session may do in RFQ (T-0301, Feature 011 Rule RF-PR)
+    /// @param rfqCancelOnDisconnect whether its RFQ quotes are withdrawn when it disconnects (T-0303,
+    ///        Feature 011 Rule DC-2)
     public record SessionInfo(
             String senderCompId,
             String targetCompId,
@@ -266,8 +268,25 @@ public final class SessionRegistry {
             // empty = all instruments allowed
             Set<Integer> allowedInstrumentIds,
             boolean cancelOnDisconnect,
-            RfqRole rfqRole
+            RfqRole rfqRole,
+            boolean rfqCancelOnDisconnect
     ) {
+
+        /// A session as before T-0303: its RFQ quotes are withdrawn when it disconnects.
+        ///
+        /// @param senderCompIdArg the acceptor CompID
+        /// @param targetCompIdArg the client CompID
+        /// @param firmIdArg the owning firm
+        /// @param sessionTypeArg the session's function
+        /// @param allowedInstrumentIdsArg the instruments it may trade; empty = all
+        /// @param cancelOnDisconnectArg whether its orders are cancelled on disconnect
+        /// @param rfqRoleArg what it may do in RFQ
+        public SessionInfo(final String senderCompIdArg, final String targetCompIdArg, final int firmIdArg,
+                final SessionType sessionTypeArg, final Set<Integer> allowedInstrumentIdsArg,
+                final boolean cancelOnDisconnectArg, final RfqRole rfqRoleArg) {
+            this(senderCompIdArg, targetCompIdArg, firmIdArg, sessionTypeArg, allowedInstrumentIdsArg,
+                    cancelOnDisconnectArg, rfqRoleArg, true);
+        }
 
         /// A session as before T-0301, with the RFQ role `BOTH`.
         ///

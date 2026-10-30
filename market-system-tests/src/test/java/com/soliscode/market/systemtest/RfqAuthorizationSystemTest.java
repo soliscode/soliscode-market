@@ -103,6 +103,8 @@ class RfqAuthorizationSystemTest extends TopologyASystemTest {
         otherDealer.send(quote(venueRfq, theirs, "10", "12"));
         otherDealer.awaitMessage("AI", TIMEOUT);
         long windowCloses = System.nanoTime() + WINDOW_NANOS;
+        // T-0303: under LIVE the requester is shown each quote as it arrives.
+        String shown = artioOrderEntryClient.awaitPresentedQuoteId(quoteReqId, "12", TIMEOUT);
         dealer.clearCaptured();
         artioOrderEntryClient.clearCaptured();
 
@@ -121,7 +123,6 @@ class RfqAuthorizationSystemTest extends TopologyASystemTest {
         // After the window, the requester lifts the other dealer's quote; the winner is told.
         LockSupport.parkNanos(Math.max(0L, windowCloses - System.nanoTime()));
         otherDealer.clearCaptured();
-        String shown = artioOrderEntryClient.awaitPresentedQuoteId(quoteReqId, null, TIMEOUT);
         artioOrderEntryClient.send(ArtioQuoteResponseBuilder.create().quoteReqId(quoteReqId).quoteId(shown)
                 .quoteRespType(1).build());
         assertThat(artioOrderEntryClient.awaitMessage("8", TIMEOUT).getString(FixTags.EXEC_TYPE)).isEqualTo("F");

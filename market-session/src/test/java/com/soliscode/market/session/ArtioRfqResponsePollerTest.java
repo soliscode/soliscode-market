@@ -153,6 +153,127 @@ class ArtioRfqResponsePollerTest {
         assertThat(poller.sessionMap()).isSameAs(sessionMap);
     }
 
+    /// T-0303: an answer to a QuoteStatusRequest echoes its QuoteStatusReqID and names the quote as
+    /// the session knows it; with no quote it is QuoteStatus 9.
+    @Test
+    void aStatusReport_echoesTheQuoteStatusReqId() {
+        RfqIds ids = new RfqIds(4);
+        long rfqId = ids.openRfq(42, "MY-QR", 1);
+        long quoteId = ids.newQuote(7, "DLR-Q", rfqId);
+        long ref = ids.registerStatusRequest("SR-1");
+        ArtioRfqResponsePoller poller = pollerWith(ids);
+
+        String toDealer = ArtioOutboundTestSupport.encode(
+                poller.buildStatusReport(statusEvent(7, rfqId, quoteId, 0, ref))).toString();
+        assertThat(toDealer).contains("649=SR-1", "131=R" + rfqId, "117=DLR-Q", "297=0", "132=100", "133=101");
+
+        String none = ArtioOutboundTestSupport.encode(
+                poller.buildStatusReport(statusEvent(42, 0L, 0L, 9, ref))).toString();
+        assertThat(none).contains("649=SR-1", "297=9", "58=No live quote").doesNotContain("117=");
+    }
+
+    /// T-0303: a refused acceptance is an ExecutionReport reject echoing the hit's QuoteRespID.
+    @Test
+    void aRefusedAcceptance_isAnExecutionReportReject() {
+        RfqIds ids = new RfqIds(4);
+        long rfqId = ids.openRfq(42, "MY-QR", 1);
+        long first = ids.registerResponse("HIT-9");
+        long second = ids.registerResponse("HIT-10");
+        ArtioRfqResponsePoller poller = pollerWith(ids);
+
+        // Two acceptances in flight: each answer echoes the QuoteRespID of the one it answers.
+        String er = ArtioOutboundTestSupport.encode(poller.buildResponseRejected(
+                withRef(event(RfqEvent.RESPONSE_REJECTED, 42, 0, rfqId, 5L), first))).toString();
+        String fill = ArtioOutboundTestSupport.encode(poller.buildTradeExecuted(
+                withRef(event(RfqEvent.TRADE_EXECUTED, 42, 0, rfqId, 5L), second))).toString();
+
+        assertThat(er).contains("35=8", "150=8", "39=8", "40=D", "103=0", "11=HIT-9", "693=HIT-9", "54=1");
+        assertThat(fill).contains("150=F", "11=HIT-10", "693=HIT-10");
+    }
+
+    /// T-0303 (Feature 011 Rule DC-3): the engine's report that a dealer's quotes are withdrawn opens
+    /// its logon gate; nothing is sent.
+    @Test
+    void withdrawalsDone_opensTheDealersLogonGate() {
+        MpscArrayQueue<RfqEvent> queue = new MpscArrayQueue<>(4);
+        ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(queue, new HashMap<>(), new SessionRegistry());
+        RfqLogonGate gate = new RfqLogonGate();
+        gate.withdrawing(0x10000001);
+        poller.setRfqLogonGate(gate);
+
+        queue.offer(event(RfqEvent.WITHDRAWALS_DONE, 0x10000001));
+        poller.drainAll();
+
+        assertThat(gate.isPending(0x10000001)).isFalse();
+    }
+
+    /// T-0303: an RFQ ExecutionReport whose target has no session goes to the participant's session
+    /// held offline (the requester by the CompID its RFQ keeps, a dealer by its dealer id), or to its
+    /// live session when it has logged on again under a new session id.
+    @Test
+    void anExecutionReportForAnAbsentTarget_findsTheParticipantsOtherSession() {
+        RfqIds ids = new RfqIds(4);
+        long rfqId = ids.openRfq(42, "MY-QR", 1, 0, "BUYER");
+        ArtioRfqResponsePoller poller = pollerWith(ids);
+        Session heldBuyer = mockSession();
+        Session liveBuyer = mockSession();
+        Session heldDealer = mockSession();
+        Map<String, Session> held = new HashMap<>(Map.of("BUYER", heldBuyer, "DEALER1", heldDealer));
+        poller.setOfflineRoute(held::get, compId -> "BUYER".equals(compId) ? liveBuyer : null,
+                dealerId -> dealerId == 0x10000001 ? "DEALER1" : null);
+
+        RfqEvent toRequester = event(RfqEvent.TRADE_EXECUTED, 42, 0, rfqId, 5L);
+        when(liveBuyer.isActive()).thenReturn(true);
+        assertThat(poller.offlineSessionOf(toRequester)).as("logged on again: its live session")
+                .isSameAs(liveBuyer);
+        when(liveBuyer.isActive()).thenReturn(false);
+        assertThat(poller.offlineSessionOf(toRequester)).as("away: its session held offline").isSameAs(heldBuyer);
+        assertThat(poller.offlineSessionOf(event(RfqEvent.TRADE_EXECUTED, 0x10000001, 0, rfqId, 5L)))
+                .isSameAs(heldDealer);
+
+        // Not held, and its new logon becomes active while the holder is asked: the live session.
+        held.remove("BUYER");
+        when(liveBuyer.isActive()).thenReturn(false, true);
+        assertThat(poller.offlineSessionOf(toRequester)).isSameAs(liveBuyer);
+        assertThat(poller.offlineSessionOf(event(RfqEvent.TRADE_EXECUTED, 0x10000099, 0, rfqId, 5L)))
+                .as("no participant known").isNull();
+    }
+
+    private static RfqEvent withRef(final RfqEvent base, final long ref) {
+        return new RfqEvent() {
+            @Override public int eventType()       { return base.eventType(); }
+            @Override public int targetSessionId() { return base.targetSessionId(); }
+            @Override public int status()          { return base.status(); }
+            @Override public long rfqId()          { return base.rfqId(); }
+            @Override public long quoteId()        { return base.quoteId(); }
+            @Override public int instrumentId()    { return base.instrumentId(); }
+            @Override public int side()            { return base.side(); }
+            @Override public long price()          { return base.price(); }
+            @Override public long quantity()       { return base.quantity(); }
+            @Override public long requestRef()     { return ref; }
+        };
+    }
+
+    private static RfqEvent statusEvent(final int target, final long rfqId, final long quoteId, final int status,
+            final long ref) {
+        RfqEvent base = event(RfqEvent.STATUS_REPORT, target, status, rfqId, quoteId);
+        return new RfqEvent() {
+            @Override public int eventType()       { return base.eventType(); }
+            @Override public int targetSessionId() { return base.targetSessionId(); }
+            @Override public int status()          { return base.status(); }
+            @Override public long rfqId()          { return base.rfqId(); }
+            @Override public long quoteId()        { return base.quoteId(); }
+            @Override public int instrumentId()    { return quoteId > 0 ? 1 : 0; }
+            @Override public int side()            { return 0; }
+            @Override public long price()          { return quoteId > 0 ? base.price() : 0L; }
+            @Override public long quantity()       { return base.quantity(); }
+            @Override public long offerPrice()     { return quoteId > 0 ? base.offerPrice() : 0L; }
+            @Override public long bidSize()        { return base.bidSize(); }
+            @Override public long offerSize()      { return base.offerSize(); }
+            @Override public long requestRef()     { return ref; }
+        };
+    }
+
     private ArtioRfqResponsePoller pollerWith(final RfqIds ids) {
         ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(new MpscArrayQueue<>(1), Map.of(),
                 new SessionRegistry());
@@ -189,10 +310,11 @@ class ArtioRfqResponsePollerTest {
         RfqIds ids = new RfqIds(4);
         long rfqId = ids.openRfq(42, "MY-QR", 1);
         long quoteId = ids.newQuote(7, "DLR-Q", rfqId);
-        ids.recordHit(rfqId, "HIT-1");
+        long ref = ids.registerResponse("HIT-1");
         ArtioRfqResponsePoller poller = pollerWith(ids);
 
-        String requester = fix(poller.buildTradeExecuted(event(RfqEvent.TRADE_EXECUTED, 42, 0, rfqId, quoteId)));
+        String requester = fix(poller.buildTradeExecuted(
+                withRef(event(RfqEvent.TRADE_EXECUTED, 42, 0, rfqId, quoteId), ref)));
         String dealer = fix(poller.buildTradeExecuted(event(RfqEvent.TRADE_EXECUTED, 7, 0, rfqId, quoteId)));
 
         assertThat(requester).contains("|35=8|", "|11=HIT-1|", "|693=HIT-1|", "|40=D|", "|150=F|", "|55=1|",

@@ -103,11 +103,29 @@ class RfqMessagesTest {
     }
 
     @Test
-    void whenQuotingCloses_theRequesterIsShownEveryLiveQuote() {
+    void underLive_theRequesterIsShownEachQuoteAsItArrives() {
+        open(1, 0);
+        publisher.events().clear();
+
+        quote(1, DEALER, 11, 99_000L, 100_000L);
+        quote(1, OTHER_DEALER, 12, 98_000L, 101_000L);
+
+        assertThat(publisher.eventsByMethod("QuotePresented"))
+                .extracting(CapturedEvent::targetSessionId, CapturedEvent::quoteId, CapturedEvent::price,
+                        CapturedEvent::text)
+                .containsExactly(Tuple.tuple(REQUESTER, 11L, 99_000L, "offer=100000"),
+                        Tuple.tuple(REQUESTER, 12L, 98_000L, "offer=101000"));
+        windowCloses(1);
+        assertThat(publisher.eventsByMethod("QuotePresented")).as("not shown again").hasSize(2);
+    }
+
+    @Test
+    void underSealed_theRequesterIsShownEveryLiveQuoteWhenQuotingCloses() {
+        engine.setSealedPresentation(instrumentId -> true);
         open(1, 0);
         quote(1, DEALER, 11, 99_000L, 100_000L);
         quote(1, OTHER_DEALER, 12, 98_000L, 101_000L);
-        publisher.events().clear();
+        assertThat(publisher.eventsByMethod("QuotePresented")).isEmpty();
 
         windowCloses(1);
 

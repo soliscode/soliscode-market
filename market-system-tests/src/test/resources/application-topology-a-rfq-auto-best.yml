@@ -1,0 +1,5 @@
+# T-0303: RfqAutoBestSystemTest: on top of topology-a-rfq-lifecycle, the venue executes each RFQ
+# against its best quote when quoting closes (Feature 011 Rule TE-2).
+market:
+  rfq:
+    execution-mode: AUTO_BEST

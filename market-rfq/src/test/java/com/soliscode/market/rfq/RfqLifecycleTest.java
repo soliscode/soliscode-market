@@ -1,0 +1,522 @@
+package com.soliscode.market.rfq;
+
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicLong;
+
+import org.assertj.core.groups.Tuple;
+import org.jctools.queues.MpscArrayQueue;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+
+import com.soliscode.market.api.RfqCommand;
+import com.soliscode.market.api.VenueClock;
+import com.soliscode.market.rfq.RfqEngineTestSupport.CapturedEvent;
+import com.soliscode.market.rfq.RfqEngineTestSupport.CapturingRfqEventPublisher;
+import com.soliscode.market.rfq.RfqEngineTestSupport.CapturingTransport;
+import com.soliscode.market.rfq.RfqEngineTestSupport.TestRfqCommand;
+import com.soliscode.market.rfq.strategy.AnonymousStrategy;
+import com.soliscode.market.rfq.strategy.BestPriceStrategy;
+import com.soliscode.market.rfq.strategy.MinDealerWindowStrategy;
+import com.soliscode.market.rfq.strategy.RequesterControlledStrategy;
+import com.soliscode.market.rfq.strategy.TimerWindowStrategy;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/// T-0303 (RQ-3): the RFQ lifecycle as Feature 011 and api-contracts "RFQ over FIX 4.4" give it.
+/// The request's ExpireTime with the venue's cap; quotes shown LIVE or SEALED; a dealer's revision,
+/// pass and ValidUntilTime; the RFQ ending as soon as no dealer is left; the selection timeout;
+/// AUTO_BEST under every window; disconnects, logons and the instrument's close; QuoteStatusRequest.
+@Tag("unit")
+class RfqLifecycleTest {
+
+    private static final int REQUESTER = 1;
+    private static final int DEALER = 0x10000001;
+    private static final int OTHER_DEALER = 0x10000002;
+    private static final int INSTRUMENT = 100;
+    private static final long START = 1_800_000_000_000L;
+    private static final int WINDOW_SECONDS = 60;
+    private static final long MAX_TIMER_SECONDS = 120;
+
+    private final AtomicLong now = new AtomicLong(START);
+    private final VenueClock clock = new VenueClock() {
+        @Override public long millis() { return now.get(); }
+        @Override public double rate() { return 1.0d; }
+        @Override public void onAdjust(final Runnable listener) { }
+    };
+    private final CapturingRfqEventPublisher publisher = new CapturingRfqEventPublisher();
+    private final CapturingTransport timers = new CapturingTransport();
+    private final RfqTimerCommandPublisher timerPublisher = new RfqTimerCommandPublisher(timers);
+    private final RfqProcessorPool pool = new RfqProcessorPool(4, 8, new QuoteTypeEnforcer(false, 1));
+    private RfqEngine engine = engine(false, 0, new TimerWindowStrategy(WINDOW_SECONDS, null, clock));
+
+    private RfqEngine engine(final boolean autoBest, final int selectionTimeoutSeconds,
+                             final com.soliscode.market.api.QuoteWindowStrategy window) {
+        DealerRouter dealerRouter = new DealerRouter(Map.of(INSTRUMENT, new int[] {DEALER, OTHER_DEALER}),
+                new int[] {DEALER, OTHER_DEALER});
+        RfqTradeReporter tradeReporter = new RfqTradeReporter(null,
+                new RfqTradeReporter.MutableFillEvent[] {new RfqTradeReporter.MutableFillEvent()}, null);
+        RfqEngine e = new RfqEngine(pool, new RfqCommandConsumer(new MpscArrayQueue<>(16)),
+                publisher, window, new BestPriceStrategy(), new AnonymousStrategy(),
+                dealerRouter, tradeReporter, null, timerPublisher,
+                new QuoteTypeEnforcer(false, 1), 4, true, false, true, 0, autoBest ? 1 : 0,
+                selectionTimeoutSeconds, 0, MAX_TIMER_SECONDS, clock);
+        return e;
+    }
+
+    // --- helpers ---
+
+    private void open(final long rfqId, final long expireTimeMs) {
+        TestRfqCommand request = TestRfqCommand.quoteRequest(rfqId, REQUESTER, INSTRUMENT, 0, 100L);
+        request.expireTimeMs = expireTimeMs;
+        engine.onCommand(request);
+    }
+
+    private void quote(final long rfqId, final int dealer, final long quoteId, final long offer,
+                       final long validUntil) {
+        TestRfqCommand q = TestRfqCommand.quote(rfqId, dealer, quoteId, offer - 1_000L, offer, 100L, 1);
+        q.expireTimeMs = validUntil;
+        engine.onCommand(q);
+    }
+
+    private void hit(final long rfqId, final long quoteId) {
+        engine.onCommand(TestRfqCommand.hitLift(rfqId, REQUESTER, quoteId));
+    }
+
+    private void command(final int type, final int sessionId, final int dealerId, final int side,
+                         final int instrumentId) {
+        TestRfqCommand c = new TestRfqCommand();
+        c.commandType = type;
+        c.sessionId = sessionId;
+        c.dealerId = dealerId;
+        c.side = side;
+        c.instrumentId = instrumentId;
+        engine.onCommand(c);
+    }
+
+    private void dealerPass(final long rfqId, final int dealer) {
+        TestRfqCommand c = new TestRfqCommand();
+        c.commandType = 6;
+        c.sessionId = dealer;
+        c.rfqId = rfqId;
+        engine.onCommand(c);
+    }
+
+    /// Fires the timers due by `atMs` into the engine, as the timer thread and the queue would.
+    private void timersFireAt(final long atMs) {
+        now.set(atMs);
+        timers.sent().clear();
+        timerPublisher.fireExpired(atMs);
+        for (RfqCommand timer : timers.sent().toArray(new RfqCommand[0])) {
+            engine.onCommand(timer);
+        }
+    }
+
+    private long windowClose() {
+        return START + WINDOW_SECONDS * 1000L;
+    }
+
+    // --- ExpireTime ---
+
+    @Test
+    void theRequestsExpireTime_setsWhenQuotingCloses() {
+        open(1, START + 5_000L);
+        quote(1, DEALER, 11, 100_000L, 0);
+
+        timersFireAt(START + 4_999L);
+        assertThat(publisher.eventsByMethod("RfqEnded")).isEmpty();
+        assertThat(pool.available()).isEqualTo(3);
+        timersFireAt(START + 5_000L);
+
+        engine.onCommand(TestRfqCommand.quote(1, OTHER_DEALER, 12, 99_000L, 100_000L, 100L, 1));
+        assertThat(publisher.eventsByMethod("QuoteStatusUpdate")).last()
+                .satisfies(e -> assertThat(e.text()).isEqualTo("Quote window has closed"));
+    }
+
+    @Test
+    void anExpireTimeBeyondTheCap_isCappedAtMaxTimerSeconds() {
+        open(1, START + 3_600_000L);
+
+        timersFireAt(START + MAX_TIMER_SECONDS * 1000L - 1);
+        assertThat(publisher.eventsByMethod("RfqEnded")).isEmpty();
+        timersFireAt(START + MAX_TIMER_SECONDS * 1000L);
+
+        assertThat(publisher.eventsByMethod("RfqEnded")).singleElement()
+                .satisfies(e -> assertThat(e.status()).as("Expired").isEqualTo(7));
+    }
+
+    // --- LIVE and SEALED ---
+
+    @Test
+    void underLive_aQuoteCanBeAcceptedWhileQuotingIsOpen() {
+        open(1, 0);
+        quote(1, DEALER, 11, 100_000L, 0);
+
+        hit(1, 11);
+
+        assertThat(publisher.eventsByMethod("TradeExecuted")).extracting(CapturedEvent::targetSessionId)
+                .containsExactlyInAnyOrder(REQUESTER, DEALER);
+        assertThat(pool.available()).as("released").isEqualTo(4);
+    }
+
+    @Test
+    void underSealed_noQuoteCanBeAcceptedBeforeQuotingCloses() {
+        engine.setSealedPresentation(instrumentId -> true);
+        open(1, 0);
+        quote(1, DEALER, 11, 100_000L, 0);
+
+        hit(1, 11);
+
+        assertThat(publisher.eventsByMethod("TradeExecuted")).isEmpty();
+        assertThat(publisher.eventsByMethod("ResponseRejected")).singleElement().satisfies(e -> {
+            assertThat(e.targetSessionId()).isEqualTo(REQUESTER);
+            assertThat(e.text()).isEqualTo("Quotes are shown when quoting closes");
+        });
+    }
+
+    // --- quote revision ---
+
+    @Test
+    void aRevision_replacesTheQuoteTheRequesterWasShown() {
+        open(1, 0);
+        quote(1, DEALER, 11, 100_000L, 0);
+        publisher.events().clear();
+
+        quote(1, DEALER, 13, 99_500L, 0);
+
+        assertThat(publisher.eventsForSession(REQUESTER)).extracting(CapturedEvent::method, CapturedEvent::quoteId,
+                CapturedEvent::status).containsExactly(Tuple.tuple("QuoteStatusUpdate", 11L, 6),
+                Tuple.tuple("QuotePresented", 13L, 1));
+        hit(1, 11);
+        assertThat(publisher.eventsByMethod("TradeExecuted")).as("the old quote is gone").isEmpty();
+        hit(1, 13);
+        assertThat(publisher.eventsByMethod("TradeExecuted")).extracting(CapturedEvent::price)
+                .containsOnly(99_500L);
+    }
+
+    // --- dealer pass and eager expiry ---
+
+    @Test
+    void whenEveryDealerPasses_theRfqEndsAtOnce() {
+        open(1, 0);
+        dealerPass(1, DEALER);
+        assertThat(publisher.eventsByMethod("RfqEnded")).isEmpty();
+
+        dealerPass(1, OTHER_DEALER);
+
+        assertThat(publisher.eventsByMethod("RfqEnded")).singleElement().satisfies(e -> {
+            assertThat(e.status()).as("Expired").isEqualTo(7);
+            assertThat(e.text()).isEqualTo("No quotes");
+        });
+        assertThat(publisher.eventsByMethod("DealerNotice")).as("each dealer had its answer").isEmpty();
+        assertThat(pool.available()).isEqualTo(4);
+    }
+
+    @Test
+    void aPass_withdrawsTheDealersQuote_andIsFinal() {
+        open(1, 0);
+        quote(1, DEALER, 11, 100_000L, 0);
+        publisher.events().clear();
+
+        dealerPass(1, DEALER);
+        quote(1, DEALER, 12, 100_000L, 0);
+
+        assertThat(publisher.eventsForSession(REQUESTER)).singleElement().satisfies(e -> {
+            assertThat(e.quoteId()).isEqualTo(11L);
+            assertThat(e.status()).as("Removed from Market").isEqualTo(6);
+            assertThat(e.text()).isEqualTo("The dealer passed");
+        });
+        assertThat(publisher.eventsForSession(DEALER)).last()
+                .satisfies(e -> assertThat(e.status()).as("the new quote refused").isEqualTo(5));
+    }
+
+    // --- ValidUntilTime ---
+
+    @Test
+    void aValidUntilTime_inThePast_orAfterTheRfqsExpireTime_isRefused() {
+        open(1, 0);
+
+        quote(1, DEALER, 11, 100_000L, START);
+        quote(1, DEALER, 12, 100_000L, windowClose() + 1);
+
+        assertThat(publisher.eventsForSession(DEALER)).filteredOn(e -> e.status() == 5)
+                .extracting(CapturedEvent::text)
+                .containsExactly("ValidUntilTime (62) has passed",
+                        "ValidUntilTime (62) is after the RFQ's ExpireTime");
+    }
+
+    @Test
+    void aQuotePastItsValidUntilTime_expires_andCannotBeAccepted() {
+        open(1, 0);
+        quote(1, DEALER, 11, 100_000L, START + 2_000L);
+        quote(1, OTHER_DEALER, 12, 101_000L, 0);
+
+        now.set(START + 2_000L);
+        hit(1, 11);
+        assertThat(publisher.eventsByMethod("TradeExecuted")).isEmpty();
+        assertThat(publisher.eventsByMethod("ResponseRejected")).singleElement()
+                .satisfies(e -> assertThat(e.text()).contains("ValidUntilTime has passed"));
+        assertThat(publisher.eventsByMethod("QuoteExpired")).extracting(CapturedEvent::targetSessionId)
+                .containsExactlyInAnyOrder(DEALER, REQUESTER);
+
+        timersFireAt(START + 2_000L);
+        assertThat(publisher.eventsByMethod("QuoteExpired")).as("expired once").hasSize(2);
+    }
+
+    @Test
+    void theTimer_expiresAQuote_andTheRfqEndsWhenNoDealerIsLeft() {
+        open(1, 0);
+        quote(1, DEALER, 11, 100_000L, START + 2_000L);
+        dealerPass(1, OTHER_DEALER);
+
+        timersFireAt(START + 2_000L);
+
+        assertThat(publisher.eventsByMethod("QuoteExpired")).extracting(CapturedEvent::targetSessionId)
+                .containsExactlyInAnyOrder(DEALER, REQUESTER);
+        assertThat(publisher.eventsByMethod("RfqEnded")).singleElement()
+                .satisfies(e -> assertThat(e.text()).isEqualTo("No quotes"));
+    }
+
+    // --- selection timeout ---
+
+    @Test
+    void theSelectionTimeout_endsAnRfqTheRequesterDidNotAccept() {
+        engine = engine(false, 5, new TimerWindowStrategy(WINDOW_SECONDS, null, clock));
+        open(1, 0);
+        quote(1, DEALER, 11, 100_000L, 0);
+        timersFireAt(windowClose());
+        assertThat(publisher.eventsByMethod("RfqEnded")).isEmpty();
+
+        timersFireAt(windowClose() + 5_000L);
+
+        assertThat(publisher.eventsByMethod("RfqEnded")).singleElement()
+                .satisfies(e -> assertThat(e.text()).isEqualTo("Selection timeout expired"));
+        assertThat(publisher.eventsByMethod("DealerNotice")).extracting(CapturedEvent::targetSessionId,
+                CapturedEvent::status).containsExactlyInAnyOrder(Tuple.tuple(DEALER, 3), Tuple.tuple(OTHER_DEALER, 3));
+    }
+
+    // --- W-3 ---
+
+    @Test
+    void underW3_quotingStaysOpenUntilTheRequesterAccepts() {
+        engine = engine(false, 0, new RequesterControlledStrategy(MAX_TIMER_SECONDS, clock));
+        open(1, 0);
+        quote(1, DEALER, 11, 100_000L, 0);
+        timersFireAt(windowClose());
+        quote(1, OTHER_DEALER, 12, 99_000L, 0);
+        assertThat(publisher.eventsByMethod("QuotePresented")).hasSize(2);
+
+        hit(1, 12);
+
+        assertThat(publisher.eventsByMethod("TradeExecuted")).extracting(CapturedEvent::price)
+                .containsOnly(99_000L);
+    }
+
+    // --- AUTO_BEST ---
+
+    @Test
+    void autoBest_executesAgainstTheBestQuote_whenTheTimerClosesQuoting() {
+        engine = engine(true, 0, new TimerWindowStrategy(WINDOW_SECONDS, null, clock));
+        open(1, 0);
+        quote(1, DEALER, 11, 100_000L, 0);
+        quote(1, OTHER_DEALER, 12, 99_000L, 0);
+        hit(1, 11);
+        assertThat(publisher.eventsByMethod("TradeExecuted")).as("the requester may not accept").isEmpty();
+
+        timersFireAt(windowClose());
+
+        assertThat(publisher.eventsByMethod("TradeExecuted")).extracting(CapturedEvent::targetSessionId,
+                CapturedEvent::quoteId, CapturedEvent::price)
+                .containsExactlyInAnyOrder(Tuple.tuple(REQUESTER, 12L, 99_000L),
+                        Tuple.tuple(OTHER_DEALER, 12L, 99_000L));
+        assertThat(publisher.eventsByMethod("DealerNotice")).singleElement().satisfies(e -> {
+            assertThat(e.targetSessionId()).isEqualTo(DEALER);
+            assertThat(e.status()).as("Done Away").isEqualTo(5);
+        });
+        assertThat(publisher.eventsByMethod("QuotePresented")).as("nothing to choose from").isEmpty();
+        assertThat(pool.available()).isEqualTo(4);
+    }
+
+    @Test
+    void autoBest_underMinDealer_executesWhenTheThresholdIsReached() {
+        engine = engine(true, 0, new MinDealerWindowStrategy(2, WINDOW_SECONDS, clock));
+        open(1, 0);
+        quote(1, DEALER, 11, 100_000L, 0);
+        assertThat(publisher.eventsByMethod("TradeExecuted")).isEmpty();
+
+        quote(1, OTHER_DEALER, 12, 99_000L, 0);
+
+        assertThat(publisher.eventsByMethod("TradeExecuted")).extracting(CapturedEvent::price)
+                .containsOnly(99_000L);
+    }
+
+    @Test
+    void autoBest_underW3_executesAtTheSafetyBound() {
+        engine = engine(true, 0, new RequesterControlledStrategy(MAX_TIMER_SECONDS, clock));
+        open(1, 0);
+        quote(1, DEALER, 11, 100_000L, 0);
+
+        timersFireAt(START + MAX_TIMER_SECONDS * 1000L);
+
+        assertThat(publisher.eventsByMethod("TradeExecuted")).hasSize(2);
+    }
+
+    @Test
+    void autoBest_neverExecutesAQuotePastItsValidUntilTime() {
+        engine = engine(true, 0, new TimerWindowStrategy(WINDOW_SECONDS, null, clock));
+        open(1, 0);
+        quote(1, DEALER, 11, 99_000L, windowClose());
+        quote(1, OTHER_DEALER, 12, 100_000L, 0);
+
+        // The window closes at the instant the better quote expires: the window timer fires first.
+        now.set(windowClose());
+        TestRfqCommand close = new TestRfqCommand();
+        close.commandType = 5;
+        close.timerType = 1;
+        close.rfqId = 1;
+        engine.onCommand(close);
+
+        assertThat(publisher.eventsByMethod("TradeExecuted")).extracting(CapturedEvent::price)
+                .as("the expired quote is not executed").containsOnly(100_000L);
+    }
+
+    // --- acceptances after the end ---
+
+    @Test
+    void anAcceptanceAfterTheRfqHasEnded_isRefusedWithItsReference() {
+        open(1, 0);
+        quote(1, DEALER, 11, 100_000L, 0);
+        hit(1, 11);
+        publisher.events().clear();
+
+        TestRfqCommand late = TestRfqCommand.hitLift(1, REQUESTER, 11);
+        late.requestRef = 42;
+        engine.onCommand(late);
+        engine.onCommand(TestRfqCommand.quote(1, OTHER_DEALER, 12, 99_000L, 100_000L, 100L, 1));
+
+        assertThat(publisher.eventsByMethod("ResponseRejected")).singleElement().satisfies(e -> {
+            assertThat(e.quantity()).as("the acceptance's reference").isEqualTo(42L);
+            assertThat(e.text()).isEqualTo("Quote no longer active: the RFQ has ended");
+        });
+        assertThat(publisher.eventsByMethod("QuoteStatusUpdate")).singleElement().satisfies(e -> {
+            assertThat(e.quoteId()).isEqualTo(12L);
+            assertThat(e.text()).isEqualTo("Quote window has closed");
+        });
+    }
+
+    @Test
+    void aRequestOnAClosedInstrument_isRefused_untilItOpensAgain() {
+        command(9, 0, 0, 0, INSTRUMENT);
+        open(1, 0);
+        assertThat(publisher.eventsByMethod("RequestRejected")).singleElement()
+                .satisfies(e -> assertThat(e.status()).as("Exchange Closed").isEqualTo(2));
+
+        command(11, 0, 0, 0, INSTRUMENT);
+        open(2, 0);
+        assertThat(publisher.eventsByMethod("RequestAccepted")).hasSize(1);
+    }
+
+    // --- disconnects, logons, the instrument's close ---
+
+    @Test
+    void theRequestersDisconnect_endsItsRfqs_andEveryDealerIsTold() {
+        open(1, 0);
+        quote(1, DEALER, 11, 100_000L, 0);
+        publisher.events().clear();
+
+        command(7, REQUESTER, 0, 0, 0);
+
+        assertThat(publisher.eventsByMethod("RfqEnded")).singleElement().satisfies(e -> {
+            assertThat(e.status()).as("Removed from Market").isEqualTo(6);
+            assertThat(e.text()).isEqualTo("Requester disconnected");
+        });
+        assertThat(publisher.eventsByMethod("DealerNotice")).extracting(CapturedEvent::targetSessionId,
+                CapturedEvent::status).containsExactlyInAnyOrder(Tuple.tuple(DEALER, 6), Tuple.tuple(OTHER_DEALER, 6));
+        assertThat(pool.available()).as("no slot leaks").isEqualTo(4);
+    }
+
+    @Test
+    void aDealersDisconnect_withdrawsItsQuotes_thenOpensItsLogonGate() {
+        open(1, 0);
+        quote(1, DEALER, 11, 100_000L, 0);
+        publisher.events().clear();
+
+        command(7, 55, DEALER, 1, 0);
+
+        assertThat(publisher.events()).extracting(CapturedEvent::method, CapturedEvent::targetSessionId,
+                CapturedEvent::status).containsExactly(Tuple.tuple("QuoteStatusUpdate", REQUESTER, 6),
+                Tuple.tuple("WithdrawalsDone", DEALER, 0));
+        hit(1, 11);
+        assertThat(publisher.eventsByMethod("TradeExecuted")).isEmpty();
+    }
+
+    @Test
+    void aDealersDisconnect_withCancelOnDisconnectOff_leavesItsQuotes() {
+        open(1, 0);
+        quote(1, DEALER, 11, 100_000L, 0);
+        publisher.events().clear();
+
+        command(7, 55, DEALER, 0, 0);
+        hit(1, 11);
+
+        assertThat(publisher.eventsByMethod("WithdrawalsDone")).isEmpty();
+        assertThat(publisher.eventsByMethod("TradeExecuted")).hasSize(2);
+    }
+
+    @Test
+    void onlyDealersLoggedOn_areInvited() {
+        engine.setTrackDealerSessions(true);
+        command(8, 55, OTHER_DEALER, 0, 0);
+
+        open(1, 0);
+
+        assertThat(publisher.eventsByMethod("Invitation")).extracting(CapturedEvent::targetSessionId)
+                .containsExactly(OTHER_DEALER);
+        command(7, 55, OTHER_DEALER, 1, 0);
+        open(2, 0);
+        assertThat(publisher.eventsByMethod("RequestRejected")).singleElement()
+                .satisfies(e -> assertThat(e.status()).as("No Market for Instrument").isEqualTo(8));
+    }
+
+    @Test
+    void anInstrumentHalt_endsItsRfqs() {
+        open(1, 0);
+
+        command(9, 0, 0, 1, INSTRUMENT);
+
+        assertThat(publisher.eventsByMethod("RfqEnded")).singleElement()
+                .satisfies(e -> assertThat(e.text()).isEqualTo("Instrument halted"));
+        assertThat(pool.available()).isEqualTo(4);
+    }
+
+    // --- QuoteStatusRequest ---
+
+    @Test
+    void aStatusRequest_reportsTheLiveQuotesTheSessionMaySee() {
+        open(1, 0);
+        quote(1, DEALER, 11, 100_000L, 0);
+        quote(1, OTHER_DEALER, 12, 99_000L, 0);
+        publisher.events().clear();
+
+        TestRfqCommand requester = new TestRfqCommand();
+        requester.commandType = 10;
+        requester.sessionId = REQUESTER;
+        requester.requestRef = 7;
+        engine.onCommand(requester);
+        TestRfqCommand dealer = new TestRfqCommand();
+        dealer.commandType = 10;
+        dealer.sessionId = 55;
+        dealer.dealerId = DEALER;
+        dealer.requestRef = 8;
+        engine.onCommand(dealer);
+        TestRfqCommand nobody = new TestRfqCommand();
+        nobody.commandType = 10;
+        nobody.sessionId = 56;
+        nobody.requestRef = 9;
+        engine.onCommand(nobody);
+
+        assertThat(publisher.eventsByMethod("StatusReport")).extracting(CapturedEvent::targetSessionId,
+                CapturedEvent::quoteId, CapturedEvent::status, CapturedEvent::text)
+                .containsExactly(Tuple.tuple(REQUESTER, 11L, 0, "ref=7"), Tuple.tuple(REQUESTER, 12L, 0, "ref=7"),
+                        Tuple.tuple(DEALER, 11L, 0, "ref=8"), Tuple.tuple(56, 0L, 9, "ref=9"));
+    }
+}

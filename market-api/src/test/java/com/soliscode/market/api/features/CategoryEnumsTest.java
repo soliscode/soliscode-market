@@ -139,10 +139,9 @@ class CategoryEnumsTest {
 
     @Test
     void implementedConstantsForQuoteManagement() {
-        assertImplemented(QuoteFeature.RFQ);
+        assertImplemented(QuoteFeature.RFQ, QuoteFeature.QUOTE_STATUS_REQUEST);
         assertUnimplemented("T-0018", QuoteFeature.RFS);
-        assertUnimplemented("T-0032", QuoteFeature.MASS_QUOTE,
-                QuoteFeature.QUOTE_STATUS_REQUEST);
+        assertUnimplemented("T-0032", QuoteFeature.MASS_QUOTE);
     }
 
     @Test

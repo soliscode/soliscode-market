@@ -10,6 +10,8 @@ import java.util.Deque;
 import java.util.Iterator;
 import java.util.Map;
 import java.util.concurrent.locks.LockSupport;
+import java.util.function.Function;
+import java.util.function.IntFunction;
 
 import org.jctools.queues.MpscArrayQueue;
 import org.jspecify.annotations.Nullable;
@@ -70,6 +72,14 @@ public final class ArtioRfqResponsePoller implements Runnable {
     private final Map<Integer, Session> sessionIdToFixSession;
     /// T-0301: each client's own ids, put on the messages it is sent.
     private RfqIds rfqIds = new RfqIds(1);
+    /// T-0303 (Feature 011 Rule DC-3): opened when the engine has withdrawn a dealer's quotes.
+    private volatile RfqLogonGate rfqLogonGate = new RfqLogonGate();
+    /// T-0303: where an RFQ ExecutionReport for a participant that is away goes; see [#setOfflineRoute].
+    private volatile @Nullable Function<String, @Nullable Session> offlineSessions;
+    private volatile IntFunction<@Nullable String> dealerCompIds = id -> null;
+    private volatile Function<String, @Nullable Session> liveSessions = compId -> null;
+    /// T-0303: numbers the ExecIDs of refused acceptances.
+    private long rejectCounter;
     /// T-0302: the instruments (Symbol and reference data), the venue clock, the trading dates.
     private volatile @Nullable InstrumentService instruments;
     private volatile VenueClock clock = VenueClock.SYSTEM;
@@ -96,6 +106,58 @@ public final class ArtioRfqResponsePoller implements Runnable {
             final SessionRegistry sessionRegistryArg) {
         this.outboundQueue = outboundQueueArg;
         this.sessionIdToFixSession = sessionIdToFixSessionArg;
+    }
+
+    /// T-0303: where an RFQ ExecutionReport goes when its target id has no session: the participant's
+    /// session held offline, or, when it has logged on again meanwhile (a requester's new logon has a
+    /// new session id), its live session; `null` when neither is known.
+    @Nullable Session offlineSessionOf(final RfqEvent event) {
+        Function<String, @Nullable Session> offline = offlineSessions;
+        if (offline == null) {
+            return null;
+        }
+        RfqIds.Rfq rfq = rfqIds.rfq(event.rfqId());
+        String compId = rfq != null && rfq.requesterSessionId() == event.targetSessionId()
+                ? rfq.requesterCompId() : dealerCompIds.apply(event.targetSessionId());
+        if (compId == null || compId.isEmpty()) {
+            return null;
+        }
+        // The participant's live session first, when it is active (a requester logged on again under a
+        // new session id); then the one held offline. Asking the holder about a session the library
+        // owns costs an engine round trip and a misleading warning.
+        Session live = liveSessions.apply(compId);
+        if (live != null && live.isActive()) {
+            return live;
+        }
+        Session away = offline.apply(compId);
+        if (away != null) {
+            return away;
+        }
+        // Not held: the participant's new logon may have become active meanwhile.
+        Session now = liveSessions.apply(compId);
+        return now != null && now.isActive() ? now : null;
+    }
+
+    /// T-0303: where the RFQ ExecutionReports of a participant that is away go: its session held
+    /// offline ([OfflineSessions#sessionFor]), found by its CompID; a dealer's CompID is found from
+    /// the id the engine knows it by.
+    ///
+    /// @param offlineByCompId the session held offline for a CompID, or `null`
+    /// @param liveByCompId the participant's live session for a CompID, or `null`
+    /// @param dealerCompIdsArg a dealer's CompID from its dealer id, or `null`
+    public void setOfflineRoute(final Function<String, @Nullable Session> offlineByCompId,
+                                final Function<String, @Nullable Session> liveByCompId,
+                                final IntFunction<@Nullable String> dealerCompIdsArg) {
+        this.offlineSessions = offlineByCompId;
+        this.liveSessions = liveByCompId;
+        this.dealerCompIds = dealerCompIdsArg;
+    }
+
+    /// T-0303: sets the RFQ logon gate shared with the acceptor.
+    ///
+    /// @param gate the gate
+    public void setRfqLogonGate(final RfqLogonGate gate) {
+        this.rfqLogonGate = gate;
     }
 
     /// T-0301: sets the RFQ id store shared with the translator.
@@ -222,7 +284,19 @@ public final class ArtioRfqResponsePoller implements Runnable {
 
     private void routeEvent(final RfqEvent event) {
         int targetId = event.targetSessionId();
+        if (event.eventType() == RfqEvent.WITHDRAWALS_DONE) {
+            // T-0303 (Feature 011 Rule DC-3): no message; the dealer may log on again.
+            rfqLogonGate.withdrawn(targetId);
+            return;
+        }
         Session fixSession = sessionIdToFixSession.get(targetId);
+        if (fixSession == null && (event.eventType() == RfqEvent.TRADE_EXECUTED
+                || event.eventType() == RfqEvent.RESPONSE_REJECTED)) {
+            // T-0303 (api-contracts "RFQ over FIX 4.4", 10): an RFQ ExecutionReport for a participant
+            // that is away goes to its session held offline, for its resend request, as order reports
+            // do (T-0237).
+            fixSession = offlineSessionOf(event);
+        }
         if (fixSession == null) {
             // T-0129 slice 4c2h — dealer session may not be registered
             // yet (race between RFQ broadcast and Artio's
@@ -279,6 +353,8 @@ public final class ArtioRfqResponsePoller implements Runnable {
             case RfqEvent.TRADE_EXECUTED -> send(buildTradeExecuted(event), fixSession);
             case RfqEvent.DEALER_NOTICE -> send(buildDealerNotice(event), fixSession);
             case RfqEvent.REQUEST_REJECTED -> send(buildRequestReject(event), fixSession);
+            case RfqEvent.STATUS_REPORT -> send(buildStatusReport(event), fixSession);
+            case RfqEvent.RESPONSE_REJECTED -> send(buildResponseRejected(event), fixSession);
             default -> LOG.warn("Unknown RFQ event type: {}", event.eventType());
         }
     }
@@ -336,6 +412,40 @@ public final class ArtioRfqResponsePoller implements Runnable {
         return enc;
     }
 
+    /// T-0303 (api-contracts "RFQ over FIX 4.4", 9): an answer to a QuoteStatusRequest, a
+    /// QuoteStatusReport echoing its QuoteStatusReqID, with the quote's ids and prices as the target
+    /// knows them; QuoteStatus 9 and no quote when there is none.
+    QuoteStatusReportEncoder buildStatusReport(final RfqEvent event) {
+        QuoteStatusReportEncoder enc = new QuoteStatusReportEncoder();
+        String statusReqId = rfqIds.statusRequest(event.requestRef());
+        if (statusReqId != null) {
+            enc.quoteStatusReqID(statusReqId);
+        }
+        if (event.rfqId() > 0) {
+            enc.quoteReqID(quoteReqIdFor(event));
+        }
+        String quoteId = quoteIdFor(event);
+        if (quoteId != null) {
+            enc.quoteID(quoteId);
+        }
+        if (event.instrumentId() > 0) {
+            instrument(enc.instrument(), event.instrumentId());
+        }
+        if (event.price() > 0) {
+            enc.bidPx(PriceScale.mantissa(event.price()), PriceScale.exponent(event.price()));
+            enc.bidSize(event.bidSize(), 0);
+        }
+        if (event.offerPrice() > 0) {
+            enc.offerPx(PriceScale.mantissa(event.offerPrice()), PriceScale.exponent(event.offerPrice()));
+            enc.offerSize(event.offerSize(), 0);
+        }
+        enc.quoteStatus(event.status());
+        if (event.quoteId() <= 0) {
+            enc.text("No live quote");
+        }
+        return enc;
+    }
+
     /// T-0302 (Rule QP-2): a dealer's quote shown to the requester, a Quote (35=S) under the
     /// venue's QuoteID.
     QuoteEncoder buildPresentedQuote(final RfqEvent event) {
@@ -364,6 +474,38 @@ public final class ArtioRfqResponsePoller implements Runnable {
     /// T-0302: a fill, an ExecutionReport (35=8) marked OrdType `D` (Previously Quoted). The
     /// requester's ClOrdID is the QuoteRespID of its hit, the dealer's its own QuoteID; the
     /// OrderID and ExecID are the RFQ's, the same however often the report is built.
+    /// T-0303 (api-contracts "RFQ over FIX 4.4", Refusals): a refused acceptance, an
+    /// ExecutionReport with ExecType and OrdStatus 8 (Rejected), OrdType D, OrdRejReason 0, the
+    /// requester's QuoteRespID as ClOrdID (its QuoteReqID when it sent none), and the reason.
+    ExecutionReportEncoder buildResponseRejected(final RfqEvent event) {
+        ExecutionReportEncoder enc = new ExecutionReportEncoder();
+        String rfqName = RfqIds.venueRfqId(event.rfqId());
+        rejectCounter++;
+        enc.orderID(rfqName + "-1");
+        enc.execID(rfqName + "-X" + rejectCounter);
+        RfqIds.Rfq rfq = rfqIds.rfq(event.rfqId());
+        String hit = rfqIds.response(event.requestRef());
+        if (hit != null) {
+            enc.clOrdID(hit);
+            enc.quoteRespID(hit);
+        } else if (rfq != null) {
+            enc.clOrdID(rfq.quoteReqId());
+        }
+        enc.execType('8');
+        enc.ordStatus('8');
+        enc.ordType('D');
+        enc.ordRejReason(0);
+        instrument(enc.instrument(), event.instrumentId());
+        int side = event.side() >= 0 ? event.side() : rfq != null ? rfq.side() : 2;
+        enc.side(side == 0 ? '1' : side == 1 ? '2' : '7');
+        enc.leavesQty(0L, 0);
+        enc.cumQty(0L, 0);
+        enc.avgPx(0L, 0);
+        enc.transactTime(utc(clock.millis()));
+        enc.text(event.text());
+        return enc;
+    }
+
     ExecutionReportEncoder buildTradeExecuted(final RfqEvent event) {
         ExecutionReportEncoder enc = new ExecutionReportEncoder();
         RfqIds.Rfq rfq = rfqIds.rfq(event.rfqId());
@@ -372,10 +514,13 @@ public final class ArtioRfqResponsePoller implements Runnable {
         enc.orderID(rfqName + (requester ? "-1" : "-2"));
         enc.execID(rfqName + (requester ? "-E1" : "-E2"));
         if (requester) {
-            String hit = rfqIds.hit(event.rfqId());
+            String hit = rfqIds.response(event.requestRef());
             if (hit != null) {
                 enc.clOrdID(hit);
                 enc.quoteRespID(hit);
+            } else if (rfq != null) {
+                // T-0303: under AUTO_BEST the requester sent no QuoteResponse; its fill names its RFQ.
+                enc.clOrdID(rfq.quoteReqId());
             }
         } else {
             String quoteId = quoteIdFor(event);

@@ -50,6 +50,7 @@ import org.jspecify.annotations.Nullable;
 /// @param rfqMinDealers         optional MIN_DEALER threshold override
 /// @param priceBasis            optional price basis for the notional (T-0289)
 /// @param contractMultiplier    optional contract multiplier for the notional (T-0289)
+/// @param rfqQuotePresentation  optional RFQ quote presentation, LIVE or SEALED (T-0303)
 /// @param createdAtNanos        wall-clock nanos of creation
 /// @param updatedAtNanos        wall-clock nanos of the most recent mutation
 public record InstrumentGroup(
@@ -65,6 +66,7 @@ public record InstrumentGroup(
         @Nullable Integer rfqMinDealers,
         @Nullable PriceBasis priceBasis,
         @Nullable Long contractMultiplier,
+        @Nullable QuotePresentation rfqQuotePresentation,
         long createdAtNanos,
         long updatedAtNanos
 ) {
@@ -86,6 +88,39 @@ public record InstrumentGroup(
         if (name.isBlank()) {
             throw new IllegalArgumentException("name must not be blank");
         }
+    }
+
+    /// The group before T-0303: no RFQ quote presentation.
+    ///
+    /// @param groupIdArg                group id
+    /// @param nameArg                   operator-readable name
+    /// @param tradingScheduleJsonArg    schedule override
+    /// @param rfqQuoteWindowArg         RFQ quote-window override
+    /// @param rfqDealersArg             RFQ dealer allow-list override
+    /// @param priceBandJsonArg          price-band override
+    /// @param riskLimitsArg             risk-limit overrides
+    /// @param sessionTypeEligibilityArg session-type eligibility override
+    /// @param rfqQuoteWindowTypeArg     RFQ window-type override
+    /// @param rfqMinDealersArg          MIN_DEALER threshold override
+    /// @param priceBasisArg             price basis override
+    /// @param contractMultiplierArg     contract multiplier override
+    /// @param createdAtNanosArg         creation nanos
+    /// @param updatedAtNanosArg         last-update nanos
+    public InstrumentGroup(final String groupIdArg, final String nameArg,
+                           final @Nullable String tradingScheduleJsonArg,
+                           final @Nullable Duration rfqQuoteWindowArg,
+                           final @Nullable Set<String> rfqDealersArg,
+                           final @Nullable String priceBandJsonArg,
+                           final @Nullable RiskLimitsConfig riskLimitsArg,
+                           final @Nullable Set<TradingMode> sessionTypeEligibilityArg,
+                           final @Nullable RfqWindowType rfqQuoteWindowTypeArg,
+                           final @Nullable Integer rfqMinDealersArg,
+                           final @Nullable PriceBasis priceBasisArg,
+                           final @Nullable Long contractMultiplierArg,
+                           final long createdAtNanosArg, final long updatedAtNanosArg) {
+        this(groupIdArg, nameArg, tradingScheduleJsonArg, rfqQuoteWindowArg, rfqDealersArg,
+                priceBandJsonArg, riskLimitsArg, sessionTypeEligibilityArg, rfqQuoteWindowTypeArg,
+                rfqMinDealersArg, priceBasisArg, contractMultiplierArg, null, createdAtNanosArg, updatedAtNanosArg);
     }
 
     /// The group before T-0289: no price basis or contract multiplier.
@@ -114,7 +149,7 @@ public record InstrumentGroup(
                            final long createdAtNanosArg, final long updatedAtNanosArg) {
         this(groupIdArg, nameArg, tradingScheduleJsonArg, rfqQuoteWindowArg, rfqDealersArg,
                 priceBandJsonArg, riskLimitsArg, sessionTypeEligibilityArg, rfqQuoteWindowTypeArg,
-                rfqMinDealersArg, null, null, createdAtNanosArg, updatedAtNanosArg);
+                rfqMinDealersArg, null, null, null, createdAtNanosArg, updatedAtNanosArg);
     }
 
     /// Back-compatible constructor without the T-0161 RFQ window-type /
@@ -140,7 +175,7 @@ public record InstrumentGroup(
                            final @Nullable Set<TradingMode> sessionTypeEligibilityArg,
                            final long createdAtNanosArg, final long updatedAtNanosArg) {
         this(groupIdArg, nameArg, tradingScheduleJsonArg, rfqQuoteWindowArg, rfqDealersArg,
-                priceBandJsonArg, riskLimitsArg, sessionTypeEligibilityArg, null, null, null, null,
+                priceBandJsonArg, riskLimitsArg, sessionTypeEligibilityArg, null, null, null, null, null,
                 createdAtNanosArg, updatedAtNanosArg);
     }
 
@@ -153,7 +188,8 @@ public record InstrumentGroup(
     public InstrumentGroup withTradingScheduleJson(final @Nullable String json, final long timestampNanos) {
         return new InstrumentGroup(groupId, name, json, rfqQuoteWindow, rfqDealers,
                 priceBandJson, riskLimits, sessionTypeEligibility,
-                rfqQuoteWindowType, rfqMinDealers, priceBasis, contractMultiplier, createdAtNanos, timestampNanos);
+                rfqQuoteWindowType, rfqMinDealers, priceBasis, contractMultiplier, rfqQuotePresentation,
+                createdAtNanos, timestampNanos);
     }
 
     /// Returns a copy with the given RFQ quote window; null clears the override.
@@ -164,7 +200,8 @@ public record InstrumentGroup(
     public InstrumentGroup withRfqQuoteWindow(final @Nullable Duration window, final long timestampNanos) {
         return new InstrumentGroup(groupId, name, tradingScheduleJson, window, rfqDealers,
                 priceBandJson, riskLimits, sessionTypeEligibility,
-                rfqQuoteWindowType, rfqMinDealers, priceBasis, contractMultiplier, createdAtNanos, timestampNanos);
+                rfqQuoteWindowType, rfqMinDealers, priceBasis, contractMultiplier, rfqQuotePresentation,
+                createdAtNanos, timestampNanos);
     }
 
     /// Returns a copy with the given RFQ dealer allow-list; null clears the override.
@@ -175,7 +212,8 @@ public record InstrumentGroup(
     public InstrumentGroup withRfqDealers(final @Nullable Set<String> dealers, final long timestampNanos) {
         return new InstrumentGroup(groupId, name, tradingScheduleJson, rfqQuoteWindow, dealers,
                 priceBandJson, riskLimits, sessionTypeEligibility,
-                rfqQuoteWindowType, rfqMinDealers, priceBasis, contractMultiplier, createdAtNanos, timestampNanos);
+                rfqQuoteWindowType, rfqMinDealers, priceBasis, contractMultiplier, rfqQuotePresentation,
+                createdAtNanos, timestampNanos);
     }
 
     /// Returns a copy with the given RFQ window-type; null clears the override.
@@ -186,7 +224,8 @@ public record InstrumentGroup(
     public InstrumentGroup withRfqQuoteWindowType(final @Nullable RfqWindowType type, final long timestampNanos) {
         return new InstrumentGroup(groupId, name, tradingScheduleJson, rfqQuoteWindow, rfqDealers,
                 priceBandJson, riskLimits, sessionTypeEligibility,
-                type, rfqMinDealers, priceBasis, contractMultiplier, createdAtNanos, timestampNanos);
+                type, rfqMinDealers, priceBasis, contractMultiplier, rfqQuotePresentation,
+                createdAtNanos, timestampNanos);
     }
 
     /// Returns a copy with the given MIN_DEALER threshold; null clears the override.
@@ -197,7 +236,8 @@ public record InstrumentGroup(
     public InstrumentGroup withRfqMinDealers(final @Nullable Integer minDealers, final long timestampNanos) {
         return new InstrumentGroup(groupId, name, tradingScheduleJson, rfqQuoteWindow, rfqDealers,
                 priceBandJson, riskLimits, sessionTypeEligibility,
-                rfqQuoteWindowType, minDealers, priceBasis, contractMultiplier, createdAtNanos, timestampNanos);
+                rfqQuoteWindowType, minDealers, priceBasis, contractMultiplier, rfqQuotePresentation,
+                createdAtNanos, timestampNanos);
     }
 
     /// Returns a copy with the given price basis; null clears the override (T-0289).
@@ -208,7 +248,8 @@ public record InstrumentGroup(
     public InstrumentGroup withPriceBasis(final @Nullable PriceBasis basis, final long timestampNanos) {
         return new InstrumentGroup(groupId, name, tradingScheduleJson, rfqQuoteWindow, rfqDealers,
                 priceBandJson, riskLimits, sessionTypeEligibility,
-                rfqQuoteWindowType, rfqMinDealers, basis, contractMultiplier, createdAtNanos, timestampNanos);
+                rfqQuoteWindowType, rfqMinDealers, basis, contractMultiplier, rfqQuotePresentation,
+                createdAtNanos, timestampNanos);
     }
 
     /// Returns a copy with the given contract multiplier; null clears the override (T-0289).
@@ -219,7 +260,21 @@ public record InstrumentGroup(
     public InstrumentGroup withContractMultiplier(final @Nullable Long multiplier, final long timestampNanos) {
         return new InstrumentGroup(groupId, name, tradingScheduleJson, rfqQuoteWindow, rfqDealers,
                 priceBandJson, riskLimits, sessionTypeEligibility,
-                rfqQuoteWindowType, rfqMinDealers, priceBasis, multiplier, createdAtNanos, timestampNanos);
+                rfqQuoteWindowType, rfqMinDealers, priceBasis, multiplier, rfqQuotePresentation,
+                createdAtNanos, timestampNanos);
+    }
+
+    /// Returns a copy with the given RFQ quote presentation; null clears the override (T-0303).
+    ///
+    /// @param presentation   LIVE or SEALED, or null to clear it
+    /// @param timestampNanos wall-clock nanos to stamp as the update time
+    /// @return a new group with the presentation override applied
+    public InstrumentGroup withRfqQuotePresentation(final @Nullable QuotePresentation presentation,
+                                                    final long timestampNanos) {
+        return new InstrumentGroup(groupId, name, tradingScheduleJson, rfqQuoteWindow, rfqDealers,
+                priceBandJson, riskLimits, sessionTypeEligibility,
+                rfqQuoteWindowType, rfqMinDealers, priceBasis, contractMultiplier, presentation,
+                createdAtNanos, timestampNanos);
     }
 
     /// Returns a copy with the given price-band JSON; null clears the override.
@@ -230,7 +285,8 @@ public record InstrumentGroup(
     public InstrumentGroup withPriceBandJson(final @Nullable String json, final long timestampNanos) {
         return new InstrumentGroup(groupId, name, tradingScheduleJson, rfqQuoteWindow, rfqDealers,
                 json, riskLimits, sessionTypeEligibility,
-                rfqQuoteWindowType, rfqMinDealers, priceBasis, contractMultiplier, createdAtNanos, timestampNanos);
+                rfqQuoteWindowType, rfqMinDealers, priceBasis, contractMultiplier, rfqQuotePresentation,
+                createdAtNanos, timestampNanos);
     }
 
     /// Returns a copy with the given risk limits; null clears the override.
@@ -241,7 +297,8 @@ public record InstrumentGroup(
     public InstrumentGroup withRiskLimits(final @Nullable RiskLimitsConfig limits, final long timestampNanos) {
         return new InstrumentGroup(groupId, name, tradingScheduleJson, rfqQuoteWindow, rfqDealers,
                 priceBandJson, limits, sessionTypeEligibility,
-                rfqQuoteWindowType, rfqMinDealers, priceBasis, contractMultiplier, createdAtNanos, timestampNanos);
+                rfqQuoteWindowType, rfqMinDealers, priceBasis, contractMultiplier, rfqQuotePresentation,
+                createdAtNanos, timestampNanos);
     }
 
     /// Returns a copy with the given session-type eligibility; null clears the override.
@@ -253,7 +310,8 @@ public record InstrumentGroup(
                                                        final long timestampNanos) {
         return new InstrumentGroup(groupId, name, tradingScheduleJson, rfqQuoteWindow, rfqDealers,
                 priceBandJson, riskLimits, eligibility,
-                rfqQuoteWindowType, rfqMinDealers, priceBasis, contractMultiplier, createdAtNanos, timestampNanos);
+                rfqQuoteWindowType, rfqMinDealers, priceBasis, contractMultiplier, rfqQuotePresentation,
+                createdAtNanos, timestampNanos);
     }
 
     /// Returns a copy with the given name.
@@ -268,7 +326,8 @@ public record InstrumentGroup(
         }
         return new InstrumentGroup(groupId, newName, tradingScheduleJson, rfqQuoteWindow, rfqDealers,
                 priceBandJson, riskLimits, sessionTypeEligibility,
-                rfqQuoteWindowType, rfqMinDealers, priceBasis, contractMultiplier, createdAtNanos, timestampNanos);
+                rfqQuoteWindowType, rfqMinDealers, priceBasis, contractMultiplier, rfqQuotePresentation,
+                createdAtNanos, timestampNanos);
     }
 
     private static boolean isValidGroupId(final String id) {

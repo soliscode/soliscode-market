@@ -132,6 +132,7 @@ public class SessionRegistryConfiguration {
                 sessionType,
                 allowedInstruments,
                 session.cancelOnDisconnect(),
-                session.rfqRoleOrDefault()));
+                session.rfqRoleOrDefault(),
+                session.rfqCancelOnDisconnectOrDefault()));
     }
 }

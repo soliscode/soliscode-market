@@ -12,6 +12,8 @@ import org.agrona.concurrent.AtomicBuffer;
 import org.agrona.concurrent.UnsafeBuffer;
 import org.jctools.queues.MpscArrayQueue;
 import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -23,12 +25,15 @@ import org.springframework.context.annotation.DependsOn;
 import org.springframework.context.annotation.Profile;
 
 import com.soliscode.market.api.AnonymizationStrategy;
+import com.soliscode.market.api.GroupableField;
 import com.soliscode.market.api.InstrumentService;
 import com.soliscode.market.api.LeaseManager;
+import com.soliscode.market.api.QuotePresentation;
 import com.soliscode.market.api.QuoteSelectionStrategy;
 import com.soliscode.market.api.QuoteWindowStrategy;
 import com.soliscode.market.api.RfqCommand;
 import com.soliscode.market.api.RfqEvent;
+import com.soliscode.market.api.TradingState;
 import com.soliscode.market.api.Transport;
 import com.soliscode.market.api.VenueClock;
 import com.soliscode.market.refdata.InstrumentEffectiveConfigResolver;
@@ -57,8 +62,12 @@ import com.soliscode.market.session.ArtioMarketAcceptor;
 import com.soliscode.market.session.ArtioRfqResponsePoller;
 import com.soliscode.market.session.DealerListLoader;
 import com.soliscode.market.session.FirmConfigLoader;
+import com.soliscode.market.session.MutableRfqCommand;
+import com.soliscode.market.session.OfflineSessions;
 import com.soliscode.market.session.RfqIds;
+import com.soliscode.market.session.RfqLogonGate;
 import com.soliscode.market.session.SessionRegistry;
+import com.soliscode.market.session.SessionTradingStateCache;
 import com.soliscode.market.transport.inprocess.InProcessTransport;
 
 /// Wires the RFQ engine and all supporting beans.
@@ -69,9 +78,9 @@ import com.soliscode.market.transport.inprocess.InProcessTransport;
 @ConditionalOnProperty(name = "market.rfq.enabled", havingValue = "true")
 public class RfqConfiguration {
 
-    private static final int DEFAULT_SELECTION_TIMEOUT_SECONDS = 10;
+    private static final Logger LOG = LoggerFactory.getLogger(RfqConfiguration.class);
+
     private static final int DEFAULT_NEGOTIATION_TIMEOUT_SECONDS = 5;
-    private static final long DEFAULT_MAX_TIMER_SECONDS = 300L;
 
     /// Creates RFQ configuration.
     public RfqConfiguration() {}
@@ -247,6 +256,8 @@ public class RfqConfiguration {
     ///     (null when group-tier config is disabled)
     /// @param venueClock the venue clock RFQ windows and timeouts run on (T-0218)
     /// @param maxPerRequesterInstrument the limit on live RFQs per requester and instrument (T-0301)
+    /// @param allowDealerQuoteUpdate whether a dealer's new quote replaces its live one (T-0303)
+    /// @param maxTimerSeconds the cap on a request's ExpireTime and on every RFQ timer (T-0303)
     /// @return RFQ engine
     @Bean
     public RfqEngine rfqEngine(
@@ -262,16 +273,18 @@ public class RfqConfiguration {
             final @Autowired(required = false) InstrumentEffectiveConfigResolver effectiveConfigResolver,
             final VenueClock venueClock,
             final @Value("${market.rfq.max-concurrent-rfqs-per-requester-instrument:1}")
-                    int maxPerRequesterInstrument) {
+                    int maxPerRequesterInstrument,
+            final @Value("${market.rfq.allow-dealer-quote-update:true}") boolean allowDealerQuoteUpdate,
+            final @Value("${market.rfq.quote-window.max-timer-seconds:300}") long maxTimerSeconds) {
 
         int maxRfqs = rfq.maxConcurrentRfqs();
-        boolean allowDealerQuoteUpdate = false;
         boolean allowNegotiation = rfq.executionMode() == RfqProperties.ExecutionMode.EXPLICIT;
         boolean doneAwayNotification = rfq.doneAwayNotification();
         int quantityMatchingPolicy = 0; // FULL_FILL
         int executionMode = rfq.executionMode() == RfqProperties.ExecutionMode.AUTO_BEST ? 1 : 0;
-        int selectionTimeoutSeconds = rfq.selectionTimeoutSeconds() > 0
-                ? rfq.selectionTimeoutSeconds() : DEFAULT_SELECTION_TIMEOUT_SECONDS;
+        // T-0303 (Feature 011 Rule TE-8): 0, the default, arms no selection timeout (it used to be
+        // read as 10 s, and the timer was never armed).
+        int selectionTimeoutSeconds = Math.max(0, rfq.selectionTimeoutSeconds());
         int negotiationTimeoutSeconds = DEFAULT_NEGOTIATION_TIMEOUT_SECONDS;
 
         // Quote window strategy — Feature 033 wires the per-instrument
@@ -305,10 +318,21 @@ public class RfqConfiguration {
                 executionMode,
                 selectionTimeoutSeconds,
                 negotiationTimeoutSeconds,
-                DEFAULT_MAX_TIMER_SECONDS,
+                maxTimerSeconds > 0 ? maxTimerSeconds : 300L,
                 venueClock);
         // T-0301 (Feature 011 Rule RF-D-2): live RFQs per requester and instrument (0 = no limit).
         engine.setMaxConcurrentRfqsPerRequesterInstrument(Math.max(0, maxPerRequesterInstrument));
+        // T-0303: only dealers logged on are invited (the acceptor reports logons and disconnects).
+        engine.setTrackDealerSessions(true);
+        // T-0303: LIVE or SEALED presentation, per instrument → group → venue (Feature 033).
+        QuotePresentation venuePresentation = rfq.quotePresentation() != null
+                ? rfq.quotePresentation() : QuotePresentation.LIVE;
+        engine.setSealedPresentation(instrumentId -> {
+            QuotePresentation p = effectiveConfigResolver != null
+                    ? effectiveConfigResolver.effectiveValue(instrumentId, GroupableField.RFQ_QUOTE_PRESENTATION)
+                    : null;
+            return (p != null ? p : venuePresentation) == QuotePresentation.SEALED;
+        });
         return engine;
     }
 
@@ -344,6 +368,45 @@ public class RfqConfiguration {
         return t;
     }
 
+    /// T-0303 (Feature 011 Rule DC-3): the dealers whose quotes are being withdrawn after their
+    /// disconnect, shared by the acceptor (which refuses their logon) and the response poller (which
+    /// opens the gate when the engine is done).
+    ///
+    /// @param acceptor the order-entry acceptor
+    /// @return the gate
+    @Bean
+    public RfqLogonGate rfqLogonGate(final ArtioMarketAcceptor acceptor) {
+        RfqLogonGate gate = new RfqLogonGate();
+        acceptor.setRfqLogonGate(gate);
+        return gate;
+    }
+
+    /// T-0303 (Feature 011 Rule RF-TS): RFQs follow the order book. When an instrument leaves
+    /// continuous trading its open RFQs end: the engine is told on every state change that is not
+    /// CONTINUOUS (a halt or suspension, or a close or break).
+    ///
+    /// @param stateCache the session layer's trading-state cache
+    /// @param rfqTransport the RFQ engine's inbound transport
+    /// @return the registered listener
+    @Bean
+    public SessionTradingStateCache.TransitionListener rfqInstrumentStateListener(
+            final SessionTradingStateCache stateCache, final Transport<RfqCommand, RfqEvent> rfqTransport) {
+        SessionTradingStateCache.TransitionListener listener = (instrumentId, state, reasonCode, nanos) -> {
+            MutableRfqCommand cmd = new MutableRfqCommand();
+            if (state == TradingState.CONTINUOUS) {
+                cmd.commandType(11 /* INSTRUMENT_OPEN */).instrumentId(instrumentId);
+            } else {
+                cmd.commandType(9 /* INSTRUMENT_CLOSED */).instrumentId(instrumentId)
+                        .side(state == TradingState.HALTED || state == TradingState.SUSPENDED ? 1 : 0);
+            }
+            if (!rfqTransport.send(cmd)) {
+                LOG.error("RFQ engine not told instrument {} is now {} (queue full)", instrumentId, state);
+            }
+        };
+        stateCache.addTransitionListener(listener);
+        return listener;
+    }
+
     /// Daemon thread draining the RFQ outbound queue and delivering FIX
     /// messages via Artio. T-0129 slice 4b — wires
     /// [ArtioRfqResponsePoller] against
@@ -356,6 +419,9 @@ public class RfqConfiguration {
     /// @param instrumentService the instruments, for each message's Instrument component (T-0302)
     /// @param venueClock the venue clock (T-0302)
     /// @param tradingSessions the trading dates for a fill's TradeDate, when scheduling runs (T-0302)
+    /// @param rfqLogonGate the dealers' logon gate, opened when their quotes are withdrawn (T-0303)
+    /// @param offlineSessions the sessions held offline for logged-off participants (T-0237, T-0303)
+    /// @param dealerIdMap dealer CompIDs to the ids the engine knows them by (T-0303)
     /// @return RFQ response poller
     @Bean(initMethod = "start", destroyMethod = "stop")
     public ArtioRfqResponsePoller rfqResponsePoller(
@@ -365,11 +431,29 @@ public class RfqConfiguration {
             final RfqIds rfqIds,
             final InstrumentService instrumentService,
             final VenueClock venueClock,
-            final ObjectProvider<TradingSessions> tradingSessions) {
+            final ObjectProvider<TradingSessions> tradingSessions,
+            final RfqLogonGate rfqLogonGate,
+            final ObjectProvider<OfflineSessions> offlineSessions,
+            final ConcurrentHashMap<String, Integer> dealerIdMap) {
         ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(
                 rfqOutboundQueue, acceptor.idToSessionMap(), sessionRegistry);
         // T-0301: each client's own RFQ ids on the messages it is sent.
         poller.setRfqIds(rfqIds);
+        // T-0303: the poller opens a dealer's logon gate when its quotes are withdrawn.
+        poller.setRfqLogonGate(rfqLogonGate);
+        // T-0303: an RFQ ExecutionReport for a participant that is away goes to its session held
+        // offline (T-0237), found by CompID; a dealer's from its dealer id.
+        OfflineSessions offline = offlineSessions.getIfAvailable();
+        if (offline != null) {
+            poller.setOfflineRoute(offline::sessionFor, acceptor::sessionForParticipant, dealerId -> {
+                for (var entry : dealerIdMap.entrySet()) {
+                    if (entry.getValue() == dealerId) {
+                        return entry.getKey();
+                    }
+                }
+                return null;
+            });
+        }
         // T-0302: the Instrument component, TransactTime and the fill's TradeDate (T-0291).
         poller.setInstruments(instrumentService);
         poller.setVenueClock(venueClock);

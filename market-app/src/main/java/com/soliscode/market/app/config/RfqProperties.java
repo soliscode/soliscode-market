@@ -2,6 +2,9 @@ package com.soliscode.market.app.config;
 
 import org.jspecify.annotations.Nullable;
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.ConstructorBinding;
+
+import com.soliscode.market.api.QuotePresentation;
 
 /// `market.rfq.*` RFQ engine settings (T-0145 — formerly the
 /// `MarketProperties.Rfq` nested record).
@@ -19,6 +22,8 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 /// @param executionMode execution mode
 /// @param selectionTimeoutSeconds selection timeout
 /// @param doneAwayNotification whether to notify done-away dealers
+/// @param quotePresentation T-0303: when requesters are shown the quotes, `LIVE` (the default, as each
+///        arrives) or `SEALED` (together when quoting closes); an instrument or its group may override it
 @ConfigurationProperties(prefix = "market.rfq")
 public record RfqProperties(
         boolean enabled,
@@ -30,7 +35,8 @@ public record RfqProperties(
         @Nullable Anonymization anonymization,
         @Nullable ExecutionMode executionMode,
         int selectionTimeoutSeconds,
-        boolean doneAwayNotification
+        boolean doneAwayNotification,
+        @Nullable QuotePresentation quotePresentation
 ) {
     /// The default of `max-concurrent-rfqs`.
     public static final int DEFAULT_MAX_CONCURRENT_RFQS = 1024;
@@ -38,9 +44,32 @@ public record RfqProperties(
     public static final int DEFAULT_MAX_DEALERS = 64;
 
     /// Applies the defaults.
+    @ConstructorBinding
     public RfqProperties {
         maxConcurrentRfqs = maxConcurrentRfqs > 0 ? maxConcurrentRfqs : DEFAULT_MAX_CONCURRENT_RFQS;
         maxDealers = maxDealers > 0 ? maxDealers : DEFAULT_MAX_DEALERS;
+    }
+
+    /// The settings before T-0303: quotes are presented LIVE.
+    ///
+    /// @param enabledArg                 whether RFQ is enabled
+    /// @param maxConcurrentRfqsArg       max concurrent RFQ sessions
+    /// @param maxDealersArg              max dealers per RFQ
+    /// @param quoteWindowArg             quote window settings
+    /// @param quoteTypeArg               quote type settings
+    /// @param quoteSelectionArg          quote selection strategy settings
+    /// @param anonymizationArg           anonymization strategy settings
+    /// @param executionModeArg           execution mode
+    /// @param selectionTimeoutSecondsArg selection timeout
+    /// @param doneAwayNotificationArg    whether to notify done-away dealers
+    public RfqProperties(final boolean enabledArg, final int maxConcurrentRfqsArg, final int maxDealersArg,
+                         final @Nullable QuoteWindow quoteWindowArg, final @Nullable QuoteType quoteTypeArg,
+                         final @Nullable QuoteSelection quoteSelectionArg,
+                         final @Nullable Anonymization anonymizationArg,
+                         final @Nullable ExecutionMode executionModeArg, final int selectionTimeoutSecondsArg,
+                         final boolean doneAwayNotificationArg) {
+        this(enabledArg, maxConcurrentRfqsArg, maxDealersArg, quoteWindowArg, quoteTypeArg, quoteSelectionArg,
+                anonymizationArg, executionModeArg, selectionTimeoutSecondsArg, doneAwayNotificationArg, null);
     }
 
     /// RFQ execution mode.

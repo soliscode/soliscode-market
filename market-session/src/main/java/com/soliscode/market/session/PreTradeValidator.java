@@ -970,10 +970,10 @@ public final class PreTradeValidator implements VenueClockAware {
             return "Kill switch active";
         }
 
-        // RF-4: Instrument not halted/suspended/closed
+        // RF-4, T-0303 (Feature 011 Rule RF-TS): RFQs follow the order book; a request is taken only
+        // while the instrument is in continuous trading.
         TradingState state = sessionTradingStateCache.getState(instrumentId);
-        if (state == TradingState.HALTED || state == TradingState.SUSPENDED
-                || state == TradingState.CLOSED) {
+        if (state != TradingState.CONTINUOUS) {
             return "Instrument not available for RFQ: " + state;
         }
 

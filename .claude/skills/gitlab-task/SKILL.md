@@ -37,7 +37,8 @@ All work is tracked as GitLab issues in `soliscode/soliscode-market` (project ID
 2. **Progress notes.** Checkpoints, decisions and findings go as issue comments (`create_issue_note`), not in repo files.
 3. **Finish.**
    - Tick every acceptance checkbox. Edit only `[ ]` to `[x]` and leave the rest of the description byte-identical.
-   - Get a green full suite on the committed branch: `scripts/release/system-suite.sh`. It records a result only for a clean tree, so commit first.
+   - Review the branch with the `codex-review` skill. A design task gets its design review the same way. The stand-in reviewer (`code-reviewer`, Opus, max effort) runs until it approves. Codex then reviews the approved version once, and again only after behaviour-changing fixes the stand-in has approved. If Codex is at its limit, the stand-in's approval is enough.
+   - Get a green full suite on the committed branch: `scripts/release/system-suite.sh`. It records a result only for a clean tree, so commit first. A review fix that changes behaviour needs a green suite on the fixed commit.
    - Squash-merge to `master` with `Closes #N` in the commit message, then push.
    - Close the issue and remove its `workflow::` label.
 4. **No release here.** A merge doesn't make a release. Releases happen only when the user runs `/release` (the `release` skill), and they stay local. The branch's green suite still matters: a squash merge's tree is the branch's, so a later `/release` can use that run's record.

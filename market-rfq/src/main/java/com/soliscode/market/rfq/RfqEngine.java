@@ -1,7 +1,11 @@
 package com.soliscode.market.rfq;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
+import java.util.function.Consumer;
+import java.util.function.IntPredicate;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -52,13 +56,27 @@ public class RfqEngine {
     private final RfqTradeReporter tradeReporter;
     @SuppressWarnings({ "UnusedVariable", "unused" }) // HA lease holder, consumed indirectly via timer subsystem
     private final RfqLeaseHolder leaseHolder;
-    @SuppressWarnings({ "UnusedVariable", "unused" }) // timer command publisher; wired for future direct dispatch
     private final RfqTimerCommandPublisher timerCommandPublisher;
     @SuppressWarnings({ "UnusedVariable", "unused" }) // timer state tracker; wired for future status queries
     private final RfqTimerStateTracker timerStateTracker;
 
+    /// T-0303: the venue clock, for the quotes' ValidUntilTime.
+    private final VenueClock clock;
+    /// T-0303: the dealers logged on, when the session layer reports logons and disconnects
+    /// ([#trackDealerSessions]); only they are invited. Otherwise every eligible dealer is.
+    private final Set<Integer> onlineDealers = new HashSet<>();
+    private boolean trackDealerSessions;
+    /// T-0303 (Feature 011 Rule RF-TS): instruments out of continuous trading. The session layer
+    /// checks the state before it sends a QuoteRequest; this closes the window between that check
+    /// and the instrument's close reaching the engine.
+    private final Set<Integer> closedInstruments = new HashSet<>();
+    private final IntPredicate dealerOnline = dealer -> !trackDealerSessions || onlineDealers.contains(dealer);
+    /// T-0303: whether an instrument's quotes are presented `SEALED` (when quoting closes) rather
+    /// than `LIVE`; by default every instrument's are `LIVE`.
+    private IntPredicate sealedPresentation = instrumentId -> false;
+
     // Configuration
-    private final boolean allowDealerQuoteUpdate;
+    private boolean allowDealerQuoteUpdate;
     private final boolean allowNegotiation;
     private final boolean doneAwayNotification;
     private final int quantityMatchingPolicy;  // 0=EXACT, 1=DEALER_QUANTITY, 2=MINIMUM
@@ -161,6 +179,7 @@ public class RfqEngine {
             final long maxTimerSeconds,
             final VenueClock clockArg) {
         this.processorPool = processorPoolArg;
+        this.clock = clockArg;
         this.commandConsumer = commandConsumerArg;
         this.eventPublisher = eventPublisherArg;
         this.dealerRouter = dealerRouterArg;
@@ -208,11 +227,23 @@ public class RfqEngine {
             case 3 -> onQuoteCancel(command);
             case 4 -> onQuoteResponse(command);
             case 5 -> onTimerExpiry(command);
+            case 6 -> onDealerPass(command);
+            case 7 -> onSessionDown(command);
+            case 8 -> onSessionUp(command);
+            case 9 -> onInstrumentClosed(command);
+            case 10 -> onStatusRequest(command);
+            case 11 -> closedInstruments.remove(command.instrumentId());
             default -> log.warn("Unknown RFQ command type: {}", type);
         }
     }
 
     private void onQuoteRequest(final RfqCommand command) {
+        if (closedInstruments.contains(command.instrumentId())) {
+            eventPublisher.publishRequestRejected(command.sessionId(), command.rfqId(), command.instrumentId(),
+                RfqEventPublisher.REJECT_EXCHANGE_CLOSED,
+                "Instrument not available for RFQ: not in continuous trading");
+            return;
+        }
         // T-0301 (Feature 011 Rule RF-D-2): at most this many live RFQs per requester and
         // instrument (0 = no limit).
         if (maxPerRequesterInstrument > 0
@@ -228,39 +259,40 @@ public class RfqEngine {
                 RfqEventPublisher.REJECT_OTHER, "RFQ capacity exceeded");
             return;
         }
-        processor.open(command, dealerRouter, windowManager, eventPublisher);
+        processor.configure(sealedPresentation.test(command.instrumentId()), executionMode == 1 /* AUTO_BEST */);
+        processor.open(command, dealerRouter, dealerOnline, windowManager, eventPublisher);
         registry.put(command.rfqId(), processor);
-
-        if (processor.isTerminal()) {
-            releaseProcessor(processor);
-            return;
-        }
-
-        if (executionMode == 1 /* AUTO_BEST */ &&
-                processor.state() == RfqSessionState.QUOTES_PRESENTED) {
-            autoExecute(processor);
-        }
+        afterCommand(processor);
     }
 
     private void onQuote(final RfqCommand command) {
         RfqProcessor processor = registry.get(command.rfqId());
         if (processor == null) {
-            eventPublisher.publishQuoteReject(command.sessionId(), command.rfqId(),
-                "Unknown RFQ");
+            // T-0303: the RFQ has ended (the session layer knows every RFQ it opened).
+            eventPublisher.publishQuoteStatusUpdate(command.sessionId(), command.rfqId(), command.quoteId(), 5,
+                "Quote window has closed");
             return;
         }
-        processor.onQuote(command, windowManager, eventPublisher,
+        // T-0303 (Feature 011 Rule Q-S-6): a quote's ValidUntilTime must be in the future and, while
+        // quoting is open, no later than the RFQ's ExpireTime.
+        long validUntil = command.expireTimeMs();
+        if (validUntil > 0 && validUntil <= clock.millis()) {
+            eventPublisher.publishQuoteStatusUpdate(command.sessionId(), command.rfqId(), command.quoteId(), 5,
+                "ValidUntilTime (62) has passed");
+            return;
+        }
+        if (validUntil > 0 && processor.state() == RfqSessionState.OPEN
+                && validUntil > processor.windowCloseTimeEpochMs()) {
+            eventPublisher.publishQuoteStatusUpdate(command.sessionId(), command.rfqId(), command.quoteId(), 5,
+                "ValidUntilTime (62) is after the RFQ's ExpireTime");
+            return;
+        }
+        boolean accepted = processor.onQuote(command, windowManager, eventPublisher,
             allowDealerQuoteUpdate, quantityMatchingPolicy);
-
-        if (processor.isTerminal()) {
-            releaseProcessor(processor);
-            return;
+        if (accepted && validUntil > 0) {
+            timerCommandPublisher.scheduleQuoteExpiry(command.rfqId(), command.quoteId(), validUntil);
         }
-
-        if (processor.state() == RfqSessionState.QUOTES_PRESENTED
-                && executionMode == 1 /* AUTO_BEST */) {
-            autoExecute(processor);
-        }
+        afterCommand(processor);
     }
 
     /// T-0301 (ADR 047): a QuoteCancel is the dealer's. It withdraws the dealer's quote named, or
@@ -269,17 +301,7 @@ public class RfqEngine {
     private void onQuoteCancel(final RfqCommand command) {
         int dealer = command.sessionId();
         if (command.rfqId() == 0) {
-            terminalScratch.clear();
-            registry.forEach(processor -> {
-                processor.onDealerCancel(dealer, 0, eventPublisher, false);
-                if (processor.isTerminal()) {
-                    terminalScratch.add(processor);
-                }
-            });
-            for (RfqProcessor processor : terminalScratch) {
-                releaseProcessor(processor);
-            }
-            terminalScratch.clear();
+            forEachLive(processor -> processor.onDealerCancel(dealer, 0, eventPublisher, false));
             return;
         }
         RfqProcessor processor = registry.get(command.rfqId());
@@ -289,9 +311,7 @@ public class RfqEngine {
             return;
         }
         processor.onDealerCancel(dealer, command.quoteId(), eventPublisher, true);
-        if (processor.isTerminal()) {
-            releaseProcessor(processor);
-        }
+        afterCommand(processor);
     }
 
     /// T-0301: the requester's live RFQs on the instrument.
@@ -316,8 +336,15 @@ public class RfqEngine {
     private void onQuoteResponse(final RfqCommand command) {
         RfqProcessor processor = registry.get(command.rfqId());
         if (processor == null) {
-            eventPublisher.publishQuoteReject(command.sessionId(), command.rfqId(),
-                "Unknown RFQ");
+            // T-0303 (api-contracts "RFQ over FIX 4.4", Refusals): the RFQ has ended (traded, expired,
+            // passed or ended by the venue); an acceptance is answered with an ExecutionReport reject
+            // that echoes its QuoteRespID.
+            if (command.side() == 0 /* hit/lift */) {
+                eventPublisher.publishResponseRejected(command.sessionId(), command.rfqId(), command.quoteId(),
+                    command.instrumentId(), -1, "Quote no longer active: the RFQ has ended", command.requestRef());
+            } else {
+                eventPublisher.publishQuoteReject(command.sessionId(), command.rfqId(), "The RFQ has ended");
+            }
             return;
         }
         // T-0301: only the RFQ's requester may hit, counter or pass.
@@ -334,15 +361,12 @@ public class RfqEngine {
 
         switch (quoteRespType) {
             case 0 -> processor.onHitLift(command.quoteId(), eventPublisher,
-                    tradeReporter, doneAwayNotification);
+                    tradeReporter, doneAwayNotification, clock.millis(), command.requestRef());
             case 1 -> processor.onCounter(command, eventPublisher, allowNegotiation);
             case 6 -> processor.onRequesterPass(eventPublisher);
             default -> log.warn("Unknown QuoteRespType: {} for rfqId={}", quoteRespType, command.rfqId());
         }
-
-        if (processor.isTerminal()) {
-            releaseProcessor(processor);
-        }
+        afterCommand(processor);
     }
 
     private void onTimerExpiry(final RfqCommand command) {
@@ -359,17 +383,130 @@ public class RfqEngine {
             case 4 -> processor.onNegotiationTimeout(eventPublisher);
             default -> log.warn("Unknown timer type: {} for rfqId={}", timerType, command.rfqId());
         }
+        afterCommand(processor);
+    }
 
-        if (processor.isTerminal()) {
+    /// T-0303: a dealer declines to quote (QuoteRequestReject, reason 10).
+    private void onDealerPass(final RfqCommand command) {
+        RfqProcessor processor = registry.get(command.rfqId());
+        if (processor == null) {
+            return; // the RFQ has ended: nothing to decline
+        }
+        processor.onDealerPass(command.sessionId(), eventPublisher);
+        afterCommand(processor);
+    }
+
+    /// T-0303 (Feature 011 Rules DC-1, DC-2): a session went down. The RFQs it requested end; as a
+    /// dealer it is no longer invited, and its live quotes are withdrawn when its
+    /// `rfq-cancel-on-disconnect` is on ([RfqCommand#side] 1), after which the session layer is
+    /// told so that the dealer may log on again (Rule DC-3).
+    private void onSessionDown(final RfqCommand command) {
+        int requester = command.sessionId();
+        int dealer = command.dealerId();
+        boolean withdraw = command.side() == 1;
+        if (dealer != 0) {
+            onlineDealers.remove(dealer);
+        }
+        forEachLive(processor -> {
+            if (processor.isRequester(requester)) {
+                processor.endByVenue("Requester disconnected", eventPublisher);
+            } else if (withdraw && dealer != 0) {
+                processor.onDealerDown(dealer, eventPublisher);
+            }
+        });
+        if (withdraw && dealer != 0) {
+            eventPublisher.publishWithdrawalsDone(dealer);
+        }
+    }
+
+    /// T-0303: a session logged on; as a dealer it is invited to the RFQs opened from now on.
+    private void onSessionUp(final RfqCommand command) {
+        if (command.dealerId() != 0) {
+            onlineDealers.add(command.dealerId());
+        }
+    }
+
+    /// T-0303 (Feature 011 Rule RF-TS): the instrument left continuous trading; its open RFQs end.
+    private void onInstrumentClosed(final RfqCommand command) {
+        String reason = command.side() == 1 ? "Instrument halted" : "Instrument closed";
+        int instrumentId = command.instrumentId();
+        closedInstruments.add(instrumentId);
+        forEachLive(processor -> {
+            if (processor.instrumentId() == instrumentId) {
+                processor.endByVenue(reason, eventPublisher);
+            }
+        });
+    }
+
+    /// T-0303 (api-contracts "RFQ over FIX 4.4", 9): a QuoteStatusRequest. One report per live
+    /// quote of the session's own RFQs, or of its own quotes, on the instrument named (0: any);
+    /// QuoteStatus 9 when there is none.
+    private void onStatusRequest(final RfqCommand command) {
+        int[] reports = {0};
+        registry.forEach(processor -> {
+            if (command.instrumentId() == 0 || processor.instrumentId() == command.instrumentId()) {
+                reports[0] += processor.reportStatus(command.sessionId(), command.dealerId(), command.quoteId(),
+                    command.requestRef(), eventPublisher);
+            }
+        });
+        if (reports[0] == 0) {
+            eventPublisher.publishStatusReport(command.sessionId(), 0, 0, command.instrumentId(),
+                RfqEventPublisher.QS_QUOTE_NOT_FOUND, 0, 0, 0, command.requestRef());
+        }
+    }
+
+    /// Runs `action` on every live RFQ, then releases those it ended.
+    private void forEachLive(final Consumer<RfqProcessor> action) {
+        terminalScratch.clear();
+        registry.forEach(processor -> {
+            if (!processor.isTerminal()) {
+                action.accept(processor);
+            }
+            terminalScratch.add(processor);
+        });
+        for (RfqProcessor processor : terminalScratch) {
+            afterCommand(processor);
+        }
+        terminalScratch.clear();
+    }
+
+    /// T-0303: what follows a command on an RFQ. An RFQ that has ended is released. One that awaits
+    /// the requester's choice is executed against its best quote under AUTO_BEST (Rule TE-2), or
+    /// has its selection timeout armed (Rule TE-8).
+    private void afterCommand(final RfqProcessor processor) {
+        if (!processor.isTerminal() && processor.state() == RfqSessionState.QUOTES_PRESENTED) {
+            if (executionMode == 1 /* AUTO_BEST */) {
+                processor.autoExecuteBest(quoteSelector, tradeReporter, eventPublisher, doneAwayNotification,
+                    clock.millis());
+            } else if (processor.armSelectionOnce()) {
+                selectionTimeoutMonitor.arm(processor.rfqId());
+            }
+        }
+        if (processor.isTerminal() && registry.get(processor.rfqId()) == processor) {
             releaseProcessor(processor);
         }
     }
 
-    private void autoExecute(final RfqProcessor processor) {
-        processor.autoExecuteBest(quoteSelector, anonymizationFilter, tradeReporter);
-        if (processor.isTerminal()) {
-            releaseProcessor(processor);
-        }
+    /// T-0303: whether the session layer reports dealers' logons and disconnects; when it does, only
+    /// the dealers logged on are invited to an RFQ.
+    ///
+    /// @param track `true` to invite only dealers logged on
+    public void setTrackDealerSessions(final boolean track) {
+        this.trackDealerSessions = track;
+    }
+
+    /// T-0303: which instruments' quotes are presented `SEALED`; the others' are `LIVE`.
+    ///
+    /// @param sealed whether an instrument's quotes are presented sealed
+    public void setSealedPresentation(final IntPredicate sealed) {
+        this.sealedPresentation = sealed;
+    }
+
+    /// T-0303: whether a dealer may revise its quote (`market.rfq.allow-dealer-quote-update`).
+    ///
+    /// @param allow `true` to let a dealer's new quote replace its live one
+    public void setAllowDealerQuoteUpdate(final boolean allow) {
+        this.allowDealerQuoteUpdate = allow;
     }
 
     private void releaseProcessor(final RfqProcessor processor) {

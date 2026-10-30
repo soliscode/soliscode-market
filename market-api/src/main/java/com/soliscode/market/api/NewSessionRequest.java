@@ -13,6 +13,7 @@ import java.util.Set;
 /// @param allowedInstrumentIds set of instrument IDs; null / empty = all allowed
 /// @param cancelOnDisconnect  cancel-on-disconnect flag
 /// @param rfqRole             what the session may do in RFQ (T-0301); `null` = `BOTH`
+/// @param rfqCancelOnDisconnect whether its RFQ quotes are withdrawn when it disconnects (T-0303)
 public record NewSessionRequest(
         String targetCompId,
         String senderCompId,
@@ -20,8 +21,25 @@ public record NewSessionRequest(
         SessionType sessionType,
         Set<Integer> allowedInstrumentIds,
         boolean cancelOnDisconnect,
-        RfqRole rfqRole
+        RfqRole rfqRole,
+        boolean rfqCancelOnDisconnect
 ) {
+
+    /// A request as before T-0303: its RFQ quotes are withdrawn when it disconnects.
+    ///
+    /// @param targetCompIdArg the client CompID
+    /// @param senderCompIdArg the acceptor CompID
+    /// @param firmIdArg the owning firm
+    /// @param sessionTypeArg the session's classification
+    /// @param allowedInstrumentIdsArg the instruments it may trade; empty = all
+    /// @param cancelOnDisconnectArg whether its orders are cancelled on disconnect
+    /// @param rfqRoleArg what it may do in RFQ
+    public NewSessionRequest(final String targetCompIdArg, final String senderCompIdArg, final int firmIdArg,
+            final SessionType sessionTypeArg, final Set<Integer> allowedInstrumentIdsArg,
+            final boolean cancelOnDisconnectArg, final RfqRole rfqRoleArg) {
+        this(targetCompIdArg, senderCompIdArg, firmIdArg, sessionTypeArg, allowedInstrumentIdsArg,
+                cancelOnDisconnectArg, rfqRoleArg, true);
+    }
 
     /// A request as before T-0301, with the RFQ role `BOTH`.
     ///

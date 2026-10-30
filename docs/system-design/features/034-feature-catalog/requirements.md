@@ -119,7 +119,7 @@ Quote-driven workflow messages.
 | `RFQ`                  | R (`QuoteRequest`) + S (`Quote`) + AJ (`QuoteResponse`)            | Implemented | Today's `market.rfq.enabled=true` |
 | `RFS`                  | R (`QuoteRequest` SubscriptionRequestType=Snapshot+Updates)        | T-0018 | Streaming variant — requires `RFQ` |
 | `MASS_QUOTE`           | i (`MassQuote`)                                                    | T-0032 | Requires `RFQ` |
-| `QUOTE_STATUS_REQUEST` | a (`QuoteStatusRequest`)                                           | T-0032 | Requires `RFQ` |
+| `QUOTE_STATUS_REQUEST` | a (`QuoteStatusRequest`)                                           | Implemented (T-0303) | Requires `RFQ` |
 
 ### 2.8 `cross-and-multileg`
 

@@ -23,6 +23,7 @@ import org.jspecify.annotations.Nullable;
 /// @param rfqMinDealers         optional MIN_DEALER threshold override (T-0161)
 /// @param priceBasis            optional price basis for the notional (T-0289)
 /// @param contractMultiplier    optional contract multiplier for the notional (T-0289)
+/// @param rfqQuotePresentation  optional RFQ quote presentation, LIVE or SEALED (T-0303)
 public record NewGroupRequest(
         String groupId,
         String name,
@@ -35,8 +36,39 @@ public record NewGroupRequest(
         @Nullable RfqWindowType rfqQuoteWindowType,
         @Nullable Integer rfqMinDealers,
         @Nullable PriceBasis priceBasis,
-        @Nullable Long contractMultiplier
+        @Nullable Long contractMultiplier,
+        @Nullable QuotePresentation rfqQuotePresentation
 ) {
+
+    /// The request before T-0303: no RFQ quote presentation.
+    ///
+    /// @param groupIdArg               group identifier
+    /// @param nameArg                  group name
+    /// @param tradingScheduleJsonArg   schedule override
+    /// @param rfqQuoteWindowArg        RFQ quote-window override
+    /// @param rfqDealersArg            RFQ dealer allow-list
+    /// @param priceBandJsonArg         price-band override
+    /// @param riskLimitsArg            risk-limit overrides
+    /// @param sessionTypeEligibilityArg session-type eligibility
+    /// @param rfqQuoteWindowTypeArg    RFQ window-type override
+    /// @param rfqMinDealersArg         MIN_DEALER threshold override
+    /// @param priceBasisArg            price basis
+    /// @param contractMultiplierArg    contract multiplier
+    public NewGroupRequest(final String groupIdArg, final String nameArg,
+                           final @Nullable String tradingScheduleJsonArg,
+                           final @Nullable Duration rfqQuoteWindowArg,
+                           final @Nullable Set<String> rfqDealersArg,
+                           final @Nullable String priceBandJsonArg,
+                           final @Nullable RiskLimitsConfig riskLimitsArg,
+                           final @Nullable Set<TradingMode> sessionTypeEligibilityArg,
+                           final @Nullable RfqWindowType rfqQuoteWindowTypeArg,
+                           final @Nullable Integer rfqMinDealersArg,
+                           final @Nullable PriceBasis priceBasisArg,
+                           final @Nullable Long contractMultiplierArg) {
+        this(groupIdArg, nameArg, tradingScheduleJsonArg, rfqQuoteWindowArg, rfqDealersArg, priceBandJsonArg,
+                riskLimitsArg, sessionTypeEligibilityArg, rfqQuoteWindowTypeArg, rfqMinDealersArg, priceBasisArg,
+                contractMultiplierArg, null);
+    }
 
     /// The request before T-0289: no price basis or contract multiplier.
     ///

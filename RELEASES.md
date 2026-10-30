@@ -36,6 +36,30 @@ replaces this section with the release's own.
   - **Fills** carry OrdType `D`, Symbol and SecurityID, Side, OrderQty, LastQty, LastPx, CumQty, LeavesQty, AvgPx, TransactTime and TradeDate. OrderID is `R<n>-1` (requester) or `R<n>-2` (dealer). The requester's ClOrdID and QuoteRespID are its hit's QuoteRespID; the dealer's ClOrdID is its QuoteID.
   - **Dealers are told the outcome with QuoteResponse (35=AJ)**: 5 done away (with `done-away-notification`), 3 expired, 6 when the requester passed, 2 for a counter with both prices. The requester is told the RFQ's end with QuoteStatusReport without a QuoteID: 7 expired, 4 when it passed.
   - **Internal:** the `RfqEvent` SBE message changes (schema version 8). Processes of a topology must run the same release.
+- **RFQ: the lifecycle as specified (T-0303, RQ-3 of the RFQ roadmap; ADR 047).** Much of it existed only in the engine; it now works over FIX.
+  - **Quotes are shown as they arrive (`LIVE`, the new default) or when quoting closes (`SEALED`).** The setting is `market.rfq.quote-presentation`, an instrument's `rfq.quote-presentation`, a group's `rfq-quote-presentation`, or `rfqQuotePresentation` on `PATCH /admin/instruments/{id}`. Under `LIVE` the requester may accept a quote while quoting is open. Before, quotes were shown only at the close.
+  - **Dealers can revise, withdraw and pass.**
+    - A new Quote replaces the dealer's live one, and the requester is told the old one was removed (297=6). The new setting `market.rfq.allow-dealer-quote-update` (default true) controls this; revisions were refused before.
+    - QuoteCancel withdraws one quote or all of the dealer's quotes.
+    - A dealer declines with QuoteRequestReject (35=AG), reason 10 (Pass).
+    - When every dealer has passed or withdrawn, the RFQ ends at once (297=7, "No quotes").
+  - **Times are honoured.**
+    - A request's ExpireTime (126) sets when quoting closes, capped by the new `market.rfq.quote-window.max-timer-seconds` (default 300). One already past is refused (35=AG, 658=4).
+    - A quote's ValidUntilTime (62) expires it; both sides are told (297=7), and it can no longer be accepted.
+    - `market.rfq.selection-timeout-seconds` now arms the selection timer. Its default is 0, meaning no limit; before, it was read as 10 s but never armed.
+  - **The requester-closed window (`REQUESTER_CLOSE`) stays open until the requester accepts.** Before, it acted as a timer.
+  - **AUTO_BEST executes at every window close.** Both sides get fills, and the other dealers get their notices. The requester's fill carries its QuoteReqID as ClOrdID. Before, AUTO_BEST sent no ExecutionReports and never executed under a timer window.
+  - **A refused acceptance is an ExecutionReport reject** (150=8, OrdType D, ClOrdID the QuoteRespID); it was a QuoteStatusReport. This includes an acceptance that reaches an RFQ after it has ended. Each fill or refusal echoes the QuoteRespID of the acceptance it answers, however many are in flight. A dealer's Quote on an RFQ that has ended is refused naming its QuoteID ("Quote window has closed").
+  - **An RFQ fill for a participant that is away is kept** on its session held offline and fetched by its resend request at its next logon, as order reports are (T-0237). It used to be dropped after 5 s.
+  - **Disconnects.**
+    - A requester's disconnect ends its RFQs: every dealer is told (35=AJ 694=6, "Requester disconnected"), and the engine slot is freed (it used to leak).
+    - A dealer's disconnect withdraws its quotes, and the requester is told (297=6). Until the withdrawal is done the dealer's logon is refused (it is logged out and logs on again).
+    - The new per-session `rfq-cancel-on-disconnect` controls the withdrawal (default true). It can be set in YAML, as JDBC column `rfq_cancel_on_disconnect` (migration V12), or as `rfqCancelOnDisconnect` on the admin API.
+    - That refusal lasts at most 10 s. A session the membership removes has its quotes withdrawn.
+    - Only dealers logged on are invited.
+  - **RFQs follow the order book.** A QuoteRequest is taken only in continuous trading (it used to be refused only when halted, suspended or closed). Open RFQs end when their instrument leaves continuous trading ("Instrument halted" or "Instrument closed").
+  - **QuoteStatusRequest (35=a)** reports a session's live RFQ quotes, echoing QuoteStatusReqID, or 297=9. `QUOTE_STATUS_REQUEST` is now an implemented `quote-management` feature.
+  - **Internal:** the `RfqCommand` SBE message gains `expireTimeMs`, `requestRef` and `dealerId`, and `RfqEvent` gains `requestRef` (schema version 8, unreleased).
 - **Market orders trade again when nothing has traded yet and a notional limit is set (T-0323, a 0.1.24 regression).** The session layer's best bid and ask were never updated after the QFJ layer was retired, so a market order before an instrument's first trade had no reference price and was refused (`OrdRejReason=3`, "No reference price for the market order's notional") under `market.pre-trade.market-order-notional.no-reference: REJECT`, the default. Matching now sends each instrument's best prices to the session layer whenever they change, and a market order is counted at the best opposite price, as 0.1.24's notes describe. The same prices now also reach the other checks that read them, each of which saw an empty book before:
   - a price band with `reference: BEST_OPPOSITE` is measured from the best opposite price (it was skipped);
   - a peg order is refused for want of a reference only when its reference side is really empty (with `unavailable-reference-action: REJECT`, every midpoint, bid, ask and market peg was refused);
@@ -47,7 +71,10 @@ replaces this section with the release's own.
 The release generates this part from the settings catalog; as of now:
 
 - **Added** `market.rfq.max-concurrent-rfqs-per-requester-instrument` (integer, default `1`).
-- **Changed** `market.firms` and `market.sessions.list`: each session may set `rfq-role`.
+- **Changed** `market.firms` and `market.sessions.list`: each session may set `rfq-role` and `rfq-cancel-on-disconnect` (T-0303).
+- **Added** `market.rfq.quote-presentation` (enum, default `LIVE`), `market.rfq.allow-dealer-quote-update` (boolean, default `true`), `market.rfq.quote-window.max-timer-seconds` (integer, default `300`) (T-0303).
+- **Changed** `market.rfq.selection-timeout-seconds`: the default is `0` (no limit); was documented as `10` and never armed (T-0303).
+- **Changed** `market.instruments` (`rfq.quote-presentation`) and `market.instrument-groups.groups` (`rfq-quote-presentation`) (T-0303).
 
 
 ## 0.1.24 — 2026-10-29

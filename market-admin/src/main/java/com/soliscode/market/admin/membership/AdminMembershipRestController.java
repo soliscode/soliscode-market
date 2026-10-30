@@ -444,10 +444,13 @@ public class AdminMembershipRestController {
             return badRequest("INVALID", "unknown rfqRole: " + rfqRoleStr
                     + " (REQUESTER, DEALER or BOTH)");
         }
+        // T-0303: whether the session's RFQ quotes are withdrawn when it disconnects (default true).
+        boolean rfqCancelOnDisconnect = !body.hasNonNull("rfqCancelOnDisconnect")
+                || body.get("rfqCancelOnDisconnect").asBoolean();
         NewSessionRequest req;
         try {
             req = new NewSessionRequest(targetCompId, senderCompId, firmId,
-                    sessionType, Set.of(), cancelOnDisconnect, rfqRole);
+                    sessionType, Set.of(), cancelOnDisconnect, rfqRole, rfqCancelOnDisconnect);
         } catch (IllegalArgumentException ex) {
             return badRequest("INVALID", String.valueOf(ex.getMessage()));
         }
@@ -489,7 +492,9 @@ public class AdminMembershipRestController {
                         + " (REQUESTER, DEALER or BOTH)");
             }
         }
-        SessionUpdate update = new SessionUpdate(null, cancelOnDisconnect, rfqRole);
+        Boolean rfqCancelOnDisconnect = (body != null && body.hasNonNull("rfqCancelOnDisconnect"))
+                ? body.get("rfqCancelOnDisconnect").asBoolean() : null;
+        SessionUpdate update = new SessionUpdate(null, cancelOnDisconnect, rfqRole, rfqCancelOnDisconnect);
         if (update.isEmpty()) {
             return badRequest("EMPTY_UPDATE",
                     "update body must include at least one field to change");

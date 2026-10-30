@@ -1,0 +1,81 @@
+# T-0303: topology-a for RfqLifecycleSystemTest and RfqAutoBestSystemTest. Short timers so that the
+# lifecycle can be seen in seconds: quoting closes after 2 s, a requester has 2 s to accept, and a
+# request's ExpireTime is capped at 4 s. Each case has its own instrument, so that one RFQ never
+# meets another's: a list in a later profile replaces the earlier one.
+market:
+  rfq:
+    selection-timeout-seconds: 2
+    max-concurrent-rfqs-per-requester-instrument: 0
+    quote-window:
+      timer-seconds: 2
+      max-timer-seconds: 4
+  instrument-groups:
+    groups:
+      - group-id: RFQW3GRP
+        name: "Requester-closed RFQ window"
+      - group-id: RFQSEALGRP
+        name: "Sealed RFQ presentation"
+        rfq-quote-presentation: SEALED
+  instruments:
+    - id: 31
+      symbol: RFQLIVE
+      tick: "1"
+      lowest-price: "1"
+      highest-price: "1000"
+      min-qty: 1
+      max-qty: 10000000
+      lot-size: 1
+      shard: 0
+      trading-mode: RFQ
+      rfq:
+        dealers: [ARTIOCLIENT2, ARTIOCLIENT3]
+    - id: 32
+      symbol: RFQSEAL
+      tick: "1"
+      lowest-price: "1"
+      highest-price: "1000"
+      min-qty: 1
+      max-qty: 10000000
+      lot-size: 1
+      shard: 0
+      trading-mode: RFQ
+      group-id: RFQSEALGRP
+      rfq:
+        dealers: [ARTIOCLIENT2, ARTIOCLIENT3]
+    - id: 33
+      symbol: RFQW3
+      tick: "1"
+      lowest-price: "1"
+      highest-price: "1000"
+      min-qty: 1
+      max-qty: 10000000
+      lot-size: 1
+      shard: 0
+      trading-mode: RFQ
+      group-id: RFQW3GRP
+      rfq:
+        dealers: [ARTIOCLIENT2, ARTIOCLIENT3]
+    - id: 34
+      symbol: RFQHALT
+      tick: "1"
+      lowest-price: "1"
+      highest-price: "1000"
+      min-qty: 1
+      max-qty: 10000000
+      lot-size: 1
+      shard: 0
+      trading-mode: RFQ
+      rfq:
+        dealers: [ARTIOCLIENT2, ARTIOCLIENT3]
+    - id: 35
+      symbol: RFQPASS
+      tick: "1"
+      lowest-price: "1"
+      highest-price: "1000"
+      min-qty: 1
+      max-qty: 10000000
+      lot-size: 1
+      shard: 0
+      trading-mode: RFQ
+      rfq:
+        dealers: [ARTIOCLIENT2, ARTIOCLIENT3]

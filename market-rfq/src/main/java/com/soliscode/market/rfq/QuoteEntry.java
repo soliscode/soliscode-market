@@ -38,6 +38,13 @@ public class QuoteEntry implements Quote {
         return (validUntilTime == 0) ? Long.MAX_VALUE : validUntilTime;
     }
 
+    /// T-0303: the quote's own expiry as the dealer sent it (epoch ms); 0 when it has none.
+    ///
+    /// @return the expiry, or 0
+    public long validUntilTime() {
+        return validUntilTime;
+    }
+
     /// Returns whether this entry is in an active state (indicative or tradeable).
     ///
     /// @return `true` if active

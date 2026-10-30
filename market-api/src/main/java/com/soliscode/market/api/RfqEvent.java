@@ -27,6 +27,16 @@ public interface RfqEvent {
     int REQUEST_REJECTED = 8;
     /// The requester's QuoteRequest taken: QuoteStatusReport without QuoteID, QuoteStatus 0.
     int REQUEST_ACCEPTED = 9;
+    /// T-0303: the answer to a QuoteStatusRequest: QuoteStatusReport echoing its QuoteStatusReqID
+    /// ([#requestRef] names it), one per live quote, or QuoteStatus 9 when there is none.
+    int STATUS_REPORT = 10;
+    /// T-0303: a dealer's quotes are withdrawn after its disconnect; no FIX message, it opens the
+    /// dealer's logon gate (Feature 011 Rule DC-3).
+    int WITHDRAWALS_DONE = 11;
+    /// T-0303: the requester's acceptance refused (the quote is not live, not tradeable, not yet
+    /// shown, or the venue executes itself): ExecutionReport (35=8) 150=8, OrdType D, the reason in
+    /// [#text] (api-contracts "RFQ over FIX 4.4", Refusals).
+    int RESPONSE_REJECTED = 12;
 
     /// Returns the event type: one of the constants of this interface.
     ///
@@ -115,5 +125,13 @@ public interface RfqEvent {
     /// @return the text
     default String text() {
         return "";
+    }
+
+    /// T-0303: the session layer's reference of the request this event answers
+    /// ([RfqCommand#requestRef]); 0 when none.
+    ///
+    /// @return the reference, or 0
+    default long requestRef() {
+        return 0L;
     }
 }

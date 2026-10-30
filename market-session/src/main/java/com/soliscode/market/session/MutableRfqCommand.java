@@ -23,6 +23,9 @@ public final class MutableRfqCommand implements RfqCommand {
     private long bidQuantity;
     private long askQuantity;
     private long quantity;
+    private long expireTimeMs;
+    private int dealerId;
+    private long requestRef;
 
     /// Creates a new mutable RFQ command with default field values.
     public MutableRfqCommand() {}
@@ -40,6 +43,9 @@ public final class MutableRfqCommand implements RfqCommand {
     @Override public long bidQuantity() { return bidQuantity; }
     @Override public long askQuantity() { return askQuantity; }
     @Override public long quantity()    { return quantity; }
+    @Override public long expireTimeMs() { return expireTimeMs; }
+    @Override public int dealerId()     { return dealerId; }
+    @Override public long requestRef()  { return requestRef; }
 
     // --- Fluent mutators ---
 
@@ -96,6 +102,21 @@ public final class MutableRfqCommand implements RfqCommand {
     /// @return this instance for chaining
     public MutableRfqCommand quantity(final long v)    { this.quantity = v; return this; }
 
+    /// T-0303: sets the expiry (ExpireTime or ValidUntilTime, epoch ms; 0 for none).
+    /// @param v the expiry
+    /// @return this instance for chaining
+    public MutableRfqCommand expireTimeMs(final long v) { this.expireTimeMs = v; return this; }
+
+    /// T-0303: sets the id the RFQ engine knows the session by as a dealer.
+    /// @param v the dealer id
+    /// @return this instance for chaining
+    public MutableRfqCommand dealerId(final int v)     { this.dealerId = v; return this; }
+
+    /// T-0303: sets the session layer's reference of the request.
+    /// @param v the reference
+    /// @return this instance for chaining
+    public MutableRfqCommand requestRef(final long v)  { this.requestRef = v; return this; }
+
     /// Resets all fields to defaults for reuse.
     public void reset() {
         commandType = 0;
@@ -111,5 +132,8 @@ public final class MutableRfqCommand implements RfqCommand {
         bidQuantity = 0;
         askQuantity = 0;
         quantity = 0;
+        expireTimeMs = 0;
+        dealerId = 0;
+        requestRef = 0;
     }
 }

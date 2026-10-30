@@ -22,6 +22,7 @@ Project skills in `.claude/skills/` load when needed:
 - `gitlab-task`: the task workflow, in full.
 - `fix-protocol`: the FIX specification reference.
 - `release`: makes a local release. It runs only when the user types `/release`.
+- `codex-review`: the design and MR review of every task (see "Tasks"). Both reviewers, the `code-reviewer` agent (`.claude/agents/`) and Codex, review to `.claude/review-standard.md`; Codex reaches it through `AGENTS.md`.
 
 ## Tasks (GitLab)
 
@@ -29,7 +30,11 @@ All work is tracked as issues in `soliscode/soliscode-market` (project `82409862
 
 - **One branch per task.** Run `git checkout -b T-####-<slug>` off `master` before the first edit, and swap the label to in-progress.
 - Progress notes go as issue comments. Decisions that are the user's go to the user.
-- **Finish:** tick every acceptance box, get a green `scripts/release/system-suite.sh` on the committed branch, squash-merge with `Closes #N`, push, close the issue, then reconcile the blocked issues.
+- **Review:** every design review and every MR review uses the `codex-review` skill.
+  1. The stand-in reviewer (the `code-reviewer` agent, Opus at max effort) goes first, and runs again until it approves.
+  2. Codex (`codex review`, the CLI) then reviews that approved version once. It runs again only if its findings lead to changes in behaviour, and the stand-in reviews those changes first.
+  3. If Codex is at its limit, the stand-in's approval is enough to merge.
+- **Finish:** tick every acceptance box, review (above), get a green `scripts/release/system-suite.sh` on the committed branch, squash-merge with `Closes #N`, push, close the issue, then reconcile the blocked issues.
 - **Releases** happen only when the user runs `/release`. Merging a task doesn't make one. Releases are local: never pass `--push` to `release.sh`, and don't push tags.
 
 ### Ship the whole acceptance list

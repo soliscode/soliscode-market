@@ -27,6 +27,7 @@ import org.jspecify.annotations.Nullable;
 /// @param rfqMinDealers         three-state MIN_DEALER threshold override (T-0161)
 /// @param priceBasis            three-state price-basis override (T-0289)
 /// @param contractMultiplier    three-state contract-multiplier override (T-0289)
+/// @param rfqQuotePresentation  three-state RFQ quote-presentation override (T-0303)
 public record GroupUpdate(
         @Nullable String name,
         FieldOverride<String> tradingScheduleJson,
@@ -38,8 +39,38 @@ public record GroupUpdate(
         FieldOverride<RfqWindowType> rfqQuoteWindowType,
         FieldOverride<Integer> rfqMinDealers,
         FieldOverride<PriceBasis> priceBasis,
-        FieldOverride<Long> contractMultiplier
+        FieldOverride<Long> contractMultiplier,
+        FieldOverride<QuotePresentation> rfqQuotePresentation
 ) {
+
+    /// The update before T-0303: the RFQ quote presentation is kept.
+    ///
+    /// @param nameArg                  optional new name
+    /// @param tradingScheduleJsonArg   schedule override
+    /// @param rfqQuoteWindowArg        RFQ quote-window override
+    /// @param rfqDealersArg            RFQ dealer allow-list
+    /// @param priceBandJsonArg         price-band override
+    /// @param riskLimitsArg            risk-limit overrides
+    /// @param sessionTypeEligibilityArg session-type eligibility
+    /// @param rfqQuoteWindowTypeArg    RFQ window-type override
+    /// @param rfqMinDealersArg         MIN_DEALER threshold override
+    /// @param priceBasisArg            price-basis override
+    /// @param contractMultiplierArg    contract-multiplier override
+    public GroupUpdate(final @Nullable String nameArg,
+                       final FieldOverride<String> tradingScheduleJsonArg,
+                       final FieldOverride<Duration> rfqQuoteWindowArg,
+                       final FieldOverride<Set<String>> rfqDealersArg,
+                       final FieldOverride<String> priceBandJsonArg,
+                       final FieldOverride<RiskLimitsConfig> riskLimitsArg,
+                       final FieldOverride<Set<TradingMode>> sessionTypeEligibilityArg,
+                       final FieldOverride<RfqWindowType> rfqQuoteWindowTypeArg,
+                       final FieldOverride<Integer> rfqMinDealersArg,
+                       final FieldOverride<PriceBasis> priceBasisArg,
+                       final FieldOverride<Long> contractMultiplierArg) {
+        this(nameArg, tradingScheduleJsonArg, rfqQuoteWindowArg, rfqDealersArg, priceBandJsonArg, riskLimitsArg,
+                sessionTypeEligibilityArg, rfqQuoteWindowTypeArg, rfqMinDealersArg, priceBasisArg,
+                contractMultiplierArg, FieldOverride.keep());
+    }
 
     /// The update before T-0289: the price basis and contract multiplier are kept.
     ///
@@ -102,6 +133,7 @@ public record GroupUpdate(
                 && rfqQuoteWindowType.isKeep()
                 && rfqMinDealers.isKeep()
                 && priceBasis.isKeep()
-                && contractMultiplier.isKeep();
+                && contractMultiplier.isKeep()
+                && rfqQuotePresentation.isKeep();
     }
 }

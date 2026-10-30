@@ -20,6 +20,7 @@ import com.soliscode.market.api.InstrumentConfigOverrides;
 import com.soliscode.market.api.InstrumentService;
 import com.soliscode.market.api.PriceScale;
 import com.soliscode.market.api.Principal;
+import com.soliscode.market.api.QuotePresentation;
 import com.soliscode.market.api.TradingMode;
 import com.soliscode.market.app.config.InstrumentsProperties;
 import com.soliscode.market.refdata.InMemoryInstrumentService;
@@ -176,11 +177,14 @@ public class InstrumentConfiguration {
                 // former static `rfqWindowsBySymbol` map in the resolver wiring;
                 // runtime changes thereafter flow through `UPDATE_INSTRUMENT`.
                 Duration rfqWindow = (cfg.rfq() != null) ? cfg.rfq().quoteWindow() : null;
-                // T-0289: the price basis and contract multiplier are instrument-tier overrides too.
+                // T-0289: the price basis and contract multiplier are instrument-tier overrides too;
+                // T-0303: so is the RFQ quote presentation.
+                QuotePresentation presentation = cfg.rfq() != null ? cfg.rfq().quotePresentation() : null;
                 InstrumentConfigOverrides overrides =
                         rfqWindow != null || cfg.priceBasis() != null || cfg.contractMultiplier() != null
+                                || presentation != null
                         ? new InstrumentConfigOverrides(null, rfqWindow, null, null, null, null, null, null,
-                                cfg.priceBasis(), cfg.contractMultiplier())
+                                cfg.priceBasis(), cfg.contractMultiplier(), presentation)
                         : InstrumentConfigOverrides.NONE;
 
                 Instrument instrument = new Instrument(

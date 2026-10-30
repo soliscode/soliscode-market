@@ -19,6 +19,7 @@ import com.soliscode.market.api.InstrumentGroup;
 import com.soliscode.market.api.InstrumentGroupCatalog;
 import com.soliscode.market.api.NotionalBasis;
 import com.soliscode.market.api.PriceBasis;
+import com.soliscode.market.api.QuotePresentation;
 import com.soliscode.market.api.ResolutionTier;
 import com.soliscode.market.api.RfqWindowType;
 import com.soliscode.market.api.RiskLimitsConfig;
@@ -83,6 +84,7 @@ public final class InstrumentEffectiveConfigResolver implements EffectiveConfigL
     /// @param rfqMinDealers         instrument-level MIN_DEALER threshold override (T-0162)
     /// @param priceBasis            instrument-level price basis for the notional (T-0289)
     /// @param contractMultiplier    instrument-level contract multiplier for the notional (T-0289)
+    /// @param rfqQuotePresentation  instrument-level RFQ quote presentation (T-0303)
     public record InstrumentOverrides(
             String groupId,
             @Nullable String tradingScheduleJson,
@@ -94,8 +96,38 @@ public final class InstrumentEffectiveConfigResolver implements EffectiveConfigL
             @Nullable RfqWindowType rfqQuoteWindowType,
             @Nullable Integer rfqMinDealers,
             @Nullable PriceBasis priceBasis,
-            @Nullable Long contractMultiplier
+            @Nullable Long contractMultiplier,
+            @Nullable QuotePresentation rfqQuotePresentation
     ) {
+
+        /// The overrides before T-0303: no RFQ quote presentation.
+        ///
+        /// @param groupIdArg                the assigned group id
+        /// @param tradingScheduleJsonArg    schedule override
+        /// @param rfqQuoteWindowArg         RFQ window override
+        /// @param rfqDealersArg             RFQ dealer override
+        /// @param priceBandJsonArg          price-band override
+        /// @param riskLimitsArg             risk-limit override
+        /// @param sessionTypeEligibilityArg eligibility override
+        /// @param rfqQuoteWindowTypeArg     RFQ window-type override
+        /// @param rfqMinDealersArg          MIN_DEALER threshold override
+        /// @param priceBasisArg             price basis
+        /// @param contractMultiplierArg     contract multiplier
+        public InstrumentOverrides(final String groupIdArg,
+                                   final @Nullable String tradingScheduleJsonArg,
+                                   final @Nullable Duration rfqQuoteWindowArg,
+                                   final @Nullable Set<String> rfqDealersArg,
+                                   final @Nullable String priceBandJsonArg,
+                                   final @Nullable RiskLimitsConfig riskLimitsArg,
+                                   final @Nullable Set<TradingMode> sessionTypeEligibilityArg,
+                                   final @Nullable RfqWindowType rfqQuoteWindowTypeArg,
+                                   final @Nullable Integer rfqMinDealersArg,
+                                   final @Nullable PriceBasis priceBasisArg,
+                                   final @Nullable Long contractMultiplierArg) {
+            this(groupIdArg, tradingScheduleJsonArg, rfqQuoteWindowArg, rfqDealersArg, priceBandJsonArg,
+                    riskLimitsArg, sessionTypeEligibilityArg, rfqQuoteWindowTypeArg, rfqMinDealersArg, priceBasisArg,
+                    contractMultiplierArg, null);
+        }
 
         /// The overrides before T-0289: no price basis or contract multiplier.
         ///
@@ -201,6 +233,13 @@ public final class InstrumentEffectiveConfigResolver implements EffectiveConfigL
         /// @return the venue-default contract multiplier
         default long contractMultiplier() {
             return 1L;
+        }
+
+        /// T-0303: venue-default RFQ quote presentation (resolution floor): LIVE.
+        ///
+        /// @return the venue-default quote presentation
+        default QuotePresentation rfqQuotePresentation() {
+            return QuotePresentation.LIVE;
         }
     }
 
@@ -425,11 +464,17 @@ public final class InstrumentEffectiveConfigResolver implements EffectiveConfigL
                 group != null ? group.contractMultiplier() : null,
                 venueDefaults.contractMultiplier(),
                 GroupableField.CONTRACT_MULTIPLIER, tier);
+        // T-0303: when the requester is shown the quotes, instrument → group → venue.
+        QuotePresentation presentation = pickNonNull(
+                overrides != null ? overrides.rfqQuotePresentation() : null,
+                group != null ? group.rfqQuotePresentation() : null,
+                venueDefaults.rfqQuotePresentation(),
+                GroupableField.RFQ_QUOTE_PRESENTATION, tier);
 
         return new InstrumentEffectiveConfig(
                 instrumentId, groupId,
                 schedule, window, dealers, band, risk, eligibility,
-                windowType, minDealers, priceBasis, multiplier,
+                windowType, minDealers, priceBasis, multiplier, presentation,
                 Map.copyOf(tier));
     }
 
@@ -476,6 +521,8 @@ public final class InstrumentEffectiveConfigResolver implements EffectiveConfigL
                 oldEc.priceBasis(), newEc.priceBasis(), source);
         fireIfChanged(instrumentId, GroupableField.CONTRACT_MULTIPLIER,
                 oldEc.contractMultiplier(), newEc.contractMultiplier(), source);
+        fireIfChanged(instrumentId, GroupableField.RFQ_QUOTE_PRESENTATION,
+                oldEc.rfqQuotePresentation(), newEc.rfqQuotePresentation(), source);
     }
 
     private void fireIfChanged(final int instrumentId, final GroupableField<?> field,

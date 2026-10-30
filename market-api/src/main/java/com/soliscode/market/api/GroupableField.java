@@ -65,6 +65,10 @@ public final class GroupableField<T> {
     public static final GroupableField<Long> CONTRACT_MULTIPLIER =
             new GroupableField<>("CONTRACT_MULTIPLIER", Long.class);
 
+    /// When an RFQ's requester is shown the quotes: LIVE or SEALED (T-0303).
+    public static final GroupableField<QuotePresentation> RFQ_QUOTE_PRESENTATION =
+            new GroupableField<>("RFQ_QUOTE_PRESENTATION", QuotePresentation.class);
+
     private final String name;
     private final Class<T> type;
 

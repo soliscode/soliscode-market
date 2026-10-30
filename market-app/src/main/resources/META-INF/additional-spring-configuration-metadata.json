@@ -734,11 +734,11 @@
     },
     {
       "name": "market.firms",
-      "description": "firm definitions. Unset: no firms or firm sessions are set up at start-up. Each firm session may set rfq-role (T-0301, Feature 011 Rule RF-PR): REQUESTER (may request quotes, not quote), DEALER (may quote, not request) or BOTH, the default."
+      "description": "firm definitions. Unset: no firms or firm sessions are set up at start-up. Each firm session may set rfq-role (T-0301, Feature 011 Rule RF-PR): REQUESTER (may request quotes, not quote), DEALER (may quote, not request) or BOTH, the default; and rfq-cancel-on-disconnect (T-0303, Feature 011 Rule DC-2): whether its RFQ quotes are withdrawn when it disconnects, true by default (also the rfq_cancel_on_disconnect column, migration V12, and rfqCancelOnDisconnect on the admin session endpoints)."
     },
     {
       "name": "market.instrument-groups.groups",
-      "description": "YAML-declared group catalog. Unset: only the group named by market.instrument-groups.default-group-id exists, and an instrument naming any other group fails start-up. Each group may set price-basis (PER_UNIT or PERCENT_OF_PAR) and contract-multiplier (1 or more; start-up fails otherwise) for its instruments' notional (T-0289); an instrument's own setting wins, and absent both, an instrument is PER_UNIT with multiplier 1."
+      "description": "YAML-declared group catalog. Unset: only the group named by market.instrument-groups.default-group-id exists, and an instrument naming any other group fails start-up. Each group may set price-basis (PER_UNIT or PERCENT_OF_PAR) and contract-multiplier (1 or more; start-up fails otherwise) for its instruments' notional (T-0289); an instrument's own setting wins, and absent both, an instrument is PER_UNIT with multiplier 1. Each group may set rfq-quote-presentation (LIVE or SEALED, T-0303) for its instruments; an instrument's rfq.quote-presentation wins, and absent both, market.rfq.quote-presentation applies."
     },
     {
       "name": "market.pre-trade.market-order-notional.no-reference",
@@ -748,7 +748,7 @@
     },
     {
       "name": "market.instruments",
-      "description": "instrument definitions; null when the list is absent. Each instrument sets its prices as decimal strings (T-0290, ADR 046; prices are held to 9 decimals): tick (required, e.g. \"0.01\" or \"0.00390625\"), lowest-price and highest-price (absent: no limit). The raw 0.0001-unit keys tick-size, min-price and max-price are retired, and start-up refuses them with the decimal to set instead. Each instrument may set price-basis (PER_UNIT: notional = quantity x price x multiplier; PERCENT_OF_PAR: the price is a percent of face value and the quantity is face value, so the notional is divided by 100) and contract-multiplier (1 or more; start-up fails otherwise) for the notional limits (T-0289). Absent, the instrument's group's apply, else PER_UNIT and 1. Both can be changed at runtime through PATCH /admin/instruments/{id} (priceBasis, contractMultiplier). Each instrument may set reference (Feature 041, T-0294): security-type (FIX 167, e.g. TNOTE), security-id and security-id-source (CUSIP, SEDOL, ISIN, RIC, EXCHANGE_SYMBOL; a CUSIP's or ISIN's check digit is checked, and an id identifies one instrument), coupon-rate (a percent, as a decimal string), maturity-date and issue-date (YYYY-MM-DD), and currency (ISO 4217). Clients can then name the instrument by SecurityID (48) and SecurityIDSource (22), and SecurityList and SecurityDefinition report it. An instrument's schedule may set opens-previous-day (T-0291: the session for trading date D opens on D-1 at open-time, so a schedule can run Sunday evening to Friday afternoon with the trading-days calendar; times at or after open-time fall on D-1, earlier ones on D, and post-close-end-time must be before open-time), auctions (ALL or NONE: no opening, closing or intraday call, continuous from the open to post-close-end-time, which is the only other time needed) and break-state (PRE_OPEN, orders accepted from the end of day until the open, or CLOSED); each defaults to market.trading-schedule's. Start-up refuses a schedule whose times are out of session order."
+      "description": "instrument definitions; null when the list is absent. Each instrument sets its prices as decimal strings (T-0290, ADR 046; prices are held to 9 decimals): tick (required, e.g. \"0.01\" or \"0.00390625\"), lowest-price and highest-price (absent: no limit). The raw 0.0001-unit keys tick-size, min-price and max-price are retired, and start-up refuses them with the decimal to set instead. Each instrument may set price-basis (PER_UNIT: notional = quantity x price x multiplier; PERCENT_OF_PAR: the price is a percent of face value and the quantity is face value, so the notional is divided by 100) and contract-multiplier (1 or more; start-up fails otherwise) for the notional limits (T-0289). Absent, the instrument's group's apply, else PER_UNIT and 1. Both can be changed at runtime through PATCH /admin/instruments/{id} (priceBasis, contractMultiplier). Each instrument may set rfq.quote-presentation (LIVE or SEALED, T-0303), overriding its group's and market.rfq.quote-presentation; PATCH /admin/instruments/{id} rfqQuotePresentation changes it at runtime. Each instrument may set reference (Feature 041, T-0294): security-type (FIX 167, e.g. TNOTE), security-id and security-id-source (CUSIP, SEDOL, ISIN, RIC, EXCHANGE_SYMBOL; a CUSIP's or ISIN's check digit is checked, and an id identifies one instrument), coupon-rate (a percent, as a decimal string), maturity-date and issue-date (YYYY-MM-DD), and currency (ISO 4217). Clients can then name the instrument by SecurityID (48) and SecurityIDSource (22), and SecurityList and SecurityDefinition report it. An instrument's schedule may set opens-previous-day (T-0291: the session for trading date D opens on D-1 at open-time, so a schedule can run Sunday evening to Friday afternoon with the trading-days calendar; times at or after open-time fall on D-1, earlier ones on D, and post-close-end-time must be before open-time), auctions (ALL or NONE: no opening, closing or intraday call, continuous from the open to post-close-end-time, which is the only other time needed) and break-state (PRE_OPEN, orders accepted from the end of day until the open, or CLOSED); each defaults to market.trading-schedule's. Start-up refuses a schedule whose times are out of session order."
     },
     {
       "name": "market.lease.etcd.endpoints",
@@ -1027,8 +1027,27 @@
       "defaultValue": 15
     },
     {
+      "name": "market.rfq.quote-window.max-timer-seconds",
+      "type": "java.lang.Long",
+      "defaultValue": 300,
+      "description": "T-0303 (Feature 011 Rule W-1): the latest a request's ExpireTime (126) may close quoting, in seconds from the request, and the safety bound of the requester-closed window (REQUESTER_CLOSE); a later ExpireTime is cut to it. 0 or less means 300."
+    },
+    {
       "name": "market.rfq.selection-timeout-seconds",
-      "defaultValue": 10
+      "defaultValue": 0,
+      "description": "T-0303 (Feature 011 Rule TE-8): seconds the requester has to accept a quote once quoting has closed; then the RFQ expires (the requester is told QuoteStatus 7, each dealer QuoteResponse 3). 0, the default, sets no limit. Was read as 10 when 0 but never armed."
+    },
+    {
+      "name": "market.rfq.allow-dealer-quote-update",
+      "type": "java.lang.Boolean",
+      "defaultValue": true,
+      "description": "T-0303 (Feature 011 Rule Q-S-2): whether a dealer's new Quote on an RFQ replaces its live one; the requester is told the old quote was removed (QuoteStatus 6) and, when it sees quotes, shown the new one. false refuses the second quote (QuoteStatus 5). Was hard-wired false."
+    },
+    {
+      "name": "market.rfq.quote-presentation",
+      "type": "com.soliscode.market.api.QuotePresentation",
+      "defaultValue": "LIVE",
+      "description": "T-0303 (api-contracts RFQ over FIX 4.4, Presentation): when requesters are shown dealers' quotes. LIVE shows each quote (35=S) as it arrives, and it can be accepted at once; SEALED shows all live quotes together when quoting closes, and none can be accepted before. An instrument (market.instruments[*].rfq.quote-presentation, PATCH /admin/instruments/{id} rfqQuotePresentation) or its group (market.instrument-groups.groups[*].rfq-quote-presentation) overrides it."
     },
     {
       "name": "market.risk.max-daily-notional",
@@ -1100,7 +1119,7 @@
     },
     {
       "name": "market.sessions.list",
-      "description": "infrastructure session list. Unset: no infrastructure sessions are set up. Each session may set rfq-role (T-0301, Feature 011 Rule RF-PR): REQUESTER, DEALER or BOTH, the default."
+      "description": "infrastructure session list. Unset: no infrastructure sessions are set up. Each session may set rfq-role (T-0301, Feature 011 Rule RF-PR): REQUESTER, DEALER or BOTH, the default; and rfq-cancel-on-disconnect (T-0303): whether its RFQ quotes are withdrawn when it disconnects, true by default."
     },
     {
       "name": "market.sessions.max-auth-failures",

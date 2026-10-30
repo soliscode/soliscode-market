@@ -85,7 +85,8 @@ public final class FirmConfigLoader {
         try (Statement stmt = connection.createStatement();
                 ResultSet rs = stmt.executeQuery(
                         "SELECT sender_comp_id, target_comp_id, firm_id, session_type, allowed_instrument_ids, "
-                                + "cancel_on_disconnect, created_at_nanos, updated_at_nanos, rfq_role "
+                                + "cancel_on_disconnect, created_at_nanos, updated_at_nanos, rfq_role, "
+                                + "rfq_cancel_on_disconnect "
                                 + "FROM market_sessions WHERE NOT removed")) {
             int count = 0;
             while (rs.next()) {
@@ -97,6 +98,8 @@ public final class FirmConfigLoader {
                 Set<Integer> allowed = instrumentIds(rs.getString("allowed_instrument_ids"));
                 // T-0301 (V11): the session's RFQ role; absent or unknown reads as BOTH.
                 RfqRole rfqRole = rfqRole(rs.getString("rfq_role"));
+                // T-0303 (V12): whether its RFQ quotes are withdrawn when it disconnects.
+                boolean rfqCancelOnDisconnect = rs.getBoolean("rfq_cancel_on_disconnect");
 
                 if (firmId > 0) {
                     // Firm-affiliated sessions route through MembershipService
@@ -109,7 +112,8 @@ public final class FirmConfigLoader {
                                 SessionType.valueOf(sessionTypeName),
                                 allowed,
                                 cancelOnDisconnect,
-                                false, rs.getLong("created_at_nanos"), rs.getLong("updated_at_nanos"), rfqRole);
+                                false, rs.getLong("created_at_nanos"), rs.getLong("updated_at_nanos"), rfqRole,
+                                rfqCancelOnDisconnect);
                         membershipService.applySessionAdded(session, Principal.SYSTEM);
                     }
                 } else {
@@ -121,7 +125,8 @@ public final class FirmConfigLoader {
                             SessionRegistry.SessionType.valueOf(sessionTypeName),
                             allowed,
                             cancelOnDisconnect,
-                            rfqRole);
+                            rfqRole,
+                            rfqCancelOnDisconnect);
                     sessionRegistry.register(info);
                 }
                 count++;

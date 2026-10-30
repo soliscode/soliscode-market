@@ -14,8 +14,9 @@ public enum QuoteFeature implements CatalogValue {
     RFS(new FeatureStatus.Unimplemented("T-0018")),
     /// `MassQuote (35=i)`. Requires RFQ.
     MASS_QUOTE(new FeatureStatus.Unimplemented("T-0032")),
-    /// `QuoteStatusRequest (35=a)`. Requires RFQ.
-    QUOTE_STATUS_REQUEST(new FeatureStatus.Unimplemented("T-0032"));
+    /// `QuoteStatusRequest (35=a)`: where a session's RFQs and quotes stand (T-0303,
+    /// api-contracts "RFQ over FIX 4.4", 9). Requires RFQ.
+    QUOTE_STATUS_REQUEST(FeatureStatus.implemented());
 
     private final FeatureStatus status;
 

@@ -93,7 +93,7 @@ abstract class JdbcSchemaContract {
     @Test
     void theMigrations_buildTheSchemaFromAnEmptyDatabase() throws Exception {
         assertThat(Flyway.configure().dataSource(ds).locations("classpath:db/migration").load().info().current()
-                .getVersion().getVersion()).isEqualTo("11");
+                .getVersion().getVersion()).isEqualTo("12");
         assertThat(count("SELECT COUNT(*) FROM market_price_scale WHERE decimals = 9")).isEqualTo(1);
         for (String table : List.of("market_config_properties", "market_instruments", "market_reference_prices",
                 "market_firm_config", "market_config_audit", "market_firms", "market_accounts", "market_sessions",
@@ -110,7 +110,7 @@ abstract class JdbcSchemaContract {
         Flyway.configure().dataSource(stopped).locations("classpath:db/migration").target("5").load().migrate();
         Flyway latest = Flyway.configure().dataSource(stopped).locations("classpath:db/migration").load();
         assertThat(latest.migrate().success).isTrue();
-        assertThat(latest.info().current().getVersion().getVersion()).isEqualTo("11");
+        assertThat(latest.info().current().getVersion().getVersion()).isEqualTo("12");
         ds = stopped;
         assertThat(count("SELECT COUNT(*) FROM market_sessions")).isZero();
     }
@@ -146,7 +146,7 @@ abstract class JdbcSchemaContract {
             writer.register(before);
             before.createFirm(new NewFirmRequest(2, "Bravo", false), OPERATOR, "onboard").get();
             before.addSession(new NewSessionRequest("CLIENT-2", "MARKET", 2, SessionType.ORDER_ENTRY, Set.of(5),
-                    false, RfqRole.DEALER), OPERATOR, "onboard").get();
+                    false, RfqRole.DEALER, false), OPERATOR, "onboard").get();
             before.addSession(new NewSessionRequest("CLIENT-3", "MARKET", 2, SessionType.ORDER_ENTRY, Set.of(),
                     false), OPERATOR, "onboard").get();
             before.removeSession("MARKET", "CLIENT-3", OPERATOR, "offboard").get();
@@ -161,6 +161,7 @@ abstract class JdbcSchemaContract {
                 .hasValueSatisfying(s -> {
                     assertThat(s.allowedInstrumentIds()).containsExactly(5);
                     assertThat(s.rfqRole()).as("T-0301: the RFQ role (V11)").isEqualTo(RfqRole.DEALER);
+                    assertThat(s.rfqCancelOnDisconnect()).as("T-0303: V12").isFalse();
                 });
         assertThat(after.findSession("MARKET", "CLIENT-3")).as("removed").isEmpty();
     }

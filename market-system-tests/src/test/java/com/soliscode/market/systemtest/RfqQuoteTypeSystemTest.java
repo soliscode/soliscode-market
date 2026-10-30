@@ -108,21 +108,37 @@ class RfqQuoteTypeSystemTest extends TopologyASystemTest {
         String tradeable = artioOrderEntryClient.awaitPresentedQuoteId(quoteReqId, "15", TIMEOUT);
         artioOrderEntryClient.clearCaptured();
 
-        artioOrderEntryClient.send(ArtioQuoteResponseBuilder.create()
+        // T-0303: a refused acceptance is an ExecutionReport reject (150=8) echoing its QuoteRespID.
+        String refusedHit = "HIT-I-" + UUID.randomUUID().toString().substring(0, 8);
+        artioOrderEntryClient.send(ArtioQuoteResponseBuilder.create().quoteRespId(refusedHit)
                 .quoteReqId(quoteReqId).quoteId(indicative).quoteRespType(1).build());
-        LockSupport.parkNanos(Duration.ofSeconds(2).toNanos());
-        assertThat(artioOrderEntryClient.capturedMessages().stream().filter(m -> "8".equals(m.msgType())))
-                .as("no fill against the indicative quote").isEmpty();
+        FixView refused = awaitReport(refusedHit);
+        assertThat(refused.getString(FixTags.EXEC_TYPE)).as("no fill against the indicative quote").isEqualTo("8");
 
-        artioOrderEntryClient.send(ArtioQuoteResponseBuilder.create()
+        String hit = "HIT-T-" + UUID.randomUUID().toString().substring(0, 8);
+        artioOrderEntryClient.send(ArtioQuoteResponseBuilder.create().quoteRespId(hit)
                 .quoteReqId(quoteReqId).quoteId(tradeable).quoteRespType(1).build());
-        assertThat(artioOrderEntryClient.awaitMessage("8", TIMEOUT))
-                .as("the fill against the quote without QuoteType (tradeable by default)").isNotNull();
+        assertThat(awaitReport(hit).getString(FixTags.EXEC_TYPE))
+                .as("the fill against the quote without QuoteType (tradeable by default)").isEqualTo("F");
     }
 
     /// Whether the dealer's quote was accepted: QuoteStatus (297) 0 on the QuoteStatusReport that
     /// names its QuoteID (117). Other reports on the session are skipped, such as the RFQ broadcast
     /// (QuoteStatus pending, no QuoteID).
+    private FixView awaitReport(final String clOrdId) {
+        long deadline = System.nanoTime() + TIMEOUT.toNanos();
+        while (System.nanoTime() < deadline) {
+            for (FixView m : artioOrderEntryClient.capturedMessages()) {
+                if ("8".equals(m.msgType()) && m.isSetField(FixTags.CL_ORD_ID)
+                        && clOrdId.equals(m.getString(FixTags.CL_ORD_ID))) {
+                    return m;
+                }
+            }
+            LockSupport.parkNanos(20_000_000L);
+        }
+        throw new AssertionError("no ExecutionReport for " + clOrdId);
+    }
+
     private static boolean accepted(final ArtioFixTestClient dealer, final String quoteId) {
         long deadline = System.nanoTime() + TIMEOUT.toNanos();
         while (System.nanoTime() < deadline) {

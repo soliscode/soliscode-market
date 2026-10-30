@@ -192,6 +192,30 @@ engine's numeric ids to the ids each party knows (`RfqIds`): the requester's own
 the venue's QuoteIDs for the requester, the venue's RFQ id and the dealer's own QuoteID for a
 dealer. A fill's ClOrdID is the requester's hit QuoteRespID, or the dealer's QuoteID.
 
+**The lifecycle (T-0303).** Each RFQ is a state machine that the engine runs; after each command
+the engine acts on the state it is left in:
+- an RFQ that has ended frees its slot;
+- an RFQ awaiting the requester's choice is either executed against its best quote (AUTO_BEST)
+  or has its selection timeout armed.
+
+The session layer sends the engine more than the four FIX messages:
+
+| Command | Sent when | What the engine does |
+|---------|-----------|----------------------|
+| dealer pass | a dealer's QuoteRequestReject, reason 10 | takes the dealer out of the RFQ |
+| session down | any disconnect | ends the session's RFQs. For a dealer whose `rfq-cancel-on-disconnect` is on, it also withdraws the quotes and reports when that is done; until then the dealer's next logon is refused (Rule DC-3). The refusal lapses after a bounded wait, so a lost report cannot lock the dealer out. |
+| session up | a dealer's logon | invites the dealer to RFQs opened from then on |
+| instrument closed | the instrument leaves continuous trading | ends its open RFQs and refuses new ones |
+| instrument open | the instrument enters continuous trading again | takes RFQs on it again |
+| status request | a QuoteStatusRequest | answers with reports that carry a reference the session layer maps back to the QuoteStatusReqID |
+
+Each acceptance likewise carries a reference. The fill or the refusal that answers it echoes that
+acceptance's own QuoteRespID, however many acceptances are in flight. An RFQ ExecutionReport for a
+participant that is away goes to the participant's session held offline, as order reports do.
+
+Whether an instrument's quotes are presented `LIVE` or `SEALED` is resolved when its RFQ opens,
+from the instrument, its group and then the venue, as other group-able settings are (Feature 033).
+
 ## High Availability (Topology B/C)
 
 The RFQ engine uses the same warm-standby pattern as the matching layer to achieve zero-downtime redeployment.

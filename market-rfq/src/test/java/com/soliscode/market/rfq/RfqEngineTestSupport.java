@@ -45,6 +45,9 @@ final class RfqEngineTestSupport {
         long bidQuantity;
         long askQuantity;
         long quantity;
+        long expireTimeMs;
+        int dealerId;
+        long requestRef;
 
         @Override public int  commandType()  { return commandType; }
         @Override public int  sessionId()    { return sessionId; }
@@ -59,6 +62,9 @@ final class RfqEngineTestSupport {
         @Override public long bidQuantity()  { return bidQuantity; }
         @Override public long askQuantity()  { return askQuantity; }
         @Override public long quantity()     { return quantity; }
+        @Override public long expireTimeMs() { return expireTimeMs; }
+        @Override public int  dealerId()     { return dealerId; }
+        @Override public long requestRef()   { return requestRef; }
 
         static TestRfqCommand quoteRequest(final long rfqId, final int requesterSessionId,
                                            final int instrumentId, final int side, final long quantity) {
@@ -192,7 +198,8 @@ final class RfqEngineTestSupport {
 
         @Override
         public void publishTradeExecuted(final int targetSessionId, final long rfqId, final long quoteId,
-                final int instrumentId, final int side, final long price, final long quantity) {
+                final int instrumentId, final int side, final long price, final long quantity,
+                final long responseRef) {
             events.add(new CapturedEvent("TradeExecuted", targetSessionId, rfqId, quoteId,
                     instrumentId, side, price, quantity, 0, null));
         }
@@ -216,6 +223,38 @@ final class RfqEngineTestSupport {
             events.add(new CapturedEvent("DealerNotice", dealer, rfqId, quoteId, instrumentId, 0, bid, offer,
                     quoteRespType, text));
         }
+
+        @Override
+        public void publishStatusReport(final int targetSessionId, final long rfqId, final long quoteId,
+                final int instrumentId, final int quoteStatus, final long bid, final long offer, final long size,
+                final long requestRef) {
+            events.add(new CapturedEvent("StatusReport", targetSessionId, rfqId, quoteId, instrumentId, 0, bid,
+                    size, quoteStatus, "ref=" + requestRef));
+        }
+
+        @Override
+        public void publishResponseRejected(final int requester, final long rfqId, final long quoteId,
+                final int instrumentId, final int side, final @NonNull String text, final long responseRef) {
+            events.add(new CapturedEvent("ResponseRejected", requester, rfqId, quoteId, instrumentId, side, 0,
+                    responseRef, 8, text));
+        }
+
+        @Override
+        public void publishWithdrawalsDone(final int dealer) {
+            events.add(new CapturedEvent("WithdrawalsDone", dealer, 0, 0, 0, 0, 0, 0, 0, ""));
+        }
+    }
+
+    /// T-0303: a transport that keeps the timer commands sent to it.
+    static final class CapturingTransport implements Transport<RfqCommand, RfqEvent> {
+        private final List<RfqCommand> sent = new ArrayList<>();
+
+        List<RfqCommand> sent() { return sent; }
+
+        @Override public boolean send(final RfqCommand command) { sent.add(command); return true; }
+        @Override public RfqEvent poll() { return null; }
+        @Override public int drain(final @NonNull Consumer<RfqEvent> handler, final int limit) { return 0; }
+        @Override public void close() {}
     }
 
     /// No-op transport for tests; never enqueues anything.

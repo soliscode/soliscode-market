@@ -17,6 +17,7 @@ import org.springframework.boot.context.properties.bind.ConstructorBinding;
 import com.soliscode.market.api.InstrumentReference;
 import com.soliscode.market.api.PriceBasis;
 import com.soliscode.market.api.PriceScale;
+import com.soliscode.market.api.QuotePresentation;
 import com.soliscode.market.api.SecurityIdSource;
 
 /// Binds the `market.instruments` list of per-instrument definitions
@@ -722,9 +723,12 @@ public record InstrumentsProperties(
         /// @param quoteWindow optional per-instrument RFQ quote-window override
         ///                    (Feature 033 / T-0012). Wins over the group-tier
         ///                    override and the venue default when set.
+        /// @param quotePresentation optional per-instrument RFQ quote presentation, `LIVE` or
+        ///                    `SEALED` (T-0303); wins over the group's and the venue's
         public record RfqInstrumentConfig(
                 @Nullable List<String> dealers,
-                @Nullable Duration quoteWindow
+                @Nullable Duration quoteWindow,
+                @Nullable QuotePresentation quotePresentation
         ) {
 
             /// Canonical constructor — must be `@ConstructorBinding` per the
@@ -740,7 +744,16 @@ public record InstrumentsProperties(
             ///
             /// @param dealersArg CompIDs of dealers eligible for this instrument
             public RfqInstrumentConfig(final @Nullable List<String> dealersArg) {
-                this(dealersArg, null);
+                this(dealersArg, null, null);
+            }
+
+            /// The configuration before T-0303: no quote presentation.
+            ///
+            /// @param dealersArg     CompIDs of dealers eligible for this instrument
+            /// @param quoteWindowArg per-instrument RFQ quote-window override, or null
+            public RfqInstrumentConfig(final @Nullable List<String> dealersArg,
+                                       final @Nullable Duration quoteWindowArg) {
+                this(dealersArg, quoteWindowArg, null);
             }
         }
     }

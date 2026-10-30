@@ -1,0 +1,224 @@
+package com.soliscode.market.session;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.Consumer;
+
+import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+
+import com.soliscode.market.api.RfqCommand;
+import com.soliscode.market.api.RfqEvent;
+import com.soliscode.market.api.RfqRole;
+import com.soliscode.market.api.Transport;
+import com.soliscode.market.api.features.FeatureSetHolder;
+import com.soliscode.market.api.features.MarketFeatureSet;
+import com.soliscode.market.refdata.InMemoryInstrumentService;
+import com.soliscode.market.session.fixoe.OeOutboundSender;
+import com.soliscode.market.session.fixoe.plugins.fix44standard.Fix44OeStandardPlugin;
+
+import uk.co.real_logic.artio.messages.DisconnectReason;
+import uk.co.real_logic.artio.messages.SessionState;
+import uk.co.real_logic.artio.session.CompositeKey;
+import uk.co.real_logic.artio.session.Session;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+/// T-0303 (Feature 011 Rules DC-1 to DC-3): what the order-entry acceptor tells the RFQ engine when a
+/// session logs on or goes down, and the logon gate it keeps while a dealer's quotes are withdrawn.
+@Tag("unit")
+class ArtioMarketAcceptorRfqTest {
+
+    private static final String SENDER = "MARKET";
+    private static final String DEALER = "DEALER1";
+    private static final String COMPOSITE_KEY = "FIX.4.4:MARKET->DEALER1";
+    private static final int DEALER_ID = 0x10000001;
+
+    private final List<RfqCommand> sent = new ArrayList<>();
+    private boolean refuse;
+    private SessionRegistry sessionRegistry;
+    private RfqLogonGate gate;
+    private ArtioMarketAcceptor acceptor;
+
+    @SuppressWarnings("unchecked")
+    @BeforeEach
+    void setUp() {
+        sessionRegistry = new SessionRegistry();
+        register(true);
+        Transport<RfqCommand, RfqEvent> rfqTransport = new Transport<>() {
+            @Override public boolean send(final RfqCommand command) {
+                if (refuse) {
+                    return false;
+                }
+                sent.add(command);
+                return true;
+            }
+            @Override public @Nullable RfqEvent poll() { return null; }
+            @Override public int drain(final Consumer<RfqEvent> handler, final int limit) { return 0; }
+            @Override public void close() { }
+        };
+        acceptor = new ArtioMarketAcceptor(
+                sessionRegistry, new InMemoryInstrumentService(),
+                mock(OrderContextStore.class),
+                mock(SessionDispatcher.class),
+                rfqTransport,
+                mock(DropCopyDispatcher.class),
+                mock(CancelOnDisconnectHandler.class),
+                mock(ArtioFixTranslator.class),
+                mock(ArtioExecutionReportBuilder.class),
+                new PendingCancelAllRegistry(),
+                null,
+                new FeatureSetHolder(MarketFeatureSet.empty()),
+                Map.of(),
+                mock(Transport.class),
+                null,
+                true,
+                Map.of(DEALER, DEALER_ID),
+                MassCancelTotalAffectedSemantics.DISPATCHED, 5, null,
+                null,
+                new OeOutboundSender(new Fix44OeStandardPlugin()));
+        gate = new RfqLogonGate();
+        acceptor.setRfqLogonGate(gate);
+    }
+
+    private void register(final boolean rfqCancelOnDisconnect) {
+        sessionRegistry.register(new SessionRegistry.SessionInfo(SENDER, DEALER, 7,
+                SessionRegistry.SessionType.ORDER_ENTRY, Set.of(), true, RfqRole.BOTH, rfqCancelOnDisconnect));
+    }
+
+    @Test
+    void aDealersLogon_isRefusedWhileItsQuotesAreBeingWithdrawn() {
+        gate.withdrawing(DEALER_ID);
+
+        acceptor.onSessionStart(mockSession(100L));
+        assertThat(acceptor.loggedInSessionIds()).as("refused").isEmpty();
+
+        gate.withdrawn(DEALER_ID);
+        acceptor.onSessionStart(mockSession(101L));
+        assertThat(acceptor.loggedInSessionIds()).containsExactly(COMPOSITE_KEY);
+        assertThat(sent).singleElement().satisfies(c -> {
+            assertThat(c.commandType()).as("SESSION_UP").isEqualTo(8);
+            assertThat(c.dealerId()).isEqualTo(DEALER_ID);
+        });
+    }
+
+    @Test
+    void aSessionAcquiredOffline_isNotALogon_andTheDealerIsNotInvited() {
+        Session offline = mockSession(99L);
+        when(offline.state()).thenReturn(SessionState.DISCONNECTED);
+
+        acceptor.onSessionStart(offline);
+
+        assertThat(sent).as("no SESSION_UP for a dealer who is away").isEmpty();
+    }
+
+    @Test
+    void aDealerLoggingOnToASessionRegisteredAway_isInvitedOnce() {
+        // Artio reattaches the same session object when its participant logs on (T-0269).
+        Session session = mockSession(98L);
+        when(session.state()).thenReturn(SessionState.DISCONNECTED);
+        acceptor.onSessionStart(session);
+        assertThat(sent).isEmpty();
+
+        when(session.state()).thenReturn(SessionState.ACTIVE);
+        acceptor.onSessionStart(session);
+        acceptor.onSessionStart(session);
+
+        assertThat(sent).singleElement().satisfies(c -> {
+            assertThat(c.commandType()).as("SESSION_UP").isEqualTo(8);
+            assertThat(c.dealerId()).isEqualTo(DEALER_ID);
+        });
+    }
+
+    @Test
+    void aDealerLoggingOnThroughANewSessionObject_isInvitedOnce_andRoutedToIt() {
+        Session away = mockSession(97L);
+        when(away.state()).thenReturn(SessionState.DISCONNECTED);
+        acceptor.onSessionStart(away);
+
+        Session back = mockSession(97L);
+        when(back.state()).thenReturn(SessionState.ACTIVE);
+        acceptor.onSessionStart(back);
+
+        assertThat(sent).singleElement().satisfies(c -> assertThat(c.commandType()).isEqualTo(8));
+        assertThat(acceptor.idToSessionMap().get(DEALER_ID)).as("the dealer's route").isSameAs(back);
+    }
+
+    @Test
+    void aDealersDisconnect_withdrawsItsQuotes_andShutsTheGate() {
+        Session session = mockSession(102L);
+        acceptor.onSessionStart(session);
+        sent.clear();
+
+        acceptor.onDisconnect(0, session, DisconnectReason.REMOTE_DISCONNECT);
+
+        assertThat(sent).singleElement().satisfies(c -> {
+            assertThat(c.commandType()).as("SESSION_DOWN").isEqualTo(7);
+            assertThat(c.side()).as("withdraw").isEqualTo(1);
+            assertThat(c.dealerId()).isEqualTo(DEALER_ID);
+        });
+        assertThat(gate.isPending(DEALER_ID)).isTrue();
+    }
+
+    @Test
+    void withCancelOnDisconnectOff_orOnARelogonDisplacement_theQuotesStay() {
+        register(false);
+        Session session = mockSession(103L);
+        acceptor.onSessionStart(session);
+        sent.clear();
+        acceptor.onDisconnect(0, session, DisconnectReason.REMOTE_DISCONNECT);
+        assertThat(sent).singleElement().satisfies(c -> assertThat(c.side()).isZero());
+
+        register(true);
+        Session displaced = mockSession(104L);
+        acceptor.onSessionStart(displaced);
+        sent.clear();
+        acceptor.markDisplacement(COMPOSITE_KEY);
+        acceptor.onDisconnect(0, displaced, DisconnectReason.REMOTE_DISCONNECT);
+        assertThat(sent).singleElement().satisfies(c -> assertThat(c.side()).isZero());
+        assertThat(gate.isPending(DEALER_ID)).isFalse();
+    }
+
+    @Test
+    void aRemovedDealer_hasItsQuotesWithdrawn_whateverItsSetting() {
+        register(false);
+        Session session = mockSession(105L);
+        acceptor.onSessionStart(session);
+        sent.clear();
+
+        assertThat(acceptor.disconnectSession(SENDER, DEALER, "removed")).isTrue();
+        acceptor.onDisconnect(0, session, DisconnectReason.LOGOUT);
+
+        assertThat(sent).singleElement().satisfies(c -> assertThat(c.side()).as("withdraw").isEqualTo(1));
+    }
+
+    @Test
+    void aSessionDownTheQueueRefuses_leavesTheGateOpen() {
+        Session session = mockSession(106L);
+        acceptor.onSessionStart(session);
+        refuse = true;
+
+        acceptor.onDisconnect(0, session, DisconnectReason.REMOTE_DISCONNECT);
+
+        assertThat(gate.isPending(DEALER_ID)).as("no report will come to open it").isFalse();
+    }
+
+    private static Session mockSession(final long sessionId) {
+        CompositeKey key = mock(CompositeKey.class);
+        when(key.localCompId()).thenReturn(SENDER);
+        when(key.remoteCompId()).thenReturn(DEALER);
+        Session session = mock(Session.class);
+        when(session.compositeKey()).thenReturn(key);
+        when(session.id()).thenReturn(sessionId);
+        when(session.logoutAndDisconnect()).thenReturn(0L);
+        when(session.logoutAndDisconnect(any())).thenReturn(0L);
+        return session;
+    }
+}

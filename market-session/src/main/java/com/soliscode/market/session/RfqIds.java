@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 
 import org.jspecify.annotations.Nullable;
 
@@ -30,6 +31,10 @@ public final class RfqIds {
     public static final String RFQ_PREFIX = "R";
     /// The prefix of the venue's quote id, the QuoteID the requester sees.
     public static final String QUOTE_PREFIX = "Q";
+    /// T-0303: how many QuoteStatusRequests are remembered for their answers.
+    static final int STATUS_REQUESTS_KEPT = 1024;
+    /// T-0303: how many acceptances are remembered for their answers.
+    static final int RESPONSES_KEPT = 65_536;
 
     /// An RFQ: its requester and the requester's own QuoteReqID.
     ///
@@ -37,7 +42,11 @@ public final class RfqIds {
     /// @param requesterSessionId the requester's session
     /// @param quoteReqId the requester's QuoteReqID
     /// @param instrumentId the instrument
-    public record Rfq(long rfqId, int requesterSessionId, String quoteReqId, int instrumentId) { }
+    /// @param side the requester's side (0 buy, 1 sell, 2 two-way) (T-0303)
+    /// @param requesterCompId the requester's CompID, to reach it while it is away (T-0303); empty when
+    ///     not known
+    public record Rfq(long rfqId, int requesterSessionId, String quoteReqId, int instrumentId, int side,
+                      String requesterCompId) { }
 
     /// A dealer's quote: whose it is and the dealer's own QuoteID.
     ///
@@ -56,11 +65,19 @@ public final class RfqIds {
     /// Library thread only: the QuoteIDs and QuoteRespIDs each session has used.
     private final Map<Integer, Set<String>> usedIds = new HashMap<>();
     /// T-0302: the QuoteRespID of each RFQ's hit, echoed on the requester's fill (read by the poller).
-    private final Map<Long, String> hits = new ConcurrentHashMap<>();
+    /// T-0303: the QuoteRespIDs of the requester's latest acceptances, by the reference the engine
+    /// echoes on the fill or the refusal that answers each; the request thread writes, the response
+    /// poller reads.
+    private final Map<Long, String> responses = new ConcurrentHashMap<>();
+    private final AtomicLong nextResponse = new AtomicLong();
     /// Library thread only: each RFQ's quotes and the QuoteRespIDs sent on it, forgotten with it.
     private final Map<Long, List<Long>> quotesByRfq = new HashMap<>();
     private final Map<Long, List<String>> responsesByRfq = new HashMap<>();
     private final ArrayDeque<Long> rfqOrder = new ArrayDeque<>();
+    /// T-0303: the QuoteStatusReqIDs of the latest QuoteStatusRequests, by the reference the engine
+    /// echoes; the request thread writes, the response poller reads.
+    private final Map<Long, String> statusRequests = new ConcurrentHashMap<>();
+    private final AtomicLong nextStatusRequest = new AtomicLong();
     private long nextRfqId;
     private long nextQuoteId;
 
@@ -94,13 +111,26 @@ public final class RfqIds {
     /// @param instrumentId the instrument
     /// @return the venue's RFQ id, or `-1` if the session has used this QuoteReqID already
     public long openRfq(final int sessionId, final String quoteReqId, final int instrumentId) {
+        return openRfq(sessionId, quoteReqId, instrumentId, 0, "");
+    }
+
+    /// Opens an RFQ for the requester's QuoteReqID, remembering its side and CompID (T-0303).
+    ///
+    /// @param sessionId the requester's session
+    /// @param quoteReqId its QuoteReqID
+    /// @param instrumentId the instrument
+    /// @param side the requester's side (0 buy, 1 sell, 2 two-way)
+    /// @param requesterCompId the requester's CompID
+    /// @return the venue's RFQ id, or `-1` if the session has used this QuoteReqID already
+    public long openRfq(final int sessionId, final String quoteReqId, final int instrumentId, final int side,
+                        final String requesterCompId) {
         Map<String, Long> own = requesterRfqs.computeIfAbsent(sessionId, k -> new HashMap<>());
         if (own.containsKey(quoteReqId)) {
             return -1L;
         }
         long rfqId = ++nextRfqId;
         own.put(quoteReqId, rfqId);
-        rfqs.put(rfqId, new Rfq(rfqId, sessionId, quoteReqId, instrumentId));
+        rfqs.put(rfqId, new Rfq(rfqId, sessionId, quoteReqId, instrumentId, side, requesterCompId));
         rfqOrder.addLast(rfqId);
         while (rfqOrder.size() > capacity) {
             forget(rfqOrder.pollFirst());
@@ -165,6 +195,34 @@ public final class RfqIds {
         return quoteId != null ? quotes.get(quoteId) : null;
     }
 
+    /// T-0303: remembers a QuoteStatusRequest's QuoteStatusReqID for its answers.
+    ///
+    /// @param quoteStatusReqId the QuoteStatusReqID (649)
+    /// @return the reference the engine echoes on the answers
+    public long registerStatusRequest(final String quoteStatusReqId) {
+        long ref = nextStatusRequest.incrementAndGet();
+        statusRequests.put(ref, quoteStatusReqId);
+        statusRequests.remove(ref - STATUS_REQUESTS_KEPT);
+        return ref;
+    }
+
+    /// T-0303: the QuoteStatusReqID of a QuoteStatusRequest.
+    ///
+    /// @param ref the reference from [#registerStatusRequest]
+    /// @return the QuoteStatusReqID, or `null` if no longer remembered
+    public @Nullable String statusRequest(final long ref) {
+        return statusRequests.get(ref);
+    }
+
+    /// T-0303: the quote named by the venue's QuoteID (`Q` and digits).
+    ///
+    /// @param venueQuoteId the venue's QuoteID
+    /// @return the quote, or `null`
+    public @Nullable Quote venueQuote(final String venueQuoteId) {
+        long quoteId = parse(QUOTE_PREFIX, venueQuoteId);
+        return quoteId > 0 ? quotes.get(quoteId) : null;
+    }
+
     /// The quote with the venue's id.
     ///
     /// @param quoteId the venue's quote id
@@ -199,22 +257,24 @@ public final class RfqIds {
         return true;
     }
 
-    /// T-0302: records the QuoteRespID of the requester's hit on an RFQ.
+    /// T-0303: remembers the QuoteRespID of a requester's acceptance, for the fill or the refusal
+    /// that answers it (each answers its own, however many are in flight).
     ///
-    /// @param rfqId the RFQ
-    /// @param quoteRespId the hit's QuoteRespID
-    public void recordHit(final long rfqId, final String quoteRespId) {
-        if (rfqs.containsKey(rfqId)) {
-            hits.put(rfqId, quoteRespId);
-        }
+    /// @param quoteRespId the acceptance's QuoteRespID
+    /// @return the reference the engine echoes on the answer
+    public long registerResponse(final String quoteRespId) {
+        long ref = nextResponse.incrementAndGet();
+        responses.put(ref, quoteRespId);
+        responses.remove(ref - RESPONSES_KEPT);
+        return ref;
     }
 
-    /// T-0302: the QuoteRespID of the requester's last hit on an RFQ.
+    /// T-0303: the QuoteRespID of an acceptance.
     ///
-    /// @param rfqId the RFQ
-    /// @return the QuoteRespID, or `null`
-    public @Nullable String hit(final long rfqId) {
-        return hits.get(rfqId);
+    /// @param ref the reference from [#registerResponse]
+    /// @return the QuoteRespID, or `null` if none or no longer remembered
+    public @Nullable String response(final long ref) {
+        return ref > 0 ? responses.get(ref) : null;
     }
 
     /// Whether the session has sent this id as a QuoteID or a QuoteRespID, so that it may not
@@ -237,16 +297,15 @@ public final class RfqIds {
             return;
         }
         Rfq rfq = rfqs.remove(rfqId);
-        hits.remove(rfqId);
-        List<String> responses = responsesByRfq.remove(rfqId);
+        List<String> respIds = responsesByRfq.remove(rfqId);
         if (rfq != null) {
             Map<String, Long> own = requesterRfqs.get(rfq.requesterSessionId());
             if (own != null) {
                 own.remove(rfq.quoteReqId());
             }
             Set<String> used = usedIds.get(rfq.requesterSessionId());
-            if (used != null && responses != null) {
-                responses.forEach(used::remove);
+            if (used != null && respIds != null) {
+                respIds.forEach(used::remove);
             }
         }
         for (Long quoteId : quotesByRfq.getOrDefault(rfqId, List.of())) {

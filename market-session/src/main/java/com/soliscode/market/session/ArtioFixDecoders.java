@@ -46,6 +46,12 @@ final class ArtioFixDecoders {
     static final int TAG_QUOTE_RESP_TYPE  = 694;
     static final int TAG_QUOTE_RESP_ID    = 693;
     static final int TAG_QUOTE_CANCEL_TYPE = 298;
+    /// T-0303: ExpireTime (126), ValidUntilTime (62), QuoteRequestRejectReason (658),
+    /// QuoteStatusReqID (649).
+    static final int TAG_EXPIRE_TIME      = 126;
+    static final int TAG_VALID_UNTIL_TIME = 62;
+    static final int TAG_QUOTE_REQUEST_REJECT_REASON = 658;
+    static final int TAG_QUOTE_STATUS_REQ_ID = 649;
 
     static final int FIELD_BUFFER_SIZE = 64;
 
@@ -174,10 +180,14 @@ final class ArtioFixDecoders {
         int side;
         boolean orderQtySet;
         long orderQty;
+        /// T-0303: ExpireTime (126) as sent; empty when absent.
+        final byte[] expireTimeBuf = new byte[FIELD_BUFFER_SIZE];
+        int expireTimeLen;
 
         void reset() {
             resetInexact();
             quoteReqIdLen = 0;
+            expireTimeLen = 0;
             symbolLen = 0;
             securityIdLen = 0;
             securityIdSourceLen = 0;
@@ -198,6 +208,10 @@ final class ArtioFixDecoders {
             return new String(securityIdSourceBuf, 0, securityIdSourceLen, StandardCharsets.US_ASCII);
         }
 
+        String expireTime() {
+            return new String(expireTimeBuf, 0, expireTimeLen, StandardCharsets.US_ASCII);
+        }
+
         @Override
         public MessageControl onField(final int tag, final AsciiBuffer buffer,
                                        final int offset, final int length) {
@@ -205,6 +219,10 @@ final class ArtioFixDecoders {
                 case TAG_QUOTE_REQ_ID -> {
                     quoteReqIdLen = Math.min(length, quoteReqIdBuf.length);
                     buffer.getBytes(quoteReqIdBuf, offset, quoteReqIdLen);
+                }
+                case TAG_EXPIRE_TIME -> {
+                    expireTimeLen = Math.min(length, expireTimeBuf.length);
+                    buffer.getBytes(expireTimeBuf, offset, expireTimeLen);
                 }
                 case TAG_SECURITY_ID -> {
                     securityIdLen = Math.min(length, securityIdBuf.length);
@@ -258,11 +276,14 @@ final class ArtioFixDecoders {
         long orderQty;
         boolean quoteTypeSet;
         int quoteType;
-
+        /// T-0303: ValidUntilTime (62) as sent; empty when absent.
+        final byte[] validUntilBuf = new byte[FIELD_BUFFER_SIZE];
+        int validUntilLen;
 
         void reset() {
             resetInexact();
             quoteReqIdLen = 0;
+            validUntilLen = 0;
             quoteIdSet = false;
             quoteIdLen = 0;
             bidPxSet = false;
@@ -287,6 +308,10 @@ final class ArtioFixDecoders {
             return new String(quoteIdBuf, 0, quoteIdLen, StandardCharsets.US_ASCII);
         }
 
+        String validUntilTime() {
+            return new String(validUntilBuf, 0, validUntilLen, StandardCharsets.US_ASCII);
+        }
+
         @Override
         public MessageControl onField(final int tag, final AsciiBuffer buffer,
                                        final int offset, final int length) {
@@ -299,6 +324,10 @@ final class ArtioFixDecoders {
                     quoteIdLen = Math.min(length, quoteIdBuf.length);
                     buffer.getBytes(quoteIdBuf, offset, quoteIdLen);
                     quoteIdSet = true;
+                }
+                case TAG_VALID_UNTIL_TIME -> {
+                    validUntilLen = Math.min(length, validUntilBuf.length);
+                    buffer.getBytes(validUntilBuf, offset, validUntilLen);
                 }
                 case TAG_BID_PX -> {
                     bidPx = price("BidPx", buffer, offset, length);
@@ -323,6 +352,121 @@ final class ArtioFixDecoders {
                 case TAG_QUOTE_TYPE -> {
                     quoteType = buffer.getInt(offset, offset + length);
                     quoteTypeSet = true;
+                }
+                default -> {
+                    // ignored
+                }
+            }
+            return MessageControl.CONTINUE;
+        }
+    }
+
+    // ==================================================================
+    // 35=AG QuoteRequestReject (inbound: a dealer's pass)
+    // ==================================================================
+
+    /// T-0303: snapshot acceptor for an inbound `QuoteRequestReject (35=AG)`, a dealer declining to
+    /// quote (QuoteRequestRejectReason 10, Pass).
+    static final class QuoteRequestRejectAcceptor extends AbstractAcceptor {
+        final byte[] quoteReqIdBuf = new byte[FIELD_BUFFER_SIZE];
+        int quoteReqIdLen;
+        boolean reasonSet;
+        int reason;
+
+        void reset() {
+            resetInexact();
+            quoteReqIdLen = 0;
+            reasonSet = false;
+            reason = 0;
+        }
+
+        String quoteReqId() {
+            return new String(quoteReqIdBuf, 0, quoteReqIdLen, StandardCharsets.US_ASCII);
+        }
+
+        @Override
+        public MessageControl onField(final int tag, final AsciiBuffer buffer,
+                                       final int offset, final int length) {
+            switch (tag) {
+                case TAG_QUOTE_REQ_ID -> {
+                    quoteReqIdLen = Math.min(length, quoteReqIdBuf.length);
+                    buffer.getBytes(quoteReqIdBuf, offset, quoteReqIdLen);
+                }
+                case TAG_QUOTE_REQUEST_REJECT_REASON -> {
+                    reason = buffer.getInt(offset, offset + length);
+                    reasonSet = true;
+                }
+                default -> {
+                    // ignored
+                }
+            }
+            return MessageControl.CONTINUE;
+        }
+    }
+
+    // ==================================================================
+    // 35=a QuoteStatusRequest
+    // ==================================================================
+
+    /// T-0303: snapshot acceptor for `QuoteStatusRequest (35=a)`.
+    static final class QuoteStatusRequestAcceptor extends AbstractAcceptor {
+        final byte[] statusReqIdBuf = new byte[FIELD_BUFFER_SIZE];
+        int statusReqIdLen;
+        final byte[] quoteIdBuf = new byte[FIELD_BUFFER_SIZE];
+        int quoteIdLen;
+        final byte[] symbolBuf = new byte[FIELD_BUFFER_SIZE];
+        int symbolLen;
+        final byte[] securityIdBuf = new byte[FIELD_BUFFER_SIZE];
+        int securityIdLen;
+        final byte[] securityIdSourceBuf = new byte[FIELD_BUFFER_SIZE];
+        int securityIdSourceLen;
+
+        void reset() {
+            resetInexact();
+            statusReqIdLen = 0;
+            quoteIdLen = 0;
+            symbolLen = 0;
+            securityIdLen = 0;
+            securityIdSourceLen = 0;
+        }
+
+        String statusReqId() {
+            return new String(statusReqIdBuf, 0, statusReqIdLen, StandardCharsets.US_ASCII);
+        }
+
+        String quoteId() { return new String(quoteIdBuf, 0, quoteIdLen, StandardCharsets.US_ASCII); }
+
+        String symbol() { return new String(symbolBuf, 0, symbolLen, StandardCharsets.US_ASCII); }
+
+        String securityId() { return new String(securityIdBuf, 0, securityIdLen, StandardCharsets.US_ASCII); }
+
+        String securityIdSource() {
+            return new String(securityIdSourceBuf, 0, securityIdSourceLen, StandardCharsets.US_ASCII);
+        }
+
+        @Override
+        public MessageControl onField(final int tag, final AsciiBuffer buffer,
+                                       final int offset, final int length) {
+            switch (tag) {
+                case TAG_QUOTE_STATUS_REQ_ID -> {
+                    statusReqIdLen = Math.min(length, statusReqIdBuf.length);
+                    buffer.getBytes(statusReqIdBuf, offset, statusReqIdLen);
+                }
+                case TAG_QUOTE_ID -> {
+                    quoteIdLen = Math.min(length, quoteIdBuf.length);
+                    buffer.getBytes(quoteIdBuf, offset, quoteIdLen);
+                }
+                case TAG_SYMBOL -> {
+                    symbolLen = Math.min(length, symbolBuf.length);
+                    buffer.getBytes(symbolBuf, offset, symbolLen);
+                }
+                case TAG_SECURITY_ID -> {
+                    securityIdLen = Math.min(length, securityIdBuf.length);
+                    buffer.getBytes(securityIdBuf, offset, securityIdLen);
+                }
+                case TAG_SECURITY_ID_SOURCE -> {
+                    securityIdSourceLen = Math.min(length, securityIdSourceBuf.length);
+                    buffer.getBytes(securityIdSourceBuf, offset, securityIdSourceLen);
                 }
                 default -> {
                     // ignored

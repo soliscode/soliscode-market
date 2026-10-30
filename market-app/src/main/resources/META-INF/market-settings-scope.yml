@@ -271,6 +271,10 @@ scopes:
     applies: "Every topology's rfq-active and rfq-standby roles, and the RFQ transport and lease beans of the Topology A, B and C bundles."
   - prefix: market.rfq.quote-window
     applies: "Every topology and process role of the main venue process (the instrument groups' RFQ defaults), and the rfq-active and rfq-standby roles when market.rfq.enabled=true."
+  - prefix: market.rfq.quote-window.max-timer-seconds
+    applies: "Every topology's rfq-active and rfq-standby roles; read only when market.rfq.enabled=true."
+  - prefix: market.rfq.quote-presentation
+    applies: "Every topology and process role of the main venue process (the instrument groups' RFQ defaults), and the rfq-active and rfq-standby roles when market.rfq.enabled=true."
   - prefix: market.risk
     applies: "Every topology's session-active role."
   - prefix: market.risk.persist

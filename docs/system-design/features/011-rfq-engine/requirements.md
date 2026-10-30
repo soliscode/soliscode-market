@@ -24,6 +24,8 @@ RFQ uses **standard FIX 4.4** on the **order-entry sessions**; there is no separ
 
 An RFQ can be opened, quoted and accepted only while its instrument is in `CONTINUOUS` trading. A `QuoteRequest` for an instrument in any other state is refused with `QuoteRequestReject` (35=AG, `QuoteRequestRejectReason=2`, Exchange Closed). When the instrument leaves `CONTINUOUS` (its scheduled close, a `PRE_OPEN` or `CLOSED` break, a halt, a suspension), every open RFQ on it ends at once, and the requester and every invited dealer are told it was ended by the venue, with the reason. No RFQ or quote outlives its trading session, as no Day order does; the end-of-day run (Feature 029) has no RFQ step. Decided by the user on 2026-10-29; separate RFQ trading hours were considered and not adopted.
 
+**As implemented (T-0303).** When an instrument leaves `CONTINUOUS` (a halt, suspension, close or break), its open RFQs end: the requester is told `QuoteStatus=6`, every dealer not done `QuoteResponse` `QuoteRespType=6`, with `Text="Instrument halted"` (a halt or suspension) or `"Instrument closed"`. A `QuoteRequest` is taken only in `CONTINUOUS`; otherwise `QuoteRequestReject` 658=2.
+
 ### Rule RF-QSR — QuoteStatusRequest Handling
 
 `QuoteStatusRequest` (35=a) is supported as a pull-based state query for both requesters and dealers. This is required for long-duration RFQ windows (e.g. municipal bond markets, where windows may remain open for 30 minutes to several hours) where a reconnecting session must be able to immediately learn current quote state without waiting for a natural push cycle.
@@ -45,6 +47,8 @@ An RFQ can be opened, quoted and accepted only while its instrument is in `CONTI
 **Echoed fields in response:** Each `QuoteStatusReport` response echoes `QuoteReqID` (tag 131) and `QuoteID` (tag 117) from the request. `QuoteStatus` (tag 297) reflects the current per-dealer or per-RFQ state at the time the cache was last updated.
 
 **COUNTERED state response:** When a dealer's quote is in `COUNTERED` state and they send a `QuoteStatusRequest`, the response is `QuoteStatusReport` (35=AI) with `QuoteStatus=16 (Active)`, `Text="Counter outstanding"`. In addition, the counter price is re-echoed in `BidPx` (tag 132) and/or `OfferPx` (tag 133) exactly as it was delivered in the original counter notification (Rule NEG item 3). This allows a reconnecting dealer OMS to reconstruct full negotiation state — including the outstanding counter price — without requiring a separate resend. `RfqStateCache` must therefore store the last counter price alongside the `COUNTERED` state so it is available to the session layer on demand. **Rationale for `QuoteStatus=16` over `QuoteStatus=10`:** the quote remains live and actionable (the dealer can respond); `QuoteStatus=10 (Pending)` implies awaiting venue processing, which is incorrect here — it is the dealer who must act.
+
+**As implemented (T-0303, api-contracts "RFQ over FIX 4.4", 9).** The request is routed to the RFQ engine, which holds the state, rather than read from a cache: one `QuoteStatusReport` per live quote, echoing `QuoteStatusReqID` (649), `QuoteStatus=0`, with the quote's prices and sizes. A requester is reported the quotes it has been shown on its RFQs, a dealer its own live quotes. `QuoteReqID` is not a field of the FIX 4.4 QuoteStatusRequest: the instrument and `QuoteID` narrow it. An unknown instrument or QuoteID, or no live quote, is answered `QuoteStatus=9`. Gated by `market.features.quote-management` `QUOTE_STATUS_REQUEST`, now implemented.
 
 ### Rule RF-WF — RFQ Workflow Models
 
@@ -108,7 +112,7 @@ After all pre-trade validation rules pass (RF-1..RF-6), the engine invokes `Deal
 
 This check must occur before pool acquisition so that no `RfqProcessor` slot is consumed for a request that cannot proceed. The zero-dealer condition arises when the per-instrument `dealers` allowlist is configured but none of the listed dealers are currently connected, or when no `DEALER`-role participants are connected to the RFQ port.
 
-**As implemented (T-0302).** The engine refuses the request before taking a pool slot: `QuoteRequestReject` (35=AG), `QuoteRequestRejectReason=8` (No Market for Instrument, per api-contracts "Refusals"), `Text="No eligible dealers for this instrument"`. The connected-session filter is not applied yet: a listed dealer that is not logged on is still invited.
+**As implemented (T-0302).** The engine refuses the request, and frees the slot it took at once: `QuoteRequestReject` (35=AG), `QuoteRequestRejectReason=8` (No Market for Instrument, per api-contracts "Refusals"), `Text="No eligible dealers for this instrument"`. T-0303: the connected-session filter applies: only the listed dealers that are logged on are invited, and a request when every listed dealer is logged off is refused the same way, 658=8. (With the pool already full, such a request is refused 658=99, "RFQ capacity exceeded", first.)
 
 ### Rule RF-LC — RFQ Lifecycle
 
@@ -172,9 +176,13 @@ Each dealer's participation state is tracked independently:
 | `WITHDRAWN` | Dealer sent `QuoteCancel` (35=Z) for this quote | Terminal — no further transitions |
 | `QUOTE_EXPIRED` | Quote's `ValidUntilTime` passed before the window closed | Terminal — no further transitions |
 
+**As implemented (T-0303, eager expiry).** While quoting is open, the RFQ ends as soon as every invited dealer has passed, withdrawn or let its quote expire and no quote is live. The requester is told `QuoteStatus=7`, `Text="No quotes"`; the dealers are not told again. Only the dealers logged on when the RFQ opens are invited (api-contracts, 10).
+
 ### Rule W-1 — Timer-Based Window
 
 The window closes after `timerSeconds` seconds from when the `QuoteRequest` is received. If the requester includes `ExpireTime` (tag 126) in the request, that value overrides the global timer, capped at `market.rfq.quote-window.max-timer-seconds`. A `Quote` (35=S) arriving after the window closes is rejected with `QuoteStatusReport` (35=AI, `QuoteStatus=5 (Rejected)`, `QuoteRejectReason=0 (Other)`, `Text="Quote window has closed"`). **Note:** FIX 4.4 tag 300 value `4` = `InsufficientCredit`, not `TooLateToEnter`; the correct value for late submissions is `0 (Other)` with a descriptive `Text` field.
+
+**As implemented (T-0303).** `ExpireTime` (126, in the `NoRelatedSym` group) sets the close for every window type, capped at `market.rfq.quote-window.max-timer-seconds` (default 300) from the request; the acknowledgement and the invitations carry the close. An `ExpireTime` already past is refused with `QuoteRequestReject` 658=4 (Too Late to Enter); one that is not a UTCTimestamp with 658=99. Times are on the venue's clock.
 
 ### Rule W-2 — Minimum-Dealer Threshold
 
@@ -193,6 +201,8 @@ The window remains open until the requester sends `QuoteResponse` (35=AJ) with `
 **PASS takes precedence over W-3 window-close:** A `QuoteResponse` with `QuoteRespType=6 (Pass)` while `OPEN` in W-3 mode does not trigger the window-close transition. PASS is a terminal cancellation signal — it moves the RFQ directly to `CANCELLED` per Rule TE-6. The W-3 window-close logic (→ `QUOTES_PRESENTED`) does not apply when the triggering `QuoteResponse` carries `QuoteRespType=6`.
 
 **Eager EXPIRED takes precedence:** The Eager EXPIRED rule applies in all window strategies, including W-3. If all invited dealers reach a terminal per-dealer state (`PASSED`, `WITHDRAWN`, or `QUOTE_EXPIRED`) before the requester acts, the RFQ immediately transitions to `EXPIRED` regardless of the W-3 window being open. The requester cannot act on an RFQ where no dealers remain active.
+
+**As implemented (T-0303).** The window is open until the requester accepts or passes, capped at `max-timer-seconds` as the safety bound. Under `LIVE` presentation (the default) the requester sees each quote as it arrives and may accept one at once, which ends the RFQ; under `SEALED` it sees none before the safety bound. Set per instrument or group as the window type `REQUESTER_CLOSE` (Feature 033). Under AUTO_BEST, where the requester may not accept, the window closes at the safety bound unless every dealer is done sooner.
 
 ### Rule W-4 — First-Response (Single-Dealer Only)
 
@@ -226,6 +236,8 @@ Dealer authorization (Rule RF-4) is re-validated at quote submission time. If a 
 
 A dealer may have only one active quote per RFQ at a time. A second `Quote` from the same dealer replaces the first if `market.rfq.allow-dealer-quote-update=true`; otherwise rejected with `QuoteStatusReport` (35=AI, `QuoteStatus=5 Rejected`). A dealer who has `PASSED` cannot resubmit a quote for the same RFQ. A dealer whose quote is not in COUNTERED state (i.e., is in ACTIVE_TRADEABLE or ACTIVE_INDICATIVE) may continue to update their quote during NEGOTIATING. Quote updates from non-COUNTERED dealers are processed normally; the NEGOTIATING state imposes no restriction on active-quote dealers.
 
+**As implemented (T-0303).** `market.rfq.allow-dealer-quote-update` (default `true`, was hard-wired off) lets a dealer's new Quote, with a new QuoteID, replace its live one. The requester is told the old quote was removed (`QuoteStatus=6`, `Text="Quote revised by the dealer"`) and shown the new one when it sees quotes.
+
 ### Rule Q-S-3 — Quote Withdrawal
 
 A dealer withdraws a quote by sending `QuoteCancel` (35=Z). The quote moves to `WITHDRAWN`; the dealer receives `QuoteStatusReport` (35=AI) confirming the withdrawal. If no `ACTIVE_TRADEABLE` quotes remain, the RFQ moves to `EXPIRED`.
@@ -240,6 +252,8 @@ A dealer explicitly declines to quote by sending a `Quote` (35=S) with `QuoteSta
 - Receives `QuoteStatusReport` (35=AI, `QuoteStatus=11 Pass`) confirming the pass
 - Cannot resubmit a quote for this RFQ
 - Is excluded from quote presentation and post-execution notifications
+
+**As implemented (T-0303, ADR 047).** A dealer passes with `QuoteRequestReject` (35=AG), the venue's `QuoteReqID` and `QuoteRequestRejectReason=10` (Pass); another reason is refused (`BusinessMessageReject` 380=0). No message acknowledges a pass. A live quote of the dealer's is withdrawn, the requester told (`QuoteStatus=6`, `Text="The dealer passed"`) when it was shown it; a later quote is refused (`QuoteStatus=5`).
 
 ### Rule Q-S-5 — Two-Sided Quotes
 
@@ -271,6 +285,8 @@ A dealer whose quote has reached `QUOTE_EXPIRED` state (individual quote expiry,
 
 - **Expiring quote is not the COUNTERED dealer's quote:** The quote moves to `QUOTE_EXPIRED`; the dealer receives `QuoteStatusReport` (35=AI) with `QuoteStatus=7 (Expired)`. The RFQ remains in `NEGOTIATING` — the countered dealer's quote is unaffected. If, after this expiry, ≥1 `ACTIVE_TRADEABLE` quote remains (excluding the COUNTERED quote), no further state change occurs. If zero `ACTIVE_TRADEABLE` quotes remain (excluding the COUNTERED quote), the window timer becomes the next natural backstop.
 - **Expiring quote is the last `ACTIVE_TRADEABLE` and the targeted dealer's quote is in `COUNTERED` state:** Zero `ACTIVE_TRADEABLE` quotes remain after the expiry. The RFQ transitions to `EXPIRED`. The targeted dealer's `COUNTERED` quote receives terminal cleanup per Rule TC (the targeted dealer receives `QuoteStatusReport` with `QuoteStatus=7 (Expired)`). The RFQ does not wait for the negotiation or window timer — zero tradeable quotes means the requester has nothing to act on regardless of the counter outcome.
+
+**As implemented (T-0303).** `ValidUntilTime` (62) is read. One already past is refused (`"ValidUntilTime (62) has passed"`), and so is one later than the RFQ's close while quoting is open (`"ValidUntilTime (62) is after the RFQ's ExpireTime"`). When it passes, the dealer is told `QuoteStatus=7`, and so is the requester if it was shown the quote. An acceptance at or after it is refused even if the timer has not fired yet. The presented quote carries it.
 
 ### Rule QT-1 — QuoteType Specification Policy
 
@@ -352,6 +368,8 @@ If `market.rfq.execution-mode=EXPLICIT` (default), the requester sends `QuoteRes
 If `market.rfq.execution-mode=AUTO_BEST`, when the window closes the system automatically executes against the top-ranked `ACTIVE_TRADEABLE` quote. The requester and winning dealer each receive an `ExecutionReport`. Non-selected dealers are notified per TE-5.
 
 **`QUOTES_PRESENTED` not reached in AUTO_BEST mode:** In `AUTO_BEST` mode the RFQ transitions from `OPEN` directly to `EXECUTED` when the window closes with at least one `ACTIVE_TRADEABLE` quote. The `QUOTES_PRESENTED` state is bypassed entirely — there is no manual selection step. `QUOTES_PRESENTED` is only entered in `EXPLICIT` mode. Accordingly, the selection timer (`TE-8`), `HIT_LIFT`, `COUNTER`, `COVER`, and `PASS` from the requester are not applicable in `AUTO_BEST` mode. **If the window closes (or the Eager EXPIRED condition fires) with zero `ACTIVE_TRADEABLE` quotes, the RFQ transitions to `EXPIRED` regardless of execution mode** — `AUTO_BEST` bypasses `QUOTES_PRESENTED` but does not bypass the zero-tradeable-quotes `EXPIRED` path. For example, in W-4 mode, if the sole dealer sends a `PASS`, the Eager EXPIRED rule fires and the RFQ moves `OPEN → EXPIRED` without visiting either `QUOTES_PRESENTED` or `EXECUTED`.
+
+**As implemented (T-0303).** AUTO_BEST executes against the best tradeable quote whenever quoting closes, under every window type. Both sides get their ExecutionReports and the other dealers their notices, as for an explicit acceptance. The requester's fill carries its QuoteReqID as ClOrdID, since it sent no QuoteResponse. The requester is shown no quote, and its own acceptance is refused.
 
 ### Rule TE-3 — Quote No Longer Valid at Acceptance
 
@@ -435,6 +453,8 @@ When `market.rfq.selection-timeout-seconds=0` (default), no selection timer is a
 - **On exit to any terminal state (`EXECUTED`, `EXPIRED`, `CANCELLED`):** the selection timer handle (if armed) is cancelled as part of Rule TC cleanup before the RFQ session object is recycled.
 
 **As implemented (T-0302).** The requester is told `QuoteStatus=7` (Expired) and every invited dealer `QuoteResponse`, `QuoteRespType=3` (Expired). The same holds when quoting closes with no quote, when the negotiation timeout passes, and when the last quote expires.
+
+**As implemented (T-0303).** The selection timeout is armed when quoting closes; `market.rfq.selection-timeout-seconds` 0, the default, arms none (it used to be read as 10 s, and the timer was never armed). A refused acceptance is an ExecutionReport (`ExecType=8`, `OrdType=D`, `OrdRejReason=0`) with the QuoteRespID as ClOrdID, as api-contracts "Refusals" gives it.
 
 ### Rule TE-9 — Unsupported QuoteRespType Values
 
@@ -526,6 +546,8 @@ On any EXECUTED (from `NEGOTIATING`), EXPIRED, or CANCELLED transition — regar
 
 **Why COUNTERED requires explicit treatment:** The COUNTERED cleanup is the gap this rule closes. Rules NEG-6 (negotiation timer path) and NEG-8 (CANCELLED path) name specific per-dealer notifications, but the absolute window-timer EXPIRED path and the EXECUTED-via-other-dealer path do not explicitly name COUNTERED as a state requiring cleanup. Rule TC is the uniform backstop: any EXECUTED (from NEGOTIATING), EXPIRED, or CANCELLED transition, by any path, triggers the same cleanup sequence.
 
+**As implemented (T-0303).** Every end of an RFQ is told to the requester and to every invited dealer that has not already had its answer (it passed, withdrew, or let its quote expire): its QuoteResponse names its live quote when it has one.
+
 ### Rule DC-1 — Requester Disconnect
 
 If the requester's FIX session disconnects while an RFQ is in any non-terminal state (`OPEN`, `QUOTES_PRESENTED`, `NEGOTIATING`), the RFQ moves immediately to `CANCELLED`. All dealers with active quotes receive `QuoteStatusReport` (35=AI) with `QuoteStatus=7 (Expired)`. This triggers Rule TC cleanup.
@@ -562,6 +584,13 @@ If the requester sends `HIT_LIFT` against a disconnected dealer's quote, the tra
 When `rfq-cancel-on-disconnect=true`, the session layer registers a `PendingWithdrawAll` entry on disconnect, analogous to the order-entry `PendingCancelAll` registry. A reconnecting dealer's Logon is rejected until all `WithdrawAllQuotes` events have been processed, preventing the new session from submitting quotes for RFQs that are still resolving withdrawals from the previous session.
 
 When `rfq-cancel-on-disconnect=false`, no Logon gating is applied. The dealer reconnects immediately and may submit new quotes. Existing quotes from the previous session remain active under their original `QuoteID`s.
+
+**As implemented (T-0303).**
+- **DC-1:** the requester's disconnect ends its open RFQs (`QuoteStatus=6` and `QuoteResponse` 6, `Text="Requester disconnected"`), and their engine slots are freed.
+- **DC-2:** `rfq-cancel-on-disconnect` is a per-session setting (YAML `market.firms[*].sessions[*]`, `market.sessions.list[*]`; JDBC column `rfq_cancel_on_disconnect`, migration V12; `rfqCancelOnDisconnect` on the admin session endpoints), default `true`. A dealer's disconnect withdraws its live quotes; the requester is told (`QuoteStatus=6`, `Text="Quote withdrawn: the dealer disconnected"`) when it was shown them. Not on a displacement (the participant has logged on again). With the setting off, the quotes stay live until their ValidUntilTime or the RFQ's end.
+- **DC-3:** the dealer's logon is refused until the engine reports the withdrawal done, at most 10 s, so that a lost report cannot lock the dealer out. A session the membership removes has its quotes withdrawn too; a re-logon that displaces a session keeps them, since the participant is back.
+- A dealer's RFQ ExecutionReport made while it is away is kept on its session held offline and fetched by its resend request at its next logon, as order reports are (T-0237).
+- A dealer that is not logged on is not invited to RFQs opened meanwhile.
 
 ### Rule MD-1 — Trade Print on Execution
 

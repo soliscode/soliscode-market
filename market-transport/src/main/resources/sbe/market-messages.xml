@@ -162,9 +162,9 @@
   </sbe:message>
 
   <!--
-    RfqCommand (templateId=5, blockLength=72)
+    RfqCommand (templateId=5, blockLength=96; schema version 8, T-0303)
   -->
-  <sbe:message name="RfqCommand" id="5" blockLength="72"
+  <sbe:message name="RfqCommand" id="5" blockLength="96"
                description="Command from session layer to RFQ engine">
     <field name="commandType"  id="1"  type="uint8"  offset="0"/>
     <field name="sessionId"    id="2"  type="uint16" offset="1"/>
@@ -181,10 +181,14 @@
     <field name="bidQuantity"  id="10" type="int64"  offset="48"/>
     <field name="askQuantity"  id="11" type="int64"  offset="56"/>
     <field name="quantity"     id="12" type="int64"  offset="64"/>
+    <field name="expireTimeMs" id="14" type="int64"  offset="72"/>
+    <field name="requestRef"   id="15" type="int64"  offset="80"/>
+    <field name="dealerId"     id="16" type="int32"  offset="88"/>
+    <!-- 4 bytes padding at offset 92-95 -->
   </sbe:message>
 
   <!--
-    RfqEvent (templateId=6, blockLength=88; schema version 8, T-0302)
+    RfqEvent (templateId=6, blockLength=88; schema version 8, T-0302, T-0303)
   -->
   <sbe:message name="RfqEvent" id="6" blockLength="88"
                description="Event from RFQ engine to session layer">
@@ -203,7 +207,7 @@
     <field name="bidSize"         id="11" type="int64"  offset="56"/>
     <field name="offerSize"       id="12" type="int64"  offset="64"/>
     <field name="expireTimeMs"    id="13" type="int64"  offset="72"/>
-    <!-- 8 bytes reserved at offset 80-87 -->
+    <field name="requestRef"      id="16" type="int64"  offset="80"/>
     <data  name="text"            id="14" type="varStringEncoding"/>
   </sbe:message>
 

@@ -32,6 +32,8 @@ import java.util.Set;
 /// @param updatedAtNanos wall-clock nanos of the most recent mutation
 /// @param rfqRole      what the session may do in RFQ (T-0301, Feature 011 Rule RF-PR);
 ///                     `null` is read as `BOTH`
+/// @param rfqCancelOnDisconnect whether the session's RFQ quotes are withdrawn when it disconnects
+///                     (T-0303, Feature 011 Rule DC-2); `true` by default
 public record Session(
         String targetCompId,
         String senderCompId,
@@ -42,8 +44,29 @@ public record Session(
         boolean removed,
         long createdAtNanos,
         long updatedAtNanos,
-        RfqRole rfqRole
+        RfqRole rfqRole,
+        boolean rfqCancelOnDisconnect
 ) {
+
+    /// The session as before T-0303: its RFQ quotes are withdrawn when it disconnects.
+    ///
+    /// @param targetCompIdArg the client CompID
+    /// @param senderCompIdArg the acceptor CompID
+    /// @param firmIdArg the owning firm
+    /// @param sessionTypeArg the session's classification
+    /// @param allowedInstrumentIdsArg the instruments it may trade; empty = all
+    /// @param cancelOnDisconnectArg whether its orders are cancelled on disconnect
+    /// @param removedArg whether it has been removed
+    /// @param createdAtNanosArg when it was created
+    /// @param updatedAtNanosArg when it was last changed
+    /// @param rfqRoleArg what it may do in RFQ
+    public Session(final String targetCompIdArg, final String senderCompIdArg, final int firmIdArg,
+            final SessionType sessionTypeArg, final Set<Integer> allowedInstrumentIdsArg,
+            final boolean cancelOnDisconnectArg, final boolean removedArg, final long createdAtNanosArg,
+            final long updatedAtNanosArg, final RfqRole rfqRoleArg) {
+        this(targetCompIdArg, senderCompIdArg, firmIdArg, sessionTypeArg, allowedInstrumentIdsArg,
+                cancelOnDisconnectArg, removedArg, createdAtNanosArg, updatedAtNanosArg, rfqRoleArg, true);
+    }
 
     /// The session as before T-0301, with the RFQ role `BOTH`.
     ///
@@ -95,6 +118,6 @@ public record Session(
     public Session withRemoved(final long timestampNanos) {
         return new Session(targetCompId, senderCompId, firmId, sessionType,
                 allowedInstrumentIds, cancelOnDisconnect, true,
-                createdAtNanos, timestampNanos, rfqRole);
+                createdAtNanos, timestampNanos, rfqRole, rfqCancelOnDisconnect);
     }
 }

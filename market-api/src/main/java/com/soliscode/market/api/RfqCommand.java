@@ -5,7 +5,7 @@ package com.soliscode.market.api;
 /// Implementations may be flyweights backed by a buffer or standalone POJOs.
 public interface RfqCommand {
 
-    /// Command type discriminator (1=QuoteRequest, 2=Quote, 3=QuoteCancel, 4=QuoteResponse, 5=TimerExpiry).
+    /// Command type discriminator: an [RfqCommandType] wire value.
     ///
     /// @return the command type wire value
     int commandType();
@@ -69,4 +69,28 @@ public interface RfqCommand {
     ///
     /// @return the quantity, or 0
     long quantity();
+
+    /// T-0303: an expiry, epoch milliseconds on the venue clock: the requester's ExpireTime (126) on
+    /// a QuoteRequest, the dealer's ValidUntilTime (62) on a Quote; 0 when none.
+    ///
+    /// @return the expiry, or 0
+    default long expireTimeMs() {
+        return 0L;
+    }
+
+    /// T-0303: the id the RFQ engine knows the sending session by as a dealer, where it differs
+    /// from [#sessionId] (a QuoteStatusRequest, a session going down or up); 0 when none.
+    ///
+    /// @return the dealer id, or 0
+    default int dealerId() {
+        return 0;
+    }
+
+    /// T-0303: the session layer's reference for a request the engine answers (a
+    /// QuoteStatusRequest); echoed on the events that answer it.
+    ///
+    /// @return the reference, or 0
+    default long requestRef() {
+        return 0L;
+    }
 }

@@ -19,6 +19,7 @@ import com.soliscode.market.api.InstrumentGroup;
 import com.soliscode.market.api.InstrumentGroupService;
 import com.soliscode.market.api.NewGroupRequest;
 import com.soliscode.market.api.Principal;
+import com.soliscode.market.api.QuotePresentation;
 import com.soliscode.market.api.RfqWindowType;
 import com.soliscode.market.api.RiskLimitsConfig;
 import com.soliscode.market.api.TradingMode;
@@ -97,7 +98,7 @@ public class InstrumentGroupConfiguration {
                         toRiskLimits(g.riskLimits()),
                         toTradingModeSet(g.sessionTypeEligibility()),
                         null, null,
-                        g.priceBasis(), g.contractMultiplier());
+                        g.priceBasis(), g.contractMultiplier(), g.rfqQuotePresentation());
                 InstrumentGroup built = InMemoryInstrumentGroupService.buildGroup(req, 0L);
                 svc.applyGroupCreated(built, Principal.SYSTEM, ChangeSource.STARTUP_BASELINE);
             }
@@ -157,7 +158,8 @@ public class InstrumentGroupConfiguration {
                                 o.rfqQuoteWindowType(),
                                 o.rfqMinDealers(),
                                 o.priceBasis(),
-                                o.contractMultiplier());
+                                o.contractMultiplier(),
+                                o.rfqQuotePresentation());
                     })
                     .orElse(null);
         };
@@ -320,6 +322,11 @@ public class InstrumentGroupConfiguration {
                 return rfq.quoteWindow().minDealers();
             }
             return 1;
+        }
+
+        @Override
+        public QuotePresentation rfqQuotePresentation() {
+            return rfq.quotePresentation() != null ? rfq.quotePresentation() : QuotePresentation.LIVE;
         }
     }
 

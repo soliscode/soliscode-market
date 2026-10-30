@@ -103,6 +103,20 @@ final class GtdExpiryTime {
                 .atStartOfDay(venueZone).toInstant().toEpochMilli();
     }
 
+    /// T-0303: a FIX UTCTimestamp (`YYYYMMDD-HH:MM:SS[.sss]`) as epoch milliseconds, or -1 when it
+    /// is not one (ExpireTime 126 on a QuoteRequest, ValidUntilTime 62 on a Quote).
+    ///
+    /// @param text the field's value
+    /// @return epoch milliseconds, or -1
+    static long utcMillis(final CharSequence text) {
+        try {
+            long millis = utcTimestamp(text);
+            return millis == INVALID ? -1L : millis;
+        } catch (RuntimeException e) {
+            return -1L;
+        }
+    }
+
     private static long utcTimestamp(final CharSequence text) {
         // YYYYMMDD-HH:MM:SS or YYYYMMDD-HH:MM:SS.sss
         if (text.length() < 17 || text.charAt(8) != '-' || text.charAt(11) != ':' || text.charAt(14) != ':') {

@@ -1,0 +1,40 @@
+package com.soliscode.market.session;
+
+import java.util.concurrent.locks.LockSupport;
+
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/// T-0303 (Feature 011 Rule DC-3): a dealer waits while its quotes are withdrawn, and never longer
+/// than the gate's limit, so that a lost report cannot lock it out.
+@Tag("unit")
+class RfqLogonGateTest {
+
+    @Test
+    void aDealerWaits_untilTheEngineReportsItsQuotesWithdrawn() {
+        RfqLogonGate gate = new RfqLogonGate();
+        assertThat(gate.isPending(7)).isFalse();
+
+        gate.withdrawing(7);
+        assertThat(gate.isPending(7)).isTrue();
+        assertThat(gate.isPending(8)).as("another dealer").isFalse();
+
+        gate.withdrawn(7);
+        assertThat(gate.isPending(7)).isFalse();
+    }
+
+    @Test
+    void theGateOpensByItself_whenTheReportIsLost() {
+        RfqLogonGate gate = new RfqLogonGate(20_000_000L);
+        gate.withdrawing(7);
+
+        long until = System.nanoTime() + 40_000_000L;
+        while (System.nanoTime() < until) {
+            LockSupport.parkNanos(5_000_000L);
+        }
+
+        assertThat(gate.isPending(7)).isFalse();
+    }
+}

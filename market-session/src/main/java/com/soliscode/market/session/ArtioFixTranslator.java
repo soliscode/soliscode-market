@@ -94,6 +94,8 @@ public final class ArtioFixTranslator implements VenueClockAware {
     private static final int QRR_UNKNOWN_SYMBOL = 1;
     private static final int QRR_EXCHANGE_CLOSED = 2;
     private static final int QRR_EXCEEDS_LIMIT = 3;
+    /// T-0303: QuoteRequestRejectReason 4, Too Late to Enter: an ExpireTime already past.
+    private static final int QRR_TOO_LATE = 4;
     private static final int QRR_NOT_AUTHORIZED = 6;
     private static final int QRR_OTHER = 99;
     private static final int BUSINESS_REJECT_OTHER = 0;
@@ -154,6 +156,8 @@ public final class ArtioFixTranslator implements VenueClockAware {
     /// T-0301: the RFQ ids, the clients' own and the venue's (at most [#RFQ_MAPPINGS] RFQs
     /// remembered, the oldest forgotten first). Shared with the RFQ response poller.
     private RfqIds rfqIds = new RfqIds(RFQ_MAPPINGS);
+    /// T-0303: the dealer's pass and QuoteStatusRequest.
+    private final ArtioRfqInboundTranslator rfqInbound = new ArtioRfqInboundTranslator(this);
 
     // Reusable per-translate-method snapshots + parser. Each method
     // resets its snapshot, runs the parser once, then reads the tags.
@@ -1059,8 +1063,15 @@ public final class ArtioFixTranslator implements VenueClockAware {
         return rfqIds.isUsed(sessionId, clOrdId);
     }
 
+    /// T-0303: why the last [#resolveInstrument] found no instrument.
+    ///
+    /// @return the reject text
+    String lastInstrumentRefusal() {
+        return instrumentRefusal;
+    }
+
     /// T-0301 (Feature 011 Rule RF-PR): the session's RFQ role; `BOTH` when it is not known.
-    private RfqRole rfqRole(final int sessionId) {
+    RfqRole rfqRole(final int sessionId) {
         SessionRegistry.SessionInfo info = sessionRegistry.getBySessionId(sessionId);
         return info != null && info.rfqRole() != null ? info.rfqRole() : RfqRole.BOTH;
     }
@@ -1122,7 +1133,24 @@ public final class ArtioFixTranslator implements VenueClockAware {
             int domainSide = fixSide == FIX_SIDE_BUY ? 0 : fixSide == FIX_SIDE_SELL ? 1 : 2;
             long qty = a.orderQtySet ? a.orderQty : 0L;
 
-            long rfqId = rfqIds.openRfq(sessionId, quoteReqId, instrumentId);
+            // T-0303 (Feature 011 Rule W-1): the requester's ExpireTime, a UTC timestamp in the future.
+            long expireTimeMs = 0L;
+            String expireTime = a.expireTime();
+            if (!expireTime.isEmpty()) {
+                expireTimeMs = GtdExpiryTime.utcMillis(expireTime);
+                if (expireTimeMs < 0) {
+                    rejectCallback.rejectQuoteRequest(quoteReqId, a.symbol(), QRR_OTHER,
+                            "ExpireTime (126) is not a UTCTimestamp: " + expireTime);
+                    return null;
+                }
+                if (expireTimeMs <= venueClock.millis()) {
+                    rejectCallback.rejectQuoteRequest(quoteReqId, a.symbol(), QRR_TOO_LATE,
+                            "ExpireTime (126) has passed");
+                    return null;
+                }
+            }
+
+            long rfqId = rfqIds.openRfq(sessionId, quoteReqId, instrumentId, domainSide, senderCompId);
             if (rfqId < 0) {
                 rejectCallback.rejectQuoteRequest(quoteReqId, a.symbol(), QRR_OTHER,
                         "Duplicate QuoteReqID: " + quoteReqId);
@@ -1135,7 +1163,8 @@ public final class ArtioFixTranslator implements VenueClockAware {
                     .rfqId(rfqId)
                     .instrumentId(instrumentId)
                     .side(domainSide)
-                    .quantity(qty);
+                    .quantity(qty)
+                    .expireTimeMs(expireTimeMs);
             return cmd;
         } catch (Exception e) {
             log.error("Failed to translate QuoteRequest", e);
@@ -1196,6 +1225,18 @@ public final class ArtioFixTranslator implements VenueClockAware {
                         "QuoteID " + dealerQuoteId + " is already used as a ClOrdID");
                 return null;
             }
+            // T-0303 (Feature 011 Rule Q-S-6): the quote's own expiry; the engine checks it against
+            // the clock and the RFQ's ExpireTime.
+            long validUntil = 0L;
+            String validUntilTime = a.validUntilTime();
+            if (!validUntilTime.isEmpty()) {
+                validUntil = GtdExpiryTime.utcMillis(validUntilTime);
+                if (validUntil < 0) {
+                    rejectCallback.rejectQuote(quoteReqId, dealerQuoteId, QUOTE_STATUS_REJECTED,
+                            "ValidUntilTime (62) is not a UTCTimestamp: " + validUntilTime);
+                    return null;
+                }
+            }
             long quoteId = rfqIds.newQuote(sessionId, dealerQuoteId, rfq.rfqId());
             if (quoteId < 0) {
                 rejectCallback.rejectQuote(quoteReqId, dealerQuoteId, QUOTE_STATUS_REJECTED,
@@ -1219,7 +1260,8 @@ public final class ArtioFixTranslator implements VenueClockAware {
                     .bidQuantity(bidSize)
                     .askQuantity(askSize)
                     .quantity(qty > 0 ? qty : Math.max(bidSize, askSize))
-                    .quoteType(quoteType);
+                    .quoteType(quoteType)
+                    .expireTimeMs(validUntil);
             return cmd;
         } catch (Exception e) {
             log.error("Failed to translate Quote", e);
@@ -1381,10 +1423,9 @@ public final class ArtioFixTranslator implements VenueClockAware {
                 case QUOTE_RESP_COUNTER -> 1;
                 default -> QUOTE_RESP_PASS;
             };
-            if (quoteRespType == QUOTE_RESP_HIT_LIFT && !quoteRespId.isEmpty()) {
-                // T-0302: the requester's fill echoes the QuoteRespID of its hit.
-                rfqIds.recordHit(rfq.rfqId(), quoteRespId);
-            }
+            // T-0303: the fill or the refusal that answers a hit echoes its own QuoteRespID.
+            long responseRef = quoteRespType == QUOTE_RESP_HIT_LIFT && !quoteRespId.isEmpty()
+                    ? rfqIds.registerResponse(quoteRespId) : 0L;
 
             long bidPx = a.bidPxSet ? a.bidPx : 0L;
             long askPx = a.offerPxSet ? a.offerPx : 0L;
@@ -1394,17 +1435,49 @@ public final class ArtioFixTranslator implements VenueClockAware {
             cmd.commandType(4)
                     .sessionId(sessionId)
                     .rfqId(rfq.rfqId())
+                    .instrumentId(rfq.instrumentId())
                     .quoteId(quoteId)
                     .side(engineSide)
                     .bidPrice(bidPx)
                     .askPrice(askPx)
-                    .quantity(qty);
+                    .quantity(qty)
+                    .requestRef(responseRef);
             return cmd;
         } catch (Exception e) {
             log.error("Failed to translate QuoteResponse", e);
             rejectCallback.rejectOrder(0, "Internal error");
             return null;
         }
+    }
+
+    /// T-0303: translates a dealer's `QuoteRequestReject (35=AG)`, a pass ([ArtioRfqInboundTranslator]).
+    ///
+    /// @param buffer body buffer
+    /// @param offset start offset
+    /// @param length body length
+    /// @param sessionId session identifier
+    /// @param dealerId the id the RFQ engine knows the dealer by
+    /// @param rejectCallback rejection callback
+    /// @return a populated command, or `null` if refused
+    public @Nullable RfqCommand translateQuoteRequestReject(
+            final DirectBuffer buffer, final int offset, final int length,
+            final int sessionId, final int dealerId, final RejectionCallback rejectCallback) {
+        return rfqInbound.translateQuoteRequestReject(buffer, offset, length, sessionId, dealerId, rejectCallback);
+    }
+
+    /// T-0303: translates a `QuoteStatusRequest (35=a)` ([ArtioRfqInboundTranslator]).
+    ///
+    /// @param buffer body buffer
+    /// @param offset start offset
+    /// @param length body length
+    /// @param sessionId session identifier
+    /// @param dealerId the id the RFQ engine knows the session by as a dealer
+    /// @param rejectCallback rejection callback
+    /// @return a populated command, or `null` if answered here
+    public @Nullable RfqCommand translateQuoteStatusRequest(
+            final DirectBuffer buffer, final int offset, final int length,
+            final int sessionId, final int dealerId, final RejectionCallback rejectCallback) {
+        return rfqInbound.translateQuoteStatusRequest(buffer, offset, length, sessionId, dealerId, rejectCallback);
     }
 
     /// T-0302: the QuoteRequestRejectReason (658) for a pre-trade refusal of a QuoteRequest.
@@ -1859,6 +1932,16 @@ public final class ArtioFixTranslator implements VenueClockAware {
         /// @param refId the id in the refused message (its QuoteReqID, QuoteID or QuoteRespID)
         /// @param reason rejection reason text
         default void rejectBusiness(final int businessRejectReason, final String refId, final String reason) {
+            rejectOrder(0, reason);
+        }
+
+        /// T-0303 — Answers a `QuoteStatusRequest (35=a)` the session layer can answer alone: a
+        /// `QuoteStatusReport (35=AI)` echoing its QuoteStatusReqID, QuoteStatus 9 (Quote Not Found),
+        /// with the reason in Text. The default calls [#rejectOrder].
+        ///
+        /// @param quoteStatusReqId the request's QuoteStatusReqID (649)
+        /// @param reason the reason in words
+        default void rejectQuoteStatusRequest(final String quoteStatusReqId, final String reason) {
             rejectOrder(0, reason);
         }
 

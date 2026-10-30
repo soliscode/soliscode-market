@@ -1,13 +1,22 @@
 package com.soliscode.market.rfq;
 
+import java.util.function.IntPredicate;
+
 import org.jspecify.annotations.Nullable;
 
+import com.soliscode.market.api.Quote;
 import com.soliscode.market.api.RfqCommand;
 import com.soliscode.market.api.RfqSessionState;
 
 /// Per-RFQ state machine managing the lifecycle of a single RFQ session.
 ///
 /// States: OPEN -> QUOTES_PRESENTED -> NEGOTIATING -> EXECUTED | EXPIRED | CANCELLED
+///
+/// T-0303 (Feature 011 RQ-3): the requester is shown each quote as it arrives (`LIVE`) or all of
+/// them when quoting closes (`SEALED`), and under `LIVE` may accept one while quoting is still
+/// open. Each invited dealer is "done" once it has passed, withdrawn or let its quote expire with
+/// none live; when every dealer is done the RFQ ends at once (eager expiry), and the end of an RFQ
+/// is told to the requester and to every dealer not done.
 ///
 /// This class is pooled. After reaching a terminal state, `reset()` clears
 /// all fields and the instance is returned to `RfqProcessorPool`.
@@ -28,10 +37,23 @@ public class RfqProcessor {
     @SuppressWarnings({ "UnusedVariable", "unused" }) // reserved for negotiation target tracking
     private long counterTargetQuoteId;        // 0 when not NEGOTIATING
 
+    /// T-0303: quotes are shown to the requester when quoting closes (`SEALED`), not as they
+    /// arrive (`LIVE`). Unconfigured processors present sealed, as before T-0303.
+    private boolean sealed = true;
+    /// T-0303: the venue executes against the best quote when quoting closes (AUTO_BEST); the
+    /// requester is shown no quote and may not accept one.
+    private boolean autoBest;
+    /// T-0303: whether the selection timeout has been armed for this RFQ.
+    private boolean selectionArmed;
+
     private final QuoteCollector quoteCollector;
     private final QuoteTypeEnforcer quoteTypeEnforcer;
     /// T-0301: the dealers invited to this RFQ; only they may quote on it.
     private final int[] invitedDealers;
+    /// T-0303: per invited dealer, whether it has passed, withdrawn or let its quote expire.
+    private final boolean[] dealerDone;
+    /// T-0303: per invited dealer, whether it has passed (a pass is final).
+    private final boolean[] dealerPassed;
     private int invitedCount;
 
     /// Creates a processor with the given dealer capacity and quote type enforcer.
@@ -42,16 +64,44 @@ public class RfqProcessor {
         this.quoteCollector = new QuoteCollector(maxDealers);
         this.quoteTypeEnforcer = quoteTypeEnforcerArg;
         this.invitedDealers = new int[maxDealers];
+        this.dealerDone = new boolean[maxDealers];
+        this.dealerPassed = new boolean[maxDealers];
         this.state = null; // uninitialized until open()
     }
 
-    /// Opens a new RFQ session from a QuoteRequest command.
+    /// T-0303: how this RFQ runs; set by the engine before [#open].
+    ///
+    /// @param sealedArg whether quotes are shown when quoting closes (`SEALED`) rather than as they
+    ///     arrive (`LIVE`)
+    /// @param autoBestArg whether the venue executes against the best quote (AUTO_BEST)
+    public void configure(final boolean sealedArg, final boolean autoBestArg) {
+        this.sealed = sealedArg;
+        this.autoBest = autoBestArg;
+    }
+
+    /// Opens a new RFQ session from a QuoteRequest command, inviting every eligible dealer.
     ///
     /// @param command the QuoteRequest command
     /// @param dealerRouter resolves eligible dealers
     /// @param windowManager manages the quote collection window
     /// @param publisher outbound event publisher
     public void open(final RfqCommand command, final DealerRouter dealerRouter,
+                     final QuoteWindowManager windowManager, final RfqEventPublisher publisher) {
+        open(command, dealerRouter, dealer -> true, windowManager, publisher);
+    }
+
+    /// Opens a new RFQ session from a QuoteRequest command.
+    ///
+    /// T-0303: only the eligible dealers that are logged on are invited (api-contracts "RFQ over
+    /// FIX 4.4", 10). The window closes at the request's ExpireTime when it gives one, capped by
+    /// the window manager.
+    ///
+    /// @param command the QuoteRequest command
+    /// @param dealerRouter resolves eligible dealers
+    /// @param online whether a dealer is logged on
+    /// @param windowManager manages the quote collection window
+    /// @param publisher outbound event publisher
+    public void open(final RfqCommand command, final DealerRouter dealerRouter, final IntPredicate online,
                      final QuoteWindowManager windowManager, final RfqEventPublisher publisher) {
         this.rfqId = command.rfqId();
         this.requesterSessionId = command.sessionId();
@@ -61,7 +111,10 @@ public class RfqProcessor {
         int[] dealers = dealerRouter.resolveEligibleDealers(instrumentId);
         invitedCount = 0;
         for (int dealerSessionId : dealers) {
-            if (dealerSessionId != requesterSessionId && invitedCount < invitedDealers.length) {
+            if (dealerSessionId != requesterSessionId && invitedCount < invitedDealers.length
+                    && online.test(dealerSessionId)) {
+                dealerDone[invitedCount] = false;
+                dealerPassed[invitedCount] = false;
                 invitedDealers[invitedCount++] = dealerSessionId;
             }
         }
@@ -73,7 +126,7 @@ public class RfqProcessor {
             return;
         }
         this.state = RfqSessionState.OPEN;
-        this.windowCloseTimeEpochMs = windowManager.openWindow(rfqId, instrumentId, 0);
+        this.windowCloseTimeEpochMs = windowManager.openWindow(rfqId, instrumentId, command.expireTimeMs());
         publisher.publishRequestAccepted(requesterSessionId, rfqId, instrumentId, windowCloseTimeEpochMs);
         for (int i = 0; i < invitedCount; i++) {
             publisher.publishInvitation(invitedDealers[i], rfqId, instrumentId, side, requestedQuantity,
@@ -86,12 +139,7 @@ public class RfqProcessor {
     /// @param dealerSessionId the id the engine knows the dealer by
     /// @return `true` if invited
     public boolean isInvited(final int dealerSessionId) {
-        for (int i = 0; i < invitedCount; i++) {
-            if (invitedDealers[i] == dealerSessionId) {
-                return true;
-            }
-        }
-        return false;
+        return indexOf(dealerSessionId) >= 0;
     }
 
     /// T-0301: whether the session opened this RFQ.
@@ -116,6 +164,32 @@ public class RfqProcessor {
         return instrumentId;
     }
 
+    /// T-0303: when quoting closes (epoch ms, venue clock).
+    ///
+    /// @return the window's close
+    public long windowCloseTimeEpochMs() {
+        return windowCloseTimeEpochMs;
+    }
+
+    /// T-0303: whether the requester sees the quotes now: under `LIVE` as they arrive, under
+    /// `SEALED` once quoting has closed; never under AUTO_BEST.
+    ///
+    /// @return `true` when the requester has been, or is being, shown the live quotes
+    public boolean quotesVisibleToRequester() {
+        return !autoBest && (!sealed || state != RfqSessionState.OPEN);
+    }
+
+    /// T-0303: whether the selection timeout has been armed; marks it armed.
+    ///
+    /// @return `true` the first time it is called while the RFQ awaits the requester's choice
+    public boolean armSelectionOnce() {
+        if (selectionArmed || state != RfqSessionState.QUOTES_PRESENTED) {
+            return false;
+        }
+        selectionArmed = true;
+        return true;
+    }
+
     /// Processes an incoming Quote from a dealer.
     ///
     /// @param command the Quote command
@@ -123,66 +197,86 @@ public class RfqProcessor {
     /// @param publisher outbound event publisher
     /// @param allowDealerQuoteUpdate whether quote replacement is allowed
     /// @param quantityMatchingPolicy 0=EXACT, 1=DEALER_QUANTITY, 2=MINIMUM
-    public void onQuote(final RfqCommand command, final QuoteWindowManager windowManager,
-                        final RfqEventPublisher publisher,
-                        final boolean allowDealerQuoteUpdate, final int quantityMatchingPolicy) {
-        if (!isInvited(command.sessionId())) {
-            publisher.publishQuoteStatusUpdate(command.sessionId(), rfqId,
+    /// @return `true` if the quote was accepted
+    public boolean onQuote(final RfqCommand command, final QuoteWindowManager windowManager,
+                           final RfqEventPublisher publisher,
+                           final boolean allowDealerQuoteUpdate, final int quantityMatchingPolicy) {
+        int dealer = command.sessionId();
+        int slot = indexOf(dealer);
+        if (slot < 0) {
+            publisher.publishQuoteStatusUpdate(dealer, rfqId,
                 command.quoteId(), 5 /* Rejected */, "Not invited to quote on this RFQ");
-            return;
+            return false;
         }
         if (state != RfqSessionState.OPEN && state != RfqSessionState.NEGOTIATING) {
-            publisher.publishQuoteReject(command.sessionId(), rfqId,
-                "RFQ not accepting quotes");
-            return;
+            publisher.publishQuoteStatusUpdate(dealer, rfqId, command.quoteId(), 5 /* Rejected */,
+                "Quote window has closed");
+            return false;
         }
 
         int quoteType = quoteTypeEnforcer.enforceQuoteType(command);
         if (quoteType < 0) {
-            publisher.publishQuoteStatusUpdate(command.sessionId(), rfqId,
+            publisher.publishQuoteStatusUpdate(dealer, rfqId,
                 command.quoteId(), 5 /* Rejected */, "QuoteType required");
-            return;
+            return false;
         }
 
         if (!validateQuantityPolicy(command, quantityMatchingPolicy)) {
-            publisher.publishQuoteStatusUpdate(command.sessionId(), rfqId,
+            publisher.publishQuoteStatusUpdate(dealer, rfqId,
                 command.quoteId(), 5 /* Rejected */,
                 "Quoted quantity must match requested quantity");
-            return;
+            return false;
         }
         // T-0302: the side the requester can trade on must be quoted, at a price above 0.
         String sideProblem = sideProblem(command.bidPrice(), command.askPrice());
         if (sideProblem != null) {
-            publisher.publishQuoteStatusUpdate(command.sessionId(), rfqId,
+            publisher.publishQuoteStatusUpdate(dealer, rfqId,
                 command.quoteId(), 5 /* Rejected */, sideProblem);
-            return;
+            return false;
         }
 
+        QuoteEntry previous = quoteCollector.liveQuoteOf(dealer);
+        long previousId = previous != null ? previous.quoteId() : 0L;
         boolean accepted = quoteCollector.addOrReplace(
-            command.sessionId(), command.quoteId(), command.bidPrice(),
+            dealer, command.quoteId(), command.bidPrice(),
             command.askPrice(), command.quantity(), quoteType,
-            0 /* validUntilTime from command -- 0 means no expiry */, allowDealerQuoteUpdate);
+            command.expireTimeMs(), allowDealerQuoteUpdate);
 
-        if (accepted) {
-            publisher.publishQuoteStatusUpdate(command.sessionId(), rfqId,
-                command.quoteId(), 0 /* Accepted */, null);
-
-            boolean shouldClose = windowManager.onQuoteReceived(rfqId,
-                quoteCollector.tradeableQuoteCount());
-            if (shouldClose) {
-                closeWindow(publisher);
-            }
-        } else {
-            publisher.publishQuoteStatusUpdate(command.sessionId(), rfqId,
+        if (!accepted) {
+            publisher.publishQuoteStatusUpdate(dealer, rfqId,
                 command.quoteId(), 5 /* Rejected */,
                 quoteCollector.lastRejectReason());
+            return false;
         }
+        dealerDone[slot] = false;
+        publisher.publishQuoteStatusUpdate(dealer, rfqId,
+            command.quoteId(), 0 /* Accepted */, null);
+
+        // T-0303: under LIVE, and once quoting has closed, the requester sees each quote as it
+        // arrives; a revision replaces the quote it was shown.
+        if (quotesVisibleToRequester()) {
+            if (previousId != 0L && previousId != command.quoteId()) {
+                publisher.publishQuoteStatusUpdate(requesterSessionId, rfqId, previousId,
+                    RfqEventPublisher.QS_REMOVED_FROM_MARKET, "Quote revised by the dealer");
+            }
+            QuoteEntry shown = quoteCollector.getByQuoteId(command.quoteId());
+            if (shown != null) {
+                present(shown, publisher);
+            }
+        }
+
+        if (state == RfqSessionState.OPEN
+                && windowManager.onQuoteReceived(rfqId, quoteCollector.tradeableQuoteCount())) {
+            closeWindow(publisher);
+        }
+        return true;
     }
 
     /// Closes the quote window. Transitions to QUOTES_PRESENTED or EXPIRED.
     ///
     /// T-0302 (Rule QP-2): on QUOTES_PRESENTED the requester is shown every live quote, each as a
-    /// Quote (35=S) under the venue's QuoteID.
+    /// Quote (35=S) under the venue's QuoteID. T-0303: only under `SEALED`; under `LIVE` it has
+    /// seen them already, and under AUTO_BEST it sees none.
     void closeWindow(final RfqEventPublisher publisher) {
         if (quoteCollector.tradeableQuoteCount() == 0) {
             this.state = RfqSessionState.EXPIRED;
@@ -191,10 +285,12 @@ public class RfqProcessor {
             noticeToEveryDealer(publisher, RfqEventPublisher.RESP_EXPIRED, "No tradeable quotes received");
             return;
         }
+        boolean shownAlready = quotesVisibleToRequester();
         this.state = RfqSessionState.QUOTES_PRESENTED;
-        for (var quote : quoteCollector.collectAllActiveQuotes()) {
-            publisher.publishQuotePresented(requesterSessionId, rfqId, quote.quoteId(), instrumentId,
-                quote.bidPrice(), quote.askPrice(), quote.quantity(), quote.quoteType(), quote.validUntilEpochMs());
+        if (!shownAlready && !autoBest) {
+            for (Quote quote : quoteCollector.collectAllActiveQuotes()) {
+                present((QuoteEntry) quote, publisher);
+            }
         }
     }
 
@@ -206,48 +302,63 @@ public class RfqProcessor {
     /// @param doneAwayNotification whether to notify losing dealers
     public void onHitLift(final long quoteId, final RfqEventPublisher publisher,
                           final RfqTradeReporter reporter, final boolean doneAwayNotification) {
+        onHitLift(quoteId, publisher, reporter, doneAwayNotification, 0L, 0L);
+    }
+
+    /// Handles HIT_LIFT from the requester (QuoteResponse with EXEC type).
+    ///
+    /// T-0303: under `LIVE` a quote may be accepted while quoting is open; under `SEALED` only once
+    /// it has closed; under AUTO_BEST never. A quote past its ValidUntilTime cannot be accepted.
+    ///
+    /// @param quoteId the quote to execute against
+    /// @param publisher outbound event publisher
+    /// @param reporter trade fill reporter
+    /// @param doneAwayNotification whether to notify losing dealers
+    /// @param nowMs the venue's time (epoch ms), or 0 not to check the quote's validity
+    /// @param responseRef the session layer's reference of the acceptance, echoed on its answer
+    public void onHitLift(final long quoteId, final RfqEventPublisher publisher,
+                          final RfqTradeReporter reporter, final boolean doneAwayNotification,
+                          final long nowMs, final long responseRef) {
+        if (autoBest) {
+            refuseAcceptance(quoteId, responseRef, "The venue executes against the best quote (AUTO_BEST)", publisher);
+            return;
+        }
+        boolean liveAcceptance = state == RfqSessionState.OPEN && !sealed;
         if (state != RfqSessionState.QUOTES_PRESENTED
-                && state != RfqSessionState.NEGOTIATING) {
-            publisher.publishQuoteReject(requesterSessionId, rfqId,
-                "RFQ not in executable state");
+                && state != RfqSessionState.NEGOTIATING && !liveAcceptance) {
+            refuseAcceptance(quoteId, responseRef,
+                state == RfqSessionState.OPEN ? "Quotes are shown when quoting closes" : "RFQ not in executable state",
+                publisher);
             return;
         }
 
         QuoteEntry quote = quoteCollector.getByQuoteId(quoteId);
         if (quote == null || !quote.isTradeable()) {
-            publisher.publishQuoteStatusUpdate(requesterSessionId, rfqId,
-                quoteId, 5, "Quote no longer active");
+            refuseAcceptance(quoteId, responseRef, "Quote no longer active", publisher);
+            return;
+        }
+        if (nowMs > 0 && quote.validUntilTime() > 0 && nowMs >= quote.validUntilTime()) {
+            refuseAcceptance(quoteId, responseRef, "Quote no longer active: its ValidUntilTime has passed",
+                publisher);
+            onQuoteExpired(quoteId, publisher);
             return;
         }
 
         if (state == RfqSessionState.NEGOTIATING
                 && quote.dealerSessionId() == counterTargetDealerSessionId) {
-            publisher.publishQuoteReject(requesterSessionId, rfqId,
-                "Cannot hit/lift counter-targeted dealer; await counter response");
+            refuseAcceptance(quoteId, responseRef,
+                "Cannot hit/lift counter-targeted dealer; await counter response", publisher);
             return;
         }
 
         long execPrice = resolveExecPrice(quote);
-        long execQty = resolveExecQuantity(quote);
         // T-0302: nothing executes at price 0, nor on a side the quote does not offer.
         if (execPrice <= 0) {
-            publisher.publishQuoteStatusUpdate(requesterSessionId, rfqId, quoteId, 5,
-                "The quote has no price on the side the requester trades");
+            refuseAcceptance(quoteId, responseRef, "The quote has no price on the side the requester trades",
+                publisher);
             return;
         }
-
-        this.state = RfqSessionState.EXECUTED;
-
-        publisher.publishTradeExecuted(requesterSessionId, rfqId, quote.quoteId(), instrumentId,
-            side, execPrice, execQty);
-        // T-0301: each fill goes to its owner's session whatever the anonymization strategy;
-        // anonymization only decides which identities the other side is shown.
-        publisher.publishTradeExecuted(quote.dealerSessionId(), rfqId, quote.quoteId(), instrumentId,
-            oppositeSide(side), execPrice, execQty);
-
-        reporter.reportTrade(instrumentId, execPrice, execQty);
-
-        notifyNonWinners(quote.dealerSessionId(), publisher, doneAwayNotification);
+        execute(quote, execPrice, publisher, reporter, doneAwayNotification, responseRef);
     }
 
     /// Handles COUNTER from the requester (single-round negotiation).
@@ -257,7 +368,7 @@ public class RfqProcessor {
     /// @param allowNegotiation whether negotiation is enabled
     public void onCounter(final RfqCommand command, final RfqEventPublisher publisher,
                           final boolean allowNegotiation) {
-        if (!allowNegotiation) {
+        if (!allowNegotiation || autoBest) {
             publisher.publishQuoteReject(requesterSessionId, rfqId,
                 "Negotiation not enabled");
             return;
@@ -312,6 +423,22 @@ public class RfqProcessor {
         noticeToEveryDealer(publisher, RfqEventPublisher.RESP_PASS, "The requester passed");
     }
 
+    /// T-0303 (api-contracts "RFQ over FIX 4.4", 7 and 10): the venue ends the RFQ, because the
+    /// requester disconnected or the instrument left continuous trading. The requester is told
+    /// (QuoteStatus 6, Removed from Market) and every dealer not done (QuoteResponse 6), with the
+    /// reason.
+    ///
+    /// @param reason the reason, in Text
+    /// @param publisher outbound event publisher
+    public void endByVenue(final String reason, final RfqEventPublisher publisher) {
+        if (isTerminal()) {
+            return;
+        }
+        this.state = RfqSessionState.CANCELLED;
+        publisher.publishRfqEnded(requesterSessionId, rfqId, RfqEventPublisher.QS_REMOVED_FROM_MARKET, reason);
+        noticeToEveryDealer(publisher, RfqEventPublisher.RESP_PASS, reason);
+    }
+
     /// Timer-driven window close (idempotent: no-op if not OPEN).
     ///
     /// @param publisher outbound event publisher
@@ -322,28 +449,33 @@ public class RfqProcessor {
         closeWindow(publisher);
     }
 
-    /// Timer-driven individual quote expiry.
+    /// Timer-driven individual quote expiry (its ValidUntilTime passed).
+    ///
+    /// T-0303: the dealer is told (QuoteStatus 7), and the requester when it was shown the quote.
+    /// While quoting is open the dealer may quote again; the RFQ ends at once when no dealer is
+    /// left. Once quoting has closed, the RFQ ends when no tradeable quote is left.
     ///
     /// @param quoteId the expired quote identifier
     /// @param publisher outbound event publisher
     public void onQuoteExpired(final long quoteId, final RfqEventPublisher publisher) {
         QuoteEntry quote = quoteCollector.getByQuoteId(quoteId);
-        if (quote == null || !quote.isActive()) {
+        if (quote == null || !quote.isActive() || isTerminal()) {
             return;
         }
+        boolean visible = quotesVisibleToRequester();
+        int dealer = quote.dealerSessionId();
         quoteCollector.expireQuote(quoteId);
-        publisher.publishQuoteExpired(quote.dealerSessionId(), rfqId, quoteId);
-        if (state == RfqSessionState.QUOTES_PRESENTED || state == RfqSessionState.NEGOTIATING) {
+        markDone(dealer);
+        publisher.publishQuoteExpired(dealer, rfqId, quoteId);
+        if (visible) {
             publisher.publishQuoteExpired(requesterSessionId, rfqId, quoteId);
         }
-
-        if (state == RfqSessionState.QUOTES_PRESENTED
-                && quoteCollector.tradeableQuoteCount() == 0) {
-            this.state = RfqSessionState.EXPIRED;
-            publisher.publishRfqEnded(requesterSessionId, rfqId, RfqEventPublisher.QS_EXPIRED,
-                "All quotes expired");
-            noticeToEveryDealer(publisher, RfqEventPublisher.RESP_EXPIRED, "All quotes expired");
+        if (state == RfqSessionState.NEGOTIATING && dealer == counterTargetDealerSessionId) {
+            counterTargetDealerSessionId = 0;
+            counterTargetQuoteId = 0;
+            this.state = RfqSessionState.QUOTES_PRESENTED;
         }
+        afterQuoteGone(publisher, "All quotes expired");
     }
 
     /// Selection timeout fired while in QUOTES_PRESENTED (idempotent).
@@ -374,8 +506,8 @@ public class RfqProcessor {
 
     /// T-0301: a dealer's QuoteCancel. Withdraws the dealer's quote named (`quoteId`), or its live
     /// quote on this RFQ (`quoteId` 0). The dealer is told (QuoteStatus 1, Canceled for Symbol, or
-    /// 4, Canceled All; 9, Quote Not Found, when it has no such quote), and the requester is told
-    /// the quote was removed (QuoteStatus 6).
+    /// 4, Canceled All; 9, Quote Not Found, when it has no such quote), and the requester, when it
+    /// was shown the quote, that it was removed (QuoteStatus 6).
     ///
     /// @param dealerSessionId the id the engine knows the dealer by
     /// @param quoteId the quote, or 0 for the dealer's live quote
@@ -385,7 +517,7 @@ public class RfqProcessor {
                                final boolean acknowledgeMissing) {
         QuoteEntry quote = quoteId != 0 ? quoteCollector.getByQuoteId(quoteId)
                 : quoteCollector.liveQuoteOf(dealerSessionId);
-        if (quote == null || quote.dealerSessionId() != dealerSessionId || !quote.isActive()) {
+        if (quote == null || quote.dealerSessionId() != dealerSessionId || !quote.isActive() || isTerminal()) {
             if (acknowledgeMissing) {
                 publisher.publishQuoteStatusUpdate(dealerSessionId, rfqId, quoteId,
                     9 /* Quote Not Found */, "No live quote of this session");
@@ -393,20 +525,62 @@ public class RfqProcessor {
             return;
         }
         long withdrawn = quote.quoteId();
-        quoteCollector.withdrawByDealer(dealerSessionId);
         publisher.publishQuoteStatusUpdate(dealerSessionId, rfqId, withdrawn,
             quoteId != 0 ? 1 /* Canceled for Symbol */ : 4 /* Canceled All */, null);
-        publisher.publishQuoteStatusUpdate(requesterSessionId, rfqId, withdrawn,
-            6 /* Removed from Market */, "Quote withdrawn by the dealer");
+        withdraw(dealerSessionId, withdrawn, "Quote withdrawn by the dealer", publisher);
+    }
+
+    /// T-0303 (Feature 011 Rule Q-S-4, api-contracts "RFQ over FIX 4.4", 3): a dealer declines to
+    /// quote (QuoteRequestReject, reason 10). It takes no further part: a live quote of its is
+    /// withdrawn (the requester is told when it was shown it), and it may not quote again.
+    ///
+    /// @param dealerSessionId the id the engine knows the dealer by
+    /// @param publisher outbound event publisher
+    public void onDealerPass(final int dealerSessionId, final RfqEventPublisher publisher) {
+        int slot = indexOf(dealerSessionId);
+        if (slot < 0) {
+            publisher.publishQuoteReject(dealerSessionId, rfqId, "Not invited to quote on this RFQ");
+            return;
+        }
+        if (isTerminal() || dealerPassed[slot]) {
+            return;
+        }
+        dealerPassed[slot] = true;
+        QuoteEntry live = quoteCollector.liveQuoteOf(dealerSessionId);
+        boolean visible = quotesVisibleToRequester();
+        quoteCollector.passByDealer(dealerSessionId);
+        dealerDone[slot] = true;
+        if (live != null && visible) {
+            publisher.publishQuoteStatusUpdate(requesterSessionId, rfqId, live.quoteId(),
+                RfqEventPublisher.QS_REMOVED_FROM_MARKET, "The dealer passed");
+        }
         if (state == RfqSessionState.NEGOTIATING && dealerSessionId == counterTargetDealerSessionId) {
             counterTargetDealerSessionId = 0;
             counterTargetQuoteId = 0;
             this.state = RfqSessionState.QUOTES_PRESENTED;
         }
-        if (state == RfqSessionState.QUOTES_PRESENTED && quoteCollector.tradeableQuoteCount() == 0) {
-            this.state = RfqSessionState.EXPIRED;
-            endWithoutQuotes(publisher);
+        if (live != null) {
+            afterQuoteGone(publisher, "No tradeable quotes remaining");
+        } else {
+            endIfNoDealerLeft(publisher);
         }
+    }
+
+    /// T-0303 (Feature 011 Rule DC-2): the dealer disconnected and its `rfq-cancel-on-disconnect` is
+    /// on. Its live quote is withdrawn; the dealer is not told (it is away), the requester is when it
+    /// was shown the quote.
+    ///
+    /// @param dealerSessionId the id the engine knows the dealer by
+    /// @param publisher outbound event publisher
+    public void onDealerDown(final int dealerSessionId, final RfqEventPublisher publisher) {
+        if (isTerminal() || indexOf(dealerSessionId) < 0) {
+            return;
+        }
+        QuoteEntry live = quoteCollector.liveQuoteOf(dealerSessionId);
+        if (live == null) {
+            return;
+        }
+        withdraw(dealerSessionId, live.quoteId(), "Quote withdrawn: the dealer disconnected", publisher);
     }
 
     /// Handles dealer disconnect (rfq-cancel-on-disconnect=true).
@@ -414,55 +588,101 @@ public class RfqProcessor {
     /// @param dealerSessionId the disconnected dealer's session ID
     /// @param publisher outbound event publisher
     public void onDealerWithdrawAll(final int dealerSessionId, final RfqEventPublisher publisher) {
-        quoteCollector.withdrawByDealer(dealerSessionId);
-
-        if (state == RfqSessionState.NEGOTIATING
-                && dealerSessionId == counterTargetDealerSessionId) {
-            counterTargetDealerSessionId = 0;
-            counterTargetQuoteId = 0;
-            if (quoteCollector.tradeableQuoteCount() > 0) {
-                this.state = RfqSessionState.QUOTES_PRESENTED;
-            } else {
-                this.state = RfqSessionState.EXPIRED;
-                endWithoutQuotes(publisher);
-            }
-        } else if (state == RfqSessionState.QUOTES_PRESENTED
-                && quoteCollector.tradeableQuoteCount() == 0) {
-            this.state = RfqSessionState.EXPIRED;
-            endWithoutQuotes(publisher);
-        }
+        onDealerDown(dealerSessionId, publisher);
     }
 
     /// Auto-execute against the best tradeable quote (AUTO_BEST mode).
     ///
+    /// T-0303 (Feature 011 Rule TE-2): the requester and the winning dealer receive their fills and
+    /// the other dealers their notices, as for an explicit acceptance.
+    ///
     /// @param selector quote selector for ranking
-    /// @param filter anonymization filter for dealer identity
     /// @param reporter trade fill reporter
-    public void autoExecuteBest(final QuoteSelector selector,
-                                final AnonymizationFilter filter,
-                                final RfqTradeReporter reporter) {
+    /// @param publisher outbound event publisher
+    /// @param doneAwayNotification whether to notify losing dealers
+    public void autoExecuteBest(final QuoteSelector selector, final RfqTradeReporter reporter,
+                                final RfqEventPublisher publisher, final boolean doneAwayNotification) {
+        autoExecuteBest(selector, reporter, publisher, doneAwayNotification, 0L);
+    }
+
+    /// As [#autoExecuteBest(QuoteSelector, RfqTradeReporter, RfqEventPublisher, boolean)]; a quote
+    /// whose ValidUntilTime has passed by `nowMs` expires first and is not executed (T-0303).
+    ///
+    /// @param selector quote selector for ranking
+    /// @param reporter trade fill reporter
+    /// @param publisher outbound event publisher
+    /// @param doneAwayNotification whether to notify losing dealers
+    /// @param nowMs the venue's time (epoch ms), or 0 not to check validity
+    public void autoExecuteBest(final QuoteSelector selector, final RfqTradeReporter reporter,
+                                final RfqEventPublisher publisher, final boolean doneAwayNotification,
+                                final long nowMs) {
         if (state != RfqSessionState.QUOTES_PRESENTED) {
             return;
         }
-        /// Select best quote and auto-execute
-        /// QuoteSelector returns ranked list; first entry is the best
-        var ranked = selector.selectAndRank(quoteCollector, side);
-        if (ranked.isEmpty()) {
+        if (nowMs > 0) {
+            Quote[] live = quoteCollector.collectAllActiveQuotes().toArray(new Quote[0]);
+            for (Quote q : live) {
+                QuoteEntry entry = (QuoteEntry) q;
+                if (entry.validUntilTime() > 0 && nowMs >= entry.validUntilTime()) {
+                    onQuoteExpired(entry.quoteId(), publisher);
+                }
+            }
+            if (state != RfqSessionState.QUOTES_PRESENTED) {
+                return; // the last tradeable quote expired: the RFQ has ended
+            }
+        }
+        // QuoteSelector returns a ranked list; the first entry is the best.
+        QuoteEntry best = null;
+        for (Quote candidate : selector.selectAndRank(quoteCollector, side)) {
+            if (candidate instanceof QuoteEntry entry && entry.isTradeable() && resolveExecPrice(entry) > 0) {
+                best = entry;
+                break;
+            }
+        }
+        if (best == null) {
             this.state = RfqSessionState.EXPIRED;
+            publisher.publishRfqEnded(requesterSessionId, rfqId, RfqEventPublisher.QS_EXPIRED,
+                "No tradeable quotes received");
+            noticeToEveryDealer(publisher, RfqEventPublisher.RESP_EXPIRED, "No tradeable quotes received");
             return;
         }
-        var best = ranked.get(0);
-        if (!(best instanceof QuoteEntry quote)) {
-            return;
+        execute(best, resolveExecPrice(best), publisher, reporter, doneAwayNotification, 0L);
+    }
+
+    /// T-0303 (api-contracts "RFQ over FIX 4.4", 9): reports the live quotes a QuoteStatusRequest
+    /// asks about: to the requester, the quotes it has been shown on its RFQ; to a dealer, its own
+    /// live quote.
+    ///
+    /// @param requester the asking session as a requester
+    /// @param dealer the asking session as a dealer, or 0
+    /// @param quoteId the quote asked about, or 0 for all
+    /// @param requestRef the session layer's reference of the request
+    /// @param publisher outbound event publisher
+    /// @return how many reports were sent
+    public int reportStatus(final int requester, final int dealer, final long quoteId, final long requestRef,
+                            final RfqEventPublisher publisher) {
+        if (isTerminal()) {
+            return 0;
         }
-
-        long execPrice = resolveExecPrice(quote);
-        long execQty = resolveExecQuantity(quote);
-
-        this.state = RfqSessionState.EXECUTED;
-
-        // Notify both sides -- no publisher available here, delegated to RfqEngine
-        reporter.reportTrade(instrumentId, execPrice, execQty);
+        int reports = 0;
+        if (requester == requesterSessionId && quotesVisibleToRequester()) {
+            for (Quote q : quoteCollector.collectAllActiveQuotes()) {
+                if (quoteId == 0 || q.quoteId() == quoteId) {
+                    publisher.publishStatusReport(requesterSessionId, rfqId, q.quoteId(), instrumentId,
+                        RfqEventPublisher.QS_ACCEPTED, q.bidPrice(), q.askPrice(), q.quantity(), requestRef);
+                    reports++;
+                }
+            }
+        }
+        if (dealer != 0 && isInvited(dealer)) {
+            QuoteEntry own = quoteCollector.liveQuoteOf(dealer);
+            if (own != null && (quoteId == 0 || own.quoteId() == quoteId)) {
+                publisher.publishStatusReport(dealer, rfqId, own.quoteId(), instrumentId,
+                    RfqEventPublisher.QS_ACCEPTED, own.bidPrice(), own.askPrice(), own.quantity(), requestRef);
+                reports++;
+            }
+        }
+        return reports;
     }
 
     /// Returns whether this RFQ is in a terminal state.
@@ -500,24 +720,124 @@ public class RfqProcessor {
         this.state = null;
         this.counterTargetDealerSessionId = 0;
         this.counterTargetQuoteId = 0;
+        for (int i = 0; i < invitedCount; i++) {
+            dealerDone[i] = false;
+            dealerPassed[i] = false;
+        }
         this.invitedCount = 0;
+        this.sealed = true;
+        this.autoBest = false;
+        this.selectionArmed = false;
         this.quoteCollector.reset();
     }
 
     // --- private helpers ---
 
-    /// T-0302: the RFQ ended with no tradeable quote left: the requester (QuoteStatus 7) and
-    /// every invited dealer (QuoteResponse 3) are told.
-    private void endWithoutQuotes(final RfqEventPublisher publisher) {
-        publisher.publishRfqEnded(requesterSessionId, rfqId, RfqEventPublisher.QS_EXPIRED,
-            "No tradeable quotes remaining");
-        noticeToEveryDealer(publisher, RfqEventPublisher.RESP_EXPIRED, "No tradeable quotes remaining");
+    private int indexOf(final int dealerSessionId) {
+        for (int i = 0; i < invitedCount; i++) {
+            if (invitedDealers[i] == dealerSessionId) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private void markDone(final int dealerSessionId) {
+        int slot = indexOf(dealerSessionId);
+        if (slot >= 0) {
+            dealerDone[slot] = true;
+        }
+    }
+
+    /// T-0303 (api-contracts "RFQ over FIX 4.4", Refusals): an acceptance refused is an
+    /// ExecutionReport reject to the requester.
+    private void refuseAcceptance(final long quoteId, final long responseRef, final String reason,
+                                  final RfqEventPublisher publisher) {
+        publisher.publishResponseRejected(requesterSessionId, rfqId, quoteId, instrumentId, side, reason, responseRef);
+    }
+
+    private void present(final QuoteEntry quote, final RfqEventPublisher publisher) {
+        publisher.publishQuotePresented(requesterSessionId, rfqId, quote.quoteId(), instrumentId,
+            quote.bidPrice(), quote.askPrice(), quote.quantity(), quote.quoteType(), quote.validUntilTime());
+    }
+
+    /// T-0303: withdraws the dealer's live quote and settles what follows: the requester is told
+    /// when it was shown the quote, an outstanding counter to the dealer lapses, and the RFQ ends
+    /// when nothing tradeable or no dealer is left.
+    private void withdraw(final int dealerSessionId, final long quoteId, final String reason,
+                          final RfqEventPublisher publisher) {
+        boolean visible = quotesVisibleToRequester();
+        quoteCollector.withdrawByDealer(dealerSessionId);
+        markDone(dealerSessionId);
+        if (visible) {
+            publisher.publishQuoteStatusUpdate(requesterSessionId, rfqId, quoteId,
+                RfqEventPublisher.QS_REMOVED_FROM_MARKET, reason);
+        }
+        if (state == RfqSessionState.NEGOTIATING && dealerSessionId == counterTargetDealerSessionId) {
+            counterTargetDealerSessionId = 0;
+            counterTargetQuoteId = 0;
+            this.state = RfqSessionState.QUOTES_PRESENTED;
+        }
+        afterQuoteGone(publisher, "No tradeable quotes remaining");
+    }
+
+    /// T-0303: a quote stopped being live. While quoting is open the RFQ ends only when no dealer is
+    /// left (eager expiry); after it has closed, when no tradeable quote is left.
+    private void afterQuoteGone(final RfqEventPublisher publisher, final String reason) {
+        if (state == RfqSessionState.OPEN) {
+            endIfNoDealerLeft(publisher);
+        } else if ((state == RfqSessionState.QUOTES_PRESENTED || state == RfqSessionState.NEGOTIATING)
+                && quoteCollector.tradeableQuoteCount() == 0) {
+            this.state = RfqSessionState.EXPIRED;
+            publisher.publishRfqEnded(requesterSessionId, rfqId, RfqEventPublisher.QS_EXPIRED, reason);
+            noticeToEveryDealer(publisher, RfqEventPublisher.RESP_EXPIRED, reason);
+        }
+    }
+
+    /// T-0303 (Feature 011 Rule RF-LC, eager expiry): while quoting is open, the RFQ ends at once
+    /// when every invited dealer has passed, withdrawn or let its quote expire, and no quote is
+    /// live. The requester is told (QuoteStatus 7, "No quotes"); the dealers have each had their
+    /// answer already.
+    private void endIfNoDealerLeft(final RfqEventPublisher publisher) {
+        if (state != RfqSessionState.OPEN || !quoteCollector.collectAllActiveQuotes().isEmpty()) {
+            return;
+        }
+        for (int i = 0; i < invitedCount; i++) {
+            if (!dealerDone[i]) {
+                return;
+            }
+        }
+        this.state = RfqSessionState.EXPIRED;
+        publisher.publishRfqEnded(requesterSessionId, rfqId, RfqEventPublisher.QS_EXPIRED, "No quotes");
+    }
+
+    private void execute(final QuoteEntry quote, final long execPrice, final RfqEventPublisher publisher,
+                         final RfqTradeReporter reporter, final boolean doneAwayNotification,
+                         final long responseRef) {
+        long execQty = resolveExecQuantity(quote);
+        this.state = RfqSessionState.EXECUTED;
+
+        publisher.publishTradeExecuted(requesterSessionId, rfqId, quote.quoteId(), instrumentId,
+            side, execPrice, execQty, responseRef);
+        // T-0301: each fill goes to its owner's session whatever the anonymization strategy;
+        // anonymization only decides which identities the other side is shown.
+        publisher.publishTradeExecuted(quote.dealerSessionId(), rfqId, quote.quoteId(), instrumentId,
+            oppositeSide(side), execPrice, execQty);
+
+        reporter.reportTrade(instrumentId, execPrice, execQty);
+
+        notifyNonWinners(quote.dealerSessionId(), publisher, doneAwayNotification);
     }
 
     /// T-0302: a QuoteResponse to every invited dealer, naming its live quote when it has one.
+    /// T-0303: not to a dealer that is done (it passed, withdrew or let its quote expire, and has
+    /// had its answer).
     private void noticeToEveryDealer(final RfqEventPublisher publisher, final int quoteRespType,
                                      final String text) {
         for (int i = 0; i < invitedCount; i++) {
+            if (dealerDone[i]) {
+                continue;
+            }
             int dealer = invitedDealers[i];
             QuoteEntry quote = quoteCollector.liveQuoteOf(dealer);
             publisher.publishDealerNotice(dealer, rfqId, quote != null ? quote.quoteId() : 0, instrumentId,
@@ -528,12 +848,13 @@ public class RfqProcessor {
     /// T-0302 (api-contracts "The end of an RFQ"): when the RFQ trades, each other invited dealer is
     /// told it was done away (QuoteResponse 5) or, with done-away notices off (the feedback level
     /// `NONE`), a dealer with a live quote is told only that it was removed (QuoteStatus 6).
+    /// T-0303: a dealer that is done is not told again.
     private void notifyNonWinners(final int winnerSessionId,
                                   final RfqEventPublisher publisher,
                                   final boolean doneAwayNotification) {
         for (int i = 0; i < invitedCount; i++) {
             int dealer = invitedDealers[i];
-            if (dealer == winnerSessionId) {
+            if (dealer == winnerSessionId || dealerDone[i]) {
                 continue;
             }
             QuoteEntry quote = quoteCollector.liveQuoteOf(dealer);

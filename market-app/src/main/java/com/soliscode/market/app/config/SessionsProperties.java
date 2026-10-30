@@ -146,6 +146,8 @@ public record SessionsProperties(
     ///        refuses the session's logon on any other slot; null = none assigned
     /// @param rfqRole T-0301 (Feature 011 Rule RF-PR): what the session may do in RFQ, `REQUESTER`,
     ///        `DEALER` or `BOTH`; null = `BOTH`
+    /// @param rfqCancelOnDisconnect T-0303 (Feature 011 Rule DC-2): whether the session's RFQ quotes are
+    ///        withdrawn when it disconnects; null = `true`
     public record SessionConfig(
             @Nullable String senderCompId,
             String targetCompId,
@@ -155,7 +157,8 @@ public record SessionsProperties(
             @Nullable String sessionType,
             @Nullable Long conflationIntervalMillis,
             @Nullable Integer marketDataSlot,
-            @Nullable RfqRole rfqRole
+            @Nullable RfqRole rfqRole,
+            @Nullable Boolean rfqCancelOnDisconnect
     ) {
         /// Canonical constructor — `@ConstructorBinding` is required because the record has a
         /// convenience constructor (see `PropertiesBindingTest`).
@@ -210,6 +213,35 @@ public record SessionsProperties(
                 final @Nullable Long conflationIntervalMillisArg, final @Nullable Integer marketDataSlotArg) {
             this(senderCompIdArg, targetCompIdArg, heartbeatIntervalArg, cancelOnDisconnectArg,
                     allowedInstrumentsArg, sessionTypeArg, conflationIntervalMillisArg, marketDataSlotArg, null);
+        }
+
+        /// Pre-T-0303 convenience constructor (RFQ quotes withdrawn on disconnect).
+        ///
+        /// @param senderCompIdArg acceptor CompID (sender side)
+        /// @param targetCompIdArg initiator CompID (target side)
+        /// @param heartbeatIntervalArg heartbeat interval in seconds
+        /// @param cancelOnDisconnectArg whether to cancel orders on disconnect
+        /// @param allowedInstrumentsArg comma-separated allowed instrument IDs
+        /// @param sessionTypeArg session type (ORDER_ENTRY, MARKET_DATA, DROP_COPY)
+        /// @param conflationIntervalMillisArg the session's conflation interval, or null
+        /// @param marketDataSlotArg the session's market-data slot, or null
+        /// @param rfqRoleArg the session's RFQ role, or null
+        public SessionConfig(final @Nullable String senderCompIdArg, final String targetCompIdArg,
+                final int heartbeatIntervalArg, final boolean cancelOnDisconnectArg,
+                final @Nullable String allowedInstrumentsArg, final @Nullable String sessionTypeArg,
+                final @Nullable Long conflationIntervalMillisArg, final @Nullable Integer marketDataSlotArg,
+                final @Nullable RfqRole rfqRoleArg) {
+            this(senderCompIdArg, targetCompIdArg, heartbeatIntervalArg, cancelOnDisconnectArg,
+                    allowedInstrumentsArg, sessionTypeArg, conflationIntervalMillisArg, marketDataSlotArg, rfqRoleArg,
+                    null);
+        }
+
+        /// T-0303: whether the session's RFQ quotes are withdrawn when it disconnects; `true` when not
+        /// set.
+        ///
+        /// @return the flag
+        public boolean rfqCancelOnDisconnectOrDefault() {
+            return rfqCancelOnDisconnect == null || rfqCancelOnDisconnect;
         }
 
         /// The session's RFQ role, `BOTH` when not set.

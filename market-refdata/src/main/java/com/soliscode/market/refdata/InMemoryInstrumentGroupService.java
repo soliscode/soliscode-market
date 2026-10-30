@@ -421,6 +421,7 @@ public class InMemoryInstrumentGroupService implements VenueClockAware, Instrume
                 request.rfqMinDealers(),
                 request.priceBasis(),
                 request.contractMultiplier(),
+                request.rfqQuotePresentation(),
                 nowNanos,
                 nowNanos);
     }
@@ -446,10 +447,11 @@ public class InMemoryInstrumentGroupService implements VenueClockAware, Instrume
         var minDealers = pick(update.rfqMinDealers(), existing.rfqMinDealers());
         var priceBasis = pick(update.priceBasis(), existing.priceBasis());
         var multiplier = pick(update.contractMultiplier(), existing.contractMultiplier());
+        var presentation = pick(update.rfqQuotePresentation(), existing.rfqQuotePresentation());
         return new InstrumentGroup(
                 existing.groupId(), name,
                 schedule, window, dealers, band, risk, eligibility,
-                windowType, minDealers, priceBasis, multiplier,
+                windowType, minDealers, priceBasis, multiplier, presentation,
                 existing.createdAtNanos(), nowNanos);
     }
 
@@ -486,6 +488,7 @@ public class InMemoryInstrumentGroupService implements VenueClockAware, Instrume
                 && update.rfqMinDealers().isKeep()
                 && update.priceBasis().isKeep()
                 && update.contractMultiplier().isKeep()
+                && update.rfqQuotePresentation().isKeep()
                 && !update.riskLimits().isKeep();
         return risksOnly && who.hasRole(ConfigRole.RISK_ADMIN.name());
     }

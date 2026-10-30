@@ -69,8 +69,12 @@ class RfqProcessorTest {
             RfqEngineTestSupport.TestRfqCommand.quote(RFQ_ID, DEALER_A, QUOTE_ID_A, 9900L, 10100L, QUANTITY, 1);
         processor.onQuote(lateQuote, windowManager, publisher, false, 1);
 
-        assertThat(publisher.eventsByMethod("QuoteReject")).hasSize(1);
-        assertThat(publisher.eventsByMethod("QuoteReject").get(0).targetSessionId()).isEqualTo(DEALER_A);
+        // T-0303 (Rule Q-S-1): QuoteStatusReport 297=5, "Quote window has closed".
+        assertThat(publisher.eventsByMethod("QuoteStatusUpdate")).singleElement().satisfies(e -> {
+            assertThat(e.targetSessionId()).isEqualTo(DEALER_A);
+            assertThat(e.status()).isEqualTo(5);
+            assertThat(e.text()).isEqualTo("Quote window has closed");
+        });
     }
 
     @Test

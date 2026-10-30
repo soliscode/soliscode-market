@@ -63,7 +63,7 @@
 | market-api (`com.soliscode.market.api.features`) | `PegTypeFeature` | Enum: `PRIMARY`, `MIDPOINT`, `MARKET`, `BID_ASK` (implemented); `LAST` (unimplemented T-0030). Distinct from `PegType` (matching-engine reference side) |
 | market-api (`com.soliscode.market.api.features`) | `ExecInstFeature` | Enum: `AON`, `PDI`, `DNI`, `DNR`, `SUSPEND`, `CINB` (all unimplemented T-0028) |
 | market-api (`com.soliscode.market.api.features`) | `MassOpFeature` | Enum: `MASS_CANCEL`, `MASS_STATUS`, `MASS_ACTION` (all unimplemented T-0029) |
-| market-api (`com.soliscode.market.api.features`) | `QuoteFeature` | Enum: `RFQ` (implemented); `RFS` (unimplemented T-0018); `MASS_QUOTE`, `QUOTE_STATUS_REQUEST` (unimplemented T-0032) |
+| market-api (`com.soliscode.market.api.features`) | `QuoteFeature` | Enum: `RFQ`, `QUOTE_STATUS_REQUEST` (T-0303) (implemented); `RFS` (unimplemented T-0018); `MASS_QUOTE` (unimplemented T-0032) |
 | market-api (`com.soliscode.market.api.features`) | `CrossMultilegFeature` | Enum: `CROSS`, `MULTILEG`, `SECURITY_DEFINITION_REQUEST` (all unimplemented T-0031) |
 | market-api (`com.soliscode.market.api.features`) | `PostTradeFeature` | Enum: `ALLOCATION`, `CONFIRMATION`, `MULTI_LEG_TRADE_CAPTURE` (all unimplemented T-0033) |
 | market-api (`com.soliscode.market.api.features`) | `MarketDataFeature` | Enum: `SNAPSHOT` (implemented); `INCREMENTAL` (implemented Feature 026); `SECURITY_STATUS`, `TRADING_SESSION_STATUS`, `LULD_STATUS` (unimplemented T-0035) |
