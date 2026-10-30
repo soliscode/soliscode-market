@@ -114,7 +114,7 @@ class RfqEngineEndToEndTest {
                 rfqId, REQUESTER_SESSION, INSTRUMENT, requesterSide, quantity));
 
         // The dealer should have been invited via QuoteRequestBroadcast.
-        assertThat(publisher.eventsByMethod("QuoteRequestBroadcast"))
+        assertThat(publisher.eventsByMethod("Invitation"))
                 .singleElement()
                 .satisfies(e -> {
                     assertThat(e.targetSessionId()).isEqualTo(DEALER_SESSION);
@@ -181,7 +181,7 @@ class RfqEngineEndToEndTest {
         engine.onCommand(TestRfqCommand.quoteRequest(
                 5L, REQUESTER_SESSION, INSTRUMENT, 0, 50L));
 
-        assertThat(publisher.eventsByMethod("Reject"))
+        assertThat(publisher.eventsByMethod("RequestRejected"))
                 .singleElement()
                 .satisfies(e -> {
                     assertThat(e.targetSessionId()).isEqualTo(REQUESTER_SESSION);
@@ -208,7 +208,7 @@ class RfqEngineEndToEndTest {
 
         // The dealer with an active quote should receive a QuoteStatusExpired
         // notification (notifyAllDealersExpired path).
-        assertThat(publisher.eventsByMethod("QuoteStatusExpired"))
+        assertThat(publisher.eventsByMethod("DealerNotice"))
                 .anyMatch(e -> e.targetSessionId() == DEALER_SESSION && e.rfqId() == rfqId);
 
         // Pool slot reclaimed.

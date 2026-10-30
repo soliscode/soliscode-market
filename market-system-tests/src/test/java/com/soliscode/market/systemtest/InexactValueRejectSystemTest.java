@@ -66,7 +66,7 @@ class InexactValueRejectSystemTest extends TopologyASystemTest {
                 .quoteReqId(requestId).symbol("MSFT").side('1').orderQty(100).build());
         String quoteReqId = "";
         try {
-            FixView invitation = dealer.awaitMessage("AI", TIMEOUT);
+            FixView invitation = dealer.awaitMessage("R", TIMEOUT);
             quoteReqId = invitation.getString(FixTags.QUOTE_REQ_ID);
             dealer.clearCaptured();
 

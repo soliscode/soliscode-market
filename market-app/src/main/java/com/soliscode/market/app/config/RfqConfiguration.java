@@ -12,6 +12,7 @@ import org.agrona.concurrent.AtomicBuffer;
 import org.agrona.concurrent.UnsafeBuffer;
 import org.jctools.queues.MpscArrayQueue;
 import org.jspecify.annotations.Nullable;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
@@ -22,6 +23,7 @@ import org.springframework.context.annotation.DependsOn;
 import org.springframework.context.annotation.Profile;
 
 import com.soliscode.market.api.AnonymizationStrategy;
+import com.soliscode.market.api.InstrumentService;
 import com.soliscode.market.api.LeaseManager;
 import com.soliscode.market.api.QuoteSelectionStrategy;
 import com.soliscode.market.api.QuoteWindowStrategy;
@@ -351,17 +353,27 @@ public class RfqConfiguration {
     /// @param acceptor Artio market acceptor (source of the live `Session` map)
     /// @param sessionRegistry participant registry
     /// @param rfqIds the RFQ ids shared with the translator (T-0301)
+    /// @param instrumentService the instruments, for each message's Instrument component (T-0302)
+    /// @param venueClock the venue clock (T-0302)
+    /// @param tradingSessions the trading dates for a fill's TradeDate, when scheduling runs (T-0302)
     /// @return RFQ response poller
     @Bean(initMethod = "start", destroyMethod = "stop")
     public ArtioRfqResponsePoller rfqResponsePoller(
             final MpscArrayQueue<RfqEvent> rfqOutboundQueue,
             final ArtioMarketAcceptor acceptor,
             final SessionRegistry sessionRegistry,
-            final RfqIds rfqIds) {
+            final RfqIds rfqIds,
+            final InstrumentService instrumentService,
+            final VenueClock venueClock,
+            final ObjectProvider<TradingSessions> tradingSessions) {
         ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(
                 rfqOutboundQueue, acceptor.idToSessionMap(), sessionRegistry);
         // T-0301: each client's own RFQ ids on the messages it is sent.
         poller.setRfqIds(rfqIds);
+        // T-0302: the Instrument component, TransactTime and the fill's TradeDate (T-0291).
+        poller.setInstruments(instrumentService);
+        poller.setVenueClock(venueClock);
+        poller.setTradingDates(tradingSessions.getIfAvailable());
         return poller;
     }
 

@@ -144,7 +144,7 @@ class RfqAuthorizationTest {
                         Tuple.tuple(DEALER, 11L, 1),
                         Tuple.tuple(REQUESTER, 11L, 6));
         windowCloses(1);
-        assertThat(publisher.eventsByMethod("RfqExpired")).as("no tradeable quote left").hasSize(1);
+        assertThat(publisher.eventsByMethod("RfqEnded")).as("no tradeable quote left").hasSize(1);
     }
 
     @Test
@@ -191,16 +191,16 @@ class RfqAuthorizationTest {
         publisher.events().clear();
 
         open(2);
-        assertThat(publisher.eventsByMethod("Reject")).singleElement().satisfies(e -> assertThat(e.text())
+        assertThat(publisher.eventsByMethod("RequestRejected")).singleElement().satisfies(e -> assertThat(e.text())
                 .isEqualTo("Concurrent RFQ limit exceeded for this requester+instrument combination"));
 
         publisher.events().clear();
         engine.onCommand(TestRfqCommand.quoteRequest(3, REQUESTER, OTHER_INSTRUMENT, 0, 100L));
-        assertThat(publisher.eventsByMethod("Reject")).as("another instrument").isEmpty();
+        assertThat(publisher.eventsByMethod("RequestRejected")).as("another instrument").isEmpty();
 
         engine.onCommand(TestRfqCommand.requesterPass(1, REQUESTER));
         publisher.events().clear();
         open(4);
-        assertThat(publisher.eventsByMethod("Reject")).as("once the first has ended").isEmpty();
+        assertThat(publisher.eventsByMethod("RequestRejected")).as("once the first has ended").isEmpty();
     }
 }

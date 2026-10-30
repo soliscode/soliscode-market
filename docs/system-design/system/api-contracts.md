@@ -558,6 +558,22 @@ builds each part is named in brackets, e.g. [RQ-2]. Where the venue differs from
 the venue is wrong. Every message and value below is in the FIX 4.4 dictionary as it stands; no
 extension tags are used.
 
+**As built (T-0302, RQ-2).** The messages of the flow are the ones below: the invitation (35=R),
+the acknowledgement and every status (35=AI), the presented quotes (35=S, under the venue's
+QuoteIDs, which are the only ones a requester can accept by), QuoteRequestReject (35=AG) for a
+refused request, QuoteResponse (35=AJ) for what a dealer is told, and fills with OrdType `D`.
+Where the venue still differs:
+- Quotes are presented when quoting closes, as with `SEALED`; `quote-presentation` and `LIVE`
+  are RQ-3.
+- No message names a firm (NoPartyIDs): named dealers are RQ-11, disclosure is RQ-13.
+- The invitation does not carry QuoteType (537): a request's QuoteType is not passed on, and
+  dealers' quote types follow `market.rfq.quote-type` (RQ-3).
+- A fill's ExecID is `R<n>-E1` (requester) or `R<n>-E2` (dealer) and its OrderID `R<n>-1` or
+  `R<n>-2`; neither survives a restart, and there is no TradeReportID yet (RQ-6).
+- The QuoteRespIDs the venue sends dealers are `R<n>-N<k>`; `k` restarts with the venue (RQ-6).
+- Dealers are told "Done Away" (5) or nothing, by `done-away-notification`; the feedback levels
+  are RQ-14.
+
 ##### Sessions and roles
 
 - RFQ runs on the **order-entry sessions**. There is no separate RFQ port.
@@ -707,10 +723,6 @@ The venue executes at the quote's price on the requester's side [RQ-2]. The same
 be sent as **NewOrderSingle (35=D)** with OrdType (40) `D` (Previously Quoted), QuoteID (117) the
 venue's QuoteID, Side, OrderQty, Price (44) equal to the quote's price, ClOrdID (11) [RQ-15].
 Whichever of an acceptance and a withdrawal or expiry reaches the venue first decides [RQ-15].
-
-*Until RQ-2.* The requester is not yet shown quotes with the venue's QuoteIDs, so until RQ-2 the
-venue also takes the dealer's own QuoteID on a QuoteResponse, when exactly one quote on the RFQ
-carries it.
 
 **6. Fills** (venue → requester and dealer: ExecutionReport 35=8) [RQ-2, RQ-6]
 

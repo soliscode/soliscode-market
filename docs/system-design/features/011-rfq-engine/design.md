@@ -159,18 +159,17 @@ flowchart TD
 
     Commands -->|"Transport<RfqCommand, RfqEvent>"| RFQEngine["RFQ Engine (market-rfq)"]
 
-    subgraph Events["RfqEvent (outbound)"]
-        EV1["DEALER_INVITED -> QuoteStatusReport (35=AI, QuoteStatus=10 Pending, Text=Invitation to quote, to each invited dealer)"]
-        EV2["QUOTE_ACK -> QuoteStatusReport (35=AI) to dealer"]
-        EV3["QUOTE_REJECTED -> QuoteStatusReport (35=AI, QuoteStatus=5) to dealer"]
-        EV4["QUOTE_EXPIRED_EARLY -> QuoteStatusReport to dealer"]
-        EV5["QUOTES_PRESENTED -> QuoteStatusReport x N to requester"]
-        EV6["TRADE_EXECUTED -> ExecutionReport to requester + winner"]
-        EV7["NON_WINNER_NOTIFY -> QuoteStatusReport (35=AI, QuoteStatus=17 Canceled or 7 Expired)"]
-        EV8["RFQ_EXPIRED -> QuoteStatusReport to requester"]
-        EV9["RFQ_CANCELLED -> QuoteStatusReport to all active-quote dealers"]
-        EV10["TRADE_EXECUTED -> market data layer -> trade print"]
-        EV11["COUNTER_RECEIVED -> QuoteStatusReport (35=AI, QuoteStatus=16, Text=Counter) to targeted dealer"]
+    subgraph Events["RfqEvent (outbound, SBE schema version 8, T-0302)"]
+        EV1["REQUEST_ACCEPTED -> QuoteStatusReport (35=AI, QuoteStatus 0) to the requester"]
+        EV2["REQUEST_REJECTED -> QuoteRequestReject (35=AG) to the requester"]
+        EV3["INVITATION -> QuoteRequest (35=R, venue QuoteReqID) to each invited dealer"]
+        EV4["QUOTE_STATUS -> QuoteStatusReport (35=AI) with QuoteID, to a dealer or the requester"]
+        EV5["QUOTE_PRESENTED -> Quote (35=S, venue QuoteID) to the requester"]
+        EV6["TRADE_EXECUTED -> ExecutionReport (OrdType D) to the requester and the winner"]
+        EV7["RFQ_ENDED -> QuoteStatusReport (35=AI, QuoteStatus 4, 6 or 7) to the requester"]
+        EV8["QUOTE_EXPIRED -> QuoteStatusReport (35=AI, QuoteStatus 7) with QuoteID"]
+        EV9["DEALER_NOTICE -> QuoteResponse (35=AJ, QuoteRespType 2, 3, 4, 5 or 6) to a dealer"]
+        EV10["fill -> market data layer -> trade print"]
     end
 
     RFQEngine --> EV1
@@ -183,8 +182,15 @@ flowchart TD
     RFQEngine --> EV8
     RFQEngine --> EV9
     RFQEngine --> EV10
-    RFQEngine --> EV11
 ```
+
+**Events and their FIX messages (T-0302).** `RfqEvent` carries an event type, the FIX code the
+message needs (QuoteStatus, QuoteRespType or QuoteRequestRejectReason, in `status`), both sides
+of a quote (`price`/`offerPrice`, `bidSize`/`offerSize`), an expiry, the QuoteType and a text.
+The session layer's `ArtioRfqResponsePoller` maps each type to one FIX message and translates the
+engine's numeric ids to the ids each party knows (`RfqIds`): the requester's own QuoteReqID and
+the venue's QuoteIDs for the requester, the venue's RFQ id and the dealer's own QuoteID for a
+dealer. A fill's ClOrdID is the requester's hit QuoteRespID, or the dealer's QuoteID.
 
 ## High Availability (Topology B/C)
 

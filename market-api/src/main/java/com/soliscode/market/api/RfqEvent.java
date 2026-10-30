@@ -1,53 +1,119 @@
 package com.soliscode.market.api;
 
-/// An event from the RFQ engine to the session layer.
+/// An event from the RFQ engine to the session layer, which sends the FIX message it stands for to
+/// [#targetSessionId] (T-0302, api-contracts "RFQ over FIX 4.4", ADR 047).
 ///
-/// Implementations may be flyweights backed by a buffer or standalone POJOs.
+/// [#eventType] is one of the constants below. [#price] is the quote's bid, or the single price of
+/// the event (the trade's price, a counter's bid); [#offerPrice] the quote's offer or a counter's
+/// offer.
 public interface RfqEvent {
 
-    /// Event type discriminator (1=QuoteRequestBroadcast, 2=QuoteStatusUpdate,
-    /// 3=QuotePresented, 4=TradeExecuted, 5=RfqCancelled, 6=QuoteExpired).
+    /// The invitation to a dealer: QuoteRequest (35=R).
+    int INVITATION = 1;
+    /// The status of a quote or of a message about one: QuoteStatusReport (35=AI) with QuoteID.
+    int QUOTE_STATUS = 2;
+    /// A dealer's quote shown to the requester: Quote (35=S).
+    int QUOTE_PRESENTED = 3;
+    /// A fill: ExecutionReport (35=8).
+    int TRADE_EXECUTED = 4;
+    /// The RFQ ended, told to the requester: QuoteStatusReport without QuoteID.
+    int RFQ_ENDED = 5;
+    /// A quote's validity passed: QuoteStatusReport with QuoteID, QuoteStatus 7.
+    int QUOTE_EXPIRED = 6;
+    /// The outcome, or a counter, told to a dealer: QuoteResponse (35=AJ), QuoteRespType in
+    /// [#status].
+    int DEALER_NOTICE = 7;
+    /// The requester's QuoteRequest refused: QuoteRequestReject (35=AG), the reason in [#status].
+    int REQUEST_REJECTED = 8;
+    /// The requester's QuoteRequest taken: QuoteStatusReport without QuoteID, QuoteStatus 0.
+    int REQUEST_ACCEPTED = 9;
+
+    /// Returns the event type: one of the constants of this interface.
     ///
-    /// @return the event type wire value
+    /// @return the event type
     int eventType();
 
-    /// Target session identity for this event.
+    /// Returns the session (or dealer id) the event is for.
     ///
-    /// @return the target session ID
+    /// @return the target
     int targetSessionId();
 
-    /// Status code (event-type specific).
+    /// Returns the FIX code the event carries: a QuoteStatus, a QuoteRespType or a
+    /// QuoteRequestRejectReason, by [#eventType].
     ///
-    /// @return the status code
+    /// @return the code
     int status();
 
-    /// RFQ session identity.
+    /// Returns the venue's RFQ id.
     ///
-    /// @return the RFQ ID
+    /// @return the RFQ id
     long rfqId();
 
-    /// Quote identity (where applicable).
+    /// Returns the venue's quote id, or 0.
     ///
-    /// @return the quote ID
+    /// @return the quote id
     long quoteId();
 
-    /// Integer instrument identifier.
+    /// Returns the instrument.
     ///
-    /// @return the instrument ID
+    /// @return the instrument id
     int instrumentId();
 
-    /// Side: 0=Buy, 1=Sell.
+    /// Returns the side: the requester's (0 buy, 1 sell, 2 two-way), or a fill's own.
     ///
-    /// @return the side value
+    /// @return the side
     int side();
 
-    /// Price; fixed-point x 10,000.
+    /// Returns the bid, or the event's single price (fixed-point, `PriceScale`); 0 when none.
     ///
     /// @return the price
     long price();
 
-    /// Quantity.
+    /// Returns the quantity: requested, quoted or traded.
     ///
     /// @return the quantity
     long quantity();
+
+    /// T-0302: the offer, for a quote or a counter (fixed-point); 0 when none.
+    ///
+    /// @return the offer price
+    default long offerPrice() {
+        return 0L;
+    }
+
+    /// T-0302: the size at the bid; 0 when none.
+    ///
+    /// @return the bid size
+    default long bidSize() {
+        return 0L;
+    }
+
+    /// T-0302: the size at the offer; 0 when none.
+    ///
+    /// @return the offer size
+    default long offerSize() {
+        return 0L;
+    }
+
+    /// T-0302: when quoting closes (an invitation, the request's acknowledgement) or the quote
+    /// expires (a presented quote), in epoch milliseconds of the venue clock; 0 when none.
+    ///
+    /// @return the time
+    default long expireTimeMs() {
+        return 0L;
+    }
+
+    /// T-0302: the QuoteType (537) of a presented quote; -1 when none.
+    ///
+    /// @return the quote type
+    default int quoteType() {
+        return -1;
+    }
+
+    /// T-0302: the reason or explanation sent in Text (58); empty when none.
+    ///
+    /// @return the text
+    default String text() {
+        return "";
+    }
 }

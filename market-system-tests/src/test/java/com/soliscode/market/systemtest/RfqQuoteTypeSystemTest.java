@@ -84,8 +84,8 @@ class RfqQuoteTypeSystemTest extends TopologyASystemTest {
         long sent = System.nanoTime();
         artioOrderEntryClient.send(ArtioQuoteRequestBuilder.create()
                 .quoteReqId(quoteReqId).symbol("MSFT").side('1').orderQty(100).build());
-        FixView broadcast1 = indicativeDealer.awaitMessage("AI", TIMEOUT);
-        FixView broadcast2 = defaultDealer.awaitMessage("AI", TIMEOUT);
+        FixView broadcast1 = indicativeDealer.awaitMessage("R", TIMEOUT);
+        FixView broadcast2 = defaultDealer.awaitMessage("R", TIMEOUT);
         indicativeDealer.clearCaptured();
         defaultDealer.clearCaptured();
 
@@ -104,16 +104,18 @@ class RfqQuoteTypeSystemTest extends TopologyASystemTest {
         // The window closes; with a tradeable quote among them, the quotes are presented.
         LockSupport.parkNanos(Math.max(0, sent + WINDOW.toNanos() + Duration.ofSeconds(1).toNanos()
                 - System.nanoTime()));
+        String indicative = artioOrderEntryClient.awaitPresentedQuoteId(quoteReqId, "11", TIMEOUT);
+        String tradeable = artioOrderEntryClient.awaitPresentedQuoteId(quoteReqId, "15", TIMEOUT);
         artioOrderEntryClient.clearCaptured();
 
         artioOrderEntryClient.send(ArtioQuoteResponseBuilder.create()
-                .quoteReqId(quoteReqId).quoteId(q7411).quoteRespType(1).build());
+                .quoteReqId(quoteReqId).quoteId(indicative).quoteRespType(1).build());
         LockSupport.parkNanos(Duration.ofSeconds(2).toNanos());
         assertThat(artioOrderEntryClient.capturedMessages().stream().filter(m -> "8".equals(m.msgType())))
                 .as("no fill against the indicative quote").isEmpty();
 
         artioOrderEntryClient.send(ArtioQuoteResponseBuilder.create()
-                .quoteReqId(quoteReqId).quoteId(q7412).quoteRespType(1).build());
+                .quoteReqId(quoteReqId).quoteId(tradeable).quoteRespType(1).build());
         assertThat(artioOrderEntryClient.awaitMessage("8", TIMEOUT))
                 .as("the fill against the quote without QuoteType (tradeable by default)").isNotNull();
     }

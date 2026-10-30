@@ -166,7 +166,7 @@ class RfqProcessorPoolDispatchTest {
         engine.onCommand(TestRfqCommand.quoteRequest(
                 999L, REQUESTER_SESSION, INSTRUMENT, 0, 100L));
 
-        assertThat(publisher.eventsByMethod("Reject"))
+        assertThat(publisher.eventsByMethod("RequestRejected"))
                 .singleElement()
                 .satisfies(e -> {
                     assertThat(e.rfqId()).isEqualTo(999L);

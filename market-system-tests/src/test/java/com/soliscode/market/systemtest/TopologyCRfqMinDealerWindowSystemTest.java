@@ -69,8 +69,8 @@ class TopologyCRfqMinDealerWindowSystemTest extends TopologyCRelaySystemTest {
                 .quoteReqId(quoteReqId).symbol("MSFT").side('1').orderQty(100)
                 .build());
 
-        FixView broadcast1 = dealer1.awaitMessage("AI", LONG_TIMEOUT);
-        FixView broadcast2 = dealer2.awaitMessage("AI", LONG_TIMEOUT);
+        FixView broadcast1 = dealer1.awaitMessage("R", LONG_TIMEOUT);
+        FixView broadcast2 = dealer2.awaitMessage("R", LONG_TIMEOUT);
         assertThat(broadcast1).isNotNull();
         assertThat(broadcast2).isNotNull();
 
@@ -95,7 +95,8 @@ class TopologyCRfqMinDealerWindowSystemTest extends TopologyCRelaySystemTest {
         assertThat(dealer2.awaitMessage("AI", TIMEOUT)).isNotNull();
 
         artioOrderEntryClient.send(ArtioQuoteResponseBuilder.create()
-                .quoteReqId(quoteReqId).quoteId(q7302).quoteRespType(1)
+                .quoteReqId(quoteReqId)
+                .quoteId(artioOrderEntryClient.awaitPresentedQuoteId(quoteReqId, "13", LONG_TIMEOUT)).quoteRespType(1)
                 .build());
 
         FixView fill = artioOrderEntryClient.awaitMessage("8", LONG_TIMEOUT);

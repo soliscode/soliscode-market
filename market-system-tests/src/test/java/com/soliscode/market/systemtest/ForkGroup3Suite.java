@@ -74,6 +74,7 @@ import org.junit.platform.suite.api.Suite;
         RfqAuthorizationSystemTest.class,
         RfqSystemTest.class,
         RfqQuoteTypeSystemTest.class,
+        RfqMessagesSystemTest.class,
         SelfMatchPreventionSystemTest.class,
         SessionHaFailoverCrashAndPromoteSystemTest.class,
         SessionLogonLogoutSystemTest.class,

@@ -56,8 +56,9 @@ class RfqAuthorizationSystemTest extends TopologyASystemTest {
     void aDealerOnlySession_cannotRequestQuotes() {
         outsider.send(request("OUT-" + id()));
 
-        FixView refused = outsider.awaitMessage("j", TIMEOUT);
-        assertThat(refused.getString(BUSINESS_REJECT_REASON)).as("Not Authorized").isEqualTo("6");
+        // T-0302: a refused QuoteRequest is a QuoteRequestReject, 658=6 (Not Authorized to Request Quote).
+        FixView refused = outsider.awaitMessage("AG", TIMEOUT);
+        assertThat(refused.getString(658)).isEqualTo("6");
         assertThat(refused.getString(FixTags.TEXT)).contains("RFQ role is DEALER");
     }
 
@@ -120,7 +121,8 @@ class RfqAuthorizationSystemTest extends TopologyASystemTest {
         // After the window, the requester lifts the other dealer's quote; the winner is told.
         LockSupport.parkNanos(Math.max(0L, windowCloses - System.nanoTime()));
         otherDealer.clearCaptured();
-        artioOrderEntryClient.send(ArtioQuoteResponseBuilder.create().quoteReqId(quoteReqId).quoteId(theirs)
+        String shown = artioOrderEntryClient.awaitPresentedQuoteId(quoteReqId, null, TIMEOUT);
+        artioOrderEntryClient.send(ArtioQuoteResponseBuilder.create().quoteReqId(quoteReqId).quoteId(shown)
                 .quoteRespType(1).build());
         assertThat(artioOrderEntryClient.awaitMessage("8", TIMEOUT).getString(FixTags.EXEC_TYPE)).isEqualTo("F");
         assertThat(otherDealer.awaitMessage("8", TIMEOUT).getString(FixTags.EXEC_TYPE))
@@ -135,17 +137,18 @@ class RfqAuthorizationSystemTest extends TopologyASystemTest {
 
         artioOrderEntryClient.send(request(quoteReqId));
 
-        FixView refused = artioOrderEntryClient.awaitMessage("8", TIMEOUT);
-        assertThat(refused.getString(FixTags.ORD_STATUS)).isEqualTo("8");
+        FixView refused = artioOrderEntryClient.awaitMessage("AG", TIMEOUT);
+        assertThat(refused.getString(658)).as("Other").isEqualTo("99");
+        assertThat(refused.getString(FixTags.QUOTE_REQ_ID)).as("echoed as sent").isEqualTo(quoteReqId);
         assertThat(refused.getString(FixTags.TEXT)).isEqualTo("Duplicate QuoteReqID: " + quoteReqId);
     }
 
     /// Opens an RFQ on MSFT and returns the venue's QuoteReqID, from the invitation to a dealer.
     private String open(final String quoteReqId) {
         artioOrderEntryClient.send(request(quoteReqId));
-        String venueRfq = dealer.awaitMessage("AI", TIMEOUT).getString(FixTags.QUOTE_REQ_ID);
+        String venueRfq = dealer.awaitMessage("R", TIMEOUT).getString(FixTags.QUOTE_REQ_ID);
         assertThat(venueRfq).as("the venue's RFQ id").startsWith("R").isNotEqualTo(quoteReqId);
-        otherDealer.awaitMessage("AI", TIMEOUT);
+        otherDealer.awaitMessage("R", TIMEOUT);
         dealer.clearCaptured();
         otherDealer.clearCaptured();
         return venueRfq;

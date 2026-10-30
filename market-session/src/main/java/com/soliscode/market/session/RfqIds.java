@@ -55,6 +55,8 @@ public final class RfqIds {
     private final Map<Integer, Map<String, Long>> dealerQuotes = new HashMap<>();
     /// Library thread only: the QuoteIDs and QuoteRespIDs each session has used.
     private final Map<Integer, Set<String>> usedIds = new HashMap<>();
+    /// T-0302: the QuoteRespID of each RFQ's hit, echoed on the requester's fill (read by the poller).
+    private final Map<Long, String> hits = new ConcurrentHashMap<>();
     /// Library thread only: each RFQ's quotes and the QuoteRespIDs sent on it, forgotten with it.
     private final Map<Long, List<Long>> quotesByRfq = new HashMap<>();
     private final Map<Long, List<String>> responsesByRfq = new HashMap<>();
@@ -171,10 +173,8 @@ public final class RfqIds {
         return quotes.get(quoteId);
     }
 
-    /// The quote a requester names on its RFQ: by the venue's QuoteID (`Q` and digits).
-    ///
-    /// Until the requester is shown quotes with the venue's ids (RQ-2), the dealer's own QuoteID is
-    /// also taken when exactly one quote on the RFQ carries it.
+    /// The quote a requester names on its RFQ, by the venue's QuoteID (`Q` and digits) it was shown
+    /// on the Quote (35=S). A dealer's own QuoteID names nothing to the requester (ADR 047).
     ///
     /// @param rfqId the requester's RFQ
     /// @param quoteId the QuoteID the requester sent
@@ -182,20 +182,7 @@ public final class RfqIds {
     public @Nullable Quote requesterQuote(final long rfqId, final String quoteId) {
         long venueId = parse(QUOTE_PREFIX, quoteId);
         Quote byVenueId = venueId > 0 ? quotes.get(venueId) : null;
-        if (byVenueId != null) {
-            return byVenueId.rfqId() == rfqId ? byVenueId : null;
-        }
-        Quote found = null;
-        for (Long id : quotesByRfq.getOrDefault(rfqId, List.of())) {
-            Quote q = quotes.get(id);
-            if (q != null && q.dealerQuoteId().equals(quoteId)) {
-                if (found != null) {
-                    return null;
-                }
-                found = q;
-            }
-        }
-        return found;
+        return byVenueId != null && byVenueId.rfqId() == rfqId ? byVenueId : null;
     }
 
     /// Claims a QuoteRespID for the session.
@@ -210,6 +197,24 @@ public final class RfqIds {
         }
         responsesByRfq.computeIfAbsent(rfqId, k -> new ArrayList<>()).add(quoteRespId);
         return true;
+    }
+
+    /// T-0302: records the QuoteRespID of the requester's hit on an RFQ.
+    ///
+    /// @param rfqId the RFQ
+    /// @param quoteRespId the hit's QuoteRespID
+    public void recordHit(final long rfqId, final String quoteRespId) {
+        if (rfqs.containsKey(rfqId)) {
+            hits.put(rfqId, quoteRespId);
+        }
+    }
+
+    /// T-0302: the QuoteRespID of the requester's last hit on an RFQ.
+    ///
+    /// @param rfqId the RFQ
+    /// @return the QuoteRespID, or `null`
+    public @Nullable String hit(final long rfqId) {
+        return hits.get(rfqId);
     }
 
     /// Whether the session has sent this id as a QuoteID or a QuoteRespID, so that it may not
@@ -232,6 +237,7 @@ public final class RfqIds {
             return;
         }
         Rfq rfq = rfqs.remove(rfqId);
+        hits.remove(rfqId);
         List<String> responses = responsesByRfq.remove(rfqId);
         if (rfq != null) {
             Map<String, Long> own = requesterRfqs.get(rfq.requesterSessionId());

@@ -90,7 +90,17 @@ public final class ArtioFixTranslator implements VenueClockAware {
     /// T-0271: the most RFQs whose QuoteReqIDs are remembered.
     private static final int RFQ_MAPPINGS = 100_000;
     /// T-0301: FIX values used on RFQ refusals.
+    /// T-0302: QuoteRequestRejectReason (658) values.
+    private static final int QRR_UNKNOWN_SYMBOL = 1;
+    private static final int QRR_EXCHANGE_CLOSED = 2;
+    private static final int QRR_EXCEEDS_LIMIT = 3;
+    private static final int QRR_NOT_AUTHORIZED = 6;
+    private static final int QRR_OTHER = 99;
+    private static final int BUSINESS_REJECT_OTHER = 0;
     private static final int BUSINESS_REJECT_UNKNOWN_ID = 1;
+    private static final int QUOTE_RESP_HIT_LIFT = 1;
+    private static final int QUOTE_RESP_COUNTER = 2;
+    private static final int QUOTE_RESP_PASS = 6;
     private static final int BUSINESS_REJECT_NOT_AUTHORIZED = 6;
     private static final int QUOTE_STATUS_REJECTED = 5;
     private static final int QUOTE_STATUS_NOT_FOUND = 9;
@@ -1079,7 +1089,7 @@ public final class ArtioFixTranslator implements VenueClockAware {
             String quoteReqId = a.quoteReqId();
 
             if (!rfqRole(sessionId).mayRequest()) {
-                rejectCallback.rejectBusiness(BUSINESS_REJECT_NOT_AUTHORIZED, quoteReqId,
+                rejectCallback.rejectQuoteRequest(quoteReqId, a.symbol(), QRR_NOT_AUTHORIZED,
                         "Session may not request quotes (its RFQ role is DEALER)");
                 return null;
             }
@@ -1087,8 +1097,7 @@ public final class ArtioFixTranslator implements VenueClockAware {
             // T-0288: a quantity the venue cannot hold exactly is refused, never truncated.
             String inexact = a.inexact;
             if (inexact != null) {
-                rejectWithCause(rejectCallback, 0,
-                        a.inexactTooLarge ? RejectCause.EXCEEDS_LIMIT : RejectCause.VALIDATION_FAILED, inexact);
+                rejectCallback.rejectQuoteRequest(quoteReqId, a.symbol(), QRR_EXCEEDS_LIMIT, inexact);
                 return null;
             }
 
@@ -1097,14 +1106,15 @@ public final class ArtioFixTranslator implements VenueClockAware {
             int instrumentId = resolveInstrument(!requestedSymbol.isEmpty(), requestedSymbol, a.securityId(),
                     a.securityIdSource());
             if (instrumentId < 0) {
-                rejectCallback.rejectOrder(0, instrumentRefusal);
+                rejectCallback.rejectQuoteRequest(quoteReqId, a.symbol(), QRR_UNKNOWN_SYMBOL, instrumentRefusal);
                 return null;
             }
 
             String rfqRejection = preTradeValidator.validateRfqQuoteRequest(
                     instrumentId, sessionId, firmId, senderCompId);
             if (rfqRejection != null) {
-                rejectCallback.rejectOrder(0, rfqRejection);
+                rejectCallback.rejectQuoteRequest(quoteReqId, a.symbol(), rfqRefusalReason(rfqRejection),
+                        rfqRejection);
                 return null;
             }
 
@@ -1114,7 +1124,8 @@ public final class ArtioFixTranslator implements VenueClockAware {
 
             long rfqId = rfqIds.openRfq(sessionId, quoteReqId, instrumentId);
             if (rfqId < 0) {
-                rejectCallback.rejectOrder(0, "Duplicate QuoteReqID: " + quoteReqId);
+                rejectCallback.rejectQuoteRequest(quoteReqId, a.symbol(), QRR_OTHER,
+                        "Duplicate QuoteReqID: " + quoteReqId);
                 return null;
             }
 
@@ -1128,7 +1139,7 @@ public final class ArtioFixTranslator implements VenueClockAware {
             return cmd;
         } catch (Exception e) {
             log.error("Failed to translate QuoteRequest", e);
-            rejectCallback.rejectOrder(0, "Internal error");
+            rejectCallback.rejectQuoteRequest(quoteRequestAcceptor.quoteReqId(), "", QRR_OTHER, "Internal error");
             return null;
         }
     }
@@ -1331,7 +1342,19 @@ public final class ArtioFixTranslator implements VenueClockAware {
                 return null;
             }
 
-            int quoteRespType = a.quoteRespTypeSet ? a.quoteRespType : 0;
+            // T-0302 (Feature 011 Rule TE-9): a requester hits/lifts (1), counters (2) or passes (6).
+            // Any other QuoteRespType, or none, is refused: it is never taken as a hit.
+            if (!a.quoteRespTypeSet) {
+                rejectCallback.rejectBusiness(BUSINESS_REJECT_OTHER, quoteRespId, "QuoteRespType (694) is required");
+                return null;
+            }
+            int quoteRespType = a.quoteRespType;
+            if (quoteRespType != QUOTE_RESP_HIT_LIFT && quoteRespType != QUOTE_RESP_COUNTER
+                    && quoteRespType != QUOTE_RESP_PASS) {
+                rejectCallback.rejectBusiness(BUSINESS_REJECT_OTHER, quoteRespId,
+                        "QuoteRespType " + quoteRespType + " is not supported from a requester (1, 2 or 6)");
+                return null;
+            }
             long quoteId = 0L;
             if (a.quoteIdSet) {
                 RfqIds.Quote quote = rfqIds.requesterQuote(rfq.rfqId(), a.quoteId());
@@ -1352,11 +1375,16 @@ public final class ArtioFixTranslator implements VenueClockAware {
                 }
             }
 
+            // The engine's codes: 0 hit/lift, 1 counter, 6 pass.
             int engineSide = switch (quoteRespType) {
-                case 1  -> 0;
-                case 2  -> 1;
-                default -> quoteRespType;
+                case QUOTE_RESP_HIT_LIFT -> 0;
+                case QUOTE_RESP_COUNTER -> 1;
+                default -> QUOTE_RESP_PASS;
             };
+            if (quoteRespType == QUOTE_RESP_HIT_LIFT && !quoteRespId.isEmpty()) {
+                // T-0302: the requester's fill echoes the QuoteRespID of its hit.
+                rfqIds.recordHit(rfq.rfqId(), quoteRespId);
+            }
 
             long bidPx = a.bidPxSet ? a.bidPx : 0L;
             long askPx = a.offerPxSet ? a.offerPx : 0L;
@@ -1377,6 +1405,14 @@ public final class ArtioFixTranslator implements VenueClockAware {
             rejectCallback.rejectOrder(0, "Internal error");
             return null;
         }
+    }
+
+    /// T-0302: the QuoteRequestRejectReason (658) for a pre-trade refusal of a QuoteRequest.
+    private static int rfqRefusalReason(final String refusal) {
+        if (refusal.startsWith("Firm suspended") || refusal.startsWith("Kill switch")) {
+            return QRR_NOT_AUTHORIZED;
+        }
+        return QRR_EXCHANGE_CLOSED;
     }
 
     /// T-0288: why an RFQ price is refused ([PreTradeValidator#validateRfqPrice]), or `null`.
@@ -1800,6 +1836,19 @@ public final class ArtioFixTranslator implements VenueClockAware {
         default void rejectQuote(final String quoteReqId, final @Nullable String quoteId, final int quoteStatus,
                                  final String reason) {
             rejectOrder(0, reason);
+        }
+
+        /// T-0302 — Sends a `QuoteRequestReject (35=AG)` for a refused `QuoteRequest`, with the
+        /// requester's `QuoteReqID`, the `QuoteRequestRejectReason (658)` and the reason in Text.
+        /// The default calls [#rejectOrder].
+        ///
+        /// @param quoteReqId the requester's QuoteReqID
+        /// @param symbol the symbol it named, or empty
+        /// @param reason the QuoteRequestRejectReason
+        /// @param text the reason in words
+        default void rejectQuoteRequest(final String quoteReqId, final String symbol, final int reason,
+                                        final String text) {
+            rejectOrder(0, text);
         }
 
         /// T-0301 — Sends a `BusinessMessageReject (35=j)` for the message being handled, with the

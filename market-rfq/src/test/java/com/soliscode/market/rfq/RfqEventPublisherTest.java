@@ -39,13 +39,14 @@ class RfqEventPublisherTest {
     }
 
     @Test
-    void should_enqueueQuoteRequestBroadcast_withCorrectEventType() {
-        publisher.publishQuoteRequestBroadcast(SESSION_ID, RFQ_ID, INSTRUMENT_ID, 0, 1000L);
+    void should_enqueueTheInvitation_withItsExpiry() {
+        publisher.publishInvitation(SESSION_ID, RFQ_ID, INSTRUMENT_ID, 0, 1000L, 123_456L);
 
         List<RfqEvent> events = drain();
         assertThat(events).hasSize(1);
         RfqEvent event = events.get(0);
-        assertThat(event.eventType()).isEqualTo(1);
+        assertThat(event.eventType()).isEqualTo(RfqEvent.INVITATION);
+        assertThat(event.expireTimeMs()).isEqualTo(123_456L);
         assertThat(event.rfqId()).isEqualTo(RFQ_ID);
         assertThat(event.instrumentId()).isEqualTo(INSTRUMENT_ID);
         assertThat(event.side()).isEqualTo(0);
@@ -61,21 +62,23 @@ class RfqEventPublisherTest {
         List<RfqEvent> events = drain();
         assertThat(events).hasSize(1);
         RfqEvent event = events.get(0);
-        assertThat(event.eventType()).isEqualTo(2);
+        assertThat(event.eventType()).isEqualTo(RfqEvent.QUOTE_STATUS);
         assertThat(event.rfqId()).isEqualTo(RFQ_ID);
         assertThat(event.quoteId()).isEqualTo(quoteId);
         assertThat(event.status()).isEqualTo(5);
+        assertThat(event.text()).isEqualTo("Rejected");
         assertThat(event.targetSessionId()).isEqualTo(SESSION_ID);
     }
 
     @Test
     void should_enqueueTradeExecuted_withCorrectFields() {
-        publisher.publishTradeExecuted(SESSION_ID, RFQ_ID, INSTRUMENT_ID, 1, 10050L, 500L);
+        publisher.publishTradeExecuted(SESSION_ID, RFQ_ID, 9L, INSTRUMENT_ID, 1, 10050L, 500L);
 
         List<RfqEvent> events = drain();
         assertThat(events).hasSize(1);
         RfqEvent event = events.get(0);
-        assertThat(event.eventType()).isEqualTo(4);
+        assertThat(event.eventType()).isEqualTo(RfqEvent.TRADE_EXECUTED);
+        assertThat(event.quoteId()).isEqualTo(9L);
         assertThat(event.rfqId()).isEqualTo(RFQ_ID);
         assertThat(event.instrumentId()).isEqualTo(INSTRUMENT_ID);
         assertThat(event.side()).isEqualTo(1);
@@ -84,15 +87,42 @@ class RfqEventPublisherTest {
     }
 
     @Test
-    void should_enqueueRfqExpired_withCorrectFields() {
-        publisher.publishRfqExpired(SESSION_ID, RFQ_ID, "Selection timeout");
+    void should_enqueueTheRfqsEnd_withAFixQuoteStatus() {
+        publisher.publishRfqEnded(SESSION_ID, RFQ_ID, 7, "Selection timeout");
 
         List<RfqEvent> events = drain();
         assertThat(events).hasSize(1);
         RfqEvent event = events.get(0);
-        assertThat(event.eventType()).isEqualTo(5);
-        assertThat(event.status()).isEqualTo(2);
-        assertThat(event.rfqId()).isEqualTo(RFQ_ID);
+        assertThat(event.eventType()).isEqualTo(RfqEvent.RFQ_ENDED);
+        assertThat(event.status()).as("QuoteStatus 7, Expired").isEqualTo(7);
+        assertThat(event.text()).isEqualTo("Selection timeout");
+    }
+
+    @Test
+    void should_enqueueAPresentedQuote_withBothSides() {
+        publisher.publishQuotePresented(SESSION_ID, RFQ_ID, 11L, INSTRUMENT_ID, 99L, 101L, 50L, 1, 777L);
+
+        RfqEvent event = drain().get(0);
+        assertThat(event.eventType()).isEqualTo(RfqEvent.QUOTE_PRESENTED);
+        assertThat(event.price()).isEqualTo(99L);
+        assertThat(event.offerPrice()).isEqualTo(101L);
+        assertThat(event.bidSize()).isEqualTo(50L);
+        assertThat(event.offerSize()).isEqualTo(50L);
+        assertThat(event.quoteType()).isEqualTo(1);
+        assertThat(event.expireTimeMs()).isEqualTo(777L);
+    }
+
+    @Test
+    void should_enqueueADealerNotice_andARequestReject() {
+        publisher.publishDealerNotice(SESSION_ID, RFQ_ID, 11L, INSTRUMENT_ID, 2, 99L, 101L, "");
+        publisher.publishRequestRejected(SESSION_ID, RFQ_ID, INSTRUMENT_ID, 8, "No eligible dealers");
+
+        List<RfqEvent> events = drain();
+        assertThat(events.get(0).eventType()).isEqualTo(RfqEvent.DEALER_NOTICE);
+        assertThat(events.get(0).status()).as("QuoteRespType: counter").isEqualTo(2);
+        assertThat(events.get(0).offerPrice()).isEqualTo(101L);
+        assertThat(events.get(1).eventType()).isEqualTo(RfqEvent.REQUEST_REJECTED);
+        assertThat(events.get(1).status()).as("QuoteRequestRejectReason").isEqualTo(8);
     }
 
     @Test
@@ -103,7 +133,8 @@ class RfqEventPublisherTest {
         List<RfqEvent> events = drain();
         assertThat(events).hasSize(1);
         RfqEvent event = events.get(0);
-        assertThat(event.eventType()).isEqualTo(6);
+        assertThat(event.eventType()).isEqualTo(RfqEvent.QUOTE_EXPIRED);
+        assertThat(event.status()).isEqualTo(7);
         assertThat(event.rfqId()).isEqualTo(RFQ_ID);
         assertThat(event.quoteId()).isEqualTo(quoteId);
     }
@@ -113,7 +144,7 @@ class RfqEventPublisherTest {
         LeaseManager neverHeld = new NeverHeldLeaseManager();
         RfqEventPublisher standbyPublisher = new RfqEventPublisher(queue, neverHeld);
 
-        standbyPublisher.publishQuoteRequestBroadcast(SESSION_ID, RFQ_ID, INSTRUMENT_ID, 0, 1000L);
+        standbyPublisher.publishInvitation(SESSION_ID, RFQ_ID, INSTRUMENT_ID, 0, 1000L, 0L);
 
         assertThat(queue.poll()).isNull();
     }
@@ -126,11 +157,11 @@ class RfqEventPublisherTest {
 
         // Fill queue to capacity
         for (int i = 0; i < 4; i++) {
-            fullPublisher.publishQuoteRequestBroadcast(SESSION_ID, RFQ_ID + i, INSTRUMENT_ID, 0, 100L);
+            fullPublisher.publishInvitation(SESSION_ID, RFQ_ID + i, INSTRUMENT_ID, 0, 100L, 0L);
         }
 
         // Next publish to a full queue should not throw
-        fullPublisher.publishQuoteRequestBroadcast(SESSION_ID, RFQ_ID + 99, INSTRUMENT_ID, 0, 100L);
+        fullPublisher.publishInvitation(SESSION_ID, RFQ_ID + 99, INSTRUMENT_ID, 0, 100L, 0L);
     }
 
     static final class NeverHeldLeaseManager implements LeaseManager {

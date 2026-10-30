@@ -1,5 +1,6 @@
 package com.soliscode.market.test.fix;
 
+import java.math.BigDecimal;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -578,6 +579,57 @@ public final class ArtioFixTestClient implements SessionHandler {
             LockSupport.parkNanos(50_000_000L);
         }
         return null;
+    }
+
+    /// T-0302 (ADR 047): the venue's QuoteID of a quote this requester was shown (35=S) on its RFQ.
+    /// A requester names a quote only by that id; the dealer's own QuoteID names nothing to it.
+    ///
+    /// @param quoteReqId the requester's own QuoteReqID
+    /// @param price the quote's bid or offer, as sent by the dealer; `null` for the first quote
+    ///     shown on the RFQ
+    /// @param timeout maximum wait
+    /// @return the venue's QuoteID (`Q` and digits)
+    public String awaitPresentedQuoteId(final String quoteReqId, final @Nullable String price,
+            final Duration timeout) {
+        BigDecimal wanted = price == null ? null : new BigDecimal(price);
+        long deadlineNs = System.nanoTime() + timeout.toNanos();
+        while (System.nanoTime() < deadlineNs) {
+            for (FixView m : capturedMessages) {
+                if ("S".equals(m.msgType()) && quoteReqId.equals(m.getString(131))
+                        && (wanted == null || hasPrice(m, 132, wanted) || hasPrice(m, 133, wanted))) {
+                    return m.getString(117);
+                }
+            }
+            LockSupport.parkNanos(20_000_000L);
+        }
+        throw new RuntimeException("Timed out waiting for a quote (35=S) on " + quoteReqId
+                + (price == null ? "" : " at " + price) + " after " + timeout);
+    }
+
+    /// T-0302: the QuoteStatusReport (35=AI) with the given QuoteStatus (297) on an RFQ. The
+    /// requester's first report is its acknowledgement (297=0); this waits for a later one.
+    ///
+    /// @param quoteReqId the QuoteReqID the report carries
+    /// @param quoteStatus the QuoteStatus wanted
+    /// @param timeout maximum wait
+    /// @return the report
+    public FixView awaitQuoteStatus(final String quoteReqId, final String quoteStatus, final Duration timeout) {
+        long deadlineNs = System.nanoTime() + timeout.toNanos();
+        while (System.nanoTime() < deadlineNs) {
+            for (FixView m : capturedMessages) {
+                if ("AI".equals(m.msgType()) && quoteReqId.equals(m.getString(131))
+                        && quoteStatus.equals(m.getString(297))) {
+                    return m;
+                }
+            }
+            LockSupport.parkNanos(20_000_000L);
+        }
+        throw new RuntimeException("Timed out waiting for QuoteStatus " + quoteStatus + " on " + quoteReqId
+                + " after " + timeout);
+    }
+
+    private static boolean hasPrice(final FixView m, final int tag, final BigDecimal wanted) {
+        return m.isSetField(tag) && new BigDecimal(m.getString(tag)).compareTo(wanted) == 0;
     }
 
     // --- Latency taps ---

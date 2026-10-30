@@ -44,7 +44,7 @@ class RfqSystemTest extends TopologyASystemTest {
                 .quoteReqId(quoteReqId).symbol("MSFT").side('1').orderQty(100)
                 .build());
 
-        FixView broadcast = dealerClient.awaitMessage("AI", LONG_TIMEOUT);
+        FixView broadcast = dealerClient.awaitMessage("R", LONG_TIMEOUT);
         assertThat(broadcast).isNotNull();
         assertThat(broadcast.getString(FixTags.QUOTE_REQ_ID)).isNotBlank();
 
@@ -65,7 +65,8 @@ class RfqSystemTest extends TopologyASystemTest {
         }
 
         artioOrderEntryClient.send(ArtioQuoteResponseBuilder.create()
-                .quoteReqId(quoteReqId).quoteId(quoteId).quoteRespType(1)
+                .quoteReqId(quoteReqId)
+                .quoteId(artioOrderEntryClient.awaitPresentedQuoteId(quoteReqId, null, LONG_TIMEOUT)).quoteRespType(1)
                 .build());
 
         FixView requesterFill = artioOrderEntryClient.awaitMessage("8", LONG_TIMEOUT);
@@ -83,7 +84,7 @@ class RfqSystemTest extends TopologyASystemTest {
                 .quoteReqId(quoteReqId).symbol("MSFT").side('1').orderQty(100)
                 .build());
 
-        FixView broadcast = dealerClient.awaitMessage("AI", LONG_TIMEOUT);
+        FixView broadcast = dealerClient.awaitMessage("R", LONG_TIMEOUT);
         assertThat(broadcast).isNotNull();
 
         // T-0301 (ADR 047): a QuoteCancel is the dealer's; the requester's is refused, and the
@@ -124,12 +125,13 @@ class RfqSystemTest extends TopologyASystemTest {
                 .quoteReqId(quoteReqId).symbol("MSFT").side('1').orderQty(100)
                 .build());
 
-        FixView broadcast = dealerClient.awaitMessage("AI", LONG_TIMEOUT);
+        FixView broadcast = dealerClient.awaitMessage("R", LONG_TIMEOUT);
         assertThat(broadcast).isNotNull();
 
-        FixView expiredNotify = artioOrderEntryClient.awaitMessage("AI",
+        // T-0302: the first report is the acknowledgement (297=0); the RFQ's end is 297=7.
+        FixView expiredNotify = artioOrderEntryClient.awaitQuoteStatus(quoteReqId, "7",
                 Duration.ofSeconds(8));
-        assertThat(expiredNotify).isNotNull();
+        assertThat(expiredNotify.getString(FixTags.QUOTE_REQ_ID)).isEqualTo(quoteReqId);
     }
 
     /// AC-RFQ-31: ANONYMOUS strategy must not leak dealer CompID to the requester.
@@ -144,7 +146,7 @@ class RfqSystemTest extends TopologyASystemTest {
                 .quoteReqId(quoteReqId).symbol("MSFT").side('1').orderQty(100)
                 .build());
 
-        FixView broadcast = dealerClient.awaitMessage("AI", LONG_TIMEOUT);
+        FixView broadcast = dealerClient.awaitMessage("R", LONG_TIMEOUT);
         assertThat(broadcast).isNotNull();
 
         String quoteId = q9001;
@@ -164,7 +166,8 @@ class RfqSystemTest extends TopologyASystemTest {
         }
 
         artioOrderEntryClient.send(ArtioQuoteResponseBuilder.create()
-                .quoteReqId(quoteReqId).quoteId(quoteId).quoteRespType(1)
+                .quoteReqId(quoteReqId)
+                .quoteId(artioOrderEntryClient.awaitPresentedQuoteId(quoteReqId, null, LONG_TIMEOUT)).quoteRespType(1)
                 .build());
 
         FixView requesterFill = artioOrderEntryClient.awaitMessage("8", LONG_TIMEOUT);
@@ -184,7 +187,7 @@ class RfqSystemTest extends TopologyASystemTest {
     }
 
     /// AC-RFQ-36: with `done-away-notification=true`, the non-selected dealer
-    /// receives a QuoteStatusReport with QuoteStatus=17 (Canceled).
+    /// receives a QuoteResponse (35=AJ) with QuoteRespType 5 (Done Away) (T-0302).
     @Disabled("T-0131 / T-0136: passes in isolation but fails when run alongside"
             + " the other RfqSystemTest methods. TopologyA's additionalArtioOrderEntryClient"
             + " stops/recreates dealer clients on @AfterEach; the second-test fresh ARTIOCLIENT3"
@@ -204,12 +207,12 @@ class RfqSystemTest extends TopologyASystemTest {
                 .quoteReqId(quoteReqId).symbol("MSFT").side('1').orderQty(100)
                 .build());
 
-        FixView broadcast1 = dealerClient.awaitMessage("AI", LONG_TIMEOUT);
-        FixView broadcast2 = dealerClient2.awaitMessage("AI", LONG_TIMEOUT);
+        FixView broadcast1 = dealerClient.awaitMessage("R", LONG_TIMEOUT);
+        FixView broadcast2 = dealerClient2.awaitMessage("R", LONG_TIMEOUT);
         assertThat(broadcast1).isNotNull();
         assertThat(broadcast2).isNotNull();
 
-        String winningQuoteId = "9201";
+        String winningQuoteId = "9201-" + uniqueId();
         dealerClient.send(ArtioQuoteBuilder.create()
                 .quoteReqId(broadcast1.getString(FixTags.QUOTE_REQ_ID))
                 .quoteId(winningQuoteId).symbol("MSFT")
@@ -218,7 +221,7 @@ class RfqSystemTest extends TopologyASystemTest {
                 .build());
         assertThat(dealerClient.awaitMessage("AI", LONG_TIMEOUT)).isNotNull();
 
-        String losingQuoteId = "9202";
+        String losingQuoteId = "9202-" + uniqueId();
         dealerClient2.send(ArtioQuoteBuilder.create()
                 .quoteReqId(broadcast2.getString(FixTags.QUOTE_REQ_ID))
                 .quoteId(losingQuoteId).symbol("MSFT")
@@ -235,22 +238,22 @@ class RfqSystemTest extends TopologyASystemTest {
         }
 
         artioOrderEntryClient.send(ArtioQuoteResponseBuilder.create()
-                .quoteReqId(quoteReqId).quoteId(winningQuoteId).quoteRespType(1)
+                .quoteReqId(quoteReqId)
+                .quoteId(artioOrderEntryClient.awaitPresentedQuoteId(quoteReqId, "15", LONG_TIMEOUT)).quoteRespType(1)
                 .build());
 
         assertThat(artioOrderEntryClient.awaitMessage("8", LONG_TIMEOUT)).isNotNull();
 
-        // QuoteStatus=17 (Canceled) for done-away.
         long deadline = System.currentTimeMillis() + LONG_TIMEOUT.toMillis();
         FixView doneAway = null;
         while (System.currentTimeMillis() < deadline && doneAway == null) {
             for (FixView m : dealerClient2.capturedMessages()) {
-                if (!"AI".equals(m.msgType())) {
+                // T-0302 (ADR 047): the done-away notice is QuoteResponse (35=AJ), QuoteRespType 5.
+                if (!"AJ".equals(m.msgType())) {
                     continue;
                 }
-                int status = m.isSetField(FixTags.QUOTE_STATUS)
-                        ? m.getInt(FixTags.QUOTE_STATUS) : -1;
-                if (status == 17) {
+                int status = m.isSetField(694) ? m.getInt(694) : -1;
+                if (status == 5) {
                     doneAway = m;
                     break;
                 }
@@ -261,7 +264,7 @@ class RfqSystemTest extends TopologyASystemTest {
         }
         assertThat(doneAway)
                 .as("non-selected dealer ARTIOCLIENT3 must receive Done Away "
-                        + "(QuoteStatus=17) under done-away-notification=true")
+                        + "(QuoteResponse 694=5) under done-away-notification=true")
                 .isNotNull();
 
         if (doneAway.isSetField(FixTags.TEXT)) {

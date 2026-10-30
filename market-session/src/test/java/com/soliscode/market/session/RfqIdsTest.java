@@ -46,15 +46,12 @@ class RfqIdsTest {
     }
 
     @Test
-    void theRequester_namesAQuoteByTheVenuesId_orTheDealersWhenUnambiguous() {
+    void theRequester_namesAQuoteByTheVenuesId_only() {
         long rfqId = ids.openRfq(1, "QR-1", 7);
         long q1 = ids.newQuote(2, "SAME", rfqId);
         assertThat(ids.requesterQuote(rfqId, RfqIds.venueQuoteId(q1))).isNotNull()
                 .extracting(RfqIds.Quote::quoteId).isEqualTo(q1);
-        assertThat(ids.requesterQuote(rfqId, "SAME")).isNotNull().extracting(RfqIds.Quote::quoteId).isEqualTo(q1);
-
-        ids.newQuote(3, "SAME", rfqId);
-        assertThat(ids.requesterQuote(rfqId, "SAME")).as("two dealers sent the same id").isNull();
+        assertThat(ids.requesterQuote(rfqId, "SAME")).as("the dealer's own QuoteID (T-0302)").isNull();
         assertThat(ids.requesterQuote(rfqId + 99, RfqIds.venueQuoteId(q1))).as("another RFQ").isNull();
     }
 

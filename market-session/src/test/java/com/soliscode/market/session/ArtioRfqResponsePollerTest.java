@@ -10,9 +10,8 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.api.RfqEvent;
-import com.soliscode.market.session.artiogen.builder.ExecutionReportEncoder;
-import com.soliscode.market.session.artiogen.builder.QuoteStatusReportEncoder;
 
+import uk.co.real_logic.artio.builder.Encoder;
 import uk.co.real_logic.artio.session.CompositeKey;
 import uk.co.real_logic.artio.session.Session;
 
@@ -47,8 +46,13 @@ class ArtioRfqResponsePollerTest {
             @Override public long quoteId()        { return quoteId; }
             @Override public int instrumentId()    { return 1; }
             @Override public int side()            { return 0; }
-            @Override public long price()          { return 100_0000L; }
+            @Override public long price()          { return 100_000_000_000L; }
             @Override public long quantity()       { return 50L; }
+            @Override public long offerPrice()     { return 101_000_000_000L; }
+            @Override public long bidSize()        { return 50L; }
+            @Override public long offerSize()      { return 50L; }
+            @Override public long expireTimeMs()   { return 1_000L; }
+            @Override public int quoteType()       { return 1; }
         };
     }
 
@@ -59,8 +63,7 @@ class ArtioRfqResponsePollerTest {
         when(key.remoteCompId()).thenReturn("DEALER1");
         when(s.compositeKey()).thenReturn(key);
         // Successful send → non-negative position.
-        when(s.trySend(any(QuoteStatusReportEncoder.class))).thenReturn(100L);
-        when(s.trySend(any(ExecutionReportEncoder.class))).thenReturn(100L);
+        when(s.trySend(any(Encoder.class))).thenReturn(100L);
         return s;
     }
 
@@ -74,20 +77,15 @@ class ArtioRfqResponsePollerTest {
         SessionRegistry registry = new SessionRegistry();
         ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(queue, sessionMap, registry);
 
-        queue.offer(event(1, 42));   // QuoteRequestBroadcast
-        queue.offer(event(2, 42));   // QuoteStatusUpdate
-        queue.offer(event(3, 42));   // QuotePresented
-        queue.offer(event(4, 42));   // TradeExecuted
-        queue.offer(event(5, 42));   // RfqCancelled/Expired
-        queue.offer(event(6, 42));   // QuoteExpired
+        for (int type = RfqEvent.INVITATION; type <= RfqEvent.REQUEST_ACCEPTED; type++) {
+            queue.offer(event(type, 42));
+        }
         queue.offer(event(99, 42));  // unknown type → log + skip
 
         poller.drainAll();
 
         assertThat(queue.isEmpty()).isTrue();
-        // 5 QSRs + 1 ER = 6 trySend calls; the unknown type triggers no send.
-        verify(fixSession, org.mockito.Mockito.times(5)).trySend(any(QuoteStatusReportEncoder.class));
-        verify(fixSession, org.mockito.Mockito.times(1)).trySend(any(ExecutionReportEncoder.class));
+        verify(fixSession, org.mockito.Mockito.times(9)).trySend(any(Encoder.class));
     }
 
     @Test
@@ -155,55 +153,86 @@ class ArtioRfqResponsePollerTest {
         assertThat(poller.sessionMap()).isSameAs(sessionMap);
     }
 
-    @Test
-    void buildRfqTerminal_status3_setsCanceledAndText() {
-        MpscArrayQueue<RfqEvent> queue = new MpscArrayQueue<>(1);
-        SessionRegistry registry = new SessionRegistry();
-        ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(queue, Map.of(), registry);
-
-        QuoteStatusReportEncoder enc = poller.buildRfqTerminal(event(5, 1, 3));
-        assertThat(enc.quoteStatus()).isEqualTo(17); // Canceled
+    private ArtioRfqResponsePoller pollerWith(final RfqIds ids) {
+        ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(new MpscArrayQueue<>(1), Map.of(),
+                new SessionRegistry());
+        poller.setRfqIds(ids);
+        return poller;
     }
 
     @Test
-    void buildRfqTerminal_otherStatus_setsExpired() {
-        MpscArrayQueue<RfqEvent> queue = new MpscArrayQueue<>(1);
-        SessionRegistry registry = new SessionRegistry();
-        ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(queue, Map.of(), registry);
+    void theInvitation_isAQuoteRequest_withTheInstrumentSideQuantityAndExpiry() {
+        RfqIds ids = new RfqIds(4);
+        long rfqId = ids.openRfq(42, "MY-QR", 1);
+        ArtioRfqResponsePoller poller = pollerWith(ids);
 
-        QuoteStatusReportEncoder enc = poller.buildRfqTerminal(event(5, 1, 0));
-        assertThat(enc.quoteStatus()).isEqualTo(7); // Expired
+        String fix = fix(poller.buildInvitation(event(RfqEvent.INVITATION, 7, 0, rfqId, 0L)));
+
+        assertThat(fix).contains("|35=R|", "|131=R" + rfqId + "|", "|55=1|", "|54=1|", "|38=50|",
+                "|126=19700101-00:00:01.000|", "|58=Invitation to quote|");
     }
 
     @Test
-    void buildQuoteRequestBroadcast_setsPending() {
-        MpscArrayQueue<RfqEvent> queue = new MpscArrayQueue<>(1);
-        SessionRegistry registry = new SessionRegistry();
-        ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(queue, Map.of(), registry);
+    void aPresentedQuote_isAQuote_underTheVenuesQuoteId_withBothSides() {
+        RfqIds ids = new RfqIds(4);
+        long rfqId = ids.openRfq(42, "MY-QR", 1);
+        long quoteId = ids.newQuote(7, "DLR-Q", rfqId);
 
-        QuoteStatusReportEncoder enc = poller.buildQuoteRequestBroadcast(event(1, 1));
-        assertThat(enc.quoteStatus()).isEqualTo(10);
+        String fix = fix(pollerWith(ids).buildPresentedQuote(event(RfqEvent.QUOTE_PRESENTED, 42, 0, rfqId, quoteId)));
+
+        assertThat(fix).contains("|35=S|", "|131=MY-QR|", "|117=Q" + quoteId + "|", "|132=100|", "|133=101|",
+                "|134=50|", "|135=50|", "|537=1|", "|62=19700101-00:00:01.000|");
     }
 
     @Test
-    void buildQuotePresented_setsAccepted() {
-        MpscArrayQueue<RfqEvent> queue = new MpscArrayQueue<>(1);
-        SessionRegistry registry = new SessionRegistry();
-        ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(queue, Map.of(), registry);
+    void theRequestersFill_echoesItsHit_andIsMarkedPreviouslyQuoted() {
+        RfqIds ids = new RfqIds(4);
+        long rfqId = ids.openRfq(42, "MY-QR", 1);
+        long quoteId = ids.newQuote(7, "DLR-Q", rfqId);
+        ids.recordHit(rfqId, "HIT-1");
+        ArtioRfqResponsePoller poller = pollerWith(ids);
 
-        QuoteStatusReportEncoder enc = poller.buildQuotePresented(event(3, 1));
-        assertThat(enc.quoteStatus()).isEqualTo(0);
+        String requester = fix(poller.buildTradeExecuted(event(RfqEvent.TRADE_EXECUTED, 42, 0, rfqId, quoteId)));
+        String dealer = fix(poller.buildTradeExecuted(event(RfqEvent.TRADE_EXECUTED, 7, 0, rfqId, quoteId)));
+
+        assertThat(requester).contains("|35=8|", "|11=HIT-1|", "|693=HIT-1|", "|40=D|", "|150=F|", "|55=1|",
+                "|38=50|", "|32=50|", "|31=100|", "|37=R" + rfqId + "-1|", "|17=R" + rfqId + "-E1|");
+        assertThat(requester).containsPattern("\\|75=\\d{8}\\|").containsPattern("\\|60=\\d{8}-");
+        assertThat(dealer).contains("|11=DLR-Q|", "|37=R" + rfqId + "-2|").doesNotContain("|693=");
     }
 
     @Test
-    void buildTradeExecuted_setsFillFields() {
-        MpscArrayQueue<RfqEvent> queue = new MpscArrayQueue<>(1);
-        SessionRegistry registry = new SessionRegistry();
-        ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(queue, Map.of(), registry);
+    void aDealerNotice_isAQuoteResponse_withTheDealersOwnQuoteId() {
+        RfqIds ids = new RfqIds(4);
+        long rfqId = ids.openRfq(42, "MY-QR", 1);
+        long quoteId = ids.newQuote(7, "DLR-Q", rfqId);
 
-        ExecutionReportEncoder enc = poller.buildTradeExecuted(event(4, 1));
-        assertThat(enc.execType()).isEqualTo('F');
-        assertThat(enc.ordStatus()).isEqualTo('2');
-        assertThat(enc.side()).isEqualTo('1');
+        String fix = fix(pollerWith(ids).buildDealerNotice(event(RfqEvent.DEALER_NOTICE, 7, 5, rfqId, quoteId)));
+
+        assertThat(fix).contains("|35=AJ|", "|131=R" + rfqId + "|", "|117=DLR-Q|", "|694=5|", "|55=1|");
+    }
+
+    @Test
+    void aRefusedRequest_isAQuoteRequestReject_withItsReason() {
+        RfqIds ids = new RfqIds(4);
+        long rfqId = ids.openRfq(42, "MY-QR", 1);
+
+        String fix = fix(pollerWith(ids).buildRequestReject(event(RfqEvent.REQUEST_REJECTED, 42, 8, rfqId, 0L)));
+
+        assertThat(fix).contains("|35=AG|", "|131=MY-QR|", "|658=8|", "|55=1|");
+    }
+
+    @Test
+    void theRfqsEnd_isAStatusReportWithoutQuoteId() {
+        RfqIds ids = new RfqIds(4);
+        long rfqId = ids.openRfq(42, "MY-QR", 1);
+
+        String fix = fix(pollerWith(ids).buildQuoteStatus(event(RfqEvent.RFQ_ENDED, 42, 7, rfqId, 99L), false));
+
+        assertThat(fix).contains("|35=AI|", "|131=MY-QR|", "|297=7|").doesNotContain("|117=");
+    }
+
+    private static String fix(final Encoder enc) {
+        return "|" + ArtioOutboundTestSupport.encode(enc).toString().replace('\u0001', '|');
     }
 }

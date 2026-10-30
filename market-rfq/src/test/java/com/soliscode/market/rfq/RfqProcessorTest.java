@@ -121,7 +121,7 @@ class RfqProcessorTest {
         processor.closeWindow(publisher);
 
         assertThat(processor.state()).isEqualTo(RfqSessionState.EXPIRED);
-        assertThat(publisher.eventsByMethod("RfqExpired"))
+        assertThat(publisher.eventsByMethod("RfqEnded"))
             .anyMatch(e -> e.targetSessionId() == REQUESTER && e.rfqId() == RFQ_ID);
     }
 
@@ -137,18 +137,22 @@ class RfqProcessorTest {
     }
 
     @Test
-    void should_notifyAllDealers_onRequesterCancel() {
+    void should_tellTheRequesterAndEveryDealer_whenTheRequesterPasses() {
         openRfq();
         addQuote(DEALER_A, QUOTE_ID_A, 9900L, 10100L);
         addQuote(DEALER_B, QUOTE_ID_B, 9800L, 10200L);
         publisher.events().clear();
 
-        processor.onRequesterCancel(publisher);
+        processor.onRequesterPass(publisher);
 
         assertThat(processor.state()).isEqualTo(RfqSessionState.CANCELLED);
-        assertThat(publisher.eventsByMethod("QuoteStatusExpired"))
-            .extracting(RfqEngineTestSupport.CapturedEvent::targetSessionId)
-            .containsExactlyInAnyOrder(DEALER_A, DEALER_B);
+        // T-0302: the requester QuoteStatus 4 (Canceled All); each dealer QuoteResponse 6 (Pass).
+        assertThat(publisher.eventsByMethod("RfqEnded")).singleElement()
+            .satisfies(e -> assertThat(e.status()).isEqualTo(4));
+        assertThat(publisher.eventsByMethod("DealerNotice"))
+            .extracting(RfqEngineTestSupport.CapturedEvent::targetSessionId, RfqEngineTestSupport.CapturedEvent::status)
+            .containsExactlyInAnyOrder(org.assertj.core.groups.Tuple.tuple(DEALER_A, 6),
+                org.assertj.core.groups.Tuple.tuple(DEALER_B, 6));
     }
 
     @Test
@@ -161,7 +165,7 @@ class RfqProcessorTest {
         processor.onQuoteExpired(QUOTE_ID_A, publisher);
 
         assertThat(processor.state()).isEqualTo(RfqSessionState.EXPIRED);
-        assertThat(publisher.eventsByMethod("RfqExpired"))
+        assertThat(publisher.eventsByMethod("RfqEnded"))
             .anyMatch(e -> e.targetSessionId() == REQUESTER);
     }
 
@@ -189,9 +193,9 @@ class RfqProcessorTest {
         processor.onSelectionTimeout(publisher);
 
         assertThat(processor.state()).isEqualTo(RfqSessionState.EXPIRED);
-        assertThat(publisher.eventsByMethod("RfqExpired"))
+        assertThat(publisher.eventsByMethod("RfqEnded"))
             .anyMatch(e -> e.targetSessionId() == REQUESTER);
-        assertThat(publisher.eventsByMethod("QuoteStatusExpired"))
+        assertThat(publisher.eventsByMethod("DealerNotice"))
             .anyMatch(e -> e.targetSessionId() == DEALER_A);
     }
 
@@ -217,9 +221,11 @@ class RfqProcessorTest {
         processor.onNegotiationTimeout(publisher);
 
         assertThat(processor.state()).isEqualTo(RfqSessionState.EXPIRED);
-        assertThat(publisher.eventsByMethod("RfqExpired"))
-            .anyMatch(e -> e.targetSessionId() == REQUESTER);
-        assertThat(publisher.eventsByMethod("RfqExpired"))
-            .anyMatch(e -> e.targetSessionId() == DEALER_A);
+        // T-0302: the requester is told the RFQ expired (QuoteStatus 7); every dealer, the countered
+        // one included, gets QuoteResponse 3 (Expired).
+        assertThat(publisher.eventsByMethod("RfqEnded"))
+            .extracting(RfqEngineTestSupport.CapturedEvent::targetSessionId).containsExactly(REQUESTER);
+        assertThat(publisher.eventsByMethod("DealerNotice"))
+            .anyMatch(e -> e.targetSessionId() == DEALER_A && e.status() == 3);
     }
 }

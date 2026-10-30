@@ -217,14 +217,15 @@ public class RfqEngine {
         // instrument (0 = no limit).
         if (maxPerRequesterInstrument > 0
                 && liveRfqs(command.sessionId(), command.instrumentId()) >= maxPerRequesterInstrument) {
-            eventPublisher.publishReject(command.sessionId(), command.rfqId(),
+            eventPublisher.publishRequestRejected(command.sessionId(), command.rfqId(), command.instrumentId(),
+                RfqEventPublisher.REJECT_EXCEEDS_LIMIT,
                 "Concurrent RFQ limit exceeded for this requester+instrument combination");
             return;
         }
         RfqProcessor processor = processorPool.claim();
         if (processor == null) {
-            eventPublisher.publishReject(command.sessionId(), command.rfqId(),
-                "RFQ capacity exceeded");
+            eventPublisher.publishRequestRejected(command.sessionId(), command.rfqId(), command.instrumentId(),
+                RfqEventPublisher.REJECT_OTHER, "RFQ capacity exceeded");
             return;
         }
         processor.open(command, dealerRouter, windowManager, eventPublisher);
@@ -327,14 +328,15 @@ public class RfqEngine {
         }
 
         /// QuoteRespType determines action:
-        /// 0=HIT/LIFT (execute), 1=COUNTER, 5=PASS, 6=DONE_AWAY (pass variant)
+        /// 0=HIT/LIFT (execute), 1=COUNTER, 6=PASS (T-0302: DoneAway is never a requester's pass;
+        /// the session layer refuses QuoteRespTypes other than 1, 2 and 6)
         int quoteRespType = command.side(); // reused field for QuoteRespType wire value
 
         switch (quoteRespType) {
             case 0 -> processor.onHitLift(command.quoteId(), eventPublisher,
                     tradeReporter, doneAwayNotification);
             case 1 -> processor.onCounter(command, eventPublisher, allowNegotiation);
-            case 5, 6 -> processor.onRequesterPass(eventPublisher);
+            case 6 -> processor.onRequesterPass(eventPublisher);
             default -> log.warn("Unknown QuoteRespType: {} for rfqId={}", quoteRespType, command.rfqId());
         }
 

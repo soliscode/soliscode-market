@@ -21,7 +21,7 @@ public class RfqProcessor {
     private int instrumentId;
     private int side;                         // RfqSide wire value
     private long requestedQuantity;
-    @SuppressWarnings({ "UnusedVariable", "unused" }) // reserved for window-close reporting
+    /// When quoting closes (epoch ms, venue clock): on the invitations and the acknowledgement.
     private long windowCloseTimeEpochMs;
     private @Nullable RfqSessionState state;
     private int counterTargetDealerSessionId; // 0 when not NEGOTIATING
@@ -58,19 +58,26 @@ public class RfqProcessor {
         this.instrumentId = command.instrumentId();
         this.side = command.side();
         this.requestedQuantity = command.quantity();
-        this.state = RfqSessionState.OPEN;
-
-        this.windowCloseTimeEpochMs = windowManager.openWindow(rfqId, instrumentId, 0);
-
         int[] dealers = dealerRouter.resolveEligibleDealers(instrumentId);
         invitedCount = 0;
         for (int dealerSessionId : dealers) {
-            if (dealerSessionId == requesterSessionId || invitedCount == invitedDealers.length) {
-                continue;
+            if (dealerSessionId != requesterSessionId && invitedCount < invitedDealers.length) {
+                invitedDealers[invitedCount++] = dealerSessionId;
             }
-            invitedDealers[invitedCount++] = dealerSessionId;
-            publisher.publishQuoteRequestBroadcast(
-                dealerSessionId, rfqId, instrumentId, side, requestedQuantity);
+        }
+        // T-0302 (Feature 011 Rule RF-7): an RFQ no dealer may answer is refused, not opened.
+        if (invitedCount == 0) {
+            this.state = RfqSessionState.CANCELLED;
+            publisher.publishRequestRejected(requesterSessionId, rfqId, instrumentId,
+                RfqEventPublisher.REJECT_NO_MARKET, "No eligible dealers for this instrument");
+            return;
+        }
+        this.state = RfqSessionState.OPEN;
+        this.windowCloseTimeEpochMs = windowManager.openWindow(rfqId, instrumentId, 0);
+        publisher.publishRequestAccepted(requesterSessionId, rfqId, instrumentId, windowCloseTimeEpochMs);
+        for (int i = 0; i < invitedCount; i++) {
+            publisher.publishInvitation(invitedDealers[i], rfqId, instrumentId, side, requestedQuantity,
+                windowCloseTimeEpochMs);
         }
     }
 
@@ -143,6 +150,13 @@ public class RfqProcessor {
                 "Quoted quantity must match requested quantity");
             return;
         }
+        // T-0302: the side the requester can trade on must be quoted, at a price above 0.
+        String sideProblem = sideProblem(command.bidPrice(), command.askPrice());
+        if (sideProblem != null) {
+            publisher.publishQuoteStatusUpdate(command.sessionId(), rfqId,
+                command.quoteId(), 5 /* Rejected */, sideProblem);
+            return;
+        }
 
         boolean accepted = quoteCollector.addOrReplace(
             command.sessionId(), command.quoteId(), command.bidPrice(),
@@ -165,26 +179,23 @@ public class RfqProcessor {
         }
     }
 
-    /// Simplified onQuote overload used by `RfqEngine` dispatch.
-    ///
-    /// @param command the Quote command
-    public void onQuote(final RfqCommand command) {
-        // State check only -- RfqEngine dispatches full parameters separately
-        if (state != RfqSessionState.OPEN && state != RfqSessionState.NEGOTIATING) {
-            // State mismatch -- no action (engine will log)
-        }
-    }
-
     /// Closes the quote window. Transitions to QUOTES_PRESENTED or EXPIRED.
+    ///
+    /// T-0302 (Rule QP-2): on QUOTES_PRESENTED the requester is shown every live quote, each as a
+    /// Quote (35=S) under the venue's QuoteID.
     void closeWindow(final RfqEventPublisher publisher) {
         if (quoteCollector.tradeableQuoteCount() == 0) {
             this.state = RfqSessionState.EXPIRED;
-            publisher.publishRfqExpired(requesterSessionId, rfqId,
+            publisher.publishRfqEnded(requesterSessionId, rfqId, RfqEventPublisher.QS_EXPIRED,
                 "No tradeable quotes received");
-            notifyAllDealersExpired(publisher);
+            noticeToEveryDealer(publisher, RfqEventPublisher.RESP_EXPIRED, "No tradeable quotes received");
             return;
         }
         this.state = RfqSessionState.QUOTES_PRESENTED;
+        for (var quote : quoteCollector.collectAllActiveQuotes()) {
+            publisher.publishQuotePresented(requesterSessionId, rfqId, quote.quoteId(), instrumentId,
+                quote.bidPrice(), quote.askPrice(), quote.quantity(), quote.quoteType(), quote.validUntilEpochMs());
+        }
     }
 
     /// Handles HIT_LIFT from the requester (QuoteResponse with EXEC type).
@@ -218,14 +229,20 @@ public class RfqProcessor {
 
         long execPrice = resolveExecPrice(quote);
         long execQty = resolveExecQuantity(quote);
+        // T-0302: nothing executes at price 0, nor on a side the quote does not offer.
+        if (execPrice <= 0) {
+            publisher.publishQuoteStatusUpdate(requesterSessionId, rfqId, quoteId, 5,
+                "The quote has no price on the side the requester trades");
+            return;
+        }
 
         this.state = RfqSessionState.EXECUTED;
 
-        publisher.publishTradeExecuted(requesterSessionId, rfqId, instrumentId,
+        publisher.publishTradeExecuted(requesterSessionId, rfqId, quote.quoteId(), instrumentId,
             side, execPrice, execQty);
         // T-0301: each fill goes to its owner's session whatever the anonymization strategy;
         // anonymization only decides which identities the other side is shown.
-        publisher.publishTradeExecuted(quote.dealerSessionId(), rfqId, instrumentId,
+        publisher.publishTradeExecuted(quote.dealerSessionId(), rfqId, quote.quoteId(), instrumentId,
             oppositeSide(side), execPrice, execQty);
 
         reporter.reportTrade(instrumentId, execPrice, execQty);
@@ -274,24 +291,15 @@ public class RfqProcessor {
         this.counterTargetDealerSessionId = quote.dealerSessionId();
         this.counterTargetQuoteId = targetQuoteId;
 
-        publisher.publishCounterReceived(quote.dealerSessionId(), rfqId,
-            targetQuoteId, command.bidPrice(), command.askPrice(), command.quantity());
+        // T-0302: the counter reaches the dealer as QuoteResponse QuoteRespType 2, both prices.
+        publisher.publishDealerNotice(quote.dealerSessionId(), rfqId, targetQuoteId, instrumentId,
+            RfqEventPublisher.RESP_COUNTER, command.bidPrice(), command.askPrice(), "");
 
         quoteCollector.markCountered(quote.dealerSessionId());
     }
 
-    /// Handles QuoteCancel from the requester. Moves to CANCELLED.
-    ///
-    /// @param publisher outbound event publisher
-    public void onRequesterCancel(final RfqEventPublisher publisher) {
-        if (isTerminal()) {
-            return;
-        }
-        this.state = RfqSessionState.CANCELLED;
-        notifyAllDealersExpired(publisher);
-    }
-
-    /// Handles requester PASS. Moves to CANCELLED.
+    /// Handles requester PASS (QuoteResponse QuoteRespType 6). Moves to CANCELLED: the requester
+    /// is told (QuoteStatus 4, Canceled All) and every invited dealer gets QuoteResponse 6 (Pass).
     ///
     /// @param publisher outbound event publisher
     public void onRequesterPass(final RfqEventPublisher publisher) {
@@ -299,7 +307,9 @@ public class RfqProcessor {
             return;
         }
         this.state = RfqSessionState.CANCELLED;
-        notifyAllDealersExpired(publisher);
+        publisher.publishRfqEnded(requesterSessionId, rfqId, RfqEventPublisher.QS_CANCELED_ALL,
+            "The requester passed");
+        noticeToEveryDealer(publisher, RfqEventPublisher.RESP_PASS, "The requester passed");
     }
 
     /// Timer-driven window close (idempotent: no-op if not OPEN).
@@ -323,12 +333,16 @@ public class RfqProcessor {
         }
         quoteCollector.expireQuote(quoteId);
         publisher.publishQuoteExpired(quote.dealerSessionId(), rfqId, quoteId);
+        if (state == RfqSessionState.QUOTES_PRESENTED || state == RfqSessionState.NEGOTIATING) {
+            publisher.publishQuoteExpired(requesterSessionId, rfqId, quoteId);
+        }
 
         if (state == RfqSessionState.QUOTES_PRESENTED
                 && quoteCollector.tradeableQuoteCount() == 0) {
             this.state = RfqSessionState.EXPIRED;
-            publisher.publishRfqExpired(requesterSessionId, rfqId,
+            publisher.publishRfqEnded(requesterSessionId, rfqId, RfqEventPublisher.QS_EXPIRED,
                 "All quotes expired");
+            noticeToEveryDealer(publisher, RfqEventPublisher.RESP_EXPIRED, "All quotes expired");
         }
     }
 
@@ -340,9 +354,9 @@ public class RfqProcessor {
             return;
         }
         this.state = RfqSessionState.EXPIRED;
-        publisher.publishRfqExpired(requesterSessionId, rfqId,
+        publisher.publishRfqEnded(requesterSessionId, rfqId, RfqEventPublisher.QS_EXPIRED,
             "Selection timeout expired");
-        notifyAllDealersExpired(publisher);
+        noticeToEveryDealer(publisher, RfqEventPublisher.RESP_EXPIRED, "Selection timeout expired");
     }
 
     /// Negotiation timeout fired while in NEGOTIATING (idempotent).
@@ -353,11 +367,9 @@ public class RfqProcessor {
             return;
         }
         this.state = RfqSessionState.EXPIRED;
-        publisher.publishRfqExpired(requesterSessionId, rfqId,
+        publisher.publishRfqEnded(requesterSessionId, rfqId, RfqEventPublisher.QS_EXPIRED,
             "Negotiation timeout expired");
-        publisher.publishRfqExpired(counterTargetDealerSessionId, rfqId,
-            "Negotiation timeout expired");
-        notifyAllDealersExpired(publisher);
+        noticeToEveryDealer(publisher, RfqEventPublisher.RESP_EXPIRED, "Negotiation timeout expired");
     }
 
     /// T-0301: a dealer's QuoteCancel. Withdraws the dealer's quote named (`quoteId`), or its live
@@ -393,7 +405,7 @@ public class RfqProcessor {
         }
         if (state == RfqSessionState.QUOTES_PRESENTED && quoteCollector.tradeableQuoteCount() == 0) {
             this.state = RfqSessionState.EXPIRED;
-            publisher.publishRfqExpired(requesterSessionId, rfqId, "No tradeable quotes remaining");
+            endWithoutQuotes(publisher);
         }
     }
 
@@ -412,14 +424,12 @@ public class RfqProcessor {
                 this.state = RfqSessionState.QUOTES_PRESENTED;
             } else {
                 this.state = RfqSessionState.EXPIRED;
-                publisher.publishRfqExpired(requesterSessionId, rfqId,
-                    "No tradeable quotes remaining");
+                endWithoutQuotes(publisher);
             }
         } else if (state == RfqSessionState.QUOTES_PRESENTED
                 && quoteCollector.tradeableQuoteCount() == 0) {
             this.state = RfqSessionState.EXPIRED;
-            publisher.publishRfqExpired(requesterSessionId, rfqId,
-                "No tradeable quotes remaining");
+            endWithoutQuotes(publisher);
         }
     }
 
@@ -496,23 +506,57 @@ public class RfqProcessor {
 
     // --- private helpers ---
 
-    private void notifyAllDealersExpired(final RfqEventPublisher publisher) {
-        quoteCollector.forEachActiveDealer(dealerSessionId ->
-            publisher.publishQuoteStatusExpired(dealerSessionId, rfqId));
+    /// T-0302: the RFQ ended with no tradeable quote left: the requester (QuoteStatus 7) and
+    /// every invited dealer (QuoteResponse 3) are told.
+    private void endWithoutQuotes(final RfqEventPublisher publisher) {
+        publisher.publishRfqEnded(requesterSessionId, rfqId, RfqEventPublisher.QS_EXPIRED,
+            "No tradeable quotes remaining");
+        noticeToEveryDealer(publisher, RfqEventPublisher.RESP_EXPIRED, "No tradeable quotes remaining");
     }
 
+    /// T-0302: a QuoteResponse to every invited dealer, naming its live quote when it has one.
+    private void noticeToEveryDealer(final RfqEventPublisher publisher, final int quoteRespType,
+                                     final String text) {
+        for (int i = 0; i < invitedCount; i++) {
+            int dealer = invitedDealers[i];
+            QuoteEntry quote = quoteCollector.liveQuoteOf(dealer);
+            publisher.publishDealerNotice(dealer, rfqId, quote != null ? quote.quoteId() : 0, instrumentId,
+                quoteRespType, 0, 0, text);
+        }
+    }
+
+    /// T-0302 (api-contracts "The end of an RFQ"): when the RFQ trades, each other invited dealer is
+    /// told it was done away (QuoteResponse 5) or, with done-away notices off (the feedback level
+    /// `NONE`), a dealer with a live quote is told only that it was removed (QuoteStatus 6).
     private void notifyNonWinners(final int winnerSessionId,
                                   final RfqEventPublisher publisher,
                                   final boolean doneAwayNotification) {
-        quoteCollector.forEachActiveDealer(dealerSessionId -> {
-            if (dealerSessionId != winnerSessionId) {
-                if (doneAwayNotification) {
-                    publisher.publishDoneAway(dealerSessionId, rfqId);
-                } else {
-                    publisher.publishQuoteStatusExpired(dealerSessionId, rfqId);
-                }
+        for (int i = 0; i < invitedCount; i++) {
+            int dealer = invitedDealers[i];
+            if (dealer == winnerSessionId) {
+                continue;
             }
-        });
+            QuoteEntry quote = quoteCollector.liveQuoteOf(dealer);
+            if (doneAwayNotification) {
+                publisher.publishDealerNotice(dealer, rfqId, quote != null ? quote.quoteId() : 0, instrumentId,
+                    RfqEventPublisher.RESP_DONE_AWAY, 0, 0, "Done away");
+            } else if (quote != null) {
+                publisher.publishQuoteStatusUpdate(dealer, rfqId, quote.quoteId(),
+                    RfqEventPublisher.QS_REMOVED_FROM_MARKET, null);
+            }
+        }
+    }
+
+    /// T-0302: why a quote cannot be taken, or `null`. A buyer needs an offer, a seller a bid, a
+    /// two-way request both, each above 0.
+    private @Nullable String sideProblem(final long bid, final long offer) {
+        if (side != 1 && offer <= 0) {
+            return side == 0 ? "OfferPx is required: the requester buys" : "Both BidPx and OfferPx are required";
+        }
+        if (side != 0 && bid <= 0) {
+            return side == 1 ? "BidPx is required: the requester sells" : "Both BidPx and OfferPx are required";
+        }
+        return null;
     }
 
     private long resolveExecPrice(final QuoteEntry quote) {

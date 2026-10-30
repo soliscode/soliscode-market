@@ -122,9 +122,9 @@ class ArtioFixTranslatorRfqTest {
     }
 
     @Test
-    void anUnknownSymbol_isRefused() {
+    void anUnknownSymbol_isRefused_withQuoteRequestReject1() {
         assertThat(callQuoteRequest(REQUESTER, quoteRequest(QUOTE_REQ_ID, "ZZZZ", '\0', 0L))).isNull();
-        assertThat(rejections).singleElement().asString().contains("Unknown symbol");
+        assertThat(rejections).singleElement().asString().startsWith("AG:1:").contains("Unknown symbol");
     }
 
     @Test
@@ -132,7 +132,7 @@ class ArtioFixTranslatorRfqTest {
         seedRfq(REQUESTER, QUOTE_REQ_ID);
 
         assertThat(callQuoteRequest(REQUESTER, quoteRequest(QUOTE_REQ_ID, "AAPL", '1', 5L))).isNull();
-        assertThat(rejections).singleElement().asString().contains("Duplicate QuoteReqID");
+        assertThat(rejections).singleElement().asString().startsWith("AG:99:").contains("Duplicate QuoteReqID");
         rejections.clear();
 
         assertThat(callQuoteRequest(OTHER, quoteRequest(QUOTE_REQ_ID, "AAPL", '1', 5L)))
@@ -143,7 +143,7 @@ class ArtioFixTranslatorRfqTest {
     @Test
     void aDealerOnlySession_mayNotRequest() {
         assertThat(callQuoteRequest(DEALER_ONLY, quoteRequest(QUOTE_REQ_ID, "AAPL", '1', 5L))).isNull();
-        assertThat(rejections).singleElement().asString().startsWith("BMR:6:");
+        assertThat(rejections).singleElement().asString().as("Not Authorized to Request Quote").startsWith("AG:6:");
     }
 
     // ---------------------------------------------------------------- Quote
@@ -252,15 +252,14 @@ class ArtioFixTranslatorRfqTest {
     }
 
     @Test
-    void untilQuotesArePresented_theDealersOwnQuoteIdIsTaken() {
+    void theDealersOwnQuoteId_namesNothingToTheRequester() {
         long rfqId = seedRfq(REQUESTER, QUOTE_REQ_ID);
-        RfqCommand quoted = Objects.requireNonNull(
-                callQuote(DEALER, quote(RfqIds.venueRfqId(rfqId), "DLR-Q-1", "100", "101", 10L, 10L)));
+        callQuote(DEALER, quote(RfqIds.venueRfqId(rfqId), "DLR-Q-1", "100", "101", 10L, 10L));
 
-        RfqCommand cmd = Objects.requireNonNull(
-                callQuoteResponse(REQUESTER, quoteResponse(QUOTE_REQ_ID, "RESP-1", "DLR-Q-1", 1)));
+        RfqCommand cmd = callQuoteResponse(REQUESTER, quoteResponse(QUOTE_REQ_ID, "RESP-1", "DLR-Q-1", 1));
 
-        assertThat(cmd.quoteId()).isEqualTo(quoted.quoteId());
+        assertThat(cmd).isNull();
+        assertThat(rejections).anyMatch(r -> r.contains("Unknown QuoteID: DLR-Q-1"));
     }
 
     @Test
@@ -298,6 +297,51 @@ class ArtioFixTranslatorRfqTest {
 
         assertThat(callQuoteResponse(REQUESTER, quoteResponse(QUOTE_REQ_ID, "RESP-1", venueQuoteId, 1))).isNull();
         assertThat(rejections).singleElement().asString().contains("QuoteRespID RESP-1 has already been used");
+    }
+
+    @Test
+    void aMissingQuoteRespType_isRefused_neverTakenAsAHit() {
+        seedRfq(REQUESTER, QUOTE_REQ_ID);
+        // A client may send it; Artio's encoder will not build one, so the bytes are written here.
+        byte[] raw = ("8=FIX.4.4\u00019=60\u000135=AJ\u000149=CLIENT1\u000156=MARKET\u000134=2\u0001"
+                + "693=R-NONE\u0001131=" + QUOTE_REQ_ID + "\u0001117=Q1\u000110=000\u0001")
+                .getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+
+        assertThat(translator.translateQuoteResponse(new org.agrona.concurrent.UnsafeBuffer(raw), 0, raw.length,
+                REQUESTER, rejectCallback())).isNull();
+        assertThat(rejections).singleElement().asString().startsWith("BMR:0:").contains("QuoteRespType (694)");
+    }
+
+    @Test
+    void doneAway_fromARequester_isNotAPass() {
+        seedRfq(REQUESTER, QUOTE_REQ_ID);
+
+        assertThat(callQuoteResponse(REQUESTER, quoteResponse(QUOTE_REQ_ID, "R-5", "Q1", 5))).isNull();
+        assertThat(rejections).singleElement().asString().startsWith("BMR:0:").contains("not supported");
+    }
+
+    @Test
+    void aPass_reachesTheEngineAsAPass() {
+        long rfqId = seedRfq(REQUESTER, QUOTE_REQ_ID);
+        QuoteResponseEncoder enc = new QuoteResponseEncoder();
+        enc.quoteRespID("R-PASS");
+        enc.quoteReqID(QUOTE_REQ_ID);
+        enc.quoteRespType(6);
+
+        RfqCommand cmd = Objects.requireNonNull(callQuoteResponse(REQUESTER, enc));
+        assertThat(cmd.rfqId()).isEqualTo(rfqId);
+        assertThat(cmd.side()).as("the engine's pass").isEqualTo(6);
+    }
+
+    @Test
+    void aHit_recordsItsQuoteRespId_forTheFill() {
+        long rfqId = seedRfq(REQUESTER, QUOTE_REQ_ID);
+        RfqCommand quoted = Objects.requireNonNull(
+                callQuote(DEALER, quote(RfqIds.venueRfqId(rfqId), "DLR-Q-9", "100", "101", 10L, 10L)));
+
+        Objects.requireNonNull(callQuoteResponse(REQUESTER,
+                quoteResponse(QUOTE_REQ_ID, "HIT-1", RfqIds.venueQuoteId(quoted.quoteId()), 1)));
+        assertThat(translator.rfqIds().hit(rfqId)).isEqualTo("HIT-1");
     }
 
     @Test
@@ -355,6 +399,11 @@ class ArtioFixTranslatorRfqTest {
             @Override public void rejectBusiness(final int businessRejectReason, final String refId,
                     final String reason) {
                 rejections.add("BMR:" + businessRejectReason + ":" + reason);
+            }
+
+            @Override public void rejectQuoteRequest(final String quoteReqId, final String symbol,
+                    final int reason, final String text) {
+                rejections.add("AG:" + reason + ":" + text);
             }
         };
     }

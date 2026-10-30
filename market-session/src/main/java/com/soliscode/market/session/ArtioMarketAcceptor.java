@@ -39,6 +39,7 @@ import com.soliscode.market.api.fixoe.spi.OeCodes;
 import com.soliscode.market.api.fixoe.spi.OeExecType;
 import com.soliscode.market.api.fixoe.spi.OeOrdStatus;
 import com.soliscode.market.session.artiogen.builder.OrderMassCancelReportEncoder;
+import com.soliscode.market.session.artiogen.builder.QuoteRequestRejectEncoder;
 import com.soliscode.market.session.artiogen.builder.QuoteStatusReportEncoder;
 import com.soliscode.market.session.artiogen.decoder.OrderMassStatusRequestDecoder;
 import com.soliscode.market.session.artiogen.decoder.SecurityDefinitionRequestDecoder;
@@ -1471,6 +1472,23 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
                 LOG.warn("Quote rejected session={} quoteReqId={} quoteId={} status={} reason={}",
                         compositeKey, quoteReqId, quoteId, quoteStatus, reason);
                 sendQuoteReject(session, quoteReqId, quoteId, quoteStatus, reason);
+            }
+
+            @Override
+            public void rejectQuoteRequest(final String quoteReqId, final String symbol, final int reason,
+                                           final String text) {
+                LOG.warn("QuoteRequest refused session={} quoteReqId={} reason={} text={}",
+                        compositeKey, quoteReqId, reason, text);
+                QuoteRequestRejectEncoder enc = new QuoteRequestRejectEncoder();
+                enc.quoteReqID(quoteReqId);
+                enc.quoteRequestRejectReason(reason);
+                // NoRelatedSym, with the Instrument, is required on a FIX 4.4 QuoteRequestReject.
+                enc.relatedSymGroup(1).instrument().symbol(symbol.isEmpty() ? "[N/A]" : symbol);
+                enc.text(text);
+                final long pos = SessionOutboundWriter.send(session, enc);
+                if (pos < 0L) {
+                    LOG.warn("Backpressure sending QuoteRequestReject rc={} session={}", pos, session.compositeKey());
+                }
             }
 
             @Override

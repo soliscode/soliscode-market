@@ -1,5 +1,10 @@
 package com.soliscode.market.session;
 
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.Iterator;
@@ -11,11 +16,21 @@ import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.soliscode.market.api.Instrument;
+import com.soliscode.market.api.InstrumentService;
 import com.soliscode.market.api.PriceScale;
 import com.soliscode.market.api.RfqEvent;
+import com.soliscode.market.api.TradingDates;
+import com.soliscode.market.api.VenueClock;
 import com.soliscode.market.session.artiogen.builder.ExecutionReportEncoder;
+import com.soliscode.market.session.artiogen.builder.InstrumentEncoder;
+import com.soliscode.market.session.artiogen.builder.QuoteEncoder;
+import com.soliscode.market.session.artiogen.builder.QuoteRequestEncoder;
+import com.soliscode.market.session.artiogen.builder.QuoteRequestRejectEncoder;
+import com.soliscode.market.session.artiogen.builder.QuoteResponseEncoder;
 import com.soliscode.market.session.artiogen.builder.QuoteStatusReportEncoder;
 
+import uk.co.real_logic.artio.builder.Encoder;
 import uk.co.real_logic.artio.session.Session;
 
 /// Artio replacement for the former QFJ `RfqResponsePoller`. T-0129 Slice 3 — drains the
@@ -27,15 +42,12 @@ import uk.co.real_logic.artio.session.Session;
 /// reference returned by Artio's `SessionAcquireHandler`. The owner is
 /// the [ArtioMarketAcceptor]; this poller reads but does not mutate.
 ///
-/// **Field-set divergence from QFJ.** The former QFJ-side `RfqResponsePoller`
-/// writes `Symbol (55)`, `OrderQty (38)`, `LastPx (31)`, `LastQty (32)`,
-/// and `Side (54)` onto `QuoteStatusReport (35=AI)` via
-/// `Message.setField`/`setDouble`/`setString` — bypassing the FIX 4.4
-/// schema, which does not declare those tags on QuoteStatusReport. The
-/// Artio strict encoder rejects undeclared setters, so the sibling
-/// drops these on QSR. The `ExecutionReport (35=8)` fill carries the
-/// instrument/qty/px (declared in FIX 4.4), so the trade-executed leg
-/// preserves byte-for-byte parity through the encoder.
+/// **The messages (T-0302, api-contracts "RFQ over FIX 4.4", ADR 047).** Each RFQ event becomes
+/// the FIX 4.4 message the contract names: the invitation a QuoteRequest (35=R), a quote shown to
+/// the requester a Quote (35=S), an outcome or counter told to a dealer a QuoteResponse (35=AJ), a
+/// refused request a QuoteRequestReject (35=AG), a status a QuoteStatusReport (35=AI), a fill an
+/// ExecutionReport (35=8). Each carries the ids the target knows: the requester its own QuoteReqID
+/// and the venue's QuoteIDs, a dealer the venue's RFQ id and its own QuoteIDs.
 ///
 /// Thread safety: single-threaded consumer of the MPSC queue. Outbound
 /// session.trySend calls happen on this thread.
@@ -46,11 +58,9 @@ public final class ArtioRfqResponsePoller implements Runnable {
 
 
 
-    // FIX QuoteStatus values (FIX 4.4 dictionary).
-    private static final int QUOTE_STATUS_ACCEPTED = 0;
-    private static final int QUOTE_STATUS_EXPIRED  = 7;
-    private static final int QUOTE_STATUS_PENDING  = 10;
-    private static final int QUOTE_STATUS_CANCELED = 17;
+    /// FIX UTCTimestamp with milliseconds.
+    private static final DateTimeFormatter UTC =
+            DateTimeFormatter.ofPattern("yyyyMMdd-HH:mm:ss.SSS").withZone(ZoneOffset.UTC);
 
     // T-0129 slice 4c2h — events older than PENDING_MAX_AGE_NANOS are
     // dropped from the pending retry queue.
@@ -60,6 +70,12 @@ public final class ArtioRfqResponsePoller implements Runnable {
     private final Map<Integer, Session> sessionIdToFixSession;
     /// T-0301: each client's own ids, put on the messages it is sent.
     private RfqIds rfqIds = new RfqIds(1);
+    /// T-0302: the instruments (Symbol and reference data), the venue clock, the trading dates.
+    private volatile @Nullable InstrumentService instruments;
+    private volatile VenueClock clock = VenueClock.SYSTEM;
+    private volatile @Nullable TradingDates tradingDates;
+    private final FixInstrumentFields fixFields = new FixInstrumentFields();
+    private long noticeCounter;
     private volatile boolean running = true;
     private @Nullable Thread thread;
 
@@ -87,6 +103,27 @@ public final class ArtioRfqResponsePoller implements Runnable {
     /// @param rfqIdsArg the store
     public void setRfqIds(final RfqIds rfqIdsArg) {
         this.rfqIds = rfqIdsArg;
+    }
+
+    /// T-0302: sets the instruments, for the Instrument component of every RFQ message.
+    ///
+    /// @param instrumentsArg the instrument service
+    public void setInstruments(final InstrumentService instrumentsArg) {
+        this.instruments = instrumentsArg;
+    }
+
+    /// T-0302: sets the venue clock for TransactTime and TradeDate.
+    ///
+    /// @param clockArg the venue clock
+    public void setVenueClock(final VenueClock clockArg) {
+        this.clock = clockArg;
+    }
+
+    /// T-0302: sets the trading dates for an RFQ fill's TradeDate (T-0291).
+    ///
+    /// @param tradingDatesArg the trading dates, or `null` for the UTC date
+    public void setTradingDates(final @Nullable TradingDates tradingDatesArg) {
+        this.tradingDates = tradingDatesArg;
     }
 
     /// Starts the background poller thread.
@@ -234,114 +271,192 @@ public final class ArtioRfqResponsePoller implements Runnable {
     }
 
     private void dispatch(final RfqEvent event, final Session fixSession) {
-        int eventType = event.eventType();
-        switch (eventType) {
-            case 1 -> sendQuoteStatusReport(buildQuoteRequestBroadcast(event), fixSession);
-            case 2 -> sendQuoteStatusReport(buildQuoteStatusUpdate(event), fixSession);
-            case 3 -> sendQuoteStatusReport(buildQuotePresented(event), fixSession);
-            case 4 -> sendExecutionReport(buildTradeExecuted(event), fixSession);
-            case 5 -> sendQuoteStatusReport(buildRfqTerminal(event), fixSession);
-            case 6 -> sendQuoteStatusReport(buildQuoteExpired(event), fixSession);
-            default -> LOG.warn("Unknown RFQ event type: {}", eventType);
+        switch (event.eventType()) {
+            case RfqEvent.INVITATION -> send(buildInvitation(event), fixSession);
+            case RfqEvent.QUOTE_STATUS, RfqEvent.QUOTE_EXPIRED -> send(buildQuoteStatus(event, true), fixSession);
+            case RfqEvent.RFQ_ENDED, RfqEvent.REQUEST_ACCEPTED -> send(buildQuoteStatus(event, false), fixSession);
+            case RfqEvent.QUOTE_PRESENTED -> send(buildPresentedQuote(event), fixSession);
+            case RfqEvent.TRADE_EXECUTED -> send(buildTradeExecuted(event), fixSession);
+            case RfqEvent.DEALER_NOTICE -> send(buildDealerNotice(event), fixSession);
+            case RfqEvent.REQUEST_REJECTED -> send(buildRequestReject(event), fixSession);
+            default -> LOG.warn("Unknown RFQ event type: {}", event.eventType());
         }
     }
 
-    private void sendQuoteStatusReport(final QuoteStatusReportEncoder enc, final Session fixSession) {
+    private static void send(final Encoder enc, final Session fixSession) {
         // T-0152: all sends serialize through SessionOutboundWriter.
         final long pos = SessionOutboundWriter.send(fixSession, enc);
         if (pos < 0L) {
-            LOG.warn("Artio backpressure on QuoteStatusReport rc={} session={}",
-                    pos, fixSession.compositeKey());
+            LOG.warn("Artio backpressure on RFQ message {} rc={} session={}",
+                    enc.getClass().getSimpleName(), pos, fixSession.compositeKey());
         }
     }
 
-    private void sendExecutionReport(final ExecutionReportEncoder enc, final Session fixSession) {
-        // T-0152: all sends serialize through SessionOutboundWriter.
-        final long pos = SessionOutboundWriter.send(fixSession, enc);
-        if (pos < 0L) {
-            LOG.warn("Artio backpressure on ExecutionReport rc={} session={}",
-                    pos, fixSession.compositeKey());
-        }
-    }
-
-    /// QuoteRequestBroadcast → QuoteStatusReport (35=AI) with
-    /// QuoteStatus=10 (Pending).
-    QuoteStatusReportEncoder buildQuoteRequestBroadcast(final RfqEvent event) {
-        QuoteStatusReportEncoder enc = new QuoteStatusReportEncoder();
+    /// T-0302: the invitation, a QuoteRequest (35=R) with the venue's RFQ id, the instrument, the
+    /// requester's side (none for a two-way request), the quantity and when quoting closes.
+    QuoteRequestEncoder buildInvitation(final RfqEvent event) {
+        QuoteRequestEncoder enc = new QuoteRequestEncoder();
         enc.quoteReqID(quoteReqIdFor(event));
-        enc.quoteStatus(QUOTE_STATUS_PENDING);
+        QuoteRequestEncoder.RelatedSymGroupEncoder sym = enc.relatedSymGroup(1);
+        instrument(sym.instrument(), event.instrumentId());
+        if (event.side() == 0 || event.side() == 1) {
+            sym.side(event.side() == 0 ? '1' : '2');
+        }
+        if (event.quantity() > 0) {
+            sym.orderQtyData().orderQty(event.quantity(), 0);
+        }
+        if (event.expireTimeMs() > 0) {
+            sym.expireTime(utc(event.expireTimeMs()));
+        }
+        sym.transactTime(utc(clock.millis()));
+        enc.text("Invitation to quote");
         return enc;
     }
 
-    /// QuoteStatusUpdate → QuoteStatusReport (35=AI) with the given
-    /// status code.
-    QuoteStatusReportEncoder buildQuoteStatusUpdate(final RfqEvent event) {
+    /// T-0302: a QuoteStatusReport (35=AI): about one quote (`withQuote`, with its QuoteID as the
+    /// target knows it), or about the whole RFQ (its acknowledgement, with when quoting closes, or
+    /// its end).
+    QuoteStatusReportEncoder buildQuoteStatus(final RfqEvent event, final boolean withQuote) {
         QuoteStatusReportEncoder enc = new QuoteStatusReportEncoder();
         enc.quoteReqID(quoteReqIdFor(event));
-        String quoteId = quoteIdFor(event);
+        String quoteId = withQuote ? quoteIdFor(event) : null;
         if (quoteId != null) {
             enc.quoteID(quoteId);
+        }
+        if (event.instrumentId() > 0) {
+            instrument(enc.instrument(), event.instrumentId());
+        }
+        if (event.expireTimeMs() > 0) {
+            enc.expireTime(utc(event.expireTimeMs()));
         }
         enc.quoteStatus(event.status());
-        return enc;
-    }
-
-    /// QuotePresented → QuoteStatusReport (35=AI) with QuoteStatus=0
-    /// (Accepted).
-    QuoteStatusReportEncoder buildQuotePresented(final RfqEvent event) {
-        QuoteStatusReportEncoder enc = new QuoteStatusReportEncoder();
-        enc.quoteReqID(quoteReqIdFor(event));
-        String quoteId = quoteIdFor(event);
-        if (quoteId != null) {
-            enc.quoteID(quoteId);
+        if (!event.text().isEmpty()) {
+            enc.text(event.text());
         }
-        enc.quoteStatus(QUOTE_STATUS_ACCEPTED);
         return enc;
     }
 
-    /// TradeExecuted → ExecutionReport (35=8) with ExecType=F (Fill).
+    /// T-0302 (Rule QP-2): a dealer's quote shown to the requester, a Quote (35=S) under the
+    /// venue's QuoteID.
+    QuoteEncoder buildPresentedQuote(final RfqEvent event) {
+        QuoteEncoder enc = new QuoteEncoder();
+        enc.quoteReqID(quoteReqIdFor(event));
+        enc.quoteID(RfqIds.venueQuoteId(event.quoteId()));
+        instrument(enc.instrument(), event.instrumentId());
+        if (event.quoteType() >= 0) {
+            enc.quoteType(event.quoteType());
+        }
+        if (event.price() > 0) {
+            enc.bidPx(PriceScale.mantissa(event.price()), PriceScale.exponent(event.price()));
+            enc.bidSize(event.bidSize(), 0);
+        }
+        if (event.offerPrice() > 0) {
+            enc.offerPx(PriceScale.mantissa(event.offerPrice()), PriceScale.exponent(event.offerPrice()));
+            enc.offerSize(event.offerSize(), 0);
+        }
+        if (event.expireTimeMs() > 0) {
+            enc.validUntilTime(utc(event.expireTimeMs()));
+        }
+        enc.transactTime(utc(clock.millis()));
+        return enc;
+    }
+
+    /// T-0302: a fill, an ExecutionReport (35=8) marked OrdType `D` (Previously Quoted). The
+    /// requester's ClOrdID is the QuoteRespID of its hit, the dealer's its own QuoteID; the
+    /// OrderID and ExecID are the RFQ's, the same however often the report is built.
     ExecutionReportEncoder buildTradeExecuted(final RfqEvent event) {
         ExecutionReportEncoder enc = new ExecutionReportEncoder();
-        enc.orderID(Long.toString(event.rfqId()));
-        enc.execID(Long.toString(System.nanoTime()));
+        RfqIds.Rfq rfq = rfqIds.rfq(event.rfqId());
+        boolean requester = rfq != null && rfq.requesterSessionId() == event.targetSessionId();
+        String rfqName = RfqIds.venueRfqId(event.rfqId());
+        enc.orderID(rfqName + (requester ? "-1" : "-2"));
+        enc.execID(rfqName + (requester ? "-E1" : "-E2"));
+        if (requester) {
+            String hit = rfqIds.hit(event.rfqId());
+            if (hit != null) {
+                enc.clOrdID(hit);
+                enc.quoteRespID(hit);
+            }
+        } else {
+            String quoteId = quoteIdFor(event);
+            if (quoteId != null) {
+                enc.clOrdID(quoteId);
+            }
+        }
         enc.execType('F');
         enc.ordStatus('2');
+        enc.ordType('D');
+        instrument(enc.instrument(), event.instrumentId());
         enc.side(event.side() == 0 ? '1' : '2');
+        enc.orderQtyData().orderQty(event.quantity(), 0);
         enc.lastPx(PriceScale.mantissa(event.price()), PriceScale.exponent(event.price()));
         enc.lastQty(event.quantity(), 0);
         enc.leavesQty(0L, 0);
         enc.cumQty(event.quantity(), 0);
         enc.avgPx(PriceScale.mantissa(event.price()), PriceScale.exponent(event.price()));
+        long now = clock.millis();
+        enc.transactTime(utc(now));
+        enc.tradeDate(tradeDate(event.instrumentId(), now));
         return enc;
     }
 
-    /// RfqCancelled/Expired/DoneAway → QuoteStatusReport (35=AI).
-    ///
-    /// Branches on `event.status()`: status=3 (DoneAway) emits
-    /// `QuoteStatus=17` (Canceled) + `Text="Done Away"`; all other
-    /// terminal events emit `QuoteStatus=7` (Expired).
-    QuoteStatusReportEncoder buildRfqTerminal(final RfqEvent event) {
-        QuoteStatusReportEncoder enc = new QuoteStatusReportEncoder();
-        enc.quoteReqID(quoteReqIdFor(event));
-        if (event.status() == 3) {
-            enc.quoteStatus(QUOTE_STATUS_CANCELED);
-            enc.text("Done Away");
-        } else {
-            enc.quoteStatus(QUOTE_STATUS_EXPIRED);
-        }
-        return enc;
-    }
-
-    /// QuoteExpired → QuoteStatusReport (35=AI) with QuoteStatus=7
-    /// (Expired).
-    QuoteStatusReportEncoder buildQuoteExpired(final RfqEvent event) {
-        QuoteStatusReportEncoder enc = new QuoteStatusReportEncoder();
+    /// T-0302: the outcome or a counter, told to a dealer: a QuoteResponse (35=AJ) with the
+    /// venue's QuoteRespID, the venue's RFQ id, the dealer's own QuoteID and the QuoteRespType.
+    QuoteResponseEncoder buildDealerNotice(final RfqEvent event) {
+        QuoteResponseEncoder enc = new QuoteResponseEncoder();
+        noticeCounter++;
+        enc.quoteRespID(RfqIds.venueRfqId(event.rfqId()) + "-N" + noticeCounter);
         enc.quoteReqID(quoteReqIdFor(event));
         String quoteId = quoteIdFor(event);
         if (quoteId != null) {
             enc.quoteID(quoteId);
         }
-        enc.quoteStatus(QUOTE_STATUS_EXPIRED);
+        enc.quoteRespType(event.status());
+        instrument(enc.instrument(), event.instrumentId());
+        if (event.price() > 0) {
+            enc.bidPx(PriceScale.mantissa(event.price()), PriceScale.exponent(event.price()));
+        }
+        if (event.offerPrice() > 0) {
+            enc.offerPx(PriceScale.mantissa(event.offerPrice()), PriceScale.exponent(event.offerPrice()));
+        }
+        if (!event.text().isEmpty()) {
+            enc.text(event.text());
+        }
         return enc;
+    }
+
+    /// T-0302: a refused QuoteRequest, a QuoteRequestReject (35=AG) with the requester's
+    /// QuoteReqID, the QuoteRequestRejectReason and the instrument, which FIX 4.4 requires.
+    QuoteRequestRejectEncoder buildRequestReject(final RfqEvent event) {
+        QuoteRequestRejectEncoder enc = new QuoteRequestRejectEncoder();
+        enc.quoteReqID(quoteReqIdFor(event));
+        enc.quoteRequestRejectReason(event.status());
+        instrument(enc.relatedSymGroup(1).instrument(), event.instrumentId());
+        if (!event.text().isEmpty()) {
+            enc.text(event.text());
+        }
+        return enc;
+    }
+
+    private void instrument(final InstrumentEncoder enc, final int instrumentId) {
+        InstrumentService service = instruments;
+        Instrument instrument = service != null ? service.findInstrument(instrumentId).orElse(null) : null;
+        if (instrument == null) {
+            enc.symbol(Integer.toString(instrumentId));
+            return;
+        }
+        enc.symbol(instrument.symbol());
+        fixFields.reference(enc, instrument.reference());
+    }
+
+    private byte[] tradeDate(final int instrumentId, final long epochMs) {
+        TradingDates dates = tradingDates;
+        LocalDate date = dates != null ? dates.tradingDateAt(instrumentId, Instant.ofEpochMilli(epochMs))
+                : LocalDate.ofInstant(Instant.ofEpochMilli(epochMs), ZoneOffset.UTC);
+        return date.format(DateTimeFormatter.BASIC_ISO_DATE).getBytes(StandardCharsets.US_ASCII);
+    }
+
+    private static byte[] utc(final long epochMs) {
+        return UTC.format(Instant.ofEpochMilli(epochMs)).getBytes(StandardCharsets.US_ASCII);
     }
 }

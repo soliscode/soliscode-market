@@ -102,7 +102,7 @@ final class RfqEngineTestSupport {
             c.commandType = 4; // QuoteResponse
             c.sessionId   = requesterSessionId;
             c.rfqId       = rfqId;
-            c.side        = 5; // QuoteRespType.PASS
+            c.side        = 6; // QuoteRespType.PASS (T-0302: the engine's code for a pass)
             return c;
         }
 
@@ -151,10 +151,22 @@ final class RfqEngineTestSupport {
         }
 
         @Override
-        public void publishQuoteRequestBroadcast(final int targetSessionId, final long rfqId,
-                final int instrumentId, final int side, final long quantity) {
-            events.add(new CapturedEvent("QuoteRequestBroadcast", targetSessionId, rfqId, 0,
-                    instrumentId, side, 0, quantity, 0, ""));
+        public void publishRequestAccepted(final int requester, final long rfqId, final int instrumentId,
+                final long expireTimeMs) {
+            events.add(new CapturedEvent("RequestAccepted", requester, rfqId, 0, instrumentId, 0, 0, 0, 0, ""));
+        }
+
+        @Override
+        public void publishRequestRejected(final int requester, final long rfqId, final int instrumentId,
+                final int reason, final @NonNull String text) {
+            events.add(new CapturedEvent("RequestRejected", requester, rfqId, 0, instrumentId, 0, 0, 0, reason,
+                    text));
+        }
+
+        @Override
+        public void publishInvitation(final int dealer, final long rfqId, final int instrumentId, final int side,
+                final long quantity, final long expireTimeMs) {
+            events.add(new CapturedEvent("Invitation", dealer, rfqId, 0, instrumentId, side, 0, quantity, 0, ""));
         }
 
         @Override
@@ -165,66 +177,44 @@ final class RfqEngineTestSupport {
         }
 
         @Override
-        public void publishQuotePresented(final int targetSessionId, final long rfqId,
-                final long quoteId, final int instrumentId, final int side, final long price, final long quantity) {
-            events.add(new CapturedEvent("QuotePresented", targetSessionId, rfqId, quoteId,
-                    instrumentId, side, price, quantity, 0, ""));
+        public void publishQuoteReject(final int targetSessionId, final long rfqId, final @NonNull String text) {
+            events.add(new CapturedEvent("QuoteReject", targetSessionId, rfqId, 0,
+                    0, 0, 0, 0, 5, text));
         }
 
         @Override
-        public void publishTradeExecuted(final int targetSessionId, final long rfqId,
+        public void publishQuotePresented(final int requester, final long rfqId, final long quoteId,
+                final int instrumentId, final long bid, final long offer, final long size, final int quoteType,
+                final long validUntilMs) {
+            events.add(new CapturedEvent("QuotePresented", requester, rfqId, quoteId,
+                    instrumentId, 0, bid, size, quoteType, "offer=" + offer));
+        }
+
+        @Override
+        public void publishTradeExecuted(final int targetSessionId, final long rfqId, final long quoteId,
                 final int instrumentId, final int side, final long price, final long quantity) {
-            events.add(new CapturedEvent("TradeExecuted", targetSessionId, rfqId, 0,
+            events.add(new CapturedEvent("TradeExecuted", targetSessionId, rfqId, quoteId,
                     instrumentId, side, price, quantity, 0, null));
         }
 
         @Override
-        public void publishRfqCancelled(final int targetSessionId, final long rfqId, final int reason) {
-            events.add(new CapturedEvent("RfqCancelled", targetSessionId, rfqId, 0,
-                    0, 0, 0, 0, reason, ""));
-        }
-
-        @Override
-        public void publishRfqExpired(final int targetSessionId, final long rfqId, final @NonNull String text) {
-            events.add(new CapturedEvent("RfqExpired", targetSessionId, rfqId, 0,
-                    0, 0, 0, 0, 0, text));
+        public void publishRfqEnded(final int requester, final long rfqId, final int quoteStatus,
+                final @NonNull String text) {
+            events.add(new CapturedEvent("RfqEnded", requester, rfqId, 0, 0, 0, 0, 0, quoteStatus, text));
         }
 
         @Override
         public void publishQuoteExpired(final int targetSessionId, final long rfqId, final long quoteId) {
             events.add(new CapturedEvent("QuoteExpired", targetSessionId, rfqId, quoteId,
-                    0, 0, 0, 0, 0, ""));
+                    0, 0, 0, 0, 7, ""));
         }
 
         @Override
-        public void publishDoneAway(final int targetSessionId, final long rfqId) {
-            events.add(new CapturedEvent("DoneAway", targetSessionId, rfqId, 0,
-                    0, 0, 0, 0, 0, ""));
-        }
-
-        @Override
-        public void publishCounterReceived(final int targetSessionId, final long rfqId,
-                final long quoteId, final long bidPrice, final long askPrice, final long quantity) {
-            events.add(new CapturedEvent("CounterReceived", targetSessionId, rfqId, quoteId,
-                    0, 0, bidPrice, quantity, 0, ""));
-        }
-
-        @Override
-        public void publishReject(final int targetSessionId, final long rfqId, final @NonNull String text) {
-            events.add(new CapturedEvent("Reject", targetSessionId, rfqId, 0,
-                    0, 0, 0, 0, 0, text));
-        }
-
-        @Override
-        public void publishQuoteReject(final int targetSessionId, final long rfqId, final @NonNull String text) {
-            events.add(new CapturedEvent("QuoteReject", targetSessionId, rfqId, 0,
-                    0, 0, 0, 0, 0, text));
-        }
-
-        @Override
-        public void publishQuoteStatusExpired(final int targetSessionId, final long rfqId) {
-            events.add(new CapturedEvent("QuoteStatusExpired", targetSessionId, rfqId, 0,
-                    0, 0, 0, 0, 0, ""));
+        public void publishDealerNotice(final int dealer, final long rfqId, final long quoteId,
+                final int instrumentId, final int quoteRespType, final long bid, final long offer,
+                final @NonNull String text) {
+            events.add(new CapturedEvent("DealerNotice", dealer, rfqId, quoteId, instrumentId, 0, bid, offer,
+                    quoteRespType, text));
         }
     }
 

@@ -8,14 +8,9 @@ import org.slf4j.LoggerFactory;
 import com.soliscode.market.api.LeaseManager;
 import com.soliscode.market.api.RfqEvent;
 
-/// Publishes `RfqEvent` messages to a shared outbound queue drained by
-/// `RfqResponsePoller`.
-///
-/// Phase F of `docs/implementation-gap-plan.md` replaced the broken
-/// per-session `Transport.send(null)` with a single
-/// `MpscArrayQueue` that the poller thread drains and converts to FIX
-/// messages. The MPSC queue is safe for the single RFQ engine producer thread;
-/// the poller is the single consumer.
+/// Publishes `RfqEvent` messages to a shared outbound queue drained by the session layer's RFQ
+/// response poller, which sends the FIX message each stands for (T-0302, api-contracts "RFQ over
+/// FIX 4.4"). Every FIX code the events carry is a FIX 4.4 value (ADR 047).
 ///
 /// In Topology B/C, checks `isHeld()` before each write to prevent
 /// stale primary from producing events.
@@ -23,6 +18,25 @@ import com.soliscode.market.api.RfqEvent;
 /// Thread safety: called from the RFQ consumer thread only (producer side).
 /// The poller thread is the single consumer.
 public class RfqEventPublisher {
+
+    /// FIX QuoteStatus (297) values the engine reports.
+    static final int QS_ACCEPTED = 0;
+    static final int QS_CANCELED_FOR_SYMBOL = 1;
+    static final int QS_CANCELED_ALL = 4;
+    static final int QS_REJECTED = 5;
+    static final int QS_REMOVED_FROM_MARKET = 6;
+    static final int QS_EXPIRED = 7;
+    static final int QS_QUOTE_NOT_FOUND = 9;
+    /// FIX QuoteRespType (694) values sent to dealers.
+    static final int RESP_COUNTER = 2;
+    static final int RESP_EXPIRED = 3;
+    static final int RESP_COVER = 4;
+    static final int RESP_DONE_AWAY = 5;
+    static final int RESP_PASS = 6;
+    /// FIX QuoteRequestRejectReason (658) values.
+    static final int REJECT_EXCEEDS_LIMIT = 3;
+    static final int REJECT_NO_MARKET = 8;
+    static final int REJECT_OTHER = 99;
 
     private static final Logger log = LoggerFactory.getLogger(RfqEventPublisher.class);
 
@@ -40,156 +54,167 @@ public class RfqEventPublisher {
         this.leaseManager = leaseManagerArg;
     }
 
-    /// Publishes a quote request broadcast to a dealer.
+    /// The requester's QuoteRequest is taken: QuoteStatusReport, QuoteStatus 0, with when quoting
+    /// closes.
     ///
-    /// @param targetSessionId target dealer session ID
-    /// @param rfqId the RFQ identifier
-    /// @param instrumentId the instrument identifier
-    /// @param side the RFQ side wire value
-    /// @param quantity requested quantity
-    public void publishQuoteRequestBroadcast(final int targetSessionId, final long rfqId,
-            final int instrumentId, final int side, final long quantity) {
-        publish(targetSessionId, new SimpleRfqEvent(1, targetSessionId, 0,
-                rfqId, 0, instrumentId, side, 0, quantity));
+    /// @param requester the requester's session
+    /// @param rfqId the RFQ
+    /// @param instrumentId the instrument
+    /// @param expireTimeMs when quoting closes (epoch ms, venue clock)
+    public void publishRequestAccepted(final int requester, final long rfqId, final int instrumentId,
+            final long expireTimeMs) {
+        publish(new Event(RfqEvent.REQUEST_ACCEPTED, requester, QS_ACCEPTED, rfqId, 0, instrumentId, 0, 0, 0,
+                0, 0, 0, expireTimeMs, -1, ""));
     }
 
-    /// Publishes a quote status update to a participant.
+    /// The requester's QuoteRequest is refused: QuoteRequestReject.
     ///
-    /// @param targetSessionId target session ID
-    /// @param rfqId the RFQ identifier
-    /// @param quoteId the quote identifier
-    /// @param quoteStatus FIX QuoteStatus wire value
-    /// @param text optional status detail text
-    @SuppressWarnings("UnusedVariable") // text reserved for rejection/status detail wire field
+    /// @param requester the requester's session
+    /// @param rfqId the RFQ the request would have opened
+    /// @param instrumentId the instrument, or 0
+    /// @param reason the QuoteRequestRejectReason (658)
+    /// @param text the reason in words
+    public void publishRequestRejected(final int requester, final long rfqId, final int instrumentId,
+            final int reason, final String text) {
+        publish(new Event(RfqEvent.REQUEST_REJECTED, requester, reason, rfqId, 0, instrumentId, 0, 0, 0,
+                0, 0, 0, 0, -1, text));
+    }
+
+    /// The invitation to a dealer: QuoteRequest.
+    ///
+    /// @param dealer the dealer
+    /// @param rfqId the RFQ
+    /// @param instrumentId the instrument
+    /// @param side the requester's side (0 buy, 1 sell, 2 two-way)
+    /// @param quantity the requested quantity
+    /// @param expireTimeMs when quoting closes (epoch ms, venue clock)
+    public void publishInvitation(final int dealer, final long rfqId, final int instrumentId, final int side,
+            final long quantity, final long expireTimeMs) {
+        publish(new Event(RfqEvent.INVITATION, dealer, 0, rfqId, 0, instrumentId, side, 0, quantity,
+                0, 0, 0, expireTimeMs, -1, ""));
+    }
+
+    /// The status of a quote, or of a message about one: QuoteStatusReport with QuoteID.
+    ///
+    /// @param targetSessionId the dealer or the requester
+    /// @param rfqId the RFQ
+    /// @param quoteId the quote, or 0
+    /// @param quoteStatus the QuoteStatus (297)
+    /// @param text the reason, or `null`
     public void publishQuoteStatusUpdate(final int targetSessionId, final long rfqId,
             final long quoteId, final int quoteStatus, final @Nullable String text) {
-        publish(targetSessionId, new SimpleRfqEvent(2, targetSessionId, quoteStatus,
-                rfqId, quoteId, 0, 0, 0, 0));
+        publish(new Event(RfqEvent.QUOTE_STATUS, targetSessionId, quoteStatus, rfqId, quoteId, 0, 0, 0, 0,
+                0, 0, 0, 0, -1, text != null ? text : ""));
     }
 
-    /// Publishes a quote-presented event to the requester.
+    /// A refusal of a message about an RFQ: QuoteStatusReport, QuoteStatus 5, with the reason.
     ///
-    /// @param targetSessionId requester session ID
-    /// @param rfqId the RFQ identifier
-    /// @param quoteId the quote identifier
-    /// @param instrumentId the instrument identifier
-    /// @param side the RFQ side wire value
-    /// @param price quoted price (fixed-point)
-    /// @param quantity quoted quantity
-    public void publishQuotePresented(final int targetSessionId, final long rfqId,
-            final long quoteId, final int instrumentId, final int side, final long price, final long quantity) {
-        publish(targetSessionId, new SimpleRfqEvent(3, targetSessionId, 0,
-                rfqId, quoteId, instrumentId, side, price, quantity));
-    }
-
-    /// Publishes a trade-executed event to a participant.
-    ///
-    /// @param targetSessionId target session ID
-    /// @param rfqId the RFQ identifier
-    /// @param instrumentId the instrument identifier
-    /// @param side the trade side wire value
-    /// @param price execution price (fixed-point)
-    /// @param quantity executed quantity
-    public void publishTradeExecuted(final int targetSessionId, final long rfqId,
-            final int instrumentId, final int side, final long price, final long quantity) {
-        publish(targetSessionId, new SimpleRfqEvent(4, targetSessionId, 0,
-                rfqId, 0, instrumentId, side, price, quantity));
-    }
-
-    /// Publishes an RFQ-cancelled event with a reason code.
-    ///
-    /// @param targetSessionId target session ID
-    /// @param rfqId the RFQ identifier
-    /// @param reason cancellation reason code
-    public void publishRfqCancelled(final int targetSessionId, final long rfqId, final int reason) {
-        publish(targetSessionId, new SimpleRfqEvent(5, targetSessionId, reason,
-                rfqId, 0, 0, 0, 0, 0));
-    }
-
-    /// Publishes an RFQ-expired event.
-    ///
-    /// @param targetSessionId target session ID
-    /// @param rfqId the RFQ identifier
-    /// @param text expiry reason text
-    public void publishRfqExpired(final int targetSessionId, final long rfqId, final String text) {
-        publish(targetSessionId, new SimpleRfqEvent(5, targetSessionId, 2,
-                rfqId, 0, 0, 0, 0, 0));
-    }
-
-    /// Publishes a quote-expired event.
-    ///
-    /// @param targetSessionId target session ID
-    /// @param rfqId the RFQ identifier
-    /// @param quoteId the expired quote identifier
-    public void publishQuoteExpired(final int targetSessionId, final long rfqId, final long quoteId) {
-        publish(targetSessionId, new SimpleRfqEvent(6, targetSessionId, 0,
-                rfqId, quoteId, 0, 0, 0, 0));
-    }
-
-    /// Publishes a done-away notification to a losing dealer.
-    ///
-    /// @param targetSessionId target dealer session ID
-    /// @param rfqId the RFQ identifier
-    public void publishDoneAway(final int targetSessionId, final long rfqId) {
-        publish(targetSessionId, new SimpleRfqEvent(5, targetSessionId, 3,
-                rfqId, 0, 0, 0, 0, 0));
-    }
-
-    /// Publishes a counter-received event to the target dealer.
-    ///
-    /// @param targetSessionId target dealer session ID
-    /// @param rfqId the RFQ identifier
-    /// @param quoteId the counter-targeted quote identifier
-    /// @param bidPrice counter bid price (fixed-point)
-    /// @param askPrice counter ask price (fixed-point)
-    /// @param quantity counter quantity
-    public void publishCounterReceived(final int targetSessionId, final long rfqId,
-            final long quoteId, final long bidPrice, final long askPrice, final long quantity) {
-        publish(targetSessionId, new SimpleRfqEvent(2, targetSessionId, 6,
-                rfqId, quoteId, 0, 0, bidPrice, quantity));
-    }
-
-    /// Publishes an RFQ rejection.
-    ///
-    /// @param targetSessionId target session ID
-    /// @param rfqId the RFQ identifier
-    /// @param text rejection reason text
-    public void publishReject(final int targetSessionId, final long rfqId, final String text) {
-        publish(targetSessionId, new SimpleRfqEvent(5, targetSessionId, 5,
-                rfqId, 0, 0, 0, 0, 0));
-    }
-
-    /// Publishes a quote-level rejection.
-    ///
-    /// @param targetSessionId target session ID
-    /// @param rfqId the RFQ identifier
-    /// @param text rejection reason text
+    /// @param targetSessionId the session whose message was refused
+    /// @param rfqId the RFQ
+    /// @param text the reason
     public void publishQuoteReject(final int targetSessionId, final long rfqId, final String text) {
-        publish(targetSessionId, new SimpleRfqEvent(2, targetSessionId, 5,
-                rfqId, 0, 0, 0, 0, 0));
+        publishQuoteStatusUpdate(targetSessionId, rfqId, 0, QS_REJECTED, text);
     }
 
-    /// Publishes a quote-status-expired event.
+    /// A dealer's quote shown to the requester: Quote.
     ///
-    /// @param targetSessionId target session ID
-    /// @param rfqId the RFQ identifier
-    public void publishQuoteStatusExpired(final int targetSessionId, final long rfqId) {
-        publish(targetSessionId, new SimpleRfqEvent(2, targetSessionId, 8,
-                rfqId, 0, 0, 0, 0, 0));
+    /// @param requester the requester's session
+    /// @param rfqId the RFQ
+    /// @param quoteId the venue's quote id
+    /// @param instrumentId the instrument
+    /// @param bid the bid, or 0
+    /// @param offer the offer, or 0
+    /// @param size the quoted size, at both sides
+    /// @param quoteType the QuoteType (0 indicative, 1 tradeable)
+    /// @param validUntilMs the quote's own expiry, or 0
+    public void publishQuotePresented(final int requester, final long rfqId, final long quoteId,
+            final int instrumentId, final long bid, final long offer, final long size, final int quoteType,
+            final long validUntilMs) {
+        publish(new Event(RfqEvent.QUOTE_PRESENTED, requester, 0, rfqId, quoteId, instrumentId, 0, bid, size,
+                offer, bid > 0 ? size : 0, offer > 0 ? size : 0, validUntilMs, quoteType, ""));
     }
 
-    private void publish(final int targetSessionId, final RfqEvent event) {
+    /// A fill: ExecutionReport.
+    ///
+    /// @param targetSessionId the requester or the dealer
+    /// @param rfqId the RFQ
+    /// @param quoteId the venue's id of the quote traded
+    /// @param instrumentId the instrument
+    /// @param side the target's side (0 buy, 1 sell)
+    /// @param price the price
+    /// @param quantity the quantity
+    public void publishTradeExecuted(final int targetSessionId, final long rfqId, final long quoteId,
+            final int instrumentId, final int side, final long price, final long quantity) {
+        publish(new Event(RfqEvent.TRADE_EXECUTED, targetSessionId, 0, rfqId, quoteId, instrumentId, side, price,
+                quantity, 0, 0, 0, 0, -1, ""));
+    }
+
+    /// The RFQ ended without a trade, told to the requester: QuoteStatusReport without QuoteID.
+    ///
+    /// @param requester the requester's session
+    /// @param rfqId the RFQ
+    /// @param quoteStatus 7 (Expired), 4 (Canceled All: the requester passed) or 6 (Removed from
+    ///     Market: the venue ended it)
+    /// @param text the reason
+    public void publishRfqEnded(final int requester, final long rfqId, final int quoteStatus, final String text) {
+        publish(new Event(RfqEvent.RFQ_ENDED, requester, quoteStatus, rfqId, 0, 0, 0, 0, 0,
+                0, 0, 0, 0, -1, text));
+    }
+
+    /// A quote's own validity passed: QuoteStatusReport with QuoteID, QuoteStatus 7.
+    ///
+    /// @param targetSessionId the dealer or the requester
+    /// @param rfqId the RFQ
+    /// @param quoteId the quote
+    public void publishQuoteExpired(final int targetSessionId, final long rfqId, final long quoteId) {
+        publish(new Event(RfqEvent.QUOTE_EXPIRED, targetSessionId, QS_EXPIRED, rfqId, quoteId, 0, 0, 0, 0,
+                0, 0, 0, 0, -1, ""));
+    }
+
+    /// The outcome, or a counter, told to a dealer: QuoteResponse.
+    ///
+    /// @param dealer the dealer
+    /// @param rfqId the RFQ
+    /// @param quoteId the dealer's quote, or 0 when it had none
+    /// @param instrumentId the instrument
+    /// @param quoteRespType the QuoteRespType (2 counter, 3 expired, 4 cover, 5 done away, 6 pass)
+    /// @param bid the counter's bid, or a price the feedback level gives; 0 when none
+    /// @param offer the counter's offer; 0 when none
+    /// @param text the reason, or empty
+    public void publishDealerNotice(final int dealer, final long rfqId, final long quoteId, final int instrumentId,
+            final int quoteRespType, final long bid, final long offer, final String text) {
+        publish(new Event(RfqEvent.DEALER_NOTICE, dealer, quoteRespType, rfqId, quoteId, instrumentId, 0, bid, 0,
+                offer, 0, 0, 0, -1, text));
+    }
+
+    private void publish(final RfqEvent event) {
         if (!leaseManager.isHeld()) {
             return; // standby -- suppress output
         }
         if (!outboundQueue.offer(event)) {
             log.warn("RFQ event dropped (queue full) for sessionId={} rfqId={}",
-                     targetSessionId, event.rfqId());
+                     event.targetSessionId(), event.rfqId());
         }
     }
 
-    /// Simple POJO implementation of `RfqEvent` for outbound events.
-    private record SimpleRfqEvent(
+    /// One event, as published.
+    ///
+    /// @param eventType the event type
+    /// @param targetSessionId the target
+    /// @param status the FIX code
+    /// @param rfqId the RFQ
+    /// @param quoteId the quote, or 0
+    /// @param instrumentId the instrument, or 0
+    /// @param side the side
+    /// @param price the bid or single price
+    /// @param quantity the quantity
+    /// @param offerPrice the offer
+    /// @param bidSize the size at the bid
+    /// @param offerSize the size at the offer
+    /// @param expireTimeMs the expiry
+    /// @param quoteType the QuoteType, or -1
+    /// @param text the text
+    record Event(
             int eventType,
             int targetSessionId,
             int status,
@@ -198,6 +223,12 @@ public class RfqEventPublisher {
             int instrumentId,
             int side,
             long price,
-            long quantity) implements RfqEvent {
+            long quantity,
+            long offerPrice,
+            long bidSize,
+            long offerSize,
+            long expireTimeMs,
+            int quoteType,
+            String text) implements RfqEvent {
     }
 }

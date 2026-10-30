@@ -190,7 +190,7 @@ class BinaryTickPriceSystemTest {
             long sent = System.nanoTime();
             buyer.send(ArtioQuoteRequestBuilder.create()
                     .quoteReqId(quoteReqId).symbol("MSFT").side('1').orderQty(100).build());
-            FixView invitation = dealer.awaitMessage("AI", TIMEOUT);
+            FixView invitation = dealer.awaitMessage("R", TIMEOUT);
             dealer.clearCaptured();
             dealer.send(ArtioQuoteBuilder.create()
                     .quoteReqId(invitation.getString(FixTags.QUOTE_REQ_ID))
@@ -199,9 +199,10 @@ class BinaryTickPriceSystemTest {
 
             LockSupport.parkNanos(Math.max(0, sent + WINDOW.toNanos() + Duration.ofSeconds(1).toNanos()
                     - System.nanoTime()));
+            String shown = buyer.awaitPresentedQuoteId(quoteReqId, "99.515625", TIMEOUT);
             buyer.clearCaptured();
             buyer.send(ArtioQuoteResponseBuilder.create()
-                    .quoteReqId(quoteReqId).quoteId("29001").quoteRespType(1).build());
+                    .quoteReqId(quoteReqId).quoteId(shown).quoteRespType(1).build());
 
             FixView fill = buyer.awaitMessage("8", TIMEOUT);
             assertThat(fill).as("the fill against the quote").isNotNull();
