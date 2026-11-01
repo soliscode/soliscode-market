@@ -13,7 +13,6 @@ import org.slf4j.LoggerFactory;
 
 import com.soliscode.market.api.InstrumentService;
 import com.soliscode.market.api.RealTime;
-import com.soliscode.market.marketdata.DepthCacheEntry;
 import com.soliscode.market.marketdata.DepthCacheStore;
 import com.soliscode.market.marketdata.fixmd.ArtioFrameSender;
 import com.soliscode.market.marketdata.fixmd.MdArtioFixFramer;
@@ -58,8 +57,8 @@ import uk.co.real_logic.artio.util.AsciiBuffer;
 ///
 /// **Symbol resolution.** Inbound requests carry `Symbol (55)`;
 /// `FixControlPlane.requestSubscribe` takes `int instrumentId`. The
-/// acceptor reuses F-026's pattern: scan `DepthCacheStore` for an entry
-/// whose `symbol()` matches. Feature 041 RD-4 (T-0294): an entry may name its instrument by
+/// acceptor looks the symbol up in `DepthCacheStore`'s symbol index (T-0341; it used to scan every
+/// entry). Feature 041 RD-4 (T-0294): an entry may name its instrument by
 /// `SecurityID (48)` and `SecurityIDSource (22)` instead of, or as well as, `Symbol`; the pair is
 /// looked up in the venue's [InstrumentService] and the instrument's symbol is used.
 ///
@@ -699,13 +698,7 @@ public class MdSbeArtioFixControlPlaneAcceptor implements SessionHandler {
     }
 
     private int resolveInstrumentId(final String symbol) {
-        for (final int id : depthCacheStore.instrumentIds()) {
-            final DepthCacheEntry entry = depthCacheStore.get(id);
-            if (entry != null && symbol.equals(entry.symbol())) {
-                return id;
-            }
-        }
-        return -1;
+        return depthCacheStore.instrumentIdOf(symbol);
     }
 
     private static @Nullable String pickTransportKind(final List<MdSbeChannelAccess> channels) {

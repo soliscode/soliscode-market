@@ -79,6 +79,19 @@ final class MdArtioRequestAdapterTest {
     }
 
     @Test
+    void aSymbolWithAnIdAbove999_resolves() {
+        // T-0341: the lookup used to scan ids 0 to 999 only.
+        depthCacheStore.register(3_434, new DepthCacheEntry(10, "ZVZZT", EnumSet.of(FieldGroup.DEPTH)));
+        when(bridge.onSubscribeArtio(eq(session), eq(3_434), any(byte[].class), anyBoolean(), anyInt()))
+                .thenReturn(true);
+        final MdArtioRequestAdapter adapter = newAdapter(true, null, null);
+
+        assertThat(adapter.onSubscribe(session, ascii("ZVZZT"), 5, ascii("REQ-HI"), 6, false, 1)).isTrue();
+
+        verify(bridge).onSubscribeArtio(eq(session), eq(3_434), any(byte[].class), anyBoolean(), anyInt());
+    }
+
+    @Test
     void incrementalDisabledRejects() {
         final MdArtioRequestAdapter adapter = newAdapter(false, null, null);
 

@@ -15,6 +15,27 @@ class DepthCacheStoreTest {
     }
 
     @Test
+    void aSymbol_resolvesToItsInstrument_whateverTheId() {
+        DepthCacheStore store = new DepthCacheStore(4);
+        store.register(1, makeEntry());
+        store.register(3_434, new DepthCacheEntry(5, "MSFT", EnumSet.of(FieldGroup.DEPTH)));
+
+        assertThat(store.instrumentIdOf("AAPL")).isEqualTo(1);
+        assertThat(store.instrumentIdOf("MSFT")).isEqualTo(3_434);
+        assertThat(store.instrumentIdOf("NONE")).isEqualTo(-1);
+    }
+
+    @Test
+    void aReRegisteredInstrument_isFoundByItsNewSymbolOnly() {
+        DepthCacheStore store = new DepthCacheStore(4);
+        store.register(7, makeEntry());
+        store.register(7, new DepthCacheEntry(5, "MSFT", EnumSet.of(FieldGroup.DEPTH)));
+
+        assertThat(store.instrumentIdOf("MSFT")).isEqualTo(7);
+        assertThat(store.instrumentIdOf("AAPL")).isEqualTo(-1);
+    }
+
+    @Test
     void should_returnNull_when_instrumentNotRegistered() {
         DepthCacheStore store = new DepthCacheStore(10);
         assertThat(store.get(99)).isNull();

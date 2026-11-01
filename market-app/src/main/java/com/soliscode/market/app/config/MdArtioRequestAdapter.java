@@ -17,7 +17,6 @@ import org.slf4j.LoggerFactory;
 import com.soliscode.market.api.RealTime;
 import com.soliscode.market.api.features.FeatureRejectText;
 import com.soliscode.market.api.features.MarketDataFeature;
-import com.soliscode.market.marketdata.DepthCacheEntry;
 import com.soliscode.market.marketdata.DepthCacheStore;
 import com.soliscode.market.marketdata.fixmd.MarketDataProfile;
 import com.soliscode.market.marketdata.fixmd.MdArtioFixFramer;
@@ -439,18 +438,10 @@ public final class MdArtioRequestAdapter implements MdRequestReceiver {
         return activeSubscriptions.size();
     }
 
-    /// Resolves a symbol to an instrumentId by scanning the
-    /// [DepthCacheStore] for an entry whose symbol matches. Returns
-    /// `-1` if no entry matches. Parallels the legacy
-    /// `MarketDataFIXAcceptor.resolveInstrumentId`.
+    /// Resolves a symbol to an instrumentId through the [DepthCacheStore]'s symbol index, whatever
+    /// the id (T-0341: it used to scan ids 0 to 999 only). Returns `-1` if no entry matches.
     private int resolveInstrumentId(final String symbol) {
-        for (int id = 0; id < 1000; id++) {
-            final DepthCacheEntry entry = depthCacheStore.get(id);
-            if (entry != null && symbol.equals(entry.symbol())) {
-                return id;
-            }
-        }
-        return -1;
+        return depthCacheStore.instrumentIdOf(symbol);
     }
 
     private int countSubscriptionsForSession(final long sessionId) {
