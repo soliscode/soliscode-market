@@ -5,10 +5,12 @@ Renumbered on 2026-10-20 (T-0268): these releases were made as `1.0.N` and are n
 Each release is installed in the local Maven repository as `0.1.N` and tagged `v0.1.N`.
 See docs/tech-design/reference/build-and-test.md, "Releases".
 
-## Unreleased
+## 0.1.26 — 2026-11-01
 
-Merged since the last release. The next `/release` uses the caller-visible changes below and
-replaces this section with the release's own.
+Commit `9a677aef`. Full system suite: Tests run: 678, Failures: 0, Errors: 0, Skipped: 7.
+
+Install coordinates: `com.soliscode:<module>:0.1.26`; the venue's executable jar is
+`com.soliscode:market-app:0.1.26:jar:boot`.
 
 ### Caller-visible changes
 
@@ -19,9 +21,16 @@ replaces this section with the release's own.
   - With `auctions: NONE` (the instrument's or the venue's), the call times left out are the open and the post-close end, as before.
   - The start-up check of a schedule's order now checks it with the defaults in. A refusal of a schedule that leaves times out lists them: "(left out, so the venue's default: pre-close-time, …)".
 
+
 ### Settings
 
-None.
+No setting added, removed, renamed, or changed in its default.
+
+### Tasks
+
+- T-0338: a time an instrument's schedule leaves out takes the venue's default: a schedule without open-time or post-close-end-time stopped the venue at start-up with a NullPointerException naming no setting; Schedule.withVenueDefaults now fills each omitted time from the default schedule (09:30, 09:30:30, 15:55, 16:00, 16:30; with auctions NONE the calls left out are still the open and the end); MarketConfigValidator checks the resolved schedule, logs the times each instrument left out, and lists them on a refusal; a schedule giving its open and end but not its calls now gets the default calls (noted in RELEASES.md); Feature 035's defaults table corrected (16:30, intraday-auction-times); PartialScheduleTest, validator tests, PartialScheduleSystemTest. Reviewed by the stand-in (three rounds); Codex at its limit (squash of T-0338-partial-instrument-schedule)
+- T-0346: the order-entry session layer keeps up with matching's event journal again (a regression in 0.1.25): each best-price change (T-0323) made the CINB monitor scan every order context, open and retained, on the outbound poller's thread (about 5 ms an event at 120k contexts); OrderContextStore now keeps a per-instrument CINB index and the monitor reads only that; BestPricesPollerThroughputTest (97 s before, 0.09 s after); the simulator's regular-open trial on this build: 0 "behind matching" warnings, against 39 (up to 195 s) on 0.1.25 run minutes later. Reviewed by the stand-in (two rounds); Codex at its limit (squash of T-0346-session-journal-lag)
+- T-0325: an order sent the moment the Logon reply is read is processed, never dropped: the order-entry library has the engine replay what arrived since the Logon as it takes a new session (was NO_MESSAGE_REPLAY; the engine logs inbound messages since T-0237); a replayed message is taken only on its own logged-on session and from its own participant; PostLogonOrderSystemTest (40 first logons, two orders at once after each, all answered once). Also: the stand-in reviewer runs at high effort; the T-0123 per-logon window is no longer a tolerated flake family. Reviewed by the stand-in (two rounds); Codex at its limit (squash of T-0325-oe-post-logon-window)
 
 ## 0.1.25 — 2026-11-01
 
