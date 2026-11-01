@@ -5,10 +5,12 @@ Renumbered on 2026-10-20 (T-0268): these releases were made as `1.0.N` and are n
 Each release is installed in the local Maven repository as `0.1.N` and tagged `v0.1.N`.
 See docs/tech-design/reference/build-and-test.md, "Releases".
 
-## Unreleased
+## 0.1.25 — 2026-11-01
 
-Merged since the last release. The next `/release` uses the caller-visible changes below and
-replaces this section with the release's own.
+Commit `c2404c0f`. Full system suite: Tests run: 676, Failures: 0, Errors: 0, Skipped: 7.
+
+Install coordinates: `com.soliscode:<module>:0.1.25`; the venue's executable jar is
+`com.soliscode:market-app:0.1.25:jar:boot`.
 
 ### Caller-visible changes
 
@@ -73,14 +75,22 @@ replaces this section with the release's own.
 
 ### Settings
 
-The release generates this part from the settings catalog; as of now:
+- **Added** `market.rfq.allow-dealer-quote-update` (boolean, default `true`): T-0303 (Feature 011 Rule Q-S-2): whether a dealer's new Quote on an RFQ replaces its live one; the requester is told the old quote was removed (QuoteStatus 6) and, when it sees quotes, shown the new one. false refuses the second quote (QuoteStatus 5). Was hard-wired false.
+- **Added** `market.rfq.max-concurrent-rfqs-per-requester-instrument` (integer, default `1`): T-0301 (Feature 011 Rule RF-D-2): the most live RFQs one requester session may have open on one instrument; a QuoteRequest beyond it is refused. 0 means no limit.
+- **Added** `market.rfq.quote-presentation` (enum, default `LIVE`): T-0303 (api-contracts RFQ over FIX 4.4, Presentation): when requesters are shown dealers' quotes. LIVE shows each quote (35=S) as it arrives, and it can be accepted at once; SEALED shows all live quotes together when quoting closes, and none can be accepted before. An instrument (market.instruments[*].rfq.quote-presentation, PATCH /admin/instruments/{id} rfqQuotePresentation) or its group (market.instrument-groups.groups[*].rfq-quote-presentation) overrides it.
+- **Added** `market.rfq.quote-window.max-timer-seconds` (long, default `300`): T-0303 (Feature 011 Rule W-1): the latest a request's ExpireTime (126) may close quoting, in seconds from the request, and the safety bound of the requester-closed window (REQUESTER_CLOSE); a later ExpireTime is cut to it. 0 or less means 300.
+- **Changed** `market.rfq.selection-timeout-seconds`: default `10` → `0`.
 
-- **Added** `market.rfq.max-concurrent-rfqs-per-requester-instrument` (integer, default `1`).
-- **Changed** `market.firms` and `market.sessions.list`: each session may set `rfq-role` and `rfq-cancel-on-disconnect` (T-0303).
-- **Added** `market.rfq.quote-presentation` (enum, default `LIVE`), `market.rfq.allow-dealer-quote-update` (boolean, default `true`), `market.rfq.quote-window.max-timer-seconds` (integer, default `300`) (T-0303).
-- **Changed** `market.rfq.selection-timeout-seconds`: the default is `0` (no limit); was documented as `10` and never armed (T-0303).
-- **Changed** `market.instruments` (`rfq.quote-presentation`) and `market.instrument-groups.groups` (`rfq-quote-presentation`) (T-0303).
+### Tasks
 
+- T-0341: market data serves every instrument, whatever its id: a symbol is resolved through a symbol index in DepthCacheStore (the FIX market-data adapter scanned ids 0 to 999 only, so on a venue of 3,435 instruments every one from id 1,000 was refused "Unknown symbol"; the SBE control plane scanned every id per lookup); a 1,200-instrument venue serves SYM1150. Reviewed by the stand-in; Codex at its limit (squash of T-0341-md-symbol-lookup)
+- T-0305: RFQ on the wire (RQ-5): Feature 011's six scenarios as content checks over FIX in topologies A and C, with done away re-enabled; every acceptance criterion a FIX client can observe names its system test (RfqAcceptanceSystemTest; AUTO_BEST capacity and revision; SEALED under W-2 and W-4; the W-3 cap; no selection timeout); #298 fixed: no RFQ message but an ExecutionReport is kept for, or published to, a participant that is away; an acceptance naming an unknown QuoteID is BusinessMessageReject 380=1. Reviewed by the stand-in (four rounds) and Codex (one round; at its limit for the second) (squash of T-0305-rfq-on-the-wire)
+- T-0303: RFQ lifecycle as specified (RQ-3): LIVE/SEALED presentation per instrument, group and venue; dealer revision, withdrawal and pass (35=AG 658=10); ValidUntilTime and ExpireTime with the venue's cap; eager expiry; the selection timeout; the requester-closed window; AUTO_BEST at every window close; refused acceptances as ExecutionReport rejects echoing their own QuoteRespID; requester and dealer disconnects with a per-session rfq-cancel-on-disconnect (V12) and the DC-3 logon gate; only logged-on dealers invited; RFQ fills kept for participants that are away; RFQs follow the order book; QuoteStatusRequest (35=a). Also the review workflow (stand-in code-reviewer, then Codex CLI) (squash of T-0303-rfq-lifecycle)
+- T-0302: RFQ messages a client can use (RQ-2): dealers invited with QuoteRequest (35=R), the requester acknowledged and shown each quote as a Quote (35=S) under the venue's QuoteID, QuoteRequestReject (35=AG) for refused requests, QuoteResponse (35=AJ) outcomes to dealers, FIX 4.4 QuoteStatus codes, TE-9 QuoteRespType handling, side checks and no execution at 0, complete fills; RfqEvent SBE schema version 8 (squash of T-0302-rfq-messages)
+- T-0301: RFQ authorization (RQ-1): per-session ids and the venue's R/Q ids, RFQ roles per session, invited dealers only, requester-only responses, dealer-owned QuoteCancel, fills to their owners, the per-requester+instrument cap (squash of T-0301-rfq-authorization)
+- T-0300: the RFQ wire contract (RQ-0): standard FIX 4.4 RFQ on the order-entry sessions, no extension tags for the core, two id spaces, RFQs follow the order book (api-contracts "RFQ over FIX 4.4", ADR 047; Feature 011 RF-FIX and RF-TS), reviewed by the simulator project (squash of T-0300-rfq-wire-contract)
+- T-0323: the session layer's best bid and ask follow the book again: matching sends BEST_PRICES through the event journal; market orders before the first trade trade under notional limits; BEST_OPPOSITE bands, peg availability, PDI and CINB see the book (squash of T-0323-best-price-cache)
+- T-0299: RFQ roadmap: where RFQ stands, the core and extensions needed to mimic most RFQ markets (RQ-0..RQ-33, tasks #300-#322), with the market survey and code audit (squash of T-0299-rfq-roadmap)
 
 ## 0.1.24 — 2026-10-29
 
