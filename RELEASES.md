@@ -13,6 +13,7 @@ replaces this section with the release's own.
 ### Caller-visible changes
 
 - **An order sent the moment the Logon reply is read is no longer lost (T-0325).** The order-entry engine hands a new session to the venue just after its Logon reply, and a message that arrived in between was dropped without a reject. It happened on a session's first logon (the simulator lost up to 7 orders in 40 logons; the venue's own test, nearly every one). The venue now has those messages replayed to it as it takes the session, so each is processed or refused, once. A client no longer needs to check order entry with a first request before it trades.
+- **The order-entry session layer keeps up with matching again (T-0346; a regression in 0.1.25).** Since 0.1.25 matching tells the session layer of each change to an instrument's best prices, and the session layer answered each by scanning every order it held, open or recently closed, for Cancel-If-Not-Best orders. On a busy venue (the simulator's 346 stocks and 22 clients) that took a few milliseconds a change, and the session layer fell ever further behind: execution reports arrived up to minutes late, so clients sent cancel/replace requests for orders already filled, which were refused as too late. The session layer now keeps the Cancel-If-Not-Best orders apart, by instrument, and looks only at those.
 
 ### Settings
 

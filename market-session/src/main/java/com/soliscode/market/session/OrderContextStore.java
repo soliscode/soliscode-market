@@ -7,7 +7,10 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 
+import org.agrona.collections.Int2ObjectHashMap;
 import org.jspecify.annotations.Nullable;
+
+import com.soliscode.market.api.features.ExecInstFlags;
 
 /// Thread-safe map of orderId to `MutableOrderContext`, with a
 /// secondary index on clOrdId.
@@ -32,7 +35,7 @@ import org.jspecify.annotations.Nullable;
 ///     thread; each is atomic and sees the latest completed mutation
 ///     (`ConcurrentHashMap` happens-before).
 ///   - **Enumerations / snapshots** (`countNonTerminal`,
-///     `enumerateOpenOrders`, `enumerateByInstrument`,
+///     `enumerateOpenOrders`, `enumerateCinbByInstrument`,
 ///     `snapshotOpenOrderCount`, `orderIdsByTimeInForce`) are weakly
 ///     consistent: they never throw `ConcurrentModificationException`,
 ///     and reflect some interleaving of concurrent mutations — adequate
@@ -69,6 +72,14 @@ public final class OrderContextStore {
 
     private final Map<Long, MutableOrderContext> byOrderId    = new ConcurrentHashMap<>();
     private final Map<String, Long>              clOrdIdIndex = new ConcurrentHashMap<>();
+    /// T-0346: the orders that carry, or have carried, CINB (`ExecInst=d`), by instrument, then
+    /// by orderId. The CINB monitor reads only these on each best-price change, never the whole
+    /// store. An entry goes when its context leaves [#byOrderId]. The outer map is replaced, never
+    /// changed in place (an instrument is added once, under [#cinbLock]), so a reader takes no
+    /// lock and boxes no instrument id.
+    private volatile Int2ObjectHashMap<Map<Long, MutableOrderContext>> cinbByInstrument =
+            new Int2ObjectHashMap<>();
+    private final Object cinbLock = new Object();
 
     private @Nullable OrderContextLogWriter logWriter;
     private volatile SessionJournal journal = SessionJournal.NONE;
@@ -149,6 +160,7 @@ public final class OrderContextStore {
                 if (ctx == null) {
                     continue;
                 }
+                forgetCinb(ctx);
                 released++;
                 if (logWriter != null) {
                     logWriter.appendRemove(orderId); // a restart does not bring it back
@@ -243,6 +255,7 @@ public final class OrderContextStore {
         if (ctx.clOrdId() != null && !ctx.clOrdId().isEmpty()) {
             clOrdIdIndex.put(ctx.clOrdId(), ctx.orderId());
         }
+        indexCinb(ctx);
         if (logWriter != null) {
             logWriter.appendPut(ctx);
         }
@@ -338,6 +351,7 @@ public final class OrderContextStore {
             clOrdIdIndex.remove(ctx.clOrdId());
         }
         forgetRefused(ctx);
+        forgetCinb(ctx);
         if (logWriter != null) {
             logWriter.appendRemove(orderId);
         }
@@ -495,24 +509,39 @@ public final class OrderContextStore {
         }
     }
 
-    /// Streams every non-terminal (active) order context for the given
-    /// `instrumentId` to the supplied consumer, across all sessions held
-    /// in this store.
+    /// T-0346 — Streams every open order context for `instrumentId` that carries CINB
+    /// (`ExecInst=d`), across all sessions. Used by the T-0046 `CinbBestPriceMonitor` on each
+    /// best-price change, on the outbound event poller's thread. It reads only the instrument's
+    /// CINB index, so its cost is that of the CINB orders, not of the whole store (scanning the
+    /// whole store per change put the poller ever further behind matching in release 0.1.25).
     ///
-    /// **Iteration semantics.** Same single-thread (T1) snapshot
-    /// guarantee as [#enumerateOpenOrders]. Used by the T-0046
-    /// `CinbBestPriceMonitor` to identify CINB orders that are no longer
-    /// at the best after a `BestPriceCache.update` and dispatch their
-    /// session-originated Cancel commands.
+    /// **Iteration semantics.** Weakly consistent, like [#enumerateOpenOrders].
     ///
     /// @param instrumentId the instrument identifier
-    /// @param consumer     invoked once per non-terminal context for the instrument
-    public void enumerateByInstrument(final int instrumentId,
-                                       final Consumer<MutableOrderContext> consumer) {
-        for (MutableOrderContext ctx : byOrderId.values()) {
-            if (ctx.instrumentId() == instrumentId && ctx.leavesQty() > 0) {
+    /// @param consumer     invoked once per open CINB context for the instrument
+    public void enumerateCinbByInstrument(final int instrumentId,
+                                           final Consumer<MutableOrderContext> consumer) {
+        Map<Long, MutableOrderContext> cinb = cinbByInstrument.get(instrumentId);
+        if (cinb == null) {
+            return;
+        }
+        for (MutableOrderContext ctx : cinb.values()) {
+            if ((ctx.execInst() & ExecInstFlags.CINB) != 0 && ctx.leavesQty() > 0) {
                 consumer.accept(ctx);
             }
+        }
+    }
+
+    /// T-0346 — Records that a stored order's `ExecInst` has changed (a cancel/replace under
+    /// `ALLOW_CHANGE`), so an order that has just taken CINB is in the CINB index. Call after
+    /// [MutableOrderContext#updateExecInst]. It only ever adds: an order whose replace took CINB
+    /// away stays in the index (the enumeration checks the flag), because a refusal of that
+    /// replace gives CINB back without telling the store.
+    ///
+    /// @param ctx the order's context
+    public void execInstChanged(final MutableOrderContext ctx) {
+        if ((ctx.execInst() & ExecInstFlags.CINB) != 0 && byOrderId.get(ctx.orderId()) == ctx) {
+            cinbOrders(ctx.instrumentId()).put(ctx.orderId(), ctx);
         }
     }
 
@@ -562,6 +591,9 @@ public final class OrderContextStore {
     public void reset() {
         byOrderId.clear();
         clOrdIdIndex.clear();
+        synchronized (cinbLock) {
+            cinbByInstrument = new Int2ObjectHashMap<>();
+        }
         synchronized (closing) {
             closing.clear();
             retired.clear();
@@ -629,6 +661,7 @@ public final class OrderContextStore {
         if (ctx.clOrdId() != null && !ctx.clOrdId().isEmpty()) {
             clOrdIdIndex.put(ctx.clOrdId(), ctx.orderId());
         }
+        indexCinb(ctx);
     }
 
     /// T-0286: the order takes the recorded terms; its leaves become `OrderQty` less `CumQty`.
@@ -647,6 +680,53 @@ public final class OrderContextStore {
             clOrdIdIndex.remove(ctx.clOrdId());
         }
         forgetRefused(ctx);
+        forgetCinb(ctx);
+    }
+
+    /// T-0346: an order that carries CINB goes in its instrument's CINB index; an order put again
+    /// under the same orderId replaces its earlier context there, as in [#byOrderId].
+    private void indexCinb(final MutableOrderContext ctx) {
+        if ((ctx.execInst() & ExecInstFlags.CINB) != 0) {
+            cinbOrders(ctx.instrumentId()).put(ctx.orderId(), ctx);
+        } else {
+            // put again without CINB (a replica, a replay): not a CINB order any longer
+            Map<Long, MutableOrderContext> cinb = cinbByInstrument.get(ctx.instrumentId());
+            if (cinb != null) {
+                cinb.remove(ctx.orderId());
+            }
+        }
+    }
+
+    /// T-0346: the instrument's CINB orders, its map made (once) if it has none yet.
+    private Map<Long, MutableOrderContext> cinbOrders(final int instrumentId) {
+        Map<Long, MutableOrderContext> cinb = cinbByInstrument.get(instrumentId);
+        if (cinb != null) {
+            return cinb;
+        }
+        synchronized (cinbLock) {
+            Int2ObjectHashMap<Map<Long, MutableOrderContext>> current = cinbByInstrument;
+            cinb = current.get(instrumentId);
+            if (cinb == null) {
+                Int2ObjectHashMap<Map<Long, MutableOrderContext>> next =
+                        new Int2ObjectHashMap<>(Math.max(8, current.size() * 2), 0.6f);
+                next.putAll(current);
+                cinb = new ConcurrentHashMap<>();
+                next.put(instrumentId, cinb);
+                cinbByInstrument = next;
+            }
+            return cinb;
+        }
+    }
+
+    /// T-0346: a removed order leaves the CINB index.
+    private void forgetCinb(final @Nullable MutableOrderContext ctx) {
+        if (ctx == null) {
+            return;
+        }
+        Map<Long, MutableOrderContext> cinb = cinbByInstrument.get(ctx.instrumentId());
+        if (cinb != null) {
+            cinb.remove(ctx.orderId(), ctx);
+        }
     }
 
     /// T-0274: a removed order's refused request's `ClOrdID` goes with it.

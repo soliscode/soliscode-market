@@ -106,7 +106,8 @@ class ArtioFixTranslatorExecInstTest {
                 EnumSet.of(TifFeature.DAY, TifFeature.IOC, TifFeature.FOK),
                 EnumSet.of(SideFeature.BUY, SideFeature.SELL),
                 EnumSet.noneOf(PegTypeFeature.class),
-                EnumSet.of(ExecInstFeature.PDI, ExecInstFeature.DNI, ExecInstFeature.DNR),
+                EnumSet.of(ExecInstFeature.PDI, ExecInstFeature.DNI, ExecInstFeature.DNR,
+                        ExecInstFeature.CINB),
                 EnumSet.noneOf(MassOpFeature.class),
                 EnumSet.noneOf(QuoteFeature.class),
                 EnumSet.noneOf(CrossMultilegFeature.class),
@@ -268,6 +269,30 @@ class ArtioFixTranslatorExecInstTest {
         assertThat(rejections).isEmpty();
         assertThat(Objects.requireNonNull(orderContextStore.get(20L)).execInst())
                 .isEqualTo(ExecInstFlags.DNR);
+    }
+
+    /// T-0346: an order that takes CINB on a replace is one the CINB monitor watches, though it
+    /// was entered without it.
+    @Test
+    void allowChange_addingCinb_theOrderIsCancelledWhenNoLongerAtTheBest() {
+        useCancelReplacePolicy(ExecInstCancelReplacePolicy.ALLOW_CHANGE);
+        seedOrder(23L, "ORIG-D", "AAPL", 100L, ExecInstFlags.NONE);
+        List<Long> cancelled = new ArrayList<>();
+        BestPriceCache cache = new BestPriceCache(4);
+        cache.setListener(new CinbBestPriceMonitor(orderContextStore, (s, i, o) -> cancelled.add(o)));
+
+        OrderCancelReplaceRequestEncoder ocrr = buildCancelReplace("REP-D", "ORIG-D", 100L, "10");
+        ocrr.execInst("d");
+        callCancelReplace(ocrr);
+        assertThat(rejections).isEmpty();
+        MutableOrderContext ctx = Objects.requireNonNull(orderContextStore.get(23L));
+        // matching confirms the replace
+        ctx.setPendingReplace(false);
+        ctx.clearPendingRequest();
+
+        cache.update(1, 11L * PriceScale.UNIT, 0L); // a better bid: the buy is no longer at the best
+
+        assertThat(cancelled).containsExactly(23L);
     }
 
     @Test

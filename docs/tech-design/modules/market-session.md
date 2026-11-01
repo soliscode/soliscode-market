@@ -154,7 +154,7 @@ refunded on venue-busy (token consumption IS the backpressure).
 | `BestPriceCache` | Per-instrument best bid/ask cache. Updated from PriceReference events (eventType=3). |
 | `CancelOnDisconnectHandler` | Encapsulates cancel-on-disconnect (CoD) logic invoked by |
 | `CertificateCompIdValidator` | Validates that the client certificate CN matches the FIX SenderCompID when mTLS is enabled |
-| `CinbBestPriceMonitor` | T-0046 — Runtime enforcement of FIX `ExecInst='d' (CINB / Cancel If Not Best)`. |
+| `CinbBestPriceMonitor` | T-0046 — Runtime enforcement of FIX `ExecInst='d' (CINB / Cancel If Not Best)`. On each best-price change it reads only the instrument's CINB orders, from `OrderContextStore`'s CINB index (T-0346), never the whole store. |
 | `DailyVolumeRecord` | Tracks daily cumulative filled quantity and notional for a single |
 | `DailyVolumeStore` | Tracks daily cumulative filled quantity and notional per (accountId, instrumentId) pair. |
 | `DealerListLoader` | Loads per-instrument dealer allowlists for the RFQ engine. |

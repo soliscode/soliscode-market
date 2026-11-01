@@ -890,6 +890,7 @@ public final class ArtioFixTranslator implements VenueClockAware {
             }
             if (execInstChanged) {
                 origCtx.updateExecInst(replacementExecInst);
+                orderContextStore.execInstChanged(origCtx); // T-0346: the CINB index
             }
             origCtx.setPendingReplace(true);
             orderContextStore.updateClOrdId(orderId, clOrdId);

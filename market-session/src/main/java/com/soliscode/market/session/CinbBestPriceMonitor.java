@@ -2,6 +2,7 @@ package com.soliscode.market.session;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Consumer;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -12,10 +13,10 @@ import com.soliscode.market.api.features.ExecInstFlags;
 ///
 /// Subscribes to [BestPriceCache] as the single
 /// [BestPriceCache.BestPriceChangeListener]. On every best-bid or
-/// best-ask change for an instrument, scans [OrderContextStore] via
-/// [OrderContextStore#enumerateByInstrument] and identifies resting
-/// orders carrying the CINB flag whose limit price is no longer at
-/// the best on their side. Each such order is:
+/// best-ask change for an instrument, reads the instrument's CINB orders
+/// from [OrderContextStore] via [OrderContextStore#enumerateCinbByInstrument]
+/// (T-0346: only those, never the whole store) and identifies the resting
+/// ones whose limit price is no longer at the best on their side. Each such order is:
 ///
 /// 1. Stamped with `cancelText="CINB: no longer at best"` so the
 ///    eventual `ExecutionReport ExecType=4 (Cancelled)` carries the
@@ -77,6 +78,13 @@ public final class CinbBestPriceMonitor implements BestPriceCache.BestPriceChang
     /// of each invocation.
     private final List<MutableOrderContext> toCancel = new ArrayList<>(8);
 
+    /// The best prices of the change being handled, for [#examine]; poller thread only.
+    private long changeBestBid;
+    private long changeBestAsk;
+    /// Bound once, so that a best-price change on an instrument without CINB orders allocates
+    /// nothing (T-0346).
+    private final Consumer<MutableOrderContext> examiner = this::examine;
+
     /// Constructs the monitor.
     ///
     /// @param orderContextStoreArg shared session-layer order store
@@ -92,25 +100,9 @@ public final class CinbBestPriceMonitor implements BestPriceCache.BestPriceChang
     @Override
     public void onBestPriceChange(final int instrumentId, final long newBestBid, final long newBestAsk) {
         toCancel.clear();
-        orderContextStore.enumerateByInstrument(instrumentId, ctx -> {
-            if ((ctx.execInst() & ExecInstFlags.CINB) == 0) {
-                return;
-            }
-            if (ctx.cancelText() != null) {
-                // Already dispatched a Cancel for this order in a prior
-                // listener fire; matching-layer ack pending.
-                return;
-            }
-            if (ctx.isPendingReplace()) {
-                // Don't fight an in-flight cancel/replace; the replace
-                // path resolves the order's lifecycle on its own.
-                return;
-            }
-            if (isNoLongerAtBest(ctx, newBestBid, newBestAsk)) {
-                ctx.setCancelText(CANCEL_REASON_TEXT);
-                toCancel.add(ctx);
-            }
-        });
+        changeBestBid = newBestBid;
+        changeBestAsk = newBestAsk;
+        orderContextStore.enumerateCinbByInstrument(instrumentId, examiner);
 
         if (toCancel.isEmpty()) {
             return;
@@ -128,6 +120,27 @@ public final class CinbBestPriceMonitor implements BestPriceCache.BestPriceChang
             }
         }
         toCancel.clear();
+    }
+
+    /// Marks an open CINB order for cancelling if it is no longer at the best.
+    private void examine(final MutableOrderContext ctx) {
+        if ((ctx.execInst() & ExecInstFlags.CINB) == 0) {
+            return;
+        }
+        if (ctx.cancelText() != null) {
+            // Already dispatched a Cancel for this order in a prior
+            // listener fire; matching-layer ack pending.
+            return;
+        }
+        if (ctx.isPendingReplace()) {
+            // Don't fight an in-flight cancel/replace; the replace
+            // path resolves the order's lifecycle on its own.
+            return;
+        }
+        if (isNoLongerAtBest(ctx, changeBestBid, changeBestAsk)) {
+            ctx.setCancelText(CANCEL_REASON_TEXT);
+            toCancel.add(ctx);
+        }
     }
 
     /// Returns `true` when the order's limit price is no longer at or
