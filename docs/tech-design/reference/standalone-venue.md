@@ -122,7 +122,7 @@ The file is deleted when the venue begins to stop, and at start-up if an earlier
 **After a logon.**
 
 - *Market data:* a request sent right after the Logon reply is served. The market-data engine hands each session to its library at logon (`market.artio.market-data.sole-library`, default `true`; T-0257).
-- *Order entry* still has a short window after each logon in which a message can be lost without a reject (the engine hands the session to its library just after the Logon reply). A client should treat its first order as unconfirmed until it gets a response, and send it again if none comes within a few seconds, or first send a request that is always answered (the reference test sends an order for an unknown symbol and waits for its reject).
+- *Order entry:* an order or any other message sent right after the Logon reply is processed or refused, never dropped (T-0325). The engine hands a new session to its library just after the Logon reply; the library has the engine replay what arrived since the Logon as it takes the session, from the engine's inbound message log. A client need not check order entry with a first request before it trades.
 
 **Sequence numbers across logons (T-0237).** Order-entry sessions keep their sequence numbers across logons within a trading day, as at an exchange. A report made while the participant was logged off (a fill of a resting order, an expiry, a cancel) is kept for it. When the participant logs on again continuing its numbers, the venue's Logon is above the number the participant expects, and the participant's `ResendRequest` fetches the missed reports, marked `PossDupFlag=Y`, with their original `ExecID`s.
 

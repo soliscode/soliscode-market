@@ -5,6 +5,19 @@ Renumbered on 2026-10-20 (T-0268): these releases were made as `1.0.N` and are n
 Each release is installed in the local Maven repository as `0.1.N` and tagged `v0.1.N`.
 See docs/tech-design/reference/build-and-test.md, "Releases".
 
+## Unreleased
+
+Merged since the last release. The next `/release` uses the caller-visible changes below and
+replaces this section with the release's own.
+
+### Caller-visible changes
+
+- **An order sent the moment the Logon reply is read is no longer lost (T-0325).** The order-entry engine hands a new session to the venue just after its Logon reply, and a message that arrived in between was dropped without a reject. It happened on a session's first logon (the simulator lost up to 7 orders in 40 logons; the venue's own test, nearly every one). The venue now has those messages replayed to it as it takes the session, so each is processed or refused, once. A client no longer needs to check order entry with a first request before it trades.
+
+### Settings
+
+None.
+
 ## 0.1.25 — 2026-11-01
 
 Commit `c2404c0f`. Full system suite: Tests run: 676, Failures: 0, Errors: 0, Skipped: 7.

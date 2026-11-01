@@ -1,6 +1,6 @@
 ---
 name: codex-review
-description: The design review and the MR review of every task, to one standard (.claude/review-standard.md). The code-reviewer agent (Opus, max effort) goes first and runs until it approves; Codex (the `codex review` CLI) then reviews the approved version once, again only after behaviour-changing fixes the stand-in has approved; if Codex is at its limit the stand-in's approval is enough. Use before merging any task, and on any design task.
+description: The design review and the MR review of every task, to one standard (.claude/review-standard.md). The code-reviewer agent (Opus, high effort) goes first and runs until it approves; Codex (the `codex review` CLI) then reviews the approved version once, again only after behaviour-changing fixes the stand-in has approved; if Codex is at its limit the stand-in's approval is enough. Use before merging any task, and on any design task.
 argument-hint: "[base branch, default master]"
 ---
 
@@ -10,7 +10,7 @@ Codex and the `code-reviewer` agent hold the same standard: `.claude/review-stan
 
 **Every design review and every MR review goes this way** (decided with the user on 2026-10-30):
 
-1. **The stand-in reviewer goes first.** This is the `code-reviewer` agent, Opus at max effort. Run it on the branch.
+1. **The stand-in reviewer goes first.** This is the `code-reviewer` agent, Opus at high effort. Run it on the branch.
    - Verify each finding (step 4), then fix or answer it.
    - Re-run the affected gates.
    - Run the agent again, and keep going until it approves (no finding left that needs a change).

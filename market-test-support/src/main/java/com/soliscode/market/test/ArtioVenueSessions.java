@@ -12,12 +12,11 @@ import com.soliscode.market.session.ArtioMarketAcceptor;
 /// market-data session).
 ///
 /// A client's `start()` returns when its Logon is answered, but the venue's Artio engine answers
-/// the Logon itself, before the venue's `FixLibrary` has acquired the session. Anything the client
-/// sends in between reaches an engine-managed session and is dropped: the engines run without an
-/// inbound archive, so the library acquires with `NO_MESSAGE_REPLAY` (see
-/// `SessionArtioLibraryConfiguration`, #155). A test that sends its first business message right
-/// after `start()` therefore loses it under load and times out waiting for the reply, on every
-/// rerun. Tests call [#awaitAcquired] between `start()` and their first send.
+/// the Logon itself, before the venue's `FixLibrary` has acquired the session. On order entry, what
+/// the client sends in between is replayed to the library as it takes the session (T-0325). A test
+/// still calls [#awaitAcquired] between `start()` and its first send where it needs the venue to
+/// hold the session (market data, which has no such replay in the in-JVM harness, and assertions
+/// on the venue's session state).
 public final class ArtioVenueSessions {
 
     private static final long POLL_NANOS = 5_000_000L;

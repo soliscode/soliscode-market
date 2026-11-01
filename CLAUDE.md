@@ -31,7 +31,7 @@ All work is tracked as issues in `soliscode/soliscode-market` (project `82409862
 - **One branch per task.** Run `git checkout -b T-####-<slug>` off `master` before the first edit, and swap the label to in-progress.
 - Progress notes go as issue comments. Decisions that are the user's go to the user.
 - **Review:** every design review and every MR review uses the `codex-review` skill.
-  1. The stand-in reviewer (the `code-reviewer` agent, Opus at max effort) goes first, and runs again until it approves.
+  1. The stand-in reviewer (the `code-reviewer` agent, Opus at high effort) goes first, and runs again until it approves.
   2. Codex (`codex review`, the CLI) then reviews that approved version once. It runs again only if its findings lead to changes in behaviour, and the stand-in reviews those changes first.
   3. If Codex is at its limit, the stand-in's approval is enough to merge.
 - **Finish:** tick every acceptance box, review (above), get a green `scripts/release/system-suite.sh` on the committed branch, squash-merge with `Closes #N`, push, close the issue, then reconcile the blocked issues.
@@ -77,7 +77,7 @@ java -jar market-app/target/market-app-0.1-SNAPSHOT-boot.jar   # run the venue (
 Not routine:
 - A full-reactor `mvn test`.
 - Re-running the suite to confirm or attribute a flake. A run is green iff `Failures: 0, Errors: 0`.
-  - A rerun-recovered flake that matches a documented family is noted on its issue and doesn't block: the T-0157 shared-bundle wedge, and the T-0123 per-logon window.
+  - A rerun-recovered flake that matches a documented family is noted on its issue and doesn't block: the T-0157 shared-bundle wedge. (The T-0123 per-logon window is closed for order entry by T-0325; a first-order-after-logon loss is now a novel signature.)
   - A **novel** failure signature is filed with its forensics (suite log, `/tmp/tbmp-fail-*`), not re-run.
 - Soak runs outside tier 3, or repeated to confirm a result.
 

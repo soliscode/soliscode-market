@@ -100,6 +100,7 @@ import org.junit.platform.suite.api.Suite;
         ContinuousTradingModeSystemTest.class,
         MarketDataScaleSystemTest.class,
         MarketDataManyInstrumentsSystemTest.class,
+        PostLogonOrderSystemTest.class,
         MarketDataSessionSettingsSystemTest.class,
         VenueWorkDirSystemTest.class
 })

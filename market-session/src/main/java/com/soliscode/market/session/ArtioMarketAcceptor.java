@@ -62,6 +62,7 @@ import uk.co.real_logic.artio.library.SessionAcquireHandler;
 import uk.co.real_logic.artio.library.SessionAcquiredInfo;
 import uk.co.real_logic.artio.library.SessionHandler;
 import uk.co.real_logic.artio.messages.DisconnectReason;
+import uk.co.real_logic.artio.messages.MessageStatus;
 import uk.co.real_logic.artio.messages.SessionState;
 import uk.co.real_logic.artio.otf.MessageControl;
 import uk.co.real_logic.artio.otf.OtfMessageAcceptor;
@@ -1028,10 +1029,23 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         // translator's RejectionCallback API only carries (orderId, reason);
         // additional context is fetched from this single-threaded snapshot.
         inboundContext.reset();
+        inboundContext.expectedSender = participantCompId;
         try {
             inboundContextParser.onMessage(buffer, offset, length);
         } catch (RuntimeException e) {
             LOG.debug("Inbound context scan failed on session {}", compositeKey, e);
+        }
+        if (messageInfo != null && messageInfo.status() == MessageStatus.CATCHUP_REPLAY
+                && (session.state() != SessionState.ACTIVE || inboundContext.senderMismatch)) {
+            // T-0325: a message replayed from the engine's inbound log as the library took the session
+            // (sent between the Logon reply and the hand-over) is taken only on its own logged-on
+            // session. One replayed to a session handed over offline came from a client that has
+            // gone: taken now, cancel-on-disconnect would never cover it; and Artio routes every
+            // offline session's catch-up by one connection id, so it could reach another's session.
+            LOG.warn("Replayed message not taken: session {} is {}{}; 35={} ClOrdID={}", compositeKey,
+                    session.state(), inboundContext.senderMismatch ? ", and the message is another participant's"
+                            : "", msgTypeToString(messageType), inboundContext.clOrdId);
+            return Action.CONTINUE;
         }
         ArtioFixTranslator.RejectionCallback rejectCallback = rejectingCallback(compositeKey, session, messageType);
         SessionRateLimitContext rateLimitCtx = rateLimitCtxByIntSessionId.get(intSessionId);
@@ -1788,8 +1802,13 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         static final int TAG_SIDE = 54;
         static final int TAG_SYMBOL = 55;
         static final int TAG_POSS_DUP_FLAG = 43;
+        static final int TAG_SENDER_COMP_ID = 49;
 
         @Nullable String clOrdId;
+        /// T-0325: the participant the message should come from, and whether its SenderCompID is
+        /// another (compared in place, without a copy).
+        @Nullable String expectedSender;
+        boolean senderMismatch;
         boolean possDup;
         @Nullable String origClOrdId;
         @Nullable String symbol;
@@ -1801,6 +1820,8 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
             symbol = null;
             side = 0;
             possDup = false;
+            expectedSender = null;
+            senderMismatch = false;
         }
 
         @Override
@@ -1838,6 +1859,7 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
                 case TAG_ORIG_CL_ORD_ID -> origClOrdId = readString(buffer, offset, length);
                 case TAG_SYMBOL -> symbol = readString(buffer, offset, length);
                 case TAG_POSS_DUP_FLAG -> possDup = length > 0 && buffer.getByte(offset) == 'Y';
+                case TAG_SENDER_COMP_ID -> senderMismatch = !isExpectedSender(buffer, offset, length);
                 case TAG_SIDE -> {
                     if (length > 0) {
                         side = buffer.getByte(offset);
@@ -1846,6 +1868,22 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
                 default -> { /* ignored */ }
             }
             return MessageControl.CONTINUE;
+        }
+
+        private boolean isExpectedSender(final AsciiBuffer buf, final int offset, final int length) {
+            String expected = expectedSender;
+            if (expected == null) {
+                return true;
+            }
+            if (expected.length() != length) {
+                return false;
+            }
+            for (int i = 0; i < length; i++) {
+                if (buf.getByte(offset + i) != expected.charAt(i)) {
+                    return false;
+                }
+            }
+            return true;
         }
 
         private static String readString(final AsciiBuffer buf, final int offset, final int length) {

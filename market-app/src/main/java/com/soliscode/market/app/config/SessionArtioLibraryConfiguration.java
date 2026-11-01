@@ -608,6 +608,8 @@ public class SessionArtioLibraryConfiguration {
                                               final int inboundStreamId, final int outboundStreamId,
                                               final AeronClientTerminationGuard guard) {
         final FixLibrary[] libRef = new FixLibrary[1];
+        // T-0325: only an engine that logs its inbound messages can replay them (drop copy does not).
+        final boolean replayFromLogon = engine.configuration().logInboundMessages();
         SessionExistsHandler existsHandler = (lib, sessionId, localCompId, localSubId, localLocId,
                                               remoteCompId, remoteSubId, remoteLocId,
                                               logonReceivedSequenceNumber, logonSequenceIndex) -> {
@@ -618,18 +620,15 @@ public class SessionArtioLibraryConfiguration {
                     roleTag, sessionId, localCompId, remoteCompId);
             FixLibrary current = libRef[0];
             if (current != null) {
-                // T-0155: NO_MESSAGE_REPLAY is the only viable option —
-                // the engines run without an inbound archive (ADR-032
-                // defers Aeron Archive to T-0123), so messages received
-                // between logon and library acquisition have no record to
-                // replay from. bindAtStartup(false) + EngineBinder close
-                // the boot-time variant of that window; the residual
-                // per-logon window (~100 ms under load) is a known product
-                // limitation until T-0123 — see #155 forensics.
+                // T-0325: the engine hands the session over just after its Logon reply, and a client
+                // may write at once. The engine logs every inbound message (T-0237), so the library
+                // asks for what arrived since the Logon to be replayed to it as it takes the session:
+                // nothing sent in that window is lost. (Before, NO_MESSAGE_REPLAY dropped it without a
+                // reject; T-0155 had no inbound log to replay from.)
                 current.requestSession(
                         sessionId,
-                        FixLibrary.NO_MESSAGE_REPLAY,
-                        FixLibrary.NO_MESSAGE_REPLAY,
+                        replayFromLogon ? logonReceivedSequenceNumber : FixLibrary.NO_MESSAGE_REPLAY,
+                        replayFromLogon ? logonSequenceIndex : FixLibrary.NO_MESSAGE_REPLAY,
                         5_000L);
             }
         };

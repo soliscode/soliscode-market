@@ -9,7 +9,7 @@ description: >-
   severity, and a verdict. Read-only.
 tools: Read, Grep, Glob, Bash
 model: opus
-effort: max
+effort: high
 color: red
 ---
 

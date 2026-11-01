@@ -45,12 +45,21 @@ the library-engine handshake. Engine temp artifacts (UUID logFileDirs,
 monitoring files) are registered with `ArtioTempArtifacts` and deleted
 on context close.
 
-**Known product window (T-0123):** between FIX logon-ack and library
-acquisition (~100 ms under load) an inbound business message is dropped
-and — with `logInboundMessages(false)`, no Aeron Archive — cannot be
-replayed. Replay-on-acquisition, client-side readiness probes and
-SOLE_LIBRARY ownership were all tried and disproven (see #155
-forensics). Inbound-archive replay (T-0123) is the real fix.
+**After a logon (T-0325):** the order-entry engine answers a new
+session's Logon itself and hands the session to the venue's library a
+few tens of milliseconds later. The engine logs every inbound message
+(T-0237), so the library's `SessionExistsHandler` asks for what arrived
+since the Logon to be replayed as it takes the session
+(`requestSession` from the Logon's sequence number and index): nothing a
+client sends in that window is lost. `ArtioMarketAcceptor` takes a
+replayed message only on its own logged-on session; one replayed to a
+session handed over offline (its client has gone) is logged and not
+taken. A later logon of a session the library holds offline (T-0237)
+does not go through the hand-over. (#155 tried replay-on-acquisition
+when nothing was logged inbound, and it replayed nothing. The drop-copy
+engine still logs nothing and acquires with `NO_MESSAGE_REPLAY`;
+`SOLE_LIBRARY` is ruled out because the in-JVM test clients join the
+engine as libraries.)
 
 ## 4. Threading Model
 

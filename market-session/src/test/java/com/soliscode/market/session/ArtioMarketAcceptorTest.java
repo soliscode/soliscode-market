@@ -21,8 +21,10 @@ import com.soliscode.market.session.fixoe.plugins.fix44standard.Fix44OeStandardP
 import uk.co.real_logic.artio.Reply;
 import uk.co.real_logic.artio.engine.FixEngine;
 import uk.co.real_logic.artio.library.FixLibrary;
+import uk.co.real_logic.artio.library.OnMessageInfo;
 import uk.co.real_logic.artio.library.SessionAcquiredInfo;
 import uk.co.real_logic.artio.messages.DisconnectReason;
+import uk.co.real_logic.artio.messages.MessageStatus;
 import uk.co.real_logic.artio.messages.SessionReplyStatus;
 import uk.co.real_logic.artio.messages.SessionState;
 import uk.co.real_logic.artio.session.CompositeKey;
@@ -325,6 +327,83 @@ class ArtioMarketAcceptorTest {
 
         assertThat(acceptor.loggedInSessionIds()).containsExactly(COMPOSITE_KEY);
         assertThat(offline.participants()).isEmpty();
+    }
+
+    /// T-0325: a message replayed as the library takes a session (sent between the Logon reply and
+    /// the hand-over) is taken on its own logged-on session.
+    @Test
+    void aReplayedOrder_isTakenOnItsLoggedOnSession() {
+        ArtioFixTranslator translator = mock(ArtioFixTranslator.class);
+        ArtioMarketAcceptor handler = acceptorTranslatingWith(translator);
+        Session session = mockSession(SENDER, TARGET, 130L);
+        when(session.state()).thenReturn(SessionState.ACTIVE);
+        handler.onSessionStart(session);
+
+        deliverOrder(handler, session, TARGET, MessageStatus.CATCHUP_REPLAY);
+
+        assertThat(newOrdersTranslated(translator)).isEqualTo(1);
+    }
+
+    /// T-0325: one replayed to a session handed over offline came from a client that has gone, so it
+    /// is not taken (cancel-on-disconnect would never cover it).
+    @Test
+    void aReplayedOrder_onASessionThatHasGone_isNotTaken() {
+        ArtioFixTranslator translator = mock(ArtioFixTranslator.class);
+        ArtioMarketAcceptor handler = acceptorTranslatingWith(translator);
+        Session session = mockSession(SENDER, TARGET, 131L);
+        handler.onSessionStart(session);
+        when(session.state()).thenReturn(SessionState.DISCONNECTED);
+
+        deliverOrder(handler, session, TARGET, MessageStatus.CATCHUP_REPLAY);
+
+        assertThat(newOrdersTranslated(translator)).isZero();
+    }
+
+    /// T-0325: nor is one whose SenderCompID is another participant's (Artio routes the catch-up of
+    /// every offline session by one connection id).
+    @Test
+    void aReplayedOrderFromAnotherParticipant_isNotTaken() {
+        ArtioFixTranslator translator = mock(ArtioFixTranslator.class);
+        ArtioMarketAcceptor handler = acceptorTranslatingWith(translator);
+        Session session = mockSession(SENDER, TARGET, 132L);
+        when(session.state()).thenReturn(SessionState.ACTIVE);
+        handler.onSessionStart(session);
+
+        deliverOrder(handler, session, "SOMEONEELSE", MessageStatus.CATCHUP_REPLAY);
+        assertThat(newOrdersTranslated(translator)).isZero();
+
+        deliverOrder(handler, session, "SOMEONEELSE", MessageStatus.OK);
+        assertThat(newOrdersTranslated(translator)).as("live messages are Artio's to check").isEqualTo(1);
+    }
+
+    private static long newOrdersTranslated(final ArtioFixTranslator translator) {
+        return org.mockito.Mockito.mockingDetails(translator).getInvocations().stream()
+                .filter(i -> i.getMethod().getName().equals("translateNewOrder")).count();
+    }
+
+    private static void deliverOrder(final ArtioMarketAcceptor handler, final Session session, final String from,
+                                     final MessageStatus status) {
+        byte[] message = ("8=FIX.4.4\u00019=5\u000135=D\u000149=" + from + "\u000156=" + SENDER
+                + "\u000111=C1\u000155=AAPL\u000154=1\u000138=1\u000140=2\u000144=1\u000110=000\u0001")
+                .getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        handler.onMessage(new UnsafeBuffer(message), 0, message.length, 1, session, 0, 'D', 0L, 0L,
+                new OnMessageInfo().status(status));
+    }
+
+    private ArtioMarketAcceptor acceptorTranslatingWith(final ArtioFixTranslator translator) {
+        return new ArtioMarketAcceptor(
+                sessionRegistry, new InMemoryInstrumentService(),
+                mock(OrderContextStore.class), mock(SessionDispatcher.class),
+                mock(Transport.class), mock(DropCopyDispatcher.class),
+                mock(CancelOnDisconnectHandler.class),
+                translator, mock(ArtioExecutionReportBuilder.class),
+                pendingCancelAllRegistry, /* orderIdAllocator */ null,
+                new FeatureSetHolder(MarketFeatureSet.empty()),
+                Map.of(), mock(Transport.class), null,
+                /* topologyA */ true, Map.of(),
+                MassCancelTotalAffectedSemantics.DISPATCHED, 5, null,
+                /* participantIdAllocator */ null,
+                new OeOutboundSender(new Fix44OeStandardPlugin()));
     }
 
     private ArtioMarketAcceptor acceptorSendingWith(final OeOutboundSender sender) {
