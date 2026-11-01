@@ -24,6 +24,7 @@ import com.soliscode.market.app.config.RfqProperties;
 import com.soliscode.market.app.config.SessionStoreProperties;
 import com.soliscode.market.app.config.SessionsProperties;
 import com.soliscode.market.app.config.TopologyProperties;
+import com.soliscode.market.app.config.TradingScheduleProperties;
 import com.soliscode.market.app.config.TransportProperties;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -132,6 +133,8 @@ class MarketConfigValidatorTest {
         private ConfigSourceProperties configSource = new ConfigSourceProperties(null, null);
         private LeaseProperties lease = validLease();
         private InstrumentsProperties instruments = new InstrumentsProperties(null);
+        private TradingScheduleProperties tradingSchedule = new TradingScheduleProperties(
+                null, null, null, null, null, null, null, null, null, null);
         private RfqProperties rfq = new RfqProperties(
                 false, 0, 0, null, null, null, null, null, 0, false);
         private AdminProperties admin = new AdminProperties(
@@ -158,7 +161,7 @@ class MarketConfigValidatorTest {
                     new TopologyProperties(topology),
                     transport, codec, matching, marketData, preTrade,
                     sessionStore, sessions, persistence, configSource,
-                    lease, instruments, admin, dropCopy, quiescence,
+                    lease, instruments, tradingSchedule, admin, dropCopy, quiescence,
                     instrumentGroups,
                     new com.soliscode.market.refdata.InMemorySystemConfigService(),
                     MarketFeatureSet.empty(), new FeatureSetValidator(),
@@ -301,6 +304,37 @@ class MarketConfigValidatorTest {
         cfg.lease = new LeaseProperties(
                 LeaseProperties.LeaseType.IN_MEMORY, 1, 0, null);
         assertFails(cfg, "lease heartbeat-interval must be < ttl / 2");
+    }
+
+    /// T-0338: a schedule given in part is checked with the venue's defaults for what it leaves out.
+    @Test
+    void should_pass_when_aScheduleIsGivenInPart() {
+        Cfg cfg = new Cfg();
+        cfg.instruments = boundInstruments(java.util.Map.of(
+                "market.instruments[0].schedule.opening-uncross-time", "09:30:00",
+                "market.instruments[0].schedule.open-time", "09:30:01"));
+        assertValidates(cfg);
+    }
+
+    /// T-0338: a time given that the venue's defaults put out of order is named by its key.
+    @Test
+    void should_fail_when_aScheduleGivenInPartIsOutOfOrderWithTheDefaults() {
+        Cfg cfg = new Cfg();
+        cfg.instruments = boundInstruments(java.util.Map.of("market.instruments[0].schedule.open-time", "16:00"));
+        assertFails(cfg, "market.instruments[MSFT].schedule.pre-close-time 15:55 is before the open"
+                + " (left out, so the venue's default: opening-uncross-time, pre-close-time, closing-uncross-time,"
+                + " post-close-end-time)");
+    }
+
+    /// The instruments as Spring binds them from YAML, which leaves an omitted schedule time null.
+    private static InstrumentsProperties boundInstruments(final java.util.Map<String, String> schedule) {
+        java.util.Map<String, String> props = new java.util.HashMap<>(schedule);
+        props.put("market.instruments[0].id", "1");
+        props.put("market.instruments[0].symbol", "MSFT");
+        props.put("market.instruments[0].tick", "0.01");
+        return new org.springframework.boot.context.properties.bind.Binder(
+                new org.springframework.boot.context.properties.source.MapConfigurationPropertySource(props))
+                .bind("market", InstrumentsProperties.class).get();
     }
 
     @Test

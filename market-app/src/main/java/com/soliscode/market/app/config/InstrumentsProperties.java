@@ -9,6 +9,7 @@ import java.time.ZoneId;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 
 import org.jspecify.annotations.Nullable;
 import org.springframework.boot.context.properties.ConfigurationProperties;
@@ -534,16 +535,54 @@ public record InstrumentsProperties(
                         intradayAuctionTimesArg, null, null, null);
             }
 
-            /// This schedule with the venue's defaults for the T-0291 keys it leaves out.
+            /// This schedule with the venue's defaults for the keys it leaves out: the T-0291 session
+            /// keys, and (T-0338) each time, which takes the venue's default schedule's
+            /// ([#equityDefaults()]), as an instrument with no schedule does. On a day without
+            /// auctions, a call time left out is the open or the post-close end instead.
             ///
             /// @param venue the venue's `market.trading-schedule`
             /// @return the resolved schedule
             public Schedule withVenueDefaults(final TradingScheduleProperties venue) {
-                return new Schedule(openTime, openingUncrossTime, preCloseTime, closingUncrossTime, postCloseEndTime,
+                Auctions resolvedAuctions = auctions != null ? auctions : venue.auctionsOrDefault();
+                Schedule defaults = equityDefaults();
+                // Binding leaves a time the YAML omits null, whatever the component's declared nullness.
+                LocalTime open = Objects.requireNonNullElse(openTime, defaults.openTime());
+                LocalTime end = Objects.requireNonNullElse(postCloseEndTime, defaults.postCloseEndTime());
+                boolean calls = resolvedAuctions != Auctions.NONE;
+                return new Schedule(open,
+                        calls ? Objects.requireNonNullElse(openingUncrossTime, defaults.openingUncross())
+                                : openingUncrossTime,
+                        calls ? Objects.requireNonNullElse(preCloseTime, defaults.preClose()) : preCloseTime,
+                        calls ? Objects.requireNonNullElse(closingUncrossTime, defaults.closingUncross())
+                                : closingUncrossTime,
+                        end,
                         intradayAuctionTimes,
                         opensPreviousDay != null ? opensPreviousDay : venue.opensPreviousDayOrDefault(),
-                        auctions != null ? auctions : venue.auctionsOrDefault(),
+                        resolvedAuctions,
                         breakState != null ? breakState : venue.breakStateOrDefault());
+            }
+
+            /// T-0338: the times this schedule leaves out that [#withVenueDefaults] takes from the
+            /// venue's default schedule, by key (`pre-close-time`, …), in session order. On a day
+            /// without auctions only the open and the post-close end are taken.
+            ///
+            /// @param venue the venue's `market.trading-schedule`
+            /// @return the keys; empty when the schedule gives every time it needs
+            public List<String> timesLeftOut(final TradingScheduleProperties venue) {
+                // Binding leaves a time the YAML omits null, whatever the component's declared nullness.
+                @Nullable Object[] times = {openTime, openingUncrossTime, preCloseTime, closingUncrossTime,
+                    postCloseEndTime};
+                String[] keys = {"open-time", "opening-uncross-time", "pre-close-time", "closing-uncross-time",
+                    "post-close-end-time"};
+                boolean calls = (auctions != null ? auctions : venue.auctionsOrDefault()) != Auctions.NONE;
+                List<String> leftOut = new ArrayList<>();
+                for (int i = 0; i < keys.length; i++) {
+                    boolean call = i > 0 && i < keys.length - 1;
+                    if (times[i] == null && (calls || !call)) {
+                        leftOut.add(keys[i]);
+                    }
+                }
+                return leftOut;
             }
 
             /// Whether the session for a trading date opens the evening before it.

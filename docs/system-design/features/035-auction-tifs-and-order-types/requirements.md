@@ -326,10 +326,10 @@ A new event type `PHASE_CHANGE` propagates trading-state transitions from `Instr
 | `market.matching.auction.pending-queue-capacity` | integer > 0 | `4096` | Initial capacity for both `openingBound` and `closingBound` partitions of the per-instrument `AuctionPendingQueue`. Pre-sizing avoids per-add map resizing on hot venues that stage many auction orders. |
 | `market.instruments.<instrumentId>.schedule.open-time` | local time `HH:mm[:ss]` | `09:30:00` | Per-instrument transition into `CONTINUOUS`. |
 | `market.instruments.<instrumentId>.schedule.opening-uncross-time` | local time `HH:mm[:ss]` | `09:30:30` | Per-instrument scheduled opening-auction `UNCROSSING` deadline; consumed by `AuctionUncrossDeadlineCalculator` for the freeze gates and the `PHASE_CHANGE` event. |
-| `market.instruments.<instrumentId>.schedule.intraday-triggers` | list of local times | `[]` | Optional per-instrument intraday-auction triggers. Empty by default. |
+| `market.instruments.<instrumentId>.schedule.intraday-auction-times` | list of local times | `[]` | Optional per-instrument intraday-auction triggers. Empty by default. |
 | `market.instruments.<instrumentId>.schedule.pre-close-time` | local time `HH:mm[:ss]` | `15:55:00` | Per-instrument transition into `PRE_CLOSE`. |
 | `market.instruments.<instrumentId>.schedule.closing-uncross-time` | local time `HH:mm[:ss]` | `16:00:00` | Per-instrument scheduled closing-auction `UNCROSSING` deadline. |
-| `market.instruments.<instrumentId>.schedule.post-close-end-time` | local time `HH:mm[:ss]` | `16:05:00` | Per-instrument end of `POST_CLOSE`. |
+| `market.instruments.<instrumentId>.schedule.post-close-end-time` | local time `HH:mm[:ss]` | `16:30:00` | Per-instrument end of `POST_CLOSE`. |
 
 ## Edge Cases
 

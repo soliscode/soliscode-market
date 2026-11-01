@@ -1,0 +1,17 @@
+# T-0338: topology-a with an instrument whose schedule gives two of its five times, for
+# PartialScheduleSystemTest. The times it leaves out (pre-close, closing uncross, post-close end)
+# take the venue's default schedule's: 15:55, 16:00 and 16:30.
+market:
+  instruments:
+    - id: 7
+      symbol: MSFT
+      tick: "0.01"
+      lowest-price: "0.01"
+      highest-price: "100000"
+      min-qty: 1
+      max-qty: 1000000
+      lot-size: 1
+      shard: 0
+      schedule:
+        opening-uncross-time: "09:30:00"
+        open-time: "09:30:01"

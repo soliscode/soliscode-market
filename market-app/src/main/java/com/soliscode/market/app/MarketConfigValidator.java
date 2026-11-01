@@ -58,6 +58,7 @@ import com.soliscode.market.app.config.SessionStoreProperties;
 import com.soliscode.market.app.config.SessionsProperties;
 import com.soliscode.market.app.config.SettlementModes;
 import com.soliscode.market.app.config.TopologyProperties;
+import com.soliscode.market.app.config.TradingScheduleProperties;
 import com.soliscode.market.app.config.TransportProperties;
 import com.soliscode.market.marketdata.FieldGroup;
 
@@ -89,6 +90,7 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
     private final ConfigSourceProperties configSource;
     private final LeaseProperties lease;
     private final InstrumentsProperties instrumentsProps;
+    private final TradingScheduleProperties tradingSchedule;
     private final AdminProperties admin;
     private final DropCopyProperties dropCopy;
     private final QuiescenceProperties quiescence;
@@ -119,6 +121,7 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
     /// @param configSourceArg        config-source properties
     /// @param leaseArg               lease properties
     /// @param instrumentsArg         instrument catalog properties
+    /// @param tradingScheduleArg     the venue's trading schedule (its defaults for instrument schedules)
     /// @param adminArg               admin properties
     /// @param dropCopyArg            drop-copy properties
     /// @param quiescenceArg          quiescence properties
@@ -139,6 +142,7 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
                                  final ConfigSourceProperties configSourceArg,
                                  final LeaseProperties leaseArg,
                                  final InstrumentsProperties instrumentsArg,
+                                 final TradingScheduleProperties tradingScheduleArg,
                                  final AdminProperties adminArg,
                                  final DropCopyProperties dropCopyArg,
                                  final QuiescenceProperties quiescenceArg,
@@ -159,6 +163,7 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
         this.configSource = configSourceArg;
         this.lease = leaseArg;
         this.instrumentsProps = instrumentsArg;
+        this.tradingSchedule = tradingScheduleArg;
         this.admin = adminArg;
         this.dropCopy = dropCopyArg;
         this.quiescence = quiescenceArg;
@@ -453,7 +458,8 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
     }
 
     /// T-0291: each instrument's schedule has its times in session order and a session shorter than
-    /// 24 hours, counting a session that opens the previous day from its evening open.
+    /// 24 hours, counting a session that opens the previous day from its evening open. T-0338: the
+    /// schedule checked is the one the venue runs, with the venue's defaults for the keys it leaves out.
     private void validateSchedules(final List<String> errors) {
         if (instrumentsProps.instruments() == null) {
             return;
@@ -462,8 +468,19 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
             if (inst.schedule() == null) {
                 continue;
             }
-            for (String problem : inst.schedule().problems()) {
-                errors.add("market.instruments[" + inst.symbol() + "].schedule." + problem);
+            String at = "market.instruments[" + inst.symbol() + "].schedule";
+            List<String> leftOut = inst.schedule().timesLeftOut(tradingSchedule);
+            InstrumentsProperties.InstrumentConfig.Schedule resolved = inst.scheduleWith(tradingSchedule);
+            if (!leftOut.isEmpty()) {
+                log.info("{} leaves out {}: the venue's defaults apply (open {}, opening uncross {}, pre-close {},"
+                        + " closing uncross {}, post-close end {})", at, String.join(", ", leftOut),
+                        resolved.openTime(), resolved.openingUncross(), resolved.preClose(),
+                        resolved.closingUncross(), resolved.postCloseEndTime());
+            }
+            String defaults = leftOut.isEmpty() ? ""
+                    : " (left out, so the venue's default: " + String.join(", ", leftOut) + ")";
+            for (String problem : resolved.problems()) {
+                errors.add(at + "." + problem + defaults);
             }
         }
     }
