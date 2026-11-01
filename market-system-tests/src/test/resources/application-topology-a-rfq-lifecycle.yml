@@ -1,11 +1,16 @@
-# T-0303: topology-a for RfqLifecycleSystemTest and RfqAutoBestSystemTest. Short timers so that the
-# lifecycle can be seen in seconds: quoting closes after 2 s, a requester has 2 s to accept, and a
-# request's ExpireTime is capped at 4 s. Each case has its own instrument, so that one RFQ never
-# meets another's: a list in a later profile replaces the earlier one.
+# T-0303: topology-a for RfqLifecycleSystemTest, RfqAcceptanceSystemTest and RfqAutoBestSystemTest.
+# Short timers so that the lifecycle can be seen in seconds: quoting closes after 2 s, a requester
+# has 2 s to accept, and a request's ExpireTime is capped at 4 s. Each window and presentation has
+# its own instrument; cases of the same kind share one (RFQLIVE above all), which the per-requester
+# cap of 0 allows. Tests tell their RFQs apart by id. A list in a later profile replaces this one.
 market:
   rfq:
     selection-timeout-seconds: 2
     max-concurrent-rfqs-per-requester-instrument: 0
+    # T-0305 (AC-RFQ-23): a quote without QuoteType is indicative here; every test that wants a
+    # tradeable quote says so (537=1).
+    quote-type:
+      default-value: INDICATIVE
     quote-window:
       timer-seconds: 2
       max-timer-seconds: 4
@@ -13,8 +18,18 @@ market:
     groups:
       - group-id: RFQW3GRP
         name: "Requester-closed RFQ window"
+      - group-id: RFQW4GRP
+        name: "First-response RFQ window"
       - group-id: RFQSEALGRP
         name: "Sealed RFQ presentation"
+        rfq-quote-presentation: SEALED
+      # T-0305 (AC-RFQ-82, AC-RFQ-83): sealed under a min-dealer (W-2) and a first-response (W-4)
+      # window; the tests set the window type.
+      - group-id: RFQSEALW2GRP
+        name: "Sealed, min-dealer RFQ window"
+        rfq-quote-presentation: SEALED
+      - group-id: RFQSEALW4GRP
+        name: "Sealed, first-response RFQ window"
         rfq-quote-presentation: SEALED
   instruments:
     - id: 31
@@ -77,5 +92,70 @@ market:
       lot-size: 1
       shard: 0
       trading-mode: RFQ
+      rfq:
+        dealers: [ARTIOCLIENT2, ARTIOCLIENT3]
+    # T-0305: the acceptance cases. RFQW4's group closes quoting on the first quote (W-4); the only
+    # dealer of RFQNODLR never logs on; RFQBOTH also trades on the book.
+    - id: 36
+      symbol: RFQW4
+      tick: "1"
+      lowest-price: "1"
+      highest-price: "1000"
+      min-qty: 1
+      max-qty: 10000000
+      lot-size: 1
+      shard: 0
+      trading-mode: RFQ
+      group-id: RFQW4GRP
+      rfq:
+        dealers: [ARTIOCLIENT2, ARTIOCLIENT3]
+    - id: 37
+      symbol: RFQNODLR
+      tick: "1"
+      lowest-price: "1"
+      highest-price: "1000"
+      min-qty: 1
+      max-qty: 10000000
+      lot-size: 1
+      shard: 0
+      trading-mode: RFQ
+      rfq:
+        dealers: [CLIENT2]
+    - id: 38
+      symbol: RFQBOTH
+      tick: "1"
+      lowest-price: "1"
+      highest-price: "1000"
+      min-qty: 1
+      max-qty: 10000000
+      lot-size: 1
+      shard: 0
+      trading-mode: BOTH
+      rfq:
+        dealers: [ARTIOCLIENT2, ARTIOCLIENT3]
+    - id: 39
+      symbol: RFQSEALW2
+      tick: "1"
+      lowest-price: "1"
+      highest-price: "1000"
+      min-qty: 1
+      max-qty: 10000000
+      lot-size: 1
+      shard: 0
+      trading-mode: RFQ
+      group-id: RFQSEALW2GRP
+      rfq:
+        dealers: [ARTIOCLIENT2, ARTIOCLIENT3]
+    - id: 40
+      symbol: RFQSEALW4
+      tick: "1"
+      lowest-price: "1"
+      highest-price: "1000"
+      min-qty: 1
+      max-qty: 10000000
+      lot-size: 1
+      shard: 0
+      trading-mode: RFQ
+      group-id: RFQSEALW4GRP
       rfq:
         dealers: [ARTIOCLIENT2, ARTIOCLIENT3]

@@ -117,16 +117,41 @@ class RfqMinDealerWindowSystemTest extends TopologyASystemTest {
                 .bidPx("11").offerPx("13").orderQty(100)
                 .quoteType(1)
                 .build());
-        assertThat(dealer2.awaitMessage("AI", TIMEOUT)).isNotNull();
+        assertThat(dealer2.awaitMessage("AI", TIMEOUT).getString(297)).isEqualTo("0");
+
+        // T-0305: the second tradeable quote closed quoting (W-2): a revision is now refused.
+        String revision = "7303-" + UUID.randomUUID().toString().substring(0, 8);
+        dealer1.send(ArtioQuoteBuilder.create()
+                .quoteReqId(broadcast1.getString(FixTags.QUOTE_REQ_ID))
+                .quoteId(revision).symbol("MSFT")
+                .bidPx("10").offerPx("12").orderQty(100)
+                .quoteType(1)
+                .build());
+        long revisionDeadline = System.nanoTime() + TIMEOUT.toNanos();
+        FixView refusedRevision = null;
+        while (refusedRevision == null && System.nanoTime() < revisionDeadline) {
+            for (FixView m : dealer1.capturedMessages()) {
+                if ("AI".equals(m.msgType()) && m.isSetField(FixTags.QUOTE_ID)
+                        && revision.equals(m.getString(FixTags.QUOTE_ID))) {
+                    refusedRevision = m;
+                }
+            }
+            java.util.concurrent.locks.LockSupport.parkNanos(20_000_000L);
+        }
+        assertThat(refusedRevision).as("the revision is answered").isNotNull();
+        assertThat(refusedRevision.getString(297)).isEqualTo("5");
+        assertThat(refusedRevision.getString(FixTags.TEXT)).isEqualTo("Quote window has closed");
 
         // Requester HIT_LIFT on dealer 2's better quote (ask 13)
+        String hitId = "HIT-" + UUID.randomUUID().toString().substring(0, 8);
         artioOrderEntryClient.send(ArtioQuoteResponseBuilder.create()
-                .quoteReqId(quoteReqId)
+                .quoteReqId(quoteReqId).quoteRespId(hitId)
                 .quoteId(artioOrderEntryClient.awaitPresentedQuoteId(quoteReqId, "13", LONG_TIMEOUT)).quoteRespType(1)
                 .build());
 
-        FixView fill = artioOrderEntryClient.awaitMessage("8", LONG_TIMEOUT);
+        FixView fill = RfqScenarios.awaitWith(artioOrderEntryClient, "8", FixTags.CL_ORD_ID, hitId, LONG_TIMEOUT);
         assertThat(fill).isNotNull();
+        assertThat(fill.getString(FixTags.LAST_PX)).as("the best of the two quotes").isEqualTo("13");
 
         long elapsed = System.currentTimeMillis() - start;
         assertThat(elapsed)

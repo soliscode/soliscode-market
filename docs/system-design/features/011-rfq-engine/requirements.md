@@ -656,116 +656,116 @@ On unplanned failover (primary crash), FIX 4.4 clients experience a TCP disconne
 
 | ID | Criterion | Verification |
 |----|-----------|-------------|
-| AC-RFQ-01 | QuoteRequest on ORDER-mode instrument -> `QuoteRequestReject` (35=AG) | Unit |
-| AC-RFQ-02 | QuoteRequest on RFQ-mode instrument from REQUESTER -> RFQ enters OPEN | Unit |
-| AC-RFQ-03 | QuoteRequest from DEALER-only participant -> `QuoteRequestReject` | Unit |
-| AC-RFQ-04 | Quote submission from REQUESTER-only participant -> `QuoteStatusReport` (35=AI, `QuoteStatus=5 Rejected`) | Unit |
-| AC-RFQ-05 | Quote from dealer not in per-instrument allowlist -> `QuoteStatusReport` (35=AI, `QuoteStatus=5 Rejected`) | Unit |
-| AC-RFQ-06 | Quote submitted within open window -> `QuoteStatusReport` (35=AI, `QuoteStatus=0 Accepted`) sent to dealer | Unit |
-| AC-RFQ-07 | Quote submitted after window closes -> `QuoteStatusReport` (35=AI, `QuoteStatus=5`, `QuoteRejectReason=0 (Other)`, `Text="Quote window has closed"`) | Unit |
-| AC-RFQ-08 | RFQ messages accepted on the FIX 4.4 order-entry sessions by session role, as `api-contracts.md` "RFQ over FIX 4.4" specifies (ADR 047; was: on a dedicated RFQ port) | System |
-| AC-RFQ-09 | Timer-based window (W-1): closes after configured seconds; quotes presented | Integration |
-| AC-RFQ-10 | W-1: requester's ExpireTime overrides default timer (within max-timer-seconds cap) | Unit |
-| AC-RFQ-11 | W-1: requester's ExpireTime exceeds max-timer-seconds -> capped at maximum | Unit |
-| AC-RFQ-12 | Min-dealer window (W-2): closes when N dealers have submitted ACTIVE_TRADEABLE quotes; INDICATIVE-only quotes do not count; timer acts as outer bound | Integration |
-| AC-RFQ-13 | Requester-controlled window (W-3): stays open until QuoteResponse (HIT_LIFT or COUNTER) or QuoteCancel | Integration |
-| AC-RFQ-13a | W-3 mode: requester sends QuoteRespType=6 (Pass) while OPEN -> RFQ moves directly to CANCELLED; W-3 window-close logic does not fire; dealers with active quotes receive QuoteStatusReport QuoteStatus=7 (Rule TE-6 precedence) | Integration |
-| AC-RFQ-13b | Non-W-3 mode (W-1/W-2/W-4): requester sends PASS while OPEN -> RFQ moves to CANCELLED; active-quote dealers notified | Integration |
-| AC-RFQ-14 | First-response window (W-4): closes immediately on dealer's Quote or Pass | Integration |
-| AC-RFQ-15 | Dealer submits second quote (update allowed): second replaces first | Unit |
-| AC-RFQ-16 | Dealer submits second quote (update not allowed): rejected with QuoteStatusReport | Unit |
-| AC-RFQ-17 | Dealer sends QuoteCancel (35=Z): quote moves to WITHDRAWN; QuoteStatusReport sent | Unit |
-| AC-RFQ-18 | Dealer sends Quote with QuoteStatus=11 (Pass): state moves to PASSED; QuoteStatusReport sent | Unit |
-| AC-RFQ-19 | Passed dealer attempts to resubmit: rejected with QuoteStatusReport | Unit |
-| AC-RFQ-20 | Window closes; 0 ACTIVE_TRADEABLE quotes: RFQ moves to EXPIRED | Integration |
-| AC-RFQ-21 | `require-dealer-specification=true`: Quote without QuoteType -> QuoteStatusReport rejection | Unit |
-| AC-RFQ-22 | `require-dealer-specification=false`, `default=TRADEABLE`: absent QuoteType -> TRADEABLE | Unit |
-| AC-RFQ-23 | `require-dealer-specification=false`, `default=INDICATIVE`: absent QuoteType -> INDICATIVE | Unit |
-| AC-RFQ-24 | Requester attempts HIT_LIFT on INDICATIVE quote -> QuoteStatusReport rejection | Unit |
-| AC-RFQ-25 | Window closes with >=1 TRADEABLE and >=1 INDICATIVE quote: TRADEABLE ranked first | Unit |
-| AC-RFQ-26 | Dealer includes ValidUntilTime <= window close -> quote accepted | Unit |
-| AC-RFQ-27 | Dealer includes ValidUntilTime > window close -> QuoteStatusReport rejection | Unit |
-| AC-RFQ-28 | Quote expires before window close (ValidUntilTime): QuoteStatusReport Expired to dealer | Integration |
-| AC-RFQ-29 | All TRADEABLE quotes expire before window close -> RFQ moves to EXPIRED | Integration |
-| AC-RFQ-29a | PerQuoteExpiryMonitor fires while NEGOTIATING: expiring quote is not the COUNTERED dealer's -> quote moves to QUOTE_EXPIRED; RFQ remains NEGOTIATING | Integration |
-| AC-RFQ-29b | PerQuoteExpiryMonitor fires while NEGOTIATING: expiring quote is the last ACTIVE_TRADEABLE and countered dealer is in COUNTERED state -> RFQ transitions to EXPIRED; countered dealer receives terminal QuoteStatusReport (Rule TC) | Integration |
-| AC-RFQ-30 | BEST_PRICE strategy: buy RFQ; dealer B ask=10.03 ranked above dealer A ask=10.05 | Unit |
-| AC-RFQ-31 | ANONYMOUS strategy: QuoteStatusReport has masked dealer identity | Unit ([`RfqAnonymizationFilterIntegrationTest.should_routeDealerSideTradeExecutedToMaskedId_underAnonymousStrategy`](../../../../market-rfq/src/test/java/com/soliscode/market/rfq/RfqAnonymizationFilterIntegrationTest.java)) + System [^p9-deferred] |
-| AC-RFQ-32 | POST_TRADE strategy: identity hidden in QuoteStatusReport; revealed in ExecutionReport | Unit ([`RfqAnonymizationFilterIntegrationTest.should_revealRealDealerId_atTradeExecution_underPostTradeStrategy`](../../../../market-rfq/src/test/java/com/soliscode/market/rfq/RfqAnonymizationFilterIntegrationTest.java)) + System [^p9-deferred] |
-| AC-RFQ-33 | EXPLICIT mode: HIT_LIFT on TRADEABLE quote -> ExecutionReport to both parties | Unit ([`RfqEngineEndToEndTest.should_completeFullLifecycle_quoteRequestQuoteHitLift_endsWithTradeExecuted`](../../../../market-rfq/src/test/java/com/soliscode/market/rfq/RfqEngineEndToEndTest.java)) + System [^p9-deferred] |
-| AC-RFQ-34 | EXPLICIT mode: HIT_LIFT on withdrawn QuoteID -> QuoteStatusReport rejection | Unit |
-| AC-RFQ-35 | AUTO_BEST mode: top-ranked TRADEABLE quote auto-executed at window close | Integration |
-| AC-RFQ-36 | `done-away-notification=true`: non-selected dealers receive `QuoteStatusReport` (35=AI) with `QuoteStatus=17 (Canceled)`, `Text="Done Away"` | Integration |
-| AC-RFQ-37 | `done-away-notification=false`: non-selected dealers receive QuoteStatusReport Expired | Integration |
-| AC-RFQ-38 | Winning dealer receives only ExecutionReport; not a DONE_AWAY notification | Integration |
-| AC-RFQ-39 | Requester sends QuoteResponse PASS -> RFQ CANCELLED; active-quote dealers notified | Unit ([`RfqEngineEndToEndTest.should_cancelRfq_whenRequesterSendsPass`](../../../../market-rfq/src/test/java/com/soliscode/market/rfq/RfqEngineEndToEndTest.java)) + System [^p9-deferred] |
-| AC-RFQ-40 | Requester sends QuoteCancel while OPEN -> RFQ CANCELLED immediately | Unit ([`RfqEngineEndToEndTest.should_cancelRfq_whenRequesterSendsQuoteCancelWhileOpen`](../../../../market-rfq/src/test/java/com/soliscode/market/rfq/RfqEngineEndToEndTest.java)) + System [^p9-deferred] |
-| AC-RFQ-41 | Requester sends QuoteCancel while QUOTES_PRESENTED -> RFQ CANCELLED | Integration |
-| AC-RFQ-42 | Requester sends COVER -> targeted dealer receives informational QuoteStatusReport; RFQ stays QUOTES_PRESENTED | Unit |
-| AC-RFQ-43 | Negotiation enabled: COUNTER -> dealer updates quote -> requester HIT_LIFT -> trade | Integration |
-| AC-RFQ-44 | Negotiation: second COUNTER targeting same dealer -> rejected | Unit |
-| AC-RFQ-45 | Negotiation timer elapses while NEGOTIATING -> RFQ EXPIRED; both parties notified | Integration |
-| AC-RFQ-46 | RFQ trade print published to market data feed; quote prices not published | Integration |
+| AC-RFQ-01 | QuoteRequest on ORDER-mode instrument -> `QuoteRequestReject` (35=AG) | System: `RfqMessagesSystemTest.aRequestForAnInstrumentThatTakesNoRfqs_isAQuoteRequestReject` |
+| AC-RFQ-02 | QuoteRequest on RFQ-mode instrument from REQUESTER -> RFQ enters OPEN | System: `RfqMessagesSystemTest.aDealerToClientRfq_endToEnd` |
+| AC-RFQ-03 | QuoteRequest from DEALER-only participant -> `QuoteRequestReject` | System: `RfqAuthorizationSystemTest.aDealerOnlySession_cannotRequestQuotes` |
+| AC-RFQ-04 | Quote from a REQUESTER-only session -> `BusinessMessageReject` (35=j, 380=6) (ADR 047; was: QuoteStatusReport 297=5) | System: `RfqAcceptanceSystemTest.aRequesterOnlySession_mayNotQuote` |
+| AC-RFQ-05 | Quote from a dealer not invited to the RFQ -> `QuoteStatusReport` (35=AI, `QuoteStatus=5 Rejected`) | System: `RfqAuthorizationSystemTest.anUninvitedDealer_cannotQuote` |
+| AC-RFQ-06 | Quote submitted within open window -> `QuoteStatusReport` (35=AI, `QuoteStatus=0 Accepted`) sent to dealer | System: `RfqMessagesSystemTest.aDealerToClientRfq_endToEnd` |
+| AC-RFQ-07 | Quote submitted after quoting closes -> `QuoteStatusReport` (35=AI, `QuoteStatus=5`, `Text="Quote window has closed"`) | System: `RfqAcceptanceSystemTest.aQuoteAfterQuotingHasClosed_isRefused` |
+| AC-RFQ-08 | RFQ messages accepted on the FIX 4.4 order-entry sessions by session role, as `api-contracts.md` "RFQ over FIX 4.4" specifies (ADR 047; was: on a dedicated RFQ port) | System: `RfqAuthorizationSystemTest`, `RfqMessagesSystemTest` |
+| AC-RFQ-09 | Timer-based window (W-1): closes after configured seconds; quotes are shown as they arrive (`LIVE`) or when quoting closes (`SEALED`) | System: `RfqLifecycleSystemTest.underSealed_quotesAreShownWhenQuotingCloses`, `RfqSystemTest.rfq_timeoutWithNoResponses_expired` |
+| AC-RFQ-10 | W-1: requester's ExpireTime overrides default timer (within max-timer-seconds cap) | System: `RfqLifecycleSystemTest.theRequestsExpireTime_closesQuoting_andIsCappedAtFourSeconds` |
+| AC-RFQ-11 | W-1: requester's ExpireTime exceeds max-timer-seconds -> capped at maximum | System: `RfqLifecycleSystemTest.theRequestsExpireTime_closesQuoting_andIsCappedAtFourSeconds` |
+| AC-RFQ-12 | Min-dealer window (W-2): closes when N dealers have submitted ACTIVE_TRADEABLE quotes; INDICATIVE-only quotes do not count; timer acts as outer bound | System: `RfqMinDealerWindowSystemTest.rfq_minDealerWindowStrategy_picksBestSubset`, `TopologyCRfqMinDealerWindowSystemTest`; indicative quotes not counted: Unit (`MinDealerWindowStrategyTest`) |
+| AC-RFQ-13 | Requester-controlled window (W-3): stays open until the requester accepts or passes, capped at `max-timer-seconds` | System: `RfqLifecycleSystemTest.underW3_quotingStaysOpenPastTheTimer_untilTheRequesterAccepts`, `RfqAcceptanceSystemTest.underW3_quotingClosesAtMaxTimerSeconds` |
+| AC-RFQ-13a | W-3 mode: requester passes (QuoteRespType=6) while OPEN -> RFQ CANCELLED; requester told 297=4, every dealer QuoteResponse 694=6 (ADR 047) | System: `RfqAcceptanceSystemTest.underW3_theRequestersPass_endsTheRfq` |
+| AC-RFQ-13b | Non-W-3 mode: requester passes while OPEN -> RFQ CANCELLED; requester told 297=4, every dealer QuoteResponse 694=6 | System: `RfqAcceptanceSystemTest.theRequestersPass_endsTheRfq_andEveryDealerIsTold`, `RfqSystemTest.rfq_cancellationByInitiator` |
+| AC-RFQ-14 | First-response window (W-4): closes on the first quote (its single-dealer rule is RQ-11) | System: `RfqAcceptanceSystemTest.underW4_theFirstQuoteClosesQuoting` |
+| AC-RFQ-15 | Dealer submits second quote (update allowed): second replaces first | System: `RfqLifecycleSystemTest.aRevision_replacesTheQuoteTheRequesterWasShown` |
+| AC-RFQ-16 | Dealer submits second quote (update not allowed): rejected with QuoteStatusReport | System: `RfqAutoBestSystemTest.aRevision_isRefused_whenRevisionsAreOff` |
+| AC-RFQ-17 | Dealer sends QuoteCancel (35=Z): quote moves to WITHDRAWN; QuoteStatusReport sent | System: `RfqLifecycleSystemTest.aDealerWithdrawsOneQuote_andBothSidesAreTold`, `RfqAuthorizationSystemTest.aDealersQuoteCancel_withdrawsOnlyItsOwnQuote_andTheWinnerGetsItsFill` |
+| AC-RFQ-18 | Dealer passes with `QuoteRequestReject` (35=AG, 658=10) (ADR 047; was: a Quote with QuoteStatus=11); it takes no further part, and is not acknowledged | System: `RfqLifecycleSystemTest.whenEveryDealerPasses_theRfqEndsAtOnce` |
+| AC-RFQ-19 | Passed dealer attempts to resubmit: rejected with QuoteStatusReport | System: `RfqAcceptanceSystemTest.aDealerThatPassed_mayNotQuote` |
+| AC-RFQ-20 | Window closes; 0 ACTIVE_TRADEABLE quotes: RFQ moves to EXPIRED | System: `RfqSystemTest.rfq_timeoutWithNoResponses_expired`, `TopologyCRfqSystemTest.rfq_timeoutWithNoResponses_expired` |
+| AC-RFQ-21 | `require-dealer-specification=true`: Quote without QuoteType -> QuoteStatusReport rejection | Not built: RQ-4 (#304): `require-dealer-specification` is not a setting yet |
+| AC-RFQ-22 | `require-dealer-specification=false`, `default=TRADEABLE`: absent QuoteType -> TRADEABLE | System: `RfqQuoteTypeSystemTest` |
+| AC-RFQ-23 | `require-dealer-specification=false`, `default=INDICATIVE`: absent QuoteType -> INDICATIVE | System: `RfqAcceptanceSystemTest.underAnIndicativeDefault_aQuoteWithoutQuoteTypeIsIndicative` |
+| AC-RFQ-24 | Requester accepts an INDICATIVE quote -> refused with an ExecutionReport reject (150=8) (api-contracts Refusals) | System: `RfqQuoteTypeSystemTest`, `RfqAcceptanceSystemTest.underAnIndicativeDefault_aQuoteWithoutQuoteTypeIsIndicative` |
+| AC-RFQ-25 | Window closes with >=1 TRADEABLE and >=1 INDICATIVE quote: TRADEABLE ranked first | Unit (`BestPriceStrategyTest`): ranking is internal; under `LIVE` quotes are shown as they arrive |
+| AC-RFQ-26 | Dealer includes ValidUntilTime <= window close -> quote accepted | System: `RfqAcceptanceSystemTest.aValidUntilTimePastTheClose_isRefused` |
+| AC-RFQ-27 | Dealer includes ValidUntilTime > window close -> QuoteStatusReport rejection | System: `RfqAcceptanceSystemTest.aValidUntilTimePastTheClose_isRefused` |
+| AC-RFQ-28 | Quote expires before window close (ValidUntilTime): QuoteStatusReport Expired to dealer | System: `RfqLifecycleSystemTest.aQuotePastItsValidUntilTime_expires_andCannotBeAccepted` |
+| AC-RFQ-29 | All TRADEABLE quotes expire before window close -> RFQ moves to EXPIRED | System: `RfqAcceptanceSystemTest.whenTheLastQuoteExpires_andNoDealerIsLeft_theRfqEnds` |
+| AC-RFQ-29a | PerQuoteExpiryMonitor fires while NEGOTIATING: expiring quote is not the COUNTERED dealer's -> quote moves to QUOTE_EXPIRED; RFQ remains NEGOTIATING | Not built: negotiation as specified, RQ-18 (#318) |
+| AC-RFQ-29b | PerQuoteExpiryMonitor fires while NEGOTIATING: expiring quote is the last ACTIVE_TRADEABLE and countered dealer is in COUNTERED state -> RFQ transitions to EXPIRED; countered dealer receives terminal QuoteStatusReport (Rule TC) | Not built: negotiation as specified, RQ-18 (#318) |
+| AC-RFQ-30 | BEST_PRICE strategy: buy RFQ; dealer B ask=10.03 ranked above dealer A ask=10.05 | System: `RfqAutoBestSystemTest.theVenueExecutesAgainstTheBestQuote_whenQuotingCloses`; Unit (`BestPriceStrategyTest`) |
+| AC-RFQ-31 | ANONYMOUS strategy: no message names the dealer to the requester, or the requester to the dealer | System: `RfqSystemTest.rfq_quoteAnonymization`, `TopologyCRfqSystemTest.rfq_quoteAnonymization` |
+| AC-RFQ-32 | POST_TRADE strategy: identity hidden in QuoteStatusReport; revealed in ExecutionReport | Not built: disclosure models, RQ-13 (#313) |
+| AC-RFQ-33 | EXPLICIT mode: HIT_LIFT on TRADEABLE quote -> ExecutionReport to both parties | System: `RfqMessagesSystemTest.aDealerToClientRfq_endToEnd`, `RfqSystemTest.rfq_createRespondSelectExecute_happyPath` |
+| AC-RFQ-34 | EXPLICIT mode: acceptance of a withdrawn quote -> ExecutionReport reject (150=8) (api-contracts Refusals) | System: `RfqAcceptanceSystemTest.anAcceptanceOfAWithdrawnQuote_isRefused` |
+| AC-RFQ-35 | AUTO_BEST mode: top-ranked TRADEABLE quote auto-executed at window close | System: `RfqAutoBestSystemTest.theVenueExecutesAgainstTheBestQuote_whenQuotingCloses` |
+| AC-RFQ-36 | `done-away-notification=true`: non-selected dealers receive `QuoteResponse` (35=AJ) with `QuoteRespType=5 (Done Away)` naming their own quote (ADR 047; was: QuoteStatusReport 297=17) | System: `RfqSystemTest.rfq_doneAwayResponse_handled`, `TopologyCRfqSystemTest.rfq_doneAwayResponse_handled`, `RfqMessagesSystemTest.aDealerToClientRfq_endToEnd` |
+| AC-RFQ-37 | `done-away-notification=false`: non-selected dealers receive QuoteStatusReport Expired | Not built as specified: the feedback levels, RQ-14 (#314). Today a dealer with a live quote is told `QuoteStatus=6` |
+| AC-RFQ-38 | Winning dealer receives only ExecutionReport; not a DONE_AWAY notification | System: `RfqAcceptanceSystemTest.theRequesterAcceptsANonBestQuote_andOnlyTheLoserIsToldDoneAway`, `RfqSystemTest.rfq_doneAwayResponse_handled` |
+| AC-RFQ-39 | Requester passes -> RFQ CANCELLED; requester told 297=4, every dealer QuoteResponse 694=6 | System: `RfqAcceptanceSystemTest.theRequestersPass_endsTheRfq_andEveryDealerIsTold` |
+| AC-RFQ-40 | Requester's QuoteCancel while OPEN -> `BusinessMessageReject` (380=6); a requester ends its RFQ by passing (ADR 047) | System: `RfqSystemTest.rfq_cancellationByInitiator`, `TopologyCRfqSystemTest.rfq_cancellationByInitiator` |
+| AC-RFQ-41 | Requester's QuoteCancel while QUOTES_PRESENTED -> `BusinessMessageReject` (380=6) (ADR 047) | System: `RfqAcceptanceSystemTest.aRequestersQuoteCancel_onceQuotesArePresented_isRefused`; while OPEN, `RfqSystemTest.rfq_cancellationByInitiator` |
+| AC-RFQ-42 | Requester sends COVER (QuoteRespType=4) -> `BusinessMessageReject` (380=0); the RFQ goes on (ADR 047: cover is the venue's feedback to dealers, RQ-14) | System: `RfqAcceptanceSystemTest.aRequestersCoverExpiredOrEnd_isRefused_andTheRfqGoesOn` |
+| AC-RFQ-43 | Negotiation enabled: COUNTER -> dealer updates quote -> requester HIT_LIFT -> trade | Not built: negotiation as specified, RQ-18 (#318) |
+| AC-RFQ-44 | Negotiation: second COUNTER targeting same dealer -> rejected | Not built: negotiation as specified, RQ-18 (#318) |
+| AC-RFQ-45 | Negotiation timer elapses while NEGOTIATING -> RFQ EXPIRED; both parties notified | Not built: negotiation as specified, RQ-18 (#318) |
+| AC-RFQ-46 | RFQ trade print published to market data feed; quote prices not published | Not built: the trade print, RQ-7 (#307) |
 | AC-RFQ-47 | RFQ executed price updates RFQ venue slot in LastTradePriceCache; CLOB slot unchanged | Unit |
-| AC-RFQ-48 | RFQ trade on BOTH-mode instrument does not affect resting order book and does not trigger CLOB stop orders | Integration |
-| AC-RFQ-49 | Multi-dealer RFQ: requester selects non-best tradeable quote -> trade at that price | Integration |
-| AC-RFQ-50 | Single-dealer W-4: dealer passes -> RFQ immediately EXPIRED | Integration |
-| AC-RFQ-51 | While NEGOTIATING, requester sends HIT_LIFT against a non-countered dealer's ACTIVE_TRADEABLE quote -> trade executes; RFQ EXECUTED; targeted dealer receives QuoteStatusReport | Integration |
-| AC-RFQ-52 | While NEGOTIATING, requester sends QuoteCancel -> RFQ CANCELLED; targeted dealer and all active-quote dealers notified | Integration |
-| AC-RFQ-53 | While NEGOTIATING, requester sends QuoteRespType=Pass -> RFQ CANCELLED; same notifications as QuoteCancel | Unit |
-| AC-RFQ-54 | `negotiation-timeout-seconds` set, fires, and zero `ACTIVE_TRADEABLE` quotes remain after counter dealer's quote reverts -> RFQ EXPIRED; both requester and targeted dealer notified | Integration |
-| AC-RFQ-54a | `negotiation-timeout-seconds` set, fires, and ≥1 `ACTIVE_TRADEABLE` quote remains (including the reverted counter dealer's quote) -> RFQ transitions to `QUOTES_PRESENTED`; requester receives updated quote presentation; targeted dealer receives `QuoteStatusReport` indicating counter expired | Integration |
-| AC-RFQ-55 | Window timer fires while NEGOTIATING (negotiation timer disabled or still running) -> RFQ EXPIRED unconditionally | Integration |
-| AC-RFQ-55a | Window timer fires while NEGOTIATING -> dealer in COUNTERED state receives terminal QuoteStatusReport (35=AI) QuoteStatus=7 before RFQ_EXPIRED event is emitted (Rule TC) | Integration |
-| AC-RFQ-55b | Window timer fires while NEGOTIATING -> negotiation timer handle is cancelled before EXPIRED state is committed; no spurious quote-reversion event after RFQ is terminal (Rule TC) | Unit |
-| AC-RFQ-56 | Dealer responds to counter after negotiation timer has fired -> rejected with QuoteRequestReject | Unit |
-| AC-RFQ-57 | `selection-timeout-seconds` set and fires while QUOTES_PRESENTED -> RFQ EXPIRED; requester receives QuoteStatusReport with Text="Selection timeout expired"; active-quote dealers notified | Integration |
-| AC-RFQ-58 | `selection-timeout-seconds=0` (default): requester may hold QUOTES_PRESENTED indefinitely without a timeout firing | Unit |
-| AC-RFQ-59 | Requester disconnects while OPEN -> RFQ CANCELLED; all dealers with active quotes notified (DC-1) | Integration |
-| AC-RFQ-60 | Dealer disconnects while OPEN, `rfq-cancel-on-disconnect=true` -> quote withdrawn; QuoteStatusReport stored for gap-fill (DC-2) | Integration |
-| AC-RFQ-61 | Dealer disconnects while QUOTES_PRESENTED, CoD=true, sole TRADEABLE dealer -> quote withdrawn; RFQ EXPIRED | Integration |
-| AC-RFQ-62 | Dealer disconnects while QUOTES_PRESENTED, CoD=true, other TRADEABLE dealers remain -> quote withdrawn; requester may still select remaining quotes | Integration |
-| AC-RFQ-63 | Dealer disconnects while QUOTES_PRESENTED, CoD=false -> quote survives; requester HIT_LIFT -> trade executes; dealer receives ExecutionReport on reconnect via gap-fill | Integration |
-| AC-RFQ-64 | Counter-target dealer disconnects while NEGOTIATING, CoD=true -> counter expired; RFQ returns to QUOTES_PRESENTED (or EXPIRED if no other tradeable quotes) | Integration |
-| AC-RFQ-65 | Counter-target dealer disconnects while NEGOTIATING, CoD=false -> negotiation timer fires -> RFQ EXPIRED | Integration |
-| AC-RFQ-66 | Dealer reconnect after CoD=true: Logon gated by PendingWithdrawAll until all withdrawals processed (DC-3) | Integration |
-| AC-RFQ-67 | Dealer reconnect after CoD=true: QuoteStatusReport withdrawal confirmations delivered via FIX ResendRequest | Integration |
-| AC-RFQ-68 | Dealer reconnect after CoD=false: Logon not gated; dealer may immediately submit new quotes | Unit |
+| AC-RFQ-48 | RFQ trade on a BOTH-mode instrument does not affect the resting order book (and so triggers no CLOB stop order) | System: `RfqAcceptanceSystemTest.anRfqTrade_leavesTheBookAlone` |
+| AC-RFQ-49 | Multi-dealer RFQ: requester selects non-best tradeable quote -> trade at that price | System: `RfqAcceptanceSystemTest.theRequesterAcceptsANonBestQuote_andOnlyTheLoserIsToldDoneAway` |
+| AC-RFQ-50 | Every dealer passes (as the sole dealer of a W-4 RFQ does) -> RFQ EXPIRED at once, requester told 297=7 "No quotes" | System: `RfqLifecycleSystemTest.whenEveryDealerPasses_theRfqEndsAtOnce` |
+| AC-RFQ-51 | While NEGOTIATING, requester sends HIT_LIFT against a non-countered dealer's ACTIVE_TRADEABLE quote -> trade executes; RFQ EXECUTED; targeted dealer receives QuoteStatusReport | Not built: negotiation as specified, RQ-18 (#318) |
+| AC-RFQ-52 | While NEGOTIATING, requester sends QuoteCancel -> RFQ CANCELLED; targeted dealer and all active-quote dealers notified | Not built: negotiation as specified, RQ-18 (#318) |
+| AC-RFQ-53 | While NEGOTIATING, requester sends QuoteRespType=Pass -> RFQ CANCELLED; same notifications as QuoteCancel | Not built: negotiation as specified, RQ-18 (#318) |
+| AC-RFQ-54 | `negotiation-timeout-seconds` set, fires, and zero `ACTIVE_TRADEABLE` quotes remain after counter dealer's quote reverts -> RFQ EXPIRED; both requester and targeted dealer notified | Not built: negotiation as specified, RQ-18 (#318) |
+| AC-RFQ-54a | `negotiation-timeout-seconds` set, fires, and ≥1 `ACTIVE_TRADEABLE` quote remains (including the reverted counter dealer's quote) -> RFQ transitions to `QUOTES_PRESENTED`; requester receives updated quote presentation; targeted dealer receives `QuoteStatusReport` indicating counter expired | Not built: negotiation as specified, RQ-18 (#318) |
+| AC-RFQ-55 | Window timer fires while NEGOTIATING (negotiation timer disabled or still running) -> RFQ EXPIRED unconditionally | Not built: negotiation as specified, RQ-18 (#318) |
+| AC-RFQ-55a | Window timer fires while NEGOTIATING -> dealer in COUNTERED state receives terminal QuoteStatusReport (35=AI) QuoteStatus=7 before RFQ_EXPIRED event is emitted (Rule TC) | Not built: negotiation as specified, RQ-18 (#318) |
+| AC-RFQ-55b | Window timer fires while NEGOTIATING -> negotiation timer handle is cancelled before EXPIRED state is committed; no spurious quote-reversion event after RFQ is terminal (Rule TC) | Not built: negotiation as specified, RQ-18 (#318) |
+| AC-RFQ-56 | Dealer responds to counter after negotiation timer has fired -> rejected with QuoteRequestReject | Not built: negotiation as specified, RQ-18 (#318) |
+| AC-RFQ-57 | `selection-timeout-seconds` set and fires while QUOTES_PRESENTED -> RFQ EXPIRED; requester told 297=7, Text="Selection timeout expired"; every dealer QuoteResponse 694=3 | System: `RfqLifecycleSystemTest.theSelectionTimeout_endsAnRfqTheRequesterLeftAlone` |
+| AC-RFQ-58 | `selection-timeout-seconds=0` (default): requester may hold QUOTES_PRESENTED indefinitely without a timeout firing | System: `RfqSystemTest.rfq_withNoSelectionTimeout_theRequesterMayHoldTheQuotes`; Unit |
+| AC-RFQ-59 | Requester disconnects while OPEN -> RFQ CANCELLED; every dealer QuoteResponse 694=6, Text="Requester disconnected" (DC-1) | System: `RfqLifecycleSystemTest.theRequestersDisconnect_endsItsRfq_andTheDealersAreTold` |
+| AC-RFQ-60 | Dealer disconnects while OPEN, `rfq-cancel-on-disconnect=true` -> its quote withdrawn; the requester told 297=6; the dealer is away and not told (api-contracts 10) (DC-2) | System: `RfqLifecycleSystemTest.aDealersDisconnect_withdrawsItsQuote_andItLogsOnAgain` |
+| AC-RFQ-61 | Dealer disconnects while QUOTES_PRESENTED, CoD=true, sole TRADEABLE dealer -> quote withdrawn; RFQ EXPIRED | System: `RfqAcceptanceSystemTest.theSoleDealersDisconnectAfterTheClose_endsTheRfq` |
+| AC-RFQ-62 | Dealer disconnects while QUOTES_PRESENTED, CoD=true, other TRADEABLE dealers remain -> quote withdrawn; requester may still select remaining quotes | System: `RfqAcceptanceSystemTest.aDealersDisconnectAfterTheClose_leavesTheOtherQuotes` |
+| AC-RFQ-63 | Dealer disconnects while QUOTES_PRESENTED, CoD=false -> quote survives; requester HIT_LIFT -> trade executes; dealer receives ExecutionReport on reconnect via gap-fill | System: `RfqLifecycleSystemTest.aDealerAwayWithCancelOnDisconnectOff_keepsItsQuote_andGetsItsFillOnReturn` |
+| AC-RFQ-64 | Counter-target dealer disconnects while NEGOTIATING, CoD=true -> counter expired; RFQ returns to QUOTES_PRESENTED (or EXPIRED if no other tradeable quotes) | Not built: negotiation as specified, RQ-18 (#318) |
+| AC-RFQ-65 | Counter-target dealer disconnects while NEGOTIATING, CoD=false -> negotiation timer fires -> RFQ EXPIRED | Not built: negotiation as specified, RQ-18 (#318) |
+| AC-RFQ-66 | Dealer reconnect after CoD=true: Logon refused until its withdrawals are processed, at most 10 s (DC-3) | System: `RfqLifecycleSystemTest.aDealersLogon_isRefusedWhileTheLogonGateIsShut`; Unit (`ArtioMarketAcceptorRfqTest`) |
+| AC-RFQ-67 | Superseded (api-contracts 10): no RFQ notice other than an ExecutionReport is kept for a participant that is away, so withdrawal confirmations are not resent | System: `RfqAcceptanceSystemTest.aDealerBackSoonAfterLeaving_isNotToldOfAnRfqThatEndedWhileItWasAway`; Unit (`ArtioRfqResponsePollerTest.aNoticeForATargetThatIsAway_isNotKept_butAnExecutionReportIs`, `RfqEventPublisherTest.aDealerThatIsAway_isSentOnlyItsExecutionReports`, `RfqLifecycleTest.aDealerIsAway_fromItsDisconnectUntilItsNextLogon`) |
+| AC-RFQ-68 | Dealer reconnect after CoD=false: Logon not gated; dealer may immediately submit new quotes | System: `RfqLifecycleSystemTest.aDealerAwayWithCancelOnDisconnectOff_keepsItsQuote_andGetsItsFillOnReturn`; Unit (`ArtioMarketAcceptorRfqTest`) |
 | AC-RFQ-69 | WithdrawAllQuotes and window-close for the same RFQ processed sequentially; no duplicate state transitions | Unit |
-| AC-RFQ-70 | Inbound QuoteResponse with QuoteRespType=3 (Expired) -> BusinessMessageReject; RFQ state unchanged | Unit |
-| AC-RFQ-71 | Inbound QuoteResponse with QuoteRespType=7 (End) -> BusinessMessageReject; RFQ state unchanged | Unit |
-| AC-RFQ-72 | Inbound QuoteResponse with QuoteRespType=5 (Done Away) -> BusinessMessageReject; value is outbound-only | Unit |
-| AC-RFQ-73 | While NEGOTIATING, requester sends COUNTER to a different dealer -> BusinessMessageReject; RFQ remains NEGOTIATING | Unit |
-| AC-RFQ-74 | `quantity-matching=EXACT`: dealer quotes different quantity -> QuoteStatusReport rejected | Unit |
-| AC-RFQ-75 | `quantity-matching=EXACT`: dealer quotes matching quantity -> quote accepted | Unit |
-| AC-RFQ-76 | `quantity-matching=DEALER_QUANTITY`: dealer quotes less than requested -> accepted; execution at quoted quantity | Unit |
-| AC-RFQ-77 | `quantity-matching=DEALER_QUANTITY`: dealer quotes more than requested -> accepted; execution at quoted quantity | Unit |
-| AC-RFQ-78 | `quantity-matching=MINIMUM`: dealer quotes more than requested -> accepted; execution capped at requested quantity | Unit |
-| AC-RFQ-79 | `quantity-matching=MINIMUM`: dealer quotes less than requested -> accepted; execution at quoted quantity | Unit |
-| AC-RFQ-80 | `quantity-matching=MINIMUM` + `AUTO_BEST`: auto-selected quote executes at `min(quotedQty, requestedQty)` | Integration |
-| AC-RFQ-81 | Requester sends HIT_LIFT while OPEN (W-1 strategy) -> BusinessMessageReject; RFQ remains OPEN | Unit |
-| AC-RFQ-82 | Requester sends HIT_LIFT while OPEN (W-2 strategy) -> BusinessMessageReject; RFQ remains OPEN | Unit |
-| AC-RFQ-83 | Requester sends HIT_LIFT while OPEN (W-4 strategy) -> BusinessMessageReject; RFQ remains OPEN | Unit |
-| AC-RFQ-84 | Requester sends COUNTER while OPEN (W-1 strategy) -> BusinessMessageReject; RFQ remains OPEN | Unit |
-| AC-RFQ-85 | Dealer sends Quote update while QUOTES_PRESENTED -> QuoteRequestReject; quote state unchanged | Unit |
-| AC-RFQ-86 | Dealer sends Quote while QUOTES_PRESENTED (new quote attempt) -> QuoteRequestReject; quote set unchanged | Unit |
-| AC-RFQ-87 | `RfqProcessorPool` exhausted: `QuoteRequestReject` (35=AG) emitted with `QuoteReqRejReason=99` and `Text="RFQ capacity exceeded"` (exact string) | Unit ([`RfqEngineEndToEndTest.should_rejectQuoteRequest_whenProcessorPoolExhausted`](../../../../market-rfq/src/test/java/com/soliscode/market/rfq/RfqEngineEndToEndTest.java), [`RfqProcessorPoolDispatchTest.should_rejectFurtherRequests_whenPoolFullySaturatedAndNoneTerminal`](../../../../market-rfq/src/test/java/com/soliscode/market/rfq/RfqProcessorPoolDispatchTest.java)) |
-| AC-RFQ-88 | `MarketConfigValidator` rejects startup with FATAL if `execution-mode=AUTO_BEST` and `quote-type.default-value=INDICATIVE` are configured together | Unit |
-| AC-RFQ-89 | `done-away-notification=false` with a multi-dealer instrument (allowlist > 1 entry or `min-dealer-count > 1`): `MarketConfigValidator` emits a startup WARN containing the instrument ID; startup succeeds | Unit |
-| AC-RFQ-89a | `quote-window-type=MIN_DEALER` and `min-dealer-count=1` for an instrument with eligible dealer count > 1: `MarketConfigValidator` emits a startup WARN containing the instrument ID and eligible dealer count; startup succeeds | Unit |
-| AC-RFQ-89b | `anonymization.strategy=POST_TRADE` and `done-away-notification=false` for a multi-dealer instrument: `MarketConfigValidator` emits a startup WARN containing the instrument ID; startup succeeds | Unit |
-| AC-RFQ-90 | `execution-mode=AUTO_BEST` with `quantity-matching=DEALER_QUANTITY`: `MarketConfigValidator` emits a startup WARN containing the instrument ID; startup succeeds | Unit |
-| AC-RFQ-91 | QuoteStatusRequest with valid QuoteReqID -> one QuoteStatusReport per active quote on that RFQ reflecting current state | Integration |
-| AC-RFQ-92 | QuoteStatusRequest with valid QuoteReqID + QuoteID -> single QuoteStatusReport for that specific quote with current state | Unit |
-| AC-RFQ-93 | QuoteStatusRequest with no filter fields -> QuoteStatusReport for every active quote across all RFQ sessions for the requesting FIX session | Integration |
-| AC-RFQ-94 | QuoteStatusRequest with unknown QuoteReqID -> QuoteStatusReport QuoteStatus=9 (Quote Not Found) with QuoteReqID echoed | Unit |
-| AC-RFQ-95 | QuoteStatusRequest referencing an RFQ owned by a different FIX session -> BusinessMessageReject BusinessRejectReason=6 (NotAuthorized) | Unit |
-| AC-RFQ-96 | QuoteRequest when zero dealers are eligible (per-instrument allowlist configured but none connected): `QuoteRequestReject` (35=AG, `QuoteReqRejReason=7`), `Text="No eligible dealers are available for this instrument"`; no `RfqProcessor` acquired; no timer armed | Unit |
-| AC-RFQ-97 | W-3 mode: requester sends `HIT_LIFT` while OPEN with zero active dealer quotes: `BusinessMessageReject` (35=j, `BusinessRejectReason=0`), `Text="No quotes available"`; RFQ remains OPEN | Unit |
-| AC-RFQ-98 | `done-away-notification=true`: requester sends HIT_LIFT against non-countered dealer while NEGOTIATING → RFQ EXECUTED; COUNTERED dealer receives `QuoteStatusReport` (35=AI, `QuoteStatus=17 (Canceled)`, `Text="Done Away"`); COUNTERED dealer's quote transitions to `WITHDRAWN`; negotiation timer cancelled before EXECUTED committed | Integration |
-| AC-RFQ-99 | `done-away-notification=false`: requester sends HIT_LIFT against non-countered dealer while NEGOTIATING → RFQ EXECUTED; COUNTERED dealer receives `QuoteStatusReport` (35=AI, `QuoteStatus=7 (Expired)`); COUNTERED dealer's quote transitions to `WITHDRAWN`; negotiation timer cancelled before EXECUTED committed | Integration |
+| AC-RFQ-70 | Inbound QuoteResponse with QuoteRespType=3 (Expired) -> BusinessMessageReject; RFQ state unchanged | System: `RfqAcceptanceSystemTest.aRequestersCoverExpiredOrEnd_isRefused_andTheRfqGoesOn` |
+| AC-RFQ-71 | Inbound QuoteResponse with QuoteRespType=7 (End) -> BusinessMessageReject; RFQ state unchanged | System: `RfqAcceptanceSystemTest.aRequestersCoverExpiredOrEnd_isRefused_andTheRfqGoesOn` |
+| AC-RFQ-72 | Inbound QuoteResponse with QuoteRespType=5 (Done Away) -> BusinessMessageReject; value is outbound-only | System: `RfqMessagesSystemTest.doneAway_fromTheRequester_isRefused_notTakenAsAPass` |
+| AC-RFQ-73 | While NEGOTIATING, requester sends COUNTER to a different dealer -> BusinessMessageReject; RFQ remains NEGOTIATING | Not built: negotiation as specified, RQ-18 (#318) |
+| AC-RFQ-74 | `quantity-matching=EXACT`: dealer quotes different quantity -> QuoteStatusReport rejected | System: `RfqAcceptanceSystemTest.aQuoteForAnotherQuantity_isRefused` |
+| AC-RFQ-75 | `quantity-matching=EXACT`: dealer quotes matching quantity -> quote accepted | System: `RfqAcceptanceSystemTest.aQuoteForAnotherQuantity_isRefused`, `RfqMessagesSystemTest.aDealerToClientRfq_endToEnd` |
+| AC-RFQ-76 | `quantity-matching=DEALER_QUANTITY`: dealer quotes less than requested -> accepted; execution at quoted quantity | Not built: RQ-4 (#304): the quantity policy is fixed at EXACT |
+| AC-RFQ-77 | `quantity-matching=DEALER_QUANTITY`: dealer quotes more than requested -> accepted; execution at quoted quantity | Not built: RQ-4 (#304): the quantity policy is fixed at EXACT |
+| AC-RFQ-78 | `quantity-matching=MINIMUM`: dealer quotes more than requested -> accepted; execution capped at requested quantity | Not built: RQ-4 (#304): the quantity policy is fixed at EXACT |
+| AC-RFQ-79 | `quantity-matching=MINIMUM`: dealer quotes less than requested -> accepted; execution at quoted quantity | Not built: RQ-4 (#304): the quantity policy is fixed at EXACT |
+| AC-RFQ-80 | `quantity-matching=MINIMUM` + `AUTO_BEST`: auto-selected quote executes at `min(quotedQty, requestedQty)` | Not built: RQ-4 (#304): the quantity policy is fixed at EXACT |
+| AC-RFQ-81 | Under `SEALED` the requester is shown no QuoteID before quoting closes, so it can accept none; under `LIVE` (the default) a quote may be accepted while quoting is open (api-contracts 4; was: HIT_LIFT while OPEN refused under W-1) | System: `RfqLifecycleSystemTest.underSealed_quotesAreShownWhenQuotingCloses`, `RfqLifecycleSystemTest.underW3_quotingStaysOpenPastTheTimer_untilTheRequesterAccepts`; the engine's refusal: Unit (`RfqLifecycleTest.underSealed_noQuoteCanBeAcceptedBeforeQuotingCloses`) |
+| AC-RFQ-82 | As AC-RFQ-81, under W-2 | System: `RfqAcceptanceSystemTest.underSealedAndW2_quotesAreShownWhenTheMinimumHaveQuoted` |
+| AC-RFQ-83 | As AC-RFQ-81, under W-4 | System: `RfqAcceptanceSystemTest.underSealedAndW4_theFirstQuoteIsShownAsItClosesQuoting` |
+| AC-RFQ-84 | Requester sends COUNTER while OPEN (W-1 strategy) -> BusinessMessageReject; RFQ remains OPEN | Not built: negotiation as specified, RQ-18 (#318) |
+| AC-RFQ-85 | Dealer sends a Quote update while QUOTES_PRESENTED -> `QuoteStatusReport` 297=5 "Quote window has closed" (ADR 047; was: QuoteRequestReject); the quote is unchanged | System: `RfqAcceptanceSystemTest.aQuoteAfterQuotingHasClosed_isRefused`, `RfqMinDealerWindowSystemTest.rfq_minDealerWindowStrategy_picksBestSubset` |
+| AC-RFQ-86 | Dealer sends a new Quote while QUOTES_PRESENTED -> `QuoteStatusReport` 297=5 "Quote window has closed" (ADR 047) | System: `RfqAcceptanceSystemTest.aQuoteAfterQuotingHasClosed_isRefused` |
+| AC-RFQ-87 | `RfqProcessorPool` exhausted: `QuoteRequestReject` (35=AG) emitted with `QuoteReqRejReason=99` and `Text="RFQ capacity exceeded"` (exact string) | System: `RfqAutoBestSystemTest.aRequestBeyondTheVenuesCapacity_isRefused`; Unit ([`RfqEngineEndToEndTest.should_rejectQuoteRequest_whenProcessorPoolExhausted`](../../../../market-rfq/src/test/java/com/soliscode/market/rfq/RfqEngineEndToEndTest.java), [`RfqProcessorPoolDispatchTest.should_rejectFurtherRequests_whenPoolFullySaturatedAndNoneTerminal`](../../../../market-rfq/src/test/java/com/soliscode/market/rfq/RfqProcessorPoolDispatchTest.java)) |
+| AC-RFQ-88 | `MarketConfigValidator` rejects startup with FATAL if `execution-mode=AUTO_BEST` and `quote-type.default-value=INDICATIVE` are configured together | Not built: RQ-4 (#304): start-up validation |
+| AC-RFQ-89 | `done-away-notification=false` with a multi-dealer instrument (allowlist > 1 entry or `min-dealer-count > 1`): `MarketConfigValidator` emits a startup WARN containing the instrument ID; startup succeeds | Not built: RQ-4 (#304): start-up validation |
+| AC-RFQ-89a | `quote-window-type=MIN_DEALER` and `min-dealer-count=1` for an instrument with eligible dealer count > 1: `MarketConfigValidator` emits a startup WARN containing the instrument ID and eligible dealer count; startup succeeds | Not built: RQ-4 (#304): start-up validation |
+| AC-RFQ-89b | `anonymization.strategy=POST_TRADE` and `done-away-notification=false` for a multi-dealer instrument: `MarketConfigValidator` emits a startup WARN containing the instrument ID; startup succeeds | Not built: RQ-4 (#304): start-up validation |
+| AC-RFQ-90 | `execution-mode=AUTO_BEST` with `quantity-matching=DEALER_QUANTITY`: `MarketConfigValidator` emits a startup WARN containing the instrument ID; startup succeeds | Not built: RQ-4 (#304): start-up validation |
+| AC-RFQ-91 | QuoteStatusRequest naming the instrument (FIX 4.4 has no QuoteReqID on it) -> one QuoteStatusReport per live quote of the session's, echoing QuoteStatusReqID | System: `RfqLifecycleSystemTest.aStatusRequest_reportsTheLiveQuotes_asEachSessionKnowsThem` |
+| AC-RFQ-92 | QuoteStatusRequest with valid QuoteReqID + QuoteID -> single QuoteStatusReport for that specific quote with current state | System: `RfqLifecycleSystemTest.aStatusRequest_reportsTheLiveQuotes_asEachSessionKnowsThem` |
+| AC-RFQ-93 | QuoteStatusRequest with no filter fields -> QuoteStatusReport for every active quote across all RFQ sessions for the requesting FIX session | System: `RfqAcceptanceSystemTest.aStatusRequestWithoutFilters_coversEveryRfq_andAnUnknownQuoteIsNotFound` |
+| AC-RFQ-94 | QuoteStatusRequest naming a QuoteID or instrument the session does not know, or with no live quote -> QuoteStatusReport 297=9, QuoteStatusReqID echoed | System: `RfqAcceptanceSystemTest.aStatusRequestWithoutFilters_coversEveryRfq_andAnUnknownQuoteIsNotFound`, `RfqLifecycleSystemTest.aStatusRequest_reportsTheLiveQuotes_asEachSessionKnowsThem` |
+| AC-RFQ-95 | QuoteStatusRequest naming another session's QuoteID -> QuoteStatusReport 297=9: ids are the session's own, so it names nothing (ADR 047; was: BusinessMessageReject 380=6) | System: `RfqAcceptanceSystemTest.aStatusRequestWithoutFilters_coversEveryRfq_andAnUnknownQuoteIsNotFound` |
+| AC-RFQ-96 | QuoteRequest when none of the instrument's eligible dealers is logged on -> `QuoteRequestReject` (35=AG, 658=8 No Market for Instrument), `Text="No eligible dealers for this instrument"` (api-contracts Refusals) | System: `RfqAcceptanceSystemTest.aRequestNoLoggedOnDealerCanAnswer_isRefused` |
+| AC-RFQ-97 | The requester can accept only by a QuoteID it was shown; any other -> BusinessMessageReject 380=1 (Unknown ID), "Unknown QuoteID", BusinessRejectRefID the QuoteRespID, and the RFQ goes on (api-contracts Refusals; was: W-3 HIT_LIFT with no quotes -> BusinessMessageReject) | System: `RfqAcceptanceSystemTest.anAcceptanceNamingAnUnknownQuoteId_isRefused` |
+| AC-RFQ-98 | `done-away-notification=true`: requester sends HIT_LIFT against non-countered dealer while NEGOTIATING → RFQ EXECUTED; COUNTERED dealer receives `QuoteStatusReport` (35=AI, `QuoteStatus=17 (Canceled)`, `Text="Done Away"`); COUNTERED dealer's quote transitions to `WITHDRAWN`; negotiation timer cancelled before EXECUTED committed | Not built: negotiation as specified, RQ-18 (#318) |
+| AC-RFQ-99 | `done-away-notification=false`: requester sends HIT_LIFT against non-countered dealer while NEGOTIATING → RFQ EXECUTED; COUNTERED dealer receives `QuoteStatusReport` (35=AI, `QuoteStatus=7 (Expired)`); COUNTERED dealer's quote transitions to `WITHDRAWN`; negotiation timer cancelled before EXECUTED committed | Not built: negotiation as specified, RQ-18 (#318) |
 
-[^p9-deferred]: **Phase 9 deferral.** All six planned `RfqSystemTest` scenarios — `rfq_createRespondSelectExecute_happyPath`, `rfq_quoteAnonymization`, `rfq_timeoutWithNoResponses_expired`, `rfq_cancellationByInitiator`, `rfq_minDealerWindowStrategy_picksBestSubset`, `rfq_doneAwayResponse_handled` — are deferred until the RFQ wiring gaps documented in the Phase 9 progress entry are closed. The engine-level lifecycle, anonymization, pool exhaustion, and cancel paths are now covered by `RfqEngineEndToEndTest`, `RfqAnonymizationFilterIntegrationTest`, and `RfqProcessorPoolDispatchTest`. End-to-end FIX-wire system tests are not viable in topology-A today because (1) `market.rfq.enabled` is unset in the system test profile and the entire `RfqConfiguration` and `rfqTransport` beans are conditional, (2) `market-session` has no FIX→RfqCommand translator (no path from QuoteRequest/Quote/QuoteResponse on the wire into the RFQ inbound queue), (3) `RfqEventPublisher.publish` writes `transport.send(null)` and never serializes a real `RfqEvent` to a session, (4) the `DealerRouter` bean in topology-A is configured with empty maps so QuoteRequest fan-out reaches zero dealers, and (5) the `RfqEngine.run()` consumer thread is never started by `market-app` — the `RfqEngine` bean is created but its drain loop is never invoked.
+**Verification (T-0305, RQ-5).** Each criterion observable over FIX names the system test that checks it. A criterion written before ADR 047 is restated as api-contracts "RFQ over FIX 4.4" gives it ("was: …" keeps the old wording). A criterion whose behaviour no task has built yet names the roadmap item that builds it; "Unit" alone means the behaviour is internal to the engine. The six end-to-end scenarios once deferred (Phase 9: happy path, anonymization, timeout with no responses, cancellation by the initiator, min-dealer window, done-away) are `RfqSystemTest` and `TopologyCRfqSystemTest` (through `RfqScenarios`) and `RfqMinDealerWindowSystemTest`, each checking message content; none is disabled.
 
 ## Configuration
 

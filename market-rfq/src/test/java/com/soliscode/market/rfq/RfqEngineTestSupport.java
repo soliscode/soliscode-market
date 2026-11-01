@@ -3,6 +3,7 @@ package com.soliscode.market.rfq;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
+import java.util.function.IntPredicate;
 
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
@@ -141,12 +142,24 @@ final class RfqEngineTestSupport {
     static final class CapturingRfqEventPublisher extends RfqEventPublisher {
 
         private final List<CapturedEvent> events = new ArrayList<>();
+        private IntPredicate awayDealer = target -> false;
 
         CapturingRfqEventPublisher() {
             super(new org.jctools.queues.MpscArrayQueue<>(256), new AlwaysHeldLeaseManager());
         }
 
         List<CapturedEvent> events() { return events; }
+
+        @Override
+        public void setAwayDealer(final IntPredicate awayDealerArg) {
+            this.awayDealer = awayDealerArg;
+            super.setAwayDealer(awayDealerArg);
+        }
+
+        /// Whether the engine has said `target` is a dealer that is away.
+        boolean isAwayDealer(final int target) {
+            return awayDealer.test(target);
+        }
 
         List<CapturedEvent> eventsForSession(final int sessionId) {
             return events.stream().filter(e -> e.targetSessionId() == sessionId).toList();

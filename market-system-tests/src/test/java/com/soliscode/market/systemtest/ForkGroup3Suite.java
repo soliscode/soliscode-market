@@ -44,6 +44,7 @@ import org.junit.platform.suite.api.Suite;
         JdbcConfigSourceSystemTest.class,
         TreasuryWeekSystemTest.class,
         BestPricesSystemTest.class,
+        RfqAcceptanceSystemTest.class,
         RfqAutoBestSystemTest.class,
         RfqLifecycleSystemTest.class,
         InstrumentReferenceSystemTest.class,

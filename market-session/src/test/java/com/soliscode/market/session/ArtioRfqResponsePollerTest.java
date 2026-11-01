@@ -1,5 +1,6 @@
 package com.soliscode.market.session;
 
+import java.time.Duration;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
@@ -8,8 +9,10 @@ import java.util.Set;
 import org.jctools.queues.MpscArrayQueue;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 
 import com.soliscode.market.api.RfqEvent;
+import com.soliscode.market.session.artiogen.builder.ExecutionReportEncoder;
 
 import uk.co.real_logic.artio.builder.Encoder;
 import uk.co.real_logic.artio.session.CompositeKey;
@@ -18,6 +21,7 @@ import uk.co.real_logic.artio.session.Session;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -99,6 +103,80 @@ class ArtioRfqResponsePollerTest {
         poller.drainAll();
 
         assertThat(queue.isEmpty()).isTrue();
+    }
+
+    /// T-0305 (#298, api-contracts "RFQ over FIX 4.4", 10): a notice for a dealer that is away is
+    /// not kept, so it can never reach the dealer's next session and be taken for a new RFQ's; an
+    /// ExecutionReport is kept and sent once a session of its participant is there.
+    @Test
+    void aNoticeForATargetThatIsAway_isNotKept_butAnExecutionReportIs() {
+        MpscArrayQueue<RfqEvent> queue = new MpscArrayQueue<>(16);
+        Map<Integer, Session> sessionMap = new HashMap<>();
+        RfqIds ids = new RfqIds(4);
+        long rfqId = ids.openRfq(42, "MY-QR", 1);
+        ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(queue, sessionMap, new SessionRegistry());
+        poller.setRfqIds(ids);
+        int dealer = 0x10000001;
+
+        queue.offer(event(RfqEvent.INVITATION, dealer, 0, rfqId, 0L));
+        queue.offer(event(RfqEvent.DEALER_NOTICE, dealer, 6, rfqId, 0L));
+        queue.offer(event(RfqEvent.TRADE_EXECUTED, dealer, 0, rfqId, 5L));
+        poller.drainAll();
+
+        Session back = mockSession();
+        sessionMap.put(dealer, back);
+        poller.retryPending();
+
+        ArgumentCaptor<Encoder> sent = ArgumentCaptor.forClass(Encoder.class);
+        verify(back, times(1)).trySend(sent.capture());
+        assertThat(sent.getValue()).as("only the fill").isInstanceOf(
+                ExecutionReportEncoder.class);
+    }
+
+    @Test
+    void aRequestersFill_reachesItsNewSession_foundByCompId() {
+        MpscArrayQueue<RfqEvent> queue = new MpscArrayQueue<>(16);
+        RfqIds ids = new RfqIds(4);
+        long rfqId = ids.openRfq(42, "MY-QR", 1, 0, "REQ1");
+        ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(queue, new HashMap<>(), new SessionRegistry());
+        poller.setRfqIds(ids);
+        Map<String, Session> live = new HashMap<>();
+        poller.setOfflineRoute(compId -> null, live::get, dealerId -> null);
+        poller.offlineRetryInterval(0L);
+
+        queue.offer(event(RfqEvent.TRADE_EXECUTED, 42, 0, rfqId, 5L));
+        poller.drainAll();
+
+        // The requester logs on again, under a new session id.
+        Session back = mockSession();
+        when(back.isActive()).thenReturn(true);
+        live.put("REQ1", back);
+        assertThat(poller.retryPending()).isTrue();
+
+        verify(back, times(1)).trySend(any(ExecutionReportEncoder.class));
+    }
+
+    @Test
+    void thePendingRetry_asksTheOfflineRoute_onlyOnceItsIntervalHasPassed() {
+        MpscArrayQueue<RfqEvent> queue = new MpscArrayQueue<>(16);
+        RfqIds ids = new RfqIds(4);
+        long rfqId = ids.openRfq(42, "MY-QR", 1, 0, "REQ1");
+        ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(queue, new HashMap<>(), new SessionRegistry());
+        poller.setRfqIds(ids);
+        int[] asked = new int[1];
+        poller.setOfflineRoute(compId -> {
+            asked[0]++;
+            return null;
+        }, compId -> null, dealerId -> null);
+        poller.offlineRetryInterval(Duration.ofHours(1).toNanos());
+
+        queue.offer(event(RfqEvent.TRADE_EXECUTED, 42, 0, rfqId, 5L));
+        poller.drainAll();
+        assertThat(asked[0]).as("on arrival").isEqualTo(1);
+
+        assertThat(poller.retryPending()).isFalse();
+        assertThat(poller.retryPending()).isFalse();
+        assertThat(asked[0]).as("not again within the interval").isEqualTo(1);
     }
 
     @Test

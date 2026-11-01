@@ -3,3 +3,10 @@
 market:
   rfq:
     execution-mode: AUTO_BEST
+    # T-0305 (AC-RFQ-87): room for two live RFQs.
+    max-concurrent-rfqs: 2
+    # T-0305 (AC-RFQ-16): a dealer may not revise its quote here.
+    allow-dealer-quote-update: false
+    # The lifecycle profile's indicative default would leave AUTO_BEST nothing to execute.
+    quote-type:
+      default-value: TRADEABLE

@@ -65,6 +65,8 @@ public class RfqEngine {
     /// T-0303: the dealers logged on, when the session layer reports logons and disconnects
     /// ([#trackDealerSessions]); only they are invited. Otherwise every eligible dealer is.
     private final Set<Integer> onlineDealers = new HashSet<>();
+    /// T-0305: every dealer the session layer has reported, logged on or not.
+    private final Set<Integer> reportedDealers = new HashSet<>();
     private boolean trackDealerSessions;
     /// T-0303 (Feature 011 Rule RF-TS): instruments out of continuous trading. The session layer
     /// checks the state before it sends a QuoteRequest; this closes the window between that check
@@ -182,6 +184,9 @@ public class RfqEngine {
         this.clock = clockArg;
         this.commandConsumer = commandConsumerArg;
         this.eventPublisher = eventPublisherArg;
+        // T-0305: nothing but an ExecutionReport is published to a dealer that is away (#298).
+        eventPublisherArg.setAwayDealer(target -> trackDealerSessions && reportedDealers.contains(target)
+                && !onlineDealers.contains(target));
         this.dealerRouter = dealerRouterArg;
         this.tradeReporter = tradeReporterArg;
         this.leaseHolder = leaseHolderArg;
@@ -405,6 +410,7 @@ public class RfqEngine {
         int dealer = command.dealerId();
         boolean withdraw = command.side() == 1;
         if (dealer != 0) {
+            reportedDealers.add(dealer);
             onlineDealers.remove(dealer);
         }
         forEachLive(processor -> {
@@ -422,6 +428,7 @@ public class RfqEngine {
     /// T-0303: a session logged on; as a dealer it is invited to the RFQs opened from now on.
     private void onSessionUp(final RfqCommand command) {
         if (command.dealerId() != 0) {
+            reportedDealers.add(command.dealerId());
             onlineDealers.add(command.dealerId());
         }
     }

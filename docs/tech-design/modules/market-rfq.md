@@ -63,7 +63,7 @@ com.soliscode.market.rfq/
 |-------|---------------|
 | `RfqEngine` | Top-level entry point. Owns the `RfqCommandConsumer` loop. Dispatches each `RfqCommand` to an `RfqProcessor` keyed on `rfqId`. Manages startup, shutdown, and lease-aware event routing. |
 | `RfqCommandConsumer` | Drains `RfqCommand` messages from the inbound transport (MPSC queue in Topology A, `SequencerLogTransport` in Topology B/C). Delivers each command to `RfqEngine.onCommand()`. |
-| `RfqEventPublisher` | Writes `RfqEvent` messages to per-session `SpscArrayQueue`. Checks `isHeld()` before each write in Topology B/C. Provides a null-sink mode for standby. |
+| `RfqEventPublisher` | Writes `RfqEvent` messages to the one MPSC outbound queue the session layer's `ArtioRfqResponsePoller` drains. Writes nothing on a standby (`isHeld()` false). T-0305: to a dealer the engine knows is away (`setAwayDealer`), it writes only ExecutionReports (`TRADE_EXECUTED`, `RESPONSE_REJECTED`) and `WITHDRAWALS_DONE` (api-contracts "RFQ over FIX 4.4", 10). |
 | `RfqProcessor` | Per-RFQ state machine: OPEN -> QUOTES_PRESENTED -> NEGOTIATING -> EXECUTED / EXPIRED / CANCELLED. Orchestrates window management, quote collection, selection, anonymization, and execution for a single RFQ session. Pooled and reset between sessions. |
 | `RfqRegistry` | `LongHashMap<RfqProcessor>` mapping `rfqId -> RfqProcessor`. Entries removed on terminal state. Processor returned to pool on removal. |
 | `RfqProcessorPool` | Fixed-size pool of pre-allocated `RfqProcessor` instances. Claim on `QuoteRequest`, release on terminal state. Pool exhaustion rejects with `QuoteRequestReject` (35=AG). |

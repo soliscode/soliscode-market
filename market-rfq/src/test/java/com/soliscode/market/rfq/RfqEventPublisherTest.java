@@ -12,6 +12,7 @@ import com.soliscode.market.api.LeaseManager;
 import com.soliscode.market.api.RfqEvent;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.groups.Tuple.tuple;
 
 @Tag("unit")
 class RfqEventPublisherTest {
@@ -36,6 +37,23 @@ class RfqEventPublisherTest {
             events.add(e);
         }
         return events;
+    }
+
+    @Test
+    void aDealerThatIsAway_isSentOnlyItsExecutionReports() {
+        int away = 0x10000001;
+        publisher.setAwayDealer(target -> target == away);
+
+        publisher.publishDealerNotice(away, RFQ_ID, 0L, INSTRUMENT_ID, 6, 0L, 0L, "");
+        publisher.publishQuoteStatusUpdate(away, RFQ_ID, 1L, 5, "Rejected");
+        publisher.publishTradeExecuted(away, RFQ_ID, 1L, INSTRUMENT_ID, 1, 100L, 10L);
+        publisher.publishWithdrawalsDone(away);
+        publisher.publishDealerNotice(SESSION_ID, RFQ_ID, 0L, INSTRUMENT_ID, 6, 0L, 0L, "");
+
+        assertThat(drain()).extracting(RfqEvent::eventType, RfqEvent::targetSessionId).containsExactly(
+                tuple(RfqEvent.TRADE_EXECUTED, away),
+                tuple(RfqEvent.WITHDRAWALS_DONE, away),
+                tuple(RfqEvent.DEALER_NOTICE, SESSION_ID));
     }
 
     @Test

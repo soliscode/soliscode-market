@@ -463,6 +463,20 @@ class RfqLifecycleTest {
     }
 
     @Test
+    void aDealerIsAway_fromItsDisconnectUntilItsNextLogon() {
+        engine.setTrackDealerSessions(true);
+        command(8, 55, DEALER, 0, 0);
+        assertThat(publisher.isAwayDealer(DEALER)).as("logged on").isFalse();
+
+        command(7, 55, DEALER, 0, 0);
+        assertThat(publisher.isAwayDealer(DEALER)).as("away, its quotes kept").isTrue();
+        assertThat(publisher.isAwayDealer(REQUESTER)).as("not a dealer").isFalse();
+
+        command(8, 56, DEALER, 0, 0);
+        assertThat(publisher.isAwayDealer(DEALER)).as("back").isFalse();
+    }
+
+    @Test
     void onlyDealersLoggedOn_areInvited() {
         engine.setTrackDealerSessions(true);
         command(8, 55, OTHER_DEALER, 0, 0);

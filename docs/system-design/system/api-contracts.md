@@ -823,7 +823,8 @@ Where `market.rfq.allow-negotiation` is on (off by default):
 
 QuoteStatusReqID (649), the instrument (required by FIX 4.4), and QuoteID to narrow it to one quote. The venue answers with one
 QuoteStatusReport per matching live quote of the session's own RFQs or quotes, echoing the
-QuoteStatusReqID, or one with QuoteStatus 9 (Quote Not Found).
+QuoteStatusReqID, or one with QuoteStatus 9 (Quote Not Found). The venue also takes a request without
+the instrument, and it covers every instrument.
 
 **10. Disconnects, the close and restarts** [RQ-3]
 

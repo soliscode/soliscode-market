@@ -1401,7 +1401,9 @@ public final class ArtioFixTranslator implements VenueClockAware {
             if (a.quoteIdSet) {
                 RfqIds.Quote quote = rfqIds.requesterQuote(rfq.rfqId(), a.quoteId());
                 if (quote == null) {
-                    rejectCallback.rejectOrder(0, "Unknown QuoteID: " + a.quoteId());
+                    // api-contracts "RFQ over FIX 4.4", Refusals: an id the venue does not know is 380=1.
+                    rejectCallback.rejectBusiness(BUSINESS_REJECT_UNKNOWN_ID, quoteRespId,
+                            "Unknown QuoteID: " + a.quoteId());
                     return null;
                 }
                 quoteId = quote.quoteId();

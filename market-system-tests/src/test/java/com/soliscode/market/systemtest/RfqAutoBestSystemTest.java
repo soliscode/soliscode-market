@@ -2,10 +2,14 @@ package com.soliscode.market.systemtest;
 
 import java.nio.file.Files;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.locks.LockSupport;
 
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.Banner;
@@ -66,6 +70,13 @@ class RfqAutoBestSystemTest {
         otherDealer = client("ARTIOCLIENT3");
     }
 
+    @BeforeEach
+    void clearCaptured() {
+        for (ArtioFixTestClient c : new ArtioFixTestClient[] {requester, dealer, otherDealer}) {
+            c.clearCaptured();
+        }
+    }
+
     @AfterAll
     static void stopTheVenue() {
         for (ArtioFixTestClient client : new ArtioFixTestClient[] {requester, dealer, otherDealer}) {
@@ -87,8 +98,8 @@ class RfqAutoBestSystemTest {
         requester.send(ArtioQuoteRequestBuilder.create().quoteReqId(quoteReqId).symbol("RFQLIVE")
                 .side('1').orderQty(100).build());
         requester.awaitQuoteStatus(quoteReqId, "0", TIMEOUT);
-        String venueRfq = dealer.awaitMessage("R", TIMEOUT).getString(FixTags.QUOTE_REQ_ID);
-        otherDealer.awaitMessage("R", TIMEOUT);
+        String venueRfq = RfqScenarios.invitation(dealer, "RFQLIVE", TIMEOUT).getString(FixTags.QUOTE_REQ_ID);
+        RfqScenarios.invitation(otherDealer, "RFQLIVE", TIMEOUT);
 
         String worse = "W" + UUID.randomUUID().toString().substring(0, 8);
         String best = "B" + UUID.randomUUID().toString().substring(0, 8);
@@ -97,13 +108,79 @@ class RfqAutoBestSystemTest {
         otherDealer.send(ArtioQuoteBuilder.create().quoteReqId(venueRfq).quoteId(best).symbol("RFQLIVE")
                 .bidPx("1").offerPx("11").orderQty(100).quoteType(1).build());
 
-        FixView fill = requester.awaitMessage("8", TIMEOUT);
+        FixView fill = RfqScenarios.awaitWith(requester, "8", FixTags.CL_ORD_ID, quoteReqId, TIMEOUT);
         assertThat(fill.getString(FixTags.EXEC_TYPE)).isEqualTo("F");
         assertThat(fill.getString(FixTags.LAST_PX)).isEqualTo("11");
         assertThat(fill.getString(FixTags.CL_ORD_ID)).as("the requester's QuoteReqID").isEqualTo(quoteReqId);
-        assertThat(otherDealer.awaitMessage("8", TIMEOUT).getString(FixTags.CL_ORD_ID)).isEqualTo(best);
-        assertThat(dealer.awaitMessage("AJ", TIMEOUT).getString(694)).as("Done Away").isEqualTo("5");
+        assertThat(RfqScenarios.awaitWith(otherDealer, "8", FixTags.CL_ORD_ID, best, TIMEOUT)
+                .getString(FixTags.EXEC_TYPE)).isEqualTo("F");
+        assertThat(RfqScenarios.awaitWith(dealer, "AJ", FixTags.QUOTE_REQ_ID, venueRfq, TIMEOUT).getString(694))
+                .as("Done Away").isEqualTo("5");
         assertThat(requester.capturedMessages()).noneMatch(m -> "S".equals(m.msgType()));
+    }
+
+    /// AC-RFQ-16: with `allow-dealer-quote-update: false` a dealer's second quote is refused.
+    @Test
+    void aRevision_isRefused_whenRevisionsAreOff() {
+        String quoteReqId = "RV" + UUID.randomUUID().toString().substring(0, 8);
+        requester.send(ArtioQuoteRequestBuilder.create().quoteReqId(quoteReqId).symbol("RFQPASS")
+                .side('1').orderQty(100).build());
+        requester.awaitQuoteStatus(quoteReqId, "0", TIMEOUT);
+        String venueRfq = RfqScenarios.invitation(dealer, "RFQPASS", TIMEOUT).getString(FixTags.QUOTE_REQ_ID);
+        String first = "F" + UUID.randomUUID().toString().substring(0, 8);
+        String second = "S" + UUID.randomUUID().toString().substring(0, 8);
+        dealer.send(ArtioQuoteBuilder.create().quoteReqId(venueRfq).quoteId(first).symbol("RFQPASS")
+                .bidPx("1").offerPx("12").orderQty(100).quoteType(1).build());
+        RfqScenarios.awaitWith(dealer, "AI", FixTags.QUOTE_ID, first, TIMEOUT);
+
+        dealer.send(ArtioQuoteBuilder.create().quoteReqId(venueRfq).quoteId(second).symbol("RFQPASS")
+                .bidPx("1").offerPx("11").orderQty(100).quoteType(1).build());
+
+        FixView refused = RfqScenarios.awaitWith(dealer, "AI", FixTags.QUOTE_ID, second, TIMEOUT);
+        assertThat(refused.getString(297)).isEqualTo("5");
+        assertThat(refused.getString(FixTags.TEXT)).isEqualTo("Duplicate quote; updates not allowed");
+        // The first quote stands: the venue executes it when quoting closes, which frees the RFQ's room.
+        assertThat(RfqScenarios.awaitWith(requester, "8", FixTags.CL_ORD_ID, quoteReqId, TIMEOUT)
+                .getString(FixTags.LAST_PX)).isEqualTo("12");
+    }
+
+    /// AC-RFQ-87: with the venue's room for live RFQs (`max-concurrent-rfqs`, 2 here) taken, a
+    /// further request is refused (658=99, "RFQ capacity exceeded"). Every test here leaves no RFQ
+    /// live, so the room is empty when this one starts.
+    @Test
+    void aRequestBeyondTheVenuesCapacity_isRefused() {
+        List<String> ids = new ArrayList<>();
+        for (int i = 0; i < 3; i++) {
+            String quoteReqId = "CAP" + i + UUID.randomUUID().toString().substring(0, 6);
+            ids.add(quoteReqId);
+            requester.send(ArtioQuoteRequestBuilder.create().quoteReqId(quoteReqId).symbol("RFQPASS")
+                    .side('1').orderQty(100).build());
+            answerTo(quoteReqId);
+        }
+        assertThat(answerTo(ids.get(0)).getString(297)).as("the first fits").isEqualTo("0");
+        assertThat(answerTo(ids.get(1)).getString(297)).as("the second fits").isEqualTo("0");
+        FixView refused = answerTo(ids.get(2));
+        assertThat(refused.msgType()).as("the third does not").isEqualTo("AG");
+        assertThat(refused.getString(658)).isEqualTo("99");
+        assertThat(refused.getString(FixTags.TEXT)).isEqualTo("RFQ capacity exceeded");
+        // Leave the room as found: the RFQs opened end when quoting closes with no quote.
+        requester.awaitQuoteStatus(ids.get(0), "7", TIMEOUT);
+        requester.awaitQuoteStatus(ids.get(1), "7", TIMEOUT);
+    }
+
+    /// The QuoteStatusReport or QuoteRequestReject answering `quoteReqId`.
+    private static FixView answerTo(final String quoteReqId) {
+        long deadline = System.nanoTime() + TIMEOUT.toNanos();
+        while (System.nanoTime() < deadline) {
+            for (FixView m : requester.capturedMessages()) {
+                if (("AI".equals(m.msgType()) || "AG".equals(m.msgType())) && m.isSetField(FixTags.QUOTE_REQ_ID)
+                        && quoteReqId.equals(m.getString(FixTags.QUOTE_REQ_ID))) {
+                    return m;
+                }
+            }
+            LockSupport.parkNanos(20_000_000L);
+        }
+        throw new AssertionError("no answer to " + quoteReqId);
     }
 
     private static ArtioFixTestClient client(final String compId) {

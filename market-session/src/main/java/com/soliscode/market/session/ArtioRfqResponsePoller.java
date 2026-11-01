@@ -67,6 +67,9 @@ public final class ArtioRfqResponsePoller implements Runnable {
     // T-0129 slice 4c2h — events older than PENDING_MAX_AGE_NANOS are
     // dropped from the pending retry queue.
     private static final long PENDING_MAX_AGE_NANOS = 5_000_000_000L; // 5s
+    /// T-0305: how often a pending ExecutionReport asks the offline route again. Asking the holder for
+    /// a session can wait on the engine, so it is not asked on every pass.
+    private static final long OFFLINE_RETRY_NANOS = 250_000_000L;
 
     private final MpscArrayQueue<RfqEvent> outboundQueue;
     private final Map<Integer, Session> sessionIdToFixSession;
@@ -89,10 +92,10 @@ public final class ArtioRfqResponsePoller implements Runnable {
     private volatile boolean running = true;
     private @Nullable Thread thread;
 
-    // Pending queue for events whose target session is not yet
-    // registered (race between RFQ broadcast and Artio's
-    // onSessionAcquired callback completing).
+    // T-0305: RFQ ExecutionReports whose participant has no session yet, retried for up to 5 s
+    // (api-contracts "RFQ over FIX 4.4", 10). No other RFQ message waits here.
     private final Deque<PendingEvent> pendingEvents = new ArrayDeque<>();
+    private long offlineRetryNanos = OFFLINE_RETRY_NANOS;
 
     /// Creates a poller for the given RFQ outbound queue.
     ///
@@ -226,9 +229,8 @@ public final class ArtioRfqResponsePoller implements Runnable {
                 }
                 didWork = true;
             }
-            // Retry pending events whose dealer session may now be registered.
-            if (!pendingEvents.isEmpty()) {
-                drainPending();
+            // Retry pending events whose participant's session may now be known; park when none is.
+            if (!pendingEvents.isEmpty() && drainPending()) {
                 didWork = true;
             }
             if (!didWork) {
@@ -237,14 +239,23 @@ public final class ArtioRfqResponsePoller implements Runnable {
         }
     }
 
-    private void drainPending() {
-        long now = System.nanoTime();
+    /// @return whether any pending event was sent
+    private boolean drainPending() {
+        boolean sent = false;
         Iterator<PendingEvent> it = pendingEvents.iterator();
         while (it.hasNext()) {
             PendingEvent p = it.next();
             Session fixSession = sessionIdToFixSession.get(p.targetId);
+            long now = System.nanoTime();
+            if (fixSession == null && now - p.nextOfflineTryNanos >= 0) {
+                fixSession = offlineSessionOf(p.event);
+                now = System.nanoTime();
+                // From after the ask: an ask that waited on the engine is not followed by another at once.
+                p.nextOfflineTryNanos = now + offlineRetryNanos;
+            }
             if (fixSession != null) {
                 it.remove();
+                sent = true;
                 try {
                     dispatch(p.event, fixSession);
                 } catch (RuntimeException e) {
@@ -258,6 +269,7 @@ public final class ArtioRfqResponsePoller implements Runnable {
                         (now - p.enqueuedNanos) / 1_000_000_000L);
             }
         }
+        return sent;
     }
 
     /// Provides a live reference to the session map for runtime
@@ -266,6 +278,20 @@ public final class ArtioRfqResponsePoller implements Runnable {
     /// @return the mutable session map
     public Map<Integer, Session> sessionMap() {
         return sessionIdToFixSession;
+    }
+
+    /// Sets how long a pending ExecutionReport waits between asks of the offline route; for unit tests.
+    ///
+    /// @param nanos the interval
+    void offlineRetryInterval(final long nanos) {
+        this.offlineRetryNanos = nanos;
+    }
+
+    /// Retries the pending ExecutionReports once, as the poller thread does; for unit tests.
+    ///
+    /// @return whether any was sent
+    boolean retryPending() {
+        return drainPending();
     }
 
     /// Drains all currently queued events synchronously, without
@@ -290,33 +316,46 @@ public final class ArtioRfqResponsePoller implements Runnable {
             return;
         }
         Session fixSession = sessionIdToFixSession.get(targetId);
-        if (fixSession == null && (event.eventType() == RfqEvent.TRADE_EXECUTED
-                || event.eventType() == RfqEvent.RESPONSE_REJECTED)) {
+        boolean executionReport = event.eventType() == RfqEvent.TRADE_EXECUTED
+                || event.eventType() == RfqEvent.RESPONSE_REJECTED;
+        if (fixSession == null && executionReport) {
             // T-0303 (api-contracts "RFQ over FIX 4.4", 10): an RFQ ExecutionReport for a participant
             // that is away goes to its session held offline, for its resend request, as order reports
             // do (T-0237).
             fixSession = offlineSessionOf(event);
         }
         if (fixSession == null) {
-            // T-0129 slice 4c2h — dealer session may not be registered
-            // yet (race between RFQ broadcast and Artio's
-            // onSessionAcquired completing). Stash for retry.
-            pendingEvents.addLast(new PendingEvent(event, targetId, System.nanoTime()));
+            if (executionReport) {
+                // Retried for a while: the participant's session may be on its way.
+                long now = System.nanoTime();
+                pendingEvents.addLast(new PendingEvent(event, targetId, now, now + offlineRetryNanos));
+            } else {
+                // T-0305 (api-contracts "RFQ over FIX 4.4", 10): no other RFQ notice is kept for a
+                // participant that is away. Such notices used to wait and reach the participant's
+                // next session, where they were taken for the new RFQ's (#298). A dealer is invited
+                // only while logged on, so no invitation is ever early.
+                LOG.debug("RFQ event type={} rfqId={} not sent: target {} has no session",
+                        event.eventType(), event.rfqId(), targetId);
+            }
             return;
         }
         dispatch(event, fixSession);
     }
 
-    /// Pending RFQ event awaiting dealer session registration.
+    /// A pending RFQ ExecutionReport, awaiting a session of its participant.
     private static final class PendingEvent {
         final RfqEvent event;
         final int targetId;
         final long enqueuedNanos;
+        /// When the offline route may be asked again (it was asked as the event arrived).
+        long nextOfflineTryNanos;
 
-        PendingEvent(final RfqEvent eventArg, final int targetIdArg, final long enqueuedNanosArg) {
+        PendingEvent(final RfqEvent eventArg, final int targetIdArg, final long enqueuedNanosArg,
+                     final long nextOfflineTryNanosArg) {
             this.event = eventArg;
             this.targetId = targetIdArg;
             this.enqueuedNanos = enqueuedNanosArg;
+            this.nextOfflineTryNanos = nextOfflineTryNanosArg;
         }
     }
 

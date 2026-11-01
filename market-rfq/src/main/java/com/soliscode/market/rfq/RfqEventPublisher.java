@@ -1,5 +1,7 @@
 package com.soliscode.market.rfq;
 
+import java.util.function.IntPredicate;
+
 import org.jctools.queues.MpscArrayQueue;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -43,6 +45,8 @@ public class RfqEventPublisher {
 
     private final MpscArrayQueue<RfqEvent> outboundQueue;
     private final LeaseManager leaseManager;
+    /// T-0305: whether a target is a dealer the engine knows is away.
+    private IntPredicate awayDealer = target -> false;
 
     /// Creates a publisher writing to the given outbound queue.
     ///
@@ -246,9 +250,22 @@ public class RfqEventPublisher {
         publish(new Event(RfqEvent.WITHDRAWALS_DONE, dealer, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -1, "", 0L));
     }
 
+    /// T-0305 (api-contracts "RFQ over FIX 4.4", 10): which targets are dealers that are away. No RFQ
+    /// message but an ExecutionReport is published to one, so none can wait for its next session.
+    ///
+    /// @param awayDealerArg whether a target is a dealer that is away
+    public void setAwayDealer(final IntPredicate awayDealerArg) {
+        this.awayDealer = awayDealerArg;
+    }
+
     private void publish(final RfqEvent event) {
         if (!leaseManager.isHeld()) {
             return; // standby -- suppress output
+        }
+        int type = event.eventType();
+        if (type != RfqEvent.TRADE_EXECUTED && type != RfqEvent.RESPONSE_REJECTED
+                && type != RfqEvent.WITHDRAWALS_DONE && awayDealer.test(event.targetSessionId())) {
+            return;
         }
         if (!outboundQueue.offer(event)) {
             // T-0303: a lost report of a dealer's withdrawals keeps its logon gate shut until it

@@ -65,6 +65,10 @@ replaces this section with the release's own.
   - a peg order is refused for want of a reference only when its reference side is really empty (with `unavailable-reference-action: REJECT`, every midpoint, bid, ask and market peg was refused);
   - `ExecInst=6` (PDI) refuses an order that would take the best opposite price (it never did);
   - `ExecInst=d` (CINB) orders are cancelled when they are no longer at the best ("CINB: no longer at best"; they never were).
+- **RFQ on the wire (T-0305, RQ-5 of the RFQ roadmap).**
+  - **Only RFQ ExecutionReports are kept for a participant who is away (#298).** Every other RFQ message for a session that is not logged on used to be held for 5 s, and a dealer who logged on again within that time received it on its new session, where an old RFQ's notice could be taken for a new one's. Those messages (invitations, Quotes, QuoteStatusReports, QuoteRequestRejects, QuoteResponses) are now dropped, as api-contracts "RFQ over FIX 4.4" §10 says, and without the "Dropping RFQ event" WARN; a participant that logs on again can ask with a QuoteStatusRequest (35=a). Fills and refused acceptances still go to the participant's session held offline, and one sent while the participant was between sessions now also reaches a requester that logs on again within 5 s.
+  - **An acceptance naming a QuoteID the requester was not shown is refused with BusinessMessageReject (35=j) 380=1**, Text "Unknown QuoteID: …", BusinessRejectRefID the QuoteRespID, as api-contracts Refusals says (was an ExecutionReport reject carrying neither the QuoteRespID nor OrdType `D`). The RFQ goes on.
+  - **A QuoteStatusRequest without the instrument covers every instrument** (now documented; the venue already took one).
 
 ### Settings
 

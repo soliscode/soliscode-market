@@ -266,7 +266,7 @@ class ArtioFixTranslatorRfqTest {
         RfqCommand cmd = callQuoteResponse(REQUESTER, quoteResponse(QUOTE_REQ_ID, "RESP-1", "DLR-Q-1", 1));
 
         assertThat(cmd).isNull();
-        assertThat(rejections).anyMatch(r -> r.contains("Unknown QuoteID: DLR-Q-1"));
+        assertThat(rejections).as("380=1").containsExactly("BMR:1:Unknown QuoteID: DLR-Q-1");
     }
 
     @Test
