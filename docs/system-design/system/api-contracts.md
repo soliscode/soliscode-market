@@ -885,7 +885,7 @@ The reason is always in Text (58), in the words of Feature 011.
 | Dealer's QuoteRequestReject with a reason other than 10 (Pass) | BusinessMessageReject | 380 = 0 (Other) |
 | QuoteStatusRequest naming an instrument or a QuoteID the venue does not know for the session | QuoteStatusReport | 297 = 9 (Quote Not Found), QuoteStatusReqID echoed |
 | QuoteRequest: the session is not a requester, or names a dealer it may not ask | QuoteRequestReject | 658 = 6 (Not Authorized to Request Quote) |
-| QuoteRequest: no eligible dealer, or fewer than the minimum, or more than the maximum | QuoteRequestReject | 658 = 8 (No Market for Instrument) |
+| QuoteRequest: no eligible dealer logged on ("No eligible dealers for this instrument"), or no dealer list with `market.rfq.no-dealer-list: REJECT` ("No dealer list for this instrument"); fewer than the minimum or more than the maximum once `dealers-per-request` is built [RQ-11] | QuoteRequestReject | 658 = 8 (No Market for Instrument) |
 | QuoteRequest: duplicate QuoteReqID, the venue's RFQ capacity full, any other | QuoteRequestReject | 658 = 99 (Other) |
 | Quote: not invited, quoting closed, the side the requester needs missing, a price of 0, off tick, more precise than the venue holds, ValidUntilTime past the RFQ's, already past or not a UTCTimestamp, the dealer has passed, a revision where `allow-dealer-quote-update` is off, a QuoteID the session has already used (as a QuoteID, ClOrdID or QuoteRespID) | QuoteStatusReport | 297 = 5 (Rejected) |
 | QuoteCancel: no such live quote of the session's | QuoteStatusReport | 297 = 9 (Quote Not Found) |
@@ -904,7 +904,8 @@ The reason is always in Text (58), in the words of Feature 011.
 | Setting | Values | Default | Effect |
 |---------|--------|---------|--------|
 | `quote-presentation` (venue `market.rfq.quote-presentation`, group `market.instrument-groups.groups[*].rfq-quote-presentation`, instrument `market.instruments[*].rfq.quote-presentation`) | `LIVE`, `SEALED` | `LIVE` | When the requester sees quotes (Presentation) |
-| Dealer list (instrument `market.instruments[*].rfq.dealers`, group `market.instrument-groups.groups[*].rfq-dealers`; both changeable through the admin API) | SenderCompIDs | every dealer | Which dealers are invited (below) |
+| Dealer list (instrument `market.instruments[*].rfq.dealers`, group `market.instrument-groups.groups[*].rfq-dealers`; both changeable through the admin API) | SenderCompIDs | as `no-dealer-list` says | Which dealers are invited (below) |
+| `market.rfq.no-dealer-list` | `EVERYONE`, `REJECT` | `EVERYONE` | What a request on an instrument that names no dealer list gets: every dealer logged on, or a refusal (658 = 8, "No dealer list for this instrument") (T-0352) |
 | `market.rfq.anonymization.strategy` | `FULL_DISCLOSURE`, `ANONYMOUS`, `POST_TRADE` | `ANONYMOUS` | Whether the Parties of the requester and the dealers are sent: always, never, or on the fills only [RQ-13] |
 | `market.rfq.quantity-matching` | `EXACT`, `DEALER_QUANTITY`, `MINIMUM` | `EXACT` | Whether a quote of another size than the request's is taken, and what trades: the requested quantity, the quote's, or the smaller (TE-4). A fill's `OrderQty`, `LastQty` and `CumQty` are the traded quantity |
 | `market.rfq.allow-dealer-quote-update` | boolean | `true` | Whether a dealer may revise its quote |
@@ -918,11 +919,17 @@ The reason is always in Text (58), in the words of Feature 011.
 The windows, timers, quote type default and selection strategy are in Feature 011
 "Configuration", which has every RFQ setting.
 
-**Who is invited (T-0304).** An RFQ is sent to the instrument's dealer list, else its group's,
-else every dealer: every session whose RFQ role is `DEALER` or `BOTH` (the default). Of these, only
-dealers logged on are invited, and never the requester. The lists are read when each RFQ opens, so
-one changed while the venue runs applies to the next RFQ. With no dealer to invite the request is
-refused (`QuoteRequestReject` 658 = 8).
+**Who is invited (T-0304, T-0352).** An RFQ is sent to the instrument's dealer list, else its
+group's. Where neither names one, `market.rfq.no-dealer-list` decides: `EVERYONE` (the default)
+sends it to every dealer, every session whose RFQ role is `DEALER` or `BOTH` (the default), firm
+sessions (`market.firms[*].sessions`) and `market.sessions.list` alike; `REJECT` refuses the request
+(`QuoteRequestReject` 658 = 8, Text "No dealer list for this instrument"). Of the dealers, only
+those logged on when the RFQ opens are invited, a dealer that logged on after the venue started
+included, and never the requester. The lists are read when each RFQ opens, so one changed while the
+venue runs applies to the next RFQ. With no dealer to invite the request is refused
+(`QuoteRequestReject` 658 = 8, Text "No eligible dealers for this instrument"). These are the only
+two refusals for want of dealers: `quote-window.min-dealers` sets when a MIN_DEALER window closes,
+not how many dealers a request needs.
 
 ##### Later phases
 

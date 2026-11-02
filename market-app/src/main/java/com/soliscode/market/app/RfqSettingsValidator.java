@@ -31,7 +31,8 @@ import com.soliscode.market.app.config.SessionsProperties;
 ///
 /// An RFQ instrument is one whose `trading-mode` is `RFQ` or `BOTH`. Its eligible dealers are its
 /// own list, else its group's, else every configured session whose RFQ role lets it quote
-/// (`market.sessions.list` and `market.firms[*].sessions`).
+/// (`market.sessions.list` and `market.firms[*].sessions`). T-0352: with `no-dealer-list=REJECT`,
+/// an RFQ instrument naming no list is warned of instead, since every request on it is refused.
 public final class RfqSettingsValidator {
 
     private static final Logger log = LoggerFactory.getLogger(RfqSettingsValidator.class);
@@ -190,11 +191,18 @@ public final class RfqSettingsValidator {
             Set<String> own = inst.rfq() != null && inst.rfq().dealers() != null
                     ? new HashSet<>(inst.rfq().dealers()) : Set.of();
             Set<String> listed = own.isEmpty() ? groupDealers(inst.groupId()) : own;
+            String id = inst.symbol() + " (id " + inst.id() + ")";
+            if (listed.isEmpty() && rfq.noDealerList() == RfqProperties.NoDealerList.REJECT) {
+                // T-0352: unless the database's rfq_dealer_allowlist names its dealers.
+                warnings.add(fmt("no-dealer-list=REJECT and RFQ instrument {} names no dealer list (nor its "
+                        + "group) — every QuoteRequest on it will be refused (658=8) unless its "
+                        + "rfq_dealer_allowlist rows or a list set through the admin API name its dealers.", id));
+                continue;
+            }
             int eligible = listed.isEmpty() ? everyDealer : listed.size();
             RfqWindowType type = inst.rfq() != null && inst.rfq().quoteWindowType() != null
                     ? inst.rfq().quoteWindowType() : venueWindowType();
             boolean multiDealer = eligible > 1 || (type == RfqWindowType.MIN_DEALER && minDealers > 1);
-            String id = inst.symbol() + " (id " + inst.id() + ")";
             if (!doneAway && multiDealer) {
                 warnings.add(fmt("done-away-notification=false for multi-dealer RFQ instrument {} — non-winning "
                         + "dealers will not be notified of the done-away trade. This is a non-standard configuration: "

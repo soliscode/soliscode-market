@@ -38,6 +38,7 @@ class RfqSettingsValidatorTest {
     private boolean negotiation;
     private int negotiationTimeout;
     private RfqProperties.QuantityMatching quantity = RfqProperties.QuantityMatching.EXACT;
+    private RfqProperties.NoDealerList noDealerList = RfqProperties.NoDealerList.EVERYONE;
     private final List<InstrumentsProperties.InstrumentConfig> instruments = new ArrayList<>();
     private final List<InstrumentGroupsProperties.GroupConfig> groups = new ArrayList<>();
     private final List<SessionsProperties.SessionConfig> sessions = new ArrayList<>();
@@ -46,7 +47,7 @@ class RfqSettingsValidatorTest {
 
     private void run() {
         RfqProperties rfq = new RfqProperties(enabled, 0, 0, window, quoteType, selection, anonymization, mode, 0,
-                doneAway, null, negotiation, negotiationTimeout, quantity, 0, 0);
+                doneAway, null, negotiation, negotiationTimeout, quantity, 0, 0, noDealerList);
         StandardEnvironment env = new StandardEnvironment();
         env.getPropertySources().addFirst(new MapPropertySource("test", keys));
         new RfqSettingsValidator(rfq, new InstrumentsProperties(instruments),
@@ -100,6 +101,20 @@ class RfqSettingsValidatorTest {
 
         assertThat(errors).singleElement().satisfies(e -> assertThat(e)
                 .startsWith("market.rfq.negotiation-timeout-seconds=5 is not built until RQ-18 (T-0318)"));
+    }
+
+    @Test
+    void rejectingUnlistedInstruments_warnsOfEachRfqInstrumentNamingNoList() {
+        noDealerList = RfqProperties.NoDealerList.REJECT;
+        rfqInstrument("UNLISTED", null, null, null);
+        rfqInstrument("LISTED", List.of("D1"), null, null);
+        dealerSession("D1");
+        run();
+
+        assertThat(errors).isEmpty();
+        assertThat(warnings).anySatisfy(w -> assertThat(w)
+                .startsWith("no-dealer-list=REJECT and RFQ instrument UNLISTED (id 1) names no dealer list"));
+        assertThat(warnings).noneMatch(w -> w.contains("LISTED (id 2)") && w.contains("no-dealer-list"));
     }
 
     @Test

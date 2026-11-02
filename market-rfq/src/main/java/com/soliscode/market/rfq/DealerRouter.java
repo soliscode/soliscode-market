@@ -23,15 +23,19 @@ public class DealerRouter {
     /// list. The engine invites every dealer logged on.
     public static final int[] EVERY_DEALER = new int[0];
 
+    /// T-0352: the answer meaning "refuse": the instrument, its group and the venue name no list, and
+    /// the venue is set to refuse such a request (`market.rfq.no-dealer-list: REJECT`).
+    public static final int[] NO_DEALER_LIST = new int[0];
+
     private static final int[] EMPTY = new int[0];
 
     /// T-0304: resolves an instrument's dealers when an RFQ opens.
     @FunctionalInterface
     public interface Resolver {
-        /// The dealer ids eligible for the instrument, or [#EVERY_DEALER].
+        /// The dealer ids eligible for the instrument, or [#EVERY_DEALER] or [#NO_DEALER_LIST].
         ///
         /// @param instrumentId the instrument identifier
-        /// @return the eligible dealer ids, or [#EVERY_DEALER]
+        /// @return the eligible dealer ids, or [#EVERY_DEALER] or [#NO_DEALER_LIST]
         int[] dealersFor(int instrumentId);
     }
 
@@ -61,7 +65,7 @@ public class DealerRouter {
     }
 
     /// Returns the array of eligible dealer session IDs for the given instrument, or
-    /// [#EVERY_DEALER] when a resolver names no list.
+    /// [#EVERY_DEALER] or [#NO_DEALER_LIST] when a resolver names no list.
     ///
     /// @param instrumentId the instrument identifier
     /// @return eligible dealer session IDs

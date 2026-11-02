@@ -44,7 +44,7 @@ class RfqDealerListsTest {
     private final Map<String, Integer> dealerIds = new ConcurrentHashMap<>();
 
     private RfqDealerLists lists(final Map<Integer, int[]> database) {
-        return new RfqDealerLists(resolver, database, dealerIds);
+        return new RfqDealerLists(resolver, database, dealerIds, RfqProperties.NoDealerList.EVERYONE);
     }
 
     private int id(final String compId) {
@@ -70,6 +70,19 @@ class RfqDealerListsTest {
         groups.createGroup(new NewGroupRequest("G1", "G1", null, null, null, null, null, null), OPERATOR, "c");
 
         assertThat(lists(Map.of()).dealersFor(INSTRUMENT)).isSameAs(DealerRouter.EVERY_DEALER);
+    }
+
+    @Test
+    void anInstrumentNamingNoList_isRefused_whenTheVenueIsSetToReject() {
+        groups.createGroup(new NewGroupRequest("G1", "G1", null, null, null, null, null, null), OPERATOR, "c");
+        RfqDealerLists lists =
+                new RfqDealerLists(resolver, Map.of(), dealerIds, RfqProperties.NoDealerList.REJECT);
+
+        assertThat(lists.dealersFor(INSTRUMENT)).isSameAs(DealerRouter.NO_DEALER_LIST);
+
+        // A list named later is used for the next RFQ.
+        groupDealers(Set.of("D1"));
+        assertThat(lists.dealersFor(INSTRUMENT)).containsExactly(id("D1"));
     }
 
     @Test

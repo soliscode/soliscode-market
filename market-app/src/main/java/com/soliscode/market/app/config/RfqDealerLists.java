@@ -5,6 +5,7 @@ import java.util.Map;
 import java.util.Set;
 
 import org.agrona.collections.Int2ObjectHashMap;
+import org.jspecify.annotations.Nullable;
 
 import com.soliscode.market.api.GroupableField;
 import com.soliscode.market.api.InstrumentEffectiveConfig;
@@ -25,8 +26,10 @@ import com.soliscode.market.session.DealerListLoader;
 ///    in the database (`market.config.source=JDBC`);
 /// 3. its group's list (`market.instrument-groups.groups[*].rfq-dealers`, or the group's
 ///    `rfqDealers` set through the admin API);
-/// 4. otherwise every dealer: every session whose RFQ role lets it quote (`DEALER` or `BOTH`)
-///    that is logged on ([DealerRouter#EVERY_DEALER]).
+/// 4. otherwise, by `market.rfq.no-dealer-list` (T-0352): `EVERYONE`, the default, every dealer:
+///    every session whose RFQ role lets it quote (`DEALER` or `BOTH`) that is logged on
+///    ([DealerRouter#EVERY_DEALER]); `REJECT`, none: the request is refused
+///    ([DealerRouter#NO_DEALER_LIST]).
 ///
 /// An empty list counts as none at every tier. The CompIDs are turned into the dealer ids the engine knows
 /// dealers by ([DealerListLoader#dealerIdFor]).
@@ -38,6 +41,7 @@ public final class RfqDealerLists implements DealerRouter.Resolver {
     private final InstrumentEffectiveConfigResolver resolver;
     private final Map<Integer, int[]> databaseLists;
     private final Map<String, Integer> dealerIds;
+    private final int[] unlisted;
     /// Per instrument: the resolved configuration its cached list was built from, and the list.
     private final Int2ObjectHashMap<Cached> cache = new Int2ObjectHashMap<>();
 
@@ -47,12 +51,17 @@ public final class RfqDealerLists implements DealerRouter.Resolver {
     /// @param databaseListsArg the `rfq_dealer_allowlist` lists by instrument, as dealer ids; empty
     ///     unless the configuration is in the database
     /// @param dealerIdsArg the venue's shared CompID-to-dealer-id map
+    /// @param noDealerListArg what an instrument naming no list gets (`market.rfq.no-dealer-list`);
+    ///     null means EVERYONE
     public RfqDealerLists(final InstrumentEffectiveConfigResolver resolverArg,
                           final Map<Integer, int[]> databaseListsArg,
-                          final Map<String, Integer> dealerIdsArg) {
+                          final Map<String, Integer> dealerIdsArg,
+                          final RfqProperties.@Nullable NoDealerList noDealerListArg) {
         this.resolver = resolverArg;
         this.databaseLists = databaseListsArg;
         this.dealerIds = dealerIdsArg;
+        this.unlisted = noDealerListArg == RfqProperties.NoDealerList.REJECT
+                ? DealerRouter.NO_DEALER_LIST : DealerRouter.EVERY_DEALER;
     }
 
     // The resolver replaces an instrument's configuration with a new object whenever it changes, so
@@ -81,7 +90,7 @@ public final class RfqDealerLists implements DealerRouter.Resolver {
             return fromDatabase;
         }
         if (compIds.isEmpty()) {
-            return DealerRouter.EVERY_DEALER;
+            return unlisted;
         }
         return idsOf(compIds);
     }

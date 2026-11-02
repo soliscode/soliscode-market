@@ -144,8 +144,10 @@ public class RfqProcessor {
         // T-0302 (Feature 011 Rule RF-7): an RFQ no dealer may answer is refused, not opened.
         if (invitedCount == 0) {
             this.state = RfqSessionState.CANCELLED;
+            // T-0352: with market.rfq.no-dealer-list REJECT, an instrument naming no list is refused.
             publisher.publishRequestRejected(requesterSessionId, rfqId, instrumentId,
-                RfqEventPublisher.REJECT_NO_MARKET, "No eligible dealers for this instrument");
+                RfqEventPublisher.REJECT_NO_MARKET, dealers == DealerRouter.NO_DEALER_LIST
+                    ? "No dealer list for this instrument" : "No eligible dealers for this instrument");
             return;
         }
         this.state = RfqSessionState.OPEN;

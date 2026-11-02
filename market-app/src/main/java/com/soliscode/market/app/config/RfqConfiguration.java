@@ -225,20 +225,21 @@ public class RfqConfiguration {
 
     /// Creates the dealer router. T-0304 (Features 033, 039): with the effective-config resolver,
     /// each RFQ's dealers are resolved when it opens (instrument, then the database's list, then
-    /// group, then every dealer logged on: [RfqDealerLists]); without it, the lists loaded at
-    /// start-up.
+    /// group, then by `market.rfq.no-dealer-list` every dealer logged on or none: [RfqDealerLists]);
+    /// without it, the lists loaded at start-up.
     ///
     /// @param dealerListLoader dealer list loader
     /// @param effectiveConfigResolver the instrument → group → venue configuration, when wired
     /// @param dealerIdMap the shared CompID → dealer-id map
+    /// @param rfq the RFQ settings (`no-dealer-list`)
     /// @return dealer router
     @Bean
     public DealerRouter dealerRouter(final DealerListLoader dealerListLoader,
             final @Autowired(required = false) InstrumentEffectiveConfigResolver effectiveConfigResolver,
-            final ConcurrentHashMap<String, Integer> dealerIdMap) {
+            final ConcurrentHashMap<String, Integer> dealerIdMap, final RfqProperties rfq) {
         if (effectiveConfigResolver != null) {
             return new DealerRouter(new RfqDealerLists(effectiveConfigResolver,
-                    dealerListLoader.buildInstrumentDealerMap(), dealerIdMap));
+                    dealerListLoader.buildInstrumentDealerMap(), dealerIdMap, rfq.noDealerList()));
         }
         return new DealerRouter(dealerListLoader.buildInstrumentDealerMap(),
                                 dealerListLoader.buildAllDealers());

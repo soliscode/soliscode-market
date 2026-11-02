@@ -1012,6 +1012,10 @@
       "defaultValue": false
     },
     {
+      "name": "market.rfq.no-dealer-list",
+      "defaultValue": "EVERYONE"
+    },
+    {
       "name": "market.rfq.negotiation-timeout-seconds",
       "defaultValue": 0
     },

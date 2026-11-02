@@ -70,7 +70,7 @@ RFQ runs on **standard FIX 4.4** on the order-entry sessions, governed by each s
 - **`QuoteTypeEnforcer`** -- validates `QuoteType` (tag 537) on incoming `Quote` messages per QT-1; assigns the configured default if absent and `require-dealer-specification=false`
 - **`QuoteSelector`** -- applies the active `QuoteSelectionStrategy`; ranks `ACTIVE_TRADEABLE` quotes first, appends `ACTIVE_INDICATIVE` quotes. For the WEIGHTED strategy, `normalizedPrice` and `normalizedSize` are computed once at window close over the final quote set; mid-window quote updates do not trigger re-scoring of previously submitted quotes.
 - **`AnonymizationFilter`** -- applies the active `AnonymizationStrategy`; maintains a `quoteId -> dealerSessionId` map for post-trade disclosure using Agrona `Long2IntHashMap` (primitive long-to-int; zero boxing; satisfies N-10 allocation-free constraint on the RFQ consumer thread)
-- **`DealerRouter`** -- resolves eligible dealers when each RFQ opens (T-0304): the instrument's list, else the database's `rfq_dealer_allowlist` rows, else the instrument group's list, else every dealer logged on; a list changed at runtime takes effect for the next RFQ. The requester is never invited. Sends `DEALER_INVITED` events
+- **`DealerRouter`** -- resolves eligible dealers when each RFQ opens (T-0304): the instrument's list, else the database's `rfq_dealer_allowlist` rows, else the instrument group's list, else by `market.rfq.no-dealer-list` every dealer logged on (`EVERYONE`, the default) or none, refusing the request (`REJECT`, T-0352); a list changed at runtime takes effect for the next RFQ. The requester is never invited. Sends `DEALER_INVITED` events
 - **`RfqTradeReporter`** -- on `TRADE_EXECUTED`, emits `RfqTradeEvent` to market data transport and `LastTradePriceUpdate` to session layer
 - **`RfqCommandConsumer`** -- `MpscArrayQueue` consumer from the session layer transport
 - **`RfqEventPublisher`** -- sends `RfqEvent` messages back to session layer via per-session `SpscArrayQueue`
@@ -135,7 +135,7 @@ market:
       group-id: UST
       rfq:
         quote-window-type: TIMER     # per-instrument override; omit to use the group's or venue's
-        dealers:                     # optional; wins over the group's. Omit both for every dealer
+        dealers:                     # optional; wins over the group's. Omit both: market.rfq.no-dealer-list
           - DEALER_A
           - DEALER_B
 ```

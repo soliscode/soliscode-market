@@ -38,6 +38,9 @@ import com.soliscode.market.api.QuotePresentation;
 ///        thread fires per tick; the rest fire on the next ticks. 0 or less means the default, 50
 /// @param expiryBatchSize T-0304: the most quote expiries (ValidUntilTime) the timer thread fires per
 ///        tick; the rest fire on the next ticks. 0 or less means the default, 50
+/// @param noDealerList T-0352: what a QuoteRequest on an instrument that names no dealer list (nor
+///        its `rfq_dealer_allowlist` rows, nor its group) gets: EVERYONE (the default) invites every
+///        dealer logged on; REJECT refuses it (QuoteRequestReject 658=8)
 @ConfigurationProperties(prefix = "market.rfq")
 public record RfqProperties(
         boolean enabled,
@@ -55,7 +58,8 @@ public record RfqProperties(
         int negotiationTimeoutSeconds,
         @Nullable QuantityMatching quantityMatching,
         int timerBatchSize,
-        int expiryBatchSize
+        int expiryBatchSize,
+        @Nullable NoDealerList noDealerList
 ) {
     /// The default of `max-concurrent-rfqs`.
     public static final int DEFAULT_MAX_CONCURRENT_RFQS = 1024;
@@ -74,6 +78,41 @@ public record RfqProperties(
         quantityMatching = quantityMatching != null ? quantityMatching : QuantityMatching.EXACT;
         timerBatchSize = timerBatchSize > 0 ? timerBatchSize : DEFAULT_BATCH_SIZE;
         expiryBatchSize = expiryBatchSize > 0 ? expiryBatchSize : DEFAULT_BATCH_SIZE;
+        noDealerList = noDealerList != null ? noDealerList : NoDealerList.EVERYONE;
+    }
+
+    /// The settings before T-0352: an instrument with no dealer list is quoted by every dealer.
+    ///
+    /// @param enabledArg                 whether RFQ is enabled
+    /// @param maxConcurrentRfqsArg       max concurrent RFQ sessions
+    /// @param maxDealersArg              max dealers per RFQ
+    /// @param quoteWindowArg             quote window settings
+    /// @param quoteTypeArg               quote type settings
+    /// @param quoteSelectionArg          quote selection strategy settings
+    /// @param anonymizationArg           anonymization strategy settings
+    /// @param executionModeArg           execution mode
+    /// @param selectionTimeoutSecondsArg selection timeout
+    /// @param doneAwayNotificationArg    whether to notify done-away dealers
+    /// @param quotePresentationArg       when requesters are shown the quotes
+    /// @param allowNegotiationArg        whether a requester may counter a quote
+    /// @param negotiationTimeoutSecondsArg seconds a counter may wait for the dealer's answer
+    /// @param quantityMatchingArg        how a quote's size is matched against the request
+    /// @param timerBatchSizeArg          the most RFQ timers fired per tick
+    /// @param expiryBatchSizeArg         the most quote expiries fired per tick
+    public RfqProperties(final boolean enabledArg, final int maxConcurrentRfqsArg, final int maxDealersArg,
+                         final @Nullable QuoteWindow quoteWindowArg, final @Nullable QuoteType quoteTypeArg,
+                         final @Nullable QuoteSelection quoteSelectionArg,
+                         final @Nullable Anonymization anonymizationArg,
+                         final @Nullable ExecutionMode executionModeArg, final int selectionTimeoutSecondsArg,
+                         final boolean doneAwayNotificationArg,
+                         final @Nullable QuotePresentation quotePresentationArg, final boolean allowNegotiationArg,
+                         final int negotiationTimeoutSecondsArg,
+                         final @Nullable QuantityMatching quantityMatchingArg, final int timerBatchSizeArg,
+                         final int expiryBatchSizeArg) {
+        this(enabledArg, maxConcurrentRfqsArg, maxDealersArg, quoteWindowArg, quoteTypeArg, quoteSelectionArg,
+                anonymizationArg, executionModeArg, selectionTimeoutSecondsArg, doneAwayNotificationArg,
+                quotePresentationArg, allowNegotiationArg, negotiationTimeoutSecondsArg, quantityMatchingArg,
+                timerBatchSizeArg, expiryBatchSizeArg, null);
     }
 
     /// The settings before T-0304: negotiation off, EXACT quantities, the default batch sizes.
@@ -122,6 +161,14 @@ public record RfqProperties(
         this(enabledArg, maxConcurrentRfqsArg, maxDealersArg, quoteWindowArg, quoteTypeArg, quoteSelectionArg,
                 anonymizationArg, executionModeArg, selectionTimeoutSecondsArg, doneAwayNotificationArg,
                 (QuotePresentation) null);
+    }
+
+    /// T-0352: what a QuoteRequest gets on an instrument that names no dealer list.
+    public enum NoDealerList {
+        /// Every dealer logged on is invited (other than the requester).
+        EVERYONE,
+        /// The request is refused: QuoteRequestReject 658=8, "No dealer list for this instrument".
+        REJECT
     }
 
     /// T-0304 (Feature 011 Rule TE-4): how a quote's size is matched against the request.

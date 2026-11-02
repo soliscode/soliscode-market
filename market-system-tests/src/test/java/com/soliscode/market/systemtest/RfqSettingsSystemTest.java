@@ -26,7 +26,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// (profile `topology-a-rfq-settings`): quoting closes after 1 s, a dealer may not revise its
 /// quote, negotiation is off, quantities are matched MINIMUM. An RFQ's dealers are its group's,
 /// changed at runtime for the next RFQ, or, where no list is named, every dealer logged on but
-/// the requester.
+/// the requester (`market.rfq.no-dealer-list: EVERYONE`, the default), a dealer logging on later
+/// included (T-0352).
 ///
 /// ARTIOCLIENT1 requests; ARTIOCLIENT2 and ARTIOCLIENT3 may quote (RFQ role BOTH, the default).
 @Tag("system")
@@ -149,6 +150,26 @@ class RfqSettingsSystemTest extends RfqVenueSupport {
         venueRfq(otherDealer(), NO_LIST);
         settle();
         assertThat(invitationsOn(requester, NO_LIST)).isZero();
+    }
+
+    /// T-0352: a dealer that logs on after RFQs have opened (a firm session, `market.firms[*].sessions`,
+    /// with RFQ role DEALER) is invited to the RFQs opened after its logon, on an instrument that
+    /// names no dealer list, and the dealers logged on before it still are.
+    @Test
+    void aDealerLoggingOnLater_isInvitedToTheNextRfq_onAnInstrumentNamingNoList() {
+        requester.send(request(id("PRE"), NO_LIST, null));
+        venueRfq(dealer, NO_LIST);
+
+        ArtioFixTestClient late = client("ARTIOCLIENT2B");
+        try {
+            requester.send(request(id("LATE"), NO_LIST, null));
+            // ARTIOCLIENT2B was not logged on for PRE, so its only invitation is LATE's.
+            String lateRfq = venueRfq(late, NO_LIST);
+            awaitWith(dealer, "R", FixTags.QUOTE_REQ_ID, lateRfq);
+            awaitWith(otherDealer(), "R", FixTags.QUOTE_REQ_ID, lateRfq);
+        } finally {
+            late.stop();
+        }
     }
 
     private static void setGroupDealers(final Set<String> dealers) throws Exception {

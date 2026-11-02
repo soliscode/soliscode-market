@@ -271,6 +271,21 @@ class RfqSettingsBehaviourTest {
     }
 
     @Test
+    void noDealerList_setToReject_isRefusedAsNoMarket_whileDealersAreLoggedOn() {
+        engine = engine(EXACT, false, false, new BestPriceStrategy(),
+                new DealerRouter(id -> DealerRouter.NO_DEALER_LIST));
+        engine.setTrackDealerSessions(true);
+        sessionUp(DEALER_A);
+        open(1);
+
+        assertThat(publisher.eventsByMethod("RequestRejected")).singleElement().satisfies(e -> {
+            assertThat(e.status()).isEqualTo(RfqEventPublisher.REJECT_NO_MARKET);
+            assertThat(e.text()).isEqualTo("No dealer list for this instrument");
+        });
+        assertThat(invitedTo(1)).isEmpty();
+    }
+
+    @Test
     void aRequesterThatMayAlsoQuote_isNotInvitedToItsOwnRfq() {
         engine = engine(EXACT, false, false, new BestPriceStrategy(),
                 new DealerRouter(Map.of(INSTRUMENT, new int[] {DEALER_A, DEALER_B}), new int[0]));

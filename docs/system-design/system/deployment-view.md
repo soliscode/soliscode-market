@@ -480,6 +480,7 @@ All `market.rfq.*` keys are ignored when RFQ is not enabled, except that start-u
 | `market.rfq.execution-mode` | enum | `EXPLICIT` (requester sends `HIT_LIFT`) or `AUTO_BEST` (auto-execute top quote at window close) |
 | `market.rfq.allow-dealer-quote-update` | boolean | Whether dealers may submit a second `Quote` replacing the first; default `true` |
 | `market.rfq.allow-negotiation` | boolean | Enable single-round counter-quote negotiation; default `false` |
+| `market.rfq.no-dealer-list` | enum | What a request on an instrument naming no dealer list (nor its group) gets: `EVERYONE` (every dealer logged on) or `REJECT` (refused, 658=8); default `EVERYONE` |
 | `market.rfq.negotiation-timeout-seconds` | integer | Seconds the engine waits for a dealer counter-response; `0` = disabled (window timer is sole backstop); default `0`. Only `0` is accepted until RQ-18 (#318) |
 | `market.rfq.selection-timeout-seconds` | integer | Seconds the requester may hold `QUOTES_PRESENTED` before forced expiry; `0` = disabled; default `0` |
 | `market.rfq.quantity-matching` | enum | Quote-vs-request quantity policy: `EXACT` (quoted qty must equal requested qty), `DEALER_QUANTITY` (execute at quoted qty), `MINIMUM` (execute at `min(quotedQty, requestedQty)`); default `EXACT` |

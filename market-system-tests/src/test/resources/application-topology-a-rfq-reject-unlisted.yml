@@ -1,0 +1,6 @@
+# T-0352: with topology-a-rfq-settings, for RfqNoDealerListRejectSystemTest. The venue refuses a
+# QuoteRequest on an instrument that names no dealer list (RFQEVERY) instead of inviting every
+# dealer logged on; RFQSET, whose group names its dealers, is unaffected.
+market:
+  rfq:
+    no-dealer-list: REJECT
