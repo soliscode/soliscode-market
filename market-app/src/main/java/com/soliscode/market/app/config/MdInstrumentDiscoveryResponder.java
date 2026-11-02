@@ -1,5 +1,6 @@
 package com.soliscode.market.app.config;
 
+import java.util.List;
 import java.util.Objects;
 import java.util.function.ToLongBiFunction;
 
@@ -96,17 +97,27 @@ final class MdInstrumentDiscoveryResponder {
     /// @param session     the session it came on
     void onMessage(final long messageType, final DirectBuffer buffer, final int offset, final int length,
                    final Session session) {
+        try {
+            answer(messageType, buffer, offset, length, session);
+        } catch (RuntimeException e) {
+            // T-0343: never thrown to the library poller, whose every session would go unserved.
+            LOG.warn("MD instrument discovery request not answered: session={}", session.id(), e);
+        }
+    }
+
+    private void answer(final long messageType, final DirectBuffer buffer, final int offset, final int length,
+                        final Session session) {
         final boolean list = messageType == MSG_TYPE_SECURITY_LIST_REQUEST;
         final CrossMultilegFeature gate = list
                 ? CrossMultilegFeature.SECURITY_LIST_REQUEST : CrossMultilegFeature.SECURITY_DEFINITION_REQUEST;
         final MarketFeatureSet catalog = features;
-        final Encoder answer;
+        final List<? extends Encoder> answer;
         if (catalog != null && !catalog.supports(gate)) {
             LOG.info("MD {} refused (feature disabled): session={}", list ? "35=x" : "35=c", session.id());
-            answer = new BusinessMessageRejectEncoder()
+            answer = List.of(new BusinessMessageRejectEncoder()
                     .refMsgType(list ? "x" : "c")
                     .businessRejectReason(BUSINESS_REJECT_UNSUPPORTED_MESSAGE_TYPE)
-                    .text(FeatureRejectText.forValue(gate));
+                    .text(FeatureRejectText.forValue(gate)));
         } else {
             ascii.wrap(buffer);
             if (list) {
@@ -116,16 +127,23 @@ final class MdInstrumentDiscoveryResponder {
             } else {
                 definitionRequest.reset();
                 definitionRequest.decode(ascii, offset, length);
-                answer = discovery.securityDefinition(definitionRequest);
+                answer = List.of(discovery.securityDefinition(definitionRequest));
             }
         }
         final String beginString = session.beginString();
-        if (beginString != null && beginString.startsWith("FIXT")) {
-            answer.header().beginString(BEGIN_STRING_FIXT11);
-        }
-        final long position = sender.applyAsLong(session, answer);
-        if (position < 0L) {
-            LOG.warn("MD instrument discovery reply not sent (position={}): session={}", position, session.id());
+        final boolean fixt = beginString != null && beginString.startsWith("FIXT");
+        // T-0343: a SecurityList may be several fragments, sent in order; one not sent ends the answer.
+        for (int i = 0; i < answer.size(); i++) {
+            final Encoder message = answer.get(i);
+            if (fixt) {
+                message.header().beginString(BEGIN_STRING_FIXT11);
+            }
+            final long position = sender.applyAsLong(session, message);
+            if (position < 0L) {
+                LOG.warn("MD instrument discovery reply not sent (position={}): session={} message={} of {}",
+                        position, session.id(), i + 1, answer.size());
+                return;
+            }
         }
     }
 }

@@ -5,6 +5,20 @@ Renumbered on 2026-10-20 (T-0268): these releases were made as `1.0.N` and are n
 Each release is installed in the local Maven repository as `0.1.N` and tagged `v0.1.N`.
 See docs/tech-design/reference/build-and-test.md, "Releases".
 
+## Unreleased
+
+Merged since the last release. The next `/release` uses the caller-visible changes below and
+replaces this section with the release's own.
+
+### Caller-visible changes
+
+- **A SecurityList for every instrument is answered on a venue of any size (T-0343).** The answer to a `SecurityListRequest (35=x)` with `SecurityListRequestType (559) = 4` was one `SecurityList (35=y)` holding every instrument. On a venue of more than about 700 instruments it did not fit the 16 KB in which the FIX engine encodes a message: it was never sent, and on the market-data port the error stopped the thread that serves every market-data session. The answer is now split into as many `SecurityList` messages as it needs, each under that size, on both ports. Each carries the request's `SecurityReqID (320)`, one `SecurityResponseID (322)`, and `TotNoRelatedSym (393)`, the number of instruments in all of them; `LastFragment (893)` is `N` on each but the last, which has `Y`. A client that reads only the first `SecurityList` of an answer now sees only part of the list on a large venue.
+  - Any message too large for that buffer is now refused and logged ("Message not sent, too large for the session buffer"), and the session and its connection go on; it no longer stops the thread that sent it.
+
+### Settings
+
+None. `market.matching.max-instruments`, which the architecture document described (default 1000), was never read by the venue; the document no longer describes it, and no setting caps the number of instruments.
+
 ## 0.1.26 — 2026-11-01
 
 Commit `9a677aef`. Full system suite: Tests run: 678, Failures: 0, Errors: 0, Skipped: 7.

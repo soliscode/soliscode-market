@@ -18,7 +18,7 @@ import uk.co.real_logic.artio.util.MutableAsciiBuffer;
 /// ~250 bytes).
 final class ArtioOutboundTestSupport {
 
-    private static final int BUFFER_CAPACITY = 4 * 1024;
+    private static final int BUFFER_CAPACITY = 64 * 1024;
 
     private ArtioOutboundTestSupport() { }
 

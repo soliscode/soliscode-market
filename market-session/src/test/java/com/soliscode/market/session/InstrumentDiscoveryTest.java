@@ -2,6 +2,12 @@ package com.soliscode.market.session;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
@@ -16,9 +22,12 @@ import com.soliscode.market.api.SecurityIdSource;
 import com.soliscode.market.api.TradingMode;
 import com.soliscode.market.refdata.InMemoryInstrumentService;
 import com.soliscode.market.session.artiogen.builder.SecurityDefinitionRequestEncoder;
+import com.soliscode.market.session.artiogen.builder.SecurityListEncoder;
 import com.soliscode.market.session.artiogen.builder.SecurityListRequestEncoder;
 import com.soliscode.market.session.artiogen.decoder.SecurityDefinitionRequestDecoder;
 import com.soliscode.market.session.artiogen.decoder.SecurityListRequestDecoder;
+
+import uk.co.real_logic.artio.CommonConfiguration;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -42,6 +51,13 @@ class InstrumentDiscoveryTest {
     }
 
     private String list(final int type, final String symbol, final String securityId, final String source) {
+        List<SecurityListEncoder> answer = fragments(discovery, type, symbol, securityId, source);
+        assertThat(answer).as("a small answer is one message").hasSize(1);
+        return pipes(ArtioOutboundTestSupport.encode(answer.get(0)).toString());
+    }
+
+    private static List<SecurityListEncoder> fragments(final InstrumentDiscovery from, final int type,
+            final String symbol, final String securityId, final String source) {
         SecurityListRequestEncoder request = new SecurityListRequestEncoder();
         request.securityReqID("REQ-1");
         request.securityListRequestType(type);
@@ -55,7 +71,7 @@ class InstrumentDiscoveryTest {
         ArtioOutboundTestSupport.EncodedFrame f = ArtioOutboundTestSupport.encode(request);
         SecurityListRequestDecoder decoder = new SecurityListRequestDecoder();
         decoder.decode(f.ascii(), f.offset(), f.length());
-        return pipes(ArtioOutboundTestSupport.encode(discovery.securityList(decoder)).toString());
+        return from.securityList(decoder);
     }
 
     private String definition(final String symbol, final String securityId) {
@@ -111,5 +127,72 @@ class InstrumentDiscoveryTest {
         assertThat(definition("AAPL", "")).contains("|323=1|").contains("|55=AAPL|").contains("|969=0.01|");
         assertThat(definition("ZZZZ", "")).contains("|323=6|").contains("|58=Unknown instrument|")
                 .doesNotContain("|55=");
+    }
+
+    /// T-0343: a list too large for one message is split into fragments that each fit, carrying
+    /// TotNoRelatedSym and LastFragment as FIX 4.4 gives them, with every instrument once, in order.
+    @Test
+    void aLargeList_isSplitIntoFragmentsThatFit_withEveryInstrumentOnce() {
+        InMemoryInstrumentService many = venueOf(250);
+        int budget = 2_000;
+        List<SecurityListEncoder> answer = fragments(new InstrumentDiscovery(many, budget), 4, "", "", "");
+        assertThat(answer).hasSizeGreaterThan(5);
+        List<String> symbols = new ArrayList<>();
+        Set<String> responseIds = new HashSet<>();
+        for (int i = 0; i < answer.size(); i++) {
+            ArtioOutboundTestSupport.EncodedFrame frame = ArtioOutboundTestSupport.encode(answer.get(i));
+            assertThat(frame.length()).as("fragment %d fits", i).isLessThanOrEqualTo(budget);
+            String y = pipes(frame.toString());
+            assertThat(y).contains("|320=REQ-1|").contains("|560=0|").contains("|393=250|")
+                    .contains(i + 1 < answer.size() ? "|893=N|" : "|893=Y|");
+            responseIds.add(field(y, "322"));
+            Matcher symbol = Pattern.compile("\\|55=([^|]+)\\|").matcher(y);
+            int count = 0;
+            while (symbol.find()) {
+                symbols.add(symbol.group(1));
+                count++;
+            }
+            assertThat(y).contains("|146=" + count + "|");
+        }
+        assertThat(responseIds).as("one response").hasSize(1);
+        assertThat(symbols).hasSize(250).doesNotHaveDuplicates();
+        assertThat(symbols.get(0)).isEqualTo("SYM1");
+        assertThat(symbols.get(249)).isEqualTo("SYM250");
+    }
+
+    /// T-0343: at the venue's default size, a list of thousands of instruments with full reference
+    /// data is split into messages that fit Artio's session buffer with the session's header added.
+    @Test
+    void atTheDefaultSize_everyFragmentFitsTheSessionBuffer() {
+        List<SecurityListEncoder> answer = fragments(new InstrumentDiscovery(venueOf(3_500)), 4, "", "", "");
+        int total = 0;
+        for (SecurityListEncoder fragment : answer) {
+            fragment.header().senderSubID("A-SENDER-SUB-ID").targetSubID("A-TARGET-SUB-ID")
+                    .senderLocationID("LOCATION").targetLocationID("LOCATION");
+            int length = ArtioOutboundTestSupport.encode(fragment).length();
+            assertThat(length).isLessThan(CommonConfiguration.DEFAULT_SESSION_BUFFER_SIZE);
+            total += Integer.parseInt(field(pipes(ArtioOutboundTestSupport.encode(fragment).toString()), "146"));
+        }
+        assertThat(answer).hasSizeGreaterThan(1);
+        assertThat(total).isEqualTo(3_500);
+    }
+
+    private static InMemoryInstrumentService venueOf(final int count) {
+        InMemoryInstrumentService service = new InMemoryInstrumentService();
+        for (int id = 1; id <= count; id++) {
+            service.applyInstrumentCreated(new Instrument(id, "SYM" + id, PriceScale.parse("0.00390625"), 0L, 0L,
+                    1_000L, 0L, TradingMode.BOTH, 1L, 0L, false, null, 0, 0L, false, false, "DEFAULT", 0L, 0L,
+                    InstrumentConfigOverrides.NONE, new InstrumentReference("TNOTE",
+                            String.format("US%010d", id), SecurityIdSource.ISIN, new BigDecimal("4.125"),
+                            LocalDate.of(2033, 11, 15), LocalDate.of(2023, 11, 15), "USD")),
+                    Principal.SYSTEM);
+        }
+        return service;
+    }
+
+    private static String field(final String fix, final String tag) {
+        Matcher m = Pattern.compile("\\|" + tag + "=([^|]*)\\|").matcher(fix);
+        assertThat(m.find()).as("tag %s", tag).isTrue();
+        return m.group(1);
     }
 }

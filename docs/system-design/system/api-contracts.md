@@ -544,7 +544,7 @@ The venue holds prices to 9 decimals (fixed-point × 10⁹, ADR 046) and quantit
 - **Reports.** ExecutionReport, TradeCaptureReport, SecurityStatus and FIX market data carry Symbol and, for an instrument with a reference block, 48, 22, 167, 541, 225 and 223.
 - **SecurityListRequest (35=x)** is answered with a SecurityList (35=y).
   - SecurityListRequestType (559) 4 lists every instrument; 0 lists the one named.
-  - Each entry carries the Instrument component, Currency, RoundLot (561, the lot size) and MinPriceIncrement (969, the tick), with TotNoRelatedSym (393) and LastFragment (893) = Y.
+  - Each entry carries the Instrument component, Currency, RoundLot (561, the lot size) and MinPriceIncrement (969, the tick), with TotNoRelatedSym (393, the instruments in the whole answer). A long list is split into fragments of under 16 KB each (T-0343): LastFragment (893) is N on each but the last, which has Y.
   - SecurityRequestResult (560) is 0, 2 (none found) or 1 (unsupported request type).
 - **SecurityDefinitionRequest (35=c)** naming one instrument is answered with a SecurityDefinition (35=d): SecurityResponseType (323) 1 with the same fields, or 6 when the venue has no such instrument.
 - **Where and when.** Both are answered on the order-entry and market-data ports, gated by the catalog values `SECURITY_LIST_REQUEST` and `SECURITY_DEFINITION_REQUEST`.

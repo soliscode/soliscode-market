@@ -208,6 +208,67 @@ final class MdArtioSessionHandlerInstrumentReferenceTest {
         assertThat(encoded(sent.get(0))).startsWith("8=FIXT.1.1|").contains("|35=y|");
     }
 
+    /// T-0343: a list too large for one message is sent as fragments, every one of them, each
+    /// with the session's BeginString; together they hold every instrument.
+    @Test
+    void aLargeSecurityList_isSentAsFragments_holdingEveryInstrument() {
+        when(session.beginString()).thenReturn("FIXT.1.1");
+        addInstruments(1_200);
+
+        send(handler(allEnabled()), 'x', message("x", "320=L-6|559=4|"));
+
+        assertThat(sent).hasSizeGreaterThan(1);
+        int symbols = 0;
+        for (int i = 0; i < sent.size(); i++) {
+            String y = encoded(sent.get(i));
+            assertThat(y).startsWith("8=FIXT.1.1|").contains("|35=y|").contains("|320=L-6|")
+                    .contains("|393=1202|").contains(i + 1 < sent.size() ? "|893=N|" : "|893=Y|");
+            symbols += y.split("\\|55=", -1).length - 1;
+        }
+        assertThat(symbols).isEqualTo(1_202);
+    }
+
+    /// T-0343: a fragment not sent ends the answer; the later ones are not sent out of turn.
+    @Test
+    void aFragmentNotSent_endsTheAnswer() {
+        addInstruments(1_200);
+        MdInstrumentDiscoveryResponder discovery = new MdInstrumentDiscoveryResponder(
+                new InstrumentDiscovery(instruments), allEnabled(), (s, encoder) -> {
+                    sent.add(encoder);
+                    return -100L;
+                });
+        MdArtioSessionHandler handler = new MdArtioSessionHandler(receiver, null, null, List.of(), instruments,
+                discovery);
+
+        send(handler, 'x', message("x", "320=L-7|559=4|"));
+
+        assertThat(sent).hasSize(1);
+    }
+
+    /// T-0343: a request that fails is logged, never thrown to the market-data library's poller.
+    @Test
+    void aSendThatThrows_isNotThrownToThePoller() {
+        MdInstrumentDiscoveryResponder discovery = new MdInstrumentDiscoveryResponder(
+                new InstrumentDiscovery(instruments), allEnabled(), (s, encoder) -> {
+                    throw new IndexOutOfBoundsException("index=16384");
+                });
+        MdArtioSessionHandler handler = new MdArtioSessionHandler(receiver, null, null, List.of(), instruments,
+                discovery);
+
+        send(handler, 'x', message("x", "320=L-8|559=4|"));
+
+        assertThat(receiver.calls).isEmpty();
+    }
+
+    private void addInstruments(final int count) {
+        for (int id = 3; id < 3 + count; id++) {
+            instruments.applyInstrumentCreated(new Instrument(id, "SYM" + id, PriceScale.parse("0.01"), 0L, 0L,
+                    100L, 0L, TradingMode.ORDER, 1L, 0L, false, null, 0, 0L, false, false, "DEFAULT", 0L, 0L,
+                    InstrumentConfigOverrides.NONE, new InstrumentReference("CS", String.format("US%010d", id),
+                            SecurityIdSource.ISIN, null, null, null, "USD")), Principal.SYSTEM);
+        }
+    }
+
     @Test
     void withoutDiscovery_theRequestsAreIgnoredAsBefore() {
         MdArtioSessionHandler plain = new MdArtioSessionHandler(receiver);

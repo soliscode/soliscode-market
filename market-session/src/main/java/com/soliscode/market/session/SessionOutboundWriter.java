@@ -10,6 +10,8 @@ import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.IntSupplier;
 
 import org.agrona.DirectBuffer;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import io.aeron.Publication;
 import uk.co.real_logic.artio.Reply;
@@ -90,6 +92,10 @@ import uk.co.real_logic.artio.util.MutableAsciiBuffer;
 ///     fire-and-forget streams).
 public final class SessionOutboundWriter {
 
+    /// T-0343: the result of a send refused because the message does not fit the session's
+    /// encoding buffer. Negative, like Aeron's refusals, and not retried.
+    static final long MESSAGE_TOO_LARGE = -100L;
+
     private static final VarHandle SESSION_PUBLICATION;
     private static final VarHandle LIBRARY_POLLER;
     private static final VarHandle POLLER_PUBLICATION;
@@ -106,6 +112,7 @@ public final class SessionOutboundWriter {
     /// session) is retried before it is given up and the caller told so. The engine being behind
     /// clears in microseconds; this bound is for an engine that has stopped.
     private static final long RETRY_NANOS = TimeUnit.SECONDS.toNanos(10);
+    private static final Logger LOG = LoggerFactory.getLogger(SessionOutboundWriter.class);
     private static final long RETRY_PARK_NANOS = TimeUnit.MICROSECONDS.toNanos(20);
     /// ADR 045: sends retried because the publication was back-pressured.
     private static final AtomicLong RETRIED = new AtomicLong();
@@ -315,8 +322,13 @@ public final class SessionOutboundWriter {
     /// ADR 045: a send the library's publication refuses for a reason that clears is retried,
     /// for up to 10 s, so that a report is not lost to back-pressure.
     ///
+    /// T-0343: a message too large for the session's encoding buffer is refused and logged, not
+    /// thrown: Artio throws `IndexOutOfBoundsException` from the encode, before the message takes a
+    /// sequence number, and thrown on a library's poll thread it would stop every session of the
+    /// library.
+    ///
     /// @return the Aeron position; negative on failure (back-pressure that lasted the retry bound,
-    ///     or the session cannot send)
+    ///     the session cannot send, or [#MESSAGE_TOO_LARGE])
     public static long send(final Session session, final Encoder encoder) {
         long position = trySend(session, encoder);
         if (!retryable(position)) {
@@ -351,7 +363,14 @@ public final class SessionOutboundWriter {
         ReentrantLock lock = lockFor(publicationLock(session));
         lock.lock();
         try {
-            long position = session.trySend(encoder);
+            long position;
+            try {
+                position = session.trySend(encoder);
+            } catch (IndexOutOfBoundsException e) {
+                LOG.error("Message not sent, too large for the session buffer: session={} message={}",
+                        session.id(), encoder.getClass().getSimpleName(), e);
+                return MESSAGE_TOO_LARGE;
+            }
             SessionJournal j = journal;
             if (position > 0 && j.covers(session)) {
                 // The encoder holds the header the session gave it: encoded again, it is the message sent.

@@ -1099,7 +1099,7 @@ graph TD
 
 **Agrona counter invariant:** each Agrona `AtomicCounter` used for sequence tracking or metrics must have exactly one writer thread. Multiple readers are safe, but concurrent writes from multiple threads corrupt the counter. This invariant is enforced by the single-threaded-per-instrument design: each `InstrumentProcessor` is the sole writer of all counters associated with its instrument.
 
-**Thread count formula:** total thread count = 1 (sequencer) + N_instruments (`InstrumentProcessor` threads) + 1 (market data broadcaster) + 1 (RFQ timer) + 1 (audit writer) + M_sessions (FIX session threads, one per connected session) + 2 (Spring Boot management threads). The ceiling for N_instruments is configured via `market.matching.max-instruments`; exceeding available CPU cores causes thread contention.
+**Thread count formula:** total thread count = 1 (sequencer) + N_shards (matching threads, one per shard, `market.matching.thread-count`; each shard's `InstrumentProcessor`s share its thread) + 1 (market data broadcaster) + 1 (RFQ timer) + 1 (audit writer) + M_sessions (FIX session threads, one per connected session) + 2 (Spring Boot management threads). No setting caps the number of instruments (T-0343); more matching threads than available CPU cores causes thread contention.
 
 ### 4.1 Queue Overflow / Backpressure Policies
 
@@ -1246,7 +1246,6 @@ Always read from the static configuration file regardless of config source:
 |-----|------|-------------|
 | `market.topology` | enum | `SINGLE_PROCESS`, `MULTI_PROCESS_LOCAL`, `MULTI_MACHINE` |
 | `market.matching.thread-count` | integer | Number of matching threads in the pool |
-| `market.matching.max-instruments` | integer | Maximum number of instruments per matching engine instance; default `1000`. The ceiling for the `InstrumentProcessor` thread count (see §4 threading model); exceeding available CPU cores causes thread contention. `MarketConfigValidator` warns at startup when `max-instruments > available processors`. |
 | `market.matching.cancel-replace-priority` | enum | `RESET_ON_ANY_CHANGE` or `PRESERVE_ON_DECREASE_ONLY` |
 | `market.matching.self-match-prevention` | enum | `NONE`, `CANCEL_AGGRESSIVE`, `CANCEL_RESTING`, `CANCEL_BOTH` |
 | `market.matching.self-match-prevention-key` | enum | `ACCOUNT` (default) or `FIRM`; selects whether SMP compares `accountId` or `firmId` on `MatchingCommand` |
@@ -1434,7 +1433,6 @@ Governs the matching-layer and RFQ-layer primary/standby lease in Topology B/C. 
 | `market.audit.queue-capacity` | Integer | `65536` | Audit event queue depth. |
 | `market.audit.flush-interval-ms` | Integer | `100` | Maximum delay before flushing audit entries to disk. |
 | `market.audit.log-path` | String | (required) | Filesystem path for audit log files. |
-| `market.matching.max-instruments` | integer | `1000` | Max instruments per matching engine instance |
 | `market.persistence.enabled` | | | Must be true for Topology B/C |
 | `market.persistence.command-log-dir` | | | Directory for command log files |
 | `market.persistence.event-log-dir` | | | Directory for event log files |

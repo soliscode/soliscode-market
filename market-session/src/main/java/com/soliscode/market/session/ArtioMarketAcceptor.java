@@ -1468,27 +1468,36 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
     }
 
     /// Feature 041: answers a `SecurityListRequest (35=x)` with a `SecurityList (35=y)`, or a
-    /// `SecurityDefinitionRequest (35=c)` with a `SecurityDefinition (35=d)`.
+    /// `SecurityDefinitionRequest (35=c)` with a `SecurityDefinition (35=d)`. T-0343: a SecurityList
+    /// may be several fragments, sent in order; a fragment not sent ends the answer. A request that
+    /// cannot be answered is logged, not thrown to the library poller.
     private void handleInstrumentDiscovery(final long messageType, final DirectBuffer buffer, final int offset,
                                            final int length, final Session session) {
         InstrumentDiscovery discovery = instrumentDiscovery;
         if (discovery == null) {
             return;
         }
-        Encoder answer;
-        if (messageType == MSG_TYPE_SECURITY_LIST_REQ) {
-            securityListRequestDecoder.reset();
-            securityListRequestDecoder.decode(new MutableAsciiBuffer(buffer), offset, length);
-            answer = discovery.securityList(securityListRequestDecoder);
-        } else {
-            securityDefinitionRequestDecoder.reset();
-            securityDefinitionRequestDecoder.decode(new MutableAsciiBuffer(buffer), offset, length);
-            answer = discovery.securityDefinition(securityDefinitionRequestDecoder);
-        }
-        long pos = SessionOutboundWriter.send(session, answer);
-        if (pos < 0L) {
-            LOG.warn("Artio backpressure on instrument discovery reply rc={} session={}", pos,
-                    session.compositeKey());
+        try {
+            List<? extends Encoder> answer;
+            if (messageType == MSG_TYPE_SECURITY_LIST_REQ) {
+                securityListRequestDecoder.reset();
+                securityListRequestDecoder.decode(new MutableAsciiBuffer(buffer), offset, length);
+                answer = discovery.securityList(securityListRequestDecoder);
+            } else {
+                securityDefinitionRequestDecoder.reset();
+                securityDefinitionRequestDecoder.decode(new MutableAsciiBuffer(buffer), offset, length);
+                answer = List.of(discovery.securityDefinition(securityDefinitionRequestDecoder));
+            }
+            for (int i = 0; i < answer.size(); i++) {
+                long pos = SessionOutboundWriter.send(session, answer.get(i));
+                if (pos < 0L) {
+                    LOG.warn("Instrument discovery reply not sent rc={} session={} message={} of {}", pos,
+                            session.compositeKey(), i + 1, answer.size());
+                    return;
+                }
+            }
+        } catch (RuntimeException e) {
+            LOG.warn("Instrument discovery request not answered: session={}", session.compositeKey(), e);
         }
     }
 

@@ -43,6 +43,20 @@ class SessionOutboundWriterRetryTest {
         verify(session, times(1)).trySend(encoder);
     }
 
+    /// T-0343: Artio throws from the encode when a message is larger than the session's buffer.
+    /// The send is refused and logged, not thrown to the poller that made it, and not retried.
+    @Test
+    void aMessageTooLargeForTheSessionBuffer_isRefused_notThrown() {
+        Session session = mock(Session.class);
+        Encoder encoder = mock(Encoder.class);
+        when(encoder.messageType()).thenReturn((long) 'y');
+        when(session.trySend(any(Encoder.class))).thenThrow(new IndexOutOfBoundsException("index=16384"));
+
+        assertThat(SessionOutboundWriter.send(session, encoder)).isEqualTo(SessionOutboundWriter.MESSAGE_TOO_LARGE);
+        verify(session, times(1)).trySend(encoder);
+        assertThat(SessionOutboundWriter.retryable(SessionOutboundWriter.MESSAGE_TOO_LARGE)).isFalse();
+    }
+
     @Test
     void onlyAPassingRefusal_isRetryable() {
         assertThat(SessionOutboundWriter.retryable(Publication.BACK_PRESSURED)).isTrue();

@@ -30,7 +30,7 @@ Outbound, `OeExecReportView.instrumentReference()` is written by the FIX 4.4 plu
 
 MinPriceIncrement (969) is added to the venue's FIX 4.4 dictionary as an extension field. It goes on SecurityList entries and SecurityDefinition, written from the tick at its shortest exact decimal; RoundLot (561) is the lot size.
 
-A list is sent in one message (TotNoRelatedSym = the count, LastFragment = Y). The venue's instrument count is small; fragmenting is a later step if it grows.
+A list is sent in as many messages as it needs, each small enough for the FIX engine's per-session encoding buffer (16 KB; T-0343). Every fragment carries the request's SecurityReqID, one SecurityResponseID, the SecurityRequestResult and TotNoRelatedSym (393, the instruments in all the fragments); LastFragment (893) is N on each but the last, which has Y. A small list is one message with LastFragment = Y.
 
 ## 5. Market data
 
