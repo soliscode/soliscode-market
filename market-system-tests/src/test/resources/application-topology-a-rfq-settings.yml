@@ -1,0 +1,39 @@
+# T-0304: topology-a for RfqSettingsSystemTest. RFQ settings other than their defaults, which the
+# test checks the venue follows: quoting closes after 1 s (default 30), a dealer may not revise its
+# quote (default: it may), negotiation stays off (its default), and quantities are matched MINIMUM
+# (default EXACT). RFQSETGRP names its dealers, which the test changes at runtime; RFQEVERY names
+# none, so it is quoted by every dealer logged on.
+market:
+  rfq:
+    allow-dealer-quote-update: false
+    quantity-matching: MINIMUM
+    max-concurrent-rfqs-per-requester-instrument: 0
+    quote-window:
+      timer-seconds: 1
+  instrument-groups:
+    groups:
+      - group-id: RFQSETGRP
+        name: "RFQ dealers set by group"
+        rfq-dealers: [ARTIOCLIENT2]
+  instruments:
+    - id: 51
+      symbol: RFQSET
+      tick: "1"
+      lowest-price: "1"
+      highest-price: "1000"
+      min-qty: 1
+      max-qty: 10000000
+      lot-size: 1
+      shard: 0
+      trading-mode: RFQ
+      group-id: RFQSETGRP
+    - id: 52
+      symbol: RFQEVERY
+      tick: "1"
+      lowest-price: "1"
+      highest-price: "1000"
+      min-qty: 1
+      max-qty: 10000000
+      lot-size: 1
+      shard: 0
+      trading-mode: RFQ

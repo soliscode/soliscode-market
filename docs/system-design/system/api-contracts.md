@@ -620,7 +620,7 @@ Where the venue still differs:
 
 | Id | Assigned by | Seen by | Rule |
 |----|-------------|---------|------|
-| QuoteReqID (131), requester's | the requester | the requester | Unique among the session's RFQs while they are open and for `market.rfq.id-retention` after (as ClOrdIDs are, ADR 044). A duplicate is refused. Echoed on every message to the requester about that RFQ. |
+| QuoteReqID (131), requester's | the requester | the requester | Unique among the session's RFQs while they are open and while the venue remembers them after, its most recent RFQs (ADR 044). A duplicate is refused. Echoed on every message to the requester about that RFQ. |
 | QuoteReqID (131), venue's | the venue | the dealers | The RFQ's own id, the same for every dealer invited; `R` followed by digits. The requester's id is never shown to dealers. |
 | QuoteID (117), dealer's | the dealer | the dealer | Unique within the dealer's session, like a ClOrdID. A revised quote has a new QuoteID. Echoed on every message to the dealer about that quote. |
 | QuoteID (117), venue's | the venue | the requester | One per quote revision shown to the requester; `Q` followed by digits. The requester accepts by it. A dealer's revision gets a new one, so a requester never trades at a price it was not shown. |
@@ -632,7 +632,8 @@ Ids are printable ASCII, at most 64 characters, and compared exactly [RQ-1].
 
 **One id space per session.** A session's ClOrdIDs (11), the QuoteIDs it sends as a dealer and
 the QuoteRespIDs it sends as a requester are unique across all three, for as long as the
-venue keeps them (`market.rfq.id-retention`, as ClOrdIDs are kept, ADR 044): one that repeats
+venue keeps them (ClOrdIDs as `market.session.closed-orders` keeps them, RFQ ids while the venue
+remembers their RFQ, ADR 044): one that repeats
 any of them is refused. So an ExecutionReport's ClOrdID always names exactly one thing the
 session sent. RFQ reports are also marked: OrdType (40) `D` (Previously Quoted) on every RFQ
 ExecutionReport, fills and refusals alike, where an order's report carries the order's OrdType
@@ -879,22 +880,33 @@ The reason is always in Text (58), in the words of Feature 011.
 | QuoteResponse: the session did not make that RFQ; QuoteRespType 3, 4, 5 from a requester; QuoteRespType absent | BusinessMessageReject (35=j) | 380 = 6 (Not Authorized), or 0 (Other) for an unsupported type, BusinessRejectRefID the QuoteRespID |
 | Any RFQ message naming a QuoteReqID or QuoteID the venue does not know for this session | BusinessMessageReject | 380 = 1 (Unknown ID) |
 | QuoteResponse Counter or Pass on an RFQ that has ended | QuoteStatusReport | 297 = 5 (Rejected), no QuoteID, Text "The RFQ has ended" |
+| QuoteResponse Counter where `market.rfq.allow-negotiation` is off (the default) | QuoteStatusReport | 297 = 5 (Rejected), no QuoteID, Text "Negotiation not enabled" (T-0304; RQ-18 makes it a BusinessMessageReject) |
 | A requester's QuoteCancel | BusinessMessageReject | 380 = 6 (Not Authorized), Text "A requester ends its RFQ with QuoteResponse QuoteRespType 6 (Pass)" |
 
 ##### Settings that change what is on the wire
 
-| Setting (venue, group or instrument) | Values | Default | Effect |
-|--------------------------------------|--------|---------|--------|
-| `quote-presentation` | `LIVE`, `SEALED` | `LIVE` | When the requester sees quotes (Presentation) |
-| `anonymization.strategy` | `FULL_DISCLOSURE`, `ANONYMOUS`, `POST_TRADE` | `ANONYMOUS` | Whether the Parties of the requester and the dealers are sent: always, never, or on the fills only [RQ-13] |
-| `dealer-feedback` | `NONE`, `TRADED_AWAY`, `COVER`, `BEST` | `TRADED_AWAY` | What losing dealers learn [RQ-14] |
-| `show-size-to-dealers` | boolean | `true` | Whether the invitation carries OrderQty [RQ-12] |
-| `dealers-per-request.min`, `dealers-per-request.max` | integers | 1, `market.rfq.max-dealers` (64) | Bounds on the dealers a request may reach, named or not (e.g. 3 for an SEF's Made-Available-to-Trade swaps) [RQ-11] |
+| Setting | Values | Default | Effect |
+|---------|--------|---------|--------|
+| `quote-presentation` (venue `market.rfq.quote-presentation`, group `market.instrument-groups.groups[*].rfq-quote-presentation`, instrument `market.instruments[*].rfq.quote-presentation`) | `LIVE`, `SEALED` | `LIVE` | When the requester sees quotes (Presentation) |
+| Dealer list (instrument `market.instruments[*].rfq.dealers`, group `market.instrument-groups.groups[*].rfq-dealers`; both changeable through the admin API) | SenderCompIDs | every dealer | Which dealers are invited (below) |
+| `market.rfq.anonymization.strategy` | `FULL_DISCLOSURE`, `ANONYMOUS`, `POST_TRADE` | `ANONYMOUS` | Whether the Parties of the requester and the dealers are sent: always, never, or on the fills only [RQ-13] |
+| `market.rfq.quantity-matching` | `EXACT`, `DEALER_QUANTITY`, `MINIMUM` | `EXACT` | Whether a quote of another size than the request's is taken, and what trades: the requested quantity, the quote's, or the smaller (TE-4). A fill's `OrderQty`, `LastQty` and `CumQty` are the traded quantity |
+| `market.rfq.allow-dealer-quote-update` | boolean | `true` | Whether a dealer may revise its quote |
+| `market.rfq.allow-negotiation` | boolean | `false` | Whether a requester may counter (8. Counter) |
+| `market.rfq.quote-type.require-dealer-specification` | boolean | `false` | Whether a Quote without QuoteType (537) is refused |
+| `market.rfq.done-away-notification` | boolean | `false` | What losing dealers learn until `dealer-feedback` is built: QuoteResponse 5 (Done Away), or QuoteStatusReport 6 |
+| `market.rfq.dealer-feedback` | `NONE`, `TRADED_AWAY`, `COVER`, `BEST` | `TRADED_AWAY` | What losing dealers learn [RQ-14]. Not built: start-up refuses it |
+| `market.rfq.show-size-to-dealers` | boolean | `true` | Whether the invitation carries OrderQty [RQ-12]. Not built: start-up refuses it, and the invitation always carries OrderQty |
+| `market.rfq.dealers-per-request.min`, `.max` | integers | 1, `market.rfq.max-dealers` (64) | Bounds on the dealers a request may reach, named or not (e.g. 3 for an SEF's Made-Available-to-Trade swaps) [RQ-11]. Not built: start-up refuses them |
 
-Each is under `market.rfq.` for the venue, `market.instrument-groups.groups[*].rfq.` for a group
-and `market.instruments[*].rfq.` for an instrument; the instrument's wins, then its group's. The
-other RFQ settings (windows, timers, quote type, quantity matching, negotiation) are in Feature 011
-"Configuration".
+The windows, timers, quote type default and selection strategy are in Feature 011
+"Configuration", which has every RFQ setting.
+
+**Who is invited (T-0304).** An RFQ is sent to the instrument's dealer list, else its group's,
+else every dealer: every session whose RFQ role is `DEALER` or `BOTH` (the default). Of these, only
+dealers logged on are invited, and never the requester. The lists are read when each RFQ opens, so
+one changed while the venue runs applies to the next RFQ. With no dealer to invite the request is
+refused (`QuoteRequestReject` 658 = 8).
 
 ##### Later phases
 

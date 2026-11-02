@@ -81,11 +81,40 @@ public class RfqTimerCommandPublisher {
     ///
     /// @param currentTimeMs current time in epoch milliseconds
     public void fireExpired(final long currentTimeMs) {
-        while (!timerQueue.isEmpty()
-                && timerQueue.peek().deadlineMs() <= currentTimeMs) {
+        fireExpired(currentTimeMs, Integer.MAX_VALUE, Integer.MAX_VALUE);
+    }
+
+    /// T-0304: fires the expired timers, at most `maxTimers` of them and at most `maxQuoteExpiries`
+    /// quote expiries (`market.rfq.timer-batch-size`, `market.rfq.expiry-batch-size`). The timers
+    /// beyond either limit stay at the head of the queue for the next tick, in deadline order.
+    ///
+    /// @param currentTimeMs current time in epoch milliseconds
+    /// @param maxTimers the most timers fired
+    /// @param maxQuoteExpiries the most quote expiries fired
+    /// @return the number of timers fired
+    public int fireExpired(final long currentTimeMs, final int maxTimers, final int maxQuoteExpiries) {
+        int fired = 0;
+        int quoteExpiries = 0;
+        while (fired < maxTimers) {
+            TimerEntry head = timerQueue.peek();
+            if (head == null || head.deadlineMs() > currentTimeMs) {
+                break;
+            }
+            boolean quoteExpiry = head.timerType() == 2 /* QUOTE_EXPIRED */;
+            if (quoteExpiry && quoteExpiries >= maxQuoteExpiries) {
+                break;
+            }
             TimerEntry entry = timerQueue.poll();
+            if (entry == null) {
+                break;
+            }
             submitTimerCommand(entry);
+            fired++;
+            if (quoteExpiry) {
+                quoteExpiries++;
+            }
         }
+        return fired;
     }
 
     private void submitTimerCommand(final TimerEntry entry) {

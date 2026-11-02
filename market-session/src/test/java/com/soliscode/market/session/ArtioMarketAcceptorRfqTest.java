@@ -80,7 +80,7 @@ class ArtioMarketAcceptorRfqTest {
                 mock(Transport.class),
                 null,
                 true,
-                Map.of(DEALER, DEALER_ID),
+                new java.util.concurrent.ConcurrentHashMap<>(Map.of(DEALER, DEALER_ID)),
                 MassCancelTotalAffectedSemantics.DISPATCHED, 5, null,
                 null,
                 new OeOutboundSender(new Fix44OeStandardPlugin()));
@@ -155,6 +155,7 @@ class ArtioMarketAcceptorRfqTest {
     void aDealersDisconnect_withdrawsItsQuotes_andShutsTheGate() {
         Session session = mockSession(102L);
         acceptor.onSessionStart(session);
+        acceptor.quoted(DEALER_ID);
         sent.clear();
 
         acceptor.onDisconnect(0, session, DisconnectReason.REMOTE_DISCONNECT);
@@ -186,11 +187,26 @@ class ArtioMarketAcceptorRfqTest {
         assertThat(gate.isPending(DEALER_ID)).isFalse();
     }
 
+    /// T-0304: a session that may quote but has not has nothing to withdraw, so its next logon is
+    /// not held at the gate (every session of the default RFQ role BOTH is a dealer).
+    @Test
+    void aDealerThatHasNotQuoted_isNotHeldAtTheGate() {
+        Session session = mockSession(107L);
+        acceptor.onSessionStart(session);
+        sent.clear();
+
+        acceptor.onDisconnect(0, session, DisconnectReason.REMOTE_DISCONNECT);
+
+        assertThat(sent).singleElement().satisfies(c -> assertThat(c.side()).as("withdraw").isZero());
+        assertThat(gate.isPending(DEALER_ID)).isFalse();
+    }
+
     @Test
     void aRemovedDealer_hasItsQuotesWithdrawn_whateverItsSetting() {
         register(false);
         Session session = mockSession(105L);
         acceptor.onSessionStart(session);
+        acceptor.quoted(DEALER_ID);
         sent.clear();
 
         assertThat(acceptor.disconnectSession(SENDER, DEALER, "removed")).isTrue();
@@ -203,6 +219,7 @@ class ArtioMarketAcceptorRfqTest {
     void aSessionDownTheQueueRefuses_leavesTheGateOpen() {
         Session session = mockSession(106L);
         acceptor.onSessionStart(session);
+        acceptor.quoted(DEALER_ID);
         refuse = true;
 
         acceptor.onDisconnect(0, session, DisconnectReason.REMOTE_DISCONNECT);

@@ -45,6 +45,12 @@ public class RfqProcessor {
     private boolean autoBest;
     /// T-0303: whether the selection timeout has been armed for this RFQ.
     private boolean selectionArmed;
+    /// T-0304 (Feature 011 Rule TE-4): how a quote's size is matched against the request: 0 EXACT
+    /// (the default), 1 DEALER_QUANTITY, 2 MINIMUM.
+    private int quantityPolicy;
+    /// T-0304: the requester's own dealer id, when its session may also quote; never invited to
+    /// its own RFQ. 0 when it has none.
+    private int requesterDealerId;
 
     private final QuoteCollector quoteCollector;
     private final QuoteTypeEnforcer quoteTypeEnforcer;
@@ -75,8 +81,18 @@ public class RfqProcessor {
     ///     arrive (`LIVE`)
     /// @param autoBestArg whether the venue executes against the best quote (AUTO_BEST)
     public void configure(final boolean sealedArg, final boolean autoBestArg) {
+        configure(sealedArg, autoBestArg, 0);
+    }
+
+    /// As [#configure(boolean, boolean)], with the quantity policy (T-0304, Feature 011 Rule TE-4).
+    ///
+    /// @param sealedArg see [#configure(boolean, boolean)]
+    /// @param autoBestArg see [#configure(boolean, boolean)]
+    /// @param quantityPolicyArg 0 EXACT, 1 DEALER_QUANTITY, 2 MINIMUM
+    public void configure(final boolean sealedArg, final boolean autoBestArg, final int quantityPolicyArg) {
         this.sealed = sealedArg;
         this.autoBest = autoBestArg;
+        this.quantityPolicy = quantityPolicyArg;
     }
 
     /// Opens a new RFQ session from a QuoteRequest command, inviting every eligible dealer.
@@ -108,10 +124,17 @@ public class RfqProcessor {
         this.instrumentId = command.instrumentId();
         this.side = command.side();
         this.requestedQuantity = command.quantity();
+        this.requesterDealerId = command.dealerId();
         int[] dealers = dealerRouter.resolveEligibleDealers(instrumentId);
         invitedCount = 0;
-        for (int dealerSessionId : dealers) {
-            if (dealerSessionId != requesterSessionId && invitedCount < invitedDealers.length
+        // T-0304: when more dealers are eligible than an RFQ may invite (market.rfq.max-dealers),
+        // each RFQ starts at a different one, so that all are asked in turn.
+        int start = dealers.length > invitedDealers.length ? (int) Math.floorMod(rfqId, (long) dealers.length) : 0;
+        for (int k = 0; k < dealers.length; k++) {
+            int dealerSessionId = dealers[(start + k) % dealers.length];
+            if (dealerSessionId != requesterSessionId
+                    && (requesterDealerId == 0 || dealerSessionId != requesterDealerId)
+                    && invitedCount < invitedDealers.length
                     && online.test(dealerSessionId)) {
                 dealerDone[invitedCount] = false;
                 dealerPassed[invitedCount] = false;
@@ -224,7 +247,8 @@ public class RfqProcessor {
         if (!validateQuantityPolicy(command, quantityMatchingPolicy)) {
             publisher.publishQuoteStatusUpdate(dealer, rfqId,
                 command.quoteId(), 5 /* Rejected */,
-                "Quoted quantity must match requested quantity");
+                quantityMatchingPolicy == 0 /* EXACT */
+                    ? "Quoted quantity must match requested quantity" : "Quoted quantity must be above 0");
             return false;
         }
         // T-0302: the side the requester can trade on must be quoted, at a price above 0.
@@ -633,7 +657,9 @@ public class RfqProcessor {
         }
         // QuoteSelector returns a ranked list; the first entry is the best.
         QuoteEntry best = null;
-        for (Quote candidate : selector.selectAndRank(quoteCollector, side)) {
+        // T-0304: under MINIMUM a quote's size counts as at most the requested quantity.
+        long sizeCap = quantityPolicy == 2 /* MINIMUM */ ? requestedQuantity : Long.MAX_VALUE;
+        for (Quote candidate : selector.selectAndRank(quoteCollector, side, sizeCap)) {
             if (candidate instanceof QuoteEntry entry && entry.isTradeable() && resolveExecPrice(entry) > 0) {
                 best = entry;
                 break;
@@ -727,6 +753,8 @@ public class RfqProcessor {
         this.invitedCount = 0;
         this.sealed = true;
         this.autoBest = false;
+        this.quantityPolicy = 0;
+        this.requesterDealerId = 0;
         this.selectionArmed = false;
         this.quoteCollector.reset();
     }
@@ -884,9 +912,14 @@ public class RfqProcessor {
         return (side == 0) ? quote.askPrice() : quote.bidPrice(); // BUY hits ask
     }
 
-    @SuppressWarnings("UnusedVariable") // quote reserved for dealer-quantity and minimum-quantity policies
+    /// T-0304 (Feature 011 Rule TE-4): EXACT trades the requested quantity (which the quote
+    /// matched); DEALER_QUANTITY the quote's; MINIMUM the smaller of the two.
     private long resolveExecQuantity(final QuoteEntry quote) {
-        return requestedQuantity;
+        return switch (quantityPolicy) {
+            case 1 /* DEALER_QUANTITY */ -> quote.quantity();
+            case 2 /* MINIMUM */ -> Math.min(quote.quantity(), requestedQuantity);
+            default -> requestedQuantity;
+        };
     }
 
     private int oppositeSide(final int sideArg) {
@@ -897,6 +930,6 @@ public class RfqProcessor {
         if (quantityMatchingPolicy == 0 /* EXACT */) {
             return command.quantity() == requestedQuantity;
         }
-        return true; // DEALER_QUANTITY and MINIMUM accept any quantity
+        return command.quantity() > 0; // DEALER_QUANTITY and MINIMUM accept any size above 0 (T-0304)
     }
 }

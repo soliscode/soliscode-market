@@ -87,8 +87,6 @@ scopes:
     applies: "Bound wherever market.artio is bound, but no component reads it."
   - prefix: market.artio.session.admin-port
     applies: "Bound wherever market.artio is bound, but no component reads it."
-  - prefix: market.artio.session.rfq-port
-    applies: "Bound wherever market.artio is bound, but no component reads it."
 
   # --- market.clock, codec, config ----------------------------------------------------------------------------
   - prefix: market.clock

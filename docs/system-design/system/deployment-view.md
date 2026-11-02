@@ -441,7 +441,7 @@ Governs the matching-layer and RFQ-layer primary/standby lease in Topology B/C. 
 | `market.lease.etcd.lease-key` | string | etcd key used for the lease, namespaced by shard, e.g. `market/matching/lease/shard-0` |
 | `market.lease.etcd.ttl-seconds` | integer | Lease TTL; how long the standby waits before taking over after a primary crash; default 10 |
 | `market.lease.etcd.heartbeat-interval-seconds` | integer | How often the primary renews the lease; must be ≤ `ttl-seconds / 2`; default 3 |
-| `market.rfq.lease.etcd.lease-key` | string | Separate etcd key for the RFQ-layer lease, e.g. `market/rfq/lease/shard-0`; independent of the matching-layer lease key |
+| `market.rfq.lease.etcd.lease-key` | string | **Not built: refused at start-up until RQ-10 (#310)** (T-0304). Separate etcd key for the RFQ-layer lease, e.g. `market/rfq/lease/shard-0`; independent of the matching-layer lease key |
 | `market.market-data.lease.etcd.lease-key` | string | Separate etcd key for the market data layer lease, e.g. `market/market-data/lease`; independent of matching and RFQ lease keys |
 
 ### 3.9 Metrics, Persistence
@@ -463,16 +463,16 @@ Governs the matching-layer and RFQ-layer primary/standby lease in Topology B/C. 
 
 ### 3.10 RFQ Engine
 
-All `market.rfq.*` keys are ignored when `market.rfq.enabled=false`.
+All `market.rfq.*` keys are ignored when RFQ is not enabled, except that start-up refuses the retired and unbuilt keys whether or not it is (T-0304). Feature 011 requirements, "Configuration", has every key as built.
 
 | Key | Type | Description |
 |-----|------|-------------|
-| `market.rfq.enabled` | boolean | Enable the RFQ engine and its FIX 4.4 acceptor; default `false` |
-| `market.rfq.fix-port` | integer | FIX 4.4 RFQ acceptor port (separate from the order entry port) |
+| `market.rfq.enabled` | boolean | Legacy alias of `RFQ` in `market.features.quote-management`, which enables the RFQ engine; default `false`. RFQ runs on the order-entry sessions (ADR 047) |
+| `market.rfq.fix-port` | — | **Retired by ADR 047**; refused at start-up (T-0304) |
 | `market.rfq.quote-window.default-type` | enum | Default window strategy: `TIMER`, `MIN_DEALER`, `REQUESTER_CLOSE`, `FIRST_RESPONSE` |
 | `market.rfq.quote-window.timer-seconds` | integer | Window duration for `TIMER` strategy (seconds) |
 | `market.rfq.quote-window.max-timer-seconds` | integer | Hard cap on requester-supplied `ExpireTime` (tag 126); requester values above this are silently capped |
-| `market.rfq.quote-window.min-dealer-count` | integer | Number of `ACTIVE_TRADEABLE` dealer quotes that trigger early window close for `MIN_DEALER` strategy |
+| `market.rfq.quote-window.min-dealers` | integer | Number of `ACTIVE_TRADEABLE` dealer quotes that trigger early window close for `MIN_DEALER` strategy; default 2 (`min-dealer-count` is refused at start-up) |
 | `market.rfq.quote-type.require-dealer-specification` | boolean | If `true`, a `Quote` (35=S) omitting `QuoteType` (tag 537) is rejected; default `false` |
 | `market.rfq.quote-type.default-value` | enum | Default `QuoteType` applied when absent and not required: `INDICATIVE` or `TRADEABLE`; default `TRADEABLE` |
 | `market.rfq.quote-selection.strategy` | enum | Quote ranking strategy: `BEST_PRICE`, `BEST_PRICE_AND_SIZE`, or `WEIGHTED`; selected at startup; requires restart to change |
@@ -480,11 +480,11 @@ All `market.rfq.*` keys are ignored when `market.rfq.enabled=false`.
 | `market.rfq.execution-mode` | enum | `EXPLICIT` (requester sends `HIT_LIFT`) or `AUTO_BEST` (auto-execute top quote at window close) |
 | `market.rfq.allow-dealer-quote-update` | boolean | Whether dealers may submit a second `Quote` replacing the first; default `true` |
 | `market.rfq.allow-negotiation` | boolean | Enable single-round counter-quote negotiation; default `false` |
-| `market.rfq.negotiation-timeout-seconds` | integer | Seconds the engine waits for a dealer counter-response; `0` = disabled (window timer is sole backstop); default `0` |
+| `market.rfq.negotiation-timeout-seconds` | integer | Seconds the engine waits for a dealer counter-response; `0` = disabled (window timer is sole backstop); default `0`. Only `0` is accepted until RQ-18 (#318) |
 | `market.rfq.selection-timeout-seconds` | integer | Seconds the requester may hold `QUOTES_PRESENTED` before forced expiry; `0` = disabled; default `0` |
 | `market.rfq.quantity-matching` | enum | Quote-vs-request quantity policy: `EXACT` (quoted qty must equal requested qty), `DEALER_QUANTITY` (execute at quoted qty), `MINIMUM` (execute at `min(quotedQty, requestedQty)`); default `EXACT` |
 | `market.rfq.done-away-notification` | boolean | Notify non-selected dealers via `QuoteResponse(DONE_AWAY)` on trade execution; default `false` |
-| `market.rfq.max-dealers` | integer | Maximum number of dealers that may be invited to a single RFQ; absent = unlimited; operators should set this to bound quote collection latency (recommended: 5–10) |
+| `market.rfq.max-dealers` | integer | Maximum number of dealers that may be invited to a single RFQ; default 64; when more are eligible, each RFQ starts at a different one (T-0304) |
 | `market.rfq.max-concurrent-rfqs` | integer | Pool size for `RfqProcessor` instances; bounds concurrent active RFQs; `QuoteRequest` rejected when pool is exhausted; default `1024` |
 
 > **Strategy selection is startup-only.** The quote window strategy (`market.rfq.quote-window.default-type`), quote selection strategy (`market.rfq.quote-selection.strategy`), and anonymization strategy (`market.rfq.anonymization.strategy`) are injected once at application startup by the `market-app` wiring class. Swapping a strategy requires only a config change and a process restart — no code changes are needed (SC-16). Live strategy swap without restart is not supported.

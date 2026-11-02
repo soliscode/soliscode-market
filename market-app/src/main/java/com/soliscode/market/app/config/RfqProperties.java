@@ -19,11 +19,25 @@ import com.soliscode.market.api.QuotePresentation;
 /// @param quoteType quote type settings
 /// @param quoteSelection quote selection strategy settings
 /// @param anonymization anonymization strategy settings
-/// @param executionMode execution mode
+/// @param executionMode execution mode: EXPLICIT (the default), the requester accepts a quote, or AUTO_BEST,
+///        the venue executes the best tradeable quote when quoting closes
 /// @param selectionTimeoutSeconds selection timeout
 /// @param doneAwayNotification whether to notify done-away dealers
 /// @param quotePresentation T-0303: when requesters are shown the quotes, `LIVE` (the default, as each
 ///        arrives) or `SEALED` (together when quoting closes); an instrument or its group may override it
+/// @param allowNegotiation T-0304 (Feature 011 Rule NEG-0): whether a requester may counter a quote
+///        (QuoteResponse QuoteRespType 2); false, the default, refuses a counter. Start-up fails if it is
+///        true with execution-mode AUTO_BEST
+/// @param negotiationTimeoutSeconds T-0304 (Feature 011 Rule NEG): seconds a counter may wait for the
+///        dealer's answer; 0, the default, sets no limit. Any other value fails start-up until the
+///        negotiation timer is built (T-0318)
+/// @param quantityMatching T-0304 (Feature 011 Rule TE-4): how a quote's size is matched against the
+///        request: EXACT (the default) refuses a quote of another size; DEALER_QUANTITY trades the
+///        quote's size; MINIMUM trades the smaller of the two
+/// @param timerBatchSize T-0304: the most RFQ timers (window, selection and quote expiries) the timer
+///        thread fires per tick; the rest fire on the next ticks. 0 or less means the default, 50
+/// @param expiryBatchSize T-0304: the most quote expiries (ValidUntilTime) the timer thread fires per
+///        tick; the rest fire on the next ticks. 0 or less means the default, 50
 @ConfigurationProperties(prefix = "market.rfq")
 public record RfqProperties(
         boolean enabled,
@@ -36,18 +50,55 @@ public record RfqProperties(
         @Nullable ExecutionMode executionMode,
         int selectionTimeoutSeconds,
         boolean doneAwayNotification,
-        @Nullable QuotePresentation quotePresentation
+        @Nullable QuotePresentation quotePresentation,
+        boolean allowNegotiation,
+        int negotiationTimeoutSeconds,
+        @Nullable QuantityMatching quantityMatching,
+        int timerBatchSize,
+        int expiryBatchSize
 ) {
     /// The default of `max-concurrent-rfqs`.
     public static final int DEFAULT_MAX_CONCURRENT_RFQS = 1024;
     /// The default of `max-dealers`.
     public static final int DEFAULT_MAX_DEALERS = 64;
+    /// The default of `timer-batch-size` and `expiry-batch-size` (T-0304).
+    public static final int DEFAULT_BATCH_SIZE = 50;
 
     /// Applies the defaults.
     @ConstructorBinding
     public RfqProperties {
         maxConcurrentRfqs = maxConcurrentRfqs > 0 ? maxConcurrentRfqs : DEFAULT_MAX_CONCURRENT_RFQS;
         maxDealers = maxDealers > 0 ? maxDealers : DEFAULT_MAX_DEALERS;
+        // T-0304: left out, the requester accepts (Feature 011's default).
+        executionMode = executionMode != null ? executionMode : ExecutionMode.EXPLICIT;
+        quantityMatching = quantityMatching != null ? quantityMatching : QuantityMatching.EXACT;
+        timerBatchSize = timerBatchSize > 0 ? timerBatchSize : DEFAULT_BATCH_SIZE;
+        expiryBatchSize = expiryBatchSize > 0 ? expiryBatchSize : DEFAULT_BATCH_SIZE;
+    }
+
+    /// The settings before T-0304: negotiation off, EXACT quantities, the default batch sizes.
+    ///
+    /// @param enabledArg                 whether RFQ is enabled
+    /// @param maxConcurrentRfqsArg       max concurrent RFQ sessions
+    /// @param maxDealersArg              max dealers per RFQ
+    /// @param quoteWindowArg             quote window settings
+    /// @param quoteTypeArg               quote type settings
+    /// @param quoteSelectionArg          quote selection strategy settings
+    /// @param anonymizationArg           anonymization strategy settings
+    /// @param executionModeArg           execution mode
+    /// @param selectionTimeoutSecondsArg selection timeout
+    /// @param doneAwayNotificationArg    whether to notify done-away dealers
+    /// @param quotePresentationArg       when requesters are shown the quotes
+    public RfqProperties(final boolean enabledArg, final int maxConcurrentRfqsArg, final int maxDealersArg,
+                         final @Nullable QuoteWindow quoteWindowArg, final @Nullable QuoteType quoteTypeArg,
+                         final @Nullable QuoteSelection quoteSelectionArg,
+                         final @Nullable Anonymization anonymizationArg,
+                         final @Nullable ExecutionMode executionModeArg, final int selectionTimeoutSecondsArg,
+                         final boolean doneAwayNotificationArg,
+                         final @Nullable QuotePresentation quotePresentationArg) {
+        this(enabledArg, maxConcurrentRfqsArg, maxDealersArg, quoteWindowArg, quoteTypeArg, quoteSelectionArg,
+                anonymizationArg, executionModeArg, selectionTimeoutSecondsArg, doneAwayNotificationArg,
+                quotePresentationArg, false, 0, null, 0, 0);
     }
 
     /// The settings before T-0303: quotes are presented LIVE.
@@ -69,7 +120,18 @@ public record RfqProperties(
                          final @Nullable ExecutionMode executionModeArg, final int selectionTimeoutSecondsArg,
                          final boolean doneAwayNotificationArg) {
         this(enabledArg, maxConcurrentRfqsArg, maxDealersArg, quoteWindowArg, quoteTypeArg, quoteSelectionArg,
-                anonymizationArg, executionModeArg, selectionTimeoutSecondsArg, doneAwayNotificationArg, null);
+                anonymizationArg, executionModeArg, selectionTimeoutSecondsArg, doneAwayNotificationArg,
+                (QuotePresentation) null);
+    }
+
+    /// T-0304 (Feature 011 Rule TE-4): how a quote's size is matched against the request.
+    public enum QuantityMatching {
+        /// The quote's size must equal the request's; the requested quantity trades.
+        EXACT,
+        /// Any size above 0; the quote's size trades.
+        DEALER_QUANTITY,
+        /// Any size above 0; the smaller of the quote's and the request's trades.
+        MINIMUM
     }
 
     /// RFQ execution mode.
@@ -83,28 +145,31 @@ public record RfqProperties(
     /// Quote collection window settings.
     ///
     /// @param defaultType default window type; TIMER when left out
-    /// @param timerSeconds timer duration in seconds; 0 or less means the default, 15
-    /// @param minDealers minimum dealers before close; 0 or less means 1
+    /// @param timerSeconds timer duration in seconds; 0 or less means the default, 30 (T-0304: was 15)
+    /// @param minDealers the MIN_DEALER window's threshold: quoting closes once this many dealers have
+    ///        a tradeable quote (Feature 011 Rule W-2); 0 or less means the default, 2 (T-0304: was 1)
     public record QuoteWindow(
             WindowType defaultType,
             int timerSeconds,
             int minDealers
     ) {
         /// The default of `timer-seconds`.
-        public static final int DEFAULT_TIMER_SECONDS = 15;
+        public static final int DEFAULT_TIMER_SECONDS = 30;
+        /// The default of `min-dealers` (T-0304).
+        public static final int DEFAULT_MIN_DEALERS = 2;
 
         /// Applies the defaults.
         public QuoteWindow {
             defaultType = defaultType != null ? defaultType : WindowType.TIMER;
             timerSeconds = timerSeconds > 0 ? timerSeconds : DEFAULT_TIMER_SECONDS;
-            minDealers = Math.max(1, minDealers);
+            minDealers = minDealers > 0 ? minDealers : DEFAULT_MIN_DEALERS;
         }
 
         /// The block's settings when it is left out.
         ///
         /// @return the defaults
         public static QuoteWindow defaults() {
-            return new QuoteWindow(WindowType.TIMER, DEFAULT_TIMER_SECONDS, 1);
+            return new QuoteWindow(WindowType.TIMER, DEFAULT_TIMER_SECONDS, DEFAULT_MIN_DEALERS);
         }
 
         /// Quote window close strategy.

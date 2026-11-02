@@ -158,7 +158,7 @@ All classes are new (new module). The complete class inventory is specified in `
 | `SelectionTimeoutMonitor` | Arms a per-RFQ selection timer on entering `QUOTES_PRESENTED` (when `selection-timeout-seconds > 0`). When re-entering `QUOTES_PRESENTED` from `NEGOTIATING`, resets the timer from scratch (Rule NEG item 4). Cancels when any `HIT_LIFT`, `PASS`, `QuoteCancel`, or `NEGOTIATION_TIMEOUT` transition closes the RFQ. |
 | `NegotiationTimeoutMonitor` | Arms a per-RFQ negotiation timer on entering `NEGOTIATING` (when `negotiation-timeout-seconds > 0`). On fire, the countered dealer's quote reverts from `COUNTERED` to `ACTIVE_TRADEABLE`. If `selection-timeout-seconds > 0` and both timers are live, whichever fires first cancels the other before producing its synthetic command (Rule NEG item 6). |
 | `AnonymizationFilter` | Wraps `AnonymizationStrategy`. Maintains `Long2IntHashMap` (Agrona, keyed on `quoteId`) for post-trade dealer identity reveal. `removeAll(QuoteCollector)` clears the map entries on terminal state. |
-| `DealerRouter` | Read-only after construction. Holds `Map<Integer, int[]>` (instrumentId → eligible dealer sessionId array). Falls back to `allDealers[]` when no per-instrument list is configured. Also validates W-4 single-dealer constraint: if `quote-window-type=FIRST_RESPONSE` and the resolved dealer list has more than one entry, produces `QUOTE_REQUEST_REJECT`. |
+| `DealerRouter` | Two forms (T-0304). Fixed: `Map<Integer, int[]>` (instrumentId → dealer ids) with a fallback list, for tests. Resolved: asks a `DealerRouter.Resolver` on every QuoteRequest; `market-app` wires `RfqDealerLists`, which reads the instrument's `RFQ_DEALERS` from `InstrumentEffectiveConfigResolver` (instrument, then the `rfq_dealer_allowlist` rows, then group), caches the ids per instrument until its effective config object changes, and answers `EVERY_DEALER` when none is named; `RfqEngine` reads that as every dealer logged on (its `SESSION_UP` set). CompIDs become dealer ids through `DealerListLoader.dealerIdFor`, shared with the acceptor, which gives every session whose RFQ role may quote a dealer id at logon. |
 | `RfqTradeReporter` | On `TRADE_EXECUTED`: claims a pre-allocated `FillEvent` from its pool, populates `source=RFQ`, `instrumentId`, `price`, `quantity`, and calls `fillEventQueue.offer(fillEvent)` (non-blocking; drop + increment `rfq.fill.dropped` on full). Also emits `LastTradePriceUpdate` (updates the RFQ venue slot in `LastTradePriceCache` for the session layer). Does not update the CLOB slot. |
 | `RfqTimerCommandPublisher` | Primary role only. Submits pre-allocated synthetic `RfqCommand` frames to the RFQ sequencer's inbound MPSC queue. Timer command objects are pre-allocated at startup (pool size bounded by `max-concurrent-rfqs`). |
 | `RfqTimerStateTracker` | Standby role only. On timer fire, records `(rfqId, timerType)` in a `LongHashMap<int>`. On lease acquisition, `RfqEngine` flushes all records as synthetic commands before resuming log tailing. Cleared after flush. |
@@ -372,38 +372,43 @@ rfq-consumer thread:
 
 ## Configuration
 
-All new configuration keys, their types, defaults, and validation rules:
+As built (T-0304). `RfqProperties` (`market-app`) binds the `market.rfq.*` keys, with
+`@Value` for the nested ones added later (`quote-window.max-timer-seconds`,
+`quote-type.require-dealer-specification`, `quote-selection.weighted.*`,
+`allow-dealer-quote-update`, `max-concurrent-rfqs-per-requester-instrument`). `RfqSettingsValidator`
+(`market-app`, run by `MarketConfigValidator`) holds Feature 011's start-up rules and the refused
+keys. The generated catalog `docs/tech-design/reference/settings.md` has every key and default.
 
 | Key | Type | Default | Validation |
 |-----|------|---------|-----------|
-| `market.rfq.enabled` | boolean | `true` | — |
-| `market.rfq.fix-port` | int | required | Must be non-zero; must differ from order-entry and market-data ports |
-| `market.rfq.quote-window.default-type` | enum | `TIMER` | One of `TIMER`, `MIN_DEALER`, `REQUESTER_CLOSE`, `FIRST_RESPONSE` |
-| `market.rfq.quote-window.timer-seconds` | int | 30 | Positive |
-| `market.rfq.quote-window.max-timer-seconds` | int | 120 | Positive; must be >= `timer-seconds` |
-| `market.rfq.quote-window.min-dealer-count` | int | 2 | Positive; WARN at startup if > eligible dealers for any instrument (Rule W-2) |
+| `market.rfq.enabled` | boolean | `false` | Legacy alias of `RFQ` in `market.features.quote-management` |
+| `market.rfq.fix-port`, `market.artio.session.rfq-port` | — | — | Retired (ADR 047); refused at start-up |
+| `market.rfq.quote-window.default-type` | enum | `TIMER` | One of `TIMER`, `MIN_DEALER`, `REQUESTER_CLOSE`, `FIRST_RESPONSE`; FATAL with `AUTO_BEST` if `REQUESTER_CLOSE` |
+| `market.rfq.quote-window.timer-seconds` | int | 30 | 0 or less means 30 |
+| `market.rfq.quote-window.max-timer-seconds` | long | 120 | 0 or less means 120 |
+| `market.rfq.quote-window.min-dealers` | int | 2 | 0 or less means 2; WARN per MIN_DEALER instrument above its eligible dealers, or 1 with several (Rule W-2). `min-dealer-count` is refused |
 | `market.rfq.quote-type.require-dealer-specification` | boolean | `false` | — |
-| `market.rfq.quote-type.default-value` | enum | `TRADEABLE` | One of `INDICATIVE`, `TRADEABLE`; FATAL if `INDICATIVE` and `execution-mode=AUTO_BEST` |
+| `market.rfq.quote-type.default-value` | enum | `TRADEABLE` | FATAL if `INDICATIVE` and `execution-mode=AUTO_BEST` |
 | `market.rfq.quote-selection.strategy` | enum | `BEST_PRICE` | One of `BEST_PRICE`, `BEST_PRICE_AND_SIZE`, `WEIGHTED` |
-| `market.rfq.quote-selection.weighted.price-weight` | double | — | Required when strategy=WEIGHTED; 0.0–1.0; sum with `size-weight` must be > 0 |
-| `market.rfq.quote-selection.weighted.size-weight` | double | — | Required when strategy=WEIGHTED |
-| `market.rfq.anonymization.strategy` | enum | `ANONYMOUS` | One of `FULL_DISCLOSURE`, `ANONYMOUS`, `POST_TRADE` |
-| `market.rfq.execution-mode` | enum | `EXPLICIT` | One of `EXPLICIT`, `AUTO_BEST`; FATAL if `AUTO_BEST` + `allow-negotiation=true`; FATAL if `AUTO_BEST` + any instrument resolves to `REQUESTER_CLOSE` (W-3) |
-| `market.rfq.max-concurrent-rfqs` | int | 1024 | Positive; governs `RfqProcessorPool` size |
-| `market.rfq.max-concurrent-rfqs-per-requester-instrument` | int | 1 | Non-negative; 0 = disabled |
-| `market.rfq.quantity-matching` | enum | `EXACT` | One of `EXACT`, `DEALER_QUANTITY`, `MINIMUM`; WARN if `AUTO_BEST` + `DEALER_QUANTITY` |
+| `market.rfq.quote-selection.weighted.price-weight`, `.size-weight` | double | — | Both required when strategy=WEIGHTED; each 0.0–1.0 |
+| `market.rfq.anonymization.strategy` | enum | `ANONYMOUS` | — |
+| `market.rfq.execution-mode` | enum | `EXPLICIT` | FATAL if `AUTO_BEST` + `allow-negotiation=true`, + `INDICATIVE` default, or + a `REQUESTER_CLOSE` window (venue or instrument) |
+| `market.rfq.max-concurrent-rfqs` | int | 1024 | Governs `RfqProcessorPool` size |
+| `market.rfq.max-concurrent-rfqs-per-requester-instrument` | int | 1 | 0 = no limit |
+| `market.rfq.max-dealers` | int | 64 | Governs `QuoteCollector` pre-allocated array size |
+| `market.rfq.quantity-matching` | enum | `EXACT` | WARN per RFQ instrument if `AUTO_BEST` + `DEALER_QUANTITY` |
 | `market.rfq.allow-dealer-quote-update` | boolean | `true` | — |
-| `market.rfq.allow-negotiation` | boolean | `false` | FATAL if `allow-negotiation=true` + `execution-mode=AUTO_BEST` |
-| `market.rfq.negotiation-timeout-seconds` | int | 0 | Non-negative; 0 = disabled |
-| `market.rfq.selection-timeout-seconds` | int | 0 | Non-negative; WARN if `selection-timeout-seconds < negotiation-timeout-seconds` |
-| `market.rfq.done-away-notification` | boolean | `false` | WARN at startup if false + multi-dealer instrument |
-| `market.rfq.recovery-timeout-seconds` | int | 0 | Non-negative; 0 = indefinite wait |
-| `market.rfq.max-dealers` | int | configurable | Governs `QuoteCollector` pre-allocated array size |
+| `market.rfq.allow-negotiation` | boolean | `false` | FATAL with `AUTO_BEST` |
+| `market.rfq.negotiation-timeout-seconds` | int | 0 | Any other value FATAL until RQ-18 (#318) |
+| `market.rfq.selection-timeout-seconds` | int | 0 | WARN if below `negotiation-timeout-seconds` |
+| `market.rfq.timer-batch-size`, `.expiry-batch-size` | int | 50 | Timers, and quote expiries, fired per `RfqTimerThread` tick; 0 or less means 50 |
+| `market.rfq.done-away-notification` | boolean | `false` | WARN per multi-dealer RFQ instrument if false (also with `FULL_DISCLOSURE` or `POST_TRADE`) |
+| `market.rfq.recovery-timeout-seconds`, `.dealer-feedback`, `.show-size-to-dealers`, `.dealers-per-request.*` | — | — | Not built; FATAL naming the task (RQ-10, RQ-14, RQ-12, RQ-11) |
+| `market.rfq.id-retention` | — | — | Retired; FATAL |
 | `market.sessions[].rfq-cancel-on-disconnect` | boolean | `true` | Per session |
-| `market.sessions[].participant-role` | enum | `ORDER_ENTRY` | One of `ORDER_ENTRY`, `DEALER`, `REQUESTER`, `BOTH` |
 | `market.instruments[].trading-mode` | enum | `ORDER` | One of `ORDER`, `RFQ`, `BOTH` |
-| `market.instruments[].rfq.quote-window-type` | enum | (global) | Per-instrument W-3 override checked against `AUTO_BEST` |
-| `market.instruments[].rfq.dealers` | list<String> | (all) | Optional per-instrument allowlist of `SenderCompID` values |
+| `market.instruments[].rfq.quote-window-type` | enum | (group, then venue) | Seeded into the instrument's overrides; checked against `AUTO_BEST` |
+| `market.instruments[].rfq.dealers` | list<String> | (group's, else every dealer) | Seeded into the instrument's overrides (`InstrumentConfigOverrides.rfqDealers`) |
 
 ### Flyway Migrations
 

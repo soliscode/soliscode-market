@@ -420,9 +420,10 @@ public final class InstrumentEffectiveConfigResolver implements EffectiveConfigL
                 group != null ? group.rfqQuoteWindow() : null,
                 venueDefaults.rfqQuoteWindow(),
                 GroupableField.RFQ_QUOTE_WINDOW, tier);
+        // T-0304: an empty dealer list counts as none, so it does not hide the next tier's.
         Set<String> dealers = pickNonNull(
-                overrides != null ? overrides.rfqDealers() : null,
-                group != null ? group.rfqDealers() : null,
+                overrides != null ? nonEmpty(overrides.rfqDealers()) : null,
+                group != null ? nonEmpty(group.rfqDealers()) : null,
                 venueDefaults.rfqDealers(),
                 GroupableField.RFQ_DEALERS, tier);
         String band = pickString(
@@ -476,6 +477,10 @@ public final class InstrumentEffectiveConfigResolver implements EffectiveConfigL
                 schedule, window, dealers, band, risk, eligibility,
                 windowType, minDealers, priceBasis, multiplier, presentation,
                 Map.copyOf(tier));
+    }
+
+    private static @Nullable Set<String> nonEmpty(final @Nullable Set<String> dealers) {
+        return dealers == null || dealers.isEmpty() ? null : dealers;
     }
 
     private static <T> @Nullable T pickString(final @Nullable T inst, final @Nullable T grp,

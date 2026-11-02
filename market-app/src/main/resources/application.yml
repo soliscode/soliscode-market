@@ -181,10 +181,10 @@ market:
     session:
       enabled: true
       order-entry-port: 9876
-      # Admin/DC/RFQ ports reserved for slice 4c / T-0131 — not yet bound.
+      # Admin/DC ports reserved for slice 4c / T-0131 — not yet bound. RFQ runs on the
+      # order-entry port (ADR 047; rfq-port retired by T-0304).
       admin-port: 9878
       drop-copy-port: 9879
-      rfq-port: 9880
       # 0 = busy-spin; positive value trades latency for CPU.
       library-poll-idle-ms: 0
 

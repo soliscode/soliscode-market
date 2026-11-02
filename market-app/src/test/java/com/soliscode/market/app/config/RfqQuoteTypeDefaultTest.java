@@ -36,13 +36,22 @@ class RfqQuoteTypeDefaultTest {
 
     @Test
     void aQuoteThatStatesItsType_keepsIt() {
-        QuoteTypeEnforcer enforcer = new RfqConfiguration().quoteTypeEnforcer(rfq(null));
+        QuoteTypeEnforcer enforcer = new RfqConfiguration().quoteTypeEnforcer(rfq(null), false);
         assertThat(enforcer.enforceQuoteType(quote(0))).isZero();
         assertThat(enforcer.enforceQuoteType(quote(1))).isEqualTo(1);
     }
 
+    /// T-0304: `market.rfq.quote-type.require-dealer-specification=true` refuses a Quote without
+    /// QuoteType (the enforcer answers -1, "QuoteType required"); one that states it is kept.
+    @Test
+    void requiringTheType_refusesAQuoteWithout() {
+        QuoteTypeEnforcer enforcer = new RfqConfiguration().quoteTypeEnforcer(rfq(null), true);
+        assertThat(enforcer.enforceQuoteType(quote(ABSENT))).isNegative();
+        assertThat(enforcer.enforceQuoteType(quote(1))).isEqualTo(1);
+    }
+
     private static int defaultFor(final RfqProperties.QuoteType quoteType) {
-        return new RfqConfiguration().quoteTypeEnforcer(rfq(quoteType)).enforceQuoteType(quote(ABSENT));
+        return new RfqConfiguration().quoteTypeEnforcer(rfq(quoteType), false).enforceQuoteType(quote(ABSENT));
     }
 
     private static RfqProperties rfq(final RfqProperties.QuoteType quoteType) {

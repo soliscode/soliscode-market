@@ -25,6 +25,10 @@ public final class RfqTimerThread implements Runnable {
 
     private final RfqTimerCommandPublisher publisher;
     private final long pollIntervalNanos;
+    /// T-0304: the most timers fired per tick (`market.rfq.timer-batch-size`).
+    private final int timerBatchSize;
+    /// T-0304: the most quote expiries fired per tick (`market.rfq.expiry-batch-size`).
+    private final int expiryBatchSize;
     private volatile boolean running = true;
     private @Nullable Thread thread;
 
@@ -46,9 +50,24 @@ public final class RfqTimerThread implements Runnable {
     /// @param clockArg the venue clock
     public RfqTimerThread(final RfqTimerCommandPublisher publisherArg, final long pollIntervalMs,
             final VenueClock clockArg) {
+        this(publisherArg, pollIntervalMs, clockArg, Integer.MAX_VALUE, Integer.MAX_VALUE);
+    }
+
+    /// As the constructor with a clock, firing at most `timerBatchSizeArg` timers and at most
+    /// `expiryBatchSizeArg` quote expiries per tick (T-0304); the rest fire on the next ticks.
+    ///
+    /// @param publisherArg see the constructor without a clock
+    /// @param pollIntervalMs see the constructor without a clock
+    /// @param clockArg the venue clock
+    /// @param timerBatchSizeArg the most timers fired per tick; at least 1
+    /// @param expiryBatchSizeArg the most quote expiries fired per tick; at least 1
+    public RfqTimerThread(final RfqTimerCommandPublisher publisherArg, final long pollIntervalMs,
+            final VenueClock clockArg, final int timerBatchSizeArg, final int expiryBatchSizeArg) {
         this.publisher = publisherArg;
         this.pollIntervalNanos = pollIntervalMs * 1_000_000L;
         this.clock = clockArg;
+        this.timerBatchSize = Math.max(1, timerBatchSizeArg);
+        this.expiryBatchSize = Math.max(1, expiryBatchSizeArg);
     }
 
     /// Starts the daemon timer thread.
@@ -78,7 +97,7 @@ public final class RfqTimerThread implements Runnable {
     public void run() {
         while (running) {
             try {
-                publisher.fireExpired(clock.millis());
+                publisher.fireExpired(clock.millis(), timerBatchSize, expiryBatchSize);
             } catch (Exception e) {
                 log.warn("Error in RFQ timer tick", e);
             }

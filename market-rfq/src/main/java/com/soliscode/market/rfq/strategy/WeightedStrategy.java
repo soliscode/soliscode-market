@@ -27,6 +27,12 @@ public class WeightedStrategy implements QuoteSelectionStrategy {
 
     @Override
     public List<Quote> rank(final List<Quote> quotes, final Side side) {
+        return rank(quotes, side, Long.MAX_VALUE);
+    }
+
+    /// T-0304: each quote's size counts as at most `sizeCap`, the quantity it would execute.
+    @Override
+    public List<Quote> rank(final List<Quote> quotes, final Side side, final long sizeCap) {
         if (quotes.isEmpty()) {
             return quotes;
         }
@@ -45,11 +51,12 @@ public class WeightedStrategy implements QuoteSelectionStrategy {
             if (price > maxPrice) {
                 maxPrice = price;
             }
-            if (q.quantity() < minQty) {
-                minQty = q.quantity();
+            long qty = Math.min(q.quantity(), sizeCap);
+            if (qty < minQty) {
+                minQty = qty;
             }
-            if (q.quantity() > maxQty) {
-                maxQty = q.quantity();
+            if (qty > maxQty) {
+                maxQty = qty;
             }
         }
 
@@ -61,8 +68,8 @@ public class WeightedStrategy implements QuoteSelectionStrategy {
         final long qtyRange = maxQ - minQ;
 
         quotes.sort((a, b) -> {
-            double scoreA = computeScore(a, side, minP, priceRange, minQ, qtyRange);
-            double scoreB = computeScore(b, side, minP, priceRange, minQ, qtyRange);
+            double scoreA = computeScore(a, side, minP, priceRange, minQ, qtyRange, sizeCap);
+            double scoreB = computeScore(b, side, minP, priceRange, minQ, qtyRange, sizeCap);
             return Double.compare(scoreB, scoreA); // descending (higher score wins)
         });
 
@@ -71,7 +78,7 @@ public class WeightedStrategy implements QuoteSelectionStrategy {
 
     private double computeScore(final Quote q, final Side side,
                                 final long minP, final long priceRange,
-                                final long minQ, final long qtyRange) {
+                                final long minQ, final long qtyRange, final long sizeCap) {
         long price = (side == Side.BUY) ? q.askPrice() : q.bidPrice();
         // For BUY: lower price is better -> invert normalization
         double normalizedPrice = (priceRange == 0) ? 1.0 :
@@ -79,7 +86,7 @@ public class WeightedStrategy implements QuoteSelectionStrategy {
                 ? 1.0 - (double)(price - minP) / priceRange
                 : (double)(price - minP) / priceRange;
         double normalizedQty = (qtyRange == 0) ? 1.0 :
-            (double)(q.quantity() - minQ) / qtyRange;
+            (double)(Math.min(q.quantity(), sizeCap) - minQ) / qtyRange;
         return priceWeight * normalizedPrice + sizeWeight * normalizedQty;
     }
 }

@@ -2,6 +2,7 @@ package com.soliscode.market.app.instrument;
 
 import java.time.Duration;
 import java.util.Locale;
+import java.util.Set;
 import java.util.function.Consumer;
 
 import jakarta.annotation.PostConstruct;
@@ -21,6 +22,7 @@ import com.soliscode.market.api.InstrumentService;
 import com.soliscode.market.api.PriceScale;
 import com.soliscode.market.api.Principal;
 import com.soliscode.market.api.QuotePresentation;
+import com.soliscode.market.api.RfqWindowType;
 import com.soliscode.market.api.TradingMode;
 import com.soliscode.market.app.config.InstrumentsProperties;
 import com.soliscode.market.refdata.InMemoryInstrumentService;
@@ -180,11 +182,17 @@ public class InstrumentConfiguration {
                 // T-0289: the price basis and contract multiplier are instrument-tier overrides too;
                 // T-0303: so is the RFQ quote presentation.
                 QuotePresentation presentation = cfg.rfq() != null ? cfg.rfq().quotePresentation() : null;
+                // T-0304: the instrument's RFQ dealer list and window type are instrument-tier
+                // overrides too, so they can be changed at runtime (PATCH /admin/instruments/{id}).
+                Set<String> rfqDealers = cfg.rfq() != null && cfg.rfq().dealers() != null
+                        && !cfg.rfq().dealers().isEmpty()
+                        ? Set.copyOf(cfg.rfq().dealers()) : null;
+                RfqWindowType rfqWindowType = cfg.rfq() != null ? cfg.rfq().quoteWindowType() : null;
                 InstrumentConfigOverrides overrides =
                         rfqWindow != null || cfg.priceBasis() != null || cfg.contractMultiplier() != null
-                                || presentation != null
-                        ? new InstrumentConfigOverrides(null, rfqWindow, null, null, null, null, null, null,
-                                cfg.priceBasis(), cfg.contractMultiplier(), presentation)
+                                || presentation != null || rfqDealers != null || rfqWindowType != null
+                        ? new InstrumentConfigOverrides(null, rfqWindow, rfqDealers, null, null, null,
+                                rfqWindowType, null, cfg.priceBasis(), cfg.contractMultiplier(), presentation)
                         : InstrumentConfigOverrides.NONE;
 
                 Instrument instrument = new Instrument(

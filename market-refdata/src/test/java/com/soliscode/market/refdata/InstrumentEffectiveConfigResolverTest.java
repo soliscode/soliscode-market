@@ -214,6 +214,24 @@ class InstrumentEffectiveConfigResolverTest {
                 .isEqualTo(ResolutionTier.INSTRUMENT);
     }
 
+    /// T-0304: an empty RFQ dealer list counts as none, so it does not hide the group's list.
+    @Test
+    void anEmptyInstrumentDealerList_fallsThroughToTheGroups() {
+        groupService.createGroup(new NewGroupRequest(
+                "US_LC", "US LC", null, null, Set.of("D1", "D2"), null, null, null),
+                OPERATOR, "create");
+        overridesA.set(new InstrumentEffectiveConfigResolver.InstrumentOverrides(
+                "US_LC", null, null, Set.of(), null, null, null));
+        InstrumentEffectiveConfig ec = resolver.effective(1);
+        assertThat(ec.rfqDealers()).containsExactlyInAnyOrder("D1", "D2");
+        assertThat(ec.sourceTier().get(GroupableField.RFQ_DEALERS)).isEqualTo(ResolutionTier.GROUP);
+
+        overridesA.set(new InstrumentEffectiveConfigResolver.InstrumentOverrides(
+                "US_LC", null, null, Set.of("D3"), null, null, null));
+        resolver.rebuildForInstrument(1, ChangeSource.REST);
+        assertThat(resolver.effective(1).rfqDealers()).containsExactly("D3");
+    }
+
     @Test
     void effectiveValue_typedAccessor_returnsField() {
         overridesA.set(new InstrumentEffectiveConfigResolver.InstrumentOverrides(

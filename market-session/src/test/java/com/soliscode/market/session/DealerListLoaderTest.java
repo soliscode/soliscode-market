@@ -115,4 +115,18 @@ class DealerListLoaderTest {
         assertThat(map.get(1)).hasSize(2);
         assertThat(ids.get("DEALER1")).isNotEqualTo(ids.get("DEALER2"));
     }
+
+    /// T-0304: a dealer's id is stable and unique, whoever assigns it first: the loader at start-up,
+    /// the acceptor at the dealer's logon, or a dealer list resolved when an RFQ opens.
+    @Test
+    void dealerIdFor_isStableAndUnique_whoeverAssignsIt() {
+        Map<String, Integer> ids = new ConcurrentHashMap<>();
+        int first = DealerListLoader.dealerIdFor(ids, "DEALER1");
+        int second = DealerListLoader.dealerIdFor(ids, "DEALER2");
+
+        assertThat(first).isNotEqualTo(second);
+        assertThat(DealerListLoader.dealerIdFor(ids, "DEALER1")).isEqualTo(first);
+        assertThat(first).isGreaterThanOrEqualTo(0x10000000);
+        assertThat(ids).containsOnlyKeys("DEALER1", "DEALER2");
+    }
 }

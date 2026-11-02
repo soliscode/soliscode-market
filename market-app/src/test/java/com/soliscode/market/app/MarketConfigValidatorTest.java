@@ -235,6 +235,44 @@ class MarketConfigValidatorTest {
         assertValidates(cut);
     }
 
+    /// T-0304: Spring wires the RFQ settings' checks into start-up: a context holding the
+    /// validator, with a retired RFQ key set, does not start.
+    @Test
+    void theRfqChecks_areWiredIntoStartUp() {
+        Cfg cfg = new Cfg();
+        try (var ctx = new org.springframework.context.annotation.AnnotationConfigApplicationContext()) {
+            ctx.getEnvironment().getPropertySources().addFirst(new org.springframework.core.env.MapPropertySource(
+                    "test", java.util.Map.of("market.rfq.fix-port", "9879")));
+            ctx.registerBean(TopologyProperties.class, () -> new TopologyProperties(cfg.topology));
+            ctx.registerBean(TransportProperties.class, () -> cfg.transport);
+            ctx.registerBean(CodecProperties.class, () -> cfg.codec);
+            ctx.registerBean(MatchingProperties.class, () -> cfg.matching);
+            ctx.registerBean(MarketDataProperties.class, () -> cfg.marketData);
+            ctx.registerBean(PreTradeProperties.class, () -> cfg.preTrade);
+            ctx.registerBean(SessionStoreProperties.class, () -> cfg.sessionStore);
+            ctx.registerBean(SessionsProperties.class, () -> cfg.sessions);
+            ctx.registerBean(PersistenceProperties.class, () -> cfg.persistence);
+            ctx.registerBean(ConfigSourceProperties.class, () -> cfg.configSource);
+            ctx.registerBean(LeaseProperties.class, () -> cfg.lease);
+            ctx.registerBean(InstrumentsProperties.class, () -> cfg.instruments);
+            ctx.registerBean(TradingScheduleProperties.class, () -> cfg.tradingSchedule);
+            ctx.registerBean(AdminProperties.class, () -> cfg.admin);
+            ctx.registerBean(DropCopyProperties.class, () -> cfg.dropCopy);
+            ctx.registerBean(QuiescenceProperties.class, () -> cfg.quiescence);
+            ctx.registerBean(InstrumentGroupsProperties.class, () -> cfg.instrumentGroups);
+            ctx.registerBean(RfqProperties.class, () -> cfg.rfq);
+            ctx.registerBean(com.soliscode.market.api.SystemConfigService.class,
+                    () -> new com.soliscode.market.refdata.InMemorySystemConfigService());
+            ctx.registerBean(MarketFeatureSet.class, MarketFeatureSet::empty);
+            ctx.registerBean(FeatureSetValidator.class, () -> new FeatureSetValidator());
+            ctx.registerBean(MarketConfigValidator.class);
+
+            assertThatThrownBy(ctx::refresh)
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("market.rfq.fix-port was retired by ADR 047");
+        }
+    }
+
     @Test
     void should_pass_when_topologyA_withInProcessTransport() {
         assertValidates(new Cfg());

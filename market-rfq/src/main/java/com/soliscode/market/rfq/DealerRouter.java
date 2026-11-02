@@ -2,21 +2,44 @@ package com.soliscode.market.rfq;
 
 import java.util.Map;
 
+import org.jspecify.annotations.Nullable;
+
 /// Resolves eligible dealers for an incoming QuoteRequest.
 ///
-/// Uses per-instrument dealer allowlists (from config) when present.
-/// Falls back to all participants with DEALER or BOTH role.
+/// Two forms:
 ///
-/// Thread safety: read-only after construction. Dealer lists are loaded
-/// from config at startup and not modified at runtime.
+/// - **Fixed** ([#DealerRouter(Map, int[])]): per-instrument dealer lists built once, with a
+///   fallback list for an instrument that has none. Used by tests and by a venue without the
+///   effective-config resolver.
+/// - **Resolved** ([#DealerRouter(Resolver)], T-0304): asked on every QuoteRequest, so a dealer
+///   list changed at runtime (an instrument's, or its group's: Features 033 and 039) takes effect
+///   for the next RFQ. The resolver may answer "every dealer" ([#EVERY_DEALER]), which the engine
+///   reads as every dealer logged on.
+///
+/// Thread safety: called on the RFQ engine thread only. A resolver must be safe to call from it.
 public class DealerRouter {
+
+    /// T-0304: the answer meaning "every dealer": the instrument, its group and the venue name no
+    /// list. The engine invites every dealer logged on.
+    public static final int[] EVERY_DEALER = new int[0];
 
     private static final int[] EMPTY = new int[0];
 
-    // instrumentId -> array of eligible dealer sessionIds
-    private final Map<Integer, int[]> instrumentDealerMap;
-    // fallback when no per-instrument list
+    /// T-0304: resolves an instrument's dealers when an RFQ opens.
+    @FunctionalInterface
+    public interface Resolver {
+        /// The dealer ids eligible for the instrument, or [#EVERY_DEALER].
+        ///
+        /// @param instrumentId the instrument identifier
+        /// @return the eligible dealer ids, or [#EVERY_DEALER]
+        int[] dealersFor(int instrumentId);
+    }
+
+    // instrumentId -> array of eligible dealer sessionIds (fixed form)
+    private final @Nullable Map<Integer, int[]> instrumentDealerMap;
+    // fallback when no per-instrument list (fixed form)
     private final int[] allDealers;
+    private final @Nullable Resolver resolver;
 
     /// Creates a router with per-instrument and fallback dealer lists.
     ///
@@ -25,14 +48,28 @@ public class DealerRouter {
     public DealerRouter(final Map<Integer, int[]> instrumentDealerMapArg, final int[] allDealersArg) {
         this.instrumentDealerMap = instrumentDealerMapArg;
         this.allDealers = (allDealersArg != null) ? allDealersArg : EMPTY;
+        this.resolver = null;
     }
 
-    /// Returns the array of eligible dealer session IDs for the given instrument.
+    /// T-0304: creates a router that asks `resolverArg` on every QuoteRequest.
+    ///
+    /// @param resolverArg resolves an instrument's dealers
+    public DealerRouter(final Resolver resolverArg) {
+        this.instrumentDealerMap = null;
+        this.allDealers = EMPTY;
+        this.resolver = resolverArg;
+    }
+
+    /// Returns the array of eligible dealer session IDs for the given instrument, or
+    /// [#EVERY_DEALER] when a resolver names no list.
     ///
     /// @param instrumentId the instrument identifier
     /// @return eligible dealer session IDs
     public int[] resolveEligibleDealers(final int instrumentId) {
-        int[] perInstrument = instrumentDealerMap.get(instrumentId);
+        if (resolver != null) {
+            return resolver.dealersFor(instrumentId);
+        }
+        int[] perInstrument = instrumentDealerMap != null ? instrumentDealerMap.get(instrumentId) : null;
         return (perInstrument != null) ? perInstrument : allDealers;
     }
 }

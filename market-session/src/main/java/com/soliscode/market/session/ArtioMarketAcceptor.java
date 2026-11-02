@@ -185,6 +185,9 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
     /// T-0303: dealer sessions registered while their participant was away (acquired offline); the
     /// participant's logon on them invites it to RFQs.
     private final Set<String> registeredAway = ConcurrentHashMap.newKeySet();
+    /// T-0304: the dealers that have quoted since their quotes were last withdrawn; only their
+    /// logon waits for a withdrawal (Rule DC-3).
+    private final Set<Integer> quotingDealers = ConcurrentHashMap.newKeySet();
     @SuppressWarnings("UnusedVariable")
     private final FeatureSetHolder featureSet;
     @SuppressWarnings("UnusedVariable")
@@ -778,8 +781,10 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
                     rateLimitContextFactory.create(intSessionId, info.firmId()));
         }
 
-        // Dealer routing (RFQ) — same shape as the QFJ side.
-        Integer dealerId = dealerCompIdToId.get(targetCompId);
+        // Dealer routing (RFQ). T-0304: every session that may quote has a dealer id, so that a dealer
+        // list changed at runtime can invite it; a requester-only session is never invited.
+        Integer dealerId = info.rfqRole().mayQuote()
+                ? Integer.valueOf(DealerListLoader.dealerIdFor(dealerCompIdToId, targetCompId)) : null;
         if (dealerId != null) {
             sessionByIntId.put(dealerId, session);
             // T-0303: a dealer logged on is invited to the RFQs opened from now on; not a session a
@@ -915,9 +920,11 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
             SessionRegistry.SessionInfo rfqInfo = sessionRegistry.get(ck.localCompId(), ck.remoteCompId());
             boolean removed = removedSessions.remove(compositeKey);
             registeredAway.remove(compositeKey);
-            boolean withdraw = rfqDealer != 0
+            // T-0304: only a dealer that has quoted has quotes to withdraw.
+            boolean withdraw = rfqDealer != 0 && quotingDealers.contains(rfqDealer)
                     && (removed || (!displaced && (rfqInfo == null || rfqInfo.rfqCancelOnDisconnect())));
             if (withdraw) {
+                quotingDealers.remove(rfqDealer);
                 rfqLogonGate.withdrawing(rfqDealer);
             }
             if (!sendRfqSessionCommand(7 /* SESSION_DOWN */, intSessionId, rfqDealer, withdraw ? 1 : 0)
@@ -1095,11 +1102,19 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
             } else if (messageType == MSG_TYPE_QUOTE_REQUEST) {
                 RfqCommand cmd = artioFixTranslator.translateQuoteRequest(
                         buffer, offset, length, intSessionId, firmId, participantCompId, rejectCallback);
+                // T-0304: the requester's own dealer id, so that it is never invited to its RFQ.
+                Integer requesterDealerId = dealerCompIdToId.get(participantCompId);
+                if (cmd instanceof MutableRfqCommand request && requesterDealerId != null) {
+                    request.dealerId(requesterDealerId);
+                }
                 dispatchRfq(cmd, session, "R");
             } else if (messageType == MSG_TYPE_QUOTE) {
+                int quotingDealer = rfqDealerId(participantCompId, intSessionId);
                 RfqCommand cmd = artioFixTranslator.translateQuote(
-                        buffer, offset, length, intSessionId, rfqDealerId(participantCompId, intSessionId),
-                        rejectCallback);
+                        buffer, offset, length, intSessionId, quotingDealer, rejectCallback);
+                if (cmd != null) {
+                    quoted(quotingDealer);
+                }
                 dispatchRfq(cmd, session, "S");
             } else if (messageType == MSG_TYPE_QUOTE_CANCEL) {
                 RfqCommand cmd = artioFixTranslator.translateQuoteCancel(
@@ -1688,17 +1703,24 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         }
     }
 
-    /// T-0288: sends `QuoteStatusReport (35=AI)` with `QuoteStatus=5 (Rejected)` for a refused
-    /// `Quote (35=S)`, echoing its QuoteReqID and QuoteID, with the reason in `Text (58)`. FIX 4.4's
-    /// QuoteStatusReport has no `QuoteRejectReason (300)`. Off the hot path: a fresh encoder per
-    /// reject.
-    /// T-0301: the id the RFQ engine knows a dealer by: its dealer id (from the instruments'
-    /// dealer lists), under which it is invited and its reports are routed, else its session id.
+    /// T-0304: the dealer has quoted.
+    /// @param dealerId the dealer's id
+    void quoted(final int dealerId) {
+        quotingDealers.add(dealerId);
+    }
+
+    /// T-0301: the id the RFQ engine knows a dealer by: its dealer id, under which it is invited and
+    /// its reports are routed, else its session id. T-0304: every session whose RFQ role may quote
+    /// has a dealer id, assigned at its first logon if no dealer list named it at start-up.
     private int rfqDealerId(final String participantCompId, final int intSessionId) {
         Integer dealerId = dealerCompIdToId.get(participantCompId);
         return dealerId != null ? dealerId : intSessionId;
     }
 
+    /// T-0288: sends `QuoteStatusReport (35=AI)` with `QuoteStatus=5 (Rejected)` for a refused
+    /// `Quote (35=S)`, echoing its QuoteReqID and QuoteID, with the reason in `Text (58)`. FIX 4.4's
+    /// QuoteStatusReport has no `QuoteRejectReason (300)`. Off the hot path: a fresh encoder per
+    /// reject.
     private void sendQuoteReject(final Session session, final String quoteReqId, final @Nullable String quoteId,
                                  final int quoteStatus, final String reason) {
         try {

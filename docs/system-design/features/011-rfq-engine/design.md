@@ -66,11 +66,11 @@ RFQ runs on **standard FIX 4.4** on the order-entry sessions, governed by each s
 - **`RfqRegistry`** -- `LongHashMap<RfqProcessor>` mapping `rfqId -> RfqProcessor`; entries removed on terminal state; constructed with an initial capacity equal to `market.rfq.max-concurrent-rfqs` to prevent rehash allocations in Topology B/C (a rehash would violate NFR N-10 allocation-free critical path)
 - **`QuoteWindowManager`** -- holds the active `QuoteWindowStrategy`; fires window-close signals; timer-based strategies use `PriorityQueue<(expiryTime, rfqId)>` on a dedicated timer thread
 - **`QuoteCollector`** -- maintains per-RFQ quote set including per-dealer state (ACTIVE_INDICATIVE, ACTIVE_TRADEABLE, PASSED, WITHDRAWN, QUOTE_EXPIRED); handles add, replace, withdraw, and pass; enforces Q-S-1..Q-S-6. For a directional (one-sided) RFQ, two-sided dealer quotes are accepted; only the price field matching the RFQ side is used; the opposite-side price is ignored at the engine level. This follows Tradeweb/MarketAxess convention (Rule Q-S-5).
-- **`PerQuoteExpiryMonitor`** -- `PriorityQueue<(validUntilTime, quoteId, rfqId)>` on the same timer thread as `QuoteWindowManager`; fires `QUOTE_EXPIRED_EARLY` events for quotes whose `ValidUntilTime` expires before the window closes. On each timer tick, the monitor drains the queue up to `market.rfq.expiry-batch-size` (default 50) expirations before returning. Entries not drained in the current tick remain at the head of the `PriorityQueue` and are processed on the next tick (typically 1–4 ms later on Linux). This bounds the number of synthetic `QUOTE_EXPIRED` commands published to the RFQ `MpscArrayQueue` per timer iteration, preventing a simultaneous mass-expiry event (e.g. end of a short window with many dealers) from flooding the queue. Consistent with the approach used by Tradeweb and MarketAxess for dealer-quote expiry processing.
+- **`PerQuoteExpiryMonitor`** -- `PriorityQueue<(validUntilTime, quoteId, rfqId)>` on the same timer thread as `QuoteWindowManager`; fires `QUOTE_EXPIRED_EARLY` events for quotes whose `ValidUntilTime` expires before the window closes. On each timer tick, the timer thread fires up to `market.rfq.expiry-batch-size` (default 50) quote expirations, and up to `market.rfq.timer-batch-size` (default 50) timers of every kind, before returning (T-0304). Entries not fired in the current tick remain at the head of the `PriorityQueue` and are processed on the next tick (50 ms later). This bounds the number of synthetic `QUOTE_EXPIRED` commands published to the RFQ `MpscArrayQueue` per timer iteration, preventing a simultaneous mass-expiry event (e.g. end of a short window with many dealers) from flooding the queue. Consistent with the approach used by Tradeweb and MarketAxess for dealer-quote expiry processing.
 - **`QuoteTypeEnforcer`** -- validates `QuoteType` (tag 537) on incoming `Quote` messages per QT-1; assigns the configured default if absent and `require-dealer-specification=false`
 - **`QuoteSelector`** -- applies the active `QuoteSelectionStrategy`; ranks `ACTIVE_TRADEABLE` quotes first, appends `ACTIVE_INDICATIVE` quotes. For the WEIGHTED strategy, `normalizedPrice` and `normalizedSize` are computed once at window close over the final quote set; mid-window quote updates do not trigger re-scoring of previously submitted quotes.
 - **`AnonymizationFilter`** -- applies the active `AnonymizationStrategy`; maintains a `quoteId -> dealerSessionId` map for post-trade disclosure using Agrona `Long2IntHashMap` (primitive long-to-int; zero boxing; satisfies N-10 allocation-free constraint on the RFQ consumer thread)
-- **`DealerRouter`** -- resolves eligible dealers from per-instrument allowlist or global DEALER set; sends `DEALER_INVITED` events
+- **`DealerRouter`** -- resolves eligible dealers when each RFQ opens (T-0304): the instrument's list, else the database's `rfq_dealer_allowlist` rows, else the instrument group's list, else every dealer logged on; a list changed at runtime takes effect for the next RFQ. The requester is never invited. Sends `DEALER_INVITED` events
 - **`RfqTradeReporter`** -- on `TRADE_EXECUTED`, emits `RfqTradeEvent` to market data transport and `LastTradePriceUpdate` to session layer
 - **`RfqCommandConsumer`** -- `MpscArrayQueue` consumer from the session layer transport
 - **`RfqEventPublisher`** -- sends `RfqEvent` messages back to session layer via per-session `SpscArrayQueue`
@@ -92,47 +92,55 @@ In Topology B/C the RFQ consumer thread must not allocate per `RfqCommand` (NFR 
 - `QuoteSelectionStrategy` -- `List<Quote> rank(List<Quote> quotes, RfqRequest request)` — **allocation contract:** the returned `List<Quote>` must be a pre-allocated, reusable instance owned by the strategy implementation and reset before each call; implementations must not allocate a new `ArrayList` or other collection per invocation (same contract as `MatchingEngine.submit()`; N-10 constraint); `QuoteSelector` documents this contract in its Javadoc
 - `AnonymizationStrategy` -- `Quote anonymize(Quote quote)` and `String revealDealer(long quoteId)`
 
-**Config additions:**
+**Config additions** (as built, T-0304; Feature 011 requirements, "Configuration", has every key):
 
 ```yaml
 market:
+  features:
+    quote-management: [RFQ]         # turns RFQ on (market.rfq.enabled=true is the legacy alias)
   rfq:
-    enabled: true
-    fix-port: 9879                   # FIX 4.4 RFQ acceptor port (separate from order entry)
     quote-window:
       default-type: TIMER            # TIMER | MIN_DEALER | REQUESTER_CLOSE | FIRST_RESPONSE
       timer-seconds: 30
       max-timer-seconds: 120         # hard cap on requester-supplied ExpireTime
-      min-dealer-count: 2            # for MIN_DEALER strategy
+      min-dealers: 2                 # for MIN_DEALER strategy
     quote-type:
       require-dealer-specification: false   # true = Quote must include QuoteType tag
-      default: TRADEABLE             # INDICATIVE | TRADEABLE (applied when absent and not required)
+      default-value: TRADEABLE       # INDICATIVE | TRADEABLE (applied when absent and not required)
     quote-selection:
       strategy: BEST_PRICE           # BEST_PRICE | BEST_PRICE_AND_SIZE | WEIGHTED
       weighted:
-        price-weight: 0.7            # required when strategy=WEIGHTED; sum with size-weight must be > 0
-        size-weight: 0.3             # required when strategy=WEIGHTED
+        price-weight: 0.7            # both required when strategy=WEIGHTED, each 0.0 to 1.0
+        size-weight: 0.3
     anonymization:
       strategy: ANONYMOUS            # FULL_DISCLOSURE | ANONYMOUS | POST_TRADE
     execution-mode: EXPLICIT         # EXPLICIT | AUTO_BEST
+    quantity-matching: EXACT         # EXACT | DEALER_QUANTITY | MINIMUM
     allow-dealer-quote-update: true
     allow-negotiation: false
-    negotiation-timeout-seconds: 0   # 0 = disabled; window timer is sole backstop. Positive value = separate per-counter timeout
+    negotiation-timeout-seconds: 0   # only 0 is accepted until RQ-18 (#318) arms the negotiation timer
     selection-timeout-seconds: 0     # 0 = disabled; no timer in QUOTES_PRESENTED. Positive value = max seconds requester may hold quotes before forced EXPIRED
-    recovery-timeout-seconds: 30     # positive integer; default 30. Max seconds to wait for RFQ state recovery during system restart. If recovery does not complete within this window, all in-flight RFQs are expired and sessions are notified.
-    done-away-notification: false    # true = QuoteStatusReport (35=AI, QuoteStatus=17 Canceled, Text="Done Away"); false = QuoteStatusReport (35=AI, QuoteStatus=7 Expired)
-
-market:
+    timer-batch-size: 50             # RFQ timers fired per timer tick
+    expiry-batch-size: 50            # quote expiries fired per timer tick
+    done-away-notification: false    # true = QuoteResponse 5 (Done Away) to the losing dealers
+  instrument-groups:
+    groups:
+      - group-id: UST
+        name: "US Treasuries"
+        rfq-dealers: [DEALER_A, DEALER_B, DEALER_C]   # the group's dealers; changeable at runtime
   instruments:
     - id: 1
       symbol: AAPL
       trading-mode: BOTH             # ORDER | RFQ | BOTH
+      group-id: UST
       rfq:
-        quote-window-type: TIMER     # per-instrument override; omit to use global
-        dealers:                     # optional allowlist; omit for all DEALER participants
+        quote-window-type: TIMER     # per-instrument override; omit to use the group's or venue's
+        dealers:                     # optional; wins over the group's. Omit both for every dealer
           - DEALER_A
           - DEALER_B
 ```
+
+The dedicated RFQ port (`fix-port`) is retired (ADR 047), and `recovery-timeout-seconds` waits for RQ-10 (#310); start-up refuses both.
 
 ## Data Flow
 
@@ -257,12 +265,11 @@ See [../../system/architecture.md](../../system/architecture.md) S3.10 for the f
 **JDBC seed data:**
 
 ```sql
-INSERT INTO market_config_properties VALUES ('market.rfq.enabled', 'true');
-INSERT INTO market_config_properties VALUES ('market.rfq.fix-port', '9879');
+INSERT INTO market_config_properties VALUES ('market.features.quote-management[0]', 'RFQ');
 INSERT INTO market_config_properties VALUES ('market.rfq.quote-window.default-type', 'TIMER');
 INSERT INTO market_config_properties VALUES ('market.rfq.quote-window.timer-seconds', '30');
 INSERT INTO market_config_properties VALUES ('market.rfq.quote-window.max-timer-seconds', '120');
-INSERT INTO market_config_properties VALUES ('market.rfq.quote-window.min-dealer-count', '2');
+INSERT INTO market_config_properties VALUES ('market.rfq.quote-window.min-dealers', '2');
 INSERT INTO market_config_properties VALUES ('market.rfq.quote-type.require-dealer-specification', 'false');
 INSERT INTO market_config_properties VALUES ('market.rfq.quote-type.default-value', 'TRADEABLE');
 INSERT INTO market_config_properties VALUES ('market.rfq.quote-selection.strategy', 'BEST_PRICE');
@@ -277,7 +284,6 @@ INSERT INTO market_config_properties VALUES ('market.rfq.allow-dealer-quote-upda
 INSERT INTO market_config_properties VALUES ('market.rfq.allow-negotiation', 'false');
 INSERT INTO market_config_properties VALUES ('market.rfq.negotiation-timeout-seconds', '0');
 INSERT INTO market_config_properties VALUES ('market.rfq.selection-timeout-seconds', '0');
-INSERT INTO market_config_properties VALUES ('market.rfq.recovery-timeout-seconds', '30');
 INSERT INTO market_config_properties VALUES ('market.rfq.done-away-notification', 'false');
 ```
 
@@ -298,8 +304,10 @@ INSERT INTO market_config_properties VALUES ('market.rfq.done-away-notification'
 | Requester disconnect | RFQ moves to CANCELLED; all active-quote dealers notified | No requester to execute with |
 | Dealer disconnect (CoD=true) | Quotes withdrawn; state transitions per DC-2 | Prevents execution against absent dealer |
 | `execution-mode=AUTO_BEST` + any `quote-window-type=REQUESTER_CLOSE` (global or per-instrument) | `MarketConfigValidator` rejects startup: `"execution-mode=AUTO_BEST is incompatible with quote-window-type=REQUESTER_CLOSE (W-3). W-3 requires EXPLICIT execution mode."` The validator scans both the global `quote-window-type` default and all per-instrument `quote-window-type` overrides; if any instrument resolves to AUTO_BEST + W-3, startup is rejected. | W-3's requester QuoteResponse carries execution intent (HIT_LIFT, COUNTER, PASS); AUTO_BEST discards that intent and auto-executes, producing silent mis-execution or undefined state |
+| `execution-mode=AUTO_BEST` + `quote-type.default-value=INDICATIVE`, or + `allow-negotiation=true` | `MarketConfigValidator` rejects startup (QT-1, NEG-0) | AUTO_BEST would never execute, or no quote could be countered |
+| A retired key, or one whose feature is not built (requirements, "Configuration") | `MarketConfigValidator` rejects startup, naming the key and what to do instead | A key the venue would ignore must not look as if it worked |
 | `quote-selection.strategy=WEIGHTED` with `price-weight` or `size-weight` absent | `MarketConfigValidator` rejects startup: `"market.rfq.quote-selection.weighted.price-weight and size-weight are required when strategy=WEIGHTED"` | WEIGHTED score has no defined behaviour without weights |
-| `done-away-notification=false` (default) with a multi-dealer instrument (allowlist > 1 entry, or `min-dealer-count > 1`) | `MarketConfigValidator` logs a startup WARN: `'done-away-notification=false for multi-dealer RFQ instrument {instrumentId} — non-winning dealers will not be notified; this diverges from Bloomberg TSOX/Tradeweb convention and may cause reconciliation issues for dealer risk systems.'` Does not block startup. | Operators running multi-dealer RFQs may not notice they are running a non-standard configuration; the WARN surfaces the divergence from industry convention (Bloomberg TSOX, Tradeweb default to done-away notifications enabled) without forcing a config change |
+| `done-away-notification=false` (default) with a multi-dealer instrument (allowlist > 1 entry, or `min-dealers > 1`) | `MarketConfigValidator` logs a startup WARN: `'done-away-notification=false for multi-dealer RFQ instrument {instrumentId} — non-winning dealers will not be notified; this diverges from Bloomberg TSOX/Tradeweb convention and may cause reconciliation issues for dealer risk systems.'` Does not block startup. | Operators running multi-dealer RFQs may not notice they are running a non-standard configuration; the WARN surfaces the divergence from industry convention (Bloomberg TSOX, Tradeweb default to done-away notifications enabled) without forcing a config change |
 | `execution-mode=AUTO_BEST` with `quantity-matching=DEALER_QUANTITY` | `MarketConfigValidator` logs a startup WARN: `'execution-mode=AUTO_BEST with quantity-matching=DEALER_QUANTITY for instrument {instrumentId} — auto-execution will occur at the dealer''s quoted quantity even if less than the requested quantity, producing partial fills without requester confirmation. Consider quantity-matching=EXACT if partial auto-execution is not intended.'` Does not block startup. | Rule TE-4 documents that AUTO_BEST executes at the quoted quantity under DEALER_QUANTITY; for large institutional orders this can produce unexpected partial fills without requester confirmation; the WARN prompts operators to reconsider the combination |
 | `RfqProcessorPool` exhausted on `NEW_RFQ` | `QuoteRequestReject` (35=AG), `QuoteReqRejReason=99`, `Text="RFQ capacity exceeded"` | Pool is sized by `market.rfq.max-concurrent-rfqs`; exhaustion indicates capacity misconfiguration |
 

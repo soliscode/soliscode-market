@@ -49,7 +49,6 @@ public final class DealerListLoader {
     /// firm get different IDs. Shared with `MarketAcceptor` so logon/logoff
     /// updates in `idToFixSession` route RFQ broadcasts to the correct session.
     private final Map<String, Integer> compIdToDealerId;
-    private int dealerIdCounter = DEALER_ID_BASE;
 
     /// Creates a loader backed by the given participant registry, writing dealer
     /// IDs to the provided shared map.
@@ -83,11 +82,35 @@ public final class DealerListLoader {
         // Assign a unique dealer ID per CompID, independent of firmId.
         // Two dealers in the same firm get different IDs so RfqResponsePoller
         // can route broadcasts to the correct individual session.
-        int dealerId = compIdToDealerId.computeIfAbsent(dealerCompId, k -> dealerIdCounter++);
+        int dealerId = dealerIdFor(compIdToDealerId, dealerCompId);
         instrumentDealerMap.computeIfAbsent(instrumentId, k -> new ArrayList<>())
                 .add(dealerId);
         if (!allDealers.contains(dealerId)) {
             allDealers.add(dealerId);
+        }
+    }
+
+    /// T-0304: the stable dealer id of `dealerCompId`, assigned on first use. Ids are never
+    /// reassigned or forgotten, so the loader, the order-entry acceptor (at a dealer's logon) and the
+    /// RFQ dealer lists (resolved when each RFQ opens) agree on every dealer's id. Thread-safe: any
+    /// thread may assign.
+    ///
+    /// @param compIdToDealerIdArg the venue's shared CompID-to-dealer-id map
+    /// @param dealerCompId the dealer's CompID
+    /// @return its dealer id
+    public static int dealerIdFor(final Map<String, Integer> compIdToDealerIdArg, final String dealerCompId) {
+        Integer id = compIdToDealerIdArg.get(dealerCompId);
+        if (id != null) {
+            return id;
+        }
+        synchronized (compIdToDealerIdArg) {
+            id = compIdToDealerIdArg.get(dealerCompId);
+            if (id == null) {
+                // Ids are only ever added, so the map's size numbers them uniquely.
+                id = DEALER_ID_BASE + compIdToDealerIdArg.size();
+                compIdToDealerIdArg.put(dealerCompId, id);
+            }
+            return id;
         }
     }
 

@@ -39,6 +39,38 @@ class RfqTimerCommandPublisherTest {
         publisher = new RfqTimerCommandPublisher(capturingTransport);
     }
 
+    /// T-0304: `timer-batch-size` caps the timers fired per tick; the rest fire on the next ticks,
+    /// in deadline order.
+    @Test
+    void fireExpired_firesAtMostTheTimerBatch_andTheRestNextTick() {
+        long now = 1_000_000L;
+        for (long rfq = 1; rfq <= 5; rfq++) {
+            publisher.scheduleWindowExpiry(rfq, now - 100 + rfq);
+        }
+
+        assertThat(publisher.fireExpired(now, 3, 50)).isEqualTo(3);
+        assertThat(sentCommands).extracting(RfqCommand::rfqId).containsExactly(1L, 2L, 3L);
+        assertThat(publisher.fireExpired(now, 3, 50)).isEqualTo(2);
+        assertThat(sentCommands).extracting(RfqCommand::rfqId).containsExactly(1L, 2L, 3L, 4L, 5L);
+    }
+
+    /// T-0304: `expiry-batch-size` caps the quote expiries fired per tick. A quote expiry beyond it
+    /// stays at the head of the queue, so the timers behind it wait for the next tick too.
+    @Test
+    void fireExpired_firesAtMostTheExpiryBatch_ofQuoteExpiries() {
+        long now = 1_000_000L;
+        publisher.scheduleQuoteExpiry(1L, 11L, now - 50);
+        publisher.scheduleQuoteExpiry(1L, 12L, now - 40);
+        publisher.scheduleQuoteExpiry(1L, 13L, now - 30);
+        publisher.scheduleWindowExpiry(2L, now - 20);
+
+        assertThat(publisher.fireExpired(now, 50, 2)).isEqualTo(2);
+        assertThat(sentCommands).extracting(RfqCommand::quoteId).containsExactly(11L, 12L);
+        assertThat(publisher.fireExpired(now, 50, 2)).isEqualTo(2);
+        assertThat(sentCommands).extracting(RfqCommand::quoteId).containsExactly(11L, 12L, 13L, 0L);
+        assertThat(publisher.fireExpired(now, 50, 2)).isZero();
+    }
+
     @Test
     void fireExpired_sendsWindowExpiry_whenDeadlinePassed() {
         long now = System.currentTimeMillis();

@@ -1,0 +1,334 @@
+package com.soliscode.market.app;
+
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+
+import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.core.env.Environment;
+
+import com.soliscode.market.api.RfqWindowType;
+import com.soliscode.market.app.config.FirmsProperties;
+import com.soliscode.market.app.config.InstrumentGroupsProperties;
+import com.soliscode.market.app.config.InstrumentsProperties;
+import com.soliscode.market.app.config.RfqProperties;
+import com.soliscode.market.app.config.SessionsProperties;
+
+/// T-0304 (Feature 011, RQ-4): the RFQ settings checked at start-up, run by [MarketConfigValidator]
+/// so that every refusal is reported together.
+///
+/// - **Keys that are retired, or not built yet**, are refused whether or not RFQ is enabled, each
+///   naming the key and what to do instead.
+/// - **Feature 011's FATAL rules** refuse start-up when RFQ is enabled: AUTO_BEST with an
+///   INDICATIVE default quote type, with a REQUESTER_CLOSE window (the venue's, or an
+///   instrument's), or with negotiation; WEIGHTED selection without its weights.
+/// - **Feature 011's WARN rules** are logged, per RFQ instrument, and do not stop the venue.
+///
+/// An RFQ instrument is one whose `trading-mode` is `RFQ` or `BOTH`. Its eligible dealers are its
+/// own list, else its group's, else every configured session whose RFQ role lets it quote
+/// (`market.sessions.list` and `market.firms[*].sessions`).
+public final class RfqSettingsValidator {
+
+    private static final Logger log = LoggerFactory.getLogger(RfqSettingsValidator.class);
+
+    /// The keys that are retired or not built, with the reason given when one is set.
+    private static final Map<String, String> REFUSED_KEYS = Map.ofEntries(
+            Map.entry("market.rfq.fix-port", "was retired by ADR 047: RFQ runs on the order-entry sessions "
+                    + "(market.artio.session.order-entry-port)"),
+            Map.entry("market.artio.session.rfq-port", "was retired by ADR 047: RFQ runs on the order-entry "
+                    + "sessions (market.artio.session.order-entry-port)"),
+            Map.entry("market.rfq.quote-window.min-dealer-count", "is not a setting: the MIN_DEALER "
+                    + "threshold is market.rfq.quote-window.min-dealers"),
+            Map.entry("market.rfq.id-retention", "was retired by T-0304: a session's RFQ ids stay reserved "
+                    + "while the venue remembers their RFQ (its most recent RFQs, ADR 044)"),
+            Map.entry("market.rfq.recovery-timeout-seconds", "is not built: RFQ state is not recovered after "
+                    + "a restart until RQ-10 (T-0310); remove it"),
+            Map.entry("market.rfq.dealer-feedback", "is not built until RQ-14 (T-0314); what losing dealers "
+                    + "are told is market.rfq.done-away-notification"),
+            Map.entry("market.rfq.show-size-to-dealers", "is not built until RQ-12 (T-0312); the invitation "
+                    + "always carries the quantity"),
+            Map.entry("market.rfq.dealers-per-request.min", "is not built until RQ-11 (T-0311); remove it"),
+            Map.entry("market.rfq.dealers-per-request.max", "is not built until RQ-11 (T-0311); remove it"),
+            Map.entry("market.rfq.lease.etcd.lease-key", "is not built: the RFQ engine holds no etcd lease "
+                    + "until RQ-10 (T-0310); remove it"),
+            Map.entry("market.rfq.window-timeout-max-seconds", "is not a setting: the cap on an RFQ's window "
+                    + "is market.rfq.quote-window.max-timer-seconds"));
+
+    private final RfqProperties rfq;
+    private final InstrumentsProperties instruments;
+    private final InstrumentGroupsProperties groups;
+    private final SessionsProperties sessions;
+    private final @Nullable FirmsProperties firms;
+    private final @Nullable Environment environment;
+
+    /// Creates the checks.
+    ///
+    /// @param rfqArg the RFQ settings
+    /// @param instrumentsArg the instruments
+    /// @param groupsArg the instrument groups
+    /// @param sessionsArg the configured sessions
+    /// @param firmsArg the configured firms and their sessions, when bound
+    /// @param environmentArg the environment, for keys that are not bound; null skips those checks
+    public RfqSettingsValidator(final RfqProperties rfqArg, final InstrumentsProperties instrumentsArg,
+                                final InstrumentGroupsProperties groupsArg, final SessionsProperties sessionsArg,
+                                final @Nullable FirmsProperties firmsArg, final @Nullable Environment environmentArg) {
+        this.rfq = rfqArg;
+        this.instruments = instrumentsArg;
+        this.groups = groupsArg;
+        this.sessions = sessionsArg;
+        this.firms = firmsArg;
+        this.environment = environmentArg;
+    }
+
+    /// Adds each refusal to `errors` and logs each warning.
+    ///
+    /// @param errors the start-up refusals so far
+    public void validate(final List<String> errors) {
+        for (String warning : validate(errors, new ArrayList<>())) {
+            log.warn("{}", warning);
+        }
+    }
+
+    /// Adds each refusal to `errors` and each warning to `warnings`, logging none.
+    ///
+    /// @param errors the start-up refusals so far
+    /// @param warnings the warnings so far
+    /// @return `warnings`
+    List<String> validate(final List<String> errors, final List<String> warnings) {
+        check(errors, warnings);
+        return warnings;
+    }
+
+    private void check(final List<String> errors, final List<String> warnings) {
+        refuseRetiredKeys(errors);
+        if (rfq.negotiationTimeoutSeconds() != 0) {
+            errors.add("market.rfq.negotiation-timeout-seconds=" + rfq.negotiationTimeoutSeconds()
+                    + " is not built until RQ-18 (T-0318): only 0 (no negotiation timer) is accepted");
+        }
+        if (!rfq.enabled()) {
+            return;
+        }
+        boolean autoBest = rfq.executionMode() == RfqProperties.ExecutionMode.AUTO_BEST;
+        refuseContradictions(errors, autoBest);
+        warnPerInstrument(autoBest, warnings);
+    }
+
+    private void refuseRetiredKeys(final List<String> errors) {
+        if (environment == null) {
+            return;
+        }
+        REFUSED_KEYS.entrySet().stream()
+                .filter(e -> environment.containsProperty(e.getKey()))
+                .sorted(Map.Entry.comparingByKey())
+                .forEach(e -> errors.add(e.getKey() + " " + e.getValue()));
+    }
+
+    private void refuseContradictions(final List<String> errors, final boolean autoBest) {
+        RfqProperties.QuoteType quoteType = rfq.quoteType() != null
+                ? rfq.quoteType() : RfqProperties.QuoteType.defaults();
+        if (autoBest && quoteType.defaultValue() == RfqProperties.QuoteType.QuoteTypeDefault.INDICATIVE) {
+            errors.add("execution-mode=AUTO_BEST requires at least one tradeable quote; quote-type.default="
+                    + "INDICATIVE means all quotes are indicative by default. AUTO_BEST will never execute. "
+                    + "Configure quote-type.default=TRADEABLE or use execution-mode=EXPLICIT.");
+        }
+        if (autoBest && rfq.allowNegotiation()) {
+            errors.add("market.rfq.allow-negotiation=true is incompatible with execution-mode=AUTO_BEST: "
+                    + "AUTO_BEST executes when quoting closes, so no quote can be countered (Feature 011 "
+                    + "Rule NEG-0). Use execution-mode=EXPLICIT or allow-negotiation=false.");
+        }
+        if (autoBest) {
+            List<String> requesterClose = requesterCloseWindows();
+            if (!requesterClose.isEmpty()) {
+                errors.add("execution-mode=AUTO_BEST is incompatible with quote-window-type=REQUESTER_CLOSE "
+                        + "(W-3). W-3 requires EXPLICIT execution mode. Set on: "
+                        + String.join(", ", requesterClose));
+            }
+        }
+        if (rfq.quoteSelection() != null
+                && rfq.quoteSelection().strategy() == RfqProperties.QuoteSelection.SelectionStrategy.WEIGHTED) {
+            Double price = weight("market.rfq.quote-selection.weighted.price-weight");
+            Double size = weight("market.rfq.quote-selection.weighted.size-weight");
+            if (price == null || size == null) {
+                errors.add("market.rfq.quote-selection.weighted.price-weight and size-weight are required "
+                        + "when strategy=WEIGHTED");
+            } else if (!(price >= 0 && price <= 1) || !(size >= 0 && size <= 1)) {
+                errors.add("market.rfq.quote-selection.weighted.price-weight and size-weight must each be "
+                        + "between 0.0 and 1.0 (got " + price + " and " + size + ")");
+            }
+        }
+    }
+
+    /// The places a REQUESTER_CLOSE window is set: the venue's default, and each instrument's.
+    private List<String> requesterCloseWindows() {
+        List<String> at = new ArrayList<>();
+        if (venueWindowType() == RfqWindowType.REQUESTER_CLOSE) {
+            at.add("market.rfq.quote-window.default-type");
+        }
+        for (InstrumentsProperties.InstrumentConfig inst : instrumentList()) {
+            if (inst.rfq() != null && inst.rfq().quoteWindowType() == RfqWindowType.REQUESTER_CLOSE) {
+                at.add("market.instruments[" + inst.symbol() + "].rfq.quote-window-type");
+            }
+        }
+        return at;
+    }
+
+    private void warnPerInstrument(final boolean autoBest, final List<String> warnings) {
+        int minDealers = window().minDealers();
+        boolean doneAway = rfq.doneAwayNotification();
+        RfqProperties.Anonymization.AnonymizationStrategy anonymization = rfq.anonymization() != null
+                ? rfq.anonymization().strategy() : RfqProperties.Anonymization.AnonymizationStrategy.ANONYMOUS;
+        int everyDealer = dealerCapableSessions();
+        for (InstrumentsProperties.InstrumentConfig inst : instrumentList()) {
+            if (!tradesByRfq(inst)) {
+                continue;
+            }
+            Set<String> own = inst.rfq() != null && inst.rfq().dealers() != null
+                    ? new HashSet<>(inst.rfq().dealers()) : Set.of();
+            Set<String> listed = own.isEmpty() ? groupDealers(inst.groupId()) : own;
+            int eligible = listed.isEmpty() ? everyDealer : listed.size();
+            RfqWindowType type = inst.rfq() != null && inst.rfq().quoteWindowType() != null
+                    ? inst.rfq().quoteWindowType() : venueWindowType();
+            boolean multiDealer = eligible > 1 || (type == RfqWindowType.MIN_DEALER && minDealers > 1);
+            String id = inst.symbol() + " (id " + inst.id() + ")";
+            if (!doneAway && multiDealer) {
+                warnings.add(fmt("done-away-notification=false for multi-dealer RFQ instrument {} — non-winning "
+                        + "dealers will not be notified of the done-away trade. This is a non-standard configuration: "
+                        + "Bloomberg TSOX and Tradeweb both default to done-away notifications enabled. Dealer "
+                        + "risk systems that rely on post-trade done-away messages for position reconciliation "
+                        + "will show stale open quotes until session disconnect. Set done-away-notification=true "
+                        + "for MiFID II RTS 27 best-execution reporting compliance.", id));
+                if (anonymization == RfqProperties.Anonymization.AnonymizationStrategy.FULL_DISCLOSURE) {
+                    warnings.add(fmt("anonymization.strategy=FULL_DISCLOSURE with done-away-notification=false for "
+                            + "instrument {} — dealer identities are disclosed to the requester during selection, "
+                            + "but non-selected dealers are not notified of the done-away trade. Consider "
+                            + "done-away-notification=true for symmetric post-trade disclosure.", id));
+                } else if (anonymization == RfqProperties.Anonymization.AnonymizationStrategy.POST_TRADE) {
+                    warnings.add(fmt("anonymization.strategy=POST_TRADE with done-away-notification=false for "
+                            + "instrument {} — the winning dealer's identity is revealed to the requester after "
+                            + "the trade, but non-selected dealers receive no done-away notification. Consider "
+                            + "done-away-notification=true so that non-winning dealers can reconcile their open "
+                            + "quote records.", id));
+                }
+            }
+            if (autoBest && rfq.quantityMatching() == RfqProperties.QuantityMatching.DEALER_QUANTITY) {
+                warnings.add(fmt("execution-mode=AUTO_BEST with quantity-matching=DEALER_QUANTITY for instrument {} "
+                        + "— auto-execution will occur at the dealer's quoted quantity even if less than the "
+                        + "requested quantity, producing partial fills without requester confirmation. Consider "
+                        + "quantity-matching=EXACT if full-quantity auto-execution is required.", id));
+            }
+            if (type == RfqWindowType.MIN_DEALER && eligible > 0) {
+                if (minDealers > eligible) {
+                    warnings.add(fmt("quote-window.min-dealers={} for instrument {} with {} eligible dealers — the "
+                            + "MIN_DEALER threshold cannot be reached; the window always closes at its timer",
+                            minDealers, id, eligible));
+                } else if (minDealers == 1 && eligible > 1) {
+                    warnings.add(fmt("quote-window.min-dealers=1 for instrument {} with {} eligible dealers — W-2 "
+                            + "will close on the first tradeable quote, equivalent to W-4 (FIRST_RESPONSE); consider "
+                            + "using quote-window-type=FIRST_RESPONSE explicitly if single-response close is "
+                            + "intended.", id, eligible));
+                }
+            }
+        }
+        int selection = rfq.selectionTimeoutSeconds();
+        int negotiation = rfq.negotiationTimeoutSeconds();
+        if (selection > 0 && negotiation > 0 && selection < negotiation) {
+            warnings.add(fmt("selection-timeout-seconds < negotiation-timeout-seconds: a COUNTER initiated near the "
+                    + "selection timeout may expire before the negotiation timer fires, leaving the "
+                    + "counter-target dealer without an explicit rejection notification"));
+        }
+    }
+
+    /// Fills each `{}` in `template` with the next argument, as the logger would.
+    private static String fmt(final String template, final Object... args) {
+        StringBuilder out = new StringBuilder();
+        int from = 0;
+        for (Object arg : args) {
+            int at = template.indexOf("{}", from);
+            if (at < 0) {
+                break;
+            }
+            out.append(template, from, at).append(arg);
+            from = at + 2;
+        }
+        return out.append(template.substring(from)).toString();
+    }
+
+    private static boolean tradesByRfq(final InstrumentsProperties.InstrumentConfig inst) {
+        String mode = inst.tradingMode();
+        if (mode == null) {
+            return false;
+        }
+        String upper = mode.trim().toUpperCase(Locale.ROOT);
+        return upper.equals("RFQ") || upper.equals("BOTH");
+    }
+
+    private Set<String> groupDealers(final @Nullable String groupId) {
+        if (groupId == null || groups.groups() == null) {
+            return Set.of();
+        }
+        for (InstrumentGroupsProperties.GroupConfig g : groups.groups()) {
+            if (g != null && groupId.equals(g.groupId()) && g.rfqDealers() != null) {
+                return g.rfqDealers();
+            }
+        }
+        return Set.of();
+    }
+
+    /// The configured sessions whose RFQ role lets them quote; 0 when none is configured here (the
+    /// membership may be in the database), which skips the dealer-count warnings.
+    private int dealerCapableSessions() {
+        int count = 0;
+        if (sessions.list() != null) {
+            for (SessionsProperties.SessionConfig s : sessions.list()) {
+                if (s != null && s.rfqRoleOrDefault().mayQuote()) {
+                    count++;
+                }
+            }
+        }
+        if (firms != null && firms.firms() != null) {
+            for (FirmsProperties.Firm firm : firms.firms()) {
+                if (firm == null || firm.sessions() == null) {
+                    continue;
+                }
+                for (SessionsProperties.SessionConfig s : firm.sessions()) {
+                    if (s != null && s.rfqRoleOrDefault().mayQuote()) {
+                        count++;
+                    }
+                }
+            }
+        }
+        return count;
+    }
+
+    private RfqProperties.QuoteWindow window() {
+        return rfq.quoteWindow() != null ? rfq.quoteWindow() : RfqProperties.QuoteWindow.defaults();
+    }
+
+    private RfqWindowType venueWindowType() {
+        return RfqWindowType.valueOf(window().defaultType().name());
+    }
+
+    private List<InstrumentsProperties.InstrumentConfig> instrumentList() {
+        return instruments.instruments() != null ? instruments.instruments() : List.of();
+    }
+
+    private @Nullable Double weight(final String key) {
+        if (environment == null) {
+            return null;
+        }
+        String raw = environment.getProperty(key);
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        try {
+            return Double.valueOf(raw.trim());
+        } catch (NumberFormatException e) {
+            return Double.NaN;
+        }
+    }
+}

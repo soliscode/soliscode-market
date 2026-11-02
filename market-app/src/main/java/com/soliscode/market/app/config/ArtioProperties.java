@@ -185,12 +185,13 @@ public record ArtioProperties(
     /// Artio binds one engine to one port (empirical finding from
     /// T-0121).
     ///
+    /// T-0304: the RFQ port (`rfq-port`) is retired (ADR 047): RFQ runs on the order-entry port.
+    ///
     /// @param enabled              true to bring up the session-layer
     ///                             Artio infrastructure
     /// @param orderEntryPort       TCP port for the OE acceptor
     /// @param adminPort            TCP port for the Admin acceptor
     /// @param dropCopyPort         TCP port for the Drop Copy acceptor
-    /// @param rfqPort              TCP port for the RFQ acceptor
     /// @param libraryPollIdleMs    idle-strategy park duration on the
     ///                             library poll threads; 0 selects
     ///                             busy-spin
@@ -199,7 +200,6 @@ public record ArtioProperties(
             int orderEntryPort,
             int adminPort,
             int dropCopyPort,
-            int rfqPort,
             int libraryPollIdleMs) {
 
         /// Canonical constructor — applies session-layer defaults for unset ports.
@@ -214,9 +214,6 @@ public record ArtioProperties(
             if (dropCopyPort <= 0) {
                 dropCopyPort = 9879;
             }
-            if (rfqPort <= 0) {
-                rfqPort = 9880;
-            }
             if (libraryPollIdleMs < 0) {
                 libraryPollIdleMs = 0;
             }
@@ -226,7 +223,7 @@ public record ArtioProperties(
         ///
         /// @return a new `Session` with default values
         public static Session defaults() {
-            return new Session(false, 9876, 9878, 9879, 9880, 0);
+            return new Session(false, 9876, 9878, 9879, 0);
         }
     }
 }

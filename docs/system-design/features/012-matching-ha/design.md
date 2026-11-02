@@ -191,7 +191,7 @@ The end-to-end recovery time objective (RTO) for unplanned failover is the sum o
 
 **Typical unplanned failover RTO:** `ttl-seconds + 1 s acquisition + < 1 s routing` ≈ **12 seconds** with default configuration. Client-visible recovery (FIX reconnect) adds 1–5 seconds per client.
 
-**`market.persistence.matching-recovery-timeout-seconds`** governs only the matching-layer cold-start phases (snapshot load + RECOVERY_FENCE check + command log replay) — not the lease-based failover path (which is bounded by the etcd `ttl-seconds`). Configure this to bound the cold-start recovery window and page the operator if replay is unexpectedly slow (e.g., disk degradation). Session-layer recovery is independently bounded by `market.session.recovery-timeout-seconds`; RFQ engine recovery by `market.rfq.recovery-timeout-seconds`. (`market.persistence.recovery-timeout-seconds` is a deprecated alias.)
+**`market.persistence.matching-recovery-timeout-seconds`** governs only the matching-layer cold-start phases (snapshot load + RECOVERY_FENCE check + command log replay) — not the lease-based failover path (which is bounded by the etcd `ttl-seconds`). Configure this to bound the cold-start recovery window and page the operator if replay is unexpectedly slow (e.g., disk degradation). Session-layer recovery is independently bounded by `market.session.recovery-timeout-seconds`; RFQ engine recovery by `market.rfq.recovery-timeout-seconds` once RQ-10 (#310) builds it (until then start-up refuses the key, T-0304). (`market.persistence.recovery-timeout-seconds` is a deprecated alias.)
 
 ## Open Questions
 

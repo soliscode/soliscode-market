@@ -989,7 +989,8 @@
     },
     {
       "name": "market.rfq.execution-mode",
-      "description": "execution mode. Unset: the client selects the quote, as with EXPLICIT, but counter-offers are refused; only EXPLICIT allows negotiation."
+      "defaultValue": "EXPLICIT",
+      "description": "execution mode: EXPLICIT (the default), the requester accepts a quote, or AUTO_BEST, the venue executes the best tradeable quote when quoting closes. T-0304: start-up fails for AUTO_BEST with quote-type.default-value=INDICATIVE, with allow-negotiation=true, or with a REQUESTER_CLOSE window (the venue's or an instrument's)."
     },
     {
       "name": "market.rfq.max-concurrent-rfqs",
@@ -1007,12 +1008,49 @@
       "defaultValue": 64
     },
     {
+      "name": "market.rfq.allow-negotiation",
+      "defaultValue": false
+    },
+    {
+      "name": "market.rfq.negotiation-timeout-seconds",
+      "defaultValue": 0
+    },
+    {
+      "name": "market.rfq.quantity-matching",
+      "defaultValue": "EXACT"
+    },
+    {
+      "name": "market.rfq.timer-batch-size",
+      "defaultValue": 50
+    },
+    {
+      "name": "market.rfq.expiry-batch-size",
+      "defaultValue": 50
+    },
+    {
       "name": "market.rfq.quote-selection.strategy",
-      "defaultValue": "BEST_PRICE"
+      "defaultValue": "BEST_PRICE",
+      "description": "how AUTO_BEST ranks the tradeable quotes: BEST_PRICE, BEST_PRICE_AND_SIZE (price, then the larger size) or WEIGHTED (market.rfq.quote-selection.weighted.*). Under quantity-matching=MINIMUM a size counts as at most the requested quantity."
+    },
+    {
+      "name": "market.rfq.quote-selection.weighted.price-weight",
+      "type": "java.lang.Double",
+      "description": "T-0304 (Feature 011 Rule QP-1): the WEIGHTED strategy's weight on price, 0.0 to 1.0. Required when market.rfq.quote-selection.strategy=WEIGHTED; start-up fails without it. Was a hard-coded 0.7."
+    },
+    {
+      "name": "market.rfq.quote-selection.weighted.size-weight",
+      "type": "java.lang.Double",
+      "description": "T-0304 (Feature 011 Rule QP-1): the WEIGHTED strategy's weight on size, 0.0 to 1.0. Required when market.rfq.quote-selection.strategy=WEIGHTED; start-up fails without it. Was a hard-coded 0.3."
     },
     {
       "name": "market.rfq.quote-type.default-value",
       "defaultValue": "TRADEABLE"
+    },
+    {
+      "name": "market.rfq.quote-type.require-dealer-specification",
+      "type": "java.lang.Boolean",
+      "defaultValue": false,
+      "description": "T-0304 (Feature 011 Rule QT-1): whether a dealer's Quote must state its QuoteType (537); one that does not is refused (QuoteStatus 5, Text QuoteType required). false applies market.rfq.quote-type.default-value. Was hard-wired false."
     },
     {
       "name": "market.rfq.quote-window.default-type",
@@ -1020,17 +1058,17 @@
     },
     {
       "name": "market.rfq.quote-window.min-dealers",
-      "defaultValue": 1
+      "defaultValue": 2
     },
     {
       "name": "market.rfq.quote-window.timer-seconds",
-      "defaultValue": 15
+      "defaultValue": 30
     },
     {
       "name": "market.rfq.quote-window.max-timer-seconds",
       "type": "java.lang.Long",
-      "defaultValue": 300,
-      "description": "T-0303 (Feature 011 Rule W-1): the latest a request's ExpireTime (126) may close quoting, in seconds from the request, and the safety bound of the requester-closed window (REQUESTER_CLOSE); a later ExpireTime is cut to it. 0 or less means 300."
+      "defaultValue": 120,
+      "description": "T-0303 (Feature 011 Rule W-1): the latest a request's ExpireTime (126) may close quoting, in seconds from the request, and the safety bound of the requester-closed window (REQUESTER_CLOSE); a later ExpireTime is cut to it. 0 or less means 120 (T-0304: was 300)."
     },
     {
       "name": "market.rfq.selection-timeout-seconds",

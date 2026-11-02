@@ -32,8 +32,19 @@ public class QuoteSelector {
     ///
     /// @return ranked quote list (tradeable first, then indicative)
     public List<Quote> selectAndRank(final QuoteCollector collector, final int sideWireValue) {
+        return selectAndRank(collector, sideWireValue, Long.MAX_VALUE);
+    }
+
+    /// As [#selectAndRank(QuoteCollector, int)], each quote's size counting as at most `sizeCap`,
+    /// the quantity it would execute (T-0304, Feature 011 Rule TE-4).
+    ///
+    /// @param collector the quote collector for the active RFQ session
+    /// @param sideWireValue the RFQ side wire value (0=BUY, 1=SELL)
+    /// @param sizeCap the most of each quote's size that counts; `Long.MAX_VALUE` for no cap
+    /// @return ranked quote list
+    public List<Quote> selectAndRank(final QuoteCollector collector, final int sideWireValue, final long sizeCap) {
         Side side = (sideWireValue == 0) ? Side.BUY : Side.SELL;
         List<Quote> tradeable = collector.collectTradeableQuotes();
-        return strategy.rank(tradeable, side);
+        return strategy.rank(tradeable, side, sizeCap);
     }
 }

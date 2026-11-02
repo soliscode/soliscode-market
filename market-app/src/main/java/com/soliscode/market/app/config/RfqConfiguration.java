@@ -80,7 +80,8 @@ public class RfqConfiguration {
 
     private static final Logger LOG = LoggerFactory.getLogger(RfqConfiguration.class);
 
-    private static final int DEFAULT_NEGOTIATION_TIMEOUT_SECONDS = 5;
+    /// T-0304: the default of `market.rfq.quote-window.max-timer-seconds` (Feature 011; was 300).
+    private static final long DEFAULT_MAX_TIMER_SECONDS = 120L;
 
     /// Creates RFQ configuration.
     public RfqConfiguration() {}
@@ -98,10 +99,12 @@ public class RfqConfiguration {
     /// Creates the quote type enforcer.
     ///
     /// @param rfq RFQ properties
+    /// @param requireSpec T-0304 (Feature 011 Rule QT-1): whether a Quote must state its QuoteType
+    ///     (537); one that does not is refused ("QuoteType required")
     /// @return quote type enforcer
     @Bean
-    public QuoteTypeEnforcer quoteTypeEnforcer(final RfqProperties rfq) {
-        boolean requireSpec = false;
+    public QuoteTypeEnforcer quoteTypeEnforcer(final RfqProperties rfq,
+            final @Value("${market.rfq.quote-type.require-dealer-specification:false}") boolean requireSpec) {
         // market-rfq's codes (QuoteType, tag 537): 0 indicative, 1 tradeable (T-0280).
         RfqProperties.QuoteType quoteType = rfq.quoteType() != null
                 ? rfq.quoteType() : RfqProperties.QuoteType.defaults();
@@ -180,6 +183,8 @@ public class RfqConfiguration {
     /// @param firmConfigLoader firm config loader
     /// @param dataSource application data source (optional)
     /// @param dealerIdMap shared CompID → dealer-id map the loader populates
+    /// @param effectiveConfigResolver the instrument → group → venue configuration, when wired: then
+    ///     the YAML lists are the instruments' own overrides, not loaded here (T-0304)
     /// @return dealer list loader
     @Bean
     @DependsOn("membershipBootstrap")
@@ -189,7 +194,8 @@ public class RfqConfiguration {
             final SessionRegistry sessionRegistry,
             final FirmConfigLoader firmConfigLoader,
             final @Autowired(required = false) DataSource dataSource,
-            final ConcurrentHashMap<String, Integer> dealerIdMap) {
+            final ConcurrentHashMap<String, Integer> dealerIdMap,
+            final @Autowired(required = false) InstrumentEffectiveConfigResolver effectiveConfigResolver) {
         /// firmConfigLoader dependency ensures SessionRegistry is populated before
         /// we try to resolve dealer CompIDs to session IDs.
         var loader = new DealerListLoader(sessionRegistry, dealerIdMap);
@@ -203,8 +209,9 @@ public class RfqConfiguration {
             }
         }
 
-        // Load from YAML instrument configs
-        if (!useJdbc && instrumentsProps.instruments() != null) {
+        // Load from YAML instrument configs. T-0304: with the effective-config resolver they are the
+        // instruments' own overrides (InstrumentBootstrap), resolved when each RFQ opens instead.
+        if (!useJdbc && effectiveConfigResolver == null && instrumentsProps.instruments() != null) {
             for (var inst : instrumentsProps.instruments()) {
                 if (inst.rfq() != null && inst.rfq().dealers() != null) {
                     for (String dealerCompId : inst.rfq().dealers()) {
@@ -216,12 +223,23 @@ public class RfqConfiguration {
         return loader;
     }
 
-    /// Creates the dealer router from loaded dealer lists.
+    /// Creates the dealer router. T-0304 (Features 033, 039): with the effective-config resolver,
+    /// each RFQ's dealers are resolved when it opens (instrument, then the database's list, then
+    /// group, then every dealer logged on: [RfqDealerLists]); without it, the lists loaded at
+    /// start-up.
     ///
     /// @param dealerListLoader dealer list loader
+    /// @param effectiveConfigResolver the instrument → group → venue configuration, when wired
+    /// @param dealerIdMap the shared CompID → dealer-id map
     /// @return dealer router
     @Bean
-    public DealerRouter dealerRouter(final DealerListLoader dealerListLoader) {
+    public DealerRouter dealerRouter(final DealerListLoader dealerListLoader,
+            final @Autowired(required = false) InstrumentEffectiveConfigResolver effectiveConfigResolver,
+            final ConcurrentHashMap<String, Integer> dealerIdMap) {
+        if (effectiveConfigResolver != null) {
+            return new DealerRouter(new RfqDealerLists(effectiveConfigResolver,
+                    dealerListLoader.buildInstrumentDealerMap(), dealerIdMap));
+        }
         return new DealerRouter(dealerListLoader.buildInstrumentDealerMap(),
                                 dealerListLoader.buildAllDealers());
     }
@@ -258,6 +276,8 @@ public class RfqConfiguration {
     /// @param maxPerRequesterInstrument the limit on live RFQs per requester and instrument (T-0301)
     /// @param allowDealerQuoteUpdate whether a dealer's new quote replaces its live one (T-0303)
     /// @param maxTimerSeconds the cap on a request's ExpireTime and on every RFQ timer (T-0303)
+    /// @param priceWeight T-0304: the WEIGHTED strategy's weight on price, when given
+    /// @param sizeWeight T-0304: the WEIGHTED strategy's weight on size, when given
     /// @return RFQ engine
     @Bean
     public RfqEngine rfqEngine(
@@ -275,17 +295,27 @@ public class RfqConfiguration {
             final @Value("${market.rfq.max-concurrent-rfqs-per-requester-instrument:1}")
                     int maxPerRequesterInstrument,
             final @Value("${market.rfq.allow-dealer-quote-update:true}") boolean allowDealerQuoteUpdate,
-            final @Value("${market.rfq.quote-window.max-timer-seconds:300}") long maxTimerSeconds) {
+            final @Value("${market.rfq.quote-window.max-timer-seconds:120}") long maxTimerSeconds,
+            final @Value("${market.rfq.quote-selection.weighted.price-weight:#{null}}") @Nullable Double priceWeight,
+            final @Value("${market.rfq.quote-selection.weighted.size-weight:#{null}}") @Nullable Double sizeWeight) {
 
         int maxRfqs = rfq.maxConcurrentRfqs();
-        boolean allowNegotiation = rfq.executionMode() == RfqProperties.ExecutionMode.EXPLICIT;
+        // T-0304 (Feature 011 Rule NEG-0): a setting, off by default (was on whenever EXPLICIT).
+        boolean allowNegotiation = rfq.allowNegotiation();
         boolean doneAwayNotification = rfq.doneAwayNotification();
-        int quantityMatchingPolicy = 0; // FULL_FILL
+        // T-0304 (Rule TE-4): 0 EXACT, 1 DEALER_QUANTITY, 2 MINIMUM (was always EXACT).
+        int quantityMatchingPolicy = switch (rfq.quantityMatching()) {
+            case EXACT           -> 0;
+            case DEALER_QUANTITY -> 1;
+            case MINIMUM         -> 2;
+        };
         int executionMode = rfq.executionMode() == RfqProperties.ExecutionMode.AUTO_BEST ? 1 : 0;
         // T-0303 (Feature 011 Rule TE-8): 0, the default, arms no selection timeout (it used to be
         // read as 10 s, and the timer was never armed).
         int selectionTimeoutSeconds = Math.max(0, rfq.selectionTimeoutSeconds());
-        int negotiationTimeoutSeconds = DEFAULT_NEGOTIATION_TIMEOUT_SECONDS;
+        // T-0304: 0, the default, is the only value start-up accepts until T-0318 arms the timer
+        // (was a hard-coded 5 s that was never armed).
+        int negotiationTimeoutSeconds = Math.max(0, rfq.negotiationTimeoutSeconds());
 
         // Quote window strategy — Feature 033 wires the per-instrument
         // resolver into TimerWindowStrategy so RFQ_QUOTE_WINDOW overrides
@@ -293,7 +323,7 @@ public class RfqConfiguration {
         var windowStrategy = resolveWindowStrategy(rfq, effectiveConfigResolver, venueClock);
 
         // Quote selection strategy
-        var selectionStrategy = resolveSelectionStrategy(rfq);
+        var selectionStrategy = resolveSelectionStrategy(rfq, priceWeight, sizeWeight);
 
         // Anonymization strategy
         var anonymizationStrategy = resolveAnonymizationStrategy(rfq);
@@ -318,7 +348,7 @@ public class RfqConfiguration {
                 executionMode,
                 selectionTimeoutSeconds,
                 negotiationTimeoutSeconds,
-                maxTimerSeconds > 0 ? maxTimerSeconds : 300L,
+                maxTimerSeconds > 0 ? maxTimerSeconds : DEFAULT_MAX_TIMER_SECONDS,
                 venueClock);
         // T-0301 (Feature 011 Rule RF-D-2): live RFQs per requester and instrument (0 = no limit).
         engine.setMaxConcurrentRfqsPerRequesterInstrument(Math.max(0, maxPerRequesterInstrument));
@@ -336,15 +366,17 @@ public class RfqConfiguration {
         return engine;
     }
 
-    /// Daemon thread running the RFQ engine's drain loop.
+    /// Daemon thread firing the RFQ timers: quote windows, selection timeouts and quote expiries.
     ///
     /// @param timerCommandPublisher timer command publisher
     /// @param venueClock the venue clock timers are compared against (T-0218)
+    /// @param rfq RFQ properties: the timers and quote expiries fired per tick (T-0304)
     /// @return RFQ timer thread
     @Bean(initMethod = "start", destroyMethod = "stop")
     public RfqTimerThread rfqTimerThread(final RfqTimerCommandPublisher timerCommandPublisher,
-            final VenueClock venueClock) {
-        return new RfqTimerThread(timerCommandPublisher, 50L, venueClock);
+            final VenueClock venueClock, final RfqProperties rfq) {
+        return new RfqTimerThread(timerCommandPublisher, 50L, venueClock, rfq.timerBatchSize(),
+                rfq.expiryBatchSize());
     }
 
     /// Daemon thread running the RFQ engine's command drain loop.
@@ -491,7 +523,8 @@ public class RfqConfiguration {
     }
 
     private QuoteSelectionStrategy resolveSelectionStrategy(
-            final @Nullable RfqProperties rfq) {
+            final @Nullable RfqProperties rfq, final @Nullable Double priceWeight,
+            final @Nullable Double sizeWeight) {
         if (rfq == null || rfq.quoteSelection()
             == null) {
             return new BestPriceStrategy();
@@ -499,7 +532,15 @@ public class RfqConfiguration {
         return switch (rfq.quoteSelection().strategy()) {
             case BEST_PRICE          -> new BestPriceStrategy();
             case BEST_PRICE_AND_SIZE -> new BestPriceAndSizeStrategy();
-            case WEIGHTED            -> new WeightedStrategy(0.7, 0.3);
+            // T-0304: the configured weights (was a hard-coded 0.7 / 0.3); start-up fails without them
+            // (MarketConfigValidator).
+            case WEIGHTED            -> {
+                if (priceWeight == null || sizeWeight == null) {
+                    throw new IllegalStateException("market.rfq.quote-selection.weighted.price-weight and "
+                            + "size-weight are required when strategy=WEIGHTED");
+                }
+                yield new WeightedStrategy(priceWeight, sizeWeight);
+            }
         };
     }
 

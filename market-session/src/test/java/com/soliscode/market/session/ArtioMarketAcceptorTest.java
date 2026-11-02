@@ -83,7 +83,7 @@ class ArtioMarketAcceptorTest {
                 defaultTransport,
                 /* rateLimitContextFactory */ null,
                 /* topologyA */ true,
-                /* dealerCompIdToId */ Map.of(),
+                /* dealerCompIdToId */ new java.util.concurrent.ConcurrentHashMap<>(),
                 MassCancelTotalAffectedSemantics.DISPATCHED, 5, null,
                 /* participantIdAllocator */ null,
                 new OeOutboundSender(new Fix44OeStandardPlugin()));
@@ -108,7 +108,10 @@ class ArtioMarketAcceptorTest {
         acceptor.onSessionStart(session);
 
         assertThat(acceptor.loggedInSessionIds()).containsExactly(COMPOSITE_KEY);
-        assertThat(acceptor.idToSessionMap()).hasSize(1);
+        // T-0304: a session that may quote (RFQ role BOTH, the default) is also reachable by its
+        // dealer id, assigned at its first logon.
+        assertThat(acceptor.idToSessionMap()).hasSize(2);
+        assertThat(acceptor.idToSessionMap().values()).containsOnly(session);
     }
 
     @Test
@@ -144,7 +147,7 @@ class ArtioMarketAcceptorTest {
                 mock(ArtioFixTranslator.class), mock(ArtioExecutionReportBuilder.class),
                 pendingCancelAllRegistry, /* orderIdAllocator */ null, new FeatureSetHolder(MarketFeatureSet.empty()),
                 Map.of(), mock(Transport.class), null,
-                /* topologyA */ false, Map.of(),
+                /* topologyA */ false, new java.util.concurrent.ConcurrentHashMap<>(),
                 MassCancelTotalAffectedSemantics.DISPATCHED, 5, null,
                 /* participantIdAllocator */ null,
                 new OeOutboundSender(new Fix44OeStandardPlugin()));
@@ -233,7 +236,7 @@ class ArtioMarketAcceptorTest {
                 mock(ArtioFixTranslator.class), mock(ArtioExecutionReportBuilder.class),
                 pendingCancelAllRegistry, /* orderIdAllocator */ null, new FeatureSetHolder(MarketFeatureSet.empty()),
                 Map.of(), mock(Transport.class), null,
-                /* topologyA */ false, Map.of(),
+                /* topologyA */ false, new java.util.concurrent.ConcurrentHashMap<>(),
                 MassCancelTotalAffectedSemantics.DISPATCHED, 5, null,
                 /* participantIdAllocator */ null,
                 new OeOutboundSender(new Fix44OeStandardPlugin()));
@@ -400,7 +403,7 @@ class ArtioMarketAcceptorTest {
                 pendingCancelAllRegistry, /* orderIdAllocator */ null,
                 new FeatureSetHolder(MarketFeatureSet.empty()),
                 Map.of(), mock(Transport.class), null,
-                /* topologyA */ true, Map.of(),
+                /* topologyA */ true, new java.util.concurrent.ConcurrentHashMap<>(),
                 MassCancelTotalAffectedSemantics.DISPATCHED, 5, null,
                 /* participantIdAllocator */ null,
                 new OeOutboundSender(new Fix44OeStandardPlugin()));
@@ -419,7 +422,7 @@ class ArtioMarketAcceptorTest {
                 pendingCancelAllRegistry, /* orderIdAllocator */ null,
                 new FeatureSetHolder(MarketFeatureSet.empty()),
                 Map.of(), transport, null,
-                /* topologyA */ true, Map.of(),
+                /* topologyA */ true, new java.util.concurrent.ConcurrentHashMap<>(),
                 MassCancelTotalAffectedSemantics.DISPATCHED, 5, null,
                 /* participantIdAllocator */ null,
                 sender);

@@ -321,7 +321,7 @@ public class InstrumentGroupConfiguration {
             if (rfq.quoteWindow() != null && rfq.quoteWindow().minDealers() > 0) {
                 return rfq.quoteWindow().minDealers();
             }
-            return 1;
+            return RfqProperties.QuoteWindow.DEFAULT_MIN_DEALERS;
         }
 
         @Override

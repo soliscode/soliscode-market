@@ -20,7 +20,6 @@ class SessionArtioPropertiesTest {
         assertThat(s.orderEntryPort()).isEqualTo(9876);
         assertThat(s.adminPort()).isEqualTo(9878);
         assertThat(s.dropCopyPort()).isEqualTo(9879);
-        assertThat(s.rfqPort()).isEqualTo(9880);
         assertThat(s.libraryPollIdleMs()).isZero();
     }
 
@@ -31,24 +30,21 @@ class SessionArtioPropertiesTest {
                 /* orderEntryPort */ -1,
                 /* adminPort */ 0,
                 /* dropCopyPort */ -100,
-                /* rfqPort */ 0,
                 /* libraryPollIdleMs */ -5);
         assertThat(s.orderEntryPort()).isEqualTo(9876);
         assertThat(s.adminPort()).isEqualTo(9878);
         assertThat(s.dropCopyPort()).isEqualTo(9879);
-        assertThat(s.rfqPort()).isEqualTo(9880);
         assertThat(s.libraryPollIdleMs()).isZero();
     }
 
     @Test
     void canonicalConstructor_preservesValidValues() {
         ArtioProperties.Session s = new ArtioProperties.Session(
-                true, 11111, 11112, 11113, 11114, 7);
+                true, 11111, 11112, 11113, 7);
         assertThat(s.enabled()).isTrue();
         assertThat(s.orderEntryPort()).isEqualTo(11111);
         assertThat(s.adminPort()).isEqualTo(11112);
         assertThat(s.dropCopyPort()).isEqualTo(11113);
-        assertThat(s.rfqPort()).isEqualTo(11114);
         assertThat(s.libraryPollIdleMs()).isEqualTo(7);
     }
 

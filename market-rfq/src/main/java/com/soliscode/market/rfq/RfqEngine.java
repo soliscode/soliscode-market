@@ -1,6 +1,7 @@
 package com.soliscode.market.rfq;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -67,6 +68,10 @@ public class RfqEngine {
     private final Set<Integer> onlineDealers = new HashSet<>();
     /// T-0305: every dealer the session layer has reported, logged on or not.
     private final Set<Integer> reportedDealers = new HashSet<>();
+    /// T-0304: [#onlineDealers] as an array, for an RFQ whose instrument names no dealer list;
+    /// rebuilt only after a dealer logs on or off.
+    private int[] onlineDealerIds = new int[0];
+    private boolean onlineDealerIdsStale;
     private boolean trackDealerSessions;
     /// T-0303 (Feature 011 Rule RF-TS): instruments out of continuous trading. The session layer
     /// checks the state before it sends a QuoteRequest; this closes the window between that check
@@ -187,7 +192,12 @@ public class RfqEngine {
         // T-0305: nothing but an ExecutionReport is published to a dealer that is away (#298).
         eventPublisherArg.setAwayDealer(target -> trackDealerSessions && reportedDealers.contains(target)
                 && !onlineDealers.contains(target));
-        this.dealerRouter = dealerRouterArg;
+        // T-0304: an instrument that names no dealer list (DealerRouter.EVERY_DEALER) is quoted by
+        // every dealer logged on.
+        this.dealerRouter = new DealerRouter(instrumentId -> {
+            int[] dealers = dealerRouterArg.resolveEligibleDealers(instrumentId);
+            return dealers == DealerRouter.EVERY_DEALER ? onlineDealerIds() : dealers;
+        });
         this.tradeReporter = tradeReporterArg;
         this.leaseHolder = leaseHolderArg;
         this.timerCommandPublisher = timerCommandPublisherArg;
@@ -264,7 +274,8 @@ public class RfqEngine {
                 RfqEventPublisher.REJECT_OTHER, "RFQ capacity exceeded");
             return;
         }
-        processor.configure(sealedPresentation.test(command.instrumentId()), executionMode == 1 /* AUTO_BEST */);
+        processor.configure(sealedPresentation.test(command.instrumentId()), executionMode == 1 /* AUTO_BEST */,
+            quantityMatchingPolicy);
         processor.open(command, dealerRouter, dealerOnline, windowManager, eventPublisher);
         registry.put(command.rfqId(), processor);
         afterCommand(processor);
@@ -411,7 +422,7 @@ public class RfqEngine {
         boolean withdraw = command.side() == 1;
         if (dealer != 0) {
             reportedDealers.add(dealer);
-            onlineDealers.remove(dealer);
+            onlineDealerIdsStale |= onlineDealers.remove(dealer);
         }
         forEachLive(processor -> {
             if (processor.isRequester(requester)) {
@@ -429,8 +440,23 @@ public class RfqEngine {
     private void onSessionUp(final RfqCommand command) {
         if (command.dealerId() != 0) {
             reportedDealers.add(command.dealerId());
-            onlineDealers.add(command.dealerId());
+            onlineDealerIdsStale |= onlineDealers.add(command.dealerId());
         }
+    }
+
+    /// T-0304: the dealers logged on, as an array; rebuilt after a logon or logoff only.
+    private int[] onlineDealerIds() {
+        if (onlineDealerIdsStale) {
+            int[] ids = new int[onlineDealers.size()];
+            int i = 0;
+            for (int dealer : onlineDealers) {
+                ids[i++] = dealer;
+            }
+            Arrays.sort(ids);
+            onlineDealerIds = ids;
+            onlineDealerIdsStale = false;
+        }
+        return onlineDealerIds;
     }
 
     /// T-0303 (Feature 011 Rule RF-TS): the instrument left continuous trading; its open RFQs end.

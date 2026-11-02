@@ -12,7 +12,9 @@ import java.util.Set;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.SmartInitializingSingleton;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.env.ConfigurableEnvironment;
 import org.springframework.core.env.Environment;
 import org.springframework.core.env.PropertySource;
@@ -45,6 +47,7 @@ import com.soliscode.market.app.config.CodecProperties;
 import com.soliscode.market.app.config.ConfigSourceProperties;
 import com.soliscode.market.app.config.DropCopyProperties;
 import com.soliscode.market.app.config.FeatureSetValidator;
+import com.soliscode.market.app.config.FirmsProperties;
 import com.soliscode.market.app.config.InstrumentGroupsProperties;
 import com.soliscode.market.app.config.InstrumentsProperties;
 import com.soliscode.market.app.config.LeaseProperties;
@@ -54,6 +57,7 @@ import com.soliscode.market.app.config.MatchingProperties;
 import com.soliscode.market.app.config.PersistenceProperties;
 import com.soliscode.market.app.config.PreTradeProperties;
 import com.soliscode.market.app.config.QuiescenceProperties;
+import com.soliscode.market.app.config.RfqProperties;
 import com.soliscode.market.app.config.SessionStoreProperties;
 import com.soliscode.market.app.config.SessionsProperties;
 import com.soliscode.market.app.config.SettlementModes;
@@ -99,6 +103,8 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
     private final MarketFeatureSet featureSet;
     private final FeatureSetValidator featureSetValidator;
     private final @Nullable Environment environment;
+    /// T-0304: the RFQ settings' checks (Feature 011), when wired.
+    private @Nullable RfqSettingsValidator rfqSettings;
 
     /// Creates a config validator over the per-subsystem properties roots.
     /// Feature 031 Phase 2: `systemConfigService` supplies the catalog +
@@ -174,6 +180,17 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
         this.environment = environmentArg;
     }
 
+    /// T-0304: wires Feature 011's start-up checks of the RFQ settings ([RfqSettingsValidator]),
+    /// whose refusals are reported with the others.
+    ///
+    /// @param rfq the RFQ settings
+    /// @param firms the configured firms, when bound
+    @Autowired(required = false)
+    public void setRfqSettings(final RfqProperties rfq, final ObjectProvider<FirmsProperties> firms) {
+        this.rfqSettings = new RfqSettingsValidator(rfq, instrumentsProps, instrumentGroups, sessions,
+                firms.getIfAvailable(), environment);
+    }
+
     @Override
     public void afterSingletonsInstantiated() {
         List<String> errors = new ArrayList<>();
@@ -211,6 +228,9 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
         validateFeatureCatalog(errors);
         validateSettlementModes(errors);
         detectLegacyAliasContradictions(errors);
+        if (rfqSettings != null) {
+            rfqSettings.validate(errors);
+        }
 
         // Warning-only checks
         warnAdminTransportTlsTopologyC();
