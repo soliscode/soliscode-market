@@ -224,6 +224,13 @@ final class RfqEngineTestSupport {
         }
 
         @Override
+        public void publishDealerRfqEnded(final int dealer, final long rfqId, final int instrumentId,
+                final int quoteStatus, final @NonNull String text) {
+            events.add(new CapturedEvent("DealerRfqEnded", dealer, rfqId, 0, instrumentId, 0, 0, 0, quoteStatus,
+                    text));
+        }
+
+        @Override
         public void publishQuoteExpired(final int targetSessionId, final long rfqId, final long quoteId) {
             events.add(new CapturedEvent("QuoteExpired", targetSessionId, rfqId, quoteId,
                     0, 0, 0, 0, 7, ""));

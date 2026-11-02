@@ -123,13 +123,16 @@ Sent by the engine to notify dealers and the requester of state changes in the R
 
 | Tag | Field | Type | Req | Notes |
 |-----|-------|------|-----|-------|
-| 131 | QuoteReqID | String | C | RFQ session this relates to |
-| 117 | QuoteID | String | C | Specific quote this relates to (absent for session-level notifications) |
-| 297 | QuoteStatus | Int | Y | See QuoteStatus enumeration below |
-| 300 | QuoteRejectReason | Int | C | Present when QuoteStatus indicates rejection |
-| 55 | Symbol | String | N | |
+| 649 | QuoteStatusReqID | String | N | Echoed when answering a QuoteStatusRequest |
+| 131 | QuoteReqID | String | N | The RFQ this relates to |
+| 117 | QuoteID | String | **Y** | Required in FIX 4.3, 4.4 and 5.0; optional only from FIX 5.0 SP1. A report about a whole request still needs a value: this venue puts the RFQ's id (`R<n>`) there, `R0` when none |
+| 297 | QuoteStatus | Int | N | See QuoteStatus enumeration below |
+| 55 | Symbol | String | **Y** | The Instrument component is required, and Symbol is required within it |
 | 537 | QuoteType | Int | N | |
-| 58 | Text | String | N | |
+| 58 | Text | String | N | The reason for a rejection: FIX 4.4's QuoteStatusReport has no QuoteRejectReason (300) |
+
+Checked against QuickFIX/J's standard `FIX44.xml` (T-0351; a copy is at
+`market-test-support/src/main/resources/fix/standard/FIX44.xml`).
 
 ### QuoteStatus (tag 297) Values — Full Enumeration
 
@@ -168,19 +171,20 @@ Sent by the engine to notify dealers and the requester of state changes in the R
 
 ## QuoteResponse (35=AJ) — FIX 4.4+
 
-Sent by the requester to accept, counter, pass, cover, or indicate done-away.
+Sent by the requester to accept, counter or pass, and by a venue to a dealer about its quote (done away, cover, expired, pass, counter).
+
+**No QuoteReqID (131).** No FIX version up to 5.0 SP2 has 131 on QuoteResponse. The message answers a quote, and the QuoteID names it (and so the request). A dictionary that adds 131 here is an extension; a client with the standard dictionary cannot send it and rejects it on receipt.
 
 | Tag | Field | Type | Req | Notes |
 |-----|-------|------|-----|-------|
-| 693 | QuoteRespID | String | Y | Requester-assigned response identifier |
-| 117 | QuoteID | String | C | Quote being responded to (required for Accept/Counter/Cover/Pass) |
-| 131 | QuoteReqID | String | N | RFQ session identifier |
+| 693 | QuoteRespID | String | Y | Assigned by the sender of the response |
+| 117 | QuoteID | String | C | The quote being responded to; the only id naming the request |
 | 694 | QuoteRespType | Int | Y | See QuoteRespType enumeration |
 | 44 | Price | Price | C | Required for Counter (QuoteRespType=2) — the counter price |
 | 132 | BidPx | Price | N | Counter bid (for two-sided counter) |
 | 133 | OfferPx | Price | N | Counter offer (for two-sided counter) |
 | 38 | OrderQty | Qty | N | |
-| 55 | Symbol | String | N | |
+| 55 | Symbol | String | **Y** | The Instrument component is required |
 | 54 | Side | Char | N | |
 | 58 | Text | String | N | |
 

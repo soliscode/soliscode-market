@@ -31,6 +31,12 @@ public final class RfqIds {
     public static final String RFQ_PREFIX = "R";
     /// The prefix of the venue's quote id, the QuoteID the requester sees.
     public static final String QUOTE_PREFIX = "Q";
+    /// T-0351: the QuoteID (117) of a QuoteStatusReport that names no quote and no known RFQ (FIX 4.4
+    /// requires 117 on every QuoteStatusReport). The venue's RFQ ids start at 1, so `R0` is none.
+    public static final String NO_RFQ_ID = RFQ_PREFIX + "0";
+    /// T-0351: the Symbol (55) of a message about no instrument the venue knows, where FIX 4.4
+    /// requires the Instrument component (QuoteStatusReport, QuoteRequestReject).
+    public static final String NO_SYMBOL = "[N/A]";
     /// T-0303: how many QuoteStatusRequests are remembered for their answers.
     static final int STATUS_REQUESTS_KEPT = 1024;
     /// T-0303: how many acceptances are remembered for their answers.

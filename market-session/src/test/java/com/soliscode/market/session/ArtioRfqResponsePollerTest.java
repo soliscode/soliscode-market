@@ -247,7 +247,14 @@ class ArtioRfqResponsePollerTest {
 
         String none = ArtioOutboundTestSupport.encode(
                 poller.buildStatusReport(statusEvent(42, 0L, 0L, 9, ref))).toString();
-        assertThat(none).contains("649=SR-1", "297=9", "58=No live quote").doesNotContain("117=");
+        // T-0351: FIX 4.4 requires QuoteID and the Instrument: with no quote, no RFQ and no instrument,
+        // R0 and [N/A]; with an RFQ, its id and its instrument.
+        assertThat(none).contains("649=SR-1", "297=9", "58=No live quote", "117=" + RfqIds.NO_RFQ_ID,
+                "55=" + RfqIds.NO_SYMBOL);
+
+        String noQuoteOnRfq = ArtioOutboundTestSupport.encode(
+                poller.buildStatusReport(statusEvent(42, rfqId, 0L, 9, ref))).toString();
+        assertThat(noQuoteOnRfq).contains("131=MY-QR", "117=R" + rfqId, "297=9", "55=1");
     }
 
     /// T-0303: a refused acceptance is an ExecutionReport reject echoing the hit's QuoteRespID.
@@ -401,15 +408,27 @@ class ArtioRfqResponsePollerTest {
         assertThat(dealer).contains("|11=DLR-Q|", "|37=R" + rfqId + "-2|").doesNotContain("|693=");
     }
 
+    /// T-0351: FIX 4.4's QuoteResponse has no QuoteReqID; the dealer's own QuoteID names the quote.
     @Test
-    void aDealerNotice_isAQuoteResponse_withTheDealersOwnQuoteId() {
+    void aDealerNotice_isAQuoteResponse_withTheDealersOwnQuoteId_andNoQuoteReqId() {
         RfqIds ids = new RfqIds(4);
         long rfqId = ids.openRfq(42, "MY-QR", 1);
         long quoteId = ids.newQuote(7, "DLR-Q", rfqId);
 
         String fix = fix(pollerWith(ids).buildDealerNotice(event(RfqEvent.DEALER_NOTICE, 7, 5, rfqId, quoteId)));
 
-        assertThat(fix).contains("|35=AJ|", "|131=R" + rfqId + "|", "|117=DLR-Q|", "|694=5|", "|55=1|");
+        assertThat(fix).contains("|35=AJ|", "|117=DLR-Q|", "|694=5|", "|55=1|").doesNotContain("|131=");
+    }
+
+    /// T-0351: a notice naming no quote (the engine sends none) still carries a QuoteID: the RFQ's.
+    @Test
+    void aDealerNotice_withoutAQuote_carriesTheRfqsIdAsQuoteId() {
+        RfqIds ids = new RfqIds(4);
+        long rfqId = ids.openRfq(42, "MY-QR", 1);
+
+        String fix = fix(pollerWith(ids).buildDealerNotice(event(RfqEvent.DEALER_NOTICE, 7, 6, rfqId, 0L)));
+
+        assertThat(fix).contains("|35=AJ|", "|117=R" + rfqId + "|").doesNotContain("|131=");
     }
 
     @Test
@@ -422,14 +441,28 @@ class ArtioRfqResponsePollerTest {
         assertThat(fix).contains("|35=AG|", "|131=MY-QR|", "|658=8|", "|55=1|");
     }
 
+    /// T-0351: a report about the whole RFQ carries the RFQ's id as QuoteID (FIX 4.4 requires one)
+    /// and its instrument, found from the RFQ when the event has none.
     @Test
-    void theRfqsEnd_isAStatusReportWithoutQuoteId() {
+    void theRfqsEnd_isAStatusReportWithTheRfqsIdAsQuoteId() {
         RfqIds ids = new RfqIds(4);
         long rfqId = ids.openRfq(42, "MY-QR", 1);
 
         String fix = fix(pollerWith(ids).buildQuoteStatus(event(RfqEvent.RFQ_ENDED, 42, 7, rfqId, 99L), false));
 
-        assertThat(fix).contains("|35=AI|", "|131=MY-QR|", "|297=7|").doesNotContain("|117=");
+        assertThat(fix).contains("|35=AI|", "|131=MY-QR|", "|117=R" + rfqId + "|", "|297=7|", "|55=1|");
+    }
+
+    /// T-0351: a dealer without a quote is told the RFQ's end the same way, under the venue's ids.
+    @Test
+    void theRfqsEnd_toADealer_namesTheRfqByTheVenuesId() {
+        RfqIds ids = new RfqIds(4);
+        long rfqId = ids.openRfq(42, "MY-QR", 1);
+
+        String fix = fix(pollerWith(ids).buildQuoteStatus(event(RfqEvent.RFQ_ENDED, 7, 4, rfqId, 0L), false));
+
+        assertThat(fix).contains("|35=AI|", "|131=R" + rfqId + "|", "|117=R" + rfqId + "|", "|297=4|")
+                .doesNotContain("MY-QR");
     }
 
     private static String fix(final Encoder enc) {

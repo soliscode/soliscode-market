@@ -34,6 +34,71 @@
                     <argLine>--enable-preview --sun-misc-unsafe-memory-access=allow -XX:+EnableDynamicAgentLoading -Xshare:off --add-exports java.base/jdk.internal.ref=ALL-UNNAMED --add-opens java.base/jdk.internal.misc=ALL-UNNAMED --add-opens java.base/sun.nio.ch=ALL-UNNAMED --add-opens java.base/java.lang.reflect=ALL-UNNAMED --add-opens java.base/java.lang=ALL-UNNAMED @{jacoco.surefireArgLine}</argLine>
                 </configuration>
             </plugin>
+            <!-- T-0351: Artio codecs generated from the STANDARD FIX 4.4 dictionary
+                 (src/main/resources/fix/standard/FIX44.xml, QuickFIX/J's, unchanged), so
+                 that tests can encode a message as a client with that dictionary would:
+                 its QuoteResponseEncoder, for one, has no QuoteReqID (131). The venue's
+                 own codecs (market-session artiogen) come from its extended dictionary. -->
+            <plugin>
+                <groupId>org.codehaus.mojo</groupId>
+                <artifactId>exec-maven-plugin</artifactId>
+                <version>3.4.1</version>
+                <executions>
+                    <execution>
+                        <id>artio-standard-fix44-codegen</id>
+                        <phase>generate-sources</phase>
+                        <goals>
+                            <goal>exec</goal>
+                        </goals>
+                        <configuration>
+                            <executable>java</executable>
+                            <arguments>
+                                <argument>--add-opens</argument>
+                                <argument>java.base/jdk.internal.misc=ALL-UNNAMED</argument>
+                                <argument>--add-opens</argument>
+                                <argument>java.base/java.nio=ALL-UNNAMED</argument>
+                                <argument>-Dfix.codecs.parent_package=com.soliscode.market.test.fix.standard.artiogen</argument>
+                                <argument>-cp</argument>
+                                <classpath/>
+                                <argument>uk.co.real_logic.artio.dictionary.CodecGenerationTool</argument>
+                                <argument>${project.build.directory}/generated-sources/artio</argument>
+                                <argument>${project.basedir}/src/main/resources/fix/standard/FIX44.xml</argument>
+                            </arguments>
+                        </configuration>
+                    </execution>
+                </executions>
+                <dependencies>
+                    <dependency>
+                        <groupId>uk.co.real-logic</groupId>
+                        <artifactId>artio-codecs</artifactId>
+                        <version>${artio.version}</version>
+                    </dependency>
+                    <dependency>
+                        <groupId>uk.co.real-logic</groupId>
+                        <artifactId>sbe-tool</artifactId>
+                        <version>${sbe.version}</version>
+                    </dependency>
+                </dependencies>
+            </plugin>
+            <plugin>
+                <groupId>org.codehaus.mojo</groupId>
+                <artifactId>build-helper-maven-plugin</artifactId>
+                <version>3.6.0</version>
+                <executions>
+                    <execution>
+                        <id>add-artio-generated-source</id>
+                        <phase>generate-sources</phase>
+                        <goals>
+                            <goal>add-source</goal>
+                        </goals>
+                        <configuration>
+                            <sources>
+                                <source>${project.build.directory}/generated-sources/artio</source>
+                            </sources>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
         </plugins>
     </build>
 

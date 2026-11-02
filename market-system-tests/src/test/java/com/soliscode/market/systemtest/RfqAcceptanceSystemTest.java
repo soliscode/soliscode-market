@@ -149,14 +149,16 @@ class RfqAcceptanceSystemTest extends RfqVenueSupport {
         otherDealer().send(pass(venueRfq, "RFQLIVE"));
         dealer.send(quote(venueRfq, "RFQLIVE", id("E"), "12", utc(venueNow() + 400)));
 
-        // First the quote's own expiry (297=7 with its QuoteID), then the RFQ's end (without one).
+        // First the quote's own expiry (297=7 with its QuoteID), then the RFQ's end (T-0351: the RFQ's
+        // id as its QuoteID).
         long deadline = System.nanoTime() + TIMEOUT.toNanos();
         FixView ended = null;
         while (ended == null && System.nanoTime() < deadline) {
             for (FixView m : requester.capturedMessages()) {
                 if ("AI".equals(m.msgType()) && m.isSetField(FixTags.QUOTE_REQ_ID)
                         && quoteReqId.equals(m.getString(FixTags.QUOTE_REQ_ID))
-                        && "7".equals(m.getString(297)) && !m.isSetField(FixTags.QUOTE_ID)) {
+                        && "7".equals(m.getString(297)) && m.isSetField(FixTags.QUOTE_ID)
+                        && venueRfq.equals(m.getString(FixTags.QUOTE_ID))) {
                     ended = m;
                 }
             }
@@ -227,7 +229,8 @@ class RfqAcceptanceSystemTest extends RfqVenueSupport {
         venueRfq(otherDealer(), "RFQLIVE");
         String worse = id("W");
         dealer.send(quote(venueRfq, "RFQLIVE", worse, "12", null));
-        otherDealer().send(quote(venueRfq, "RFQLIVE", id("B"), "11", null));
+        String better = id("B");
+        otherDealer().send(quote(venueRfq, "RFQLIVE", better, "11", null));
         String shownWorse = requester.awaitPresentedQuoteId(quoteReqId, "12", TIMEOUT);
         requester.awaitPresentedQuoteId(quoteReqId, "11", TIMEOUT);
 
@@ -237,11 +240,12 @@ class RfqAcceptanceSystemTest extends RfqVenueSupport {
 
         assertThat(awaitWith(requester, "8", FixTags.CL_ORD_ID, respId).getString(FixTags.LAST_PX)).isEqualTo("12");
         assertThat(awaitWith(dealer, "8", FixTags.CL_ORD_ID, worse).getString(FixTags.EXEC_TYPE)).isEqualTo("F");
-        assertThat(awaitWith(otherDealer(), "AJ", FixTags.QUOTE_REQ_ID, venueRfq).getString(694))
+        // T-0351: a QuoteResponse names the dealer's quote by its own QuoteID (FIX 4.4 has no 131 on it).
+        assertThat(awaitWith(otherDealer(), "AJ", FixTags.QUOTE_ID, better).getString(694))
                 .as("Done Away").isEqualTo("5");
         LockSupport.parkNanos(Duration.ofMillis(300).toNanos());
         assertThat(dealer.capturedMessages()).as("the winner is not told it was done away")
-                .noneMatch(m -> "AJ".equals(m.msgType()) && venueRfq.equals(m.getString(FixTags.QUOTE_REQ_ID)));
+                .noneMatch(m -> "AJ".equals(m.msgType()) && worse.equals(m.getString(FixTags.QUOTE_ID)));
     }
 
     /// AC-RFQ-34: an acceptance of a quote its dealer has withdrawn is refused with an
@@ -265,14 +269,15 @@ class RfqAcceptanceSystemTest extends RfqVenueSupport {
         assertThat(refused.getString(FixTags.TEXT)).isEqualTo("Quote no longer active");
     }
 
-    /// AC-RFQ-39 and AC-RFQ-13b: the requester's pass ends the RFQ; the requester is told 297=4 and
-    /// every dealer QuoteResponse 6.
+    /// AC-RFQ-39 and AC-RFQ-13b: the requester's pass ends the RFQ; the requester is told 297=4, the
+    /// dealer that quoted QuoteResponse 6 and the one that did not QuoteStatusReport 297=4 (T-0351).
     @Test
     void theRequestersPass_endsTheRfq_andEveryDealerIsTold() {
         String quoteReqId = id("RP");
         String venueRfq = open(quoteReqId, "RFQLIVE", null);
         venueRfq(otherDealer(), "RFQLIVE");
-        dealer.send(quote(venueRfq, "RFQLIVE", id("Q"), "12", null));
+        String own = id("Q");
+        dealer.send(quote(venueRfq, "RFQLIVE", own, "12", null));
         requester.awaitPresentedQuoteId(quoteReqId, "12", TIMEOUT);
 
         requester.send(ArtioQuoteResponseBuilder.create().quoteRespId(id("PASS")).quoteReqId(quoteReqId)
@@ -280,9 +285,9 @@ class RfqAcceptanceSystemTest extends RfqVenueSupport {
 
         assertThat(requester.awaitQuoteStatus(quoteReqId, "4", TIMEOUT).getString(FixTags.TEXT))
                 .isEqualTo("The requester passed");
-        for (ArtioFixTestClient c : new ArtioFixTestClient[] {dealer, otherDealer()}) {
-            assertThat(awaitWith(c, "AJ", FixTags.QUOTE_REQ_ID, venueRfq).getString(694)).as("Pass").isEqualTo("6");
-        }
+        assertThat(awaitWith(dealer, "AJ", FixTags.QUOTE_ID, own).getString(694)).as("Pass").isEqualTo("6");
+        assertThat(awaitWith(otherDealer(), "AI", FixTags.QUOTE_REQ_ID, venueRfq).getString(297))
+                .as("Canceled All").isEqualTo("4");
     }
 
     /// AC-RFQ-13a: under W-3 the requester's pass ends the RFQ; it does not close the window into a
@@ -292,16 +297,17 @@ class RfqAcceptanceSystemTest extends RfqVenueSupport {
         String quoteReqId = id("W3P");
         String venueRfq = open(quoteReqId, "RFQW3", null);
         venueRfq(otherDealer(), "RFQW3");
-        dealer.send(quote(venueRfq, "RFQW3", id("Q"), "12", null));
+        String own = id("Q");
+        dealer.send(quote(venueRfq, "RFQW3", own, "12", null));
         requester.awaitPresentedQuoteId(quoteReqId, "12", TIMEOUT);
 
         requester.send(ArtioQuoteResponseBuilder.create().quoteRespId(id("PASS")).quoteReqId(quoteReqId)
                 .quoteRespType(6).build());
 
         requester.awaitQuoteStatus(quoteReqId, "4", TIMEOUT);
-        for (ArtioFixTestClient c : new ArtioFixTestClient[] {dealer, otherDealer()}) {
-            assertThat(awaitWith(c, "AJ", FixTags.QUOTE_REQ_ID, venueRfq).getString(694)).as("Pass").isEqualTo("6");
-        }
+        assertThat(awaitWith(dealer, "AJ", FixTags.QUOTE_ID, own).getString(694)).as("Pass").isEqualTo("6");
+        assertThat(awaitWith(otherDealer(), "AI", FixTags.QUOTE_REQ_ID, venueRfq).getString(297))
+                .as("Canceled All").isEqualTo("4");
     }
 
     /// AC-RFQ-13: under W-3 quoting stays open past the 2 s timer, but closes at `max-timer-seconds`
@@ -401,7 +407,7 @@ class RfqAcceptanceSystemTest extends RfqVenueSupport {
         requester.send(ArtioQuoteResponseBuilder.create().quoteRespId(id("PASS")).quoteReqId(quoteReqId)
                 .quoteRespType(6).build());
         requester.awaitQuoteStatus(quoteReqId, "4", TIMEOUT);
-        assertThat(awaitWith(dealer, "AJ", FixTags.QUOTE_REQ_ID, venueRfq).getString(694)).isEqualTo("6");
+        assertThat(awaitWith(dealer, "AI", FixTags.QUOTE_REQ_ID, venueRfq).getString(297)).isEqualTo("4");
 
         long left = System.nanoTime();
         ArtioFixTestClient back = client("ARTIOCLIENT3");

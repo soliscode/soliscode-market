@@ -116,7 +116,8 @@ final class ArtioRfqInboundTranslator {
                 instrumentId = translator.resolveInstrument(!symbol.isEmpty(), symbol, securityId,
                         a.securityIdSource());
                 if (instrumentId < 0) {
-                    rejectCallback.rejectQuoteStatusRequest(statusReqId, translator.lastInstrumentRefusal());
+                    rejectCallback.rejectQuoteStatusRequest(statusReqId, nonEmpty(a.quoteId()),
+                            translator.lastInstrumentRefusal());
                     return null;
                 }
             }
@@ -126,7 +127,7 @@ final class ArtioRfqInboundTranslator {
                 RfqIds.Quote own = translator.rfqIds().dealerQuote(sessionId, named);
                 RfqIds.Quote quote = own != null ? own : translator.rfqIds().venueQuote(named);
                 if (quote == null) {
-                    rejectCallback.rejectQuoteStatusRequest(statusReqId, "Unknown QuoteID: " + named);
+                    rejectCallback.rejectQuoteStatusRequest(statusReqId, named, "Unknown QuoteID: " + named);
                     return null;
                 }
                 quoteId = quote.quoteId();
@@ -141,8 +142,12 @@ final class ArtioRfqInboundTranslator {
             return cmd;
         } catch (Exception e) {
             log.error("Failed to translate QuoteStatusRequest", e);
-            rejectCallback.rejectQuoteStatusRequest(quoteStatusRequestAcceptor.statusReqId(), "Internal error");
+            rejectCallback.rejectQuoteStatusRequest(quoteStatusRequestAcceptor.statusReqId(), null, "Internal error");
             return null;
         }
+    }
+
+    private static @Nullable String nonEmpty(final String value) {
+        return value.isEmpty() ? null : value;
     }
 }

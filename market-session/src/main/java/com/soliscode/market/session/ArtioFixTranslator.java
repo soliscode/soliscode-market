@@ -100,6 +100,8 @@ public final class ArtioFixTranslator implements VenueClockAware {
     private static final int QRR_OTHER = 99;
     private static final int BUSINESS_REJECT_OTHER = 0;
     private static final int BUSINESS_REJECT_UNKNOWN_ID = 1;
+    /// T-0351: BusinessRejectReason 5, Conditionally Required Field Missing.
+    private static final int BUSINESS_REJECT_FIELD_MISSING = 5;
     private static final int QUOTE_RESP_HIT_LIFT = 1;
     private static final int QUOTE_RESP_COUNTER = 2;
     private static final int QUOTE_RESP_PASS = 6;
@@ -1210,7 +1212,9 @@ public final class ArtioFixTranslator implements VenueClockAware {
                 return null;
             }
             if (dealerQuoteId.isEmpty()) {
-                rejectCallback.rejectQuote(quoteReqId, null, QUOTE_STATUS_REJECTED, "QuoteID is required");
+                // T-0351: the report names no quote of the dealer's, so its QuoteID is the RFQ's id.
+                rejectCallback.rejectQuote(quoteReqId, RfqIds.venueRfqId(rfq.rfqId()), QUOTE_STATUS_REJECTED,
+                        "QuoteID is required");
                 return null;
             }
 
@@ -1342,9 +1346,12 @@ public final class ArtioFixTranslator implements VenueClockAware {
 
     /// Translates a `QuoteResponse` (35=AJ).
     ///
-    /// T-0301: only the RFQ's requester may respond: the QuoteReqID is looked up among the
-    /// session's own RFQs. The QuoteRespID must be new to the session (one id space with its
-    /// ClOrdIDs and QuoteIDs). The quote is named by the venue's QuoteID.
+    /// T-0301: only the RFQ's requester may respond. The QuoteRespID must be new to the session (one
+    /// id space with its ClOrdIDs and QuoteIDs). The quote is named by the venue's QuoteID.
+    ///
+    /// T-0351: FIX 4.4's QuoteResponse has no QuoteReqID (131). The RFQ is found from the venue's
+    /// QuoteID, which must name a quote on one of the session's own RFQs. A QuoteReqID, where a
+    /// client still sends one, is looked up among the session's RFQs and must agree with the QuoteID.
     ///
     /// @param buffer body buffer
     /// @param offset start offset
@@ -1367,10 +1374,26 @@ public final class ArtioFixTranslator implements VenueClockAware {
                         "Session may not respond to quotes (its RFQ role is DEALER)");
                 return null;
             }
-            RfqIds.Rfq rfq = rfqIds.requesterRfq(sessionId, quoteReqId);
-            if (rfq == null) {
-                rejectCallback.rejectBusiness(BUSINESS_REJECT_UNKNOWN_ID, quoteRespId,
-                        "Unknown QuoteReqID: " + quoteReqId);
+            String namedQuoteId = a.quoteIdSet ? a.quoteId() : "";
+            RfqIds.Rfq rfq;
+            if (!quoteReqId.isEmpty()) {
+                rfq = rfqIds.requesterRfq(sessionId, quoteReqId);
+                if (rfq == null) {
+                    rejectCallback.rejectBusiness(BUSINESS_REJECT_UNKNOWN_ID, quoteRespId,
+                            "Unknown QuoteReqID: " + quoteReqId);
+                    return null;
+                }
+            } else if (!namedQuoteId.isEmpty()) {
+                rfq = requesterRfqOfQuote(sessionId, namedQuoteId);
+                if (rfq == null) {
+                    // A quote on another session's RFQ is answered as unknown: it names nothing to this one.
+                    rejectCallback.rejectBusiness(BUSINESS_REJECT_UNKNOWN_ID, quoteRespId,
+                            "Unknown QuoteID: " + namedQuoteId);
+                    return null;
+                }
+            } else {
+                rejectCallback.rejectBusiness(BUSINESS_REJECT_FIELD_MISSING, quoteRespId,
+                        "QuoteID (117) is required: it names the quote responded to");
                 return null;
             }
             // T-0288: as on a Quote; a QuoteResponse becomes an order, so it is refused as one.
@@ -1399,12 +1422,12 @@ public final class ArtioFixTranslator implements VenueClockAware {
                 return null;
             }
             long quoteId = 0L;
-            if (a.quoteIdSet) {
-                RfqIds.Quote quote = rfqIds.requesterQuote(rfq.rfqId(), a.quoteId());
+            if (!namedQuoteId.isEmpty()) {
+                RfqIds.Quote quote = rfqIds.requesterQuote(rfq.rfqId(), namedQuoteId);
                 if (quote == null) {
                     // api-contracts "RFQ over FIX 4.4", Refusals: an id the venue does not know is 380=1.
                     rejectCallback.rejectBusiness(BUSINESS_REJECT_UNKNOWN_ID, quoteRespId,
-                            "Unknown QuoteID: " + a.quoteId());
+                            "Unknown QuoteID: " + namedQuoteId);
                     return null;
                 }
                 quoteId = quote.quoteId();
@@ -1451,6 +1474,13 @@ public final class ArtioFixTranslator implements VenueClockAware {
             rejectCallback.rejectOrder(0, "Internal error");
             return null;
         }
+    }
+
+    /// T-0351: the session's own RFQ that a venue QuoteID (`Q` and digits) belongs to.
+    private RfqIds.@Nullable Rfq requesterRfqOfQuote(final int sessionId, final String venueQuoteId) {
+        RfqIds.Quote quote = rfqIds.venueQuote(venueQuoteId);
+        RfqIds.Rfq rfq = quote != null ? rfqIds.rfq(quote.rfqId()) : null;
+        return rfq != null && rfq.requesterSessionId() == sessionId ? rfq : null;
     }
 
     /// T-0303: translates a dealer's `QuoteRequestReject (35=AG)`, a pass ([ArtioRfqInboundTranslator]).
@@ -1906,7 +1936,8 @@ public final class ArtioFixTranslator implements VenueClockAware {
         /// and the reason in `Text (58)`. The default calls [#rejectOrder].
         ///
         /// @param quoteReqId  the message's `QuoteReqID (131)`
-        /// @param quoteId     the dealer's `QuoteID (117)`, or `null`
+        /// @param quoteId     the dealer's `QuoteID (117)`, or `null` (T-0351: the report then carries
+        ///     [RfqIds#NO_RFQ_ID], as FIX 4.4 requires a QuoteID)
         /// @param quoteStatus the `QuoteStatus (297)` to report
         /// @param reason      rejection reason text
         default void rejectQuote(final String quoteReqId, final @Nullable String quoteId, final int quoteStatus,
@@ -1943,8 +1974,11 @@ public final class ArtioFixTranslator implements VenueClockAware {
         /// with the reason in Text. The default calls [#rejectOrder].
         ///
         /// @param quoteStatusReqId the request's QuoteStatusReqID (649)
+        /// @param quoteId the QuoteID the request named, echoed (T-0351); `null` when it named none, and
+        ///     the report then carries [RfqIds#NO_RFQ_ID]
         /// @param reason the reason in words
-        default void rejectQuoteStatusRequest(final String quoteStatusReqId, final String reason) {
+        default void rejectQuoteStatusRequest(final String quoteStatusReqId, final @Nullable String quoteId,
+                                              final String reason) {
             rejectOrder(0, reason);
         }
 

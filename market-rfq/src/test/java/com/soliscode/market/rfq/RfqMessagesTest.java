@@ -181,8 +181,31 @@ class RfqMessagesTest {
 
         assertThat(publisher.eventsByMethod("RfqEnded")).singleElement()
                 .satisfies(e -> assertThat(e.status()).as("Expired").isEqualTo(7));
-        assertThat(publisher.eventsByMethod("DealerNotice")).extracting(CapturedEvent::targetSessionId,
-                CapturedEvent::status)
-                .containsExactlyInAnyOrder(Tuple.tuple(DEALER, 3), Tuple.tuple(OTHER_DEALER, 3));
+        // T-0351: no dealer quoted, so none gets a QuoteResponse (it names a quote): each is told by
+        // QuoteStatusReport, the requester's status 7.
+        assertThat(publisher.eventsByMethod("DealerNotice")).isEmpty();
+        assertThat(publisher.eventsByMethod("DealerRfqEnded")).extracting(CapturedEvent::targetSessionId,
+                CapturedEvent::status, CapturedEvent::instrumentId)
+                .containsExactlyInAnyOrder(Tuple.tuple(DEALER, 7, INSTRUMENT),
+                        Tuple.tuple(OTHER_DEALER, 7, INSTRUMENT));
+    }
+
+    /// T-0351: when the RFQ trades, a dealer that never quoted is told by QuoteStatusReport 6,
+    /// "Done away"; one with a quote by QuoteResponse 5.
+    @Test
+    void theRfqTrades_andADealerWithoutAQuoteIsToldByStatus() {
+        open(1, 0);
+        quote(1, DEALER, 11, 99_000L, 100_000L);
+        windowCloses(1);
+        publisher.events().clear();
+
+        engine.onCommand(TestRfqCommand.hitLift(1, REQUESTER, 11));
+
+        assertThat(publisher.eventsByMethod("DealerNotice")).isEmpty();
+        assertThat(publisher.eventsByMethod("DealerRfqEnded")).singleElement().satisfies(e -> {
+            assertThat(e.targetSessionId()).isEqualTo(OTHER_DEALER);
+            assertThat(e.status()).as("Removed from Market").isEqualTo(6);
+            assertThat(e.text()).isEqualTo("Done away");
+        });
     }
 }

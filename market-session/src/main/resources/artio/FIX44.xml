@@ -290,10 +290,9 @@
     </message>
     <message name="QuoteResponse" msgtype="AJ" msgcat="app">
       <field name="QuoteRespID" required="Y"/>
-      <!-- T-0131 / T-0136: QuoteReqID (131) is not in the standard FIX 4.4
-           QuoteResponse spec but our venue's translateQuoteResponse reads
-           it as the authoritative RFQ-correlation key (matching the
-           existing QFJ-side test wire shape). -->
+      <!-- QuoteReqID (131) is not in FIX 4.4's QuoteResponse. T-0351: the venue
+           finds the RFQ from the QuoteID and never sends 131 here; it is kept,
+           optional, only so that a client still sending it is understood. -->
       <field name="QuoteReqID" required="N"/>
       <field name="QuoteID" required="N"/>
       <field name="QuoteRespType" required="Y"/>
@@ -567,7 +566,7 @@
     <message name="QuoteStatusReport" msgtype="AI" msgcat="app">
       <field name="QuoteStatusReqID" required="N"/>
       <field name="QuoteReqID" required="N"/>
-      <field name="QuoteID" required="N"/>
+      <field name="QuoteID" required="Y"/>
       <field name="QuoteRespID" required="N"/>
       <field name="QuoteType" required="N"/>
       <component name="Parties" required="N"/>

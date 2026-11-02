@@ -306,7 +306,8 @@ public class RfqProcessor {
             this.state = RfqSessionState.EXPIRED;
             publisher.publishRfqEnded(requesterSessionId, rfqId, RfqEventPublisher.QS_EXPIRED,
                 "No tradeable quotes received");
-            noticeToEveryDealer(publisher, RfqEventPublisher.RESP_EXPIRED, "No tradeable quotes received");
+            noticeToEveryDealer(publisher, RfqEventPublisher.RESP_EXPIRED, RfqEventPublisher.QS_EXPIRED,
+            "No tradeable quotes received");
             return;
         }
         boolean shownAlready = quotesVisibleToRequester();
@@ -444,7 +445,8 @@ public class RfqProcessor {
         this.state = RfqSessionState.CANCELLED;
         publisher.publishRfqEnded(requesterSessionId, rfqId, RfqEventPublisher.QS_CANCELED_ALL,
             "The requester passed");
-        noticeToEveryDealer(publisher, RfqEventPublisher.RESP_PASS, "The requester passed");
+        noticeToEveryDealer(publisher, RfqEventPublisher.RESP_PASS, RfqEventPublisher.QS_CANCELED_ALL,
+            "The requester passed");
     }
 
     /// T-0303 (api-contracts "RFQ over FIX 4.4", 7 and 10): the venue ends the RFQ, because the
@@ -460,7 +462,8 @@ public class RfqProcessor {
         }
         this.state = RfqSessionState.CANCELLED;
         publisher.publishRfqEnded(requesterSessionId, rfqId, RfqEventPublisher.QS_REMOVED_FROM_MARKET, reason);
-        noticeToEveryDealer(publisher, RfqEventPublisher.RESP_PASS, reason);
+        noticeToEveryDealer(publisher, RfqEventPublisher.RESP_PASS, RfqEventPublisher.QS_REMOVED_FROM_MARKET,
+            reason);
     }
 
     /// Timer-driven window close (idempotent: no-op if not OPEN).
@@ -512,7 +515,8 @@ public class RfqProcessor {
         this.state = RfqSessionState.EXPIRED;
         publisher.publishRfqEnded(requesterSessionId, rfqId, RfqEventPublisher.QS_EXPIRED,
             "Selection timeout expired");
-        noticeToEveryDealer(publisher, RfqEventPublisher.RESP_EXPIRED, "Selection timeout expired");
+        noticeToEveryDealer(publisher, RfqEventPublisher.RESP_EXPIRED, RfqEventPublisher.QS_EXPIRED,
+            "Selection timeout expired");
     }
 
     /// Negotiation timeout fired while in NEGOTIATING (idempotent).
@@ -525,7 +529,8 @@ public class RfqProcessor {
         this.state = RfqSessionState.EXPIRED;
         publisher.publishRfqEnded(requesterSessionId, rfqId, RfqEventPublisher.QS_EXPIRED,
             "Negotiation timeout expired");
-        noticeToEveryDealer(publisher, RfqEventPublisher.RESP_EXPIRED, "Negotiation timeout expired");
+        noticeToEveryDealer(publisher, RfqEventPublisher.RESP_EXPIRED, RfqEventPublisher.QS_EXPIRED,
+            "Negotiation timeout expired");
     }
 
     /// T-0301: a dealer's QuoteCancel. Withdraws the dealer's quote named (`quoteId`), or its live
@@ -669,7 +674,8 @@ public class RfqProcessor {
             this.state = RfqSessionState.EXPIRED;
             publisher.publishRfqEnded(requesterSessionId, rfqId, RfqEventPublisher.QS_EXPIRED,
                 "No tradeable quotes received");
-            noticeToEveryDealer(publisher, RfqEventPublisher.RESP_EXPIRED, "No tradeable quotes received");
+            noticeToEveryDealer(publisher, RfqEventPublisher.RESP_EXPIRED, RfqEventPublisher.QS_EXPIRED,
+            "No tradeable quotes received");
             return;
         }
         execute(best, resolveExecPrice(best), publisher, reporter, doneAwayNotification, 0L);
@@ -818,7 +824,8 @@ public class RfqProcessor {
                 && quoteCollector.tradeableQuoteCount() == 0) {
             this.state = RfqSessionState.EXPIRED;
             publisher.publishRfqEnded(requesterSessionId, rfqId, RfqEventPublisher.QS_EXPIRED, reason);
-            noticeToEveryDealer(publisher, RfqEventPublisher.RESP_EXPIRED, reason);
+            noticeToEveryDealer(publisher, RfqEventPublisher.RESP_EXPIRED, RfqEventPublisher.QS_EXPIRED,
+            reason);
         }
     }
 
@@ -857,24 +864,31 @@ public class RfqProcessor {
         notifyNonWinners(quote.dealerSessionId(), publisher, doneAwayNotification);
     }
 
-    /// T-0302: a QuoteResponse to every invited dealer, naming its live quote when it has one.
+    /// T-0302: a QuoteResponse to every invited dealer, naming its live quote.
     /// T-0303: not to a dealer that is done (it passed, withdrew or let its quote expire, and has
     /// had its answer).
+    /// T-0351: a dealer without a live quote is told by QuoteStatusReport (`quoteStatus`, the one
+    /// the requester is told): FIX 4.4's QuoteResponse names a quote, not an RFQ.
     private void noticeToEveryDealer(final RfqEventPublisher publisher, final int quoteRespType,
-                                     final String text) {
+                                     final int quoteStatus, final String text) {
         for (int i = 0; i < invitedCount; i++) {
             if (dealerDone[i]) {
                 continue;
             }
             int dealer = invitedDealers[i];
             QuoteEntry quote = quoteCollector.liveQuoteOf(dealer);
-            publisher.publishDealerNotice(dealer, rfqId, quote != null ? quote.quoteId() : 0, instrumentId,
-                quoteRespType, 0, 0, text);
+            if (quote != null) {
+                publisher.publishDealerNotice(dealer, rfqId, quote.quoteId(), instrumentId, quoteRespType, 0, 0,
+                    text);
+            } else {
+                publisher.publishDealerRfqEnded(dealer, rfqId, instrumentId, quoteStatus, text);
+            }
         }
     }
 
     /// T-0302 (api-contracts "The end of an RFQ"): when the RFQ trades, each other invited dealer is
-    /// told it was done away (QuoteResponse 5) or, with done-away notices off (the feedback level
+    /// told it was done away (QuoteResponse 5; T-0351: QuoteStatus 6, Text "Done away", without a
+    /// quote) or, with done-away notices off (the feedback level
     /// `NONE`), a dealer with a live quote is told only that it was removed (QuoteStatus 6).
     /// T-0303: a dealer that is done is not told again.
     private void notifyNonWinners(final int winnerSessionId,
@@ -886,9 +900,13 @@ public class RfqProcessor {
                 continue;
             }
             QuoteEntry quote = quoteCollector.liveQuoteOf(dealer);
-            if (doneAwayNotification) {
-                publisher.publishDealerNotice(dealer, rfqId, quote != null ? quote.quoteId() : 0, instrumentId,
+            if (doneAwayNotification && quote != null) {
+                publisher.publishDealerNotice(dealer, rfqId, quote.quoteId(), instrumentId,
                     RfqEventPublisher.RESP_DONE_AWAY, 0, 0, "Done away");
+            } else if (doneAwayNotification) {
+                // T-0351: a dealer without a quote is told by QuoteStatusReport (see noticeToEveryDealer).
+                publisher.publishDealerRfqEnded(dealer, rfqId, instrumentId,
+                    RfqEventPublisher.QS_REMOVED_FROM_MARKET, "Done away");
             } else if (quote != null) {
                 publisher.publishQuoteStatusUpdate(dealer, rfqId, quote.quoteId(),
                     RfqEventPublisher.QS_REMOVED_FROM_MARKET, null);

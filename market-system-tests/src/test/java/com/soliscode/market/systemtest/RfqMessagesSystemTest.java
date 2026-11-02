@@ -28,7 +28,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// - when quoting closes the requester is shown each quote (35=S) under the venue's QuoteID, and
 ///   hits by it;
 /// - both fills are complete ExecutionReports marked OrdType D; the losing dealer is told it was
-///   done away (35=AJ, 694=5);
+///   done away (35=AJ, 694=5, naming its own QuoteID; T-0351: no QuoteReqID, which FIX 4.4's
+///   QuoteResponse does not have);
 /// - a quote without the side the requester trades, a requester's QuoteRespType 5 and a request
 ///   for an instrument that takes no RFQs are refused, each with the message the contract names.
 class RfqMessagesSystemTest extends TopologyASystemTest {
@@ -57,11 +58,12 @@ class RfqMessagesSystemTest extends TopologyASystemTest {
         FixView ack = artioOrderEntryClient.awaitMessage("AI", TIMEOUT);
         assertThat(ack.getString(FixTags.QUOTE_REQ_ID)).as("the requester's own id").isEqualTo(quoteReqId);
         assertThat(ack.getString(297)).as("Accepted").isEqualTo("0");
-        assertThat(ack.isSetField(FixTags.QUOTE_ID)).isFalse();
 
         FixView invitation = dealer.awaitMessage("R", TIMEOUT);
         String venueRfq = invitation.getString(FixTags.QUOTE_REQ_ID);
         assertThat(venueRfq).startsWith("R");
+        // T-0351: FIX 4.4 requires a QuoteID; a report about the whole RFQ carries the RFQ's id.
+        assertThat(ack.getString(FixTags.QUOTE_ID)).isEqualTo(venueRfq);
         assertThat(invitation.getString(FixTags.SYMBOL)).isEqualTo("MSFT");
         assertThat(invitation.getString(54)).isEqualTo("1");
         assertThat(invitation.getString(38)).isEqualTo("100");
@@ -114,7 +116,7 @@ class RfqMessagesSystemTest extends TopologyASystemTest {
         FixView doneAway = otherDealer.awaitMessage("AJ", TIMEOUT);
         assertThat(doneAway.getString(694)).as("Done Away").isEqualTo("5");
         assertThat(doneAway.getString(FixTags.QUOTE_ID)).isEqualTo(losing);
-        assertThat(doneAway.getString(FixTags.QUOTE_REQ_ID)).isEqualTo(venueRfq);
+        assertThat(doneAway.isSetField(FixTags.QUOTE_REQ_ID)).as("not in FIX 4.4's QuoteResponse").isFalse();
     }
 
     @Test

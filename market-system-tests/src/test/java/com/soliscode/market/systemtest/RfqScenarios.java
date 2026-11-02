@@ -60,8 +60,8 @@ final class RfqScenarios {
     }
 
     /// Cancellation by the initiator: the requester's QuoteCancel is refused (ADR 047: the
-    /// QuoteCancel is the dealer's); its pass ends the RFQ, the requester told 297=4 and the dealer
-    /// QuoteResponse 6, and a later quote is refused.
+    /// QuoteCancel is the dealer's); its pass ends the RFQ, the requester told 297=4 and the dealer,
+    /// which had not quoted, QuoteStatusReport 297=4 (T-0351), and a later quote is refused.
     static void cancellationByInitiator(final ArtioFixTestClient requester, final ArtioFixTestClient dealer,
                                         final String symbol, final Duration timeout) {
         String quoteReqId = id("CX");
@@ -76,16 +76,17 @@ final class RfqScenarios {
                 .quoteRespType(6).build());
         assertThat(requester.awaitQuoteStatus(quoteReqId, "4", timeout).getString(FixTags.TEXT))
                 .isEqualTo("The requester passed");
-        FixView told = awaitWith(dealer, "AJ", FixTags.QUOTE_REQ_ID, venueRfq, timeout);
-        assertThat(told.getString(694)).as("Pass").isEqualTo("6");
+        FixView told = awaitWith(dealer, "AI", FixTags.QUOTE_REQ_ID, venueRfq, timeout);
+        assertThat(told.getString(297)).as("Canceled All: the requester passed").isEqualTo("4");
+        assertThat(told.getString(FixTags.QUOTE_ID)).as("the RFQ's id").isEqualTo(venueRfq);
 
         String late = id("L");
         dealer.send(quote(venueRfq, symbol, late, "15"));
         assertThat(awaitWith(dealer, "AI", FixTags.QUOTE_ID, late, timeout).getString(297)).isEqualTo("5");
     }
 
-    /// Timeout with no responses: quoting closes with no quote; the requester is told 297=7 and the
-    /// dealer QuoteResponse 3 (Expired).
+    /// Timeout with no responses: quoting closes with no quote; the requester and the dealer are
+    /// each told 297=7, the QuoteID the RFQ's id (T-0351: FIX 4.4 requires one).
     static void timeoutWithNoResponses(final ArtioFixTestClient requester, final ArtioFixTestClient dealer,
                                        final String symbol, final Duration timeout) {
         String quoteReqId = id("TO");
@@ -94,10 +95,11 @@ final class RfqScenarios {
         String venueRfq = invitation(dealer, symbol, timeout).getString(FixTags.QUOTE_REQ_ID);
 
         FixView ended = requester.awaitQuoteStatus(quoteReqId, "7", timeout);
-        assertThat(ended.isSetField(FixTags.QUOTE_ID)).as("about the whole RFQ").isFalse();
+        assertThat(ended.getString(FixTags.QUOTE_ID)).as("about the whole RFQ").isEqualTo(venueRfq);
         assertThat(ended.getString(FixTags.TEXT)).isEqualTo("No tradeable quotes received");
-        assertThat(awaitWith(dealer, "AJ", FixTags.QUOTE_REQ_ID, venueRfq, timeout).getString(694))
-                .as("Expired").isEqualTo("3");
+        FixView told = awaitWith(dealer, "AI", FixTags.QUOTE_REQ_ID, venueRfq, timeout);
+        assertThat(told.getString(297)).as("Expired").isEqualTo("7");
+        assertThat(told.getString(FixTags.QUOTE_ID)).isEqualTo(venueRfq);
     }
 
     /// Anonymization (ANONYMOUS, the default): no message to the requester names the dealer, and
@@ -154,12 +156,13 @@ final class RfqScenarios {
         awaitWith(requester, "8", FixTags.CL_ORD_ID, respId, timeout);
         awaitWith(winner, "8", FixTags.CL_ORD_ID, winning, timeout);
 
-        FixView doneAway = awaitWith(loser, "AJ", FixTags.QUOTE_REQ_ID, venueRfq, timeout);
+        // T-0351: a QuoteResponse names the dealer's quote, by its own QuoteID; FIX 4.4 has no 131 on it.
+        FixView doneAway = awaitWith(loser, "AJ", FixTags.QUOTE_ID, losing, timeout);
         assertThat(doneAway.getString(694)).as("Done Away").isEqualTo("5");
-        assertThat(doneAway.getString(FixTags.QUOTE_ID)).as("its own quote").isEqualTo(losing);
+        assertThat(doneAway.isSetField(FixTags.QUOTE_REQ_ID)).isFalse();
         LockSupport.parkNanos(Duration.ofMillis(300).toNanos());
         assertThat(winner.capturedMessages()).as("the winner is not told it was done away")
-                .noneMatch(m -> "AJ".equals(m.msgType()) && venueRfq.equals(m.getString(FixTags.QUOTE_REQ_ID)));
+                .noneMatch(m -> "AJ".equals(m.msgType()) && winning.equals(m.getString(FixTags.QUOTE_ID)));
     }
 
     /// AC-RFQ-58: with `selection-timeout-seconds: 0` (the default) the requester may hold presented

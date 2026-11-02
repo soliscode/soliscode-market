@@ -182,6 +182,22 @@ public class RfqEventPublisher {
                 0, 0, 0, 0, -1, text, 0L));
     }
 
+    /// T-0351: the RFQ ended, told to an invited dealer that has no quote on it: QuoteStatusReport
+    /// with the venue's RFQ id as QuoteReqID and as QuoteID. FIX 4.4's QuoteResponse names no RFQ,
+    /// only a quote, so it goes only to dealers with a quote.
+    ///
+    /// @param dealer the dealer
+    /// @param rfqId the RFQ
+    /// @param instrumentId the instrument
+    /// @param quoteStatus 7 (Expired), 4 (Canceled All: the requester passed) or 6 (Removed from
+    ///     Market: it traded, or the venue ended it)
+    /// @param text the reason
+    public void publishDealerRfqEnded(final int dealer, final long rfqId, final int instrumentId,
+            final int quoteStatus, final String text) {
+        publish(new Event(RfqEvent.RFQ_ENDED, dealer, quoteStatus, rfqId, 0, instrumentId, 0, 0, 0,
+                0, 0, 0, 0, -1, text, 0L));
+    }
+
     /// A quote's own validity passed: QuoteStatusReport with QuoteID, QuoteStatus 7.
     ///
     /// @param targetSessionId the dealer or the requester

@@ -15,7 +15,7 @@ RFQ uses **standard FIX 4.4** on the **order-entry sessions**; there is no separ
 |-----------|----------|
 | Requester → venue | QuoteRequest (35=R), QuoteResponse (35=AJ: hit/lift, counter, pass), NewOrderSingle (35=D, OrdType=D, accepting a quote), QuoteStatusRequest (35=a) |
 | Venue → requester | QuoteStatusReport (35=AI: RFQ open, quote removed or expired, RFQ ended), QuoteRequestReject (35=AG), Quote (35=S: each dealer quote), ExecutionReport (35=8) |
-| Venue → dealer | QuoteRequest (35=R: the invitation), QuoteStatusReport (35=AI: quote accepted, rejected, cancelled), QuoteResponse (35=AJ: done away, cover, expired, pass, counter), ExecutionReport (35=8) |
+| Venue → dealer | QuoteRequest (35=R: the invitation), QuoteStatusReport (35=AI: quote accepted, rejected, cancelled; the RFQ's end, to a dealer that never quoted), QuoteResponse (35=AJ, about its quote: done away, cover, expired, pass, counter), ExecutionReport (35=8) |
 | Dealer → venue | Quote (35=S), QuoteCancel (35=Z), QuoteRequestReject (35=AG, reason 10 Pass: declining), QuoteStatusRequest (35=a) |
 
 **The contract supersedes the message details of the rules below where they differ.** Rules written before ADR 047 name QuoteStatusReport as the invitation and as the carrier of counters and done-away notices, QuoteStatus 16 (Active) and 17 (Canceled) (FIX 5.0 values), a dealer's pass as a Quote with QuoteStatus 11 (not in the FIX 4.4 Quote), the requester's QuoteCancel, and a dedicated RFQ port. Their lifecycle and business rules stand; their messages are those of the contract. The roadmap's tasks (RQ-1 to RQ-18) bring each rule's text into line as they build it.
@@ -24,7 +24,7 @@ RFQ uses **standard FIX 4.4** on the **order-entry sessions**; there is no separ
 
 An RFQ can be opened, quoted and accepted only while its instrument is in `CONTINUOUS` trading. A `QuoteRequest` for an instrument in any other state is refused with `QuoteRequestReject` (35=AG, `QuoteRequestRejectReason=2`, Exchange Closed). When the instrument leaves `CONTINUOUS` (its scheduled close, a `PRE_OPEN` or `CLOSED` break, a halt, a suspension), every open RFQ on it ends at once, and the requester and every invited dealer are told it was ended by the venue, with the reason. No RFQ or quote outlives its trading session, as no Day order does; the end-of-day run (Feature 029) has no RFQ step. Decided by the user on 2026-10-29; separate RFQ trading hours were considered and not adopted.
 
-**As implemented (T-0303).** When an instrument leaves `CONTINUOUS` (a halt, suspension, close or break), its open RFQs end: the requester is told `QuoteStatus=6`, every dealer not done `QuoteResponse` `QuoteRespType=6`, with `Text="Instrument halted"` (a halt or suspension) or `"Instrument closed"`. A `QuoteRequest` is taken only in `CONTINUOUS`; otherwise `QuoteRequestReject` 658=2.
+**As implemented (T-0303).** When an instrument leaves `CONTINUOUS` (a halt, suspension, close or break), its open RFQs end: the requester is told `QuoteStatus=6`, every dealer not done `QuoteResponse` `QuoteRespType=6` (T-0351: a dealer without a quote `QuoteStatusReport` `QuoteStatus=6`), with `Text="Instrument halted"` (a halt or suspension) or `"Instrument closed"`. A `QuoteRequest` is taken only in `CONTINUOUS`; otherwise `QuoteRequestReject` 658=2.
 
 ### Rule RF-QSR — QuoteStatusRequest Handling
 
@@ -91,7 +91,7 @@ Per-instrument dealer lists restrict which `DEALER` participants may respond to 
 
 Who may act on a given RFQ is checked as well:
 - Only the dealers invited to an RFQ may quote on it; a quote from another session is refused with QuoteStatusReport `QuoteStatus=5`, `Text="Not invited to quote on this RFQ"`. The requester is never invited to its own RFQ, even when its role is `BOTH`.
-- Only the RFQ's requester may hit, counter or pass. A session names RFQs by its own QuoteReqIDs, so a QuoteResponse naming another session's RFQ is refused as unknown (`BusinessRejectReason=1`).
+- Only the RFQ's requester may hit, counter or pass. A QuoteResponse names the quote by the venue's QuoteID, which names the RFQ too (FIX 4.4's QuoteResponse has no QuoteReqID; T-0351); a QuoteID on another session's RFQ, or another session's QuoteReqID where a client sends one, is refused as unknown (`BusinessRejectReason=1`).
 - A dealer's QuoteCancel withdraws only its own quotes. A requester's QuoteCancel on its RFQ is refused (`BusinessRejectReason=6`): it ends the RFQ with QuoteResponse `QuoteRespType=6` (Pass) (ADR 047).
 
 ### Rule RF-D-1 — Duplicate QuoteRequest Rejection
@@ -414,7 +414,7 @@ Dealers in `PASSED`, `WITHDRAWN`, or `QUOTE_EXPIRED` state receive no post-execu
 
 **Why `QuoteStatus=17 (Canceled)` for done-away notification:** `QuoteStatus=17` is used because the dealer's quote was active and valid at the time the requester executed with another dealer — it was not expired by a timer. `QuoteStatus=7 (Expired)` is reserved for timer-based expiry (`ValidUntilTime` elapsed or window close with no trade). Using `QuoteStatus=7` for done-away conflates two operationally distinct events and breaks dealer OMS systems that track expiry vs. done-away metrics by tag 297. `QuoteStatus=17 (Canceled)` correctly conveys "your quote was active but the trade went elsewhere." `QuoteStatus=9 (Removed From Market)` is not used because it implies the dealer actively withdrew the quote. Bloomberg TSOX and Tradeweb both use `QuoteStatus=17 (Canceled)` with a done-away text for standard FIX 4.4 done-away notifications.
 
-**As implemented (T-0302, ADR 047).** `QuoteResponse` (35=AJ) is sent by the venue to dealers in FIX 4.4 RFQ practice, and the contract uses it (the certification note above is superseded). With `done-away-notification=true` each invited dealer that did not win is told with `QuoteResponse`, `QuoteRespType=5` (Done Away), its own QuoteID where it had a quote. With it off, a dealer with a live quote is told with QuoteStatusReport `QuoteStatus=6` (Removed from Market). The feedback levels (`dealer-feedback`) are RQ-14.
+**As implemented (T-0302, ADR 047).** `QuoteResponse` (35=AJ) is sent by the venue to dealers in FIX 4.4 RFQ practice, and the contract uses it (the certification note above is superseded). With `done-away-notification=true` each invited dealer that did not win is told with `QuoteResponse`, `QuoteRespType=5` (Done Away), its own QuoteID where it had a quote. With it off, a dealer with a live quote is told with QuoteStatusReport `QuoteStatus=6` (Removed from Market). T-0351: a QuoteResponse names a quote (FIX 4.4's has no QuoteReqID), so it goes only to a dealer with a quote; an invited dealer that never quoted is told the RFQ's end by QuoteStatusReport, QuoteReqID and QuoteID the venue's RFQ id, with the requester's status (6 and `Text="Done away"` when the RFQ trades). The feedback levels (`dealer-feedback`) are RQ-14.
 
 ### Rule TE-6 — Requester Pass
 

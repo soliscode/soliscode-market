@@ -764,10 +764,10 @@
                          doclint is disabled for them via -Xdoclint/package — the
                          doc-level analogue of ErrorProne's project-wide
                          `generated-sources` path exclusion. Covers SBE (transport,
-                         marketdata), Artio FIX (session, admin), and JMH (perf-tests)
+                         marketdata), Artio FIX (session, admin, test-support), and JMH (perf-tests)
                          generated packages. -->
                     <additionalOptions>
-                        <additionalOption>-Xdoclint/package:-com.soliscode.market.transport.codec.sbe.generated,-com.soliscode.market.marketdata.sbe.v1.generated,-com.soliscode.market.session.artiogen,-com.soliscode.market.session.artiogen.builder,-com.soliscode.market.session.artiogen.decoder,-com.soliscode.market.admin.artiogen,-com.soliscode.market.admin.artiogen.builder,-com.soliscode.market.admin.artiogen.decoder,-com.soliscode.market.perf.alloc.jmh_generated</additionalOption>
+                        <additionalOption>-Xdoclint/package:-com.soliscode.market.transport.codec.sbe.generated,-com.soliscode.market.marketdata.sbe.v1.generated,-com.soliscode.market.session.artiogen,-com.soliscode.market.session.artiogen.builder,-com.soliscode.market.session.artiogen.decoder,-com.soliscode.market.admin.artiogen,-com.soliscode.market.admin.artiogen.builder,-com.soliscode.market.admin.artiogen.decoder,-com.soliscode.market.test.fix.standard.artiogen,-com.soliscode.market.test.fix.standard.artiogen.builder,-com.soliscode.market.test.fix.standard.artiogen.decoder,-com.soliscode.market.perf.alloc.jmh_generated</additionalOption>
                     </additionalOptions>
                 </configuration>
                 <!-- T-0163: bind Javadoc generation into the default build so a

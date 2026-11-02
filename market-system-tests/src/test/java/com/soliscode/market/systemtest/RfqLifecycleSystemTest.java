@@ -120,7 +120,7 @@ class RfqLifecycleSystemTest extends RfqVenueSupport {
 
         FixView expired = awaitWith(requester, "AI", FixTags.QUOTE_ID, shown);
         assertThat(expired.getString(297)).as("Expired").isEqualTo("7");
-        assertThat(awaitWith(dealer, "AI", 297, "7").getString(FixTags.QUOTE_ID)).isEqualTo(own);
+        awaitQuoteStatusOf(dealer, own, "7");
 
         String respId = id("HIT");
         requester.send(ArtioQuoteResponseBuilder.create().quoteRespId(respId).quoteReqId(quoteReqId)
@@ -164,11 +164,13 @@ class RfqLifecycleSystemTest extends RfqVenueSupport {
     void theSelectionTimeout_endsAnRfqTheRequesterLeftAlone() {
         String quoteReqId = id("SEL");
         String venueRfq = open(quoteReqId, "RFQLIVE", null);
-        dealer.send(quote(venueRfq, "RFQLIVE", id("S"), "12", null));
+        String own = id("S");
+        dealer.send(quote(venueRfq, "RFQLIVE", own, "12", null));
 
         FixView ended = requester.awaitQuoteStatus(quoteReqId, "7", TIMEOUT);
         assertThat(ended.getString(FixTags.TEXT)).isEqualTo("Selection timeout expired");
-        FixView told = awaitWith(dealer, "AJ", FixTags.QUOTE_REQ_ID, venueRfq);
+        // T-0351: a QuoteResponse names the dealer's quote by its own QuoteID (FIX 4.4 has no 131 on it).
+        FixView told = awaitWith(dealer, "AJ", FixTags.QUOTE_ID, own);
         assertThat(told.getString(694)).as("Expired").isEqualTo("3");
     }
 
@@ -216,8 +218,10 @@ class RfqLifecycleSystemTest extends RfqVenueSupport {
 
             leaving.stop();
 
-            FixView told = awaitWith(dealer, "AJ", FixTags.QUOTE_REQ_ID, venueRfq);
-            assertThat(told.getString(694)).as("Pass").isEqualTo("6");
+            // T-0351: a dealer that had not quoted is told by QuoteStatusReport, the RFQ's id its QuoteID.
+            FixView told = awaitWith(dealer, "AI", FixTags.QUOTE_REQ_ID, venueRfq);
+            assertThat(told.getString(297)).as("Removed from Market").isEqualTo("6");
+            assertThat(told.getString(FixTags.QUOTE_ID)).isEqualTo(venueRfq);
             assertThat(told.getString(FixTags.TEXT)).isEqualTo("Requester disconnected");
         } finally {
             leaving.stop();
@@ -288,7 +292,7 @@ class RfqLifecycleSystemTest extends RfqVenueSupport {
         try {
             FixView ended = requester.awaitQuoteStatus(quoteReqId, "6", TIMEOUT);
             assertThat(ended.getString(FixTags.TEXT)).isEqualTo("Instrument halted");
-            assertThat(awaitWith(dealer, "AJ", FixTags.QUOTE_REQ_ID, venueRfq).getString(694)).isEqualTo("6");
+            assertThat(awaitWith(dealer, "AI", FixTags.QUOTE_REQ_ID, venueRfq).getString(297)).isEqualTo("6");
 
             String whileHalted = id("HALTED");
             requester.send(request(whileHalted, "RFQHALT", null));

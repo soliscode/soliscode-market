@@ -340,6 +340,73 @@ class ArtioFixTranslatorRfqTest {
         assertThat(cmd.side()).as("the engine's pass").isEqualTo(6);
     }
 
+    /// T-0351: FIX 4.4's QuoteResponse has no QuoteReqID; an acceptance names the quote by the
+    /// venue's QuoteID alone, and the RFQ is found from it.
+    @Test
+    void anAcceptance_byQuoteIdAlone_findsTheRfq() {
+        long rfqId = seedRfq(REQUESTER, QUOTE_REQ_ID);
+        RfqCommand quoted = Objects.requireNonNull(
+                callQuote(DEALER, quote(RfqIds.venueRfqId(rfqId), "DLR-Q-1", "100", "101", 10L, 10L)));
+
+        RfqCommand cmd = Objects.requireNonNull(callQuoteResponse(REQUESTER,
+                standardResponse("RESP-1", RfqIds.venueQuoteId(quoted.quoteId()), 1)));
+
+        assertThat(rejections).isEmpty();
+        assertThat(cmd.rfqId()).isEqualTo(rfqId);
+        assertThat(cmd.quoteId()).isEqualTo(quoted.quoteId());
+        assertThat(cmd.side()).as("hit/lift").isEqualTo(0);
+        assertThat(cmd.requestRef()).as("the fill echoes its QuoteRespID").isPositive();
+    }
+
+    /// T-0351: a pass names a quote it was shown, by QuoteID alone.
+    @Test
+    void aPass_byQuoteIdAlone_endsTheRfq() {
+        long rfqId = seedRfq(REQUESTER, QUOTE_REQ_ID);
+        RfqCommand quoted = Objects.requireNonNull(
+                callQuote(DEALER, quote(RfqIds.venueRfqId(rfqId), "DLR-Q-1", "100", "101", 10L, 10L)));
+
+        RfqCommand cmd = Objects.requireNonNull(callQuoteResponse(REQUESTER,
+                standardResponse("PASS-1", RfqIds.venueQuoteId(quoted.quoteId()), 6)));
+
+        assertThat(cmd.rfqId()).isEqualTo(rfqId);
+        assertThat(cmd.side()).as("the engine's pass").isEqualTo(6);
+    }
+
+    /// T-0351: a QuoteID on another session's RFQ names nothing to this one (380=1, as unknown), and
+    /// a response naming neither a quote nor an RFQ is refused for its missing QuoteID (380=5).
+    @Test
+    void aQuoteIdAlone_mustBeOnTheSessionsOwnRfq_andIsRequired() {
+        long rfqId = seedRfq(REQUESTER, QUOTE_REQ_ID);
+        RfqCommand quoted = Objects.requireNonNull(
+                callQuote(DEALER, quote(RfqIds.venueRfqId(rfqId), "DLR-Q-1", "100", "101", 10L, 10L)));
+        String venueQuoteId = RfqIds.venueQuoteId(quoted.quoteId());
+
+        assertThat(callQuoteResponse(OTHER, standardResponse("O-1", venueQuoteId, 1))).isNull();
+        assertThat(callQuoteResponse(REQUESTER, standardResponse("R-1", "Q999", 1))).isNull();
+        QuoteResponseEncoder neither = new QuoteResponseEncoder();
+        neither.quoteRespID("R-2");
+        neither.quoteRespType(6);
+        assertThat(callQuoteResponse(REQUESTER, neither)).isNull();
+
+        assertThat(rejections).containsExactly("BMR:1:Unknown QuoteID: " + venueQuoteId,
+                "BMR:1:Unknown QuoteID: Q999", "BMR:5:QuoteID (117) is required: it names the quote responded to");
+        assertThat(translator.rfqIds().isUsed(REQUESTER, "R-1")).as("a refusal uses up no id").isFalse();
+    }
+
+    /// T-0351: a QuoteReqID, where a client still sends one, must agree with the QuoteID.
+    @Test
+    void aQuoteReqId_stillTaken_mustAgreeWithTheQuoteId() {
+        long rfqId = seedRfq(REQUESTER, QUOTE_REQ_ID);
+        long otherRfq = seedRfq(REQUESTER, "QR-002");
+        RfqCommand quoted = Objects.requireNonNull(
+                callQuote(DEALER, quote(RfqIds.venueRfqId(otherRfq), "DLR-Q-1", "100", "101", 10L, 10L)));
+
+        assertThat(callQuoteResponse(REQUESTER,
+                quoteResponse(QUOTE_REQ_ID, "RESP-1", RfqIds.venueQuoteId(quoted.quoteId()), 1))).isNull();
+        assertThat(rejections).singleElement().asString().startsWith("BMR:1:Unknown QuoteID");
+        assertThat(rfqId).isNotEqualTo(otherRfq);
+    }
+
     @Test
     void aHit_recordsItsQuoteRespId_forTheFill() {
         long rfqId = seedRfq(REQUESTER, QUOTE_REQ_ID);
@@ -517,7 +584,8 @@ class ArtioFixTranslatorRfqTest {
                 rejections.add("AG:" + reason + ":" + text);
             }
 
-            @Override public void rejectQuoteStatusRequest(final String quoteStatusReqId, final String reason) {
+            @Override public void rejectQuoteStatusRequest(final String quoteStatusReqId,
+                    final @Nullable String quoteId, final String reason) {
                 rejections.add("QSR9:" + quoteStatusReqId + ":" + reason);
             }
         };
@@ -564,6 +632,16 @@ class ArtioFixTranslatorRfqTest {
         QuoteResponseEncoder enc = new QuoteResponseEncoder();
         enc.quoteRespID(quoteRespId);
         enc.quoteReqID(quoteReqId);
+        enc.quoteID(quoteId);
+        enc.quoteRespType(quoteRespType);
+        return enc;
+    }
+
+    /// T-0351: a QuoteResponse as FIX 4.4 has it: no QuoteReqID.
+    private static QuoteResponseEncoder standardResponse(final String quoteRespId, final String quoteId,
+                                                         final int quoteRespType) {
+        QuoteResponseEncoder enc = new QuoteResponseEncoder();
+        enc.quoteRespID(quoteRespId);
         enc.quoteID(quoteId);
         enc.quoteRespType(quoteRespType);
         return enc;

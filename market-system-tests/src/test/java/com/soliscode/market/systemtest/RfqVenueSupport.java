@@ -159,6 +159,23 @@ abstract class RfqVenueSupport {
         throw new AssertionError("no " + type + " with " + tag + "=" + value);
     }
 
+    /// T-0351: the first QuoteStatusReport about the quote `quoteId` with the QuoteStatus `status`.
+    /// A dealer is told of RFQs it did not quote on by QuoteStatusReports too, so a status alone does
+    /// not name its quote.
+    static FixView awaitQuoteStatusOf(final ArtioFixTestClient c, final String quoteId, final String status) {
+        long deadline = System.nanoTime() + TIMEOUT.toNanos();
+        while (System.nanoTime() < deadline) {
+            for (FixView m : c.capturedMessages()) {
+                if ("AI".equals(m.msgType()) && m.isSetField(FixTags.QUOTE_ID) && m.isSetField(297)
+                        && quoteId.equals(m.getString(FixTags.QUOTE_ID)) && status.equals(m.getString(297))) {
+                    return m;
+                }
+            }
+            LockSupport.parkNanos(20_000_000L);
+        }
+        throw new AssertionError("no AI with 117=" + quoteId + " and 297=" + status);
+    }
+
     static void hitAndAwaitFill(final String quoteReqId, final String venueQuote) {
         String respId = id("HIT");
         requester.send(ArtioQuoteResponseBuilder.create().quoteRespId(respId).quoteReqId(quoteReqId)

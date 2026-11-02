@@ -431,16 +431,15 @@ public final class ArtioRfqResponsePoller implements Runnable {
     /// T-0302: a QuoteStatusReport (35=AI): about one quote (`withQuote`, with its QuoteID as the
     /// target knows it), or about the whole RFQ (its acknowledgement, with when quoting closes, or
     /// its end).
+    /// T-0351: FIX 4.4 requires QuoteID (117) on every QuoteStatusReport. One about the whole RFQ
+    /// carries the RFQ's id, `R` and digits, which no quote id the requester is shown can equal (a
+    /// dealer tells it from its own QuoteIDs).
     QuoteStatusReportEncoder buildQuoteStatus(final RfqEvent event, final boolean withQuote) {
         QuoteStatusReportEncoder enc = new QuoteStatusReportEncoder();
         enc.quoteReqID(quoteReqIdFor(event));
         String quoteId = withQuote ? quoteIdFor(event) : null;
-        if (quoteId != null) {
-            enc.quoteID(quoteId);
-        }
-        if (event.instrumentId() > 0) {
-            instrument(enc.instrument(), event.instrumentId());
-        }
+        enc.quoteID(quoteId != null ? quoteId : RfqIds.venueRfqId(event.rfqId()));
+        reportInstrument(enc.instrument(), event);
         if (event.expireTimeMs() > 0) {
             enc.expireTime(utc(event.expireTimeMs()));
         }
@@ -454,6 +453,8 @@ public final class ArtioRfqResponsePoller implements Runnable {
     /// T-0303 (api-contracts "RFQ over FIX 4.4", 9): an answer to a QuoteStatusRequest, a
     /// QuoteStatusReport echoing its QuoteStatusReqID, with the quote's ids and prices as the target
     /// knows them; QuoteStatus 9 and no quote when there is none.
+    /// T-0351: with no quote, its QuoteID (required by FIX 4.4) is the RFQ's id, or
+    /// [RfqIds#NO_RFQ_ID] when no RFQ is named.
     QuoteStatusReportEncoder buildStatusReport(final RfqEvent event) {
         QuoteStatusReportEncoder enc = new QuoteStatusReportEncoder();
         String statusReqId = rfqIds.statusRequest(event.requestRef());
@@ -464,12 +465,9 @@ public final class ArtioRfqResponsePoller implements Runnable {
             enc.quoteReqID(quoteReqIdFor(event));
         }
         String quoteId = quoteIdFor(event);
-        if (quoteId != null) {
-            enc.quoteID(quoteId);
-        }
-        if (event.instrumentId() > 0) {
-            instrument(enc.instrument(), event.instrumentId());
-        }
+        enc.quoteID(quoteId != null ? quoteId
+                : event.rfqId() > 0 ? RfqIds.venueRfqId(event.rfqId()) : RfqIds.NO_RFQ_ID);
+        reportInstrument(enc.instrument(), event);
         if (event.price() > 0) {
             enc.bidPx(PriceScale.mantissa(event.price()), PriceScale.exponent(event.price()));
             enc.bidSize(event.bidSize(), 0);
@@ -585,16 +583,16 @@ public final class ArtioRfqResponsePoller implements Runnable {
     }
 
     /// T-0302: the outcome or a counter, told to a dealer: a QuoteResponse (35=AJ) with the
-    /// venue's QuoteRespID, the venue's RFQ id, the dealer's own QuoteID and the QuoteRespType.
+    /// venue's QuoteRespID, the dealer's own QuoteID and the QuoteRespType.
+    /// T-0351: no QuoteReqID, which FIX 4.4's QuoteResponse does not have: the dealer's QuoteID names
+    /// the quote, and so the RFQ. The engine tells a dealer without a quote by QuoteStatusReport
+    /// instead; should a notice still name no quote, its QuoteID is the RFQ's id.
     QuoteResponseEncoder buildDealerNotice(final RfqEvent event) {
         QuoteResponseEncoder enc = new QuoteResponseEncoder();
         noticeCounter++;
         enc.quoteRespID(RfqIds.venueRfqId(event.rfqId()) + "-N" + noticeCounter);
-        enc.quoteReqID(quoteReqIdFor(event));
         String quoteId = quoteIdFor(event);
-        if (quoteId != null) {
-            enc.quoteID(quoteId);
-        }
+        enc.quoteID(quoteId != null ? quoteId : RfqIds.venueRfqId(event.rfqId()));
         enc.quoteRespType(event.status());
         instrument(enc.instrument(), event.instrumentId());
         if (event.price() > 0) {
@@ -620,6 +618,21 @@ public final class ArtioRfqResponsePoller implements Runnable {
             enc.text(event.text());
         }
         return enc;
+    }
+
+    /// T-0351: the Instrument of a QuoteStatusReport, which FIX 4.4 requires: the event's, else its
+    /// RFQ's, else [RfqIds#NO_SYMBOL] (a status answer about nothing the venue knows).
+    private void reportInstrument(final InstrumentEncoder enc, final RfqEvent event) {
+        int instrumentId = event.instrumentId();
+        if (instrumentId <= 0) {
+            RfqIds.Rfq rfq = event.rfqId() > 0 ? rfqIds.rfq(event.rfqId()) : null;
+            instrumentId = rfq != null ? rfq.instrumentId() : 0;
+        }
+        if (instrumentId > 0) {
+            instrument(enc, instrumentId);
+        } else {
+            enc.symbol(RfqIds.NO_SYMBOL);
+        }
     }
 
     private void instrument(final InstrumentEncoder enc, final int instrumentId) {

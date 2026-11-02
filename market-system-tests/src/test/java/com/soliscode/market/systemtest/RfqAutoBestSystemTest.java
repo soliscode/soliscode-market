@@ -114,7 +114,7 @@ class RfqAutoBestSystemTest {
         assertThat(fill.getString(FixTags.CL_ORD_ID)).as("the requester's QuoteReqID").isEqualTo(quoteReqId);
         assertThat(RfqScenarios.awaitWith(otherDealer, "8", FixTags.CL_ORD_ID, best, TIMEOUT)
                 .getString(FixTags.EXEC_TYPE)).isEqualTo("F");
-        assertThat(RfqScenarios.awaitWith(dealer, "AJ", FixTags.QUOTE_REQ_ID, venueRfq, TIMEOUT).getString(694))
+        assertThat(RfqScenarios.awaitWith(dealer, "AJ", FixTags.QUOTE_ID, worse, TIMEOUT).getString(694))
                 .as("Done Away").isEqualTo("5");
         assertThat(requester.capturedMessages()).noneMatch(m -> "S".equals(m.msgType()));
     }

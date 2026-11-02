@@ -26,10 +26,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 ///
 /// T-0131 / T-0136 — fully Artio-native. RFQ messages built via the new
 /// `ArtioQuoteRequestBuilder` / `ArtioQuoteBuilder` /
-/// `ArtioQuoteResponseBuilder`. The FIX44.xml dictionary extends
-/// `QuoteResponse` with `QuoteReqID (131)` so the venue's
-/// translateQuoteResponse keys on the correlation tag even though the
-/// FIX 4.4 spec doesn't define it on AJ.
+/// `ArtioQuoteResponseBuilder`. The venue's dictionary keeps an optional
+/// `QuoteReqID (131)` on `QuoteResponse` for clients that send it; FIX 4.4
+/// has none there, and the venue finds the RFQ from the QuoteID (T-0351).
 @Tag("system")
 class TopologyCRfqMinDealerWindowSystemTest extends TopologyCRelaySystemTest {
 

@@ -85,7 +85,7 @@ In Topology B/C the RFQ consumer thread must not allocate per `RfqCommand` (NFR 
 - **`reset()` protocol:** clears `rfqId`, resets state machine to `CLOSED`, clears the `QuoteCollector` quote map, cancels any armed timer handles, zeroes `QuoteReqID` / `requesterId` / `side` / `qty` fields. Reset is the sole path back to the pool — no instance is ever returned unreset.
 - **Topology A:** pooling is retained but N-10 is relaxed per constitution §3; `acquire()` may fall back to `new RfqProcessor()` if the pool is empty, with a WARN log.
 
-**Outbound field note:** All outbound `QuoteStatusReport` (35=AI) messages include `QuoteReqID` (tag 131), echoing the value from the original `QuoteRequest`. This is a required field per FIX 4.4 for correlating quote lifecycle messages back to the originating request. The `RfqProcessor` stores the `QuoteReqID` from the `NEW_RFQ` command and propagates it on every outbound event that maps to a `QuoteStatusReport`.
+**Outbound field note:** Every outbound `QuoteStatusReport` (35=AI) carries `QuoteReqID` (tag 131) as its target knows the RFQ: the requester's own id, or the venue's `R<n>` for a dealer. FIX 4.4 makes `QuoteID` (117) and the Instrument required on it: a report about a whole RFQ carries the RFQ's id `R<n>` as its QuoteID (T-0351; api-contracts "RFQ over FIX 4.4", Identifiers). `QuoteResponse` (35=AJ) has no `QuoteReqID` in FIX 4.4 and the venue sends none.
 
 **Pluggable interfaces (all in `market-api`):**
 - `QuoteWindowStrategy` -- `boolean shouldCloseWindow(RfqSession rfq, RfqCommand incomingQuote)` + `Instant windowExpiry(RfqSession rfq)`
@@ -174,9 +174,9 @@ flowchart TD
         EV4["QUOTE_STATUS -> QuoteStatusReport (35=AI) with QuoteID, to a dealer or the requester"]
         EV5["QUOTE_PRESENTED -> Quote (35=S, venue QuoteID) to the requester"]
         EV6["TRADE_EXECUTED -> ExecutionReport (OrdType D) to the requester and the winner"]
-        EV7["RFQ_ENDED -> QuoteStatusReport (35=AI, QuoteStatus 4, 6 or 7) to the requester"]
+        EV7["RFQ_ENDED -> QuoteStatusReport (35=AI, QuoteStatus 4, 6 or 7, QuoteID the RFQ id) to the requester, and to each invited dealer without a quote"]
         EV8["QUOTE_EXPIRED -> QuoteStatusReport (35=AI, QuoteStatus 7) with QuoteID"]
-        EV9["DEALER_NOTICE -> QuoteResponse (35=AJ, QuoteRespType 2, 3, 4, 5 or 6) to a dealer"]
+        EV9["DEALER_NOTICE -> QuoteResponse (35=AJ, QuoteRespType 2, 3, 4, 5 or 6, no QuoteReqID) to a dealer, about its quote"]
         EV10["fill -> market data layer -> trade print"]
     end
 

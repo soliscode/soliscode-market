@@ -8,12 +8,12 @@ import com.soliscode.market.session.artiogen.builder.QuoteResponseEncoder;
 /// the requester's hit/lift of a winning quote.
 ///
 /// `QuoteResponse` per the FIX 4.4 spec requires `QuoteRespID (693)` but
-/// does NOT define `QuoteReqID (131)`. Our venue's
-/// `ArtioFixTranslator.translateQuoteResponse` reads tag 131 as the
-/// authoritative RFQ-correlation key (matching the QFJ-side tests'
-/// wire shape); we therefore extend the local `FIX44.xml` dictionary
-/// to add `QuoteReqID` to `QuoteResponse` so the Artio strict encoder
-/// can stamp it.
+/// does NOT define `QuoteReqID (131)`. The venue finds the RFQ from the
+/// QuoteID (T-0351); it still reads a 131 that a client sends, and its
+/// dictionary keeps 131 on `QuoteResponse`, optional, for that. A builder
+/// left without a QuoteReqID writes none. For a message exactly as the
+/// standard dictionary has it, use the codecs in
+/// `com.soliscode.market.test.fix.standard.artiogen`.
 ///
 /// T-0131 / T-0136 — RFQ test-harness Artio migration.
 public final class ArtioQuoteResponseBuilder {

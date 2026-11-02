@@ -40,7 +40,6 @@ import com.soliscode.market.api.fixoe.spi.OeExecType;
 import com.soliscode.market.api.fixoe.spi.OeOrdStatus;
 import com.soliscode.market.session.artiogen.builder.OrderMassCancelReportEncoder;
 import com.soliscode.market.session.artiogen.builder.QuoteRequestRejectEncoder;
-import com.soliscode.market.session.artiogen.builder.QuoteStatusReportEncoder;
 import com.soliscode.market.session.artiogen.decoder.OrderMassStatusRequestDecoder;
 import com.soliscode.market.session.artiogen.decoder.SecurityDefinitionRequestDecoder;
 import com.soliscode.market.session.artiogen.decoder.SecurityListRequestDecoder;
@@ -1601,7 +1600,7 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
                                     final String reason) {
                 LOG.warn("Quote rejected session={} quoteReqId={} quoteId={} status={} reason={}",
                         compositeKey, quoteReqId, quoteId, quoteStatus, reason);
-                sendQuoteReject(session, quoteReqId, quoteId, quoteStatus, reason);
+                sendQuoteReject(session, quoteReqId, quoteId, inboundContext.symbol, quoteStatus, reason);
             }
 
             @Override
@@ -1613,7 +1612,7 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
                 enc.quoteReqID(quoteReqId);
                 enc.quoteRequestRejectReason(reason);
                 // NoRelatedSym, with the Instrument, is required on a FIX 4.4 QuoteRequestReject.
-                enc.relatedSymGroup(1).instrument().symbol(symbol.isEmpty() ? "[N/A]" : symbol);
+                enc.relatedSymGroup(1).instrument().symbol(symbol.isEmpty() ? RfqIds.NO_SYMBOL : symbol);
                 enc.text(text);
                 final long pos = SessionOutboundWriter.send(session, enc);
                 if (pos < 0L) {
@@ -1622,12 +1621,10 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
             }
 
             @Override
-            public void rejectQuoteStatusRequest(final String quoteStatusReqId, final String reason) {
-                QuoteStatusReportEncoder enc = new QuoteStatusReportEncoder();
-                enc.quoteStatusReqID(quoteStatusReqId);
-                enc.quoteStatus(9 /* Quote Not Found */);
-                enc.text(reason);
-                final long pos = SessionOutboundWriter.send(session, enc);
+            public void rejectQuoteStatusRequest(final String quoteStatusReqId, final @Nullable String quoteId,
+                                                 final String reason) {
+                final long pos = SessionOutboundWriter.send(session,
+                        RfqStatusRefusals.statusNotFound(quoteStatusReqId, quoteId, inboundContext.symbol, reason));
                 if (pos < 0L) {
                     LOG.warn("Backpressure sending QuoteStatusReport rc={} session={}", pos, session.compositeKey());
                 }
@@ -1717,21 +1714,13 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         return dealerId != null ? dealerId : intSessionId;
     }
 
-    /// T-0288: sends `QuoteStatusReport (35=AI)` with `QuoteStatus=5 (Rejected)` for a refused
-    /// `Quote (35=S)`, echoing its QuoteReqID and QuoteID, with the reason in `Text (58)`. FIX 4.4's
-    /// QuoteStatusReport has no `QuoteRejectReason (300)`. Off the hot path: a fresh encoder per
-    /// reject.
+    /// T-0288: sends `QuoteStatusReport (35=AI)` for a refused `Quote (35=S)` or `QuoteCancel`
+    /// ([RfqStatusRefusals#quoteRefused]).
     private void sendQuoteReject(final Session session, final String quoteReqId, final @Nullable String quoteId,
-                                 final int quoteStatus, final String reason) {
+                                 final @Nullable String symbol, final int quoteStatus, final String reason) {
         try {
-            QuoteStatusReportEncoder enc = new QuoteStatusReportEncoder();
-            enc.quoteReqID(quoteReqId);
-            if (quoteId != null && !quoteId.isEmpty()) {
-                enc.quoteID(quoteId);
-            }
-            enc.quoteStatus(quoteStatus);
-            enc.text(reason);
-            final long pos = SessionOutboundWriter.send(session, enc);
+            final long pos = SessionOutboundWriter.send(session,
+                    RfqStatusRefusals.quoteRefused(quoteReqId, quoteId, symbol, quoteStatus, reason));
             if (pos < 0L) {
                 LOG.warn("Artio backpressure on quote reject rc={} session={}", pos, session.compositeKey());
             }

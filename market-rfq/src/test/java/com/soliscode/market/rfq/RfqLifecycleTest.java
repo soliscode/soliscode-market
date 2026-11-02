@@ -290,8 +290,12 @@ class RfqLifecycleTest {
 
         assertThat(publisher.eventsByMethod("RfqEnded")).singleElement()
                 .satisfies(e -> assertThat(e.text()).isEqualTo("Selection timeout expired"));
+        // T-0351: the dealer with a quote gets QuoteResponse 3; the one without, the requester's status.
         assertThat(publisher.eventsByMethod("DealerNotice")).extracting(CapturedEvent::targetSessionId,
-                CapturedEvent::status).containsExactlyInAnyOrder(Tuple.tuple(DEALER, 3), Tuple.tuple(OTHER_DEALER, 3));
+                CapturedEvent::status).containsExactly(Tuple.tuple(DEALER, 3));
+        assertThat(publisher.eventsByMethod("DealerRfqEnded")).extracting(CapturedEvent::targetSessionId,
+                CapturedEvent::status, CapturedEvent::text)
+                .containsExactly(Tuple.tuple(OTHER_DEALER, 7, "Selection timeout expired"));
     }
 
     // --- W-3 ---
@@ -430,7 +434,11 @@ class RfqLifecycleTest {
             assertThat(e.text()).isEqualTo("Requester disconnected");
         });
         assertThat(publisher.eventsByMethod("DealerNotice")).extracting(CapturedEvent::targetSessionId,
-                CapturedEvent::status).containsExactlyInAnyOrder(Tuple.tuple(DEALER, 6), Tuple.tuple(OTHER_DEALER, 6));
+                CapturedEvent::status).containsExactly(Tuple.tuple(DEALER, 6));
+        // T-0351: a dealer without a quote is told by QuoteStatusReport, 6 with the reason.
+        assertThat(publisher.eventsByMethod("DealerRfqEnded")).extracting(CapturedEvent::targetSessionId,
+                CapturedEvent::status, CapturedEvent::text)
+                .containsExactly(Tuple.tuple(OTHER_DEALER, 6, "Requester disconnected"));
         assertThat(pool.available()).as("no slot leaks").isEqualTo(4);
     }
 
