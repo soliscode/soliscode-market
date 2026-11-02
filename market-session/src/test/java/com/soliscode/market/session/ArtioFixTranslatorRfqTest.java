@@ -46,6 +46,8 @@ class ArtioFixTranslatorRfqTest {
     private static final int OTHER = 3;
     private static final int REQUESTER_ONLY = 4;
     private static final int DEALER_ONLY = 5;
+    /// T-0353: the dealer's session after it has logged on again (DEALER1 under a new session id).
+    private static final int DEALER_AGAIN = 12;
     /// The id the engine knows the dealer by.
     private static final int DEALER_ID = 0x10000001;
     /// T-0303: UTC timestamps for ExpireTime and ValidUntilTime.
@@ -56,6 +58,7 @@ class ArtioFixTranslatorRfqTest {
     @SuppressWarnings("NullAway")
     private ArtioFixTranslator translator;
     private final List<String> rejections = new ArrayList<>();
+    private final SessionRegistry sessionRegistry = new SessionRegistry();
 
     @BeforeEach
     void setUp() {
@@ -72,7 +75,6 @@ class ArtioFixTranslatorRfqTest {
                 new Account(1, 1, "ACCT1", false, 0, 0, 0, 0, 0, 0, 0, 0L, 0L),
                 Principal.SYSTEM);
 
-        SessionRegistry sessionRegistry = new SessionRegistry();
         register(sessionRegistry, REQUESTER, "CLIENT1", RfqRole.BOTH);
         register(sessionRegistry, DEALER, "DEALER1", RfqRole.BOTH);
         register(sessionRegistry, OTHER, "CLIENT2", RfqRole.BOTH);
@@ -193,6 +195,41 @@ class ArtioFixTranslatorRfqTest {
 
         assertThat(callQuote(REQUESTER_ONLY, quote(RfqIds.venueRfqId(rfqId), "X1", "100", "101", 10L, 10L))).isNull();
         assertThat(rejections).singleElement().asString().startsWith("BMR:6:");
+    }
+
+    /// T-0353: a dealer's QuoteIDs are its own across a reconnect (its quotes survive one when its
+    /// rfq-cancel-on-disconnect is off): on the new logon a QuoteID it used is refused for a new quote,
+    /// and still names the surviving quote to a QuoteStatusRequest and a QuoteCancel.
+    @Test
+    void aDealersQuoteIds_areItsOwn_acrossAReconnect() {
+        long rfqId = seedRfq(REQUESTER, QUOTE_REQ_ID);
+        RfqCommand quoted = Objects.requireNonNull(
+                callQuote(DEALER, quote(RfqIds.venueRfqId(rfqId), "DLR-Q-1", "100", "101", 10L, 10L)));
+        sessionRegistry.unbindSessionId(DEALER);
+        sessionRegistry.bindSessionId(DEALER_AGAIN, Objects.requireNonNull(sessionRegistry.get("MARKET", "DEALER1")));
+
+        assertThat(callQuote(DEALER_AGAIN, quote(RfqIds.venueRfqId(rfqId), "DLR-Q-1", "99", "101", 10L, 10L)))
+                .as("a QuoteID of the quote that survived").isNull();
+        assertThat(rejections).containsExactly("QUOTE:5:QuoteID DLR-Q-1 has already been used");
+        assertThat(translator.rfqIds().dealerQuote("DEALER1", "DLR-Q-1")).isNotNull()
+                .extracting(RfqIds.Quote::quoteId).as("the surviving quote is unaffected")
+                .isEqualTo(quoted.quoteId());
+
+        RfqCommand status = Objects.requireNonNull(
+                callStatus(DEALER_AGAIN, statusRequest("SR-1", "AAPL", "DLR-Q-1")));
+        assertThat(status.quoteId()).isEqualTo(quoted.quoteId());
+        assertThat(status.dealerId()).isEqualTo(DEALER_ID);
+
+        RfqCommand cancel = Objects.requireNonNull(
+                callQuoteCancel(DEALER_AGAIN, quoteCancel(RfqIds.venueRfqId(rfqId), "DLR-Q-1", 1)));
+        assertThat(cancel.quoteId()).isEqualTo(quoted.quoteId());
+        assertThat(cancel.sessionId()).isEqualTo(DEALER_ID);
+
+        RfqCommand fresh = Objects.requireNonNull(
+                callQuote(DEALER_AGAIN, quote(RfqIds.venueRfqId(rfqId), "DLR-Q-2", "99", "101", 10L, 10L)));
+        assertThat(fresh.quoteId()).as("a new QuoteID on the new logon").isNotEqualTo(quoted.quoteId());
+        assertThat(callQuoteCancel(OTHER, quoteCancel(RfqIds.venueRfqId(rfqId), "DLR-Q-2", 1)))
+                .as("still the dealer's alone").isNull();
     }
 
     // ---------------------------------------------------------------- QuoteCancel
@@ -390,7 +427,8 @@ class ArtioFixTranslatorRfqTest {
 
         assertThat(rejections).containsExactly("BMR:1:Unknown QuoteID: " + venueQuoteId,
                 "BMR:1:Unknown QuoteID: Q999", "BMR:5:QuoteID (117) is required: it names the quote responded to");
-        assertThat(translator.rfqIds().isUsed(REQUESTER, "R-1")).as("a refusal uses up no id").isFalse();
+        assertThat(translator.rfqIds().isUsed(REQUESTER, translator.participant(REQUESTER), "R-1"))
+                .as("a refusal uses up no id").isFalse();
     }
 
     /// T-0351: a QuoteReqID, where a client still sends one, must agree with the QuoteID.
@@ -500,13 +538,13 @@ class ArtioFixTranslatorRfqTest {
     private @Nullable RfqCommand callPass(final int sessionId, final Encoder enc) {
         ArtioOutboundTestSupport.EncodedFrame f = ArtioOutboundTestSupport.encode(enc);
         return translator.translateQuoteRequestReject(f.buffer(), f.offset(), f.length(), sessionId,
-                sessionId == DEALER ? DEALER_ID : sessionId, rejectCallback());
+                dealerIdOf(sessionId), rejectCallback());
     }
 
     private @Nullable RfqCommand callStatus(final int sessionId, final Encoder enc) {
         ArtioOutboundTestSupport.EncodedFrame f = ArtioOutboundTestSupport.encode(enc);
         return translator.translateQuoteStatusRequest(f.buffer(), f.offset(), f.length(), sessionId,
-                sessionId == DEALER ? DEALER_ID : sessionId, rejectCallback());
+                dealerIdOf(sessionId), rejectCallback());
     }
 
     private static QuoteRequestRejectEncoder pass(final String quoteReqId, final int reason) {
@@ -539,18 +577,23 @@ class ArtioFixTranslatorRfqTest {
     private @Nullable RfqCommand callQuote(final int sessionId, final Encoder enc) {
         ArtioOutboundTestSupport.EncodedFrame f = ArtioOutboundTestSupport.encode(enc);
         return translator.translateQuote(f.buffer(), f.offset(), f.length(), sessionId,
-                sessionId == DEALER ? DEALER_ID : sessionId, rejectCallback());
+                dealerIdOf(sessionId), rejectCallback());
     }
 
     private @Nullable RfqCommand callQuoteCancel(final int sessionId, final Encoder enc) {
         ArtioOutboundTestSupport.EncodedFrame f = ArtioOutboundTestSupport.encode(enc);
         return translator.translateQuoteCancel(f.buffer(), f.offset(), f.length(), sessionId,
-                sessionId == DEALER ? DEALER_ID : sessionId, rejectCallback());
+                dealerIdOf(sessionId), rejectCallback());
     }
 
     private @Nullable RfqCommand callQuoteResponse(final int sessionId, final Encoder enc) {
         ArtioOutboundTestSupport.EncodedFrame f = ArtioOutboundTestSupport.encode(enc);
         return translator.translateQuoteResponse(f.buffer(), f.offset(), f.length(), sessionId, rejectCallback());
+    }
+
+    /// The id the engine knows a session by as a dealer: DEALER1's on each of its logons.
+    private static int dealerIdOf(final int sessionId) {
+        return sessionId == DEALER || sessionId == DEALER_AGAIN ? DEALER_ID : sessionId;
     }
 
     private long seedRfq(final int sessionId, final String quoteReqId) {

@@ -209,6 +209,18 @@ public final class SessionRegistry {
         return bySessionId.get(sessionId);
     }
 
+    /// T-0353: the participant a session belongs to, by its CompID: the same on each of its logons,
+    /// whose session ids differ. RFQ keeps a dealer's QuoteIDs under it ([RfqIds]). A session not bound
+    /// is its own participant, under a key no CompID can equal (CompIDs are printable ASCII).
+    ///
+    /// @param sessionId the integer session identifier
+    /// @return the participant's CompID, or a key of its own for a session not bound
+    public String participantOf(final int sessionId) {
+        SessionInfo info = bySessionId.get(sessionId);
+        String compId = info != null ? info.targetCompId() : null;
+        return compId != null && !compId.isEmpty() ? compId : "\u0000" + sessionId;
+    }
+
     /// Returns `true` if the session identified by `sessionId` is
     /// authorized to trade the given instrument. If the
     /// allowed-instruments set is empty, all instruments are allowed.

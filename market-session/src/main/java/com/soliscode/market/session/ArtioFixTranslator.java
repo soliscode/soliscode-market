@@ -1061,9 +1061,14 @@ public final class ArtioFixTranslator implements VenueClockAware {
     }
 
     /// T-0301 (ADR 047): whether `clOrdId` is one the session has already used in RFQ, as a
-    /// QuoteID or a QuoteRespID (one id space per session).
+    /// QuoteRespID, or its participant as a QuoteID (one id space per session).
     private boolean usedInRfq(final int sessionId, final String clOrdId) {
-        return rfqIds.isUsed(sessionId, clOrdId);
+        return rfqIds.isUsed(sessionId, participant(sessionId), clOrdId);
+    }
+
+    /// T-0353: the session's participant ([SessionRegistry#participantOf]), a dealer's QuoteIDs' key.
+    String participant(final int sessionId) {
+        return sessionRegistry.participantOf(sessionId);
     }
 
     /// T-0303: why the last [#resolveInstrument] found no instrument.
@@ -1242,7 +1247,7 @@ public final class ArtioFixTranslator implements VenueClockAware {
                     return null;
                 }
             }
-            long quoteId = rfqIds.newQuote(sessionId, dealerQuoteId, rfq.rfqId());
+            long quoteId = rfqIds.newQuote(participant(sessionId), sessionId, dealerQuoteId, rfq.rfqId());
             if (quoteId < 0) {
                 rejectCallback.rejectQuote(quoteReqId, dealerQuoteId, QUOTE_STATUS_REJECTED,
                         "QuoteID " + dealerQuoteId + " has already been used");
@@ -1321,10 +1326,10 @@ public final class ArtioFixTranslator implements VenueClockAware {
                 rfqId = rfq != null ? rfq.rfqId() : 0L;
                 quoteId = 0L;
             } else {
-                RfqIds.Quote quote = rfqIds.dealerQuote(sessionId, dealerQuoteId);
+                RfqIds.Quote quote = rfqIds.dealerQuote(participant(sessionId), dealerQuoteId);
                 if (quote == null) {
                     rejectCallback.rejectQuote(quoteReqId, dealerQuoteId, QUOTE_STATUS_NOT_FOUND,
-                            "No live quote " + dealerQuoteId + " of this session");
+                            "No live quote " + dealerQuoteId + " of this dealer");
                     return null;
                 }
                 rfqId = quote.rfqId();
@@ -1436,7 +1441,7 @@ public final class ArtioFixTranslator implements VenueClockAware {
             // Claimed last, so that a refused response does not use up its id.
             if (!quoteRespId.isEmpty()) {
                 if (orderContextStore.isClOrdIdUsed(quoteRespId)
-                        || !rfqIds.claimQuoteRespId(sessionId, quoteRespId, rfq.rfqId())) {
+                        || !rfqIds.claimQuoteRespId(sessionId, participant(sessionId), quoteRespId, rfq.rfqId())) {
                     rejectWithCause(rejectCallback, 0, RejectCause.DUPLICATE_CLORDID,
                             "QuoteRespID " + quoteRespId + " has already been used");
                     return null;

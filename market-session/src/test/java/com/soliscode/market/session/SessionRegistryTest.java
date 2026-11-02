@@ -33,6 +33,20 @@ class SessionRegistryTest {
         assertThat(registry.get("MARKET", "CLIENT1")).isSameAs(si);
     }
 
+    /// T-0353: a participant is the same on each of its logons; a session not bound is its own.
+    @Test
+    void participantOf_isTheCompId_onEachLogon() {
+        SessionRegistry.SessionInfo si = info("MARKET", "DEALER1", 1);
+        registry.register(si);
+        registry.bindSessionId(3, si);
+        assertThat(registry.participantOf(3)).isEqualTo("DEALER1");
+        registry.unbindSessionId(3);
+        registry.bindSessionId(9, si);
+        assertThat(registry.participantOf(9)).isEqualTo("DEALER1");
+        assertThat(registry.participantOf(4)).isNotEqualTo(registry.participantOf(5))
+                .doesNotContain("DEALER1");
+    }
+
     @Test
     void get_returnsNull_whenNotRegistered() {
         assertThat(registry.get("MARKET", "UNKNOWN")).isNull();

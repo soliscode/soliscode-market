@@ -100,7 +100,7 @@ A `QuoteRequest` (35=R) whose `QuoteReqID` (tag 131) matches an active (non-term
 
 A `QuoteReqID` may be reused once the previous RFQ with that ID has reached a terminal state (`EXECUTED`, `EXPIRED`, or `CANCELLED`).
 
-**As implemented (T-0301, ADR 047).** QuoteReqIDs are per session: two sessions may use the same one. A session may not use one again while the venue remembers it, the RFQ open or ended: the venue remembers the last 100,000 RFQs, with their quotes and ids, and forgets the oldest first. The refusal is `QuoteRequestReject` (35=AG), `QuoteRequestRejectReason=99`, `Text="Duplicate QuoteReqID: …"` (T-0302). The same holds for a dealer's QuoteIDs and a requester's QuoteRespIDs, which share one id space per session with its ClOrdIDs: an id the session has used as any of the three is refused as another.
+**As implemented (T-0301, ADR 047).** QuoteReqIDs are per session: two sessions may use the same one. A session may not use one again while the venue remembers it, the RFQ open or ended: the venue remembers the last 100,000 RFQs, with their quotes and ids, and forgets the oldest first. The refusal is `QuoteRequestReject` (35=AG), `QuoteRequestRejectReason=99`, `Text="Duplicate QuoteReqID: …"` (T-0302). The same holds for a dealer's QuoteIDs and a requester's QuoteRespIDs, which share one id space per session with its ClOrdIDs: an id the session has used as any of the three is refused as another. A dealer's QuoteIDs are the dealer's (its CompID), not one logon's: after a reconnect it may not use them again, and names the quotes that survived it (`rfq-cancel-on-disconnect` off) by them (T-0353).
 
 ### Rule RF-D-2 — Concurrent RFQ Limit Per Requester+Instrument
 

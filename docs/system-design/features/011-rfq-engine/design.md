@@ -198,7 +198,10 @@ of a quote (`price`/`offerPrice`, `bidSize`/`offerSize`), an expiry, the QuoteTy
 The session layer's `ArtioRfqResponsePoller` maps each type to one FIX message and translates the
 engine's numeric ids to the ids each party knows (`RfqIds`): the requester's own QuoteReqID and
 the venue's QuoteIDs for the requester, the venue's RFQ id and the dealer's own QuoteID for a
-dealer. A fill's ClOrdID is the requester's hit QuoteRespID, or the dealer's QuoteID.
+dealer. A fill's ClOrdID is the requester's hit QuoteRespID, or the dealer's QuoteID. A dealer's
+QuoteIDs are kept by dealer (its CompID), not by logon, so a quote that survives a reconnect is
+still named by its QuoteID on the dealer's next logon, and the QuoteID cannot be taken again
+(T-0353). The engine already knows a dealer by its dealer id, the same on every logon.
 
 **The lifecycle (T-0303).** Each RFQ is a state machine that the engine runs; after each command
 the engine acts on the state it is left in:

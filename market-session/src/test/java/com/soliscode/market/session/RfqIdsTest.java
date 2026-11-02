@@ -5,8 +5,9 @@ import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/// T-0301: the RFQ id store. The clients' own ids are per session; the venue's ids are `R…` and
-/// `Q…`; QuoteIDs and QuoteRespIDs share one space per session; memory is bounded.
+/// T-0301: the RFQ id store. A requester's ids are per session, a dealer's QuoteIDs per dealer
+/// (T-0353); the venue's ids are `R…` and `Q…`; QuoteIDs and QuoteRespIDs share one space per
+/// session; memory is bounded.
 @Tag("unit")
 class RfqIdsTest {
 
@@ -35,20 +36,37 @@ class RfqIdsTest {
     @Test
     void aDealersQuoteIds_andQuoteRespIds_shareOneSpacePerSession() {
         long rfqId = ids.openRfq(1, "QR-1", 7);
-        assertThat(ids.newQuote(2, "ABC", rfqId)).isPositive();
-        assertThat(ids.newQuote(2, "ABC", rfqId)).isEqualTo(-1L);
-        assertThat(ids.newQuote(3, "ABC", rfqId)).as("another dealer").isPositive();
-        assertThat(ids.claimQuoteRespId(2, "ABC", rfqId)).as("its own QuoteID").isFalse();
-        assertThat(ids.claimQuoteRespId(1, "RESP-1", rfqId)).isTrue();
-        assertThat(ids.claimQuoteRespId(1, "RESP-1", rfqId)).isFalse();
-        assertThat(ids.isUsed(2, "ABC")).as("not a ClOrdID for it").isTrue();
-        assertThat(ids.isUsed(1, "ABC")).isFalse();
+        assertThat(ids.newQuote("D2", 2, "ABC", rfqId)).isPositive();
+        assertThat(ids.newQuote("D2", 2, "ABC", rfqId)).isEqualTo(-1L);
+        assertThat(ids.newQuote("D3", 3, "ABC", rfqId)).as("another dealer").isPositive();
+        assertThat(ids.claimQuoteRespId(2, "D2", "ABC", rfqId)).as("its own QuoteID").isFalse();
+        assertThat(ids.claimQuoteRespId(1, "REQ", "RESP-1", rfqId)).isTrue();
+        assertThat(ids.claimQuoteRespId(1, "REQ", "RESP-1", rfqId)).isFalse();
+        assertThat(ids.newQuote("REQ", 1, "RESP-1", rfqId)).as("its own QuoteRespID").isEqualTo(-1L);
+        assertThat(ids.isUsed(2, "D2", "ABC")).as("not a ClOrdID for it").isTrue();
+        assertThat(ids.isUsed(1, "REQ", "ABC")).isFalse();
+        assertThat(ids.isUsed(1, "REQ", "RESP-1")).isTrue();
+    }
+
+    /// T-0353: a dealer's QuoteIDs are the dealer's, not its logon's: on a new session (a new session
+    /// id) a QuoteID it used before is still taken, still names its quote, and is no ClOrdID for it.
+    @Test
+    void aDealersQuoteIds_outliveItsLogon() {
+        long rfqId = ids.openRfq(1, "QR-1", 7);
+        long quote = ids.newQuote("D2", 2, "ABC", rfqId);
+
+        assertThat(ids.newQuote("D2", 5, "ABC", rfqId)).as("the same dealer, logged on again").isEqualTo(-1L);
+        assertThat(ids.dealerQuote("D2", "ABC")).isNotNull().extracting(RfqIds.Quote::quoteId).isEqualTo(quote);
+        assertThat(ids.dealerQuote("D3", "ABC")).as("another dealer").isNull();
+        assertThat(ids.isUsed(5, "D2", "ABC")).isTrue();
+        assertThat(ids.quote(quote)).isNotNull().extracting(RfqIds.Quote::dealer).isEqualTo("D2");
+        assertThat(ids.newQuote("D2", 5, "XYZ", rfqId)).as("a new id on the new logon").isPositive();
     }
 
     @Test
     void theRequester_namesAQuoteByTheVenuesId_only() {
         long rfqId = ids.openRfq(1, "QR-1", 7);
-        long q1 = ids.newQuote(2, "SAME", rfqId);
+        long q1 = ids.newQuote("D2", 2, "SAME", rfqId);
         assertThat(ids.requesterQuote(rfqId, RfqIds.venueQuoteId(q1))).isNotNull()
                 .extracting(RfqIds.Quote::quoteId).isEqualTo(q1);
         assertThat(ids.requesterQuote(rfqId, "SAME")).as("the dealer's own QuoteID (T-0302)").isNull();
@@ -58,16 +76,18 @@ class RfqIdsTest {
     @Test
     void theOldestRfq_isForgotten_withItsQuotesAndIds() {
         long first = ids.openRfq(1, "QR-1", 7);
-        long quote = ids.newQuote(2, "Q-A", first);
-        ids.claimQuoteRespId(1, "RESP-1", first);
+        long quote = ids.newQuote("D2", 2, "Q-A", first);
+        ids.claimQuoteRespId(1, "REQ", "RESP-1", first);
         ids.openRfq(1, "QR-2", 7);
         ids.openRfq(1, "QR-3", 7);
 
         assertThat(ids.rfq(first)).isNull();
         assertThat(ids.quote(quote)).isNull();
         assertThat(ids.requesterRfq(1, "QR-1")).isNull();
-        assertThat(ids.isUsed(2, "Q-A")).isFalse();
-        assertThat(ids.isUsed(1, "RESP-1")).isFalse();
+        assertThat(ids.isUsed(2, "D2", "Q-A")).isFalse();
+        assertThat(ids.dealerQuote("D2", "Q-A")).isNull();
+        assertThat(ids.newQuote("D2", 7, "Q-A", ids.openRfq(1, "QR-4", 7))).as("released for the dealer").isPositive();
+        assertThat(ids.isUsed(1, "REQ", "RESP-1")).isFalse();
         assertThat(ids.openRfq(1, "QR-1", 7)).as("the id may be used again").isPositive();
     }
 }

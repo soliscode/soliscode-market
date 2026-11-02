@@ -1,5 +1,6 @@
 package com.soliscode.market.systemtest;
 
+import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.concurrent.locks.LockSupport;
@@ -279,6 +280,67 @@ class RfqLifecycleSystemTest extends RfqVenueSupport {
             away.close();
             membership.updateSession(VENUE, "ARTIOCLIENT3", new SessionUpdate(null, null, null, true),
                     Principal.SYSTEM, "T-0303 restore").get();
+        }
+    }
+
+    /// T-0353: with `rfqCancelOnDisconnect` off a dealer's quotes survive its reconnect, and their
+    /// QuoteIDs stay the dealer's on its new logon (a new session): reusing one is refused (297=5)
+    /// and leaves the quote as it was; a QuoteStatusRequest and a QuoteCancel name the quotes by them;
+    /// and the fill of one reaches the dealer's new session under its QuoteID. RFQW3's quoting stays
+    /// open until the requester accepts (4 s at most), so the quotes are live throughout.
+    @Test
+    void aDealersQuoteIds_staysItsOwn_acrossAReconnect() throws Exception {
+        MembershipService membership = venue.getBean(MembershipService.class);
+        membership.updateSession(VENUE, "ARTIOCLIENT3", new SessionUpdate(null, null, null, false),
+                Principal.SYSTEM, "T-0353 rfq-cancel-on-disconnect off").get();
+        try {
+            String hitReqId = id("RC-H");
+            String hitRfq = open(hitReqId, "RFQW3", null);
+            String kept = id("RC-K");
+            assertThat(venueRfq(otherDealer(), "RFQW3")).as("ARTIOCLIENT3 is invited").isEqualTo(hitRfq);
+            otherDealer().send(quote(hitRfq, "RFQW3", kept, "12", null));
+            String shownKept = requester.awaitPresentedQuoteId(hitReqId, "12", TIMEOUT);
+
+            String cancelReqId = id("RC-C");
+            String cancelRfq = open(cancelReqId, "RFQW3", null);
+            String withdrawn = id("RC-W");
+            otherDealer().send(quote(cancelRfq, "RFQW3", withdrawn, "13", null));
+            String shownWithdrawn = requester.awaitPresentedQuoteId(cancelReqId, "13", TIMEOUT);
+
+            otherDealer().stop();
+            otherDealer = null;
+            awaitHeld("ARTIOCLIENT3");
+            ArtioFixTestClient back = client("ARTIOCLIENT3");
+            otherDealer = back;
+
+            back.send(quote(hitRfq, "RFQW3", kept, "11", null));
+            FixView reused = awaitQuoteStatusOf(back, kept, "5");
+            assertThat(reused.getString(FixTags.TEXT)).isEqualTo("QuoteID " + kept + " has already been used");
+
+            String statusReqId = id("RC-S");
+            back.send(statusRequest(statusReqId, "RFQW3", kept));
+            FixView status = awaitWith(back, "AI", 649, statusReqId);
+            assertThat(status.getString(FixTags.QUOTE_ID)).isEqualTo(kept);
+            assertThat(status.getString(297)).as("the surviving quote, still live").isEqualTo("0");
+            assertThat(status.getString(FixTags.QUOTE_REQ_ID)).isEqualTo(hitRfq);
+
+            back.send(ArtioQuoteCancelBuilder.create().quoteReqId(cancelRfq).quoteId(withdrawn)
+                    .quoteCancelType(1).build());
+            awaitQuoteStatusOf(back, withdrawn, "1");
+            awaitQuoteStatusOf(requester, shownWithdrawn, "6");
+
+            hitAndAwaitFill(hitReqId, shownKept);
+            FixView fill = awaitWith(back, "8", FixTags.CL_ORD_ID, kept);
+            assertThat(fill.getString(FixTags.EXEC_TYPE)).isEqualTo("F");
+            assertThat(new BigDecimal(fill.getString(31))).as("the surviving quote's price, not the reuse's")
+                    .isEqualByComparingTo("12");
+            assertThat(requester.capturedMessages()).as("the reuse was never shown")
+                    .noneMatch(m -> "S".equals(m.msgType()) && hitReqId.equals(m.getString(FixTags.QUOTE_REQ_ID))
+                            && m.isSetField(133)
+                            && new BigDecimal(m.getString(133)).compareTo(new BigDecimal("11")) == 0);
+        } finally {
+            membership.updateSession(VENUE, "ARTIOCLIENT3", new SessionUpdate(null, null, null, true),
+                    Principal.SYSTEM, "T-0353 restore").get();
         }
     }
 

@@ -574,15 +574,6 @@ Where the venue still differs:
   had its answer); the table in 7 lists it among "each invited dealer without one".
 - Under `SEALED`, a requester-closed window (W-3) closes only at its safety bound,
   `quote-window.max-timer-seconds`: the requester sees no quote to accept before then.
-- A QuoteStatusRequest, and a QuoteCancel with QuoteCancelType 1, name a dealer's quotes by the
-  QuoteIDs of its current session: after a reconnect, quotes that survived it
-  (`rfq-cancel-on-disconnect` off) are not known by their QuoteIDs to the new session, and are
-  answered 297=9. QuoteCancelType 4 with the venue's QuoteReqID withdraws them.
-- A dealer's QuoteIDs are unique within one logon, and the QuoteResponse that tells a dealer the
-  outcome names its quote by QuoteID alone (FIX 4.4's has no QuoteReqID; T-0351). So a dealer whose
-  quotes survive a reconnect (`rfq-cancel-on-disconnect` off) must not reuse their QuoteIDs on the
-  new session: the venue would take the reuse, and a later QuoteResponse would not say which quote
-  it is about.
 - Under AUTO_BEST the requester's fill carries its QuoteReqID as ClOrdID. QuoteReqIDs are not in
   the session's shared id space, so it can equal one of the requester's order ClOrdIDs; OrdType `D`
   tells the RFQ report apart.
@@ -628,7 +619,7 @@ Where the venue still differs:
 |----|-------------|---------|------|
 | QuoteReqID (131), requester's | the requester | the requester | Unique among the session's RFQs while they are open and while the venue remembers them after, its most recent RFQs (ADR 044). A duplicate is refused. Echoed on every message to the requester about that RFQ. |
 | QuoteReqID (131), venue's | the venue | the dealers | The RFQ's own id, the same for every dealer invited; `R` followed by digits. The requester's id is never shown to dealers. |
-| QuoteID (117), dealer's | the dealer | the dealer | Unique within the dealer's session, like a ClOrdID. A revised quote has a new QuoteID. Echoed on every message to the dealer about that quote. |
+| QuoteID (117), dealer's | the dealer | the dealer | Unique for the dealer, like a ClOrdID, across its logons: a QuoteID it sent on an earlier logon is still its own while the venue remembers that quote's RFQ, so it is refused for a new quote (QuoteStatusReport 297=5, "QuoteID … has already been used") and names the earlier quote to a QuoteStatusRequest and a QuoteCancel (T-0353). A revised quote has a new QuoteID. Echoed on every message to the dealer about that quote, on whichever logon the dealer has then. |
 | QuoteID (117), venue's | the venue | the requester | One per quote revision shown to the requester; `Q` followed by digits. The requester accepts by it. A dealer's revision gets a new one, so a requester never trades at a price it was not shown. |
 | QuoteRespID (693) | the requester on its QuoteResponse; the venue on the QuoteResponses it sends dealers | each its own | The requester's must be unique within its session. |
 | QuoteID (117) on a report about a whole RFQ | the venue | both sides | FIX 4.4 requires a QuoteID on every QuoteStatusReport. One about the RFQ rather than a quote carries the RFQ's own id, `R` and digits, which no quote id a requester is shown (`Q` and digits) can equal; a dealer tells it from a report about its quote by its own QuoteIDs. `R0` where no RFQ is known (an answer about nothing found); the Symbol is then `[N/A]` if the message named none (T-0351). |
@@ -640,7 +631,7 @@ Ids are printable ASCII, at most 64 characters, and compared exactly [RQ-1].
 **One id space per session.** A session's ClOrdIDs (11), the QuoteIDs it sends as a dealer and
 the QuoteRespIDs it sends as a requester are unique across all three, for as long as the
 venue keeps them (ClOrdIDs as `market.session.closed-orders` keeps them, RFQ ids while the venue
-remembers their RFQ, ADR 044): one that repeats
+remembers their RFQ, ADR 044; a dealer's QuoteIDs on every logon of the dealer, T-0353): one that repeats
 any of them is refused. So an ExecutionReport's ClOrdID always names exactly one thing the
 session sent. RFQ reports are also marked: OrdType (40) `D` (Previously Quoted) on every RFQ
 ExecutionReport, fills and refusals alike, where an order's report carries the order's OrdType
@@ -856,7 +847,9 @@ the request named, else `R0`; its Symbol the one the request named, else `[N/A]`
 - **A dealer disconnects:** with the session's `rfq-cancel-on-disconnect` (default true, Feature
   011 Rule DC-2) its live quotes are withdrawn, and the requester is told for each
   (QuoteStatusReport, QuoteID, QuoteStatus 6). With it off, the quotes stay live until their
-  ValidUntilTime or the RFQ's end.
+  ValidUntilTime or the RFQ's end; on its next logon the dealer names them by their QuoteIDs (to
+  withdraw them, ask their status, or be told their outcome), and may not use those QuoteIDs again
+  (T-0353).
 - **Only logged-on dealers are invited.** An invitation is sent to the dealers whose sessions are
   logged on when the RFQ opens; a dealer that logs on later is not invited to RFQs already open,
   and invitations are not kept for it. Nor are other RFQ notices for a dealer or requester that

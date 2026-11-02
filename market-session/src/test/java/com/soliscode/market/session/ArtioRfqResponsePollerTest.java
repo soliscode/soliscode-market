@@ -204,7 +204,7 @@ class ArtioRfqResponsePollerTest {
     void theRequester_seesItsOwnQuoteReqId_andTheVenuesQuoteIds() {
         RfqIds ids = new RfqIds(4);
         long rfqId = ids.openRfq(42, "MY-QR", 1);
-        long quoteId = ids.newQuote(7, "DLR-Q", rfqId);
+        long quoteId = ids.newQuote("DLR", 7, "DLR-Q", rfqId);
         ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(new MpscArrayQueue<>(1), Map.of(),
                 new SessionRegistry());
         poller.setRfqIds(ids);
@@ -237,7 +237,7 @@ class ArtioRfqResponsePollerTest {
     void aStatusReport_echoesTheQuoteStatusReqId() {
         RfqIds ids = new RfqIds(4);
         long rfqId = ids.openRfq(42, "MY-QR", 1);
-        long quoteId = ids.newQuote(7, "DLR-Q", rfqId);
+        long quoteId = ids.newQuote("DLR", 7, "DLR-Q", rfqId);
         long ref = ids.registerStatusRequest("SR-1");
         ArtioRfqResponsePoller poller = pollerWith(ids);
 
@@ -382,7 +382,7 @@ class ArtioRfqResponsePollerTest {
     void aPresentedQuote_isAQuote_underTheVenuesQuoteId_withBothSides() {
         RfqIds ids = new RfqIds(4);
         long rfqId = ids.openRfq(42, "MY-QR", 1);
-        long quoteId = ids.newQuote(7, "DLR-Q", rfqId);
+        long quoteId = ids.newQuote("DLR", 7, "DLR-Q", rfqId);
 
         String fix = fix(pollerWith(ids).buildPresentedQuote(event(RfqEvent.QUOTE_PRESENTED, 42, 0, rfqId, quoteId)));
 
@@ -394,7 +394,7 @@ class ArtioRfqResponsePollerTest {
     void theRequestersFill_echoesItsHit_andIsMarkedPreviouslyQuoted() {
         RfqIds ids = new RfqIds(4);
         long rfqId = ids.openRfq(42, "MY-QR", 1);
-        long quoteId = ids.newQuote(7, "DLR-Q", rfqId);
+        long quoteId = ids.newQuote("DLR", 7, "DLR-Q", rfqId);
         long ref = ids.registerResponse("HIT-1");
         ArtioRfqResponsePoller poller = pollerWith(ids);
 
@@ -413,7 +413,7 @@ class ArtioRfqResponsePollerTest {
     void aDealerNotice_isAQuoteResponse_withTheDealersOwnQuoteId_andNoQuoteReqId() {
         RfqIds ids = new RfqIds(4);
         long rfqId = ids.openRfq(42, "MY-QR", 1);
-        long quoteId = ids.newQuote(7, "DLR-Q", rfqId);
+        long quoteId = ids.newQuote("DLR", 7, "DLR-Q", rfqId);
 
         String fix = fix(pollerWith(ids).buildDealerNotice(event(RfqEvent.DEALER_NOTICE, 7, 5, rfqId, quoteId)));
 

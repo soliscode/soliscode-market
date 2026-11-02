@@ -124,7 +124,7 @@ final class ArtioRfqInboundTranslator {
             long quoteId = 0L;
             String named = a.quoteId();
             if (!named.isEmpty()) {
-                RfqIds.Quote own = translator.rfqIds().dealerQuote(sessionId, named);
+                RfqIds.Quote own = translator.rfqIds().dealerQuote(translator.participant(sessionId), named);
                 RfqIds.Quote quote = own != null ? own : translator.rfqIds().venueQuote(named);
                 if (quote == null) {
                     rejectCallback.rejectQuoteStatusRequest(statusReqId, named, "Unknown QuoteID: " + named);

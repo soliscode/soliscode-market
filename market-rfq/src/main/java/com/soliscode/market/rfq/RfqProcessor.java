@@ -549,7 +549,7 @@ public class RfqProcessor {
         if (quote == null || quote.dealerSessionId() != dealerSessionId || !quote.isActive() || isTerminal()) {
             if (acknowledgeMissing) {
                 publisher.publishQuoteStatusUpdate(dealerSessionId, rfqId, quoteId,
-                    9 /* Quote Not Found */, "No live quote of this session");
+                    9 /* Quote Not Found */, "No live quote of this dealer");
             }
             return;
         }

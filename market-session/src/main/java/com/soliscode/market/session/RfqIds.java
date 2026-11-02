@@ -14,9 +14,11 @@ import org.jspecify.annotations.Nullable;
 
 /// T-0301 (ADR 047, api-contracts "RFQ over FIX 4.4", Identifiers): the two id spaces of RFQ.
 ///
-/// - **The clients' own ids**, unique within their session: a requester's QuoteReqID, a dealer's
-///   QuoteID, a requester's QuoteRespID. A session's QuoteIDs and QuoteRespIDs also share one
-///   space with its ClOrdIDs, so an ExecutionReport's ClOrdID names exactly one thing it sent.
+/// - **The clients' own ids**: a requester's QuoteReqID and QuoteRespID, unique within its session,
+///   and a dealer's QuoteID, unique for the dealer (T-0353: across its logons, so a quote that
+///   survives a reconnect keeps its QuoteID, and no new quote can take it). A session's QuoteRespIDs
+///   and its participant's QuoteIDs also share one space with its ClOrdIDs, so an ExecutionReport's
+///   ClOrdID names exactly one thing it sent.
 /// - **The venue's ids**: each RFQ's own id, shown to the dealers as `R` and digits, and each
 ///   dealer quote's own id, shown to the requester as `Q` and digits. The engine works in these.
 ///
@@ -57,19 +59,21 @@ public final class RfqIds {
     /// A dealer's quote: whose it is and the dealer's own QuoteID.
     ///
     /// @param quoteId the venue's id for the quote
-    /// @param dealerSessionId the dealer's session
+    /// @param dealer the dealer, by its CompID ([ArtioFixTranslator#participant]; T-0353)
     /// @param dealerQuoteId the dealer's QuoteID
     /// @param rfqId the RFQ it quotes on
-    public record Quote(long quoteId, int dealerSessionId, String dealerQuoteId, long rfqId) { }
+    public record Quote(long quoteId, String dealer, String dealerQuoteId, long rfqId) { }
 
     private final int capacity;
     private final Map<Long, Rfq> rfqs = new ConcurrentHashMap<>();
     private final Map<Long, Quote> quotes = new ConcurrentHashMap<>();
-    /// Library thread only: (session, the client's own id) to the venue's id.
+    /// Library thread only: (session, the requester's QuoteReqID) to the venue's RFQ id.
     private final Map<Integer, Map<String, Long>> requesterRfqs = new HashMap<>();
-    private final Map<Integer, Map<String, Long>> dealerQuotes = new HashMap<>();
-    /// Library thread only: the QuoteIDs and QuoteRespIDs each session has used.
-    private final Map<Integer, Set<String>> usedIds = new HashMap<>();
+    /// Library thread only (T-0353): (dealer, its QuoteID) to the venue's quote id. Keyed by the
+    /// dealer, not its session, so a QuoteID stays the dealer's across a reconnect.
+    private final Map<String, Map<String, Long>> dealerQuotes = new HashMap<>();
+    /// Library thread only: the QuoteRespIDs each session has used.
+    private final Map<Integer, Set<String>> usedRespIds = new HashMap<>();
     /// T-0302: the QuoteRespID of each RFQ's hit, echoed on the requester's fill (read by the poller).
     /// T-0303: the QuoteRespIDs of the requester's latest acceptances, by the reference the engine
     /// echoes on the fill or the refusal that answers each; the request thread writes, the response
@@ -174,29 +178,33 @@ public final class RfqIds {
 
     /// Records a dealer's quote on an RFQ, under the dealer's own QuoteID.
     ///
-    /// @param sessionId the dealer's session
+    /// T-0353: the QuoteID is the dealer's for as long as the venue remembers the RFQ, whichever of
+    /// its logons sent it.
+    ///
+    /// @param dealer the dealer, by its CompID
+    /// @param sessionId the session the quote arrived on
     /// @param dealerQuoteId its QuoteID
     /// @param rfqId the RFQ quoted on
-    /// @return the venue's id for the quote, or `-1` if the session has used this id already
-    ///     (as a QuoteID or a QuoteRespID)
-    public long newQuote(final int sessionId, final String dealerQuoteId, final long rfqId) {
-        if (!claim(sessionId, dealerQuoteId)) {
+    /// @return the venue's id for the quote, or `-1` if the dealer has used this QuoteID already, or
+    ///     the session has used it as a QuoteRespID
+    public long newQuote(final String dealer, final int sessionId, final String dealerQuoteId, final long rfqId) {
+        if (dealerQuoteIdUsed(dealer, dealerQuoteId) || respIdUsed(sessionId, dealerQuoteId)) {
             return -1L;
         }
         long quoteId = ++nextQuoteId;
-        dealerQuotes.computeIfAbsent(sessionId, k -> new HashMap<>()).put(dealerQuoteId, quoteId);
-        quotes.put(quoteId, new Quote(quoteId, sessionId, dealerQuoteId, rfqId));
+        dealerQuotes.computeIfAbsent(dealer, k -> new HashMap<>()).put(dealerQuoteId, quoteId);
+        quotes.put(quoteId, new Quote(quoteId, dealer, dealerQuoteId, rfqId));
         quotesByRfq.computeIfAbsent(rfqId, k -> new ArrayList<>()).add(quoteId);
         return quoteId;
     }
 
-    /// The session's own quote named by its QuoteID.
+    /// The dealer's own quote named by its QuoteID, sent on this logon or an earlier one (T-0353).
     ///
-    /// @param sessionId the dealer's session
+    /// @param dealer the dealer, by its CompID
     /// @param dealerQuoteId its QuoteID
-    /// @return the quote, or `null` if the session has no such quote
-    public @Nullable Quote dealerQuote(final int sessionId, final String dealerQuoteId) {
-        Map<String, Long> own = dealerQuotes.get(sessionId);
+    /// @return the quote, or `null` if the dealer has no such quote
+    public @Nullable Quote dealerQuote(final String dealer, final String dealerQuoteId) {
+        Map<String, Long> own = dealerQuotes.get(dealer);
         Long quoteId = own != null ? own.get(dealerQuoteId) : null;
         return quoteId != null ? quotes.get(quoteId) : null;
     }
@@ -252,11 +260,15 @@ public final class RfqIds {
     /// Claims a QuoteRespID for the session.
     ///
     /// @param sessionId the requester's session
+    /// @param participant the session's participant, by its CompID, whose QuoteIDs share the id space
     /// @param quoteRespId its QuoteRespID
     /// @param rfqId the RFQ it responds on, with which it is forgotten
-    /// @return `false` if the session has used it already (as a QuoteRespID or a QuoteID)
-    public boolean claimQuoteRespId(final int sessionId, final String quoteRespId, final long rfqId) {
-        if (!claim(sessionId, quoteRespId)) {
+    /// @return `false` if the session has used it already as a QuoteRespID, or its participant as a
+    ///     QuoteID
+    public boolean claimQuoteRespId(final int sessionId, final String participant, final String quoteRespId,
+                                    final long rfqId) {
+        if (dealerQuoteIdUsed(participant, quoteRespId)
+                || !usedRespIds.computeIfAbsent(sessionId, k -> new HashSet<>()).add(quoteRespId)) {
             return false;
         }
         responsesByRfq.computeIfAbsent(rfqId, k -> new ArrayList<>()).add(quoteRespId);
@@ -283,19 +295,26 @@ public final class RfqIds {
         return ref > 0 ? responses.get(ref) : null;
     }
 
-    /// Whether the session has sent this id as a QuoteID or a QuoteRespID, so that it may not
-    /// be used as a ClOrdID (one id space per session).
+    /// Whether the session has sent this id as a QuoteRespID, or its participant as a QuoteID (on
+    /// any logon the venue still remembers a quote of), so that it may not be used as a ClOrdID (one
+    /// id space per session).
     ///
     /// @param sessionId the session
+    /// @param participant the session's participant, by its CompID
     /// @param id the id
-    /// @return `true` if the session has used it in RFQ
-    public boolean isUsed(final int sessionId, final String id) {
-        Set<String> used = usedIds.get(sessionId);
+    /// @return `true` if it is used in RFQ
+    public boolean isUsed(final int sessionId, final String participant, final String id) {
+        return respIdUsed(sessionId, id) || dealerQuoteIdUsed(participant, id);
+    }
+
+    private boolean respIdUsed(final int sessionId, final String id) {
+        Set<String> used = usedRespIds.get(sessionId);
         return used != null && used.contains(id);
     }
 
-    private boolean claim(final int sessionId, final String id) {
-        return usedIds.computeIfAbsent(sessionId, k -> new HashSet<>()).add(id);
+    private boolean dealerQuoteIdUsed(final String dealer, final String id) {
+        Map<String, Long> own = dealerQuotes.get(dealer);
+        return own != null && own.containsKey(id);
     }
 
     private void forget(final @Nullable Long rfqId) {
@@ -309,7 +328,7 @@ public final class RfqIds {
             if (own != null) {
                 own.remove(rfq.quoteReqId());
             }
-            Set<String> used = usedIds.get(rfq.requesterSessionId());
+            Set<String> used = usedRespIds.get(rfq.requesterSessionId());
             if (used != null && respIds != null) {
                 respIds.forEach(used::remove);
             }
@@ -319,13 +338,12 @@ public final class RfqIds {
             if (q == null) {
                 continue;
             }
-            Map<String, Long> own = dealerQuotes.get(q.dealerSessionId());
+            Map<String, Long> own = dealerQuotes.get(q.dealer());
             if (own != null) {
                 own.remove(q.dealerQuoteId());
-            }
-            Set<String> used = usedIds.get(q.dealerSessionId());
-            if (used != null) {
-                used.remove(q.dealerQuoteId());
+                if (own.isEmpty()) {
+                    dealerQuotes.remove(q.dealer());
+                }
             }
         }
         quotesByRfq.remove(rfqId);
