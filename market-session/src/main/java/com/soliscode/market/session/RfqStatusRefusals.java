@@ -14,6 +14,8 @@ final class RfqStatusRefusals {
 
     /// QuoteStatus 9, Quote Not Found.
     static final int QUOTE_NOT_FOUND = 9;
+    /// T-0363: QuoteStatus 5, Rejected.
+    static final int REJECTED = 5;
 
     private RfqStatusRefusals() { }
 
@@ -42,7 +44,21 @@ final class RfqStatusRefusals {
     /// @return the report
     static QuoteStatusReportEncoder statusNotFound(final String quoteStatusReqId, final @Nullable String quoteId,
             final @Nullable String symbol, final String reason) {
-        QuoteStatusReportEncoder enc = report(quoteId, symbol, QUOTE_NOT_FOUND, reason);
+        return statusRefused(quoteStatusReqId, quoteId, symbol, QUOTE_NOT_FOUND, reason);
+    }
+
+    /// T-0363: a QuoteStatusRequest answered with the QuoteStatus given (5 Rejected, 9 Quote Not
+    /// Found), its QuoteStatusReqID echoed.
+    ///
+    /// @param quoteStatusReqId the request's QuoteStatusReqID
+    /// @param quoteId the QuoteID the request named, or `null`
+    /// @param symbol the Symbol the request named, or `null`
+    /// @param quoteStatus the QuoteStatus (297)
+    /// @param reason the reason
+    /// @return the report
+    static QuoteStatusReportEncoder statusRefused(final String quoteStatusReqId, final @Nullable String quoteId,
+            final @Nullable String symbol, final int quoteStatus, final String reason) {
+        QuoteStatusReportEncoder enc = report(quoteId, symbol, quoteStatus, reason);
         enc.quoteStatusReqID(quoteStatusReqId);
         return enc;
     }

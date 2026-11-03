@@ -625,7 +625,7 @@ public class RfqProcessor {
         if (live == null) {
             return;
         }
-        withdraw(dealerSessionId, live.quoteId(), "Quote withdrawn: the dealer disconnected", publisher);
+        withdraw(dealerSessionId, live.quoteId(), RfqEngine.DEALER_DISCONNECTED, publisher);
     }
 
     /// Handles dealer disconnect (rfq-cancel-on-disconnect=true).
@@ -699,7 +699,9 @@ public class RfqProcessor {
 
     /// T-0303 (api-contracts "RFQ over FIX 4.4", 9): reports the live quotes a QuoteStatusRequest
     /// asks about: to the requester, the quotes it has been shown on its RFQ; to a dealer, its own
-    /// live quote.
+    /// live quote. T-0363: and, unless one quote is asked about, the RFQ itself: to the requester
+    /// its RFQ open (QuoteStatus 0), to an invited dealer its invitation open (0) or passed on (11),
+    /// with when quoting closes while it is open.
     ///
     /// @param requester the asking session as a requester
     /// @param dealer the asking session as a dealer, or 0
@@ -713,16 +715,31 @@ public class RfqProcessor {
             return 0;
         }
         int reports = 0;
-        if (requester == requesterSessionId && quotesVisibleToRequester()) {
-            for (Quote q : quoteCollector.collectAllActiveQuotes()) {
-                if (quoteId == 0 || q.quoteId() == quoteId) {
-                    publisher.publishStatusReport(requesterSessionId, rfqId, q.quoteId(), instrumentId,
-                        RfqEventPublisher.QS_ACCEPTED, q.bidPrice(), q.askPrice(), q.quantity(), requestRef);
-                    reports++;
+        long closes = state == RfqSessionState.OPEN ? windowCloseTimeEpochMs : 0L;
+        if (requester == requesterSessionId) {
+            if (quoteId == 0) {
+                publisher.publishStatusReport(requesterSessionId, rfqId, 0, instrumentId,
+                    RfqEventPublisher.QS_ACCEPTED, 0, 0, 0, closes, "", requestRef);
+                reports++;
+            }
+            if (quotesVisibleToRequester()) {
+                for (Quote q : quoteCollector.collectAllActiveQuotes()) {
+                    if (quoteId == 0 || q.quoteId() == quoteId) {
+                        publisher.publishStatusReport(requesterSessionId, rfqId, q.quoteId(), instrumentId,
+                            RfqEventPublisher.QS_ACCEPTED, q.bidPrice(), q.askPrice(), q.quantity(), requestRef);
+                        reports++;
+                    }
                 }
             }
         }
-        if (dealer != 0 && isInvited(dealer)) {
+        int slot = dealer != 0 ? indexOf(dealer) : -1;
+        if (slot >= 0) {
+            if (quoteId == 0) {
+                publisher.publishStatusReport(dealer, rfqId, 0, instrumentId,
+                    dealerPassed[slot] ? RfqEventPublisher.QS_PASS : RfqEventPublisher.QS_ACCEPTED, 0, 0, 0,
+                    dealerPassed[slot] ? 0L : closes, "", requestRef);
+                reports++;
+            }
             QuoteEntry own = quoteCollector.liveQuoteOf(dealer);
             if (own != null && (quoteId == 0 || own.quoteId() == quoteId)) {
                 publisher.publishStatusReport(dealer, rfqId, own.quoteId(), instrumentId,

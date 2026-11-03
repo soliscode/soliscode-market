@@ -236,6 +236,89 @@ class ArtioRfqResponsePollerTest {
         assertThat(poller.sessionMap()).isSameAs(sessionMap);
     }
 
+    /// T-0363: what a requester's disconnect ended is reported on its new logon (a new session id, the
+    /// same CompID) under its own QuoteReqID; an open RFQ carries when quoting closes; a dealer's
+    /// withdrawn quote its own QuoteID and the reason; a QuoteStatus 9 answer the QuoteID named.
+    @Test
+    void aStatusReport_namesTheIdsTheParticipantKnows_onANewLogon() {
+        RfqIds ids = new RfqIds(4);
+        long rfqId = ids.openRfq(42, "MY-QR", 1, 0, "REQ1");
+        long quoteId = ids.newQuote("DLR", 7, "DLR-Q", rfqId);
+        long ref = ids.registerStatusRequest("SR-1");
+        ArtioRfqResponsePoller poller = pollerWith(ids);
+
+        String ended = ArtioOutboundTestSupport.encode(poller.buildStatusReport(
+                reportEvent(43, rfqId, 0L, 6, 0L, "Requester disconnected", ref), "REQ1")).toString();
+        assertThat(ended).contains("649=SR-1", "131=MY-QR", "117=R" + rfqId, "297=6", "58=Requester disconnected");
+
+        // Another participant's session with the same session id is not told the requester's ids.
+        String other = ArtioOutboundTestSupport.encode(poller.buildStatusReport(
+                reportEvent(43, rfqId, 0L, 0, 0L, "", ref), "OTHER")).toString();
+        assertThat(other).contains("131=R" + rfqId).doesNotContain("MY-QR");
+
+        String open = ArtioOutboundTestSupport.encode(poller.buildStatusReport(
+                reportEvent(42, rfqId, 0L, 0, 4_102_358_400_000L, "", ref), "REQ1")).toString();
+        assertThat(open).contains("131=MY-QR", "117=R" + rfqId, "297=0", "126=20991231-00:00:00.000")
+                .doesNotContain("\u000158=");
+
+        String withdrawn = ArtioOutboundTestSupport.encode(poller.buildStatusReport(
+                reportEvent(7, rfqId, quoteId, 6, 0L, "Quote withdrawn: the dealer disconnected", ref), "DLR"))
+                .toString();
+        assertThat(withdrawn).contains("131=R" + rfqId, "117=DLR-Q", "297=6");
+
+        // To the requester on its new logon, a quote is named by the venue's QuoteID, never the dealer's.
+        String shown = ArtioOutboundTestSupport.encode(poller.buildStatusReport(
+                reportEvent(43, rfqId, quoteId, 0, 0L, "", ref), "REQ1")).toString();
+        assertThat(shown).contains("117=Q" + quoteId).doesNotContain("DLR-Q");
+
+        long named = ids.registerStatusRequest("SR-2", "Q" + quoteId);
+        String notFound = ArtioOutboundTestSupport.encode(poller.buildStatusReport(
+                reportEvent(43, 0L, 0L, 9, 0L, "", named), "REQ1")).toString();
+        assertThat(notFound).contains("649=SR-2", "117=Q" + quoteId, "297=9",
+                "58=" + ArtioRfqResponsePoller.NOTHING_FOUND);
+
+        // A session naming an RFQ it has no part in learns nothing of it: no QuoteReqID, no Symbol.
+        long stranger = ids.registerStatusRequest("SR-3", "R" + rfqId);
+        String strangers = ArtioOutboundTestSupport.encode(poller.buildStatusReport(
+                strangerEvent(stranger), "OTHER")).toString();
+        assertThat(strangers).contains("649=SR-3", "117=R" + rfqId, "297=9", "55=" + RfqIds.NO_SYMBOL)
+                .doesNotContain("\u0001131=");
+    }
+
+    /// The engine's QuoteStatus 9: no RFQ, no quote, no instrument.
+    private static RfqEvent strangerEvent(final long ref) {
+        return new RfqEvent() {
+            @Override public int eventType()       { return RfqEvent.STATUS_REPORT; }
+            @Override public int targetSessionId() { return 99; }
+            @Override public int status()          { return 9; }
+            @Override public long rfqId()          { return 0L; }
+            @Override public long quoteId()        { return 0L; }
+            @Override public int instrumentId()    { return 0; }
+            @Override public int side()            { return 0; }
+            @Override public long price()          { return 0L; }
+            @Override public long quantity()       { return 0L; }
+            @Override public long requestRef()     { return ref; }
+        };
+    }
+
+    private static RfqEvent reportEvent(final int target, final long rfqId, final long quoteId, final int status,
+            final long expireTimeMs, final String text, final long ref) {
+        return new RfqEvent() {
+            @Override public int eventType()       { return RfqEvent.STATUS_REPORT; }
+            @Override public int targetSessionId() { return target; }
+            @Override public int status()          { return status; }
+            @Override public long rfqId()          { return rfqId; }
+            @Override public long quoteId()        { return quoteId; }
+            @Override public int instrumentId()    { return 1; }
+            @Override public int side()            { return 0; }
+            @Override public long price()          { return 0L; }
+            @Override public long quantity()       { return 0L; }
+            @Override public long expireTimeMs()   { return expireTimeMs; }
+            @Override public String text()         { return text; }
+            @Override public long requestRef()     { return ref; }
+        };
+    }
+
     /// T-0303: an answer to a QuoteStatusRequest echoes its QuoteStatusReqID and names the quote as
     /// the session knows it; with no quote it is QuoteStatus 9.
     @Test
@@ -254,8 +337,8 @@ class ArtioRfqResponsePollerTest {
                 poller.buildStatusReport(statusEvent(42, 0L, 0L, 9, ref))).toString();
         // T-0351: FIX 4.4 requires QuoteID and the Instrument: with no quote, no RFQ and no instrument,
         // R0 and [N/A]; with an RFQ, its id and its instrument.
-        assertThat(none).contains("649=SR-1", "297=9", "58=No live quote", "117=" + RfqIds.NO_RFQ_ID,
-                "55=" + RfqIds.NO_SYMBOL);
+        assertThat(none).contains("649=SR-1", "297=9", "58=" + ArtioRfqResponsePoller.NOTHING_FOUND,
+                "117=" + RfqIds.NO_RFQ_ID, "55=" + RfqIds.NO_SYMBOL);
 
         String noQuoteOnRfq = ArtioOutboundTestSupport.encode(
                 poller.buildStatusReport(statusEvent(42, rfqId, 0L, 9, ref))).toString();

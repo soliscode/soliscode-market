@@ -378,6 +378,8 @@ public class RfqConfiguration {
                 venueClock);
         // T-0301 (Feature 011 Rule RF-D-2): live RFQs per requester and instrument (0 = no limit).
         engine.setMaxConcurrentRfqsPerRequesterInstrument(Math.max(0, maxPerRequesterInstrument));
+        // T-0363: what a disconnect ended is reported while the session layer remembers its RFQ.
+        engine.setRememberedRfqs(RfqIds.REMEMBERED_RFQS);
         // T-0303: only dealers logged on are invited (the acceptor reports logons and disconnects).
         engine.setTrackDealerSessions(true);
         // T-0303: LIVE or SEALED presentation, per instrument → group → venue (Feature 033).

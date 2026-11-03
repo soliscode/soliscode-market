@@ -29,6 +29,8 @@ public class RfqEventPublisher {
     static final int QS_REMOVED_FROM_MARKET = 6;
     static final int QS_EXPIRED = 7;
     static final int QS_QUOTE_NOT_FOUND = 9;
+    /// T-0363: an invitation the dealer passed on.
+    static final int QS_PASS = 11;
     /// FIX QuoteRespType (694) values sent to dealers.
     static final int RESP_COUNTER = 2;
     static final int RESP_EXPIRED = 3;
@@ -241,8 +243,29 @@ public class RfqEventPublisher {
     public void publishStatusReport(final int targetSessionId, final long rfqId, final long quoteId,
             final int instrumentId, final int quoteStatus, final long bid, final long offer, final long size,
             final long requestRef) {
+        publishStatusReport(targetSessionId, rfqId, quoteId, instrumentId, quoteStatus, bid, offer, size, 0L, "",
+                requestRef);
+    }
+
+    /// T-0363: an answer to a QuoteStatusRequest about an open RFQ (`quoteId` 0) or about what a
+    /// disconnect ended, with when quoting closes and the reason.
+    ///
+    /// @param targetSessionId the session that asked (as requester or dealer)
+    /// @param rfqId the RFQ, or 0
+    /// @param quoteId the quote, or 0 for a report about the whole RFQ
+    /// @param instrumentId the instrument, or 0
+    /// @param quoteStatus the QuoteStatus (297)
+    /// @param bid the quote's bid, or 0
+    /// @param offer the quote's offer, or 0
+    /// @param size the quote's size, or 0
+    /// @param expireTimeMs when quoting closes (epoch ms, venue clock), or 0
+    /// @param text the reason, or empty
+    /// @param requestRef the session layer's reference of the request
+    public void publishStatusReport(final int targetSessionId, final long rfqId, final long quoteId,
+            final int instrumentId, final int quoteStatus, final long bid, final long offer, final long size,
+            final long expireTimeMs, final String text, final long requestRef) {
         publish(new Event(RfqEvent.STATUS_REPORT, targetSessionId, quoteStatus, rfqId, quoteId, instrumentId, 0,
-                bid, size, offer, bid > 0 ? size : 0, offer > 0 ? size : 0, 0, -1, "", requestRef));
+                bid, size, offer, bid > 0 ? size : 0, offer > 0 ? size : 0, expireTimeMs, -1, text, requestRef));
     }
 
     /// T-0303: the requester's acceptance of a quote is refused: ExecutionReport, ExecType 8.

@@ -1,13 +1,17 @@
 package com.soliscode.market.rfq;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.IntPredicate;
 
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -30,8 +34,25 @@ import com.soliscode.market.api.VenueClock;
 /// queued in Topology A) and are processed on the consumer thread.
 public class RfqEngine {
 
+    /// T-0363: the reasons a disconnect ends an RFQ or a quote, in Text.
+    static final String REQUESTER_DISCONNECTED = "Requester disconnected";
+    static final String DEALER_DISCONNECTED = "Quote withdrawn: the dealer disconnected";
+
     private static final Logger log = LoggerFactory.getLogger(RfqEngine.class);
     private static final int DRAIN_LIMIT = 64;
+
+    /// T-0363: an RFQ (`quoteId` 0) or a quote that a participant's disconnect ended.
+    ///
+    /// @param rfqId the RFQ
+    /// @param quoteId the venue's id of the quote withdrawn, or 0 for the RFQ
+    /// @param instrumentId the instrument
+    /// @param dealer whether the participant was the RFQ's dealer rather than its requester
+    /// @param bid the quote's bid, or 0
+    /// @param offer the quote's offer, or 0
+    /// @param size the quote's size, or 0
+    /// @param text why it ended
+    private record Ended(long rfqId, long quoteId, int instrumentId, boolean dealer, long bid, long offer,
+                         long size, String text) { }
 
     private final RfqRegistry registry;
     /// T-0301: RFQs that ended during a dealer's "withdraw all", released after the scan.
@@ -81,6 +102,14 @@ public class RfqEngine {
     /// T-0303: whether an instrument's quotes are presented `SEALED` (when quoting closes) rather
     /// than `LIVE`; by default every instrument's are `LIVE`.
     private IntPredicate sealedPresentation = instrumentId -> false;
+
+    /// T-0363: what a participant's disconnects ended, by its [RfqCommand#participantId]: its RFQs
+    /// ended and its quotes withdrawn, reported to its QuoteStatusRequests on later logons for as long
+    /// as the venue remembers the RFQ ([#setRememberedRfqs]). Written at a disconnect only.
+    private final Map<Integer, ArrayDeque<Ended>> endedByParticipant = new HashMap<>();
+    /// T-0363: the highest RFQ id opened, and how many of the latest RFQs the session layer remembers.
+    private long latestRfqId;
+    private long rememberedRfqs = Long.MAX_VALUE;
 
     // Configuration
     private boolean allowDealerQuoteUpdate;
@@ -253,6 +282,7 @@ public class RfqEngine {
     }
 
     private void onQuoteRequest(final RfqCommand command) {
+        latestRfqId = Math.max(latestRfqId, command.rfqId());
         if (closedInstruments.contains(command.instrumentId())) {
             eventPublisher.publishRequestRejected(command.sessionId(), command.rfqId(), command.instrumentId(),
                 RfqEventPublisher.REJECT_EXCHANGE_CLOSED,
@@ -415,7 +445,8 @@ public class RfqEngine {
     /// T-0303 (Feature 011 Rules DC-1, DC-2): a session went down. The RFQs it requested end; as a
     /// dealer it is no longer invited, and its live quotes are withdrawn when its
     /// `rfq-cancel-on-disconnect` is on ([RfqCommand#side] 1), after which the session layer is
-    /// told so that the dealer may log on again (Rule DC-3).
+    /// told so that the dealer may log on again (Rule DC-3). T-0363: what it ended is kept under the
+    /// participant, for its QuoteStatusRequests on a later logon.
     private void onSessionDown(final RfqCommand command) {
         int requester = command.sessionId();
         int dealer = command.dealerId();
@@ -424,16 +455,48 @@ public class RfqEngine {
             reportedDealers.add(dealer);
             onlineDealerIdsStale |= onlineDealers.remove(dealer);
         }
+        @Nullable ArrayDeque<Ended> ended = endedOf(command.participantId());
         forEachLive(processor -> {
             if (processor.isRequester(requester)) {
-                processor.endByVenue("Requester disconnected", eventPublisher);
+                if (ended != null) {
+                    ended.addLast(new Ended(processor.rfqId(), 0L, processor.instrumentId(), false, 0L, 0L, 0L,
+                        REQUESTER_DISCONNECTED));
+                }
+                processor.endByVenue(REQUESTER_DISCONNECTED, eventPublisher);
             } else if (withdraw && dealer != 0) {
+                QuoteEntry live = processor.isInvited(dealer) ? processor.quoteCollector().liveQuoteOf(dealer) : null;
+                if (live != null && ended != null) {
+                    ended.addLast(new Ended(processor.rfqId(), live.quoteId(), processor.instrumentId(), true,
+                        live.bidPrice(), live.askPrice(), live.quantity(), DEALER_DISCONNECTED));
+                }
                 processor.onDealerDown(dealer, eventPublisher);
             }
         });
+        if (ended != null && ended.isEmpty()) {
+            endedByParticipant.remove(command.participantId());
+        }
         if (withdraw && dealer != 0) {
             eventPublisher.publishWithdrawalsDone(dealer);
         }
+    }
+
+    /// T-0363: what the participant's disconnects ended and the venue still remembers, created when
+    /// absent; `null` for an unknown participant (id 0).
+    private @Nullable ArrayDeque<Ended> endedOf(final int participantId) {
+        if (participantId == 0) {
+            return null;
+        }
+        ArrayDeque<Ended> ended = endedByParticipant.computeIfAbsent(participantId, k -> new ArrayDeque<>());
+        ended.removeIf(e -> e.rfqId() <= latestRfqId - rememberedRfqs);
+        return ended;
+    }
+
+    /// T-0363: sets how many of the latest RFQs the session layer remembers the ids of (ADR 044); what
+    /// a disconnect ended is reported for as long as its RFQ is among them.
+    ///
+    /// @param count the number of RFQs remembered
+    public void setRememberedRfqs(final long count) {
+        this.rememberedRfqs = Math.max(1L, count);
     }
 
     /// T-0303: a session logged on; as a dealer it is invited to the RFQs opened from now on.
@@ -473,17 +536,40 @@ public class RfqEngine {
 
     /// T-0303 (api-contracts "RFQ over FIX 4.4", 9): a QuoteStatusRequest. One report per live
     /// quote of the session's own RFQs, or of its own quotes, on the instrument named (0: any);
-    /// QuoteStatus 9 when there is none.
+    /// QuoteStatus 9 when there is none. T-0363: also one per open RFQ of the session's own, as
+    /// requester or invited dealer, and one per RFQ or quote of the participant's that a disconnect
+    /// ended (QuoteStatus 6); narrowed to one RFQ by [RfqCommand#rfqId], to one quote by
+    /// [RfqCommand#quoteId].
     private void onStatusRequest(final RfqCommand command) {
+        int instrument = command.instrumentId();
+        long rfq = command.rfqId();
+        long quote = command.quoteId();
         int[] reports = {0};
         registry.forEach(processor -> {
-            if (command.instrumentId() == 0 || processor.instrumentId() == command.instrumentId()) {
-                reports[0] += processor.reportStatus(command.sessionId(), command.dealerId(), command.quoteId(),
+            if ((instrument == 0 || processor.instrumentId() == instrument)
+                    && (rfq == 0 || processor.rfqId() == rfq)) {
+                reports[0] += processor.reportStatus(command.sessionId(), command.dealerId(), quote,
                     command.requestRef(), eventPublisher);
             }
         });
+        ArrayDeque<Ended> ended = endedByParticipant.containsKey(command.participantId())
+            ? endedOf(command.participantId()) : null;
+        if (ended != null) {
+            int asDealer = command.dealerId() != 0 ? command.dealerId() : command.sessionId();
+            for (Ended e : ended) {
+                if ((instrument == 0 || e.instrumentId() == instrument) && (rfq == 0 || e.rfqId() == rfq)
+                        && (quote == 0 || e.quoteId() == quote)) {
+                    eventPublisher.publishStatusReport(e.dealer() ? asDealer : command.sessionId(), e.rfqId(),
+                        e.quoteId(), e.instrumentId(), RfqEventPublisher.QS_REMOVED_FROM_MARKET, e.bid(), e.offer(),
+                        e.size(), 0L, e.text(), command.requestRef());
+                    reports[0]++;
+                }
+            }
+        }
+        // Not the RFQ's id: a session with no part in it must learn nothing of it (its instrument
+        // among them). The session layer echoes the QuoteID the request named.
         if (reports[0] == 0) {
-            eventPublisher.publishStatusReport(command.sessionId(), 0, 0, command.instrumentId(),
+            eventPublisher.publishStatusReport(command.sessionId(), 0, 0, instrument,
                 RfqEventPublisher.QS_QUOTE_NOT_FOUND, 0, 0, 0, command.requestRef());
         }
     }

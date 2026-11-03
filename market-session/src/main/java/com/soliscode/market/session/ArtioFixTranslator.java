@@ -1975,6 +1975,16 @@ public final class ArtioFixTranslator implements VenueClockAware {
         /// @param reason the reason in words
         default void rejectQuoteStatusRequest(final String quoteStatusReqId, final @Nullable String quoteId,
                                               final String reason) {
+            rejectQuoteStatusRequest(quoteStatusReqId, quoteId, RfqStatusRefusals.QUOTE_NOT_FOUND, reason);
+        }
+
+        /// T-0363 — As the three-argument form, with the QuoteStatus given (5 Rejected, 9 Quote Not Found).
+        /// @param quoteStatusReqId the request's QuoteStatusReqID (649)
+        /// @param quoteId the QuoteID the request named, or `null`
+        /// @param quoteStatus the QuoteStatus (297)
+        /// @param reason the reason in words
+        default void rejectQuoteStatusRequest(final String quoteStatusReqId, final @Nullable String quoteId,
+                                              final int quoteStatus, final String reason) {
             rejectOrder(0, reason);
         }
 

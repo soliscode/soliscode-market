@@ -48,6 +48,7 @@ import org.junit.platform.suite.api.Suite;
         RfqAcceptanceSystemTest.class,
         RfqAutoBestSystemTest.class,
         RfqLifecycleSystemTest.class,
+        RfqQuoteStatusSystemTest.class,
         RfqSettingsSystemTest.class,
         RfqNoDealerListRejectSystemTest.class,
         InstrumentReferenceSystemTest.class,

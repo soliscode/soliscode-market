@@ -49,6 +49,7 @@ final class RfqEngineTestSupport {
         long expireTimeMs;
         int dealerId;
         long requestRef;
+        int participantId;
 
         @Override public int  commandType()  { return commandType; }
         @Override public int  sessionId()    { return sessionId; }
@@ -66,6 +67,7 @@ final class RfqEngineTestSupport {
         @Override public long expireTimeMs() { return expireTimeMs; }
         @Override public int  dealerId()     { return dealerId; }
         @Override public long requestRef()   { return requestRef; }
+        @Override public int  participantId() { return participantId; }
 
         static TestRfqCommand quoteRequest(final long rfqId, final int requesterSessionId,
                                            final int instrumentId, final int side, final long quantity) {
@@ -249,9 +251,11 @@ final class RfqEngineTestSupport {
         @Override
         public void publishStatusReport(final int targetSessionId, final long rfqId, final long quoteId,
                 final int instrumentId, final int quoteStatus, final long bid, final long offer, final long size,
-                final long requestRef) {
+                final long expireTimeMs, final String text, final long requestRef) {
+            // T-0363: text is "ref=<ref>", then " <reason>" and " @<when quoting closes>" when given.
             events.add(new CapturedEvent("StatusReport", targetSessionId, rfqId, quoteId, instrumentId, 0, bid,
-                    size, quoteStatus, "ref=" + requestRef));
+                    size, quoteStatus, "ref=" + requestRef + (text.isEmpty() ? "" : " " + text)
+                            + (expireTimeMs > 0 ? " @" + expireTimeMs : "")));
         }
 
         @Override

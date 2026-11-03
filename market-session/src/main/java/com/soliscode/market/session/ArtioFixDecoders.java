@@ -52,6 +52,8 @@ final class ArtioFixDecoders {
     static final int TAG_VALID_UNTIL_TIME = 62;
     static final int TAG_QUOTE_REQUEST_REJECT_REASON = 658;
     static final int TAG_QUOTE_STATUS_REQ_ID = 649;
+    /// T-0363: SubscriptionRequestType (263) on a QuoteStatusRequest.
+    static final int TAG_SUBSCRIPTION_REQUEST_TYPE = 263;
 
     static final int FIELD_BUFFER_SIZE = 64;
 
@@ -445,6 +447,9 @@ final class ArtioFixDecoders {
         int securityIdLen;
         final byte[] securityIdSourceBuf = new byte[FIELD_BUFFER_SIZE];
         int securityIdSourceLen;
+        /// T-0363: SubscriptionRequestType (263) as sent, or empty when absent.
+        final byte[] subscriptionBuf = new byte[FIELD_BUFFER_SIZE];
+        int subscriptionLen;
 
         void reset() {
             resetInexact();
@@ -453,6 +458,12 @@ final class ArtioFixDecoders {
             symbolLen = 0;
             securityIdLen = 0;
             securityIdSourceLen = 0;
+            subscriptionLen = 0;
+        }
+
+        /// T-0363: SubscriptionRequestType (263) as sent; empty when absent.
+        String subscriptionRequestType() {
+            return new String(subscriptionBuf, 0, subscriptionLen, StandardCharsets.US_ASCII);
         }
 
         String statusReqId() {
@@ -492,6 +503,10 @@ final class ArtioFixDecoders {
                 case TAG_SECURITY_ID_SOURCE -> {
                     securityIdSourceLen = Math.min(length, securityIdSourceBuf.length);
                     buffer.getBytes(securityIdSourceBuf, offset, securityIdSourceLen);
+                }
+                case TAG_SUBSCRIPTION_REQUEST_TYPE -> {
+                    subscriptionLen = Math.min(length, subscriptionBuf.length);
+                    buffer.getBytes(subscriptionBuf, offset, subscriptionLen);
                 }
                 default -> {
                     // ignored

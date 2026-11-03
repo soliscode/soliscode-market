@@ -556,6 +556,57 @@ class ArtioFixTranslatorRfqTest {
                 .containsExactly("QSR9:SR-3", "QSR9:SR-4");
     }
 
+    /// T-0363: every way FIX 4.4 asks: by the RFQ's id, by quote, by instrument, or every instrument
+    /// (Symbol `[N/A]`, which the standard dictionary's required Instrument leaves a client to send);
+    /// Parties, Account and TradingSessionID taken without narrowing; SubscriptionRequestType 0 and 1
+    /// taken, 2 and others refused (QuoteStatus 5); the participant named, the same on a new logon.
+    @Test
+    void aStatusRequest_takesEveryWayFix44Asks() {
+        long rfqId = seedRfq(REQUESTER, QUOTE_REQ_ID);
+
+        RfqCommand all = Objects.requireNonNull(callStatus(REQUESTER, statusRequest("SR-1", RfqIds.NO_SYMBOL, "")));
+        assertThat(all.instrumentId()).isZero();
+        assertThat(all.rfqId()).isZero();
+        assertThat(all.quoteId()).isZero();
+
+        RfqCommand byRfq = Objects.requireNonNull(callStatus(REQUESTER,
+                statusRequest("SR-2", RfqIds.NO_SYMBOL, RfqIds.venueRfqId(rfqId))));
+        assertThat(byRfq.rfqId()).isEqualTo(rfqId);
+        assertThat(byRfq.quoteId()).isZero();
+        assertThat(translator.rfqIds().statusRequestQuoteId(byRfq.requestRef())).isEqualTo("R" + rfqId);
+
+        QuoteStatusRequestEncoder withParties = statusRequest("SR-3", "AAPL", "");
+        withParties.parties().partyIDsGroup(1).partyID("1").partyIDSource('D').partyRole(13);
+        withParties.account("ACCT1").tradingSessionID("CONT").subscriptionRequestType('1');
+        RfqCommand narrowed = Objects.requireNonNull(callStatus(REQUESTER, withParties));
+        assertThat(narrowed.instrumentId()).isEqualTo(INSTRUMENT_ID);
+
+        QuoteStatusRequestEncoder snapshot = statusRequest("SR-4", "AAPL", "");
+        snapshot.subscriptionRequestType('0');
+        assertThat(callStatus(REQUESTER, snapshot)).isNotNull();
+
+        QuoteStatusRequestEncoder disable = statusRequest("SR-5", "AAPL", "");
+        disable.subscriptionRequestType('2');
+        assertThat(callStatus(REQUESTER, disable)).isNull();
+        QuoteStatusRequestEncoder unknown = statusRequest("SR-6", "AAPL", "");
+        unknown.subscriptionRequestType('9');
+        assertThat(callStatus(REQUESTER, unknown)).isNull();
+        assertThat(callStatus(REQUESTER, statusRequest("SR-7", RfqIds.NO_SYMBOL, "R999999"))).isNull();
+        assertThat(rejections).containsExactly(
+                "QSR5:SR-5:" + ArtioRfqInboundTranslator.NO_SUBSCRIPTION,
+                "QSR5:SR-6:" + ArtioRfqInboundTranslator.BAD_SUBSCRIPTION,
+                "QSR9:SR-7:Unknown QuoteID: R999999");
+
+        // The participant: the same for the dealer's two logons, another for another CompID.
+        RfqCommand dealer = Objects.requireNonNull(callStatus(DEALER, statusRequest("SR-8", "AAPL", "")));
+        sessionRegistry.unbindSessionId(DEALER);
+        sessionRegistry.bindSessionId(DEALER_AGAIN, Objects.requireNonNull(sessionRegistry.get("MARKET", "DEALER1")));
+        RfqCommand again = Objects.requireNonNull(callStatus(DEALER_AGAIN, statusRequest("SR-9", "AAPL", "")));
+        assertThat(dealer.participantId()).isPositive().isEqualTo(again.participantId())
+                .isEqualTo(translator.rfqIds().participantId("DEALER1"))
+                .isNotEqualTo(all.participantId());
+    }
+
     private @Nullable RfqCommand callPass(final int sessionId, final Encoder enc) {
         ArtioOutboundTestSupport.EncodedFrame f = ArtioOutboundTestSupport.encode(enc);
         return translator.translateQuoteRequestReject(f.buffer(), f.offset(), f.length(), sessionId,
@@ -649,8 +700,8 @@ class ArtioFixTranslatorRfqTest {
             }
 
             @Override public void rejectQuoteStatusRequest(final String quoteStatusReqId,
-                    final @Nullable String quoteId, final String reason) {
-                rejections.add("QSR9:" + quoteStatusReqId + ":" + reason);
+                    final @Nullable String quoteId, final int quoteStatus, final String reason) {
+                rejections.add("QSR" + quoteStatus + ":" + quoteStatusReqId + ":" + reason);
             }
         };
     }

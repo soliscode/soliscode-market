@@ -26,6 +26,7 @@ public final class MutableRfqCommand implements RfqCommand {
     private long expireTimeMs;
     private int dealerId;
     private long requestRef;
+    private int participantId;
 
     /// Creates a new mutable RFQ command with default field values.
     public MutableRfqCommand() {}
@@ -46,6 +47,7 @@ public final class MutableRfqCommand implements RfqCommand {
     @Override public long expireTimeMs() { return expireTimeMs; }
     @Override public int dealerId()     { return dealerId; }
     @Override public long requestRef()  { return requestRef; }
+    @Override public int participantId() { return participantId; }
 
     // --- Fluent mutators ---
 
@@ -117,6 +119,11 @@ public final class MutableRfqCommand implements RfqCommand {
     /// @return this instance for chaining
     public MutableRfqCommand requestRef(final long v)  { this.requestRef = v; return this; }
 
+    /// T-0363: sets the participant behind the session ([RfqCommand#participantId]).
+    /// @param v the participant id
+    /// @return this instance for chaining
+    public MutableRfqCommand participantId(final int v) { this.participantId = v; return this; }
+
     /// Resets all fields to defaults for reuse.
     public void reset() {
         commandType = 0;
@@ -135,5 +142,6 @@ public final class MutableRfqCommand implements RfqCommand {
         expireTimeMs = 0;
         dealerId = 0;
         requestRef = 0;
+        participantId = 0;
     }
 }

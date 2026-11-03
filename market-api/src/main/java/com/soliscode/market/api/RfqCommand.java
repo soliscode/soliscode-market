@@ -93,4 +93,14 @@ public interface RfqCommand {
     default long requestRef() {
         return 0L;
     }
+
+    /// T-0363: the participant behind the sending session, the same on every logon of its CompID (a
+    /// QuoteStatusRequest, a session going down); 0 when not known. A requester's session id is new
+    /// at each logon, so what a disconnect ended is kept under this id. It is RFQ's own numbering of
+    /// CompIDs, not the matching layer's participant id (ADR 023), which may not be wired.
+    ///
+    /// @return the participant id, or 0
+    default int participantId() {
+        return 0;
+    }
 }

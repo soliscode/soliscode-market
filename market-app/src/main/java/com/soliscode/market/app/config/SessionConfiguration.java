@@ -121,9 +121,6 @@ import uk.co.real_logic.artio.library.SessionAcquireHandler;
 @Profile("session-active")
 public class SessionConfiguration {
 
-    /// T-0301: how many RFQs (and their quotes and ids) are remembered, the oldest forgotten first.
-    private static final int RFQ_ID_CAPACITY = 100_000;
-
     /// Creates session configuration.
     public SessionConfiguration() {}
 
@@ -468,7 +465,7 @@ public class SessionConfiguration {
     /// @return the RFQ id store
     @Bean
     public RfqIds rfqIds() {
-        return new RfqIds(RFQ_ID_CAPACITY);
+        return new RfqIds(RfqIds.REMEMBERED_RFQS);
     }
 
     /// T-0129 slice 4b — Artio FIX translator used by [ArtioMarketAcceptor]

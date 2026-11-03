@@ -617,7 +617,8 @@ public final class ArtioFixTestClient implements SessionHandler {
         long deadlineNs = System.nanoTime() + timeout.toNanos();
         while (System.nanoTime() < deadlineNs) {
             for (FixView m : capturedMessages) {
-                if ("AI".equals(m.msgType()) && quoteReqId.equals(m.getString(131))
+                // T-0363: a Quote Not Found answer to a QuoteStatusRequest may carry no QuoteReqID.
+                if ("AI".equals(m.msgType()) && m.isSetField(131) && quoteReqId.equals(m.getString(131))
                         && quoteStatus.equals(m.getString(297))) {
                     return m;
                 }

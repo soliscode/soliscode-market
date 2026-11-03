@@ -215,11 +215,24 @@ The session layer sends the engine more than the four FIX messages:
 | Command | Sent when | What the engine does |
 |---------|-----------|----------------------|
 | dealer pass | a dealer's QuoteRequestReject, reason 10 | takes the dealer out of the RFQ |
-| session down | any disconnect | ends the session's RFQs. For a dealer whose `rfq-cancel-on-disconnect` is on, it also withdraws the quotes and reports when that is done; until then the dealer's next logon is refused (Rule DC-3). The refusal lapses after a bounded wait, so a lost report cannot lock the dealer out. |
+| session down | any disconnect | ends the session's RFQs. For a dealer whose `rfq-cancel-on-disconnect` is on, it also withdraws the quotes and reports when that is done; until then the dealer's next logon is refused (Rule DC-3). The refusal lapses after a bounded wait, so a lost report cannot lock the dealer out. It names the participant (the same for every logon of a CompID), under which the engine keeps what the disconnect ended (T-0363). |
 | session up | a dealer's logon | invites the dealer to RFQs opened from then on |
 | instrument closed | the instrument leaves continuous trading | ends its open RFQs and refuses new ones |
 | instrument open | the instrument enters continuous trading again | takes RFQs on it again |
-| status request | a QuoteStatusRequest | answers with reports that carry a reference the session layer maps back to the QuoteStatusReqID |
+| status request | a QuoteStatusRequest | answers with reports that carry a reference the session layer maps back to the QuoteStatusReqID: the session's open RFQs, as requester or invited dealer, their live quotes, and what the participant's disconnects ended; narrowed to an RFQ, a quote or an instrument (T-0363) |
+
+**What a disconnect ended (T-0363).** A requester's session id is new at each logon, so the
+engine keeps the RFQs a disconnect ended and the quotes it withdrew under the participant, not the
+session. The records are made at the disconnect only, off the order path, and no longer reported once the
+session layer no longer remembers their RFQ (ADR 044: the latest 100 000 RFQs). The engine counts
+that from the highest RFQ id it has seen opened, so a request the session layer numbered and then
+could not queue lets a record outlive its ids by one RFQ; it is then reported under the venue's ids.
+Records are pruned when their participant next disconnects or asks, and stay bounded meanwhile: they
+grow only at that participant's own disconnects. A Quote Not Found answer carries no RFQ, so a
+session naming an RFQ it has no part in learns nothing of it. The session layer
+names a report's ids as the participant knows them: the response poller recognises a requester on a
+later logon by its CompID, so the report carries the requester's own QuoteReqID, and a dealer's
+quote carries the dealer's own QuoteID (T-0353).
 
 Each acceptance likewise carries a reference. The fill or the refusal that answers it echoes that
 acceptance's own QuoteRespID, however many acceptances are in flight. An RFQ ExecutionReport for a

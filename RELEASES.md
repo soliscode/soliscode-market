@@ -23,6 +23,12 @@ replaces this section with the release's own.
   - **New in `market-settings.json`: `fields` on `market.instruments`**, one entry per key an instrument may set (43 in this release, a nested block's as `price-band.enabled`), each with `key`, `type`, `allowedValues` for an enum, `default` (what the venue does when the key is left out, or null), `required` (`id`, `symbol`, `tick`), `description`, and `deprecated` for a retired key (`tick-size`, `min-price`, `max-price`). The catalog's `format` stays 1: the field is added.
   - `trading-mode`: `ORDER` (default) refuses every QuoteRequest (QuoteRequestReject 658=2), `RFQ` refuses every order, `BOTH` takes both.
   - The settings page (`settings.md`) has the same as a table, "Each item of `market.instruments`".
+- **QuoteStatusRequest answers a reconnecting session with what is open and what its disconnect ended (T-0363).** Before, a QuoteStatusRequest (35=a) was answered only with live quotes, and a requester that reconnected was told nothing of its RFQs (its disconnect ends them, and its new logon was not linked to them).
+  - **Each open RFQ is reported**, not only its quotes: to the requester, QuoteStatusReport 297=0 with QuoteID the RFQ's id and ExpireTime when quoting closes; to an invited dealer, its invitation (297=0, or 297=11 once it passed). Clients that counted one report per quote now get one more per RFQ.
+  - **What a disconnect ended is reported on later logons** of the same CompID, while the venue remembers the RFQ: the requester's RFQs (297=6, "Requester disconnected", under its own QuoteReqID) and, with `rfq-cancel-on-disconnect` on, the dealer's withdrawn quotes (297=6, "Quote withdrawn: the dealer disconnected", under its own QuoteID).
+  - **Every way FIX 4.4 asks is taken:** QuoteID the RFQ's id (`R` and digits) for one request, a QuoteID for one quote, the Instrument, or Symbol `[N/A]` for every instrument (was refused as an unknown symbol). Parties, Account and TradingSessionID are taken and do not narrow the answer.
+  - **SubscriptionRequestType (263):** 0 or 1 is answered as a snapshot; 2 and any other value are refused, 297=5.
+  - **A Quote Not Found answer (297=9) from the engine echoes the QuoteID named** (was `R0`), with Text "No RFQ or quote of this session's found" (was "No live quote").
 
 ### Settings
 

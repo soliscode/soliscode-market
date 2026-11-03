@@ -833,11 +833,43 @@ Where `market.rfq.allow-negotiation` is on (off by default):
 
 **9. Status** (requester or dealer → venue: QuoteStatusRequest 35=a) [RQ-3]
 
-QuoteStatusReqID (649), the instrument (required by FIX 4.4), and QuoteID to narrow it to one quote. The venue answers with one
-QuoteStatusReport per matching live quote of the session's own RFQs or quotes, echoing the
-QuoteStatusReqID, or one with QuoteStatus 9 (Quote Not Found). The venue also takes a request without
-the instrument, and it covers every instrument. The QuoteID of a Quote Not Found answer is the one
-the request named, else `R0`; its Symbol the one the request named, else `[N/A]` (T-0351).
+A session asks where its own RFQs and quotes stand, typically after a reconnect (T-0363). The answer
+is only ever about the session's own: the RFQs it requested, the RFQs it was invited to as a dealer,
+and their quotes. FIX 4.4's QuoteStatusRequest has no QuoteReqID, so each way of asking is by its
+QuoteID and Instrument:
+
+| Tag | Field | Req | Use |
+|-----|-------|-----|-----|
+| 649 | QuoteStatusReqID | Y | Echoed on every report of the answer |
+| 117 | QuoteID | N | Narrows the answer. An RFQ's id (`R` and digits, the QuoteID of every report about a whole RFQ): that RFQ. The venue's QuoteID of a quote the requester was shown (`Q` and digits), or the dealer's own QuoteID: that quote. Absent: everything. |
+| 55 / 48, 22 | Instrument | Y | Narrows the answer to the instrument. Symbol `[N/A]` (with no SecurityID) is every instrument: FIX 4.4 requires the Instrument, so a client asking about all of them sends `[N/A]`. The venue also takes a request without the Instrument, as every instrument. |
+| 453 | NoPartyIDs | N | Taken; does not narrow the answer, which is the session's own |
+| 1, 660, 581 | Account, AcctIDSource, AccountType | N | Taken; do not narrow the answer |
+| 336, 625 | TradingSessionID, TradingSessionSubID | N | Taken; do not narrow the answer |
+| 263 | SubscriptionRequestType | N | Absent or `0` (Snapshot): the answer. `1` (Snapshot + Updates): the answer, the same as `0`; every later change is sent to the session anyway, as the flow above gives it. `2` (Disable): refused, there is no subscription to end. |
+
+The answer is one QuoteStatusReport (35=AI) per matching item, each echoing the QuoteStatusReqID:
+
+| Item | QuoteReqID (131) | QuoteID (117) | QuoteStatus (297) | Other fields |
+|------|------------------|---------------|-------------------|--------------|
+| An open RFQ the session requested | its own | the RFQ's id | 0 | ExpireTime (126): when quoting closes, while it is open |
+| A live quote it was shown on one | its own | the venue's QuoteID | 0 | BidPx/BidSize, OfferPx/OfferSize |
+| An open RFQ it was invited to as a dealer | the RFQ's id | the RFQ's id | 0, or 11 (Pass) if it passed | ExpireTime while quoting is open |
+| Its live quote on one | the RFQ's id | its own QuoteID | 0 | BidPx/BidSize, OfferPx/OfferSize |
+| An RFQ it requested that its disconnect ended (Rule DC-1) | its own | the RFQ's id | 6 (Removed from Market) | Text "Requester disconnected" |
+| A quote of its that its disconnect withdrew (`rfq-cancel-on-disconnect` on, Rule DC-2) | the RFQ's id | its own QuoteID | 6 (Removed from Market) | Text "Quote withdrawn: the dealer disconnected", the quote's prices |
+
+What a disconnect ended is reported on every later logon of the same CompID, for as long as the
+venue remembers the RFQ (its latest 100 000 RFQs, ADR 044): the requester's own QuoteReqID and the
+dealer's own QuoteID are those it sent on the earlier logon. An RFQ or quote that ended in another
+way (traded, expired, passed, withdrawn by the dealer) is not reported: the session was told when
+it ended, or, for a fill while it was away, is sent the ExecutionReport at its logon.
+
+When nothing matches, the answer is one report with QuoteStatus 9 (Quote Not Found), Text "No RFQ or
+quote of this session's found": its QuoteID is the one the request named, else `R0`; its Symbol the
+one the request named, else `[N/A]` (T-0351). A QuoteID the venue does not know at all, and an
+unknown instrument, are answered the same way, with the reason in Text. FIX 4.4 has no count or
+last-report flag on QuoteStatusReport, so the answer carries none.
 
 **10. Disconnects, the close and restarts** [RQ-3]
 
@@ -854,7 +886,8 @@ the request named, else `R0`; its Symbol the one the request named, else `[N/A]`
   and invitations are not kept for it. Nor are other RFQ notices for a dealer or requester that
   is away, with one exception: an RFQ ExecutionReport is kept for a logged-off participant and
   sent at its logon, as order reports are (T-0237). A reconnecting session learns where its RFQs
-  and quotes stand with QuoteStatusRequest.
+  and quotes stand with QuoteStatusRequest (see 9): what is still open, and what its disconnect
+  ended (T-0363).
 - **Resends.** Within a FIX session the RFQ messages are application messages like any other: a
   ResendRequest is answered with them too, PossDupFlag (43) Y. A client recognises one it has
   already seen by its ids (ExecID for a fill).
@@ -882,7 +915,8 @@ The reason is always in Text (58), in the words of Feature 011.
 | QuoteRequest: an ExpireTime already past | QuoteRequestReject | 658 = 4 (Too Late to Enter) |
 | QuoteRequest: an ExpireTime that is not a UTCTimestamp | QuoteRequestReject | 658 = 99 (Other) |
 | Dealer's QuoteRequestReject with a reason other than 10 (Pass) | BusinessMessageReject | 380 = 0 (Other) |
-| QuoteStatusRequest naming an instrument or a QuoteID the venue does not know for the session | QuoteStatusReport | 297 = 9 (Quote Not Found), QuoteStatusReqID echoed |
+| QuoteStatusRequest naming an instrument or a QuoteID the venue does not know for the session, or matching nothing of the session's | QuoteStatusReport | 297 = 9 (Quote Not Found), QuoteStatusReqID and the QuoteID named echoed |
+| QuoteStatusRequest with SubscriptionRequestType (263) 2 ("SubscriptionRequestType (263) 2: there is no subscription to end; the venue sends each change") or a value other than 0, 1, 2 ("SubscriptionRequestType (263) must be 0, 1 or 2") | QuoteStatusReport | 297 = 5 (Rejected), QuoteStatusReqID echoed (T-0363) |
 | QuoteRequest: the session is not a requester, or names a dealer it may not ask | QuoteRequestReject | 658 = 6 (Not Authorized to Request Quote) |
 | QuoteRequest: no eligible dealer logged on ("No eligible dealers for this instrument"), or no dealer list with `market.rfq.no-dealer-list: REJECT` ("No dealer list for this instrument"); fewer than the minimum or more than the maximum once `dealers-per-request` is built [RQ-11] | QuoteRequestReject | 658 = 8 (No Market for Instrument) |
 | QuoteRequest: duplicate QuoteReqID, a QuoteType (537) other than 0 or 1 ("QuoteType (537) must be 0 (Indicative) or 1 (Tradeable)"), the venue's RFQ capacity full, any other | QuoteRequestReject | 658 = 99 (Other) |

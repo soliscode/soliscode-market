@@ -76,7 +76,7 @@ class ArtioMarketAcceptorRfqTest {
                 rfqTransport,
                 mock(DropCopyDispatcher.class),
                 cancelOnDisconnect,
-                mock(ArtioFixTranslator.class),
+                translatorMock(),
                 mock(ArtioExecutionReportBuilder.class),
                 new PendingCancelAllRegistry(),
                 null,
@@ -302,5 +302,13 @@ class ArtioMarketAcceptorRfqTest {
         when(session.logoutAndDisconnect()).thenReturn(0L);
         when(session.logoutAndDisconnect(any())).thenReturn(0L);
         return session;
+    }
+
+    /// T-0363: a translator mock with an RFQ id store, which the acceptor asks for a participant id at
+    /// each disconnect.
+    private static ArtioFixTranslator translatorMock() {
+        ArtioFixTranslator translator = org.mockito.Mockito.mock(ArtioFixTranslator.class);
+        org.mockito.Mockito.when(translator.rfqIds()).thenReturn(new RfqIds(16));
+        return translator;
     }
 }

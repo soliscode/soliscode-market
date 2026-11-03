@@ -538,7 +538,141 @@ class RfqLifecycleTest {
 
         assertThat(publisher.eventsByMethod("StatusReport")).extracting(CapturedEvent::targetSessionId,
                 CapturedEvent::quoteId, CapturedEvent::status, CapturedEvent::text)
-                .containsExactly(Tuple.tuple(REQUESTER, 11L, 0, "ref=7"), Tuple.tuple(REQUESTER, 12L, 0, "ref=7"),
-                        Tuple.tuple(DEALER, 11L, 0, "ref=8"), Tuple.tuple(56, 0L, 9, "ref=9"));
+                .containsExactly(Tuple.tuple(REQUESTER, 0L, 0, "ref=7 @" + windowClose()),
+                        Tuple.tuple(REQUESTER, 11L, 0, "ref=7"), Tuple.tuple(REQUESTER, 12L, 0, "ref=7"),
+                        Tuple.tuple(DEALER, 0L, 0, "ref=8 @" + windowClose()), Tuple.tuple(DEALER, 11L, 0, "ref=8"),
+                        Tuple.tuple(56, 0L, 9, "ref=9"));
+    }
+
+    // --- T-0363: QuoteStatusRequest by request, by quote, by instrument; after a reconnect ---
+
+    private TestRfqCommand statusRequest(final int sessionId, final int dealerId, final int participantId,
+                                         final long ref) {
+        TestRfqCommand c = new TestRfqCommand();
+        c.commandType = 10;
+        c.sessionId = sessionId;
+        c.dealerId = dealerId;
+        c.participantId = participantId;
+        c.requestRef = ref;
+        return c;
+    }
+
+    private void sessionDown(final int sessionId, final int dealerId, final boolean withdraw,
+                             final int participantId) {
+        TestRfqCommand c = new TestRfqCommand();
+        c.commandType = 7;
+        c.sessionId = sessionId;
+        c.dealerId = dealerId;
+        c.side = withdraw ? 1 : 0;
+        c.participantId = participantId;
+        engine.onCommand(c);
+    }
+
+    @Test
+    void aStatusRequest_isNarrowedToOneRfq_oneQuote_orOneInstrument() {
+        open(1, 0);
+        engine.onCommand(TestRfqCommand.quoteRequest(2, REQUESTER, 200, 0, 100L));
+        quote(1, DEALER, 11, 100_000L, 0);
+        publisher.events().clear();
+
+        TestRfqCommand byRfq = statusRequest(REQUESTER, 0, 0, 1);
+        byRfq.rfqId = 2;
+        engine.onCommand(byRfq);
+        TestRfqCommand byQuote = statusRequest(REQUESTER, 0, 0, 2);
+        byQuote.quoteId = 11;
+        engine.onCommand(byQuote);
+        TestRfqCommand byInstrument = statusRequest(REQUESTER, 0, 0, 3);
+        byInstrument.instrumentId = INSTRUMENT;
+        engine.onCommand(byInstrument);
+        TestRfqCommand notOwn = statusRequest(56, 0, 0, 4);
+        notOwn.rfqId = 1;
+        engine.onCommand(notOwn);
+
+        assertThat(publisher.eventsByMethod("StatusReport")).extracting(CapturedEvent::targetSessionId,
+                CapturedEvent::rfqId, CapturedEvent::quoteId, CapturedEvent::status, CapturedEvent::text)
+                .containsExactly(Tuple.tuple(REQUESTER, 2L, 0L, 0, "ref=1 @" + windowClose()),
+                        Tuple.tuple(REQUESTER, 1L, 11L, 0, "ref=2"),
+                        Tuple.tuple(REQUESTER, 1L, 0L, 0, "ref=3 @" + windowClose()),
+                        Tuple.tuple(REQUESTER, 1L, 11L, 0, "ref=3"),
+                        // Not the session's: Quote Not Found, saying nothing of the RFQ.
+                        Tuple.tuple(56, 0L, 0L, 9, "ref=4"));
+    }
+
+    @Test
+    void aDealersInvitation_isReportedOpen_orPassedOn() {
+        open(1, 0);
+        dealerPass(1, OTHER_DEALER);
+        publisher.events().clear();
+
+        engine.onCommand(statusRequest(70, DEALER, 0, 1));
+        engine.onCommand(statusRequest(71, OTHER_DEALER, 0, 2));
+
+        assertThat(publisher.eventsByMethod("StatusReport")).extracting(CapturedEvent::targetSessionId,
+                CapturedEvent::quoteId, CapturedEvent::status, CapturedEvent::text)
+                .containsExactly(Tuple.tuple(DEALER, 0L, 0, "ref=1 @" + windowClose()),
+                        Tuple.tuple(OTHER_DEALER, 0L, 11, "ref=2"));
+    }
+
+    @Test
+    void afterAReconnect_theRequesterIsToldWhatItsDisconnectEnded() {
+        open(1, 0);
+        sessionDown(REQUESTER, 0, false, 500);
+        publisher.events().clear();
+
+        // Its new logon has a new session id; the participant is the same.
+        engine.onCommand(statusRequest(2, 0, 500, 1));
+        engine.onCommand(statusRequest(3, 0, 501, 2));
+
+        assertThat(publisher.eventsByMethod("StatusReport")).extracting(CapturedEvent::targetSessionId,
+                CapturedEvent::rfqId, CapturedEvent::quoteId, CapturedEvent::status, CapturedEvent::text)
+                .containsExactly(Tuple.tuple(2, 1L, 0L, 6, "ref=1 " + RfqEngine.REQUESTER_DISCONNECTED),
+                        Tuple.tuple(3, 0L, 0L, 9, "ref=2"));
+    }
+
+    @Test
+    void afterAReconnect_aDealerIsToldItsQuoteWasWithdrawn_andWhatIsStillOpen() {
+        open(1, 0);
+        quote(1, DEALER, 11, 100_000L, 0);
+        sessionDown(70, DEALER, true, 600);
+        publisher.events().clear();
+
+        engine.onCommand(statusRequest(77, DEALER, 600, 1));
+
+        assertThat(publisher.eventsByMethod("StatusReport")).extracting(CapturedEvent::targetSessionId,
+                CapturedEvent::quoteId, CapturedEvent::status, CapturedEvent::price, CapturedEvent::text)
+                .containsExactly(Tuple.tuple(DEALER, 0L, 0, 0L, "ref=1 @" + windowClose()),
+                        Tuple.tuple(DEALER, 11L, 6, 99_000L, "ref=1 " + RfqEngine.DEALER_DISCONNECTED));
+    }
+
+    @Test
+    void withCancelOnDisconnectOff_aDealersQuoteIsReportedLive_afterAReconnect() {
+        open(1, 0);
+        quote(1, DEALER, 11, 100_000L, 0);
+        sessionDown(70, DEALER, false, 600);
+        publisher.events().clear();
+
+        engine.onCommand(statusRequest(77, DEALER, 600, 1));
+
+        assertThat(publisher.eventsByMethod("StatusReport")).extracting(CapturedEvent::quoteId,
+                CapturedEvent::status).containsExactly(Tuple.tuple(0L, 0), Tuple.tuple(11L, 0));
+    }
+
+    @Test
+    void whatADisconnectEnded_isReportedWhileTheVenueRemembersItsRfq() {
+        engine.setRememberedRfqs(2);
+        open(1, 0);
+        sessionDown(REQUESTER, 0, false, 500);
+        engine.onCommand(statusRequest(2, 0, 500, 1));
+        engine.onCommand(TestRfqCommand.quoteRequest(2, 9, INSTRUMENT, 0, 100L));
+        engine.onCommand(statusRequest(2, 0, 500, 2));
+        engine.onCommand(TestRfqCommand.quoteRequest(3, 9, INSTRUMENT, 0, 100L));
+        engine.onCommand(statusRequest(2, 0, 500, 3));
+
+        assertThat(publisher.eventsByMethod("StatusReport")).extracting(CapturedEvent::rfqId,
+                CapturedEvent::status, CapturedEvent::text)
+                .containsExactly(Tuple.tuple(1L, 6, "ref=1 " + RfqEngine.REQUESTER_DISCONNECTED),
+                        Tuple.tuple(1L, 6, "ref=2 " + RfqEngine.REQUESTER_DISCONNECTED),
+                        // RFQ 3 opened: the venue remembers RFQs 2 and 3 only.
+                        Tuple.tuple(0L, 9, "ref=3"));
     }
 }

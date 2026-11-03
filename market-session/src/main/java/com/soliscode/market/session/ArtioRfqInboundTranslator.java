@@ -18,6 +18,11 @@ import uk.co.real_logic.artio.otf.OtfParser;
 /// instrument lookup it uses; single-threaded like it.
 final class ArtioRfqInboundTranslator {
 
+    /// T-0363: the refusals of a SubscriptionRequestType (263) other than 0 or 1.
+    static final String NO_SUBSCRIPTION =
+            "SubscriptionRequestType (263) 2: there is no subscription to end; the venue sends each change";
+    static final String BAD_SUBSCRIPTION = "SubscriptionRequestType (263) must be 0, 1 or 2";
+
     private static final Logger log = LoggerFactory.getLogger(ArtioRfqInboundTranslator.class);
     private static final int BUSINESS_REJECT_OTHER = 0;
     private static final int BUSINESS_REJECT_UNKNOWN_ID = 1;
@@ -93,6 +98,10 @@ final class ArtioRfqInboundTranslator {
     /// instrument narrows it (none: every instrument), and so does a QuoteID: the dealer's own for
     /// its quotes, the venue's for the quotes a requester was shown. The engine answers with one
     /// QuoteStatusReport per live quote, or QuoteStatus 9.
+    /// T-0363: Symbol `[N/A]` is every instrument, a QuoteID that is an RFQ's id (`R` and digits)
+    /// narrows it to that RFQ, and the participant is named so that what its disconnects ended is
+    /// reported too. SubscriptionRequestType (263) 0 or 1 is answered as a snapshot (the venue sends
+    /// each change anyway); 2 and any other value are refused (QuoteStatus 5).
     ///
     /// @param buffer body buffer
     /// @param offset start offset
@@ -109,36 +118,51 @@ final class ArtioRfqInboundTranslator {
             quoteStatusRequestParser.onMessage(buffer, offset, length);
             QuoteStatusRequestAcceptor a = quoteStatusRequestAcceptor;
             String statusReqId = a.statusReqId();
+            String named = a.quoteId();
+            String subscription = a.subscriptionRequestType();
+            if (!subscription.isEmpty() && !"0".equals(subscription) && !"1".equals(subscription)) {
+                rejectCallback.rejectQuoteStatusRequest(statusReqId, nonEmpty(named), RfqStatusRefusals.REJECTED,
+                        "2".equals(subscription) ? NO_SUBSCRIPTION : BAD_SUBSCRIPTION);
+                return null;
+            }
             int instrumentId = 0;
             String symbol = a.symbol();
             String securityId = a.securityId();
-            if (!symbol.isEmpty() || !securityId.isEmpty()) {
-                instrumentId = translator.resolveInstrument(!symbol.isEmpty(), symbol, securityId,
-                        a.securityIdSource());
+            boolean bySymbol = !symbol.isEmpty() && !RfqIds.NO_SYMBOL.equals(symbol);
+            if (bySymbol || !securityId.isEmpty()) {
+                instrumentId = translator.resolveInstrument(bySymbol, symbol, securityId, a.securityIdSource());
                 if (instrumentId < 0) {
-                    rejectCallback.rejectQuoteStatusRequest(statusReqId, nonEmpty(a.quoteId()),
+                    rejectCallback.rejectQuoteStatusRequest(statusReqId, nonEmpty(named),
                             translator.lastInstrumentRefusal());
                     return null;
                 }
             }
+            RfqIds ids = translator.rfqIds();
+            String participant = translator.participant(sessionId);
             long quoteId = 0L;
-            String named = a.quoteId();
+            long rfqId = 0L;
             if (!named.isEmpty()) {
-                RfqIds.Quote own = translator.rfqIds().dealerQuote(translator.participant(sessionId), named);
-                RfqIds.Quote quote = own != null ? own : translator.rfqIds().venueQuote(named);
-                if (quote == null) {
+                RfqIds.Quote own = ids.dealerQuote(participant, named);
+                RfqIds.Quote quote = own != null ? own : ids.venueQuote(named);
+                RfqIds.Rfq rfq = quote == null ? ids.dealerRfq(named) : null;
+                if (quote != null) {
+                    quoteId = quote.quoteId();
+                } else if (rfq != null) {
+                    rfqId = rfq.rfqId();
+                } else {
                     rejectCallback.rejectQuoteStatusRequest(statusReqId, named, "Unknown QuoteID: " + named);
                     return null;
                 }
-                quoteId = quote.quoteId();
             }
             MutableRfqCommand cmd = new MutableRfqCommand();
             cmd.commandType(10)
                     .sessionId(sessionId)
                     .dealerId(translator.rfqRole(sessionId).mayQuote() ? dealerId : 0)
+                    .participantId(ids.participantId(participant))
                     .instrumentId(instrumentId)
+                    .rfqId(rfqId)
                     .quoteId(quoteId)
-                    .requestRef(translator.rfqIds().registerStatusRequest(statusReqId));
+                    .requestRef(ids.registerStatusRequest(statusReqId, named));
             return cmd;
         } catch (Exception e) {
             log.error("Failed to translate QuoteStatusRequest", e);

@@ -55,6 +55,9 @@ import uk.co.real_logic.artio.session.Session;
 /// session.trySend calls happen on this thread.
 public final class ArtioRfqResponsePoller implements Runnable {
 
+    /// T-0363: the Text of a QuoteStatus 9 answer from the engine.
+    static final String NOTHING_FOUND = "No RFQ or quote of this session's found";
+
     private static final Logger LOG = LoggerFactory.getLogger(ArtioRfqResponsePoller.class);
     private static final long IDLE_PARK_NANOS = 100_000L;
 
@@ -392,7 +395,8 @@ public final class ArtioRfqResponsePoller implements Runnable {
             case RfqEvent.TRADE_EXECUTED -> send(buildTradeExecuted(event), fixSession);
             case RfqEvent.DEALER_NOTICE -> send(buildDealerNotice(event), fixSession);
             case RfqEvent.REQUEST_REJECTED -> send(buildRequestReject(event), fixSession);
-            case RfqEvent.STATUS_REPORT -> send(buildStatusReport(event), fixSession);
+            case RfqEvent.STATUS_REPORT -> send(buildStatusReport(event, fixSession.compositeKey().remoteCompId()),
+                    fixSession);
             case RfqEvent.RESPONSE_REJECTED -> send(buildResponseRejected(event), fixSession);
             default -> LOG.warn("Unknown RFQ event type: {}", event.eventType());
         }
@@ -461,17 +465,41 @@ public final class ArtioRfqResponsePoller implements Runnable {
     /// T-0351: with no quote, its QuoteID (required by FIX 4.4) is the RFQ's id, or
     /// [RfqIds#NO_RFQ_ID] when no RFQ is named.
     QuoteStatusReportEncoder buildStatusReport(final RfqEvent event) {
+        return buildStatusReport(event, null);
+    }
+
+    /// T-0363: as [#buildStatusReport(RfqEvent)], to the session of `targetCompId`. A requester is
+    /// known by its CompID as well as its session id: what its disconnect ended is reported on a later
+    /// logon, under a new session id, with its own QuoteReqID. A QuoteStatus 9 answer echoes the
+    /// QuoteID the request named; ExpireTime is when quoting closes on an open RFQ; Text the reason.
+    ///
+    /// @param event the engine's answer
+    /// @param targetCompId the CompID of the session it goes to, or `null` when not known
+    /// @return the report
+    QuoteStatusReportEncoder buildStatusReport(final RfqEvent event, final @Nullable String targetCompId) {
         QuoteStatusReportEncoder enc = new QuoteStatusReportEncoder();
         String statusReqId = rfqIds.statusRequest(event.requestRef());
         if (statusReqId != null) {
             enc.quoteStatusReqID(statusReqId);
         }
+        RfqIds.Rfq rfq = event.rfqId() > 0 ? rfqIds.rfq(event.rfqId()) : null;
+        boolean toRequester = rfq != null && (rfq.requesterSessionId() == event.targetSessionId()
+                || targetCompId != null && !rfq.requesterCompId().isEmpty()
+                        && rfq.requesterCompId().equals(targetCompId));
         if (event.rfqId() > 0) {
-            enc.quoteReqID(quoteReqIdFor(event));
+            enc.quoteReqID(rfq != null && toRequester ? rfq.quoteReqId() : RfqIds.venueRfqId(event.rfqId()));
         }
-        String quoteId = quoteIdFor(event);
-        enc.quoteID(quoteId != null ? quoteId
-                : event.rfqId() > 0 ? RfqIds.venueRfqId(event.rfqId()) : RfqIds.NO_RFQ_ID);
+        String named = rfqIds.statusRequestQuoteId(event.requestRef());
+        String quoteId;
+        if (event.status() == RfqStatusRefusals.QUOTE_NOT_FOUND && named != null) {
+            quoteId = named;
+        } else if (event.quoteId() > 0) {
+            RfqIds.Quote quote = toRequester ? null : rfqIds.quote(event.quoteId());
+            quoteId = quote != null ? quote.dealerQuoteId() : RfqIds.venueQuoteId(event.quoteId());
+        } else {
+            quoteId = event.rfqId() > 0 ? RfqIds.venueRfqId(event.rfqId()) : RfqIds.NO_RFQ_ID;
+        }
+        enc.quoteID(quoteId);
         reportInstrument(enc.instrument(), event);
         if (event.price() > 0) {
             enc.bidPx(PriceScale.mantissa(event.price()), PriceScale.exponent(event.price()));
@@ -481,9 +509,14 @@ public final class ArtioRfqResponsePoller implements Runnable {
             enc.offerPx(PriceScale.mantissa(event.offerPrice()), PriceScale.exponent(event.offerPrice()));
             enc.offerSize(event.offerSize(), 0);
         }
+        if (event.expireTimeMs() > 0) {
+            enc.expireTime(utc(event.expireTimeMs()));
+        }
         enc.quoteStatus(event.status());
-        if (event.quoteId() <= 0) {
-            enc.text("No live quote");
+        if (!event.text().isEmpty()) {
+            enc.text(event.text());
+        } else if (event.status() == RfqStatusRefusals.QUOTE_NOT_FOUND) {
+            enc.text(NOTHING_FOUND);
         }
         return enc;
     }

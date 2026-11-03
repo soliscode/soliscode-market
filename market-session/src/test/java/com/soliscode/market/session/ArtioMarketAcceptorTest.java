@@ -74,7 +74,7 @@ class ArtioMarketAcceptorTest {
                 mock(Transport.class),
                 mock(DropCopyDispatcher.class),
                 mock(CancelOnDisconnectHandler.class),
-                mock(ArtioFixTranslator.class),
+                translatorMock(),
                 mock(ArtioExecutionReportBuilder.class),
                 pendingCancelAllRegistry,
                 /* orderIdAllocator */ null,
@@ -144,7 +144,7 @@ class ArtioMarketAcceptorTest {
                 mock(OrderContextStore.class), mock(SessionDispatcher.class),
                 mock(Transport.class), mock(DropCopyDispatcher.class),
                 mock(CancelOnDisconnectHandler.class),
-                mock(ArtioFixTranslator.class), mock(ArtioExecutionReportBuilder.class),
+                translatorMock(), mock(ArtioExecutionReportBuilder.class),
                 pendingCancelAllRegistry, /* orderIdAllocator */ null, new FeatureSetHolder(MarketFeatureSet.empty()),
                 Map.of(), mock(Transport.class), null,
                 /* topologyA */ false, new java.util.concurrent.ConcurrentHashMap<>(),
@@ -233,7 +233,7 @@ class ArtioMarketAcceptorTest {
                 mock(OrderContextStore.class), mock(SessionDispatcher.class),
                 mock(Transport.class), mock(DropCopyDispatcher.class),
                 mock(CancelOnDisconnectHandler.class),
-                mock(ArtioFixTranslator.class), mock(ArtioExecutionReportBuilder.class),
+                translatorMock(), mock(ArtioExecutionReportBuilder.class),
                 pendingCancelAllRegistry, /* orderIdAllocator */ null, new FeatureSetHolder(MarketFeatureSet.empty()),
                 Map.of(), mock(Transport.class), null,
                 /* topologyA */ false, new java.util.concurrent.ConcurrentHashMap<>(),
@@ -336,7 +336,7 @@ class ArtioMarketAcceptorTest {
     /// the hand-over) is taken on its own logged-on session.
     @Test
     void aReplayedOrder_isTakenOnItsLoggedOnSession() {
-        ArtioFixTranslator translator = mock(ArtioFixTranslator.class);
+        ArtioFixTranslator translator = translatorMock();
         ArtioMarketAcceptor handler = acceptorTranslatingWith(translator);
         Session session = mockSession(SENDER, TARGET, 130L);
         when(session.state()).thenReturn(SessionState.ACTIVE);
@@ -351,7 +351,7 @@ class ArtioMarketAcceptorTest {
     /// is not taken (cancel-on-disconnect would never cover it).
     @Test
     void aReplayedOrder_onASessionThatHasGone_isNotTaken() {
-        ArtioFixTranslator translator = mock(ArtioFixTranslator.class);
+        ArtioFixTranslator translator = translatorMock();
         ArtioMarketAcceptor handler = acceptorTranslatingWith(translator);
         Session session = mockSession(SENDER, TARGET, 131L);
         handler.onSessionStart(session);
@@ -366,7 +366,7 @@ class ArtioMarketAcceptorTest {
     /// every offline session by one connection id).
     @Test
     void aReplayedOrderFromAnotherParticipant_isNotTaken() {
-        ArtioFixTranslator translator = mock(ArtioFixTranslator.class);
+        ArtioFixTranslator translator = translatorMock();
         ArtioMarketAcceptor handler = acceptorTranslatingWith(translator);
         Session session = mockSession(SENDER, TARGET, 132L);
         when(session.state()).thenReturn(SessionState.ACTIVE);
@@ -418,7 +418,7 @@ class ArtioMarketAcceptorTest {
                 mock(OrderContextStore.class), mock(SessionDispatcher.class),
                 mock(Transport.class), mock(DropCopyDispatcher.class),
                 mock(CancelOnDisconnectHandler.class),
-                mock(ArtioFixTranslator.class), mock(ArtioExecutionReportBuilder.class),
+                translatorMock(), mock(ArtioExecutionReportBuilder.class),
                 pendingCancelAllRegistry, /* orderIdAllocator */ null,
                 new FeatureSetHolder(MarketFeatureSet.empty()),
                 Map.of(), transport, null,
@@ -446,5 +446,13 @@ class ArtioMarketAcceptorTest {
         when(session.logoutAndDisconnect()).thenReturn(0L);
         when(session.logoutAndDisconnect(any())).thenReturn(0L);
         return session;
+    }
+
+    /// T-0363: a translator mock with an RFQ id store, which the acceptor asks for a participant id at
+    /// each disconnect.
+    private static ArtioFixTranslator translatorMock() {
+        ArtioFixTranslator translator = org.mockito.Mockito.mock(ArtioFixTranslator.class);
+        org.mockito.Mockito.when(translator.rfqIds()).thenReturn(new RfqIds(16));
+        return translator;
     }
 }

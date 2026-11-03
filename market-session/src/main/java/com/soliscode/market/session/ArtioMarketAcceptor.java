@@ -747,7 +747,7 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
             boolean awayNowBack = session.state() != SessionState.DISCONNECTED
                     && registeredAway.remove(compositeKey);
             if (awayNowBack && takenOverDealer != null && intId != null) {
-                sendRfqSessionCommand(8 /* SESSION_UP */, intId, takenOverDealer, 0);
+                sendRfqSessionCommand(8 /* SESSION_UP */, intId, takenOverDealer, 0, 0);
             }
             return;
         }
@@ -800,7 +800,7 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
             // T-0303: a dealer logged on is invited to the RFQs opened from now on; not a session a
             // spare acquires offline in a takeover (T-0269), whose participant is away.
             if (!away) {
-                sendRfqSessionCommand(8 /* SESSION_UP */, intSessionId, dealerId, 0);
+                sendRfqSessionCommand(8 /* SESSION_UP */, intSessionId, dealerId, 0, 0);
             }
         }
 
@@ -935,7 +935,10 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
                 quotingDealers.remove(rfqDealer);
                 rfqLogonGate.withdrawing(rfqDealer);
             }
-            if (!sendRfqSessionCommand(7 /* SESSION_DOWN */, intSessionId, rfqDealer, withdraw ? 1 : 0)
+            // T-0363: under the participant, which keeps its CompID across logons, the engine keeps
+            // what the disconnect ended for the participant's QuoteStatusRequests.
+            int participant = artioFixTranslator.rfqIds().participantId(ck.remoteCompId());
+            if (!sendRfqSessionCommand(7 /* SESSION_DOWN */, intSessionId, rfqDealer, withdraw ? 1 : 0, participant)
                     && withdraw) {
                 rfqLogonGate.withdrawn(rfqDealer);
             }
@@ -1543,18 +1546,18 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         }
     }
 
-    /// T-0303: tells the RFQ engine a session went down (7) or logged on (8).
+    /// T-0303: tells the RFQ engine a session went down (7) or logged on (8); T-0363: of which participant.
     ///
     /// @return whether the engine's queue took the command
     private boolean sendRfqSessionCommand(final int type, final int intSessionId, final int dealerId,
-                                          final int side) {
+                                          final int side, final int participantId) {
         // The RFQ transport is absent when RFQ is disabled (market.rfq.enabled false).
         final @Nullable Transport<RfqCommand, RfqEvent> transport = rfqTransport;
         if (transport == null) {
             return false;
         }
         MutableRfqCommand cmd = new MutableRfqCommand();
-        cmd.commandType(type).sessionId(intSessionId).dealerId(dealerId).side(side);
+        cmd.commandType(type).sessionId(intSessionId).dealerId(dealerId).side(side).participantId(participantId);
         boolean sent = transport.send(cmd);
         if (!sent) {
             LOG.error("RFQ session command dropped (queue full): type={} sessionId={} dealerId={}",
@@ -1631,9 +1634,9 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
 
             @Override
             public void rejectQuoteStatusRequest(final String quoteStatusReqId, final @Nullable String quoteId,
-                                                 final String reason) {
-                final long pos = SessionOutboundWriter.send(session,
-                        RfqStatusRefusals.statusNotFound(quoteStatusReqId, quoteId, inboundContext.symbol, reason));
+                                                 final int quoteStatus, final String reason) {
+                final long pos = SessionOutboundWriter.send(session, RfqStatusRefusals.statusRefused(
+                        quoteStatusReqId, quoteId, inboundContext.symbol, quoteStatus, reason));
                 if (pos < 0L) {
                     LOG.warn("Backpressure sending QuoteStatusReport rc={} session={}", pos, session.compositeKey());
                 }

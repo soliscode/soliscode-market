@@ -39,6 +39,9 @@ public final class RfqIds {
     /// T-0351: the Symbol (55) of a message about no instrument the venue knows, where FIX 4.4
     /// requires the Instrument component (QuoteStatusReport, QuoteRequestReject).
     public static final String NO_SYMBOL = "[N/A]";
+    /// T-0301: how many RFQs (and their quotes and ids) the venue remembers, the oldest forgotten
+    /// first (ADR 044). T-0363: the RFQ engine reports what a disconnect ended for as long.
+    public static final int REMEMBERED_RFQS = 100_000;
     /// T-0303: how many QuoteStatusRequests are remembered for their answers.
     static final int STATUS_REQUESTS_KEPT = 1024;
     /// T-0303: how many acceptances are remembered for their answers.
@@ -64,6 +67,12 @@ public final class RfqIds {
     /// @param rfqId the RFQ it quotes on
     public record Quote(long quoteId, String dealer, String dealerQuoteId, long rfqId) { }
 
+    /// T-0363: a QuoteStatusRequest remembered for its answers.
+    ///
+    /// @param statusReqId its QuoteStatusReqID (649)
+    /// @param quoteId the QuoteID (117) it named, or empty
+    private record StatusRequest(String statusReqId, String quoteId) { }
+
     private final int capacity;
     private final Map<Long, Rfq> rfqs = new ConcurrentHashMap<>();
     private final Map<Long, Quote> quotes = new ConcurrentHashMap<>();
@@ -86,7 +95,9 @@ public final class RfqIds {
     private final ArrayDeque<Long> rfqOrder = new ArrayDeque<>();
     /// T-0303: the QuoteStatusReqIDs of the latest QuoteStatusRequests, by the reference the engine
     /// echoes; the request thread writes, the response poller reads.
-    private final Map<Long, String> statusRequests = new ConcurrentHashMap<>();
+    private final Map<Long, StatusRequest> statusRequests = new ConcurrentHashMap<>();
+    /// T-0363: each participant's id for the RFQ engine, by CompID (library thread).
+    private final Map<String, Integer> participantIds = new HashMap<>();
     private final AtomicLong nextStatusRequest = new AtomicLong();
     private long nextRfqId;
     private long nextQuoteId;
@@ -214,8 +225,18 @@ public final class RfqIds {
     /// @param quoteStatusReqId the QuoteStatusReqID (649)
     /// @return the reference the engine echoes on the answers
     public long registerStatusRequest(final String quoteStatusReqId) {
+        return registerStatusRequest(quoteStatusReqId, "");
+    }
+
+    /// T-0363: remembers a QuoteStatusRequest's QuoteStatusReqID and the QuoteID it named, for its
+    /// answers: a QuoteStatus 9 answer echoes the QuoteID named.
+    ///
+    /// @param quoteStatusReqId the QuoteStatusReqID (649)
+    /// @param namedQuoteId the QuoteID (117) the request named, or empty
+    /// @return the reference the engine echoes on the answers
+    public long registerStatusRequest(final String quoteStatusReqId, final String namedQuoteId) {
         long ref = nextStatusRequest.incrementAndGet();
-        statusRequests.put(ref, quoteStatusReqId);
+        statusRequests.put(ref, new StatusRequest(quoteStatusReqId, namedQuoteId));
         statusRequests.remove(ref - STATUS_REQUESTS_KEPT);
         return ref;
     }
@@ -225,7 +246,26 @@ public final class RfqIds {
     /// @param ref the reference from [#registerStatusRequest]
     /// @return the QuoteStatusReqID, or `null` if no longer remembered
     public @Nullable String statusRequest(final long ref) {
-        return statusRequests.get(ref);
+        StatusRequest request = statusRequests.get(ref);
+        return request != null ? request.statusReqId() : null;
+    }
+
+    /// T-0363: the QuoteID a QuoteStatusRequest named.
+    ///
+    /// @param ref the reference from [#registerStatusRequest]
+    /// @return the QuoteID, or `null` if it named none or is no longer remembered
+    public @Nullable String statusRequestQuoteId(final long ref) {
+        StatusRequest request = statusRequests.get(ref);
+        return request != null && !request.quoteId().isEmpty() ? request.quoteId() : null;
+    }
+
+    /// T-0363: the id the RFQ engine keeps a participant's records under, the same on every logon of
+    /// its CompID ([com.soliscode.market.api.RfqCommand#participantId]); never 0.
+    ///
+    /// @param compId the participant's CompID
+    /// @return its id
+    public int participantId(final String compId) {
+        return participantIds.computeIfAbsent(compId, k -> participantIds.size() + 1);
     }
 
     /// T-0303: the quote named by the venue's QuoteID (`Q` and digits).
