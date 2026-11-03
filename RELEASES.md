@@ -19,6 +19,10 @@ replaces this section with the release's own.
   - **A QuoteType other than 0 or 1 on a QuoteRequest is refused:** QuoteRequestReject 658=99, "QuoteType (537) must be 0 (Indicative) or 1 (Tradeable)".
   - Start-up warns of `quote-type.default-value: INDICATIVE` with `request-default: TRADEABLE`, under which every quote without 537 is refused on a request that names none.
 - **A dealer's quotes are withdrawn at its disconnect after a takeover (T-0342).** A session taken over offline (T-0269) and handed to its participant's logon as a new session object was taken for a displacement, so the dealer's next disconnect neither cancelled its orders nor withdrew its RFQ quotes. It now does both, as `rfq-cancel-on-disconnect` says (Feature 011 Rule DC-2). Artio 0.177 reattaches the same object, so this was not seen in practice.
+- **The settings list names every key an instrument may set (T-0354).** `market-settings.json`'s `market.instruments` entry named some of an instrument's keys in its description and left others out, `trading-mode` among them: an RFQ instrument must set `trading-mode: RFQ` or `BOTH`, since the default, `ORDER`, refuses every QuoteRequest.
+  - **New in `market-settings.json`: `fields` on `market.instruments`**, one entry per key an instrument may set (43 in this release, a nested block's as `price-band.enabled`), each with `key`, `type`, `allowedValues` for an enum, `default` (what the venue does when the key is left out, or null), `required` (`id`, `symbol`, `tick`), `description`, and `deprecated` for a retired key (`tick-size`, `min-price`, `max-price`). The catalog's `format` stays 1: the field is added.
+  - `trading-mode`: `ORDER` (default) refuses every QuoteRequest (QuoteRequestReject 658=2), `RFQ` refuses every order, `BOTH` takes both.
+  - The settings page (`settings.md`) has the same as a table, "Each item of `market.instruments`".
 
 ### Settings
 

@@ -132,7 +132,7 @@ market:
   instruments:
     - id: 1
       symbol: AAPL
-      trading-mode: BOTH             # ORDER | RFQ | BOTH
+      trading-mode: BOTH             # ORDER (default: refuses every QuoteRequest) | RFQ | BOTH; RFQ needs RFQ or BOTH
       group-id: UST
       rfq:
         quote-window-type: TIMER     # per-instrument override; omit to use the group's or venue's

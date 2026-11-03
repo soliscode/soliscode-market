@@ -1,11 +1,14 @@
 package com.soliscode.market.app.config;
 
 import java.io.IOException;
+import java.lang.reflect.RecordComponent;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
@@ -15,6 +18,13 @@ import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.springframework.boot.context.properties.bind.Bindable;
+import org.springframework.boot.context.properties.bind.Binder;
+import org.springframework.boot.context.properties.source.MapConfigurationPropertySource;
+
+import com.soliscode.market.api.Instrument;
+import com.soliscode.market.app.instrument.InstrumentConfiguration;
+import com.soliscode.market.refdata.InMemoryInstrumentService;
 
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -91,6 +101,141 @@ class SettingsCatalogTest {
                 + "metadata)").isEmpty();
         assertThat(unscoped).as("settings without a scope: add a prefix to META-INF/market-settings-scope.yml")
                 .isEmpty();
+    }
+
+    /// T-0354: Spring's metadata names only the list `market.instruments`, so a key an instrument binds
+    /// (as `trading-mode` was) could be read without the catalog naming it. Every key the instrument
+    /// record binds, a nested block's under its own key, is one of the setting's fields, described.
+    @Test
+    void everyKeyAnInstrumentBinds_isAFieldOfMarketInstruments_described() throws IOException {
+        Set<String> bound = new TreeSet<>();
+        bound(InstrumentsProperties.InstrumentConfig.class, "", bound);
+        assertThat(bound).as("keys bound (sanity)").contains("trading-mode", "tick", "price-band.enabled",
+                "schedule.open-time", "rfq.dealers", "reference.security-id");
+
+        JsonNode instruments = setting("market.instruments");
+        Set<String> named = new TreeSet<>();
+        List<String> undescribed = new ArrayList<>();
+        for (JsonNode field : instruments.path("fields")) {
+            String key = field.path("key").asString();
+            named.add(key);
+            if (field.path("description").asString().isBlank()) {
+                undescribed.add(key);
+            }
+        }
+        assertThat(named).as("the keys an instrument binds that market.instruments' fields do not name, or the "
+                + "reverse: list them in META-INF/market-settings-fields.yml").isEqualTo(bound);
+        assertThat(undescribed).as("fields without a description").isEmpty();
+        assertThat(instruments.path("description").asString()).contains("fields");
+    }
+
+    @Test
+    void tradingMode_isNamed_withItsValues_itsDefaultOrder_andWhatEachRefuses() throws IOException {
+        JsonNode field = field(setting("market.instruments"), "trading-mode");
+        assertThat(field.path("type").asString()).isEqualTo("enum");
+        List<String> values = new ArrayList<>();
+        field.path("allowedValues").forEach(v -> values.add(v.asString()));
+        assertThat(values).containsExactly("ORDER", "RFQ", "BOTH");
+        assertThat(field.path("default").asString()).isEqualTo("ORDER");
+        assertThat(field.path("required").asBoolean()).isFalse();
+        assertThat(field.path("description").asString())
+                .contains("ORDER: orders only; every QuoteRequest on it is refused")
+                .contains("RFQ: requests for quote only; every order on it is refused")
+                .contains("must set RFQ or BOTH");
+    }
+
+    @Test
+    void theRequiredAndRetiredInstrumentKeys_areMarked() throws IOException {
+        JsonNode instruments = setting("market.instruments");
+        Set<String> required = new TreeSet<>();
+        Map<String, String> retired = new TreeMap<>();
+        for (JsonNode field : instruments.path("fields")) {
+            if (field.path("required").asBoolean()) {
+                required.add(field.path("key").asString());
+            }
+            if (field.has("deprecated")) {
+                retired.put(field.path("key").asString(), field.path("deprecated").asString());
+            }
+        }
+        assertThat(required).containsExactlyInAnyOrder("id", "symbol", "tick");
+        assertThat(retired).containsExactlyInAnyOrderEntriesOf(Map.of("tick-size", "use tick",
+                "min-price", "use lowest-price", "max-price", "use highest-price"));
+        // An enum key's values come from its type.
+        assertThat(field(instruments, "price-band.reference").path("allowedValues").toString())
+                .isEqualTo("[\"LAST_TRADE\",\"BEST_OPPOSITE\"]");
+    }
+
+    /// The defaults published for an instrument's keys are what the venue makes of an instrument that
+    /// sets only its required keys: bound as Spring binds it, and seeded as the venue seeds it.
+    @Test
+    void theInstrumentDefaults_areWhatTheVenueAppliesToAnInstrumentThatLeavesThemOut() throws IOException {
+        InstrumentsProperties props = new Binder(new MapConfigurationPropertySource(Map.of(
+                "market.instruments[0].id", "7", "market.instruments[0].symbol", "BARE",
+                "market.instruments[0].tick", "0.01")))
+                .bind("market", Bindable.of(InstrumentsProperties.class)).get();
+        InstrumentsProperties.InstrumentConfig cfg = Objects.requireNonNull(props.instruments()).get(0);
+        InMemoryInstrumentService service = new InMemoryInstrumentService();
+        new InstrumentConfiguration.InstrumentBootstrap(service, props).seed();
+        Instrument instrument = service.findInstrument(7).orElseThrow();
+        InstrumentsProperties.InstrumentConfig.Schedule schedule = cfg.scheduleOrDefault();
+
+        Map<String, String> applied = new TreeMap<>();
+        applied.put("trading-mode", instrument.tradingMode().name());
+        applied.put("min-qty", String.valueOf(instrument.minQty()));
+        applied.put("max-qty", String.valueOf(instrument.maxQty()));
+        applied.put("lot-size", String.valueOf(instrument.lotSize()));
+        applied.put("min-display-qty", String.valueOf(instrument.minDisplayQty()));
+        applied.put("price-band.enabled", String.valueOf(instrument.priceBandEnabled()));
+        applied.put("price-band.reference", String.valueOf(instrument.priceBandReference()));
+        applied.put("price-band.width-bps", String.valueOf(instrument.priceBandWidthBps()));
+        applied.put("group-id", instrument.groupId());
+        applied.put("shard", String.valueOf(cfg.shard()));
+        applied.put("schedule.open-time", String.valueOf(schedule.openTime()));
+        applied.put("schedule.opening-uncross-time", String.valueOf(schedule.openingUncrossTime()));
+        applied.put("schedule.pre-close-time", String.valueOf(schedule.preCloseTime()));
+        applied.put("schedule.closing-uncross-time", String.valueOf(schedule.closingUncrossTime()));
+        applied.put("schedule.post-close-end-time", String.valueOf(schedule.postCloseEndTime()));
+        applied.put("schedule.intraday-auction-times", schedule.intradayAuctionTimesOrEmpty().toString());
+        applied.put("eod.settlement-lag-days", String.valueOf(cfg.settlementLagDays()));
+
+        Map<String, String> published = new TreeMap<>();
+        for (JsonNode field : setting("market.instruments").path("fields")) {
+            if (!field.path("default").isNull()) {
+                published.put(field.path("key").asString(), field.path("default").asString());
+            }
+        }
+        assertThat(published).as("every key published with a default is checked here").containsOnlyKeys(
+                applied.keySet());
+        assertThat(published).isEqualTo(applied);
+    }
+
+    private static void bound(final Class<?> record, final String prefix, final Set<String> into) {
+        for (RecordComponent component : record.getRecordComponents()) {
+            String key = prefix + component.getName().replaceAll("([A-Z])", "-$1").toLowerCase(Locale.ROOT);
+            if (component.getType().isRecord()) {
+                bound(component.getType(), key + ".", into);
+            } else {
+                into.add(key);
+            }
+        }
+    }
+
+    private JsonNode setting(final String key) throws IOException {
+        for (JsonNode setting : catalog().path("settings")) {
+            if (setting.path("key").asString().equals(key)) {
+                return setting;
+            }
+        }
+        throw new AssertionError("no setting " + key);
+    }
+
+    private static JsonNode field(final JsonNode setting, final String key) {
+        for (JsonNode field : setting.path("fields")) {
+            if (field.path("key").asString().equals(key)) {
+                return field;
+            }
+        }
+        throw new AssertionError("no field " + key + " of " + setting.path("key").asString());
     }
 
     @Test

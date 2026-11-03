@@ -59,7 +59,10 @@ import tools.jackson.databind.node.ObjectNode;
 ///   is what a venue gets for a setting its settings file leaves out (the processor cannot see a
 ///   default a record's constructor fills in);
 /// - `META-INF/market-settings-scope.yml`: where each group of settings applies;
-/// - the keys that can be changed at runtime (Feature 031's `ConfigKey`s).
+/// - the keys that can be changed at runtime (Feature 031's `ConfigKey`s);
+/// - `META-INF/market-settings-fields.yml`: the keys each item of a list setting may set
+///   (`market.instruments`), given in that setting's `fields` (T-0354). Their types come from the
+///   record each item binds to, and the build fails when the file and the record disagree.
 ///
 /// `SettingsCatalogTest` checks that every key the venue reads is in the catalog.
 public final class SettingsCatalogGenerator {
@@ -70,6 +73,7 @@ public final class SettingsCatalogGenerator {
     private static final String METADATA = "META-INF/spring-configuration-metadata.json";
     private static final String ADDITIONAL = "META-INF/additional-spring-configuration-metadata.json";
     private static final String SCOPE = "META-INF/market-settings-scope.yml";
+    private static final String FIELDS = "META-INF/market-settings-fields.yml";
     private static final String DEFAULTS = "application.yml";
     private static final String PREFIX = "market.";
     private static final ObjectMapper JSON = JsonMapper.builder().build();
@@ -102,6 +106,7 @@ public final class SettingsCatalogGenerator {
         Map<String, Object> yamlValues = yamlValues();
         List<String[]> scopes = scopes();
         Set<String> runtime = runtimeKeys();
+        Map<String, ArrayNode> itemFields = itemFields();
 
         Map<String, ObjectNode> settings = new TreeMap<>();
         for (JsonNode property : merged(metadata)) {
@@ -138,7 +143,16 @@ public final class SettingsCatalogGenerator {
                 setting.put("deprecated", replacement.isEmpty() ? oneLine(deprecation.path("reason").asString("yes"))
                         : "use " + replacement);
             }
+            ArrayNode fields = itemFields.get(key);
+            if (fields != null) {
+                setting.set("fields", fields);
+            }
             settings.put(key, setting);
+        }
+        for (String list : itemFields.keySet()) {
+            if (!settings.containsKey(list)) {
+                throw new IllegalStateException(FIELDS + " lists the keys of " + list + ", which is not a setting");
+            }
         }
 
         ObjectNode catalog = JSON.createObjectNode();
@@ -337,6 +351,100 @@ public final class SettingsCatalogGenerator {
         return scopes;
     }
 
+    /// T-0354 — the keys each item of a list setting may set, by the list's key: each with its type
+    /// (and allowed values), its default, whether it is required, and its description.
+    ///
+    /// @return the fields of each list setting
+    /// @throws IllegalStateException if the fields file and the record an item binds to do not name
+    ///         the same keys
+    static Map<String, ArrayNode> itemFields() {
+        Map<String, Object> root = new Yaml().load(new String(resource(FIELDS), StandardCharsets.UTF_8));
+        Map<String, ArrayNode> lists = new TreeMap<>();
+        Object entries = root == null ? null : root.get("lists");
+        if (!(entries instanceof List<?> list)) {
+            return lists;
+        }
+        for (Object entry : list) {
+            Map<?, ?> map = (Map<?, ?>) entry;
+            String setting = String.valueOf(map.get("setting"));
+            String recordName = String.valueOf(map.get("record"));
+            Class<?> record = load(recordName);
+            if (record == null || !record.isRecord()) {
+                throw new IllegalStateException(FIELDS + ": " + setting + "'s record " + recordName
+                        + " is not a record on the class path");
+            }
+            Map<String, String> bound = new LinkedHashMap<>();
+            itemKeys(record, "", bound);
+            ArrayNode fields = JSON.createArrayNode();
+            List<String> unknown = new ArrayList<>();
+            Set<String> listed = new TreeSet<>();
+            Object declared = map.get("fields");
+            for (Object f : declared instanceof List<?> l ? l : List.of()) {
+                Map<?, ?> field = (Map<?, ?>) f;
+                String key = String.valueOf(field.get("key"));
+                String type = bound.get(key);
+                if (type == null) {
+                    unknown.add(key);
+                    continue;
+                }
+                if (!listed.add(key)) {
+                    throw new IllegalStateException(FIELDS + ": " + setting + " lists " + key + " twice");
+                }
+                fields.add(field(key, type, field));
+            }
+            List<String> missing = new ArrayList<>(bound.keySet());
+            missing.removeAll(listed);
+            if (!missing.isEmpty() || !unknown.isEmpty()) {
+                throw new IllegalStateException(FIELDS + ": the keys of " + setting + " are not those "
+                        + record.getSimpleName() + " binds. Not listed: " + missing + "; not bound: " + unknown);
+            }
+            lists.put(setting, fields);
+        }
+        return lists;
+    }
+
+    private static ObjectNode field(final String key, final String type, final Map<?, ?> declared) {
+        ObjectNode field = JSON.createObjectNode();
+        field.put("key", key);
+        ArrayNode allowed = allowedValues(type);
+        if (declared.get("values") instanceof List<?> values) {
+            allowed = JSON.createArrayNode();
+            for (Object value : values) {
+                allowed.add(String.valueOf(value));
+            }
+        }
+        field.put("type", allowed != null ? "enum" : typeName(type));
+        if (allowed != null) {
+            field.set("allowedValues", allowed);
+        }
+        Object def = declared.get("default");
+        if (def != null) {
+            field.put("default", String.valueOf(def));
+        } else {
+            field.putNull("default");
+        }
+        field.put("required", Boolean.TRUE.equals(declared.get("required")));
+        field.put("description", oneLine(String.valueOf(Objects.requireNonNullElse(declared.get("description"), ""))));
+        Object retired = declared.get("retired");
+        if (retired != null) {
+            field.put("deprecated", "use " + retired);
+        }
+        return field;
+    }
+
+    /// The keys a record binds, a nested record's under its own key (`price-band.enabled`), with
+    /// each key's Java type.
+    private static void itemKeys(final Class<?> record, final String prefix, final Map<String, String> into) {
+        for (RecordComponent component : record.getRecordComponents()) {
+            String key = prefix + kebab(component.getName());
+            if (component.getType().isRecord()) {
+                itemKeys(component.getType(), key + ".", into);
+            } else {
+                into.put(key, component.getGenericType().getTypeName());
+            }
+        }
+    }
+
     /// Where a setting applies: the scope of its longest matching prefix, or `""` if none.
     ///
     /// @param key the setting
@@ -514,8 +622,42 @@ public final class SettingsCatalogGenerator {
                         .append(cell(setting.path("appliesTo").asString())).append(" | ")
                         .append(cell(description)).append(" |\n");
             }
+            for (JsonNode setting : section.getValue()) {
+                if (setting.has("fields")) {
+                    itemTable(out, setting);
+                }
+            }
         }
         return out.toString();
+    }
+
+    /// T-0354 — the keys each item of a list setting may set, as a table of their own.
+    private static void itemTable(final StringBuilder out, final JsonNode setting) {
+        String key = setting.path("key").asString();
+        out.append("\n### Each item of `").append(key).append("`\n\n")
+                .append("The keys each item of `").append(key).append("` may set (`").append(key)
+                .append("[*].<key>`). A required key must be set on every item; on any other key, a default of ")
+                .append("\"—\" means leaving it out has the effect its description gives.\n\n")
+                .append("| Key | Type | Default | Required | Description |\n")
+                .append("|---|---|---|---|---|\n");
+        for (JsonNode field : setting.path("fields")) {
+            String type = field.path("type").asString();
+            if (field.has("allowedValues")) {
+                List<String> values = new ArrayList<>();
+                field.path("allowedValues").forEach(v -> values.add(v.asString()));
+                type = type + ": " + String.join(", ", values);
+            }
+            JsonNode def = field.path("default");
+            String description = field.path("description").asString();
+            if (field.has("deprecated")) {
+                description = "Retired (" + field.path("deprecated").asString() + "). " + description;
+            }
+            out.append("| `").append(field.path("key").asString()).append("` | ")
+                    .append(cell(type)).append(" | ")
+                    .append(def.isNull() ? "—" : "`" + cell(def.asString()) + "`").append(" | ")
+                    .append(field.path("required").asBoolean() ? "yes" : "").append(" | ")
+                    .append(cell(description)).append(" |\n");
+        }
     }
 
     private static String cell(final String text) {

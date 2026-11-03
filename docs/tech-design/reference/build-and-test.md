@@ -211,9 +211,10 @@ Tests that start a boot jar find it in the module's `target/` by pattern (`BootJ
 - `market-app/src/main/resources/META-INF/additional-spring-configuration-metadata.json`: the keys read directly in code (`@Value`, `Environment.getProperty`, `@ConditionalOnProperty`);
 - the records bound against `application.yml` alone, for the defaults;
 - `META-INF/market-settings-scope.yml`: where each group of settings applies;
+- `META-INF/market-settings-fields.yml`: the keys each item of a list setting may set (T-0354). Spring's metadata names only the list (`market.instruments`), so the catalog gives that setting a `fields` array, one entry per key the item's record binds (`trading-mode`, `price-band.enabled`, …), each with its `key`, `type` (and `allowedValues`), `default`, `required`, `description` and, when retired, `deprecated`. The types come from the record; the file gives the rest. The generator fails the build when the file and the record do not name the same keys;
 - the runtime-changeable keys (Feature 031's `ConfigKey`s).
 
-`SettingsCatalogTest` fails the build for a key the code reads that the catalog lacks, a setting without a description or a scope, or a `settings.md` that is not the generated page (copy `market-app/target/market-settings.md` over it). A new setting therefore needs its record's `@param`, or an entry in the additional metadata, and a scope.
+`SettingsCatalogTest` fails the build for a key the code reads that the catalog lacks, a setting without a description or a scope, a key an instrument binds that `market.instruments`' fields do not name, or a `settings.md` that is not the generated page (copy `market-app/target/market-settings.md` over it). A new setting therefore needs its record's `@param`, or an entry in the additional metadata, and a scope; a new key on an instrument needs an entry in `market-settings-fields.yml`.
 
 **Public releases (T-0272).** `release.sh --public` makes a release that a soak run vouches for. It refuses unless a full-length soak run (below) passed on a release whose commit is `HEAD` or at most `--soak-max-commits` (default 10) commits before it. The release is numbered `0.1.N` like any other; its `RELEASES.md` entry says it is public and names the soak run and its results. Every release commit also carries the soak log as it stands (`soak-log.sh`).
 

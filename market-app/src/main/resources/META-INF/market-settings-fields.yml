@@ -1,0 +1,129 @@
+# T-0354: the keys of each item of a list setting, as market-settings.json gives them in that
+# setting's "fields". Spring's metadata names only the list itself (market.instruments), so the keys
+# an item may set are listed here, one entry per key the bound record has.
+#
+# SettingsCatalogGenerator reads this file. It takes each key's type, and an enum's values, from the
+# record named here, and it fails the build when a key the record binds is missing here or a key here
+# is not in the record. Each field may give:
+#   key          the key under the item, dotted for a nested block (price-band.enabled)
+#   values       the allowed values of a key read as a string (an enum key's come from its type)
+#   default      what the venue does when the key is left out, as it would be written in a settings file
+#   required     true when every item must set it
+#   retired      the key to set instead; start-up refuses a retired key
+#   description  what the key does
+lists:
+  - setting: market.instruments
+    record: com.soliscode.market.app.config.InstrumentsProperties$InstrumentConfig
+    fields:
+      - key: id
+        required: true
+        description: "The instrument's id, unique across the list (start-up refuses a duplicate). Left out, it binds as 0."
+      - key: symbol
+        required: true
+        description: "The instrument's Symbol (55), unique across the list (start-up refuses a duplicate). An item without a symbol is not loaded as an instrument."
+      - key: trading-mode
+        values: [ORDER, RFQ, BOTH]
+        default: ORDER
+        description: "What the instrument trades by, matched in any case. ORDER: orders only; every QuoteRequest on it is refused (QuoteRequestReject 658=2, \"Instrument does not support RFQ trading mode\"). RFQ: requests for quote only; every order on it is refused (\"Instrument does not allow order entry in current trading mode\"). BOTH: orders and requests for quote. An instrument that is to take RFQs must set RFQ or BOTH. Any other value is taken as ORDER."
+      - key: tick
+        required: true
+        description: "The price increment as a decimal string, e.g. \"0.01\" or \"0.00390625\"; prices are held to 9 decimals (T-0290, ADR 046). Start-up refuses an instrument without one, or with one that is not positive."
+      - key: lowest-price
+        description: "The lowest price an order may have, as a decimal string. Left out: no lower limit. Start-up refuses one above highest-price."
+      - key: highest-price
+        description: "The highest price an order may have, as a decimal string. Left out: no upper limit."
+      - key: tick-size
+        retired: tick
+        description: "Retired by T-0290 (ADR 046): the tick in raw 0.0001 units. Start-up refuses it and gives the decimal tick to set instead."
+      - key: min-price
+        retired: lowest-price
+        description: "Retired by T-0290 (ADR 046): the lowest price in raw 0.0001 units. Start-up refuses it and gives the decimal lowest-price to set instead."
+      - key: max-price
+        retired: highest-price
+        description: "Retired by T-0290 (ADR 046): the highest price in raw 0.0001 units. Start-up refuses it and gives the decimal highest-price to set instead."
+      - key: min-qty
+        default: "1"
+        description: "The smallest order quantity; an order below it is refused. 0 means no minimum."
+      - key: max-qty
+        default: "0"
+        description: "The largest order quantity; an order above it is refused. 0 means no maximum."
+      - key: lot-size
+        default: "1"
+        description: "An order's quantity must be a multiple of it, and it is the instrument's RoundLot in SecurityList and SecurityDefinition. 0 or 1 means any quantity."
+      - key: min-display-qty
+        default: "0"
+        description: "The smallest DisplayQty (MaxFloor, 111) an iceberg order may show; 0 means no minimum."
+      - key: price-band.enabled
+        default: "false"
+        description: "Whether the instrument's price band applies: a priced order more than width-bps away from the reference price is refused. No band applies while there is no reference price."
+      - key: price-band.reference
+        default: LAST_TRADE
+        description: "The price band's reference price: the last trade (LAST_TRADE) or the best opposite price (BEST_OPPOSITE)."
+      - key: price-band.width-bps
+        default: "0"
+        description: "The price band's half-width, in basis points of the reference price."
+      - key: shard
+        default: "0"
+        description: "The matching shard that owns the instrument, from 0: the matching thread, taken modulo market.matching.thread-count, and with sharded matching clusters (market.transport.matching-channel.cluster.shards) the cluster that matches it."
+      - key: group-id
+        default: DEFAULT
+        description: "The instrument group the instrument belongs to (Feature 033); start-up refuses a group, other than the default group, that market.instrument-groups.groups does not declare. Left out, the instrument is in the group DEFAULT, whatever market.instrument-groups.default-group-id names. The group's price basis, contract multiplier, RFQ dealers and RFQ settings apply where the instrument sets none."
+      - key: price-basis
+        description: "What the price is a price of, for the notional limits (T-0289). PER_UNIT: notional = quantity x price x multiplier. PERCENT_OF_PAR: the price is a percent of face value and the quantity is face value, so the notional is divided by 100. Left out: the group's, else PER_UNIT. PATCH /admin/instruments/{id} priceBasis changes it at runtime."
+      - key: contract-multiplier
+        description: "The contract multiplier in the notional, 1 or more (start-up refuses less) (T-0289). Left out: the group's, else 1. PATCH /admin/instruments/{id} contractMultiplier changes it at runtime."
+      - key: rfq.dealers
+        description: "The CompIDs of the dealers invited to the instrument's RFQs; wins over the instrument's rfq_dealer_allowlist rows and its group's list (T-0304). Left out or empty: those, else market.rfq.no-dealer-list decides. PATCH /admin/instruments/{id} rfqDealers changes it at runtime."
+      - key: rfq.quote-window
+        description: "How long quoting stays open on the instrument's RFQs, a positive duration (start-up refuses others) (T-0012). Left out: the group's, else market.rfq.quote-window.timer-seconds."
+      - key: rfq.quote-window-type
+        description: "How quoting closes on the instrument's RFQs (T-0304). Left out: the group's, else market.rfq.quote-window.default-type."
+      - key: rfq.quote-presentation
+        description: "When requesters are shown dealers' quotes on the instrument's RFQs (T-0303): LIVE as each arrives, SEALED all together when quoting closes. Left out: the group's, else market.rfq.quote-presentation. PATCH /admin/instruments/{id} rfqQuotePresentation changes it at runtime."
+      - key: schedule-mode
+        values: [DAILY, CONTINUOUS]
+        description: "DAILY or CONTINUOUS, matched in any case (T-0256); start-up refuses any other value. Left out: market.trading-schedule.mode."
+      - key: schedule.open-time
+        default: "09:30"
+        description: "The time the instrument's session opens (Feature 035). The instrument's schedule times are its own; market.trading-schedule's phase times do not apply to them. Start-up refuses a schedule whose times are out of session order."
+      - key: schedule.opening-uncross-time
+        default: "09:30:30"
+        description: "The time the opening auction uncrosses. With auctions NONE it is not needed."
+      - key: schedule.pre-close-time
+        default: "15:55"
+        description: "The time the closing auction starts collecting. With auctions NONE it is not needed."
+      - key: schedule.closing-uncross-time
+        default: "16:00"
+        description: "The time the closing auction uncrosses. With auctions NONE it is not needed."
+      - key: schedule.post-close-end-time
+        default: "16:30"
+        description: "The time the instrument's session ends."
+      - key: schedule.intraday-auction-times
+        default: "[]"
+        description: "The times of intraday call auctions. With auctions NONE none are held."
+      - key: schedule.opens-previous-day
+        description: "true: the session for trading date D opens on D-1 at open-time, so a schedule can run Sunday evening to Friday afternoon with the trading-days calendar; times at or after open-time fall on D-1, earlier ones on D, and post-close-end-time must be before open-time (T-0291). Left out: market.trading-schedule.opens-previous-day."
+      - key: schedule.auctions
+        description: "ALL, or NONE: no opening, closing or intraday call, continuous from the open to post-close-end-time, which are the only times needed (T-0291). Left out: market.trading-schedule.auctions."
+      - key: schedule.break-state
+        description: "The instrument's state from the end of day until the open: PRE_OPEN, orders accepted, or CLOSED (T-0291). Left out: market.trading-schedule.break-state."
+      - key: eod.settlement-lag-days
+        default: "2"
+        description: "Business days from trade date to settlement date (Feature 029)."
+      - key: eod.settlement-mode
+        values: [EOD_BATCH, CONTINUOUS]
+        description: "EOD_BATCH or CONTINUOUS, matched in any case (T-0253); start-up refuses any other value. Left out: market.eod.settlement-mode."
+      - key: reference.security-type
+        description: "SecurityType (167), e.g. TNOTE, reported in SecurityList and SecurityDefinition (Feature 041, T-0294)."
+      - key: reference.security-id
+        description: "SecurityID (48), e.g. a CUSIP. With security-id-source, clients can name the instrument by SecurityID (48) and SecurityIDSource (22); an id identifies one instrument (start-up refuses a second)."
+      - key: reference.security-id-source
+        description: "SecurityIDSource (22) of security-id. A CUSIP's or ISIN's check digit is checked at start-up."
+      - key: reference.coupon-rate
+        description: "CouponRate (223), a percent as a decimal string, e.g. \"4.125\"."
+      - key: reference.maturity-date
+        description: "MaturityDate (541), YYYY-MM-DD."
+      - key: reference.issue-date
+        description: "IssueDate (225), YYYY-MM-DD."
+      - key: reference.currency
+        description: "Currency (15), ISO 4217."

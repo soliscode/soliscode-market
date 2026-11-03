@@ -390,7 +390,9 @@ All pre-trade check keys are optional unless noted. Absent = check disabled.
 
 ### 3.5 Instruments
 
-Per-instrument config (list); each instrument has:
+Per-instrument config (list); each instrument has the keys below, among others. Every key an instrument
+may set, with its default, is in each release's settings list (`market-settings.json`, the `market.instruments`
+entry's `fields`) and on its page, [settings.md](../../tech-design/reference/settings.md) (T-0354).
 
 | Key | Type | Description |
 |-----|------|-------------|
@@ -403,8 +405,8 @@ Per-instrument config (list); each instrument has:
 | `max-qty` | integer | Optional maximum order quantity |
 | `lot-size` | integer | Optional; 1 = no constraint |
 | `price-band.*` | block | Optional per-instrument override of global price band settings |
-| `shard-id` | integer | Matching shard this instrument is assigned to; `0`-indexed, must be `< market.sharding.shard-count`; default `instrumentId % shard-count` |
-| `trading-mode` | enum | `ORDER` (order entry only), `RFQ` (RFQ only), or `BOTH`; default `ORDER` |
+| `shard` | integer | Matching shard that owns this instrument, `0`-indexed: the matching thread, taken modulo `market.matching.thread-count`, and with sharded matching clusters the cluster that matches it; default `0` |
+| `trading-mode` | enum | `ORDER` (order entry only), `RFQ` (RFQ only), or `BOTH`; default `ORDER`, which refuses every QuoteRequest, so an RFQ instrument must set `RFQ` or `BOTH` |
 | `rfq.quote-window-type` | enum | Per-instrument override of the global `market.rfq.quote-window.default-type`; omit to use global |
 | `rfq.dealers` | list | Optional allowlist of `SenderCompID` values eligible to respond to RFQs for this instrument; omit = all `DEALER` participants eligible |
 

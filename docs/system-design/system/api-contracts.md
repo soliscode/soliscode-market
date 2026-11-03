@@ -594,7 +594,8 @@ Where the venue still differs:
   A message the session's role does not allow is refused with BusinessMessageReject (35=j),
   BusinessRejectReason 6 (Not Authorized). It is set per session: `rfq-role` in the settings, the
   `rfq_role` column with the JDBC source, `rfqRole` on the admin API; `BOTH` when not set.
-- An instrument takes RFQs when its trading mode is `RFQ` or `BOTH`. It is named as on every
+- An instrument takes RFQs when its trading mode is `RFQ` or `BOTH`: its `trading-mode` setting,
+  whose default, `ORDER`, refuses every QuoteRequest (658=2) (T-0354). It is named as on every
   order-entry message: by Symbol (55), or by SecurityID (48) with SecurityIDSource (22)
   (Feature 041).
 - Prices are decimals on the instrument's tick, held to 9 decimals and refused if more precise
