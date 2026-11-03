@@ -20,6 +20,9 @@ import com.soliscode.market.api.PollIdle;
 import com.soliscode.market.api.QuoteSelectionStrategy;
 import com.soliscode.market.api.QuoteWindowStrategy;
 import com.soliscode.market.api.RfqCommand;
+import com.soliscode.market.api.RfqCommandLog;
+import com.soliscode.market.api.RfqEvent;
+import com.soliscode.market.api.RfqEventReader;
 import com.soliscode.market.api.RfqSessionState;
 import com.soliscode.market.api.VenueClock;
 
@@ -37,6 +40,8 @@ public class RfqEngine {
     /// T-0363: the reasons a disconnect ends an RFQ or a quote, in Text.
     static final String REQUESTER_DISCONNECTED = "Requester disconnected";
     static final String DEALER_DISCONNECTED = "Quote withdrawn: the dealer disconnected";
+    /// ADR 048: the reason an RFQ open at a restart ended, in Text.
+    static final String VENUE_RESTARTED = "Venue restarted";
 
     private static final Logger log = LoggerFactory.getLogger(RfqEngine.class);
     private static final int DRAIN_LIMIT = 64;
@@ -53,6 +58,21 @@ public class RfqEngine {
     /// @param text why it ended
     private record Ended(long rfqId, long quoteId, int instrumentId, boolean dealer, long bid, long offer,
                          long size, String text) { }
+
+    /// ADR 048: an RFQ the journal shows open at a restart: its requester and the dealers it invited,
+    /// by participant id.
+    private static final class OpenAtRestart {
+        final long rfqId;
+        final int instrumentId;
+        final int requester;
+        final List<Integer> dealers = new ArrayList<>();
+
+        OpenAtRestart(final long rfqIdArg, final int instrumentIdArg, final int requesterArg) {
+            this.rfqId = rfqIdArg;
+            this.instrumentId = instrumentIdArg;
+            this.requester = requesterArg;
+        }
+    }
 
     private final RfqRegistry registry;
     /// T-0301: RFQs that ended during a dealer's "withdraw all", released after the scan.
@@ -107,6 +127,17 @@ public class RfqEngine {
     /// ended and its quotes withdrawn, reported to its QuoteStatusRequests on later logons for as long
     /// as the venue remembers the RFQ ([#setRememberedRfqs]). Written at a disconnect only.
     private final Map<Integer, ArrayDeque<Ended>> endedByParticipant = new HashMap<>();
+    /// ADR 048: cleared by [#stop]: the loop ends between commands, never in the middle of one.
+    private volatile boolean running = true;
+    /// ADR 048: the RFQ command log, and the number of the last command taken.
+    private RfqCommandLog commandLog = RfqCommandLog.NONE;
+    private long lastSeqNo;
+    /// ADR 048: each requester session's and dealer's participant id, as its commands give it,
+    /// stamped on the events to it.
+    private final Map<Integer, Integer> participantByTarget = new HashMap<>();
+    /// ADR 048: the RFQs the RFQ event journal shows open at start-up ([#recover]), ended by the
+    /// restart command.
+    private final Map<Long, OpenAtRestart> openAtRestart = new HashMap<>();
     /// T-0363: the highest RFQ id opened, and how many of the latest RFQs the session layer remembers.
     private long latestRfqId;
     private long rememberedRfqs = Long.MAX_VALUE;
@@ -221,6 +252,8 @@ public class RfqEngine {
         // T-0305: nothing but an ExecutionReport is published to a dealer that is away (#298).
         eventPublisherArg.setAwayDealer(target -> trackDealerSessions && reportedDealers.contains(target)
                 && !onlineDealers.contains(target));
+        // ADR 048: every event names its target's participant, so it reaches it after a restart.
+        eventPublisherArg.setParticipantOf(target -> participantByTarget.getOrDefault(target, 0));
         // T-0304: an instrument that names no dealer list (DealerRouter.EVERY_DEALER) is quoted by
         // every dealer logged on.
         this.dealerRouter = new DealerRouter(instrumentId -> {
@@ -256,14 +289,151 @@ public class RfqEngine {
     /// Drains the inbound transport and dispatches each command.
     public void run() {
         final PollIdle.Idler idler = PollIdle.newIdler();
-        while (!Thread.currentThread().isInterrupted()) {
+        while (running && !Thread.currentThread().isInterrupted()) {
             int drained = commandConsumer.drain(this::onCommand, DRAIN_LIMIT);
             idler.idle(drained);
         }
     }
 
-    /// Dispatches a single command to the appropriate processor.
+    /// ADR 048: numbers the command, logs it with the venue time, then applies it.
+    ///
+    /// @param command the command
     void onCommand(final RfqCommand command) {
+        long seqNo = ++lastSeqNo;
+        commandLog.append(seqNo, clock.millis(), command);
+        eventPublisher.beginCommand(seqNo);
+        int participant = command.participantId();
+        if (participant != 0) {
+            if (command.dealerId() != 0) {
+                participantByTarget.put(command.dealerId(), participant);
+            }
+            if (command.sessionId() != 0) {
+                participantByTarget.put(command.sessionId(), participant);
+            }
+        }
+        apply(command);
+    }
+
+    /// ADR 048: stops the loop of [#run] after the command being applied, so that no command is half
+    /// logged or half journaled.
+    public void stop() {
+        running = false;
+    }
+
+    /// ADR 048: sets the RFQ command log; the numbering continues from its last command.
+    ///
+    /// @param logArg the log
+    public void setCommandLog(final RfqCommandLog logArg) {
+        this.commandLog = logArg;
+        this.lastSeqNo = logArg.lastSeqNo();
+    }
+
+    /// ADR 048: the number of the last command taken; for tests.
+    ///
+    /// @return the number
+    long lastSeqNo() {
+        return lastSeqNo;
+    }
+
+    /// ADR 048: reads the RFQ event journal of the last runs, before any command is taken: which RFQs
+    /// were open (accepted, not yet ended or traded, whether or not the session layer had sent their
+    /// events), whom each invited, and what disconnects and restarts ended (T-0363), for as long as
+    /// the venue remembers the RFQ.
+    ///
+    /// @param reader a reader from the journal's start
+    /// @return the position of the journal's last event
+    public long recover(final RfqEventReader reader) {
+        RfqEvent event;
+        while ((event = reader.poll()) != null) {
+            long rfqId = event.rfqId();
+            switch (event.eventType()) {
+                case RfqEvent.REQUEST_ACCEPTED -> {
+                    latestRfqId = Math.max(latestRfqId, rfqId);
+                    openAtRestart.put(rfqId, new OpenAtRestart(rfqId, event.instrumentId(), event.participantId()));
+                }
+                case RfqEvent.REQUEST_REJECTED -> latestRfqId = Math.max(latestRfqId, rfqId);
+                case RfqEvent.INVITATION -> {
+                    OpenAtRestart open = openAtRestart.get(rfqId);
+                    if (open != null && event.participantId() != 0) {
+                        open.dealers.add(event.participantId());
+                    }
+                }
+                case RfqEvent.RFQ_ENDED, RfqEvent.TRADE_EXECUTED -> openAtRestart.remove(rfqId);
+                case RfqEvent.ENDED_RECORD -> {
+                    ArrayDeque<Ended> ended = endedOf(event.participantId());
+                    if (ended != null) {
+                        ended.addLast(new Ended(rfqId, event.quoteId(), event.instrumentId(), event.side() == 1,
+                            event.price(), event.offerPrice(), event.quantity(), event.text()));
+                    }
+                }
+                default -> {
+                    // nothing to recover
+                }
+            }
+        }
+        // Remembered ones only (ADR 044), as at a disconnect.
+        endedByParticipant.values().forEach(d -> d.removeIf(e -> e.rfqId() <= latestRfqId - rememberedRfqs));
+        endedByParticipant.values().removeIf(ArrayDeque::isEmpty);
+        if (!openAtRestart.isEmpty()) {
+            log.info("RFQ restart: {} RFQ(s) were open", openAtRestart.size());
+        }
+        return reader.position();
+    }
+
+    /// ADR 048 (`market.rfq.restart.open-rfqs` END): logs and applies the restart command, before
+    /// any other command: each RFQ [#recover] found open ends, "Venue restarted".
+    public void restart() {
+        onCommand(new RestartCommand());
+    }
+
+    /// The restart command ([com.soliscode.market.api.RfqCommandType#VENUE_RESTARTED]).
+    private record RestartCommand() implements RfqCommand {
+        @Override public int commandType() { return 12; }
+        @Override public int sessionId() { return 0; }
+        @Override public int side() { return 0; }
+        @Override public int timerType() { return 0; }
+        @Override public int quoteType() { return 0xFF; }
+        @Override public long rfqId() { return 0L; }
+        @Override public long quoteId() { return 0L; }
+        @Override public int instrumentId() { return 0; }
+        @Override public long bidPrice() { return 0L; }
+        @Override public long askPrice() { return 0L; }
+        @Override public long bidQuantity() { return 0L; }
+        @Override public long askQuantity() { return 0L; }
+        @Override public long quantity() { return 0L; }
+    }
+
+    /// ADR 048 (`market.rfq.restart.open-rfqs` END): the venue restarted; each RFQ that was open ends,
+    /// "Venue restarted", told to its requester and to every dealer it invited, and kept for their
+    /// QuoteStatusRequests (T-0363).
+    private void onVenueRestarted() {
+        for (OpenAtRestart open : openAtRestart.values()) {
+            remember(open.requester, new Ended(open.rfqId, 0L, open.instrumentId, false, 0L, 0L, 0L,
+                VENUE_RESTARTED));
+            eventPublisher.publishRestartEnded(open.requester, open.rfqId, open.instrumentId, false,
+                VENUE_RESTARTED);
+            for (int dealer : open.dealers) {
+                remember(dealer, new Ended(open.rfqId, 0L, open.instrumentId, true, 0L, 0L, 0L, VENUE_RESTARTED));
+                eventPublisher.publishRestartEnded(dealer, open.rfqId, open.instrumentId, true, VENUE_RESTARTED);
+            }
+        }
+        openAtRestart.clear();
+    }
+
+    /// T-0363, ADR 048: keeps what ended for the participant's QuoteStatusRequests, and journals it so
+    /// that a restart does not forget it.
+    private void remember(final int participantId, final Ended e) {
+        ArrayDeque<Ended> ended = endedOf(participantId);
+        if (ended == null) {
+            return;
+        }
+        ended.addLast(e);
+        eventPublisher.publishEndedRecord(participantId, e.rfqId(), e.quoteId(), e.instrumentId(), e.dealer(),
+            e.bid(), e.offer(), e.size(), e.text());
+    }
+
+    /// Dispatches a single command to the appropriate processor.
+    private void apply(final RfqCommand command) {
         int type = command.commandType();
         switch (type) {
             case 1 -> onQuoteRequest(command);
@@ -277,6 +447,7 @@ public class RfqEngine {
             case 9 -> onInstrumentClosed(command);
             case 10 -> onStatusRequest(command);
             case 11 -> closedInstruments.remove(command.instrumentId());
+            case 12 -> onVenueRestarted();
             default -> log.warn("Unknown RFQ command type: {}", type);
         }
     }
@@ -455,26 +626,27 @@ public class RfqEngine {
             reportedDealers.add(dealer);
             onlineDealerIdsStale |= onlineDealers.remove(dealer);
         }
-        @Nullable ArrayDeque<Ended> ended = endedOf(command.participantId());
+        int participant = command.participantId();
         forEachLive(processor -> {
             if (processor.isRequester(requester)) {
-                if (ended != null) {
-                    ended.addLast(new Ended(processor.rfqId(), 0L, processor.instrumentId(), false, 0L, 0L, 0L,
-                        REQUESTER_DISCONNECTED));
-                }
+                remember(participant, new Ended(processor.rfqId(), 0L, processor.instrumentId(), false, 0L, 0L, 0L,
+                    REQUESTER_DISCONNECTED));
                 processor.endByVenue(REQUESTER_DISCONNECTED, eventPublisher);
             } else if (withdraw && dealer != 0) {
                 QuoteEntry live = processor.isInvited(dealer) ? processor.quoteCollector().liveQuoteOf(dealer) : null;
-                if (live != null && ended != null) {
-                    ended.addLast(new Ended(processor.rfqId(), live.quoteId(), processor.instrumentId(), true,
+                if (live != null) {
+                    remember(participant, new Ended(processor.rfqId(), live.quoteId(), processor.instrumentId(), true,
                         live.bidPrice(), live.askPrice(), live.quantity(), DEALER_DISCONNECTED));
                 }
                 processor.onDealerDown(dealer, eventPublisher);
             }
         });
+        ArrayDeque<Ended> ended = endedByParticipant.get(participant);
         if (ended != null && ended.isEmpty()) {
-            endedByParticipant.remove(command.participantId());
+            endedByParticipant.remove(participant);
         }
+        // ADR 048: the session is gone; its id is the next logon's (a dealer keeps its dealer id).
+        participantByTarget.remove(requester);
         if (withdraw && dealer != 0) {
             eventPublisher.publishWithdrawalsDone(dealer);
         }

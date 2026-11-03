@@ -1016,6 +1016,12 @@
       "defaultValue": "EVERYONE"
     },
     {
+      "name": "market.rfq.restart.open-rfqs",
+      "type": "java.lang.String",
+      "description": "ADR 048 (T-0306): what a restart does with an RFQ that was open. END (default): each ends, Text \"Venue restarted\", told to its requester and every dealer it invited through their sessions held offline. REBUILD: restored from the RFQ command log; not built until RQ-10 (#310), refused at start-up. No effect without persistence (Topology A).",
+      "defaultValue": "END"
+    },
+    {
       "name": "market.rfq.negotiation-timeout-seconds",
       "defaultValue": 0
     },

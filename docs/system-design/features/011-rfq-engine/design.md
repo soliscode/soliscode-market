@@ -241,11 +241,51 @@ participant that is away goes to the participant's session held offline, as orde
 Whether an instrument's quotes are presented `LIVE` or `SEALED` is resolved when its RFQ opens,
 from the instrument, its group and then the venue, as other group-able settings are (Feature 033).
 
+## The command log, the event journal and a restart (T-0306, ADR 048)
+
+As built (RQ-6, Feature 011 Rule RS):
+
+```mermaid
+flowchart LR
+    T[Translator - library thread] -->|context record first| C[(rfq/context)]
+    T -->|RfqCommand| Q[inbound queue]
+    TM[timer thread] -->|TIMER_EXPIRY| Q
+    Q --> E[RFQ engine]
+    E -->|number, venue time, then apply| L[(rfq/commands)]
+    E -->|every event, with its participant id| J[(rfq/events)]
+    J -->|from its reported position| P[RFQ response poller]
+    P -->|ExecID from the position| S[FIX sessions, live or held offline]
+```
+
+- **Numbering.** `RfqEngine.onCommand` gives each command the next number (continuing from the
+  log's last), appends it with `VenueClock.millis()` to the `RfqCommandLog`, tells the publisher the
+  number (for trade ids), records the sender's participant id against its session or dealer id, and
+  applies it. Topology A's log is `RfqCommandLog.NONE`.
+- **The journal.** `RfqEventPublisher` appends every event to the `RfqEventJournal` (no queue to
+  overflow) after stamping its target's participant id. The poller reads it through an
+  `RfqEventReader`; its reported position advances past each event it has handled, never past the
+  oldest ExecutionReport still waiting for a session.
+- **Start-up with persistence.** Before logons: (1) the session layer's RFQ context log is replayed
+  into `RfqIds` (counters continue; nothing keyed by session id); (2) the engine reads its journal
+  from the start (`RfqEngine.recover`): the RFQs accepted and not ended or traded, with the
+  participant ids of their requester and invited dealers, and the journal-only `ENDED_RECORD`s of
+  what disconnects and restarts ended; (3) under `restart.open-rfqs` END the engine applies the
+  logged `VENUE_RESTARTED` command: each open RFQ ends, "Venue restarted", to its requester and every
+  invited dealer by participant id; (4) the poller sends everything after its reported position to
+  each participant's session held offline (`ArtioRfqResponsePoller.catchUp`); (5) the session
+  layer's recovery opens logons.
+- **What it does not do yet** (RQ-10, #310): rebuild open RFQs from the command log (`REBUILD`,
+  refused at start-up). That needs the decisions to read the logged time, timers re-armed but not
+  fired on replay, and the configuration an RFQ opened under logged with it.
+
 ## High Availability (Topology B/C)
 
 The RFQ engine uses the same warm-standby pattern as the matching layer to achieve zero-downtime redeployment.
 
 ### RFQ Sequencer
+
+*As built (T-0306, ADR 048): there is no separate RFQ sequencer; the engine numbers and logs its
+commands itself (above). What follows is the HA design RQ-10 (#310) builds on.*
 
 A dedicated **RFQ Sequencer** instance (a separate deployment of `market-sequencer`) sits between the session layer and the RFQ engine. It is completely separate from the matching-layer sequencer -- different process, different Chronicle Queue log, different shard namespace. Both primary and standby `RfqEngine` processes tail the same RFQ sequencer log via `SequencerLogTransport`.
 

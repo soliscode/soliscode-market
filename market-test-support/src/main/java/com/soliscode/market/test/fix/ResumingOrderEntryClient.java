@@ -20,6 +20,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.LockSupport;
+import java.util.function.Predicate;
 
 import org.agrona.concurrent.UnsafeBuffer;
 import org.jspecify.annotations.Nullable;
@@ -82,6 +83,15 @@ public final class ResumingOrderEntryClient implements AutoCloseable {
         }
     }
 
+    /// T-0306: one application message received (any type), as the venue sent it.
+    ///
+    /// @param msgType its `MsgType`
+    /// @param seqNum its `MsgSeqNum`
+    /// @param possDup whether it carried `PossDupFlag=Y` (sent again on a resend request)
+    /// @param view the message
+    public record Message(String msgType, int seqNum, boolean possDup, FixView view) {
+    }
+
     private static final Logger LOG = LoggerFactory.getLogger(ResumingOrderEntryClient.class);
     private static final byte SOH = 0x01;
     private static final int MSG_SEQ_NUM = 34;
@@ -106,6 +116,7 @@ public final class ResumingOrderEntryClient implements AutoCloseable {
     private final AtomicInteger sequenceErrors = new AtomicInteger();
     private final AtomicInteger logons = new AtomicInteger();
     private final List<Report> reports = new CopyOnWriteArrayList<>();
+    private final List<Message> messages = new CopyOnWriteArrayList<>();
     private final Map<Integer, Sent> sent = new ConcurrentHashMap<>();
     private final Object writeLock = new Object();
     private volatile @Nullable Socket socket;
@@ -511,6 +522,10 @@ public final class ResumingOrderEntryClient implements AutoCloseable {
         } else if (seq == expected) {
             expectedInbound.set(seq + 1);
         }
+        if (!"A".equals(type) && !"0".equals(type) && !"1".equals(type) && !"2".equals(type)
+                && !"5".equals(type)) {
+            messages.add(new Message(type, seq, possDup, view));
+        }
         switch (type) {
             case "A" -> {
                 lastLogonSeqNum = seq;
@@ -540,6 +555,33 @@ public final class ResumingOrderEntryClient implements AutoCloseable {
             default -> {
                 // heartbeats, logouts, rejects
             }
+        }
+    }
+
+    /// T-0306: every application message received, of any type, in order (resent ones again).
+    ///
+    /// @return the messages
+    public List<Message> messages() {
+        return List.copyOf(messages);
+    }
+
+    /// T-0306: waits for an application message.
+    ///
+    /// @param match which message
+    /// @param timeout how long to wait
+    /// @return the first message that matches, or `null` if none came in time
+    public @Nullable Message awaitMessage(final Predicate<Message> match, final Duration timeout) {
+        long deadline = System.nanoTime() + timeout.toNanos();
+        while (true) {
+            for (Message m : messages) {
+                if (match.test(m)) {
+                    return m;
+                }
+            }
+            if (System.nanoTime() > deadline) {
+                return null;
+            }
+            LockSupport.parkNanos(10_000_000L);
         }
     }
 

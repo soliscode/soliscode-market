@@ -30,8 +30,18 @@ replaces this section with the release's own.
   - **SubscriptionRequestType (263):** 0 or 1 is answered as a snapshot; 2 and any other value are refused, 297=5.
   - **A Quote Not Found answer (297=9) from the engine echoes the QuoteID named** (was `R0`), with Text "No RFQ or quote of this session's found" (was "No live quote").
 
+- **RFQ is sequenced and journaled, and survives a restart (T-0306, ADR 048).** Before, RFQ kept everything in memory: a restart lost every open RFQ without telling anyone, RFQ ids started again at 1, and ExecIDs (`R<n>-E1`, `R<n>-E2`, `R<n>-X<k>`) repeated across restarts.
+  - **ExecIDs come from the RFQ event journal:** an RFQ ExecutionReport's ExecID (17) is now a decimal number, `(1 << 62) | (0x3FFF << 48) | position`, as order fills' are derived from the event journal (was `R<n>-E1`, `-E2`, `-X<k>`). OrderID stays `R<n>-1` and `R<n>-2`.
+  - **Both fills of a trade carry one trade id, in SecondaryExecID (527)**, a decimal number (was absent). FIX 4.4's ExecutionReport has no TradeReportID; RQ-7's TradeCaptureReport will carry the same id as its TradeReportID.
+  - **The venue's QuoteRespID on a dealer notice** is `R<n>-N<p>`, `p` the notice's journal position (was a counter that restarted).
+  - **With persistence (Topology B/C), ids and ExecIDs never repeat across restarts:** the RFQ id, quote id and ExecIDs continue, a resend after a restart gives the original ExecIDs, and clients' own ids (QuoteReqID, QuoteID, QuoteRespID) are still echoed on reports about earlier RFQs.
+  - **An RFQ open at a restart ends, Text "Venue restarted":** the requester is sent QuoteStatusReport 297=6 under its own QuoteReqID, and every dealer it invited QuoteStatusReport 297=6 about the RFQ, by resend at logon (PossDup Y). Everything else the venue had decided but not sent is delivered the same way. A QuoteStatusRequest after the restart reports it.
+  - Matching's shards are 0 to 14 (was 0 to 15): shard 15's fill ids are RFQ's trade ids.
+  - Three Chronicle queues and a position file are kept next to the event log: `<event-log-path>-rfq/commands`, `events`, `context` and `session-position`.
+
 ### Settings
 
+- **Added** `market.rfq.restart.open-rfqs` (enum `END`, `REBUILD`; default `END`): what a restart does with an RFQ that was open. `REBUILD` is refused at start-up until RQ-10 (#310). No effect without persistence.
 - **Added** `market.rfq.quote-type.request-default` (enum `TRADEABLE`, `INDICATIVE`; default `TRADEABLE`): what a QuoteRequest without QuoteType (537) asks for. Start-up fails for any other value.
 
 ## 0.1.27 — 2026-11-02

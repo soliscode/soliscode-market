@@ -25,7 +25,11 @@ public enum RfqCommandType {
     /// T-0303: a QuoteStatusRequest (FIX 35=a).
     STATUS_REQUEST(10),
     /// T-0303: an instrument entered continuous trading; RFQs may open on it again.
-    INSTRUMENT_OPEN(11);
+    INSTRUMENT_OPEN(11),
+    /// ADR 048 (T-0306): the venue restarted; with `market.rfq.restart.open-rfqs` END every RFQ the
+    /// RFQ event journal shows open ends, "Venue restarted". Logged and applied at start-up, before
+    /// any other command.
+    VENUE_RESTARTED(12);
 
     private final int wireValue;
 

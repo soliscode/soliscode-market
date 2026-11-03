@@ -113,6 +113,19 @@ public final class ParticipantIdAllocator {
         return allocated;
     }
 
+    /// ADR 048 (T-0306): the CompID a participant id was allocated to.
+    ///
+    /// @param participantId the id
+    /// @return the CompID, or `null` if no CompID has it
+    public synchronized @Nullable String compIdOf(final int participantId) {
+        for (Map.Entry<String, Integer> e : compIdToParticipantId.entrySet()) {
+            if (e.getValue() == participantId) {
+                return e.getKey();
+            }
+        }
+        return null;
+    }
+
     private void appendMapping(final String senderCompID, final int id) {
         FileChannel ch = channel;
         if (ch == null) {

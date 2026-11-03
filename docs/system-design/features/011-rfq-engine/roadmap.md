@@ -304,7 +304,8 @@ Taken by the user on 2026-10-29:
    (requester, dealer or both). The dedicated RFQ port is retired from Feature 011's design.
 3. **Fixed income first after the core**: Phase 4, then FX (Phase 5), then the specialized markets
    (Phase 6).
-4. **What a restart does with an open RFQ** is left to the RQ-6 ADR.
+4. **What a restart does with an open RFQ** is a setting (user, 2026-11-03; ADR 048):
+   `market.rfq.restart.open-rfqs`, `END` (default, built by #306) or `REBUILD` (refused until #310).
 5. **Quote presentation is configurable** (2026-10-29): `LIVE`, each quote shown as it arrives,
    or `SEALED`, all shown when quoting closes; per instrument, group or venue, default `LIVE`.
 

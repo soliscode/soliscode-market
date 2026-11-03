@@ -83,6 +83,7 @@ final class ArtioRfqInboundTranslator {
             MutableRfqCommand cmd = new MutableRfqCommand();
             cmd.commandType(6)
                     .sessionId(dealerId)
+                    .participantId(translator.rfqIds().participantId(translator.participant(sessionId))) // ADR 048
                     .rfqId(rfq.rfqId())
                     .instrumentId(rfq.instrumentId());
             return cmd;

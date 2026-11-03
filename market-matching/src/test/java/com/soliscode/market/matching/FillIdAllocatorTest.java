@@ -76,6 +76,15 @@ class FillIdAllocatorTest {
         assertThat(FillIdAllocator.shardOf(fillId)).isEqualTo(FillIdAllocator.MAX_SHARD);
     }
 
+    /// ADR 048 (T-0306): shard 15 is RFQ's trade ids'; no matching shard may take it.
+    @Test
+    void shard15_isRfqs_andRefusedToMatching() {
+        assertThat(FillIdAllocator.MAX_SHARD).isEqualTo(14);
+        org.assertj.core.api.Assertions.assertThatIllegalArgumentException()
+                .isThrownBy(() -> allocator.shard(FillIdAllocator.RFQ_SHARD));
+        assertThat(FillIdAllocator.shardOf((15L << 59) | (3L << 20) | 1)).isEqualTo(FillIdAllocator.RFQ_SHARD);
+    }
+
     @Test
     void shardZero_numbersFillsAsASingleShardVenueAlwaysHas() {
         allocator.shard(0);

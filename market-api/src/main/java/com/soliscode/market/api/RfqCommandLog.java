@@ -1,0 +1,33 @@
+package com.soliscode.market.api;
+
+/// ADR 048 (T-0306): the RFQ command log. The RFQ engine numbers each command it takes, gap-free
+/// from 1, and appends it here with the venue time before applying it, so the log is the record of
+/// every input RFQ acted on. Topology B/C keep it in a Chronicle queue; Topology A keeps none
+/// ([#NONE]).
+public interface RfqCommandLog {
+
+    /// No log: commands are numbered in memory only (Topology A).
+    RfqCommandLog NONE = new RfqCommandLog() {
+        @Override
+        public void append(final long seqNo, final long timestampMs, final RfqCommand command) {
+            // nothing kept
+        }
+
+        @Override
+        public long lastSeqNo() {
+            return 0L;
+        }
+    };
+
+    /// Appends a command.
+    ///
+    /// @param seqNo its number
+    /// @param timestampMs the venue time it was taken at (epoch ms)
+    /// @param command the command
+    void append(long seqNo, long timestampMs, RfqCommand command);
+
+    /// The number of the last command logged, at start-up.
+    ///
+    /// @return the number, or 0 if the log is empty
+    long lastSeqNo();
+}

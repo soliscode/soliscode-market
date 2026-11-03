@@ -37,6 +37,12 @@ public interface RfqEvent {
     /// shown, or the venue executes itself): ExecutionReport (35=8) 150=8, OrdType D, the reason in
     /// [#text] (api-contracts "RFQ over FIX 4.4", Refusals).
     int RESPONSE_REJECTED = 12;
+    /// ADR 048 (T-0306): no FIX message, never sent: a record, in the RFQ event journal only, of an RFQ
+    /// or a quote a participant's disconnect or the venue's restart ended (T-0363), so that the
+    /// engine still reports it to a QuoteStatusRequest after a restart. [#participantId] is the
+    /// participant's, [#side] 1 when it was the RFQ's dealer, [#quoteId] the quote withdrawn or 0,
+    /// [#price], [#offerPrice] and [#quantity] the quote's, [#text] the reason.
+    int ENDED_RECORD = 13;
 
     /// Returns the event type: one of the constants of this interface.
     ///
@@ -132,6 +138,24 @@ public interface RfqEvent {
     ///
     /// @return the reference, or 0
     default long requestRef() {
+        return 0L;
+    }
+
+    /// ADR 048 (T-0306): the target's participant id, the same for its CompID in every run
+    /// ([RfqCommand#participantId]), so that a journaled event reaches its participant after the
+    /// session it was made for is gone; 0 when not known.
+    ///
+    /// @return the target's participant id, or 0
+    default int participantId() {
+        return 0;
+    }
+
+    /// ADR 048 (T-0306): the trade's id on a fill ([#TRADE_EXECUTED]), the same on both legs, from
+    /// the number of the RFQ command that executed (SecondaryExecID, 527, on the ExecutionReports); 0 on
+    /// any other event.
+    ///
+    /// @return the trade id, or 0
+    default long tradeId() {
         return 0L;
     }
 }

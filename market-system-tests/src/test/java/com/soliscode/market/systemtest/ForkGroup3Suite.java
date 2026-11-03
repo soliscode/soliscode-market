@@ -72,6 +72,7 @@ import org.junit.platform.suite.api.Suite;
         OutboundEventJournalSystemTest.class,
         PercentOfParNotionalSystemTest.class,
         PersistenceRestartSystemTest.class,
+        RfqRestartSystemTest.class,
         SbeFeedSystemTest.class,
         RecoveryRestoresBooksSystemTest.class,
         PreTradeCheckSystemTest.class,

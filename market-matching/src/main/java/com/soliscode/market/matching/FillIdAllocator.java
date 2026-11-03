@@ -31,8 +31,11 @@ public final class FillIdAllocator {
     static final int FILL_BITS = 20;
     /// Bits for the shard id, below the sign bit.
     static final int SHARD_BITS = 4;
-    /// The highest shard id.
-    public static final int MAX_SHARD = (1 << SHARD_BITS) - 1;
+    /// The highest shard id of matching's: 14. ADR 048 (T-0306): the shard bits' last value, 15, is
+    /// RFQ's, whose trade ids take the same form, so no matching fill id can equal one.
+    public static final int MAX_SHARD = (1 << SHARD_BITS) - 2;
+    /// ADR 048: the shard number of RFQ's trade ids.
+    public static final int RFQ_SHARD = (1 << SHARD_BITS) - 1;
     private static final int SHARD_SHIFT = 63 - SHARD_BITS;
     private static final long SEQ_MASK = (1L << (SHARD_SHIFT - FILL_BITS)) - 1;
 
@@ -89,6 +92,6 @@ public final class FillIdAllocator {
     /// @param fillId a fill id from [#next]
     /// @return the shard id
     public static int shardOf(final long fillId) {
-        return (int) ((fillId >>> SHARD_SHIFT) & MAX_SHARD);
+        return (int) ((fillId >>> SHARD_SHIFT) & RFQ_SHARD);
     }
 }

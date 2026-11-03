@@ -163,8 +163,9 @@ All classes are new (new module). The complete class inventory is specified in `
 | `RfqTimerCommandPublisher` | Primary role only. Submits pre-allocated synthetic `RfqCommand` frames to the RFQ sequencer's inbound MPSC queue. Timer command objects are pre-allocated at startup (pool size bounded by `max-concurrent-rfqs`). |
 | `RfqTimerStateTracker` | Standby role only. On timer fire, records `(rfqId, timerType)` in a `LongHashMap<int>`. On lease acquisition, `RfqEngine` flushes all records as synthetic commands before resuming log tailing. Cleared after flush. |
 | `RfqLeaseHolder` | Topology A: wraps `InMemoryLeaseManager` (always held). Topology B/C: wraps `EtcdLeaseManager` with lease key `market/rfq/lease/shard-{N}`. Heartbeats on `rfq-lease-heartbeat` thread (T15). |
-| `RfqCommandConsumer` | Drains from `Transport<RfqCommand, RfqEvent>`. Topology A: `MpscArrayQueue`. Topology B/C: `SequencerLogTransport` tailing the RFQ sequencer's Chronicle Queue log. |
-| `RfqEventPublisher` | Routes `RfqEvent` to per-session SPSC queues by `targetSessionId`. Checks `leaseHolder.isHeld()` before each write in Topology B/C; routes to null sink in standby mode. |
+| `RfqCommandConsumer` | Drains the in-process inbound transport (`InProcessTransport`, MPSC) in every topology. `RfqEngine.onCommand` then numbers each command, appends it to the `RfqCommandLog` (T-0306, ADR 048: `ChronicleRfqCommandLog` under `<event-log-path>-rfq/commands` with persistence, `RfqCommandLog.NONE` without) with `VenueClock.millis()`, and applies it. |
+| `RfqEventPublisher` | Appends every `RfqEvent` to the `RfqEventJournal` (T-0306: `ChronicleRfqEventJournal`, `-rfq/events`, with persistence; `InMemoryRfqEventJournal` without), stamping its target's participant id (`setParticipantOf`, from the engine's map of sessions and dealers to the participant ids their commands carry). `beginCommand(seqNo)` and `nextTradeId()` number trades `(15 << 59) \| (seqNo << 20) \| n`, the same id on both legs. Checks the lease before each write. |
+| `RfqStores` (`market-app`) | T-0306: opens RFQ's stores: with `market.persistence.enabled`, the command log, event journal, the session layer's `RfqContextLog` and the poller's reported position (`SessionJournalPosition`) under `<event-log-path>-rfq/`; otherwise an in-memory journal. At start-up `RfqConfiguration` runs `RfqEngine.recover` over the journal, `RfqEngine.restart()` under `restart.open-rfqs` END, replays the context log into `RfqIds`, and `ArtioRfqResponsePoller.catchUp()`; `sessionContextRecoveryHook` waits for the poller before opening logons. |
 
 **Strategy implementations** (all in `com.soliscode.market.rfq.strategy`):
 
@@ -272,10 +273,10 @@ Requester FIX Client                        RFQ Session Layer
                          │  MpscArrayQueue<RfqCommand>           │
                          │  rfq-consumer thread polls            │
                          └──────────────────────────────────────┘
-                         ┌──── Topology B/C ────────────────────┐
-                         │  MpscArrayQueue<ByteBuffer> (encoded)│
-                         │  RFQ Sequencer: assign seqNo, append │
-                         │  SequencerLogTransport (rfq-consumer)│
+                         ┌──── Topology B/C (T-0306) ───────────┐
+                         │  MpscArrayQueue<RfqCommand> as above │
+                         │  RfqEngine numbers each command and  │
+                         │  appends it to rfq/commands first    │
                          └──────────────────────────────────────┘
                                      │
 RfqEngine.onCommand(QUOTE_REQUEST)
@@ -335,7 +336,7 @@ rfq-timer thread (T13):
   PriorityQueue fires: deadlineMs <= now
   [Primary role]
     RfqTimerCommandPublisher.publish(WINDOW_EXPIRED, rfqId)
-      → MpscArrayQueue or Sequencer append (Topology B/C)
+      → the inbound MpscArrayQueue (numbered and logged by the engine, T-0306)
   [Standby role]
     RfqTimerStateTracker.record(rfqId, WINDOW_EXPIRED)
 

@@ -9,6 +9,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.IntFunction;
+import java.util.function.ToIntFunction;
 
 import org.jspecify.annotations.Nullable;
 
@@ -56,8 +58,43 @@ public final class RfqIds {
     /// @param side the requester's side (0 buy, 1 sell, 2 two-way) (T-0303)
     /// @param requesterCompId the requester's CompID, to reach it while it is away (T-0303); empty when
     ///     not known
+    /// @param requesterParticipantId the requester's participant id (ADR 048), the same in every run; 0
+    ///     when not known
     public record Rfq(long rfqId, int requesterSessionId, String quoteReqId, int instrumentId, int side,
-                      String requesterCompId) { }
+                      String requesterCompId, int requesterParticipantId) {
+
+        /// Whether a target is this RFQ's requester: its session in this run, or its participant in
+        /// any (ADR 048: an RFQ restored after a restart has no requester session).
+        ///
+        /// @param targetSessionId the target's session id, or 0
+        /// @param participantId the target's participant id, or 0
+        /// @return `true` for the requester
+        public boolean isRequester(final int targetSessionId, final int participantId) {
+            return requesterSessionId != 0 && requesterSessionId == targetSessionId
+                    || participantId != 0 && requesterParticipantId == participantId;
+        }
+    }
+
+    /// ADR 048: where the records the session layer must echo to clients are kept, written before
+    /// the command each belongs to is sent (the RFQ context log); the library thread is the only
+    /// writer.
+    public interface ContextLog {
+        /// An RFQ opened.
+        ///
+        /// @param rfq the RFQ
+        void rfq(Rfq rfq);
+
+        /// A dealer's quote.
+        ///
+        /// @param quote the quote
+        void quote(Quote quote);
+
+        /// A requester's acceptance.
+        ///
+        /// @param ref its reference
+        /// @param quoteRespId its QuoteRespID
+        void response(long ref, String quoteRespId);
+    }
 
     /// A dealer's quote: whose it is and the dealer's own QuoteID.
     ///
@@ -97,10 +134,16 @@ public final class RfqIds {
     /// echoes; the request thread writes, the response poller reads.
     private final Map<Long, StatusRequest> statusRequests = new ConcurrentHashMap<>();
     /// T-0363: each participant's id for the RFQ engine, by CompID (library thread).
-    private final Map<String, Integer> participantIds = new HashMap<>();
+    private final Map<String, Integer> participantIds = new ConcurrentHashMap<>();
     private final AtomicLong nextStatusRequest = new AtomicLong();
     private long nextRfqId;
     private long nextQuoteId;
+    /// ADR 048: the context log (none without persistence), and the venue's participant ids.
+    private @Nullable ContextLog contextLog;
+    private @Nullable ToIntFunction<String> participantAllocator;
+    private IntFunction<@Nullable String> participantCompIds = id -> null;
+    /// Without the venue's allocator: each CompID's id, by id.
+    private final Map<Integer, String> compIdsByParticipant = new ConcurrentHashMap<>();
 
     /// Creates a store remembering at most `capacityArg` RFQs.
     ///
@@ -151,11 +194,13 @@ public final class RfqIds {
         }
         long rfqId = ++nextRfqId;
         own.put(quoteReqId, rfqId);
-        rfqs.put(rfqId, new Rfq(rfqId, sessionId, quoteReqId, instrumentId, side, requesterCompId));
-        rfqOrder.addLast(rfqId);
-        while (rfqOrder.size() > capacity) {
-            forget(rfqOrder.pollFirst());
+        Rfq rfq = new Rfq(rfqId, sessionId, quoteReqId, instrumentId, side, requesterCompId,
+                requesterCompId.isEmpty() ? 0 : participantId(requesterCompId));
+        ContextLog log = contextLog;
+        if (log != null) {
+            log.rfq(rfq);
         }
+        remember(rfq);
         return rfqId;
     }
 
@@ -203,9 +248,12 @@ public final class RfqIds {
             return -1L;
         }
         long quoteId = ++nextQuoteId;
-        dealerQuotes.computeIfAbsent(dealer, k -> new HashMap<>()).put(dealerQuoteId, quoteId);
-        quotes.put(quoteId, new Quote(quoteId, dealer, dealerQuoteId, rfqId));
-        quotesByRfq.computeIfAbsent(rfqId, k -> new ArrayList<>()).add(quoteId);
+        Quote quote = new Quote(quoteId, dealer, dealerQuoteId, rfqId);
+        ContextLog log = contextLog;
+        if (log != null) {
+            log.quote(quote);
+        }
+        remember(quote);
         return quoteId;
     }
 
@@ -265,7 +313,15 @@ public final class RfqIds {
     /// @param compId the participant's CompID
     /// @return its id
     public int participantId(final String compId) {
-        return participantIds.computeIfAbsent(compId, k -> participantIds.size() + 1);
+        ToIntFunction<String> allocator = participantAllocator;
+        if (allocator != null) {
+            return participantIds.computeIfAbsent(compId, allocator::applyAsInt);
+        }
+        return participantIds.computeIfAbsent(compId, k -> {
+            int id = participantIds.size() + 1;
+            compIdsByParticipant.put(id, k);
+            return id;
+        });
     }
 
     /// T-0303: the quote named by the venue's QuoteID (`Q` and digits).
@@ -322,9 +378,95 @@ public final class RfqIds {
     /// @return the reference the engine echoes on the answer
     public long registerResponse(final String quoteRespId) {
         long ref = nextResponse.incrementAndGet();
+        ContextLog log = contextLog;
+        if (log != null) {
+            log.response(ref, quoteRespId);
+        }
         responses.put(ref, quoteRespId);
         responses.remove(ref - RESPONSES_KEPT);
         return ref;
+    }
+
+    /// ADR 048: sets the RFQ context log the records are written to.
+    ///
+    /// @param log the log
+    public void setContextLog(final ContextLog log) {
+        this.contextLog = log;
+    }
+
+    /// ADR 048: uses the venue's participant ids (`ParticipantIdAllocator`, ADR 023), the same for a
+    /// CompID in every run, instead of numbering CompIDs in memory.
+    ///
+    /// @param allocator a CompID's participant id, allocated at first sight
+    /// @param compIds a participant id's CompID, or `null`
+    public void setParticipantIds(final ToIntFunction<String> allocator, final IntFunction<@Nullable String> compIds) {
+        this.participantAllocator = allocator;
+        this.participantCompIds = compIds;
+    }
+
+    /// ADR 048: the CompID of a participant id.
+    ///
+    /// @param participantId the participant id
+    /// @return its CompID, or `null` if not known
+    public @Nullable String compIdOf(final int participantId) {
+        if (participantId == 0) {
+            return null;
+        }
+        String compId = compIdsByParticipant.get(participantId);
+        return compId != null ? compId : participantCompIds.apply(participantId);
+    }
+
+    /// ADR 048: an RFQ read back from the context log at start-up. It has no requester session (session
+    /// ids are numbered again in each run); its requester is known by participant id.
+    ///
+    /// @param rfq the RFQ as logged
+    public void restoreRfq(final Rfq rfq) {
+        nextRfqId = Math.max(nextRfqId, rfq.rfqId());
+        remember(new Rfq(rfq.rfqId(), 0, rfq.quoteReqId(), rfq.instrumentId(), rfq.side(), rfq.requesterCompId(),
+                rfq.requesterParticipantId()));
+    }
+
+    /// ADR 048: a quote read back from the context log at start-up; the dealer's QuoteID stays its own.
+    ///
+    /// @param quote the quote as logged
+    public void restoreQuote(final Quote quote) {
+        nextQuoteId = Math.max(nextQuoteId, quote.quoteId());
+        if (rfqs.containsKey(quote.rfqId())) {
+            remember(quote);
+        }
+    }
+
+    /// ADR 048: an acceptance read back from the context log at start-up.
+    ///
+    /// @param ref its reference
+    /// @param quoteRespId its QuoteRespID
+    public void restoreResponse(final long ref, final String quoteRespId) {
+        if (ref > nextResponse.get()) {
+            nextResponse.set(ref);
+        }
+        responses.put(ref, quoteRespId);
+        responses.remove(ref - RESPONSES_KEPT);
+    }
+
+    /// The highest RFQ id given out; for tests.
+    ///
+    /// @return the id
+    long lastRfqId() {
+        return nextRfqId;
+    }
+
+    private void remember(final Rfq rfq) {
+        rfqs.put(rfq.rfqId(), rfq);
+        rfqOrder.addLast(rfq.rfqId());
+        while (rfqOrder.size() > capacity) {
+            forget(rfqOrder.pollFirst());
+        }
+    }
+
+    private void remember(final Quote quote) {
+        dealerQuotes.computeIfAbsent(quote.dealer(), k -> new HashMap<>()).put(quote.dealerQuoteId(), quote.quoteId());
+        quotes.put(quote.quoteId(), quote);
+        quotesByRfq.computeIfAbsent(quote.rfqId(), k -> new ArrayList<>()).add(quote.quoteId());
     }
 
     /// T-0303: the QuoteRespID of an acceptance.

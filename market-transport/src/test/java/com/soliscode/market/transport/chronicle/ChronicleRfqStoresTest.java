@@ -1,0 +1,77 @@
+package com.soliscode.market.transport.chronicle;
+
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import com.soliscode.market.api.RfqEvent;
+import com.soliscode.market.api.RfqEventReader;
+import com.soliscode.market.transport.codec.sbe.RfqCommandCodec;
+import com.soliscode.market.transport.codec.sbe.RfqEventCodec;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/// ADR 048 (T-0306): the RFQ event journal and command log in Chronicle keep every entry, and an
+/// event's position, across a reopen (a restart), so the ExecIDs derived from positions are the same
+/// in every run.
+@Tag("unit")
+class ChronicleRfqStoresTest {
+
+    @TempDir
+    Path dir;
+
+    private static RfqEventCodec.Journaled event(final long rfqId) {
+        return new RfqEventCodec.Journaled(RfqEvent.TRADE_EXECUTED, 3, 0, rfqId, 9L, 1, 0, 100L, 10L, 0L, 0L, 0L,
+                0L, -1, 0L, 11, 77L, "");
+    }
+
+    @Test
+    void positions_andEvents_surviveAReopen_andAReaderResumesAfterAPosition() {
+        List<Long> positions = new ArrayList<>();
+        try (ChronicleRfqEventJournal journal = new ChronicleRfqEventJournal(dir.resolve("events"))) {
+            positions.add(journal.append(event(1)));
+            positions.add(journal.append(event(2)));
+        }
+        try (ChronicleRfqEventJournal journal = new ChronicleRfqEventJournal(dir.resolve("events"))) {
+            positions.add(journal.append(event(3)));
+            try (RfqEventReader all = journal.readerAfter(0L)) {
+                List<Long> read = new ArrayList<>();
+                RfqEvent e;
+                while ((e = all.poll()) != null) {
+                    read.add(all.position());
+                    assertThat(e.participantId()).isEqualTo(11);
+                    assertThat(e.tradeId()).isEqualTo(77L);
+                }
+                assertThat(read).containsExactlyElementsOf(positions);
+            }
+            try (RfqEventReader after = journal.readerAfter(positions.get(0))) {
+                assertThat(after.poll()).extracting(RfqEvent::rfqId).isEqualTo(2L);
+                assertThat(after.position()).isEqualTo(positions.get(1));
+            }
+        }
+        assertThat(positions).isSorted().doesNotHaveDuplicates();
+        assertThat(positions.get(2)).isLessThan(1L << 48);
+    }
+
+    @Test
+    void theCommandLog_continuesItsNumbering_acrossAReopen() {
+        RfqCommandCodec.Logged command = new RfqCommandCodec.Logged(1, 3, 0, 0, 0xFF, 1L, 0L, 1, 0L, 0L, 0L, 0L,
+                10L, 0L, 0, 0L, 11, 0L, 0L);
+        try (ChronicleRfqCommandLog log = new ChronicleRfqCommandLog(dir.resolve("commands"))) {
+            assertThat(log.lastSeqNo()).isZero();
+            log.append(1L, 1_000L, command);
+            log.append(2L, 1_001L, command);
+        }
+        try (ChronicleRfqCommandLog log = new ChronicleRfqCommandLog(dir.resolve("commands"))) {
+            assertThat(log.lastSeqNo()).isEqualTo(2L);
+            List<RfqCommandCodec.Logged> read = new ArrayList<>();
+            log.read(read::add);
+            assertThat(read).extracting(RfqCommandCodec.Logged::seqNo).containsExactly(1L, 2L);
+            assertThat(read).extracting(RfqCommandCodec.Logged::timestampMs).containsExactly(1_000L, 1_001L);
+        }
+    }
+}

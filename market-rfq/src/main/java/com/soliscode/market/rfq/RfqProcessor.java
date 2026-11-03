@@ -891,12 +891,14 @@ public class RfqProcessor {
         long execQty = resolveExecQuantity(quote);
         this.state = RfqSessionState.EXECUTED;
 
+        // ADR 048: one trade id on both legs, numbered under the command that executed.
+        long tradeId = publisher.nextTradeId();
         publisher.publishTradeExecuted(requesterSessionId, rfqId, quote.quoteId(), instrumentId,
-            side, execPrice, execQty, responseRef);
+            side, execPrice, execQty, responseRef, tradeId);
         // T-0301: each fill goes to its owner's session whatever the anonymization strategy;
         // anonymization only decides which identities the other side is shown.
         publisher.publishTradeExecuted(quote.dealerSessionId(), rfqId, quote.quoteId(), instrumentId,
-            oppositeSide(side), execPrice, execQty);
+            oppositeSide(side), execPrice, execQty, 0L, tradeId);
 
         reporter.reportTrade(instrumentId, execPrice, execQty);
 

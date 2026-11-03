@@ -33,6 +33,7 @@ import com.soliscode.market.api.QuoteSelectionStrategy;
 import com.soliscode.market.api.QuoteWindowStrategy;
 import com.soliscode.market.api.RfqCommand;
 import com.soliscode.market.api.RfqEvent;
+import com.soliscode.market.api.RfqEventReader;
 import com.soliscode.market.api.TradingState;
 import com.soliscode.market.api.Transport;
 import com.soliscode.market.api.VenueClock;
@@ -64,6 +65,7 @@ import com.soliscode.market.session.DealerListLoader;
 import com.soliscode.market.session.FirmConfigLoader;
 import com.soliscode.market.session.MutableRfqCommand;
 import com.soliscode.market.session.OfflineSessions;
+import com.soliscode.market.session.RfqContextLog;
 import com.soliscode.market.session.RfqIds;
 import com.soliscode.market.session.RfqLogonGate;
 import com.soliscode.market.session.SessionRegistry;
@@ -169,25 +171,31 @@ public class RfqConfiguration {
         return new RfqCommandConsumer(new MpscArrayQueue<>(4096));
     }
 
-    /// Creates the RFQ outbound event queue.
+    /// ADR 048 (T-0306): RFQ's command log, event journal and context log: next to the event log with
+    /// persistence (Topology B/C), an in-memory journal without (Topology A).
     ///
-    /// @return RFQ outbound queue
-    @Bean
-    public MpscArrayQueue<RfqEvent> rfqOutboundQueue() {
-        return new MpscArrayQueue<>(4096);
+    /// @param persistence the persistence settings
+    /// @param capacity the in-memory journal's size (`market.transport.event-journal-capacity`)
+    /// @return the stores
+    @Bean(destroyMethod = "close")
+    RfqStores rfqStores(final PersistenceProperties persistence,
+            final @Value("${market.transport.event-journal-capacity:65536}") int capacity) {
+        String eventLogPath = persistence.eventLogPath();
+        return persistence.enabled() && eventLogPath != null && !eventLogPath.isBlank()
+                ? RfqStores.durable(eventLogPath) : RfqStores.inMemory(capacity);
     }
 
-    /// Creates the RFQ event publisher.
+    /// Creates the RFQ event publisher, writing to the RFQ event journal (ADR 048).
     ///
-    /// @param rfqOutboundQueue outbound event queue
+    /// @param rfqStores the RFQ stores
     /// @param rfqLeaseManager RFQ lease manager
     /// @return RFQ event publisher
     @Bean
     public RfqEventPublisher rfqEventPublisher(
-            final MpscArrayQueue<RfqEvent> rfqOutboundQueue,
+            final RfqStores rfqStores,
             final @Qualifier("rfqLeaseManager")
             LeaseManager rfqLeaseManager) {
-        return new RfqEventPublisher(rfqOutboundQueue, rfqLeaseManager);
+        return new RfqEventPublisher(rfqStores.journal(), rfqLeaseManager);
     }
 
     /// Creates the RFQ timer command publisher.
@@ -304,6 +312,8 @@ public class RfqConfiguration {
     /// @param maxTimerSeconds the cap on a request's ExpireTime and on every RFQ timer (T-0303)
     /// @param priceWeight T-0304: the WEIGHTED strategy's weight on price, when given
     /// @param sizeWeight T-0304: the WEIGHTED strategy's weight on size, when given
+    /// @param rfqStores ADR 048: the RFQ command log and event journal
+    /// @param restartOpenRfqs ADR 048: what a restart does with an open RFQ (`market.rfq.restart.open-rfqs`)
     /// @return RFQ engine
     @Bean
     public RfqEngine rfqEngine(
@@ -323,7 +333,9 @@ public class RfqConfiguration {
             final @Value("${market.rfq.allow-dealer-quote-update:true}") boolean allowDealerQuoteUpdate,
             final @Value("${market.rfq.quote-window.max-timer-seconds:120}") long maxTimerSeconds,
             final @Value("${market.rfq.quote-selection.weighted.price-weight:#{null}}") @Nullable Double priceWeight,
-            final @Value("${market.rfq.quote-selection.weighted.size-weight:#{null}}") @Nullable Double sizeWeight) {
+            final @Value("${market.rfq.quote-selection.weighted.size-weight:#{null}}") @Nullable Double sizeWeight,
+            final RfqStores rfqStores,
+            final @Value("${market.rfq.restart.open-rfqs:END}") String restartOpenRfqs) {
 
         int maxRfqs = rfq.maxConcurrentRfqs();
         // T-0304 (Feature 011 Rule NEG-0): a setting, off by default (was on whenever EXPLICIT).
@@ -391,6 +403,17 @@ public class RfqConfiguration {
                     : null;
             return (p != null ? p : venuePresentation) == QuotePresentation.SEALED;
         });
+        // ADR 048: every command numbered and logged; with persistence, the last runs' journal read
+        // back and, under END, each RFQ open at the restart ended, before the engine takes a command.
+        engine.setCommandLog(rfqStores.commandLog());
+        if (rfqStores.isDurable()) {
+            try (RfqEventReader reader = rfqStores.journal().readerAfter(0L)) {
+                rfqStores.recoveredTail(engine.recover(reader));
+            }
+            if ("END".equalsIgnoreCase(restartOpenRfqs.trim())) {
+                engine.restart();
+            }
+        }
         return engine;
     }
 
@@ -420,12 +443,38 @@ public class RfqConfiguration {
     ///
     /// @param rfqEngine RFQ engine
     /// @return RFQ engine daemon thread
-    @Bean(destroyMethod = "interrupt")
+    @Bean(destroyMethod = "stopAndJoin")
     public Thread rfqEngineThread(final RfqEngine rfqEngine) {
-        Thread t = new Thread(rfqEngine::run, "rfq-engine");
+        EngineThread t = new EngineThread(rfqEngine);
         t.setDaemon(true);
         t.start();
         return t;
+    }
+
+    /// ADR 048: the RFQ engine's thread, stopped and waited for before its command log and event
+    /// journal close, so that no command is half applied when they do.
+    static final class EngineThread extends Thread {
+        private final RfqEngine engine;
+
+        EngineThread(final RfqEngine engineArg) {
+            super(engineArg::run, "rfq-engine");
+            this.engine = engineArg;
+        }
+
+        /// Stops the engine's loop between commands and waits for it to end; interrupts it only if it
+        /// has not ended within 5 s.
+        void stopAndJoin() {
+            engine.stop();
+            try {
+                join(5_000L);
+                if (isAlive()) {
+                    interrupt();
+                    join(1_000L);
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
     }
 
     /// T-0303 (Feature 011 Rule DC-3): the dealers whose quotes are being withdrawn after their
@@ -472,7 +521,14 @@ public class RfqConfiguration {
     /// [ArtioRfqResponsePoller] against
     /// [ArtioMarketAcceptor#idToSessionMap].
     ///
-    /// @param rfqOutboundQueue outbound event queue
+    /// ADR 048: reads the RFQ event journal from the position it last reported. With persistence, the
+    /// RFQ context log is replayed first, and every event the last run journaled but did not report is
+    /// sent (to the participants' sessions held offline) before this returns: the session layer's
+    /// recovery, which opens logons, waits for it.
+    ///
+    /// @param rfqStores the RFQ stores
+    /// @param rfqEngine the RFQ engine, whose start-up (recovery, restart) comes first
+    /// @param engineBinder the order-entry engine's binder, which holds the known sessions offline
     /// @param acceptor Artio market acceptor (source of the live `Session` map)
     /// @param sessionRegistry participant registry
     /// @param rfqIds the RFQ ids shared with the translator (T-0301)
@@ -485,7 +541,10 @@ public class RfqConfiguration {
     /// @return RFQ response poller
     @Bean(initMethod = "start", destroyMethod = "stop")
     public ArtioRfqResponsePoller rfqResponsePoller(
-            final MpscArrayQueue<RfqEvent> rfqOutboundQueue,
+            final RfqStores rfqStores,
+            final RfqEngine rfqEngine,
+            final @Qualifier("artioOeEngineBinder")
+            ObjectProvider<SessionArtioLibraryConfiguration.EngineBinder> engineBinder,
             final ArtioMarketAcceptor acceptor,
             final SessionRegistry sessionRegistry,
             final RfqIds rfqIds,
@@ -495,8 +554,14 @@ public class RfqConfiguration {
             final RfqLogonGate rfqLogonGate,
             final ObjectProvider<OfflineSessions> offlineSessions,
             final ConcurrentHashMap<String, Integer> dealerIdMap) {
+        RfqContextLog contextLog = rfqStores.contextLog();
+        if (contextLog != null) {
+            contextLog.replayInto(rfqIds);
+            rfqIds.setContextLog(contextLog);
+        }
         ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(
-                rfqOutboundQueue, acceptor.idToSessionMap(), sessionRegistry);
+                rfqStores.journal().readerAfter(rfqStores.pollerStart()), acceptor.idToSessionMap(), sessionRegistry);
+        poller.setReportedSink(rfqStores::reported);
         // T-0301: each client's own RFQ ids on the messages it is sent.
         poller.setRfqIds(rfqIds);
         // T-0303: the poller opens a dealer's logon gate when its quotes are withdrawn.
@@ -518,6 +583,10 @@ public class RfqConfiguration {
         poller.setInstruments(instrumentService);
         poller.setVenueClock(venueClock);
         poller.setTradingDates(tradingSessions.getIfAvailable());
+        if (rfqStores.isDurable()) {
+            engineBinder.getIfAvailable(); // the known sessions are held offline once it has bound
+            poller.catchUp();
+        }
         return poller;
     }
 

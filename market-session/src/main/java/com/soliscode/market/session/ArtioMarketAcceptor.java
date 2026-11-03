@@ -747,7 +747,7 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
             boolean awayNowBack = session.state() != SessionState.DISCONNECTED
                     && registeredAway.remove(compositeKey);
             if (awayNowBack && takenOverDealer != null && intId != null) {
-                sendRfqSessionCommand(8 /* SESSION_UP */, intId, takenOverDealer, 0, 0);
+                sendRfqSessionCommand(8 /* SESSION_UP */, intId, takenOverDealer, 0, targetCompId);
             }
             return;
         }
@@ -800,7 +800,7 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
             // T-0303: a dealer logged on is invited to the RFQs opened from now on; not a session a
             // spare acquires offline in a takeover (T-0269), whose participant is away.
             if (!away) {
-                sendRfqSessionCommand(8 /* SESSION_UP */, intSessionId, dealerId, 0, 0);
+                sendRfqSessionCommand(8 /* SESSION_UP */, intSessionId, dealerId, 0, targetCompId);
             }
         }
 
@@ -937,8 +937,7 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
             }
             // T-0363: under the participant, which keeps its CompID across logons, the engine keeps
             // what the disconnect ended for the participant's QuoteStatusRequests.
-            int participant = artioFixTranslator.rfqIds().participantId(ck.remoteCompId());
-            if (!sendRfqSessionCommand(7 /* SESSION_DOWN */, intSessionId, rfqDealer, withdraw ? 1 : 0, participant)
+            if (!sendRfqSessionCommand(7, intSessionId, rfqDealer, withdraw ? 1 : 0, ck.remoteCompId())
                     && withdraw) {
                 rfqLogonGate.withdrawn(rfqDealer);
             }
@@ -1550,14 +1549,15 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
     ///
     /// @return whether the engine's queue took the command
     private boolean sendRfqSessionCommand(final int type, final int intSessionId, final int dealerId,
-                                          final int side, final int participantId) {
+                                          final int side, final String compId) {
         // The RFQ transport is absent when RFQ is disabled (market.rfq.enabled false).
         final @Nullable Transport<RfqCommand, RfqEvent> transport = rfqTransport;
         if (transport == null) {
             return false;
         }
         MutableRfqCommand cmd = new MutableRfqCommand();
-        cmd.commandType(type).sessionId(intSessionId).dealerId(dealerId).side(side).participantId(participantId);
+        cmd.commandType(type).sessionId(intSessionId).dealerId(dealerId).side(side)
+                .participantId(artioFixTranslator.rfqIds().participantId(compId));
         boolean sent = transport.send(cmd);
         if (!sent) {
             LOG.error("RFQ session command dropped (queue full): type={} sessionId={} dealerId={}",

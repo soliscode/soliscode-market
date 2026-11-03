@@ -578,12 +578,14 @@ Where the venue still differs:
 - Under AUTO_BEST a requester-closed window (W-3) closes at its safety bound, unless every dealer is
   done sooner: the requester may not accept.
 - A refused acceptance's ExecutionReport has OrderID `R<n>-1`, the same as the requester's fill,
-  and ExecID `R<n>-X<k>`, where `k` restarts with the venue (RQ-6).
+  and an ExecID derived from the RFQ event journal, as a fill's is (T-0306, ADR 048).
 - A dealer whose quotes are being withdrawn after its disconnect is refused at logon until that is
   done (Feature 011 Rule DC-3), at most 10 s.
-- A fill's ExecID is `R<n>-E1` (requester) or `R<n>-E2` (dealer) and its OrderID `R<n>-1` or
-  `R<n>-2`; neither survives a restart, and there is no TradeReportID yet (RQ-6).
-- The QuoteRespIDs the venue sends dealers are `R<n>-N<k>`; `k` restarts with the venue (RQ-6).
+- A fill's OrderID is `R<n>-1` (requester) or `R<n>-2` (dealer). Its ExecID is the decimal of
+  `(1 << 62) | (0x3FFF << 48) | p`, `p` the fill's position in the RFQ event journal, and both fills
+  of a trade carry one trade id in SecondaryExecID (527). RFQ ids, quote ids and ExecIDs never repeat across
+  restarts of a venue with persistence (Topology B/C); Topology A starts afresh (T-0306, ADR 048).
+- The QuoteRespIDs the venue sends dealers are `R<n>-N<p>`, `p` the notice's journal position.
 - Dealers are told "Done Away" (5) or nothing, by `done-away-notification`; the feedback levels
   are RQ-14.
 
@@ -622,8 +624,8 @@ Where the venue still differs:
 | QuoteID (117), venue's | the venue | the requester | One per quote revision shown to the requester; `Q` followed by digits. The requester accepts by it. A dealer's revision gets a new one, so a requester never trades at a price it was not shown. |
 | QuoteRespID (693) | the requester on its QuoteResponse; the venue on the QuoteResponses it sends dealers | each its own | The requester's must be unique within its session. |
 | QuoteID (117) on a report about a whole RFQ | the venue | both sides | FIX 4.4 requires a QuoteID on every QuoteStatusReport. One about the RFQ rather than a quote carries the RFQ's own id, `R` and digits, which no quote id a requester is shown (`Q` and digits) can equal; a dealer tells it from a report about its quote by its own QuoteIDs. `R0` where no RFQ is known (an answer about nothing found); the Symbol is then `[N/A]` if the message named none (T-0351). |
-| TradeReportID (571) | the venue | both sides | One per trade: on both ExecutionReports and on the drop-copy TradeCaptureReport [RQ-6]. |
-| ExecID (17) | the venue | each side | Per report, derived from the event journal as for order fills (ADR 045) [RQ-6]. |
+| Trade id: SecondaryExecID (527) on ExecutionReports, TradeReportID (571) on TradeCaptureReport | the venue | both sides | One per trade, the same on both ExecutionReports (T-0306) and on the drop-copy TradeCaptureReport [RQ-7]. A decimal number, from the RFQ command that executed (ADR 048). FIX 4.4's ExecutionReport has no TradeReportID. |
+| ExecID (17) | the venue | each side | Per report, derived from its position in the RFQ event journal, as an order fill's is from the event journal's (ADR 045, ADR 048). The same in every run of a venue with persistence. |
 
 Ids are printable ASCII, at most 64 characters, and compared exactly [RQ-1].
 
@@ -744,15 +746,15 @@ be sent as **NewOrderSingle (35=D)** with OrdType (40) `D` (Previously Quoted), 
 venue's QuoteID, Side, OrderQty, Price (44) equal to the quote's price, ClOrdID (11) [RQ-15].
 Whichever of an acceptance and a withdrawal or expiry reaches the venue first decides [RQ-15].
 
-**6. Fills** (venue → requester and dealer: ExecutionReport 35=8) [RQ-2, RQ-6]
+**6. Fills** (venue → requester and dealer: ExecutionReport 35=8) [RQ-2]
 
 | Tag | Field | Requester's report | Dealer's report |
 |-----|-------|--------------------|-----------------|
 | 37 | OrderID | The venue's id for the requester's side of the trade | The venue's id for the dealer's side |
 | 11 | ClOrdID | The QuoteRespID (or the NewOrderSingle's ClOrdID); under AUTO_BEST, where the requester sends none, its QuoteReqID | The dealer's QuoteID |
 | 693 | QuoteRespID | The requester's QuoteRespID | absent |
-| 17 | ExecID | Per report (ADR 045) | Per report |
-| 571 | TradeReportID | The trade's id | The same |
+| 17 | ExecID | Per report, from its journal position (ADR 048) | Per report |
+| 527 | SecondaryExecID | The trade's id, the same on both reports (T-0306; FIX 4.4's ExecutionReport has no TradeReportID) | The same |
 | 150 / 39 | ExecType / OrdStatus | F (Trade) / 2 (Filled) | F / 2 |
 | 40 | OrdType | `D` (Previously Quoted) | `D` |
 | 55 / 48 / 22 | Instrument | The RFQ's | The RFQ's |
@@ -898,9 +900,18 @@ last-report flag on QuoteStatusReport, so the answer carries none.
   the venue", Text "Instrument closed" or "Instrument halted". So no RFQ or quote outlives its
   trading session: the end of day has nothing of RFQ's to do, and in the Treasury week (T-0291)
   RFQs run from each 18:30 open to the 17:30 close, none in the break.
-- **A venue restart.** What a restart does with an open RFQ is decided by RQ-6 (RFQ through the
-  journal). Until then RFQ state is held in memory, and a restart loses open RFQs without
-  telling anyone.
+- **A venue restart** (T-0306, ADR 048). With persistence (Topology B/C), an RFQ open at the restart
+  ends, Text "Venue restarted" (`market.rfq.restart.open-rfqs` END, the default; REBUILD, which would
+  restore it, is refused at start-up until RQ-10): the requester is sent QuoteStatusReport, QuoteStatus
+  6, its own QuoteReqID, QuoteID the RFQ's id; every dealer it invited is sent QuoteStatusReport about
+  the RFQ (QuoteReqID and QuoteID the RFQ's id, QuoteStatus 6), whether or not it had a quote. These,
+  and every RFQ message the venue had decided but not sent before the restart, go to the
+  participant's session held offline, so it receives them by its resend at logon (PossDupFlag Y),
+  before anything new; this is the one exception, with ExecutionReports, to the rule above. A
+  QuoteStatusRequest after the restart reports them (297=6, "Venue restarted"), and what earlier
+  disconnects ended, while the venue remembers the RFQ. A trade done before the restart stands; its
+  reports keep their ExecIDs and trade id. Ids continue: the next RFQ's id is above every
+  earlier one. Topology A keeps nothing across a restart.
 
 ##### Refusals
 
@@ -939,6 +950,7 @@ The reason is always in Text (58), in the words of Feature 011.
 | `quote-presentation` (venue `market.rfq.quote-presentation`, group `market.instrument-groups.groups[*].rfq-quote-presentation`, instrument `market.instruments[*].rfq.quote-presentation`) | `LIVE`, `SEALED` | `LIVE` | When the requester sees quotes (Presentation) |
 | Dealer list (instrument `market.instruments[*].rfq.dealers`, group `market.instrument-groups.groups[*].rfq-dealers`; both changeable through the admin API) | SenderCompIDs | as `no-dealer-list` says | Which dealers are invited (below) |
 | `market.rfq.no-dealer-list` | `EVERYONE`, `REJECT` | `EVERYONE` | What a request on an instrument that names no dealer list gets: every dealer logged on, or a refusal (658 = 8, "No dealer list for this instrument") (T-0352) |
+| `market.rfq.restart.open-rfqs` | `END`, `REBUILD` | `END` | What a restart does with an RFQ that was open: ends it, "Venue restarted" (above). `REBUILD` is refused at start-up until RQ-10 (#310). No effect in Topology A (T-0306) |
 | `market.rfq.anonymization.strategy` | `FULL_DISCLOSURE`, `ANONYMOUS`, `POST_TRADE` | `ANONYMOUS` | Whether the Parties of the requester and the dealers are sent: always, never, or on the fills only [RQ-13] |
 | `market.rfq.quantity-matching` | `EXACT`, `DEALER_QUANTITY`, `MINIMUM` | `EXACT` | Whether a quote of another size than the request's is taken, and what trades: the requested quantity, the quote's, or the smaller (TE-4). A fill's `OrderQty`, `LastQty` and `CumQty` are the traded quantity |
 | `market.rfq.allow-dealer-quote-update` | boolean | `true` | Whether a dealer may revise its quote |

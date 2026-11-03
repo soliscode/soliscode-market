@@ -36,6 +36,9 @@ import com.soliscode.market.app.config.SessionsProperties;
 /// an RFQ instrument naming no list is warned of instead, since every request on it is refused.
 public final class RfqSettingsValidator {
 
+    /// ADR 048: what a restart does with an RFQ that was open.
+    static final String RESTART_OPEN_RFQS = "market.rfq.restart.open-rfqs";
+
     private static final Logger log = LoggerFactory.getLogger(RfqSettingsValidator.class);
 
     /// The keys that are retired or not built, with the reason given when one is set.
@@ -118,7 +121,21 @@ public final class RfqSettingsValidator {
         boolean autoBest = rfq.executionMode() == RfqProperties.ExecutionMode.AUTO_BEST;
         refuseContradictions(errors, autoBest);
         checkRequestDefault(errors, warnings);
+        checkRestartOpenRfqs(errors);
         warnPerInstrument(autoBest, warnings);
+    }
+
+    /// ADR 048 (T-0306): what a restart does with an open RFQ. `END` is built; `REBUILD` waits for #310.
+    private void checkRestartOpenRfqs(final List<String> errors) {
+        String value = environment != null
+                ? environment.getProperty(RESTART_OPEN_RFQS, "END").trim() : "END";
+        if ("REBUILD".equalsIgnoreCase(value)) {
+            errors.add(RESTART_OPEN_RFQS + "=REBUILD is not built: an RFQ open at a restart is ended (END) until "
+                    + "RQ-10 (#310) rebuilds it from the RFQ command log");
+        } else if (!"END".equalsIgnoreCase(value)) {
+            errors.add(RESTART_OPEN_RFQS + "=" + value + " is not a choice: use END (the default) or REBUILD "
+                    + "(not built until #310)");
+        }
     }
 
     /// T-0342 (Feature 011 Rule QT-1): what a QuoteRequest without QuoteType (537) asks for.

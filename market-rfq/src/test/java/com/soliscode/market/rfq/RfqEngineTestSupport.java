@@ -147,7 +147,7 @@ final class RfqEngineTestSupport {
         private IntPredicate awayDealer = target -> false;
 
         CapturingRfqEventPublisher() {
-            super(new org.jctools.queues.MpscArrayQueue<>(256), new AlwaysHeldLeaseManager());
+            super(new ListRfqEventJournal(), new AlwaysHeldLeaseManager());
         }
 
         List<CapturedEvent> events() { return events; }
@@ -216,7 +216,7 @@ final class RfqEngineTestSupport {
         @Override
         public void publishTradeExecuted(final int targetSessionId, final long rfqId, final long quoteId,
                 final int instrumentId, final int side, final long price, final long quantity,
-                final long responseRef) {
+                final long responseRef, final long tradeId) {
             events.add(new CapturedEvent("TradeExecuted", targetSessionId, rfqId, quoteId,
                     instrumentId, side, price, quantity, 0, null));
         }

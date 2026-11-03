@@ -1,24 +1,26 @@
 package com.soliscode.market.rfq;
 
 import java.util.function.IntPredicate;
+import java.util.function.IntUnaryOperator;
 
-import org.jctools.queues.MpscArrayQueue;
 import org.jspecify.annotations.Nullable;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 import com.soliscode.market.api.LeaseManager;
 import com.soliscode.market.api.RfqEvent;
+import com.soliscode.market.api.RfqEventJournal;
 
-/// Publishes `RfqEvent` messages to a shared outbound queue drained by the session layer's RFQ
-/// response poller, which sends the FIX message each stands for (T-0302, api-contracts "RFQ over
-/// FIX 4.4"). Every FIX code the events carry is a FIX 4.4 value (ADR 047).
+/// Publishes `RfqEvent` messages to the RFQ event journal, read by the session layer's RFQ response
+/// poller, which sends the FIX message each stands for (T-0302, api-contracts "RFQ over FIX 4.4").
+/// Every FIX code the events carry is a FIX 4.4 value (ADR 047).
+///
+/// ADR 048 (T-0306): the journal never drops an event; each names its target's participant
+/// ([RfqEvent#participantId]), and a fill carries its trade's id, numbered from the RFQ command
+/// that made it ([#beginCommand], [#nextTradeId]).
 ///
 /// In Topology B/C, checks `isHeld()` before each write to prevent
 /// stale primary from producing events.
 ///
 /// Thread safety: called from the RFQ consumer thread only (producer side).
-/// The poller thread is the single consumer.
 public class RfqEventPublisher {
 
     /// FIX QuoteStatus (297) values the engine reports.
@@ -43,22 +45,58 @@ public class RfqEventPublisher {
     static final int REJECT_NO_MARKET = 8;
     static final int REJECT_OTHER = 99;
 
-    private static final Logger log = LoggerFactory.getLogger(RfqEventPublisher.class);
+    /// ADR 048: the shard number of RFQ's trade ids in the fill-id form (`FillIdAllocator`), whose
+    /// shards 0 to 14 are matching's.
+    static final long TRADE_ID_SHARD = 15L;
+    private static final int TRADE_ID_SHARD_SHIFT = 59;
+    private static final int TRADE_ID_COUNT_BITS = 20;
+    private static final long TRADE_ID_SEQ_MASK = (1L << (TRADE_ID_SHARD_SHIFT - TRADE_ID_COUNT_BITS)) - 1;
 
-    private final MpscArrayQueue<RfqEvent> outboundQueue;
+    private final RfqEventJournal journal;
     private final LeaseManager leaseManager;
     /// T-0305: whether a target is a dealer the engine knows is away.
     private IntPredicate awayDealer = target -> false;
+    /// ADR 048: a target's participant id (0 when not known), stamped on every event.
+    private IntUnaryOperator participantOf = target -> 0;
+    /// ADR 048: the number of the RFQ command being applied, and the trades it has made.
+    private long commandSeqNo;
+    private long tradesInCommand;
 
-    /// Creates a publisher writing to the given outbound queue.
+    /// Creates a publisher writing to the RFQ event journal.
     ///
-    /// @param outboundQueueArg MPSC queue drained by the response poller
+    /// @param journalArg the RFQ event journal
     /// @param leaseManagerArg lease manager for primary/standby gating
     public RfqEventPublisher(
-            final MpscArrayQueue<RfqEvent> outboundQueueArg,
+            final RfqEventJournal journalArg,
             final LeaseManager leaseManagerArg) {
-        this.outboundQueue = outboundQueueArg;
+        this.journal = journalArg;
         this.leaseManager = leaseManagerArg;
+    }
+
+    /// ADR 048: the RFQ command with this number is being applied; the trades it makes are numbered
+    /// under it.
+    ///
+    /// @param seqNo the command's number in the RFQ command log
+    public void beginCommand(final long seqNo) {
+        this.commandSeqNo = seqNo;
+        this.tradesInCommand = 0;
+    }
+
+    /// ADR 048: the id of the next trade the current command makes, the same on both its legs:
+    /// `(15 << 59) | (seqNo << 20) | n`, the fill-id form with RFQ's shard.
+    ///
+    /// @return the trade id
+    public long nextTradeId() {
+        long n = ++tradesInCommand;
+        return (TRADE_ID_SHARD << TRADE_ID_SHARD_SHIFT) | ((commandSeqNo & TRADE_ID_SEQ_MASK) << TRADE_ID_COUNT_BITS)
+                | n;
+    }
+
+    /// ADR 048: how to find a target's participant id, stamped on each event that names none.
+    ///
+    /// @param participantOfArg a target's participant id, or 0
+    public void setParticipantOf(final IntUnaryOperator participantOfArg) {
+        this.participantOf = participantOfArg;
     }
 
     /// The requester's QuoteRequest is taken: QuoteStatusReport, QuoteStatus 0, with when quoting
@@ -71,7 +109,7 @@ public class RfqEventPublisher {
     public void publishRequestAccepted(final int requester, final long rfqId, final int instrumentId,
             final long expireTimeMs) {
         publish(new Event(RfqEvent.REQUEST_ACCEPTED, requester, QS_ACCEPTED, rfqId, 0, instrumentId, 0, 0, 0,
-                0, 0, 0, expireTimeMs, -1, "", 0L));
+                0, 0, 0, expireTimeMs, -1, "", 0L, 0, 0L));
     }
 
     /// The requester's QuoteRequest is refused: QuoteRequestReject.
@@ -84,7 +122,7 @@ public class RfqEventPublisher {
     public void publishRequestRejected(final int requester, final long rfqId, final int instrumentId,
             final int reason, final String text) {
         publish(new Event(RfqEvent.REQUEST_REJECTED, requester, reason, rfqId, 0, instrumentId, 0, 0, 0,
-                0, 0, 0, 0, -1, text, 0L));
+                0, 0, 0, 0, -1, text, 0L, 0, 0L));
     }
 
     /// The invitation to a dealer: QuoteRequest, with the QuoteType the requester asked for
@@ -100,7 +138,7 @@ public class RfqEventPublisher {
     public void publishInvitation(final int dealer, final long rfqId, final int instrumentId, final int side,
             final long quantity, final long expireTimeMs, final int quoteType) {
         publish(new Event(RfqEvent.INVITATION, dealer, 0, rfqId, 0, instrumentId, side, 0, quantity,
-                0, 0, 0, expireTimeMs, quoteType, "", 0L));
+                0, 0, 0, expireTimeMs, quoteType, "", 0L, 0, 0L));
     }
 
     /// The status of a quote, or of a message about one: QuoteStatusReport with QuoteID.
@@ -113,7 +151,7 @@ public class RfqEventPublisher {
     public void publishQuoteStatusUpdate(final int targetSessionId, final long rfqId,
             final long quoteId, final int quoteStatus, final @Nullable String text) {
         publish(new Event(RfqEvent.QUOTE_STATUS, targetSessionId, quoteStatus, rfqId, quoteId, 0, 0, 0, 0,
-                0, 0, 0, 0, -1, text != null ? text : "", 0L));
+                0, 0, 0, 0, -1, text != null ? text : "", 0L, 0, 0L));
     }
 
     /// A refusal of a message about an RFQ: QuoteStatusReport, QuoteStatus 5, with the reason.
@@ -140,7 +178,7 @@ public class RfqEventPublisher {
             final int instrumentId, final long bid, final long offer, final long size, final int quoteType,
             final long validUntilMs) {
         publish(new Event(RfqEvent.QUOTE_PRESENTED, requester, 0, rfqId, quoteId, instrumentId, 0, bid, size,
-                offer, bid > 0 ? size : 0, offer > 0 ? size : 0, validUntilMs, quoteType, "", 0L));
+                offer, bid > 0 ? size : 0, offer > 0 ? size : 0, validUntilMs, quoteType, "", 0L, 0, 0L));
     }
 
     /// A fill: ExecutionReport.
@@ -154,7 +192,7 @@ public class RfqEventPublisher {
     /// @param quantity the quantity
     public void publishTradeExecuted(final int targetSessionId, final long rfqId, final long quoteId,
             final int instrumentId, final int side, final long price, final long quantity) {
-        publishTradeExecuted(targetSessionId, rfqId, quoteId, instrumentId, side, price, quantity, 0L);
+        publishTradeExecuted(targetSessionId, rfqId, quoteId, instrumentId, side, price, quantity, 0L, 0L);
     }
 
     /// A fill: ExecutionReport. T-0303: `responseRef` names the requester's acceptance it answers.
@@ -168,10 +206,12 @@ public class RfqEventPublisher {
     /// @param quantity the quantity
     /// @param responseRef the session layer's reference of the acceptance, or 0 (the dealer's fill,
     ///     or AUTO_BEST)
+    /// @param tradeId the trade's id ([#nextTradeId]), the same on both legs (ADR 048)
     public void publishTradeExecuted(final int targetSessionId, final long rfqId, final long quoteId,
-            final int instrumentId, final int side, final long price, final long quantity, final long responseRef) {
+            final int instrumentId, final int side, final long price, final long quantity, final long responseRef,
+            final long tradeId) {
         publish(new Event(RfqEvent.TRADE_EXECUTED, targetSessionId, 0, rfqId, quoteId, instrumentId, side, price,
-                quantity, 0, 0, 0, 0, -1, "", responseRef));
+                quantity, 0, 0, 0, 0, -1, "", responseRef, 0, tradeId));
     }
 
     /// The RFQ ended without a trade, told to the requester: QuoteStatusReport without QuoteID.
@@ -183,7 +223,7 @@ public class RfqEventPublisher {
     /// @param text the reason
     public void publishRfqEnded(final int requester, final long rfqId, final int quoteStatus, final String text) {
         publish(new Event(RfqEvent.RFQ_ENDED, requester, quoteStatus, rfqId, 0, 0, 0, 0, 0,
-                0, 0, 0, 0, -1, text, 0L));
+                0, 0, 0, 0, -1, text, 0L, 0, 0L));
     }
 
     /// T-0351: the RFQ ended, told to an invited dealer that has no quote on it: QuoteStatusReport
@@ -199,7 +239,41 @@ public class RfqEventPublisher {
     public void publishDealerRfqEnded(final int dealer, final long rfqId, final int instrumentId,
             final int quoteStatus, final String text) {
         publish(new Event(RfqEvent.RFQ_ENDED, dealer, quoteStatus, rfqId, 0, instrumentId, 0, 0, 0,
-                0, 0, 0, 0, -1, text, 0L));
+                0, 0, 0, 0, -1, text, 0L, 0, 0L));
+    }
+
+    /// ADR 048: an RFQ open at a restart ended, told to a participant by its participant id (its
+    /// session of the last run is gone): to the requester the RFQ's end (QuoteStatusReport, QuoteStatus
+    /// 6), to an invited dealer the RFQ's end as T-0351 tells a dealer without a quote.
+    ///
+    /// @param participantId the participant
+    /// @param rfqId the RFQ
+    /// @param instrumentId the instrument
+    /// @param dealer whether it is an invited dealer rather than the requester
+    /// @param text the reason
+    public void publishRestartEnded(final int participantId, final long rfqId, final int instrumentId,
+            final boolean dealer, final String text) {
+        publish(new Event(RfqEvent.RFQ_ENDED, 0, QS_REMOVED_FROM_MARKET, rfqId, 0, instrumentId, dealer ? 1 : 0, 0, 0,
+                0, 0, 0, 0, -1, text, 0L, participantId, 0L));
+    }
+
+    /// ADR 048: a record, in the journal only, of what a disconnect or the restart ended for a
+    /// participant ([RfqEvent#ENDED_RECORD]); never sent.
+    ///
+    /// @param participantId the participant
+    /// @param rfqId the RFQ
+    /// @param quoteId the quote withdrawn, or 0
+    /// @param instrumentId the instrument
+    /// @param dealer whether the participant was the RFQ's dealer
+    /// @param bid the quote's bid, or 0
+    /// @param offer the quote's offer, or 0
+    /// @param size the quote's size, or 0
+    /// @param text the reason
+    public void publishEndedRecord(final int participantId, final long rfqId, final long quoteId,
+            final int instrumentId, final boolean dealer, final long bid, final long offer, final long size,
+            final String text) {
+        publish(new Event(RfqEvent.ENDED_RECORD, 0, 0, rfqId, quoteId, instrumentId, dealer ? 1 : 0, bid, size,
+                offer, 0, 0, 0, -1, text, 0L, participantId, 0L));
     }
 
     /// A quote's own validity passed: QuoteStatusReport with QuoteID, QuoteStatus 7.
@@ -209,7 +283,7 @@ public class RfqEventPublisher {
     /// @param quoteId the quote
     public void publishQuoteExpired(final int targetSessionId, final long rfqId, final long quoteId) {
         publish(new Event(RfqEvent.QUOTE_EXPIRED, targetSessionId, QS_EXPIRED, rfqId, quoteId, 0, 0, 0, 0,
-                0, 0, 0, 0, -1, "", 0L));
+                0, 0, 0, 0, -1, "", 0L, 0, 0L));
     }
 
     /// The outcome, or a counter, told to a dealer: QuoteResponse.
@@ -225,7 +299,7 @@ public class RfqEventPublisher {
     public void publishDealerNotice(final int dealer, final long rfqId, final long quoteId, final int instrumentId,
             final int quoteRespType, final long bid, final long offer, final String text) {
         publish(new Event(RfqEvent.DEALER_NOTICE, dealer, quoteRespType, rfqId, quoteId, instrumentId, 0, bid, 0,
-                offer, 0, 0, 0, -1, text, 0L));
+                offer, 0, 0, 0, -1, text, 0L, 0, 0L));
     }
 
     /// T-0303: a live quote reported to a QuoteStatusRequest: QuoteStatusReport echoing the
@@ -265,7 +339,7 @@ public class RfqEventPublisher {
             final int instrumentId, final int quoteStatus, final long bid, final long offer, final long size,
             final long expireTimeMs, final String text, final long requestRef) {
         publish(new Event(RfqEvent.STATUS_REPORT, targetSessionId, quoteStatus, rfqId, quoteId, instrumentId, 0,
-                bid, size, offer, bid > 0 ? size : 0, offer > 0 ? size : 0, expireTimeMs, -1, text, requestRef));
+                bid, size, offer, bid > 0 ? size : 0, offer > 0 ? size : 0, expireTimeMs, -1, text, requestRef, 0, 0L));
     }
 
     /// T-0303: the requester's acceptance of a quote is refused: ExecutionReport, ExecType 8.
@@ -280,7 +354,7 @@ public class RfqEventPublisher {
     public void publishResponseRejected(final int requester, final long rfqId, final long quoteId,
             final int instrumentId, final int side, final String text, final long responseRef) {
         publish(new Event(RfqEvent.RESPONSE_REJECTED, requester, 0, rfqId, quoteId, instrumentId, side, 0, 0,
-                0, 0, 0, 0, -1, text, responseRef));
+                0, 0, 0, 0, -1, text, responseRef, 0, 0L));
     }
 
     /// T-0303 (Feature 011 Rule DC-3): the quotes of a dealer that disconnected are withdrawn; the
@@ -288,7 +362,7 @@ public class RfqEventPublisher {
     ///
     /// @param dealer the dealer
     public void publishWithdrawalsDone(final int dealer) {
-        publish(new Event(RfqEvent.WITHDRAWALS_DONE, dealer, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -1, "", 0L));
+        publish(new Event(RfqEvent.WITHDRAWALS_DONE, dealer, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -1, "", 0L, 0, 0L));
     }
 
     /// T-0305 (api-contracts "RFQ over FIX 4.4", 10): which targets are dealers that are away. No RFQ
@@ -299,25 +373,19 @@ public class RfqEventPublisher {
         this.awayDealer = awayDealerArg;
     }
 
-    private void publish(final RfqEvent event) {
+    private void publish(final Event event) {
         if (!leaseManager.isHeld()) {
             return; // standby -- suppress output
         }
         int type = event.eventType();
         if (type != RfqEvent.TRADE_EXECUTED && type != RfqEvent.RESPONSE_REJECTED
-                && type != RfqEvent.WITHDRAWALS_DONE && awayDealer.test(event.targetSessionId())) {
+                && type != RfqEvent.WITHDRAWALS_DONE && type != RfqEvent.ENDED_RECORD
+                && awayDealer.test(event.targetSessionId())) {
             return;
         }
-        if (!outboundQueue.offer(event)) {
-            // T-0303: a lost report of a dealer's withdrawals keeps its logon gate shut until it
-            // times out.
-            if (event.eventType() == RfqEvent.WITHDRAWALS_DONE) {
-                log.error("RFQ withdrawals report dropped (queue full) for dealer {}", event.targetSessionId());
-            } else {
-                log.warn("RFQ event dropped (queue full) for sessionId={} rfqId={}",
-                         event.targetSessionId(), event.rfqId());
-            }
-        }
+        // ADR 048: the journal never drops; the writer waits only when a reader is a whole ring behind.
+        journal.append(event.participantId() != 0 ? event
+                : event.withParticipant(participantOf.applyAsInt(event.targetSessionId())));
     }
 
     /// One event, as published.
@@ -338,6 +406,8 @@ public class RfqEventPublisher {
     /// @param quoteType the QuoteType, or -1
     /// @param text the text
     /// @param requestRef the reference of the request answered, or 0
+    /// @param participantId the target's participant id, or 0 (ADR 048)
+    /// @param tradeId the trade's id on a fill, or 0 (ADR 048)
     record Event(
             int eventType,
             int targetSessionId,
@@ -354,6 +424,13 @@ public class RfqEventPublisher {
             long expireTimeMs,
             int quoteType,
             String text,
-            long requestRef) implements RfqEvent {
+            long requestRef,
+            int participantId,
+            long tradeId) implements RfqEvent {
+
+        Event withParticipant(final int participant) {
+            return new Event(eventType, targetSessionId, status, rfqId, quoteId, instrumentId, side, price, quantity,
+                    offerPrice, bidSize, offerSize, expireTimeMs, quoteType, text, requestRef, participant, tradeId);
+        }
     }
 }

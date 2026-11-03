@@ -51,6 +51,7 @@ import com.soliscode.market.session.ArtioExecutionReportBuilder;
 import com.soliscode.market.session.ArtioFixTranslator;
 import com.soliscode.market.session.ArtioMarketAcceptor;
 import com.soliscode.market.session.ArtioOutboundEventPoller;
+import com.soliscode.market.session.ArtioRfqResponsePoller;
 import com.soliscode.market.session.ArtioSecurityStatusBroadcaster;
 import com.soliscode.market.session.ArtioSecurityStatusRequestHandler;
 import com.soliscode.market.session.AuthFailureThrottler;
@@ -462,10 +463,18 @@ public class SessionConfiguration {
     /// T-0301: the RFQ ids, the clients' own and the venue's, shared by the translator (which
     /// claims them) and the RFQ response poller (which puts each client's own ids on its messages).
     ///
+    /// ADR 048 (T-0306): with persistence, a participant's id is the venue's (ADR 023), the same for a
+    /// CompID in every run, so the RFQ engine's records of it survive a restart.
+    ///
+    /// @param participantIdAllocator the venue's participant ids (absent without persistence)
     /// @return the RFQ id store
     @Bean
-    public RfqIds rfqIds() {
-        return new RfqIds(RfqIds.REMEMBERED_RFQS);
+    public RfqIds rfqIds(final @Autowired(required = false) @Nullable ParticipantIdAllocator participantIdAllocator) {
+        RfqIds ids = new RfqIds(RfqIds.REMEMBERED_RFQS);
+        if (participantIdAllocator != null) {
+            ids.setParticipantIds(participantIdAllocator::allocateOrGet, participantIdAllocator::compIdOf);
+        }
+        return ids;
     }
 
     /// T-0129 slice 4b — Artio FIX translator used by [ArtioMarketAcceptor]
@@ -1198,6 +1207,9 @@ public class SessionConfiguration {
     ///        with it, and overdue ones expired before logons (T-0236)
     /// @param tradingSessions the schedules and the calendar: which instruments are closed now (T-0242)
     /// @param venueClock the venue clock
+    /// @param rfqResponsePoller ADR 048: the RFQ response poller, created first, so that what the last
+    ///        run's RFQ engine journaled and did not send (the restart's notices among it) is sent
+    ///        before logons
     /// @return marker bean indicating recovery is complete
     @Bean
     public SessionContextRecoveryHook sessionContextRecoveryHook(
@@ -1207,7 +1219,9 @@ public class SessionConfiguration {
             final @Autowired(required = false) ArtioMarketAcceptor marketAcceptor,
             final @Autowired(required = false) GtdExpiryMonitor gtdExpiryMonitor,
             final @Autowired(required = false) TradingSessions tradingSessions,
-            final VenueClock venueClock) {
+            final VenueClock venueClock,
+            final ObjectProvider<ArtioRfqResponsePoller> rfqResponsePoller) {
+        rfqResponsePoller.getIfAvailable();
         return new SessionContextRecoveryHook(store, writer, catchUp, marketAcceptor, gtdExpiryMonitor,
                 tradingSessions, venueClock);
     }

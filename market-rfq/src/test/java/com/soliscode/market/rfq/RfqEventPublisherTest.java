@@ -3,7 +3,6 @@ package com.soliscode.market.rfq;
 import java.util.ArrayList;
 import java.util.List;
 
-import org.jctools.queues.MpscArrayQueue;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -21,12 +20,12 @@ class RfqEventPublisherTest {
     private static final int SESSION_ID = 5;
     private static final int INSTRUMENT_ID = 42;
 
-    private MpscArrayQueue<RfqEvent> queue;
+    private ListRfqEventJournal queue;
     private RfqEventPublisher publisher;
 
     @BeforeEach
     void setUp() {
-        queue = new MpscArrayQueue<>(64);
+        queue = new ListRfqEventJournal();
         publisher = new RfqEventPublisher(queue, new RfqEngineTestSupport.AlwaysHeldLeaseManager());
     }
 
@@ -169,18 +168,42 @@ class RfqEventPublisherTest {
     }
 
     @Test
-    void should_logWarning_whenQueueFull() {
-        MpscArrayQueue<RfqEvent> tinyQueue = new MpscArrayQueue<>(4);
-        RfqEventPublisher fullPublisher = new RfqEventPublisher(
-            tinyQueue, new RfqEngineTestSupport.AlwaysHeldLeaseManager());
-
-        // Fill queue to capacity
-        for (int i = 0; i < 4; i++) {
-            fullPublisher.publishInvitation(SESSION_ID, RFQ_ID + i, INSTRUMENT_ID, 0, 100L, 0L, 1);
+    void should_neverDrop_whenManyEventsArePublished() {
+        // ADR 048: the journal has no capacity to run out of (the outbound queue dropped on full).
+        for (int i = 0; i < 10_000; i++) {
+            publisher.publishInvitation(SESSION_ID, RFQ_ID + i, INSTRUMENT_ID, 0, 100L, 0L, 1);
         }
 
-        // Next publish to a full queue should not throw
-        fullPublisher.publishInvitation(SESSION_ID, RFQ_ID + 99, INSTRUMENT_ID, 0, 100L, 0L, 1);
+        assertThat(queue.all()).hasSize(10_000);
+    }
+
+    @Test
+    void bothLegsOfATrade_shareOneTradeId_numberedUnderItsCommand() {
+        publisher.beginCommand(3L);
+        long first = publisher.nextTradeId();
+        publisher.publishTradeExecuted(SESSION_ID, RFQ_ID, 9L, INSTRUMENT_ID, 0, 100L, 10L, 0L, first);
+        publisher.publishTradeExecuted(0x10000001, RFQ_ID, 9L, INSTRUMENT_ID, 1, 100L, 10L, 0L, first);
+        long second = publisher.nextTradeId();
+        publisher.beginCommand(4L);
+        long next = publisher.nextTradeId();
+
+        List<RfqEvent> events = drain();
+        assertThat(events).extracting(RfqEvent::tradeId).containsExactly(first, first);
+        assertThat(first).isEqualTo((15L << 59) | (3L << 20) | 1);
+        assertThat(second).isEqualTo((15L << 59) | (3L << 20) | 2);
+        assertThat(next).isEqualTo((15L << 59) | (4L << 20) | 1);
+        assertThat(first).isPositive();
+    }
+
+    @Test
+    void everyEvent_namesItsTargetsParticipant() {
+        publisher.setParticipantOf(target -> target == SESSION_ID ? 31 : 0);
+
+        publisher.publishRequestAccepted(SESSION_ID, RFQ_ID, INSTRUMENT_ID, 0L);
+        publisher.publishInvitation(0x10000001, RFQ_ID, INSTRUMENT_ID, 0, 100L, 0L, 1);
+        publisher.publishRestartEnded(44, RFQ_ID, INSTRUMENT_ID, true, "Venue restarted");
+
+        assertThat(drain()).extracting(RfqEvent::participantId).containsExactly(31, 0, 44);
     }
 
     static final class NeverHeldLeaseManager implements LeaseManager {

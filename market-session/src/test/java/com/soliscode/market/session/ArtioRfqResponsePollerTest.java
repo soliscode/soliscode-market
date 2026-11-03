@@ -6,7 +6,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
-import org.jctools.queues.MpscArrayQueue;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -78,7 +77,7 @@ class ArtioRfqResponsePollerTest {
 
     @Test
     void poller_drains_allEventTypes_andSendsViaSession() {
-        MpscArrayQueue<RfqEvent> queue = new MpscArrayQueue<>(64);
+        QueueRfqEventReader queue = new QueueRfqEventReader();
         Session fixSession = mockSession();
         Map<Integer, Session> sessionMap = new HashMap<>();
         sessionMap.put(42, fixSession);
@@ -99,7 +98,7 @@ class ArtioRfqResponsePollerTest {
 
     @Test
     void poller_ignoresEvent_whenTargetIdNotInSessionMap() {
-        MpscArrayQueue<RfqEvent> queue = new MpscArrayQueue<>(16);
+        QueueRfqEventReader queue = new QueueRfqEventReader();
         Map<Integer, Session> sessionMap = new HashMap<>();
         SessionRegistry registry = new SessionRegistry();
         ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(queue, sessionMap, registry);
@@ -115,7 +114,7 @@ class ArtioRfqResponsePollerTest {
     /// ExecutionReport is kept and sent once a session of its participant is there.
     @Test
     void aNoticeForATargetThatIsAway_isNotKept_butAnExecutionReportIs() {
-        MpscArrayQueue<RfqEvent> queue = new MpscArrayQueue<>(16);
+        QueueRfqEventReader queue = new QueueRfqEventReader();
         Map<Integer, Session> sessionMap = new HashMap<>();
         RfqIds ids = new RfqIds(4);
         long rfqId = ids.openRfq(42, "MY-QR", 1);
@@ -140,7 +139,7 @@ class ArtioRfqResponsePollerTest {
 
     @Test
     void aRequestersFill_reachesItsNewSession_foundByCompId() {
-        MpscArrayQueue<RfqEvent> queue = new MpscArrayQueue<>(16);
+        QueueRfqEventReader queue = new QueueRfqEventReader();
         RfqIds ids = new RfqIds(4);
         long rfqId = ids.openRfq(42, "MY-QR", 1, 0, "REQ1");
         ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(queue, new HashMap<>(), new SessionRegistry());
@@ -163,7 +162,7 @@ class ArtioRfqResponsePollerTest {
 
     @Test
     void thePendingRetry_asksTheOfflineRoute_onlyOnceItsIntervalHasPassed() {
-        MpscArrayQueue<RfqEvent> queue = new MpscArrayQueue<>(16);
+        QueueRfqEventReader queue = new QueueRfqEventReader();
         RfqIds ids = new RfqIds(4);
         long rfqId = ids.openRfq(42, "MY-QR", 1, 0, "REQ1");
         ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(queue, new HashMap<>(), new SessionRegistry());
@@ -189,7 +188,7 @@ class ArtioRfqResponsePollerTest {
         // T-0301 (#292): the poller used to fall back to a session whose firm id equalled the
         // target, so an event for a target id that was not a logged-on session (the winning
         // dealer's fill under ANONYMOUS went to such an id) could reach another participant.
-        MpscArrayQueue<RfqEvent> queue = new MpscArrayQueue<>(16);
+        QueueRfqEventReader queue = new QueueRfqEventReader();
         Session fixSession = mockSession();
         Map<Integer, Session> sessionMap = new HashMap<>();
         sessionMap.put(5, fixSession);
@@ -210,7 +209,7 @@ class ArtioRfqResponsePollerTest {
         RfqIds ids = new RfqIds(4);
         long rfqId = ids.openRfq(42, "MY-QR", 1);
         long quoteId = ids.newQuote("DLR", 7, "DLR-Q", rfqId);
-        ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(new MpscArrayQueue<>(1), Map.of(),
+        ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(new QueueRfqEventReader(), Map.of(),
                 new SessionRegistry());
         poller.setRfqIds(ids);
 
@@ -227,7 +226,7 @@ class ArtioRfqResponsePollerTest {
 
     @Test
     void sessionMap_returnsLiveReference() {
-        MpscArrayQueue<RfqEvent> queue = new MpscArrayQueue<>(8);
+        QueueRfqEventReader queue = new QueueRfqEventReader();
         Map<Integer, Session> sessionMap = new HashMap<>();
         sessionMap.put(1, mockSession());
         SessionRegistry registry = new SessionRegistry();
@@ -368,7 +367,7 @@ class ArtioRfqResponsePollerTest {
     /// its logon gate; nothing is sent.
     @Test
     void withdrawalsDone_opensTheDealersLogonGate() {
-        MpscArrayQueue<RfqEvent> queue = new MpscArrayQueue<>(4);
+        QueueRfqEventReader queue = new QueueRfqEventReader();
         ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(queue, new HashMap<>(), new SessionRegistry());
         RfqLogonGate gate = new RfqLogonGate();
         gate.withdrawing(0x10000001);
@@ -448,7 +447,7 @@ class ArtioRfqResponsePollerTest {
     }
 
     private ArtioRfqResponsePoller pollerWith(final RfqIds ids) {
-        ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(new MpscArrayQueue<>(1), Map.of(),
+        ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(new QueueRfqEventReader(), Map.of(),
                 new SessionRegistry());
         poller.setRfqIds(ids);
         return poller;
@@ -502,7 +501,8 @@ class ArtioRfqResponsePollerTest {
         String dealer = fix(poller.buildTradeExecuted(event(RfqEvent.TRADE_EXECUTED, 7, 0, rfqId, quoteId)));
 
         assertThat(requester).contains("|35=8|", "|11=HIT-1|", "|693=HIT-1|", "|40=D|", "|150=F|", "|55=1|",
-                "|38=50|", "|32=50|", "|31=100|", "|37=R" + rfqId + "-1|", "|17=R" + rfqId + "-E1|");
+                "|38=50|", "|32=50|", "|31=100|", "|37=R" + rfqId + "-1|",
+                "|17=" + ArtioRfqResponsePoller.RFQ_EXEC_ID_STREAM + "|");
         assertThat(requester).containsPattern("\\|75=\\d{8}\\|").containsPattern("\\|60=\\d{8}-");
         assertThat(dealer).contains("|11=DLR-Q|", "|37=R" + rfqId + "-2|").doesNotContain("|693=");
     }

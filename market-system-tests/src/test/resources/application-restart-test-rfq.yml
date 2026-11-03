@@ -1,0 +1,27 @@
+## T-0306 (ADR 048): RfqRestartSystemTest. The restart-test venue (Topology B, persistence on) with
+## RFQ: AAPL takes RFQs and orders, ARTIORCCLIENT1 requests and ARTIORCCLIENT2 quotes (both BOTH,
+## the default role). Activated after restart-test, so its keys win.
+market:
+  rfq:
+    enabled: true
+    max-concurrent-rfqs: 16
+    max-dealers: 8
+    quote-window:
+      timer-seconds: 4
+    execution-mode: EXPLICIT
+    selection-timeout-seconds: 0
+    max-concurrent-rfqs-per-requester-instrument: 0
+    quote-type:
+      default-value: TRADEABLE
+    done-away-notification: true
+  instruments:
+    - id: 1
+      symbol: AAPL
+      tick: "1"
+      lowest-price: "0.0001"
+      highest-price: "1000"
+      min-qty: 1
+      max-qty: 10000000
+      lot-size: 1
+      shard: 0
+      trading-mode: BOTH

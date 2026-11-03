@@ -143,6 +143,27 @@ class RfqSettingsValidatorTest {
         assertThat(errors).isEmpty();
     }
 
+    /// ADR 048 (T-0306): `restart.open-rfqs` END (the default) starts; REBUILD is refused until #310, and
+    /// any other value is refused.
+    @Test
+    void restartOpenRfqs_endStarts_rebuildAndOthersAreRefused() {
+        run();
+        keys.put("market.rfq.restart.open-rfqs", "END");
+        run();
+        assertThat(errors).isEmpty();
+
+        keys.put("market.rfq.restart.open-rfqs", "REBUILD");
+        run();
+        assertThat(errors).singleElement().asString()
+                .startsWith("market.rfq.restart.open-rfqs=REBUILD is not built").contains("#310");
+
+        errors.clear();
+        keys.put("market.rfq.restart.open-rfqs", "KEEP");
+        run();
+        assertThat(errors).singleElement().asString()
+                .startsWith("market.rfq.restart.open-rfqs=KEEP is not a choice");
+    }
+
     /// T-0342: an indicative default for quotes with a tradeable default for requests refuses every
     /// quote without QuoteType on a request that names none: warned.
     @Test

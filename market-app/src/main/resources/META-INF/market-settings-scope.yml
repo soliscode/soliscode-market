@@ -271,6 +271,8 @@ scopes:
     applies: "Every topology and process role of the main venue process (the instrument groups' RFQ defaults), and the rfq-active and rfq-standby roles when market.rfq.enabled=true."
   - prefix: market.rfq.quote-window.max-timer-seconds
     applies: "Every topology's rfq-active and rfq-standby roles; read only when market.rfq.enabled=true."
+  - prefix: market.rfq.restart
+    applies: "Every topology's rfq-active role; has an effect only with market.persistence.enabled=true (Topology B and C), where RFQ's command log and event journal survive a restart (ADR 048)."
   - prefix: market.rfq.quote-presentation
     applies: "Every topology and process role of the main venue process (the instrument groups' RFQ defaults), and the rfq-active and rfq-standby roles when market.rfq.enabled=true."
   - prefix: market.risk

@@ -1157,7 +1157,7 @@ public final class ArtioFixTranslator implements VenueClockAware {
 
             MutableRfqCommand cmd = new MutableRfqCommand();
             cmd.commandType(1)
-                    .sessionId(sessionId)
+                    .sessionId(sessionId).participantId(rfqIds.participantId(participant(sessionId)))
                     .rfqId(rfqId)
                     .instrumentId(instrumentId)
                     .side(domainSide)
@@ -1253,7 +1253,7 @@ public final class ArtioFixTranslator implements VenueClockAware {
 
             MutableRfqCommand cmd = new MutableRfqCommand();
             cmd.commandType(2)
-                    .sessionId(dealerId)
+                    .sessionId(dealerId).participantId(rfqIds.participantId(participant(sessionId)))
                     .rfqId(rfq.rfqId())
                     .quoteId(quoteId)
                     .bidPrice(bidPx)
@@ -1329,7 +1329,7 @@ public final class ArtioFixTranslator implements VenueClockAware {
 
             MutableRfqCommand cmd = new MutableRfqCommand();
             cmd.commandType(3)
-                    .sessionId(dealerId)
+                    .sessionId(dealerId).participantId(rfqIds.participantId(participant(sessionId)))
                     .rfqId(rfqId)
                     .quoteId(quoteId);
             return cmd;
@@ -1455,7 +1455,7 @@ public final class ArtioFixTranslator implements VenueClockAware {
 
             MutableRfqCommand cmd = new MutableRfqCommand();
             cmd.commandType(4)
-                    .sessionId(sessionId)
+                    .sessionId(sessionId).participantId(rfqIds.participantId(participant(sessionId)))
                     .rfqId(rfq.rfqId())
                     .instrumentId(rfq.instrumentId())
                     .quoteId(quoteId)
