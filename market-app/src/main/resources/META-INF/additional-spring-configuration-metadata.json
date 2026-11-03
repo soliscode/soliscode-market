@@ -1051,6 +1051,12 @@
       "defaultValue": "TRADEABLE"
     },
     {
+      "name": "market.rfq.quote-type.request-default",
+      "type": "com.soliscode.market.app.config.RfqProperties$QuoteType$QuoteTypeDefault",
+      "defaultValue": "TRADEABLE",
+      "description": "T-0342 (Feature 011 Rule QT-1): what a QuoteRequest without QuoteType (537) asks for. TRADEABLE: firm quotes only, and a dealer's indicative quote on it is refused (QuoteStatus 5). INDICATIVE: dealers may send indicative quotes as well, as before T-0342. The invitation carries what was asked for. Start-up fails for any other value."
+    },
+    {
       "name": "market.rfq.quote-type.require-dealer-specification",
       "type": "java.lang.Boolean",
       "defaultValue": false,

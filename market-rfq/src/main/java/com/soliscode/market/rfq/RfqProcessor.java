@@ -25,6 +25,10 @@ import com.soliscode.market.api.RfqSessionState;
 /// the owning RfqEngine consumer thread.
 public class RfqProcessor {
 
+    /// T-0342: the refusal of an indicative quote on a request for tradeable quotes.
+    static final String INDICATIVE_REFUSED =
+        "Indicative quote refused: the request asked for tradeable quotes (QuoteType 1)";
+
     private long rfqId;
     private int requesterSessionId;
     private int instrumentId;
@@ -51,6 +55,9 @@ public class RfqProcessor {
     /// T-0304: the requester's own dealer id, when its session may also quote; never invited to
     /// its own RFQ. 0 when it has none.
     private int requesterDealerId;
+    /// T-0342 (Feature 011 Rule QT-1): what the request asked for: 1 tradeable quotes only, 0
+    /// indicative ones as well.
+    private int requestedQuoteType = 1;
 
     private final QuoteCollector quoteCollector;
     private final QuoteTypeEnforcer quoteTypeEnforcer;
@@ -125,6 +132,7 @@ public class RfqProcessor {
         this.side = command.side();
         this.requestedQuantity = command.quantity();
         this.requesterDealerId = command.dealerId();
+        this.requestedQuoteType = quoteTypeEnforcer.requestedQuoteType(command);
         int[] dealers = dealerRouter.resolveEligibleDealers(instrumentId);
         invitedCount = 0;
         // T-0304: when more dealers are eligible than an RFQ may invite (market.rfq.max-dealers),
@@ -155,7 +163,7 @@ public class RfqProcessor {
         publisher.publishRequestAccepted(requesterSessionId, rfqId, instrumentId, windowCloseTimeEpochMs);
         for (int i = 0; i < invitedCount; i++) {
             publisher.publishInvitation(invitedDealers[i], rfqId, instrumentId, side, requestedQuantity,
-                windowCloseTimeEpochMs);
+                windowCloseTimeEpochMs, requestedQuoteType);
         }
     }
 
@@ -243,6 +251,12 @@ public class RfqProcessor {
         if (quoteType < 0) {
             publisher.publishQuoteStatusUpdate(dealer, rfqId,
                 command.quoteId(), 5 /* Rejected */, "QuoteType required");
+            return false;
+        }
+        // T-0342: a request for tradeable quotes takes no indicative one.
+        if (quoteType == 0 && requestedQuoteType != 0) {
+            publisher.publishQuoteStatusUpdate(dealer, rfqId, command.quoteId(), 5 /* Rejected */,
+                INDICATIVE_REFUSED);
             return false;
         }
 
@@ -733,6 +747,11 @@ public class RfqProcessor {
     /// @return the current state
     public @Nullable RfqSessionState state()          { return state; }
 
+    /// T-0342: what the request asked for: 1 tradeable quotes only, 0 indicative ones as well.
+    ///
+    /// @return 0 or 1
+    public int requestedQuoteType()                    { return requestedQuoteType; }
+
     /// Returns the RFQ identifier for this session.
     ///
     /// @return the RFQ ID
@@ -763,6 +782,7 @@ public class RfqProcessor {
         this.autoBest = false;
         this.quantityPolicy = 0;
         this.requesterDealerId = 0;
+        this.requestedQuoteType = 1;
         this.selectionArmed = false;
         this.quoteCollector.reset();
     }

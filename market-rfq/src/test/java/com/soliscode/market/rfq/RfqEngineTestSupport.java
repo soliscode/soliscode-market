@@ -184,8 +184,10 @@ final class RfqEngineTestSupport {
 
         @Override
         public void publishInvitation(final int dealer, final long rfqId, final int instrumentId, final int side,
-                final long quantity, final long expireTimeMs) {
-            events.add(new CapturedEvent("Invitation", dealer, rfqId, 0, instrumentId, side, 0, quantity, 0, ""));
+                final long quantity, final long expireTimeMs, final int quoteType) {
+            // T-0342: the requested QuoteType in the status slot.
+            events.add(new CapturedEvent("Invitation", dealer, rfqId, 0, instrumentId, side, 0, quantity, quoteType,
+                    ""));
         }
 
         @Override

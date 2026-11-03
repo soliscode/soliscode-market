@@ -181,8 +181,9 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
     private volatile RfqLogonGate rfqLogonGate = new RfqLogonGate();
     /// T-0303: sessions disconnected because the membership removed them.
     private final Set<String> removedSessions = ConcurrentHashMap.newKeySet();
-    /// T-0303: dealer sessions registered while their participant was away (acquired offline); the
-    /// participant's logon on them invites it to RFQs.
+    /// T-0303: sessions registered while their participant was away (acquired offline); the
+    /// participant's logon on a dealer's invites it to RFQs. T-0342: a new session object at that
+    /// logon is not a displacement.
     private final Set<String> registeredAway = ConcurrentHashMap.newKeySet();
     /// T-0304: the dealers that have quoted since their quotes were last withdrawn; only their
     /// logon waits for a withdrawal (Rule DC-3).
@@ -687,8 +688,11 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         // already has a DIFFERENT live session means the old connection is
         // being displaced: mark it so its impending onDisconnect skips
         // cancel-on-disconnect (parity with QFJ ForceLogoutIoFilter).
+        // T-0342: not when the session it replaces was registered while its participant was away (a
+        // takeover, T-0269): no connection of the participant's is being displaced, and its next
+        // disconnect cancels and withdraws as usual (Feature 011 Rule DC-2).
         Session existing = sessionFor(compositeKey);
-        if (existing != null && existing != session) {
+        if (existing != null && existing != session && !registeredAway.contains(compositeKey)) {
             markDisplacement(compositeKey);
             LOG.info("Session displaced by re-logon: {}", compositeKey);
         }
@@ -740,8 +744,9 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
             }
             // T-0303: a dealer's session registered while it was away (Artio reattaches the same
             // object, or hands a new one): at its logon it is invited again, once.
-            if (takenOverDealer != null && intId != null && session.state() != SessionState.DISCONNECTED
-                    && registeredAway.remove(compositeKey)) {
+            boolean awayNowBack = session.state() != SessionState.DISCONNECTED
+                    && registeredAway.remove(compositeKey);
+            if (awayNowBack && takenOverDealer != null && intId != null) {
                 sendRfqSessionCommand(8 /* SESSION_UP */, intId, takenOverDealer, 0);
             }
             return;
@@ -784,14 +789,18 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         // list changed at runtime can invite it; a requester-only session is never invited.
         Integer dealerId = info.rfqRole().mayQuote()
                 ? Integer.valueOf(DealerListLoader.dealerIdFor(dealerCompIdToId, targetCompId)) : null;
+        // T-0342: any session a spare acquires offline in a takeover (T-0269) is registered away,
+        // dealer or not, until its participant logs on.
+        boolean away = session.state() == SessionState.DISCONNECTED;
+        if (away) {
+            registeredAway.add(compositeKey);
+        }
         if (dealerId != null) {
             sessionByIntId.put(dealerId, session);
             // T-0303: a dealer logged on is invited to the RFQs opened from now on; not a session a
             // spare acquires offline in a takeover (T-0269), whose participant is away.
-            if (session.state() != SessionState.DISCONNECTED) {
+            if (!away) {
                 sendRfqSessionCommand(8 /* SESSION_UP */, intSessionId, dealerId, 0);
-            } else {
-                registeredAway.add(compositeKey);
             }
         }
 

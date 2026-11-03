@@ -374,7 +374,7 @@ rfq-consumer thread:
 
 As built (T-0304). `RfqProperties` (`market-app`) binds the `market.rfq.*` keys, with
 `@Value` for the nested ones added later (`quote-window.max-timer-seconds`,
-`quote-type.require-dealer-specification`, `quote-selection.weighted.*`,
+`quote-type.require-dealer-specification`, `quote-type.request-default`, `quote-selection.weighted.*`,
 `allow-dealer-quote-update`, `max-concurrent-rfqs-per-requester-instrument`). `RfqSettingsValidator`
 (`market-app`, run by `MarketConfigValidator`) holds Feature 011's start-up rules and the refused
 keys. The generated catalog `docs/tech-design/reference/settings.md` has every key and default.
@@ -389,6 +389,7 @@ keys. The generated catalog `docs/tech-design/reference/settings.md` has every k
 | `market.rfq.quote-window.min-dealers` | int | 2 | 0 or less means 2; WARN per MIN_DEALER instrument above its eligible dealers, or 1 with several (Rule W-2). `min-dealer-count` is refused |
 | `market.rfq.quote-type.require-dealer-specification` | boolean | `false` | — |
 | `market.rfq.quote-type.default-value` | enum | `TRADEABLE` | FATAL if `INDICATIVE` and `execution-mode=AUTO_BEST` |
+| `market.rfq.quote-type.request-default` | enum | `TRADEABLE` | T-0342: what a QuoteRequest without 537 asks for. FATAL if neither `TRADEABLE` nor `INDICATIVE`; WARN if `TRADEABLE` with `default-value=INDICATIVE` |
 | `market.rfq.quote-selection.strategy` | enum | `BEST_PRICE` | One of `BEST_PRICE`, `BEST_PRICE_AND_SIZE`, `WEIGHTED` |
 | `market.rfq.quote-selection.weighted.price-weight`, `.size-weight` | double | — | Both required when strategy=WEIGHTED; each 0.0–1.0 |
 | `market.rfq.anonymization.strategy` | enum | `ANONYMOUS` | — |

@@ -8,9 +8,11 @@ market:
     selection-timeout-seconds: 2
     max-concurrent-rfqs-per-requester-instrument: 0
     # T-0305 (AC-RFQ-23): a quote without QuoteType is indicative here; every test that wants a
-    # tradeable quote says so (537=1).
+    # tradeable quote says so (537=1). T-0342: and a request without QuoteType asks for indicative
+    # quotes as well, so that they are taken (the venue's default, TRADEABLE, would refuse them).
     quote-type:
       default-value: INDICATIVE
+      request-default: INDICATIVE
     quote-window:
       timer-seconds: 2
       max-timer-seconds: 4

@@ -183,11 +183,17 @@ final class ArtioFixDecoders {
         /// T-0303: ExpireTime (126) as sent; empty when absent.
         final byte[] expireTimeBuf = new byte[FIELD_BUFFER_SIZE];
         int expireTimeLen;
+        /// T-0342: QuoteType (537) as sent; [#quoteTypeSet] false when absent.
+        boolean quoteTypeSet;
+        final byte[] quoteTypeBuf = new byte[FIELD_BUFFER_SIZE];
+        int quoteTypeLen;
 
         void reset() {
             resetInexact();
             quoteReqIdLen = 0;
             expireTimeLen = 0;
+            quoteTypeSet = false;
+            quoteTypeLen = 0;
             symbolLen = 0;
             securityIdLen = 0;
             securityIdSourceLen = 0;
@@ -212,6 +218,20 @@ final class ArtioFixDecoders {
             return new String(expireTimeBuf, 0, expireTimeLen, StandardCharsets.US_ASCII);
         }
 
+        String quoteType() {
+            return new String(quoteTypeBuf, 0, quoteTypeLen, StandardCharsets.US_ASCII);
+        }
+
+        /// T-0342: the QuoteType asked for: 0 Indicative, 1 Tradeable, 0xFF when absent, -1 for any
+        /// other value.
+        int requestQuoteType() {
+            if (!quoteTypeSet) {
+                return 0xFF;
+            }
+            String sent = quoteType();
+            return "0".equals(sent) ? 0 : "1".equals(sent) ? 1 : -1;
+        }
+
         @Override
         public MessageControl onField(final int tag, final AsciiBuffer buffer,
                                        final int offset, final int length) {
@@ -219,6 +239,11 @@ final class ArtioFixDecoders {
                 case TAG_QUOTE_REQ_ID -> {
                     quoteReqIdLen = Math.min(length, quoteReqIdBuf.length);
                     buffer.getBytes(quoteReqIdBuf, offset, quoteReqIdLen);
+                }
+                case TAG_QUOTE_TYPE -> {
+                    quoteTypeLen = Math.min(length, quoteTypeBuf.length);
+                    buffer.getBytes(quoteTypeBuf, offset, quoteTypeLen);
+                    quoteTypeSet = true;
                 }
                 case TAG_EXPIRE_TIME -> {
                     expireTimeLen = Math.min(length, expireTimeBuf.length);

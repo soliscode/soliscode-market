@@ -5,6 +5,25 @@ Renumbered on 2026-10-20 (T-0268): these releases were made as `1.0.N` and are n
 Each release is installed in the local Maven repository as `0.1.N` and tagged `v0.1.N`.
 See docs/tech-design/reference/build-and-test.md, "Releases".
 
+## Unreleased
+
+Merged since the last release. The next `/release` uses the caller-visible changes below and
+replaces this section with the release's own.
+
+### Caller-visible changes
+
+- **A QuoteRequest's QuoteType (537) is read and passed on (T-0342).** The venue ignored 537 on a QuoteRequest (35=R), sent invitations without it, and took a dealer's indicative quote whatever the request asked for.
+  - **The invitation carries what the requester asked for:** 537=1 (Tradeable) or 537=0 (Indicative).
+  - **A request for tradeable quotes refuses an indicative quote:** QuoteStatusReport 297=5, Text "Indicative quote refused: the request asked for tradeable quotes (QuoteType 1)". That covers a quote that says 537=0 and one without 537 under `quote-type.default-value: INDICATIVE`.
+  - **A request without 537 asks for tradeable quotes by default**, so an indicative quote on it, taken before, is now refused. `market.rfq.quote-type.request-default: INDICATIVE` restores the old behaviour for requests that name no QuoteType. A request with 537=0 takes indicative quotes, shown with 537=0 and never executable, as before.
+  - **A QuoteType other than 0 or 1 on a QuoteRequest is refused:** QuoteRequestReject 658=99, "QuoteType (537) must be 0 (Indicative) or 1 (Tradeable)".
+  - Start-up warns of `quote-type.default-value: INDICATIVE` with `request-default: TRADEABLE`, under which every quote without 537 is refused on a request that names none.
+- **A dealer's quotes are withdrawn at its disconnect after a takeover (T-0342).** A session taken over offline (T-0269) and handed to its participant's logon as a new session object was taken for a displacement, so the dealer's next disconnect neither cancelled its orders nor withdrew its RFQ quotes. It now does both, as `rfq-cancel-on-disconnect` says (Feature 011 Rule DC-2). Artio 0.177 reattaches the same object, so this was not seen in practice.
+
+### Settings
+
+- **Added** `market.rfq.quote-type.request-default` (enum `TRADEABLE`, `INDICATIVE`; default `TRADEABLE`): what a QuoteRequest without QuoteType (537) asks for. Start-up fails for any other value.
+
 ## 0.1.27 — 2026-11-02
 
 Commit `07b8c8e6`. Full system suite: Tests run: 692, Failures: 0, Errors: 0, Skipped: 7.

@@ -56,29 +56,12 @@ import com.soliscode.market.session.fixoe.plugins.fix44standard.Fix44OeStandardP
 import uk.co.real_logic.artio.dictionary.LongDictionary;
 import uk.co.real_logic.artio.otf.OtfParser;
 
-/// Artio sibling of the QFJ {@code FIXTranslator} — decodes inbound FIX 4.4 bytes into
-/// domain [MatchingCommand] / [RfqCommand] values without depending on
-/// QuickFIX/J. Package-private new-class sibling per
-/// `docs/tech-design/artio-migration/session-coexistence-shim.md` §3.1;
-/// no production bean wiring during T-0128 (the QFJ {@code FIXTranslator}
-/// remains live until T-0129's acceptor flip).
+/// Decodes inbound FIX 4.4 bytes into domain [MatchingCommand] and [RfqCommand] values.
 ///
-/// **Inbound shape.** Each `translate*` method takes a
-/// `(DirectBuffer, offset, length)` triplet — the body bytes Artio's
-/// `SessionHandler.onMessage` callback will deliver in T-0129. Internally
-/// each method runs a per-method `OtfMessageAcceptor` over an Artio `OtfParser`
-/// to snapshot the tags it needs, then synthesises the domain command
-/// identically to the QFJ {@code FIXTranslator}. Validation logic + factory invocation
-/// + `OrderContextStore` interactions are byte-for-byte equivalent to
-/// the QFJ-based sibling.
-///
-/// **Rejection callbacks.** The QFJ {@code FIXTranslator.RejectionCallback}
-/// hands `QuickFIX/J Message originalMessage` to the callback so the
-/// session layer can build a FIX `Reject` from the original bytes.
-/// Artio's equivalent doesn't need the original Message — the future
-/// `ArtioSessionHandler` will hold the inbound buffer directly. The
-/// nested [RejectionCallback] interface below preserves the same
-/// callback shape minus the QFJ-specific parameter.
+/// **Inbound shape.** Each `translate*` method takes the body bytes Artio's
+/// `SessionHandler.onMessage` delivers, as `(DirectBuffer, offset, length)`, runs a per-method
+/// `OtfMessageAcceptor` over an Artio `OtfParser` to snapshot the tags it needs, and builds the
+/// domain command. A refusal goes to the [RejectionCallback], which sends the FIX reply.
 ///
 /// Thread safety: session thread (T1) only — one instance per session.
 public final class ArtioFixTranslator implements VenueClockAware {
@@ -1158,6 +1141,13 @@ public final class ArtioFixTranslator implements VenueClockAware {
                 }
             }
 
+            // T-0342 (Feature 011 Rule QT-1): 0 Indicative or 1 Tradeable; absent, the request default.
+            if (a.requestQuoteType() < 0) {
+                rejectCallback.rejectQuoteRequest(quoteReqId, a.symbol(), QRR_OTHER,
+                        "QuoteType (537) must be 0 (Indicative) or 1 (Tradeable): " + a.quoteType());
+                return null;
+            }
+
             long rfqId = rfqIds.openRfq(sessionId, quoteReqId, instrumentId, domainSide, senderCompId);
             if (rfqId < 0) {
                 rejectCallback.rejectQuoteRequest(quoteReqId, a.symbol(), QRR_OTHER,
@@ -1172,7 +1162,8 @@ public final class ArtioFixTranslator implements VenueClockAware {
                     .instrumentId(instrumentId)
                     .side(domainSide)
                     .quantity(qty)
-                    .expireTimeMs(expireTimeMs);
+                    .expireTimeMs(expireTimeMs)
+                    .quoteType(a.requestQuoteType());
             return cmd;
         } catch (Exception e) {
             log.error("Failed to translate QuoteRequest", e);

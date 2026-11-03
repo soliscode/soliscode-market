@@ -82,6 +82,8 @@ public class RfqConfiguration {
 
     /// T-0304: the default of `market.rfq.quote-window.max-timer-seconds` (Feature 011; was 300).
     private static final long DEFAULT_MAX_TIMER_SECONDS = 120L;
+    /// T-0342: the setting giving what a QuoteRequest without QuoteType (537) asks for.
+    private static final String REQUEST_DEFAULT_KEY = "market.rfq.quote-type.request-default";
 
     /// Creates RFQ configuration.
     public RfqConfiguration() {}
@@ -101,10 +103,14 @@ public class RfqConfiguration {
     /// @param rfq RFQ properties
     /// @param requireSpec T-0304 (Feature 011 Rule QT-1): whether a Quote must state its QuoteType
     ///     (537); one that does not is refused ("QuoteType required")
+    /// @param requestDefault T-0342 (Feature 011 Rule QT-1): what a QuoteRequest without QuoteType
+    ///     (537) asks for: TRADEABLE (the default), and an indicative quote on it is refused, or
+    ///     INDICATIVE, and dealers may send indicative quotes as well
     /// @return quote type enforcer
     @Bean
     public QuoteTypeEnforcer quoteTypeEnforcer(final RfqProperties rfq,
-            final @Value("${market.rfq.quote-type.require-dealer-specification:false}") boolean requireSpec) {
+            final @Value("${market.rfq.quote-type.require-dealer-specification:false}") boolean requireSpec,
+            final @Value("${" + REQUEST_DEFAULT_KEY + ":TRADEABLE}") String requestDefault) {
         // market-rfq's codes (QuoteType, tag 537): 0 indicative, 1 tradeable (T-0280).
         RfqProperties.QuoteType quoteType = rfq.quoteType() != null
                 ? rfq.quoteType() : RfqProperties.QuoteType.defaults();
@@ -112,7 +118,26 @@ public class RfqConfiguration {
             case INDICATIVE -> 0;
             case TRADEABLE  -> 1;
         };
-        return new QuoteTypeEnforcer(requireSpec, defaultQuoteType);
+        RfqProperties.QuoteType.QuoteTypeDefault asked = requestDefault(requestDefault);
+        if (asked == null) {
+            throw new IllegalStateException(
+                    REQUEST_DEFAULT_KEY + " must be INDICATIVE or TRADEABLE: " + requestDefault);
+        }
+        return new QuoteTypeEnforcer(requireSpec, defaultQuoteType,
+                asked == RfqProperties.QuoteType.QuoteTypeDefault.INDICATIVE ? 0 : 1);
+    }
+
+    /// T-0342: the value of `market.rfq.quote-type.request-default`.
+    ///
+    /// @param value the setting as given
+    /// @return the value, or `null` when it is neither INDICATIVE nor TRADEABLE (in any case)
+    public static RfqProperties.QuoteType.@Nullable QuoteTypeDefault requestDefault(final String value) {
+        for (RfqProperties.QuoteType.QuoteTypeDefault v : RfqProperties.QuoteType.QuoteTypeDefault.values()) {
+            if (v.name().equalsIgnoreCase(value.trim())) {
+                return v;
+            }
+        }
+        return null;
     }
 
     /// Creates the RFQ processor pool.

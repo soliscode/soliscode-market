@@ -7,6 +7,7 @@ import com.soliscode.market.api.RfqCommand;
 import com.soliscode.market.rfq.QuoteTypeEnforcer;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -36,7 +37,7 @@ class RfqQuoteTypeDefaultTest {
 
     @Test
     void aQuoteThatStatesItsType_keepsIt() {
-        QuoteTypeEnforcer enforcer = new RfqConfiguration().quoteTypeEnforcer(rfq(null), false);
+        QuoteTypeEnforcer enforcer = new RfqConfiguration().quoteTypeEnforcer(rfq(null), false, "TRADEABLE");
         assertThat(enforcer.enforceQuoteType(quote(0))).isZero();
         assertThat(enforcer.enforceQuoteType(quote(1))).isEqualTo(1);
     }
@@ -45,13 +46,29 @@ class RfqQuoteTypeDefaultTest {
     /// QuoteType (the enforcer answers -1, "QuoteType required"); one that states it is kept.
     @Test
     void requiringTheType_refusesAQuoteWithout() {
-        QuoteTypeEnforcer enforcer = new RfqConfiguration().quoteTypeEnforcer(rfq(null), true);
+        QuoteTypeEnforcer enforcer = new RfqConfiguration().quoteTypeEnforcer(rfq(null), true, "TRADEABLE");
         assertThat(enforcer.enforceQuoteType(quote(ABSENT))).isNegative();
         assertThat(enforcer.enforceQuoteType(quote(1))).isEqualTo(1);
     }
 
+    /// T-0342: `market.rfq.quote-type.request-default` gives what a QuoteRequest without QuoteType
+    /// asks for; a value that is neither type stops the bean.
+    @Test
+    void theRequestDefault_givesWhatARequestWithoutQuoteTypeAsksFor() {
+        assertThat(new RfqConfiguration().quoteTypeEnforcer(rfq(null), false, "TRADEABLE")
+                .requestedQuoteType(quote(ABSENT))).isEqualTo(1);
+        assertThat(new RfqConfiguration().quoteTypeEnforcer(rfq(null), false, "INDICATIVE")
+                .requestedQuoteType(quote(ABSENT))).isZero();
+        assertThat(new RfqConfiguration().quoteTypeEnforcer(rfq(null), false, "indicative")
+                .requestedQuoteType(quote(ABSENT))).as("as leniently as default-value").isZero();
+        assertThatThrownBy(() -> new RfqConfiguration().quoteTypeEnforcer(rfq(null), false, "FIRM"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("market.rfq.quote-type.request-default");
+    }
+
     private static int defaultFor(final RfqProperties.QuoteType quoteType) {
-        return new RfqConfiguration().quoteTypeEnforcer(rfq(quoteType), false).enforceQuoteType(quote(ABSENT));
+        return new RfqConfiguration().quoteTypeEnforcer(rfq(quoteType), false, "TRADEABLE")
+                .enforceQuoteType(quote(ABSENT));
     }
 
     private static RfqProperties rfq(final RfqProperties.QuoteType quoteType) {

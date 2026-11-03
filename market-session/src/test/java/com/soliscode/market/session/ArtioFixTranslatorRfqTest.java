@@ -124,6 +124,27 @@ class ArtioFixTranslatorRfqTest {
                 .extracting(RfqIds.Rfq::quoteReqId).isEqualTo(QUOTE_REQ_ID);
     }
 
+    /// T-0342: the QuoteType (537) the requester asks for reaches the engine; absent, 0xFF (the
+    /// engine applies the venue's request default); any value but 0 or 1 is refused.
+    @Test
+    void aQuoteRequestsQuoteType_isCarried_andAnUnknownOneIsRefused() {
+        RfqCommand none = Objects.requireNonNull(callQuoteRequest(REQUESTER, quoteRequest("QR-T0", "AAPL", '1', 5L)));
+        assertThat(none.quoteType()).as("absent").isEqualTo(0xFF);
+
+        QuoteRequestEncoder indicative = quoteRequest("QR-T1", "AAPL", '1', 5L, 0);
+        assertThat(Objects.requireNonNull(callQuoteRequest(REQUESTER, indicative)).quoteType()).isZero();
+
+        QuoteRequestEncoder tradeable = quoteRequest("QR-T2", "AAPL", '1', 5L, 1);
+        assertThat(Objects.requireNonNull(callQuoteRequest(REQUESTER, tradeable)).quoteType()).isEqualTo(1);
+        assertThat(rejections).isEmpty();
+
+        QuoteRequestEncoder counter = quoteRequest("QR-T3", "AAPL", '1', 5L, 3);
+        assertThat(callQuoteRequest(REQUESTER, counter)).isNull();
+        assertThat(rejections).singleElement().asString()
+                .isEqualTo("AG:99:QuoteType (537) must be 0 (Indicative) or 1 (Tradeable): 3");
+        assertThat(translator.rfqIds().requesterRfq(REQUESTER, "QR-T3")).as("its QuoteReqID not taken").isNull();
+    }
+
     @Test
     void aSellRequest_hasDomainSideOne() {
         RfqCommand cmd = Objects.requireNonNull(callQuoteRequest(REQUESTER, quoteRequest("QR-SELL", "AAPL", '2', 5L)));
@@ -636,6 +657,12 @@ class ArtioFixTranslatorRfqTest {
 
     private static QuoteRequestEncoder quoteRequest(final String quoteReqId, final String symbol,
                                                      final char side, final long qty) {
+        return quoteRequest(quoteReqId, symbol, side, qty, -1);
+    }
+
+    /// T-0342: with QuoteType (537), unless `quoteType` is negative.
+    private static QuoteRequestEncoder quoteRequest(final String quoteReqId, final String symbol,
+                                                     final char side, final long qty, final int quoteType) {
         QuoteRequestEncoder enc = new QuoteRequestEncoder();
         enc.quoteReqID(quoteReqId);
         QuoteRequestEncoder.RelatedSymGroupEncoder group = enc.relatedSymGroup(1);
@@ -645,6 +672,9 @@ class ArtioFixTranslatorRfqTest {
         }
         if (qty > 0) {
             group.orderQtyData().orderQty(qty, 0);
+        }
+        if (quoteType >= 0) {
+            group.quoteType(quoteType);
         }
         return enc;
     }

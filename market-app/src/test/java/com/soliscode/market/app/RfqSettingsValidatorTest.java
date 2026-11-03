@@ -127,6 +127,38 @@ class RfqSettingsValidatorTest {
 
     // --- FATAL rules ---
 
+    /// T-0342: `quote-type.request-default` is TRADEABLE or INDICATIVE; any other value is refused.
+    @Test
+    void aRequestDefaultThatIsNotAQuoteType_isRefused_andEitherQuoteTypeStarts() {
+        keys.put("market.rfq.quote-type.request-default", "FIRM");
+        run();
+        assertThat(errors).singleElement().asString()
+                .startsWith("market.rfq.quote-type.request-default=FIRM is not a QuoteType");
+
+        errors.clear();
+        keys.put("market.rfq.quote-type.request-default", "INDICATIVE");
+        run();
+        keys.put("market.rfq.quote-type.request-default", "TRADEABLE");
+        run();
+        assertThat(errors).isEmpty();
+    }
+
+    /// T-0342: an indicative default for quotes with a tradeable default for requests refuses every
+    /// quote without QuoteType on a request that names none: warned.
+    @Test
+    void anIndicativeQuoteDefault_withATradeableRequestDefault_warns() {
+        quoteType = new RfqProperties.QuoteType(RfqProperties.QuoteType.QuoteTypeDefault.INDICATIVE);
+        run();
+        assertThat(errors).isEmpty();
+        assertThat(warnings).anySatisfy(w -> assertThat(w)
+                .startsWith("quote-type.default-value=INDICATIVE with quote-type.request-default=TRADEABLE"));
+
+        warnings.clear();
+        keys.put("market.rfq.quote-type.request-default", "INDICATIVE");
+        run();
+        assertThat(warnings).noneSatisfy(w -> assertThat(w).contains("quote-type.request-default"));
+    }
+
     @Test
     void autoBest_withAnIndicativeDefault_isRefused() {
         mode = RfqProperties.ExecutionMode.AUTO_BEST;

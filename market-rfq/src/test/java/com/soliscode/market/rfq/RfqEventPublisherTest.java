@@ -58,7 +58,7 @@ class RfqEventPublisherTest {
 
     @Test
     void should_enqueueTheInvitation_withItsExpiry() {
-        publisher.publishInvitation(SESSION_ID, RFQ_ID, INSTRUMENT_ID, 0, 1000L, 123_456L);
+        publisher.publishInvitation(SESSION_ID, RFQ_ID, INSTRUMENT_ID, 0, 1000L, 123_456L, 1);
 
         List<RfqEvent> events = drain();
         assertThat(events).hasSize(1);
@@ -70,6 +70,7 @@ class RfqEventPublisherTest {
         assertThat(event.side()).isEqualTo(0);
         assertThat(event.quantity()).isEqualTo(1000L);
         assertThat(event.targetSessionId()).isEqualTo(SESSION_ID);
+        assertThat(event.quoteType()).as("T-0342: the requested QuoteType").isEqualTo(1);
     }
 
     @Test
@@ -162,7 +163,7 @@ class RfqEventPublisherTest {
         LeaseManager neverHeld = new NeverHeldLeaseManager();
         RfqEventPublisher standbyPublisher = new RfqEventPublisher(queue, neverHeld);
 
-        standbyPublisher.publishInvitation(SESSION_ID, RFQ_ID, INSTRUMENT_ID, 0, 1000L, 0L);
+        standbyPublisher.publishInvitation(SESSION_ID, RFQ_ID, INSTRUMENT_ID, 0, 1000L, 0L, 1);
 
         assertThat(queue.poll()).isNull();
     }
@@ -175,11 +176,11 @@ class RfqEventPublisherTest {
 
         // Fill queue to capacity
         for (int i = 0; i < 4; i++) {
-            fullPublisher.publishInvitation(SESSION_ID, RFQ_ID + i, INSTRUMENT_ID, 0, 100L, 0L);
+            fullPublisher.publishInvitation(SESSION_ID, RFQ_ID + i, INSTRUMENT_ID, 0, 100L, 0L, 1);
         }
 
         // Next publish to a full queue should not throw
-        fullPublisher.publishInvitation(SESSION_ID, RFQ_ID + 99, INSTRUMENT_ID, 0, 100L, 0L);
+        fullPublisher.publishInvitation(SESSION_ID, RFQ_ID + 99, INSTRUMENT_ID, 0, 100L, 0L, 1);
     }
 
     static final class NeverHeldLeaseManager implements LeaseManager {

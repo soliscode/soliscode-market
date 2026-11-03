@@ -475,6 +475,7 @@ All `market.rfq.*` keys are ignored when RFQ is not enabled, except that start-u
 | `market.rfq.quote-window.min-dealers` | integer | Number of `ACTIVE_TRADEABLE` dealer quotes that trigger early window close for `MIN_DEALER` strategy; default 2 (`min-dealer-count` is refused at start-up) |
 | `market.rfq.quote-type.require-dealer-specification` | boolean | If `true`, a `Quote` (35=S) omitting `QuoteType` (tag 537) is rejected; default `false` |
 | `market.rfq.quote-type.default-value` | enum | Default `QuoteType` applied when absent and not required: `INDICATIVE` or `TRADEABLE`; default `TRADEABLE` |
+| `market.rfq.quote-type.request-default` | enum | What a `QuoteRequest` (35=R) without `QuoteType` (537) asks for: `TRADEABLE` (default; an indicative quote on it is refused) or `INDICATIVE` (indicative quotes are taken as well). T-0342 |
 | `market.rfq.quote-selection.strategy` | enum | Quote ranking strategy: `BEST_PRICE`, `BEST_PRICE_AND_SIZE`, or `WEIGHTED`; selected at startup; requires restart to change |
 | `market.rfq.anonymization.strategy` | enum | Dealer identity disclosure: `FULL_DISCLOSURE`, `ANONYMOUS`, or `POST_TRADE`; selected at startup; requires restart to change |
 | `market.rfq.execution-mode` | enum | `EXPLICIT` (requester sends `HIT_LIFT`) or `AUTO_BEST` (auto-execute top quote at window close) |

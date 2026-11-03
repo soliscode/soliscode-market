@@ -103,6 +103,98 @@ class RfqProcessorTest {
             .anyMatch(e -> e.status() == 5);
     }
 
+    // ---- T-0342 (Feature 011 Rule QT-1): the QuoteType the request asks for ----
+
+    private void openRfqAsking(final int requestQuoteType) {
+        RfqEngineTestSupport.TestRfqCommand req =
+            RfqEngineTestSupport.TestRfqCommand.quoteRequest(RFQ_ID, REQUESTER, INSTRUMENT_ID, 0, QUANTITY);
+        req.quoteType = requestQuoteType;
+        processor.open(req, dealerRouter, windowManager, publisher);
+    }
+
+    private RfqEngineTestSupport.TestRfqCommand quoteOfType(final int dealer, final long quoteId, final int type) {
+        return RfqEngineTestSupport.TestRfqCommand.quote(RFQ_ID, dealer, quoteId, 9900L, 10100L, QUANTITY, type);
+    }
+
+    @Test
+    void aRequestNamingNoQuoteType_asksForTradeableQuotes_andRefusesAnIndicativeOne() {
+        openRfqAsking(0xFF);
+
+        assertThat(publisher.eventsByMethod("Invitation")).hasSize(2).allMatch(e -> e.status() == 1);
+        assertThat(processor.requestedQuoteType()).isEqualTo(1);
+        publisher.events().clear();
+
+        assertThat(processor.onQuote(quoteOfType(DEALER_A, QUOTE_ID_A, 0), windowManager, publisher, false, 0))
+            .isFalse();
+        assertThat(publisher.eventsByMethod("QuoteStatusUpdate")).singleElement().satisfies(e -> {
+            assertThat(e.targetSessionId()).isEqualTo(DEALER_A);
+            assertThat(e.quoteId()).isEqualTo(QUOTE_ID_A);
+            assertThat(e.status()).isEqualTo(5);
+            assertThat(e.text()).isEqualTo(RfqProcessor.INDICATIVE_REFUSED);
+        });
+        assertThat(processor.quoteCollector().getByQuoteId(QUOTE_ID_A)).isNull();
+
+        publisher.events().clear();
+        assertThat(processor.onQuote(quoteOfType(DEALER_B, QUOTE_ID_B, 1), windowManager, publisher, false, 0))
+            .isTrue();
+    }
+
+    @Test
+    void aRequestForTradeableQuotes_refusesAQuoteThatIsIndicativeByTheVenuesDefault() {
+        processor = new RfqProcessor(8, new QuoteTypeEnforcer(false, 0));
+        openRfqAsking(1);
+        publisher.events().clear();
+
+        assertThat(processor.onQuote(quoteOfType(DEALER_A, QUOTE_ID_A, 0xFF), windowManager, publisher, false, 0))
+            .isFalse();
+        assertThat(publisher.eventsByMethod("QuoteStatusUpdate")).singleElement()
+            .satisfies(e -> assertThat(e.text()).isEqualTo(RfqProcessor.INDICATIVE_REFUSED));
+    }
+
+    @Test
+    void aRequestForIndicativeQuotes_takesThem_andShowsThemAsIndicative() {
+        openRfqAsking(0);
+
+        assertThat(publisher.eventsByMethod("Invitation")).hasSize(2).allMatch(e -> e.status() == 0);
+        publisher.events().clear();
+
+        assertThat(processor.onQuote(quoteOfType(DEALER_A, QUOTE_ID_A, 0), windowManager, publisher, false, 0))
+            .isTrue();
+        assertThat(processor.onQuote(quoteOfType(DEALER_B, QUOTE_ID_B, 1), windowManager, publisher, false, 0))
+            .isTrue();
+        publisher.events().clear();
+        processor.closeWindow(publisher);
+
+        assertThat(processor.state()).isEqualTo(RfqSessionState.QUOTES_PRESENTED);
+        assertThat(publisher.eventsByMethod("QuotePresented"))
+            .anySatisfy(e -> {
+                assertThat(e.quoteId()).isEqualTo(QUOTE_ID_A);
+                assertThat(e.status()).as("QuoteType").isEqualTo(0);
+            })
+            .anySatisfy(e -> {
+                assertThat(e.quoteId()).isEqualTo(QUOTE_ID_B);
+                assertThat(e.status()).as("QuoteType").isEqualTo(1);
+            });
+    }
+
+    @Test
+    void theRequestDefault_appliesToARequestNamingNoQuoteType() {
+        processor = new RfqProcessor(8, new QuoteTypeEnforcer(false, 1, 0));
+        openRfqAsking(0xFF);
+
+        assertThat(publisher.eventsByMethod("Invitation")).hasSize(2).allMatch(e -> e.status() == 0);
+        publisher.events().clear();
+        assertThat(processor.onQuote(quoteOfType(DEALER_A, QUOTE_ID_A, 0), windowManager, publisher, false, 0))
+            .isTrue();
+    }
+
+    @Test
+    void reset_forgetsTheRequestedQuoteType() {
+        openRfqAsking(0);
+        processor.reset();
+        assertThat(processor.requestedQuoteType()).isEqualTo(1);
+    }
+
     @Test
     void should_rejectQuote_whenQuantityPolicyMismatch() {
         openRfq();

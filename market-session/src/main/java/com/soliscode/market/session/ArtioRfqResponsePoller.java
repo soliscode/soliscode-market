@@ -408,7 +408,8 @@ public final class ArtioRfqResponsePoller implements Runnable {
     }
 
     /// T-0302: the invitation, a QuoteRequest (35=R) with the venue's RFQ id, the instrument, the
-    /// requester's side (none for a two-way request), the quantity and when quoting closes.
+    /// requester's side (none for a two-way request), the quantity and when quoting closes; T-0342:
+    /// and the QuoteType (537) the requester asked for.
     QuoteRequestEncoder buildInvitation(final RfqEvent event) {
         QuoteRequestEncoder enc = new QuoteRequestEncoder();
         enc.quoteReqID(quoteReqIdFor(event));
@@ -419,6 +420,10 @@ public final class ArtioRfqResponsePoller implements Runnable {
         }
         if (event.quantity() > 0) {
             sym.orderQtyData().orderQty(event.quantity(), 0);
+        }
+        // T-0342: what the requester asked for, 1 Tradeable or 0 Indicative.
+        if (event.quoteType() >= 0) {
+            sym.quoteType(event.quoteType());
         }
         if (event.expireTimeMs() > 0) {
             sym.expireTime(utc(event.expireTimeMs()));

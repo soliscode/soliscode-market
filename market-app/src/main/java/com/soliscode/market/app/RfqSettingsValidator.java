@@ -16,6 +16,7 @@ import com.soliscode.market.api.RfqWindowType;
 import com.soliscode.market.app.config.FirmsProperties;
 import com.soliscode.market.app.config.InstrumentGroupsProperties;
 import com.soliscode.market.app.config.InstrumentsProperties;
+import com.soliscode.market.app.config.RfqConfiguration;
 import com.soliscode.market.app.config.RfqProperties;
 import com.soliscode.market.app.config.SessionsProperties;
 
@@ -116,7 +117,26 @@ public final class RfqSettingsValidator {
         }
         boolean autoBest = rfq.executionMode() == RfqProperties.ExecutionMode.AUTO_BEST;
         refuseContradictions(errors, autoBest);
+        checkRequestDefault(errors, warnings);
         warnPerInstrument(autoBest, warnings);
+    }
+
+    /// T-0342 (Feature 011 Rule QT-1): what a QuoteRequest without QuoteType (537) asks for.
+    private void checkRequestDefault(final List<String> errors, final List<String> warnings) {
+        String requestDefault = environment != null
+                ? environment.getProperty("market.rfq.quote-type.request-default", "TRADEABLE") : "TRADEABLE";
+        RfqProperties.QuoteType.QuoteTypeDefault asked = RfqConfiguration.requestDefault(requestDefault);
+        RfqProperties.QuoteType quoteType = rfq.quoteType() != null
+                ? rfq.quoteType() : RfqProperties.QuoteType.defaults();
+        if (asked == null) {
+            errors.add("market.rfq.quote-type.request-default=" + requestDefault
+                    + " is not a QuoteType: use TRADEABLE (the default) or INDICATIVE");
+        } else if (asked == RfqProperties.QuoteType.QuoteTypeDefault.TRADEABLE
+                && quoteType.defaultValue() == RfqProperties.QuoteType.QuoteTypeDefault.INDICATIVE) {
+            warnings.add("quote-type.default-value=INDICATIVE with quote-type.request-default=TRADEABLE: a "
+                    + "dealer's Quote without QuoteType (537) is indicative, and is refused on every request that "
+                    + "does not ask for indicative quotes (Feature 011 Rule QT-1)");
+        }
     }
 
     private void refuseRetiredKeys(final List<String> errors) {

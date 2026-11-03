@@ -58,4 +58,16 @@ class QuoteTypeEnforcerTest {
         QuoteTypeEnforcer enforcer = new QuoteTypeEnforcer(false, 0);
         assertThat(enforcer.enforceQuoteType(commandWithQuoteType(0xFF))).isEqualTo(0);
     }
+
+    @Test
+    void aRequest_asksForWhatItNames_elseForTheRequestDefault() {
+        QuoteTypeEnforcer tradeableByDefault = new QuoteTypeEnforcer(false, 0);
+        assertThat(tradeableByDefault.requestedQuoteType(commandWithQuoteType(0xFF))).isEqualTo(1);
+        assertThat(tradeableByDefault.requestedQuoteType(commandWithQuoteType(0))).isEqualTo(0);
+        assertThat(tradeableByDefault.requestedQuoteType(commandWithQuoteType(1))).isEqualTo(1);
+
+        QuoteTypeEnforcer indicativeByDefault = new QuoteTypeEnforcer(false, 1, 0);
+        assertThat(indicativeByDefault.requestedQuoteType(commandWithQuoteType(0xFF))).isEqualTo(0);
+        assertThat(indicativeByDefault.requestedQuoteType(commandWithQuoteType(1))).isEqualTo(1);
+    }
 }

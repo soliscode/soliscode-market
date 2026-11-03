@@ -87,6 +87,8 @@ public final class FixTags {
     public static final int QUOTE_REQ_ID             = 131;
     /// FIX tag 297 — QuoteStatus.
     public static final int QUOTE_STATUS             = 297;
+    /// FIX tag 537 — QuoteType.
+    public static final int QUOTE_TYPE               = 537;
     /// FIX tag 372 — RefMsgType.
     public static final int REF_MSG_TYPE             = 372;
     /// FIX tag 83 — RptSeq.

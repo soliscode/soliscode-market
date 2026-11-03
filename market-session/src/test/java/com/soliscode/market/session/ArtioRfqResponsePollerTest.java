@@ -42,6 +42,11 @@ class ArtioRfqResponsePollerTest {
 
     private static RfqEvent event(final int type, final int targetId, final int status, final long rfqId,
             final long quoteId) {
+        return event(type, targetId, status, rfqId, quoteId, 1);
+    }
+
+    private static RfqEvent event(final int type, final int targetId, final int status, final long rfqId,
+            final long quoteId, final int quoteType) {
         return new RfqEvent() {
             @Override public int eventType()       { return type; }
             @Override public int targetSessionId() { return targetId; }
@@ -56,7 +61,7 @@ class ArtioRfqResponsePollerTest {
             @Override public long bidSize()        { return 50L; }
             @Override public long offerSize()      { return 50L; }
             @Override public long expireTimeMs()   { return 1_000L; }
-            @Override public int quoteType()       { return 1; }
+            @Override public int quoteType()       { return quoteType; }
         };
     }
 
@@ -375,7 +380,18 @@ class ArtioRfqResponsePollerTest {
         String fix = fix(poller.buildInvitation(event(RfqEvent.INVITATION, 7, 0, rfqId, 0L)));
 
         assertThat(fix).contains("|35=R|", "|131=R" + rfqId + "|", "|55=1|", "|54=1|", "|38=50|",
-                "|126=19700101-00:00:01.000|", "|58=Invitation to quote|");
+                "|126=19700101-00:00:01.000|", "|58=Invitation to quote|", "|537=1|");
+    }
+
+    /// T-0342: the invitation carries the QuoteType the requester asked for.
+    @Test
+    void theInvitation_toAnIndicativeRequest_carriesQuoteType0() {
+        RfqIds ids = new RfqIds(4);
+        long rfqId = ids.openRfq(42, "MY-QR", 1);
+
+        String fix = fix(pollerWith(ids).buildInvitation(event(RfqEvent.INVITATION, 7, 0, rfqId, 0L, 0)));
+
+        assertThat(fix).contains("|35=R|", "|537=0|").doesNotContain("|537=1|");
     }
 
     @Test

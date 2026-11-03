@@ -559,7 +559,7 @@ the venue is wrong. Every message and value below is in the FIX 4.4 dictionary a
 extension tags are used. A client encoding with the standard FIX 4.4 dictionary (QuickFIX/J's
 `FIX44.xml`) can send and read all of it (T-0351, checked by `RfqStandardFix44SystemTest`).
 
-**As built (T-0302 RQ-2, T-0303 RQ-3).** The messages of the flow are the ones below: the
+**As built (T-0302 RQ-2, T-0303 RQ-3, T-0342).** The messages of the flow are the ones below: the
 invitation (35=R), the acknowledgement and every status (35=AI), the presented quotes (35=S, under
 the venue's QuoteIDs, which are the only ones a requester can accept by), QuoteRequestReject
 (35=AG) for a refused request and for a dealer's pass, QuoteResponse (35=AJ) for what a dealer is
@@ -568,8 +568,6 @@ told, QuoteStatusRequest (35=a), and fills with OrdType `D`. The lifecycle of 3,
 selection timeout, the requester-closed window, AUTO_BEST, disconnects and the instrument's close.
 Where the venue still differs:
 - No message names a firm (NoPartyIDs): named dealers are RQ-11, disclosure is RQ-13.
-- The invitation does not carry QuoteType (537): a request's QuoteType is not passed on, and
-  dealers' quote types follow `market.rfq.quote-type`. No roadmap item has taken this yet.
 - A dealer that has passed, withdrawn or let its quote expire is not told the RFQ's end again (it
   had its answer); the table in 7 lists it among "each invited dealer without one".
 - Under `SEALED`, a requester-closed window (W-3) closes only at its safety bound,
@@ -665,7 +663,7 @@ sequenceDiagram
 | 55 / 48 / 22 | Symbol / SecurityID / SecurityIDSource | Y | The instrument. |
 | 54 | Side | N | 1 Buy or 2 Sell: the requester's side. Absent: a two-way request; the side is chosen at acceptance [RQ-12]. |
 | 38 | OrderQty | Y | The quantity, a whole number. |
-| 537 | QuoteType | N | 1 (Tradeable, the default) asks for firm quotes; 0 (Indicative) lets dealers send indicative ones too. An indicative quote is shown, never executable (Feature 011 Rule QT-2): only a tradeable quote can be accepted. |
+| 537 | QuoteType | N | 1 (Tradeable) asks for firm quotes: a dealer's indicative quote is refused (297=5). 0 (Indicative) lets dealers send indicative ones too; an indicative quote is shown, never executable (Feature 011 Rule QT-2): only a tradeable quote can be accepted. Absent: `market.rfq.quote-type.request-default` (TRADEABLE unless set). Any other value is refused (658=99). |
 | 126 | ExpireTime | N | When quoting closes; capped at `market.rfq.quote-window.max-timer-seconds` from now. Absent: the instrument's window. |
 | 453 | NoPartyIDs (inside NoRelatedSym) | N | Named dealers: one entry per dealer, PartyID (448) the dealer's firm id, PartyIDSource (447) `D`, PartyRole (452) 35 (Liquidity Provider). None named: every eligible dealer [RQ-11]. |
 | 60 | TransactTime | N | The requester's time. |
@@ -684,7 +682,7 @@ The venue answers with one of:
 | 55 / 48 / 22 | Symbol / SecurityID / SecurityIDSource | The instrument; SecurityID where the instrument has one. |
 | 54 | Side | The requester's side; absent for a two-way request. A dealer quotes the other side: an offer to a buyer, a bid to a seller. |
 | 38 | OrderQty | The quantity; absent where the instrument hides size from dealers [RQ-12]. |
-| 537 | QuoteType | What the requester asked for. |
+| 537 | QuoteType | What the requester asked for: 1 or 0 (T-0342). |
 | 126 | ExpireTime | When quoting closes. |
 | 453 | NoPartyIDs | The requester: PartyID its firm id, PartyIDSource `D`, PartyRole 13 (Order Origination Firm). Absent where the requester is anonymous [RQ-13]. |
 | 60 | TransactTime | When the venue sent it. |
@@ -696,7 +694,7 @@ The venue answers with one of:
 | 131 | QuoteReqID | Y | The venue's RFQ id from the invitation. |
 | 117 | QuoteID | Y | The dealer's id; a new one for each revision. |
 | 55 / 48 / 22 | Symbol / SecurityID / SecurityIDSource | Y | As in the invitation. |
-| 537 | QuoteType | N | 1 Tradeable or 0 Indicative; absent: `market.rfq.quote-type.default-value`. |
+| 537 | QuoteType | N | 1 Tradeable or 0 Indicative; absent: `market.rfq.quote-type.default-value`. An indicative quote on a request for tradeable quotes is refused (297=5). |
 | 132 / 133 | BidPx / OfferPx | C | The side the requester can trade on is required: OfferPx for a buyer, BidPx for a seller, both for a two-way request. A quote without it is refused; a price of 0 is refused. |
 | 134 / 135 | BidSize / OfferSize | N | Absent: the requested quantity. |
 | 62 | ValidUntilTime | N | The quote's own expiry, no later than the RFQ's ExpireTime [RQ-3]. |
@@ -886,8 +884,8 @@ The reason is always in Text (58), in the words of Feature 011.
 | QuoteStatusRequest naming an instrument or a QuoteID the venue does not know for the session | QuoteStatusReport | 297 = 9 (Quote Not Found), QuoteStatusReqID echoed |
 | QuoteRequest: the session is not a requester, or names a dealer it may not ask | QuoteRequestReject | 658 = 6 (Not Authorized to Request Quote) |
 | QuoteRequest: no eligible dealer logged on ("No eligible dealers for this instrument"), or no dealer list with `market.rfq.no-dealer-list: REJECT` ("No dealer list for this instrument"); fewer than the minimum or more than the maximum once `dealers-per-request` is built [RQ-11] | QuoteRequestReject | 658 = 8 (No Market for Instrument) |
-| QuoteRequest: duplicate QuoteReqID, the venue's RFQ capacity full, any other | QuoteRequestReject | 658 = 99 (Other) |
-| Quote: not invited, quoting closed, the side the requester needs missing, a price of 0, off tick, more precise than the venue holds, ValidUntilTime past the RFQ's, already past or not a UTCTimestamp, the dealer has passed, a revision where `allow-dealer-quote-update` is off, a QuoteID the session has already used (as a QuoteID, ClOrdID or QuoteRespID) | QuoteStatusReport | 297 = 5 (Rejected) |
+| QuoteRequest: duplicate QuoteReqID, a QuoteType (537) other than 0 or 1 ("QuoteType (537) must be 0 (Indicative) or 1 (Tradeable)"), the venue's RFQ capacity full, any other | QuoteRequestReject | 658 = 99 (Other) |
+| Quote: not invited, quoting closed, the side the requester needs missing, a price of 0, off tick, more precise than the venue holds, ValidUntilTime past the RFQ's, already past or not a UTCTimestamp, the dealer has passed, a revision where `allow-dealer-quote-update` is off, an indicative quote on a request for tradeable quotes ("Indicative quote refused: the request asked for tradeable quotes (QuoteType 1)", T-0342), a QuoteID the session has already used (as a QuoteID, ClOrdID or QuoteRespID) | QuoteStatusReport | 297 = 5 (Rejected) |
 | QuoteCancel: no such live quote of the session's | QuoteStatusReport | 297 = 9 (Quote Not Found) |
 | QuoteResponse or NewOrderSingle (D): the quote is no longer live (withdrawn, expired, revised, or the RFQ already traded), indicative, or the quantity or side does not fit | ExecutionReport | 150 = 8, 39 = 8, OrdType `D`, OrdRejReason 0, ClOrdID the QuoteRespID (or the order's ClOrdID) |
 | QuoteResponse: a QuoteRespID the session has already used (as a QuoteRespID, ClOrdID or QuoteID) | ExecutionReport | 150 = 8, OrdRejReason 6 (Duplicate Order) |
@@ -911,6 +909,7 @@ The reason is always in Text (58), in the words of Feature 011.
 | `market.rfq.allow-dealer-quote-update` | boolean | `true` | Whether a dealer may revise its quote |
 | `market.rfq.allow-negotiation` | boolean | `false` | Whether a requester may counter (8. Counter) |
 | `market.rfq.quote-type.require-dealer-specification` | boolean | `false` | Whether a Quote without QuoteType (537) is refused |
+| `market.rfq.quote-type.request-default` | `TRADEABLE`, `INDICATIVE` | `TRADEABLE` | What a QuoteRequest without QuoteType (537) asks for, and its invitation carries: firm quotes only, or indicative ones as well (T-0342) |
 | `market.rfq.done-away-notification` | boolean | `false` | What losing dealers learn until `dealer-feedback` is built: QuoteResponse 5 (Done Away), or QuoteStatusReport 6. On, a dealer that never quoted is told QuoteStatusReport 6, Text "Done away"; off, it is told nothing |
 | `market.rfq.dealer-feedback` | `NONE`, `TRADED_AWAY`, `COVER`, `BEST` | `TRADED_AWAY` | What losing dealers learn [RQ-14]. Not built: start-up refuses it |
 | `market.rfq.show-size-to-dealers` | boolean | `true` | Whether the invitation carries OrderQty [RQ-12]. Not built: start-up refuses it, and the invitation always carries OrderQty |

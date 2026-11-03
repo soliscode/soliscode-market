@@ -28,7 +28,11 @@ import uk.co.real_logic.artio.session.Session;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /// T-0303 (Feature 011 Rules DC-1 to DC-3): what the order-entry acceptor tells the RFQ engine when a
@@ -46,6 +50,7 @@ class ArtioMarketAcceptorRfqTest {
     private SessionRegistry sessionRegistry;
     private RfqLogonGate gate;
     private ArtioMarketAcceptor acceptor;
+    private final CancelOnDisconnectHandler cancelOnDisconnect = mock(CancelOnDisconnectHandler.class);
 
     @SuppressWarnings("unchecked")
     @BeforeEach
@@ -70,7 +75,7 @@ class ArtioMarketAcceptorRfqTest {
                 mock(SessionDispatcher.class),
                 rfqTransport,
                 mock(DropCopyDispatcher.class),
-                mock(CancelOnDisconnectHandler.class),
+                cancelOnDisconnect,
                 mock(ArtioFixTranslator.class),
                 mock(ArtioExecutionReportBuilder.class),
                 new PendingCancelAllRegistry(),
@@ -89,8 +94,12 @@ class ArtioMarketAcceptorRfqTest {
     }
 
     private void register(final boolean rfqCancelOnDisconnect) {
+        register(rfqCancelOnDisconnect, RfqRole.BOTH);
+    }
+
+    private void register(final boolean rfqCancelOnDisconnect, final RfqRole role) {
         sessionRegistry.register(new SessionRegistry.SessionInfo(SENDER, DEALER, 7,
-                SessionRegistry.SessionType.ORDER_ENTRY, Set.of(), true, RfqRole.BOTH, rfqCancelOnDisconnect));
+                SessionRegistry.SessionType.ORDER_ENTRY, Set.of(), true, role, rfqCancelOnDisconnect));
     }
 
     @Test
@@ -149,6 +158,62 @@ class ArtioMarketAcceptorRfqTest {
 
         assertThat(sent).singleElement().satisfies(c -> assertThat(c.commandType()).isEqualTo(8));
         assertThat(acceptor.idToSessionMap().get(DEALER_ID)).as("the dealer's route").isSameAs(back);
+    }
+
+    /// T-0342: the participant's logon on a session registered away, through a new object, is not a
+    /// displacement; its next disconnect cancels its orders and withdraws its quotes (Rule DC-2).
+    @Test
+    void aSessionRegisteredAway_replacedByANewObjectAtTheLogon_isNotDisplaced() {
+        Session away = mockSession(96L);
+        when(away.state()).thenReturn(SessionState.DISCONNECTED);
+        acceptor.onSessionStart(away);
+        Session back = mockSession(96L);
+        when(back.state()).thenReturn(SessionState.ACTIVE);
+        acceptor.onSessionStart(back);
+        acceptor.quoted(DEALER_ID);
+        sent.clear();
+
+        acceptor.onDisconnect(0, back, DisconnectReason.REMOTE_DISCONNECT);
+
+        assertThat(sent).singleElement().satisfies(c -> {
+            assertThat(c.commandType()).as("SESSION_DOWN").isEqualTo(7);
+            assertThat(c.side()).as("withdraw").isEqualTo(1);
+            assertThat(c.dealerId()).isEqualTo(DEALER_ID);
+        });
+        assertThat(gate.isPending(DEALER_ID)).isTrue();
+        verify(cancelOnDisconnect).onDisconnect(anyInt(), eq(SENDER), eq(DEALER));
+    }
+
+    /// T-0342: the same for a session that cannot quote: its orders are cancelled at its disconnect.
+    @Test
+    void aRequesterOnlySessionRegisteredAway_replacedByANewObject_hasItsOrdersCancelledAtItsDisconnect() {
+        register(true, RfqRole.REQUESTER);
+        Session away = mockSession(94L);
+        when(away.state()).thenReturn(SessionState.DISCONNECTED);
+        acceptor.onSessionStart(away);
+        Session back = mockSession(94L);
+        when(back.state()).thenReturn(SessionState.ACTIVE);
+        acceptor.onSessionStart(back);
+
+        acceptor.onDisconnect(0, back, DisconnectReason.REMOTE_DISCONNECT);
+
+        verify(cancelOnDisconnect).onDisconnect(anyInt(), eq(SENDER), eq(DEALER));
+    }
+
+    /// T-0342: a new object for a session whose participant is logged on still displaces it.
+    @Test
+    void aNewObjectForASessionLoggedOn_isStillADisplacement() {
+        Session first = mockSession(95L);
+        acceptor.onSessionStart(first);
+        Session second = mockSession(95L);
+        acceptor.onSessionStart(second);
+        acceptor.quoted(DEALER_ID);
+        sent.clear();
+
+        acceptor.onDisconnect(0, second, DisconnectReason.REMOTE_DISCONNECT);
+
+        assertThat(sent).singleElement().satisfies(c -> assertThat(c.side()).as("no withdrawal").isZero());
+        verifyNoInteractions(cancelOnDisconnect);
     }
 
     @Test

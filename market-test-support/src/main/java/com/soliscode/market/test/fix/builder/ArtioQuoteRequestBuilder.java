@@ -18,6 +18,7 @@ public final class ArtioQuoteRequestBuilder {
     private char side;
     private long orderQty;
     private int orderQtyScale;
+    private int quoteType = -1;
 
     private ArtioQuoteRequestBuilder() { }
 
@@ -61,6 +62,15 @@ public final class ArtioQuoteRequestBuilder {
         return this;
     }
 
+    /// `QuoteType (537)` — in the first `NoRelatedSym` entry (T-0342): 0 Indicative, 1 Tradeable.
+    /// Not sent unless set.
+    /// @param value the QuoteType
+    /// @return this builder
+    public ArtioQuoteRequestBuilder quoteType(final int value) {
+        this.quoteType = value;
+        return this;
+    }
+
     /// Builds the populated `QuoteRequestEncoder`.
     /// @return the populated encoder
     public QuoteRequestEncoder build() {
@@ -77,6 +87,9 @@ public final class ArtioQuoteRequestBuilder {
             group.side(side);
         }
         group.orderQtyData().orderQty(orderQty, orderQtyScale);
+        if (quoteType >= 0) {
+            group.quoteType(quoteType);
+        }
         return encoder;
     }
 }

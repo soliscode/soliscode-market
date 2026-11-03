@@ -85,7 +85,8 @@ public class RfqEventPublisher {
                 0, 0, 0, 0, -1, text, 0L));
     }
 
-    /// The invitation to a dealer: QuoteRequest.
+    /// The invitation to a dealer: QuoteRequest, with the QuoteType the requester asked for
+    /// (T-0342).
     ///
     /// @param dealer the dealer
     /// @param rfqId the RFQ
@@ -93,10 +94,11 @@ public class RfqEventPublisher {
     /// @param side the requester's side (0 buy, 1 sell, 2 two-way)
     /// @param quantity the requested quantity
     /// @param expireTimeMs when quoting closes (epoch ms, venue clock)
+    /// @param quoteType what the requester asked for: 1 tradeable quotes, 0 indicative ones as well
     public void publishInvitation(final int dealer, final long rfqId, final int instrumentId, final int side,
-            final long quantity, final long expireTimeMs) {
+            final long quantity, final long expireTimeMs, final int quoteType) {
         publish(new Event(RfqEvent.INVITATION, dealer, 0, rfqId, 0, instrumentId, side, 0, quantity,
-                0, 0, 0, expireTimeMs, -1, "", 0L));
+                0, 0, 0, expireTimeMs, quoteType, "", 0L));
     }
 
     /// The status of a quote, or of a message about one: QuoteStatusReport with QuoteID.

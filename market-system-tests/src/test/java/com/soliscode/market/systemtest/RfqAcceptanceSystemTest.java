@@ -500,11 +500,15 @@ class RfqAcceptanceSystemTest extends RfqVenueSupport {
     }
 
     /// AC-RFQ-23: with `quote-type.default-value: INDICATIVE` a quote without QuoteType is shown as
-    /// indicative (537=0) and cannot be accepted.
+    /// indicative (537=0) and cannot be accepted. T-0342: it is taken because the profile's
+    /// `quote-type.request-default: INDICATIVE` lets a request without QuoteType take indicative
+    /// quotes; the invitation says so (537=0).
     @Test
     void underAnIndicativeDefault_aQuoteWithoutQuoteTypeIsIndicative() {
         String quoteReqId = id("IND");
         String venueRfq = open(quoteReqId, "RFQLIVE", null);
+        assertThat(awaitWith(dealer, "R", FixTags.QUOTE_REQ_ID, venueRfq).getString(FixTags.QUOTE_TYPE))
+                .as("the invitation: indicative quotes asked for").isEqualTo("0");
         dealer.send(ArtioQuoteBuilder.create().quoteReqId(venueRfq).quoteId(id("I")).symbol("RFQLIVE")
                 .bidPx("1").offerPx("12").orderQty(100).build());
         String shown = requester.awaitPresentedQuoteId(quoteReqId, "12", TIMEOUT);
