@@ -97,7 +97,8 @@ market:
       rfq:
         dealers: [ARTIOCLIENT2, ARTIOCLIENT3]
     # T-0305: the acceptance cases. RFQW4's group closes quoting on the first quote (W-4); the only
-    # dealer of RFQNODLR never logs on; RFQBOTH also trades on the book.
+    # dealer of RFQNODLR never logs on; RFQBOTH also trades on the book. T-0311: under W-4 only one
+    # dealer firm may be invited, so RFQW4 and RFQSEALW4 list two sessions of Firm Beta.
     - id: 36
       symbol: RFQW4
       tick: "1"
@@ -110,7 +111,7 @@ market:
       trading-mode: RFQ
       group-id: RFQW4GRP
       rfq:
-        dealers: [ARTIOCLIENT2, ARTIOCLIENT3]
+        dealers: [ARTIOCLIENT2, ARTIOCLIENT2B]
     - id: 37
       symbol: RFQNODLR
       tick: "1"
@@ -160,4 +161,4 @@ market:
       trading-mode: RFQ
       group-id: RFQSEALW4GRP
       rfq:
-        dealers: [ARTIOCLIENT2, ARTIOCLIENT3]
+        dealers: [ARTIOCLIENT2, ARTIOCLIENT2B]

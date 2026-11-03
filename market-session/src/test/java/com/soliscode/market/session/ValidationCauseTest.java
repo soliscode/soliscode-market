@@ -32,8 +32,8 @@ class ValidationCauseTest {
         "Maximum resting order count exceeded: firm",
         "Maximum resting order count exceeded: venue"})
     void aLimitRefusal_exceedsLimit(final String text) {
-        assertThat(ArtioFixTranslator.inferValidationCause(text)).isEqualTo(RejectCause.EXCEEDS_LIMIT);
-        assertThat(new FixSpecRejectCodeMapper().ordRejReason(ArtioFixTranslator.inferValidationCause(text)))
+        assertThat(ValidationCauses.infer(text)).isEqualTo(RejectCause.EXCEEDS_LIMIT);
+        assertThat(new FixSpecRejectCodeMapper().ordRejReason(ValidationCauses.infer(text)))
                 .isEqualTo(3);
     }
 
@@ -48,6 +48,6 @@ class ValidationCauseTest {
         "Price must not be negative",
         "Participant not authorized for instrument"})
     void otherRefusals_areNotLimitRefusals(final String text) {
-        assertThat(ArtioFixTranslator.inferValidationCause(text)).isEqualTo(RejectCause.VALIDATION_FAILED);
+        assertThat(ValidationCauses.infer(text)).isEqualTo(RejectCause.VALIDATION_FAILED);
     }
 }

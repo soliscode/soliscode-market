@@ -188,11 +188,16 @@ public class InstrumentConfiguration {
                         && !cfg.rfq().dealers().isEmpty()
                         ? Set.copyOf(cfg.rfq().dealers()) : null;
                 RfqWindowType rfqWindowType = cfg.rfq() != null ? cfg.rfq().quoteWindowType() : null;
+                // T-0311: so are the dealers-per-request bounds.
+                Integer perRequestMin = cfg.rfq() != null ? cfg.rfq().dealersPerRequestMin() : null;
+                Integer perRequestMax = cfg.rfq() != null ? cfg.rfq().dealersPerRequestMax() : null;
                 InstrumentConfigOverrides overrides =
                         rfqWindow != null || cfg.priceBasis() != null || cfg.contractMultiplier() != null
                                 || presentation != null || rfqDealers != null || rfqWindowType != null
+                                || perRequestMin != null || perRequestMax != null
                         ? new InstrumentConfigOverrides(null, rfqWindow, rfqDealers, null, null, null,
-                                rfqWindowType, null, cfg.priceBasis(), cfg.contractMultiplier(), presentation)
+                                rfqWindowType, null, cfg.priceBasis(), cfg.contractMultiplier(), presentation,
+                                perRequestMin, perRequestMax)
                         : InstrumentConfigOverrides.NONE;
 
                 Instrument instrument = new Instrument(

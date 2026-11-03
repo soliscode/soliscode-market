@@ -42,7 +42,8 @@ class PropertiesBindingTest {
             PreTradeProperties.class,
             TradingCalendarProperties.class,
             InstrumentsProperties.class,
-            TradingScheduleProperties.class
+            TradingScheduleProperties.class,
+            InstrumentGroupsProperties.class
     })
     static class TestConfig { }
 
@@ -69,6 +70,28 @@ class PropertiesBindingTest {
                     .containsExactly("LAG0", "LAG1", "NOLAG");
             assertThat(instruments).extracting(InstrumentsProperties.InstrumentConfig::settlementLagDays)
                     .containsExactly(0, 1, 2);
+        }
+    }
+
+    /// T-0311: `market.instruments[*].rfq.dealers-per-request-min` and `-max` bind as part of the nested
+    /// RFQ record, and `market.instrument-groups.groups[*].rfq-dealers-per-request-min` and `-max` on the
+    /// group, beside a command-line value; an instrument that sets none has none.
+    @Test
+    void rfqDealersPerRequestBounds_bindPerInstrumentAndPerGroup() {
+        try (ConfigurableApplicationContext ctx = boot("--market.matching.thread-count=7")) {
+            List<InstrumentsProperties.InstrumentConfig> instruments =
+                    ctx.getBean(InstrumentsProperties.class).instruments();
+            assertThat(instruments).extracting(i -> i.rfq() == null ? null : i.rfq().dealersPerRequestMin())
+                    .containsExactly(null, null, 2);
+            assertThat(instruments).extracting(i -> i.rfq() == null ? null : i.rfq().dealersPerRequestMax())
+                    .containsExactly(null, null, 5);
+
+            List<InstrumentGroupsProperties.GroupConfig> groups =
+                    ctx.getBean(InstrumentGroupsProperties.class).groups();
+            assertThat(groups).extracting(InstrumentGroupsProperties.GroupConfig::rfqDealersPerRequestMin)
+                    .containsExactly(3);
+            assertThat(groups).extracting(InstrumentGroupsProperties.GroupConfig::rfqDealersPerRequestMax)
+                    .containsExactly(7);
         }
     }
 

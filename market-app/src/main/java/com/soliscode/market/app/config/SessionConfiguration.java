@@ -496,6 +496,7 @@ public class SessionConfiguration {
     /// @param tradingSchedule supplies the venue time zone an `ExpireDate` ends in (T-0230)
     /// @param tradingSessions T-0291: the instruments' trading dates, for GTD expiry
     /// @param rfqIds the RFQ ids shared with the RFQ response poller (T-0301)
+    /// @param rfqMaxDealers `market.rfq.max-dealers`, the most dealer firms a QuoteRequest may name (T-0311)
     /// @return the Artio FIX translator
     @Bean
     public ArtioFixTranslator artioFixTranslator(
@@ -510,7 +511,8 @@ public class SessionConfiguration {
             final OeFixFormatPlugin defaultOeFixPlugin,
             final TradingScheduleProperties tradingSchedule,
             final TradingSessions tradingSessions,
-            final RfqIds rfqIds) {
+            final RfqIds rfqIds,
+            final @Value("${market.rfq.max-dealers:64}") int rfqMaxDealers) {
 
         ArtioFixTranslator.MatchingCommandFactory commandFactory =
                 new ArtioFixTranslator.MatchingCommandFactory() {
@@ -599,6 +601,8 @@ public class SessionConfiguration {
                 policy, rejectCodeMapper, defaultOeFixPlugin);
         // T-0301: the RFQ ids are shared with the RFQ response poller.
         translator.setRfqIds(rfqIds);
+        // T-0311 (RQ-11): a QuoteRequest names at most market.rfq.max-dealers dealer firms (0 means 64).
+        translator.setMaxNamedDealers(rfqMaxDealers > 0 ? rfqMaxDealers : 64);
         // T-0230: an ExpireDate ends at the end of that day in the venue's time zone.
         translator.setVenueZone(tradingSchedule.zoneId());
         // T-0291: a GTD order given only its ExpireDate expires at that trading day's session end.

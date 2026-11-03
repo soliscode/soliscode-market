@@ -295,6 +295,14 @@
           "type": "int64"
         },
         {
+          "id": "rfqDealersPerRequestMin",
+          "type": "int64"
+        },
+        {
+          "id": "rfqDealersPerRequestMax",
+          "type": "int64"
+        },
+        {
           "id": "sessionTypeEligibility",
           "type": "string"
         },
@@ -1157,6 +1165,12 @@
             },
             {
               "ref": "rfqMinDealers"
+            },
+            {
+              "ref": "rfqDealersPerRequestMin"
+            },
+            {
+              "ref": "rfqDealersPerRequestMax"
             },
             {
               "ref": "sessionTypeEligibility"

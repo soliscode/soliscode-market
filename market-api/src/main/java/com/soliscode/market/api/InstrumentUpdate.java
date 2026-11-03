@@ -47,6 +47,8 @@ import org.jspecify.annotations.Nullable;
 /// @param reference              three-state reference data (Feature 041, T-0294): keep, clear
 ///                               (`InstrumentReference.NONE`), or set
 /// @param rfqQuotePresentation   three-state instrument-level RFQ quote-presentation override (T-0303)
+/// @param rfqDealersPerRequestMin three-state instrument-level dealers-per-request minimum override (T-0311)
+/// @param rfqDealersPerRequestMax three-state instrument-level dealers-per-request maximum override (T-0311)
 public record InstrumentUpdate(
         @Nullable Long tickSize,
         @Nullable Long minPrice,
@@ -72,8 +74,65 @@ public record InstrumentUpdate(
         FieldOverride<PriceBasis> priceBasis,
         FieldOverride<Long> contractMultiplier,
         FieldOverride<InstrumentReference> reference,
-        FieldOverride<QuotePresentation> rfqQuotePresentation
+        FieldOverride<QuotePresentation> rfqQuotePresentation,
+        FieldOverride<Integer> rfqDealersPerRequestMin,
+        FieldOverride<Integer> rfqDealersPerRequestMax
 ) {
+
+    /// The update before T-0311: the dealers-per-request bounds are kept.
+    ///
+    /// @param tickSizeArg               new tick size; null = unchanged
+    /// @param minPriceArg               new minimum price; null = unchanged
+    /// @param maxPriceArg               new maximum price; null = unchanged
+    /// @param lotSizeArg                new lot size; null = unchanged
+    /// @param maxOrderSizeArg           new maximum order size; null = unchanged
+    /// @param tradingModeArg            new trading mode; null = unchanged
+    /// @param minQtyArg                 new minimum quantity; null = unchanged
+    /// @param maxQtyArg                 new maximum quantity; null = unchanged
+    /// @param priceBandEnabledArg       new price-band flag; null = unchanged
+    /// @param priceBandReferenceArg     new price-band reference; null = unchanged
+    /// @param priceBandWidthBpsArg      new price-band width in bps; null = unchanged
+    /// @param minDisplayQtyArg          new minimum display quantity; null = unchanged
+    /// @param groupIdArg                new group assignment; null = unchanged
+    /// @param tradingScheduleJsonArg    schedule override
+    /// @param rfqQuoteWindowArg         RFQ quote-window override
+    /// @param rfqDealersArg             RFQ dealer allow-list override
+    /// @param priceBandJsonArg          price-band override
+    /// @param riskLimitsArg             risk-limit override
+    /// @param sessionTypeEligibilityArg session-type eligibility override
+    /// @param rfqQuoteWindowTypeArg     RFQ window-type override
+    /// @param rfqMinDealersArg          MIN_DEALER threshold override
+    /// @param priceBasisArg             price-basis override
+    /// @param contractMultiplierArg     contract-multiplier override
+    /// @param referenceArg              reference-data override
+    /// @param rfqQuotePresentationArg   RFQ quote-presentation override
+    public InstrumentUpdate(final @Nullable Long tickSizeArg, final @Nullable Long minPriceArg,
+                            final @Nullable Long maxPriceArg, final @Nullable Long lotSizeArg,
+                            final @Nullable Long maxOrderSizeArg, final @Nullable TradingMode tradingModeArg,
+                            final @Nullable Long minQtyArg, final @Nullable Long maxQtyArg,
+                            final @Nullable Boolean priceBandEnabledArg,
+                            final @Nullable String priceBandReferenceArg,
+                            final @Nullable Integer priceBandWidthBpsArg,
+                            final @Nullable Long minDisplayQtyArg, final @Nullable String groupIdArg,
+                            final FieldOverride<String> tradingScheduleJsonArg,
+                            final FieldOverride<Duration> rfqQuoteWindowArg,
+                            final FieldOverride<Set<String>> rfqDealersArg,
+                            final FieldOverride<String> priceBandJsonArg,
+                            final FieldOverride<RiskLimitsConfig> riskLimitsArg,
+                            final FieldOverride<Set<TradingMode>> sessionTypeEligibilityArg,
+                            final FieldOverride<RfqWindowType> rfqQuoteWindowTypeArg,
+                            final FieldOverride<Integer> rfqMinDealersArg,
+                            final FieldOverride<PriceBasis> priceBasisArg,
+                            final FieldOverride<Long> contractMultiplierArg,
+                            final FieldOverride<InstrumentReference> referenceArg,
+                            final FieldOverride<QuotePresentation> rfqQuotePresentationArg) {
+        this(tickSizeArg, minPriceArg, maxPriceArg, lotSizeArg, maxOrderSizeArg, tradingModeArg,
+                minQtyArg, maxQtyArg, priceBandEnabledArg, priceBandReferenceArg, priceBandWidthBpsArg,
+                minDisplayQtyArg, groupIdArg, tradingScheduleJsonArg, rfqQuoteWindowArg, rfqDealersArg,
+                priceBandJsonArg, riskLimitsArg, sessionTypeEligibilityArg, rfqQuoteWindowTypeArg, rfqMinDealersArg,
+                priceBasisArg, contractMultiplierArg, referenceArg, rfqQuotePresentationArg,
+                FieldOverride.keep(), FieldOverride.keep());
+    }
 
     /// The update before T-0303: the RFQ quote presentation is kept.
     ///
@@ -277,6 +336,8 @@ public record InstrumentUpdate(
                 && priceBasis.isKeep()
                 && contractMultiplier.isKeep()
                 && reference.isKeep()
-                && rfqQuotePresentation.isKeep();
+                && rfqQuotePresentation.isKeep()
+                && rfqDealersPerRequestMin.isKeep()
+                && rfqDealersPerRequestMax.isKeep();
     }
 }

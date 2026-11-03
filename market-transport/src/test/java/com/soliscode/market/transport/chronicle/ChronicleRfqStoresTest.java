@@ -4,6 +4,11 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 
+import net.openhft.chronicle.queue.ChronicleQueue;
+import net.openhft.chronicle.queue.rollcycles.LegacyRollCycles;
+import net.openhft.chronicle.wire.DocumentContext;
+
+import org.agrona.concurrent.UnsafeBuffer;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -60,7 +65,7 @@ class ChronicleRfqStoresTest {
     @Test
     void theCommandLog_continuesItsNumbering_acrossAReopen() {
         RfqCommandCodec.Logged command = new RfqCommandCodec.Logged(1, 3, 0, 0, 0xFF, 1L, 0L, 1, 0L, 0L, 0L, 0L,
-                10L, 0L, 0, 0L, 11, 0L, 0L);
+                10L, 0L, 0, 0L, 11, 0L, 0L, 0, List.of());
         try (ChronicleRfqCommandLog log = new ChronicleRfqCommandLog(dir.resolve("commands"))) {
             assertThat(log.lastSeqNo()).isZero();
             log.append(1L, 1_000L, command);
@@ -72,6 +77,35 @@ class ChronicleRfqStoresTest {
             log.read(read::add);
             assertThat(read).extracting(RfqCommandCodec.Logged::seqNo).containsExactly(1L, 2L);
             assertThat(read).extracting(RfqCommandCodec.Logged::timestampMs).containsExactly(1_000L, 1_001L);
+        }
+    }
+
+    @Test
+    void theCommandLog_keepsTheDealerFirmsNamed_andReadsAVersion9Entry_asNamingNone() {
+        RfqCommandCodec.Logged named = new RfqCommandCodec.Logged(1, 3, 0, 0, 1, 1L, 0L, 1, 0L, 0L, 0L, 0L,
+                10L, 0L, 0, 0L, 11, 0L, 0L, 4, List.of(2, 5, 6));
+        Path commands = dir.resolve("commands-v9");
+        try (ChronicleQueue queue = ChronicleQueue.singleBuilder(commands).rollCycle(LegacyRollCycles.DAILY).build()) {
+            // An entry as version 9 wrote it: the 112-byte block alone.
+            UnsafeBuffer block = new UnsafeBuffer(new byte[RfqCommandCodec.length(0)]);
+            RfqCommandCodec.Logged plain = new RfqCommandCodec.Logged(1, 3, 0, 0, 1, 1L, 0L, 1, 0L, 0L, 0L, 0L,
+                    10L, 0L, 0, 0L, 11, 0L, 0L, 0, List.of());
+            new RfqCommandCodec().encode(plain, 1L, 1_000L, block, 0);
+            try (DocumentContext dc = queue.acquireAppender().writingDocument()) {
+                dc.wire().bytes().write(block.byteArray(), 0, RfqCommandCodec.BLOCK_LENGTH);
+            }
+        }
+        try (ChronicleRfqCommandLog log = new ChronicleRfqCommandLog(commands)) {
+            assertThat(log.lastSeqNo()).isEqualTo(1L);
+            log.append(2L, 1_001L, named);
+            assertThat(log.lastSeqNo()).isEqualTo(2L);
+            List<RfqCommandCodec.Logged> read = new ArrayList<>();
+            log.read(read::add);
+            assertThat(read).extracting(RfqCommandCodec.Logged::seqNo).containsExactly(1L, 2L);
+            assertThat(read.get(0).namedDealerCount()).isZero();
+            assertThat(read.get(0).firmId()).isZero();
+            assertThat(read.get(1).namedDealers()).containsExactly(2, 5, 6);
+            assertThat(read.get(1).firmId()).isEqualTo(4);
         }
     }
 }

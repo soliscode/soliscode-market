@@ -136,7 +136,7 @@ class PreTradeValidatorNotionalTest {
                 .isEqualTo(PreTradeValidator.MARKET_ORDER_NO_REFERENCE_PRICE);
         assertThat(validate(validator(limits(-1, -1, -1)), market(EQUITY, Side.BUY, 1)))
                 .as("no notional limit: nothing to judge").isNull();
-        assertThat(ArtioFixTranslator.inferValidationCause(PreTradeValidator.MARKET_ORDER_NO_REFERENCE_PRICE))
+        assertThat(ValidationCauses.infer(PreTradeValidator.MARKET_ORDER_NO_REFERENCE_PRICE))
                 .as("OrdRejReason 3").isEqualTo(com.soliscode.market.api.RejectCause.EXCEEDS_LIMIT);
     }
 

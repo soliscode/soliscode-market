@@ -73,6 +73,9 @@ public class InMemoryInstrumentGroupService implements VenueClockAware, Instrume
     /// T-0218: the venue clock; see [#setVenueClock].
     private volatile VenueClock venueClock = VenueClock.SYSTEM;
 
+    /// T-0311: the RFQ dealers-per-request check; see [#setRfqDealerBoundsCheck].
+    private volatile @Nullable RfqDealerBoundsCheck dealerBoundsCheck;
+
     /// Creates an empty service with the implicit DEFAULT group materialized.
     public InMemoryInstrumentGroupService() {
         InstrumentGroup defaultGroup = new InstrumentGroup(
@@ -91,6 +94,15 @@ public class InMemoryInstrumentGroupService implements VenueClockAware, Instrume
     @Override
     public void setVenueClock(final VenueClock venueClockArg) {
         this.venueClock = venueClockArg;
+    }
+
+    /// T-0311: sets the check every group create, update and delete must pass: no instrument of the
+    /// group may be left with RFQ dealers-per-request bounds it refuses (none until set). Called once
+    /// by the wiring, before the service takes changes.
+    ///
+    /// @param check the check
+    public void setRfqDealerBoundsCheck(final RfqDealerBoundsCheck check) {
+        this.dealerBoundsCheck = check;
     }
 
     // ------------------------------------------------------------------
@@ -336,7 +348,18 @@ public class InMemoryInstrumentGroupService implements VenueClockAware, Instrume
             return new IllegalArgumentException("INVALID_REQUEST: contract multiplier must be 1 or more; got "
                     + request.contractMultiplier());
         }
-        return null;
+        Throwable bounds = perRequestProblem(request.rfqDealersPerRequestMin(), request.rfqDealersPerRequestMax());
+        if (bounds != null) {
+            return bounds;
+        }
+        // T-0311: instruments may already name the group before it is created.
+        InstrumentGroup post;
+        try {
+            post = buildGroup(request, 0L);
+        } catch (IllegalArgumentException ex) {
+            return ex;
+        }
+        return dealerBoundsProblem(request.groupId(), post);
     }
 
     /// Validates the inputs and returns `null` if valid, otherwise a throwable describing the violation.
@@ -366,7 +389,23 @@ public class InMemoryInstrumentGroupService implements VenueClockAware, Instrume
             return new IllegalArgumentException("INVALID_REQUEST: contract multiplier must be 1 or more; got "
                     + multiplier);
         }
-        return null;
+        Throwable bounds = perRequestProblem(
+                update.rfqDealersPerRequestMin().isSet() ? update.rfqDealersPerRequestMin().value() : null,
+                update.rfqDealersPerRequestMax().isSet() ? update.rfqDealersPerRequestMax().value() : null);
+        if (bounds != null) {
+            return bounds;
+        }
+        InstrumentGroup existing = groupId != null ? byId.get(groupId) : null;
+        if (existing == null) {
+            return null;
+        }
+        InstrumentGroup post;
+        try {
+            post = applyUpdateFields(existing, update, 0L);
+        } catch (IllegalArgumentException ex) {
+            return ex;
+        }
+        return dealerBoundsProblem(groupId, post);
     }
 
     /// Validates the inputs and returns `null` if valid, otherwise a throwable describing the violation.
@@ -386,7 +425,29 @@ public class InMemoryInstrumentGroupService implements VenueClockAware, Instrume
             return new IllegalArgumentException(
                     "FORBIDDEN: principal lacks VENUE_OPERATOR role");
         }
+        // T-0311: the group's instruments would fall through to the venue tier.
+        return dealerBoundsProblem(groupId, null);
+    }
+
+    /// T-0311: a dealers-per-request override below 1.
+    private static @Nullable Throwable perRequestProblem(final @Nullable Integer min, final @Nullable Integer max) {
+        if (min != null && min < 1) {
+            return new IllegalArgumentException("INVALID_REQUEST: rfq dealers-per-request min must be 1 or more; got "
+                    + min);
+        }
+        if (max != null && max < 1) {
+            return new IllegalArgumentException("INVALID_REQUEST: rfq dealers-per-request max must be 1 or more; got "
+                    + max);
+        }
         return null;
+    }
+
+    /// T-0311: the first problem an instrument of the group would have with its RFQ
+    /// dealers-per-request bounds if the group were as given (null when deleted).
+    private @Nullable Throwable dealerBoundsProblem(final String groupId, final @Nullable InstrumentGroup post) {
+        RfqDealerBoundsCheck check = dealerBoundsCheck;
+        String problem = check != null ? check.checkGroup(groupId, post) : null;
+        return problem != null ? new IllegalArgumentException(problem) : null;
     }
 
     /// Returns the write-lock object used to serialize mutations. Exposed
@@ -422,6 +483,8 @@ public class InMemoryInstrumentGroupService implements VenueClockAware, Instrume
                 request.priceBasis(),
                 request.contractMultiplier(),
                 request.rfqQuotePresentation(),
+                request.rfqDealersPerRequestMin(),
+                request.rfqDealersPerRequestMax(),
                 nowNanos,
                 nowNanos);
     }
@@ -448,10 +511,13 @@ public class InMemoryInstrumentGroupService implements VenueClockAware, Instrume
         var priceBasis = pick(update.priceBasis(), existing.priceBasis());
         var multiplier = pick(update.contractMultiplier(), existing.contractMultiplier());
         var presentation = pick(update.rfqQuotePresentation(), existing.rfqQuotePresentation());
+        var perRequestMin = pick(update.rfqDealersPerRequestMin(), existing.rfqDealersPerRequestMin());
+        var perRequestMax = pick(update.rfqDealersPerRequestMax(), existing.rfqDealersPerRequestMax());
         return new InstrumentGroup(
                 existing.groupId(), name,
                 schedule, window, dealers, band, risk, eligibility,
                 windowType, minDealers, priceBasis, multiplier, presentation,
+                perRequestMin, perRequestMax,
                 existing.createdAtNanos(), nowNanos);
     }
 
@@ -489,6 +555,8 @@ public class InMemoryInstrumentGroupService implements VenueClockAware, Instrume
                 && update.priceBasis().isKeep()
                 && update.contractMultiplier().isKeep()
                 && update.rfqQuotePresentation().isKeep()
+                && update.rfqDealersPerRequestMin().isKeep()
+                && update.rfqDealersPerRequestMax().isKeep()
                 && !update.riskLimits().isKeep();
         return risksOnly && who.hasRole(ConfigRole.RISK_ADMIN.name());
     }

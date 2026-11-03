@@ -769,11 +769,19 @@ public record InstrumentsProperties(
         /// @param quoteWindowType optional per-instrument quote window type (T-0304): TIMER,
         ///                    MIN_DEALER, REQUESTER_CLOSE or FIRST_RESPONSE; wins over the group's and
         ///                    the venue's `market.rfq.quote-window.default-type`
+        /// @param dealersPerRequestMin optional fewest dealer firms an RFQ on the instrument must reach,
+        ///                    1 or more (T-0311); wins over the group's and the venue's
+        ///                    `market.rfq.dealers-per-request.min`
+        /// @param dealersPerRequestMax optional most dealer firms an RFQ on the instrument may name, from
+        ///                    the minimum to `market.rfq.max-dealers` (T-0311); wins over the group's and
+        ///                    the venue's `market.rfq.dealers-per-request.max`
         public record RfqInstrumentConfig(
                 @Nullable List<String> dealers,
                 @Nullable Duration quoteWindow,
                 @Nullable QuotePresentation quotePresentation,
-                @Nullable RfqWindowType quoteWindowType
+                @Nullable RfqWindowType quoteWindowType,
+                @Nullable Integer dealersPerRequestMin,
+                @Nullable Integer dealersPerRequestMax
         ) {
 
             /// Canonical constructor — must be `@ConstructorBinding` per the
@@ -789,7 +797,20 @@ public record InstrumentsProperties(
             ///
             /// @param dealersArg CompIDs of dealers eligible for this instrument
             public RfqInstrumentConfig(final @Nullable List<String> dealersArg) {
-                this(dealersArg, null, null, null);
+                this(dealersArg, null, null, null, null, null);
+            }
+
+            /// The configuration before T-0311: no dealers-per-request bounds.
+            ///
+            /// @param dealersArg           CompIDs of dealers eligible for this instrument
+            /// @param quoteWindowArg       per-instrument RFQ quote-window override, or null
+            /// @param quotePresentationArg per-instrument quote presentation, or null
+            /// @param quoteWindowTypeArg   per-instrument quote window type, or null
+            public RfqInstrumentConfig(final @Nullable List<String> dealersArg,
+                                       final @Nullable Duration quoteWindowArg,
+                                       final @Nullable QuotePresentation quotePresentationArg,
+                                       final @Nullable RfqWindowType quoteWindowTypeArg) {
+                this(dealersArg, quoteWindowArg, quotePresentationArg, quoteWindowTypeArg, null, null);
             }
 
             /// The configuration before T-0304: no quote window type.

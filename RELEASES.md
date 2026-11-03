@@ -5,6 +5,33 @@ Renumbered on 2026-10-20 (T-0268): these releases were made as `1.0.N` and are n
 Each release is installed in the local Maven repository as `0.1.N` and tagged `v0.1.N`.
 See docs/tech-design/reference/build-and-test.md, "Releases".
 
+## Unreleased
+
+Merged since the last release. The next `/release` uses the caller-visible changes below and
+replaces this section with the release's own.
+
+### Caller-visible changes
+
+- **A QuoteRequest names the dealers it asks, or asks all (T-0311, RQ-11).** Before, every RFQ went to the instrument's whole dealer list and Parties on a QuoteRequest were ignored.
+  - **Naming dealers:** Parties inside NoRelatedSym, one entry per dealer firm: PartyID (448) the firm's id (`market.firms[*].id`), PartyIDSource (447) `D`, PartyRole (452) 35. Only those firms' dealers logged on are invited, every quoting session of each. Entries with another PartyRole are ignored; a request with no PartyRole 35 entry asks all, as before.
+  - **A dealer is a firm** for the bounds: a firm's sessions count once, a session with no firm (`market.sessions.list`) as one of its own.
+  - **The requester's own firm is never invited**, named or not. Before, another session of the requester's firm whose RFQ role lets it quote was invited to its RFQs.
+  - **New refusals (QuoteRequestReject):**
+    - 658=6, "Dealer firm *f* may not be asked": a named firm that is no dealer firm, the requester's own, without a dealer on the instrument's list, or outside the requester firm's relationships;
+    - 658=8, "More dealers named (*n*) than this instrument's maximum (*m*)" (or "than the venue's maximum", above `max-dealers`, before the QuoteReqID is taken);
+    - 658=8, "Fewer dealers than this instrument's minimum (*m*): *k* can be asked";
+    - 658=99 for a malformed Parties entry, naming the field ("PartyID (448) must begin each Parties entry", "PartyRole (452) is required on each Parties entry", "PartyIDSource (447) of a named dealer must be D (the venue's firm id)", "PartyID (448) of a named dealer must be a firm id: *x*").
+  - **Rule W-4 is enforced:** under a FIRST_RESPONSE window a request that would reach more than one dealer firm is refused, 658=99, "FIRST_RESPONSE window type requires a single-dealer RFQ". A FIRST_RESPONSE instrument whose list spans several firms (or that has no list) now refuses every request that names none; start-up warns of one.
+  - **Invitations fill `max-dealers` firm by firm** (one session of each firm first), so when more sessions are eligible than fit, no firm is left out for another firm's extra sessions.
+- **The RFQ command log's entries carry the requester's firm and the named firms** (SBE schema version 10). An entry written by 0.1.28 reads as naming none.
+
+### Settings
+
+- **Built** `market.rfq.dealers-per-request.min` (integer, default 1) and `.max` (integer, default `market.rfq.max-dealers`), refused at start-up before: the fewest dealer firms a request must reach, named or not, and the most it may name. Asking all is bounded only by `max-dealers`.
+- **Added** `market.instrument-groups.groups[*].rfq-dealers-per-request-min`, `-max` and `market.instruments[*].rfq.dealers-per-request-min`, `-max`: the group's and the instrument's bounds, resolved instrument, then group, then venue; changeable at runtime (`rfqDealersPerRequestMin`, `rfqDealersPerRequestMax` on `PATCH /admin/instruments/{id}`, and the group service). Start-up and every change refuse a value below 1, a maximum above `max-dealers`, an instrument's minimum above its maximum, or a minimum above 1 under FIRST_RESPONSE.
+- **Added** `market.firms[*].rfq-dealer-firms` (list of firm ids; default none, any dealer): the dealer firms the firm's sessions may ask. Under `market.config.source=JDBC`, the new `market_firm_rfq_dealer_firms` table (migration V14). Start-up refuses an id no firm has, or the firm's own.
+- **Migrations** V13 (`market_instrument_groups.rfq_dealers_per_request_min`, `_max`) and V14 (`market_firm_rfq_dealer_firms`).
+
 ## 0.1.28 — 2026-11-03
 
 Commit `0a1aea88`. Full system suite: Tests run: 698, Failures: 0, Errors: 0, Skipped: 7.

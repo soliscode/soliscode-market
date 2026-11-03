@@ -405,7 +405,11 @@ keys. The generated catalog `docs/tech-design/reference/settings.md` has every k
 | `market.rfq.selection-timeout-seconds` | int | 0 | WARN if below `negotiation-timeout-seconds` |
 | `market.rfq.timer-batch-size`, `.expiry-batch-size` | int | 50 | Timers, and quote expiries, fired per `RfqTimerThread` tick; 0 or less means 50 |
 | `market.rfq.done-away-notification` | boolean | `false` | WARN per multi-dealer RFQ instrument if false (also with `FULL_DISCLOSURE` or `POST_TRADE`) |
-| `market.rfq.recovery-timeout-seconds`, `.dealer-feedback`, `.show-size-to-dealers`, `.dealers-per-request.*` | — | — | Not built; FATAL naming the task (RQ-10, RQ-14, RQ-12, RQ-11) |
+| `market.rfq.recovery-timeout-seconds`, `.dealer-feedback`, `.show-size-to-dealers` | — | — | Not built; FATAL naming the task (RQ-10, RQ-14, RQ-12) |
+| `market.rfq.dealers-per-request.min`, `.max` | int | 1, `max-dealers` | T-0311: read by `@Value` (venue defaults of the group-able fields `RFQ_DEALERS_PER_REQUEST_MIN`/`MAX`). FATAL below 1, a max above `max-dealers`, an instrument's resolved min above its max, or above 1 under FIRST_RESPONSE; the Feature 033 services refuse the same on every change |
+| `market.instrument-groups.groups[].rfq-dealers-per-request-min`, `-max` | Integer | (venue) | T-0311: `GroupConfig`; projected into `market_instrument_groups` (V13) |
+| `market.instruments[].rfq.dealers-per-request-min`, `-max` | Integer | (group, then venue) | T-0311: `RfqInstrumentConfig`, seeded into the instrument's overrides |
+| `market.firms[].rfq-dealer-firms` | list<Integer> | none (any) | T-0311: `FirmsProperties.Firm`; JDBC `market_firm_rfq_dealer_firms` (V14); `RfqDealerRelationships`. FATAL for an id no firm has, or the firm's own |
 | `market.rfq.id-retention` | — | — | Retired; FATAL |
 | `market.sessions[].rfq-cancel-on-disconnect` | boolean | `true` | Per session |
 | `market.instruments[].trading-mode` | enum | `ORDER` | One of `ORDER`, `RFQ`, `BOTH` |
@@ -541,6 +545,25 @@ All 90 ACs are covered. The table below maps each AC to the implementing class(e
 | AC-RFQ-88..90 | Config validation | `MarketConfigValidator` |
 
 ---
+
+## Dealer selection (T-0311, RQ-11)
+
+As built; the rules are in Feature 011 design, "Dealer selection".
+
+| Where | Class | What |
+|-------|-------|------|
+| market-session | `ArtioFixDecoders.PartiesReader` | Reads the QuoteRequest's Parties field by field (the parser has no dictionary): PartyID begins an entry; keeps the PartyRole 35 firms, each once, or the first problem |
+| market-session | `ArtioFixTranslator.translateQuoteRequest` | After the QuoteType check, before `RfqIds.openRfq`: refuses a Parties problem (658=99) or more firms than `setMaxNamedDealers` (`market.rfq.max-dealers`, 658=8); puts `firmId` and the named firms on `MutableRfqCommand` |
+| market-session | `SessionRegistry` | The CompID index is a `ConcurrentHashMap`; `version()` rises after every register and unregister; `sessions()` copies them |
+| market-session | `ValidationCauses` | `inferValidationCause`, moved out of the translator to keep it under the file-length limit |
+| market-api | `RfqCommand.firmId()`, `namedDealerCount()`, `namedDealer(i)` | Defaults 0, 0 and none |
+| market-transport | `RfqCommandCodec`, `ChronicleRfqCommandLog` | Schema version 10: `firmId` at offset 92, group `namedDealers`; entries read by their own length, a 112-byte (version 9) entry as naming none |
+| market-rfq | `DealerPolicy` | The firm of a dealer id, whether a firm is a dealer firm, `mayAsk`, the bounds, whether the window is FIRST_RESPONSE; `DealerPolicy.OPEN` when none is wired |
+| market-rfq | `RfqProcessor.open(command, router, online, everyDealer, policy, …)` | The checks in order; candidates, then the firm-by-firm fill of `max-dealers` sessions into pre-allocated arrays (grown only for a longer list); the refusals |
+| market-rfq | `RfqEngine.setDealerPolicy` | Passes the policy, and the dealers logged on for an `EVERY_DEALER` instrument |
+| market-app | `RfqDealerPolicy` | Dealer id → firm on a miss (the shared CompID → dealer-id map, then the registry), the dealer firms rebuilt on the registry's version, the bounds and window type from `InstrumentEffectiveConfigResolver` |
+| market-app | `RfqDealerRelationships` | From `market.firms[*].rfq-dealer-firms`, or the `market_firm_rfq_dealer_firms` table on the JDBC source |
+| market-app | `RfqSettingsValidator` | The FATAL and WARN rules above |
 
 ## Concurrency Notes
 

@@ -69,6 +69,15 @@ public final class GroupableField<T> {
     public static final GroupableField<QuotePresentation> RFQ_QUOTE_PRESENTATION =
             new GroupableField<>("RFQ_QUOTE_PRESENTATION", QuotePresentation.class);
 
+    /// The fewest dealer firms an RFQ must reach, 1 or more (T-0311, RQ-11).
+    public static final GroupableField<Integer> RFQ_DEALERS_PER_REQUEST_MIN =
+            new GroupableField<>("RFQ_DEALERS_PER_REQUEST_MIN", Integer.class);
+
+    /// The most dealer firms an RFQ may name, from the minimum to `market.rfq.max-dealers`
+    /// (T-0311, RQ-11).
+    public static final GroupableField<Integer> RFQ_DEALERS_PER_REQUEST_MAX =
+            new GroupableField<>("RFQ_DEALERS_PER_REQUEST_MAX", Integer.class);
+
     private final String name;
     private final Class<T> type;
 

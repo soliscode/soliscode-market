@@ -4,6 +4,7 @@ import java.util.List;
 
 import org.jspecify.annotations.Nullable;
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.ConstructorBinding;
 
 /// Binds the `market.firms` list of firm definitions (T-0145 — formerly
 /// the `MarketProperties.firms` root component and
@@ -28,10 +29,29 @@ public record FirmsProperties(
     /// @param id optional explicit firm ID
     /// @param smpEnabled whether self-match prevention is enabled
     /// @param sessions FIX sessions belonging to this firm
+    /// @param rfqDealerFirms T-0311 (RQ-11): the dealer firms (their ids) this firm's sessions may
+    ///        ask for quotes, by name or by asking all; left out or empty, any dealer
     public record Firm(
             String name,
             @Nullable Integer id,
             boolean smpEnabled,
-            @Nullable List<SessionsProperties.SessionConfig> sessions
-    ) {}
+            @Nullable List<SessionsProperties.SessionConfig> sessions,
+            @Nullable List<Integer> rfqDealerFirms
+    ) {
+        /// Canonical constructor: `@ConstructorBinding` is required because the record declares a
+        /// convenience constructor; without it Spring binds nothing.
+        @ConstructorBinding
+        public Firm { }
+
+        /// A firm as before T-0311: no dealer relationships.
+        ///
+        /// @param nameArg       firm display name
+        /// @param idArg         optional explicit firm ID
+        /// @param smpEnabledArg whether self-match prevention is enabled
+        /// @param sessionsArg   FIX sessions belonging to this firm
+        public Firm(final String nameArg, final @Nullable Integer idArg, final boolean smpEnabledArg,
+                    final @Nullable List<SessionsProperties.SessionConfig> sessionsArg) {
+            this(nameArg, idArg, smpEnabledArg, sessionsArg, null);
+        }
+    }
 }

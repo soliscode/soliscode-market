@@ -34,6 +34,7 @@ import com.soliscode.market.api.QuoteWindowStrategy;
 import com.soliscode.market.api.RfqCommand;
 import com.soliscode.market.api.RfqEvent;
 import com.soliscode.market.api.RfqEventReader;
+import com.soliscode.market.api.RfqWindowType;
 import com.soliscode.market.api.TradingState;
 import com.soliscode.market.api.Transport;
 import com.soliscode.market.api.VenueClock;
@@ -256,6 +257,50 @@ public class RfqConfiguration {
         return loader;
     }
 
+    /// T-0311 (RQ-11): the firms' RFQ dealer relationships: `market.firms[*].rfq-dealer-firms`, or on
+    /// the JDBC source the `market_firm_rfq_dealer_firms` table.
+    ///
+    /// @param configSource where the venue's configuration is kept
+    /// @param firms the `market.firms` settings
+    /// @param dataSource the venue's database, on the JDBC source
+    /// @return the relationships
+    @Bean
+    public RfqDealerRelationships rfqDealerRelationships(final ConfigSourceProperties configSource,
+            final ObjectProvider<FirmsProperties> firms, final @Autowired(required = false) DataSource dataSource) {
+        if (configSource.source() == ConfigSourceProperties.Source.JDBC && dataSource != null) {
+            try (Connection conn = dataSource.getConnection()) {
+                return RfqDealerRelationships.fromDatabase(conn);
+            } catch (SQLException e) {
+                throw new IllegalStateException("Failed to load the firms' RFQ dealer relationships", e);
+            }
+        }
+        return RfqDealerRelationships.fromSettings(firms.getIfAvailable());
+    }
+
+    /// T-0311 (RQ-11): the RFQ engine's dealer policy ([RfqDealerPolicy]).
+    ///
+    /// @param sessionRegistry the session registry
+    /// @param dealerIdMap the shared CompID → dealer-id map
+    /// @param relationships the firms' relationships
+    /// @param effectiveConfigResolver the instrument → group → venue configuration, when wired
+    /// @param rfq the RFQ settings (`max-dealers`, the venue's window type)
+    /// @param venueMin `market.rfq.dealers-per-request.min`
+    /// @param venueMax `market.rfq.dealers-per-request.max`; 0 when left out, meaning `max-dealers`
+    /// @return the policy
+    @Bean
+    public RfqDealerPolicy rfqDealerPolicy(final SessionRegistry sessionRegistry,
+            final ConcurrentHashMap<String, Integer> dealerIdMap, final RfqDealerRelationships relationships,
+            final @Autowired(required = false) InstrumentEffectiveConfigResolver effectiveConfigResolver,
+            final RfqProperties rfq,
+            final @Value("${market.rfq.dealers-per-request.min:1}") int venueMin,
+            final @Value("${market.rfq.dealers-per-request.max:0}") int venueMax) {
+        RfqProperties.QuoteWindow window = rfq.quoteWindow();
+        RfqWindowType windowType = window != null && window.defaultType() != null
+                ? RfqWindowType.valueOf(window.defaultType().name()) : RfqWindowType.TIMER;
+        return new RfqDealerPolicy(sessionRegistry, dealerIdMap, relationships, effectiveConfigResolver,
+                venueMin, venueMax > 0 ? venueMax : rfq.maxDealers(), windowType);
+    }
+
     /// Creates the dealer router. T-0304 (Features 033, 039): with the effective-config resolver,
     /// each RFQ's dealers are resolved when it opens (instrument, then the database's list, then
     /// group, then by `market.rfq.no-dealer-list` every dealer logged on or none: [RfqDealerLists]);
@@ -314,6 +359,7 @@ public class RfqConfiguration {
     /// @param sizeWeight T-0304: the WEIGHTED strategy's weight on size, when given
     /// @param rfqStores ADR 048: the RFQ command log and event journal
     /// @param restartOpenRfqs ADR 048: what a restart does with an open RFQ (`market.rfq.restart.open-rfqs`)
+    /// @param dealerPolicy T-0311: the firms behind the dealers, the relationships and the bounds
     /// @return RFQ engine
     @Bean
     public RfqEngine rfqEngine(
@@ -335,7 +381,8 @@ public class RfqConfiguration {
             final @Value("${market.rfq.quote-selection.weighted.price-weight:#{null}}") @Nullable Double priceWeight,
             final @Value("${market.rfq.quote-selection.weighted.size-weight:#{null}}") @Nullable Double sizeWeight,
             final RfqStores rfqStores,
-            final @Value("${market.rfq.restart.open-rfqs:END}") String restartOpenRfqs) {
+            final @Value("${market.rfq.restart.open-rfqs:END}") String restartOpenRfqs,
+            final RfqDealerPolicy dealerPolicy) {
 
         int maxRfqs = rfq.maxConcurrentRfqs();
         // T-0304 (Feature 011 Rule NEG-0): a setting, off by default (was on whenever EXPLICIT).
@@ -394,6 +441,8 @@ public class RfqConfiguration {
         engine.setRememberedRfqs(RfqIds.REMEMBERED_RFQS);
         // T-0303: only dealers logged on are invited (the acceptor reports logons and disconnects).
         engine.setTrackDealerSessions(true);
+        // T-0311 (RQ-11): named dealers, the requester firms' relationships and the bounds.
+        engine.setDealerPolicy(dealerPolicy);
         // T-0303: LIVE or SEALED presentation, per instrument → group → venue (Feature 033).
         QuotePresentation venuePresentation = rfq.quotePresentation() != null
                 ? rfq.quotePresentation() : QuotePresentation.LIVE;

@@ -1,5 +1,7 @@
 package com.soliscode.market.transport.codec.sbe;
 
+import java.util.List;
+
 import org.agrona.concurrent.UnsafeBuffer;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -20,12 +22,12 @@ class RfqCodecsTest {
         RfqCommandCodec codec = new RfqCommandCodec();
         RfqCommandCodec.Logged in = new RfqCommandCodec.Logged(2, 0x10000007, 1, 3, 0xFF, 42L, 77L, 9,
                 101_000_000_000L, 102_000_000_000L, 5_000L, 6_000L, 7_000L, 1_700_000_000_123L, 0x10000007,
-                88L, 12, 0L, 0L);
+                88L, 12, 0L, 0L, 0, List.of());
 
         int length = codec.encode(in, 1234L, 1_700_000_000_999L, buffer, 8);
-        RfqCommandCodec.Logged out = codec.decode(buffer, 8);
+        RfqCommandCodec.Logged out = codec.decode(buffer, 8, length);
 
-        assertThat(length).isEqualTo(RfqCommandCodec.LENGTH);
+        assertThat(length).isEqualTo(RfqCommandCodec.length(0));
         assertThat(out.commandType()).isEqualTo(2);
         assertThat(out.sessionId()).isEqualTo(0x10000007);
         assertThat(out.side()).isEqualTo(1);
@@ -83,5 +85,41 @@ class RfqCodecsTest {
 
         assertThat(length).isLessThanOrEqualTo(RfqEventCodec.MAX_LENGTH);
         assertThat(text).startsWith(codec.decode(buffer, 0).text());
+    }
+
+    @Test
+    void aQuoteRequest_roundTrips_withItsFirm_andTheDealerFirmsItNames() {
+        RfqCommandCodec codec = new RfqCommandCodec();
+        RfqCommandCodec.Logged in = new RfqCommandCodec.Logged(1, 3, 0, 0, 1, 42L, 0L, 9, 0L, 0L, 0L, 0L,
+                1_000L, 0L, 0, 0L, 12, 0L, 0L, 7, List.of(2, 5, 11));
+
+        int length = codec.encode(in, 5L, 1_700_000_000_000L, buffer, 8);
+        RfqCommandCodec.Logged out = codec.decode(buffer, 8, length);
+
+        assertThat(length).isEqualTo(RfqCommandCodec.length(3));
+        assertThat(out.firmId()).isEqualTo(7);
+        assertThat(out.namedDealerCount()).isEqualTo(3);
+        assertThat(out.namedDealers()).containsExactly(2, 5, 11);
+        assertThat(out.seqNo()).isEqualTo(5L);
+        assertThat(out.participantId()).isEqualTo(12);
+    }
+
+    @Test
+    void anEntryWrittenUnderVersion9_theBlockAlone_readsAsNamingNone_firm0() {
+        RfqCommandCodec codec = new RfqCommandCodec();
+        RfqCommandCodec.Logged in = new RfqCommandCodec.Logged(1, 3, 0, 0, 1, 42L, 0L, 9, 0L, 0L, 0L, 0L,
+                1_000L, 0L, 0, 0L, 12, 0L, 0L, 0, List.of());
+        codec.encode(in, 5L, 1_700_000_000_000L, buffer, 8);
+        // Version 9 wrote the 112-byte block with 0 in the padding where firmId now is, and no group.
+        UnsafeBuffer v9 = new UnsafeBuffer(new byte[RfqCommandCodec.BLOCK_LENGTH]);
+        v9.putBytes(0, buffer, 8, RfqCommandCodec.BLOCK_LENGTH);
+
+        RfqCommandCodec.Logged out = codec.decode(v9, 0, RfqCommandCodec.BLOCK_LENGTH);
+
+        assertThat(out.firmId()).isZero();
+        assertThat(out.namedDealerCount()).isZero();
+        assertThat(out.rfqId()).isEqualTo(42L);
+        assertThat(out.seqNo()).isEqualTo(5L);
+        assertThat(out.timestampMs()).isEqualTo(1_700_000_000_000L);
     }
 }

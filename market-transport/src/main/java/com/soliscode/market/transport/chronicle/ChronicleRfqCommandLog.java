@@ -10,6 +10,7 @@ import net.openhft.chronicle.queue.TailerDirection;
 import net.openhft.chronicle.queue.rollcycles.LegacyRollCycles;
 import net.openhft.chronicle.wire.DocumentContext;
 
+import org.agrona.ExpandableArrayBuffer;
 import org.agrona.concurrent.UnsafeBuffer;
 import org.jspecify.annotations.Nullable;
 
@@ -21,13 +22,16 @@ import com.soliscode.market.transport.codec.sbe.RfqCommandCodec;
 /// with each command's number and venue time (`<persistence-dir>/rfq/commands`). The RFQ engine
 /// appends each command before applying it.
 ///
+/// T-0311: an entry's length varies with the dealer firms a QuoteRequest names; each is read by its
+/// own length, so an entry written under schema version 9 (the block alone) reads as naming none.
+///
 /// Thread safety: [#append] from the RFQ engine's thread; [#lastSeqNo] and [#read] at start-up.
 public final class ChronicleRfqCommandLog implements RfqCommandLog, AutoCloseable {
 
     private final ChronicleQueue queue;
     private final RfqCommandCodec codec = new RfqCommandCodec();
-    private final byte[] encoded = new byte[RfqCommandCodec.LENGTH];
-    private final UnsafeBuffer encodeBuffer = new UnsafeBuffer(encoded);
+    /// Grows to the longest command appended so far, then no longer allocates.
+    private final ExpandableArrayBuffer encodeBuffer = new ExpandableArrayBuffer(RfqCommandCodec.length(0));
 
     /// Opens (or creates) the log.
     ///
@@ -38,9 +42,9 @@ public final class ChronicleRfqCommandLog implements RfqCommandLog, AutoCloseabl
 
     @Override
     public synchronized void append(final long seqNo, final long timestampMs, final RfqCommand command) {
-        codec.encode(command, seqNo, timestampMs, encodeBuffer, 0);
+        int length = codec.encode(command, seqNo, timestampMs, encodeBuffer, 0);
         try (DocumentContext dc = queue.acquireAppender().writingDocument()) {
-            dc.wire().bytes().write(encoded, 0, RfqCommandCodec.LENGTH);
+            dc.wire().bytes().write(encodeBuffer.byteArray(), 0, length);
         }
     }
 
@@ -70,9 +74,11 @@ public final class ChronicleRfqCommandLog implements RfqCommandLog, AutoCloseabl
                 return null;
             }
             Bytes<?> bytes = dc.wire().bytes();
-            byte[] read = new byte[RfqCommandCodec.LENGTH];
-            bytes.read(read, 0, (int) Math.min(bytes.readRemaining(), read.length));
-            return codec.decode(new UnsafeBuffer(read), 0);
+            int length = (int) bytes.readRemaining();
+            // A zeroed buffer at least a block long, so a short or version 9 entry reads safely.
+            byte[] read = new byte[Math.max(length, RfqCommandCodec.BLOCK_LENGTH)];
+            bytes.read(read, 0, length);
+            return codec.decode(new UnsafeBuffer(read), 0, length);
         }
     }
 

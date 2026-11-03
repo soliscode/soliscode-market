@@ -21,6 +21,7 @@ import com.soliscode.market.api.TradingMode;
 import com.soliscode.market.api.TradingState;
 import com.soliscode.market.refdata.InMemoryInstrumentService;
 import com.soliscode.market.refdata.InMemoryMembershipService;
+import com.soliscode.market.session.artiogen.builder.PartiesEncoder;
 import com.soliscode.market.session.artiogen.builder.QuoteCancelEncoder;
 import com.soliscode.market.session.artiogen.builder.QuoteEncoder;
 import com.soliscode.market.session.artiogen.builder.QuoteRequestEncoder;
@@ -143,6 +144,65 @@ class ArtioFixTranslatorRfqTest {
         assertThat(rejections).singleElement().asString()
                 .isEqualTo("AG:99:QuoteType (537) must be 0 (Indicative) or 1 (Tradeable): 3");
         assertThat(translator.rfqIds().requesterRfq(REQUESTER, "QR-T3")).as("its QuoteReqID not taken").isNull();
+    }
+
+    /// T-0311 (RQ-11): the dealer firms a request names (Parties, PartyRole 35, PartyIDSource D) reach
+    /// the engine with the requester's firm, each once; other roles are ignored; a request naming none
+    /// asks all.
+    @Test
+    void namedDealerFirms_reachTheEngine_eachOnce_withTheRequestersFirm() {
+        QuoteRequestEncoder enc = quoteRequest("QR-N1", "AAPL", '1', 5L);
+        parties(enc, new String[] {"2", "D", "35"}, new String[] {"7", "D", "3"}, new String[] {"5", "D", "35"},
+                new String[] {"2", "D", "35"});
+        ArtioOutboundTestSupport.EncodedFrame f = ArtioOutboundTestSupport.encode(enc);
+        RfqCommand cmd = Objects.requireNonNull(translator.translateQuoteRequest(
+                f.buffer(), f.offset(), f.length(), REQUESTER, 9, "CLIENT1", rejectCallback()));
+
+        assertThat(rejections).isEmpty();
+        assertThat(cmd.firmId()).isEqualTo(9);
+        assertThat(cmd.namedDealerCount()).isEqualTo(2);
+        assertThat(List.of(cmd.namedDealer(0), cmd.namedDealer(1))).containsExactly(2, 5);
+
+        RfqCommand all = Objects.requireNonNull(callQuoteRequest(REQUESTER, quoteRequest("QR-N2", "AAPL", '1', 5L)));
+        assertThat(all.namedDealerCount()).as("asks all").isZero();
+    }
+
+    /// T-0311: a malformed named dealer is refused 658=99 before the QuoteReqID is taken.
+    @Test
+    void aMalformedNamedDealer_isRefused99_beforeItsQuoteReqIdIsTaken() {
+        QuoteRequestEncoder notD = quoteRequest("QR-B1", "AAPL", '1', 5L);
+        parties(notD, new String[] {"2", "C", "35"});
+        assertThat(callQuoteRequest(REQUESTER, notD)).isNull();
+
+        QuoteRequestEncoder notAFirm = quoteRequest("QR-B2", "AAPL", '1', 5L);
+        parties(notAFirm, new String[] {"DEALER2", "D", "35"});
+        assertThat(callQuoteRequest(REQUESTER, notAFirm)).isNull();
+
+        QuoteRequestEncoder tooBig = quoteRequest("QR-B3", "AAPL", '1', 5L);
+        parties(tooBig, new String[] {"2147483648", "D", "35"});
+        assertThat(callQuoteRequest(REQUESTER, tooBig)).isNull();
+
+        QuoteRequestEncoder noRole = quoteRequest("QR-B4", "AAPL", '1', 5L);
+        parties(noRole, new String[] {"2", "D", null});
+        assertThat(callQuoteRequest(REQUESTER, noRole)).isNull();
+
+        assertThat(rejections).containsExactly(
+                "AG:99:PartyIDSource (447) of a named dealer must be D (the venue's firm id)",
+                "AG:99:PartyID (448) of a named dealer must be a firm id: DEALER2",
+                "AG:99:PartyID (448) of a named dealer must be a firm id: 2147483648",
+                "AG:99:PartyRole (452) is required on each Parties entry");
+        assertThat(translator.rfqIds().requesterRfq(REQUESTER, "QR-B1")).as("its QuoteReqID not taken").isNull();
+    }
+
+    /// T-0311: naming more dealer firms than the venue may invite is refused 658=8.
+    @Test
+    void namingMoreFirmsThanTheVenuesMaximum_isRefused8() {
+        translator.setMaxNamedDealers(2);
+        QuoteRequestEncoder enc = quoteRequest("QR-M1", "AAPL", '1', 5L);
+        parties(enc, new String[] {"2", "D", "35"}, new String[] {"3", "D", "35"}, new String[] {"4", "D", "35"});
+
+        assertThat(callQuoteRequest(REQUESTER, enc)).isNull();
+        assertThat(rejections).containsExactly("AG:8:More dealers named (3) than the venue's maximum (2)");
     }
 
     @Test
@@ -709,6 +769,22 @@ class ArtioFixTranslatorRfqTest {
     private static QuoteRequestEncoder quoteRequest(final String quoteReqId, final String symbol,
                                                      final char side, final long qty) {
         return quoteRequest(quoteReqId, symbol, side, qty, -1);
+    }
+
+    /// T-0311: Parties inside the request's NoRelatedSym entry, each `{PartyID, PartyIDSource,
+    /// PartyRole}`; a null leaves that field out.
+    private static void parties(final QuoteRequestEncoder enc, final String[]... entries) {
+        PartiesEncoder.PartyIDsGroupEncoder party = enc.relatedSymGroup(1).parties().partyIDsGroup(entries.length);
+        for (String[] e : entries) {
+            party.partyID(e[0]);
+            if (e[1] != null) {
+                party.partyIDSource(e[1].charAt(0));
+            }
+            if (e[2] != null) {
+                party.partyRole(Integer.parseInt(e[2]));
+            }
+            party = party.next();
+        }
     }
 
     /// T-0342: with QuoteType (537), unless `quoteType` is negative.

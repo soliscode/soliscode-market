@@ -14,6 +14,7 @@ import org.springframework.core.env.StandardEnvironment;
 
 import com.soliscode.market.api.RfqRole;
 import com.soliscode.market.api.RfqWindowType;
+import com.soliscode.market.app.config.FirmsProperties;
 import com.soliscode.market.app.config.InstrumentGroupsProperties;
 import com.soliscode.market.app.config.InstrumentsProperties;
 import com.soliscode.market.app.config.RfqProperties;
@@ -44,6 +45,7 @@ class RfqSettingsValidatorTest {
     private final List<SessionsProperties.SessionConfig> sessions = new ArrayList<>();
     private final List<String> errors = new ArrayList<>();
     private final List<String> warnings = new ArrayList<>();
+    private @Nullable FirmsProperties firms;
 
     private void run() {
         RfqProperties rfq = new RfqProperties(enabled, 0, 0, window, quoteType, selection, anonymization, mode, 0,
@@ -53,7 +55,7 @@ class RfqSettingsValidatorTest {
         new RfqSettingsValidator(rfq, new InstrumentsProperties(instruments),
                 new InstrumentGroupsProperties(null, null, groups),
                 new SessionsProperties(null, null, null, 0, 0, 0, 0, "MARKET", sessions, null),
-                null, env).validate(errors, warnings);
+                firms, env).validate(errors, warnings);
     }
 
     private void rfqInstrument(final String symbol, final @Nullable List<String> dealers,
@@ -76,15 +78,14 @@ class RfqSettingsValidatorTest {
         for (String key : List.of("market.rfq.fix-port", "market.artio.session.rfq-port",
                 "market.rfq.quote-window.min-dealer-count", "market.rfq.id-retention",
                 "market.rfq.recovery-timeout-seconds", "market.rfq.dealer-feedback",
-                "market.rfq.show-size-to-dealers", "market.rfq.dealers-per-request.min",
-                "market.rfq.dealers-per-request.max", "market.rfq.lease.etcd.lease-key",
+                "market.rfq.show-size-to-dealers", "market.rfq.lease.etcd.lease-key",
                 "market.rfq.window-timeout-max-seconds")) {
             keys.put(key, "1");
         }
         enabled = false;
         run();
 
-        assertThat(errors).hasSize(11);
+        assertThat(errors).hasSize(9);
         assertThat(errors).anySatisfy(e -> assertThat(e).startsWith("market.rfq.fix-port was retired by ADR 047")
                 .contains("market.artio.session.order-entry-port"));
         assertThat(errors).anySatisfy(e -> assertThat(e)
@@ -337,5 +338,99 @@ class RfqSettingsValidatorTest {
         run();
 
         assertThat(warnings).isEmpty();
+    }
+
+    // --- T-0311: dealer selection ---
+
+    private void boundedInstrument(final String symbol, final String tradingMode, final @Nullable Integer min,
+                                   final @Nullable Integer max, final @Nullable RfqWindowType windowType,
+                                   final @Nullable String group) {
+        instruments.add(new InstrumentsProperties.InstrumentConfig(instruments.size() + 1, symbol, 1, null, null,
+                null, null, null, null, null, 0, tradingMode,
+                new InstrumentsProperties.InstrumentConfig.RfqInstrumentConfig(null, null, null, windowType, min, max),
+                group, null, null, null, null, null, null, null, null));
+    }
+
+    private static InstrumentGroupsProperties.GroupConfig boundedGroup(final String id, final @Nullable Integer min,
+                                                                      final @Nullable Integer max) {
+        return new InstrumentGroupsProperties.GroupConfig(id, id, null, null, null, null, null, null, null, null, null,
+                min, max);
+    }
+
+    @Test
+    void dealersPerRequest_setAtTheVenue_isNoLongerRefused_andStarts() {
+        keys.put("market.rfq.dealers-per-request.min", "2");
+        keys.put("market.rfq.dealers-per-request.max", "5");
+        run();
+
+        assertThat(errors).isEmpty();
+    }
+
+    @Test
+    void aBoundBelowOne_orAMaximumAboveMaxDealers_isRefused_atEachLevel() {
+        keys.put("market.rfq.dealers-per-request.min", "0");
+        keys.put("market.rfq.dealers-per-request.max", "65");
+        groups.add(boundedGroup("G", 0, null));
+        boundedInstrument("I", "RFQ", null, 100, null, null);
+        run();
+
+        assertThat(errors).contains(
+                "market.rfq.dealers-per-request.min=0 must be 1 or more",
+                "market.rfq.dealers-per-request.max=65 is above market.rfq.max-dealers (64)",
+                "market.instrument-groups.groups[G].rfq-dealers-per-request-min=0 must be 1 or more",
+                "market.instruments[I].rfq.dealers-per-request-max=100 is above market.rfq.max-dealers (64)");
+    }
+
+    /// The bounds as they resolve (instrument, group, venue), on every instrument whatever its
+    /// trading mode, so that a later change of mode can't expose a bad pair.
+    @Test
+    void anInstrumentWhoseResolvedMinimumIsAboveItsMaximum_isRefused_evenInOrderMode() {
+        groups.add(boundedGroup("G", 3, null));
+        boundedInstrument("ORD", "ORDER", null, 2, null, "G");
+        run();
+
+        assertThat(errors).containsExactly("instrument ORD (id 1): dealers-per-request min 3 is above its max 2");
+    }
+
+    @Test
+    void aMinimumAboveOne_underFirstResponse_isRefused() {
+        keys.put("market.rfq.dealers-per-request.min", "2");
+        boundedInstrument("W4", "RFQ", null, null, RfqWindowType.FIRST_RESPONSE, null);
+        run();
+
+        assertThat(errors).singleElement().asString().startsWith(
+                "instrument W4 (id 1): dealers-per-request min 2 with a FIRST_RESPONSE window");
+    }
+
+    @Test
+    void aRelationshipNamingNoFirm_orTheFirmItself_isRefused() {
+        firms = new FirmsProperties(List.of(
+                new FirmsProperties.Firm("A", 1, false, null, List.of(2, 9)),
+                new FirmsProperties.Firm("B", 2, false, null, List.of(2))));
+        run();
+
+        assertThat(errors).containsExactlyInAnyOrder(
+                "market.firms[A].rfq-dealer-firms names firm 9, which no firm has",
+                "market.firms[B].rfq-dealer-firms names the firm itself (2)");
+    }
+
+    @Test
+    void aMinimumNoRequestCouldReach_andAMultiFirmFirstResponseList_areWarnedOf() {
+        firms = new FirmsProperties(List.of(
+                new FirmsProperties.Firm("A", 1, false, List.of(session("A1"), session("A2")), null),
+                new FirmsProperties.Firm("B", 2, false, List.of(session("B1")), null)));
+        boundedInstrument("SEF", "RFQ", 3, null, null, null);
+        rfqInstrument("W4", List.of("A1", "B1"), RfqWindowType.FIRST_RESPONSE, null);
+        run();
+
+        assertThat(errors).isEmpty();
+        assertThat(warnings).anySatisfy(w -> assertThat(w)
+                .startsWith("dealers-per-request min 3 for RFQ instrument SEF (id 1) with 2 dealer firms"));
+        assertThat(warnings).anySatisfy(w -> assertThat(w)
+                .startsWith("FIRST_RESPONSE RFQ instrument W4 (id 2) lists 2 dealer firms"));
+    }
+
+    private static SessionsProperties.SessionConfig session(final String compId) {
+        return new SessionsProperties.SessionConfig(null, compId, 30, true, null, null, null, null, RfqRole.BOTH);
     }
 }

@@ -1,8 +1,11 @@
 package com.soliscode.market.session;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 
 import org.agrona.collections.Int2ObjectHashMap;
 import org.jspecify.annotations.Nullable;
@@ -12,11 +15,15 @@ import com.soliscode.market.api.RfqRole;
 /// Maps session SenderCompID/TargetCompID to firmId and session
 /// metadata.
 ///
-/// Immutable after startup. Used by `MarketAcceptor` on Logon and by
-/// `PreTradeValidator` for session authorization.
+/// Used by `MarketAcceptor` on Logon, by `PreTradeValidator` for session
+/// authorization, and (T-0311) by the RFQ engine's dealer policy for each
+/// session's firm and RFQ role.
 ///
-/// Thread safety: immutable after initialization; safe for concurrent
-/// reads.
+/// Thread safety: sessions are registered and unregistered at start-up and,
+/// through the admin API, at runtime. The CompID index is a concurrent map, so
+/// it may be read from any thread while that happens, and [#version] rises
+/// after each change. The session-id and participant indexes are written by
+/// the acceptor's logons and read on its thread.
 ///
 /// **CompID convention.** `SessionInfo.senderCompId()` stores
 /// the value returned by `sessionId.getSenderCompID()` on the
@@ -38,7 +45,9 @@ import com.soliscode.market.api.RfqRole;
 /// `FROM CLIENT1 TO MARKET` carries `SenderCompID=CLIENT1`.
 public final class SessionRegistry {
 
-    private final Map<String, SessionInfo> byCompId = new HashMap<>();
+    private final Map<String, SessionInfo> byCompId = new ConcurrentHashMap<>();
+    /// T-0311: raised after every register and unregister; see [#version].
+    private final AtomicLong version = new AtomicLong();
     // Secondary index: integer sessionId -> SessionInfo
     private final Int2ObjectHashMap<SessionInfo> bySessionId =
             new Int2ObjectHashMap<>();
@@ -63,6 +72,7 @@ public final class SessionRegistry {
     /// @param info the session metadata to register
     public void register(final SessionInfo info) {
         byCompId.put(key(info.senderCompId(), info.targetCompId()), info);
+        version.incrementAndGet();
     }
 
     /// Removes a session from the by-compId index. Feature 031 Phase 4.1 —
@@ -73,6 +83,22 @@ public final class SessionRegistry {
     /// @param targetCompId the client CompID
     public void unregister(final String senderCompId, final String targetCompId) {
         byCompId.remove(key(senderCompId, targetCompId));
+        version.incrementAndGet();
+    }
+
+    /// T-0311: a number raised after every change of the registered sessions, so that a reader
+    /// that keeps facts drawn from them knows when to draw them again.
+    ///
+    /// @return the current version
+    public long version() {
+        return version.get();
+    }
+
+    /// T-0311: the registered sessions, as a copy.
+    ///
+    /// @return every registered session
+    public List<SessionInfo> sessions() {
+        return List.copyOf(byCompId.values());
     }
 
     /// Returns session info for the given compId pair, or `null`

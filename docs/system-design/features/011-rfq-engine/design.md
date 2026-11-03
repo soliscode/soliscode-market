@@ -70,7 +70,7 @@ RFQ runs on **standard FIX 4.4** on the order-entry sessions, governed by each s
 - **`QuoteTypeEnforcer`** -- validates `QuoteType` (tag 537) on incoming `Quote` messages per QT-1; assigns the configured default if absent and `require-dealer-specification=false`. T-0342: also gives what a `QuoteRequest` asks for (its own 537, else `request-default`); the `RfqProcessor` keeps it, puts it on the invitations and refuses an indicative quote when tradeable ones were asked for
 - **`QuoteSelector`** -- applies the active `QuoteSelectionStrategy`; ranks `ACTIVE_TRADEABLE` quotes first, appends `ACTIVE_INDICATIVE` quotes. For the WEIGHTED strategy, `normalizedPrice` and `normalizedSize` are computed once at window close over the final quote set; mid-window quote updates do not trigger re-scoring of previously submitted quotes.
 - **`AnonymizationFilter`** -- applies the active `AnonymizationStrategy`; maintains a `quoteId -> dealerSessionId` map for post-trade disclosure using Agrona `Long2IntHashMap` (primitive long-to-int; zero boxing; satisfies N-10 allocation-free constraint on the RFQ consumer thread)
-- **`DealerRouter`** -- resolves eligible dealers when each RFQ opens (T-0304): the instrument's list, else the database's `rfq_dealer_allowlist` rows, else the instrument group's list, else by `market.rfq.no-dealer-list` every dealer logged on (`EVERYONE`, the default) or none, refusing the request (`REJECT`, T-0352); a list changed at runtime takes effect for the next RFQ. The requester is never invited. Sends `DEALER_INVITED` events
+- **`DealerRouter`** -- resolves eligible dealers when each RFQ opens (T-0304): the instrument's list, else the database's `rfq_dealer_allowlist` rows, else the instrument group's list, else by `market.rfq.no-dealer-list` every dealer logged on (`EVERYONE`, the default) or none, refusing the request (`REJECT`, T-0352); a list changed at runtime takes effect for the next RFQ. The requester's firm is never invited (T-0311). From that list the processor picks whom to invite through the `DealerPolicy` (named firms, relationships, bounds, W-4; "Dealer selection" below). Sends `DEALER_INVITED` events
 - **`RfqTradeReporter`** -- on `TRADE_EXECUTED`, emits `RfqTradeEvent` to market data transport and `LastTradePriceUpdate` to session layer
 - **`RfqCommandConsumer`** -- `MpscArrayQueue` consumer from the session layer transport
 - **`RfqEventPublisher`** -- sends `RfqEvent` messages back to session layer via per-session `SpscArrayQueue`
@@ -276,7 +276,224 @@ flowchart LR
   layer's recovery opens logons.
 - **What it does not do yet** (RQ-10, #310): rebuild open RFQs from the command log (`REBUILD`,
   refused at start-up). That needs the decisions to read the logged time, timers re-armed but not
-  fired on replay, and the configuration an RFQ opened under logged with it.
+  fired on replay, and the configuration an RFQ opened under logged with it (since T-0311 that
+  includes its dealer bounds, the relationships and the dealer-to-firm map).
+
+## Dealer selection (T-0311, RQ-11)
+
+As built. A requester names the dealers it asks, or asks all of them. A minimum and a maximum apply per
+instrument and group, and each requester firm may be limited to the dealers it has a relationship
+with. Decided with the user on 2026-11-03 (#311):
+
+- **The maximum limits the dealers a request names.** Asking all reaches every eligible dealer,
+  bounded only by the venue's capacity, `market.rfq.max-dealers`. That's how broadcast and
+  all-to-all RFQ work (MarketAxess Open Trading, CME broadcast RFQ). The minimum applies to both.
+- **A dealer is a firm.** A firm counts once toward the bounds however many quoting sessions it
+  has. Naming a firm invites its quoting sessions that are logged on and eligible.
+- **The requester's own firm is never invited or counted.** Naming it is refused. An affiliate
+  can't fill a place in an "RFQ to 3".
+- **Relationships are per requester firm.** They list the dealer firms the firm's sessions may ask.
+  A firm without a list, or with an empty one, may ask any dealer.
+- **The bounds change at runtime,** as group-able fields (Feature 033) like the dealer list and the
+  MIN_DEALER threshold.
+- **Rule W-4 is enforced.** Under a FIRST_RESPONSE window exactly one dealer firm must be invited.
+
+### Terms
+
+- **Dealer firm:** a firm (`market.firms[*]`, id 1 and up) with an order-entry session whose RFQ
+  role lets it quote (`DEALER` or `BOTH`). Since `BOTH` is the default, most firms are.
+- **A session with no firm** (`market.sessions.list`, firm 0) counts as a dealer firm of its own,
+  one per session. It can't be named, can't be in a relationship, and as a requester it has no
+  relationships and no own firm beyond itself.
+- **The requester's firm:** the requesting session's firm (0 for a session with no firm).
+
+### On the wire
+
+Named dealers are Parties inside the QuoteRequest's NoRelatedSym entry (ADR 047). Each one is
+PartyID (448) set to the dealer's firm id, PartyIDSource (447) `D` and PartyRole (452) 35
+(Liquidity Provider). Entries with another PartyRole are ignored, so a requester may send its own
+Parties as before. A request with no PartyRole 35 entry asks all.
+
+Session layer, in `translateQuoteRequest` after the QuoteType check and before the QuoteReqID is
+reserved (refused with QuoteRequestReject; nothing is reserved):
+
+| Case | 658 | Text |
+|------|-----|------|
+| A PartyIDSource (447) or PartyRole (452) with no PartyID (448) before it | 99 | "PartyID (448) must begin each Parties entry" |
+| A PartyID with no PartyRole | 99 | "PartyRole (452) is required on each Parties entry" |
+| A PartyRole 35 entry whose PartyIDSource is not `D` | 99 | "PartyIDSource (447) of a named dealer must be D (the venue's firm id)" |
+| A PartyRole 35 entry whose PartyID is not a decimal number from 1 to 2147483647 (leading zeros taken) | 99 | "PartyID (448) of a named dealer must be a firm id: *x*" |
+| More distinct firms named than `market.rfq.max-dealers` | 8 | "More dealers named (*n*) than the venue's maximum (*m*)" |
+
+A firm named twice counts once. The named firms and the requesting session's firm go on the
+command.
+
+### Who is invited
+
+The engine decides when the RFQ opens, after the checks it makes today (instrument closed,
+concurrent-RFQ limit, capacity). Each step's refusal is a QuoteRequestReject.
+
+1. **The instrument's dealer list**, as today: the instrument's own, else the database's, else its
+   group's, else `no-dealer-list`. `REJECT` with no list refuses the request whether or not it
+   names dealers (658 = 8, "No dealer list for this instrument").
+2. **A request that names dealers:**
+   1. Naming more firms than the instrument's maximum is refused: 658 = 8, "More dealers named
+      (*n*) than this instrument's maximum (*m*)".
+   2. Each named firm must be a dealer firm, not the requester's own, with a dealer on the
+      instrument's list (when the instrument has one), and allowed by the requester firm's
+      relationships. The first that isn't is refused: 658 = 6 (Not Authorized to Request Quote),
+      "Dealer firm *f* may not be asked". The one Text covers every reason, so a requester learns
+      nothing about firms it may not ask.
+   3. The candidates are the listed dealer sessions of the named firms.
+3. **A request that asks all:** the candidates are the listed dealer sessions, less those of the
+   requester's own firm, and less those of firms the requester firm's relationships don't allow.
+4. **Invited:** the candidates that are logged on, never the requesting session. Capacity is
+   `market.rfq.max-dealers` sessions, filled firm by firm:
+   1. One session of each firm, the firms taken in an order rotated by the RFQ id, so that when
+      more firms are eligible than fit, each RFQ starts with a different one.
+   2. Then the firms' further sessions, in the same order, while capacity remains.
+
+   Every named firm with a dealer logged on is therefore invited, since a request names at most
+   the maximum, which is at most the capacity.
+5. **Counted:** the distinct firms invited (a session with no firm counts as one).
+   - None: 658 = 8, "No eligible dealers for this instrument" (as today).
+   - Fewer than the instrument's minimum: 658 = 8, "Fewer dealers than this instrument's minimum
+     (*m*): *k* can be asked".
+   - Under a FIRST_RESPONSE window (Rule W-4), more than one: 658 = 99, "FIRST_RESPONSE window type
+     requires a single-dealer RFQ".
+
+A named firm with no dealer logged on is not invited. The request goes ahead with the others if
+they meet the minimum, the way an unnamed dealer that is logged off is left out today.
+
+`quote-window.min-dealers`, the MIN_DEALER window's threshold (Rule W-2), still counts quoting
+sessions, not firms. Two sessions of one firm can meet it.
+
+### Where each part runs
+
+- **The session layer** parses and checks the Parties (above). It doesn't know the instrument's
+  bounds or the relationships.
+- **The engine** (`RfqProcessor.open`) applies the rules above through a dealer policy injected
+  at wiring. The policy answers:
+  - the firm of a dealer id;
+  - whether a firm is a dealer firm;
+  - whether a requester firm may ask a dealer firm;
+  - an instrument's minimum and maximum, from its resolved configuration.
+
+  It is called on the RFQ engine thread and doesn't allocate per command (NFR N-10):
+  - **Dealer id → firm** is a primitive map filled on a miss. Dealer ids are given out lazily, at
+    a dealer's first logon or when a list naming it is first resolved (`DealerListLoader.dealerIdFor`),
+    not by the session registry. So the first time the policy meets an id, it finds the id's CompID
+    in the shared CompID → dealer-id map and the CompID's firm in the session registry, and keeps
+    the answer. That allocates once per dealer, not per command.
+  - **The dealer firms**, the firms with a quoting session, form a set rebuilt when the session
+    registry changes, which the registry signals with a version number it raises on every register
+    and unregister. The dealer id → firm entries are dropped at the same time, since a session's
+    firm can only change by being registered again. The admin API registers sessions at runtime
+    while the engine thread reads, so the registry's maps become concurrent ones and the version
+    is `volatile`, raised after the maps are updated (its comment, "immutable after startup",
+    was already wrong).
+  - **The relationships** are each firm's sorted array, read at start-up. A firm added at runtime
+    (admin API) has none, so it may ask any dealer.
+  - **Counting distinct firms** uses arrays the processor pre-allocates at `max-dealers`.
+- **The command log** keeps the named firms and the requester's firm with the QuoteRequest
+  command. RfqCommand schema version 10 puts `firmId` in the former padding (offset 92) and adds a
+  repeating group of named firm ids after the block. Entries carry no header, so the log reads each
+  one by its own length into a zeroed buffer sized for the largest (block, group header and
+  `max-dealers` ids). An entry written under version 9 (112 bytes) has no group and padding of 0,
+  so it reads as naming none, firm 0. `lastSeqNo()` reads the last entry at every start, so the
+  first start after the upgrade reads one.
+
+### Settings
+
+| Setting | Values | Default | Effect |
+|---------|--------|---------|--------|
+| `market.rfq.dealers-per-request.min` | integer, 1 or more | 1 | The fewest dealer firms a request must reach |
+| `market.rfq.dealers-per-request.max` | integer, from `min` to `max-dealers` | `market.rfq.max-dealers` | The most dealer firms a request may name |
+| `market.instrument-groups.groups[*].rfq-dealers-per-request-min`, `-max` | as above | the venue's | The group's bounds |
+| `market.instruments[*].rfq.dealers-per-request-min`, `-max` | as above | the group's, else the venue's | The instrument's bounds |
+| `market.firms[*].rfq-dealer-firms` | list of firm ids | none: any dealer | The dealer firms the firm's sessions may ask. Under `market.config.source=JDBC`, the `market_firm_rfq_dealer_firms` table (a new migration) |
+
+- **Resolution.** The minimum and the maximum are two group-able fields, each resolved separately
+  from the instrument, then its group, then the venue (Feature 033), when each RFQ opens.
+- **Runtime changes.** Both change through the Feature 033 services and apply to the next RFQ:
+  - per instrument, through the instrument service, which the admin API's `POST` and
+    `PATCH /admin/instruments/{id}` (`rfqDealersPerRequestMin` and `-Max`) call. An instrument's
+    edit persists in `instrument_json` (V10), so it needs no new column;
+  - per group, through `InstrumentGroupService` create and update (the admin API has no group
+    write endpoint today, and this task doesn't add one). A group's two fields join its broadcast
+    form and two new columns of the `market_instrument_groups` projection.
+- **Checks on every change.** These run in the services' ingress validation (Feature 033 R-05), not
+  only in a REST controller, and they cover instrument create and update, group create, update and
+  delete (the default group can't be changed at runtime, so it needs no check of its own). A change is refused (an `IllegalArgumentException`, so
+  HTTP 400 at the admin API, naming the instrument) if it would leave any instrument with:
+  - a minimum or a maximum below 1;
+  - a resolved minimum above its resolved maximum;
+  - a maximum above `max-dealers`;
+  - a FIRST_RESPONSE window with a resolved minimum above 1, under which no request could be taken.
+
+  That includes a change of an instrument's trading mode, window type or group. Start-up refuses
+  the same (FATAL), checking every instrument whatever its trading mode, so that a later change
+  can't expose a bad combination.
+- **Other start-up refusals (FATAL):** a relationship naming a firm id that no firm has, or the
+  firm itself.
+- **Start-up warnings (WARN):**
+  - an RFQ instrument whose minimum exceeds the dealer firms it could ever reach: those on its
+    list, or every dealer firm if it has none;
+  - a FIRST_RESPONSE RFQ instrument whose list spans more than one dealer firm, or that has no
+    list. Under Rule W-4 its ask-all requests are refused, so only a request naming one firm is
+    taken.
+
+### What else changes
+
+- api-contracts "RFQ over FIX 4.4":
+  - the request table's 453 row;
+  - the Refusals rows for 658 = 6, 8 and 99;
+  - the settings row, since the maximum limits named dealers only and isn't "named or not";
+  - "Who is invited", which loses "the only two refusals for want of dealers";
+  - "No message names a firm", which no longer holds.
+- Feature 011 requirements:
+  - Rules RF-WF and RF-7 (the "only refusals" sentence);
+  - Rule W-4 and AC-RFQ-14;
+  - the settings table, where `dealers-per-request` is no longer "not built";
+  - new acceptance rows.
+- This design's `DealerRouter` line ("The requester is never invited" becomes its firm).
+- Feature 033's group-able field table.
+- Existing configurations under FIRST_RESPONSE: a request that reaches more than one dealer firm
+  was taken before and is refused now. That goes in RELEASES "Unreleased".
+- `RfqAcceptanceSystemTest`'s two W-4 tests (AC-RFQ-14, AC-RFQ-83) invite two firms' dealers on
+  RFQW4 and RFQSEALW4, and would now be refused. Their instruments list two sessions of one firm
+  instead (ARTIOCLIENT2 and ARTIOCLIENT2B, both firm 2), so the second session's quote is still
+  shown refused after the first closes quoting. `RfqVenueSupport` logs on only ARTIOCLIENT1, 2 and
+  3, and `otherDealer()` is ARTIOCLIENT3, so these two tests log on ARTIOCLIENT2B and use it in its
+  place.
+- The REBUILD list above (#310): the configuration an RFQ opened under now includes its bounds, the
+  relationships and the dealer-to-firm map.
+
+### Tests
+
+- **Unit:**
+  - the translator's Parties parsing and each refusal;
+  - `RfqProcessor` selection: named, ask-all, own firm, relationships, bounds, the firm-by-firm fill
+    with a firm of several sessions, a session with no firm, W-4;
+  - the policy: a dealer whose first logon comes after the policy has answered other requests,
+    then named; the dealer firms rebuilt after a registry change;
+  - the v10 codec, with a v9 entry read back (`ChronicleRfqStoresTest`);
+  - the resolver's new fields;
+  - the services' checks, for each change listed above;
+  - the settings validator;
+  - `PropertiesBindingTest` for the nested `dealers-per-request` record.
+- **System:** `RfqDealerSelectionSystemTest` (Topology A, its own profile, several dealer firms,
+  one of them with two sessions):
+  - an "RFQ to 3" naming three firms invites only them;
+  - ask-all invites every eligible firm but the requester's own;
+  - naming more than the maximum is refused (8);
+  - below the minimum by naming too few, and by named firms logged off, is refused (8);
+  - naming a firm outside the relationships, the requester's own firm, or one not on the list, is
+    refused (6);
+  - ask-all under relationships invites only related firms;
+  - a malformed Parties entry is refused (99);
+  - W-4 with one firm, and with two refused (99);
+  - a runtime change of the minimum through the admin API applies to the next RFQ.
 
 ## High Availability (Topology B/C)
 

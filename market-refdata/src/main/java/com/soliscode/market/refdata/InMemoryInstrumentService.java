@@ -65,6 +65,9 @@ public class InMemoryInstrumentService implements VenueClockAware, InstrumentSer
     /// T-0218: the venue clock; see [#setVenueClock].
     private volatile VenueClock venueClock = VenueClock.SYSTEM;
 
+    /// T-0311: the RFQ dealers-per-request check; see [#setRfqDealerBoundsCheck].
+    private volatile @Nullable RfqDealerBoundsCheck dealerBoundsCheck;
+
     /// Creates an empty service.
     public InMemoryInstrumentService() {}
 
@@ -75,6 +78,15 @@ public class InMemoryInstrumentService implements VenueClockAware, InstrumentSer
     @Override
     public void setVenueClock(final VenueClock venueClockArg) {
         this.venueClock = venueClockArg;
+    }
+
+    /// T-0311: sets the check every instrument create and update must pass on the RFQ
+    /// dealers-per-request bounds the instrument would resolve to (none until set). Called once by
+    /// the wiring, before the service takes changes.
+    ///
+    /// @param check the check
+    public void setRfqDealerBoundsCheck(final RfqDealerBoundsCheck check) {
+        this.dealerBoundsCheck = check;
     }
 
     // ------------------------------------------------------------------
@@ -368,7 +380,17 @@ public class InMemoryInstrumentService implements VenueClockAware, InstrumentSer
             return new IllegalArgumentException(
                     "instrument symbol already exists: " + request.symbol());
         }
-        return referenceProblem(request.id(), request.referenceOrNone());
+        InstrumentConfigOverrides overrides = request.configOverridesOrNone();
+        Throwable bounds = perRequestProblem(overrides.rfqDealersPerRequestMin(),
+                overrides.rfqDealersPerRequestMax());
+        if (bounds != null) {
+            return bounds;
+        }
+        Throwable reference = referenceProblem(request.id(), request.referenceOrNone());
+        if (reference != null) {
+            return reference;
+        }
+        return dealerBoundsProblem(buildInstrument(request, 0L));
     }
 
     /// Validates the inputs and returns `null` if valid, otherwise a throwable describing the violation.
@@ -407,11 +429,41 @@ public class InMemoryInstrumentService implements VenueClockAware, InstrumentSer
         if (update.contractMultiplier().isSet() && multiplier != null && multiplier < 1) {
             return new IllegalArgumentException("contractMultiplier must be 1 or more: " + multiplier);
         }
+        Throwable bounds = perRequestProblem(
+                update.rfqDealersPerRequestMin().isSet() ? update.rfqDealersPerRequestMin().value() : null,
+                update.rfqDealersPerRequestMax().isSet() ? update.rfqDealersPerRequestMax().value() : null);
+        if (bounds != null) {
+            return bounds;
+        }
         InstrumentReference reference = update.reference().value();
         if (update.reference().isSet() && reference != null) {
-            return referenceProblem(instrumentId, reference);
+            Throwable problem = referenceProblem(instrumentId, reference);
+            if (problem != null) {
+                return problem;
+            }
+        }
+        // T-0311: the bounds the instrument would resolve to, whatever the update changes (its
+        // overrides, its group, its trading mode).
+        Instrument existing = byId.get(instrumentId);
+        return existing != null ? dealerBoundsProblem(applyUpdate(existing, update, 0L)) : null;
+    }
+
+    /// T-0311: a dealers-per-request override below 1.
+    private static @Nullable Throwable perRequestProblem(final @Nullable Integer min, final @Nullable Integer max) {
+        if (min != null && min < 1) {
+            return new IllegalArgumentException("rfqDealersPerRequestMin must be 1 or more: " + min);
+        }
+        if (max != null && max < 1) {
+            return new IllegalArgumentException("rfqDealersPerRequestMax must be 1 or more: " + max);
         }
         return null;
+    }
+
+    /// T-0311: the problem the instrument would have with its RFQ dealers-per-request bounds.
+    private @Nullable Throwable dealerBoundsProblem(final Instrument post) {
+        RfqDealerBoundsCheck check = dealerBoundsCheck;
+        String problem = check != null ? check.checkInstrument(post) : null;
+        return problem != null ? new IllegalArgumentException(problem) : null;
     }
 
     /// Validates the inputs and returns `null` if valid, otherwise a throwable describing the violation.
@@ -498,7 +550,7 @@ public class InMemoryInstrumentService implements VenueClockAware, InstrumentSer
                 request.groupIdOrDefault(),
                 nowNanos,
                 nowNanos,
-                InstrumentConfigOverrides.NONE,
+                request.configOverridesOrNone(),
                 request.referenceOrNone());
     }
 
@@ -542,7 +594,9 @@ public class InMemoryInstrumentService implements VenueClockAware, InstrumentSer
                 pick(update.rfqMinDealers(), ex.rfqMinDealers()),
                 pick(update.priceBasis(), ex.priceBasis()),
                 pick(update.contractMultiplier(), ex.contractMultiplier()),
-                pick(update.rfqQuotePresentation(), ex.rfqQuotePresentation()));
+                pick(update.rfqQuotePresentation(), ex.rfqQuotePresentation()),
+                pick(update.rfqDealersPerRequestMin(), ex.rfqDealersPerRequestMin()),
+                pick(update.rfqDealersPerRequestMax(), ex.rfqDealersPerRequestMax()));
 
         return new Instrument(
                 existing.id(), existing.symbol(),

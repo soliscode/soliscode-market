@@ -1,0 +1,90 @@
+package com.soliscode.market.rfq;
+
+/// T-0311 (RQ-11, Feature 011 design "Dealer selection"): what the engine needs to know of firms when
+/// an RFQ opens, to decide which dealers it may invite: the firm behind each dealer, which firms are
+/// dealers, whom a requester firm may ask, and each instrument's bounds on the dealer firms.
+///
+/// A firm id is 1 or more; 0 stands for a session with no firm (`market.sessions.list`), which counts
+/// as a dealer firm of its own, one per session, can't be named and is in no relationship.
+///
+/// Thread safety: called on the RFQ engine thread only, once per RFQ opened. Implementations must
+/// not allocate per call once warm (NFR N-10).
+public interface DealerPolicy {
+
+    /// No firm: a session outside `market.firms`.
+    int NO_FIRM = 0;
+
+    /// The policy when the venue wires none: every dealer a firm of its own, any dealer askable, no
+    /// named dealer known, a minimum of 1 and no maximum beyond the venue's capacity.
+    DealerPolicy OPEN = new DealerPolicy() {
+        @Override
+        public int firmOf(final int dealerId) {
+            return NO_FIRM;
+        }
+
+        @Override
+        public boolean isDealerFirm(final int firmId) {
+            return false;
+        }
+
+        @Override
+        public boolean mayAsk(final int requesterFirmId, final int dealerFirmId) {
+            return true;
+        }
+
+        @Override
+        public int minDealers(final int instrumentId) {
+            return 1;
+        }
+
+        @Override
+        public int maxDealers(final int instrumentId) {
+            return Integer.MAX_VALUE;
+        }
+
+        @Override
+        public boolean singleDealerWindow(final int instrumentId) {
+            return false;
+        }
+    };
+
+    /// The firm of a dealer.
+    ///
+    /// @param dealerId the id the engine knows the dealer by
+    /// @return its firm id, or [#NO_FIRM]
+    int firmOf(int dealerId);
+
+    /// Whether a firm has a session whose RFQ role lets it quote.
+    ///
+    /// @param firmId a firm id, 1 or more
+    /// @return `true` for a dealer firm
+    boolean isDealerFirm(int firmId);
+
+    /// Whether the requester firm's relationships let it ask the dealer firm. A firm with none may
+    /// ask any; a firm with some may ask only those, never a session with no firm.
+    ///
+    /// @param requesterFirmId the requesting session's firm, or [#NO_FIRM]
+    /// @param dealerFirmId the dealer's firm, or [#NO_FIRM]
+    /// @return `true` if it may ask
+    boolean mayAsk(int requesterFirmId, int dealerFirmId);
+
+    /// The fewest dealer firms a request on the instrument must reach (`dealers-per-request.min`,
+    /// resolved from the instrument, its group, then the venue).
+    ///
+    /// @param instrumentId the instrument
+    /// @return the minimum, 1 or more
+    int minDealers(int instrumentId);
+
+    /// The most dealer firms a request on the instrument may name (`dealers-per-request.max`).
+    ///
+    /// @param instrumentId the instrument
+    /// @return the maximum, 1 or more
+    int maxDealers(int instrumentId);
+
+    /// Whether the instrument's quote window is FIRST_RESPONSE, under which (Rule W-4) exactly one
+    /// dealer firm may be invited.
+    ///
+    /// @param instrumentId the instrument
+    /// @return `true` under a FIRST_RESPONSE window
+    boolean singleDealerWindow(int instrumentId);
+}

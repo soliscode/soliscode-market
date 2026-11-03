@@ -25,6 +25,7 @@ import org.jspecify.annotations.Nullable;
 /// @param groupId            instrument group assignment (Feature 033); null →
 ///                           `InstrumentGroup.DEFAULT_GROUP_ID`
 /// @param reference          reference data (Feature 041); null → none
+/// @param configOverrides    the instrument's group-able overrides (T-0311); null → none
 public record NewInstrumentRequest(
         int id,
         String symbol,
@@ -41,8 +42,38 @@ public record NewInstrumentRequest(
         int priceBandWidthBps,
         long minDisplayQty,
         @Nullable String groupId,
-        @Nullable InstrumentReference reference
+        @Nullable InstrumentReference reference,
+        @Nullable InstrumentConfigOverrides configOverrides
 ) {
+
+    /// A request without group-able overrides (before T-0311).
+    ///
+    /// @param idArg                 unique positive instrument identifier
+    /// @param symbolArg             FIX Symbol (tag 55)
+    /// @param tickSizeArg           minimum price increment ([PriceScale]); positive
+    /// @param minPriceArg           minimum price; 0 = no minimum
+    /// @param maxPriceArg           maximum price; 0 = no maximum
+    /// @param lotSizeArg            minimum order quantity; positive
+    /// @param maxOrderSizeArg       maximum single-order quantity; 0 = no limit
+    /// @param tradingModeArg        ORDER, RFQ, or BOTH
+    /// @param minQtyArg             minimum order quantity
+    /// @param maxQtyArg             maximum order quantity; 0 = no limit
+    /// @param priceBandEnabledArg   true to enable price-band validation
+    /// @param priceBandReferenceArg reference type; required if enabled
+    /// @param priceBandWidthBpsArg  price band width in basis points
+    /// @param minDisplayQtyArg      minimum iceberg display quantity; 0 = no minimum
+    /// @param groupIdArg            instrument group assignment; null = default group
+    /// @param referenceArg          reference data; null = none
+    public NewInstrumentRequest(final int idArg, final String symbolArg, final long tickSizeArg,
+            final long minPriceArg, final long maxPriceArg, final long lotSizeArg, final long maxOrderSizeArg,
+            final TradingMode tradingModeArg, final long minQtyArg, final long maxQtyArg,
+            final boolean priceBandEnabledArg, final @Nullable String priceBandReferenceArg,
+            final int priceBandWidthBpsArg, final long minDisplayQtyArg, final @Nullable String groupIdArg,
+            final @Nullable InstrumentReference referenceArg) {
+        this(idArg, symbolArg, tickSizeArg, minPriceArg, maxPriceArg, lotSizeArg, maxOrderSizeArg, tradingModeArg,
+                minQtyArg, maxQtyArg, priceBandEnabledArg, priceBandReferenceArg, priceBandWidthBpsArg,
+                minDisplayQtyArg, groupIdArg, referenceArg, null);
+    }
 
     /// A request without reference data (before T-0294).
     ///
@@ -69,6 +100,13 @@ public record NewInstrumentRequest(
         this(idArg, symbolArg, tickSizeArg, minPriceArg, maxPriceArg, lotSizeArg, maxOrderSizeArg, tradingModeArg,
                 minQtyArg, maxQtyArg, priceBandEnabledArg, priceBandReferenceArg, priceBandWidthBpsArg,
                 minDisplayQtyArg, groupIdArg, null);
+    }
+
+    /// The requested group-able overrides, or none.
+    ///
+    /// @return the overrides
+    public InstrumentConfigOverrides configOverridesOrNone() {
+        return configOverrides != null ? configOverrides : InstrumentConfigOverrides.NONE;
     }
 
     /// The requested reference data, or none.

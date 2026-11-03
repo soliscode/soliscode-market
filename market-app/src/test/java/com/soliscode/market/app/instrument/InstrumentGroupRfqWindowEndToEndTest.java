@@ -147,7 +147,7 @@ class InstrumentGroupRfqWindowEndToEndTest {
         InMemoryInstrumentGroupService groupSvc = cfg.inMemoryInstrumentGroupService(
                 instrumentService, props.groups());
         return cfg.instrumentEffectiveConfigResolver(
-                instrumentService, groupSvc, props.rfq());
+                instrumentService, groupSvc, props.rfq(), 1, null);
     }
 
     /// Per-subsystem property roots the wiring under test consumes.

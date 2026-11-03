@@ -37,6 +37,9 @@ import org.jspecify.annotations.Nullable;
 /// @param priceBasis               resolved price basis for the notional (T-0289); PER_UNIT by default
 /// @param contractMultiplier       resolved contract multiplier for the notional (T-0289); 1 by default
 /// @param rfqQuotePresentation     resolved RFQ quote presentation (T-0303); LIVE by default
+/// @param rfqDealersPerRequestMin  resolved fewest dealer firms an RFQ must reach (T-0311); 1 by default
+/// @param rfqDealersPerRequestMax  resolved most dealer firms an RFQ may name (T-0311); by default
+///                                 `market.rfq.max-dealers`
 /// @param sourceTier               per-field origin metadata for
 ///                                 introspection
 public record InstrumentEffectiveConfig(
@@ -53,8 +56,52 @@ public record InstrumentEffectiveConfig(
         PriceBasis priceBasis,
         long contractMultiplier,
         QuotePresentation rfqQuotePresentation,
+        int rfqDealersPerRequestMin,
+        int rfqDealersPerRequestMax,
         Map<GroupableField<?>, ResolutionTier> sourceTier
 ) {
+
+    /// The dealers-per-request minimum of a config built without one (T-0311).
+    public static final int DEFAULT_DEALERS_PER_REQUEST_MIN = 1;
+
+    /// The dealers-per-request maximum of a config built without one (T-0311): the default of
+    /// `market.rfq.max-dealers`.
+    public static final int DEFAULT_DEALERS_PER_REQUEST_MAX = 64;
+
+    /// The config before T-0311: the dealers-per-request bounds are 1 and 64.
+    ///
+    /// @param instrumentIdArg          instrument id
+    /// @param groupIdArg               group id
+    /// @param tradingScheduleJsonArg   resolved schedule
+    /// @param rfqQuoteWindowArg        resolved RFQ window duration
+    /// @param rfqDealersArg            resolved RFQ dealers
+    /// @param priceBandJsonArg         resolved price band
+    /// @param riskLimitsArg            resolved risk limits
+    /// @param sessionTypeEligibilityArg resolved session eligibility
+    /// @param rfqQuoteWindowTypeArg    resolved RFQ window type
+    /// @param rfqMinDealersArg         resolved MIN_DEALER threshold
+    /// @param priceBasisArg            resolved price basis
+    /// @param contractMultiplierArg    resolved contract multiplier
+    /// @param rfqQuotePresentationArg  resolved RFQ quote presentation
+    /// @param sourceTierArg            per-field origin metadata
+    public InstrumentEffectiveConfig(final int instrumentIdArg, final String groupIdArg,
+                                     final @Nullable String tradingScheduleJsonArg,
+                                     final Duration rfqQuoteWindowArg,
+                                     final Set<String> rfqDealersArg,
+                                     final @Nullable String priceBandJsonArg,
+                                     final RiskLimitsConfig riskLimitsArg,
+                                     final Set<TradingMode> sessionTypeEligibilityArg,
+                                     final RfqWindowType rfqQuoteWindowTypeArg,
+                                     final int rfqMinDealersArg,
+                                     final PriceBasis priceBasisArg,
+                                     final long contractMultiplierArg,
+                                     final QuotePresentation rfqQuotePresentationArg,
+                                     final Map<GroupableField<?>, ResolutionTier> sourceTierArg) {
+        this(instrumentIdArg, groupIdArg, tradingScheduleJsonArg, rfqQuoteWindowArg, rfqDealersArg,
+                priceBandJsonArg, riskLimitsArg, sessionTypeEligibilityArg, rfqQuoteWindowTypeArg,
+                rfqMinDealersArg, priceBasisArg, contractMultiplierArg, rfqQuotePresentationArg,
+                DEFAULT_DEALERS_PER_REQUEST_MIN, DEFAULT_DEALERS_PER_REQUEST_MAX, sourceTierArg);
+    }
 
     /// The config before T-0303: quotes are presented LIVE.
     ///
@@ -185,6 +232,12 @@ public record InstrumentEffectiveConfig(
         }
         if (field == GroupableField.RFQ_QUOTE_PRESENTATION) {
             return (T) rfqQuotePresentation;
+        }
+        if (field == GroupableField.RFQ_DEALERS_PER_REQUEST_MIN) {
+            return (T) Integer.valueOf(rfqDealersPerRequestMin);
+        }
+        if (field == GroupableField.RFQ_DEALERS_PER_REQUEST_MAX) {
+            return (T) Integer.valueOf(rfqDealersPerRequestMax);
         }
         throw new IllegalArgumentException("unknown GroupableField: " + field);
     }

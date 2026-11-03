@@ -10,6 +10,8 @@ import com.soliscode.market.api.RfqCommand;
 /// Thread safety: NOT thread-safe. Session thread (T1) only.
 public final class MutableRfqCommand implements RfqCommand {
 
+    private static final int[] NONE = new int[0];
+
     private int commandType;
     private int sessionId;
     private int side;
@@ -27,6 +29,8 @@ public final class MutableRfqCommand implements RfqCommand {
     private int dealerId;
     private long requestRef;
     private int participantId;
+    private int firmId;
+    private int[] namedDealers = NONE;
 
     /// Creates a new mutable RFQ command with default field values.
     public MutableRfqCommand() {}
@@ -48,6 +52,9 @@ public final class MutableRfqCommand implements RfqCommand {
     @Override public int dealerId()     { return dealerId; }
     @Override public long requestRef()  { return requestRef; }
     @Override public int participantId() { return participantId; }
+    @Override public int firmId()        { return firmId; }
+    @Override public int namedDealerCount() { return namedDealers.length; }
+    @Override public int namedDealer(final int index) { return namedDealers[index]; }
 
     // --- Fluent mutators ---
 
@@ -124,6 +131,17 @@ public final class MutableRfqCommand implements RfqCommand {
     /// @return this instance for chaining
     public MutableRfqCommand participantId(final int v) { this.participantId = v; return this; }
 
+    /// T-0311: sets the requesting session's firm ([RfqCommand#firmId]).
+    /// @param v the firm id, 0 for none
+    /// @return this instance for chaining
+    public MutableRfqCommand firmId(final int v) { this.firmId = v; return this; }
+
+    /// T-0311: sets the dealer firms a QuoteRequest names ([RfqCommand#namedDealer]), each once; the
+    /// array is kept, not copied.
+    /// @param v the firm ids; empty to ask all
+    /// @return this instance for chaining
+    public MutableRfqCommand namedDealers(final int[] v) { this.namedDealers = v; return this; }
+
     /// Resets all fields to defaults for reuse.
     public void reset() {
         commandType = 0;
@@ -143,5 +161,7 @@ public final class MutableRfqCommand implements RfqCommand {
         dealerId = 0;
         requestRef = 0;
         participantId = 0;
+        firmId = 0;
+        namedDealers = NONE;
     }
 }

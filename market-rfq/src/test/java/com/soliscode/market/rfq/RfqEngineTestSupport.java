@@ -50,6 +50,8 @@ final class RfqEngineTestSupport {
         int dealerId;
         long requestRef;
         int participantId;
+        int firmId;
+        int[] namedDealers = new int[0];
 
         @Override public int  commandType()  { return commandType; }
         @Override public int  sessionId()    { return sessionId; }
@@ -68,6 +70,9 @@ final class RfqEngineTestSupport {
         @Override public int  dealerId()     { return dealerId; }
         @Override public long requestRef()   { return requestRef; }
         @Override public int  participantId() { return participantId; }
+        @Override public int  firmId()       { return firmId; }
+        @Override public int  namedDealerCount() { return namedDealers.length; }
+        @Override public int  namedDealer(final int index) { return namedDealers[index]; }
 
         static TestRfqCommand quoteRequest(final long rfqId, final int requesterSessionId,
                                            final int instrumentId, final int side, final long quantity) {

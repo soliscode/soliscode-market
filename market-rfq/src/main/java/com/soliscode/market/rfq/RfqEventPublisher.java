@@ -42,6 +42,8 @@ public class RfqEventPublisher {
     /// FIX QuoteRequestRejectReason (658) values.
     static final int REJECT_EXCHANGE_CLOSED = 2;
     static final int REJECT_EXCEEDS_LIMIT = 3;
+    /// T-0311: Not Authorized to Request Quote, for a named dealer the requester may not ask.
+    static final int REJECT_NOT_AUTHORIZED = 6;
     static final int REJECT_NO_MARKET = 8;
     static final int REJECT_OTHER = 99;
 

@@ -158,7 +158,7 @@ its notional limit is refused.
 With these, the venue can run the basic form of the dealer-to-client, SEF, FX RFQ and exchange
 block RFQ markets.
 
-**RQ-11. Dealer selection.** The requester names its dealers (the contract's extension tags), or
+**RQ-11. Dealer selection.** Built by T-0311. The requester names its dealers (Parties, PartyRole 35), or
 asks all; a minimum and maximum number of dealers per instrument or group (the SEF "RFQ to 3" for
 Made-Available-to-Trade swaps, configurable since the rule is under review); per-requester dealer
 relationships (allowlists).

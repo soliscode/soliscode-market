@@ -559,7 +559,7 @@ the venue is wrong. Every message and value below is in the FIX 4.4 dictionary a
 extension tags are used. A client encoding with the standard FIX 4.4 dictionary (QuickFIX/J's
 `FIX44.xml`) can send and read all of it (T-0351, checked by `RfqStandardFix44SystemTest`).
 
-**As built (T-0302 RQ-2, T-0303 RQ-3, T-0342).** The messages of the flow are the ones below: the
+**As built (T-0302 RQ-2, T-0303 RQ-3, T-0342, T-0311 RQ-11).** The messages of the flow are the ones below: the
 invitation (35=R), the acknowledgement and every status (35=AI), the presented quotes (35=S, under
 the venue's QuoteIDs, which are the only ones a requester can accept by), QuoteRequestReject
 (35=AG) for a refused request and for a dealer's pass, QuoteResponse (35=AJ) for what a dealer is
@@ -567,7 +567,8 @@ told, QuoteStatusRequest (35=a), and fills with OrdType `D`. The lifecycle of 3,
 `LIVE` and `SEALED` presentation, revisions, withdrawals, passes, ValidUntilTime, ExpireTime, the
 selection timeout, the requester-closed window, AUTO_BEST, disconnects and the instrument's close.
 Where the venue still differs:
-- No message names a firm (NoPartyIDs): named dealers are RQ-11, disclosure is RQ-13.
+- Only a QuoteRequest names firms (NoPartyIDs, the dealers it asks, T-0311); the venue's messages
+  name none until disclosure (RQ-13).
 - A dealer that has passed, withdrawn or let its quote expire is not told the RFQ's end again (it
   had its answer); the table in 7 lists it among "each invited dealer without one".
 - Under `SEALED`, a requester-closed window (W-3) closes only at its safety bound,
@@ -668,7 +669,7 @@ sequenceDiagram
 | 38 | OrderQty | Y | The quantity, a whole number. |
 | 537 | QuoteType | N | 1 (Tradeable) asks for firm quotes: a dealer's indicative quote is refused (297=5). 0 (Indicative) lets dealers send indicative ones too; an indicative quote is shown, never executable (Feature 011 Rule QT-2): only a tradeable quote can be accepted. Absent: `market.rfq.quote-type.request-default` (TRADEABLE unless set). Any other value is refused (658=99). |
 | 126 | ExpireTime | N | When quoting closes; capped at `market.rfq.quote-window.max-timer-seconds` from now. Absent: the instrument's window. |
-| 453 | NoPartyIDs (inside NoRelatedSym) | N | Named dealers: one entry per dealer, PartyID (448) the dealer's firm id, PartyIDSource (447) `D`, PartyRole (452) 35 (Liquidity Provider). None named: every eligible dealer [RQ-11]. |
+| 453 | NoPartyIDs (inside NoRelatedSym) | N | Named dealers: one entry per dealer firm, PartyID (448) the firm's id (a decimal number from 1 to 2147483647), PartyIDSource (447) `D`, PartyRole (452) 35 (Liquidity Provider). A firm named twice counts once; entries with another PartyRole are ignored; every entry needs a PartyRole. None named: every eligible dealer. See "Who is invited" (T-0311). |
 | 60 | TransactTime | N | The requester's time. |
 | 58 | Text | N | Free text, not passed on. |
 
@@ -928,9 +929,9 @@ The reason is always in Text (58), in the words of Feature 011.
 | Dealer's QuoteRequestReject with a reason other than 10 (Pass) | BusinessMessageReject | 380 = 0 (Other) |
 | QuoteStatusRequest naming an instrument or a QuoteID the venue does not know for the session, or matching nothing of the session's | QuoteStatusReport | 297 = 9 (Quote Not Found), QuoteStatusReqID and the QuoteID named echoed |
 | QuoteStatusRequest with SubscriptionRequestType (263) 2 ("SubscriptionRequestType (263) 2: there is no subscription to end; the venue sends each change") or a value other than 0, 1, 2 ("SubscriptionRequestType (263) must be 0, 1 or 2") | QuoteStatusReport | 297 = 5 (Rejected), QuoteStatusReqID echoed (T-0363) |
-| QuoteRequest: the session is not a requester, or names a dealer it may not ask | QuoteRequestReject | 658 = 6 (Not Authorized to Request Quote) |
-| QuoteRequest: no eligible dealer logged on ("No eligible dealers for this instrument"), or no dealer list with `market.rfq.no-dealer-list: REJECT` ("No dealer list for this instrument"); fewer than the minimum or more than the maximum once `dealers-per-request` is built [RQ-11] | QuoteRequestReject | 658 = 8 (No Market for Instrument) |
-| QuoteRequest: duplicate QuoteReqID, a QuoteType (537) other than 0 or 1 ("QuoteType (537) must be 0 (Indicative) or 1 (Tradeable)"), the venue's RFQ capacity full, any other | QuoteRequestReject | 658 = 99 (Other) |
+| QuoteRequest: the session is not a requester, or names a dealer firm it may not ask: not a dealer firm, its own, without a dealer on the instrument's list, or outside its firm's relationships, all "Dealer firm *f* may not be asked" (T-0311) | QuoteRequestReject | 658 = 6 (Not Authorized to Request Quote) |
+| QuoteRequest: no eligible dealer logged on ("No eligible dealers for this instrument"), or no dealer list with `market.rfq.no-dealer-list: REJECT` ("No dealer list for this instrument"); more dealer firms named than the instrument's maximum ("More dealers named (*n*) than this instrument's maximum (*m*)") or the venue's `max-dealers` ("More dealers named (*n*) than the venue's maximum (*m*)"); fewer dealer firms to ask than the instrument's minimum ("Fewer dealers than this instrument's minimum (*m*): *k* can be asked") (T-0311) | QuoteRequestReject | 658 = 8 (No Market for Instrument) |
+| QuoteRequest: duplicate QuoteReqID, a QuoteType (537) other than 0 or 1 ("QuoteType (537) must be 0 (Indicative) or 1 (Tradeable)"), the venue's RFQ capacity full, a malformed Parties entry ("PartyID (448) must begin each Parties entry", "PartyRole (452) is required on each Parties entry", "PartyIDSource (447) of a named dealer must be D (the venue's firm id)", "PartyID (448) of a named dealer must be a firm id: *x*"), more than one dealer firm under a FIRST_RESPONSE window ("FIRST_RESPONSE window type requires a single-dealer RFQ", Rule W-4, T-0311), any other | QuoteRequestReject | 658 = 99 (Other) |
 | Quote: not invited, quoting closed, the side the requester needs missing, a price of 0, off tick, more precise than the venue holds, ValidUntilTime past the RFQ's, already past or not a UTCTimestamp, the dealer has passed, a revision where `allow-dealer-quote-update` is off, an indicative quote on a request for tradeable quotes ("Indicative quote refused: the request asked for tradeable quotes (QuoteType 1)", T-0342), a QuoteID the session has already used (as a QuoteID, ClOrdID or QuoteRespID) | QuoteStatusReport | 297 = 5 (Rejected) |
 | QuoteCancel: no such live quote of the session's | QuoteStatusReport | 297 = 9 (Quote Not Found) |
 | QuoteResponse or NewOrderSingle (D): the quote is no longer live (withdrawn, expired, revised, or the RFQ already traded), indicative, or the quantity or side does not fit | ExecutionReport | 150 = 8, 39 = 8, OrdType `D`, OrdRejReason 0, ClOrdID the QuoteRespID (or the order's ClOrdID) |
@@ -960,22 +961,39 @@ The reason is always in Text (58), in the words of Feature 011.
 | `market.rfq.done-away-notification` | boolean | `false` | What losing dealers learn until `dealer-feedback` is built: QuoteResponse 5 (Done Away), or QuoteStatusReport 6. On, a dealer that never quoted is told QuoteStatusReport 6, Text "Done away"; off, it is told nothing |
 | `market.rfq.dealer-feedback` | `NONE`, `TRADED_AWAY`, `COVER`, `BEST` | `TRADED_AWAY` | What losing dealers learn [RQ-14]. Not built: start-up refuses it |
 | `market.rfq.show-size-to-dealers` | boolean | `true` | Whether the invitation carries OrderQty [RQ-12]. Not built: start-up refuses it, and the invitation always carries OrderQty |
-| `market.rfq.dealers-per-request.min`, `.max` | integers | 1, `market.rfq.max-dealers` (64) | Bounds on the dealers a request may reach, named or not (e.g. 3 for an SEF's Made-Available-to-Trade swaps) [RQ-11]. Not built: start-up refuses them |
+| `market.rfq.dealers-per-request.min`, `.max` (group `market.instrument-groups.groups[*].rfq-dealers-per-request-min`, `-max`; instrument `market.instruments[*].rfq.dealers-per-request-min`, `-max`; an instrument's changeable through `PATCH /admin/instruments/{id}`, a group's through the group service, not the admin API) | integers, 1 or more; the maximum at most `max-dealers` | 1, `market.rfq.max-dealers` (64) | The minimum: the fewest dealer firms a request must reach, named or not (e.g. 3 for an SEF's Made-Available-to-Trade swaps). The maximum: the most dealer firms a request may name; asking all is bounded only by `max-dealers` (T-0311) |
+| `market.firms[*].rfq-dealer-firms` (JDBC: `market_firm_rfq_dealer_firms`) | firm ids | none: any dealer | The dealer firms the firm's sessions may ask, named or by asking all (T-0311) |
 
 The windows, timers, quote type default and selection strategy are in Feature 011
 "Configuration", which has every RFQ setting.
 
-**Who is invited (T-0304, T-0352).** An RFQ is sent to the instrument's dealer list, else its
-group's. Where neither names one, `market.rfq.no-dealer-list` decides: `EVERYONE` (the default)
-sends it to every dealer, every session whose RFQ role is `DEALER` or `BOTH` (the default), firm
-sessions (`market.firms[*].sessions`) and `market.sessions.list` alike; `REJECT` refuses the request
-(`QuoteRequestReject` 658 = 8, Text "No dealer list for this instrument"). Of the dealers, only
-those logged on when the RFQ opens are invited, a dealer that logged on after the venue started
-included, and never the requester. The lists are read when each RFQ opens, so one changed while the
-venue runs applies to the next RFQ. With no dealer to invite the request is refused
-(`QuoteRequestReject` 658 = 8, Text "No eligible dealers for this instrument"). These are the only
-two refusals for want of dealers: `quote-window.min-dealers` sets when a MIN_DEALER window closes,
-not how many dealers a request needs.
+**Who is invited (T-0304, T-0352, T-0311).** An RFQ is sent to the instrument's dealer list, else
+its group's. Where neither names one, `market.rfq.no-dealer-list` decides: `EVERYONE` (the
+default) sends it to every dealer, every session whose RFQ role is `DEALER` or `BOTH` (the
+default), firm sessions (`market.firms[*].sessions`) and `market.sessions.list` alike; `REJECT`
+refuses the request (`QuoteRequestReject` 658 = 8, Text "No dealer list for this instrument"),
+whether or not it names dealers. The lists are read when each RFQ opens, so one changed while the
+venue runs applies to the next RFQ. Of those dealers:
+
+- **A request that names dealer firms** reaches only their dealers. It may name at most the
+  instrument's maximum (`dealers-per-request.max`, 658 = 8). Each firm named must be a dealer firm
+  (a firm with a session whose RFQ role lets it quote), not the requester's own, with a dealer on
+  the instrument's list when it has one, and one the requester firm's relationships
+  (`market.firms[*].rfq-dealer-firms`) allow; the first that isn't is refused, 658 = 6, "Dealer
+  firm *f* may not be asked", the one Text for every reason.
+- **A request that names none** reaches every listed dealer but the requester's own firm's, and,
+  where the requester firm has relationships, only the firms they name. The maximum doesn't apply.
+- **Only dealers logged on when the RFQ opens are invited**, a dealer that logged on after the
+  venue started included, never the requesting session, up to `max-dealers` sessions, filled
+  firm by firm (one session of each firm first). A named firm with no dealer logged on is left out.
+- **Counted in firms**, a firm's sessions once and a session with no firm as one of its own: with
+  none to invite the request is refused (658 = 8, "No eligible dealers for this instrument"); with
+  fewer than the instrument's minimum (`dealers-per-request.min`), 658 = 8, "Fewer dealers than
+  this instrument's minimum (*m*): *k* can be asked"; under a FIRST_RESPONSE window, with more than
+  one, 658 = 99, "FIRST_RESPONSE window type requires a single-dealer RFQ" (Rule W-4).
+
+`quote-window.min-dealers` sets when a MIN_DEALER window closes, counting quoting sessions, not how
+many dealer firms a request needs.
 
 ##### Later phases
 

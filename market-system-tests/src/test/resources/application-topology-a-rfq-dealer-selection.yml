@@ -1,0 +1,125 @@
+# T-0311 (RQ-11): topology-a for RfqDealerSelectionSystemTest. Firms of its own (this list replaces
+# topology-a's): Alpha (1) requests; Beta (2, two dealer sessions), Epsilon (5) and Gamma (3) deal;
+# Zeta (6) requests and may ask Beta only. A request names at most 3 dealer firms here.
+market:
+  rfq:
+    max-concurrent-rfqs-per-requester-instrument: 0
+    quote-type:
+      request-default: TRADEABLE
+    quote-window:
+      timer-seconds: 2
+      max-timer-seconds: 4
+    dealers-per-request:
+      max: 3
+  instrument-groups:
+    groups:
+      # An SEF's "RFQ to 3": every request on the group's instruments must reach 3 dealer firms.
+      - group-id: SDSEFGRP
+        name: "RFQ to 3"
+        rfq-dealers-per-request-min: 3
+  firms:
+    - name: "Firm Alpha"
+      id: 1
+      sessions:
+        - target-comp-id: ARTIOCLIENT1
+          heartbeat-interval: 30
+          cancel-on-disconnect: true
+          allowed-instruments: "*"
+    - name: "Firm Beta"
+      id: 2
+      sessions:
+        - target-comp-id: ARTIOCLIENT2
+          heartbeat-interval: 30
+          cancel-on-disconnect: true
+          allowed-instruments: "*"
+        - target-comp-id: ARTIOCLIENT2B
+          heartbeat-interval: 30
+          cancel-on-disconnect: true
+          allowed-instruments: "*"
+          rfq-role: DEALER
+    - name: "Firm Gamma"
+      id: 3
+      sessions:
+        - target-comp-id: CODCLIENT1
+          heartbeat-interval: 30
+          cancel-on-disconnect: true
+          allowed-instruments: "*"
+    - name: "Firm Epsilon"
+      id: 5
+      sessions:
+        - target-comp-id: ARTIOCLIENT3
+          heartbeat-interval: 30
+          cancel-on-disconnect: true
+          allowed-instruments: "*"
+    - name: "Firm Zeta"
+      id: 6
+      rfq-dealer-firms: [2]
+      sessions:
+        - target-comp-id: ARTIOREQ6
+          heartbeat-interval: 30
+          cancel-on-disconnect: true
+          allowed-instruments: "*"
+          rfq-role: REQUESTER
+  instruments:
+    # No dealer list: every dealer logged on.
+    - id: 51
+      symbol: SDALL
+      tick: "1"
+      lowest-price: "1"
+      highest-price: "1000"
+      min-qty: 1
+      max-qty: 10000000
+      lot-size: 1
+      shard: 0
+      trading-mode: RFQ
+    # In the "RFQ to 3" group.
+    - id: 52
+      symbol: SDSEF
+      tick: "1"
+      lowest-price: "1"
+      highest-price: "1000"
+      min-qty: 1
+      max-qty: 10000000
+      lot-size: 1
+      shard: 0
+      trading-mode: RFQ
+      group-id: SDSEFGRP
+    # Beta's and Epsilon's dealers only: Gamma is not on the list.
+    - id: 53
+      symbol: SDLIST
+      tick: "1"
+      lowest-price: "1"
+      highest-price: "1000"
+      min-qty: 1
+      max-qty: 10000000
+      lot-size: 1
+      shard: 0
+      trading-mode: RFQ
+      rfq:
+        dealers: [ARTIOCLIENT2, ARTIOCLIENT2B, ARTIOCLIENT3]
+    # First response (Rule W-4): one dealer firm only.
+    - id: 54
+      symbol: SDW4
+      tick: "1"
+      lowest-price: "1"
+      highest-price: "1000"
+      min-qty: 1
+      max-qty: 10000000
+      lot-size: 1
+      shard: 0
+      trading-mode: RFQ
+      rfq:
+        quote-window-type: FIRST_RESPONSE
+    # Its own maximum: a request names at most 2 dealer firms here.
+    - id: 55
+      symbol: SDMAX2
+      tick: "1"
+      lowest-price: "1"
+      highest-price: "1000"
+      min-qty: 1
+      max-qty: 10000000
+      lot-size: 1
+      shard: 0
+      trading-mode: RFQ
+      rfq:
+        dealers-per-request-max: 2

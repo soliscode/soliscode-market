@@ -92,6 +92,30 @@ class InstrumentGroupBroadcastTailerTest {
                 });
     }
 
+    /// T-0311: a group's dealers-per-request bounds are part of its broadcast form.
+    @Test
+    void dealersPerRequestBounds_propagateToRelay() throws Exception {
+        primary.createGroup(new NewGroupRequest("G1", "G1", null, null, null, null, null, null, null, null, null,
+                null, null, 2, 6), OPERATOR, "create").get();
+        primary.updateGroup("G1", new GroupUpdate(null, FieldOverride.keep(), FieldOverride.keep(),
+                FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(),
+                FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(),
+                FieldOverride.keep(), FieldOverride.clear(), FieldOverride.set(7)), OPERATOR, "bounds").get();
+
+        while (reader.poll(tailer)) { /* drain */ }
+
+        InstrumentGroup relayed = relayInner.findGroup("G1").orElseThrow();
+        assertThat(relayed.rfqDealersPerRequestMin()).isNull();
+        assertThat(relayed.rfqDealersPerRequestMax()).isEqualTo(7);
+        // A group written before T-0311 has neither field and reads back with none.
+        String old = mapper.writeValueAsString(relayed).replace(",\"rfqDealersPerRequestMin\":null", "")
+                .replace(",\"rfqDealersPerRequestMax\":7", "");
+        assertThat(old).doesNotContain("rfqDealersPerRequest");
+        InstrumentGroup read = mapper.readValue(old, InstrumentGroup.class);
+        assertThat(read.rfqDealersPerRequestMax()).isNull();
+        assertThat(read.name()).isEqualTo("G1");
+    }
+
     @Test
     void updateGroup_propagatesToRelay() throws Exception {
         primary.createGroup(new NewGroupRequest(

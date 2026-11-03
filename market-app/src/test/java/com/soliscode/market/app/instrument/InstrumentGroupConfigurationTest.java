@@ -6,11 +6,17 @@ import java.util.Set;
 
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.support.StaticListableBeanFactory;
 
+import com.soliscode.market.api.FieldOverride;
+import com.soliscode.market.api.GroupUpdate;
 import com.soliscode.market.api.GroupableField;
 import com.soliscode.market.api.Instrument;
+import com.soliscode.market.api.InstrumentConfigOverrides;
 import com.soliscode.market.api.InstrumentGroup;
 import com.soliscode.market.api.InstrumentGroupService;
+import com.soliscode.market.api.NewInstrumentRequest;
 import com.soliscode.market.api.Principal;
 import com.soliscode.market.api.TradingMode;
 import com.soliscode.market.app.config.InstrumentGroupsProperties;
@@ -20,6 +26,7 @@ import com.soliscode.market.refdata.InMemoryInstrumentService;
 import com.soliscode.market.refdata.InstrumentEffectiveConfigResolver;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @Tag("unit")
 class InstrumentGroupConfigurationTest {
@@ -100,7 +107,7 @@ class InstrumentGroupConfigurationTest {
         InstrumentGroupsProperties props = propsWithGroups();
         InMemoryInstrumentGroupService groupSvc = cfg.inMemoryInstrumentGroupService(instSvc, props);
         InstrumentEffectiveConfigResolver resolver =
-                cfg.instrumentEffectiveConfigResolver(instSvc, groupSvc, disabledRfq());
+                cfg.instrumentEffectiveConfigResolver(instSvc, groupSvc, disabledRfq(), 1, null);
 
         Duration window = resolver.effectiveValue(1, GroupableField.RFQ_QUOTE_WINDOW);
         assertThat(window).isNotNull();
@@ -117,7 +124,7 @@ class InstrumentGroupConfigurationTest {
                         null, null, null, null));
         InMemoryInstrumentGroupService groupSvc = cfg.inMemoryInstrumentGroupService(instSvc, props);
         InstrumentEffectiveConfigResolver resolver =
-                cfg.instrumentEffectiveConfigResolver(instSvc, groupSvc, disabledRfq());
+                cfg.instrumentEffectiveConfigResolver(instSvc, groupSvc, disabledRfq(), 1, null);
 
         Instrument inst = new Instrument(
                 1, "AAPL", 100L, 0L, 0L, 1L, 0L, TradingMode.ORDER,
@@ -126,6 +133,79 @@ class InstrumentGroupConfigurationTest {
 
         Duration window = resolver.effectiveValue(1, GroupableField.RFQ_QUOTE_WINDOW);
         assertThat(window).isEqualTo(Duration.ofSeconds(5));
+    }
+
+    /// T-0311: a group's dealers-per-request bounds seed from its settings; the venue's come from
+    /// `market.rfq.dealers-per-request.min` and `.max`, the max defaulting to `market.rfq.max-dealers`.
+    @Test
+    void resolver_resolvesDealersPerRequestBoundsFromGroupSettingsAndVenueDefaults() {
+        InMemoryInstrumentService instSvc = new InMemoryInstrumentService();
+        InstrumentGroupsProperties props = propsWithGroups(new InstrumentGroupsProperties.GroupConfig(
+                "BOUNDS", "Bounds", null, null, null, null, null, null, null, null, null, 3, null));
+        InMemoryInstrumentGroupService groupSvc = cfg.inMemoryInstrumentGroupService(instSvc, props);
+        assertThat(groupSvc.findGroup("BOUNDS").orElseThrow().rfqDealersPerRequestMin()).isEqualTo(3);
+        InstrumentEffectiveConfigResolver resolver =
+                cfg.instrumentEffectiveConfigResolver(instSvc, groupSvc, disabledRfq(), 2, null);
+        instSvc.applyInstrumentCreated(new Instrument(1, "IN", 100L, 0L, 0L, 1L, 0L, TradingMode.RFQ,
+                1L, 0L, false, null, 0, 0L, false, false, "BOUNDS", 0L, 0L), Principal.SYSTEM);
+        instSvc.applyInstrumentCreated(new Instrument(2, "OUT", 100L, 0L, 0L, 1L, 0L, TradingMode.RFQ,
+                1L, 0L, false, null, 0, 0L, false, false, "DEFAULT", 0L, 0L), Principal.SYSTEM);
+
+        assertThat(resolver.effective(1).rfqDealersPerRequestMin()).isEqualTo(3);
+        assertThat(resolver.effective(2).rfqDealersPerRequestMin()).isEqualTo(2);
+        assertThat(resolver.effective(1).rfqDealersPerRequestMax()).isEqualTo(RfqProperties.DEFAULT_MAX_DEALERS);
+        assertThat(cfg.instrumentEffectiveConfigResolver(instSvc, groupSvc, disabledRfq(), 1, 9)
+                .effective(2).rfqDealersPerRequestMax()).isEqualTo(9);
+    }
+
+    /// T-0311: an instrument applied without the services' checks (as the JDBC store restores one)
+    /// that breaks the bounds fails start-up when the check bean is made.
+    @Test
+    void rfqDealerBoundsCheck_failsStartUp_onAnInstrumentRestoredOutsideTheBounds() {
+        InMemoryInstrumentService instSvc = new InMemoryInstrumentService();
+        InMemoryInstrumentGroupService groupSvc = cfg.inMemoryInstrumentGroupService(instSvc,
+                propsWithGroups(new InstrumentGroupsProperties.GroupConfig(
+                        "G", "G", null, null, null, null, null, null, null, null, null, 5, null)));
+        InstrumentEffectiveConfigResolver resolver =
+                cfg.instrumentEffectiveConfigResolver(instSvc, groupSvc, disabledRfq(), 1, 4);
+        instSvc.applyInstrumentCreated(new Instrument(1, "A", 100L, 0L, 0L, 1L, 0L, TradingMode.ORDER,
+                1L, 0L, false, null, 0, 0L, false, false, "G", 0L, 0L), Principal.SYSTEM);
+
+        assertThatThrownBy(() -> cfg.rfqDealerBoundsCheck(instSvc, groupSvc, resolver, disabledRfq(), noBootstrap()))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("Instrument 1 (A): rfq dealers-per-request min 5 is above its max 4");
+    }
+
+    private static ObjectProvider<InstrumentConfiguration.InstrumentBootstrap> noBootstrap() {
+        return new StaticListableBeanFactory().getBeanProvider(InstrumentConfiguration.InstrumentBootstrap.class);
+    }
+
+    /// T-0311: the check bean is given to both services, so their changes are checked.
+    @Test
+    void rfqDealerBoundsCheck_isWiredIntoBothServices() throws Exception {
+        InMemoryInstrumentService instSvc = new InMemoryInstrumentService();
+        InMemoryInstrumentGroupService groupSvc = cfg.inMemoryInstrumentGroupService(instSvc,
+                propsWithGroups(new InstrumentGroupsProperties.GroupConfig(
+                        "G", "G", null, null, null, null, null, null, null, null, null)));
+        InstrumentEffectiveConfigResolver resolver =
+                cfg.instrumentEffectiveConfigResolver(instSvc, groupSvc, disabledRfq(), 1, 4);
+        cfg.rfqDealerBoundsCheck(instSvc, groupSvc, resolver, disabledRfq(), noBootstrap());
+        Principal operator = new Principal("op", Set.of("VENUE_OPERATOR"), "test");
+        instSvc.createInstrument(new NewInstrumentRequest(1, "A", 100L, 0L, 0L, 1L, 0L, TradingMode.RFQ, 1L, 0L,
+                false, null, 0, 0L, "G"), operator, "list").get();
+
+        assertThatThrownBy(() -> groupSvc.updateGroup("G", new GroupUpdate(null, FieldOverride.keep(),
+                FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(),
+                FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(),
+                FieldOverride.keep(), FieldOverride.keep(), FieldOverride.set(5), FieldOverride.keep()),
+                operator, "bounds").get())
+                .hasCauseInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Instrument 1 (A): rfq dealers-per-request min 5 is above its max 4");
+        assertThatThrownBy(() -> instSvc.createInstrument(new NewInstrumentRequest(2, "B", 100L, 0L, 0L, 1L, 0L,
+                TradingMode.ORDER, 1L, 0L, false, null, 0, 0L, null, null,
+                new InstrumentConfigOverrides(null, null, null, null, null, null, null, null, null, null, null,
+                        null, RfqProperties.DEFAULT_MAX_DEALERS + 1)), operator, "list").get())
+                .hasMessageContaining("is above market.rfq.max-dealers (64)");
     }
 
     @Test

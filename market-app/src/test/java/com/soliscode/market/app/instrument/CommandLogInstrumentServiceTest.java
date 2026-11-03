@@ -1,22 +1,30 @@
 package com.soliscode.market.app.instrument;
 
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.atomic.AtomicReference;
 
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import com.soliscode.market.api.AdminCommandType;
 import com.soliscode.market.api.Instrument;
+import com.soliscode.market.api.InstrumentConfigOverrides;
 import com.soliscode.market.api.NewInstrumentRequest;
 import com.soliscode.market.api.Principal;
+import com.soliscode.market.api.RfqWindowType;
+import com.soliscode.market.api.RiskLimitsConfig;
 import com.soliscode.market.api.TradingMode;
+import com.soliscode.market.refdata.InMemoryInstrumentGroupService;
 import com.soliscode.market.refdata.InMemoryInstrumentService;
+import com.soliscode.market.refdata.InstrumentEffectiveConfigResolver;
+import com.soliscode.market.refdata.RfqDealerBoundsCheck;
 import com.soliscode.market.transport.admin.AdminBroadcastChannel;
 import com.soliscode.market.transport.admin.AdminBroadcastFrame;
 
@@ -90,6 +98,50 @@ class CommandLogInstrumentServiceTest {
                     .get().extracting(Instrument::id).isEqualTo(7);
             assertThat(relay.resolveInstrumentId("AAPL")).isEqualTo(7);
         }
+    }
+
+    /// T-0311: an instrument's dealers-per-request bounds go in its broadcast form (and so in
+    /// `instrument_json`), and the primary checks them before it publishes.
+    @Test
+    void dealersPerRequestBounds_propagateToRelay_andAreCheckedBeforePublishing(
+            final @TempDir Path dir) throws Exception {
+        ObjectMapper mapper = mapper();
+        try (AdminBroadcastChannel writer = new AdminBroadcastChannel(dir.toString(), false);
+             AdminBroadcastChannel reader = new AdminBroadcastChannel(dir.toString(), true)) {
+            InMemoryInstrumentService primaryInner = new InMemoryInstrumentService();
+            InMemoryInstrumentGroupService groups = new InMemoryInstrumentGroupService();
+            primaryInner.setRfqDealerBoundsCheck(new RfqDealerBoundsCheck(primaryInner::allInstruments,
+                    groups.catalog(), new InstrumentEffectiveConfigResolver(id -> null, groups.catalog(),
+                            venueDefaults()).venueDefaults(), 10));
+            CommandLogInstrumentService primary = new CommandLogInstrumentService(primaryInner, writer, mapper);
+            InstrumentConfigOverrides bounds = new InstrumentConfigOverrides(null, null, null, null, null, null,
+                    null, null, null, null, null, 2, 6);
+            primary.createInstrument(new NewInstrumentRequest(5, "UST", 100L, 0L, 0L, 1L, 0L, TradingMode.RFQ, 1L,
+                    0L, false, null, 0, 0L, null, null, bounds), VENUE, "list").get();
+            assertThatThrownBy(() -> primary.createInstrument(new NewInstrumentRequest(6, "BAD", 100L, 0L, 0L, 1L,
+                    0L, TradingMode.RFQ, 1L, 0L, false, null, 0, 0L, null, null,
+                    new InstrumentConfigOverrides(null, null, null, null, null, null, null, null, null, null, null,
+                            null, 11)), VENUE, "list").get())
+                    .hasMessageContaining("Instrument 6 (BAD): rfq dealers-per-request max 11 is above "
+                            + "market.rfq.max-dealers (10)");
+
+            InMemoryInstrumentService relay = new InMemoryInstrumentService();
+            assertThat(drainInto(reader, new InstrumentBroadcastTailer(relay, mapper))).isEqualTo(1);
+            assertThat(relay.findInstrument(5).orElseThrow().configOverrides()).isEqualTo(bounds);
+        }
+    }
+
+    private static InstrumentEffectiveConfigResolver.VenueDefaultsLookup venueDefaults() {
+        return new InstrumentEffectiveConfigResolver.VenueDefaultsLookup() {
+            @Override public @Nullable String tradingScheduleJson() { return null; }
+            @Override public Duration rfqQuoteWindow() { return Duration.ofSeconds(15); }
+            @Override public Set<String> rfqDealers() { return Set.of(); }
+            @Override public @Nullable String priceBandJson() { return null; }
+            @Override public RiskLimitsConfig riskLimits() { return RiskLimitsConfig.EMPTY; }
+            @Override public Set<TradingMode> sessionTypeEligibility() { return Set.of(TradingMode.values()); }
+            @Override public RfqWindowType rfqQuoteWindowType() { return RfqWindowType.TIMER; }
+            @Override public int rfqMinDealers() { return 1; }
+        };
     }
 
     @Test

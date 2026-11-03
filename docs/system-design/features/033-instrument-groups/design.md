@@ -10,7 +10,7 @@ Introduce `InstrumentGroup` as a venue-wide entity that carries shared configura
 
 - A new `InstrumentGroupService` with create / update / delete operations and group-membership queries.
 - An `InstrumentEffectiveConfigResolver` that exposes per-instrument resolved values for every group-able field, used by RFQ, matching, scheduler, and risk consumers.
-- A closed enumerated set of group-able fields: `tradingSchedule`, `rfq.quoteWindow`, `rfq.dealers`, `priceBand.parameters`, `riskLimits` (sub-fields TBD by F-018), `sessionTypeEligibility`.
+- A closed enumerated set of group-able fields, listed under "Group-able field set" below.
 - Sequencer command log propagation of group-create / group-update / group-delete / instrument-reassignment commands across all topologies.
 - YAML startup binding under `market.instrument-groups[]` plus per-instrument `groupId` field.
 - Listener events: `onGroupCreated`, `onGroupUpdated`, `onGroupDeleted`, `onInstrumentEffectiveConfigChanged`.
@@ -82,18 +82,39 @@ classDiagram
 
 The fields on `InstrumentGroup` are nullable; a null indicates "no override at the group level" and resolution proceeds to the venue tier. `sourceTier` on `InstrumentEffectiveConfig` is debug metadata recording which tier each field came from.
 
-### Group-able field set (v1, closed)
+### Group-able field set (closed)
 
-| Field | Type | Tier-1 source | Tier-2 source | Tier-3 source | Consumer |
-|-------|------|---------------|---------------|---------------|----------|
-| `tradingSchedule` | `TradingScheduleConfig` | `Instrument.tradingScheduleOverride` | `InstrumentGroup.tradingSchedule` | `MarketProperties.trading-schedule` | `TradingScheduler` |
-| `rfqQuoteWindow` | `Duration` | `Instrument.rfqQuoteWindowOverride` | `InstrumentGroup.rfqQuoteWindow` | `SystemConfigService.RFQ_QUOTE_WINDOW` | `RfqWindowStrategy` |
-| `rfqDealers` | `Set<CompId>` | `Instrument.rfqDealersOverride` | `InstrumentGroup.rfqDealers` | `MarketProperties.rfq.default-dealers` | `RfqEngine` |
-| `priceBandParameters` | `PriceBandParams` | `Instrument.priceBandOverride` | `InstrumentGroup.priceBandParameters` | `SystemConfigService.PRICE_BAND_*` | `PriceBandValidator` |
-| `riskLimits` | `RiskLimits` (F-018) | `Instrument.riskLimitsOverride` | `InstrumentGroup.riskLimits` | `SystemConfigService.RISK_*` | `LimitResolver` |
-| `sessionTypeEligibility` | `Set<SessionType>` | `Instrument.sessionTypeEligibility` | `InstrumentGroup.sessionTypeEligibility` | venue default (all) | Session-layer accept filter |
+Each field resolves on its own, from the instrument's override (a `market.instruments[*]` key, or a
+field of the admin API's `PATCH /admin/instruments/{id}`), else its group's (`market.instrument-groups.groups[*]`,
+or the group service), else the venue's. The table lists the fields the resolver carries today.
 
-Adding a new group-able field is a three-step amendment: declare the type, add it to `InstrumentGroup` and `Instrument` records, add a row to this table.
+| Field | Value | Instrument (tier 1) | Group (tier 2) | Venue (tier 3) | Read by |
+|-------|-------|---------------------|----------------|----------------|---------|
+| `TRADING_SCHEDULE_JSON` | schedule, as opaque JSON | `PATCH tradingScheduleJson` | `trading-schedule-json` | none | resolved only; the scheduler reads the instrument's settings |
+| `RFQ_QUOTE_WINDOW` | duration | `rfq.quote-window` | `rfq-quote-window` | `market.rfq.quote-window.timer-seconds` | RFQ window strategy |
+| `RFQ_DEALERS` | set of dealer CompIDs; an empty set counts as none | `rfq.dealers` | `rfq-dealers` | none | RFQ dealer lists, which put the instrument's `rfq_dealer_allowlist` rows between its own list and its group's, and apply `market.rfq.no-dealer-list` when there is none (T-0304) |
+| `PRICE_BAND_JSON` | price-band parameters, as opaque JSON | `PATCH priceBandJson` | `price-band-json` | none | resolved only |
+| `RISK_LIMITS` | risk limits (F-018 placeholder) | `PATCH riskLimits` | `risk-limits` | none | resolved only |
+| `SESSION_TYPE_ELIGIBILITY` | set of trading modes | `PATCH sessionTypeEligibility` | `session-type-eligibility` | all | resolved only |
+| `RFQ_QUOTE_WINDOW_TYPE` | TIMER, MIN_DEALER, REQUESTER_CLOSE or FIRST_RESPONSE (T-0161, T-0304) | `rfq.quote-window-type` | group service | `market.rfq.quote-window.default-type` | RFQ window strategy |
+| `RFQ_MIN_DEALERS` | the MIN_DEALER window's threshold, quoting sessions (T-0161) | `PATCH rfqMinDealers` | group service | `market.rfq.quote-window.min-dealers` | RFQ window strategy |
+| `PRICE_BASIS` | PER_UNIT or PERCENT_OF_PAR (T-0289) | `price-basis` | `price-basis` | PER_UNIT | the notional of pre-trade checks |
+| `CONTRACT_MULTIPLIER` | 1 or more (T-0289) | `contract-multiplier` | `contract-multiplier` | 1 | the notional of pre-trade checks |
+| `RFQ_QUOTE_PRESENTATION` | LIVE or SEALED (T-0303) | `rfq.quote-presentation` | `rfq-quote-presentation` | `market.rfq.quote-presentation` | RFQ engine |
+| `RFQ_DEALERS_PER_REQUEST_MIN` | the fewest dealer firms an RFQ must reach, 1 or more (T-0311) | `rfq.dealers-per-request-min` | `rfq-dealers-per-request-min` | `market.rfq.dealers-per-request.min` (1) | RFQ engine's dealer selection |
+| `RFQ_DEALERS_PER_REQUEST_MAX` | the most dealer firms an RFQ may name, from the minimum to `market.rfq.max-dealers` (T-0311) | `rfq.dealers-per-request-max` | `rfq-dealers-per-request-max` | `market.rfq.dealers-per-request.max` (`market.rfq.max-dealers`) | RFQ engine's dealer selection |
+
+"Group service" means the field can be set on a group through the group service, but
+`market.instrument-groups.groups[*]` has no key for it.
+
+The two dealers-per-request bounds are checked on every change (R-05): an instrument create or
+update, and a group create, update or delete, is refused if it would leave any instrument, whatever
+its trading mode, with a bound below 1, a minimum above its maximum, a maximum above
+`market.rfq.max-dealers`, or a minimum above 1 under a FIRST_RESPONSE window. Start-up refuses the
+same. The default group can't be changed at runtime, so it needs no check of its own.
+
+Adding a new group-able field is an amendment: declare the field, add it to the group, the
+instrument's overrides, the resolved configuration and the resolver, and add a row to this table.
 
 ### Service API
 

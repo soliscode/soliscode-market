@@ -93,18 +93,24 @@ class RfqAcceptanceSystemTest extends RfqVenueSupport {
     /// AC-RFQ-14: a first-response window (W-4) closes on the first quote.
     @Test
     void underW4_theFirstQuoteClosesQuoting() {
-        String quoteReqId = id("W4");
-        String venueRfq = open(quoteReqId, "RFQW4", null);
-        venueRfq(otherDealer(), "RFQW4");
-        String first = id("F");
-        dealer.send(quote(venueRfq, "RFQW4", first, "12", null));
-        assertThat(awaitWith(dealer, "AI", FixTags.QUOTE_ID, first).getString(297)).isEqualTo("0");
+        // T-0311 (Rule W-4): one dealer firm only, so the second quote comes from Firm Beta's other session.
+        ArtioFixTestClient beta2 = client("ARTIOCLIENT2B");
+        try {
+            String quoteReqId = id("W4");
+            String venueRfq = open(quoteReqId, "RFQW4", null);
+            venueRfq(beta2, "RFQW4");
+            String first = id("F");
+            dealer.send(quote(venueRfq, "RFQW4", first, "12", null));
+            assertThat(awaitWith(dealer, "AI", FixTags.QUOTE_ID, first).getString(297)).isEqualTo("0");
 
-        String second = id("S");
-        otherDealer().send(quote(venueRfq, "RFQW4", second, "11", null));
+            String second = id("S");
+            beta2.send(quote(venueRfq, "RFQW4", second, "11", null));
 
-        assertThat(awaitWith(otherDealer(), "AI", FixTags.QUOTE_ID, second).getString(FixTags.TEXT))
-                .isEqualTo("Quote window has closed");
+            assertThat(awaitWith(beta2, "AI", FixTags.QUOTE_ID, second).getString(FixTags.TEXT))
+                    .isEqualTo("Quote window has closed");
+        } finally {
+            beta2.stop();
+        }
     }
 
     /// AC-RFQ-19: a dealer that has passed may not quote again.
@@ -377,21 +383,27 @@ class RfqAcceptanceSystemTest extends RfqVenueSupport {
     /// quote, which closes quoting and is shown; a second quote is refused.
     @Test
     void underSealedAndW4_theFirstQuoteIsShownAsItClosesQuoting() {
-        String quoteReqId = id("SW4");
-        String venueRfq = open(quoteReqId, "RFQSEALW4", null);
-        venueRfq(otherDealer(), "RFQSEALW4");
-        assertThat(requester.capturedMessages()).as("nothing shown before a quote")
-                .noneMatch(m -> "S".equals(m.msgType()) && quoteReqId.equals(m.getString(FixTags.QUOTE_REQ_ID)));
+        // T-0311 (Rule W-4): one dealer firm only, so the second quote comes from Firm Beta's other session.
+        ArtioFixTestClient beta2 = client("ARTIOCLIENT2B");
+        try {
+            String quoteReqId = id("SW4");
+            String venueRfq = open(quoteReqId, "RFQSEALW4", null);
+            venueRfq(beta2, "RFQSEALW4");
+            assertThat(requester.capturedMessages()).as("nothing shown before a quote")
+                    .noneMatch(m -> "S".equals(m.msgType()) && quoteReqId.equals(m.getString(FixTags.QUOTE_REQ_ID)));
 
-        String first = id("A");
-        dealer.send(quote(venueRfq, "RFQSEALW4", first, "12", null));
-        awaitWith(dealer, "AI", FixTags.QUOTE_ID, first);
-        // At once, well before the 2 s timer: the first quote closed quoting (W-4).
-        String second = id("B");
-        otherDealer().send(quote(venueRfq, "RFQSEALW4", second, "11", null));
-        assertThat(awaitWith(otherDealer(), "AI", FixTags.QUOTE_ID, second).getString(FixTags.TEXT))
-                .isEqualTo("Quote window has closed");
-        hitAndAwaitFill(quoteReqId, requester.awaitPresentedQuoteId(quoteReqId, "12", TIMEOUT));
+            String first = id("A");
+            dealer.send(quote(venueRfq, "RFQSEALW4", first, "12", null));
+            awaitWith(dealer, "AI", FixTags.QUOTE_ID, first);
+            // At once, well before the 2 s timer: the first quote closed quoting (W-4).
+            String second = id("B");
+            beta2.send(quote(venueRfq, "RFQSEALW4", second, "11", null));
+            assertThat(awaitWith(beta2, "AI", FixTags.QUOTE_ID, second).getString(FixTags.TEXT))
+                    .isEqualTo("Quote window has closed");
+            hitAndAwaitFill(quoteReqId, requester.awaitPresentedQuoteId(quoteReqId, "12", TIMEOUT));
+        } finally {
+            beta2.stop();
+        }
     }
 
     /// AC-RFQ-67 (#298): a dealer invited and logged off before quoting is still owed the RFQ's end;

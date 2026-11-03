@@ -1,7 +1,9 @@
 package com.soliscode.market.app;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -57,8 +59,6 @@ public final class RfqSettingsValidator {
                     + "are told is market.rfq.done-away-notification"),
             Map.entry("market.rfq.show-size-to-dealers", "is not built until RQ-12 (T-0312); the invitation "
                     + "always carries the quantity"),
-            Map.entry("market.rfq.dealers-per-request.min", "is not built until RQ-11 (T-0311); remove it"),
-            Map.entry("market.rfq.dealers-per-request.max", "is not built until RQ-11 (T-0311); remove it"),
             Map.entry("market.rfq.lease.etcd.lease-key", "is not built: the RFQ engine holds no etcd lease "
                     + "until RQ-10 (T-0310); remove it"),
             Map.entry("market.rfq.window-timeout-max-seconds", "is not a setting: the cap on an RFQ's window "
@@ -122,7 +122,161 @@ public final class RfqSettingsValidator {
         refuseContradictions(errors, autoBest);
         checkRequestDefault(errors, warnings);
         checkRestartOpenRfqs(errors);
+        checkDealerBounds(errors);
+        checkRelationships(errors);
         warnPerInstrument(autoBest, warnings);
+    }
+
+    /// T-0311 (RQ-11): the dealers-per-request bounds of the venue, each group and each instrument,
+    /// and of every instrument as they resolve (instrument, then group, then venue), whatever its
+    /// trading mode, so that a later change of mode can't expose a bad pair.
+    private void checkDealerBounds(final List<String> errors) {
+        int capacity = rfq.maxDealers();
+        int venueMin = intProperty("market.rfq.dealers-per-request.min", 1);
+        int venueMax = intProperty("market.rfq.dealers-per-request.max", capacity);
+        checkBound("market.rfq.dealers-per-request.min", venueMin, capacity, false, errors);
+        checkBound("market.rfq.dealers-per-request.max", venueMax, capacity, true, errors);
+        if (groups.groups() != null) {
+            for (InstrumentGroupsProperties.GroupConfig g : groups.groups()) {
+                if (g == null) {
+                    continue;
+                }
+                String at = "market.instrument-groups.groups[" + g.groupId() + "].rfq-dealers-per-request-";
+                checkBound(at + "min", g.rfqDealersPerRequestMin(), capacity, false, errors);
+                checkBound(at + "max", g.rfqDealersPerRequestMax(), capacity, true, errors);
+            }
+        }
+        for (InstrumentsProperties.InstrumentConfig inst : instrumentList()) {
+            InstrumentsProperties.InstrumentConfig.RfqInstrumentConfig own = inst.rfq();
+            String at = "market.instruments[" + inst.symbol() + "].rfq.dealers-per-request-";
+            Integer ownMin = own != null ? own.dealersPerRequestMin() : null;
+            Integer ownMax = own != null ? own.dealersPerRequestMax() : null;
+            checkBound(at + "min", ownMin, capacity, false, errors);
+            checkBound(at + "max", ownMax, capacity, true, errors);
+            InstrumentGroupsProperties.@Nullable GroupConfig group = group(inst.groupId());
+            int min = ownMin != null ? ownMin
+                    : group != null && group.rfqDealersPerRequestMin() != null ? group.rfqDealersPerRequestMin()
+                    : venueMin;
+            int max = ownMax != null ? ownMax
+                    : group != null && group.rfqDealersPerRequestMax() != null ? group.rfqDealersPerRequestMax()
+                    : venueMax;
+            String id = inst.symbol() + " (id " + inst.id() + ")";
+            if (min > max) {
+                errors.add("instrument " + id + ": dealers-per-request min " + min + " is above its max " + max);
+            }
+            if (min > 1 && windowType(inst) == RfqWindowType.FIRST_RESPONSE) {
+                errors.add("instrument " + id + ": dealers-per-request min " + min + " with a FIRST_RESPONSE "
+                        + "window: Rule W-4 allows one dealer, so no request on it could be taken");
+            }
+        }
+    }
+
+    private static void checkBound(final String key, final @Nullable Integer value, final int capacity,
+                                   final boolean isMax, final List<String> errors) {
+        if (value == null) {
+            return;
+        }
+        if (value < 1) {
+            errors.add(key + "=" + value + " must be 1 or more");
+        } else if (isMax && value > capacity) {
+            errors.add(key + "=" + value + " is above market.rfq.max-dealers (" + capacity + ")");
+        }
+    }
+
+    /// T-0311 (RQ-11): each firm's `rfq-dealer-firms` names firms that exist, and not itself.
+    private void checkRelationships(final List<String> errors) {
+        if (firms == null || firms.firms() == null) {
+            return;
+        }
+        Map<Integer, String> ids = firmIds();
+        for (Map.Entry<Integer, String> firm : ids.entrySet()) {
+            FirmsProperties.Firm config = firmByName(firm.getValue());
+            if (config == null || config.rfqDealerFirms() == null) {
+                continue;
+            }
+            for (Integer dealer : config.rfqDealerFirms()) {
+                String key = "market.firms[" + firm.getValue() + "].rfq-dealer-firms";
+                if (dealer == null || !ids.containsKey(dealer)) {
+                    errors.add(key + " names firm " + dealer + ", which no firm has");
+                } else if (dealer.intValue() == firm.getKey().intValue()) {
+                    errors.add(key + " names the firm itself (" + dealer + ")");
+                }
+            }
+        }
+    }
+
+    /// The firms' ids, as the membership bootstrap gives them (an explicit id, else the next in order).
+    private Map<Integer, String> firmIds() {
+        Map<Integer, String> ids = new LinkedHashMap<>();
+        if (firms == null || firms.firms() == null) {
+            return ids;
+        }
+        int nextAutoId = 1;
+        for (FirmsProperties.Firm firm : firms.firms()) {
+            if (firm == null || firm.name() == null) {
+                continue;
+            }
+            int id = firm.id() != null ? firm.id() : nextAutoId;
+            nextAutoId = Math.max(nextAutoId, id + 1);
+            ids.put(id, firm.name());
+        }
+        return ids;
+    }
+
+    private FirmsProperties.@Nullable Firm firmByName(final String name) {
+        if (firms == null || firms.firms() == null) {
+            return null;
+        }
+        for (FirmsProperties.Firm firm : firms.firms()) {
+            if (firm != null && name.equals(firm.name())) {
+                return firm;
+            }
+        }
+        return null;
+    }
+
+    /// The firm of each configured session's client CompID; a session of `market.sessions.list` has
+    /// none and is left out.
+    private Map<String, Integer> firmOfCompId() {
+        Map<String, Integer> byCompId = new HashMap<>();
+        Map<Integer, String> ids = firmIds();
+        for (Map.Entry<Integer, String> firm : ids.entrySet()) {
+            FirmsProperties.Firm config = firmByName(firm.getValue());
+            if (config == null || config.sessions() == null) {
+                continue;
+            }
+            for (SessionsProperties.SessionConfig s : config.sessions()) {
+                if (s != null && s.targetCompId() != null && s.rfqRoleOrDefault().mayQuote()) {
+                    byCompId.put(s.targetCompId(), firm.getKey());
+                }
+            }
+        }
+        return byCompId;
+    }
+
+    private int intProperty(final String key, final int fallback) {
+        if (environment == null) {
+            return fallback;
+        }
+        Integer value = environment.getProperty(key, Integer.class);
+        return value != null ? value : fallback;
+    }
+
+    private InstrumentGroupsProperties.@Nullable GroupConfig group(final @Nullable String groupId) {
+        if (groupId == null || groups.groups() == null) {
+            return null;
+        }
+        for (InstrumentGroupsProperties.GroupConfig g : groups.groups()) {
+            if (g != null && groupId.equals(g.groupId())) {
+                return g;
+            }
+        }
+        return null;
+    }
+
+    private RfqWindowType windowType(final InstrumentsProperties.InstrumentConfig inst) {
+        return inst.rfq() != null && inst.rfq().quoteWindowType() != null
+                ? inst.rfq().quoteWindowType() : venueWindowType();
     }
 
     /// ADR 048 (T-0306): what a restart does with an open RFQ. `END` is built; `REBUILD` waits for #310.
@@ -239,6 +393,7 @@ public final class RfqSettingsValidator {
             int eligible = listed.isEmpty() ? everyDealer : listed.size();
             RfqWindowType type = inst.rfq() != null && inst.rfq().quoteWindowType() != null
                     ? inst.rfq().quoteWindowType() : venueWindowType();
+            warnDealerFirms(inst, id, listed, type, warnings);
             boolean multiDealer = eligible > 1 || (type == RfqWindowType.MIN_DEALER && minDealers > 1);
             if (!doneAway && multiDealer) {
                 warnings.add(fmt("done-away-notification=false for multi-dealer RFQ instrument {} — non-winning "
@@ -285,6 +440,47 @@ public final class RfqSettingsValidator {
             warnings.add(fmt("selection-timeout-seconds < negotiation-timeout-seconds: a COUNTER initiated near the "
                     + "selection timeout may expire before the negotiation timer fires, leaving the "
                     + "counter-target dealer without an explicit rejection notification"));
+        }
+    }
+
+    /// T-0311 (RQ-11): an instrument whose minimum no request could reach, and a FIRST_RESPONSE
+    /// instrument whose ask-all requests Rule W-4 refuses. Counted in dealer firms, a session with no
+    /// firm counting as one; skipped when no session is configured here (the membership may be in
+    /// the database).
+    private void warnDealerFirms(final InstrumentsProperties.InstrumentConfig inst, final String id,
+                                 final Set<String> listed, final RfqWindowType type, final List<String> warnings) {
+        Map<String, Integer> firmOf = firmOfCompId();
+        Set<String> quoting = new HashSet<>(firmOf.keySet());
+        if (sessions.list() != null) {
+            for (SessionsProperties.SessionConfig s : sessions.list()) {
+                if (s != null && s.targetCompId() != null && s.rfqRoleOrDefault().mayQuote()) {
+                    quoting.add(s.targetCompId());
+                }
+            }
+        }
+        if (quoting.isEmpty()) {
+            return;
+        }
+        Set<String> reach = listed.isEmpty() ? quoting : listed;
+        // A firm's sessions count once; a session with no firm counts as one of its own.
+        Set<String> firmsReached = new HashSet<>();
+        for (String compId : reach) {
+            Integer firm = firmOf.get(compId);
+            firmsReached.add(firm != null ? "firm " + firm : "session " + compId);
+        }
+        InstrumentGroupsProperties.@Nullable GroupConfig group = group(inst.groupId());
+        Integer ownMin = inst.rfq() != null ? inst.rfq().dealersPerRequestMin() : null;
+        int min = ownMin != null ? ownMin
+                : group != null && group.rfqDealersPerRequestMin() != null ? group.rfqDealersPerRequestMin()
+                : intProperty("market.rfq.dealers-per-request.min", 1);
+        if (min > firmsReached.size()) {
+            warnings.add(fmt("dealers-per-request min {} for RFQ instrument {} with {} dealer firms it could reach "
+                    + "— every QuoteRequest on it will be refused (658=8)", min, id, firmsReached.size()));
+        }
+        if (type == RfqWindowType.FIRST_RESPONSE && (listed.isEmpty() || firmsReached.size() > 1)) {
+            warnings.add(fmt("FIRST_RESPONSE RFQ instrument {} {} — Rule W-4 refuses (658=99) a request reaching "
+                    + "more than one dealer firm, so only a request naming one firm is taken", id,
+                    listed.isEmpty() ? "names no dealer list" : "lists " + firmsReached.size() + " dealer firms"));
         }
     }
 

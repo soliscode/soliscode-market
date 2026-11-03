@@ -61,7 +61,9 @@ class InstrumentGroupJdbcDualWriterTest {
                         risk_max_order_rate            INT              NULL,
                         session_type_eligibility_csv   VARCHAR(256) NOT NULL DEFAULT '',
                         created_at_nanos               BIGINT       NOT NULL,
-                        updated_at_nanos               BIGINT       NOT NULL
+                        updated_at_nanos               BIGINT       NOT NULL,
+                        rfq_dealers_per_request_min    INT              NULL,
+                        rfq_dealers_per_request_max    INT              NULL
                     )""");
         }
     }
@@ -114,6 +116,36 @@ class InstrumentGroupJdbcDualWriterTest {
 
         Row row = Objects.requireNonNull(readRow("G1"));
         assertThat(row.rfqWindowSeconds).isEqualTo(60L);
+    }
+
+    @Test
+    void theDealersPerRequestBoundsAreWrittenAndCleared() throws Exception {
+        InMemoryInstrumentGroupService svc = new InMemoryInstrumentGroupService();
+        writer = new InstrumentGroupJdbcDualWriter(ds, Runnable::run, false);
+        writer.register(svc);
+
+        svc.createGroup(new NewGroupRequest("G1", "G1", null, null, null, null, null, null, null, null, null, null,
+                null, 2, 6), OPERATOR, "create").get();
+        assertThat(readBounds("G1")).containsExactly(2, 6);
+        svc.updateGroup("G1", new GroupUpdate(null, FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(),
+                FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(),
+                FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(),
+                FieldOverride.clear(), FieldOverride.set(7)), OPERATOR, "bounds").get();
+        assertThat(readBounds("G1")).containsExactly(null, 7);
+    }
+
+    private @Nullable Integer[] readBounds(final String groupId) throws Exception {
+        try (Connection conn = ds.getConnection();
+             Statement st = conn.createStatement();
+             ResultSet rs = st.executeQuery("SELECT rfq_dealers_per_request_min, rfq_dealers_per_request_max "
+                     + "FROM market_instrument_groups WHERE group_id = '" + groupId + "'")) {
+            assertThat(rs.next()).isTrue();
+            int min = rs.getInt(1);
+            Integer minOrNull = rs.wasNull() ? null : min;
+            int max = rs.getInt(2);
+            Integer maxOrNull = rs.wasNull() ? null : max;
+            return new @Nullable Integer[] {minOrNull, maxOrNull};
+        }
     }
 
     @Test

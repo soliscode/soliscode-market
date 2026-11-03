@@ -114,6 +114,9 @@ public class RfqEngine {
     private int[] onlineDealerIds = new int[0];
     private boolean onlineDealerIdsStale;
     private boolean trackDealerSessions;
+    /// T-0311 (RQ-11): the firms behind the dealers, the relationships and the bounds; see
+    /// [#setDealerPolicy].
+    private DealerPolicy dealerPolicy = DealerPolicy.OPEN;
     /// T-0303 (Feature 011 Rule RF-TS): instruments out of continuous trading. The session layer
     /// checks the state before it sends a QuoteRequest; this closes the window between that check
     /// and the instrument's close reaching the engine.
@@ -255,11 +258,8 @@ public class RfqEngine {
         // ADR 048: every event names its target's participant, so it reaches it after a restart.
         eventPublisherArg.setParticipantOf(target -> participantByTarget.getOrDefault(target, 0));
         // T-0304: an instrument that names no dealer list (DealerRouter.EVERY_DEALER) is quoted by
-        // every dealer logged on.
-        this.dealerRouter = new DealerRouter(instrumentId -> {
-            int[] dealers = dealerRouterArg.resolveEligibleDealers(instrumentId);
-            return dealers == DealerRouter.EVERY_DEALER ? onlineDealerIds() : dealers;
-        });
+        // every dealer logged on; the processor is given them (onlineDealerIds) with the list.
+        this.dealerRouter = dealerRouterArg;
         this.tradeReporter = tradeReporterArg;
         this.leaseHolder = leaseHolderArg;
         this.timerCommandPublisher = timerCommandPublisherArg;
@@ -477,7 +477,8 @@ public class RfqEngine {
         }
         processor.configure(sealedPresentation.test(command.instrumentId()), executionMode == 1 /* AUTO_BEST */,
             quantityMatchingPolicy);
-        processor.open(command, dealerRouter, dealerOnline, windowManager, eventPublisher);
+        processor.open(command, dealerRouter, dealerOnline, onlineDealerIds(), dealerPolicy, windowManager,
+            eventPublisher);
         registry.put(command.rfqId(), processor);
         afterCommand(processor);
     }
@@ -776,6 +777,14 @@ public class RfqEngine {
         if (processor.isTerminal() && registry.get(processor.rfqId()) == processor) {
             releaseProcessor(processor);
         }
+    }
+
+    /// T-0311 (RQ-11): the firms behind the dealers, the requester firms' relationships and the
+    /// instruments' bounds on the dealer firms a request reaches; [DealerPolicy#OPEN] unless set.
+    ///
+    /// @param policy the dealer policy
+    public void setDealerPolicy(final DealerPolicy policy) {
+        this.dealerPolicy = policy;
     }
 
     /// T-0303: whether the session layer reports dealers' logons and disconnects; when it does, only

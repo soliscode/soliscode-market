@@ -1,6 +1,7 @@
 package com.soliscode.market.session;
 
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 
 import org.jspecify.annotations.Nullable;
 
@@ -43,6 +44,10 @@ final class ArtioFixDecoders {
     static final int TAG_BID_SIZE         = 134;
     static final int TAG_OFFER_SIZE       = 135;
     static final int TAG_QUOTE_TYPE       = 537;
+    /// T-0311: Parties (453, 448, 447, 452), the dealers a QuoteRequest names.
+    static final int TAG_PARTY_ID         = 448;
+    static final int TAG_PARTY_ID_SOURCE  = 447;
+    static final int TAG_PARTY_ROLE       = 452;
     static final int TAG_QUOTE_RESP_TYPE  = 694;
     static final int TAG_QUOTE_RESP_ID    = 693;
     static final int TAG_QUOTE_CANCEL_TYPE = 298;
@@ -189,9 +194,13 @@ final class ArtioFixDecoders {
         boolean quoteTypeSet;
         final byte[] quoteTypeBuf = new byte[FIELD_BUFFER_SIZE];
         int quoteTypeLen;
+        /// T-0311 (RQ-11): the Parties entries, in order, as sent. The parser has no dictionary, so
+        /// the group arrives as its fields one after another; a PartyID (448) begins each entry.
+        final PartiesReader parties = new PartiesReader();
 
         void reset() {
             resetInexact();
+            parties.reset();
             quoteReqIdLen = 0;
             expireTimeLen = 0;
             quoteTypeSet = false;
@@ -247,6 +256,7 @@ final class ArtioFixDecoders {
                     buffer.getBytes(quoteTypeBuf, offset, quoteTypeLen);
                     quoteTypeSet = true;
                 }
+                case TAG_PARTY_ID, TAG_PARTY_ID_SOURCE, TAG_PARTY_ROLE -> parties.onField(tag, buffer, offset, length);
                 case TAG_EXPIRE_TIME -> {
                     expireTimeLen = Math.min(length, expireTimeBuf.length);
                     buffer.getBytes(expireTimeBuf, offset, expireTimeLen);
@@ -276,6 +286,170 @@ final class ArtioFixDecoders {
                 }
             }
             return MessageControl.CONTINUE;
+        }
+    }
+
+    /// T-0311 (RQ-11): reads a QuoteRequest's Parties entries as they arrive and keeps the dealer
+    /// firms named (PartyRole 35, PartyIDSource `D`, PartyID the firm id), each once, or the first
+    /// thing wrong with them (api-contracts "RFQ over FIX 4.4", 1. Request). Entries with another
+    /// PartyRole are read and ignored.
+    ///
+    /// Thread safety: not thread-safe; one per acceptor.
+    static final class PartiesReader {
+        /// FIX PartyRole 35, Liquidity Provider: a dealer the requester names.
+        static final int ROLE_LIQUIDITY_PROVIDER = 35;
+        /// The most entries read; a request naming more is refused for naming too many.
+        private static final int MAX_ENTRIES = 1024;
+
+        private final byte[] idBuf = new byte[FIELD_BUFFER_SIZE];
+        private int idLen;
+        private boolean inEntry;
+        private boolean sourceSet;
+        private boolean sourceIsD;
+        private int role = -1;
+        private int[] named = new int[16];
+        private int namedCount;
+        private int distinctOverflow;
+        private @Nullable String problem;
+
+        void reset() {
+            idLen = 0;
+            inEntry = false;
+            sourceSet = false;
+            sourceIsD = false;
+            role = -1;
+            namedCount = 0;
+            distinctOverflow = 0;
+            problem = null;
+        }
+
+        void onField(final int tag, final AsciiBuffer buffer, final int offset, final int length) {
+            if (problem != null) {
+                return;
+            }
+            if (tag == TAG_PARTY_ID) {
+                endEntry();
+                if (problem != null) {
+                    return;
+                }
+                inEntry = true;
+                idLen = Math.min(length, idBuf.length);
+                buffer.getBytes(idBuf, offset, idLen);
+                sourceSet = false;
+                sourceIsD = false;
+                role = -1;
+                return;
+            }
+            if (!inEntry) {
+                problem = "PartyID (448) must begin each Parties entry";
+                return;
+            }
+            if (tag == TAG_PARTY_ID_SOURCE) {
+                sourceSet = true;
+                sourceIsD = length == 1 && buffer.getByte(offset) == 'D';
+            } else {
+                role = digits(buffer, offset, length);
+            }
+        }
+
+        /// Ends the message: the last entry is checked as the others were.
+        void end() {
+            if (problem == null) {
+                endEntry();
+            }
+        }
+
+        private void endEntry() {
+            if (!inEntry) {
+                return;
+            }
+            inEntry = false;
+            if (role < 0) {
+                problem = "PartyRole (452) is required on each Parties entry";
+                return;
+            }
+            if (role != ROLE_LIQUIDITY_PROVIDER) {
+                return;
+            }
+            if (!sourceSet || !sourceIsD) {
+                problem = "PartyIDSource (447) of a named dealer must be D (the venue's firm id)";
+                return;
+            }
+            int firm = firmId();
+            if (firm <= 0) {
+                problem = "PartyID (448) of a named dealer must be a firm id: "
+                        + new String(idBuf, 0, idLen, StandardCharsets.US_ASCII);
+                return;
+            }
+            for (int i = 0; i < namedCount; i++) {
+                if (named[i] == firm) {
+                    return;
+                }
+            }
+            if (namedCount == MAX_ENTRIES) {
+                distinctOverflow++;
+                return;
+            }
+            if (namedCount == named.length) {
+                named = Arrays.copyOf(named, named.length * 2);
+            }
+            named[namedCount++] = firm;
+        }
+
+        /// The firm id the entry's PartyID gives, from 1 to [Integer#MAX_VALUE]; 0 or less when it is
+        /// not a decimal number in that range.
+        private int firmId() {
+            if (idLen == 0) {
+                return 0;
+            }
+            long value = 0;
+            for (int i = 0; i < idLen; i++) {
+                byte b = idBuf[i];
+                if (b < '0' || b > '9') {
+                    return 0;
+                }
+                value = value * 10 + (b - '0');
+                if (value > Integer.MAX_VALUE) {
+                    return 0;
+                }
+            }
+            return (int) value;
+        }
+
+        private static int digits(final AsciiBuffer buffer, final int offset, final int length) {
+            if (length == 0 || length > 9) {
+                return length == 0 ? -1 : Integer.MAX_VALUE;
+            }
+            int value = 0;
+            for (int i = 0; i < length; i++) {
+                byte b = buffer.getByte(offset + i);
+                if (b < '0' || b > '9') {
+                    return Integer.MAX_VALUE;
+                }
+                value = value * 10 + (b - '0');
+            }
+            return value;
+        }
+
+        /// The first thing wrong with the entries, or `null`.
+        ///
+        /// @return the refusal's Text, or `null`
+        @Nullable String problem() {
+            return problem;
+        }
+
+        /// The distinct dealer firms named, counting those beyond the most kept.
+        ///
+        /// @return the number of distinct named firms
+        int distinctNamed() {
+            return namedCount + distinctOverflow;
+        }
+
+        /// The dealer firms named, each once, in the order first named.
+        ///
+        /// @return a copy of the firm ids
+        int[] named() {
+            return Arrays.copyOf(named, namedCount);
         }
     }
 

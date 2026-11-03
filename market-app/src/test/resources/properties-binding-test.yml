@@ -48,3 +48,16 @@ market:
       symbol: NOLAG
       tick: "0.0001"
       shard: 0
+      # T-0311 — the per-instrument RFQ dealers-per-request bounds, a nested record of a record with
+      # several constructors.
+      rfq:
+        quote-window-type: TIMER
+        dealers-per-request-min: 2
+        dealers-per-request-max: 5
+  # T-0311 — a group's RFQ dealers-per-request bounds.
+  instrument-groups:
+    groups:
+      - group-id: BOUNDS
+        name: Bounds
+        rfq-dealers-per-request-min: 3
+        rfq-dealers-per-request-max: 7

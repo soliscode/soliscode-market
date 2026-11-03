@@ -31,6 +31,8 @@ import org.jspecify.annotations.Nullable;
 /// @param priceBasis             instrument-level price basis for the notional (T-0289)
 /// @param contractMultiplier     instrument-level contract multiplier for the notional (T-0289)
 /// @param rfqQuotePresentation   instrument-level RFQ quote presentation, LIVE or SEALED (T-0303)
+/// @param rfqDealersPerRequestMin instrument-level fewest dealer firms an RFQ must reach (T-0311)
+/// @param rfqDealersPerRequestMax instrument-level most dealer firms an RFQ may name (T-0311)
 public record InstrumentConfigOverrides(
         @Nullable String tradingScheduleJson,
         @Nullable Duration rfqQuoteWindow,
@@ -42,7 +44,9 @@ public record InstrumentConfigOverrides(
         @Nullable Integer rfqMinDealers,
         @Nullable PriceBasis priceBasis,
         @Nullable Long contractMultiplier,
-        @Nullable QuotePresentation rfqQuotePresentation
+        @Nullable QuotePresentation rfqQuotePresentation,
+        @Nullable Integer rfqDealersPerRequestMin,
+        @Nullable Integer rfqDealersPerRequestMax
 ) {
 
     /// The empty override set — every field `null` (no instrument-level
@@ -50,7 +54,36 @@ public record InstrumentConfigOverrides(
     /// created without per-instrument config and for back-compatible
     /// construction / deserialization.
     public static final InstrumentConfigOverrides NONE =
-            new InstrumentConfigOverrides(null, null, null, null, null, null, null, null, null, null, null);
+            new InstrumentConfigOverrides(null, null, null, null, null, null, null, null, null, null, null, null, null);
+
+    /// The override set before T-0311: no dealers-per-request bounds.
+    ///
+    /// @param tradingScheduleJsonArg    trading-schedule override
+    /// @param rfqQuoteWindowArg         RFQ quote-window override
+    /// @param rfqDealersArg             RFQ dealer allow-list override
+    /// @param priceBandJsonArg          price-band override
+    /// @param riskLimitsArg             risk-limit override
+    /// @param sessionTypeEligibilityArg session-type eligibility override
+    /// @param rfqQuoteWindowTypeArg     RFQ window-type override
+    /// @param rfqMinDealersArg          MIN_DEALER threshold override
+    /// @param priceBasisArg             price basis override
+    /// @param contractMultiplierArg     contract multiplier override
+    /// @param rfqQuotePresentationArg   RFQ quote presentation override
+    public InstrumentConfigOverrides(final @Nullable String tradingScheduleJsonArg,
+                                     final @Nullable Duration rfqQuoteWindowArg,
+                                     final @Nullable Set<String> rfqDealersArg,
+                                     final @Nullable String priceBandJsonArg,
+                                     final @Nullable RiskLimitsConfig riskLimitsArg,
+                                     final @Nullable Set<TradingMode> sessionTypeEligibilityArg,
+                                     final @Nullable RfqWindowType rfqQuoteWindowTypeArg,
+                                     final @Nullable Integer rfqMinDealersArg,
+                                     final @Nullable PriceBasis priceBasisArg,
+                                     final @Nullable Long contractMultiplierArg,
+                                     final @Nullable QuotePresentation rfqQuotePresentationArg) {
+        this(tradingScheduleJsonArg, rfqQuoteWindowArg, rfqDealersArg, priceBandJsonArg, riskLimitsArg,
+                sessionTypeEligibilityArg, rfqQuoteWindowTypeArg, rfqMinDealersArg, priceBasisArg,
+                contractMultiplierArg, rfqQuotePresentationArg, null, null);
+    }
 
     /// The override set before T-0303: no RFQ quote presentation.
     ///
@@ -116,6 +149,8 @@ public record InstrumentConfigOverrides(
                 && rfqMinDealers == null
                 && priceBasis == null
                 && contractMultiplier == null
-                && rfqQuotePresentation == null;
+                && rfqQuotePresentation == null
+                && rfqDealersPerRequestMin == null
+                && rfqDealersPerRequestMax == null;
     }
 }

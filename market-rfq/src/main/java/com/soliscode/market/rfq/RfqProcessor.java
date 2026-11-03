@@ -29,6 +29,8 @@ public class RfqProcessor {
     static final String INDICATIVE_REFUSED =
         "Indicative quote refused: the request asked for tradeable quotes (QuoteType 1)";
 
+    private static final int[] NO_DEALERS = new int[0];
+
     private long rfqId;
     private int requesterSessionId;
     private int instrumentId;
@@ -69,6 +71,14 @@ public class RfqProcessor {
     private final boolean[] dealerPassed;
     private int invitedCount;
 
+    /// T-0311: scratch for choosing whom to invite, sized at the capacity and grown only when a
+    /// longer dealer list is first seen: the candidate sessions and their firm keys (the firm id, or
+    /// minus the dealer id for a session with no firm), and the distinct firm keys in order.
+    private int[] candidates;
+    private int[] candidateKeys;
+    private boolean[] candidateTaken;
+    private int[] firmKeys;
+
     /// Creates a processor with the given dealer capacity and quote type enforcer.
     ///
     /// @param maxDealers maximum concurrent dealers per RFQ
@@ -79,6 +89,10 @@ public class RfqProcessor {
         this.invitedDealers = new int[maxDealers];
         this.dealerDone = new boolean[maxDealers];
         this.dealerPassed = new boolean[maxDealers];
+        this.candidates = new int[maxDealers];
+        this.candidateKeys = new int[maxDealers];
+        this.candidateTaken = new boolean[maxDealers];
+        this.firmKeys = new int[maxDealers];
         this.state = null; // uninitialized until open()
     }
 
@@ -126,6 +140,25 @@ public class RfqProcessor {
     /// @param publisher outbound event publisher
     public void open(final RfqCommand command, final DealerRouter dealerRouter, final IntPredicate online,
                      final QuoteWindowManager windowManager, final RfqEventPublisher publisher) {
+        open(command, dealerRouter, online, NO_DEALERS, DealerPolicy.OPEN, windowManager, publisher);
+    }
+
+    /// Opens a new RFQ session from a QuoteRequest command, inviting the dealers Feature 011's design
+    /// "Dealer selection" (T-0311, RQ-11) gives: the instrument's list (or every dealer logged on), the
+    /// firms named or else those the requester firm's relationships allow, never the requester's own
+    /// firm, filled firm by firm up to the capacity, within the instrument's bounds and Rule W-4.
+    ///
+    /// @param command the QuoteRequest command
+    /// @param dealerRouter resolves eligible dealers
+    /// @param online whether a dealer is logged on
+    /// @param everyDealer the dealers logged on, for an instrument whose router answers
+    ///     [DealerRouter#EVERY_DEALER]
+    /// @param policy the firms behind the dealers, the relationships and the bounds
+    /// @param windowManager manages the quote collection window
+    /// @param publisher outbound event publisher
+    public void open(final RfqCommand command, final DealerRouter dealerRouter, final IntPredicate online,
+                     final int[] everyDealer, final DealerPolicy policy, final QuoteWindowManager windowManager,
+                     final RfqEventPublisher publisher) {
         this.rfqId = command.rfqId();
         this.requesterSessionId = command.sessionId();
         this.instrumentId = command.instrumentId();
@@ -133,29 +166,49 @@ public class RfqProcessor {
         this.requestedQuantity = command.quantity();
         this.requesterDealerId = command.dealerId();
         this.requestedQuoteType = quoteTypeEnforcer.requestedQuoteType(command);
-        int[] dealers = dealerRouter.resolveEligibleDealers(instrumentId);
         invitedCount = 0;
-        // T-0304: when more dealers are eligible than an RFQ may invite (market.rfq.max-dealers),
-        // each RFQ starts at a different one, so that all are asked in turn.
-        int start = dealers.length > invitedDealers.length ? (int) Math.floorMod(rfqId, (long) dealers.length) : 0;
-        for (int k = 0; k < dealers.length; k++) {
-            int dealerSessionId = dealers[(start + k) % dealers.length];
-            if (dealerSessionId != requesterSessionId
-                    && (requesterDealerId == 0 || dealerSessionId != requesterDealerId)
-                    && invitedCount < invitedDealers.length
-                    && online.test(dealerSessionId)) {
-                dealerDone[invitedCount] = false;
-                dealerPassed[invitedCount] = false;
-                invitedDealers[invitedCount++] = dealerSessionId;
+        int[] resolved = dealerRouter.resolveEligibleDealers(instrumentId);
+        if (resolved == DealerRouter.NO_DEALER_LIST) {
+            // T-0352: with market.rfq.no-dealer-list REJECT, an instrument naming no list is refused.
+            refuse(publisher, RfqEventPublisher.REJECT_NO_MARKET, "No dealer list for this instrument");
+            return;
+        }
+        boolean listed = resolved != DealerRouter.EVERY_DEALER;
+        int[] dealers = listed ? resolved : everyDealer;
+        int requesterFirm = command.firmId();
+        int named = command.namedDealerCount();
+        if (named > 0) {
+            int max = policy.maxDealers(instrumentId);
+            if (named > max) {
+                refuse(publisher, RfqEventPublisher.REJECT_NO_MARKET,
+                    "More dealers named (" + named + ") than this instrument's maximum (" + max + ")");
+                return;
+            }
+            for (int i = 0; i < named; i++) {
+                int firm = command.namedDealer(i);
+                if (!mayBeNamed(firm, requesterFirm, listed, dealers, policy)) {
+                    refuse(publisher, RfqEventPublisher.REJECT_NOT_AUTHORIZED,
+                        "Dealer firm " + firm + " may not be asked");
+                    return;
+                }
             }
         }
+        int candidateCount = collectCandidates(command, dealers, requesterFirm, online, policy);
+        int firms = invite(candidateCount);
         // T-0302 (Feature 011 Rule RF-7): an RFQ no dealer may answer is refused, not opened.
         if (invitedCount == 0) {
-            this.state = RfqSessionState.CANCELLED;
-            // T-0352: with market.rfq.no-dealer-list REJECT, an instrument naming no list is refused.
-            publisher.publishRequestRejected(requesterSessionId, rfqId, instrumentId,
-                RfqEventPublisher.REJECT_NO_MARKET, dealers == DealerRouter.NO_DEALER_LIST
-                    ? "No dealer list for this instrument" : "No eligible dealers for this instrument");
+            refuse(publisher, RfqEventPublisher.REJECT_NO_MARKET, "No eligible dealers for this instrument");
+            return;
+        }
+        int min = policy.minDealers(instrumentId);
+        if (firms < min) {
+            refuse(publisher, RfqEventPublisher.REJECT_NO_MARKET,
+                "Fewer dealers than this instrument's minimum (" + min + "): " + firms + " can be asked");
+            return;
+        }
+        if (firms > 1 && policy.singleDealerWindow(instrumentId)) {
+            refuse(publisher, RfqEventPublisher.REJECT_OTHER,
+                "FIRST_RESPONSE window type requires a single-dealer RFQ");
             return;
         }
         this.state = RfqSessionState.OPEN;
@@ -165,6 +218,121 @@ public class RfqProcessor {
             publisher.publishInvitation(invitedDealers[i], rfqId, instrumentId, side, requestedQuantity,
                 windowCloseTimeEpochMs, requestedQuoteType);
         }
+    }
+
+    private void refuse(final RfqEventPublisher publisher, final int reason, final String text) {
+        invitedCount = 0;
+        this.state = RfqSessionState.CANCELLED;
+        publisher.publishRequestRejected(requesterSessionId, rfqId, instrumentId, reason, text);
+    }
+
+    /// T-0311: whether a request may name the firm: a dealer firm, not the requester's own, with a
+    /// dealer on the instrument's list when it has one, and allowed by the requester's relationships.
+    private static boolean mayBeNamed(final int firm, final int requesterFirm, final boolean listed,
+                                      final int[] dealers, final DealerPolicy policy) {
+        if (firm == DealerPolicy.NO_FIRM || firm == requesterFirm || !policy.isDealerFirm(firm)
+                || !policy.mayAsk(requesterFirm, firm)) {
+            return false;
+        }
+        if (!listed) {
+            return true;
+        }
+        for (int dealer : dealers) {
+            if (policy.firmOf(dealer) == firm) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// T-0311: the sessions that may be invited, in the list's order: logged on, not the requester
+    /// nor its own firm's, of a named firm when the request names any, else allowed by the
+    /// requester's relationships. Fills [#candidates] and [#candidateKeys]; returns how many.
+    private int collectCandidates(final RfqCommand command, final int[] dealers, final int requesterFirm,
+                                  final IntPredicate online, final DealerPolicy policy) {
+        if (candidates.length < dealers.length) {
+            candidates = new int[dealers.length];
+            candidateKeys = new int[dealers.length];
+            candidateTaken = new boolean[dealers.length];
+            firmKeys = new int[dealers.length];
+        }
+        int named = command.namedDealerCount();
+        int count = 0;
+        for (int dealer : dealers) {
+            if (dealer == requesterSessionId || (requesterDealerId != 0 && dealer == requesterDealerId)
+                    || !online.test(dealer)) {
+                continue;
+            }
+            int firm = policy.firmOf(dealer);
+            if (firm != DealerPolicy.NO_FIRM && firm == requesterFirm) {
+                continue;
+            }
+            if (named > 0 ? !isNamed(command, firm) : !policy.mayAsk(requesterFirm, firm)) {
+                continue;
+            }
+            candidates[count] = dealer;
+            candidateKeys[count] = firm != DealerPolicy.NO_FIRM ? firm : -dealer;
+            candidateTaken[count] = false;
+            count++;
+        }
+        return count;
+    }
+
+    private static boolean isNamed(final RfqCommand command, final int firm) {
+        if (firm == DealerPolicy.NO_FIRM) {
+            return false;
+        }
+        for (int i = 0; i < command.namedDealerCount(); i++) {
+            if (command.namedDealer(i) == firm) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// T-0311: invites the candidates up to the capacity, firm by firm: one session of each firm,
+    /// the firms in an order rotated by the RFQ id when more sessions are eligible than fit (so each
+    /// RFQ starts with a different one, T-0304), then the firms' further sessions. Returns the
+    /// number of distinct firms invited.
+    private int invite(final int candidateCount) {
+        int firmCount = 0;
+        for (int i = 0; i < candidateCount; i++) {
+            int key = candidateKeys[i];
+            boolean seen = false;
+            for (int f = 0; f < firmCount; f++) {
+                if (firmKeys[f] == key) {
+                    seen = true;
+                    break;
+                }
+            }
+            if (!seen) {
+                firmKeys[firmCount++] = key;
+            }
+        }
+        if (firmCount == 0) {
+            return 0;
+        }
+        int start = candidateCount > invitedDealers.length ? (int) Math.floorMod(rfqId, (long) firmCount) : 0;
+        int invitedFirms = 0;
+        for (int pass = 0; pass < 2; pass++) {
+            for (int k = 0; k < firmCount && invitedCount < invitedDealers.length; k++) {
+                int key = firmKeys[(start + k) % firmCount];
+                for (int i = 0; i < candidateCount && invitedCount < invitedDealers.length; i++) {
+                    if (candidateKeys[i] != key || candidateTaken[i]) {
+                        continue;
+                    }
+                    candidateTaken[i] = true;
+                    dealerDone[invitedCount] = false;
+                    dealerPassed[invitedCount] = false;
+                    invitedDealers[invitedCount++] = candidates[i];
+                    if (pass == 0) {
+                        invitedFirms++;
+                        break;
+                    }
+                }
+            }
+        }
+        return invitedFirms;
     }
 
     /// T-0301: whether the dealer was invited to quote on this RFQ.

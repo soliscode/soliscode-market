@@ -14,6 +14,8 @@ import org.jspecify.annotations.Nullable;
 import com.soliscode.market.api.ChangeSource;
 import com.soliscode.market.api.EffectiveConfigLookup;
 import com.soliscode.market.api.GroupableField;
+import com.soliscode.market.api.Instrument;
+import com.soliscode.market.api.InstrumentConfigOverrides;
 import com.soliscode.market.api.InstrumentEffectiveConfig;
 import com.soliscode.market.api.InstrumentGroup;
 import com.soliscode.market.api.InstrumentGroupCatalog;
@@ -85,6 +87,8 @@ public final class InstrumentEffectiveConfigResolver implements EffectiveConfigL
     /// @param priceBasis            instrument-level price basis for the notional (T-0289)
     /// @param contractMultiplier    instrument-level contract multiplier for the notional (T-0289)
     /// @param rfqQuotePresentation  instrument-level RFQ quote presentation (T-0303)
+    /// @param rfqDealersPerRequestMin instrument-level dealers-per-request minimum (T-0311)
+    /// @param rfqDealersPerRequestMax instrument-level dealers-per-request maximum (T-0311)
     public record InstrumentOverrides(
             String groupId,
             @Nullable String tradingScheduleJson,
@@ -97,8 +101,41 @@ public final class InstrumentEffectiveConfigResolver implements EffectiveConfigL
             @Nullable Integer rfqMinDealers,
             @Nullable PriceBasis priceBasis,
             @Nullable Long contractMultiplier,
-            @Nullable QuotePresentation rfqQuotePresentation
+            @Nullable QuotePresentation rfqQuotePresentation,
+            @Nullable Integer rfqDealersPerRequestMin,
+            @Nullable Integer rfqDealersPerRequestMax
     ) {
+
+        /// The overrides before T-0311: no dealers-per-request bounds.
+        ///
+        /// @param groupIdArg                the assigned group id
+        /// @param tradingScheduleJsonArg    schedule override
+        /// @param rfqQuoteWindowArg         RFQ window override
+        /// @param rfqDealersArg             RFQ dealer override
+        /// @param priceBandJsonArg          price-band override
+        /// @param riskLimitsArg             risk-limit override
+        /// @param sessionTypeEligibilityArg eligibility override
+        /// @param rfqQuoteWindowTypeArg     RFQ window-type override
+        /// @param rfqMinDealersArg          MIN_DEALER threshold override
+        /// @param priceBasisArg             price basis
+        /// @param contractMultiplierArg     contract multiplier
+        /// @param rfqQuotePresentationArg   RFQ quote presentation
+        public InstrumentOverrides(final String groupIdArg,
+                                   final @Nullable String tradingScheduleJsonArg,
+                                   final @Nullable Duration rfqQuoteWindowArg,
+                                   final @Nullable Set<String> rfqDealersArg,
+                                   final @Nullable String priceBandJsonArg,
+                                   final @Nullable RiskLimitsConfig riskLimitsArg,
+                                   final @Nullable Set<TradingMode> sessionTypeEligibilityArg,
+                                   final @Nullable RfqWindowType rfqQuoteWindowTypeArg,
+                                   final @Nullable Integer rfqMinDealersArg,
+                                   final @Nullable PriceBasis priceBasisArg,
+                                   final @Nullable Long contractMultiplierArg,
+                                   final @Nullable QuotePresentation rfqQuotePresentationArg) {
+            this(groupIdArg, tradingScheduleJsonArg, rfqQuoteWindowArg, rfqDealersArg, priceBandJsonArg,
+                    riskLimitsArg, sessionTypeEligibilityArg, rfqQuoteWindowTypeArg, rfqMinDealersArg, priceBasisArg,
+                    contractMultiplierArg, rfqQuotePresentationArg, null, null);
+        }
 
         /// The overrides before T-0303: no RFQ quote presentation.
         ///
@@ -174,6 +211,18 @@ public final class InstrumentEffectiveConfigResolver implements EffectiveConfigL
             this(groupIdArg, tradingScheduleJsonArg, rfqQuoteWindowArg, rfqDealersArg,
                     priceBandJsonArg, riskLimitsArg, sessionTypeEligibilityArg, null, null, null, null);
         }
+
+        /// The overrides of an instrument: its group and its configuration overrides (T-0311).
+        ///
+        /// @param instrument the instrument
+        /// @return its overrides
+        public static InstrumentOverrides of(final Instrument instrument) {
+            InstrumentConfigOverrides o = instrument.configOverrides();
+            return new InstrumentOverrides(instrument.groupId(), o.tradingScheduleJson(), o.rfqQuoteWindow(),
+                    o.rfqDealers(), o.priceBandJson(), o.riskLimits(), o.sessionTypeEligibility(),
+                    o.rfqQuoteWindowType(), o.rfqMinDealers(), o.priceBasis(), o.contractMultiplier(),
+                    o.rfqQuotePresentation(), o.rfqDealersPerRequestMin(), o.rfqDealersPerRequestMax());
+        }
     }
 
     /// Venue-default lookup. The resolver consults this for tier-3 values.
@@ -241,6 +290,22 @@ public final class InstrumentEffectiveConfigResolver implements EffectiveConfigL
         default QuotePresentation rfqQuotePresentation() {
             return QuotePresentation.LIVE;
         }
+
+        /// T-0311: venue-default dealers-per-request minimum (resolution floor),
+        /// `market.rfq.dealers-per-request.min`: 1.
+        ///
+        /// @return the venue-default minimum
+        default int rfqDealersPerRequestMin() {
+            return InstrumentEffectiveConfig.DEFAULT_DEALERS_PER_REQUEST_MIN;
+        }
+
+        /// T-0311: venue-default dealers-per-request maximum (resolution floor),
+        /// `market.rfq.dealers-per-request.max`: by default `market.rfq.max-dealers`.
+        ///
+        /// @return the venue-default maximum
+        default int rfqDealersPerRequestMax() {
+            return InstrumentEffectiveConfig.DEFAULT_DEALERS_PER_REQUEST_MAX;
+        }
     }
 
     /// Listener fired on the rebuild thread for each field whose resolved
@@ -283,6 +348,13 @@ public final class InstrumentEffectiveConfigResolver implements EffectiveConfigL
         this.instrumentLookup = instrumentLookupArg;
         this.groupCatalog = groupCatalogArg;
         this.venueDefaults = venueDefaultsArg;
+    }
+
+    /// The venue tier of resolution, as given at construction (T-0311).
+    ///
+    /// @return the venue defaults
+    public VenueDefaultsLookup venueDefaults() {
+        return venueDefaults;
     }
 
     // ------------------------------------------------------------------
@@ -405,6 +477,24 @@ public final class InstrumentEffectiveConfigResolver implements EffectiveConfigL
                 ? overrides.groupId()
                 : InstrumentGroup.DEFAULT_GROUP_ID;
         InstrumentGroup group = groupCatalog.find(groupId).orElse(null);
+        return resolve(instrumentId, overrides, group, venueDefaults);
+    }
+
+    /// Resolves one instrument's configuration from the given tiers, without the cache (T-0311).
+    /// The services' checks use it to resolve the state a change would leave.
+    ///
+    /// @param instrumentId  the instrument id
+    /// @param overrides     the instrument's overrides and group id, or null for none
+    /// @param group         the instrument's group, or null when it has none registered
+    /// @param venueDefaults the venue tier
+    /// @return the resolved configuration
+    public static InstrumentEffectiveConfig resolve(final int instrumentId,
+                                                    final @Nullable InstrumentOverrides overrides,
+                                                    final @Nullable InstrumentGroup group,
+                                                    final VenueDefaultsLookup venueDefaults) {
+        String groupId = overrides != null
+                ? overrides.groupId()
+                : InstrumentGroup.DEFAULT_GROUP_ID;
 
         // GroupableField is a typed sentinel class (not an enum) so we
         // use a small HashMap; built on rebuild only, never on the hot path.
@@ -471,11 +561,23 @@ public final class InstrumentEffectiveConfigResolver implements EffectiveConfigL
                 group != null ? group.rfqQuotePresentation() : null,
                 venueDefaults.rfqQuotePresentation(),
                 GroupableField.RFQ_QUOTE_PRESENTATION, tier);
+        // T-0311: the dealers-per-request bounds, each instrument → group → venue on its own.
+        Integer perRequestMin = pickNonNull(
+                overrides != null ? overrides.rfqDealersPerRequestMin() : null,
+                group != null ? group.rfqDealersPerRequestMin() : null,
+                venueDefaults.rfqDealersPerRequestMin(),
+                GroupableField.RFQ_DEALERS_PER_REQUEST_MIN, tier);
+        Integer perRequestMax = pickNonNull(
+                overrides != null ? overrides.rfqDealersPerRequestMax() : null,
+                group != null ? group.rfqDealersPerRequestMax() : null,
+                venueDefaults.rfqDealersPerRequestMax(),
+                GroupableField.RFQ_DEALERS_PER_REQUEST_MAX, tier);
 
         return new InstrumentEffectiveConfig(
                 instrumentId, groupId,
                 schedule, window, dealers, band, risk, eligibility,
                 windowType, minDealers, priceBasis, multiplier, presentation,
+                perRequestMin, perRequestMax,
                 Map.copyOf(tier));
     }
 
@@ -528,6 +630,10 @@ public final class InstrumentEffectiveConfigResolver implements EffectiveConfigL
                 oldEc.contractMultiplier(), newEc.contractMultiplier(), source);
         fireIfChanged(instrumentId, GroupableField.RFQ_QUOTE_PRESENTATION,
                 oldEc.rfqQuotePresentation(), newEc.rfqQuotePresentation(), source);
+        fireIfChanged(instrumentId, GroupableField.RFQ_DEALERS_PER_REQUEST_MIN,
+                oldEc.rfqDealersPerRequestMin(), newEc.rfqDealersPerRequestMin(), source);
+        fireIfChanged(instrumentId, GroupableField.RFQ_DEALERS_PER_REQUEST_MAX,
+                oldEc.rfqDealersPerRequestMax(), newEc.rfqDealersPerRequestMax(), source);
     }
 
     private void fireIfChanged(final int instrumentId, final GroupableField<?> field,

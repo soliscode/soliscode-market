@@ -103,4 +103,29 @@ public interface RfqCommand {
     default int participantId() {
         return 0;
     }
+
+    /// T-0311 (RQ-11): on a QuoteRequest, the requesting session's firm (`market.firms[*].id`); 0 for
+    /// a session with no firm, or where not given.
+    ///
+    /// @return the firm id, or 0
+    default int firmId() {
+        return 0;
+    }
+
+    /// T-0311 (RQ-11): on a QuoteRequest, how many dealer firms it names (Parties, PartyRole 35), each
+    /// once; 0 asks every eligible dealer.
+    ///
+    /// @return the number of named dealer firms
+    default int namedDealerCount() {
+        return 0;
+    }
+
+    /// T-0311 (RQ-11): the named dealer firm at `index`, from 0 to [#namedDealerCount] less one.
+    ///
+    /// @param index the position among the named firms
+    /// @return the firm id
+    /// @throws IndexOutOfBoundsException when `index` is not below [#namedDealerCount]
+    default int namedDealer(final int index) {
+        throw new IndexOutOfBoundsException("No named dealer " + index);
+    }
 }

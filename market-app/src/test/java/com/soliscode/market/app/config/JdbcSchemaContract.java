@@ -93,7 +93,7 @@ abstract class JdbcSchemaContract {
     @Test
     void theMigrations_buildTheSchemaFromAnEmptyDatabase() throws Exception {
         assertThat(Flyway.configure().dataSource(ds).locations("classpath:db/migration").load().info().current()
-                .getVersion().getVersion()).isEqualTo("12");
+                .getVersion().getVersion()).isEqualTo("14");
         assertThat(count("SELECT COUNT(*) FROM market_price_scale WHERE decimals = 9")).isEqualTo(1);
         for (String table : List.of("market_config_properties", "market_instruments", "market_reference_prices",
                 "market_firm_config", "market_config_audit", "market_firms", "market_accounts", "market_sessions",
@@ -110,7 +110,7 @@ abstract class JdbcSchemaContract {
         Flyway.configure().dataSource(stopped).locations("classpath:db/migration").target("5").load().migrate();
         Flyway latest = Flyway.configure().dataSource(stopped).locations("classpath:db/migration").load();
         assertThat(latest.migrate().success).isTrue();
-        assertThat(latest.info().current().getVersion().getVersion()).isEqualTo("12");
+        assertThat(latest.info().current().getVersion().getVersion()).isEqualTo("14");
         ds = stopped;
         assertThat(count("SELECT COUNT(*) FROM market_sessions")).isZero();
     }
@@ -233,12 +233,16 @@ abstract class JdbcSchemaContract {
                     OPERATOR, "create").get();
             svc.updateGroup("UST", new GroupUpdate("US Treasuries", FieldOverride.keep(),
                     FieldOverride.set(Duration.ofSeconds(45)), FieldOverride.keep(), FieldOverride.keep(),
-                    FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep()),
+                    FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(),
+                    FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(),
+                    FieldOverride.set(5)),
                     OPERATOR, "rename").get();
         }
         assertThat(count("SELECT COUNT(*) FROM market_instrument_groups WHERE group_id = 'UST'"
                 + " AND name = 'US Treasuries' AND rfq_quote_window_seconds = 45 AND trading_schedule_json IS NULL"
-                + " AND risk_max_daily_notional IS NULL AND risk_max_order_notional = 1000000")).isEqualTo(1);
+                + " AND risk_max_daily_notional IS NULL AND risk_max_order_notional = 1000000"
+                // T-0311 (V13): the dealers-per-request bounds, NULL for none.
+                + " AND rfq_dealers_per_request_min IS NULL AND rfq_dealers_per_request_max = 5")).isEqualTo(1);
     }
 
     @Test

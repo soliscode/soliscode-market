@@ -27,6 +27,7 @@ import org.springframework.web.bind.annotation.RestController;
 import com.soliscode.market.admin.AdminApiKeyFilter;
 import com.soliscode.market.api.FieldOverride;
 import com.soliscode.market.api.Instrument;
+import com.soliscode.market.api.InstrumentConfigOverrides;
 import com.soliscode.market.api.InstrumentReference;
 import com.soliscode.market.api.InstrumentService;
 import com.soliscode.market.api.InstrumentUpdate;
@@ -116,7 +117,8 @@ public class AdminInstrumentRestController {
     // ------------------------------------------------------------------
 
     /// Create an instrument. Required body fields: `id`, `symbol`, `tickSize`, `lotSize`,
-    /// `tradingMode`. Optional fields default to 0 / false / null.
+    /// `tradingMode`. Optional fields default to 0 / false / null. `rfqDealersPerRequestMin` and
+    /// `rfqDealersPerRequestMax` (T-0311) set the instrument's RFQ bounds; left out, the group's apply.
     ///
     /// @param body    JSON body
     /// @param request HTTP request (for principal)
@@ -182,10 +184,19 @@ public class AdminInstrumentRestController {
             // Feature 041: optional reference data.
             InstrumentReference reference = body.hasNonNull("reference")
                     ? InstrumentJson.parseReference(body.get("reference")) : null;
+            // T-0311: the RFQ dealers-per-request bounds, absent or null for the group's.
+            Integer perRequestMin = body.hasNonNull("rfqDealersPerRequestMin")
+                    ? body.get("rfqDealersPerRequestMin").asInt() : null;
+            Integer perRequestMax = body.hasNonNull("rfqDealersPerRequestMax")
+                    ? body.get("rfqDealersPerRequestMax").asInt() : null;
+            InstrumentConfigOverrides overrides = perRequestMin != null || perRequestMax != null
+                    ? new InstrumentConfigOverrides(null, null, null, null, null, null, null, null, null, null, null,
+                            perRequestMin, perRequestMax)
+                    : null;
             req = new NewInstrumentRequest(id, symbol, tickSize, minPrice, maxPrice, lotSize,
                     maxOrderSize, tradingMode, minQty, maxQty,
                     priceBandEnabled, priceBandReference, priceBandWidthBps, minDisplayQty,
-                    groupId, reference);
+                    groupId, reference, overrides);
         } catch (IllegalArgumentException e) {
             return badRequest("INVALID", e.getMessage() != null ? e.getMessage() : "invalid request");
         }
@@ -253,6 +264,9 @@ public class AdminInstrumentRestController {
         FieldOverride<Set<String>> rfqDealers = stringSetOverride(body, "rfqDealers");
         FieldOverride<String> priceBandJson = stringOverride(body, "priceBandJson");
         FieldOverride<Integer> rfqMinDealers = intOverride(body, "rfqMinDealers");
+        // T-0311: the RFQ dealers-per-request bounds; the service checks them.
+        FieldOverride<Integer> rfqDealersPerRequestMin = intOverride(body, "rfqDealersPerRequestMin");
+        FieldOverride<Integer> rfqDealersPerRequestMax = intOverride(body, "rfqDealersPerRequestMax");
         // T-0289: the notional basis. contractMultiplier is 1 or more (checked by the service).
         FieldOverride<Long> contractMultiplier = longOverride(body, "contractMultiplier");
         FieldOverride<PriceBasis> priceBasis;
@@ -351,7 +365,8 @@ public class AdminInstrumentRestController {
                 minDisplayQty, groupId,
                 tradingScheduleJson, rfqQuoteWindow, rfqDealers, priceBandJson,
                 riskLimits, sessionTypeEligibility, rfqQuoteWindowType, rfqMinDealers,
-                priceBasis, contractMultiplier, reference, rfqQuotePresentation);
+                priceBasis, contractMultiplier, reference, rfqQuotePresentation,
+                rfqDealersPerRequestMin, rfqDealersPerRequestMax);
         if (update.isEmpty()) {
             return badRequest("EMPTY_UPDATE",
                     "update body must include at least one field to change");

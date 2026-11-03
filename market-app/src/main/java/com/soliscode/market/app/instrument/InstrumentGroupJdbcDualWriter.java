@@ -49,7 +49,7 @@ public final class InstrumentGroupJdbcDualWriter implements AutoCloseable {
             List.of("group_id", "name", "trading_schedule_json", "rfq_quote_window_seconds", "rfq_dealers_csv",
                     "price_band_json", "risk_max_order_notional", "risk_max_daily_notional",
                     "risk_max_order_rate", "session_type_eligibility_csv", "created_at_nanos",
-                    "updated_at_nanos"));
+                    "updated_at_nanos", "rfq_dealers_per_request_min", "rfq_dealers_per_request_max"));
 
     private static final String GROUP_DELETE_SQL =
             "DELETE FROM market_instrument_groups WHERE group_id = ?";
@@ -144,7 +144,10 @@ public final class InstrumentGroupJdbcDualWriter implements AutoCloseable {
                     Value.bigint(risk != null ? risk.maxDailyNotional() : null),
                     Value.integer(risk != null ? risk.maxOrderRate() : null),
                     Value.text(serializeTradingModes(group.sessionTypeEligibility())),
-                    Value.bigint(group.createdAtNanos()), Value.bigint(group.updatedAtNanos())));
+                    Value.bigint(group.createdAtNanos()), Value.bigint(group.updatedAtNanos()),
+                    // T-0311 (V13): the RFQ dealers-per-request bounds.
+                    Value.integer(group.rfqDealersPerRequestMin()),
+                    Value.integer(group.rfqDealersPerRequestMax())));
         } catch (SQLException ex) {
             log.error("instrument-group.jdbc.dual-writer.upsert-failed groupId={}",
                     group.groupId(), ex);
