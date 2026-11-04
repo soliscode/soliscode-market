@@ -1252,6 +1252,42 @@
       "type": "java.time.Duration",
       "defaultValue": "30s",
       "description": "ADR 045: how long an order-entry client may stay behind on its connection before the engine disconnects it, alone; it then recovers by resend at its next logon."
+    },
+    {
+      "name": "market.audit.record",
+      "type": "java.lang.Boolean",
+      "description": "T-0307 (ADR 049): whether this process records the audit trade records of every trade (order book and RFQ). One process of a venue records: the orchestrator sets it on every process (the audit role when it is on matching's host and the matching channel is CHRONICLE, else the session-active process). Default true.",
+      "defaultValue": true
+    },
+    {
+      "name": "market.audit.feed-capacity",
+      "type": "java.lang.Integer",
+      "description": "T-0307 (ADR 049): the records the pollers' feed to audit holds, where audit is fed by the session process's pollers (Topology A; Topology C until #367). A power of two of at least 1,024; a full feed drops and counts (audit never makes the order path wait).",
+      "defaultValue": 65536
+    },
+    {
+      "name": "market.drop-copy.trd-sub-type.order-book",
+      "type": "java.lang.Integer",
+      "description": "T-0307 (ADR 049): the TrdSubType (829) of an order-book trade's TradeCaptureReport, a venue-defined value; -1 leaves 829 off. Every report carries TrdType (828) 0.",
+      "defaultValue": 1
+    },
+    {
+      "name": "market.drop-copy.trd-sub-type.rfq",
+      "type": "java.lang.Integer",
+      "description": "T-0307 (ADR 049): the TrdSubType (829) of an RFQ trade's TradeCaptureReport; -1 leaves 829 off.",
+      "defaultValue": 2
+    },
+    {
+      "name": "market.market-data.rfq-trade-mark.field",
+      "type": "java.lang.String",
+      "description": "T-0307 (Feature 011 Rule MD-1, ADR 049): the field of an RFQ trade print (35=X, 269=2, and a snapshot's trade entry) that marks it: MD_MKT (MDMkt 275, default), TRADING_SESSION_SUB_ID (625), TRADE_CONDITION (277, a value outside FIX 4.4's enumeration) or NONE. Order-book prints are not marked.",
+      "defaultValue": "MD_MKT"
+    },
+    {
+      "name": "market.market-data.rfq-trade-mark.value",
+      "type": "java.lang.String",
+      "description": "T-0307: the value of the RFQ trade print's mark, printable ASCII, not blank.",
+      "defaultValue": "RFQ"
     }
   ]
 }

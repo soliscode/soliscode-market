@@ -44,8 +44,7 @@ import com.soliscode.market.api.Validator;
 import com.soliscode.market.app.instrument.InstrumentGroupJdbcDualWriter;
 import com.soliscode.market.app.instrument.InstrumentJdbcStore;
 import com.soliscode.market.app.membership.MembershipJdbcDualWriter;
-import com.soliscode.market.audit.JdbcAuditEventLogWatermark;
-import com.soliscode.market.audit.JdbcTradeRecordWriter;
+import com.soliscode.market.audit.JdbcAuditStore;
 import com.soliscode.market.audit.TradeRecord;
 import com.soliscode.market.refdata.InMemoryInstrumentGroupService;
 import com.soliscode.market.refdata.InMemoryInstrumentService;
@@ -93,7 +92,7 @@ abstract class JdbcSchemaContract {
     @Test
     void theMigrations_buildTheSchemaFromAnEmptyDatabase() throws Exception {
         assertThat(Flyway.configure().dataSource(ds).locations("classpath:db/migration").load().info().current()
-                .getVersion().getVersion()).isEqualTo("14");
+                .getVersion().getVersion()).isEqualTo("15");
         assertThat(count("SELECT COUNT(*) FROM market_price_scale WHERE decimals = 9")).isEqualTo(1);
         for (String table : List.of("market_config_properties", "market_instruments", "market_reference_prices",
                 "market_firm_config", "market_config_audit", "market_firms", "market_accounts", "market_sessions",
@@ -110,7 +109,7 @@ abstract class JdbcSchemaContract {
         Flyway.configure().dataSource(stopped).locations("classpath:db/migration").target("5").load().migrate();
         Flyway latest = Flyway.configure().dataSource(stopped).locations("classpath:db/migration").load();
         assertThat(latest.migrate().success).isTrue();
-        assertThat(latest.info().current().getVersion().getVersion()).isEqualTo("14");
+        assertThat(latest.info().current().getVersion().getVersion()).isEqualTo("15");
         ds = stopped;
         assertThat(count("SELECT COUNT(*) FROM market_sessions")).isZero();
     }
@@ -269,23 +268,22 @@ abstract class JdbcSchemaContract {
                 .isEqualTo("RFQ");
     }
 
+    /// T-0307 (ADR 049): the audit store writes the records of the migrated table (V15's columns) and
+    /// the source's position in one transaction; a replay of the same position writes nothing.
     @Test
-    void theAuditWriters_writeTradeRecordsAndAdvanceTheWatermark() throws Exception {
-        JdbcTradeRecordWriter writer = new JdbcTradeRecordWriter(ds);
-        JdbcAuditEventLogWatermark watermark = new JdbcAuditEventLogWatermark(ds, 0);
-        try (Connection conn = ds.getConnection()) {
-            conn.setAutoCommit(false);
-            writer.writeInTransaction(conn, new TradeRecord(101L, 42, 0, 99_515_625_000L, 100L, 100L, 0L, 1L), 0, 1L);
-            writer.writeInTransaction(conn, new TradeRecord(101L, 42, 0, 99_515_625_000L, 100L, 100L, 0L, 1L), 0, 1L);
-            watermark.advance(1L);
-            watermark.persistInTransaction(conn);
-            watermark.advance(2L);
-            watermark.persistInTransaction(conn);
-            conn.commit();
-        }
+    void theAuditStore_writesTradeRecordsAndThePosition() throws Exception {
+        JdbcAuditStore store = new JdbcAuditStore(ds);
+        TradeRecord rfq = new TradeRecord(TradeRecord.RFQ, 2, 77L, 0L, 3L, 5, 42, 0, 99_515_625_000L, 100L, 100L, 0L,
+                1_762_200_000_000L, 20_251_103, TradeRecord.SOURCE_RFQ, 1L);
+        store.write(List.of(rfq), TradeRecord.SOURCE_RFQ, 1L);
+        store.write(List.of(rfq), TradeRecord.SOURCE_RFQ, 2L);
+
         assertThat(count("SELECT COUNT(*) FROM market_trade_records WHERE fill_price = 99.515625"))
                 .as("one row: the repeat is a duplicate").isEqualTo(1);
-        assertThat(count("SELECT position FROM audit_watermarks WHERE shard_id = 0")).isEqualTo(2);
+        assertThat(text("SELECT mechanism FROM market_trade_records WHERE trade_id = 77")).isEqualTo("RFQ");
+        assertThat(count("SELECT trade_date FROM market_trade_records WHERE trade_id = 77")).isEqualTo(20_251_103);
+        assertThat(count("SELECT position FROM audit_watermarks WHERE shard_id = 15")).isEqualTo(2);
+        assertThat(store.position(TradeRecord.SOURCE_RFQ)).isEqualTo(2L);
     }
 
     private long count(final String sql) throws SQLException {

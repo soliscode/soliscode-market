@@ -53,6 +53,23 @@ final class RelayMatchingEventConsumerTest {
     }
 
     @Test
+    void rfqTradeFrame_fansToOnRfqTrade_onTheRelaySide() {
+        // T-0307: the relay process prints the RFQ trade it is sent, as the primary did.
+        MatchingEventCodec codec = new MatchingEventCodec();
+        MatchingEventBroker broker = new MatchingEventBroker();
+        CountingListener listener = new CountingListener();
+        broker.register(listener);
+        RelayMatchingEventConsumer consumer = new RelayMatchingEventConsumer(broker, codec);
+
+        byte[] body = new byte[MatchingEventCodec.TRADE_BODY_BYTES];
+        int len = codec.encodeRfqTrade(7, 900L, 100L, 5L, true, 0L, body, 0);
+        consumer.onFrame(RelayFrameType.MATCHING_EVENT.value(), 7, 900L, body, 0, len);
+
+        assertEquals(1, listener.rfqTradeCount.get());
+        assertEquals(0, listener.tradeCount.get());
+    }
+
+    @Test
     void unknownFrameTypeIsDroppedWithoutThrowing() {
         MatchingEventCodec codec = new MatchingEventCodec();
         MatchingEventBroker broker = new MatchingEventBroker();
@@ -121,6 +138,8 @@ final class RelayMatchingEventConsumerTest {
     private static final class CountingListener implements MatchingEventListener {
         final AtomicInteger bookDeltaCount = new AtomicInteger();
         final AtomicInteger bookChangedCount = new AtomicInteger();
+        final AtomicInteger tradeCount = new AtomicInteger();
+        final AtomicInteger rfqTradeCount = new AtomicInteger();
         @Override
         public void onBookDelta(final int instrumentId, final BookDelta delta) {
             bookDeltaCount.incrementAndGet();
@@ -132,7 +151,15 @@ final class RelayMatchingEventConsumerTest {
         @Override
         public void onTrade(final int instrumentId, final long tradeId, final long price,
                             final long quantity, final boolean aggressorIsBuy,
-                            final long executionTimeNanos) { }
+                            final long executionTimeNanos) {
+            tradeCount.incrementAndGet();
+        }
+        @Override
+        public void onRfqTrade(final int instrumentId, final long tradeId, final long price,
+                               final long quantity, final boolean aggressorIsBuy,
+                               final long executionTimeNanos) {
+            rfqTradeCount.incrementAndGet();
+        }
         @Override
         public void onSecurityState(final int instrumentId, final TradingState state,
                                     final int reasonCode, final long eventTimeNanos) { }

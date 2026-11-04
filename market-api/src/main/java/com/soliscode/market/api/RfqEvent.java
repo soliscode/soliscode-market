@@ -44,6 +44,11 @@ public interface RfqEvent {
     /// [#price], [#offerPrice] and [#quantity] the quote's, [#text] the reason.
     int ENDED_RECORD = 13;
 
+    /// T-0307 (ADR 049): no FIX message, never sent: the end of a business date in the RFQ event
+    /// journal, written for the end-of-day run's [RfqCommandType#EOD_CUT]. [#price] is the date as
+    /// `yyyymmdd`. Settlement dates an RFQ trade by the first of these after it.
+    int EOD_CUT = 14;
+
     /// Returns the event type: one of the constants of this interface.
     ///
     /// @return the event type
@@ -156,6 +161,22 @@ public interface RfqEvent {
     ///
     /// @return the trade id, or 0
     default long tradeId() {
+        return 0L;
+    }
+
+    /// T-0307 (ADR 049): on a fill ([#TRADE_EXECUTED]), the leg's own account ([RfqCommand#accountId]
+    /// of the QuoteRequest for the requester's leg, of the Quote for the dealer's); 0 when none.
+    ///
+    /// @return the account id, or 0
+    default int accountId() {
+        return 0;
+    }
+
+    /// T-0307 (ADR 049): on a fill ([#TRADE_EXECUTED]), the venue time, epoch milliseconds, logged with
+    /// the command that executed; 0 when not known (an entry written before T-0307).
+    ///
+    /// @return the time, or 0
+    default long transactTimeMs() {
         return 0L;
     }
 }

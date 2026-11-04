@@ -729,6 +729,20 @@ public final class MdFixEventDispatcher {
     /// @param instrumentId the affected instrument
     /// @param event        the SPI event passed to the plugin's encoder
     public void dispatchTradePrint(final int instrumentId, final TradePrintEvent event) {
+        dispatchTradePrint(instrumentId, event, /*bookChangeFollows=*/ true);
+    }
+
+    /// Fans out a trade, as [#dispatchTradePrint(int, TradePrintEvent)], for a trade that may
+    /// have no book change with it. An RFQ trade (T-0307) changes no book, so with
+    /// `bookChangeFollows` false a full-refresh subscriber that asked for trades and the book is
+    /// sent a snapshot here too, carrying the new last trade.
+    ///
+    /// @param instrumentId      the affected instrument
+    /// @param event             the SPI event passed to the plugin's encoder
+    /// @param bookChangeFollows `true` for an order-book trade, whose book change sends the
+    ///                          snapshots; `false` for an RFQ trade
+    public void dispatchTradePrint(final int instrumentId, final TradePrintEvent event,
+                                   final boolean bookChangeFollows) {
         final SubscriberSnapshot[] subs = subscriptionRegistry.subscribersFor(instrumentId);
         if (subs.length == 0) {
             return;
@@ -746,7 +760,7 @@ public final class MdFixEventDispatcher {
                     continue;
                 }
                 offerSlot(sub, pluginIdx, false, FrameSlot.MSG_TYPE_INCREMENTAL_REFRESH, event.rptSeq());
-            } else if (sub.wantsTradeInSnapshot() && !sub.wantsBook()) {
+            } else if (sub.wantsTradeInSnapshot() && (!sub.wantsBook() || !bookChangeFollows)) {
                 if (!bookResolved) {
                     final SnapshotEventSource source = snapshotEventSource;
                     book = source != null ? source.snapshotFor(instrumentId) : null;
@@ -1092,6 +1106,10 @@ public final class MdFixEventDispatcher {
         @Override public long lastTradeId() { return trade ? event().lastTradeId() : 0L; }
         @Override public long lastTradePrice() { return event().lastTradePrice(); }
         @Override public long lastTradeQuantity() { return event().lastTradeQuantity(); }
+        @Override public int lastTradeMarkTag() { return trade ? event().lastTradeMarkTag() : 0; }
+        @Override public CharSequence lastTradeMarkValue() {
+            return trade ? event().lastTradeMarkValue() : "";
+        }
         @Override public boolean includesBook() { return book && event().includesBook(); }
     }
 

@@ -31,7 +31,7 @@
 | `MatchingConfiguration` | `@Configuration` | Always | Wires `MatchingThreadPool`, `MdSbeInstrumentRouter`, `InstrumentProcessor` instances (one per shard), `OrderManager`, `ClobMatchingEngine`, `AdminCommandProcessor` (handles sequenced admin commands and direct admin queries) |
 | `RfqConfiguration` | `@Configuration` `@ConditionalOnProperty(name = "market.rfq.enabled", havingValue = "true")` | RFQ enabled | Wires `RfqEngine`, `RfqRegistry`, `RfqCommandConsumer`, `RfqEventPublisher`, `QuoteWindowManager`, `QuoteSelector`, `AnonymizationFilter`, `DealerRouter`, `RfqTradeReporter`, `PerQuoteExpiryMonitor`, `RfqTimerCommandPublisher` |
 | `MarketDataConfiguration` | `@Configuration` | Always | Wires `BookChangeConsumer`, `DepthCacheStore`, `MarketDataAcceptor`, `SubscriptionRegistry`, `SnapshotPublisher`, `SnapshotEncoder`, `MarketDataQueryHandler` (handles admin queries for market data process); creates `fillEventQueue` (`SpscArrayQueue<FillEvent>` or `MpscArrayQueue<FillEvent>`) when `LAST_TRADE` or `SESSION_STATS` field group is enabled |
-| `AuditConfiguration` | `@Configuration` | Always | Wires `AuditEventConsumer`, `TradeRecordWriter` |
+| `AuditConfiguration` | `@Configuration` `@Profile({"audit", "session-active"})` `@ConditionalOnProperty(name = "market.audit.record", havingValue = "true", matchIfMissing = true)` | A process that records (T-0307) | Wires `AuditTradeRecorder` with its sources (`MatchingJournalSource` over matching's event log or, orchestrated, `ChronicleTransportEventReader`; `RfqJournalSource`; else `AuditFeed`, offered by the outbound poller's execution listener and the RFQ poller's trade listener) and its store (`JdbcAuditStore` with persistence and a `DataSource`, else `FileAuditStore`, CSV); runs it on `audit-consumer` (`SmartLifecycle`). See market-audit.md §4 |
 | `MetricsConfiguration` | `@Configuration` `@ConditionalOnProperty(name = "market.metrics.enabled", havingValue = "true")` | Metrics enabled | Allocates Agrona `CountersManager`; creates `MetricsReporter` bridge bean |
 | `PersistenceConfiguration` | `@Configuration` `@ConditionalOnProperty(name = "market.persistence.enabled", havingValue = "true")` | Persistence enabled (Topology B/C only) | Wires `SnapshotWriter`, `SnapshotLoader`, `SequencerLogReplayer`, `WatermarkStore`, `EventLogWriter`, `BookChangedLogWriter`, `AuditEventLogWatermark`, `SequenceNumberStore` |
 | ~~`LeaseConfiguration`~~ | ~~`@Configuration`~~ | — | **Removed** — lease beans are distributed: `LeaseManager` in `TopologyAConfiguration`/`TopologyBCConfiguration`; `LeaseHolder` in `MatchingConfiguration`; `RfqLeaseHolder` in `RfqConfiguration`; `MarketDataLeaseHolder` in `MarketDataConfiguration` |
@@ -43,8 +43,8 @@
 | `SessionRegistryConfiguration` | `@Configuration` | Always | Wires `InstrumentRegistry`, `AccountRegistry`, `ParticipantRegistry`, `FirmRegistry`, `FirmConfigLoader`; populates all registries from YAML or JDBC source at startup |
 | `PreTradeConfiguration` | `@Configuration` | Always | Wires all Feature 018 risk accumulators (`PositionStore`, `FirmPositionStore`, `DailyVolumeStore`, `FirmDailyVolumeStore`), `LimitResolver`, `AccountRiskConfigRegistry`, `RiskAccumulatorPersister` (JDBC only), `RiskConfigReloader`, `RiskAdminCommandHandler`, `OpenOrderTracker`, `FirmOpenOrderTracker`, `ShortSaleStateCache`, `ActiveRfqSet`, `PreTradeValidator` |
 | `RateLimitConfiguration` | `@Configuration` `@ConditionalOnProperty(name = "market.rate-limit.enabled", havingValue = "true")` | Rate limiting enabled | Wires `FirmTokenBucketRegistry`, `MessageWeightTable`, `RateLimitChecker` |
-| `DropCopyConfiguration` | `@Configuration` `@ConditionalOnProperty(name = "market.drop-copy.enabled", havingValue = "true")` | Drop copy enabled | Wires `DropCopyDispatcher`, `TradeCaptureReportBuilder`, `TradeReportIdGenerator` |
-| `EodConfiguration` | `@Configuration` `@ConditionalOnProperty(name = "market.eod.output-dir")` | EOD output directory configured | Wires `EodController`, `EodProcessor` (both settlement modes, T-0253), `SettlementPositionAccumulator`, `SettlementFormat`, `EodWatermark`, `EodEventSource`, `BusinessCalendar`, `EodMetrics`; includes `@Scheduled` cron for the admin-cut check (Feature 029). T-0246: the `EodEventSource` is `SettlementEventSource` over `SettlementEventLog` (persistence: the matching event log joined with the order contexts) or `InProcessSettlementCapture` (no persistence: the matching event stream, in memory); `EodWatermark` is `FileEodWatermark` with persistence, `InMemoryEodWatermark` without; `ContinuousSettlementJob` only where `market.eod.continuous-settlement-enabled=true` |
+| `DropCopyConfiguration` | `@Configuration` `@ConditionalOnProperty(name = "market.drop-copy.enabled", havingValue = "true")` | Drop copy enabled | Wires `DropCopyDispatcher`, `TradeCaptureReportBuilder`, `TradeReportIdGenerator`. T-0307: holds every configured `DROP_COPY` session of the `SessionRegistry` at start-up (`DropCopyDispatcher.hold`); passes `market.drop-copy.trd-sub-type.order-book` / `.rfq` to `ArtioTradeCaptureReportBuilder.setTrdSubTypes` (below -1 stops the start) |
+| `EodConfiguration` | `@Configuration` `@ConditionalOnProperty(name = "market.eod.output-dir")` | EOD output directory configured | Wires `EodController`, `EodProcessor` (both settlement modes, T-0253), `SettlementPositionAccumulator`, `SettlementFormat`, `EodWatermark`, `EodEventSource`, `BusinessCalendar`, `EodMetrics`; includes `@Scheduled` cron for the admin-cut check (Feature 029). T-0246: the `EodEventSource` is `SettlementEventSource` over `SettlementEventLog` (persistence: the matching event log joined with the order contexts) or `InProcessSettlementCapture` (no persistence: the matching event stream, in memory); `EodWatermark` is `FileEodWatermark` with persistence, `InMemoryEodWatermark` without; `ContinuousSettlementJob` only where `market.eod.continuous-settlement-enabled=true`. T-0307 (ADR 049 §2): where RFQ runs, a second source (`RfqSettlementSource`): `RfqSettlementJournal` over the RFQ event journal (durable RFQ stores), else a second `InProcessSettlementCapture` filled by the RFQ poller's trade listener (`acceptRfq`); its cuts `FileEodWatermark(outputDir, 15)` with persistence, else in memory, with its floor recorded on the first start; `EodProcessor.addSource` and `EodController.addSourceCuts`. `EndOfDayRun.setRfqCut` sends the RFQ `EOD_CUT` after matching's |
 
 ---
 
@@ -502,7 +502,8 @@ public class TopologyAConfiguration {
         return new SpscArrayQueue<>(props.transport().outboundQueueCapacity());
     }
 
-    /** Off-path queue: matching -> audit consumer (in-memory SPSC). */
+    /** Off-path queue: matching -> audit consumer (in-memory SPSC). Not built: since T-0307 audit
+     *  in Topology A is fed by the pollers (AuditFeed, AuditConfiguration). */
     @Bean
     public SpscArrayQueue<MatchingEvent> auditQueue(
             MarketProperties props) {
@@ -542,7 +543,7 @@ public class TopologyAConfiguration {
 - No `Codec` bean created -- `InProcessTransport` passes object references directly.
 - No `SequencerLogTransport`, `DurableTransport`, `SnapshotWriter`, `SnapshotLoader`, `WatermarkStore`, or `EventLogWriter` beans.
 - `LeaseManager` is `InMemoryLeaseManager` -- always held, no etcd dependency.
-- Audit and market data consume from in-memory SPSC queues.
+- Audit and market data consume from in-memory SPSC queues. (As built, T-0307: audit is fed by the session layer's pollers through `AuditFeed`.)
 
 ### 4.2 TopologyBCConfiguration
 

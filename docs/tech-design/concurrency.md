@@ -18,7 +18,7 @@ Every named thread in the system, grouped by module. Threads marked "(conditiona
 | T4 | `sequencer-{shard}` | market-sequencer | 1 per matching shard | B, C | Optional CPU affinity | `SequencerProcessor` event loop. Drains MPSC inbound queue (pre-encoded `ByteBuffer` frames from session threads), assigns sequence numbers, appends to Chronicle Queue. Not created in Topology A (embedded counter). |
 | T5 | `matching-{N}` | market-matching | `market.matching.thread-count` (configurable) | A, B, C | Recommended CPU affinity | Fixed pool. Each thread owns instruments assigned by `instrumentId % poolSize`. Tails `SequencerLogTransport`, routes through `MdSbeInstrumentRouter` to `InstrumentProcessor`. |
 | T6 | `md-consumer` | market-marketdata | 1 | A, B, C | None | Tails `BookChanged` events (Chronicle Queue in B, Aeron in C, in-memory queue in A). Updates `DepthCacheStore` (per-instrument `DepthCacheEntry` objects), triggers `SnapshotPublisher`. Also routes events to `MdFixEventDispatcher` (F-038), which body-encodes per plugin and offers `FrameSlot`s onto per-`IoThread` SPSC frame queues for per-session framing (see F-038 §4.4 / §4.4.2). |
-| T7 | `audit-consumer` | market-audit | 1 | A, B, C | None | Tails event log (Chronicle Queue in B/C, `SpscArrayQueue` in A). Writes trade records, advances `AuditEventLogWatermark`. |
+| T7 | `audit-consumer` | market-audit | 1 | A, B, C | None | T-0307: `AuditTradeRecorder`. Tails matching's queue and the RFQ journal (B), or drains `AuditFeed`, filled by the outbound and RFQ response pollers without waiting (A, C). Writes trade records and each durable source's position. |
 | T8 | `snapshot-scheduler` | market-app | 1 | B, C | None (conditional) | Periodic background thread. Serializes order book + stop list per instrument. Not created in Topology A. |
 | T9 | `metrics-reporter` | market-app | 1 | A, B, C | None (conditional) | Reads Agrona off-heap counters, computes rates and sliding-window stats, updates Micrometer registry. Not created if `market.metrics.enabled=false`. |
 | T10 | `async-log-appender` | Log4j2 (internal) | 1 | A, B, C | None | LMAX Disruptor-backed log appender. Drains internal ring buffer, performs I/O. Calling thread never blocks. |
@@ -63,7 +63,7 @@ Phase 3 — Core Threads
   12. MatchingThreadPool started (T5 threads), each begins tailing SequencerLogTransport
   13. SequencerProcessor started (T4) — begins draining MPSC, appending to log
   14. LeaseHolder started (T14) — attempts lease acquisition
-  15. AuditEventConsumer started (T7)
+  15. AuditTradeRecorder started (T7, a SmartLifecycle; T-0307)
   16. BookChangeConsumer started (T6)
   17. SnapshotScheduler started (T8, conditional)
   18. MetricsReporter started (T9, conditional)
@@ -137,7 +137,7 @@ Every piece of mutable state is owned by exactly one thread. No shared mutable s
 | `LastTradePriceCache` | `session-oe-{N}` (T1) | Per-session thread reads/writes | None |
 | `BestPriceCache` | `session-oe-{N}` (T1) | Per-session thread reads/writes | None |
 | `DepthCacheStore` (`Int2ObjectHashMap<DepthCacheEntry>`) | `md-consumer` (T6) | Single-writer, single-reader | None |
-| `AuditEventLogWatermark` | `audit-consumer` (T7) | Single-writer | None |
+| `AuditStore` positions (`audit_watermarks`, `position-<source>` files; T-0307) | `audit-consumer` (T7) | Single-writer | None |
 | `RfqRegistry` (`LongHashMap<RfqProcessor>`) | `rfq-consumer` (T12) | Single-writer, single-reader | None |
 | `QuoteWindowManager` timers | `rfq-timer` (T13) writes, `rfq-consumer` (T12) reads via queue | Producer/consumer via queue | None |
 | `RfqTimerStateTracker` | `rfq-timer` (T13) writes (standby role only), `rfq-consumer` (T12) flushes on lease acquisition | Standby-only; handoff via lease transition | None |
@@ -342,7 +342,7 @@ Each active drop copy `DropCopySessionState` holds one bounded queue that shuttl
 | **Sizing rationale** | Default 4096 matches the order-entry outbound queue capacity. At 10,000 fills/second the queue fills in ~410 ms under a completely stalled `drop-copy-consumer`. In practice the consumer calls `Session.sendToTarget()` which is non-blocking (enqueues to QFJ's internal writer); the queue should rarely exceed single-digit occupancy. |
 | **Metric** | `drop_copy_queue_full_total` (per DC session), `drop_copy_delivered_total` (per firm) |
 
-**Queue lifecycle:** The `MpscArrayQueue` is allocated when `ArtioMarketAcceptor.onLogon()` creates a `DropCopySessionState` for a new DC connection. It is discarded (GC-eligible) when `ArtioMarketAcceptor.onLogout()` removes the `DropCopySessionState` from `DropCopyDispatcher.allSessions`. No pool is used for DC messages because they are produced at most once per fill pair (well below the hot-path allocation budget).
+**Queue lifecycle:** The `MpscArrayQueue` is allocated when `ArtioMarketAcceptor.onLogon()` creates a `DropCopySessionState` for a new DC connection. It is discarded (GC-eligible) when `ArtioMarketAcceptor.onLogout()` removes the `DropCopySessionState` from `DropCopyDispatcher.allSessions`. *As built (T-0307, Rule DC-7): every configured drop-copy session's state and queue are created at start-up (`DropCopyDispatcher.hold`), a logon binds them and a clean logout only unbinds them, keeping the queue.* No pool is used for DC messages because they are produced at most once per fill pair (well below the hot-path allocation budget).
 
 ### 4.9 F-038 FIX MD Frame Queue (matching dispatch → IoThread writer)
 

@@ -21,6 +21,8 @@ public class QuoteEntry implements Quote {
     private long validUntilTime; // epoch ms, 0 = no expiry
     // State values: 0=ACTIVE_INDICATIVE, 1=ACTIVE_TRADEABLE, 2=PASSED, 3=WITHDRAWN, 4=QUOTE_EXPIRED
     private int state;
+    /// T-0307: the dealer's account, from its Quote's Account (1); 0 when none.
+    private int accountId;
 
     /// Creates an uninitialized entry. Call `set` before use.
     public QuoteEntry() {
@@ -95,6 +97,20 @@ public class QuoteEntry implements Quote {
             quoteTypeArg, validUntilTimeArg);
     }
 
+    /// T-0307 (ADR 049): the dealer's account, the venue's id for the Account (1) on its Quote.
+    ///
+    /// @return the account id, or 0
+    public int accountId() {
+        return accountId;
+    }
+
+    /// T-0307 (ADR 049): sets the dealer's account, from the Quote that set or revised this entry.
+    ///
+    /// @param accountIdArg the account id, or 0
+    public void accountId(final int accountIdArg) {
+        this.accountId = accountIdArg;
+    }
+
     /// Transitions this entry to PASSED state.
     public void markPassed()    { this.state = 2; }
 
@@ -114,5 +130,6 @@ public class QuoteEntry implements Quote {
         this.quoteType = 0;
         this.validUntilTime = 0;
         this.state = 0;
+        this.accountId = 0;
     }
 }

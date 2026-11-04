@@ -53,7 +53,7 @@ The in-tree default plugin's v1 schema covers exactly these event types:
 |----------------|-------|--------|
 | 1 | `SnapshotFullRefresh` | Initial snapshot on subscribe; periodic refresh (Phase 2) |
 | 2 | `IncrementalRefresh` | `BookChanged` / `BookDelta` from matching |
-| 3 | `TradeReport` | `Trade` event from matching |
+| 3 | `TradeReport` | `Trade` event from matching; since schema version 3 (T-0307) also each RFQ trade, told apart by `mechanism` (`ORDER_BOOK`, `RFQ`) |
 | 4 | `SecurityStatus` | Halt / suspend / resume / auction-phase transitions |
 | 5 | `SystemEvent` | Session start / end / market-state transitions |
 

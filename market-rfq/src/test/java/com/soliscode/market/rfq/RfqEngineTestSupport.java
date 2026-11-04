@@ -51,6 +51,7 @@ final class RfqEngineTestSupport {
         long requestRef;
         int participantId;
         int firmId;
+        int accountId;
         int[] namedDealers = new int[0];
 
         @Override public int  commandType()  { return commandType; }
@@ -71,6 +72,7 @@ final class RfqEngineTestSupport {
         @Override public long requestRef()   { return requestRef; }
         @Override public int  participantId() { return participantId; }
         @Override public int  firmId()       { return firmId; }
+        @Override public int  accountId()    { return accountId; }
         @Override public int  namedDealerCount() { return namedDealers.length; }
         @Override public int  namedDealer(final int index) { return namedDealers[index]; }
 
@@ -221,7 +223,7 @@ final class RfqEngineTestSupport {
         @Override
         public void publishTradeExecuted(final int targetSessionId, final long rfqId, final long quoteId,
                 final int instrumentId, final int side, final long price, final long quantity,
-                final long responseRef, final long tradeId) {
+                final long responseRef, final long tradeId, final int accountId) {
             events.add(new CapturedEvent("TradeExecuted", targetSessionId, rfqId, quoteId,
                     instrumentId, side, price, quantity, 0, null));
         }

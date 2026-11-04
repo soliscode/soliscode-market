@@ -11,6 +11,7 @@ import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.function.Consumer;
+import java.util.function.LongPredicate;
 
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -97,6 +98,8 @@ public final class EndOfDayRun {
     private final VenueClock venueClock;
     private final EndOfDayLedger ledger;
     private final @Nullable Consumer<LocalDate> settlement;
+    /// T-0307: sends the RFQ engine its end-of-day cut; `null` where RFQ does not run.
+    private volatile @Nullable LongPredicate rfqCut;
     private final Trigger trigger;
     /// T-0248: the administrative cut's time of day, with trigger `ADMIN_CUT`.
     private final @Nullable LocalTime adminCutTime;
@@ -194,6 +197,14 @@ public final class EndOfDayRun {
         return result;
     }
 
+    /// T-0307 (ADR 049): where the run sends the RFQ engine its `EOD_CUT`, where RFQ runs: told the
+    /// business date (`yyyymmdd`), returns whether the engine took it.
+    ///
+    /// @param cut sends the RFQ cut, or `null` where RFQ does not run
+    public void setRfqCut(final @Nullable LongPredicate cut) {
+        this.rfqCut = cut;
+    }
+
     private Result doRun(final LocalDate businessDate, final String principal, final String reason,
             final Instant now) {
         log.info("END_OF_DAY: businessDate={} principal={} reason='{}': started", businessDate, principal, reason);
@@ -211,6 +222,14 @@ public final class EndOfDayRun {
             log.error("END_OF_DAY: businessDate={}: the EOD_CUT marker was not taken (queue full); not completed",
                     businessDate);
             return new Result(Outcome.FAILED, businessDate, "the end-of-day marker was not taken; try again");
+        }
+        // T-0307 (ADR 049): the end of the day in the RFQ engine's log and journal too, after matching's.
+        LongPredicate rfq = rfqCut;
+        if (rfq != null && !rfq.test(businessDate.getYear() * 10_000L + businessDate.getMonthValue() * 100L
+                + businessDate.getDayOfMonth())) {
+            log.error("END_OF_DAY: businessDate={}: the RFQ EOD_CUT marker was not taken (queue full); not completed",
+                    businessDate);
+            return new Result(Outcome.FAILED, businessDate, "the RFQ end-of-day marker was not taken; try again");
         }
         Consumer<LocalDate> settle = settlement;
         if (settle != null) {

@@ -31,7 +31,7 @@ import io.micrometer.core.instrument.binder.MeterBinder;
 public class EventFeedApplication {
 
     private static final List<String> SOURCES = List.of(VenueSources.COMMAND_LOG, VenueSources.ADMIN_BROADCAST,
-            VenueSources.EVENT_LOG, VenueSources.BOOK_CHANGED);
+            VenueSources.EVENT_LOG, VenueSources.RFQ_EVENTS, VenueSources.BOOK_CHANGED);
 
     /// Creates the application's bean definitions holder.
     public EventFeedApplication() {

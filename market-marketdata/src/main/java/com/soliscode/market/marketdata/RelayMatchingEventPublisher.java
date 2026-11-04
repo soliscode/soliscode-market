@@ -107,6 +107,24 @@ public final class RelayMatchingEventPublisher implements MatchingEventListener 
                 scratch, 0, length);
     }
 
+    /// T-0307 (ADR 049 §5): publish RFQ trade prints as `MATCHING_EVENT`
+    /// frames of their own sub-type (`MatchingEventCodec.SUBTYPE_RFQ_TRADE`),
+    /// so the relay's broker fans them to `onRfqTrade` and a relay of the
+    /// previous release skips them. Lease-gated as [#onTrade]; frame `seq`
+    /// carries the RFQ `tradeId`. The scratch buffer fits it (`TRADE_BODY_BYTES`).
+    @Override
+    public void onRfqTrade(final int instrumentId, final long tradeId,
+                           final long price, final long quantity,
+                           final boolean aggressorIsBuy, final long executionTimeNanos) {
+        if (!leaseHolder.isHeld()) {
+            return;
+        }
+        int length = codec.encodeRfqTrade(instrumentId, tradeId, price, quantity,
+                aggressorIsBuy, executionTimeNanos, scratch, 0);
+        relayPublisher.publishMatchingEvent(instrumentId, tradeId,
+                scratch, 0, length);
+    }
+
     /// T-0117: publish venue-wide system events as `MATCHING_EVENT` frames.
     /// SystemEvent has no instrumentId — using `0` as the frame key keeps
     /// the publisher API uniform with the per-instrument paths and the

@@ -7,6 +7,13 @@
                    description="Electronic Market SBE Message Schema"
                    byteOrder="littleEndian">
 
+  <!-- Schema version 10 (T-0307, ADR 049): RfqCommand carries the sender's account (accountId, at
+       offset 112; block 120). RfqEvent carries a fill leg's account (accountId, 96) and the venue time
+       of the command that executed (transactTimeMs, 104; block 112). Both since version 10, so an
+       entry written under version 9 reads them as null (taken as 0). The RFQ event journal's entries
+       written from T-0307 start with two bytes, 0xFF and the schema version, before the block: an
+       RfqEvent's text follows its block, so without them a version-9 entry could not be told from a
+       version-10 one (RfqEventCodec). -->
   <!-- Schema version 10 (T-0311): RfqCommand carries the requesting session's firm (firmId, in the
        former padding at offset 92) and a repeating group of the dealer firms a QuoteRequest names
        (namedDealers). The RFQ command log keeps no header: an entry written under version 9 is the
@@ -173,7 +180,7 @@
   <!--
     RfqCommand (templateId=5, blockLength=112; schema version 10, T-0311; ADR 048)
   -->
-  <sbe:message name="RfqCommand" id="5" blockLength="112"
+  <sbe:message name="RfqCommand" id="5" blockLength="120"
                description="Command from session layer to RFQ engine, as the RFQ command log keeps it">
     <field name="commandType"   id="1"  type="uint8"  offset="0"/>
     <field name="side"          id="3"  type="uint8"  offset="1"/>
@@ -195,15 +202,17 @@
     <field name="firmId"        id="20" type="int32"  offset="92"/>
     <field name="seqNo"         id="18" type="int64"  offset="96"/>
     <field name="timestampMs"   id="19" type="int64"  offset="104"/>
+    <field name="accountId"     id="23" type="int32"  offset="112" sinceVersion="10"/>
+    <!-- 4 bytes padding to 120 -->
     <group name="namedDealers" id="21" dimensionType="groupSizeEncoding" blockLength="4" sinceVersion="10">
       <field name="dealerFirmId" id="22" type="int32" offset="0"/>
     </group>
   </sbe:message>
 
   <!--
-    RfqEvent (templateId=6, blockLength=96; schema version 9, ADR 048)
+    RfqEvent (templateId=6, blockLength=112; schema version 10, ADR 048, ADR 049)
   -->
-  <sbe:message name="RfqEvent" id="6" blockLength="96"
+  <sbe:message name="RfqEvent" id="6" blockLength="112"
                description="Event from RFQ engine to session layer, as the RFQ event journal keeps it">
     <field name="eventType"       id="1"  type="uint8"  offset="0"/>
     <field name="status"          id="3"  type="uint8"  offset="1"/>
@@ -222,6 +231,9 @@
     <field name="expireTimeMs"    id="13" type="int64"  offset="72"/>
     <field name="requestRef"      id="16" type="int64"  offset="80"/>
     <field name="tradeId"         id="18" type="int64"  offset="88"/>
+    <field name="accountId"       id="19" type="int32"  offset="96" sinceVersion="10"/>
+    <!-- 4 bytes padding to 104 -->
+    <field name="transactTimeMs"  id="20" type="int64"  offset="104" sinceVersion="10"/>
     <data  name="text"            id="14" type="varStringEncoding"/>
   </sbe:message>
 

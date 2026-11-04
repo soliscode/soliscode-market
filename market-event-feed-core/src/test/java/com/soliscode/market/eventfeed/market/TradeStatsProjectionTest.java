@@ -13,10 +13,14 @@ import com.soliscode.market.api.CommandType;
 import com.soliscode.market.api.EventType;
 import com.soliscode.market.api.ExecType;
 import com.soliscode.market.api.PriceScale;
+import com.soliscode.market.api.RfqEvent;
 import com.soliscode.market.api.Side;
+import com.soliscode.market.eventfeed.FeedRow;
+import com.soliscode.market.eventfeed.StateCodec;
 import com.soliscode.market.eventfeed.sink.InMemoryFeedSink;
 import com.soliscode.market.eventfeed.source.CommandLogRecords;
 import com.soliscode.market.eventfeed.source.OpenResult;
+import com.soliscode.market.transport.codec.sbe.RfqEventCodec;
 import com.soliscode.market.transport.codec.sbe.SbeCodec;
 import com.soliscode.market.transport.inprocess.MutableMatchingCommand;
 import com.soliscode.market.transport.inprocess.MutableMatchingEvent;
@@ -24,11 +28,15 @@ import com.soliscode.market.transport.inprocess.MutableMatchingEvent;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// T-0191 — the conflated `trade-stats` table: golden values across fills, busts and corrections.
+/// T-0307 — RFQ trades from the RFQ event journal: their `trades` records, counted once, and the
+/// figures kept per mechanism.
 class TradeStatsProjectionTest {
 
     private static final int INSTRUMENT = 7;
     private static final long F1 = 5L << 20 | 1L;
     private static final long F2 = 9L << 20 | 1L;
+    private static final int OTHER_INSTRUMENT = 8;
+    private static final long NANOS_PER_MILLI = 1_000_000L;
 
     private final SbeCodec codec = new SbeCodec();
     private final AtomicLong now = new AtomicLong(1_000L);
@@ -199,6 +207,162 @@ class TradeStatsProjectionTest {
         }
     }
 
+    // ---------------------------------------------------------------- T-0307: RFQ trades
+
+    @Test
+    void anRfqTradesLegs_areTwoTradeRecords_withTheirFields() {
+        rfqLeg(projection, Side.BUY.wireValue(), 51L, 101, 25, 5_000L);  // seq 1
+        rfqLeg(projection, Side.SELL.wireValue(), 51L, 101, 25, 5_000L); // seq 2
+
+        List<InMemoryFeedSink.Event> records = sink.events(TradeStatsProjection.TRADES);
+        assertThat(records).hasSize(2);
+        for (int i = 0; i < 2; i++) {
+            InMemoryFeedSink.Event record = records.get(i);
+            assertThat(record.key()).isEqualTo(Integer.toString(INSTRUMENT));
+            assertThat(record.record().version()).isEqualTo(3);
+            assertThat(record.record().srcSeq()).as("srcSeq is the RFQ journal index").isEqualTo(i + 1L);
+            assertThat(record.record().fields()).containsEntry("mechanism", "RFQ")
+                    .containsEntry("rfqEventSeqNo", i + 1L).containsEntry("instrumentId", (long) INSTRUMENT)
+                    .containsEntry("side", i == 0 ? "BUY" : "SELL").containsEntry("execType", "FILL")
+                    .containsEntry("tradeId", 51L).containsEntry("rfqId", 151L).containsEntry("quoteId", 251L)
+                    .containsEntry("px", px(101L)).containsEntry("qty", 25L).containsEntry("leavesQty", 0L)
+                    .doesNotContainKeys("eventSeqNo", "orderId", "fillId");
+        }
+    }
+
+    @Test
+    void anRfqTrade_countsOnce_andOtherRfqEventsAreIgnored() {
+        rfqTrade(51L, 100, 10, 5_000L);
+        projection.rfqEvents().onRecord(new RfqEventCodec.Journaled(RfqEvent.EOD_CUT, 0, 0, 0L, 0L, 0, 0,
+                20_261_104L, 0L, 0L, 0L, 0L, 0L, -1, 0L, 0, 0L, "", 0, 0L), ++seq, sink);
+        rfqTrade(52L, 110, 30, 6_000L);
+
+        assertThat(row()).containsEntry("tradeCount", 2L).containsEntry("volume", 40L)
+                .containsEntry("vwap", px(108L)).containsEntry("lastPx", px(110L)).containsEntry("lastQty", 30L);
+        assertThat(sink.events(TradeStatsProjection.TRADES)).hasSize(4);
+    }
+
+    @Test
+    void theRow_combinesBothMechanisms_lastByTradeTime() {
+        order(1, Side.BUY);
+        order(2, Side.SELL);
+        order(3, Side.BUY);
+        order(4, Side.SELL);
+        tradeAt(1, 2, 100, 10, F1, 5, 1_000L);
+        rfqTrade(51L, 110, 30, 2_000L);
+
+        assertThat(row()).containsEntry("tradeCount", 2L).containsEntry("volume", 40L)
+                .containsEntry("vwap", px(108L)) // (1000 + 3300) / 40 = 107.5, rounded half up
+                .containsEntry("lastPx", px(110L)).containsEntry("lastQty", 30L);
+
+        tradeAt(1, 2, 90, 2, F1 + 1, 3, 1_500L); // read later, but traded before the RFQ trade
+        assertThat(row()).containsEntry("tradeCount", 3L).containsEntry("volume", 42L)
+                .containsEntry("lastPx", px(110L)).containsEntry("lastQty", 30L);
+
+        tradeAt(3, 4, 120, 1, F2, 0, 2_500L);
+        assertThat(row()).containsEntry("tradeCount", 4L).containsEntry("volume", 43L)
+                .containsEntry("lastPx", px(120L)).containsEntry("lastQty", 1L);
+    }
+
+    @Test
+    void aFeedResumedBetweenAnRfqTradesLegs_doesNotCountTheSecond() {
+        TradeStatsProjection before = new TradeStatsProjection(codec, 0L, 64, now::get);
+        rfqLeg(before, Side.BUY.wireValue(), 51L, 100, 10, 5_000L);
+        byte[] state = before.saveState();
+
+        TradeStatsProjection resumed = new TradeStatsProjection(codec, 0L, 64, now::get);
+        resumed.restoreState(state);
+        rfqLeg(resumed, Side.SELL.wireValue(), 51L, 100, 10, 5_000L);
+        resumed.rfqEvents().onTick(now.get(), sink);
+
+        assertThat(rowOf(INSTRUMENT)).containsEntry("tradeCount", 1L).containsEntry("volume", 10L);
+    }
+
+    @Test
+    void anRfqJournalReset_clearsOnlyTheRfqPart() {
+        order(1, Side.BUY);
+        order(2, Side.SELL);
+        tradeAt(1, 2, 100, 10, F1, 0, 1_000L);
+        rfqTrade(51L, 110, 30, 2_000L);
+        rfqTradeOf(OTHER_INSTRUMENT, 52L, 200, 5, 2_000L);
+        assertThat(row()).containsEntry("tradeCount", 2L);
+        assertThat(rowOf(OTHER_INSTRUMENT)).containsEntry("tradeCount", 1L);
+
+        projection.rfqEvents().onSourceReset(OpenResult.COLD_START, sink);
+
+        assertThat(row()).as("the order book's figures, emitted again").containsEntry("tradeCount", 1L)
+                .containsEntry("volume", 10L).containsEntry("vwap", px(100L)).containsEntry("lastPx", px(100L))
+                .containsEntry("lastQty", 10L);
+        assertThat(sink.row(TradeStatsProjection.ENTITY, Integer.toString(OTHER_INSTRUMENT)))
+                .as("an instrument with RFQ trades alone").isEmpty();
+
+        rfqTrade(51L, 110, 30, 2_000L); // the replay counts the RFQ trade once again
+        rfqTrade(51L, 110, 30, 2_000L); // ... and the same legs read twice still once
+        assertThat(row()).containsEntry("tradeCount", 2L).containsEntry("volume", 40L);
+    }
+
+    @Test
+    void anEventLogReset_clearsOnlyTheOrderBookPart() {
+        order(1, Side.BUY);
+        order(2, Side.SELL);
+        tradeAt(1, 2, 100, 10, F1, 0, 3_000L);
+        rfqTrade(51L, 110, 30, 2_000L);
+        assertThat(row()).containsEntry("tradeCount", 2L).containsEntry("lastPx", px(100L));
+
+        projection.eventLog().onSourceReset(OpenResult.GAP, sink);
+
+        assertThat(row()).containsEntry("tradeCount", 1L).containsEntry("volume", 30L)
+                .containsEntry("vwap", px(110L)).containsEntry("lastPx", px(110L)).containsEntry("lastQty", 30L);
+    }
+
+    @Test
+    void savingAndRestoringWithBothMechanisms_givesTheUninterruptedResult() {
+        List<Consumer<TradeStatsProjection>> steps = List.of(
+                t -> command(t, 1, Side.BUY), t -> command(t, 2, Side.SELL),
+                t -> eventAt(t, ExecType.FILL, 1, 100, 10, F1, 0, 1_000L),
+                t -> rfqLeg(t, Side.BUY.wireValue(), 51L, 110, 30, 2_000L),
+                t -> eventAt(t, ExecType.FILL, 2, 100, 10, F1, 0, 1_000L),
+                t -> rfqLeg(t, Side.SELL.wireValue(), 51L, 110, 30, 2_000L),
+                t -> rfqLeg(t, Side.BUY.wireValue(), 52L, 90, 5, 2_500L),
+                t -> rfqLeg(t, Side.SELL.wireValue(), 52L, 90, 5, 2_500L));
+        Map<String, Object> expected = run(steps, -1);
+        assertThat(expected).containsEntry("tradeCount", 3L).containsEntry("volume", 45L)
+                .containsEntry("lastPx", px(90L));
+        for (int cut = 0; cut <= steps.size(); cut++) {
+            assertThat(run(steps, cut)).as("restored after step %d", cut).isEqualTo(expected);
+        }
+    }
+
+    @Test
+    void aStateSavedBeforePerMechanismFigures_isRestoredAsTheOrderBookPart() {
+        int capacity = 64;
+        StateCodec old = StateCodec.writer();
+        old.putInt(0); // orders
+        old.putInt(0); // pending
+        old.putInt(capacity).putInt(0);
+        for (int i = 0; i < capacity; i++) {
+            old.putLong(0L).putInt(0).putLong(0L).putLong(0L).putBoolean(false).putLong(0L).putLong(0L);
+        }
+        old.putInt(0); // fill slots
+        old.putInt(1); // stats
+        old.putInt(INSTRUMENT).putLong(2L).putLong(40L).putDouble(100.0 * 10 + 110.0 * 30).putLong(110L)
+                .putLong(30L).putLong(F2).putInt(0).putLong(9L).putBoolean(true).putLong(Long.MIN_VALUE / 2);
+        for (int r = 0; r < 16; r++) {
+            old.putLong(0L);
+        }
+        projection.restoreState(old.toByteArray());
+        assertThat(row()).containsEntry("tradeCount", 2L).containsEntry("volume", 40L)
+                .containsEntry("vwap", px(108L)).containsEntry("lastPx", px(110L));
+
+        rfqTrade(51L, 50, 5, 2_000L);
+        assertThat(row()).containsEntry("tradeCount", 3L).containsEntry("volume", 45L)
+                .containsEntry("lastPx", px(50L));
+
+        projection.rfqEvents().onSourceReset(OpenResult.COLD_START, sink);
+        assertThat(row()).as("the restored figures are the order book's").containsEntry("tradeCount", 2L)
+                .containsEntry("volume", 40L).containsEntry("lastPx", px(110L));
+    }
+
     /// Runs the steps, saving and restoring into a fresh projection after `cut` steps (-1: never).
     private Map<String, Object> run(final List<Consumer<TradeStatsProjection>> steps, final int cut) {
         InMemoryFeedSink out = new InMemoryFeedSink();
@@ -212,6 +376,7 @@ class TradeStatsProjectionTest {
             steps.get(i).accept(target);
         }
         target.eventLog().onTick(now.get(), out);
+        target.rfqEvents().onTick(now.get(), out);
         Map<String, Object> row = new java.util.TreeMap<>(
                 out.row(TradeStatsProjection.ENTITY, Integer.toString(INSTRUMENT)).orElseThrow().fields());
         row.remove("srcSeq");
@@ -221,8 +386,53 @@ class TradeStatsProjectionTest {
     // ------------------------------------------------------------------
 
     private Map<String, Object> row() {
+        return rowOf(INSTRUMENT);
+    }
+
+    private Map<String, Object> rowOf(final int instrumentId) {
         projection.eventLog().onTick(now.get(), sink);
-        return sink.row(TradeStatsProjection.ENTITY, Integer.toString(INSTRUMENT)).orElseThrow().fields();
+        return sink.row(TradeStatsProjection.ENTITY, Integer.toString(instrumentId)).map(FeedRow::fields)
+                .orElseThrow();
+    }
+
+    /// Both legs of RFQ trade `tradeId` of [#INSTRUMENT], the requester's (buy) first.
+    private void rfqTrade(final long tradeId, final long px, final long qty, final long transactTimeMs) {
+        rfqTradeOf(INSTRUMENT, tradeId, px, qty, transactTimeMs);
+    }
+
+    private void rfqTradeOf(final int instrumentId, final long tradeId, final long px, final long qty,
+            final long transactTimeMs) {
+        rfqLegOf(projection, instrumentId, Side.BUY.wireValue(), tradeId, px, qty, transactTimeMs);
+        rfqLegOf(projection, instrumentId, Side.SELL.wireValue(), tradeId, px, qty, transactTimeMs);
+    }
+
+    private void rfqLeg(final TradeStatsProjection target, final int side, final long tradeId, final long px,
+            final long qty, final long transactTimeMs) {
+        rfqLegOf(target, INSTRUMENT, side, tradeId, px, qty, transactTimeMs);
+    }
+
+    /// One `TRADE_EXECUTED` leg: RFQ `tradeId + 100`, quote `tradeId + 200`; its index is `seq`.
+    private void rfqLegOf(final TradeStatsProjection target, final int instrumentId, final int side,
+            final long tradeId, final long px, final long qty, final long transactTimeMs) {
+        long index = ++seq;
+        target.rfqEvents().onRecord(new RfqEventCodec.Journaled(RfqEvent.TRADE_EXECUTED, 3, 0, tradeId + 100,
+                tradeId + 200, instrumentId, side, px, qty, 0L, 0L, 0L, 0L, -1, 0L, 1, tradeId, "", 1,
+                transactTimeMs), index, sink);
+    }
+
+    /// Both sides of one order-book trade executed at `timeMs`.
+    private void tradeAt(final long buyOrder, final long sellOrder, final long px, final long qty,
+            final long fillId, final long leaves, final long timeMs) {
+        eventAt(projection, ExecType.FILL, buyOrder, px, qty, fillId, leaves, timeMs);
+        eventAt(projection, ExecType.FILL, sellOrder, px, qty, fillId, leaves, timeMs);
+    }
+
+    private void eventAt(final TradeStatsProjection target, final ExecType type, final long orderId, final long px,
+            final long qty, final long fillId, final long leaves, final long timeMs) {
+        long index = ++seq;
+        target.eventLog().onRecord(new MutableMatchingEvent().eventType(EventType.EXEC_REPORT.wireValue())
+                .orderId(orderId).execType(type.wireValue()).fillPrice(px).fillQuantity(qty)
+                .leavesQuantity(leaves).fillId(fillId).executionTimestampNs(timeMs * NANOS_PER_MILLI), index, sink);
     }
 
     private void order(final long orderId, final Side side) {
@@ -269,6 +479,8 @@ class TradeStatsProjectionTest {
         return sink.events(TradeStatsProjection.TRADES).stream().map(e -> {
             Map<String, Object> r = e.record().fields();
             assertThat(e.key()).isEqualTo(r.get("instrumentId").toString());
+            assertThat(e.record().version()).isEqualTo(3);
+            assertThat(r).containsEntry("mechanism", "ORDER_BOOK");
             assertThat(r.get("px")).isInstanceOf(String.class);
             long px = PriceScale.parse((String) r.get("px"));
             return r.get("eventSeqNo") + " " + r.get("side") + " " + r.get("execType") + " "

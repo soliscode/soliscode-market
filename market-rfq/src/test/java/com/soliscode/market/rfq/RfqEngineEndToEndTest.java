@@ -64,10 +64,7 @@ class RfqEngineEndToEndTest {
 
         // Trade reporter with null fill queue → reportTrade short-circuits and the
         // fillsDroppedCounter is never read, so a null is safe on this path.
-        RfqTradeReporter tradeReporter = new RfqTradeReporter(
-                /* fillEventQueue */ null,
-                new RfqTradeReporter.MutableFillEvent[] { new RfqTradeReporter.MutableFillEvent() },
-                /* fillsDroppedCounter */ null);
+        RfqTradeReporter tradeReporter = RfqTradeReporter.none();
 
         RfqTimerCommandPublisher timerPublisher = new RfqTimerCommandPublisher(new NoopTransport());
 
@@ -360,9 +357,7 @@ class RfqEngineEndToEndTest {
                 new AnonymousStrategy(),
                 new DealerRouter(Map.of(INSTRUMENT, new int[]{DEALER_SESSION}),
                         new int[]{DEALER_SESSION}),
-                new RfqTradeReporter(null,
-                        new RfqTradeReporter.MutableFillEvent[]{new RfqTradeReporter.MutableFillEvent()},
-                        null),
+                RfqTradeReporter.none(),
                 null,
                 new RfqTimerCommandPublisher(new NoopTransport()),
                 new QuoteTypeEnforcer(false, 1),
@@ -438,9 +433,7 @@ class RfqEngineEndToEndTest {
                 new AnonymousStrategy(),
                 new DealerRouter(Map.of(INSTRUMENT, new int[]{DEALER_SESSION}),
                         new int[]{DEALER_SESSION}),
-                new RfqTradeReporter(null,
-                        new RfqTradeReporter.MutableFillEvent[]{new RfqTradeReporter.MutableFillEvent()},
-                        null),
+                RfqTradeReporter.none(),
                 null,
                 new RfqTimerCommandPublisher(new NoopTransport()),
                 new QuoteTypeEnforcer(false, 1),

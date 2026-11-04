@@ -41,7 +41,7 @@ Until T-0238 nothing started end of day in a running venue: the run and the rese
 
 1. cancel every resting Day order (`CANCEL_ALL_DAY`; GTC and later-dated GTD orders stay, Feature 004 Rules TIF-1 and TIF-2), then mark the end of `D` in the matching event stream (`EOD_CUT`, Rule EOD-2, T-0247),
 2. run the settlement cut for `D` (Rules EOD-2 to EOD-7), where settlement is configured (`market.eod.output-dir`),
-3. reset the daily volume counters (Rule EOD-8),
+3. reset the daily volume counters (Rule EOD-8; since T-0307 they count RFQ trades too, per account),
 4. move each instrument that is outside its trading hours to `PRE_OPEN`, for its next trading day (Rule EOD-16); `CLOSED → PRE_OPEN` is the only way out of `CLOSED`, and the next open goes on from there (Feature 016 Rule PH-1). A halted or suspended instrument stays so (T-0250, Feature 016 Rule PH-9): the move is marked as the schedule's. An instrument whose `break-state` is `CLOSED` (Feature 016 Rule PH-16, T-0291) is not moved: it stays `CLOSED` until its next open,
 5. record `D` as completed.
 
@@ -72,6 +72,14 @@ A run for a date already completed, or for an earlier date, does nothing and ans
 - *Busts and corrections.* One for a fill of `D` is applied. One for a fill settled on an earlier date is not taken out of `D`'s positions (Rule EOD-9 covers it).
 - *The file.* `settlement_<D>_<shard>.csv` (Rule EOD-6; shard `0`): one row for each account and instrument with activity, ordered by account and instrument, with the instrument's symbol. A row's settlement date is the instrument's lag (`market.instruments[*].eod.settlement-lag-days`, default 2) in trading days of the venue's calendar after `D`. The rows are followed by the trailer of Rule EOD-6.
 - *A failure.* If the cut or the file cannot be written, the run fails and the date is not recorded as completed: it can be started again.
+
+**RFQ trades, as implemented (T-0307, ADR 049 §2).** Where RFQ runs, settlement has two sources and writes one file per date:
+
+- *The RFQ cut.* After matching's `EOD_CUT`, step 1 sends the RFQ engine an `EOD_CUT` of its own (RFQ command 13, the business date `yyyymmdd` in its quantity), logged and numbered like every RFQ command. The engine writes an `EOD_CUT` event (14) to the RFQ event journal and changes no RFQ. If the RFQ engine does not take it (its queue full), the run fails ("the RFQ end-of-day marker was not taken; try again") and can be started again.
+- *Where RFQ trades are read.* Each `TRADE_EXECUTED` leg is a fill of the leg's own account (the Account on its QuoteRequest or Quote), with the RFQ trade id as its fill id and the RFQ as its order. With persistence they are read from the RFQ event journal (`<event-log-path>-rfq/events`); without, from the legs and cuts the session layer's RFQ reader keeps in memory. Busts and corrections do not apply to RFQ trades.
+- *Which RFQ trades are `D`'s.* As for fills: those after the RFQ source's cut of the date before and up to its first `EOD_CUT` marker after it. The run waits for both markers. Each source's cut is recorded apart: the RFQ source's as shard 15's (`watermark_<D>_15.txt`, the shard the RFQ trade id reserves), matching's as before; both before the file is written, so a run interrupted between the two reads the recorded one again and the other to its marker, and writes the same file.
+- *One file.* The RFQ trades are in `settlement_<D>_0.csv` with the order book's fills: an account's position in an instrument counts both.
+- *The first start of this release* records the RFQ journal's last position as the RFQ source's floor (`floor_15.txt` in `market.eod.output-dir` with persistence, in memory without), before the engine takes a command; nothing at or before it is settled. RFQ trades journaled by 0.1.28 (no account) are therefore never settled, as they never were. A later restart keeps the floor.
 
 **Settlement modes, as implemented (T-0253, Rules EOD-5, EOD-12, EOD-13).** Each instrument is settled `EOD_BATCH` (the default) or `CONTINUOUS`: `market.eod.settlement-mode` for the venue, `market.instruments[*].eod.settlement-mode` for one instrument. A value that is neither stops the venue at start-up, naming its key. There is one file per business date, `settlement_<D>_<shard>.csv`, and each fill is in exactly one:
 

@@ -92,6 +92,21 @@ public interface SnapshotEvent {
         return 0L;
     }
 
+    /// T-0307 (ADR 049): the mark of the last trade's entry, as [TradePrintEvent#markTag]; `0` for
+    /// none (an order-book trade).
+    ///
+    /// @return the tag, or `0`
+    default int lastTradeMarkTag() {
+        return 0;
+    }
+
+    /// T-0307: the value of the last trade's mark; empty when there is none.
+    ///
+    /// @return the value
+    default CharSequence lastTradeMarkValue() {
+        return "";
+    }
+
     /// Whether the snapshot lists the book's price levels. `false` for a subscriber that asked
     /// for trades only: its snapshot carries the trade entry and no levels (T-0216).
     ///

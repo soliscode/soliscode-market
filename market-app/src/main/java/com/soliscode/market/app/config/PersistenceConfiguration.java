@@ -4,10 +4,7 @@ import java.nio.ByteBuffer;
 import java.nio.file.Path;
 import java.util.Objects;
 
-import javax.sql.DataSource;
-
 import org.agrona.concurrent.UnsafeBuffer;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -18,9 +15,6 @@ import com.soliscode.market.api.CommandLogReplayer;
 import com.soliscode.market.api.MatchingCommand;
 import com.soliscode.market.api.MatchingCommandLogger;
 import com.soliscode.market.api.MatchingEvent;
-import com.soliscode.market.audit.AuditEventLogWatermark;
-import com.soliscode.market.audit.FileAuditEventLogWatermark;
-import com.soliscode.market.audit.JdbcAuditEventLogWatermark;
 import com.soliscode.market.matching.AdminCommandProcessor;
 import com.soliscode.market.matching.BookChangedLogWriter;
 import com.soliscode.market.matching.EventLogWriter;
@@ -39,8 +33,7 @@ import com.soliscode.market.session.OrderContextStore;
 ///
 /// Provides the event log, venue snapshots (T-0210), command log replay,
 /// and recovery coordinator beans needed for durable matching-layer
-/// state. Also supplies the `AuditEventLogWatermark` bean used by
-/// the audit pipeline.
+/// state.
 @Configuration
 @Profile({"session-active",
         "sequencer-active", "sequencer-standby",
@@ -55,25 +48,6 @@ public class PersistenceConfiguration {
 
     /// Creates persistence configuration.
     public PersistenceConfiguration() {}
-
-    /// Topology B/C: durable audit event log watermark backed by a
-    /// file or JDBC store. Selects FileAuditEventLogWatermark when
-    /// an event-log path is configured, otherwise falls back to
-    /// JdbcAuditEventLogWatermark using the application DataSource.
-    ///
-    /// @param persistence persistence properties
-    /// @param dataSource application data source (optional)
-    /// @return audit event log watermark
-    @Bean
-    public AuditEventLogWatermark auditEventLogWatermark(
-            final PersistenceProperties persistence,
-            final @Autowired(required = false) DataSource dataSource) {
-        if (persistence.eventLogPath() != null) {
-            return new FileAuditEventLogWatermark(
-                    Path.of(persistence.eventLogPath()), 0);
-        }
-        return new JdbcAuditEventLogWatermark(dataSource, 0);
-    }
 
     /// Creates the event log writer for matching events.
     ///

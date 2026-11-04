@@ -15,6 +15,7 @@ import com.soliscode.market.marketdata.sbe.v1.generated.Side;
 import com.soliscode.market.marketdata.sbe.v1.generated.SnapshotFullRefreshDecoder;
 import com.soliscode.market.marketdata.sbe.v1.generated.SystemEventCode;
 import com.soliscode.market.marketdata.sbe.v1.generated.SystemEventDecoder;
+import com.soliscode.market.marketdata.sbe.v1.generated.TradeMechanism;
 import com.soliscode.market.marketdata.sbe.v1.generated.TradeReportDecoder;
 import com.soliscode.market.marketdata.sbe.v1.generated.UpdateAction;
 import com.soliscode.market.marketdata.spi.MdSbeSecurityState;
@@ -34,7 +35,7 @@ class SbeDefaultPluginTest {
 
     private static final int SCHEMA_ID = 200;
     /// Schema version 2 (ADR 046): prices are a `Price` composite, exponent −9.
-    private static final int SCHEMA_VERSION = 2;
+    private static final int SCHEMA_VERSION = 3;
 
     private InMemoryChannelBinding channel;
     private SbeDefaultPlugin plugin;
@@ -139,6 +140,36 @@ class SbeDefaultPluginTest {
         assertThat(dec.quantity()).isEqualTo(50L);
         assertThat(dec.aggressorSide()).isEqualTo(Side.BUY);
         assertThat(dec.executionTime()).isEqualTo(1_700_000_000L);
+        assertThat(dec.mechanism()).isEqualTo(TradeMechanism.ORDER_BOOK);
+    }
+
+    @Test
+    void onTrade_rfq_emitsTradeReport_withMechanismRfq_atTheEndOfTheBlock() {
+        // T-0307 (ADR 049 §8): schema version 3 appends `mechanism`; a version-2 decoder reads
+        // the block up to it and skips it by blockLength.
+        plugin.onTrade(new MdSbeTrade(42, 999L, 100_500_000_000L, 50L, false, 1_700_000_000L,
+                MdSbeTrade.Mechanism.RFQ));
+
+        DecodedHeader hdr = decodeHeader();
+        assertThat(hdr.templateId).isEqualTo(TradeReportDecoder.TEMPLATE_ID);
+        assertThat(hdr.version).isEqualTo(3);
+        assertThat(hdr.blockLength).isEqualTo(TradeReportDecoder.BLOCK_LENGTH);
+        assertThat(TradeReportDecoder.mechanismEncodingOffset())
+                .isEqualTo(TradeReportDecoder.BLOCK_LENGTH - 1);
+        assertThat(TradeReportDecoder.mechanismSinceVersion()).isEqualTo(3);
+
+        TradeReportDecoder dec = new TradeReportDecoder();
+        dec.wrap(hdr.buffer, MessageHeaderDecoder.ENCODED_LENGTH, hdr.blockLength, SCHEMA_VERSION);
+        assertThat(dec.tradeId()).isEqualTo(999L);
+        assertThat(dec.aggressorSide()).isEqualTo(Side.SELL);
+        assertThat(dec.mechanism()).isEqualTo(TradeMechanism.RFQ);
+
+        // A version-2 reader of the same bytes sees the v2 fields and no mechanism.
+        TradeReportDecoder v2 = new TradeReportDecoder();
+        v2.wrap(hdr.buffer, MessageHeaderDecoder.ENCODED_LENGTH, hdr.blockLength, 2);
+        assertThat(v2.tradeId()).isEqualTo(999L);
+        assertThat(v2.executionTime()).isEqualTo(1_700_000_000L);
+        assertThat(v2.mechanism()).isEqualTo(TradeMechanism.NULL_VAL);
     }
 
     @Test

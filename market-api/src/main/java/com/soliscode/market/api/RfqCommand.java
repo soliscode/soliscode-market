@@ -128,4 +128,13 @@ public interface RfqCommand {
     default int namedDealer(final int index) {
         throw new IndexOutOfBoundsException("No named dealer " + index);
     }
+
+    /// T-0307 (RQ-7, ADR 049): the sender's account, the venue's id for the Account (1) it sent: the
+    /// requester's on a QuoteRequest, the dealer's on a Quote; 0 when none, or unknown, or on any
+    /// other command.
+    ///
+    /// @return the account id, or 0
+    default int accountId() {
+        return 0;
+    }
 }

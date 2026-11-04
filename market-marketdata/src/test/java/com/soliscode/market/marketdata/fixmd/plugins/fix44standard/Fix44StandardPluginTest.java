@@ -133,6 +133,56 @@ final class Fix44StandardPluginTest {
     }
 
     @Test
+    void rfqTradePrint_carriesTheMarkAfterTheSize_asMdMkt() {
+        // T-0307 (ADR 049 §8): MDMkt (275), the default mark.
+        final int len = plugin.encodeTradePrintBody(markedTradeEvent(7, 900L, 275, "RFQ"), buf, 0);
+
+        assertThat(text(len)).isEqualTo("35=X|268=1|279=0|269=2|278=900|55=INST-7|270=100.5|271=10|275=RFQ|");
+    }
+
+    @Test
+    void rfqTradePrint_carriesTheMark_asTradingSessionSubId() {
+        final int len = plugin.encodeTradePrintBody(markedTradeEvent(7, 900L, 625, "NEG"), buf, 0);
+
+        assertThat(text(len)).isEqualTo("35=X|268=1|279=0|269=2|278=900|55=INST-7|270=100.5|271=10|625=NEG|");
+    }
+
+    @Test
+    void rfqTradePrint_carriesTheMark_asTradeCondition() {
+        final int len = plugin.encodeTradePrintBody(markedTradeEvent(7, 900L, 277, "R"), buf, 0);
+
+        assertThat(text(len)).isEqualTo("35=X|268=1|279=0|269=2|278=900|55=INST-7|270=100.5|271=10|277=R|");
+    }
+
+    @Test
+    void rfqTradePrint_withNoMark_isAnOrdinaryTradeEntry() {
+        final int len = plugin.encodeTradePrintBody(markedTradeEvent(7, 900L, 0, ""), buf, 0);
+
+        assertThat(text(len)).isEqualTo("35=X|268=1|279=0|269=2|278=900|55=INST-7|270=100.5|271=10|");
+    }
+
+    @Test
+    void snapshot_lastTradeEntry_carriesTheRfqMark() {
+        // T-0307: a snapshot whose last trade was an RFQ trade marks its trade entry.
+        final int len = plugin.encodeSnapshotFullRefreshBody(
+                withMarkedLastTrade(snapshotEvent(7, 200L,
+                        new long[][] { { 99_500_000_000L, 10 } }, new long[][] {}), 275, "RFQ"),
+                buf, 0);
+
+        assertThat(text(len)).isEqualTo(
+                "35=W|83=200|55=INST-7|268=2|269=0|270=99.5|271=10|269=2|270=100|271=5|275=RFQ|");
+    }
+
+    @Test
+    void snapshot_lastTradeEntry_withNoMark_isUnchanged() {
+        final int len = plugin.encodeSnapshotFullRefreshBody(
+                withMarkedLastTrade(snapshotEvent(7, 200L, new long[][] {}, new long[][] {}), 0, ""),
+                buf, 0);
+
+        assertThat(text(len)).isEqualTo("35=W|83=200|55=INST-7|268=1|269=2|270=100|271=5|");
+    }
+
+    @Test
     void snapshot_carriesBookLevelsOnly_evenWhenTheEventReportsAHalt() {
         // The instrument's trading status is sent as a SecurityStatus (35=f); FIX 4.4 has no
         // snapshot entry for it.
@@ -308,6 +358,43 @@ final class Fix44StandardPluginTest {
             @Override public long lastTradePrice() { return 100_000_000_000L; }
             @Override public long lastTradeQuantity() { return 5L; }
             @Override public boolean includesBook() { return book; }
+        };
+    }
+
+    /// `base` with a last trade (id 777, 100 x 5) marked `tag=value`.
+    private static SnapshotEvent withMarkedLastTrade(final SnapshotEvent base, final int tag, final String value) {
+        final SnapshotEvent trade = withLastTrade(base, true);
+        return new SnapshotEvent() {
+            @Override public int instrumentId() { return trade.instrumentId(); }
+            @Override public CharSequence symbol() { return trade.symbol(); }
+            @Override public long rptSeq() { return trade.rptSeq(); }
+            @Override public BookChanged depth() { return trade.depth(); }
+            @Override public long sendingTimeNanos() { return 0L; }
+            @Override public java.util.OptionalInt haltStatus() { return trade.haltStatus(); }
+            @Override public Object pluginLocalState() { return null; }
+            @Override public long lastTradeId() { return trade.lastTradeId(); }
+            @Override public long lastTradePrice() { return trade.lastTradePrice(); }
+            @Override public long lastTradeQuantity() { return trade.lastTradeQuantity(); }
+            @Override public int lastTradeMarkTag() { return tag; }
+            @Override public CharSequence lastTradeMarkValue() { return value; }
+        };
+    }
+
+    /// An RFQ trade print (100.5 x 10) marked `tag=value`.
+    private static TradePrintEvent markedTradeEvent(final int instrumentId, final long tradeId,
+                                                    final int tag, final String value) {
+        return new TradePrintEvent() {
+            @Override public int instrumentId() { return instrumentId; }
+            @Override public CharSequence symbol() { return "INST-" + instrumentId; }
+            @Override public long rptSeq() { return tradeId; }
+            @Override public long tradeId() { return tradeId; }
+            @Override public long price() { return 100_500_000_000L; }
+            @Override public long quantity() { return 10L; }
+            @Override public FillEvent fill() { return new FillEvent(0L, 0L, 0, 0, 0, 0L, 0L, 0L); }
+            @Override public long sendingTimeNanos() { return 0L; }
+            @Override public int markTag() { return tag; }
+            @Override public CharSequence markValue() { return value; }
+            @Override public Object pluginLocalState() { return null; }
         };
     }
 

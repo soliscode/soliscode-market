@@ -28,6 +28,8 @@ public class FileEodWatermark implements EodWatermark {
 
     private static final Logger log = LoggerFactory.getLogger(FileEodWatermark.class);
     private static final String PREFIX = "watermark_";
+    /// T-0307: the floor's file, `floor_{shardId}.txt`.
+    private static final String FLOOR_PREFIX = "floor_";
 
     private final Path outputDir;
     private final int shardId;
@@ -108,7 +110,51 @@ public class FileEodWatermark implements EodWatermark {
         return cuts;
     }
 
-    /// Deletes every cut of this shard. For the reset between system tests.
+    @Override
+    public synchronized long floor() {
+        long floor = readFloor();
+        return Math.max(0L, floor);
+    }
+
+    @Override
+    public synchronized boolean hasFloor() {
+        return readFloor() >= 0L;
+    }
+
+    /// {@inheritDoc}
+    ///
+    /// @throws UncheckedIOException if the floor cannot be written
+    @Override
+    public synchronized void recordFloor(final long position) {
+        Path floorFile = outputDir.resolve(FLOOR_PREFIX + shardId + ".txt");
+        try {
+            Files.createDirectories(outputDir);
+            Path tempFile = Files.createTempFile(outputDir, FLOOR_PREFIX + shardId + "_", ".tmp");
+            try {
+                Files.writeString(tempFile, Long.toString(position), StandardCharsets.UTF_8);
+                Files.move(tempFile, floorFile, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            } finally {
+                Files.deleteIfExists(tempFile);
+            }
+        } catch (IOException e) {
+            throw new UncheckedIOException("Failed to write the EOD floor of shard " + shardId, e);
+        }
+    }
+
+    private long readFloor() {
+        Path floorFile = outputDir.resolve(FLOOR_PREFIX + shardId + ".txt");
+        if (!Files.exists(floorFile)) {
+            return -1L;
+        }
+        try {
+            return Long.parseLong(Files.readString(floorFile, StandardCharsets.UTF_8).trim());
+        } catch (IOException | NumberFormatException e) {
+            log.warn("Failed to read EOD floor file {}: {}", floorFile, e.getMessage());
+            return -1L;
+        }
+    }
+
+    /// Deletes every cut of this shard (the floor is kept). For the reset between system tests.
     public synchronized void clear() {
         for (LocalDate date : committed().keySet()) {
             try {

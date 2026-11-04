@@ -154,6 +154,14 @@ The venue's `MdSubsystemBootstrap` Spring `@Configuration` class invokes `Servic
 
 Schema version 2 (ADR 046, T-0290) makes `Price` a composite that states its scale: an `int64` mantissa with a constant exponent of −9, the venue's price scale. A decoder generated from the schema reads the price correctly, and the header's `version=2` tells a version 1 decoder that it cannot read the message. Layouts are unchanged: the mantissa occupies the 8 bytes the v1 `int64` did.
 
+**Schema version 3 (ADR 049, T-0307).** `TradeReport` gains `mechanism` (id 9, `TradeMechanism`,
+`uint8`: `ORDER_BOOK` = 0, `RFQ` = 1), `sinceVersion="3"`, appended at the end of its block. A
+version 2 decoder reads the block by its `blockLength` and skips the new byte, so it reads every
+trade as before and cannot tell an RFQ trade from an order-book one. RFQ trades (Feature 011 Rule
+MD-1) are published as `TradeReport`s with `mechanism` RFQ, the requester's side as
+`aggressorSide`. No other message changes. The XML below shows version 2; the schema file
+(`md-sbe-v1.xml`) is the reference.
+
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
 <sbe:messageSchema xmlns:sbe="http://fixprotocol.io/2016/sbe"
@@ -248,6 +256,7 @@ Schema version 2 (ADR 046, T-0290) makes `Price` a composite that states its sca
         <field name="quantity"     id="6" type="Quantity"/>
         <field name="aggressorSide" id="7" type="Side"/>
         <field name="executionTime" id="8" type="Timestamp"/>
+        <!-- schema version 3 (T-0307): <field name="mechanism" id="9" type="TradeMechanism" sinceVersion="3"/> -->
     </sbe:message>
 
     <!-- templateId=4 -->

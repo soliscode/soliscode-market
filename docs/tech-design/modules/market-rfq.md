@@ -111,8 +111,8 @@ com.soliscode.market.rfq/
 | Interface | Consumer | Description |
 |-----------|----------|-------------|
 | `RfqEvent` producer | Session layer | Per-session SPSC queues carrying `QuoteRequestBroadcast`, `QuoteStatusUpdate`, `QuotePresented`, `TradeExecuted`, `RfqCancelled`, `QuoteExpired` events |
-| `FillEvent` producer | Market data layer | On execution, `RfqTradeReporter` offers a pre-allocated `FillEvent` (source=RFQ) to a `SpscArrayQueue<FillEvent>` (or `MpscArrayQueue` when CLOB fills are also active) wired by `market-app`; consumed by `BookChangeConsumer.drainFillEvents()` to update last-trade price and session statistics |
-| `LastTradePriceUpdate` producer | Session layer | Updates RFQ venue slot in `LastTradePriceCache` |
+| `FillEvent` producer | Market data layer | *Superseded (T-0307): `RfqTradeReporter` offers each trade's print to an `RfqTradePrintSink` (`market-api`), in `market-app` the market-data module's `RfqTradePrintChannel`, drained by the MD event pump; see §5.15.* On execution, `RfqTradeReporter` offers a pre-allocated `FillEvent` (source=RFQ) to a `SpscArrayQueue<FillEvent>` (or `MpscArrayQueue` when CLOB fills are also active) wired by `market-app`; consumed by `BookChangeConsumer.drainFillEvents()` to update last-trade price and session statistics |
+| `LastTradePriceUpdate` producer | Session layer | Updates RFQ venue slot in `LastTradePriceCache`. *As built (T-0307): the engine sends nothing; the session layer's RFQ response poller updates the slot from the journal's trade legs.* |
 
 ---
 
@@ -1455,6 +1455,17 @@ public class QuoteTypeEnforcer {
 
 ### 5.15 RfqTradeReporter
 
+**As built (T-0307, ADR 049 §5).** `RfqTradeReporter(RfqTradePrintSink sink, BooleanSupplier leaseHeld)`;
+`none()` prints nothing. `reportTrade(instrumentId, tradeId, price, quantity, requesterBought,
+transactTimeMs)` is called on the engine thread once per trade, after both legs are journaled, and
+offers the print to the sink (`RfqTradePrintSink.offer`) only while the engine holds its lease. A
+`false` from the sink (full) is counted and logged at most once a second. There is no fill-event
+pool, no session transport and no `LastTradePriceUpdate`: the session layer reads every other
+copy of the trade from the RFQ event journal. A leg journaled by the start-up repair is not
+printed. `RfqEvent.TRADE_EXECUTED` carries `accountId` and `transactTimeMs` (the time
+`RfqEngine.onCommand` logs with the command, passed to `RfqEventPublisher.beginCommand`). The
+description below is the earlier design.
+
 **Purpose:** Emits trade reports on RFQ execution to the market-data fill queue and the session layer's last-trade-price cache.
 
 **Thread safety:** Single-threaded — called exclusively from the RFQ consumer thread.
@@ -1847,7 +1858,7 @@ All RFQ metrics use the `rfq.` prefix. Hot-path counters use Agrona off-heap cou
 | `rfq.negotiation.started` | Counter | Total counter-quotes initiated |
 | `rfq.negotiation.timeout` | Counter | Total negotiation timeouts |
 | `rfq.selection.timeout` | Counter | Total selection timeouts |
-| `rfq.fill.dropped` | Counter | FillEvent offers dropped because the fill queue was full (best-effort market-data update; does not affect trade settlement) |
+| `rfq.fill.dropped` | Counter | FillEvent offers dropped because the fill queue was full (best-effort market-data update; does not affect trade settlement). *As built (T-0307): prints dropped are counted by `RfqTradeReporter` and `RfqTradePrintChannel` and logged; neither is a registered metric.* |
 
 ---
 
@@ -1956,7 +1967,7 @@ When an RFQ executes, the RFQ engine does not directly modify the order book. In
 
 1. `RfqProcessor` computes the execution price and quantity.
 2. `RfqEventPublisher` emits `TradeExecuted` events to both the requester and winning dealer sessions.
-3. `RfqTradeReporter` offers a pre-allocated `FillEvent` (source=RFQ) to the `fillEventQueue` (non-blocking, drop-on-full) so the market-data thread can update last-trade price and session statistics, and emits a `LastTradePriceUpdate` to the session layer.
+3. `RfqTradeReporter` offers the trade's print to its `RfqTradePrintSink` (non-blocking, drop-on-full), which the MD event pump drains (T-0307). Drop copy, the last price, daily volume, positions, audit, settlement and the event feed read the trade from the RFQ event journal.
 
 The session layer's `ExecutionReportBuilder` translates `TradeExecuted` into FIX `ExecutionReport` (35=8, ExecType=Trade) for both sides.
 

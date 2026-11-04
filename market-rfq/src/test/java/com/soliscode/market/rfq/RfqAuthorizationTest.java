@@ -44,8 +44,7 @@ class RfqAuthorizationTest {
                 Map.of(INSTRUMENT, new int[] {DEALER, OTHER_DEALER},
                         OTHER_INSTRUMENT, new int[] {DEALER, OTHER_DEALER}),
                 new int[] {DEALER, OTHER_DEALER});
-        RfqTradeReporter tradeReporter = new RfqTradeReporter(null,
-                new RfqTradeReporter.MutableFillEvent[] {new RfqTradeReporter.MutableFillEvent()}, null);
+        RfqTradeReporter tradeReporter = RfqTradeReporter.none();
         engine = new RfqEngine(pool, new RfqCommandConsumer(new MpscArrayQueue<>(16)),
                 publisher, new TimerWindowStrategy(60), new BestPriceStrategy(), new AnonymousStrategy(),
                 dealerRouter, tradeReporter, null, new RfqTimerCommandPublisher(new NoopTransport()),

@@ -19,7 +19,8 @@ import com.soliscode.market.api.NotionalBasis;
 /// ExecType=2 Fill) because positions and daily volumes accumulate
 /// incrementally.
 ///
-/// Thread safety: NOT thread-safe. Called exclusively from the poller thread.
+/// Thread safety: [#onEvent] from the outbound poller's thread, [#onRfqTrade] from the RFQ response
+/// poller's (T-0307); each touches only the stores, which take both.
 public final class PositionFillHandler {
 
     private final PositionStore positionStore;
@@ -78,5 +79,22 @@ public final class PositionFillHandler {
 
         positionStore.onFill(accountId, instrumentId, side, fillQty);
         dailyVolumeStore.onFill(accountId, instrumentId, fillQty, fillNotional);
+    }
+
+    /// T-0307 (Feature 011 RQ-7, ADR 049): one leg of an RFQ trade, which has no order context: the
+    /// leg's own account, instrument and side, counted as a fill is (the same notional basis). Called
+    /// on the RFQ response poller's thread; the stores take a second writer (copy-on-write maps).
+    ///
+    /// @param accountId the leg's account, 0 when none
+    /// @param instrumentId the instrument
+    /// @param side 0 buy, 1 sell
+    /// @param quantity the quantity
+    /// @param price the price (`PriceScale`)
+    public void onRfqTrade(final int accountId, final int instrumentId, final int side, final long quantity,
+                           final long price) {
+        EffectiveConfigLookup bases = notionalBases;
+        NotionalBasis basis = bases != null ? bases.notionalBasis(instrumentId) : NotionalBasis.DEFAULT;
+        positionStore.onFill(accountId, instrumentId, side, quantity);
+        dailyVolumeStore.onFill(accountId, instrumentId, quantity, basis.notional(quantity, price));
     }
 }

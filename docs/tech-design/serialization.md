@@ -771,7 +771,7 @@ Chronicle Queue is used at four persistence points (Topology B/C only; no-op in 
 | Log | Owner | Writer | Reader(s) | Frame Content |
 |-----|-------|--------|-----------|---------------|
 | Command log | Sequencer | `SequencerLogWriter` | Matching primary, Matching standby (via `SequencerLogTransport`) | 8-byte seqNo + 72-byte command payload |
-| Event log | Matching layer | `EventLogWriter` | Audit (`AuditEventConsumer`), Session (`EventLogCatchUpReader` on restart) | 52-byte `MatchingEvent` |
+| Event log | Matching layer | `EventLogWriter` | Audit (`AuditTradeRecorder`, T-0307), Session (`EventLogCatchUpReader` on restart) | 52-byte `MatchingEvent` |
 | BookChanged log | Matching layer | `BookChangedLogWriter` | Market data (`BookChangeConsumer` via `BookChangedLogTransport`) | Variable: 8 + levels * 16 bytes |
 | OrderContext log | Session layer | `OrderContextStore` | Session layer (full replay on restart) | Serialized `OrderContext` fields |
 
@@ -786,7 +786,7 @@ Chronicle Queue is used at four persistence points (Topology B/C only; no-op in 
 
 - **Location:** Co-located with the matching process.
 - **Content:** Every `MatchingEvent` produced by the matching layer is appended after processing.
-- **Consumers:** The audit layer tails this log from its `AuditEventLogWatermark` position. The session layer reads it on restart from its `SessionEventLogWatermark` position.
+- **Consumers:** The audit layer tails this log from the position its store keeps (T-0307). The session layer reads it on restart from its `SessionEventLogWatermark` position.
 - **Retention:** Independent configurable retention period.
 
 ### 6.4 BookChanged Log Details (Topology B Only)

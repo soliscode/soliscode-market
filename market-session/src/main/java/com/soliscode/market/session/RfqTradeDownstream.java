@@ -1,0 +1,92 @@
+package com.soliscode.market.session;
+
+import java.util.function.IntFunction;
+import java.util.function.LongSupplier;
+import java.util.function.ToIntFunction;
+
+import org.jspecify.annotations.Nullable;
+
+import com.soliscode.market.api.RfqEvent;
+import com.soliscode.market.api.features.ExecInstFlags;
+
+/// T-0307 (Feature 011 RQ-7, ADR 049): what the session layer does with an RFQ trade, once both its
+/// legs are read: drop copy (one TradeCaptureReport to both firms' drop-copy sessions, the requester
+/// as the aggressor), daily volume and positions (each leg on its own account), and the instrument's
+/// RFQ last price (Rule MD-3, the slot stop triggers never read).
+///
+/// Thread safety: called on the RFQ response poller's thread only.
+public final class RfqTradeDownstream implements RfqTradeListener {
+
+    private final PositionFillHandler positions;
+    private final LastTradePriceCache lastPrices;
+    private final @Nullable DropCopyDispatcher dropCopy;
+    private final ToIntFunction<@Nullable String> firmOfCompId;
+    private final IntFunction<@Nullable String> accountNames;
+    private final IntFunction<String> symbols;
+    private final LongSupplier clock;
+
+    /// Creates the downstream.
+    ///
+    /// @param positionsArg updates positions and daily volume
+    /// @param lastPricesArg the last trade prices
+    /// @param dropCopyArg the drop-copy dispatcher, or `null` when drop copy is off
+    /// @param firmOfCompIdArg a participant's firm from its CompID (0 for none, or `null`)
+    /// @param accountNamesArg an account's name from the venue's id, `null` when unknown
+    /// @param symbolsArg an instrument's symbol
+    /// @param clockArg the venue clock's milliseconds, for a leg journaled before T-0307 (no time)
+    public RfqTradeDownstream(final PositionFillHandler positionsArg, final LastTradePriceCache lastPricesArg,
+                              final @Nullable DropCopyDispatcher dropCopyArg,
+                              final ToIntFunction<@Nullable String> firmOfCompIdArg,
+                              final IntFunction<@Nullable String> accountNamesArg,
+                              final IntFunction<String> symbolsArg, final LongSupplier clockArg) {
+        this.positions = positionsArg;
+        this.lastPrices = lastPricesArg;
+        this.dropCopy = dropCopyArg;
+        this.firmOfCompId = firmOfCompIdArg;
+        this.accountNames = accountNamesArg;
+        this.symbols = symbolsArg;
+        this.clock = clockArg;
+    }
+
+    @Override
+    public void onTrade(final RfqTrade trade) {
+        RfqEvent requester = trade.requesterLeg();
+        RfqEvent dealer = trade.dealerLeg();
+        positions.onRfqTrade(requester.accountId(), requester.instrumentId(), requester.side(),
+                requester.quantity(), requester.price());
+        positions.onRfqTrade(dealer.accountId(), dealer.instrumentId(), dealer.side(), dealer.quantity(),
+                dealer.price());
+        lastPrices.updateRfq(requester.instrumentId(), requester.price());
+        DropCopyDispatcher dispatcher = dropCopy;
+        if (dispatcher != null) {
+            dispatcher.fanOut(record(trade));
+        }
+    }
+
+    /// The trade as drop copy reports it.
+    DropCopyTradeRecord record(final RfqTrade trade) {
+        RfqEvent requester = trade.requesterLeg();
+        RfqEvent dealer = trade.dealerLeg();
+        long time = requester.transactTimeMs() != 0L ? requester.transactTimeMs() : clock.getAsLong();
+        return new DropCopyTradeRecord(
+                /* transType = New */ 0,
+                requester.price(),
+                requester.quantity(),
+                time,
+                firmOfCompId.applyAsInt(trade.requesterCompId()),
+                firmOfCompId.applyAsInt(trade.dealerCompId()),
+                symbols.apply(requester.instrumentId()),
+                side(requester, trade.requesterOrderId(), trade.requesterClOrdId()),
+                side(dealer, trade.dealerOrderId(), trade.dealerClOrdId()),
+                DropCopyTradeRecord.RFQ,
+                requester.tradeId(),
+                requester.tradeId());
+    }
+
+    private DropCopyTradeRecord.DropCopySideSnapshot side(final RfqEvent leg, final String orderId,
+                                                         final @Nullable String clOrdId) {
+        String account = leg.accountId() != 0 ? accountNames.apply(leg.accountId()) : null;
+        return new DropCopyTradeRecord.DropCopySideSnapshot(leg.side(), 0L, clOrdId, leg.quantity(), 0L, account,
+                ExecInstFlags.NONE, '2', orderId);
+    }
+}

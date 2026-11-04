@@ -204,6 +204,9 @@ public class MdFixConfiguration {
     ///                       (default RESYNC_AFTER_DROP; T-0216)
     /// @param firms          the firms' sessions (their own conflation settings, T-0259)
     /// @param sessions       the infrastructure sessions (their own conflation settings, T-0259)
+    /// @param rfqMarkField   T-0307: the field that marks an RFQ trade print
+    ///                       (`market.market-data.rfq-trade-mark.field`, default MD_MKT)
+    /// @param rfqMarkValue   T-0307: its value (`market.market-data.rfq-trade-mark.value`, default RFQ)
     /// @return the bridge
     @Bean
     public MdFixAcceptorBridge mdFixAcceptorBridge(
@@ -236,7 +239,9 @@ public class MdFixConfiguration {
             @Value("${market.market-data.profile.slow-consumer:RESYNC_AFTER_DROP}")
             final MarketDataProfile.SlowConsumerPolicy slowConsumerPolicy,
             final ObjectProvider<FirmsProperties> firms,
-            final ObjectProvider<SessionsProperties> sessions) {
+            final ObjectProvider<SessionsProperties> sessions,
+            @Value("${market.market-data.rfq-trade-mark.field:MD_MKT}") final RfqTradeMarkField rfqMarkField,
+            @Value("${market.market-data.rfq-trade-mark.value:RFQ}") final String rfqMarkValue) {
         // T-0167/T-0169: assemble the per-venue MarketDataProfile from configuration
         // (built imperatively from @Value scalars, avoiding the nested-record
         // binding fragility). Defaults reproduce pre-T-0167 behaviour.
@@ -260,6 +265,14 @@ public class MdFixConfiguration {
         final MdFixAcceptorBridge bridge =
                 new MdFixAcceptorBridge(dispatcher, subscriber, depthCacheStore, depth);
         bridge.configureProfile(profile);
+        // T-0307 (ADR 049 §8): how an RFQ trade's print is marked; a value the bridge refuses (blank,
+        // or not printable ASCII) stops the start.
+        try {
+            bridge.setRfqTradeMark(rfqMarkField.tag(), rfqMarkValue);
+        } catch (IllegalArgumentException e) {
+            throw new IllegalStateException("market.market-data.rfq-trade-mark.value is not usable: "
+                    + e.getMessage(), e);
+        }
         // T-0259: a market-data session's own conflation interval, in place of the venue's.
         final MdSessionConflation conflation =
                 MdSessionConflation.from(firms.getIfAvailable(), sessions.getIfAvailable());

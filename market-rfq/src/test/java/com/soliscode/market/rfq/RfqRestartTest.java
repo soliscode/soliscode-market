@@ -49,8 +49,7 @@ class RfqRestartTest {
     private RfqEngine engine() {
         DealerRouter dealerRouter = new DealerRouter(Map.of(INSTRUMENT, new int[] {DEALER, OTHER_DEALER}),
                 new int[] {DEALER, OTHER_DEALER});
-        RfqTradeReporter tradeReporter = new RfqTradeReporter(null,
-                new RfqTradeReporter.MutableFillEvent[] {new RfqTradeReporter.MutableFillEvent()}, null);
+        RfqTradeReporter tradeReporter = RfqTradeReporter.none();
         RfqEventPublisher publisher = new RfqEventPublisher(journal, new RfqEngineTestSupport.AlwaysHeldLeaseManager());
         RfqEngine e = new RfqEngine(new RfqProcessorPool(4, 8, new QuoteTypeEnforcer(false, 1)),
                 new RfqCommandConsumer(new MpscArrayQueue<>(16)), publisher,
@@ -239,5 +238,107 @@ class RfqRestartTest {
         public long lastSeqNo() {
             return last;
         }
+
+        @Override
+        public void scan(final RfqCommandLog.Visitor visitor) {
+            for (Entry entry : entries) {
+                if (!visitor.visit(entry.seqNo(), entry.command())) {
+                    return;
+                }
+            }
+        }
+    }
+
+    /// T-0307 (ADR 049): each leg names its own account (the requester's from its QuoteRequest, the
+    /// dealer's from its Quote) and the venue time of the command that executed.
+    @Test
+    void aTradesLegs_carryEachSidesAccount_andTheExecutingCommandsTime() {
+        RfqEngine e = engine();
+        e.onCommand(dealerUp(DEALER, DEALER_PARTICIPANT));
+        TestRfqCommand req = request(2);
+        req.accountId = 5;
+        e.onCommand(req);
+        TestRfqCommand q = quote(2, 12);
+        q.accountId = 6;
+        e.onCommand(q);
+        now.addAndGet(7L);
+        TestRfqCommand hit = TestRfqCommand.hitLift(2, REQUESTER, 12);
+        hit.participantId = REQUESTER_PARTICIPANT;
+        e.onCommand(hit);
+
+        List<RfqEvent> fills = journal.all().stream().filter(ev -> ev.eventType() == RfqEvent.TRADE_EXECUTED).toList();
+        assertThat(fills).extracting(RfqEvent::targetSessionId).containsExactly(REQUESTER, DEALER);
+        assertThat(fills).extracting(RfqEvent::accountId).containsExactly(5, 6);
+        assertThat(fills).extracting(RfqEvent::transactTimeMs).containsOnly(START + 7L);
+    }
+
+    /// T-0307 (ADR 049): the end-of-day cut is logged like every command and journaled, its date in
+    /// the price; no RFQ changes.
+    @Test
+    void theEndOfDayCut_isLoggedAndJournaled_andEndsNoRfq() {
+        RfqEngine e = engine();
+        e.onCommand(dealerUp(DEALER, DEALER_PARTICIPANT));
+        e.onCommand(request(1));
+        int before = journal.all().size();
+        TestRfqCommand cut = new TestRfqCommand();
+        cut.commandType = 13;
+        cut.quantity = 20_261_104L;
+
+        e.onCommand(cut);
+
+        assertThat(commandLog.entries.get(commandLog.entries.size() - 1).command().commandType()).isEqualTo(13);
+        assertThat(after(before)).singleElement().satisfies(ev -> {
+            assertThat(ev.eventType()).isEqualTo(RfqEvent.EOD_CUT);
+            assertThat(ev.price()).isEqualTo(20_261_104L);
+        });
+    }
+
+    /// T-0307 (ADR 049): a journal that ends with a trade's requester leg alone (the process stopped
+    /// between the two appends) gets the dealer's leg at the restart, from the logged Quote: its
+    /// session, participant and account, the leg's trade id, price, size and time, the other side.
+    @Test
+    void aJournalEndingInALoneLeg_getsTheDealersLeg_atTheRestart() {
+        RfqEngine e = engine();
+        e.onCommand(dealerUp(DEALER, DEALER_PARTICIPANT));
+        TestRfqCommand req = request(2);
+        req.accountId = 5;
+        e.onCommand(req);
+        TestRfqCommand q = quote(2, 12);
+        q.accountId = 6;
+        e.onCommand(q);
+        TestRfqCommand hit = TestRfqCommand.hitLift(2, REQUESTER, 12);
+        hit.participantId = REQUESTER_PARTICIPANT;
+        e.onCommand(hit);
+        // The process stopped after the requester's leg.
+        int requesterLeg = 0;
+        for (int i = 0; i < journal.all().size(); i++) {
+            if (journal.all().get(i).eventType() == RfqEvent.TRADE_EXECUTED) {
+                requesterLeg = i;
+                break;
+            }
+        }
+        RfqEvent lone = journal.all().get(requesterLeg);
+        journal.all().subList(requesterLeg + 1, journal.all().size()).clear();
+
+        RfqEngine restarted = engine();
+        long tail = restarted.recover(journal.readerAfter(0));
+
+        assertThat(tail).as("before the lone leg: a fresh poller reads both").isEqualTo(requesterLeg);
+        assertThat(after(requesterLeg + 1)).singleElement().satisfies(leg -> {
+            assertThat(leg.eventType()).isEqualTo(RfqEvent.TRADE_EXECUTED);
+            assertThat(leg.targetSessionId()).isEqualTo(DEALER);
+            assertThat(leg.participantId()).isEqualTo(DEALER_PARTICIPANT);
+            assertThat(leg.accountId()).isEqualTo(6);
+            assertThat(leg.tradeId()).isEqualTo(lone.tradeId());
+            assertThat(leg.side()).isEqualTo(1 - lone.side());
+            assertThat(leg.price()).isEqualTo(lone.price());
+            assertThat(leg.quantity()).isEqualTo(lone.quantity());
+            assertThat(leg.transactTimeMs()).isEqualTo(lone.transactTimeMs());
+        });
+
+        // A second restart finds both legs, and adds nothing.
+        int size = journal.all().size();
+        engine().recover(journal.readerAfter(0));
+        assertThat(journal.all()).hasSize(size);
     }
 }

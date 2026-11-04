@@ -2,6 +2,7 @@ package com.soliscode.market.session;
 
 import java.time.Duration;
 import java.time.LocalDate;
+import java.util.Arrays;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.locks.LockSupport;
@@ -98,7 +99,10 @@ public final class ArtioOutboundEventPoller implements Runnable {
     /// T-0230: see [#setGtdExpiryMonitor].
     private volatile @Nullable GtdExpiryMonitor gtdExpiryMonitor;
     private volatile @Nullable IntConsumer instrumentClosedListener;
-    private volatile @Nullable Consumer<MatchingEvent> executionListener;
+    /// T-0246; T-0307: a list, since settlement's in-memory capture and audit's feed both listen.
+    /// Replaced, never changed, so the order path loops over it by index without allocating.
+    @SuppressWarnings("unchecked")
+    private volatile Consumer<MatchingEvent>[] executionListeners = new Consumer[0];
     /// T-0237: the sessions held offline, by participant; none until wired.
     private volatile Function<String, @Nullable Session> offlineSessions = compId -> null;
     private volatile @Nullable Consumer<LocalDate> dayEndListener;
@@ -461,10 +465,7 @@ public final class ArtioOutboundEventPoller implements Runnable {
         if (event.eventType() == EventType.EOD_CUT.wireValue()) {
             // T-0247: the end of a business day. No order, no report: the execution listener (the
             // settlement capture) is given it, to know where the day ends.
-            final Consumer<MatchingEvent> executions = executionListener;
-            if (executions != null && !routing.following()) {
-                executions.accept(event);
-            }
+            notifyExecution(event);
             // T-0237: the order-entry sessions' numbers start again for the next day.
             final Consumer<LocalDate> dayEnd = dayEndListener;
             if (dayEnd != null && !routing.following()) {
@@ -520,10 +521,7 @@ public final class ArtioOutboundEventPoller implements Runnable {
                 gtdExpiryMonitor.onEvent(event, null);
             }
             // T-0271: an execution of an order whose context is released (a late bust) still counts.
-            final Consumer<MatchingEvent> late = executionListener;
-            if (late != null) {
-                late.accept(event);
-            }
+            notifyExecution(event);
             fireDownstream(event);
             return;
         }
@@ -563,10 +561,7 @@ public final class ArtioOutboundEventPoller implements Runnable {
 
         // T-0246: before the report goes out, so that a fill a participant has been told of is
         // one the listener has been given.
-        final Consumer<MatchingEvent> executions = executionListener;
-        if (executions != null && !following) {
-            executions.accept(event);
-        }
+        notifyExecution(event);
 
         // T-0269: the event's changes to the order's context are made whether or not the participant
         // is logged on (a spare following its active makes the same ones, with no session).
@@ -643,8 +638,31 @@ public final class ArtioOutboundEventPoller implements Runnable {
     /// block.
     ///
     /// @param listener the listener, or `null` for none
-    public void setExecutionListener(final @Nullable Consumer<MatchingEvent> listener) {
-        this.executionListener = listener;
+    @SuppressWarnings("unchecked")
+    public synchronized void setExecutionListener(final @Nullable Consumer<MatchingEvent> listener) {
+        executionListeners = listener != null ? new Consumer[] {listener} : new Consumer[0];
+    }
+
+    /// T-0307: adds a listener given what [#setExecutionListener] describes, besides the others.
+    ///
+    /// @param listener the listener
+    public synchronized void addExecutionListener(final Consumer<MatchingEvent> listener) {
+        Consumer<MatchingEvent>[] current = executionListeners;
+        Consumer<MatchingEvent>[] next = Arrays.copyOf(current, current.length + 1);
+        next[current.length] = listener;
+        executionListeners = next;
+    }
+
+    /// The execution listeners, unless this poller follows another (a spare: T-0269), whose events
+    /// the active's listeners are given.
+    private void notifyExecution(final MatchingEvent event) {
+        if (routing.following()) {
+            return;
+        }
+        Consumer<MatchingEvent>[] listeners = executionListeners;
+        for (int i = 0; i < listeners.length; i++) {
+            listeners[i].accept(event);
+        }
     }
 
     /// T-0238: sets a listener told, on this poller's thread, each time an instrument is reported

@@ -13,7 +13,7 @@
 | Sequencer | `market-sequencer` | Drains inbound MPSC queue from session threads; assigns monotonic sequence number; appends SequencedCommand to Chronicle Queue log; not created in Topology A | 1 per matching shard |
 | Matching pool | `market-matching` | Each thread owns a set of instruments (`instrumentId % poolSize`); tails sequencer log; routes through InstrumentProcessor/OrderManager/MatchingEngine; no locking | Fixed size, configurable |
 | Market Data Consumer | `market-marketdata` | Tails BookChanged log (Topology B/C) or in-memory queue (Topology A); updates DepthCache; triggers SnapshotPublisher | 1 |
-| Audit Consumer | `market-audit` | Tails Chronicle Queue event log per shard (Topology B/C) or in-memory queue (Topology A); writes trade records; advances watermark | 1 |
+| Audit Consumer | `market-audit` | T-0307: `AuditTradeRecorder`. Tails matching's event log (or transport events queue) and the RFQ journal with durable positions (Topology B), or drains the pollers' `AuditFeed` (Topologies A, C); writes trade records with each source's position | 1 |
 | Snapshot Scheduler | `market-app` | Wakes at configured interval; serialises order book + stop list per instrument to disk; records command-log position | 1 (not in Topology A) |
 | Metrics Reporter | `market-app` | Reads off-heap counter slots; computes rates and latency windows; updates Micrometer registry | 1 (not created if metrics disabled) |
 | Async Log Appender | Log4j2 internal | LMAX Disruptor-backed; drains ring buffer; performs actual I/O | 1 |

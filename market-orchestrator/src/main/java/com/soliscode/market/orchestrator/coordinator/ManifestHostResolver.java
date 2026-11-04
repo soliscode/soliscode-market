@@ -342,6 +342,7 @@ public final class ManifestHostResolver implements DeployDriver.HostResolver {
             addClusterArgs(cmd, m, host, role);
             addSessionReplicationArgs(cmd, m, host, role);
         }
+        addAuditArgs(cmd, m, role);
         if (MATCHING_ROLES.contains(role) && !etcdEndpoints.isBlank()) {
             // T-0092: a primary and its standby both receive the commands; only the holder of the
             // matching lease, in the orchestrator's etcd, emits events.
@@ -364,6 +365,27 @@ public final class ManifestHostResolver implements DeployDriver.HostResolver {
         cmd.add("--market.admin.broadcast-channel.type=CHRONICLE");
         cmd.add("--market.admin.broadcast-channel.chronicle-path=" + adminChroniclePath());
         return cmd;
+    }
+
+    /// T-0307 (ADR 049 §4): exactly one process of the venue records the audit trade records. The
+    /// audit role does where it can tail matching's events durably: on one host (Chronicle queues
+    /// are host-local), not on the matching cluster, with matching's Chronicle channel. Otherwise the
+    /// session-active process does, fed by its pollers (durable audit in Topology C is #367). A cold
+    /// spare never does.
+    private void addAuditArgs(final List<String> cmd, final DeploymentManifest m, final RoleSpec role) {
+        boolean auditRoleRecords = !crossesHosts(m.topology()) && !isCluster(m)
+                && m.hosts().stream().anyMatch(h -> h.hasRole(RoleSpec.AUDIT));
+        if (role == RoleSpec.AUDIT) {
+            cmd.add("--market.audit.record=" + auditRoleRecords);
+            if (auditRoleRecords) {
+                cmd.add("--market.transport.matching-channel.type=CHRONICLE");
+                cmd.add("--market.transport.matching-channel.chronicle-path=" + matchingChroniclePath());
+            }
+        } else if (role == RoleSpec.SESSION_ACTIVE) {
+            cmd.add("--market.audit.record=" + !auditRoleRecords);
+        } else if (role == RoleSpec.SESSION_COLD_SPARE) {
+            cmd.add("--market.audit.record=false");
+        }
     }
 
     /// T-0266: a process of the market-data layer.

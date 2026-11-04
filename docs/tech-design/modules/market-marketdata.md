@@ -83,6 +83,20 @@ com.soliscode.market.marketdata/
 | `RelayChannel` | Abstraction for the internal channel between primary and relay processes. Implementations: Chronicle Queue (Topology B, co-located), Aeron MDC (Topology C, cross-host; same MediaDriver as the `BookChangedLogTransport` Aeron stream). Both carry the same frame format: `[frameType: int8] [instrumentId: int32] [seq: int64] [bodyLength: int32] [body: byte[]]`. Aeron gives one-publication fan-out to N relay subscribers without a per-client write loop on the primary; Aeron Archive provides the same persistence/replay story Chronicle Queue provides on the B side. Plain TCP is explicitly not supported — consistent transport with the matching→market-data stream keeps one operational moving part instead of two. |
 | `RelayPublisher` | Used by the primary process to write pre-encoded snapshot bodies to the `RelayChannel`. One write per book change regardless of relay count. |
 
+### RFQ trade prints, as built (T-0307, ADR 049 §5, §8)
+
+| Class / Interface | Responsibility |
+|-------------------|---------------|
+| `RfqTradePrintChannel` | Implements `market-api` `RfqTradePrintSink`. A pre-allocated single-producer / single-consumer ring of primitive slots (instrument, trade id, price, quantity, aggressor side, time) from the RFQ engine thread to the `md-event-pump` thread. Capacity a power of two (`market-app` sizes it from `market.market-data.rfq-fill-queue-capacity`, 1,024 when unset). A full ring drops and counts (`dropped()`), WARN at most once a second. |
+| `MdEventPump` | `setRfqTradePrints(channel)`: drains the channel each iteration after its event channel, calling `MatchingEventBroker.onRfqTrade`; a listener failure loses that print only. |
+| `MatchingEventBroker` | `onRfqTrade` fans out to the listeners, in registration order, through `MatchingEventListener.onRfqTrade` (default no-op); it never reaches `onTrade`. |
+| `MdFixAcceptorBridge` | `onRfqTrade`: keeps the trade as the instrument's last for snapshots, with its mark, and dispatches a trade print (`bookChangeFollows` false, so full-refresh subscribers get a snapshot). `setRfqTradeMark(tag, value)` (tags 275, 625, 277, or 0 for none; value printable ASCII without spaces, not empty) is called by `market-app` from `market.market-data.rfq-trade-mark.*`. |
+| `TradePrintEvent`, `SnapshotEvent` (`market-api`, `fixmd.spi.events`) | Gain `markTag()` / `markValue()` and `lastTradeMarkTag()` / `lastTradeMarkValue()` (defaults `0` / empty). The `fix44standard` and `fix50sp2standard` plugins (`AbstractStandardMdFormatPlugin`) write `<tag>=<value>` after 271. There is no separate `rfq` flag: a mark tag of 0 is an unmarked print. |
+| `MdSbeEventDispatcher`, `MdSbeTrade`, `SbeDefaultPlugin` | An RFQ trade becomes a `TradeReport` with `mechanism` RFQ (`md-sbe-v1.xml` schema version 3, field appended). |
+| `RelayMatchingEventPublisher`, `MatchingEventCodec` | The primary publishes an RFQ trade, while it holds the lease, as sub-type `0x06` (the `Trade` body). The relay decodes it into `onRfqTrade`; a relay of the previous release throws on the unknown sub-type and `RelayMatchingEventConsumer` logs it at WARN. |
+
+The depth cache is not updated by RFQ trades (nor, on this path, by order-book trades).
+
 ---
 
 ## 4. Interface Contracts

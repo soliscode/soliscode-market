@@ -7,11 +7,15 @@ import org.agrona.collections.Long2ObjectHashMap;
 /// Tracks cumulative filled quantity per (accountId, instrumentId) pair across all trading sessions.
 /// Not reset at end of day.
 ///
-/// Thread safety: all reads (pre-trade check) and writes (fill notification, admin reset) acquire
-/// `synchronized` on the per-record lock. Records are never removed.
+/// Thread safety: a record's reads (pre-trade check) and writes (fill notification, admin reset) acquire
+/// `synchronized` on the record. The map is copy-on-write (T-0307): no store-wide lock on a read.
 public final class PositionStore {
 
-    private final Long2ObjectHashMap<PositionRecord> records = new Long2ObjectHashMap<>();
+    /// T-0307: copy-on-write. Readers (the pre-trade checks on the order path) read the published map
+    /// without a lock; it is never changed once published. A writer that misses (a new account and
+    /// instrument) copies it under the store's lock and publishes the copy. The outbound and the RFQ
+    /// response pollers both write, so a plain map would not do.
+    private volatile Long2ObjectHashMap<PositionRecord> records = new Long2ObjectHashMap<>();
 
     /// Creates an empty position store.
     public PositionStore() {}
@@ -25,11 +29,20 @@ public final class PositionStore {
     public PositionRecord getOrCreate(final int accountId, final int instrumentId) {
         long key = compositeKey(accountId, instrumentId);
         PositionRecord record = records.get(key);
-        if (record == null) {
-            record = new PositionRecord();
-            records.put(key, record);
+        if (record != null) {
+            return record;
         }
-        return record;
+        synchronized (this) {
+            Long2ObjectHashMap<PositionRecord> current = records;
+            record = current.get(key);
+            if (record == null) {
+                record = new PositionRecord();
+                Long2ObjectHashMap<PositionRecord> copy = new Long2ObjectHashMap<>(current);
+                copy.put(key, record);
+                records = copy;
+            }
+            return record;
+        }
     }
 
     /// Called on fill notification (session thread). Updates the position for the given account
@@ -54,8 +67,8 @@ public final class PositionStore {
     }
 
     /// Clears all position records. Test-only — must be gated by config.
-    public void resetAll() {
-        records.clear();
+    public synchronized void resetAll() {
+        records = new Long2ObjectHashMap<>();
     }
 
     /// Checks whether the proposed order would breach position
@@ -79,12 +92,8 @@ public final class PositionStore {
     ///
     /// @param action callback receiving composite key and record
     public void forEach(final BiConsumer<Long, PositionRecord> action) {
-        for (Long2ObjectHashMap<PositionRecord>.EntryIterator it = records.entrySet().iterator();
-                it.hasNext(); ) {
-            Long2ObjectHashMap.EntryIterator entry = (Long2ObjectHashMap.EntryIterator) it;
-            it.next();
-            action.accept(entry.getLongKey(), records.get(entry.getLongKey()));
-        }
+        // T-0307: the published map is never changed; no shared iterator (Agrona caches one per map).
+        records.forEachLong(action::accept);
     }
 
     /// Returns the number of tracked position records.

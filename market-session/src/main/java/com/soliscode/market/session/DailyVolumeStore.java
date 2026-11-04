@@ -7,10 +7,15 @@ import org.agrona.collections.Long2ObjectHashMap;
 /// Tracks daily cumulative filled quantity and notional per (accountId, instrumentId) pair.
 /// Reset at market open via `.resetAll()`.
 ///
-/// Thread safety: all reads and writes acquire `synchronized` on the per-record lock.
+/// Thread safety: a record's reads and writes acquire `synchronized` on the record. The map is
+/// copy-on-write (T-0307): no store-wide lock on a read.
 public final class DailyVolumeStore {
 
-    private final Long2ObjectHashMap<DailyVolumeRecord> records = new Long2ObjectHashMap<>();
+    /// T-0307: copy-on-write. Readers (the pre-trade checks on the order path) read the published map
+    /// without a lock; it is never changed once published. A writer that misses (a new account and
+    /// instrument) copies it under the store's lock and publishes the copy. The outbound and the RFQ
+    /// response pollers both write, so a plain map would not do.
+    private volatile Long2ObjectHashMap<DailyVolumeRecord> records = new Long2ObjectHashMap<>();
 
     /// Creates an empty daily volume store.
     public DailyVolumeStore() {}
@@ -23,11 +28,20 @@ public final class DailyVolumeStore {
     public DailyVolumeRecord getOrCreate(final int accountId, final int instrumentId) {
         long key = PositionStore.compositeKey(accountId, instrumentId);
         DailyVolumeRecord record = records.get(key);
-        if (record == null) {
-            record = new DailyVolumeRecord();
-            records.put(key, record);
+        if (record != null) {
+            return record;
         }
-        return record;
+        synchronized (this) {
+            Long2ObjectHashMap<DailyVolumeRecord> current = records;
+            record = current.get(key);
+            if (record == null) {
+                record = new DailyVolumeRecord();
+                Long2ObjectHashMap<DailyVolumeRecord> copy = new Long2ObjectHashMap<>(current);
+                copy.put(key, record);
+                records = copy;
+            }
+            return record;
+        }
     }
 
     /// Called on fill notification (session thread).
@@ -42,10 +56,7 @@ public final class DailyVolumeStore {
 
     /// Resets all records to zero atomically per-record (market open signal).
     public void resetAll() {
-        for (Long2ObjectHashMap<DailyVolumeRecord>.ValueIterator it = records.values().iterator();
-                it.hasNext(); ) {
-            it.next().reset();
-        }
+        records.forEachLong((key, record) -> record.reset());
     }
 
     /// Resets a single record to zero (admin reset command).
@@ -79,12 +90,8 @@ public final class DailyVolumeStore {
     ///
     /// @param action callback receiving (compositeKey, record) for each entry
     public void forEach(final BiConsumer<Long, DailyVolumeRecord> action) {
-        for (Long2ObjectHashMap<DailyVolumeRecord>.EntryIterator it = records.entrySet().iterator();
-                it.hasNext(); ) {
-            Long2ObjectHashMap.EntryIterator entry = (Long2ObjectHashMap.EntryIterator) it;
-            it.next();
-            action.accept(entry.getLongKey(), records.get(entry.getLongKey()));
-        }
+        // T-0307: the published map is never changed; no shared iterator (Agrona caches one per map).
+        records.forEachLong(action::accept);
     }
 
     /// Returns the number of tracked (accountId, instrumentId) pairs.

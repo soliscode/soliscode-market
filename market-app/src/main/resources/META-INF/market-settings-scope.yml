@@ -101,10 +101,16 @@ scopes:
     applies: "Every topology and process role of the main venue process; read only when market.config.source=JDBC."
 
   # --- market.drop-copy, eod, features ------------------------------------------------------------------------
+  - prefix: market.audit
+    applies: "The process that records audit trade records (T-0307): the main venue process (audit and session-active roles) outside ROLE_DRIVEN; in ROLE_DRIVEN the audit role or the session-active process, as the orchestrator sets market.audit.record."
+  - prefix: market.audit.feed-capacity
+    applies: "Where audit is fed by the session process's pollers: Topology A, and the session-active process of Topology C (T-0307)."
   - prefix: market.drop-copy
     applies: "Every topology's session-active role; read only when market.drop-copy.enabled=true."
   - prefix: market.drop-copy.enabled
     applies: "Every topology's session-active role, and the readiness report of every main venue process."
+  - prefix: market.drop-copy.trd-sub-type
+    applies: "Every topology's session-active role; read only when market.drop-copy.enabled=true (T-0307)."
   - prefix: market.drop-copy.store-path
     applies: "Validated at start-up by every main venue process; no component reads it."
   - prefix: market.eod
@@ -184,7 +190,9 @@ scopes:
   - prefix: market.market-data.queue-capacity
     applies: "Bound in every venue process, but no component reads it."
   - prefix: market.market-data.rfq-fill-queue-capacity
-    applies: "Bound in every venue process, but no component reads it."
+    applies: "The rfq-active role of the main venue process, where market.rfq.enabled is true: the RFQ engine's channel of trade prints to the market-data event pump (T-0307)."
+  - prefix: market.market-data.rfq-trade-mark
+    applies: "Every topology's FIX market-data acceptor: the main venue process and the market-data relay process (T-0307)."
   - prefix: market.market-data.sink
     applies: "Validated at start-up by every main venue process; no component reads it."
 

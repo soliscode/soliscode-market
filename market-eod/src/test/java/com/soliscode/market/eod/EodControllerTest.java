@@ -74,6 +74,40 @@ class EodControllerTest {
         assertThat(Files.exists(dir.resolve("settlement_2025-01-15_0.csv"))).isFalse();
     }
 
+    /// T-0307 (ADR 049): the RFQ source's marker is awaited too, and its trades go in the same file.
+    @Test
+    void aSecondSourcesMarker_isAwaited_andItsTradesAreInTheFile() throws Exception {
+        events.events.add(new FillEvent(1L, 100L, 7, 1, 0, 10_000L, 10L, 20250115L));
+        events.events.add(new EodCutEvent(2L, 20250115L, 0L));
+        EodProcessorTest.ListEventSource rfq = new EodProcessorTest.ListEventSource();
+        rfq.events.add(new FillEvent(5L, 9L, 8, 1, 1, 10_000L, 33L, 20250115L));
+        rfq.events.add(new EodCutEvent(6L, 20250115L, 0L));
+        InMemoryEodWatermark rfqCuts = new InMemoryEodWatermark();
+        int source = processor.addSource(rfq, rfqCuts);
+        EodController controller = new EodController(locator(1L), processor);
+        controller.addSourceCuts(source, locator(1L));
+
+        controller.settle(DAY);
+
+        assertThat(asked).hasSize(2);
+        assertThat(rfqCuts.lastCommittedPosition(DAY)).isEqualTo(1L);
+        List<String> rows = Files.readAllLines(dir.resolve("settlement_2025-01-15_0.csv"));
+        assertThat(String.join("\n", rows)).contains(",10,").contains(",33,");
+    }
+
+    /// T-0307: a second source whose marker does not come fails the run, before any file.
+    @Test
+    void aSecondSourcesMissingMarker_failsTheRun() {
+        events.events.add(new EodCutEvent(2L, 20250115L, 0L));
+        int source = processor.addSource(new EodProcessorTest.ListEventSource(), new InMemoryEodWatermark());
+        EodController controller = new EodController(locator(0L), processor);
+        controller.addSourceCuts(source, locator(-1L));
+
+        assertThatThrownBy(() -> controller.settle(DAY)).isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("source 1");
+        assertThat(Files.exists(dir.resolve("settlement_2025-01-15_0.csv"))).isFalse();
+    }
+
     private EodCutLocator locator(final long position) {
         return (date, after) -> {
             asked.add(new long[] {date.getYear() * 10_000L + date.getMonthValue() * 100L + date.getDayOfMonth(),

@@ -16,7 +16,7 @@ Persistence is active only in Topology B (multi-process, single machine) and Top
 | BookChanged event log | Chronicle Queue (memory-mapped append-only) | OS page-cache (no fsync) | Derived data; ~512 bytes variable; Topology B only |
 | Venue snapshots (T-0210) | One binary file per snapshot, all instruments | Periodic (`snapshot-interval-seconds`, default 300 s); newest two kept | `VenueSnapshots` format (complete matching state + fill index) with CRC32 trailer |
 | Configuration (JDBC mode) | PostgreSQL (production) / H2 (test) | Transactional | Flyway-managed schema (§2, §3) |
-| Watermarks | Small metadata files | Updated after each event batch | `SessionEventLogWatermark` (session), `AuditEventLogWatermark` (audit). The matching layer has none since T-0210: its recovery point is the venue snapshot's sequence number |
+| Watermarks | Small metadata files | Updated after each event batch | `SessionEventLogWatermark` (session); audit keeps each source's position in its store (T-0307: `audit_watermarks`, or `position-<source>` files). The matching layer has none since T-0210: its recovery point is the venue snapshot's sequence number |
 | Reference prices | File (CSV) or JDBC table | On shutdown and periodic | Selected by `market.session.reference-price.store-type` |
 
 ### fsync Policy
@@ -98,8 +98,8 @@ the reference prices.
 | `market_sessions` | V6 (replacing V1's) | `MembershipJdbcDualWriter` (read at start, removed ones skipped) | `sender_comp_id`, `target_comp_id` |
 | `market_instrument_groups` | V7 | `InstrumentGroupJdbcDualWriter` | `group_id` |
 | `market_price_scale` | V8 | the migration (one row, `9`) | |
-| `market_trade_records` | V9 | `JdbcTradeRecordWriter` | unique (`shard_id`, `seq_no`) |
-| `audit_watermarks` | V9 | `JdbcAuditEventLogWatermark` | `shard_id` |
+| `market_trade_records` | V9, V15 (T-0307: `mechanism`, `exec_type`, `trade_id`, `ref_trade_id`, `account_id`, `transact_time_ms`, `trade_date`) | `JdbcAuditStore` | unique (`shard_id`, `seq_no`) = (source 0 or 15, position) |
+| `audit_watermarks` | V9 | `JdbcAuditStore` (one row per source, 0 matching, 15 RFQ) | `shard_id` |
 | `rfq_dealer_allowlist` | V9 | operators (read at start by `DealerListLoader`) | `instrument_id`, `dealer_comp_id` |
 
 #### market_sessions

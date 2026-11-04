@@ -2,6 +2,7 @@ package com.soliscode.market.app.config;
 
 import java.time.Duration;
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicLong;
 
 import org.jspecify.annotations.Nullable;
@@ -80,6 +81,8 @@ public class TestResetService implements VenueClockAware {
 
     private volatile @Nullable EndOfDayRun endOfDayRun;
     private volatile @Nullable Runnable settlementReset;
+    /// T-0307: further settlement sources' resets (the RFQ trades').
+    private final List<Runnable> moreSettlementResets = new CopyOnWriteArrayList<>();
     private volatile @Nullable Runnable openOrderReset;
 
     private final OrderContextStore orderContextStore;
@@ -257,6 +260,13 @@ public class TestResetService implements VenueClockAware {
     /// @param settlementResetArg forgets the settlement cuts and the fills held, or `null`
     public void setSettlementReset(final @Nullable Runnable settlementResetArg) {
         this.settlementReset = settlementResetArg;
+    }
+
+    /// T-0307: adds what [#resetAll] runs to start another settlement source afresh (the RFQ trades').
+    ///
+    /// @param reset forgets that source's cuts and the trades held
+    public void addSettlementReset(final Runnable reset) {
+        moreSettlementResets.add(reset);
     }
 
     /// T-0260: sets what [#resetAll] runs to forget the open orders counted for the risk limits.
@@ -456,6 +466,7 @@ public class TestResetService implements VenueClockAware {
         if (settlementToReset != null) {
             settlementToReset.run();
         }
+        moreSettlementResets.forEach(Runnable::run);
 
         } finally {
             // 15. Resume the poller unconditionally — T-0157: any exception in

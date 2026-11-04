@@ -68,6 +68,12 @@ public final class InMemoryRfqEventJournal implements RfqEventJournal {
         return writerWaits.get();
     }
 
+    /// T-0307: the position of the last event written.
+    @Override
+    public long lastPosition() {
+        return written.get();
+    }
+
     private void waitForReaders(final long position) {
         long waits = writerWaits.incrementAndGet();
         if (waits == 1 || waits % 1024 == 0) {

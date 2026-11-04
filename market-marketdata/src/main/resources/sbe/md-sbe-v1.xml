@@ -5,16 +5,18 @@
   See docs/system-design/features/037-sbe-market-data-feed/design.md §3
   for design rationale and the message-by-message documentation.
 
-  schemaId=200, version=2, byteOrder=littleEndian.
+  schemaId=200, version=3, byteOrder=littleEndian.
   Version 2 (ADR 046, T-0290): Price is a composite stating its exponent, -9. The file keeps its
   v1 name and generated package; the version is in the schema and every message header.
+  Version 3 (ADR 049, T-0307): TradeReport gains `mechanism` (TradeMechanism: ORDER_BOOK or RFQ),
+  appended at the end of its block, so a version-2 decoder skips it by blockLength.
   templateIds 1..5 ship in v1; 6+ reserved for future schema versions.
 -->
 <sbe:messageSchema xmlns:sbe="http://fixprotocol.io/2016/sbe"
                    package="com.soliscode.market.marketdata.sbe.v1.generated"
                    id="200"
-                   version="2"
-                   semanticVersion="2.0"
+                   version="3"
+                   semanticVersion="3.0"
                    description="Venue default SBE Market Data wire schema (F-037)"
                    byteOrder="littleEndian">
 
@@ -50,6 +52,12 @@
       <validValue name="AUCTION_OPENING">4</validValue>
       <validValue name="AUCTION_CLOSING">5</validValue>
       <validValue name="CLOSED">6</validValue>
+    </enum>
+
+    <!-- ADR 049 (T-0307), schema version 3: how a trade was made. -->
+    <enum name="TradeMechanism" encodingType="uint8">
+      <validValue name="ORDER_BOOK">0</validValue>
+      <validValue name="RFQ">1</validValue>
     </enum>
 
     <enum name="SystemEventCode" encodingType="uint16">
@@ -125,6 +133,7 @@
     <field name="quantity"      id="6" type="Quantity"/>
     <field name="aggressorSide" id="7" type="Side"/>
     <field name="executionTime" id="8" type="Timestamp"/>
+    <field name="mechanism"     id="9" type="TradeMechanism" sinceVersion="3"/>
   </sbe:message>
 
   <!-- templateId=4: SecurityStatus (35=f equivalent) -->

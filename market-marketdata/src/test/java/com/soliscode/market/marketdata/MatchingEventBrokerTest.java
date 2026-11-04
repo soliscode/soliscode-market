@@ -80,6 +80,41 @@ final class MatchingEventBrokerTest {
     }
 
     @Test
+    void rfqTrade_fansOutInRegistrationOrder_andNeverReachesOnTrade() {
+        // T-0307: an RFQ trade is its own callback, so order-book consumers never see it.
+        MatchingEventBroker broker = new MatchingEventBroker();
+        List<String> trace = new ArrayList<>();
+        Recorder rec = new Recorder();
+        broker.register(new RfqTraceListener("a", trace));
+        broker.register(rec);
+        broker.register(new RfqTraceListener("b", trace));
+
+        broker.onRfqTrade(4, 900L, 1_000_000L, 5L, true, 77L);
+
+        assertEquals(List.of("a:4:900:1000000:5:true:77", "b:4:900:1000000:5:true:77"), trace);
+        assertEquals(0, rec.tradeCount);
+    }
+
+    @Test
+    void rfqTrade_listenerFailure_doesNotStopFanOut_andTheAdapterForwardsIt() {
+        MatchingEventBroker broker = new MatchingEventBroker();
+        List<String> trace = new ArrayList<>();
+        broker.register(new MatchingEventListener() {
+            @Override
+            public void onRfqTrade(final int instrumentId, final long tradeId, final long price,
+                                   final long quantity, final boolean aggressorIsBuy,
+                                   final long executionTimeNanos) {
+                throw new IllegalStateException("boom");
+            }
+        });
+        broker.register(new RfqTraceListener("t", trace));
+
+        broker.asListener().onRfqTrade(1, 2L, 3L, 4L, false, 5L);
+
+        assertEquals(List.of("t:1:2:3:4:false:5"), trace);
+    }
+
+    @Test
     void zeroListenersDispatchIsSafe() {
         MatchingEventBroker broker = new MatchingEventBroker();
         broker.onBookDelta(0, stubBookDelta(0));
@@ -179,6 +214,22 @@ final class MatchingEventBrokerTest {
         @Override
         public void onBookChanged(final int instrumentId, final BookChanged book) {
             throw new RuntimeException("boom changed");
+        }
+    }
+
+    private static final class RfqTraceListener implements MatchingEventListener {
+        private final String name;
+        private final List<String> trace;
+        RfqTraceListener(final String nameArg, final List<String> traceArg) {
+            this.name = nameArg;
+            this.trace = traceArg;
+        }
+        @Override
+        public void onRfqTrade(final int instrumentId, final long tradeId, final long price,
+                               final long quantity, final boolean aggressorIsBuy,
+                               final long executionTimeNanos) {
+            trace.add(name + ":" + instrumentId + ":" + tradeId + ":" + price + ":" + quantity + ":"
+                    + aggressorIsBuy + ":" + executionTimeNanos);
         }
     }
 

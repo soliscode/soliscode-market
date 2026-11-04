@@ -60,10 +60,7 @@ class RfqProcessorPoolDispatchTest {
                 new DealerRouter(
                         Map.of(INSTRUMENT, new int[] { DEALER_SESSION }),
                         new int[] { DEALER_SESSION }),
-                new RfqTradeReporter(
-                        null,
-                        new RfqTradeReporter.MutableFillEvent[] { new RfqTradeReporter.MutableFillEvent() },
-                        null),
+                RfqTradeReporter.none(),
                 /* leaseHolder */ null,
                 new RfqTimerCommandPublisher(new NoopTransport()),
                 new QuoteTypeEnforcer(false, 1),

@@ -8,8 +8,10 @@ import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.api.BookChanged;
 import com.soliscode.market.api.BookDelta;
+import com.soliscode.market.api.FillEvent;
 import com.soliscode.market.api.fixmd.spi.events.IncrementalRefreshEvent;
 import com.soliscode.market.api.fixmd.spi.events.SnapshotEvent;
+import com.soliscode.market.api.fixmd.spi.events.TradePrintEvent;
 import com.soliscode.market.marketdata.fixmd.plugins.fix44standard.Fix44StandardPlugin;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -56,6 +58,64 @@ final class Fix50Sp2StandardPluginTest {
         p44.encodeIncrementalRefreshBody(inc, v44, 0);
         p50.encodeIncrementalRefreshBody(inc, v50, 0);
         assertThat(p50.lastMdReqIdSpliceOffset()).isEqualTo(p44.lastMdReqIdSpliceOffset());
+    }
+
+    @Test
+    void rfqTradePrintBody_carriesTheMark_likeFix44() {
+        // T-0307: the mark is in the shared body encoding.
+        for (final int tag : new int[] {275, 625, 277, 0}) {
+            final TradePrintEvent trade = rfqTrade(tag, tag == 0 ? "" : "RFQ");
+            final byte[] v44 = new byte[2048];
+            final byte[] v50 = new byte[2048];
+            final int n44 = new Fix44StandardPlugin().encodeTradePrintBody(trade, v44, 0);
+            final int n50 = new Fix50Sp2StandardPlugin().encodeTradePrintBody(trade, v50, 0);
+            final String body = new String(v50, 0, n50, StandardCharsets.US_ASCII).replace('\u0001', '|');
+            assertThat(Arrays.copyOf(v50, n50)).isEqualTo(Arrays.copyOf(v44, n44));
+            if (tag == 0) {
+                assertThat(body).endsWith("|271=10|");
+            } else {
+                assertThat(body).endsWith("|271=10|" + tag + "=RFQ|");
+            }
+        }
+    }
+
+    @Test
+    void snapshotBody_lastTradeEntry_carriesTheRfqMark() {
+        final SnapshotEvent base = snapshot();
+        final SnapshotEvent snap = new SnapshotEvent() {
+            @Override public int instrumentId() { return base.instrumentId(); }
+            @Override public CharSequence symbol() { return base.symbol(); }
+            @Override public long rptSeq() { return base.rptSeq(); }
+            @Override public BookChanged depth() { return base.depth(); }
+            @Override public long sendingTimeNanos() { return 0L; }
+            @Override public OptionalInt haltStatus() { return OptionalInt.empty(); }
+            @Override public Object pluginLocalState() { return null; }
+            @Override public long lastTradeId() { return 5L; }
+            @Override public long lastTradePrice() { return 100_000_000_000L; }
+            @Override public long lastTradeQuantity() { return 3L; }
+            @Override public int lastTradeMarkTag() { return 625; }
+            @Override public CharSequence lastTradeMarkValue() { return "RFQ"; }
+        };
+        final byte[] out = new byte[2048];
+        final int n = new Fix50Sp2StandardPlugin().encodeSnapshotFullRefreshBody(snap, out, 0);
+        assertThat(new String(out, 0, n, StandardCharsets.US_ASCII).replace('\u0001', '|'))
+                .endsWith("|269=2|270=100|271=3|625=RFQ|");
+    }
+
+    private static TradePrintEvent rfqTrade(final int tag, final String value) {
+        return new TradePrintEvent() {
+            @Override public int instrumentId() { return 7; }
+            @Override public CharSequence symbol() { return "INST-7"; }
+            @Override public long rptSeq() { return 900L; }
+            @Override public long tradeId() { return 900L; }
+            @Override public long price() { return 100_500_000_000L; }
+            @Override public long quantity() { return 10L; }
+            @Override public FillEvent fill() { return new FillEvent(0L, 0L, 0, 0, 0, 0L, 0L, 0L); }
+            @Override public long sendingTimeNanos() { return 0L; }
+            @Override public int markTag() { return tag; }
+            @Override public CharSequence markValue() { return value; }
+            @Override public Object pluginLocalState() { return null; }
+        };
     }
 
     @Test

@@ -59,7 +59,9 @@ public final class DropCopyConsumerThread implements Runnable {
                 // Disconnected (transient drop, awaiting reconnect): leave the
                 // record queued so it is replayed once the client rebinds
                 // (AC-DC-06). Never trySend on a stale/recycled session.
-                if (!dc.connected()) {
+                // T-0307: a held subscription has no session before its first logon.
+                final var dcSession = dc.session();
+                if (!dc.connected() || dcSession == null) {
                     continue;
                 }
                 // Peek, not poll: only remove the record once it has actually
@@ -86,7 +88,6 @@ public final class DropCopyConsumerThread implements Runnable {
                     // T-0135: serialise concurrent `trySend` against the same
                     // Session — the drop-copy thread races against the
                     // FixLibrary poll thread and the matching-event poller.
-                    final var dcSession = dc.session();
                     // T-0152: all sends serialize through SessionOutboundWriter.
                     pos = SessionOutboundWriter.send(dcSession, encoder);
                 } catch (RuntimeException e) {

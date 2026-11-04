@@ -123,6 +123,49 @@ class MdEventPumpTest {
     }
 
     @Test
+    void rfqTradePrints_areDrainedAfterTheEventChannel_toOnRfqTrade() {
+        // T-0307: the pump drains the RFQ print channel each iteration, after its event channel.
+        RfqTradePrintChannel rfq = new RfqTradePrintChannel(8);
+        pump.setRfqTradePrints(rfq);
+        rfq.offer(INSTRUMENT_ID, 900L, 100L, 5L, true, 77L);
+        channel.producer().onTrade(INSTRUMENT_ID, 1L, 99L, 3L, false, 66L);
+
+        int processed = pump.processEvents();
+
+        assertThat(processed).isEqualTo(2);
+        assertThat(listener.events).containsExactly(
+                "trade:7:1:99:3:false:66", "rfqTrade:7:900:100:5:true:77");
+        assertThat(rfq.size()).isZero();
+    }
+
+    @Test
+    void rfqTradePrint_listenerFailure_doesNotStopThePump() {
+        RfqTradePrintChannel rfq = new RfqTradePrintChannel(8);
+        pump.setRfqTradePrints(rfq);
+        broker.register(new MatchingEventListener() {
+            @Override
+            public void onRfqTrade(final int instrumentId, final long tradeId, final long price,
+                                   final long quantity, final boolean aggressorIsBuy,
+                                   final long executionTimeNanos) {
+                throw new IllegalStateException("boom");
+            }
+        });
+        rfq.offer(INSTRUMENT_ID, 1L, 100L, 5L, true, 0L);
+        rfq.offer(INSTRUMENT_ID, 2L, 100L, 5L, true, 0L);
+
+        pump.processEvents();
+
+        assertThat(listener.events).containsExactly(
+                "rfqTrade:7:1:100:5:true:0", "rfqTrade:7:2:100:5:true:0");
+    }
+
+    @Test
+    void withoutAnRfqChannel_thePumpRunsAsBefore() {
+        pump.setRfqTradePrints(null);
+        assertThat(pump.processEvents()).isZero();
+    }
+
+    @Test
     void primitiveOverflow_dropsWithCounter() {
         MdEventChannel tiny = new MdEventChannel(2);
         MatchingEventListener producer = tiny.producer();
@@ -195,6 +238,14 @@ class MdEventPumpTest {
                             final long quantity, final boolean aggressorIsBuy,
                             final long executionTimeNanos) {
             events.add("trade:" + instrumentId + ":" + tradeId + ":" + price + ":"
+                    + quantity + ":" + aggressorIsBuy + ":" + executionTimeNanos);
+        }
+
+        @Override
+        public void onRfqTrade(final int instrumentId, final long tradeId, final long price,
+                               final long quantity, final boolean aggressorIsBuy,
+                               final long executionTimeNanos) {
+            events.add("rfqTrade:" + instrumentId + ":" + tradeId + ":" + price + ":"
                     + quantity + ":" + aggressorIsBuy + ":" + executionTimeNanos);
         }
 

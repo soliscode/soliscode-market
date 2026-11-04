@@ -2,6 +2,7 @@ package com.soliscode.market.eventfeed.market;
 
 import java.nio.ByteBuffer;
 import java.util.ArrayDeque;
+import java.util.Arrays;
 import java.util.function.LongSupplier;
 
 import org.agrona.collections.Int2ObjectHashMap;
@@ -17,6 +18,7 @@ import com.soliscode.market.api.ExecType;
 import com.soliscode.market.api.MatchingCommand;
 import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.api.PriceScale;
+import com.soliscode.market.api.RfqEvent;
 import com.soliscode.market.api.Side;
 import com.soliscode.market.eventfeed.FeedRow;
 import com.soliscode.market.eventfeed.FeedSink;
@@ -60,6 +62,25 @@ import com.soliscode.market.eventfeed.source.OpenResult;
 /// after its order has left the join (filled), so its instrument and side come from the fill
 /// history; one of a fill older than the history is still recorded, with instrument and side 0.
 ///
+/// **RFQ trades (T-0307, ADR 049 §7).** [#rfqEvents] reads the RFQ event journal: each
+/// `TRADE_EXECUTED` leg is a `trades` record (`mechanism` `RFQ`, keyed by instrumentId, deduplicated
+/// on `rfqEventSeqNo`, its RFQ journal index, which is also its `srcSeq`), and each RFQ trade counts
+/// once in the statistics: its first leg read (the requester's; the two legs are journaled one after
+/// the other with the same trade id). The last trade counted is kept with the checkpointed state, so
+/// a feed resumed between the two legs does not count the second as a new trade. Order-book records
+/// carry `mechanism` `ORDER_BOOK`; every record is version 3. `srcSeq` is per source (ADR 037
+/// rule 4 as amended): a consumer orders and deduplicates within one mechanism.
+///
+/// **Per mechanism.** The feed resets and replays one source at a time, so each instrument's figures
+/// are kept per mechanism (count, volume, notional, last price and quantity with the trade's time)
+/// and checkpointed apart: a reset of the event log clears only the order-book part, one of the RFQ
+/// journal only the RFQ part. The row combines them: counts, volumes and notionals summed (VWAP from
+/// the sums), "last" the later of the two by trade time — an order-book fill's execution time
+/// (`executionTimestampNs`; when the event carries none, the feed clock when the fill was read), an
+/// RFQ trade's `transactTimeMs` (likewise the feed clock for an entry without one); on a tie the
+/// order book's. A row's `srcSeq` is that of the last record, of either source, that changed it. A
+/// state checkpointed before T-0307 (one part) is restored as the order-book part.
+///
 /// Memory: one slot per instrument, a join map bounded by the live orders, a pending buffer and a
 /// fill ring of fixed capacity — none grows with the event rate.
 ///
@@ -75,11 +96,18 @@ public final class TradeStatsProjection implements StatefulProjection {
     private static final Logger LOG = LoggerFactory.getLogger(TradeStatsProjection.class);
     /// T-0290 (ADR 046): 2, the prices as decimal strings.
     private static final int ROW_VERSION = 2;
-    /// T-0290 (ADR 046): 2, `px` as a decimal string.
-    private static final int TRADE_VERSION = 2;
+    /// T-0290 (ADR 046): 2, `px` as a decimal string. T-0307 (ADR 049 §7): 3, `mechanism` and the RFQ
+    /// records.
+    private static final int TRADE_VERSION = 3;
+    /// T-0307: the first int of a saved state; a state saved before starts with its order count (>= 0).
+    private static final int STATE_FORMAT_PER_MECHANISM = -2;
+    private static final String ORDER_BOOK = "ORDER_BOOK";
+    private static final String RFQ = "RFQ";
+    private static final long NANOS_PER_MILLI = 1_000_000L;
     private static final long MISSING = -1L;
     private static final int RECENT_FILLS = 16;
     private static final int MAX_PENDING = 100_000;
+    private static final long NEVER_EMITTED = Long.MIN_VALUE / 2;
 
     private final Codec<MatchingCommand, MatchingEvent> codec;
     private final long intervalMillis;
@@ -95,6 +123,8 @@ public final class TradeStatsProjection implements StatefulProjection {
     private final int[] ringInstrument;
     private final long[] ringPx;
     private final long[] ringQty;
+    /// The fill's trade time, epoch millis.
+    private final long[] ringTimeMs;
     private final boolean[] ringBusted;
     /// The buy and sell orders of each remembered fill, for the side of its bust / correction reports.
     private final long[] ringBuyOrder;
@@ -104,6 +134,11 @@ public final class TradeStatsProjection implements StatefulProjection {
 
     private final Int2ObjectHashMap<Stats> stats = new Int2ObjectHashMap<>();
     private final IntArrayList dirty = new IntArrayList();
+
+    /// The RFQ trade counted last (its trade, RFQ and quote ids), so its other leg is not counted.
+    private long lastRfqTradeId = MISSING;
+    private long lastRfqId = MISSING;
+    private long lastRfqQuoteId = MISSING;
 
     /// Creates the projection.
     ///
@@ -123,6 +158,7 @@ public final class TradeStatsProjection implements StatefulProjection {
         this.ringInstrument = new int[fillHistoryCapacity];
         this.ringPx = new long[fillHistoryCapacity];
         this.ringQty = new long[fillHistoryCapacity];
+        this.ringTimeMs = new long[fillHistoryCapacity];
         this.ringBusted = new boolean[fillHistoryCapacity];
         this.ringBuyOrder = new long[fillHistoryCapacity];
         this.ringSellOrder = new long[fillHistoryCapacity];
@@ -154,8 +190,10 @@ public final class TradeStatsProjection implements StatefulProjection {
             public void onRecord(final MatchingEvent event, final long srcSeq, final FeedSink sink) {
                 // T-0219: a refused cancel or cancel/replace reports nothing about the order.
                 if (event.eventType() == EventType.EXEC_REPORT.wireValue() && !event.isRequestRefusal()) {
+                    long executionNs = event.executionTimestampNs();
+                    long timeMs = executionNs > 0 ? executionNs / NANOS_PER_MILLI : clock.getAsLong();
                     onReport(new Report(event.orderId(), event.execType(), event.fillPrice(), event.fillQuantity(),
-                            event.leavesQuantity(), event.fillId(), srcSeq), sink);
+                            event.leavesQuantity(), event.fillId(), srcSeq, timeMs), sink);
                 }
             }
 
@@ -166,12 +204,37 @@ public final class TradeStatsProjection implements StatefulProjection {
 
             @Override
             public void onSourceReset(final OpenResult reason, final FeedSink sink) {
-                stats.clear();
-                dirty.clear();
                 pending.clear();
                 fillSlots.clear();
                 ringNext = 0;
-                sink.clear(ENTITY);
+                resetPart(true, sink);
+            }
+        };
+    }
+
+    /// T-0307: returns the RFQ half: each `TRADE_EXECUTED` leg of the RFQ event journal.
+    ///
+    /// @return a projection over RFQ events
+    public Projection<RfqEvent> rfqEvents() {
+        return new Projection<>() {
+            @Override
+            public void onRecord(final RfqEvent event, final long srcSeq, final FeedSink sink) {
+                if (event.eventType() == RfqEvent.TRADE_EXECUTED) {
+                    onRfqLeg(event, srcSeq, sink);
+                }
+            }
+
+            @Override
+            public void onTick(final long nowMillis, final FeedSink sink) {
+                flush(nowMillis, sink);
+            }
+
+            @Override
+            public void onSourceReset(final OpenResult reason, final FeedSink sink) {
+                lastRfqTradeId = MISSING;
+                lastRfqId = MISSING;
+                lastRfqQuoteId = MISSING;
+                resetPart(false, sink);
             }
         };
     }
@@ -181,37 +244,46 @@ public final class TradeStatsProjection implements StatefulProjection {
         return ENTITY;
     }
 
-    /// T-0197: everything — the order join, parked fills, the fill history and each instrument's
-    /// statistics — so a resumed feed counts exactly as an uninterrupted one.
+    /// T-0197: everything — the order join, parked fills, the fill history, each instrument's
+    /// statistics per mechanism and the RFQ trade counted last — so a resumed feed counts exactly as an
+    /// uninterrupted one.
     @Override
     public byte[] saveState() {
         StateCodec out = StateCodec.writer();
+        out.putInt(STATE_FORMAT_PER_MECHANISM);
         out.putInt(orders.size());
         orders.forEach((orderId, packed) -> out.putLong(orderId).putLong(packed));
         out.putInt(pending.size());
         for (Report event : pending) {
             out.putLong(event.orderId()).putInt(event.execType()).putLong(event.price()).putLong(event.qty())
-                    .putLong(event.leaves()).putLong(event.fillId()).putLong(event.srcSeq());
+                    .putLong(event.leaves()).putLong(event.fillId()).putLong(event.srcSeq())
+                    .putLong(event.timeMs());
         }
         out.putInt(ringFillId.length).putInt(ringNext);
         for (int i = 0; i < ringFillId.length; i++) {
             out.putLong(ringFillId[i]).putInt(ringInstrument[i]).putLong(ringPx[i]).putLong(ringQty[i])
-                    .putBoolean(ringBusted[i]).putLong(ringBuyOrder[i]).putLong(ringSellOrder[i]);
+                    .putBoolean(ringBusted[i]).putLong(ringBuyOrder[i]).putLong(ringSellOrder[i])
+                    .putLong(ringTimeMs[i]);
         }
         out.putInt(fillSlots.size());
         fillSlots.forEach((fillId, slot) -> out.putLong(fillId).putLong(slot));
         out.putInt(stats.size());
         stats.forEach((instrumentId, st) -> {
-            out.putInt(instrumentId).putLong(st.tradeCount).putLong(st.volume).putDouble(st.notional)
-                    .putLong(st.lastPx).putLong(st.lastQty).putLong(st.lastFillId).putInt(st.recentNext)
-                    .putLong(st.srcSeq).putBoolean(st.dirty).putLong(st.lastEmitMillis);
+            out.putInt(instrumentId);
+            st.orderBook.save(out);
+            st.rfq.save(out);
+            out.putLong(st.lastFillId).putInt(st.recentNext).putLong(st.srcSeq).putBoolean(st.dirty)
+                    .putLong(st.lastEmitMillis);
             for (long recent : st.recent) {
                 out.putLong(recent);
             }
         });
+        out.putLong(lastRfqTradeId).putLong(lastRfqId).putLong(lastRfqQuoteId);
         return out.toByteArray();
     }
 
+    /// Restores a state saved by [#saveState], or one saved before T-0307, whose single set of figures
+    /// per instrument becomes the order-book part (only order-book trades were counted then).
     @Override
     public void restoreState(final byte[] state) {
         StateCodec in = StateCodec.reader(state);
@@ -220,14 +292,19 @@ public final class TradeStatsProjection implements StatefulProjection {
         fillSlots.clear();
         stats.clear();
         dirty.clear();
-        int orderCount = in.getInt();
+        lastRfqTradeId = MISSING;
+        lastRfqId = MISSING;
+        lastRfqQuoteId = MISSING;
+        int first = in.getInt();
+        boolean perMechanism = first == STATE_FORMAT_PER_MECHANISM;
+        int orderCount = perMechanism ? in.getInt() : first;
         for (int i = 0; i < orderCount; i++) {
             orders.put(in.getLong(), in.getLong());
         }
         int pendingCount = in.getInt();
         for (int i = 0; i < pendingCount; i++) {
             pending.addLast(new Report(in.getLong(), in.getInt(), in.getLong(), in.getLong(), in.getLong(),
-                    in.getLong(), in.getLong()));
+                    in.getLong(), in.getLong(), perMechanism ? in.getLong() : 0L));
         }
         int savedCapacity = in.getInt();
         int savedNext = in.getInt();
@@ -244,6 +321,7 @@ public final class TradeStatsProjection implements StatefulProjection {
             ringBusted[i] = in.getBoolean();
             ringBuyOrder[i] = in.getLong();
             ringSellOrder[i] = in.getLong();
+            ringTimeMs[i] = perMechanism ? in.getLong() : 0L;
         }
         int slotCount = in.getInt();
         for (int i = 0; i < slotCount; i++) {
@@ -253,11 +331,12 @@ public final class TradeStatsProjection implements StatefulProjection {
         for (int i = 0; i < statCount; i++) {
             int instrumentId = in.getInt();
             Stats st = new Stats();
-            st.tradeCount = in.getLong();
-            st.volume = in.getLong();
-            st.notional = in.getDouble();
-            st.lastPx = in.getLong();
-            st.lastQty = in.getLong();
+            if (perMechanism) {
+                st.orderBook.restore(in);
+                st.rfq.restore(in);
+            } else {
+                st.orderBook.restoreBeforePerMechanism(in);
+            }
             st.lastFillId = in.getLong();
             st.recentNext = in.getInt();
             st.srcSeq = in.getLong();
@@ -270,6 +349,11 @@ public final class TradeStatsProjection implements StatefulProjection {
             if (st.dirty) {
                 dirty.addInt(instrumentId);
             }
+        }
+        if (perMechanism) {
+            lastRfqTradeId = in.getLong();
+            lastRfqId = in.getLong();
+            lastRfqQuoteId = in.getLong();
         }
     }
 
@@ -313,7 +397,7 @@ public final class TradeStatsProjection implements StatefulProjection {
             if (fillId != 0 && fillSlots.get(fillId) != MISSING) {
                 noteSide(slotOf(fillId), report.orderId(), side); // the trade's other side, already counted
             } else {
-                fill(instrumentId, side, report.price(), report.qty(), fillId, report.srcSeq());
+                fill(instrumentId, side, report.price(), report.qty(), fillId, report.srcSeq(), report.timeMs());
                 if (fillId != 0) {
                     noteSide(slotOf(fillId), report.orderId(), side);
                 }
@@ -341,6 +425,7 @@ public final class TradeStatsProjection implements StatefulProjection {
     private void appendTrade(final Report report, final int instrumentId, final int side, final FeedSink sink) {
         sink.append(TRADES, Integer.toString(instrumentId),
                 FeedRow.builder(TRADE_VERSION, report.srcSeq(), clock.getAsLong())
+                        .string("mechanism", ORDER_BOOK)
                         .int64("eventSeqNo", report.srcSeq())
                         .int64("instrumentId", instrumentId)
                         .int64("orderId", report.orderId())
@@ -351,6 +436,86 @@ public final class TradeStatsProjection implements StatefulProjection {
                         .int64("qty", report.qty())
                         .int64("leavesQty", report.leaves())
                         .build());
+    }
+
+    /// One leg of an RFQ trade: a `trades` record, and the trade counted on its first leg read.
+    private void onRfqLeg(final RfqEvent event, final long srcSeq, final FeedSink sink) {
+        int instrumentId = event.instrumentId();
+        sink.append(TRADES, Integer.toString(instrumentId),
+                FeedRow.builder(TRADE_VERSION, srcSeq, clock.getAsLong())
+                        .string("mechanism", RFQ)
+                        .int64("rfqEventSeqNo", srcSeq)
+                        .int64("instrumentId", instrumentId)
+                        .string("side", event.side() == Side.SELL.wireValue() ? "SELL" : "BUY")
+                        .string("execType", ExecType.FILL.name())
+                        .int64("tradeId", event.tradeId())
+                        .int64("rfqId", event.rfqId())
+                        .int64("quoteId", event.quoteId())
+                        .string("px", PriceScale.format(event.price()))
+                        .int64("qty", event.quantity())
+                        .int64("leavesQty", 0L)
+                        .build());
+        if (event.quantity() <= 0) {
+            return;
+        }
+        if (event.tradeId() == lastRfqTradeId && event.rfqId() == lastRfqId && event.quoteId() == lastRfqQuoteId) {
+            return; // the trade's other leg, already counted
+        }
+        lastRfqTradeId = event.tradeId();
+        lastRfqId = event.rfqId();
+        lastRfqQuoteId = event.quoteId();
+        long timeMs = event.transactTimeMs() > 0 ? event.transactTimeMs() : clock.getAsLong();
+        Stats s = statsOf(instrumentId);
+        s.rfq.add(event.price(), event.quantity(), timeMs);
+        touch(instrumentId, s, srcSeq);
+    }
+
+    /// Clears one mechanism's part of every instrument after its source's reset, keeping the other's.
+    /// A row left with neither part is deleted; one whose other part remains is emitted again. With no
+    /// other part anywhere the whole table is cleared, as before T-0307.
+    private void resetPart(final boolean orderBook, final FeedSink sink) {
+        boolean otherPresent = false;
+        for (Stats s : stats.values()) {
+            otherPresent |= (orderBook ? s.rfq : s.orderBook).present;
+        }
+        if (!otherPresent) {
+            stats.clear();
+            dirty.clear();
+            sink.clear(ENTITY);
+            return;
+        }
+        IntArrayList ids = new IntArrayList();
+        stats.forEach((instrumentId, s) -> ids.addInt(instrumentId));
+        for (int i = 0; i < ids.size(); i++) {
+            int instrumentId = ids.getInt(i);
+            Stats s = stats.get(instrumentId);
+            Part cleared = orderBook ? s.orderBook : s.rfq;
+            Part other = orderBook ? s.rfq : s.orderBook;
+            boolean had = cleared.present;
+            cleared.clear();
+            if (orderBook) {
+                s.lastFillId = 0L;
+                Arrays.fill(s.recent, 0L);
+                s.recentNext = 0;
+            }
+            if (!other.present) {
+                stats.remove(instrumentId);
+                sink.delete(ENTITY, Integer.toString(instrumentId));
+            } else if (had) {
+                s.lastEmitMillis = NEVER_EMITTED;
+                touch(instrumentId, s, s.srcSeq);
+            }
+        }
+        int kept = 0;
+        for (int i = 0; i < dirty.size(); i++) {
+            int instrumentId = dirty.getInt(i);
+            if (stats.containsKey(instrumentId)) {
+                dirty.setInt(kept++, instrumentId);
+            }
+        }
+        while (dirty.size() > kept) {
+            dirty.removeAt(dirty.size() - 1);
+        }
     }
 
     private static String execTypeName(final int wire) {
@@ -374,19 +539,15 @@ public final class TradeStatsProjection implements StatefulProjection {
     }
 
     private void fill(final int instrumentId, final int side, final long price, final long qty, final long fillId,
-            final long srcSeq) {
+            final long srcSeq, final long timeMs) {
         if (fillId == 0 && side != Side.BUY.wireValue()) {
             return; // auction fill: counted on its buy side
         }
         Stats s = statsOf(instrumentId);
-        s.tradeCount++;
-        s.volume += qty;
-        s.notional += (double) price * qty;
-        s.lastPx = price;
-        s.lastQty = qty;
+        s.orderBook.add(price, qty, timeMs);
         s.lastFillId = fillId;
         if (fillId != 0) {
-            remember(fillId, instrumentId, price, qty);
+            remember(fillId, instrumentId, price, qty, timeMs);
             s.recent[s.recentNext] = fillId;
             s.recentNext = (s.recentNext + 1) % RECENT_FILLS;
         }
@@ -407,9 +568,10 @@ public final class TradeStatsProjection implements StatefulProjection {
         ringBusted[slot] = true;
         int instrumentId = ringInstrument[slot];
         Stats s = statsOf(instrumentId);
-        s.tradeCount--;
-        s.volume -= ringQty[slot];
-        s.notional -= (double) ringPx[slot] * ringQty[slot];
+        Part book = s.orderBook;
+        book.tradeCount--;
+        book.volume -= ringQty[slot];
+        book.notional -= (double) ringPx[slot] * ringQty[slot];
         if (s.lastFillId == fillId) {
             restoreLast(s);
         }
@@ -428,12 +590,13 @@ public final class TradeStatsProjection implements StatefulProjection {
         }
         int instrumentId = ringInstrument[original];
         Stats s = statsOf(instrumentId);
-        s.volume += qty - ringQty[original];
-        s.notional += (double) price * qty - (double) ringPx[original] * ringQty[original];
+        Part book = s.orderBook;
+        book.volume += qty - ringQty[original];
+        book.notional += (double) price * qty - (double) ringPx[original] * ringQty[original];
         ringBusted[original] = true;
         long buyOrder = ringBuyOrder[original];
         long sellOrder = ringSellOrder[original];
-        remember(correctedFillId, instrumentId, price, qty);
+        remember(correctedFillId, instrumentId, price, qty, ringTimeMs[original]);
         int corrected = slotOf(correctedFillId);
         ringBuyOrder[corrected] = buyOrder;
         ringSellOrder[corrected] = sellOrder;
@@ -444,30 +607,34 @@ public final class TradeStatsProjection implements StatefulProjection {
         }
         if (s.lastFillId == originalFillId) {
             s.lastFillId = correctedFillId;
-            s.lastPx = price;
-            s.lastQty = qty;
+            book.lastPx = price;
+            book.lastQty = qty;
         }
         touch(instrumentId, s, srcSeq);
     }
 
     /// After a bust of the last trade: the most recent unbusted fill still in the history, or none.
     private void restoreLast(final Stats s) {
-        s.lastPx = 0L;
-        s.lastQty = 0L;
+        Part book = s.orderBook;
+        book.lastPx = 0L;
+        book.lastQty = 0L;
+        book.lastTimeMs = 0L;
         s.lastFillId = 0L;
         for (int back = 1; back <= RECENT_FILLS; back++) {
             long fillId = s.recent[Math.floorMod(s.recentNext - back, RECENT_FILLS)];
             int slot = fillId == 0 ? -1 : slotOf(fillId); // -1 once evicted from the history
             if (slot >= 0 && !ringBusted[slot]) {
-                s.lastPx = ringPx[slot];
-                s.lastQty = ringQty[slot];
+                book.lastPx = ringPx[slot];
+                book.lastQty = ringQty[slot];
+                book.lastTimeMs = ringTimeMs[slot];
                 s.lastFillId = fillId;
                 return;
             }
         }
     }
 
-    private void remember(final long fillId, final int instrumentId, final long price, final long qty) {
+    private void remember(final long fillId, final int instrumentId, final long price, final long qty,
+            final long timeMs) {
         int slot = ringNext;
         ringNext = (ringNext + 1) % ringFillId.length;
         if (fillSlots.get(ringFillId[slot]) == slot) {
@@ -477,6 +644,7 @@ public final class TradeStatsProjection implements StatefulProjection {
         ringInstrument[slot] = instrumentId;
         ringPx[slot] = price;
         ringQty[slot] = qty;
+        ringTimeMs[slot] = timeMs;
         ringBusted[slot] = false;
         ringBuyOrder[slot] = 0L;
         ringSellOrder[slot] = 0L;
@@ -538,15 +706,20 @@ public final class TradeStatsProjection implements StatefulProjection {
             int instrumentId = dirty.getInt(i);
             Stats s = stats.get(instrumentId);
             if (nowMillis - s.lastEmitMillis >= intervalMillis) {
+                Part book = s.orderBook;
+                Part rfq = s.rfq;
+                long volume = book.volume + rfq.volume;
+                double notional = book.notional + rfq.notional;
+                Part last = rfq.lastQty != 0 && (book.lastQty == 0 || rfq.lastTimeMs > book.lastTimeMs)
+                        ? rfq : book;
                 sink.upsert(ENTITY, Integer.toString(instrumentId),
                         FeedRow.builder(ROW_VERSION, s.srcSeq, clock.getAsLong())
                                 .int64("instrumentId", instrumentId)
-                                .int64("tradeCount", s.tradeCount)
-                                .int64("volume", s.volume)
-                                .string("vwap", PriceScale.format(
-                                        s.volume == 0 ? 0L : Math.round(s.notional / s.volume)))
-                                .string("lastPx", PriceScale.format(s.lastPx))
-                                .int64("lastQty", s.lastQty)
+                                .int64("tradeCount", book.tradeCount + rfq.tradeCount)
+                                .int64("volume", volume)
+                                .string("vwap", PriceScale.format(volume == 0 ? 0L : Math.round(notional / volume)))
+                                .string("lastPx", PriceScale.format(last.lastPx))
+                                .int64("lastQty", last.lastQty)
                                 .build());
                 s.lastEmitMillis = nowMillis;
                 s.dirty = false;
@@ -559,23 +732,79 @@ public final class TradeStatsProjection implements StatefulProjection {
         }
     }
 
-    /// One instrument's statistics.
+    /// One instrument's statistics: a part per mechanism, and the order book's recent fills.
     private static final class Stats {
-        private long tradeCount;
-        private long volume;
-        private double notional;
-        private long lastPx;
-        private long lastQty;
+        private final Part orderBook = new Part();
+        private final Part rfq = new Part();
         private long lastFillId;
         private final long[] recent = new long[RECENT_FILLS];
         private int recentNext;
         private long srcSeq;
         private boolean dirty;
-        private long lastEmitMillis = Long.MIN_VALUE / 2;
+        private long lastEmitMillis = NEVER_EMITTED;
+    }
+
+    /// One mechanism's figures for one instrument.
+    private static final class Part {
+        private long tradeCount;
+        private long volume;
+        private double notional;
+        private long lastPx;
+        private long lastQty;
+        /// The last trade's time, epoch millis.
+        private long lastTimeMs;
+        /// Whether the mechanism has counted a trade of the instrument since its source's last reset.
+        private boolean present;
+
+        private void add(final long price, final long qty, final long timeMs) {
+            tradeCount++;
+            volume += qty;
+            notional += (double) price * qty;
+            lastPx = price;
+            lastQty = qty;
+            lastTimeMs = timeMs;
+            present = true;
+        }
+
+        private void clear() {
+            tradeCount = 0L;
+            volume = 0L;
+            notional = 0.0;
+            lastPx = 0L;
+            lastQty = 0L;
+            lastTimeMs = 0L;
+            present = false;
+        }
+
+        private void save(final StateCodec out) {
+            out.putLong(tradeCount).putLong(volume).putDouble(notional).putLong(lastPx).putLong(lastQty)
+                    .putLong(lastTimeMs).putBoolean(present);
+        }
+
+        private void restore(final StateCodec in) {
+            tradeCount = in.getLong();
+            volume = in.getLong();
+            notional = in.getDouble();
+            lastPx = in.getLong();
+            lastQty = in.getLong();
+            lastTimeMs = in.getLong();
+            present = in.getBoolean();
+        }
+
+        /// The figures of a state saved before T-0307, without the last trade's time.
+        private void restoreBeforePerMechanism(final StateCodec in) {
+            tradeCount = in.getLong();
+            volume = in.getLong();
+            notional = in.getDouble();
+            lastPx = in.getLong();
+            lastQty = in.getLong();
+            lastTimeMs = 0L;
+            present = true;
+        }
     }
 
     /// One execution report; parked while its order's command has not been read.
     private record Report(long orderId, int execType, long price, long qty, long leaves, long fillId,
-            long srcSeq) {
+            long srcSeq, long timeMs) {
     }
 }

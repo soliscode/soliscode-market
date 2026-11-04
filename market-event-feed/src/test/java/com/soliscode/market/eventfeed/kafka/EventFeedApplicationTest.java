@@ -28,7 +28,8 @@ import io.micrometer.core.instrument.MeterRegistry;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// T-0197: the Spring Boot process boots from its `market.event-feed.*` settings, reports healthy,
-/// exports the lag gauges, and publishes `feed-status` while it waits for the venue's queues.
+/// exports the lag gauges, and publishes `feed-status` while it waits for the venue's queues. T-0307: the
+/// RFQ event journal, by default beside the event log, is among them and need not exist.
 class EventFeedApplicationTest {
 
     @TempDir
@@ -52,11 +53,14 @@ class EventFeedApplicationTest {
                 assertThat(health.health().getStatus()).isEqualTo(Status.UP);
                 assertThat(app.getBean(MeterRegistry.class).find("market.event.feed.source.lag")
                         .tag("source", "event-log").gauge()).isNotNull();
+                assertThat(app.getBean(MeterRegistry.class).find("market.event.feed.source.lag")
+                        .tag("source", "rfq-events").gauge()).as("T-0307: the RFQ journal is a source").isNotNull();
 
                 ConsumerRecord<String, String> status = firstRecord(broker,
                         new FeedTopics("market", "APPTEST").state(FeedSink.FEED_STATUS_ENTITY));
                 assertThat(status.key()).isEqualTo("feed");
-                assertThat(status.value()).contains("\"feed\":\"feed\"").contains("\"eventLogOpen\":false");
+                assertThat(status.value()).contains("\"feed\":\"feed\"").contains("\"eventLogOpen\":false")
+                        .as("T-0307: optional, and absent here").contains("\"rfqEventsOpen\":false");
             }
         }
     }

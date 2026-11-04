@@ -102,6 +102,20 @@ class MdSbeEventDispatcherTest {
         assertThat(got.quantity()).isEqualTo(25L);
         assertThat(got.aggressorIsBuy()).isTrue();
         assertThat(got.executionTimeNanos()).isEqualTo(1_234_567L);
+        assertThat(got.mechanism()).isEqualTo(MdSbeTrade.Mechanism.ORDER_BOOK);
+    }
+
+    @Test
+    void primitiveOnRfqTrade_buildsAnRfqRecord_andFansOut() {
+        // T-0307: an RFQ trade print is a TradeReport with mechanism RFQ.
+        RecordingPlugin a = new RecordingPlugin("a", 1);
+        MdSbePluginRegistry registry = new MdSbePluginRegistry(List.of(a), List.of());
+        MdSbeEventDispatcher dispatcher = new MdSbeEventDispatcher(registry);
+
+        dispatcher.onRfqTrade(42, 9L, 100_5000L, 25L, false, 1_234_567L);
+
+        assertThat(a.trades).containsExactly(new MdSbeTrade(42, 9L, 100_5000L, 25L, false, 1_234_567L,
+                MdSbeTrade.Mechanism.RFQ));
     }
 
     @Test

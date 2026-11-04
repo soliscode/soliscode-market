@@ -56,6 +56,18 @@ public final class ChronicleRfqCommandLog implements RfqCommandLog, AutoCloseabl
         }
     }
 
+    @Override
+    public void scan(final RfqCommandLog.Visitor visitor) {
+        try (ExcerptTailer tailer = queue.createTailer()) {
+            RfqCommandCodec.Logged command;
+            while ((command = next(tailer)) != null) {
+                if (!visitor.visit(command.seqNo(), command)) {
+                    return;
+                }
+            }
+        }
+    }
+
     /// Reads the log from its start; for tests and tools.
     ///
     /// @param visitor called with each command, in order

@@ -31,6 +31,8 @@ import uk.co.real_logic.artio.util.AsciiBuffer;
 final class ArtioFixDecoders {
 
     // FIX 4.4 tag numbers (subset consumed by the inbound translator).
+    /// T-0307: Account (1), on a QuoteRequest (inside NoRelatedSym) and a Quote.
+    static final int TAG_ACCOUNT          = 1;
     static final int TAG_ORDER_QTY        = 38;
     static final int TAG_SIDE             = 54;
     static final int TAG_SYMBOL           = 55;
@@ -197,10 +199,14 @@ final class ArtioFixDecoders {
         /// T-0311 (RQ-11): the Parties entries, in order, as sent. The parser has no dictionary, so
         /// the group arrives as its fields one after another; a PartyID (448) begins each entry.
         final PartiesReader parties = new PartiesReader();
+        /// T-0307 (ADR 049): Account (1) as sent; empty when absent.
+        final byte[] accountBuf = new byte[FIELD_BUFFER_SIZE];
+        int accountLen;
 
         void reset() {
             resetInexact();
             parties.reset();
+            accountLen = 0;
             quoteReqIdLen = 0;
             expireTimeLen = 0;
             quoteTypeSet = false;
@@ -223,6 +229,10 @@ final class ArtioFixDecoders {
 
         String securityIdSource() {
             return new String(securityIdSourceBuf, 0, securityIdSourceLen, StandardCharsets.US_ASCII);
+        }
+
+        String account() {
+            return new String(accountBuf, 0, accountLen, StandardCharsets.US_ASCII);
         }
 
         String expireTime() {
@@ -257,6 +267,10 @@ final class ArtioFixDecoders {
                     quoteTypeSet = true;
                 }
                 case TAG_PARTY_ID, TAG_PARTY_ID_SOURCE, TAG_PARTY_ROLE -> parties.onField(tag, buffer, offset, length);
+                case TAG_ACCOUNT -> {
+                    accountLen = Math.min(length, accountBuf.length);
+                    buffer.getBytes(accountBuf, offset, accountLen);
+                }
                 case TAG_EXPIRE_TIME -> {
                     expireTimeLen = Math.min(length, expireTimeBuf.length);
                     buffer.getBytes(expireTimeBuf, offset, expireTimeLen);
@@ -480,9 +494,13 @@ final class ArtioFixDecoders {
         /// T-0303: ValidUntilTime (62) as sent; empty when absent.
         final byte[] validUntilBuf = new byte[FIELD_BUFFER_SIZE];
         int validUntilLen;
+        /// T-0307 (ADR 049): Account (1) as sent; empty when absent.
+        final byte[] accountBuf = new byte[FIELD_BUFFER_SIZE];
+        int accountLen;
 
         void reset() {
             resetInexact();
+            accountLen = 0;
             quoteReqIdLen = 0;
             validUntilLen = 0;
             quoteIdSet = false;
@@ -513,6 +531,10 @@ final class ArtioFixDecoders {
             return new String(validUntilBuf, 0, validUntilLen, StandardCharsets.US_ASCII);
         }
 
+        String account() {
+            return new String(accountBuf, 0, accountLen, StandardCharsets.US_ASCII);
+        }
+
         @Override
         public MessageControl onField(final int tag, final AsciiBuffer buffer,
                                        final int offset, final int length) {
@@ -529,6 +551,10 @@ final class ArtioFixDecoders {
                 case TAG_VALID_UNTIL_TIME -> {
                     validUntilLen = Math.min(length, validUntilBuf.length);
                     buffer.getBytes(validUntilBuf, offset, validUntilLen);
+                }
+                case TAG_ACCOUNT -> {
+                    accountLen = Math.min(length, accountBuf.length);
+                    buffer.getBytes(accountBuf, offset, accountLen);
                 }
                 case TAG_BID_PX -> {
                     bidPx = price("BidPx", buffer, offset, length);

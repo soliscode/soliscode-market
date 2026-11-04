@@ -5,6 +5,7 @@ import java.util.Set;
 import java.util.function.Consumer;
 
 import org.jspecify.annotations.Nullable;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.annotation.Bean;
@@ -21,6 +22,7 @@ import com.soliscode.market.marketdata.MarketDataStandbyLagMonitor;
 import com.soliscode.market.marketdata.MatchingEventBroker;
 import com.soliscode.market.marketdata.MdEventChannel;
 import com.soliscode.market.marketdata.MdEventPump;
+import com.soliscode.market.marketdata.RfqTradePrintChannel;
 import com.soliscode.market.marketdata.fixmd.MdFixAcceptorBridge;
 import com.soliscode.market.marketdata.spi.MdSbeEventDispatcher;
 import com.soliscode.market.matching.BookChangedBuffer;
@@ -135,6 +137,7 @@ public class MarketDataConfiguration {
     /// @param matchingEventBroker    the broker each event is fanned to
     /// @param bookChangedBufferPool  pool to which book-changed buffers are released
     /// @param bookDeltaBufferPool    pool to which book-delta buffers are released
+    /// @param rfqTradePrints T-0307: the RFQ engine's print channel, where RFQ runs in this process
     /// @return the configured MD event pump
     @Bean(destroyMethod = "stop")
     @Profile("matching-primary")
@@ -142,13 +145,17 @@ public class MarketDataConfiguration {
             final MdEventChannel mdEventChannel,
             final MatchingEventBroker matchingEventBroker,
             final BookChangedBufferPool bookChangedBufferPool,
-            final BookDeltaBufferPool bookDeltaBufferPool) {
+            final BookDeltaBufferPool bookDeltaBufferPool,
+            final ObjectProvider<RfqTradePrintChannel> rfqTradePrints) {
         Consumer<Object> bookChangedReleaser = obj ->
                 bookChangedBufferPool.release((BookChangedBuffer) obj);
         Consumer<Object> bookDeltaReleaser = obj ->
                 bookDeltaBufferPool.release((MutableBookDelta) obj);
-        return new MdEventPump(mdEventChannel, matchingEventBroker,
+        MdEventPump pump = new MdEventPump(mdEventChannel, matchingEventBroker,
                 bookChangedReleaser, bookDeltaReleaser);
+        // T-0307 (Feature 011 Rule MD-1): the RFQ engine's trade prints, where it runs in this process.
+        pump.setRfqTradePrints(rfqTradePrints.getIfAvailable());
+        return pump;
     }
 
     /// Starts the MdEventPump on a dedicated daemon thread.

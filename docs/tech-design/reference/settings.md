@@ -73,6 +73,13 @@ Every setting the venue reads, with its type, default, and where it applies. The
 | `market.artio.session.order-entry-port` | integer | `9876` |  | Every topology's session-active role. | TCP port for the OE acceptor |
 | `market.artio.termination-shutdown-timeout-seconds` | long | `20` |  | Every topology and process role, including the market-data relay process (the guard of every Aeron client the process starts). | After an Aeron client terminates with a fatal error the venue starts an orderly shutdown; if that has not finished within this many seconds the JVM is halted (exit code 70). Must be positive. |
 
+## `market.audit`
+
+| Setting | Type | Default | Runtime | Applies to | Description |
+|---|---|---|---|---|---|
+| `market.audit.feed-capacity` | integer | `65536` |  | Where audit is fed by the session process's pollers: Topology A, and the session-active process of Topology C (T-0307). | T-0307 (ADR 049): the records the pollers' feed to audit holds, where audit is fed by the session process's pollers (Topology A; Topology C until #367). A power of two of at least 1,024; a full feed drops and counts (audit never makes the order path wait). |
+| `market.audit.record` | boolean | `true` |  | The process that records audit trade records (T-0307): the main venue process (audit and session-active roles) outside ROLE_DRIVEN; in ROLE_DRIVEN the audit role or the session-active process, as the orchestrator sets market.audit.record. | T-0307 (ADR 049): whether this process records the audit trade records of every trade (order book and RFQ). One process of a venue records: the orchestrator sets it on every process (the audit role when it is on matching's host and the matching channel is CHRONICLE, else the session-active process). Default true. |
+
 ## `market.clock`
 
 | Setting | Type | Default | Runtime | Applies to | Description |
@@ -124,6 +131,8 @@ Every setting the venue reads, with its type, default, and where it applies. The
 | `market.drop-copy.port` | integer | `0` |  | Every topology's session-active role; read only when market.drop-copy.enabled=true. | drop copy FIX port; 0 means use market.artio.session.drop-copy-port. |
 | `market.drop-copy.queue-size` | integer | `4096` |  | Every topology's session-active role; read only when market.drop-copy.enabled=true. | per-session queue size |
 | `market.drop-copy.store-path` | string | — |  | Validated at start-up by every main venue process; no component reads it. | QFJ FileStore directory path |
+| `market.drop-copy.trd-sub-type.order-book` | integer | `1` |  | Every topology's session-active role; read only when market.drop-copy.enabled=true (T-0307). | T-0307 (ADR 049): the TrdSubType (829) of an order-book trade's TradeCaptureReport, a venue-defined value; -1 leaves 829 off. Every report carries TrdType (828) 0. |
+| `market.drop-copy.trd-sub-type.rfq` | integer | `2` |  | Every topology's session-active role; read only when market.drop-copy.enabled=true (T-0307). | T-0307 (ADR 049): the TrdSubType (829) of an RFQ trade's TradeCaptureReport; -1 leaves 829 off. |
 
 ## `market.eod`
 
@@ -280,7 +289,9 @@ The keys each item of `market.instruments` may set (`market.instruments[*].<key>
 | `market.market-data.relay-channel.chronicle.roll-cycle` | string | — |  | Only Topology B split processes: MULTI_PROCESS_LOCAL_PRIMARY and the MULTI_PROCESS_LOCAL_RELAY relay process (including its topology-b-ha-relay and topology-b-marketdata-standby profiles); market.market-data.relay-channel.mode must be CHRONICLE. | roll cycle name (e.g. DAILY, HOURLY, MINUTELY); must match one of net.openhft.chronicle.queue.rollcycles.LegacyRollCycles. Required when market.market-data.relay-channel.mode=CHRONICLE; start-up fails without it. |
 | `market.market-data.relay-channel.chronicle.source-id` | integer | — |  | Only Topology B split processes: MULTI_PROCESS_LOCAL_PRIMARY and the MULTI_PROCESS_LOCAL_RELAY relay process (including its topology-b-ha-relay and topology-b-marketdata-standby profiles); market.market-data.relay-channel.mode must be CHRONICLE. | source identifier baked into the queue for multi-writer detection; typical values are small positive ints |
 | `market.market-data.relay-channel.mode` | enum: NONE, CHRONICLE, AERON | — |  | Only the split Topology B and C processes: MULTI_PROCESS_LOCAL_PRIMARY, MULTI_MACHINE_PRIMARY and the market-data relay processes MULTI_PROCESS_LOCAL_RELAY and MULTI_MACHINE_RELAY. | channel implementation selector. Unset: no relay channel, as NONE; the split Topology B processes need CHRONICLE and the split Topology C processes need AERON, or start-up fails. |
-| `market.market-data.rfq-fill-queue-capacity` | integer | `0` |  | Bound in every venue process, but no component reads it. | RFQ fill queue capacity |
+| `market.market-data.rfq-fill-queue-capacity` | integer | `0` |  | The rfq-active role of the main venue process, where market.rfq.enabled is true: the RFQ engine's channel of trade prints to the market-data event pump (T-0307). | RFQ fill queue capacity |
+| `market.market-data.rfq-trade-mark.field` | string | `MD_MKT` |  | Every topology's FIX market-data acceptor: the main venue process and the market-data relay process (T-0307). | T-0307 (Feature 011 Rule MD-1, ADR 049): the field of an RFQ trade print (35=X, 269=2, and a snapshot's trade entry) that marks it: MD_MKT (MDMkt 275, default), TRADING_SESSION_SUB_ID (625), TRADE_CONDITION (277, a value outside FIX 4.4's enumeration) or NONE. Order-book prints are not marked. |
+| `market.market-data.rfq-trade-mark.value` | string | `RFQ` |  | Every topology's FIX market-data acceptor: the main venue process and the market-data relay process (T-0307). | T-0307: the value of the RFQ trade print's mark, printable ASCII, not blank. |
 | `market.market-data.sink.batch-size` | integer | — |  | Validated at start-up by every main venue process; no component reads it. | flush batch size |
 | `market.market-data.sink.enabled` | boolean | — |  | Validated at start-up by every main venue process; no component reads it. | whether sink is enabled |
 | `market.market-data.sink.flush-interval-ms` | integer | — |  | Validated at start-up by every main venue process; no component reads it. | flush interval in milliseconds |

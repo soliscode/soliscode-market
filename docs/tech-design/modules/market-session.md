@@ -67,7 +67,7 @@ engine as libraries.)
 |--------|-------|------|
 | FixLibrary poller (one per library) | `LibraryPoller` beans | ALL inbound FIX: `ArtioMarketAcceptor.onMessage` -> `ArtioFixTranslator` -> pre-trade -> dispatch; inline rejects; logon/logout callbacks. The ONLY thread that mutates `OrderContextStore`'s maps. |
 | Outbound event poller | `ArtioOutboundEventPoller` | Drains matching events -> `ArtioExecutionReportBuilder` -> ER send; ADR-020 routing fallback; mass-cancel confirmations; downstream listeners (trade pairing, exposure release, position fills). |
-| RFQ response poller | `ArtioRfqResponsePoller` | Drains RFQ events -> Quote/QuoteStatusReport/ER sends. |
+| RFQ response poller | `ArtioRfqResponsePoller` | Drains RFQ events -> Quote/QuoteStatusReport/ER sends. T-0307: pairs each RFQ trade's two legs and tells its `RfqTradeListener`s (drop copy, volume, positions, last price, audit feed, settlement capture). |
 | Drop-copy consumer (T-DC) | `DropCopyConsumerThread` | Round-robin drains per-subscription MPSC queues -> TradeCaptureReport sends. |
 | GTD expiry monitor | `GtdExpiryMonitor` | Low-priority synthetic cancel dispatch (re-queues on backpressure). |
 
@@ -149,19 +149,19 @@ refunded on venue-busy (token consumption IS the backpressure).
 | `ArtioRfqResponsePoller` | Artio replacement for the former QFJ `RfqResponsePoller`. T-0129 Slice 3 — drains the |
 | `ArtioSecurityStatusBroadcaster` | Artio sibling of SecurityStatusBroadcaster — fans |
 | `ArtioSecurityStatusRequestHandler` | Artio sibling of SecurityStatusRequestHandler — handles inbound |
-| `ArtioTradeCaptureReportBuilder` | Artio sibling of TradeCaptureReportBuilder — builds |
+| `ArtioTradeCaptureReportBuilder` | T-0307: writes TrdType 828=0, TrdSubType 829 by mechanism (`setTrdSubTypes`, -1 omits), TrdMatchID 880 (not 0) and SecondaryExecID 527 (RFQ). Artio sibling of TradeCaptureReportBuilder — builds |
 | `AuthFailureThrottler` | Tracks consecutive authentication failures per SenderCompID and enforces lockout after |
 | `BestPriceCache` | Per-instrument best bid/ask cache. Updated from PriceReference events (eventType=3). |
 | `CancelOnDisconnectHandler` | Encapsulates cancel-on-disconnect (CoD) logic invoked by |
 | `CertificateCompIdValidator` | Validates that the client certificate CN matches the FIX SenderCompID when mTLS is enabled |
 | `CinbBestPriceMonitor` | T-0046 — Runtime enforcement of FIX `ExecInst='d' (CINB / Cancel If Not Best)`. On each best-price change it reads only the instrument's CINB orders, from `OrderContextStore`'s CINB index (T-0346), never the whole store. |
 | `DailyVolumeRecord` | Tracks daily cumulative filled quantity and notional for a single |
-| `DailyVolumeStore` | Tracks daily cumulative filled quantity and notional per (accountId, instrumentId) pair. |
+| `DailyVolumeStore` | Tracks daily cumulative filled quantity and notional per (accountId, instrumentId) pair. T-0307: written by the outbound poller (fills) and the RFQ response poller (RFQ legs); records in a copy-on-write map, a lock on a miss only. |
 | `DealerListLoader` | Loads per-instrument dealer allowlists for the RFQ engine. |
 | `DropCopyConsumerThread` | Single daemon thread (T-DC) that drains all drop copy session MPSC queues in round-robin and |
-| `DropCopyDispatcher` | Routes paired trade records to all active drop copy sessions for each relevant firm. |
+| `DropCopyDispatcher` | Routes paired trade records to all active drop copy sessions for each relevant firm. T-0307 (Rule DC-7): `hold` gives every configured drop-copy session a subscription from start-up; `remove` on a clean logout only unbinds a configured session, keeping its queue; `reset` holds them again. |
 | `DropCopySessionState` | Mutable holder for one drop-copy subscription. |
-| `DropCopyTradeRecord` | Immutable snapshot of a paired trade, queued for delivery to drop |
+| `DropCopyTradeRecord` | T-0307: also `mechanism` (`ORDER_BOOK`, `RFQ`), `matchId` (TrdMatchID 880) and `secondaryExecId` (527, RFQ); a side's `orderIdText` (an RFQ side's `R<n>-1` / `R<n>-2`). Immutable snapshot of a paired trade, queued for delivery to drop |
 | `DuplicateEventFilter` | Per-session duplicate event detection using `eventSeqNo` from `MatchingEvent`. |
 | `EventLogCatchUpReader` | On startup (Topology B/C): reads the matching-layer event log from the last watermark position |
 | `ExecIdGenerator` | Generates monotonically increasing ExecID (FIX tag 17) values as decimal strings. |
@@ -178,7 +178,7 @@ refunded on venue-busy (token consumption IS the backpressure).
 | `GtdExpiryMonitor` | Dedicated low-priority thread that monitors GTD order expiry times and synthesizes |
 | `JdbcReferencePriceStore` | JDBC-backed implementation of `ReferencePriceStore`. |
 | `KillSwitchRegistry` | Thread-safe sets of blocked sessions, firms, and accounts. |
-| `LastTradePriceCache` | Per-instrument last trade price cache with venue segmentation (CLOB vs RFQ). Feature 018. |
+| `LastTradePriceCache` | Per-instrument last trade price cache with venue segmentation (CLOB vs RFQ). Feature 018. T-0307: `updateRfq` called by `RfqTradeDownstream` once per RFQ trade; entries in a copy-on-write map, each price written by one poller. |
 | `LimitResolver` | Evaluates the precedence chain and returns the effective limit for a given |
 | `LimitType` | Risk limit type discriminator for the five-level precedence chain in `LimitResolver`. |
 | `MarketStateManager` | Shared open/closed flag for the market. |
@@ -198,9 +198,9 @@ refunded on venue-busy (token consumption IS the backpressure).
 | `PasswordAuthenticator` | Verifies FIX Password (tag 554) against bcrypt hashes from the `market_sessions` JDBC table. |
 | `PendingCancelAllRegistry` | Tracks sessionIds with in-flight `CancelAll` commands. |
 | `PendingMassCancelRegistry` | Registry of in-flight mass-cancel requests (one entry per request) |
-| `PositionFillHandler` | Updates `PositionStore` and `DailyVolumeStore` on every fill |
+| `PositionFillHandler` | Updates `PositionStore` and `DailyVolumeStore` on every fill; T-0307 `onRfqTrade` for each RFQ leg, on the leg's account |
 | `PositionRecord` | Tracks cumulative filled quantity for a single |
-| `PositionStore` | Tracks cumulative filled quantity per (accountId, instrumentId) pair across all trading sessions. |
+| `PositionStore` | Tracks cumulative filled quantity per (accountId, instrumentId) pair across all trading sessions. T-0307: two writer threads; copy-on-write map as `DailyVolumeStore`. |
 | `PreTradeValidator` | Applies business-rule pre-trade checks in the defined order (step 0 + 29 steps). |
 | `PresetRejectCodeMapper` | Per-venue `RejectCodeMapper` (T-0054 Phase 3 / ADR 021) composing |
 | `QuiescenceMonitor` | Tracks conditions for planned-update quiescence gating. |
@@ -211,6 +211,8 @@ refunded on venue-busy (token consumption IS the backpressure).
 | `RiskConfig` | Global-level risk limit defaults from `market.risk.*`. Immutable value object |
 | `RiskConfigReloader` | Runtime reload entry point for global risk limits. |
 | `RiskKeys` | Typed `ConfigKey` constants for venue-wide risk limits. |
+| `RfqTradeDownstream` | T-0307 (ADR 049): an `RfqTradeListener` that, for each paired RFQ trade, updates positions and daily volume per leg, the RFQ last price once, and fans one `DropCopyTradeRecord` (requester as aggressor) to both firms' drop-copy sessions. |
+| `RfqTradeListener` | T-0307: told by `ArtioRfqResponsePoller`, on its thread, of each `TRADE_EXECUTED` leg and `EOD_CUT` as read (`onJournaled`) and of each trade once both legs are read (`onTrade`, an `RfqTrade` with each side's OrderID, ClOrdID and CompID). |
 | `RiskKeysRegistrar` | Contributes `RiskKeys` constants to the `ConfigKeyCatalog`. |
 | `SessionAdminCommandHandler` | Implements com.soliscode.market.api.AdminCommandHandler for the session process. |
 | `SessionDispatcher` | Routes encoded `MatchingCommand`s to the correct sequencer `Transport` endpoint |

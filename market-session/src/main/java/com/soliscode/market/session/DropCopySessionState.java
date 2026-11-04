@@ -1,6 +1,9 @@
 package com.soliscode.market.session;
 
+import java.util.concurrent.atomic.AtomicLong;
+
 import org.jctools.queues.MpscArrayQueue;
+import org.jspecify.annotations.Nullable;
 
 import uk.co.real_logic.artio.session.Session;
 
@@ -30,10 +33,13 @@ import uk.co.real_logic.artio.session.Session;
 /// connected flag mutate.
 public final class DropCopySessionState {
 
-    private volatile Session session;
+    private volatile @Nullable Session session;
     private volatile boolean connected;
     private final int firmId;
     private final MpscArrayQueue<DropCopyTradeRecord> queue;
+    /// T-0307: reports dropped for a full queue, and when that was last logged.
+    private final AtomicLong dropped = new AtomicLong();
+    private volatile long lastDropLogNanos = Long.MIN_VALUE / 2;
 
     /// Creates a connected subscription bound to the given live session.
     ///
@@ -51,9 +57,21 @@ public final class DropCopySessionState {
         this.queue = queueArg;
     }
 
-    /// {@return the currently bound Artio session} Only valid to send on when
-    /// [#connected] is `true`.
-    public Session session() {
+    /// T-0307 (Feature 017 Rule DC-7): a held subscription for a configured drop-copy session that
+    /// has not logged on yet: reports queue until its logon binds it.
+    ///
+    /// @param firmIdArg the configured firm this session subscribes to
+    /// @param queueArg MPSC queue of paired trade records
+    public DropCopySessionState(final int firmIdArg, final MpscArrayQueue<DropCopyTradeRecord> queueArg) {
+        this.session = null;
+        this.connected = false;
+        this.firmId = firmIdArg;
+        this.queue = queueArg;
+    }
+
+    /// {@return the currently bound Artio session, or `null` before its first logon} Only valid to
+    /// send on when [#connected] is `true`.
+    public @Nullable Session session() {
         return session;
     }
 
@@ -80,6 +98,34 @@ public final class DropCopySessionState {
     public void bind(final Session sessionArg) {
         this.session = sessionArg;
         this.connected = true;
+    }
+
+    /// T-0307: counts a report dropped for a full queue.
+    ///
+    /// @return the reports dropped so far
+    public long recordDropped() {
+        return dropped.incrementAndGet();
+    }
+
+    /// T-0307: the reports dropped so far for a full queue.
+    ///
+    /// @return the count
+    public long dropped() {
+        return dropped.get();
+    }
+
+    /// T-0307: when a drop was last logged (`System.nanoTime`).
+    ///
+    /// @return the time
+    public long lastDropLogNanos() {
+        return lastDropLogNanos;
+    }
+
+    /// T-0307: records when a drop was logged.
+    ///
+    /// @param nanos the time
+    public void lastDropLogNanos(final long nanos) {
+        this.lastDropLogNanos = nanos;
     }
 
     /// Marks the subscription disconnected after a transient drop. The queue

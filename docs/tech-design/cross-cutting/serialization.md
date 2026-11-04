@@ -182,7 +182,7 @@ Total: `8 + (bidCount + askCount) x 16` bytes. Max = `8 + depth x 32` bytes.
 | Format or store | Version / guard | At 10⁹ |
 |-----------------|-----------------|--------|
 | Transport SBE schema (`market-messages.xml`) | `version="7"` | Price fields keep `int64`; the unit changed. Bodies travel without a header, so every process of a venue is upgraded together. `BustCorrectionEvent.buyCumNotional`/`sellCumNotional` are not carried (0) |
-| SBE market-data schema (`md-sbe-v1.xml`, id 200) | `version="2"`, `semanticVersion="2.0"` | `Price` is a composite: `int64` mantissa, constant `int8` exponent −9 |
+| SBE market-data schema (`md-sbe-v1.xml`, id 200) | `version="3"`, `semanticVersion="3.0"` (T-0307) | `Price` is a composite: `int64` mantissa, constant `int8` exponent −9. Version 3: `TradeReport.mechanism` (`TradeMechanism` `ORDER_BOOK` 0 / `RFQ` 1), appended |
 | Admin broadcast frame | `MADC` version 2 | Instrument JSON in the decimal form; version 1 refused |
 | Venue snapshots | `VSNP` version 3 | Versions 1 and 2 refused |
 | Command log, event log (BookChanged and order-context logs under it), Aeron Archive | `price-scale` marker file holding `9` (`PriceScaleMarker`) | Written when the store is empty; a store with data and no marker is refused with a message to start it empty |

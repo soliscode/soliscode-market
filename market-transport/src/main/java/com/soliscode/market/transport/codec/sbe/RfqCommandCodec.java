@@ -13,14 +13,17 @@ import com.soliscode.market.transport.codec.sbe.generated.RfqCommandEncoder;
 /// log's number and the venue time it was taken at (schema version 10, template 5).
 ///
 /// T-0311: an entry is the fixed block, then the group of the dealer firms a QuoteRequest names, so
-/// its length varies ([#length]). The log keeps no header: an entry of [#BLOCK_LENGTH] bytes alone
+/// its length varies ([#length]). The log keeps no header: an entry of [#VERSION_9_LENGTH] bytes alone
 /// was written under version 9, before the group, and reads as naming none, firm 0 (its padding).
 ///
 /// Thread safety: not thread-safe; one instance per thread.
 public final class RfqCommandCodec {
 
-    /// The length of the fixed block, and of an entry written under schema version 9.
+    /// The length of the fixed block.
     public static final int BLOCK_LENGTH = RfqCommandEncoder.BLOCK_LENGTH;
+    /// The length of an entry written under schema version 9: its block alone (T-0307: the block has
+    /// grown since, so the two differ).
+    public static final int VERSION_9_LENGTH = 112;
 
     /// The length of the named dealers' group header.
     private static final int GROUP_HEADER_LENGTH = RfqCommandEncoder.NamedDealersEncoder.HEADER_SIZE;
@@ -64,7 +67,8 @@ public final class RfqCommandCodec {
                 .participantId(command.participantId())
                 .firmId(command.firmId())
                 .seqNo(seqNo)
-                .timestampMs(timestampMs);
+                .timestampMs(timestampMs)
+                .accountId(command.accountId());
         int named = command.namedDealerCount();
         RfqCommandEncoder.NamedDealersEncoder dealers = encoder.namedDealersCount(named);
         for (int i = 0; i < named; i++) {
@@ -85,20 +89,26 @@ public final class RfqCommandCodec {
     ///
     /// @param buffer where to read
     /// @param offset the offset to read at
-    /// @param length the entry's length: [#BLOCK_LENGTH] for one written under schema version 9
+    /// @param length the entry's length: [#VERSION_9_LENGTH] for one written under schema version 9
     /// @return the command, with its number and time
     public Logged decode(final DirectBuffer buffer, final int offset, final int length) {
-        // T-0311: a version 9 entry is the block alone; the decoder then reads the group as empty.
-        int version = length > BLOCK_LENGTH ? RfqCommandDecoder.SCHEMA_VERSION : 9;
-        decoder.wrap(buffer, offset, RfqCommandDecoder.BLOCK_LENGTH, version);
+        // T-0311: a version 9 entry is the block alone; the decoder then reads the group as empty, and
+        // (T-0307) the account, which version 9 has not, as its null value.
+        boolean version9 = length <= VERSION_9_LENGTH;
+        decoder.wrap(buffer, offset, version9 ? VERSION_9_LENGTH : RfqCommandDecoder.BLOCK_LENGTH,
+                version9 ? 9 : RfqCommandDecoder.SCHEMA_VERSION);
         int firmId = decoder.firmId();
+        int accountId = decoder.accountId();
+        if (accountId == RfqCommandDecoder.accountIdNullValue()) {
+            accountId = 0;
+        }
         long seqNo = decoder.seqNo();
         long timestampMs = decoder.timestampMs();
         Logged block = new Logged(decoder.commandType(), decoder.sessionId(), decoder.side(), decoder.timerType(),
                 decoder.quoteType(), decoder.rfqId(), decoder.quoteId(), decoder.instrumentId(), decoder.bidPrice(),
                 decoder.askPrice(), decoder.bidQuantity(), decoder.askQuantity(), decoder.quantity(),
                 decoder.expireTimeMs(), decoder.dealerId(), decoder.requestRef(), decoder.participantId(),
-                seqNo, timestampMs, firmId, List.of());
+                seqNo, timestampMs, firmId, List.of(), accountId);
         RfqCommandDecoder.NamedDealersDecoder dealers = decoder.namedDealers();
         int count = dealers.count();
         if (count == 0) {
@@ -135,10 +145,12 @@ public final class RfqCommandCodec {
     /// @param timestampMs the venue time it was taken at
     /// @param firmId the requesting session's firm (T-0311), 0 when none
     /// @param namedDealers the dealer firms a QuoteRequest names (T-0311); empty when it asks all
+    /// @param accountId the sender's account (T-0307), 0 when none
     public record Logged(int commandType, int sessionId, int side, int timerType, int quoteType, long rfqId,
                          long quoteId, int instrumentId, long bidPrice, long askPrice, long bidQuantity,
                          long askQuantity, long quantity, long expireTimeMs, int dealerId, long requestRef,
-                         int participantId, long seqNo, long timestampMs, int firmId, List<Integer> namedDealers)
+                         int participantId, long seqNo, long timestampMs, int firmId, List<Integer> namedDealers,
+                         int accountId)
             implements RfqCommand {
 
         /// Keeps an unmodifiable copy of the named firms.
@@ -159,7 +171,7 @@ public final class RfqCommandCodec {
         private Logged withNamedDealers(final List<Integer> dealers) {
             return new Logged(commandType, sessionId, side, timerType, quoteType, rfqId, quoteId, instrumentId,
                     bidPrice, askPrice, bidQuantity, askQuantity, quantity, expireTimeMs, dealerId, requestRef,
-                    participantId, seqNo, timestampMs, firmId, dealers);
+                    participantId, seqNo, timestampMs, firmId, dealers, accountId);
         }
     }
 }

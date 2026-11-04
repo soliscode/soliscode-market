@@ -8,7 +8,9 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.locks.LockSupport;
 import java.util.function.Function;
 import java.util.function.IntFunction;
@@ -107,6 +109,15 @@ public final class ArtioRfqResponsePoller implements Runnable {
     private volatile boolean running = true;
     private @Nullable Thread thread;
 
+    /// T-0307 (ADR 049): told of RFQ trades for the downstream consumers.
+    private final List<RfqTradeListener> tradeListeners = new CopyOnWriteArrayList<>();
+    /// T-0307: a trade's first leg (the requester's), waiting for its second; the reported position
+    /// stays before it meanwhile, so a restart between the two legs reads both again.
+    private @Nullable RfqEvent firstLeg;
+    private long firstLegReadBefore;
+    /// T-0307: an account's name (Account, 1), from the venue's id; `null` when unknown.
+    private volatile IntFunction<@Nullable String> accountNames = id -> null;
+
     // T-0305: RFQ ExecutionReports whose participant has no session yet, retried for up to 5 s
     // (api-contracts "RFQ over FIX 4.4", 10). No other RFQ message waits here.
     private final Deque<PendingEvent> pendingEvents = new ArrayDeque<>();
@@ -146,11 +157,18 @@ public final class ArtioRfqResponsePoller implements Runnable {
         int sent = 0;
         RfqEvent event;
         while ((event = journal.poll()) != null) {
+            readBefore = lastRead;
             position = journal.position();
             lastRead = position;
             int type = event.eventType();
+            try {
+                downstream(event);
+            } catch (RuntimeException e) {
+                LOG.warn("Error telling the downstream consumers of RFQ event type={} rfqId={} at start-up", type,
+                        event.rfqId(), e);
+            }
             if (type != RfqEvent.ENDED_RECORD && type != RfqEvent.WITHDRAWALS_DONE
-                    && type != RfqEvent.STATUS_REPORT) {
+                    && type != RfqEvent.STATUS_REPORT && type != RfqEvent.EOD_CUT) {
                 Session session = sessionIdToFixSession.get(event.targetSessionId());
                 if (session == null || event.targetSessionId() == 0) {
                     session = offlineSessionOf(event);
@@ -178,10 +196,100 @@ public final class ArtioRfqResponsePoller implements Runnable {
     private void advanceReported() {
         PendingEvent oldest = pendingEvents.peekFirst();
         long safe = oldest != null ? oldest.readBefore : lastRead;
+        if (firstLeg != null) {
+            safe = Math.min(safe, firstLegReadBefore);
+        }
         if (safe > reported) {
             reported = safe;
             reportedSink.accept(safe);
         }
+    }
+
+    /// T-0307 (ADR 049): tells the trade listeners of each RFQ trade's legs and of each end-of-day cut,
+    /// and pairs a trade's two legs (consecutive in the journal: one engine thread writes both).
+    private void downstream(final RfqEvent event) {
+        int type = event.eventType();
+        RfqEvent waiting = firstLeg;
+        if (waiting != null && type != RfqEvent.TRADE_EXECUTED) {
+            // The two legs are consecutive: anything else after a first leg means its partner is missing.
+            LOG.warn("RFQ trade {} of RFQ {}: one leg only in the journal; not copied downstream",
+                    waiting.tradeId(), waiting.rfqId());
+            firstLeg = null;
+        }
+        if (type != RfqEvent.TRADE_EXECUTED && type != RfqEvent.EOD_CUT) {
+            return;
+        }
+        for (RfqTradeListener listener : tradeListeners) {
+            listener.onJournaled(event, position);
+        }
+        if (type != RfqEvent.TRADE_EXECUTED) {
+            return;
+        }
+        RfqEvent first = firstLeg;
+        if (first == null) {
+            firstLeg = event;
+            firstLegReadBefore = readBefore;
+            return;
+        }
+        firstLeg = null;
+        if (first.tradeId() != event.tradeId()) {
+            LOG.warn("RFQ trade {} of RFQ {}: one leg only in the journal; not copied downstream",
+                    first.tradeId(), first.rfqId());
+            firstLeg = event;
+            firstLegReadBefore = readBefore;
+            return;
+        }
+        RfqTradeListener.RfqTrade trade = new RfqTradeListener.RfqTrade(first, event,
+                orderIdOf(first, true), clOrdIdOf(first, true), orderIdOf(event, false), clOrdIdOf(event, false),
+                compIdOf(first), compIdOf(event));
+        for (RfqTradeListener listener : tradeListeners) {
+            listener.onTrade(trade);
+        }
+    }
+
+    /// T-0307: adds a listener of RFQ trades, before the poller starts.
+    ///
+    /// @param listener the listener
+    public void addTradeListener(final RfqTradeListener listener) {
+        tradeListeners.add(listener);
+    }
+
+    /// T-0307: where an account's name (Account, 1, on an RFQ ExecutionReport) comes from.
+    ///
+    /// @param names an account's name from the venue's id, `null` when unknown
+    public void setAccountNames(final IntFunction<@Nullable String> names) {
+        this.accountNames = names;
+    }
+
+    /// T-0307: a leg's OrderID, as its ExecutionReport states it.
+    private static String orderIdOf(final RfqEvent leg, final boolean requester) {
+        return RfqIds.venueRfqId(leg.rfqId()) + (requester ? "-1" : "-2");
+    }
+
+    /// T-0307: a leg's ClOrdID, as its ExecutionReport states it: the requester's QuoteRespID (or,
+    /// under AUTO_BEST, its QuoteReqID), the dealer's own QuoteID.
+    private @Nullable String clOrdIdOf(final RfqEvent leg, final boolean requester) {
+        if (requester) {
+            String hit = rfqIds.response(leg.requestRef());
+            if (hit != null) {
+                return hit;
+            }
+            RfqIds.Rfq rfq = rfqIds.rfq(leg.rfqId());
+            return rfq != null ? rfq.quoteReqId() : null;
+        }
+        return quoteIdFor(leg);
+    }
+
+    /// T-0307: the CompID of the participant an event is for, or `null` when not known.
+    @Nullable String compIdOf(final RfqEvent event) {
+        String compId = rfqIds.compIdOf(event.participantId());
+        if (compId != null) {
+            return compId;
+        }
+        RfqIds.Rfq rfq = rfqIds.rfq(event.rfqId());
+        compId = rfq != null && rfq.isRequester(event.targetSessionId(), event.participantId())
+                ? rfq.requesterCompId() : dealerCompIds.apply(event.targetSessionId());
+        return compId == null || compId.isEmpty() ? null : compId;
     }
 
     /// The reported position; for tests.
@@ -199,14 +307,9 @@ public final class ArtioRfqResponsePoller implements Runnable {
         if (offline == null) {
             return null;
         }
-        RfqIds.Rfq rfq = rfqIds.rfq(event.rfqId());
         // ADR 048: by the participant the event names, whose session of an earlier run is gone.
-        String compId = rfqIds.compIdOf(event.participantId());
+        String compId = compIdOf(event);
         if (compId == null) {
-            compId = rfq != null && rfq.isRequester(event.targetSessionId(), event.participantId())
-                    ? rfq.requesterCompId() : dealerCompIds.apply(event.targetSessionId());
-        }
-        if (compId == null || compId.isEmpty()) {
             return null;
         }
         // The participant's live session first, when it is active (a requester logged on again under a
@@ -391,6 +494,12 @@ public final class ArtioRfqResponsePoller implements Runnable {
         lastRead = position;
         readBefore = before;
         try {
+            downstream(event);
+        } catch (RuntimeException e) {
+            LOG.warn("Error telling the downstream consumers of RFQ event type={} rfqId={}", event.eventType(),
+                    event.rfqId(), e);
+        }
+        try {
             routeEvent(event);
         } catch (RuntimeException e) {
             LOG.warn("Error processing RFQ event type={} rfqId={}", event.eventType(), event.rfqId(), e);
@@ -401,8 +510,8 @@ public final class ArtioRfqResponsePoller implements Runnable {
 
     private void routeEvent(final RfqEvent event) {
         int targetId = event.targetSessionId();
-        if (event.eventType() == RfqEvent.ENDED_RECORD) {
-            return; // ADR 048: the engine's own record, never sent
+        if (event.eventType() == RfqEvent.ENDED_RECORD || event.eventType() == RfqEvent.EOD_CUT) {
+            return; // ADR 048, T-0307: the engine's own records, never sent
         }
         if (event.eventType() == RfqEvent.WITHDRAWALS_DONE) {
             // T-0303 (Feature 011 Rule DC-3): no message; the dealer may log on again.
@@ -724,9 +833,17 @@ public final class ArtioRfqResponsePoller implements Runnable {
         enc.leavesQty(0L, 0);
         enc.cumQty(event.quantity(), 0);
         enc.avgPx(PriceScale.mantissa(event.price()), PriceScale.exponent(event.price()));
-        long now = clock.millis();
-        enc.transactTime(utc(now));
-        enc.tradeDate(tradeDate(event.instrumentId(), now));
+        // T-0307 (ADR 049): the time the trade executed, the same in every copy and on a resend; an
+        // entry written before T-0307 has none, and takes the clock as before.
+        long time = event.transactTimeMs() != 0L ? event.transactTimeMs() : clock.millis();
+        enc.transactTime(utc(time));
+        enc.tradeDate(tradeDate(event.instrumentId(), time));
+        if (event.accountId() != 0) {
+            String account = accountNames.apply(event.accountId());
+            if (account != null) {
+                enc.account(account);
+            }
+        }
         return enc;
     }
 

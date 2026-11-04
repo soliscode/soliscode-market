@@ -16,6 +16,11 @@ import com.soliscode.market.api.TradingState;
 ///   - `0x03` — `Trade` (reserved — see T-0110 §10 risk #2)
 ///   - `0x04` — `SecurityState` (reserved)
 ///   - `0x05` — `SystemEvent` (reserved)
+///   - `0x06` — RFQ trade (T-0307, ADR 049 §5): the `Trade` body under its
+///     own sub-type, so a relay of the previous release, which does not know
+///     it, rejects the frame (`IllegalArgumentException`, logged by
+///     `RelayMatchingEventConsumer`) rather than print it as an unmarked
+///     order-book trade
 ///
 /// Wire layout (all multi-byte fields big-endian, no schema versioning
 /// per T-0110 §2 item 1 — pre-production clean cut):
@@ -64,6 +69,8 @@ public final class MatchingEventCodec {
     public static final byte SUBTYPE_SECURITY_STATE = 0x04;
     /// Sub-type byte for `SystemEvent` payloads (reserved).
     public static final byte SUBTYPE_SYSTEM_EVENT = 0x05;
+    /// Sub-type byte for RFQ trade payloads (T-0307); the body is laid out as a `Trade`'s.
+    public static final byte SUBTYPE_RFQ_TRADE = 0x06;
 
     /// Fixed prefix length for a `BookDelta` body (subType + instrumentId
     /// + seq + entryCount).
@@ -223,6 +230,32 @@ public final class MatchingEventCodec {
         return off - offset;
     }
 
+    /// Encodes an RFQ trade (T-0307) into `out` starting at `offset`: the
+    /// `Trade` layout under [#SUBTYPE_RFQ_TRADE]. Returns the number of bytes
+    /// written (always `TRADE_BODY_BYTES`).
+    ///
+    /// @param instrumentId        the instrument that traded
+    /// @param tradeId             the RFQ trade id
+    /// @param price               execution price (fixed-point × 10,000)
+    /// @param quantity            executed quantity
+    /// @param aggressorIsBuy      `true` if the requester bought
+    /// @param executionTimeNanos  venue-side execution timestamp
+    /// @param out                 the output buffer
+    /// @param offset              the start offset within `out`
+    /// @return number of bytes written
+    public int encodeRfqTrade(final int instrumentId,
+                              final long tradeId,
+                              final long price,
+                              final long quantity,
+                              final boolean aggressorIsBuy,
+                              final long executionTimeNanos,
+                              final byte[] out, final int offset) {
+        final int length = encodeTrade(instrumentId, tradeId, price, quantity,
+                aggressorIsBuy, executionTimeNanos, out, offset);
+        out[offset] = SUBTYPE_RFQ_TRADE;
+        return length;
+    }
+
     /// Encodes a `SystemEvent` into `out` starting at `offset`. Returns
     /// the number of bytes written (always `SYSTEM_EVENT_BODY_BYTES`).
     /// T-0117 wire format: `subType:1 | eventCode:4 | eventTimeNanos:8`.
@@ -340,6 +373,20 @@ public final class MatchingEventCodec {
                 final boolean aggressorIsBuy = in[offset + 29] != 0;
                 final long executionTimeNanos = readLongBE(in, offset + 30);
                 target.onTrade(instrumentId, tradeId, price, quantity,
+                        aggressorIsBuy, executionTimeNanos);
+            }
+            case SUBTYPE_RFQ_TRADE -> {
+                if (length < TRADE_BODY_BYTES) {
+                    throw new IllegalArgumentException(
+                            "RFQ trade body too short: " + length);
+                }
+                final int instrumentId = readIntBE(in, offset + 1);
+                final long tradeId = readLongBE(in, offset + 5);
+                final long price = readLongBE(in, offset + 13);
+                final long quantity = readLongBE(in, offset + 21);
+                final boolean aggressorIsBuy = in[offset + 29] != 0;
+                final long executionTimeNanos = readLongBE(in, offset + 30);
+                target.onRfqTrade(instrumentId, tradeId, price, quantity,
                         aggressorIsBuy, executionTimeNanos);
             }
             case SUBTYPE_SYSTEM_EVENT -> {

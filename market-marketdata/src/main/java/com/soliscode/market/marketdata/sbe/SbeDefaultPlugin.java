@@ -19,6 +19,7 @@ import com.soliscode.market.marketdata.sbe.v1.generated.Side;
 import com.soliscode.market.marketdata.sbe.v1.generated.SnapshotFullRefreshEncoder;
 import com.soliscode.market.marketdata.sbe.v1.generated.SystemEventCode;
 import com.soliscode.market.marketdata.sbe.v1.generated.SystemEventEncoder;
+import com.soliscode.market.marketdata.sbe.v1.generated.TradeMechanism;
 import com.soliscode.market.marketdata.sbe.v1.generated.TradeReportEncoder;
 import com.soliscode.market.marketdata.sbe.v1.generated.UpdateAction;
 import com.soliscode.market.marketdata.spi.MdSbeChannelBinding;
@@ -354,7 +355,9 @@ public final class SbeDefaultPlugin implements MdSbeFormatPlugin {
                 .tradeId(trade.tradeId())
                 .quantity(trade.quantity())
                 .aggressorSide(trade.aggressorIsBuy() ? Side.BUY : Side.SELL)
-                .executionTime(trade.executionTimeNanos());
+                .executionTime(trade.executionTimeNanos())
+                .mechanism(trade.mechanism() == MdSbeTrade.Mechanism.RFQ
+                        ? TradeMechanism.RFQ : TradeMechanism.ORDER_BOOK);
         tradeEnc.price().mantissa(trade.price());
 
         int length = MessageHeaderEncoder.ENCODED_LENGTH + tradeEnc.encodedLength();

@@ -100,13 +100,34 @@ class ManifestHostResolverTest {
 
     @Test
     void non_matching_channel_roles_get_role_driven_but_no_matching_chronicle_path() {
-        ManifestHostResolver resolver = resolverFor(RoleSpec.AUDIT);
+        ManifestHostResolver resolver = resolverFor(RoleSpec.RFQ_ACTIVE);
 
-        ProcessRef ref = resolver.resolve("host-1:audit");
+        ProcessRef ref = resolver.resolve("host-1:rfq-active");
 
         assertThat(ref.command())
             .contains("--market.topology=ROLE_DRIVEN")
             .noneMatch(arg -> arg.startsWith("--market.transport.matching-channel."));
+    }
+
+    /// T-0307 (ADR 049 §4): on one host, the audit role records audit trade records from matching's
+    /// Chronicle events queue, and the session process does not.
+    @Test
+    void onOneHost_theAuditRoleRecords_fromMatchingsQueue_andTheSessionProcessDoesNot() {
+        ManifestHostResolver resolver = resolverFor(RoleSpec.AUDIT, RoleSpec.SESSION_ACTIVE);
+
+        assertThat(resolver.resolve("host-1:audit").command())
+            .contains("--market.audit.record=true")
+            .contains("--market.transport.matching-channel.type=CHRONICLE")
+            .contains("--market.transport.matching-channel.chronicle-path=" + TRANSPORT_ROOT + "/matching");
+        assertThat(resolver.resolve("host-1:session-active").command()).contains("--market.audit.record=false");
+    }
+
+    /// T-0307: with no audit role, the session process records (fed by its pollers).
+    @Test
+    void withNoAuditRole_theSessionProcessRecords() {
+        ManifestHostResolver resolver = resolverFor(RoleSpec.SESSION_ACTIVE);
+
+        assertThat(resolver.resolve("host-1:session-active").command()).contains("--market.audit.record=true");
     }
 
     @Test

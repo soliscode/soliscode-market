@@ -129,6 +129,34 @@ public final class MatchingEventBroker {
         }
     }
 
+    /// Fan-out an RFQ trade print (T-0307, ADR 049 §5). Separate from
+    /// [#onTrade] so order-book consumers (the depth cache) never see it;
+    /// listeners that publish trade prints implement
+    /// `MatchingEventListener.onRfqTrade`.
+    ///
+    /// @param instrumentId       the instrument that traded
+    /// @param tradeId            the RFQ trade id
+    /// @param price              execution price (fixed-point × 10,000)
+    /// @param quantity           executed quantity
+    /// @param aggressorIsBuy     true if the requester bought
+    /// @param executionTimeNanos venue-side execution timestamp
+    public void onRfqTrade(final int instrumentId,
+                           final long tradeId,
+                           final long price,
+                           final long quantity,
+                           final boolean aggressorIsBuy,
+                           final long executionTimeNanos) {
+        MatchingEventListener[] snapshot = listeners;
+        for (int i = 0; i < snapshot.length; i++) {
+            try {
+                snapshot[i].onRfqTrade(instrumentId, tradeId, price, quantity,
+                        aggressorIsBuy, executionTimeNanos);
+            } catch (Throwable t) {
+                handleListenerError(snapshot[i], "onRfqTrade", t);
+            }
+        }
+    }
+
     /// Fan-out a `TradingState` transition.
     ///
     /// @param instrumentId    the affected instrument
@@ -196,6 +224,15 @@ public final class MatchingEventBroker {
                             final boolean aggressorIsBuy,
                             final long executionTimeNanos) {
             MatchingEventBroker.this.onTrade(instrumentId, tradeId, price,
+                    quantity, aggressorIsBuy, executionTimeNanos);
+        }
+
+        @Override
+        public void onRfqTrade(final int instrumentId, final long tradeId,
+                               final long price, final long quantity,
+                               final boolean aggressorIsBuy,
+                               final long executionTimeNanos) {
+            MatchingEventBroker.this.onRfqTrade(instrumentId, tradeId, price,
                     quantity, aggressorIsBuy, executionTimeNanos);
         }
 

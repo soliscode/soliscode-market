@@ -8,6 +8,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -60,6 +62,13 @@ import com.soliscode.market.api.RealTime;
 /// **Settlement date.** Each record's settlement date is its instrument's lag, in business days
 /// of the venue's calendar, after the business date.
 ///
+/// **Sources** (T-0307, ADR 049). A processor reads one or more sources into one file: matching's
+/// fills (source 0, from the constructor) and, where RFQ runs, the RFQ trades ([#addSource]). Each
+/// source has its own cuts (its own watermark) and markers, and its own release; a date's file holds
+/// every source's events of that date, each source read from its own position before the date to
+/// its own cut. Every source's cut is committed before the file is written, so a run interrupted
+/// between two commits reads the committed one again and the other to its marker.
+///
 /// Thread safety: [#run] is serialised.
 public class EodProcessor {
 
@@ -68,8 +77,8 @@ public class EodProcessor {
 
     private static final Logger log = LoggerFactory.getLogger(EodProcessor.class);
 
-    private final EodEventSource eventSource;
-    private final EodWatermark watermark;
+    /// T-0307: the sources, matching's first.
+    private final List<Source> sources = new ArrayList<>();
     private final SettlementPositionAccumulator accumulator;
     private final SettlementFormat format;
     private final Path outputDir;
@@ -89,10 +98,6 @@ public class EodProcessor {
     private final Set<Long> continuousFills = new HashSet<>();
     /// T-0271: the longest settlement lag of the continuously settled instruments, in business days.
     private int maxContinuousLagDays;
-    /// T-0271: told, after each run, of the position at and before which no event is read again.
-    private @Nullable LongConsumer releaseListener;
-    /// T-0271: no event at or before this position is read again.
-    private long released;
 
     private volatile @Nullable LocalDate lastSettledDate;
 
@@ -197,8 +202,7 @@ public class EodProcessor {
         final Set<Integer> continuousIds = Set.copyOf(continuousInstrumentsArg);
         this.continuous = continuousIds::contains;
         this.hasContinuousInstruments = !continuousIds.isEmpty();
-        this.eventSource = eventSourceArg;
-        this.watermark = watermarkArg;
+        this.sources.add(new Source(eventSourceArg, watermarkArg));
         this.accumulator = accumulatorArg;
         this.format = formatArg;
         this.outputDir = outputDirArg;
@@ -214,7 +218,35 @@ public class EodProcessor {
     /// @param businessDate the business date
     /// @return its cut's position, or -1 if none is recorded
     public long committedCut(final LocalDate businessDate) {
-        return watermark.lastCommittedPosition(businessDate);
+        return committedCut(0, businessDate);
+    }
+
+    /// T-0307: the recorded cut of a business date in one source.
+    ///
+    /// @param source the source's index (0, matching's; then in the order added)
+    /// @param businessDate the business date
+    /// @return its cut's position, or -1 if none is recorded
+    public long committedCut(final int source, final LocalDate businessDate) {
+        return sources.get(source).watermark.lastCommittedPosition(businessDate);
+    }
+
+    /// T-0307 (ADR 049): adds a source whose events go in the same files: the RFQ trades and their
+    /// `EOD_CUT` markers. Before the first run.
+    ///
+    /// @param events the source's events
+    /// @param cuts its own cuts
+    /// @return the source's index
+    public int addSource(final EodEventSource events, final EodWatermark cuts) {
+        Source added = new Source(events, cuts);
+        sources.add(added);
+        return sources.size() - 1;
+    }
+
+    /// T-0307: how many sources the processor reads.
+    ///
+    /// @return the count, 1 or more
+    public int sourceCount() {
+        return sources.size();
     }
 
     /// T-0247: the position a business date's events start after: the cut of the latest date
@@ -223,7 +255,16 @@ public class EodProcessor {
     /// @param businessDate the business date
     /// @return the position
     public long positionBefore(final LocalDate businessDate) {
-        return watermark.positionBefore(businessDate);
+        return positionBefore(0, businessDate);
+    }
+
+    /// T-0307: the position a business date's events start after in one source.
+    ///
+    /// @param source the source's index
+    /// @param businessDate the business date
+    /// @return the position
+    public long positionBefore(final int source, final LocalDate businessDate) {
+        return sources.get(source).watermark.positionBefore(businessDate);
     }
 
     /// Settles `businessDate`: reads its events, commits its cut, writes its settlement file.
@@ -236,8 +277,23 @@ public class EodProcessor {
     /// @throws UncheckedIOException if the cut or the settlement file cannot be written; the run
     ///         can be started again and writes the file the first run would have
     public synchronized void run(final long cutSeqNo, final LocalDate businessDate) {
+        long[] cuts = new long[sources.size()];
+        cuts[0] = cutSeqNo;
+        run(cuts, businessDate);
+    }
+
+    /// T-0307: settles `businessDate` from every source: reads each source's events of the date,
+    /// commits each source's cut, writes the settlement file once. Does nothing if the file is
+    /// already there.
+    ///
+    /// @param cutSeqNos each source's `EOD_CUT` position, by index, or 0 for none (the date then ends
+    ///        at the first marker of the date in that source, or its last event)
+    /// @param businessDate the business date being settled
+    /// @throws UncheckedIOException if a cut or the settlement file cannot be written; the run can be
+    ///         started again and writes the file the first run would have
+    public synchronized void run(final long[] cutSeqNos, final LocalDate businessDate) {
         long startMs = RealTime.millis();
-        log.info("EOD_PROCESSOR_STARTED: date={} cutSeqNo={}", businessDate, cutSeqNo);
+        log.info("EOD_PROCESSOR_STARTED: date={} cutSeqNos={}", businessDate, Arrays.toString(cutSeqNos));
 
         // Check for existing settlement file (idempotency)
         Path settlementFile = settlementFilePath(businessDate);
@@ -246,13 +302,54 @@ public class EodProcessor {
             return;
         }
 
-        long start = watermark.positionBefore(businessDate);
+        accumulator.reset();
+        long[] committedCuts = new long[sources.size()];
+        for (int i = 0; i < sources.size(); i++) {
+            long cutSeqNo = i < cutSeqNos.length ? cutSeqNos[i] : 0L;
+            committedCuts[i] = accumulateDate(sources.get(i), cutSeqNo, businessDate);
+        }
+
+        // T-0253: the CONTINUOUS instruments' fills that mature today, from whatever date.
+        long[] releasable = new long[sources.size()];
+        for (int i = 0; i < sources.size(); i++) {
+            Source source = sources.get(i);
+            accumulateMaturing(source, businessDate, committedCuts[i]);
+            releasable[i] = releasable(source, businessDate, committedCuts[i]);
+        }
+
+        List<SettlementRecord> records = accumulator.buildRecords(businessDate,
+                instrumentId -> continuous.test(instrumentId) ? businessDate
+                        : calendar.settlementDate(businessDate, settlementLagDays.applyAsInt(instrumentId)),
+                symbols);
+
+        writeSettlementFileAtomic(businessDate, records);
+
+        this.lastSettledDate = businessDate;
+        for (int i = 0; i < sources.size(); i++) {
+            Source source = sources.get(i);
+            final LongConsumer release = source.release;
+            if (release != null && releasable[i] > source.released) {
+                source.released = releasable[i];
+                release.accept(releasable[i]);
+            }
+        }
+
+        long durationMs = RealTime.millis() - startMs;
+        metrics.incrementSettlementFilesWritten();
+        metrics.recordProcessingDurationMs(durationMs);
+        log.info("EOD_PROCESSOR_COMPLETE: date={} records={} durationMs={}",
+                 businessDate, records.size(), durationMs);
+    }
+
+    /// Reads one source's events of a date into the accumulator and commits its cut; returns the cut.
+    private long accumulateDate(final Source source, final long cutSeqNo, final LocalDate businessDate) {
+        final EodEventSource eventSource = source.events;
+        final EodWatermark watermark = source.watermark;
+        long start = Math.max(watermark.positionBefore(businessDate), watermark.floor());
         long committedCut = watermark.lastCommittedPosition(businessDate);
         long limit = committedCut >= 0 ? committedCut : cutSeqNo > 0 ? cutSeqNo : Long.MAX_VALUE;
 
-        accumulator.reset();
         counted.clear();
-
         eventSource.seekTo(start);
         while (eventSource.hasNext(limit)) {
             Object event = eventSource.next();
@@ -302,30 +399,7 @@ public class EodProcessor {
             watermark.writeAtomic(businessDate, cut);
             log.info("EOD_PROCESSOR_CUT: date={} events after position {} up to {}", businessDate, start, cut);
         }
-
-        // T-0253: the CONTINUOUS instruments' fills that mature today, from whatever date.
-        accumulateMaturing(businessDate, cut);
-        final long releasable = releasable(businessDate, cut);
-
-        List<SettlementRecord> records = accumulator.buildRecords(businessDate,
-                instrumentId -> continuous.test(instrumentId) ? businessDate
-                        : calendar.settlementDate(businessDate, settlementLagDays.applyAsInt(instrumentId)),
-                symbols);
-
-        writeSettlementFileAtomic(businessDate, records);
-
-        this.lastSettledDate = businessDate;
-        final LongConsumer release = releaseListener;
-        if (release != null && releasable > released) {
-            released = releasable;
-            release.accept(releasable);
-        }
-
-        long durationMs = RealTime.millis() - startMs;
-        metrics.incrementSettlementFilesWritten();
-        metrics.recordProcessingDurationMs(durationMs);
-        log.info("EOD_PROCESSOR_COMPLETE: date={} records={} durationMs={}",
-                 businessDate, records.size(), durationMs);
+        return cut;
     }
 
     /// T-0271: what the event source may let go of. After each run it is told the position at and
@@ -338,17 +412,25 @@ public class EodProcessor {
     /// @param maxLagDays the longest settlement lag, in business days, of the continuously settled
     ///        instruments
     public void onRelease(final LongConsumer listener, final int maxLagDays) {
-        this.releaseListener = listener;
+        onRelease(0, listener);
         this.maxContinuousLagDays = maxLagDays;
     }
 
+    /// T-0307: the release listener of one source ([#onRelease(LongConsumer, int)] sets source 0's).
+    ///
+    /// @param source the source's index
+    /// @param listener told the position at and before which that source's events are not read again
+    public void onRelease(final int source, final LongConsumer listener) {
+        sources.get(source).release = listener;
+    }
+
     /// T-0271: the position at and before which no event is read again, after settling `businessDate`.
-    private long releasable(final LocalDate businessDate, final long cut) {
+    private long releasable(final Source source, final LocalDate businessDate, final long cut) {
         if (!hasContinuousInstruments) {
             return cut;
         }
-        long position = 0L;
-        for (Map.Entry<LocalDate, Long> entry : watermark.committed().entrySet()) {
+        long position = source.watermark.floor();
+        for (Map.Entry<LocalDate, Long> entry : source.watermark.committed().entrySet()) {
             if (entry.getKey().isAfter(businessDate)
                     || calendar.settlementDate(entry.getKey(), maxContinuousLagDays).isAfter(businessDate)) {
                 break;
@@ -431,16 +513,18 @@ public class EodProcessor {
     /// today. A fill's trade date is the date of the first committed cut at or after it: today's
     /// cut is committed before this runs ([TradeDates]). The busts and corrections of those
     /// fills, up to the cut, are applied.
-    private void accumulateMaturing(final LocalDate businessDate, final long cut) {
+    private void accumulateMaturing(final Source source, final LocalDate businessDate, final long cut) {
         if (!hasContinuousInstruments) {
             return;
         }
+        final EodEventSource eventSource = source.events;
+        final EodWatermark watermark = source.watermark;
         final TradeDates tradeDates = TradeDates.of(watermark.committed(), businessDate);
         // A date with no end-of-day run (missed, and not the one caught up at start-up) has no
         // file: its maturing fills go in the next one, so that none is left out.
         final LocalDate previous = watermark.committed().lowerKey(businessDate);
         // T-0271: from what is still needed, not from the start of the venue's run.
-        eventSource.seekTo(released);
+        eventSource.seekTo(Math.max(source.released, watermark.floor()));
         while (eventSource.hasNext(cut)) {
             Object event = eventSource.next();
             if (event instanceof FillEvent fill) {
@@ -467,6 +551,21 @@ public class EodProcessor {
             }
         }
         counted.clear();
+    }
+
+    /// T-0307: one source of the settlement events, with its own cuts and release.
+    private static final class Source {
+        private final EodEventSource events;
+        private final EodWatermark watermark;
+        private @Nullable LongConsumer release;
+        /// T-0271: no event at or before this position is read again.
+        private long released;
+
+        Source(final EodEventSource eventsArg, final EodWatermark watermarkArg) {
+            this.events = eventsArg;
+            this.watermark = watermarkArg;
+            this.released = watermarkArg.floor();
+        }
     }
 
     private Path settlementFilePath(final LocalDate businessDate) {

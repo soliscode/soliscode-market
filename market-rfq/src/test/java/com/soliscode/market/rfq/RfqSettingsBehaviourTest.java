@@ -58,8 +58,7 @@ class RfqSettingsBehaviourTest {
 
     private RfqEngine engine(final int quantityPolicy, final boolean autoBest, final boolean allowNegotiation,
                              final QuoteSelectionStrategy selection, final DealerRouter router) {
-        RfqTradeReporter tradeReporter = new RfqTradeReporter(null,
-                new RfqTradeReporter.MutableFillEvent[] {new RfqTradeReporter.MutableFillEvent()}, null);
+        RfqTradeReporter tradeReporter = RfqTradeReporter.none();
         return new RfqEngine(pool, new RfqCommandConsumer(new MpscArrayQueue<>(16)),
                 publisher, new TimerWindowStrategy(WINDOW_SECONDS, null, clock), selection,
                 new AnonymousStrategy(), router, tradeReporter, null, timerPublisher,

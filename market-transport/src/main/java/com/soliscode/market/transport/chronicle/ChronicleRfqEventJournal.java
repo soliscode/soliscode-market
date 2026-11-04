@@ -5,6 +5,7 @@ import java.nio.file.Path;
 import net.openhft.chronicle.bytes.Bytes;
 import net.openhft.chronicle.queue.ChronicleQueue;
 import net.openhft.chronicle.queue.ExcerptTailer;
+import net.openhft.chronicle.queue.TailerDirection;
 import net.openhft.chronicle.queue.rollcycles.LegacyRollCycles;
 import net.openhft.chronicle.wire.DocumentContext;
 
@@ -64,6 +65,16 @@ public final class ChronicleRfqEventJournal implements RfqEventJournal, AutoClos
             tailer.toStart();
         }
         return new Reader(tailer, position);
+    }
+
+    /// T-0307: the index of the last entry (read backwards from the end), 0 for an empty journal.
+    @Override
+    public long lastPosition() {
+        try (ExcerptTailer tailer = queue.createTailer().direction(TailerDirection.BACKWARD).toEnd()) {
+            try (DocumentContext dc = tailer.readingDocument()) {
+                return dc.isPresent() ? dc.index() : 0L;
+            }
+        }
     }
 
     @Override

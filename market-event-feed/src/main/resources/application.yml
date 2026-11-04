@@ -26,4 +26,7 @@ market:
     command-log-path: ${market.persistence.command-log-path:}
     event-log-path: ${market.persistence.event-log-path:}
     admin-broadcast-path: ${market.admin.broadcast.log-path:}
+    # T-0307: the venue's RFQ event journal; blank means `<event-log-path>-rfq/events`, where the venue
+    # keeps it. Optional: without it the feed runs as before.
+    rfq-event-log-path:
     codec: ${market.codec.type:SBE}

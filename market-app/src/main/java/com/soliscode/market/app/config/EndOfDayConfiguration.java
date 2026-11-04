@@ -11,6 +11,7 @@ import java.util.function.Consumer;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ListableBeanFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.context.annotation.Bean;
@@ -19,11 +20,16 @@ import org.springframework.context.annotation.Profile;
 
 import com.soliscode.market.api.MatchingCommand;
 import com.soliscode.market.api.MatchingEvent;
+import com.soliscode.market.api.RfqCommand;
+import com.soliscode.market.api.RfqCommandType;
+import com.soliscode.market.api.RfqEvent;
 import com.soliscode.market.api.Transport;
 import com.soliscode.market.api.VenueClock;
 import com.soliscode.market.eod.EodController;
+import com.soliscode.market.rfq.RfqEngine;
 import com.soliscode.market.session.ArtioOutboundEventPoller;
 import com.soliscode.market.session.DailyVolumeStore;
+import com.soliscode.market.session.MutableRfqCommand;
 
 /// Wires the venue's end of day (T-0238, ADR-040 decision 5) in the session layer's process:
 /// the run, the record of the last completed business date, and its three triggers.
@@ -72,6 +78,8 @@ public class EndOfDayConfiguration {
     /// @param eod end-of-day properties (`market.eod.trigger`)
     /// @param poller the outbound-event poller, which reports each instrument's close
     /// @param testReset the test reset, where it is enabled: it starts end of day afresh
+    /// @param beans the bean definitions: whether the RFQ engine runs here (T-0307)
+    /// @param rfqTransport the RFQ engine's inbound transport (T-0307)
     /// @return the end-of-day run
     @Bean(destroyMethod = "stop")
     public EndOfDayRun endOfDayRun(
@@ -84,7 +92,9 @@ public class EndOfDayConfiguration {
             final ObjectProvider<EodController> eodController,
             final ObjectProvider<EodProperties> eod,
             final ObjectProvider<ArtioOutboundEventPoller> poller,
-            final ObjectProvider<TestResetService> testReset) {
+            final ObjectProvider<TestResetService> testReset,
+            final ListableBeanFactory beans,
+            final ObjectProvider<Transport<RfqCommand, RfqEvent>> rfqTransport) {
         List<Integer> instrumentIds = instrumentsProps.instruments() == null ? List.of()
                 : instrumentsProps.instruments().stream().map(InstrumentsProperties.InstrumentConfig::id).toList();
         EodController controller = eodController.getIfAvailable();
@@ -93,6 +103,16 @@ public class EndOfDayConfiguration {
         EndOfDayRun run = new EndOfDayRun(matchingTransport, dailyVolumeStore, instrumentIds, tradingSessions,
                 venueClock, endOfDayLedger, settlement, trigger, adminCutTime(eod.getIfAvailable(), trigger));
         poller.ifAvailable(p -> p.setInstrumentClosedListener(run::onInstrumentClosed));
+        // T-0307 (ADR 049): where the RFQ engine runs, the end of each day is cut in its journal too.
+        // Whether the RFQ engine runs here, from the bean definitions (creating it now would bring its
+        // beans forward, before the configuration database is migrated); its transport when the cut is sent.
+        if (beans.getBeanNamesForType(RfqEngine.class, false, false).length > 0) {
+            run.setRfqCut(date -> {
+                Transport<RfqCommand, RfqEvent> rfq = rfqTransport.getIfAvailable();
+                return rfq != null && rfq.send(new MutableRfqCommand()
+                        .commandType(RfqCommandType.EOD_CUT.wireValue()).quantity(date));
+            });
+        }
         testReset.ifAvailable(reset -> reset.setEndOfDayRun(run));
         log.info("End of day: trigger {}{}, settlement {}", run.trigger(),
                 trigger == EndOfDayRun.Trigger.ADMIN_CUT ? " at " + adminCutTime(eod.getIfAvailable(), trigger) : "",

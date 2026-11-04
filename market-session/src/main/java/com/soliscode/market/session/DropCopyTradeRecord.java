@@ -27,6 +27,11 @@ import org.jspecify.annotations.Nullable;
 /// @param symbol          instrument symbol
 /// @param aggressorSide   per-side snapshot for the aggressing order
 /// @param passiveSide     per-side snapshot for the passive order
+/// @param mechanism       T-0307: [#ORDER_BOOK] or [#RFQ], for TrdSubType (829)
+/// @param matchId         T-0307: the id both sides share, TrdMatchID (880): the order-book fill id or
+///                        the RFQ trade id; 0 for none (an auction fill), and 880 is left off
+/// @param secondaryExecId T-0307: an RFQ trade's id, SecondaryExecID (527), as both its
+///                        ExecutionReports carry it; 0 for none
 public record DropCopyTradeRecord(
         int transType,
         long lastPrice,
@@ -36,7 +41,34 @@ public record DropCopyTradeRecord(
         int passiveFirmId,
         String symbol,
         DropCopySideSnapshot aggressorSide,
-        DropCopySideSnapshot passiveSide) {
+        DropCopySideSnapshot passiveSide,
+        int mechanism,
+        long matchId,
+        long secondaryExecId) {
+
+    /// T-0307: an order-book trade.
+    public static final int ORDER_BOOK = 0;
+    /// T-0307: an RFQ trade.
+    public static final int RFQ = 1;
+
+    /// An order-book trade with no match id (as before T-0307).
+    ///
+    /// @param transTypeArg       trade-report transaction type
+    /// @param lastPriceArg       fill price
+    /// @param lastQuantityArg    fill quantity
+    /// @param transactTimeMsArg  trade time, epoch milliseconds
+    /// @param aggressorFirmIdArg the aggressor's firm
+    /// @param passiveFirmIdArg   the passive side's firm
+    /// @param symbolArg          instrument symbol
+    /// @param aggressorSideArg   the aggressor's side
+    /// @param passiveSideArg     the passive side
+    public DropCopyTradeRecord(final int transTypeArg, final long lastPriceArg, final long lastQuantityArg,
+            final long transactTimeMsArg, final int aggressorFirmIdArg, final int passiveFirmIdArg,
+            final String symbolArg, final DropCopySideSnapshot aggressorSideArg,
+            final DropCopySideSnapshot passiveSideArg) {
+        this(transTypeArg, lastPriceArg, lastQuantityArg, transactTimeMsArg, aggressorFirmIdArg, passiveFirmIdArg,
+                symbolArg, aggressorSideArg, passiveSideArg, ORDER_BOOK, 0L, 0L);
+    }
 
     /// Per-side snapshot of order context + fill, for the
     /// `NoSides` repeating group on `TradeCaptureReport`.
@@ -49,6 +81,8 @@ public record DropCopyTradeRecord(
     /// @param account       order account, or null if unavailable
     /// @param execInstFlags packed ExecInst flag bits for this side
     /// @param ordStatus     FIX OrdStatus char for this side
+    /// @param orderIdText   T-0307: the OrderID (37) as text when it is not a number (an RFQ side's,
+    ///                      `R<n>-1`); `null` to print [#orderId]
     public record DropCopySideSnapshot(
             int side,
             long orderId,
@@ -57,5 +91,24 @@ public record DropCopyTradeRecord(
             long leavesQty,
             @Nullable String account,
             int execInstFlags,
-            char ordStatus) { }
+            char ordStatus,
+            @Nullable String orderIdText) {
+
+        /// A side whose OrderID is a number (an order-book order).
+        ///
+        /// @param sideArg          order side wire value
+        /// @param orderIdArg       server-assigned order id
+        /// @param clOrdIdArg       client order id, or null
+        /// @param cumQtyArg        cumulative filled quantity
+        /// @param leavesQtyArg     remaining open quantity
+        /// @param accountArg       order account, or null
+        /// @param execInstFlagsArg packed ExecInst flag bits
+        /// @param ordStatusArg     FIX OrdStatus char
+        public DropCopySideSnapshot(final int sideArg, final long orderIdArg, final @Nullable String clOrdIdArg,
+                final long cumQtyArg, final long leavesQtyArg, final @Nullable String accountArg,
+                final int execInstFlagsArg, final char ordStatusArg) {
+            this(sideArg, orderIdArg, clOrdIdArg, cumQtyArg, leavesQtyArg, accountArg, execInstFlagsArg,
+                    ordStatusArg, null);
+        }
+    }
 }

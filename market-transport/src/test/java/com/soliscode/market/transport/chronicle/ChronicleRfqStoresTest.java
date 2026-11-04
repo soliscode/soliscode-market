@@ -31,7 +31,7 @@ class ChronicleRfqStoresTest {
 
     private static RfqEventCodec.Journaled event(final long rfqId) {
         return new RfqEventCodec.Journaled(RfqEvent.TRADE_EXECUTED, 3, 0, rfqId, 9L, 1, 0, 100L, 10L, 0L, 0L, 0L,
-                0L, -1, 0L, 11, 77L, "");
+                0L, -1, 0L, 11, 77L, "", 5, 1_700_000_000_000L);
     }
 
     @Test
@@ -65,7 +65,7 @@ class ChronicleRfqStoresTest {
     @Test
     void theCommandLog_continuesItsNumbering_acrossAReopen() {
         RfqCommandCodec.Logged command = new RfqCommandCodec.Logged(1, 3, 0, 0, 0xFF, 1L, 0L, 1, 0L, 0L, 0L, 0L,
-                10L, 0L, 0, 0L, 11, 0L, 0L, 0, List.of());
+                10L, 0L, 0, 0L, 11, 0L, 0L, 0, List.of(), 0);
         try (ChronicleRfqCommandLog log = new ChronicleRfqCommandLog(dir.resolve("commands"))) {
             assertThat(log.lastSeqNo()).isZero();
             log.append(1L, 1_000L, command);
@@ -83,16 +83,16 @@ class ChronicleRfqStoresTest {
     @Test
     void theCommandLog_keepsTheDealerFirmsNamed_andReadsAVersion9Entry_asNamingNone() {
         RfqCommandCodec.Logged named = new RfqCommandCodec.Logged(1, 3, 0, 0, 1, 1L, 0L, 1, 0L, 0L, 0L, 0L,
-                10L, 0L, 0, 0L, 11, 0L, 0L, 4, List.of(2, 5, 6));
+                10L, 0L, 0, 0L, 11, 0L, 0L, 4, List.of(2, 5, 6), 9);
         Path commands = dir.resolve("commands-v9");
         try (ChronicleQueue queue = ChronicleQueue.singleBuilder(commands).rollCycle(LegacyRollCycles.DAILY).build()) {
             // An entry as version 9 wrote it: the 112-byte block alone.
             UnsafeBuffer block = new UnsafeBuffer(new byte[RfqCommandCodec.length(0)]);
             RfqCommandCodec.Logged plain = new RfqCommandCodec.Logged(1, 3, 0, 0, 1, 1L, 0L, 1, 0L, 0L, 0L, 0L,
-                    10L, 0L, 0, 0L, 11, 0L, 0L, 0, List.of());
+                    10L, 0L, 0, 0L, 11, 0L, 0L, 0, List.of(), 0);
             new RfqCommandCodec().encode(plain, 1L, 1_000L, block, 0);
             try (DocumentContext dc = queue.acquireAppender().writingDocument()) {
-                dc.wire().bytes().write(block.byteArray(), 0, RfqCommandCodec.BLOCK_LENGTH);
+                dc.wire().bytes().write(block.byteArray(), 0, RfqCommandCodec.VERSION_9_LENGTH);
             }
         }
         try (ChronicleRfqCommandLog log = new ChronicleRfqCommandLog(commands)) {
@@ -106,6 +106,40 @@ class ChronicleRfqStoresTest {
             assertThat(read.get(0).firmId()).isZero();
             assertThat(read.get(1).namedDealers()).containsExactly(2, 5, 6);
             assertThat(read.get(1).firmId()).isEqualTo(4);
+            assertThat(read.get(0).accountId()).isZero();
+            assertThat(read.get(1).accountId()).isEqualTo(9);
+        }
+    }
+
+    /// T-0307: an event release 0.1.28 wrote (no marker, the 96-byte block, then its text), read back
+    /// through the journal beside one written now: both whole, the old one's account and time 0.
+    @Test
+    void theEventJournal_readsAVersion9Entry_withItsText_besideANewOne() {
+        RfqEventCodec codec = new RfqEventCodec();
+        RfqEventCodec.Journaled old = new RfqEventCodec.Journaled(RfqEvent.ENDED_RECORD, 0, 0, 42L, 7L, 9, 1,
+                101_000_000_000L, 5_000L, 102_000_000_000L, 0L, 0L, 0L, -1, 0L, 12, 0L, "Venue restarted", 0, 0L);
+        Path events = dir.resolve("events-v9");
+        try (ChronicleQueue queue = ChronicleQueue.singleBuilder(events).rollCycle(LegacyRollCycles.DAILY).build()) {
+            UnsafeBuffer encoded = new UnsafeBuffer(new byte[RfqEventCodec.MAX_LENGTH]);
+            int length = codec.encode(old, encoded, 0);
+            int text = RfqEventCodec.PREFIX_LENGTH
+                    + com.soliscode.market.transport.codec.sbe.generated.RfqEventEncoder.BLOCK_LENGTH;
+            try (DocumentContext dc = queue.acquireAppender().writingDocument()) {
+                dc.wire().bytes().write(encoded.byteArray(), RfqEventCodec.PREFIX_LENGTH,
+                        RfqEventCodec.VERSION_9_BLOCK_LENGTH);
+                dc.wire().bytes().write(encoded.byteArray(), text, length - text);
+            }
+        }
+        try (ChronicleRfqEventJournal journal = new ChronicleRfqEventJournal(events)) {
+            journal.append(event(2));
+            try (RfqEventReader reader = journal.readerAfter(0L)) {
+                assertThat(reader.poll()).isEqualTo(old);
+                RfqEvent now = reader.poll();
+                assertThat(now).isNotNull();
+                assertThat(now.accountId()).isEqualTo(5);
+                assertThat(now.transactTimeMs()).isEqualTo(1_700_000_000_000L);
+                assertThat(now.rfqId()).isEqualTo(2L);
+            }
         }
     }
 }

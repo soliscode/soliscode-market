@@ -30,6 +30,7 @@ public final class MutableRfqCommand implements RfqCommand {
     private long requestRef;
     private int participantId;
     private int firmId;
+    private int accountId;
     private int[] namedDealers = NONE;
 
     /// Creates a new mutable RFQ command with default field values.
@@ -53,6 +54,7 @@ public final class MutableRfqCommand implements RfqCommand {
     @Override public long requestRef()  { return requestRef; }
     @Override public int participantId() { return participantId; }
     @Override public int firmId()        { return firmId; }
+    @Override public int accountId()     { return accountId; }
     @Override public int namedDealerCount() { return namedDealers.length; }
     @Override public int namedDealer(final int index) { return namedDealers[index]; }
 
@@ -136,6 +138,12 @@ public final class MutableRfqCommand implements RfqCommand {
     /// @return this instance for chaining
     public MutableRfqCommand firmId(final int v) { this.firmId = v; return this; }
 
+    /// T-0307: sets the sender's account.
+    ///
+    /// @param v the account id, 0 for none
+    /// @return this
+    public MutableRfqCommand accountId(final int v) { this.accountId = v; return this; }
+
     /// T-0311: sets the dealer firms a QuoteRequest names ([RfqCommand#namedDealer]), each once; the
     /// array is kept, not copied.
     /// @param v the firm ids; empty to ask all
@@ -162,6 +170,7 @@ public final class MutableRfqCommand implements RfqCommand {
         requestRef = 0;
         participantId = 0;
         firmId = 0;
+        accountId = 0;
         namedDealers = NONE;
     }
 }

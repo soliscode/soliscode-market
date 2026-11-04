@@ -1,51 +1,42 @@
 package com.soliscode.market.audit;
 
-/// Off-heap counter references for audit-specific metrics.
+import java.util.concurrent.atomic.AtomicLong;
+
+/// T-0307: the audit recorder's counters: records written, writes that failed (each retried).
 ///
-/// Counter slots are claimed at startup from the shared CountersManager
-/// (wired by market-app). The AuditEventConsumer thread increments these
-/// counters directly.
-///
-/// In metrics-disabled mode, this class is a no-op stub:
-/// all increment methods are empty.
+/// Thread safety: thread-safe.
 public class AuditMetrics {
 
-    @SuppressWarnings({ "UnusedVariable", "unused" }) // enabled flag, read once metric registry wiring lands
-    private final boolean enabled;
+    private final AtomicLong recordsWritten = new AtomicLong();
+    private final AtomicLong writeFailures = new AtomicLong();
 
-    /// No-op constructor for metrics-disabled mode.
+    /// Creates the counters.
     public AuditMetrics() {
-        this.enabled = false;
     }
 
-    /// Active constructor: claims counter slots from the shared manager.
+    /// Counts records written.
     ///
-    /// @param enabledArg whether metric counters are active
-    public AuditMetrics(final boolean enabledArg) {
-        this.enabled = enabledArg;
+    /// @param count how many
+    public void recordsWritten(final int count) {
+        recordsWritten.addAndGet(count);
     }
 
-    /// Increments the trade-records-written counter.
-    public void incrementTradeRecordsWritten() { /* increment counter if enabled */ }
+    /// Counts a write that failed.
+    public void writeFailed() {
+        writeFailures.incrementAndGet();
+    }
 
-    /// Increments the events-processed counter.
-    public void incrementEventsProcessed()     { /* increment counter if enabled */ }
+    /// The records written so far.
+    ///
+    /// @return the count
+    public long recordsWritten() {
+        return recordsWritten.get();
+    }
 
-    /// Increments the events-skipped counter.
-    public void incrementEventsSkipped()       { /* increment counter if enabled */ }
-
-    /// Increments the write-errors counter.
-    public void incrementWriteErrors()         { /* increment counter if enabled */ }
-
-    /// Increments the watermark-advances counter.
-    public void incrementWatermarkAdvances()   { /* increment counter if enabled */ }
-
-    /// Increments the corrupt-entries counter.
-    public void incrementCorruptEntries()      { /* increment counter if enabled */ }
-
-    /// Increments the watermark-gap counter.
-    public void incrementWatermarkGap()        { /* increment counter if enabled */ }
-
-    /// Increments the catch-up events-processed counter.
-    public void incrementCatchupEventsProcessed() { /* increment counter if enabled */ }
+    /// The writes that failed so far.
+    ///
+    /// @return the count
+    public long writeFailures() {
+        return writeFailures.get();
+    }
 }

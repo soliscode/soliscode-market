@@ -1,41 +1,28 @@
-/// Off-critical-path trade recording and audit log writing for the Electronic Market.
+/// Off-critical-path audit trade records for the Electronic Market (T-0307, ADR 049).
 ///
-/// This module consumes matching-layer events via an in-memory queue (Topology A) or a
-/// Chronicle Queue event log (Topology B/C). It writes fill records to a durable output
-/// (flat file or PostgreSQL) and advances a watermark per shard so that no trade is lost
-/// across process restarts. This module never blocks or slows the matching thread.
+/// The recorder writes one record per side of every trade: order-book fills, busts and corrections,
+/// and RFQ trade legs. It reads them from queues on disk it tails with durable positions (matching's
+/// event log or transport events queue, the RFQ event journal: Topology B), or from the session
+/// process's pollers through a bounded feed that drops rather than wait (Topology A, and Topology C
+/// until #367). Records go to daily files or the `market_trade_records` table.
 ///
 /// ## Key classes
 ///
-///   - `AuditEventConsumer` - Single-threaded event loop. Drains events from the
-///       event source, filters for fill events, writes trade records, and advances the
-///       per-shard watermark. In Topology B/C, runs `AuditRecoveryCoordinator.runCatchUp`
-///       synchronously before entering the multi-shard round-robin live-tail loop.
-///   - `AuditEventLogWatermark` - Interface for reading and writing the durable watermark
-///       position per matching shard. Implementations: `FileAuditEventLogWatermark` (Topology A)
-///       and `JdbcAuditEventLogWatermark` (Topology B/C, written transactionally with
-///       the trade record INSERT).
-///   - `AuditRecoveryCoordinator` - Encapsulates startup catch-up logic for Topology B/C.
-///       Reads each shard watermark and replays the Chronicle Queue from that position to the
-///       current tail before entering live-tail mode.
-///   - `TradeRecordWriter` - Interface for writing fill records for both counterparties
-///       to a durable output. Implementations: `FileTradeRecordWriter` and
-///       `JdbcTradeRecordWriter` (idempotent per shard and event-log position).
-///   - `TradeRecord` - Immutable value record for a single trade side: orderId,
-///       instrumentId, side, fillPrice, fillQuantity, cumulativeQuantity, leavesQuantity,
-///       and nanosecond timestamp.
-///   - `AuditMetrics` - Off-heap Agrona counter slot IDs for audit metrics including
-///       corrupt-entry count, watermark gap count, and per-shard lag gauges.
-///
+///   - `AuditTradeRecorder` - the recorder's loop: each source in turn, a batch at a time, records
+///       and position written together, a failed batch retried.
+///   - `AuditSource` - where executions come from: `MatchingJournalSource`, `RfqJournalSource`
+///       (durable), `AuditFeed` (the pollers' feed).
+///   - `AuditStore` - where records and positions go: `FileAuditStore`, `JdbcAuditStore`.
+///   - `TradeRecord`, `TradeRecords`, `TradeRecordFormatter` - the record, how it is made, how a
+///       line is written.
 ///
 /// ## Design constraints
 ///
 ///   - Annotation-free: no Spring, no framework annotations. All wiring is in `market-app`.
 ///   - Depends only on `market-api` at compile time.
-///   - Off-critical-path only: no code in this module is invoked by the matching thread.
-///   - No event production: audit reads events and never writes back to any inbound queue.
+///   - Off-critical-path only: nothing here runs on the matching thread, and nothing makes the order
+///       path or a journal's writer wait.
 @NullMarked
 package com.soliscode.market.audit;
 
 import org.jspecify.annotations.NullMarked;
-

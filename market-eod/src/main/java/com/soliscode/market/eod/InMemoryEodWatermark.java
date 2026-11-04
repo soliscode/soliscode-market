@@ -11,6 +11,8 @@ import java.util.TreeMap;
 public class InMemoryEodWatermark implements EodWatermark {
 
     private final NavigableMap<LocalDate, Long> positions = new TreeMap<>();
+    /// T-0307: the floor, -1 until recorded.
+    private long floor = -1L;
 
     /// Creates an empty in-memory watermark store.
     public InMemoryEodWatermark() {}
@@ -30,7 +32,22 @@ public class InMemoryEodWatermark implements EodWatermark {
         return new TreeMap<>(positions);
     }
 
-    /// Forgets every cut. For the reset between system tests.
+    @Override
+    public synchronized long floor() {
+        return Math.max(0L, floor);
+    }
+
+    @Override
+    public synchronized boolean hasFloor() {
+        return floor >= 0L;
+    }
+
+    @Override
+    public synchronized void recordFloor(final long position) {
+        this.floor = position;
+    }
+
+    /// Forgets every cut (the floor is kept). For the reset between system tests.
     public synchronized void clear() {
         positions.clear();
     }

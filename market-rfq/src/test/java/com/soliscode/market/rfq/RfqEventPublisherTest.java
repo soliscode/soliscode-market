@@ -181,8 +181,8 @@ class RfqEventPublisherTest {
     void bothLegsOfATrade_shareOneTradeId_numberedUnderItsCommand() {
         publisher.beginCommand(3L);
         long first = publisher.nextTradeId();
-        publisher.publishTradeExecuted(SESSION_ID, RFQ_ID, 9L, INSTRUMENT_ID, 0, 100L, 10L, 0L, first);
-        publisher.publishTradeExecuted(0x10000001, RFQ_ID, 9L, INSTRUMENT_ID, 1, 100L, 10L, 0L, first);
+        publisher.publishTradeExecuted(SESSION_ID, RFQ_ID, 9L, INSTRUMENT_ID, 0, 100L, 10L, 0L, first, 0);
+        publisher.publishTradeExecuted(0x10000001, RFQ_ID, 9L, INSTRUMENT_ID, 1, 100L, 10L, 0L, first, 0);
         long second = publisher.nextTradeId();
         publisher.beginCommand(4L);
         long next = publisher.nextTradeId();
@@ -212,5 +212,34 @@ class RfqEventPublisherTest {
         @Override public void release(final long fencingToken) {}
         @Override public boolean isHeld() { return false; }
         @Override public long currentFencingToken() { return -1L; }
+    }
+
+    /// T-0307 (ADR 049): each leg carries its own account and the venue time of the command that
+    /// executed.
+    @Test
+    void aFillsLegs_carryTheirAccounts_andTheCommandsTime() {
+        publisher.beginCommand(3L, 1_700_000_000_123L);
+        long trade = publisher.nextTradeId();
+        publisher.publishTradeExecuted(SESSION_ID, RFQ_ID, 9L, INSTRUMENT_ID, 0, 100L, 10L, 0L, trade, 21);
+        publisher.publishTradeExecuted(0x10000001, RFQ_ID, 9L, INSTRUMENT_ID, 1, 100L, 10L, 0L, trade, 22);
+
+        List<RfqEvent> events = drain();
+        assertThat(events).extracting(RfqEvent::accountId).containsExactly(21, 22);
+        assertThat(events).extracting(RfqEvent::transactTimeMs)
+                .containsExactly(1_700_000_000_123L, 1_700_000_000_123L);
+        assertThat(RfqEventPublisher.executedBy(trade)).isEqualTo(3L);
+    }
+
+    /// T-0307 (ADR 049): the end of a business date is journaled, its date in the price, for no one.
+    @Test
+    void theEndOfDay_isJournaled_withItsDate() {
+        publisher.publishEodCut(20_261_104L);
+
+        List<RfqEvent> events = drain();
+        assertThat(events).singleElement().satisfies(e -> {
+            assertThat(e.eventType()).isEqualTo(RfqEvent.EOD_CUT);
+            assertThat(e.price()).isEqualTo(20_261_104L);
+            assertThat(e.targetSessionId()).isZero();
+        });
     }
 }

@@ -287,6 +287,17 @@ Sent from the RFQ engine to the session layer via the per-session SPSC transport
 - **RfqCancelled (5):** sent to all active participants; status field carries cancellation reason
 - **QuoteExpired (6):** sent to the relevant dealer when a quote's individual validity period expires
 
+**As built (T-0307, ADR 049 §3).** The tables above predate ADR 048; the SBE schema
+(`market-messages.xml`, schema version 10) is the layout. T-0307 adds, at the end of each block:
+`RfqCommand.accountId` (the sender's account on QuoteRequest and Quote, 0 on the others; block 120
+bytes), and `RfqEvent.accountId` (the leg's account) and `RfqEvent.transactTimeMs` (the venue time
+logged with the command that executed, epoch milliseconds), set on TradeExecuted (block 112 bytes).
+Both are 0 in an entry written before T-0307. Every RFQ event journal entry written since starts
+with two bytes, `0xFF` and the schema version, before the block; an entry without them is read as
+version 9. Two new types: command `EOD_CUT` (13, the business date `yyyymmdd` in the quantity),
+sent by the end-of-day run, and event `EOD_CUT` (14, the date in the price), journal-only, never
+sent to a session.
+
 **FIX 4.4 deviation — MDEntryType=B (TradeVolume):** `MDEntryType=B` (TradeVolume) is defined in FIX 4.4 but its use within `MarketDataSnapshotFullRefresh` (35=W) — as SESSION_STATS last-trade volume — is non-standard; this deviation should be disclosed in FIX certification.
 
 ### AdminCommand (Admin Process → Target Process)
@@ -402,9 +413,10 @@ messages is outside FIX 4.4.
 
 | Message | Fields, in wire order (after the standard header) |
 |---------|----------------------------------------------------|
-| `35=W` snapshot | `MDReqID (262)`, `RptSeq (83)`, `Symbol (55)`, `NoMDEntries (268)`, then per level `MDEntryType (269)` = `0` bid / `1` offer, `MDEntryPx (270)`, `MDEntrySize (271)`. Bids first, best price first on each side. For a subscriber that listed Trade, and once the instrument has traded, a final entry `MDEntryType (269)` = `2`, `MDEntryPx`, `MDEntrySize` holds the last trade (no trade id: FIX 4.4 has no `MDEntryID` in a snapshot entry). A snapshot never carries a status entry. An empty book is `268=0` |
+| `35=W` snapshot | `MDReqID (262)`, `RptSeq (83)`, `Symbol (55)`, `NoMDEntries (268)`, then per level `MDEntryType (269)` = `0` bid / `1` offer, `MDEntryPx (270)`, `MDEntrySize (271)`. Bids first, best price first on each side. For a subscriber that listed Trade, and once the instrument has traded, a final entry `MDEntryType (269)` = `2`, `MDEntryPx`, `MDEntrySize` holds the last trade (no trade id: FIX 4.4 has no `MDEntryID` in a snapshot entry). When the last trade is an RFQ trade, the entry carries the RFQ mark after `MDEntrySize`, as the print does (T-0307). A snapshot never carries a status entry. An empty book is `268=0` |
 | `35=X` book update | `MDReqID (262)`, `RptSeq (83)`, `NoMDEntries (268)`, then per entry `MDUpdateAction (279)` = `0` new / `1` change / `2` delete, `MDEntryType (269)`, `Symbol (55)`, `MDEntryPx (270)`, `MDEntrySize (271)`. `MDUpdateAction` leads every entry and every entry names its instrument. There is no `Symbol` at message level |
 | `35=X` trade print | `MDReqID (262)`, `NoMDEntries (268)` = `1`, then `MDUpdateAction (279)` = `0`, `MDEntryType (269)` = `2`, `MDEntryID (278)` = the venue's trade id, `Symbol (55)`, `MDEntryPx (270)`, `MDEntrySize (271)`. No `RptSeq`: a print is not a step in the book's sequence, so it neither fills nor opens a gap |
+| `35=X` RFQ trade print (T-0307) | As a trade print, `MDEntryID (278)` the RFQ trade id, with the RFQ mark after `MDEntrySize (271)`: by default `MDMkt (275)` = `RFQ`. The field is `market.market-data.rfq-trade-mark.field` (`MD_MKT` 275, `TRADING_SESSION_SUB_ID` 625, `TRADE_CONDITION` 277, or `NONE` for no mark) and the value `market.market-data.rfq-trade-mark.value` (default `RFQ`). Nothing of the quotes, the dealer or the requester (Feature 011 Rule MD-2). An order-book print carries no mark |
 | `35=f` security status | `RptSeq (83)` = the instrument's sequence number at that moment (omitted when there is none), `Symbol (55)`, `SecurityTradingStatus (326)`. No `MDReqID` |
 | `35=h` session status | `TradingSessionID (336)` = `1` (the venue runs one trading session), `TradSesStatus (340)`. No `MDReqID` |
 
@@ -439,6 +451,11 @@ The book is published whole: a request that lists Bid or Offer receives both sid
 A subscriber that listed Trade only (no Bid or Offer) receives no book: its snapshots hold the
 last trade and no levels. In full-refresh mode it is sent such a `35=W` on each trade, in
 incremental mode a trade-print `35=X`.
+
+**An RFQ trade (T-0307, Feature 011 Rule MD-1).** It changes no book, so a full-refresh subscriber
+that listed Trade is sent a `35=W` when it arrives, its last entry the RFQ trade with its mark; an
+incremental subscriber gets the RFQ trade print. A print lost because the RFQ engine's channel to
+market data was full is not sent again; the trade stands.
 
 An incremental subscriber that keeps up receives no `35=W` after its first, other than the
 book-reset snapshots in the table. In particular the venue does not replace a `35=X` with a
@@ -548,7 +565,7 @@ The venue holds prices to 9 decimals (fixed-point × 10⁹, ADR 046) and quantit
   - SecurityRequestResult (560) is 0, 2 (none found) or 1 (unsupported request type).
 - **SecurityDefinitionRequest (35=c)** naming one instrument is answered with a SecurityDefinition (35=d): SecurityResponseType (323) 1 with the same fields, or 6 when the venue has no such instrument.
 - **Where and when.** Both are answered on the order-entry and market-data ports, gated by the catalog values `SECURITY_LIST_REQUEST` and `SECURITY_DEFINITION_REQUEST`.
-- **MinPriceIncrement** is a FIX 5.0 field the venue sends as an extension on FIX 4.4. The price precision follows from it: a FIX price is a decimal string, and the venue holds 9 decimals. The SBE market-data feed (schema version 2) carries each price as a `Price` composite: an `int64` mantissa with a constant exponent of −9.
+- **MinPriceIncrement** is a FIX 5.0 field the venue sends as an extension on FIX 4.4. The price precision follows from it: a FIX price is a decimal string, and the venue holds 9 decimals. The SBE market-data feed (schema version 3 since T-0307) carries each price as a `Price` composite: an `int64` mantissa with a constant exponent of −9.
 
 #### RFQ over FIX 4.4 (Feature 011, ADR 047)
 
@@ -625,7 +642,7 @@ Where the venue still differs:
 | QuoteID (117), venue's | the venue | the requester | One per quote revision shown to the requester; `Q` followed by digits. The requester accepts by it. A dealer's revision gets a new one, so a requester never trades at a price it was not shown. |
 | QuoteRespID (693) | the requester on its QuoteResponse; the venue on the QuoteResponses it sends dealers | each its own | The requester's must be unique within its session. |
 | QuoteID (117) on a report about a whole RFQ | the venue | both sides | FIX 4.4 requires a QuoteID on every QuoteStatusReport. One about the RFQ rather than a quote carries the RFQ's own id, `R` and digits, which no quote id a requester is shown (`Q` and digits) can equal; a dealer tells it from a report about its quote by its own QuoteIDs. `R0` where no RFQ is known (an answer about nothing found); the Symbol is then `[N/A]` if the message named none (T-0351). |
-| Trade id: SecondaryExecID (527) on ExecutionReports, TradeReportID (571) on TradeCaptureReport | the venue | both sides | One per trade, the same on both ExecutionReports (T-0306) and on the drop-copy TradeCaptureReport [RQ-7]. A decimal number, from the RFQ command that executed (ADR 048). FIX 4.4's ExecutionReport has no TradeReportID. |
+| Trade id: SecondaryExecID (527) on ExecutionReports; TrdMatchID (880) and SecondaryExecID (527) on TradeCaptureReport | the venue | both sides | One per trade, the same on both ExecutionReports (T-0306) and on the drop-copy TradeCaptureReport (T-0307) [RQ-7]. A decimal number, from the RFQ command that executed (ADR 048). FIX 4.4's ExecutionReport has no TradeReportID. The TradeCaptureReport's TradeReportID (571) is the drop copy's own counter, not the trade id (ADR 049 §6). |
 | ExecID (17) | the venue | each side | Per report, derived from its position in the RFQ event journal, as an order fill's is from the event journal's (ADR 045, ADR 048). The same in every run of a venue with persistence. |
 
 Ids are printable ASCII, at most 64 characters, and compared exactly [RQ-1].
@@ -762,11 +779,14 @@ Whichever of an acceptance and a withdrawal or expiry reaches the venue first de
 | 54 | Side | The requester's | The opposite |
 | 38 / 32 / 31 | OrderQty / LastQty / LastPx | The traded quantity and price (see "One trade per RFQ") | The same |
 | 14 / 151 / 6 | CumQty / LeavesQty / AvgPx | The quantity, 0, the price | The same |
-| 60 / 75 | TransactTime / TradeDate | The execution time; the trading date (T-0291) | The same |
+| 60 / 75 | TransactTime / TradeDate | The time the trade executed: the venue time logged with the RFQ command that executed it, the same on both reports, on a resend and on a report held for an offline session (T-0307). The trading date of that time (T-0291). A trade journaled before T-0307 has no time; its report takes the clock when it is built | The same |
+| 1 | Account | The account named by Account (1) on the requester's QuoteRequest (inside NoRelatedSym) (T-0307). Absent when it named none, or one the venue does not know | The account named by Account (1) on the dealer's Quote; likewise |
 | 453 | NoPartyIDs | The dealer as PartyRole 17 (Contra Firm), where disclosure allows | The requester as PartyRole 17, where disclosure allows |
 
-RFQ trades also go to drop copy (TradeCaptureReport 35=AE, TrdType 0, with the TradeReportID),
-the trade print, audit, settlement and the event feed [RQ-7].
+RFQ trades also go to drop copy (TradeCaptureReport 35=AE, TrdType 0, TrdSubType the RFQ value,
+TrdMatchID and SecondaryExecID the trade id; see "TradeCaptureReport" below), the trade print
+(marked, see "Market Data Message Layouts"), the last price, daily volume and positions, audit,
+settlement and the event feed (T-0307, ADR 049) [RQ-7].
 
 **One trade per RFQ.** The first acceptance the venue takes ends the RFQ, and the accepted quote
 is used whole: nothing of it stays live, and any later acceptance, of that quote or another, is
@@ -1101,13 +1121,16 @@ The internal `orderId` (a signed 64-bit integer with session and counter bits) i
 
 #### TradeCaptureReport (MsgType=AE) — Drop Copy
 
-Sent to drop copy sessions (port C) for every fill. Each report describes a single trade with both counterparty sides. See [../features/017-drop-copy/design.md](../features/017-drop-copy/design.md) for the full design.
+Sent to drop copy sessions (port C) for every fill of the order book and every RFQ trade (T-0307). Each report describes a single trade with both counterparty sides. See [../features/017-drop-copy/design.md](../features/017-drop-copy/design.md) for the full design.
 
 | Tag | Name | Notes |
 |-----|------|-------|
-| 571 | TradeReportID | Server-assigned unique trade identifier; monotonically increasing |
+| 571 | TradeReportID | Server-assigned unique report identifier; one counter for every report of both mechanisms, monotonically increasing (Feature 017 Rule DC-13). Not the trade's id: that is TrdMatchID (880) |
 | 487 | TradeReportTransType | 0=New (normal fill), 1=Cancel (trade bust), 2=Replace (trade correction). **Note:** when `TradeReportTransType=1 (Cancel)` or `2 (Replace)`, the `OrigTradeReportID` (tag 572) carrying the original `TradeReportID` must be included in the report to identify which trade is being corrected. |
-| 828 | TrdType | 0=Regular Trade |
+| 828 | TrdType | 0=Regular Trade, on every report (T-0307) |
+| 829 | TrdSubType | T-0307 (ADR 049 §6): a venue-defined value for the trade's mechanism: `market.drop-copy.trd-sub-type.order-book` (default 1) for an order-book trade, `market.drop-copy.trd-sub-type.rfq` (default 2) for an RFQ trade. A setting of `-1` leaves the tag off |
+| 880 | TrdMatchID | T-0307: the id both sides of the trade share: an order-book trade's fill id, or an RFQ trade's trade id. Omitted when it is 0 (an auction fill) |
+| 527 | SecondaryExecID | T-0307: RFQ reports only: the trade id, as on both of the trade's ExecutionReports |
 | 55 | Symbol | Instrument symbol |
 | 32 | LastQty | Fill quantity |
 | 31 | LastPx | Fill price |
@@ -1121,12 +1144,23 @@ Sent to drop copy sessions (port C) for every fill. Each report describes a sing
 | Tag | Name | Notes |
 |-----|------|-------|
 | 54 | Side | 1=Buy, 2=Sell |
-| 37 | OrderID | Server-assigned order identity |
-| 11 | ClOrdID | Client-assigned order identity |
+| 37 | OrderID | Server-assigned order identity. An RFQ trade's sides: `R<n>-1` (the requester's) and `R<n>-2` (the dealer's), `R<n>` the RFQ's venue id, as on their ExecutionReports |
+| 11 | ClOrdID | Client-assigned order identity. An RFQ trade's sides: as on their ExecutionReports (the requester's QuoteRespID, or its QuoteReqID under AUTO_BEST; the dealer's QuoteID) |
 | 1 | Account | Client account (omitted if not set) |
 | 14 | CumQty | Cumulative filled quantity for this order |
 | 151 | LeavesQty | Remaining open quantity |
 | 39 | OrdStatus | 1=Partially Filled, 2=Filled |
+
+An RFQ trade's report (T-0307) is one per trade, the requester's side as the aggressor: TransactTime
+(60) is the time the trade executed (the venue time logged with the executing RFQ command), and each
+side's Account (1) the one its QuoteRequest or Quote named. It goes to both firms' drop-copy
+sessions, as a fill's does.
+
+**Sessions not logged on (T-0307, Feature 017 Rule DC-7).** Every configured drop-copy session has
+a held subscription from start-up. Reports for it queue until its logon, which binds the
+subscription and flushes the queue, whether or not it has logged on since the venue started. A
+clean logout keeps the queue for the next logon. The queue is bounded by
+`market.drop-copy.queue-size`; a full queue drops and counts. This holds for both mechanisms.
 
 ### Human-Readable Codec Format (TextCodec)
 

@@ -1,8 +1,11 @@
 package com.soliscode.market.eventfeed;
 
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+
+import org.jspecify.annotations.Nullable;
 
 import com.soliscode.market.eventfeed.source.VenueSources;
 
@@ -13,17 +16,45 @@ import com.soliscode.market.eventfeed.source.VenueSources;
 /// @param commandLogDir the venue's `market.persistence.command-log-path`
 /// @param eventLogDir the venue's `market.persistence.event-log-path`
 /// @param adminBroadcastDir the venue's admin broadcast queue directory
-public record VenuePaths(Path commandLogDir, Path eventLogDir, Path adminBroadcastDir) {
+/// @param rfqEventLogDir T-0307: the venue's RFQ event journal, or `null` for a feed that does not read
+///        it; the venue keeps it at [#defaultRfqEventLogDir]
+public record VenuePaths(Path commandLogDir, Path eventLogDir, Path adminBroadcastDir,
+        @Nullable Path rfqEventLogDir) {
 
-    /// Validates that every path is present.
+    /// Suffix of the event-log directory's sibling holding the venue's RFQ stores (`RfqStores` in
+    /// `market-app`).
+    public static final String RFQ_STORES_SUFFIX = "-rfq";
+    /// Sub-directory of the RFQ stores directory holding the RFQ event journal.
+    public static final String RFQ_EVENTS_SUBDIR = "events";
+
+    /// Validates that every required path is present.
     ///
     /// @param commandLogDir the command-log directory
     /// @param eventLogDir the event-log directory
     /// @param adminBroadcastDir the admin broadcast directory
+    /// @param rfqEventLogDir the RFQ event journal directory, or `null`
     public VenuePaths {
         Objects.requireNonNull(commandLogDir, "commandLogDir");
         Objects.requireNonNull(eventLogDir, "eventLogDir");
         Objects.requireNonNull(adminBroadcastDir, "adminBroadcastDir");
+    }
+
+    /// The venue's paths with the RFQ event journal where the venue keeps it,
+    /// [#defaultRfqEventLogDir] of `eventLogDir`.
+    ///
+    /// @param commandLog the command-log directory
+    /// @param eventLog the event-log directory
+    /// @param adminBroadcast the admin broadcast directory
+    public VenuePaths(final Path commandLog, final Path eventLog, final Path adminBroadcast) {
+        this(commandLog, eventLog, adminBroadcast, defaultRfqEventLogDir(eventLog));
+    }
+
+    /// T-0307: where the venue keeps its RFQ event journal: `<eventLogDir>-rfq/events`.
+    ///
+    /// @param eventLogDir the venue's event-log directory
+    /// @return the RFQ event journal's directory
+    public static Path defaultRfqEventLogDir(final Path eventLogDir) {
+        return Path.of(eventLogDir + RFQ_STORES_SUFFIX).resolve(RFQ_EVENTS_SUBDIR);
     }
 
     /// Returns the book-changed log directory derived from the event-log directory.
@@ -37,6 +68,10 @@ public record VenuePaths(Path commandLogDir, Path eventLogDir, Path adminBroadca
     ///
     /// @return every venue directory the feed reads
     public List<Path> all() {
-        return List.of(commandLogDir, eventLogDir, bookChangedDir(), adminBroadcastDir);
+        List<Path> dirs = new ArrayList<>(List.of(commandLogDir, eventLogDir, bookChangedDir(), adminBroadcastDir));
+        if (rfqEventLogDir != null) {
+            dirs.add(rfqEventLogDir);
+        }
+        return List.copyOf(dirs);
     }
 }

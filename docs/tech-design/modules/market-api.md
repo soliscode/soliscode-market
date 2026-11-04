@@ -1297,6 +1297,15 @@ public interface PriceReference {
 
 ### 4.5 FillEvent
 
+*As built (T-0307, ADR 049): the RFQ engine no longer produces `FillEvent`s. It offers each trade's
+print to `RfqTradePrintSink` (`offer(instrumentId, tradeId, price, quantity, requesterBought,
+timeNanos)`, `NONE` where market data does not run), which the market-data event pump hands to
+`MatchingEventListener.onRfqTrade` (default no-op). Settlement uses `FillEvent` for each RFQ leg
+(fill id the RFQ trade id, order id the RFQ id). `RfqEvent` gains `accountId()` and
+`transactTimeMs()` (defaults 0) and the `EOD_CUT` event type (14); `RfqCommand` gains `accountId()`;
+`RfqCommandType.EOD_CUT` (13). `TradePrintEvent` and `SnapshotEvent` (`fixmd.spi.events`) gain the
+RFQ mark members (see market-marketdata.md).*
+
 An event enqueued by the RFQ engine (via `RfqTradeReporter`) and by the matching layer to notify the market-data thread of a fill. Carries the fields needed to update the last-trade price and session-statistics field groups in `DepthCacheEntry`. Defined in `market-api` because both `market-matching` (CLOB fills) and `market-rfq` (RFQ fills) produce these events, and `market-marketdata` consumes them -- all three modules depend only on `market-api`.
 
 ```java

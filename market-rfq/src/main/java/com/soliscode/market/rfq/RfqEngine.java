@@ -300,8 +300,9 @@ public class RfqEngine {
     /// @param command the command
     void onCommand(final RfqCommand command) {
         long seqNo = ++lastSeqNo;
-        commandLog.append(seqNo, clock.millis(), command);
-        eventPublisher.beginCommand(seqNo);
+        long timeMs = clock.millis();
+        commandLog.append(seqNo, timeMs, command);
+        eventPublisher.beginCommand(seqNo, timeMs);
         int participant = command.participantId();
         if (participant != 0) {
             if (command.dealerId() != 0) {
@@ -341,10 +342,26 @@ public class RfqEngine {
     /// the venue remembers the RFQ.
     ///
     /// @param reader a reader from the journal's start
-    /// @return the position of the journal's last event
+    /// @return the position of the journal's last event; T-0307: where a lone leg was repaired, the
+    ///     position before the lone leg, so that a poller starting there reads both legs
     public long recover(final RfqEventReader reader) {
         RfqEvent event;
+        // T-0307: the journal's last event, and whether it is a fill's first leg without its second.
+        RfqEvent lone = null;
+        long beforeLone = 0L;
+        long previous = 0L;
         while ((event = reader.poll()) != null) {
+            if (event.eventType() == RfqEvent.TRADE_EXECUTED) {
+                if (lone != null && lone.tradeId() == event.tradeId()) {
+                    lone = null;
+                } else {
+                    lone = event;
+                    beforeLone = previous;
+                }
+            } else {
+                lone = null;
+            }
+            previous = reader.position();
             long rfqId = event.rfqId();
             switch (event.eventType()) {
                 case RfqEvent.REQUEST_ACCEPTED -> {
@@ -377,7 +394,41 @@ public class RfqEngine {
         if (!openAtRestart.isEmpty()) {
             log.info("RFQ restart: {} RFQ(s) were open", openAtRestart.size());
         }
-        return reader.position();
+        long tail = reader.position();
+        if (lone != null && lone.tradeId() != 0L && repairLoneLeg(lone)) {
+            // A first poller start reads both legs, the lone one and its repair, together.
+            return beforeLone;
+        }
+        return tail;
+    }
+
+    /// T-0307 (ADR 049): the journal ends with a trade's requester leg alone (the process stopped
+    /// between the two appends). The dealer's leg is journaled from the logged QUOTE command that
+    /// leg names, the last one logged before the command that executed (whose number the trade id
+    /// carries): its sender is the dealer, with its participant id and account; the price, quantity
+    /// and time are the leg's, the side the other. Not printed: market data is told live only.
+    private boolean repairLoneLeg(final RfqEvent lone) {
+        final long executedBy = RfqEventPublisher.executedBy(lone.tradeId());
+        final RfqCommand[] quote = new RfqCommand[1];
+        commandLog.scan((seqNo, command) -> {
+            if (seqNo >= executedBy) {
+                return false;
+            }
+            if (command.commandType() == 2 /* QUOTE */ && command.quoteId() == lone.quoteId()) {
+                quote[0] = command;
+            }
+            return true;
+        });
+        RfqCommand dealer = quote[0];
+        if (dealer == null) {
+            log.warn("RFQ restart: trade {} of RFQ {} has one leg in the journal and no logged quote {}: left alone",
+                lone.tradeId(), lone.rfqId(), lone.quoteId());
+            return false;
+        }
+        eventPublisher.publishRepairedLeg(dealer.sessionId(), dealer.participantId(), lone, dealer.accountId());
+        log.warn("RFQ restart: trade {} of RFQ {} had one leg in the journal; the dealer's leg is journaled",
+            lone.tradeId(), lone.rfqId());
+        return true;
     }
 
     /// ADR 048 (`market.rfq.restart.open-rfqs` END): logs and applies the restart command, before
@@ -448,6 +499,8 @@ public class RfqEngine {
             case 10 -> onStatusRequest(command);
             case 11 -> closedInstruments.remove(command.instrumentId());
             case 12 -> onVenueRestarted();
+            // T-0307 (ADR 049): the end of a business date, for settlement; no RFQ changes.
+            case 13 -> eventPublisher.publishEodCut(command.quantity());
             default -> log.warn("Unknown RFQ command type: {}", type);
         }
     }

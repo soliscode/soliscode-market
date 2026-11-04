@@ -10,6 +10,37 @@ Feature 028 introduces a nanosecond-precision order audit trail that captures ev
 
 ---
 
+## As built (T-0307, ADR 049 §4, §9)
+
+What the venue writes today is **audit trade records**, not the order lifecycle trail this design
+describes. `AuditEventConsumer` (built but never started, its source empty) is replaced by one
+recorder thread (`audit-consumer`) that writes one record per side of every trade:
+
+- **What is recorded:** order-book fills (ExecType 1, 2), busts (7) and corrections (8), and the two
+  legs of every RFQ trade (RFQ is in scope for trade records). Each record names its mechanism
+  (`ORDER_BOOK` or `RFQ`), ExecType, the trade id both sides share (the fill id, a correction's own
+  id, or the RFQ trade id), the fill a bust or correction names, the order (an RFQ leg: the RFQ),
+  account, instrument, side, price, quantity, cumulative and leaves quantity, transact time,
+  trading date, and the source (0 matching, 15 RFQ) and position it was read from.
+- **Where it reads, by topology.** Topology B tails queues on disk with a durable position:
+  matching's event log (or, for the orchestrated `audit` role, the matching transport's Chronicle
+  events queue) and the RFQ event journal. Topologies A and C are fed by the session process's
+  pollers through a bounded, pre-allocated feed (`market.audit.feed-capacity`, default 65,536) that
+  drops and counts when full, so the order path never waits; a crash loses what it still holds.
+  Durable audit in Topology C is #367.
+- **One recorder per venue:** `market.audit.record` (default `true`); the orchestrator sets it so
+  that exactly one process records.
+- **Where it writes:** with persistence and a database, the `market_trade_records` table (columns
+  added by migration V15), each record and its source's position in one transaction, so a replay
+  writes nothing twice; else daily files `{market.eod.output-dir}/audit/trades-<date>.log` (CSV)
+  with the position in `position-<source>` after each flushed batch, so a crash can repeat one
+  batch's lines, each naming its position. A failed write is retried; the position never passes it.
+- **First start:** a source with no kept position starts at its queue's end; trades from before the
+  upgrade are not recorded.
+
+Order lifecycle records (New, Cancelled, Rejected, Replace, the session-layer rejection log, the
+receipt and execution timestamps as audit fields) remain as designed below and are not built.
+
 ## Scope
 
 ### In Scope
@@ -41,7 +72,7 @@ Feature 028 introduces a nanosecond-precision order audit trail that captures ev
 - Session-layer order-context store persistence — see Feature 009 (Rule P-08)
 - Drop copy FIX sessions — see Feature 019
 - End-of-day position and settlement records — see Feature 029
-- RFQ lifecycle audit records — RFQ events do not produce `MatchingEvent` execution reports and are out of scope for this feature
+- RFQ lifecycle audit records — RFQ events do not produce `MatchingEvent` execution reports and are out of scope for this feature (RFQ trade legs are recorded as audit trade records since T-0307; the RFQ lifecycle is not)
 
 ---
 

@@ -39,6 +39,8 @@ Drop copy fan-out must be **off the critical path**: the primary order-entry ses
 
 If a drop copy session is not connected when a fill occurs, the `TradeCaptureReport` is stored in the drop copy session's QFJ FileStore. On reconnect, the client receives missed reports via standard FIX `ResendRequest` gap-fill (DC-08).
 
+*As built (T-0307, ADR 049 §6):* every configured drop-copy session has a subscription from start-up, so the reports made before its first logon of the run queue for it (bounded by `market.drop-copy.queue-size`, a full queue dropping and counting) and are sent at that logon. A clean logout keeps the queue for the next logon; before, a subscription existed only from a session's logon to its logout. Both mechanisms, order book and RFQ.
+
 ### Rule DC-8 — Fill Events Only
 
 Only **fill events** trigger drop copy. Order lifecycle events (New, Cancelled, Rejected, Replace) and `OrderCancelReject` messages are **not** sent to drop copy sessions (DC-09).
@@ -64,6 +66,8 @@ The `SenderCompID`/`TargetCompID` pair for a drop copy session must be globally 
 ### Rule DC-13 — TradeReportID
 
 Each `TradeCaptureReport` includes a unique `TradeReportID` (tag 571), server-assigned and monotonically increasing (DC-15).
+
+*As built (T-0307):* one counter for the reports of both mechanisms. The id both sides of a trade share is in TrdMatchID (880): the order-book fill id, or the RFQ trade id. Every report also carries TrdType (828) 0 and TrdSubType (829) for its mechanism (`market.drop-copy.trd-sub-type.order-book`, default 1; `.rfq`, default 2; -1 omits it), and an RFQ report SecondaryExecID (527), the trade id.
 
 ### Rule DC-14 — TradeReportTransType
 

@@ -220,6 +220,59 @@ final class MatchingEventCodecTest {
     }
 
     @Test
+    void rfqTradeRoundTripsAllFields_toOnRfqTrade_only() {
+        // T-0307: an RFQ trade frame decodes to onRfqTrade, never onTrade.
+        MatchingEventCodec codec = new MatchingEventCodec();
+        byte[] buf = new byte[MatchingEventCodec.TRADE_BODY_BYTES];
+        int len = codec.encodeRfqTrade(77, 0x1122334455667788L, 100_5000L, 250L,
+                /*aggressorIsBuy=*/false, 0x0a0b0c0d0e0f1011L, buf, 0);
+        assertEquals(MatchingEventCodec.TRADE_BODY_BYTES, len);
+        assertEquals(MatchingEventCodec.SUBTYPE_RFQ_TRADE, buf[0]);
+
+        CapturingListener listener = new CapturingListener();
+        codec.decode(buf, 0, len, listener);
+
+        assertEquals(0, listener.tradeCount);
+        assertEquals(1, listener.rfqTradeCount);
+        assertEquals(77, listener.lastTradeInstrumentId);
+        assertEquals(0x1122334455667788L, listener.lastTradeId);
+        assertEquals(100_5000L, listener.lastTradePrice);
+        assertEquals(250L, listener.lastTradeQuantity);
+        assertEquals(false, listener.lastTradeAggressorIsBuy);
+        assertEquals(0x0a0b0c0d0e0f1011L, listener.lastTradeExecutionTimeNanos);
+    }
+
+    @Test
+    void rfqTradeSubType_isNoneThePreviousReleaseKnows() {
+        // A relay of the previous release knows sub-types 0x01..0x05 and throws on any other
+        // (its decoder's default branch), so it skips an RFQ trade rather than print it as an
+        // order-book trade. Order-book trade frames are unchanged.
+        byte rfq = MatchingEventCodec.SUBTYPE_RFQ_TRADE;
+        for (byte known : new byte[] {MatchingEventCodec.SUBTYPE_BOOK_DELTA, MatchingEventCodec.SUBTYPE_BOOK_CHANGED,
+                MatchingEventCodec.SUBTYPE_TRADE, MatchingEventCodec.SUBTYPE_SECURITY_STATE,
+                MatchingEventCodec.SUBTYPE_SYSTEM_EVENT}) {
+            org.junit.jupiter.api.Assertions.assertNotEquals(known, rfq);
+        }
+        MatchingEventCodec codec = new MatchingEventCodec();
+        byte[] trade = new byte[MatchingEventCodec.TRADE_BODY_BYTES];
+        byte[] rfqTrade = new byte[MatchingEventCodec.TRADE_BODY_BYTES];
+        codec.encodeTrade(7, 1L, 2L, 3L, true, 4L, trade, 0);
+        codec.encodeRfqTrade(7, 1L, 2L, 3L, true, 4L, rfqTrade, 0);
+        assertEquals(MatchingEventCodec.SUBTYPE_TRADE, trade[0]);
+        // Same body after the sub-type byte.
+        assertArrayEquals(java.util.Arrays.copyOfRange(trade, 1, trade.length),
+                java.util.Arrays.copyOfRange(rfqTrade, 1, rfqTrade.length));
+    }
+
+    @Test
+    void rfqTradeDecodeRejectsShortBuffer() {
+        MatchingEventCodec codec = new MatchingEventCodec();
+        byte[] tooShort = new byte[]{MatchingEventCodec.SUBTYPE_RFQ_TRADE, 0, 0};
+        assertThrows(IllegalArgumentException.class,
+                () -> codec.decode(tooShort, 0, tooShort.length, new CapturingListener()));
+    }
+
+    @Test
     void tradeDecodeRejectsShortBuffer() {
         MatchingEventCodec codec = new MatchingEventCodec();
         byte[] tooShort = new byte[]{MatchingEventCodec.SUBTYPE_TRADE, 0, 0};
@@ -256,6 +309,7 @@ final class MatchingEventCodecTest {
         private long lastSecurityStateEventTimeNanos;
 
         private int tradeCount;
+        private int rfqTradeCount;
         private int lastTradeInstrumentId;
         private long lastTradeId;
         private long lastTradePrice;
@@ -272,6 +326,19 @@ final class MatchingEventCodecTest {
                             final long price, final long quantity,
                             final boolean aggressorIsBuy, final long executionTimeNanos) {
             this.tradeCount++;
+            this.lastTradeInstrumentId = instrumentId;
+            this.lastTradeId = tradeId;
+            this.lastTradePrice = price;
+            this.lastTradeQuantity = quantity;
+            this.lastTradeAggressorIsBuy = aggressorIsBuy;
+            this.lastTradeExecutionTimeNanos = executionTimeNanos;
+        }
+
+        @Override
+        public void onRfqTrade(final int instrumentId, final long tradeId,
+                               final long price, final long quantity,
+                               final boolean aggressorIsBuy, final long executionTimeNanos) {
+            this.rfqTradeCount++;
             this.lastTradeInstrumentId = instrumentId;
             this.lastTradeId = tradeId;
             this.lastTradePrice = price;

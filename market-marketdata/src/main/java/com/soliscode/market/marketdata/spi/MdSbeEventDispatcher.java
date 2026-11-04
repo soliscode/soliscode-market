@@ -94,6 +94,19 @@ public final class MdSbeEventDispatcher implements MatchingEventListener {
                 aggressorIsBuy, executionTimeNanos));
     }
 
+    /// RFQ trade print (T-0307, ADR 049 §5): a `TradeReport` whose
+    /// `mechanism` is RFQ. Allocates the record as [#onTrade] does.
+    @Override
+    public void onRfqTrade(final int instrumentId,
+                           final long tradeId,
+                           final long price,
+                           final long quantity,
+                           final boolean aggressorIsBuy,
+                           final long executionTimeNanos) {
+        onTrade(new MdSbeTrade(instrumentId, tradeId, price, quantity,
+                aggressorIsBuy, executionTimeNanos, MdSbeTrade.Mechanism.RFQ));
+    }
+
     /// Primitive-parameter override invoked when the matching layer's
     /// `InstrumentStateStore.transition` fires (T-0102). Maps the
     /// matching-layer `TradingState` (10 values) to the SBE wire

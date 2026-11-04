@@ -41,6 +41,9 @@ public final class ArtioTradeCaptureReportBuilder {
     private final TradeReportIdGenerator tradeReportIdGenerator;
     private final @Nullable InstrumentService instrumentService;
     private volatile @Nullable TradingDates tradingDates;
+    /// T-0307: TrdSubType (829) by mechanism; -1 leaves it off.
+    private volatile int orderBookTrdSubType = 1;
+    private volatile int rfqTrdSubType = 2;
     private final FixInstrumentFields instrumentFields = new FixInstrumentFields();
 
     /// Creates a builder backed by the given ID generator.
@@ -144,6 +147,16 @@ public final class ArtioTradeCaptureReportBuilder {
         }
     }
 
+    /// T-0307 (ADR 049): the TrdSubType (829) of each mechanism's reports, from
+    /// `market.drop-copy.trd-sub-type.order-book` and `.rfq`; -1 leaves 829 off.
+    ///
+    /// @param orderBook the order book's value
+    /// @param rfq the RFQ's value
+    public void setTrdSubTypes(final int orderBook, final int rfq) {
+        this.orderBookTrdSubType = orderBook;
+        this.rfqTrdSubType = rfq;
+    }
+
     /// T-0291: sets where the trading date comes from; without it, a trade is dated by its UTC
     /// calendar date.
     ///
@@ -205,6 +218,20 @@ public final class ArtioTradeCaptureReportBuilder {
                 .getBytes(StandardCharsets.US_ASCII));
         encoder.transactTime(toUtcTimestamp(record.transactTimeMs()).getBytes(StandardCharsets.US_ASCII));
         encoder.previouslyReported(false);
+        // T-0307 (ADR 049): every report says its mechanism (TrdType 0, TrdSubType the venue's value),
+        // and the id both sides share in TrdMatchID; an RFQ report carries the trade id its
+        // ExecutionReports carry in SecondaryExecID. TradeReportID stays the one counter (DC-13).
+        encoder.trdType(0);
+        int subType = record.mechanism() == DropCopyTradeRecord.RFQ ? rfqTrdSubType : orderBookTrdSubType;
+        if (subType >= 0) {
+            encoder.trdSubType(subType);
+        }
+        if (record.matchId() != 0L) {
+            encoder.trdMatchID(Long.toString(record.matchId()));
+        }
+        if (record.secondaryExecId() != 0L) {
+            encoder.secondaryExecID(Long.toString(record.secondaryExecId()));
+        }
         encoder.instrument().symbol(record.symbol());
         reference(encoder, record.symbol());
 
@@ -218,7 +245,7 @@ public final class ArtioTradeCaptureReportBuilder {
     private static void populateSideGroup(final SidesGroupEncoder group,
                                           final DropCopyTradeRecord.DropCopySideSnapshot side) {
         group.side(side.side() == 0 ? '1' : '2');
-        group.orderID(Long.toString(side.orderId()));
+        group.orderID(side.orderIdText() != null ? side.orderIdText() : Long.toString(side.orderId()));
         group.clOrdID(side.clOrdId() != null ? side.clOrdId() : "");
         if (side.account() != null && !side.account().isEmpty()) {
             group.account(side.account());

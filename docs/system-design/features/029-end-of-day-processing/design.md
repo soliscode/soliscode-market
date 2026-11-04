@@ -4,6 +4,8 @@
 >
 > **As implemented (T-0238 to T-0248).** This design predates the implementation; where they differ, [requirements.md](requirements.md) Rule EOD-1a is the reference. In particular: the end-of-day run (`EndOfDayRun`, session layer) has three triggers (`market.eod.trigger`: `SCHEDULE`, `MANUAL`, `ADMIN_CUT` with `market.eod.admin-cut-time`); it sends `CANCEL_ALL_DAY` and `EOD_CUT` through the matching command path (no sequencer injection port, T-0247) and settles up to the `EOD_CUT` marker; the daily volume counters are reset by each run. `market.eod.trigger-mode` and `market.eod.reset-time` are retired (T-0248).
 
+> **As implemented (T-0307, ADR 049 §2).** Settlement reads two sources where RFQ runs: matching's events and the RFQ event journal (or, without persistence, the RFQ legs the session layer keeps in memory). The run sends the RFQ engine an `EOD_CUT` after matching's, and each source is read up to its own marker, with its own recorded cuts (RFQ's as shard 15's watermark files). Both go into **one** settlement file per date, so an account's position in an instrument counts its RFQ trades and its order-book fills together. The RFQ source's floor is recorded on the first start of the release, so RFQ trades journaled before it are not settled. See requirements.md Rule EOD-1a, "RFQ trades, as implemented".
+
 ---
 
 ## Summary

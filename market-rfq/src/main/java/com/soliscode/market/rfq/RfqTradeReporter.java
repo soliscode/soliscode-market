@@ -1,125 +1,77 @@
 package com.soliscode.market.rfq;
 
-import org.agrona.concurrent.AtomicBuffer;
-import org.jctools.queues.MessagePassingQueue;
-import org.jspecify.annotations.Nullable;
+import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-/// Emits trade reports on RFQ execution to the market-data fill queue and
-/// the session layer's last-trade-price cache.
+import com.soliscode.market.api.RfqTradePrintSink;
+
+/// T-0307 (Feature 011 Rule MD-1, ADR 049): tells market data of each RFQ trade, once, live, on the
+/// engine thread: the trade print and the last trade. Nothing of the quotes or the dealer is given
+/// (MD-2). Only while the engine holds its lease, as its events are journaled: a standby prints
+/// nothing.
 ///
-/// On TRADE_EXECUTED:
+/// A full channel drops the print and counts it; the trade stands, and every other consumer reads
+/// it from the RFQ event journal.
 ///
-///   - Claims a pre-allocated `FillEvent` from the pool and populates
-///       it with instrumentId, price, quantity, and source=RFQ (source value 1).
-///   - Calls `fillEventQueue.offer(fillEvent)`. If the queue is full,
-///       the `FillEvent` is returned to the pool and `fillsDropped`
-///       is incremented (drop-on-full semantics).
-///
-///
-/// If `fillEventQueue` is `null` (field groups disabled), steps 1
-/// and 2 are skipped entirely.
-///
-/// Thread safety: NOT thread-safe. Single-threaded access from the RFQ consumer thread.
+/// Thread safety: NOT thread-safe. Single-threaded access from the RFQ engine thread.
 public class RfqTradeReporter {
 
     private static final Logger log = LoggerFactory.getLogger(RfqTradeReporter.class);
-    private static final int FILLS_DROPPED_OFFSET = 0;
+    private static final long LOG_INTERVAL_NANOS = TimeUnit.SECONDS.toNanos(1);
 
-    /// Queue is null when market-data fill broadcast is disabled.
-    private final @Nullable MessagePassingQueue<MutableFillEvent> fillEventQueue;
-    private final MutableFillEvent[] fillEventPool;
-    private int fillEventPoolTop;
-    private final AtomicBuffer fillsDroppedCounter;
+    private final RfqTradePrintSink sink;
+    private final BooleanSupplier leaseHeld;
+    private long dropped;
+    private long lastDropLogNanos;
 
-    /// Creates a reporter with the given fill event queue and pool.
+    /// Creates a reporter.
     ///
-    /// @param fillEventQueueArg outbound fill queue, or `null` if disabled
-    /// @param fillEventPoolArg pre-allocated fill event pool
-    /// @param fillsDroppedCounterArg counter for dropped fills
-    public RfqTradeReporter(
-            final @Nullable MessagePassingQueue<MutableFillEvent> fillEventQueueArg,
-            final MutableFillEvent[] fillEventPoolArg,
-            final AtomicBuffer fillsDroppedCounterArg) {
-        this.fillEventQueue = fillEventQueueArg;
-        this.fillEventPool = fillEventPoolArg;
-        this.fillEventPoolTop = fillEventPoolArg.length;
-        this.fillsDroppedCounter = fillsDroppedCounterArg;
+    /// @param sinkArg where prints go ([RfqTradePrintSink#NONE] where market data does not run)
+    /// @param leaseHeldArg whether the engine holds its lease (`LeaseManager::isHeld`): prints only then
+    public RfqTradeReporter(final RfqTradePrintSink sinkArg, final BooleanSupplier leaseHeldArg) {
+        this.sink = sinkArg;
+        this.leaseHeld = leaseHeldArg;
+    }
+
+    /// A reporter that prints nothing (tests, and processes without market data).
+    ///
+    /// @return the reporter
+    public static RfqTradeReporter none() {
+        return new RfqTradeReporter(RfqTradePrintSink.NONE, () -> true);
     }
 
     /// Reports a completed RFQ trade.
     ///
-    /// @param instrumentId integer instrument identifier
-    /// @param price execution price, fixed-point x 10,000
-    /// @param quantity executed quantity
-    public void reportTrade(final int instrumentId, final long price, final long quantity) {
-        if (fillEventQueue != null) {
-            if (fillEventPoolTop > 0) {
-                MutableFillEvent event = fillEventPool[--fillEventPoolTop];
-                event.set(instrumentId, price, quantity, 1 /* source=RFQ */);
-                boolean offered = fillEventQueue.offer(event);
-                if (!offered) {
-                    fillEventPool[fillEventPoolTop++] = event;
-                    fillsDroppedCounter.getAndAddLong(FILLS_DROPPED_OFFSET, 1L);
-                    log.debug("RFQ fill event dropped for instrumentId={}", instrumentId);
-                }
-                // On successful offer, market-data consumer returns FillEvent to pool
-            } else {
-                fillsDroppedCounter.getAndAddLong(FILLS_DROPPED_OFFSET, 1L);
-                log.warn("RFQ fill event pool exhausted for instrumentId={}", instrumentId);
+    /// @param instrumentId the instrument
+    /// @param tradeId the RFQ trade id
+    /// @param price the price (`PriceScale`)
+    /// @param quantity the quantity
+    /// @param requesterBought whether the requester bought (the print's aggressor side)
+    /// @param transactTimeMs the venue time of the command that executed, epoch milliseconds
+    public void reportTrade(final int instrumentId, final long tradeId, final long price, final long quantity,
+                            final boolean requesterBought, final long transactTimeMs) {
+        if (!leaseHeld.getAsBoolean()) {
+            return;
+        }
+        if (!sink.offer(instrumentId, tradeId, price, quantity, requesterBought,
+                TimeUnit.MILLISECONDS.toNanos(transactTimeMs))) {
+            dropped++;
+            long now = System.nanoTime();
+            if (now - lastDropLogNanos >= LOG_INTERVAL_NANOS) {
+                lastDropLogNanos = now;
+                log.warn("RFQ trade print dropped (market-data channel full): instrument={} tradeId={}; {} dropped",
+                        instrumentId, tradeId, dropped);
             }
         }
     }
 
-    /// Returns a fill event to the pool. Called by the market-data consumer after reading.
+    /// The prints dropped so far for want of room.
     ///
-    /// @param event the fill event to return
-    public void returnToPool(final MutableFillEvent event) {
-        fillEventPool[fillEventPoolTop++] = event;
-    }
-
-    /// Mutable FillEvent value holder -- pre-allocated, reset between uses.
-    public static final class MutableFillEvent {
-        private int instrumentId;
-        private long price;
-        private long quantity;
-        private int source; // 0=CLOB, 1=RFQ
-
-        /// Creates an uninitialized fill event. Call `set` before use.
-        public MutableFillEvent() {}
-
-        /// Sets all fields for a trade fill.
-        ///
-        /// @param instrumentIdArg the instrument identifier
-        /// @param priceArg execution price (fixed-point)
-        /// @param quantityArg executed quantity
-        /// @param sourceArg fill source (0=CLOB, 1=RFQ)
-        public void set(final int instrumentIdArg, final long priceArg, final long quantityArg, final int sourceArg) {
-            this.instrumentId = instrumentIdArg;
-            this.price = priceArg;
-            this.quantity = quantityArg;
-            this.source = sourceArg;
-        }
-
-        /// Returns the instrument identifier.
-        ///
-        /// @return the instrument ID
-        public int instrumentId() { return instrumentId; }
-
-        /// Returns the execution price (fixed-point).
-        ///
-        /// @return the price
-        public long price()       { return price; }
-
-        /// Returns the executed quantity.
-        ///
-        /// @return the quantity
-        public long quantity()    { return quantity; }
-
-        /// Returns the fill source (0=CLOB, 1=RFQ).
-        ///
-        /// @return the source code
-        public int source()       { return source; }
+    /// @return the count
+    public long dropped() {
+        return dropped;
     }
 }

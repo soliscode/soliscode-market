@@ -205,7 +205,7 @@ Fields not sourced from `BookChanged` require separate event paths into the mark
 
 | Field Group | Event Source | Delivery Mechanism |
 |-------------|-------------|-------------------|
-| `LAST_TRADE` | `MatchingEvent` fills (CLOB) + `RfqTradeEvent` (RFQ) | CLOB fills: market-data thread consumes from a SPSC queue (matching thread → market-data thread); maps `fillPx` → `lastPx`, `fillQty` → `lastQty`. RFQ fills: market-data thread consumes from a **separate** SPSC queue (RFQ engine → market-data thread); maps `RfqTradeEvent.price` → `lastPx`, `RfqTradeEvent.qty` → `lastQty`. See §RFQ Trade Print Delivery below. |
+| `LAST_TRADE` | `MatchingEvent` fills (CLOB) + `RfqTradeEvent` (RFQ) | *As built (T-0307): RFQ trades are printed, not cached; see §RFQ Trade Print Delivery.* CLOB fills: market-data thread consumes from a SPSC queue (matching thread → market-data thread); maps `fillPx` → `lastPx`, `fillQty` → `lastQty`. RFQ fills: market-data thread consumes from a **separate** SPSC queue (RFQ engine → market-data thread); maps `RfqTradeEvent.price` → `lastPx`, `RfqTradeEvent.qty` → `lastQty`. See §RFQ Trade Print Delivery below. |
 | `TRADING_STATUS` | `InstrumentStateStore` phase transitions | Phase-change events delivered to market-data thread via a lightweight SPSC queue; updates `DepthCache.tradingStatus` |
 | `SESSION_STATS` | `MatchingEvent` fills (CLOB) + `RfqTradeEvent` (RFQ) + `InstrumentStateStore` phase transitions | Consumes from both the CLOB fill SPSC queue and the RFQ fill SPSC queue. On each fill (CLOB or RFQ): updates `highPx` (if fill price > current), `lowPx` (if fill price < current or zero), `totalVolume` (cumulative), `openPx` (if still zero). On phase transitions: resets statistics per session reset rules. |
 
@@ -229,6 +229,32 @@ An RFQ fill does not produce a `BookChanged` event (the CLOB order book is unaff
 The RFQ fill SPSC queue is not created when `market.rfq.enabled=false`; the CLOB fill queue is still created whenever `LAST_TRADE` or `SESSION_STATS` is enabled.
 
 See Feature 011, Rules MD-1 and MD-3 for the RFQ engine's responsibilities in emitting `RfqTradeEvent`.
+
+*As built (T-0307, ADR 049 §5, §8).* The design above was not built; RFQ prints reach market data
+as follows, whatever the configured field groups:
+
+- **The channel.** The RFQ engine, once per trade and only while it holds its lease, writes the
+  print into a pre-allocated single-producer ring (sized by
+  `market.market-data.rfq-fill-queue-capacity`, rounded up to a power of two, 1,024 when unset).
+  The MD event pump of the engine's process drains it after its event channel each iteration and
+  hands each print to the event broker, as a trade of its own kind (`onRfqTrade`: instrument, RFQ
+  trade id, price, quantity, the requester's side as aggressor, time). A full ring drops the print,
+  counts it and logs a WARN at most once a second; the trade stands. A print is told once, live:
+  it is not replayed after a restart.
+- **The depth cache is not updated.** Its last-trade and session-statistics fields are untouched by
+  either mechanism's trades; session statistics are not published on the live path.
+- **FIX.** A trade print (35=X, 269=2, 278 the RFQ trade id, 270, 271) with the RFQ mark after 271:
+  `market.market-data.rfq-trade-mark.field` (`MD_MKT` 275 by default, `TRADING_SESSION_SUB_ID` 625,
+  `TRADE_CONDITION` 277, `NONE`) set to `.value` (default `RFQ`). The print becomes the
+  instrument's last trade for snapshots, whose last-trade entry carries the mark; a full-refresh
+  subscriber that listed Trade is sent a snapshot (an RFQ trade changes no book). Order-book prints
+  carry no mark.
+- **SBE.** A `TradeReport` with `mechanism` RFQ (Feature 037, schema version 3).
+- **Relay (Topologies B and C).** The primary's relay publisher sends RFQ trades in a frame type of
+  their own, decoded by the relay into the same call. A relay of the previous release does not
+  know the type and skips the frame with a WARN, so it omits RFQ prints rather than show them as
+  order-book trades.
+- **Nothing of the quotes** (Feature 011 Rule MD-2): no quote, quote id, dealer or requester.
 
 #### Interaction with Relay Architecture
 

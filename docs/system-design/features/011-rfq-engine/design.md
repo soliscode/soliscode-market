@@ -495,6 +495,441 @@ sessions, not firms. Two sessions of one firm can meet it.
   - W-4 with one firm, and with two refused (99);
   - a runtime change of the minimum through the admin API applies to the next RFQ.
 
+## RFQ trades downstream (T-0307, RQ-7, ADR 049)
+
+An RFQ trade reaches audit, settlement, drop copy, the trade print and last price, the event feed
+and daily volume. Decided with the user on 2026-11-03 (#307): audit trade records are built for
+every trade, order-book fills included (none was written before); drop copy marks the mechanism in
+TrdSubType; RFQ trades join the event feed's `trades` stream; the trade print's RFQ mark is a
+setting.
+
+*As built (T-0307).* What follows describes the code. Where the build differs from the design as
+reviewed, the paragraph says so ("as built").
+
+```mermaid
+flowchart LR
+    E[RFQ engine] -->|TRADE_EXECUTED x2, EOD_CUT| J[(rfq/events)]
+    E -->|one print per trade| C[RFQ print channel]
+    C --> MP[md-event-pump]
+    MP --> MD[depth cache, FIX 35=X, SBE, relay]
+    J --> P[RFQ response poller]
+    P --> ER[ExecutionReports]
+    P --> DC[drop copy TCR]
+    P --> DV[daily volume, positions]
+    P --> LP[last trade price RFQ slot]
+    P -->|no persistence| SC[settlement capture]
+    J -->|with persistence| ST[settlement run]
+    J --> AU[audit recorder]
+    MJ[(matching journal)] --> AU
+    J --> EF[event feed]
+```
+
+### The trade event
+
+`RfqEvent.TRADE_EXECUTED`, one per leg, written one after the other by the command that executed
+(requester leg first, then the dealer's; one trade id), gains two fields at the end of its block
+(SBE schema version 10, which T-0311 opened and no release has shipped):
+
+| Field | Type | What |
+|-------|------|------|
+| `accountId` | int32 | The leg's own account: the venue's id for the Account (1) the requester sent on its QuoteRequest (inside NoRelatedSym), or the dealer on its Quote. Resolved by `MembershipService.resolveAccountId`, as an order's is: absent or unknown, 0 |
+| `transactTimeMs` | int64 | The venue time `RfqEngine.onCommand` logs with the command that executed |
+
+- **Where the account comes from.** `RfqCommand` gains `accountId` (end of block), set by the
+  translator on QUOTE_REQUEST and QUOTE, 0 on the others. The processor keeps the requester's on the
+  RFQ and each dealer's on its quote entry (a requoted quote takes the new one), and hands both to
+  `publishTradeExecuted`.
+- **Where the time comes from.** `RfqEngine.onCommand` already reads `clock.millis()` to log the
+  command; it tells the publisher, as it tells it the command's number, and the publisher stamps
+  every event of that command. Only `TRADE_EXECUTED` carries it on the wire for now.
+- **Old entries.** A journal entry has no message header, and an `RfqEvent`'s `text` follows its
+  block, so a longer block alone would read a 0.1.28 entry's text as the new fields. Every entry
+  written from now on therefore starts with two bytes, `0xFF` (no event type has that value) and the
+  schema version (10), then the block and the text. `RfqEventCodec.decode` reads the first byte: `0xFF`,
+  the block at version 10 after the two bytes; anything else, a 0.1.28 entry, wrapped with its
+  acting block length 96 and acting version 9, so the new fields (`sinceVersion="10"`) read as their
+  null value, taken as account 0 and time 0, and the text from offset 96. The poller then takes the
+  clock for the report, as before. The in-memory journal holds objects, not bytes, and needs neither.
+  `RfqCommand` (no var-data; read by length into a fresh zeroed buffer) needs no marker; its version-9
+  test compares the entry's length with the old 112, not with the new block length.
+- **A lone leg.** The two legs are two appends; a crash between them leaves the requester's leg
+  without the dealer's. `RfqEngine.recover` (persistence only; it reads the whole journal before
+  anything else does) finds the journal's last entry a `TRADE_EXECUTED` whose trade id has one leg,
+  and journals the dealer's leg before the restart's own commands: the dealer is the sender of the
+  last QUOTE command with the leg's quote id logged before the command that executed (the trade id
+  carries that command's number, which bounds the search): the leg's target its `sessionId`, as
+  `RfqProcessor.onQuote` takes the dealer, its participant id and account; the price and quantity the
+  leg's, the side the other, the time the leg's. The dealer then gets its report, and every consumer
+  reads both legs. Logged at WARN. No such command (a log lost below the journal): a WARN, and the
+  leg is left alone. The recovered tail handed to `RfqStores` (for a first poller start) is the
+  position before the repaired leg, so the poller reads it.
+
+### ExecutionReports
+
+- **TransactTime (60) and TradeDate (75)** from `transactTimeMs` (`tradingDates.tradingDateAt(
+  instrument, time)`), not from the clock when the report is built: a resend, and the copy held
+  for an offline session, state the time it executed.
+- **Account (1)** on each leg whose account is not 0: the account's name (`MembershipService`).
+
+### The end-of-day cut
+
+- `RfqCommandType.EOD_CUT` (13), the business date as `yyyymmdd` in `quantity` (`RfqCommand` has no
+  price field). `EndOfDayRun.doRun` sends it to the RFQ transport after matching's `EOD_CUT` when the
+  RFQ transport exists (`market.rfq.enabled`, not the profile alone); a full queue fails the run as
+  matching's does ("the RFQ end-of-day marker was not taken; try again").
+- The engine logs it, as every command, and writes `RfqEvent.EOD_CUT` (14), journal-only: no target
+  session (participant 0), the date in `price`. The poller skips it, in `dispatch` and in `catchUp`'s
+  list of journal-only events (with `ENDED_RECORD`), except to give it to the settlement capture
+  (below). It changes no RFQ: RFQs follow the order book (Rule RF-TS), and an instrument still
+  trading keeps its RFQs.
+- The cut after which an RFQ trade falls belongs to the next business date, as for a fill.
+
+### Settlement
+
+One settlement file per date, from two sources:
+
+| | Matching | RFQ |
+|---|---|---|
+| Records, with persistence | `SettlementEventLog` (matching's Chronicle journal) | `RfqSettlementJournal` (market-app): a reader of the RFQ event journal opened for each read |
+| Records, without | `InProcessSettlementCapture` (the outbound poller) | a second `InProcessSettlementCapture`, filled through `acceptRfq` by the RFQ response poller's trade listener (`onJournaled`) with each `TRADE_EXECUTED` leg and `EOD_CUT`, released as matching's (T-0271) |
+| Committed cuts | `FileEodWatermark(outputDir, 0)` / in memory | `FileEodWatermark(outputDir, 15)` / in memory |
+| Cut marker | `EOD_CUT` (one per matching shard) | `EOD_CUT` (one) |
+
+- **Each leg is a `FillEvent`**: seqNo the RFQ trade id (shard 15, so never a matching fill id),
+  orderId the RFQ id, the leg's account, instrument and side (RFQ's 0 buy, 1 sell, as settlement
+  counts them), price and quantity. Busts and corrections do not apply to RFQ trades (an admin bust
+  names a matching fill).
+- **`EodProcessor` takes a list of sources**, each an `EodEventSource`, its watermark and its
+  release listener. `run(cuts, date)` reads each source from its own position before the date to
+  its own cut into the one accumulator (the continuous pass likewise, per source), commits each
+  source's cut before the file, then writes the file once. A run interrupted between two commits
+  reads the committed one again and the other to its marker, so a rerun writes the same file. A
+  venue without RFQ has one source, as today.
+- **`EodController`** awaits matching's cut (`SettlementCuts`, as today) and then RFQ's, in the RFQ
+  records (one marker), and passes both.
+- **`TradeDates`** for a continuous instrument's RFQ trade come from the RFQ source's own cuts.
+- **The settlement-reset of system tests** clears both sources; the RFQ watermark's `clear()`
+  moves its floor to the position the reset starts from rather than deleting it.
+- **The first start after the upgrade.** The RFQ source has no committed cut, so its first date
+  would start at the journal's start and settle every 0.1.28 RFQ trade still in it, under account 0.
+  The first start of this release (no floor recorded: the condition is the floor's absence, not an
+  empty watermark) records the journal's last position, 0 for an empty journal, as the RFQ
+  watermark's **floor** (`FileEodWatermark` keeps it with the cuts; in memory it is 0), before the
+  engine takes a command. A later restart before any RFQ end of day finds the floor and keeps it: `positionBefore` of any date, and the continuous pass's `released`, never go below it.
+  A date caught up after a missed end of day (its matching cut not yet committed) therefore also
+  starts after the floor. RFQ trades from before the upgrade are not settled (they never were),
+  those after are.
+
+### Audit trade records
+
+`AuditEventConsumer` (never started, its source `() -> null`) is replaced by `AuditTradeRecorder`
+on the `audit-consumer` thread, started and stopped by `market-app` (`SmartLifecycle`). It depends
+on `market-api` only. Decided with the user on 2026-11-04: every topology records every trade;
+Topology B durably; Topology C through the session process until #367 records matching's output
+there.
+
+**Where it runs and what it reads.** A recorder has, per mechanism, one of two kinds of source:
+
+- **A tailed queue on disk**: a reader with a durable position, which nothing waits for. Matching's
+  is an `EventLogTailer` over a Chronicle queue of `MatchingEvent`s; RFQ's an `RfqEventReader` on the
+  RFQ journal.
+- **A feed from the pollers**: where nothing durable can be tailed, the session process's pollers
+  hand each execution to the recorder (the outbound poller's execution listener, which becomes a
+  list: settlement's in-memory capture and audit both take it, in Topology A at once; the late-context
+  branch calls it as the normal one does) through a bounded queue (`AuditFeed`: a ring of
+  pre-allocated primitive slots, many producers and one consumer; `market.audit.feed-capacity`,
+  default 65,536 records: no allocation per fill). One feed takes both mechanisms. A full queue
+  drops the record, counts it (`AuditFeed.dropped()`; as built not registered as a metric) and logs
+  at ERROR, once a second at most: the outbound poller is on the order path and never waits for audit, and the in-memory
+  journals' writers never wait for it either (constitution §4 law 4, N-04).
+
+| Shape | Process | Matching source | RFQ source |
+|-------|---------|-----------------|------------|
+| A | the venue's one process | poller feed (outbound poller's execution listener) | poller feed (the RFQ poller, per leg) |
+| B, matching's event log on disk (`market.persistence.enabled`, `event-log-path`) | the process with the `audit` profile | the event log (`ChronicleEventLogTailer`), durable | the RFQ journal (`<event-log-path>-rfq/events`), durable |
+| B orchestrated (`ROLE_DRIVEN`, matching channel `CHRONICLE`) | the `audit` role's process | the matching transport's events queue (`<transport-root>/matching/events`, read-only, decoded by the transport's codec: `ChronicleTransportEventReader`, new in market-transport), durable. `ManifestHostResolver` passes the audit role the channel's type and root | none: RFQ does not run in an orchestrated deployment yet |
+| C (`ROLE_DRIVEN` over Aeron, or the matching cluster) | the `session-active` process | poller feed | poller feed (the RFQ poller, where RFQ runs; on the cluster it is #310) |
+
+- **One recorder per venue.** `market.audit.record` (default `true`) says whether a process with the
+  `audit` or `session-active` profile records; the process then takes a durable source when it can
+  tail one, else the poller feed when it runs the session layer.
+  - Not orchestrated: the process with the `audit` profile records (A's one process; B's primary).
+  - Orchestrated (`ROLE_DRIVEN`), `ManifestHostResolver` sets it on every process so that exactly one
+    records: the `audit` role when the manifest has one on matching's host and the matching channel
+    is `CHRONICLE` (Chronicle queues are host-local), with `false` on the session processes; else the
+    `session-active` process (poller feed), with `false` on the `audit` role, which then logs a WARN
+    that it records nothing ("audit trade records come from the session process until #367"), and on
+    a cold spare.
+- **Each queue is read through its own reader, opened before matching takes orders**, so no
+  execution precedes it; a durable reader opens after its kept position.
+
+**Records, one per side.**
+
+- Matching: each execution of `MatchingEvent` with ExecType 1 or 2 (fills), 7 (bust) or 8
+  (correction): its instrument, side and account (T-0271), the fill id (a correction's own,
+  `fillId ^ Long.MIN_VALUE`, as settlement and the feed name it), order id, price, quantity, cum and
+  leaves, execution time. A bust or correction record names the fill it applies to.
+- RFQ: each `TRADE_EXECUTED` leg, with the RFQ trade id, the RFQ id as order id, the leg's account,
+  instrument, side, price and quantity (cum the quantity, leaves 0) and `transactTimeMs`.
+- Every record carries its mechanism (`ORDER_BOOK`, `RFQ`), its ExecType and its trading date
+  (`TradingDates`, injected as a function by `market-app`).
+
+**`TradeRecord`** becomes: `mechanism, execType, tradeId, refTradeId, orderId, accountId,
+instrumentId, side, price, quantity, cumulativeQuantity, leavesQuantity, transactTimeMs, tradeDate,
+source, position`. The file line (`{market.eod.output-dir}/audit/trades-<yyyy-mm-dd>.log`, CSV with
+no header in the record's field order; the formatter also writes JSON lines, which `market-app`
+does not select) and the JDBC table gain the new columns (a migration: `mechanism`, `exec_type`, `trade_id`,
+`ref_trade_id`, `account_id`, `transact_time_ms`, `trade_date`; `timestamp_nanos` kept, set from the
+time; `shard_id` and `seq_no` as before, the source and position).
+
+**Positions** (durable sources only):
+
+- **With a `DataSource`** (`JdbcAuditStore`, chosen where persistence is on and a `DataSource`
+  exists): the record and its source's position go in one transaction, keyed by (source, position):
+  source 0 for matching's queue, 15 for RFQ's. A record from the pollers' feed (position 0) is not
+  keyed: its `shard_id` and `seq_no` are null. A restart
+  resumes after the kept position and a replay writes nothing twice.
+- **Without one** (`FileAuditStore`): the position is written to `<output-dir>/audit/position-<source>`
+  after each flushed batch. A crash between the flush and the position repeats that batch's lines at
+  the restart; each line names its source and position, so a reader can drop the repeat.
+- **A failed write.** The old file writer caught an `IOException` and returned; a store now
+  throws `AuditWriteException`, and the recorder writes a batch's position only after the batch is written and flushed
+  (or its transaction committed). A failure logs an ERROR, counts it, and retries the same batch
+  after a back-off; the position stays, so nothing is skipped. The feed from the pollers keeps
+  dropping and counting if the recorder stays stuck.
+- **The first start** (no position recorded for the source) records the queue's end as the source's
+  position before it reads, and starts there: nothing journaled before this release is recorded (it
+  would lack the account, and RFQ's the time). A restart finds that position, even before a first
+  batch, so nothing after it is lost.
+- **Poller feeds keep no position**: the journals they come from are in memory (A), or not durable
+  here (C, #367). A crash loses the records still queued; the record count and the drop count are
+  metrics.
+
+### Drop copy
+
+- **In the RFQ response poller**, before it routes an event: the first `TRADE_EXECUTED` leg of a
+  trade id is kept (one slot), the second completes the trade. The two legs are consecutive in the
+  journal (one engine thread writes both), so the slot never holds more than one. While it holds a
+  leg, the poller's reported position stays before that leg, as it does for a report still pending:
+  a restart between the two legs reads the first again, so the pair is never split. A leg whose
+  partner does not follow (the next event read is not a `TRADE_EXECUTED`, or has another trade id)
+  is not copied downstream, with a WARN; audit's feed and settlement's in-memory capture, told of
+  each leg as it is read (`RfqTradeListener.onJournaled`), still take it (only a 0.1.28 journal can end so, since the
+  start-up repair completes a lone leg).
+- **A drop-copy session not logged on yet** (user, 2026-11-04; Feature 017 Rule DC-7, for both
+  mechanisms). Before, a subscription existed only from a session's first logon of the run, so a
+  session that had not logged on since the venue started got nothing, order book or RFQ, and the
+  poller's start-up catch-up runs before any logon. Now `DropCopyConfiguration` registers a held,
+  disconnected subscription (`DropCopySessionState`, `connected` false, no Artio session) for every
+  configured `DROP_COPY` session at start, before the pollers start, under the key the logon builds
+  (the same function that makes `ArtioMarketAcceptor`'s composite key), so the logon binds it
+  (`register` already rebinds an existing subscription and keeps its queue), and the reports queued
+  meanwhile flush, as after a reconnect. Bounded by `market.drop-copy.queue-size` per session, a full
+  queue dropping and counting as today. *As built:* a session added at runtime is held from its
+  first logon, not from when it is added (`DropCopyDispatcher.hold` is called at start-up only), and
+  a session the membership removes keeps its held subscription (`unhold` has no caller yet).
+  - **A clean logout keeps it too.** `onDisconnect` called `remove` on any disconnect not transient,
+    discarding the queue; for a configured session it now unbinds the subscription and keeps its
+    queue, as `markDisconnected` does, so a session that logs out and back on gets the trades in
+    between. *As built*, `remove` unbinds any configured session (one held at start-up or logged on
+    since), so the queue is discarded only for a session never configured; a firm change replaces
+    the subscription (`hold`).
+  - **The test reset** (`DropCopyDispatcher.reset`) registers the held subscriptions again.
+- **One `DropCopyTradeRecord`**, the requester's leg as the aggressor: each side's firm (the
+  participant's CompID, then its session's firm in the session registry, 0 if none), Side, OrderID
+  and ClOrdID as their ExecutionReports state them, Account, LastPx, LastQty, TransactTime
+  (`transactTimeMs`), Symbol and the instrument's reference fields; `matchId` the trade id;
+  `mechanism` RFQ. `DropCopyDispatcher.fanOut` (MPSC queues) sends it to both firms' drop-copy
+  sessions, as for a fill.
+- **Every TradeCaptureReport** now carries TrdType (828) 0 and TrdSubType (829) for its mechanism,
+  from `market.drop-copy.trd-sub-type.order-book` and `.rfq`, and TrdMatchID (880), the id both sides
+  of the trade share: the RFQ trade id, or the order-book trade's fill id (`DropCopyTradeRecord`
+  gains `matchId`). An auction fill has fill id 0, and its report leaves 880 off. An RFQ report also carries SecondaryExecID (527), the same trade id, as both of
+  the trade's ExecutionReports do. TradeReportID (571) stays the one counter for every report,
+  unique and increasing (Feature 017 Rule DC-13; user, 2026-11-04, revising the earlier "571 = the
+  trade id", which would have made it fall after each RFQ report).
+- Nothing is copied when drop copy is off (`market.drop-copy.enabled=false`).
+
+### Daily volume, positions and the last price
+
+- **Per leg, once the trade is paired** (`RfqTradeDownstream.onTrade`, the poller's trade
+  listener), `PositionFillHandler.onRfqTrade(accountId, instrumentId, side, qty, price)` for each
+  of the two legs, so a lone leg (above) counts in neither: the same notional (`NotionalBasis`, T-0289), `positionStore.onFill` and
+  `dailyVolumeStore.onFill`. The daily limits (MAX_DAILY_QTY, MAX_DAILY_NOTIONAL) then count RFQ
+  trades for later orders. Checking an RFQ against the limits is RQ-8 (#308).
+- **Once per trade** (the requester's leg), `LastTradePriceCache.updateRfq(instrument, price)`
+  (Rule MD-3): the RFQ slot, which stop triggers never read.
+- **Two writers, no store-wide lock.** These stores are read on every order by `PreTradeValidator`
+  (the Artio library thread) and written by both pollers, so no store-wide lock goes on the read path
+  (a record's own `synchronized` `checkLimits` and `addFill` stay, per record as before):
+  - `DailyVolumeStore` and `PositionStore` keep their records in a copy-on-write map: readers read a
+    `volatile` reference to an immutable map without a lock; a miss in `getOrCreate` (an account's
+    first fill in an instrument) takes the store's lock, copies the map with the new record and
+    publishes it. A record keeps its own lock. `resetAll` and the admin reset iterate the published
+    map. That allocates once per new (account, instrument), not per order.
+  - `LastTradePriceCache` likewise: entries in a copy-on-write map, the miss under a lock; an entry's
+    two prices and its last source are `volatile`, each price written by one poller (the CLOB slot by
+    the outbound poller, the RFQ slot by the RFQ poller), the source by whichever wrote last.
+  - Their price comments say ×10⁹ (ADR 046), not ×10,000.
+- **Not at start-up.** Events the poller sends during its start-up catch-up are counted as they
+  are sent; nothing is rebuilt from before (as for order-book fills).
+
+### The trade print
+
+- **`RfqTradeReporter`** (built today with a null queue) is given a `RfqTradePrintSink`
+  (market-api): `onRfqTrade(instrumentId, tradeId, price, qty, requesterSide, timeNanos)`, called
+  on the engine thread once per trade, after the two legs are journaled, and only while the engine
+  holds its lease (as `RfqEventPublisher.publish` is gated), so a standby prints nothing it did not
+  journal. One engine thread runs every RFQ (`RfqEngine`'s loop), so the channel has one producer.
+  `market-app` wires it to an `RfqTradePrintChannel` (market-marketdata), a pre-allocated
+  single-producer ring of primitive slots (`market.market-data.rfq-fill-queue-capacity`, rounded up
+  to a power of two, 1,024 when unset), which the MD event pump of the engine's process drains
+  (Topologies A, B and C primaries). Full: the print is dropped, counted (`dropped()`; the log line
+  names it `md.rfq_print.dropped`, as built not a registered metric) and logged at WARN once a
+  second at most. The unused `MutableFillEvent` pool goes.
+  The start-up repair's leg (above) is not printed: market data is told live only.
+- **`MdEventPump`** drains it each iteration after the channel, calling
+  `MatchingEventBroker.onRfqTrade`, which fans it to the listeners that implement the new
+  `MatchingEventListener.onRfqTrade` (default no-op). `DepthCacheUpdater` handles no trades, for
+  either mechanism, and is not one of them:
+  - `MdFixAcceptorBridge`: keeps it as the instrument's last trade for snapshots (T-0216), its
+    `LastState` with the mechanism, and dispatches it through `MdFixEventDispatcher.dispatchTradePrint`
+    and the FIX MD plugin SPI (Feature 038): `TradePrintEvent` gains `rfq` (boolean) and the mark,
+    which the `fix44standard` and `fix50sp2standard` plugins write as 35=X with 269=2, 278 the trade
+    id, 270, 271, and the mark's field; a snapshot's trade entry carries it too;
+  - `MdSbeEventDispatcher`: `TradeReport` with `mechanism` RFQ (`MdSbeTrade` gains it);
+  - `RelayMatchingEventPublisher`: an RFQ trade frame of its own type (`MatchingEventCodec`, a new
+    event type beside the trade's), decoded on the relay side into the same call. A relay of the
+    previous release does not know the type and skips it (logged), so during a rolling upgrade an old
+    relay omits RFQ prints rather than publish them as unmarked order-book trades; order-book trade
+    frames are unchanged. It skips it by catching the decoder's `IllegalArgumentException` for an
+    unknown type, which `RelayMatchingEventConsumer` logs at WARN with its stack, once per RFQ print,
+    until the relay is upgraded.
+- **The aggressor side** of an RFQ print is the requester's side: the requester takes the dealer's
+  quote, as an aggressor takes resting liquidity. That publishes the requester's direction, not its
+  identity; MD-2 keeps quotes and identities private, not the trade's direction (an order-book
+  print shows its aggressor too).
+- **The mark** (setting `market.market-data.rfq-trade-mark.field` and `.value`): MDMkt (275),
+  TradingSessionSubID (625) or TradeCondition (277) set to the value on RFQ prints, in incremental
+  refreshes and snapshots alike; `NONE` sends none. Order-book prints are as before.
+- **Session stats** (MDEntryType B, 4, 7, 8) are not published on the live path today, for any
+  trade; they stay so.
+- **MD-2.** The print has no quote, quote id, dealer or requester: the channel carries none.
+
+### The event feed
+
+- **A fifth source**, `rfq-events`: `VenueSources.rfqEvents(dir)`, a read-only Chronicle queue with
+  the RFQ journal's daily roll, decoded by `RfqEventCodec`. Its path is
+  `market.event-feed.rfq-event-log-path`, default `<event-log-path>-rfq/events`. It is optional: a
+  directory that never appears stays `NOT_PRESENT`, so a venue without RFQ runs the feed as before.
+  It joins the checkpoint (position by source name) and the checkpoint's excluded directories.
+- **`TradeStatsProjection`** also reads it. Each `TRADE_EXECUTED` leg is a `trades` row:
+  `mechanism` RFQ, `rfqEventSeqNo` (the RFQ journal index, the leg's dedup key), `instrumentId`,
+  `side`, `execType` FILL, `tradeId`, `rfqId`, `quoteId`, `px`, `qty`, `leavesQty` 0. Matching's rows
+  gain `mechanism` ORDER_BOOK. Record version 3. `trade-stats` counts each RFQ trade once: the first
+  leg of a trade id it reads (the requester's; the last trade id counted is kept with the
+  projection's checkpointed state, so a resumed feed does not count the second leg as a new trade):
+  count, volume, VWAP, last.
+- **State per source.** `FeedRuntime` resets and replays one source at a time (a cold start or a
+  gap on that source alone). So `trade-stats` keeps each instrument's figures per mechanism (count,
+  volume, notional, last price and quantity with the trade's time), checkpointed apart, and a reset
+  of `rfq-events` clears only the RFQ part (an order-book source's reset only the order-book part).
+  The row it emits combines them: the counts and volumes summed, VWAP from the summed notional,
+  last the later of the two by trade time. *As built:* an order-book fill read from the event log
+  carries no execution time, so its time is the feed's clock when it was read; "last" across the
+  two mechanisms is then by read time. A replay of one source therefore neither erases the
+  other's totals nor counts its own twice. A checkpointed state written before this change (one
+  part) is restored as the order-book part, since only order-book trades were counted then.
+- **`srcSeq` is per source.** Every row's `srcSeq` is its source's queue index, and RFQ's indexes
+  overlap matching's, so ADR 037 rule 4 is amended: a consumer orders and deduplicates on `srcSeq`
+  within one source, named by a row's `mechanism` on `trades` (and by the stream for the others).
+- Topology A has no feed (no queues on disk), as before.
+
+### Settings
+
+| Setting | Values | Default | Effect |
+|---------|--------|---------|--------|
+| `market.market-data.rfq-trade-mark.field` | `MD_MKT`, `TRADING_SESSION_SUB_ID`, `TRADE_CONDITION`, `NONE` | `MD_MKT` | The field of an RFQ trade print that marks it |
+| `market.market-data.rfq-trade-mark.value` | printable ASCII without spaces, not empty (as built, no length limit) | `RFQ` | The value it carries |
+| `market.drop-copy.trd-sub-type.order-book` | integer from -1 | 1 | TrdSubType (829) of an order-book trade's TradeCaptureReport; -1 leaves it off |
+| `market.drop-copy.trd-sub-type.rfq` | integer from -1 | 2 | The same for an RFQ trade |
+| `market.event-feed.rfq-event-log-path` | directory | `<event-log-path>-rfq/events` | The RFQ journal the event feed reads |
+| `market.audit.record` | `true`, `false` | `true` | Whether this process records audit trade records; set per process by the orchestrator so that one records |
+| `market.audit.feed-capacity` | power of two, 1,024 or more | 65,536 | Records the pollers' feed to audit holds (where audit is fed by the pollers) |
+
+Start-up refuses (FATAL) an unknown field name, a blank value or one with a character outside
+printable ASCII (a space included), a TrdSubType below -1, and a feed capacity that is not a power
+of two of at least 1,024. `market.market-data.rfq-fill-queue-capacity`, in the catalog before, is
+now read.
+
+### What else changes
+
+- api-contracts: the TradeCaptureReport table (TrdType 0 on every report, TrdSubType, TradeReportID,
+  what an RFQ report carries); the incremental refresh's and the snapshot's trade entry (the mark);
+  "RFQ over FIX 4.4" (the ExecutionReport's TransactTime, TradeDate and Account; "RFQ trades also go
+  to …"); the SBE feed's `TradeReport`.
+- Feature 011 requirements: MD-1 (the engine's channel into the pump, not the depth cache directly),
+  MD-2 (the aggressor side), MD-3 as built, DC-1's TradeCaptureReport, new acceptance rows.
+- Feature 006 design ("RFQ Trade Print Delivery"), Feature 017 (RFQ trades no longer out of scope),
+  Feature 028 and the audit module's tech design (the recorder, the record), Feature 029 (two
+  sources, one file), Feature 037 (`TradeReport.mechanism`, schema version 3), Feature 038
+  (`TradePrintEvent`'s new members), ADR 037 (the fifth source, the rows, rule 4) with its amendment
+  row, ADR 049 in `decisions/_index.md`.
+- The settings: `META-INF/market-settings-scope.yml` and the published settings catalog
+  (`market-settings.json`, `settings.md`) for each new key.
+- RELEASES "Unreleased": audit records exist; RFQ trades downstream; the TCR's new tags; the print's
+  mark; the TransactTime of an RFQ report; the settings.
+
+### Tests
+
+- **Unit:**
+  - the codecs: the two new fields; a version-9 `RfqEvent` entry with text, written through the
+    Chronicle journal and read back through the journal and the feed's source (account 0, time 0,
+    its text whole); a version-9 `RfqCommand` entry;
+  - the processor: the accounts kept and published, the time stamped;
+  - the engine's recovery: a journal ending in a lone leg gets the dealer's leg, once;
+  - the poller: TransactTime and Account on the reports; the drop-copy record from two legs, and a
+    restart between them; the volume and the last price; the settlement capture; `EOD_CUT` skipped
+    live and in `catchUp`;
+  - `EodProcessor` with two sources (a rerun after one commit; continuous instruments; the first
+    start after the upgrade, a missed date after it, and a start, a trade and a restart before the
+    first end of day: the trade still settled);
+  - `AuditTradeRecorder`: every source shape, positions (a first start, a trade and a restart before
+    the first batch: the trade recorded), a replay writing once, a full queue counted,
+    the file and JDBC rows, busts and corrections;
+  - the stores' copy-on-write maps (a reader during a writer's miss);
+  - the TCR builder's 828, 829, 880 and 527, and 571 increasing across mechanisms; held
+    subscriptions for every configured drop-copy session, flushed at its first logon; a clean
+    logout, a trade and a logon again, the report arriving; the test reset re-registering them; the FIX print's mark for each setting in both plugins and in
+    a snapshot; the SBE `TradeReport`;
+  - `TradeStatsProjection` with RFQ rows, a resumed checkpoint between two legs, and a reset of one
+    source alone; the audit writer's failed flush retried, the position unmoved; the relay codec's
+    RFQ frame skipped by a decoder of the previous release; the settings validator.
+- **System** (*as built:* `RfqDownstreamSystemTest.anRfqTrade_reachesTheReportsDropCopyMarketDataVolumeAuditAndSettlement`
+  checks one RFQ trade: both ExecutionReports' Account, TransactTime and 527; the TCR to the
+  requester's firm's drop-copy session (828, 829=2, 880, 527, 552); the print's 275=RFQ and no 282
+  or 117; the daily volume, position and RFQ last-price slot read from the stores; the audit file's
+  two RFQ lines; the settlement file after an end of day. The order-book TCR's 829 and 880 and the
+  late-logon session are checked by unit tests; a later order refused by the price band or the
+  daily quantity is not tested end to end.
+  `TopologyBRfqDownstreamSystemTest.anRfqTrade_isSettledAuditedOnceAndFed_fromTheJournal_acrossARestart`
+  (the `restart-test` venue with persistence, no DataSource, so the file store): an RFQ trade, a
+  restart, then the end of day settles both legs from the RFQ journal, the audit file holds each leg
+  once, and the event feed over the venue's queues emits both legs as `trades` rows, `mechanism`
+  RFQ, version 3.)
+  - `RfqDownstreamSystemTest` (Topology A, drop copy and audit on): an RFQ trade's TCR to both firms'
+    drop-copy sessions (828=0, 829=2, 880 and 527 the SecondaryExecID, 571 above the previous
+    report's; an order-book trade's 829=1 and 880 its fill id), and to a drop-copy session that
+    logs on only after the trade; the
+    trade print with 275=RFQ on a subscriber, and nothing of the quotes; the last price (MD-3): a
+    later order outside the LAST_TRADE price band around the RFQ price refused; daily volume through
+    a later order refused at its MAX_DAILY_QTY; the audit file's two RFQ records and an order-book
+    fill's two; the settlement file after an end of day, with both sides' accounts and the trading
+    date;
+  - `TopologyBRfqDownstreamSystemTest` (Topology B with persistence): settlement read from the RFQ
+    journal across a restart; the audit table's rows written once after a restart; the event feed's
+    `trades` rows for an RFQ trade (`InMemoryFeedSink`, as `TopologyBMarketFeedSystemTest`).
+
 ## High Availability (Topology B/C)
 
 The RFQ engine uses the same warm-standby pattern as the matching layer to achieve zero-downtime redeployment.

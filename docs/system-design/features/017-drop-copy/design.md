@@ -20,7 +20,9 @@ Only fills trigger drop copy. Order lifecycle events (New, Cancel, Replace, Reje
 - Metrics (delivered, queued, queue-full counters)
 
 **Out of scope:**
-- Drop copy for RFQ trade executions (future extension; current scope covers CLOB fills only)
+- ~~Drop copy for RFQ trade executions~~ *In scope since T-0307 (Feature 011 RQ-7, ADR 049): one
+  TradeCaptureReport per RFQ trade, from the session layer's reader of the RFQ event journal, to
+  both firms' drop-copy sessions. See "RFQ trades and the mechanism (T-0307)" below.*
 - Filtered drop copy (per-instrument or per-account filtering — all fills for the firm are delivered)
 - Drop copy compression or throttling beyond queue-full handling
 - Order lifecycle events on drop copy (by design — TradeCaptureReport covers fills only)
@@ -288,8 +290,27 @@ FileStore path: `market.drop-copy.store-path` (default: `./data/drop-copy-sessio
 | **002 — Order Lifecycle** | `ExecutionReportBuilder` gains `TradeCaptureReportBuilder` + `DropCopyDispatcher` dependencies; invokes on fill events only |
 | **008 — Cancel on Disconnect** | CoD-generated Cancelled events are lifecycle events, not fills — they do **not** trigger drop copy |
 | **009 — Persistence/Recovery** | On restart, drop copy sessions rely on QFJ FileStore for gap-fill; no separate recovery mechanism needed |
-| **010 — RFQ** | RFQ trade executions are NOT currently covered by drop copy (out of scope); can be added by extending `TradeCaptureReportBuilder` to also consume `RfqEvent.TradeExecuted` |
+| **011 — RFQ** | As built (T-0307): RFQ trades are copied. The RFQ response poller pairs a trade's two `TRADE_EXECUTED` legs and hands drop copy one record, the requester's side as the aggressor |
 | **022 — Trade Bust** | Trade busts produce a TradeCaptureReport with `TradeReportTransType=1` (Cancel); trade corrections produce `TradeReportTransType=2` (Replace) |
+
+## RFQ trades and the mechanism (T-0307)
+
+As built (ADR 049 §6, decided with the user on 2026-11-03 and 04):
+
+- **Every report** carries TrdType (828) 0 and TrdSubType (829), a venue-defined value for its
+  mechanism: `market.drop-copy.trd-sub-type.order-book` (default 1) and `.rfq` (default 2); `-1`
+  leaves 829 off, and a value below -1 stops the start. TrdMatchID (880) is the id both sides
+  share: the order-book fill id, or the RFQ trade id; 0 (an auction fill) leaves it off.
+- **An RFQ report** also carries SecondaryExecID (527), the trade id, as both of the trade's
+  ExecutionReports do. Its sides' OrderIDs are `R<n>-1` (requester) and `R<n>-2` (dealer), its
+  ClOrdIDs and Accounts those of the ExecutionReports, its TransactTime the time the trade
+  executed.
+- **TradeReportID (571)** stays one counter for every report of both mechanisms (Rule DC-13). The
+  earlier plan to put the RFQ trade id there was revised, since it would have made 571 fall.
+- **Held sessions** (Rule DC-7): every configured `DROP_COPY` session has a held subscription from
+  start-up, so reports queue for it before its first logon; its logon binds the subscription and
+  flushes the queue; a clean logout keeps the queue for the next logon. The test reset holds them
+  again. A session added at runtime is held from its first logon.
 
 ## Metrics
 

@@ -24,7 +24,10 @@ import com.soliscode.market.api.TradingState;
 ///   2. returns book buffers to their matching-layer pools via the
 ///      injected releasers (ownership came across with the envelope —
 ///      this is the only thread that touches a buffer after enqueue);
-///   3. runs the optional auxiliary hook — wired by `market-app` to the
+///   3. drains the optional [RfqTradePrintChannel] (T-0307, ADR 049 §5)
+///      into [MatchingEventBroker#onRfqTrade], so RFQ prints share the
+///      broker's single driver;
+///   4. runs the optional auxiliary hook — wired by `market-app` to the
 ///      FIX initial-snapshot drain (`MdFixAcceptorBridge
 ///      .drainPendingInitialSnapshots`, lease-gated) so the snapshot
 ///      drain and the fan-out share one thread and the
@@ -44,6 +47,9 @@ public final class MdEventPump {
     private final Consumer<Object> bookChangedReleaser;
     private final Consumer<Object> bookDeltaReleaser;
 
+    private final RfqTradePrintChannel.Handler rfqTradeHandler;
+
+    private volatile @Nullable RfqTradePrintChannel rfqTradePrints;
     private volatile @Nullable Runnable auxiliary;
     private volatile @Nullable Thread pumpThread;
     private volatile boolean running = true;
@@ -62,6 +68,16 @@ public final class MdEventPump {
         this.broker = Objects.requireNonNull(brokerArg, "broker");
         this.bookChangedReleaser = Objects.requireNonNull(bookChangedReleaserArg, "bookChangedReleaser");
         this.bookDeltaReleaser = Objects.requireNonNull(bookDeltaReleaserArg, "bookDeltaReleaser");
+        this.rfqTradeHandler = brokerArg::onRfqTrade;
+    }
+
+    /// Sets the RFQ trade-print channel the pump drains each iteration after
+    /// its event channel (T-0307). Wiring time only; `null` (the default)
+    /// means no RFQ prints, as in a process where the RFQ engine does not run.
+    ///
+    /// @param channelArg the RFQ engine's print channel, or null
+    public void setRfqTradePrints(final @Nullable RfqTradePrintChannel channelArg) {
+        this.rfqTradePrints = channelArg;
     }
 
     /// Sets the per-iteration auxiliary hook (e.g. the lease-gated FIX
@@ -104,6 +120,10 @@ public final class MdEventPump {
             }
             processed++;
         }
+        final RfqTradePrintChannel rfq = rfqTradePrints;
+        if (rfq != null) {
+            processed += drainRfqTradePrints(rfq);
+        }
         final Runnable aux = auxiliary;
         if (aux != null) {
             try {
@@ -129,6 +149,21 @@ public final class MdEventPump {
     public void stop() {
         running = false;
         wake();
+    }
+
+    private int drainRfqTradePrints(final RfqTradePrintChannel rfq) {
+        int drained = 0;
+        while (true) {
+            try {
+                drained += rfq.drain(rfqTradeHandler);
+                return drained;
+            } catch (RuntimeException e) {
+                // The broker isolates listeners; a failure here loses that one
+                // print, and the loop resumes with the next.
+                drained++;
+                log.warn("MD event pump RFQ trade-print dispatch failed", e);
+            }
+        }
     }
 
     private void dispatch(final MdEvent event) {

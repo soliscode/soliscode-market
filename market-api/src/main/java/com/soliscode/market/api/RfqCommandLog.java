@@ -30,4 +30,23 @@ public interface RfqCommandLog {
     ///
     /// @return the number, or 0 if the log is empty
     long lastSeqNo();
+
+    /// T-0307 (ADR 049): reads the log from its start, in order, at start-up (the lone-leg repair),
+    /// until the visitor returns `false`. A log that keeps nothing reads nothing.
+    ///
+    /// @param visitor told each command with its number; returns whether to go on
+    default void scan(final Visitor visitor) {
+        // nothing kept
+    }
+
+    /// A reader of logged commands.
+    @FunctionalInterface
+    interface Visitor {
+        /// Called with each logged command.
+        ///
+        /// @param seqNo the command's number
+        /// @param command the command
+        /// @return `true` to read on
+        boolean visit(long seqNo, RfqCommand command);
+    }
 }

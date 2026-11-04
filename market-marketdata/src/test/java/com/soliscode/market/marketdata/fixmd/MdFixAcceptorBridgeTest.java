@@ -661,6 +661,93 @@ final class MdFixAcceptorBridgeTest {
     }
 
     @Test
+    void onRfqTrade_dispatchesATradePrint_markedMdMktRfq_byDefault() {
+        // T-0307 (ADR 049 §8): the default mark is MDMkt (275) = RFQ, after MDEntrySize.
+        depthCacheStore.register(42, makeEntry(42, "INST-42"));
+        bridge.onSubscribeArtio(artioSession, 42, MD_REQ_ID);
+        bridge.drainPendingInitialSnapshots();
+        drainWriters();
+        capture.clear();
+
+        bridge.onRfqTrade(42, /*tradeId=*/901L, /*price=*/100_500_000_000L, /*quantity=*/250L,
+                /*aggressorIsBuy=*/true, /*executionTimeNanos=*/0L);
+        drainWriters();
+
+        assertThat(capture.messages).hasSize(1);
+        assertThat(capture.messages.get(0)).contains("35=X")
+                .contains("|269=2|278=901|55=INST-42|270=100.5|271=250|275=RFQ|");
+    }
+
+    @Test
+    void onRfqTrade_carriesTheConfiguredMark_andOrderBookTradesNone() {
+        depthCacheStore.register(42, makeEntry(42, "INST-42"));
+        bridge.onSubscribeArtio(artioSession, 42, MD_REQ_ID);
+        bridge.drainPendingInitialSnapshots();
+        drainWriters();
+        capture.clear();
+
+        bridge.setRfqTradeMark(MdFixAcceptorBridge.RFQ_MARK_TRADE_CONDITION, "R");
+        bridge.onRfqTrade(42, 901L, 100_000_000_000L, 5L, false, 0L);
+        bridge.setRfqTradeMark(MdFixAcceptorBridge.RFQ_MARK_TRADING_SESSION_SUB_ID, "NEG");
+        bridge.onRfqTrade(42, 902L, 100_000_000_000L, 5L, false, 0L);
+        bridge.setRfqTradeMark(MdFixAcceptorBridge.RFQ_MARK_NONE, "");
+        bridge.onRfqTrade(42, 903L, 100_000_000_000L, 5L, false, 0L);
+        bridge.setRfqTradeMark(MdFixAcceptorBridge.RFQ_MARK_MD_MKT, "RFQ");
+        bridge.onTrade(42, 904L, 100_000_000_000L, 5L, false, 0L);
+        drainWriters();
+
+        assertThat(capture.messages).hasSize(4);
+        assertThat(capture.messages.get(0)).contains("|271=5|277=R|");
+        assertThat(capture.messages.get(1)).contains("|271=5|625=NEG|");
+        for (final String m : capture.messages.subList(2, 4)) {
+            assertThat(m).contains("|271=5|")
+                    .doesNotContain("|275=").doesNotContain("|277=").doesNotContain("|625=");
+        }
+    }
+
+    @Test
+    void onRfqTrade_isTheLastTradeOfSnapshots_withItsMark() {
+        // T-0307: a full-refresh subscriber that asked for the book and trades is sent a snapshot
+        // on an RFQ trade (no book change follows one), its trade entry marked.
+        depthCacheStore.register(42, makeEntry(42, "INST-42"));
+        bridge.onSubscribeArtio(artioSession, 42, MD_REQ_ID, /*incremental=*/ false,
+                MdRequestedEntryTypes.BOOK | MdRequestedEntryTypes.TRADE);
+        bridge.drainPendingInitialSnapshots();
+        drainWriters();
+        capture.clear();
+
+        bridge.onRfqTrade(42, 901L, 100_000_000_000L, 7L, true, 0L);
+        drainWriters();
+
+        assertThat(capture.messages).hasSize(1);
+        assertThat(capture.messages.get(0)).contains("35=W")
+                .contains("|269=2|270=100|271=7|275=RFQ|");
+
+        // A later order-book trade replaces it: its snapshot entry carries no mark.
+        capture.clear();
+        bridge.onTrade(42, 902L, 100_000_000_000L, 8L, true, 0L);
+        bridge.onRfqTrade(42, 903L, 100_000_000_000L, 9L, true, 0L);
+        drainWriters();
+        assertThat(capture.messages).hasSize(1);
+        assertThat(capture.messages.get(0)).contains("|271=9|275=RFQ|");
+    }
+
+    @Test
+    void setRfqTradeMark_rejectsAnotherFieldOrAnEmptyValue() {
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> bridge.setRfqTradeMark(58, "RFQ"))
+                .isInstanceOf(IllegalArgumentException.class);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> bridge.setRfqTradeMark(275, ""))
+                .isInstanceOf(IllegalArgumentException.class);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> bridge.setRfqTradeMark(275, "R\u0001Q"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThat(bridge.rfqTradeMarkTag()).isEqualTo(275);
+        assertThat(bridge.rfqTradeMarkValue()).isEqualTo("RFQ");
+        bridge.setRfqTradeMark(0, "ignored");
+        assertThat(bridge.rfqTradeMarkTag()).isZero();
+        assertThat(bridge.rfqTradeMarkValue()).isEmpty();
+    }
+
+    @Test
     void onTradeSkipsPendingSubscribers() {
         depthCacheStore.register(42, makeEntry(42, "INST-42"));
         bridge.onSubscribeArtio(artioSession, 42, MD_REQ_ID);

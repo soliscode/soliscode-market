@@ -176,6 +176,110 @@ class EodProcessorTest {
     }
 
     /// Simple in-memory EodEventSource for testing.
+    // ---- T-0307 (ADR 049): a second source, the RFQ trades, in the same file ----
+
+    private static List<String> rows(final Path file) throws IOException {
+        List<String> rows = new ArrayList<>();
+        for (String line : Files.readAllLines(file)) {
+            if (!line.startsWith("businessDate") && !line.startsWith("TRAILER")) {
+                rows.add(line);
+            }
+        }
+        return rows;
+    }
+
+    private static String accountOf(final String row) {
+        return row.split(",")[1];
+    }
+
+    @Test
+    void aSecondSource_isSettledInTheSameFile_toItsOwnCut() throws IOException {
+        eventSource.events.add(new FillEvent(1L, 100L, 1, 1, 0, 10000L, 100L, 20250115L));
+        eventSource.events.add(new EodCutEvent(2L, 20250115L, 0L));
+        ListEventSource rfq = new ListEventSource();
+        rfq.events.add(new FillEvent(7L, 9L, 2, 1, 0, 10000L, 50L, 20250115L));
+        rfq.events.add(new FillEvent(7L, 9L, 3, 1, 1, 10000L, 50L, 20250115L));
+        rfq.events.add(new EodCutEvent(3L, 20250115L, 0L));
+        rfq.events.add(new FillEvent(8L, 10L, 4, 1, 0, 10000L, 5L, 20250116L));
+        InMemoryEodWatermark rfqCuts = new InMemoryEodWatermark();
+        int source = processor.addSource(rfq, rfqCuts);
+
+        processor.run(new long[] {1L, 2L}, BDATE);
+
+        List<String> rows = rows(tempDir.resolve("settlement_" + BDATE + "_0.csv"));
+        assertThat(rows).extracting(EodProcessorTest::accountOf).containsExactlyInAnyOrder("1", "2", "3");
+        assertThat(processor.committedCut(source, BDATE)).isEqualTo(2L);
+        assertThat(processor.committedCut(BDATE)).isEqualTo(1L);
+    }
+
+    @Test
+    void aRerunAfterOneSourcesCut_readsThatCutAgain_andTheOtherToItsMarker() throws IOException {
+        eventSource.events.add(new FillEvent(1L, 100L, 1, 1, 0, 10000L, 100L, 20250115L));
+        eventSource.events.add(new EodCutEvent(2L, 20250115L, 0L));
+        eventSource.events.add(new FillEvent(3L, 101L, 5, 1, 0, 10000L, 100L, 20250116L));
+        ListEventSource rfq = new ListEventSource();
+        rfq.events.add(new FillEvent(7L, 9L, 2, 1, 0, 10000L, 50L, 20250115L));
+        rfq.events.add(new EodCutEvent(3L, 20250115L, 0L));
+        InMemoryEodWatermark rfqCuts = new InMemoryEodWatermark();
+        processor.addSource(rfq, rfqCuts);
+        // The first run committed matching's cut and stopped.
+        watermark.writeAtomic(BDATE, 1L);
+
+        processor.run(new long[] {0L, 1L}, BDATE);
+
+        List<String> rows = rows(tempDir.resolve("settlement_" + BDATE + "_0.csv"));
+        assertThat(rows).extracting(EodProcessorTest::accountOf).containsExactlyInAnyOrder("1", "2");
+        assertThat(rfqCuts.lastCommittedPosition(BDATE)).isEqualTo(1L);
+    }
+
+    @Test
+    void aSourcesFloor_keepsItsEarlierEventsOut_evenForAMissedDate() throws IOException {
+        ListEventSource rfq = new ListEventSource();
+        // Two legs journaled before the upgrade, then one after it.
+        rfq.events.add(new FillEvent(7L, 9L, 0, 1, 0, 10000L, 50L, 20250114L));
+        rfq.events.add(new FillEvent(7L, 9L, 0, 1, 1, 10000L, 50L, 20250114L));
+        rfq.events.add(new FillEvent(8L, 10L, 6, 1, 0, 10000L, 20L, 20250114L));
+        rfq.events.add(new EodCutEvent(4L, 20250114L, 0L));
+        InMemoryEodWatermark rfqCuts = new InMemoryEodWatermark();
+        rfqCuts.recordFloor(2L);
+        processor.addSource(rfq, rfqCuts);
+        LocalDate missed = BDATE.minusDays(1);
+
+        processor.run(new long[] {0L, 3L}, missed);
+
+        List<String> rows = rows(tempDir.resolve("settlement_" + missed + "_0.csv"));
+        assertThat(rows).extracting(EodProcessorTest::accountOf).containsExactly("6");
+        assertThat(rfqCuts.positionBefore(BDATE)).isEqualTo(3L);
+    }
+
+    @Test
+    void aFloorOnceRecorded_isKept_andZeroForAnEmptyJournal() {
+        InMemoryEodWatermark rfqCuts = new InMemoryEodWatermark();
+        assertThat(rfqCuts.hasFloor()).isFalse();
+
+        rfqCuts.recordFloor(0L);
+        rfqCuts.clear();
+
+        assertThat(rfqCuts.hasFloor()).isTrue();
+        assertThat(rfqCuts.floor()).isZero();
+    }
+
+    @Test
+    void aFileWatermarksFloor_survivesAReopen_andTheTestReset() {
+        FileEodWatermark cuts = new FileEodWatermark(tempDir, 15);
+        assertThat(cuts.hasFloor()).isFalse();
+        cuts.recordFloor(42L);
+        cuts.writeAtomic(BDATE, 50L);
+
+        FileEodWatermark reopened = new FileEodWatermark(tempDir, 15);
+        reopened.clear();
+
+        assertThat(reopened.hasFloor()).isTrue();
+        assertThat(reopened.floor()).isEqualTo(42L);
+        assertThat(reopened.committed()).isEmpty();
+        assertThat(new FileEodWatermark(tempDir, 0).hasFloor()).isFalse();
+    }
+
     static class ListEventSource implements EodEventSource {
         final List<Object> events = new ArrayList<>();
         private int index = 0;

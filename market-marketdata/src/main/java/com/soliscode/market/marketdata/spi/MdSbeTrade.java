@@ -1,5 +1,7 @@
 package com.soliscode.market.marketdata.spi;
 
+import java.util.Objects;
+
 /// Public trade print delivered to {@link MdSbeFormatPlugin#onTrade}.
 ///
 /// The MD subsystem populates this from matching-layer fills. Field
@@ -17,6 +19,9 @@ package com.soliscode.market.marketdata.spi;
 ///   the wire `Side` enum.
 /// - `executionTimeNanos` — venue-side execution timestamp (nanos
 ///   since epoch). Matches the matching layer's clock.
+/// - `mechanism` — how the trade was made (T-0307, ADR 049 §8): an
+///   order-book fill or an RFQ trade. The wire `TradeReport.mechanism`
+///   (schema version 3).
 ///
 /// @param instrumentId the matching-layer instrument that traded
 /// @param tradeId venue-unique trade identifier, stable across feeds
@@ -24,11 +29,40 @@ package com.soliscode.market.marketdata.spi;
 /// @param quantity executed quantity
 /// @param aggressorIsBuy `true` if the buy side was the aggressor, `false` if the sell side was
 /// @param executionTimeNanos venue-side execution timestamp (nanos since epoch)
+/// @param mechanism how the trade was made
 public record MdSbeTrade(
         int instrumentId,
         long tradeId,
         long price,
         long quantity,
         boolean aggressorIsBuy,
-        long executionTimeNanos) {
+        long executionTimeNanos,
+        Mechanism mechanism) {
+
+    /// How a trade was made: the SBE `TradeMechanism` enum.
+    public enum Mechanism {
+        /// A fill on the central limit order book.
+        ORDER_BOOK,
+        /// An RFQ trade (T-0307).
+        RFQ
+    }
+
+    /// Validates the components.
+    public MdSbeTrade {
+        Objects.requireNonNull(mechanism, "mechanism");
+    }
+
+    /// An order-book trade.
+    ///
+    /// @param instrumentIdArg the matching-layer instrument that traded
+    /// @param tradeIdArg venue-unique trade identifier, stable across feeds
+    /// @param priceArg execution price, fixed-point × 10⁹
+    /// @param quantityArg executed quantity
+    /// @param aggressorIsBuyArg `true` if the buy side was the aggressor, `false` if the sell side was
+    /// @param executionTimeNanosArg venue-side execution timestamp (nanos since epoch)
+    public MdSbeTrade(final int instrumentIdArg, final long tradeIdArg, final long priceArg, final long quantityArg,
+            final boolean aggressorIsBuyArg, final long executionTimeNanosArg) {
+        this(instrumentIdArg, tradeIdArg, priceArg, quantityArg, aggressorIsBuyArg, executionTimeNanosArg,
+                Mechanism.ORDER_BOOK);
+    }
 }

@@ -1,6 +1,8 @@
 package com.soliscode.market.eod;
 
 import java.time.LocalDate;
+import java.util.Map;
+import java.util.TreeMap;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -20,6 +22,8 @@ public class EodController {
 
     private final EodCutLocator cuts;
     private final EodProcessor eodProcessor;
+    /// T-0307: the markers of the processor's other sources (the RFQ trades), by source index.
+    private final Map<Integer, EodCutLocator> sourceCuts = new TreeMap<>();
 
     /// Creates the controller.
     ///
@@ -30,22 +34,39 @@ public class EodController {
         this.eodProcessor = eodProcessorArg;
     }
 
+    /// T-0307 (ADR 049): finds the markers of one of the processor's other sources ([EodProcessor#addSource]).
+    ///
+    /// @param source the source's index
+    /// @param locator finds each date's marker in that source
+    public void addSourceCuts(final int source, final EodCutLocator locator) {
+        sourceCuts.put(source, locator);
+    }
+
     /// Settles `businessDate` up to its `EOD_CUT` marker.
     ///
     /// @param businessDate the business date
     /// @throws IllegalStateException if the date's marker is not in the event source in time; the
     ///         run then fails and can be started again
     public void settle(final LocalDate businessDate) {
-        long cut = eodProcessor.committedCut(businessDate);
+        long[] cutSeqNos = new long[eodProcessor.sourceCount()];
+        cutSeqNos[0] = cutOf(0, cuts, businessDate);
+        for (Map.Entry<Integer, EodCutLocator> other : sourceCuts.entrySet()) {
+            cutSeqNos[other.getKey()] = cutOf(other.getKey(), other.getValue(), businessDate);
+        }
+        eodProcessor.run(cutSeqNos, businessDate);
+    }
+
+    private long cutOf(final int source, final EodCutLocator locator, final LocalDate businessDate) {
+        long cut = eodProcessor.committedCut(source, businessDate);
         if (cut < 0) {
-            long after = eodProcessor.positionBefore(businessDate);
-            cut = cuts.awaitCut(businessDate, after);
+            long after = eodProcessor.positionBefore(source, businessDate);
+            cut = locator.awaitCut(businessDate, after);
             if (cut < 0) {
                 throw new IllegalStateException("no EOD_CUT marker for " + businessDate
-                        + " reached the settlement events in time");
+                        + " reached the settlement events of source " + source + " in time");
             }
-            log.info("EOD_CUT: businessDate={} ends at position {}", businessDate, cut);
+            log.info("EOD_CUT: businessDate={} source={} ends at position {}", businessDate, source, cut);
         }
-        eodProcessor.run(cut, businessDate);
+        return cut;
     }
 }

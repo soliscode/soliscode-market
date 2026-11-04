@@ -39,6 +39,30 @@ public interface EodWatermark {
     /// @return that position, or 0 if no earlier date has a cut
     default long positionBefore(final LocalDate businessDate) {
         Map.Entry<LocalDate, Long> before = committed().lowerEntry(businessDate);
-        return before == null ? 0L : Math.max(0L, before.getValue());
+        return Math.max(floor(), before == null ? 0L : Math.max(0L, before.getValue()));
+    }
+
+    /// T-0307 (ADR 049): the position no date's events start before: the RFQ source's at the first
+    /// start of the release that settles RFQ trades, so that none journaled before it is settled
+    /// (they have no account). 0 for none.
+    ///
+    /// @return the floor
+    default long floor() {
+        return 0L;
+    }
+
+    /// T-0307: whether a floor has been recorded (0 included), so that the first start records one
+    /// and a later one keeps it.
+    ///
+    /// @return `true` once [#recordFloor] has been called
+    default boolean hasFloor() {
+        return true;
+    }
+
+    /// T-0307: records the floor ([#floor]).
+    ///
+    /// @param position the position
+    default void recordFloor(final long position) {
+        throw new UnsupportedOperationException("This watermark keeps no floor");
     }
 }

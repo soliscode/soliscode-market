@@ -2,7 +2,6 @@ package com.soliscode.market.eventfeed.kafka;
 
 import java.nio.file.Path;
 import java.time.Duration;
-import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
@@ -52,16 +51,19 @@ public final class EventFeedService implements AutoCloseable {
     ///
     /// @param props the `market.event-feed.*` settings
     public EventFeedService(final EventFeedProperties props) {
-        VenuePaths paths = new VenuePaths(required(props.commandLogPath(), "command-log-path"),
-                required(props.eventLogPath(), "event-log-path"),
-                required(props.adminBroadcastPath(), "admin-broadcast-path"));
+        Path eventLog = required(props.eventLogPath(), "event-log-path");
+        String rfqEventLog = props.rfqEventLogPath();
+        VenuePaths paths = new VenuePaths(required(props.commandLogPath(), "command-log-path"), eventLog,
+                required(props.adminBroadcastPath(), "admin-broadcast-path"),
+                rfqEventLog == null || rfqEventLog.isBlank()
+                        ? VenuePaths.defaultRfqEventLogDir(eventLog) : Path.of(rfqEventLog));
         this.sink = new KafkaFeedSink(new FeedTopics(props.topicPrefix(), props.venueId()), settings(props));
         this.runtime = VenueFeed.builder(paths,
                         VenueProjections.standard(adminSnapshots(props), codec(props.codec()),
                                 System::currentTimeMillis))
                 .sink(sink)
                 .checkpointStore(new FileCheckpointStore(required(props.checkpointFile(), "checkpoint-file"),
-                        List.of(paths.commandLogDir(), paths.eventLogDir(), paths.adminBroadcastDir())))
+                        paths.all()))
                 .checkpointIntervalMillis(props.checkpointIntervalMillis())
                 .statusIntervalMillis(props.statusIntervalMillis())
                 .build();

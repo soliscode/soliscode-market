@@ -19,4 +19,18 @@ public interface RfqEventJournal {
     /// @param position the position of the last event already read, or 0 for the first event kept
     /// @return the reader
     RfqEventReader readerAfter(long position);
+
+    /// T-0307: the position of the last event written, 0 when there is none: a position a reader
+    /// may be opened after.
+    ///
+    /// @return the position
+    default long lastPosition() {
+        long last = 0L;
+        try (RfqEventReader reader = readerAfter(0L)) {
+            while (reader.poll() != null) {
+                last = reader.position();
+            }
+        }
+        return last;
+    }
 }

@@ -29,7 +29,11 @@ public enum RfqCommandType {
     /// ADR 048 (T-0306): the venue restarted; with `market.rfq.restart.open-rfqs` END every RFQ the
     /// RFQ event journal shows open ends, "Venue restarted". Logged and applied at start-up, before
     /// any other command.
-    VENUE_RESTARTED(12);
+    VENUE_RESTARTED(12),
+    /// T-0307 (ADR 049): the end of a business date, sent by the end-of-day run after matching's
+    /// `EOD_CUT`; the date as `yyyymmdd` in [RfqCommand#quantity]. The engine writes
+    /// [RfqEvent#EOD_CUT] to its journal and changes no RFQ.
+    EOD_CUT(13);
 
     private final int wireValue;
 

@@ -53,8 +53,7 @@ class RfqLifecycleTest {
                              final com.soliscode.market.api.QuoteWindowStrategy window) {
         DealerRouter dealerRouter = new DealerRouter(Map.of(INSTRUMENT, new int[] {DEALER, OTHER_DEALER}),
                 new int[] {DEALER, OTHER_DEALER});
-        RfqTradeReporter tradeReporter = new RfqTradeReporter(null,
-                new RfqTradeReporter.MutableFillEvent[] {new RfqTradeReporter.MutableFillEvent()}, null);
+        RfqTradeReporter tradeReporter = RfqTradeReporter.none();
         RfqEngine e = new RfqEngine(pool, new RfqCommandConsumer(new MpscArrayQueue<>(16)),
                 publisher, window, new BestPriceStrategy(), new AnonymousStrategy(),
                 dealerRouter, tradeReporter, null, timerPublisher,

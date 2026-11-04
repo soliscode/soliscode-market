@@ -118,4 +118,42 @@ class ArtioTradeCaptureReportBuilderDropCopyTest {
 
         assertThat(Long.parseLong(id2)).isGreaterThan(Long.parseLong(id1));
     }
+
+    /// T-0307 (ADR 049 §6): every report says its mechanism (TrdType 0, TrdSubType the venue's value)
+    /// and the id both sides share (TrdMatchID); an RFQ report also carries the trade id in
+    /// SecondaryExecID and its sides' text OrderIDs; TradeReportID stays the one counter.
+    @Test
+    void build_marksTheMechanism_andTheSharedIds() {
+        DropCopyTradeRecord.DropCopySideSnapshot requester = new DropCopyTradeRecord.DropCopySideSnapshot(
+                0, 0L, "HIT-1", 50L, 0L, "ACC-A", ExecInstFlags.NONE, '2', "R4-1");
+        DropCopyTradeRecord.DropCopySideSnapshot dealer = new DropCopyTradeRecord.DropCopySideSnapshot(
+                1, 0L, "Q-1", 50L, 0L, null, ExecInstFlags.NONE, '2', "R4-2");
+        DropCopyTradeRecord rfq = new DropCopyTradeRecord(0, 12_345_000_000L, 50L, 1_700_000_000_000L, 1, 2, "AAPL",
+                requester, dealer, DropCopyTradeRecord.RFQ, 777L, 777L);
+        DropCopyTradeRecord book = new DropCopyTradeRecord(0, 12_345_000_000L, 50L, 1_700_000_000_000L, 1, 2,
+                "AAPL", side(0, 1001L, "A", null, ExecInstFlags.NONE), side(1, 2002L, "B", null, ExecInstFlags.NONE),
+                DropCopyTradeRecord.ORDER_BOOK, 55L, 0L);
+
+        String rfqReport = ArtioOutboundTestSupport.encode(builder.build(rfq)).toString().replace('\u0001', '|');
+        String bookReport = ArtioOutboundTestSupport.encode(builder.build(book)).toString().replace('\u0001', '|');
+
+        assertThat(rfqReport).contains("|828=0|", "|829=2|", "|880=777|", "|527=777|", "|37=R4-1|", "|37=R4-2|");
+        assertThat(bookReport).contains("|828=0|", "|829=1|", "|880=55|").doesNotContain("|527=");
+        long afterRfq = Long.parseLong(decodeFrom(builder.build(rfq)).tradeReportIDAsString());
+        long afterBook = Long.parseLong(decodeFrom(builder.build(book)).tradeReportIDAsString());
+        assertThat(afterBook).as("one increasing counter across mechanisms").isGreaterThan(afterRfq);
+    }
+
+    /// T-0307: an auction fill (fill id 0) carries no TrdMatchID; -1 leaves TrdSubType off.
+    @Test
+    void build_leavesOff880ForAnAuctionFill_and829WhenSetTo_minus1() {
+        builder.setTrdSubTypes(-1, -1);
+        DropCopyTradeRecord auction = new DropCopyTradeRecord(0, 12_345_000_000L, 50L, 1_700_000_000_000L, 1, 2,
+                "AAPL", side(0, 1001L, "A", null, ExecInstFlags.NONE), side(1, 2002L, "B", null, ExecInstFlags.NONE),
+                DropCopyTradeRecord.ORDER_BOOK, 0L, 0L);
+
+        String report = ArtioOutboundTestSupport.encode(builder.build(auction)).toString().replace('\u0001', '|');
+
+        assertThat(report).contains("|828=0|").doesNotContain("|880=", "|829=");
+    }
 }

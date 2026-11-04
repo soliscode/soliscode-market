@@ -68,6 +68,23 @@ public interface TradePrintEvent {
         return fill().fillQuantity();
     }
 
+    /// T-0307 (Feature 011 Rule MD-1, ADR 049): the FIX tag of the field that marks an RFQ trade's
+    /// print (`market.market-data.rfq-trade-mark.field`: MDMkt 275, TradingSessionSubID 625 or
+    /// TradeCondition 277), written in the trade's entry with [#markValue]; `0` for none (an
+    /// order-book trade, or the mark set to `NONE`).
+    ///
+    /// @return the tag, or `0`
+    default int markTag() {
+        return 0;
+    }
+
+    /// T-0307: the value of the mark ([#markTag]); empty when there is none.
+    ///
+    /// @return the value
+    default CharSequence markValue() {
+        return "";
+    }
+
     /// Returns the event-emit time in nanoseconds since the Unix epoch.
     ///
     /// @return the sending-time timestamp

@@ -1193,6 +1193,7 @@ public final class ArtioFixTranslator implements VenueClockAware {
                     .expireTimeMs(expireTimeMs)
                     .quoteType(a.requestQuoteType())
                     .firmId(firmId)
+                    .accountId(accountIdOf(a.account()))
                     .namedDealers(namedFirms > 0 ? a.parties.named() : NO_NAMED_DEALERS);
             return cmd;
         } catch (Exception e) {
@@ -1200,6 +1201,12 @@ public final class ArtioFixTranslator implements VenueClockAware {
             rejectCallback.rejectQuoteRequest(quoteRequestAcceptor.quoteReqId(), "", QRR_OTHER, "Internal error");
             return null;
         }
+    }
+
+    /// T-0307 (ADR 049): the venue's id for an Account (1) on a QuoteRequest or a Quote, as an order's
+    /// is resolved: absent or unknown, 0.
+    private int accountIdOf(final String account) {
+        return account.isEmpty() ? 0 : membershipService.resolveAccountId(account);
     }
 
     /// Translates a `Quote` (35=S).
@@ -1292,7 +1299,8 @@ public final class ArtioFixTranslator implements VenueClockAware {
                     .askQuantity(askSize)
                     .quantity(qty > 0 ? qty : Math.max(bidSize, askSize))
                     .quoteType(quoteType)
-                    .expireTimeMs(validUntil);
+                    .expireTimeMs(validUntil)
+                    .accountId(accountIdOf(a.account()));
             return cmd;
         } catch (Exception e) {
             log.error("Failed to translate Quote", e);

@@ -64,6 +64,26 @@ public interface MatchingEventListener {
         // default no-op
     }
 
+    /// T-0307 (Feature 011 Rule MD-1, ADR 049): an RFQ trade, for the trade print and last trade.
+    /// Separate from [#onTrade] so that a listener tells the mechanism apart and an RFQ trade never
+    /// reaches the order book's consumers (stop triggers, MD-3). Nothing of the quotes or the
+    /// dealer is given (MD-2).
+    ///
+    /// @param instrumentId    the instrument that traded
+    /// @param tradeId         the RFQ trade id (the same on both legs' ExecutionReports)
+    /// @param price           execution price (`PriceScale`)
+    /// @param quantity        executed quantity
+    /// @param aggressorIsBuy  `true` if the requester bought (it takes the dealer's quote)
+    /// @param executionTimeNanos venue-side execution timestamp
+    default void onRfqTrade(final int instrumentId,
+                            final long tradeId,
+                            final long price,
+                            final long quantity,
+                            final boolean aggressorIsBuy,
+                            final long executionTimeNanos) {
+        // default no-op
+    }
+
     /// Notification that an instrument's `TradingState` has transitioned.
     ///
     /// @param instrumentId    the affected instrument

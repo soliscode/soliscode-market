@@ -19,6 +19,9 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
 /// @param commandLogPath the venue's command log directory
 /// @param eventLogPath the venue's event log directory (the book-changed log is inside it)
 /// @param adminBroadcastPath the venue's admin broadcast directory
+/// @param rfqEventLogPath T-0307 (ADR 049 §7): the venue's RFQ event journal; blank or unset means
+///        where the venue keeps it, `<event-log-path>-rfq/events`. Optional: a venue that never writes
+///        it runs the feed as before, its `rfq-events` source not present
 /// @param checkpointFile the feed's checkpoint file (never inside a venue directory)
 /// @param adminRestUrl the admin-active process's base URL for the reference-data resync, or none
 /// @param adminApiKey the `X-Admin-Key` for that API, or none
@@ -42,6 +45,7 @@ public record EventFeedProperties(
         String commandLogPath,
         String eventLogPath,
         String adminBroadcastPath,
+        @Nullable String rfqEventLogPath,
         String checkpointFile,
         @Nullable String adminRestUrl,
         @Nullable String adminApiKey,

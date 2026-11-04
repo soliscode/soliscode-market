@@ -33,6 +33,8 @@ public class RfqProcessor {
 
     private long rfqId;
     private int requesterSessionId;
+    /// T-0307: the requester's account, from its QuoteRequest's Account (1); 0 when none.
+    private int requesterAccountId;
     private int instrumentId;
     private int side;                         // RfqSide wire value
     private long requestedQuantity;
@@ -161,6 +163,7 @@ public class RfqProcessor {
                      final RfqEventPublisher publisher) {
         this.rfqId = command.rfqId();
         this.requesterSessionId = command.sessionId();
+        this.requesterAccountId = command.accountId();
         this.instrumentId = command.instrumentId();
         this.side = command.side();
         this.requestedQuantity = command.quantity();
@@ -457,6 +460,11 @@ public class RfqProcessor {
             return false;
         }
         dealerDone[slot] = false;
+        // T-0307: the dealer's account goes with the quote it is on, revised with it.
+        QuoteEntry taken = quoteCollector.getByQuoteId(command.quoteId());
+        if (taken != null) {
+            taken.accountId(command.accountId());
+        }
         publisher.publishQuoteStatusUpdate(dealer, rfqId,
             command.quoteId(), 0 /* Accepted */, null);
 
@@ -951,6 +959,7 @@ public class RfqProcessor {
     public void reset() {
         this.rfqId = 0;
         this.requesterSessionId = 0;
+        this.requesterAccountId = 0;
         this.instrumentId = 0;
         this.side = 0;
         this.requestedQuantity = 0;
@@ -1062,13 +1071,14 @@ public class RfqProcessor {
         // ADR 048: one trade id on both legs, numbered under the command that executed.
         long tradeId = publisher.nextTradeId();
         publisher.publishTradeExecuted(requesterSessionId, rfqId, quote.quoteId(), instrumentId,
-            side, execPrice, execQty, responseRef, tradeId);
+            side, execPrice, execQty, responseRef, tradeId, requesterAccountId);
         // T-0301: each fill goes to its owner's session whatever the anonymization strategy;
         // anonymization only decides which identities the other side is shown.
         publisher.publishTradeExecuted(quote.dealerSessionId(), rfqId, quote.quoteId(), instrumentId,
-            oppositeSide(side), execPrice, execQty, 0L, tradeId);
+            oppositeSide(side), execPrice, execQty, 0L, tradeId, quote.accountId());
 
-        reporter.reportTrade(instrumentId, execPrice, execQty);
+        // T-0307 (Rule MD-1): the trade print, once, after both legs are journaled.
+        reporter.reportTrade(instrumentId, tradeId, execPrice, execQty, side == 0, publisher.commandTimeMs());
 
         notifyNonWinners(quote.dealerSessionId(), publisher, doneAwayNotification);
     }

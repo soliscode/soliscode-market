@@ -2,45 +2,38 @@ package com.soliscode.market.audit;
 
 import com.soliscode.market.api.PriceScale;
 
-/// Formats TradeRecord instances into the configured output representation.
+/// Formats a [TradeRecord] as one line: CSV or JSON. T-0307: the mechanism, ExecType, trade ids,
+/// account, transact time, trading date, and the source and position it was read from.
 ///
-/// Two formats are supported:
+/// CSV columns: `mechanism,execType,tradeId,refTradeId,orderId,accountId,instrumentId,side,price,
+/// quantity,cumulativeQuantity,leavesQuantity,transactTimeMs,tradeDate,source,position` (no header).
 ///
-///   - `CSV`: comma-separated values, one line per record
-///   - `JSON`: JSON Lines (one JSON object per line)
-///
-///
-/// Pre-allocates a StringBuilder to avoid per-record heap allocation.
-/// The StringBuilder is cleared and reused for each format call.
+/// Thread safety: not thread-safe; reuses one buffer.
 public class TradeRecordFormatter {
 
-    /// Output format for trade records.
+    /// The line format.
     public enum Format {
-        /// Comma-separated values, one line per record.
+        /// Comma-separated values, no header.
         CSV,
-        /// JSON Lines, one JSON object per line.
+        /// One JSON object per line.
         JSON
     }
 
     private final Format format;
     private final StringBuilder buffer;
 
-    /// Creates a formatter for the given output format.
+    /// Creates a formatter.
     ///
-    /// @param formatArg output format (CSV or JSON)
+    /// @param formatArg the format
     public TradeRecordFormatter(final Format formatArg) {
         this.format = formatArg;
         this.buffer = new StringBuilder(256);
     }
 
-    /// Formats the record and returns a reference to the internal buffer.
+    /// Formats a record; the result is valid until the next call.
     ///
-    /// The returned `CharSequence` is valid only until the next call to
-    /// `format()`. Callers must consume or copy the content before
-    /// calling again.
-    ///
-    /// @param record trade record to format
-    /// @return formatted representation (reference to internal buffer)
+    /// @param record the record
+    /// @return the line, without its end
     public CharSequence format(final TradeRecord record) {
         buffer.setLength(0);
         switch (format) {
@@ -51,27 +44,43 @@ public class TradeRecordFormatter {
     }
 
     private void formatCsv(final TradeRecord record) {
-        buffer.append(record.orderId()).append(',')
+        buffer.append(record.mechanismName()).append(',')
+              .append(record.execType()).append(',')
+              .append(record.tradeId()).append(',')
+              .append(record.refTradeId()).append(',')
+              .append(record.orderId()).append(',')
+              .append(record.accountId()).append(',')
               .append(record.instrumentId()).append(',')
               .append(record.side()).append(',');
         // T-0290 (ADR 046): the price as a decimal, without the scale implied.
-        PriceScale.appendTo(buffer, record.fillPrice()).append(',')
-              .append(record.fillQuantity()).append(',')
+        PriceScale.appendTo(buffer, record.price()).append(',')
+              .append(record.quantity()).append(',')
               .append(record.cumulativeQuantity()).append(',')
               .append(record.leavesQuantity()).append(',')
-              .append(record.timestampNanos());
+              .append(record.transactTimeMs()).append(',')
+              .append(record.tradeDate()).append(',')
+              .append(record.source()).append(',')
+              .append(record.position());
     }
 
     private void formatJson(final TradeRecord record) {
-        buffer.append("{\"orderId\":").append(record.orderId())
+        buffer.append("{\"mechanism\":\"").append(record.mechanismName()).append('"')
+              .append(",\"execType\":").append(record.execType())
+              .append(",\"tradeId\":").append(record.tradeId())
+              .append(",\"refTradeId\":").append(record.refTradeId())
+              .append(",\"orderId\":").append(record.orderId())
+              .append(",\"accountId\":").append(record.accountId())
               .append(",\"instrumentId\":").append(record.instrumentId())
               .append(",\"side\":").append(record.side())
-              .append(",\"fillPrice\":\"");
-        PriceScale.appendTo(buffer, record.fillPrice()).append('"')
-              .append(",\"fillQuantity\":").append(record.fillQuantity())
+              .append(",\"price\":\"");
+        PriceScale.appendTo(buffer, record.price()).append('"')
+              .append(",\"quantity\":").append(record.quantity())
               .append(",\"cumulativeQuantity\":").append(record.cumulativeQuantity())
               .append(",\"leavesQuantity\":").append(record.leavesQuantity())
-              .append(",\"timestampNanos\":").append(record.timestampNanos())
+              .append(",\"transactTimeMs\":").append(record.transactTimeMs())
+              .append(",\"tradeDate\":").append(record.tradeDate())
+              .append(",\"source\":").append(record.source())
+              .append(",\"position\":").append(record.position())
               .append('}');
     }
 }

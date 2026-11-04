@@ -4,6 +4,7 @@ import java.util.Arrays;
 import java.util.function.Consumer;
 
 import com.soliscode.market.api.MatchingEvent;
+import com.soliscode.market.api.RfqEvent;
 import com.soliscode.market.session.MutableOrderContext;
 import com.soliscode.market.session.OrderContextStore;
 
@@ -74,19 +75,39 @@ final class InProcessSettlementCapture implements SettlementRecords, Consumer<Ma
             instrumentId = context.instrumentId();
             side = context.side();
         }
+        record(kind, event.orderId(), fillId, accountId, instrumentId, side, event.fillPrice(), event.fillQuantity());
+    }
+
+    /// T-0307 (ADR 049): keeps an RFQ event settlement counts: a trade leg (a fill of the leg's
+    /// account, its trade id the fill id, its RFQ the order) or the RFQ engine's `EOD_CUT`. Called
+    /// on the RFQ response poller's thread, for the capture of the RFQ source (a capture of its own,
+    /// beside matching's).
+    ///
+    /// @param event the RFQ event
+    void acceptRfq(final RfqEvent event) {
+        if (event.eventType() == RfqEvent.TRADE_EXECUTED) {
+            record(SettlementRecordReader.FILL, event.rfqId(), event.tradeId(), event.accountId(),
+                    event.instrumentId(), event.side(), event.price(), event.quantity());
+        } else if (event.eventType() == RfqEvent.EOD_CUT) {
+            record(SettlementRecordReader.CUT, 0L, 0L, 0, 0, 0, event.price(), 0L);
+        }
+    }
+
+    private void record(final int kind, final long orderId, final long fillId, final int accountId,
+                        final int instrumentId, final int side, final long price, final long quantity) {
         synchronized (lock) {
             if ((count - base) * FIELDS == fields.length) {
                 fields = Arrays.copyOf(fields, fields.length * 2);
             }
             int at = (count - base) * FIELDS;
             fields[at + KIND] = kind;
-            fields[at + ORDER_ID] = event.orderId();
+            fields[at + ORDER_ID] = orderId;
             fields[at + FILL_ID] = fillId;
             fields[at + ACCOUNT] = accountId;
             fields[at + INSTRUMENT] = instrumentId;
             fields[at + SIDE] = side;
-            fields[at + PRICE] = event.fillPrice();
-            fields[at + QUANTITY] = event.fillQuantity();
+            fields[at + PRICE] = price;
+            fields[at + QUANTITY] = quantity;
             count++;
         }
     }

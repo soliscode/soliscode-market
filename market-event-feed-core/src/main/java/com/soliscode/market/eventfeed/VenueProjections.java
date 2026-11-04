@@ -9,6 +9,7 @@ import org.jspecify.annotations.Nullable;
 import com.soliscode.market.api.Codec;
 import com.soliscode.market.api.MatchingCommand;
 import com.soliscode.market.api.MatchingEvent;
+import com.soliscode.market.api.RfqEvent;
 import com.soliscode.market.eventfeed.audit.AdminAuditProjection;
 import com.soliscode.market.eventfeed.market.BookProjection;
 import com.soliscode.market.eventfeed.market.TradeStatsProjection;
@@ -33,12 +34,14 @@ import com.soliscode.market.transport.codec.sbe.SbeCodec;
 /// @param eventLog projections over the event log
 /// @param bookChanged projections over the book-changed log
 /// @param adminBroadcast projections over the admin broadcast
+/// @param rfqEvents projections over the RFQ event journal (T-0307)
 /// @param stateful projections whose state is saved with the checkpoint (T-0197)
 public record VenueProjections(
         List<Projection<? super CommandLogRecord>> commandLog,
         List<Projection<? super MatchingEvent>> eventLog,
         List<Projection<? super BookChangedLogRecord>> bookChanged,
         List<Projection<? super AdminBroadcastFrame.Decoded>> adminBroadcast,
+        List<Projection<? super RfqEvent>> rfqEvents,
         List<StatefulProjection> stateful) {
 
     /// `book` levels per side (ADR-037 open question 3).
@@ -61,12 +64,14 @@ public record VenueProjections(
     /// @param eventLog projections over the event log
     /// @param bookChanged projections over the book-changed log
     /// @param adminBroadcast projections over the admin broadcast
+    /// @param rfqEvents projections over the RFQ event journal
     /// @param stateful projections whose state is saved with the checkpoint
     public VenueProjections {
         commandLog = List.copyOf(commandLog);
         eventLog = List.copyOf(eventLog);
         bookChanged = List.copyOf(bookChanged);
         adminBroadcast = List.copyOf(adminBroadcast);
+        rfqEvents = List.copyOf(rfqEvents);
         stateful = List.copyOf(stateful);
     }
 
@@ -105,6 +110,7 @@ public record VenueProjections(
                 .bookChanged(book)
                 .commandLog(tradeStats.commandLog())
                 .eventLog(tradeStats.eventLog())
+                .rfqEvents(tradeStats.rfqEvents())
                 .stateful(referenceData)
                 .stateful(instrumentStatus)
                 .stateful(killSwitch)
@@ -127,6 +133,7 @@ public record VenueProjections(
         private final List<Projection<? super MatchingEvent>> eventLog = new ArrayList<>();
         private final List<Projection<? super BookChangedLogRecord>> bookChanged = new ArrayList<>();
         private final List<Projection<? super AdminBroadcastFrame.Decoded>> adminBroadcast = new ArrayList<>();
+        private final List<Projection<? super RfqEvent>> rfqEvents = new ArrayList<>();
         private final List<StatefulProjection> stateful = new ArrayList<>();
 
         private Builder() {
@@ -168,6 +175,15 @@ public record VenueProjections(
             return this;
         }
 
+        /// T-0307: adds an RFQ-event-journal projection.
+        ///
+        /// @param projection the projection
+        /// @return this builder
+        public Builder rfqEvents(final Projection<? super RfqEvent> projection) {
+            rfqEvents.add(projection);
+            return this;
+        }
+
         /// T-0197: adds a projection whose state is saved with the checkpoint.
         ///
         /// @param projection the projection
@@ -181,7 +197,7 @@ public record VenueProjections(
         ///
         /// @return the projection set
         public VenueProjections build() {
-            return new VenueProjections(commandLog, eventLog, bookChanged, adminBroadcast, stateful);
+            return new VenueProjections(commandLog, eventLog, bookChanged, adminBroadcast, rfqEvents, stateful);
         }
     }
 }

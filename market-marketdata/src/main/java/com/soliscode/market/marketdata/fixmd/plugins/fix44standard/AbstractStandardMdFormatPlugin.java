@@ -150,7 +150,8 @@ public abstract class AbstractStandardMdFormatPlugin implements MdFixFormatPlugi
     }
 
     /// `35=W`: `[83] 55 268`, then per level `269 270 271`, then, when the subscriber asked for
-    /// trades and one has occurred, the last trade as `269=2 270 271` (T-0216; no trade id,
+    /// trades and one has occurred, the last trade as `269=2 270 271`, with its RFQ mark after 271
+    /// when it was an RFQ trade (T-0307: [SnapshotEvent#lastTradeMarkTag]) (T-0216; no trade id,
     /// because FIX 4.4 has no `MDEntryID` in a snapshot entry). An
     /// instrument's trading status travels in `SecurityStatus (35=f)`, not in a snapshot entry
     /// (T-0215). A trades-only subscriber's snapshot has no levels.
@@ -188,11 +189,13 @@ public abstract class AbstractStandardMdFormatPlugin implements MdFixFormatPlugi
             pos = FixTagWriter.writeCharField(buf, pos, TAG_MD_ENTRY_TYPE, MD_ENTRY_TYPE_TRADE);
             pos = FixTagWriter.writePriceField(buf, pos, TAG_MD_ENTRY_PX, event.lastTradePrice());
             pos = FixTagWriter.writeLongField(buf, pos, TAG_MD_ENTRY_SIZE, event.lastTradeQuantity());
+            pos = writeMark(buf, pos, event.lastTradeMarkTag(), event.lastTradeMarkValue());
         }
         return pos - offset;
     }
 
-    /// A trade print: `35=X` with one entry, `279=0 269=2 278=<trade id> 55 270 271`. It carries
+    /// A trade print: `35=X` with one entry, `279=0 269=2 278=<trade id> 55 270 271`, and an RFQ
+    /// trade's mark after 271 (T-0307: [TradePrintEvent#markTag]). It carries
     /// no `RptSeq (83)`: a trade is not a step in the book's sequence, and its venue trade id
     /// goes in `MDEntryID (278)` (T-0215; it used to be written into tag 83).
     @Override
@@ -211,7 +214,26 @@ public abstract class AbstractStandardMdFormatPlugin implements MdFixFormatPlugi
         pos = writeReference(buf, pos, event.reference());
         pos = FixTagWriter.writePriceField(buf, pos, TAG_MD_ENTRY_PX, event.price());
         pos = FixTagWriter.writeLongField(buf, pos, TAG_MD_ENTRY_SIZE, event.quantity());
+        pos = writeMark(buf, pos, event.markTag(), event.markValue());
         return pos - offset;
+    }
+
+    /// T-0307 (ADR 049 §8): an RFQ trade's mark, `<tag>=<value>`, in its trade entry after
+    /// `MDEntrySize (271)`. The tag is MDMkt (275), TradingSessionSubID (625) or TradeCondition
+    /// (277), each of which follows 271 in the FIX 4.4 `MDIncGrp` and `MDFullGrp`, and the entry
+    /// writes nothing else after 271. Nothing for tag `0` (an order-book trade, or no mark) or an
+    /// empty value.
+    ///
+    /// @param buf    output buffer
+    /// @param offset write offset
+    /// @param tag    the mark's tag, `0` for none
+    /// @param value  the mark's value
+    /// @return the post-write offset
+    private static int writeMark(final byte[] buf, final int offset, final int tag, final CharSequence value) {
+        if (tag == 0 || value.isEmpty()) {
+            return offset;
+        }
+        return FixTagWriter.writeStringField(buf, offset, tag, value);
     }
 
     @Override

@@ -22,7 +22,7 @@ class RfqCodecsTest {
         RfqCommandCodec codec = new RfqCommandCodec();
         RfqCommandCodec.Logged in = new RfqCommandCodec.Logged(2, 0x10000007, 1, 3, 0xFF, 42L, 77L, 9,
                 101_000_000_000L, 102_000_000_000L, 5_000L, 6_000L, 7_000L, 1_700_000_000_123L, 0x10000007,
-                88L, 12, 0L, 0L, 0, List.of());
+                88L, 12, 0L, 0L, 0, List.of(), 31);
 
         int length = codec.encode(in, 1234L, 1_700_000_000_999L, buffer, 8);
         RfqCommandCodec.Logged out = codec.decode(buffer, 8, length);
@@ -47,6 +47,7 @@ class RfqCodecsTest {
         assertThat(out.participantId()).isEqualTo(12);
         assertThat(out.seqNo()).isEqualTo(1234L);
         assertThat(out.timestampMs()).isEqualTo(1_700_000_000_999L);
+        assertThat(out.accountId()).isEqualTo(31);
     }
 
     @Test
@@ -54,7 +55,7 @@ class RfqCodecsTest {
         RfqEventCodec codec = new RfqEventCodec();
         RfqEventCodec.Journaled in = new RfqEventCodec.Journaled(RfqEvent.RESPONSE_REJECTED, 0x10000003, 99, 42L,
                 77L, 9, -1, 101_000_000_000L, 5_000L, 102_000_000_000L, 5_000L, 4_000L, 1_700_000_000_123L, 0, 31L,
-                12, (15L << 59) | (3L << 20) | 1, "Venue restarted");
+                12, (15L << 59) | (3L << 20) | 1, "Venue restarted", 44, 1_700_000_000_555L);
 
         int length = codec.encode(in, buffer, 16);
         RfqEventCodec.Journaled out = codec.decode(buffer, 16);
@@ -67,7 +68,7 @@ class RfqCodecsTest {
     void anEvent_withoutQuoteType_keepsMinusOne() {
         RfqEventCodec codec = new RfqEventCodec();
         RfqEventCodec.Journaled in = new RfqEventCodec.Journaled(RfqEvent.RFQ_ENDED, 5, 6, 1L, 0L, 0, 0, 0L, 0L,
-                0L, 0L, 0L, 0L, -1, 0L, 0, 0L, "");
+                0L, 0L, 0L, 0L, -1, 0L, 0, 0L, "", 0, 0L);
 
         codec.encode(in, buffer, 0);
 
@@ -79,7 +80,7 @@ class RfqCodecsTest {
         RfqEventCodec codec = new RfqEventCodec();
         String text = "x".repeat(5_000);
         RfqEventCodec.Journaled in = new RfqEventCodec.Journaled(RfqEvent.RFQ_ENDED, 5, 6, 1L, 0L, 0, 0, 0L, 0L,
-                0L, 0L, 0L, 0L, -1, 0L, 0, 0L, text);
+                0L, 0L, 0L, 0L, -1, 0L, 0, 0L, text, 0, 0L);
 
         int length = codec.encode(in, buffer, 0);
 
@@ -91,7 +92,7 @@ class RfqCodecsTest {
     void aQuoteRequest_roundTrips_withItsFirm_andTheDealerFirmsItNames() {
         RfqCommandCodec codec = new RfqCommandCodec();
         RfqCommandCodec.Logged in = new RfqCommandCodec.Logged(1, 3, 0, 0, 1, 42L, 0L, 9, 0L, 0L, 0L, 0L,
-                1_000L, 0L, 0, 0L, 12, 0L, 0L, 7, List.of(2, 5, 11));
+                1_000L, 0L, 0, 0L, 12, 0L, 0L, 7, List.of(2, 5, 11), 0);
 
         int length = codec.encode(in, 5L, 1_700_000_000_000L, buffer, 8);
         RfqCommandCodec.Logged out = codec.decode(buffer, 8, length);
@@ -108,18 +109,47 @@ class RfqCodecsTest {
     void anEntryWrittenUnderVersion9_theBlockAlone_readsAsNamingNone_firm0() {
         RfqCommandCodec codec = new RfqCommandCodec();
         RfqCommandCodec.Logged in = new RfqCommandCodec.Logged(1, 3, 0, 0, 1, 42L, 0L, 9, 0L, 0L, 0L, 0L,
-                1_000L, 0L, 0, 0L, 12, 0L, 0L, 0, List.of());
+                1_000L, 0L, 0, 0L, 12, 0L, 0L, 0, List.of(), 0);
         codec.encode(in, 5L, 1_700_000_000_000L, buffer, 8);
         // Version 9 wrote the 112-byte block with 0 in the padding where firmId now is, and no group.
-        UnsafeBuffer v9 = new UnsafeBuffer(new byte[RfqCommandCodec.BLOCK_LENGTH]);
-        v9.putBytes(0, buffer, 8, RfqCommandCodec.BLOCK_LENGTH);
+        UnsafeBuffer v9 = new UnsafeBuffer(new byte[RfqCommandCodec.VERSION_9_LENGTH]);
+        v9.putBytes(0, buffer, 8, RfqCommandCodec.VERSION_9_LENGTH);
 
-        RfqCommandCodec.Logged out = codec.decode(v9, 0, RfqCommandCodec.BLOCK_LENGTH);
+        RfqCommandCodec.Logged out = codec.decode(v9, 0, RfqCommandCodec.VERSION_9_LENGTH);
 
         assertThat(out.firmId()).isZero();
+        assertThat(out.accountId()).isZero();
         assertThat(out.namedDealerCount()).isZero();
         assertThat(out.rfqId()).isEqualTo(42L);
         assertThat(out.seqNo()).isEqualTo(5L);
         assertThat(out.timestampMs()).isEqualTo(1_700_000_000_000L);
+    }
+
+    /// T-0307: an event written by release 0.1.28 (schema version 9): no marker, the 96-byte block,
+    /// then its text. It reads whole, its account and time 0.
+    @Test
+    void anEventWrittenUnderVersion9_withText_readsWhole_accountAndTime0() {
+        RfqEventCodec codec = new RfqEventCodec();
+        RfqEventCodec.Journaled in = new RfqEventCodec.Journaled(RfqEvent.ENDED_RECORD, 0, 0, 42L, 7L, 9, 1,
+                101_000_000_000L, 5_000L, 102_000_000_000L, 0L, 0L, 0L, -1, 0L, 12, 0L, "Venue restarted", 0, 0L);
+        UnsafeBuffer v9 = version9Entry(codec, in);
+
+        RfqEventCodec.Journaled out = codec.decode(v9, 0);
+
+        assertThat(out).isEqualTo(in);
+    }
+
+    /// The bytes release 0.1.28 wrote for `event`: its block (the first 96 bytes of today's, whose
+    /// fields have the same offsets) and its text, without the marker.
+    static UnsafeBuffer version9Entry(final RfqEventCodec codec, final RfqEvent event) {
+        UnsafeBuffer encoded = new UnsafeBuffer(new byte[RfqEventCodec.MAX_LENGTH]);
+        int length = codec.encode(event, encoded, 0);
+        int block = RfqEventCodec.PREFIX_LENGTH;
+        int text = block + com.soliscode.market.transport.codec.sbe.generated.RfqEventEncoder.BLOCK_LENGTH;
+        int textLength = length - text;
+        UnsafeBuffer v9 = new UnsafeBuffer(new byte[RfqEventCodec.VERSION_9_BLOCK_LENGTH + textLength]);
+        v9.putBytes(0, encoded, block, RfqEventCodec.VERSION_9_BLOCK_LENGTH);
+        v9.putBytes(RfqEventCodec.VERSION_9_BLOCK_LENGTH, encoded, text, textLength);
+        return v9;
     }
 }

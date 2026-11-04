@@ -190,7 +190,7 @@ class TopologyBKafkaEventTopicsSystemTest {
     private EventFeedService startFeed(final VenuePaths paths, final Path checkpoint) {
         EventFeedService feed = new EventFeedService(new EventFeedProperties("EVENTS", "market",
                 broker.bootstrapServers(), paths.commandLogDir().toString(), paths.eventLogDir().toString(),
-                paths.adminBroadcastDir().toString(), checkpoint.toString(), null, null, 2_000L, "SBE",
+                paths.adminBroadcastDir().toString(), null, checkpoint.toString(), null, null, 2_000L, "SBE",
                 0, (short) 0, 0L, 5L, 2_000L, 10_000L, 100L, 100L, Map.of()));
         feeds.add(feed);
         feed.start();

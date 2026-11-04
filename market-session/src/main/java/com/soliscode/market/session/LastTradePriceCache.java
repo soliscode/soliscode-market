@@ -4,20 +4,42 @@ import org.agrona.collections.Int2ObjectHashMap;
 
 /// Per-instrument last trade price cache with venue segmentation (CLOB vs RFQ). Feature 018.
 ///
-/// Updated by `ExecutionReportBuilder` on fills. Seeded at startup by
-/// `ReferencePriceStore`. Read by `PreTradeValidator` for price-band checks.
+/// Updated by `ExecutionReportBuilder` on fills (the CLOB slot, on the outbound poller's thread) and,
+/// T-0307 (Feature 011 Rule MD-3), by the RFQ response poller on RFQ trades (the RFQ slot). Seeded at
+/// startup by `ReferencePriceStore`. Read by `PreTradeValidator` for price-band checks, on the order
+/// path.
 ///
-/// Thread safety: NOT thread-safe. Accessed from the session thread only (T1).
-/// Per the concurrency design, each session thread owns its own cache state.
+/// Thread safety (T-0307): the map is copy-on-write: readers read the published map without a lock,
+/// never changed once published; a writer that misses (an instrument's first price) copies it under
+/// the cache's lock. An entry's fields are `volatile`; each price is written by one thread, the last
+/// source by whichever wrote last.
 public final class LastTradePriceCache {
 
-    private final Int2ObjectHashMap<LastTradeEntry> cache;
+    private volatile Int2ObjectHashMap<LastTradeEntry> cache;
 
     /// Creates a cache with the given initial map capacity.
     ///
     /// @param initialCapacity initial capacity for the underlying map
     public LastTradePriceCache(final int initialCapacity) {
         this.cache = new Int2ObjectHashMap<>(initialCapacity, 0.6f);
+    }
+
+    private LastTradeEntry entryFor(final int instrumentId) {
+        LastTradeEntry entry = cache.get(instrumentId);
+        if (entry != null) {
+            return entry;
+        }
+        synchronized (this) {
+            Int2ObjectHashMap<LastTradeEntry> current = cache;
+            entry = current.get(instrumentId);
+            if (entry == null) {
+                entry = new LastTradeEntry();
+                Int2ObjectHashMap<LastTradeEntry> copy = new Int2ObjectHashMap<>(current);
+                copy.put(instrumentId, entry);
+                cache = copy;
+            }
+            return entry;
+        }
     }
 
     /// Returns the last trade entry for the given instrument, or `null` if not cached.
@@ -31,9 +53,9 @@ public final class LastTradePriceCache {
     /// Updates the CLOB last trade price for the given instrument.
     ///
     /// @param instrumentId the instrument to update
-    /// @param price the new CLOB last trade price (fixed-point x 10,000)
+    /// @param price the new CLOB last trade price (`PriceScale`, ×10⁹)
     public void updateClob(final int instrumentId, final long price) {
-        LastTradeEntry entry = cache.computeIfAbsent(instrumentId, k -> new LastTradeEntry());
+        LastTradeEntry entry = entryFor(instrumentId);
         entry.clobLastPx = price;
         entry.lastUpdateSource = 0;
     }
@@ -41,9 +63,9 @@ public final class LastTradePriceCache {
     /// Updates the RFQ last trade price for the given instrument.
     ///
     /// @param instrumentId the instrument to update
-    /// @param price the new RFQ last trade price (fixed-point x 10,000)
+    /// @param price the new RFQ last trade price (`PriceScale`, ×10⁹)
     public void updateRfq(final int instrumentId, final long price) {
-        LastTradeEntry entry = cache.computeIfAbsent(instrumentId, k -> new LastTradeEntry());
+        LastTradeEntry entry = entryFor(instrumentId);
         entry.rfqLastPx = price;
         entry.lastUpdateSource = 1;
     }
@@ -51,7 +73,7 @@ public final class LastTradePriceCache {
     /// Returns the last trade price for the given instrument (CLOB preferred), or 0.
     ///
     /// @param instrumentId the instrument to look up
-    /// @return the last trade price (fixed-point x 10,000), or `0`
+    /// @return the last trade price (`PriceScale`, ×10⁹), or `0`
     public long getLastPrice(final int instrumentId) {
         LastTradeEntry entry = cache.get(instrumentId);
         if (entry == null) {
@@ -63,10 +85,10 @@ public final class LastTradePriceCache {
     /// Seeds this cache from an external reference. Used by `ReferencePriceStore` on startup.
     ///
     /// @param instrumentId the instrument to seed
-    /// @param clobPrice the CLOB last trade price (fixed-point x 10,000)
-    /// @param rfqPrice the RFQ last trade price (fixed-point x 10,000)
+    /// @param clobPrice the CLOB last trade price (`PriceScale`, ×10⁹)
+    /// @param rfqPrice the RFQ last trade price (`PriceScale`, ×10⁹)
     public void seed(final int instrumentId, final long clobPrice, final long rfqPrice) {
-        LastTradeEntry entry = cache.computeIfAbsent(instrumentId, k -> new LastTradeEntry());
+        LastTradeEntry entry = entryFor(instrumentId);
         entry.clobLastPx = clobPrice;
         entry.rfqLastPx = rfqPrice;
     }
@@ -75,7 +97,7 @@ public final class LastTradePriceCache {
     /// updated slot (CLOB or RFQ), or 0 if no price is available.
     ///
     /// @param instrumentId the instrument to look up
-    /// @return the reference price (fixed-point x 10,000), or `0`
+    /// @return the reference price (`PriceScale`, ×10⁹), or `0`
     public long getForPriceBand(final int instrumentId) {
         LastTradeEntry entry = cache.get(instrumentId);
         if (entry == null) {
@@ -91,7 +113,7 @@ public final class LastTradePriceCache {
     /// Returns the CLOB last trade price (used for stop-trigger reference), or 0 if not set.
     ///
     /// @param instrumentId the instrument to look up
-    /// @return the CLOB last trade price (fixed-point x 10,000), or `0`
+    /// @return the CLOB last trade price (`PriceScale`, ×10⁹), or `0`
     public long getForStopTrigger(final int instrumentId) {
         LastTradeEntry entry = cache.get(instrumentId);
         return entry != null ? entry.clobLastPx : 0L;
@@ -107,11 +129,11 @@ public final class LastTradePriceCache {
     /// Entry holding two venue-segmented price slots per instrument.
     public static final class LastTradeEntry {
         // last CLOB fill price; 0 if no CLOB trade today
-        private long clobLastPx;
+        private volatile long clobLastPx;
         // last RFQ fill price; 0 if no RFQ trade today
-        private long rfqLastPx;
+        private volatile long rfqLastPx;
         // 0=CLOB, 1=RFQ
-        private int lastUpdateSource;
+        private volatile int lastUpdateSource;
 
         /// Creates a zero-initialized entry.
         public LastTradeEntry() {}

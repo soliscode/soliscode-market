@@ -1,15 +1,13 @@
 package com.soliscode.market.app.config;
 
-import java.nio.ByteBuffer;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
+import java.util.function.IntFunction;
 
 import javax.sql.DataSource;
 
-import org.agrona.concurrent.AtomicBuffer;
-import org.agrona.concurrent.UnsafeBuffer;
 import org.jctools.queues.MpscArrayQueue;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -24,20 +22,26 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.DependsOn;
 import org.springframework.context.annotation.Profile;
 
+import com.soliscode.market.api.Account;
 import com.soliscode.market.api.AnonymizationStrategy;
 import com.soliscode.market.api.GroupableField;
+import com.soliscode.market.api.Instrument;
 import com.soliscode.market.api.InstrumentService;
 import com.soliscode.market.api.LeaseManager;
+import com.soliscode.market.api.MembershipService;
 import com.soliscode.market.api.QuotePresentation;
 import com.soliscode.market.api.QuoteSelectionStrategy;
 import com.soliscode.market.api.QuoteWindowStrategy;
 import com.soliscode.market.api.RfqCommand;
 import com.soliscode.market.api.RfqEvent;
 import com.soliscode.market.api.RfqEventReader;
+import com.soliscode.market.api.RfqTradePrintSink;
 import com.soliscode.market.api.RfqWindowType;
 import com.soliscode.market.api.TradingState;
 import com.soliscode.market.api.Transport;
 import com.soliscode.market.api.VenueClock;
+import com.soliscode.market.marketdata.MdEventPump;
+import com.soliscode.market.marketdata.RfqTradePrintChannel;
 import com.soliscode.market.refdata.InstrumentEffectiveConfigResolver;
 import com.soliscode.market.rfq.DealerRouter;
 import com.soliscode.market.rfq.QuoteTypeEnforcer;
@@ -63,12 +67,16 @@ import com.soliscode.market.rfq.strategy.WeightedStrategy;
 import com.soliscode.market.session.ArtioMarketAcceptor;
 import com.soliscode.market.session.ArtioRfqResponsePoller;
 import com.soliscode.market.session.DealerListLoader;
+import com.soliscode.market.session.DropCopyDispatcher;
 import com.soliscode.market.session.FirmConfigLoader;
+import com.soliscode.market.session.LastTradePriceCache;
 import com.soliscode.market.session.MutableRfqCommand;
 import com.soliscode.market.session.OfflineSessions;
+import com.soliscode.market.session.PositionFillHandler;
 import com.soliscode.market.session.RfqContextLog;
 import com.soliscode.market.session.RfqIds;
 import com.soliscode.market.session.RfqLogonGate;
+import com.soliscode.market.session.RfqTradeDownstream;
 import com.soliscode.market.session.SessionRegistry;
 import com.soliscode.market.session.SessionTradingStateCache;
 import com.soliscode.market.transport.inprocess.InProcessTransport;
@@ -323,19 +331,33 @@ public class RfqConfiguration {
                                 dealerListLoader.buildAllDealers());
     }
 
-    /// Creates the RFQ trade reporter.
+    /// T-0307 (Feature 011 Rule MD-1, ADR 049): the channel the RFQ engine prints its trades into,
+    /// drained by the market-data event pump of this process (every primary runs one). Sized by
+    /// `market.market-data.rfq-fill-queue-capacity`, rounded up to a power of two.
     ///
+    /// @param marketData the market-data settings
+    /// @return the channel
+    @Bean
+    public RfqTradePrintChannel rfqTradePrintChannel(final ObjectProvider<MarketDataProperties> marketData) {
+        MarketDataProperties md = marketData.getIfAvailable();
+        int requested = md != null && md.rfqFillQueueCapacity() > 0 ? md.rfqFillQueueCapacity() : 1024;
+        return new RfqTradePrintChannel(Math.max(2, Integer.highestOneBit(requested - 1) << 1));
+    }
+
+    /// Creates the RFQ trade reporter: each trade's print, once, into the market-data channel, while
+    /// the engine holds its lease (T-0307).
+    ///
+    /// @param channel the print channel
+    /// @param rfqLeaseManager RFQ lease manager
+    /// @param mdEventPump the market-data event pump, where this process runs one: without it, prints
+    ///        go nowhere rather than fill a channel nothing drains
     /// @return RFQ trade reporter
     @Bean
-    public RfqTradeReporter rfqTradeReporter() {
-        // Topology A: no fill event queue; pass null queue and empty pool
-        int poolSize = 64;
-        RfqTradeReporter.MutableFillEvent[] pool = new RfqTradeReporter.MutableFillEvent[poolSize];
-        for (int i = 0; i < poolSize; i++) {
-            pool[i] = new RfqTradeReporter.MutableFillEvent();
-        }
-        AtomicBuffer fillsDroppedCounter = new UnsafeBuffer(ByteBuffer.allocateDirect(8));
-        return new RfqTradeReporter(null, pool, fillsDroppedCounter);
+    public RfqTradeReporter rfqTradeReporter(final RfqTradePrintChannel channel,
+            final @Qualifier("rfqLeaseManager") LeaseManager rfqLeaseManager,
+            final ObjectProvider<MdEventPump> mdEventPump) {
+        RfqTradePrintSink sink = mdEventPump.getIfAvailable() != null ? channel : RfqTradePrintSink.NONE;
+        return new RfqTradeReporter(sink, rfqLeaseManager::isHeld);
     }
 
     /// Creates the RFQ engine with all strategies and configuration.
@@ -587,6 +609,10 @@ public class RfqConfiguration {
     /// @param rfqLogonGate the dealers' logon gate, opened when their quotes are withdrawn (T-0303)
     /// @param offlineSessions the sessions held offline for logged-off participants (T-0237, T-0303)
     /// @param dealerIdMap dealer CompIDs to the ids the engine knows them by (T-0303)
+    /// @param positionFillHandler daily volume and positions (T-0307)
+    /// @param lastTradePriceCache the last trade prices: the RFQ slot (T-0307, Rule MD-3)
+    /// @param dropCopyDispatcher drop copy, where it is on (T-0307)
+    /// @param membershipService the accounts' names, for Account (1) (T-0307)
     /// @return RFQ response poller
     @Bean(initMethod = "start", destroyMethod = "stop")
     public ArtioRfqResponsePoller rfqResponsePoller(
@@ -602,7 +628,11 @@ public class RfqConfiguration {
             final ObjectProvider<TradingSessions> tradingSessions,
             final RfqLogonGate rfqLogonGate,
             final ObjectProvider<OfflineSessions> offlineSessions,
-            final ConcurrentHashMap<String, Integer> dealerIdMap) {
+            final ConcurrentHashMap<String, Integer> dealerIdMap,
+            final PositionFillHandler positionFillHandler,
+            final LastTradePriceCache lastTradePriceCache,
+            final ObjectProvider<DropCopyDispatcher> dropCopyDispatcher,
+            final MembershipService membershipService) {
         RfqContextLog contextLog = rfqStores.contextLog();
         if (contextLog != null) {
             contextLog.replayInto(rfqIds);
@@ -632,6 +662,25 @@ public class RfqConfiguration {
         poller.setInstruments(instrumentService);
         poller.setVenueClock(venueClock);
         poller.setTradingDates(tradingSessions.getIfAvailable());
+        // T-0307 (RQ-7, ADR 049): each RFQ ExecutionReport's Account, and what the session layer does
+        // with each trade (drop copy, daily volume and positions, the RFQ last price), before the
+        // start-up catch-up reads the last run's events.
+        IntFunction<@Nullable String> accountNames = id -> membershipService.findAccount(id)
+                .map(Account::name).orElse(null);
+        poller.setAccountNames(accountNames);
+        poller.addTradeListener(new RfqTradeDownstream(positionFillHandler, lastTradePriceCache,
+                dropCopyDispatcher.getIfAvailable(),
+                compId -> {
+                    if (compId == null) {
+                        return 0;
+                    }
+                    SessionRegistry.SessionInfo info = sessionRegistry.findByTargetCompId(compId);
+                    return info != null ? info.firmId() : 0;
+                },
+                accountNames,
+                instrumentId -> instrumentService.findInstrument(instrumentId).map(Instrument::symbol)
+                        .orElse(Integer.toString(instrumentId)),
+                venueClock::millis));
         if (rfqStores.isDurable()) {
             engineBinder.getIfAvailable(); // the known sessions are held offline once it has bound
             poller.catchUp();

@@ -1,27 +1,56 @@
 package com.soliscode.market.audit;
 
-/// Immutable value representing one side of a trade.
+/// One side of a trade, as audit records it (T-0307, ADR 049): an order-book fill, bust or
+/// correction, or one leg of an RFQ trade.
 ///
-/// Each matching-layer fill event produces two TradeRecord instances:
-/// one for the aggressor (incoming order) and one for the resting order.
-/// The two records share the same fill price and fill quantity but have
-/// different orderId values.
-///
-/// @param orderId unique order identifier
-/// @param instrumentId instrument being traded
-/// @param side `0`=Buy, `1`=Sell (SBE convention)
-/// @param fillPrice fill price in fixed-point x 10,000
-/// @param fillQuantity quantity filled in this event
-/// @param cumulativeQuantity total quantity filled so far
-/// @param leavesQuantity remaining open quantity
-/// @param timestampNanos `System.nanoTime()` at audit capture
+/// @param mechanism          [#ORDER_BOOK] or [#RFQ]
+/// @param execType           the execution's ExecType: 1 partial fill, 2 fill, 7 bust, 8 correction
+/// @param tradeId            the id both sides share: the order-book fill id (a correction's own,
+///                           `fillId ^ Long.MIN_VALUE`), or the RFQ trade id; 0 for an auction fill
+/// @param refTradeId         a bust's or a correction's original fill id; 0 otherwise
+/// @param orderId            the order (for an RFQ leg, the RFQ id)
+/// @param accountId          the side's account, 0 for none
+/// @param instrumentId       the instrument
+/// @param side               0 buy, 1 sell
+/// @param price              the price (`PriceScale`)
+/// @param quantity           the quantity
+/// @param cumulativeQuantity the order's filled quantity after it
+/// @param leavesQuantity     the order's open quantity after it
+/// @param transactTimeMs     when it executed, epoch milliseconds (venue clock)
+/// @param tradeDate          its trading date, `yyyymmdd`
+/// @param source             where it was read: 0 matching's journal, 15 the RFQ journal
+/// @param position           its position in that source; 0 when fed by the pollers
 public record TradeRecord(
-    long orderId,
-    int instrumentId,
-    int side,
-    long fillPrice,
-    long fillQuantity,
-    long cumulativeQuantity,
-    long leavesQuantity,
-    long timestampNanos
-) {}
+        int mechanism,
+        int execType,
+        long tradeId,
+        long refTradeId,
+        long orderId,
+        int accountId,
+        int instrumentId,
+        int side,
+        long price,
+        long quantity,
+        long cumulativeQuantity,
+        long leavesQuantity,
+        long transactTimeMs,
+        int tradeDate,
+        int source,
+        long position) {
+
+    /// An order-book trade.
+    public static final int ORDER_BOOK = 0;
+    /// An RFQ trade.
+    public static final int RFQ = 1;
+    /// The source of matching's events.
+    public static final int SOURCE_MATCHING = 0;
+    /// The source of the RFQ engine's events (the shard the RFQ trade id reserves, ADR 048).
+    public static final int SOURCE_RFQ = 15;
+
+    /// The mechanism's name, as written.
+    ///
+    /// @return `ORDER_BOOK` or `RFQ`
+    public String mechanismName() {
+        return mechanism == RFQ ? "RFQ" : "ORDER_BOOK";
+    }
+}

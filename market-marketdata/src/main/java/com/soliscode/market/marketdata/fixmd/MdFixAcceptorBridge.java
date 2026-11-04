@@ -66,6 +66,17 @@ public final class MdFixAcceptorBridge implements MatchingEventListener {
     /// passes the configured `market.market-data.depth` via the four-arg form.
     public static final int DEFAULT_INITIAL_SNAPSHOT_MAX_DEPTH = 256;
 
+    /// T-0307 (ADR 049 §8): the RFQ trade mark's field MDMkt (275), the default.
+    public static final int RFQ_MARK_MD_MKT = 275;
+    /// T-0307: the RFQ trade mark's field TradingSessionSubID (625).
+    public static final int RFQ_MARK_TRADING_SESSION_SUB_ID = 625;
+    /// T-0307: the RFQ trade mark's field TradeCondition (277).
+    public static final int RFQ_MARK_TRADE_CONDITION = 277;
+    /// T-0307: no RFQ trade mark (`NONE`).
+    public static final int RFQ_MARK_NONE = 0;
+    /// T-0307: the RFQ trade mark's default value.
+    public static final String DEFAULT_RFQ_MARK_VALUE = "RFQ";
+
     /// T-0140: default convergence-refresh cadence (500 ms) when the configured
     /// interval is unset / non-positive.
     private static final long DEFAULT_CONVERGENCE_INTERVAL_NANOS = 500L * 1_000_000L;
@@ -157,6 +168,9 @@ public final class MdFixAcceptorBridge implements MatchingEventListener {
     /// `System.nanoTime()` of the last dropped-frame service pass; MD dispatch thread only.
     private long lastDropServiceNanos;
     private final TradeFlyweight tradeFlyweight = new TradeFlyweight();
+    /// T-0307: the mark RFQ trade prints carry. Volatile: set at wiring time, read on the MD
+    /// dispatch thread; one immutable holder so tag and value are read together.
+    private volatile RfqMark rfqMark = new RfqMark(RFQ_MARK_MD_MKT, DEFAULT_RFQ_MARK_VALUE);
     private final SystemEventFlyweight systemEventFlyweight = new SystemEventFlyweight();
 
     // T-0140 / T-0167 — per-venue delivery profile + periodic refresh.
@@ -345,6 +359,52 @@ public final class MdFixAcceptorBridge implements MatchingEventListener {
                 || m == MarketDataProfile.DeliveryModel.SNAPSHOT_ONLY
                 || m == MarketDataProfile.DeliveryModel.PERIODIC_FULL
                 || p.recoveryMode() == MarketDataProfile.RecoveryMode.PERIODIC_SNAPSHOT;
+    }
+
+    /// T-0307 (ADR 049 §8): sets the mark RFQ trade prints carry, in their incremental-refresh
+    /// entry and in a snapshot's last-trade entry: `<tag>=<value>` after MDEntrySize (271).
+    /// `market-app` calls it from `market.market-data.rfq-trade-mark.field` and `.value`. The
+    /// default is MDMkt (275) `RFQ`. Order-book prints never carry a mark.
+    ///
+    /// @param tag   [#RFQ_MARK_MD_MKT], [#RFQ_MARK_TRADING_SESSION_SUB_ID],
+    ///              [#RFQ_MARK_TRADE_CONDITION], or [#RFQ_MARK_NONE] for no mark
+    /// @param value the mark's value: printable ASCII without spaces, non-empty unless `tag` is
+    ///              [#RFQ_MARK_NONE] (then ignored)
+    /// @throws IllegalArgumentException for another tag, or a value that is empty or holds a
+    ///         character outside printable ASCII
+    public void setRfqTradeMark(final int tag, final String value) {
+        Objects.requireNonNull(value, "value");
+        if (tag == RFQ_MARK_NONE) {
+            this.rfqMark = new RfqMark(RFQ_MARK_NONE, "");
+            return;
+        }
+        if (tag != RFQ_MARK_MD_MKT && tag != RFQ_MARK_TRADING_SESSION_SUB_ID && tag != RFQ_MARK_TRADE_CONDITION) {
+            throw new IllegalArgumentException("RFQ trade mark field must be 275, 625, 277 or 0: " + tag);
+        }
+        if (value.isEmpty()) {
+            throw new IllegalArgumentException("RFQ trade mark value must not be empty");
+        }
+        for (int i = 0; i < value.length(); i++) {
+            final char c = value.charAt(i);
+            if (c <= ' ' || c > '~') {
+                throw new IllegalArgumentException("RFQ trade mark value must be printable ASCII: " + value);
+            }
+        }
+        this.rfqMark = new RfqMark(tag, value);
+    }
+
+    /// T-0307: the mark's field.
+    ///
+    /// @return the tag RFQ prints are marked with, `0` for none
+    public int rfqTradeMarkTag() {
+        return rfqMark.tag;
+    }
+
+    /// T-0307: the mark's value.
+    ///
+    /// @return the value RFQ prints are marked with, empty for none
+    public String rfqTradeMarkValue() {
+        return rfqMark.value;
     }
 
     /// T-0259 — sets each market-data session's own conflation interval, by the session's
@@ -724,9 +784,43 @@ public final class MdFixAcceptorBridge implements MatchingEventListener {
         last.tradeId = tradeId;
         last.tradePrice = price;
         last.tradeQuantity = quantity;
+        last.tradeMarkTag = 0;
+        last.tradeMarkValue = "";
         tradeFlyweight.wrap(instrumentId, entry.symbol(), entry.reference(), tradeId, price, quantity,
-                executionTimeNanos);
+                executionTimeNanos, 0, "");
         dispatcher.dispatchTradePrint(instrumentId, tradeFlyweight);
+    }
+
+    /// T-0307 (Feature 011 Rule MD-1, ADR 049 §5): an RFQ trade print. Kept as the instrument's
+    /// last trade for later snapshots, with the configured mark ([#setRfqTradeMark]), and fanned
+    /// out as a `35=X MDEntryType=2` entry carrying the mark. An RFQ trade changes no book, so a
+    /// full-refresh subscriber that asked for trades is sent a snapshot with it. It carries
+    /// nothing of the quotes, the dealer or the requester (MD-2).
+    ///
+    /// @param instrumentId       the instrument that traded
+    /// @param tradeId            the RFQ trade id (emitted as `MDEntryID`)
+    /// @param price              execution price
+    /// @param quantity           executed quantity
+    /// @param aggressorIsBuy     `true` if the requester bought (unused on the wire)
+    /// @param executionTimeNanos venue-side execution timestamp
+    @Override
+    public void onRfqTrade(final int instrumentId, final long tradeId,
+                           final long price, final long quantity,
+                           final boolean aggressorIsBuy, final long executionTimeNanos) {
+        final DepthCacheEntry entry = depthCacheStore.get(instrumentId);
+        if (entry == null) {
+            return;
+        }
+        final RfqMark mark = rfqMark;
+        final LastState last = stateOf(instrumentId);
+        last.tradeId = tradeId;
+        last.tradePrice = price;
+        last.tradeQuantity = quantity;
+        last.tradeMarkTag = mark.tag;
+        last.tradeMarkValue = mark.value;
+        tradeFlyweight.wrap(instrumentId, entry.symbol(), entry.reference(), tradeId, price, quantity,
+                executionTimeNanos, mark.tag, mark.value);
+        dispatcher.dispatchTradePrint(instrumentId, tradeFlyweight, /*bookChangeFollows=*/ false);
     }
 
     /// T-0117: `MatchingEventListener` callback for venue-wide system
@@ -1054,6 +1148,14 @@ public final class MdFixAcceptorBridge implements MatchingEventListener {
             final LastState last = lastStates.get(instrumentId);
             return last != null ? last.tradeQuantity : 0L;
         }
+        @Override public int lastTradeMarkTag() {
+            final LastState last = lastStates.get(instrumentId);
+            return last != null ? last.tradeMarkTag : 0;
+        }
+        @Override public CharSequence lastTradeMarkValue() {
+            final LastState last = lastStates.get(instrumentId);
+            return last != null ? last.tradeMarkValue : "";
+        }
 
         private DepthCacheEntry wrapped() {
             return Objects.requireNonNull(entry, "flyweight accessed before wrap");
@@ -1136,10 +1238,14 @@ public final class MdFixAcceptorBridge implements MatchingEventListener {
         private long price;
         private long quantity;
         private long sendingTimeNanos;
+        private int markTag;
+        private CharSequence markValue = "";
 
         void wrap(final int instrumentIdArg, final CharSequence symbolArg, final InstrumentReference referenceArg,
                   final long tradeIdArg, final long priceArg, final long quantityArg,
-                  final long sendingTimeNanosArg) {
+                  final long sendingTimeNanosArg, final int markTagArg, final CharSequence markValueArg) {
+            this.markTag = markTagArg;
+            this.markValue = markValueArg;
             this.instrumentId = instrumentIdArg;
             this.symbol = symbolArg;
             this.reference = referenceArg;
@@ -1158,7 +1264,20 @@ public final class MdFixAcceptorBridge implements MatchingEventListener {
         @Override public long price() { return price; }
         @Override public long quantity() { return quantity; }
         @Override public long sendingTimeNanos() { return sendingTimeNanos; }
+        @Override public int markTag() { return markTag; }
+        @Override public CharSequence markValue() { return markValue; }
         @Override public @Nullable Object pluginLocalState() { return null; }
+    }
+
+    /// T-0307: the RFQ trade mark, immutable so one volatile read gets tag and value together.
+    private static final class RfqMark {
+        private final int tag;
+        private final String value;
+
+        RfqMark(final int tagArg, final String valueArg) {
+            this.tag = tagArg;
+            this.value = valueArg;
+        }
     }
 
     /// T-0215: an instrument's latest trading state and the reason it was given.
@@ -1168,6 +1287,9 @@ public final class MdFixAcceptorBridge implements MatchingEventListener {
         private long tradeId;
         private long tradePrice;
         private long tradeQuantity;
+        /// T-0307: the last trade's mark (an RFQ trade's), `0` / empty for none.
+        private int tradeMarkTag;
+        private CharSequence tradeMarkValue = "";
     }
 
     /// T-0035 flyweight backing `SecurityStatusEvent` reads on the
