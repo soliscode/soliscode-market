@@ -11,11 +11,15 @@ Codex and the `code-reviewer` agent hold the same standard: `.claude/review-stan
 **Every design review and every MR review goes this way** (decided with the user on 2026-10-30):
 
 1. **The stand-in reviewer goes first.** This is the `code-reviewer` agent, Opus at high effort. Run it on the branch.
+   - **Brief the first round tightly.** Give it the task's acceptance list, the cause and the fix in a few lines, the files that matter, the risks to check hard, what the diff leaves out on purpose and why, and which gates and tests are already green. A reviewer that has to re-derive what the task already settled spends most of its tokens doing so.
    - Verify each finding (step 4), then fix or answer it.
    - Re-run the affected gates.
-   - Run the agent again, and keep going until it approves (no finding left that needs a change).
+   - **Later rounds resume the same agent** (`SendMessage` to its id), not a new one. Point it at the commits since the round it reviewed (`git diff <reviewed>..HEAD`), with what changed per finding. A fresh agent re-reads the whole branch.
+   - **Documentation-only follow-ups need no round of their own** (a wording fix, a comment, a stale paragraph the reviewer named). Fold them into the next round, or skip the round when nothing else changed.
+   - Keep going until it approves (no finding left that needs a change).
 2. **Codex then reviews that approved version, once.** Codex's token window is limited, so it is spent only on a version the stand-in has approved, where it finds what the stand-in missed.
    - Commit first: Codex reviews committed changes against the base. To review uncommitted work instead, pass `--uncommitted` in place of `--base`.
+   - **Set the editor files aside first.** Codex reads the working tree, and the Java language server's rewrites of `.settings/`, `.classpath` and `.factorypath` (dozens of files) fill its window and its log. Save them as a patch in the scratchpad, `git checkout --` them, and reapply the patch when Codex is done, as before a suite run.
    - Codex is called from the CLI, `codex review`; the Codex MCP server no longer works.
    - Run it in the background. A review takes 4 to 15 minutes: wait for the notification, don't poll.
 

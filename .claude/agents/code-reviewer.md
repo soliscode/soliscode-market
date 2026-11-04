@@ -41,6 +41,10 @@ git status --short   # uncommitted work is part of the change under review (igno
 
 Read every changed file in full, and enough of the code around it to judge correctness, not just the hunks.
 
+**A later round** (you are resumed with the commits since your last review) reviews those commits, and how they interact with what you already reviewed. Don't re-review the whole branch: re-read a file only where the new commits touch it or a finding of yours depends on it.
+
+Spend tokens where the risk is. Read logs and long files by searching them (`grep -n`, a line range), not whole. Don't re-run what the brief reports as green unless a finding depends on it.
+
 ## Method
 
 - Verify every finding against the code and cite `path:line`. State your confidence when unsure.
@@ -56,4 +60,4 @@ One self-contained review, ready to post as an issue comment:
 - what you checked and found sound;
 - a one- or two-line summary naming any gate you believe would fail.
 
-If the change is clean, say so plainly.
+If the change is clean, say so plainly. Keep the report to what the reader acts on: findings with their scenario and fix, and a short list of what you checked. Don't restate the diff.

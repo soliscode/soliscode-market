@@ -35,6 +35,12 @@ All work is tracked as issues in `soliscode/soliscode-market` (project `82409862
   2. Codex (`codex review`, the CLI) then reviews that approved version once. It runs again only if its findings lead to changes in behaviour, and the stand-in reviews those changes first.
   3. If Codex is at its limit, the stand-in's approval is enough to merge.
 - **Finish:** tick every acceptance box, review (above), get a green `scripts/release/system-suite.sh` on the committed branch, squash-merge with `Closes #N`, push, close the issue, then reconcile the blocked issues.
+- **Context:** recommend clearing it (`/clear`, or a new session) at the points below. Say so in one line in the closing report; don't clear it yourself.
+  - **After a task merges** and its issue is closed, before the next one starts. The issue, this file, the skills and memory carry what the next task needs.
+  - **After a `/release`** and its report to the simulator.
+  - **Before a task in an unrelated area,** even mid-session.
+  - **When a session has been compacted** and a new task is about to start.
+  - Not in the middle of a task: its review rounds, its suite and its merge belong to one context.
 - **Releases** happen only when the user runs `/release`. Merging a task doesn't make one. Releases are local: never pass `--push` to `release.sh`, and don't push tags.
 
 ### Ship the whole acceptance list
