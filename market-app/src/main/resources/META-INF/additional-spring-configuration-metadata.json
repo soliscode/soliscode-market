@@ -1022,6 +1022,12 @@
       "defaultValue": "END"
     },
     {
+      "name": "market.rfq.risk.dealer-limit-refusal",
+      "type": "java.lang.String",
+      "description": "T-0308 (Feature 011 Rule RK-4): what an RFQ acceptance refused for the dealer's risk limits does to its quote. KEEP_QUOTE (default): it stays live, the refusal being specific to that requester and size. WITHDRAW_QUOTE: the venue withdraws it. A dealer killed or suspended always has its quotes withdrawn. Any other value is refused at start-up.",
+      "defaultValue": "KEEP_QUOTE"
+    },
+    {
       "name": "market.rfq.negotiation-timeout-seconds",
       "defaultValue": 0
     },

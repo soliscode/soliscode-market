@@ -1,6 +1,7 @@
 package com.soliscode.market.session;
 
 import com.soliscode.market.api.RejectCause;
+import com.soliscode.market.api.RfqRiskCheck;
 
 /// The cause of a [PreTradeValidator] refusal, told from its text, so that the order's reject code
 /// says why it was refused (moved out of [ArtioFixTranslator] by T-0311).
@@ -31,7 +32,7 @@ final class ValidationCauses {
         }
         // T-0260, T-0264: an order that exceeds a limit (price, quantity, notional, position,
         // daily volume, open orders).
-        if (PreTradeValidator.exceedsLimit(text)) {
+        if (PreTradeValidator.exceedsLimit(text) || RfqRiskCheck.DEALER_LIMIT_TEXT.equals(text)) {
             return RejectCause.EXCEEDS_LIMIT;
         }
         if ("Auction freeze in effect".equals(text)) {

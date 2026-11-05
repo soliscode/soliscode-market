@@ -23,6 +23,7 @@ import com.soliscode.market.api.RfqCommand;
 import com.soliscode.market.api.RfqCommandLog;
 import com.soliscode.market.api.RfqEvent;
 import com.soliscode.market.api.RfqEventReader;
+import com.soliscode.market.api.RfqRiskCheck;
 import com.soliscode.market.api.RfqSessionState;
 import com.soliscode.market.api.VenueClock;
 
@@ -77,6 +78,9 @@ public class RfqEngine {
     private final RfqRegistry registry;
     /// T-0301: RFQs that ended during a dealer's "withdraw all", released after the scan.
     private final List<RfqProcessor> terminalScratch;
+    /// T-0308 (design "Risk for both sides"): the RFQs a sweep for blocked dealers' quotes visits; its
+    /// own, as the sweep runs outside [#forEachLive].
+    private final List<RfqProcessor> sweepScratch;
     /// T-0301 (Feature 011 Rule RF-D-2): the limit on live RFQs per requester and instrument; 0 = none.
     /// The venue sets it from `market.rfq.max-concurrent-rfqs-per-requester-instrument` (default 1).
     private int maxPerRequesterInstrument;
@@ -117,6 +121,8 @@ public class RfqEngine {
     /// T-0311 (RQ-11): the firms behind the dealers, the relationships and the bounds; see
     /// [#setDealerPolicy].
     private DealerPolicy dealerPolicy = DealerPolicy.OPEN;
+    /// T-0308 (Feature 011 Rule RK): both sides' risk, checked before each trade; none unless set.
+    private RfqRisk risk = RfqRisk.none();
     /// T-0303 (Feature 011 Rule RF-TS): instruments out of continuous trading. The session layer
     /// checks the state before it sends a QuoteRequest; this closes the window between that check
     /// and the instrument's close reaching the engine.
@@ -272,6 +278,7 @@ public class RfqEngine {
 
         this.registry = new RfqRegistry(maxConcurrentRfqs * 2);
         this.terminalScratch = new ArrayList<>(maxConcurrentRfqs);
+        this.sweepScratch = new ArrayList<>(maxConcurrentRfqs);
         this.quoteWindowStrategy = windowStrategy;
         this.windowManager =
                 new QuoteWindowManager(windowStrategy, timerCommandPublisherArg, maxTimerSeconds, clockArg);
@@ -503,6 +510,35 @@ public class RfqEngine {
             case 13 -> eventPublisher.publishEodCut(command.quantity());
             default -> log.warn("Unknown RFQ command type: {}", type);
         }
+        sweepBlockedDealers();
+    }
+
+    /// T-0308 (Rule RK-5): after a command whose risk checks found a dealer unable to trade, its live
+    /// quotes on every open RFQ are withdrawn by the venue. Runs once the command's processor has
+    /// returned, outside any iteration of the registry, until no new blocked dealer is found.
+    private void sweepBlockedDealers() {
+        BlockedDealers blocked = risk.blocked();
+        for (int pass = 0; !blocked.isEmpty() && pass < 4; pass++) {
+            blocked.clear();
+            sweepScratch.clear();
+            registry.forEach(sweepScratch::add);
+            for (RfqProcessor processor : sweepScratch) {
+                if (registry.get(processor.rfqId()) == processor && processor.sweepBlocked(risk, eventPublisher)) {
+                    afterCommand(processor);
+                }
+            }
+            sweepScratch.clear();
+        }
+        blocked.clear();
+    }
+
+    /// T-0308 (Feature 011 Rule RK): sets the risk check made on both sides of each trade.
+    ///
+    /// @param check the risk check
+    /// @param withdrawOnDealerLimit `true` when a trade refused for the dealer's limits withdraws its
+    ///        quote (`market.rfq.risk.dealer-limit-refusal: WITHDRAW_QUOTE`)
+    public void setRiskCheck(final RfqRiskCheck check, final boolean withdrawOnDealerLimit) {
+        this.risk = new RfqRisk(check, new BlockedDealers(), withdrawOnDealerLimit);
     }
 
     private void onQuoteRequest(final RfqCommand command) {
@@ -632,7 +668,7 @@ public class RfqEngine {
 
         switch (quoteRespType) {
             case 0 -> processor.onHitLift(command.quoteId(), eventPublisher,
-                    tradeReporter, doneAwayNotification, clock.millis(), command.requestRef());
+                    tradeReporter, doneAwayNotification, clock.millis(), command.requestRef(), risk);
             case 1 -> processor.onCounter(command, eventPublisher, allowNegotiation);
             case 6 -> processor.onRequesterPass(eventPublisher);
             default -> log.warn("Unknown QuoteRespType: {} for rfqId={}", quoteRespType, command.rfqId());
@@ -822,7 +858,7 @@ public class RfqEngine {
         if (!processor.isTerminal() && processor.state() == RfqSessionState.QUOTES_PRESENTED) {
             if (executionMode == 1 /* AUTO_BEST */) {
                 processor.autoExecuteBest(quoteSelector, tradeReporter, eventPublisher, doneAwayNotification,
-                    clock.millis());
+                    clock.millis(), risk);
             } else if (processor.armSelectionOnce()) {
                 selectionTimeoutMonitor.arm(processor.rfqId());
             }

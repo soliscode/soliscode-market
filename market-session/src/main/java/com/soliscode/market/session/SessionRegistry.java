@@ -1,6 +1,5 @@
 package com.soliscode.market.session;
 
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -23,7 +22,9 @@ import com.soliscode.market.api.RfqRole;
 /// through the admin API, at runtime. The CompID index is a concurrent map, so
 /// it may be read from any thread while that happens, and [#version] rises
 /// after each change. The session-id and participant indexes are written by
-/// the acceptor's logons and read on its thread.
+/// the acceptor's logons and read on its thread, but for the participant →
+/// session-id index ([#sessionIdForCompId]), concurrent since T-0308, which the
+/// RFQ risk check reads on the RFQ engine thread.
 ///
 /// **CompID convention.** `SessionInfo.senderCompId()` stores
 /// the value returned by `sessionId.getSenderCompID()` on the
@@ -59,7 +60,8 @@ public final class SessionRegistry {
     // for a given participant supersedes any older mapping so
     // ownership lookups by participant identity always resolve to
     // the live session.
-    private final Map<String, Integer> sessionIdByParticipantCompId = new HashMap<>();
+    /// T-0308: concurrent, as the RFQ risk check reads it on the engine thread (a dealer's session).
+    private final Map<String, Integer> sessionIdByParticipantCompId = new ConcurrentHashMap<>();
     private final Int2ObjectHashMap<String> participantCompIdBySessionId =
             new Int2ObjectHashMap<>();
 

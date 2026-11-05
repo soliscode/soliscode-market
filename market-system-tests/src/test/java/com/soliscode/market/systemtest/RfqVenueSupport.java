@@ -6,6 +6,8 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.locks.LockSupport;
@@ -64,19 +66,30 @@ abstract class RfqVenueSupport {
     /// @param profiles the Spring profiles
     /// @throws Exception if the venue does not start
     static void startVenue(final String... profiles) throws Exception {
+        startVenue(profiles, new String[0]);
+    }
+
+    /// As [#startVenue(String...)], with more settings (`--key=value`).
+    ///
+    /// @param profiles the Spring profiles
+    /// @param settings more settings
+    /// @throws Exception if the venue does not start
+    static void startVenue(final String[] profiles, final String... settings) throws Exception {
         oePort = SharedPortAllocator.allocate();
+        List<String> args = new ArrayList<>(List.of(
+                "--market.order-entry.port=" + oePort,
+                "--market.market-data.port=" + SharedPortAllocator.allocate(),
+                "--market.drop-copy.port=" + SharedPortAllocator.allocate(),
+                "--market.drop-copy.store-path=" + Files.createTempDirectory("rfq-venue-dc-"),
+                "--market.transport.type=IN_PROCESS",
+                "--market.persistence.enabled=false",
+                "--market.metrics.enabled=false"));
+        args.addAll(List.of(settings));
         venue = new SpringApplicationBuilder(MarketApplication.class)
                 .bannerMode(Banner.Mode.OFF)
                 .profiles(profiles)
                 .web(WebApplicationType.NONE)
-                .run(
-                        "--market.order-entry.port=" + oePort,
-                        "--market.market-data.port=" + SharedPortAllocator.allocate(),
-                        "--market.drop-copy.port=" + SharedPortAllocator.allocate(),
-                        "--market.drop-copy.store-path=" + Files.createTempDirectory("rfq-venue-dc-"),
-                        "--market.transport.type=IN_PROCESS",
-                        "--market.persistence.enabled=false",
-                        "--market.metrics.enabled=false");
+                .run(args.toArray(new String[0]));
         venue.getBean(MarketStateManager.class).open();
         aeronDirectory = venue.getBean(MediaDriver.class).aeronDirectoryName();
     }

@@ -1121,7 +1121,7 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
             } else if (messageType == MSG_TYPE_QUOTE) {
                 int quotingDealer = rfqDealerId(participantCompId, intSessionId);
                 RfqCommand cmd = artioFixTranslator.translateQuote(
-                        buffer, offset, length, intSessionId, quotingDealer, rejectCallback);
+                        buffer, offset, length, intSessionId, quotingDealer, firmId, rejectCallback);
                 if (cmd != null) {
                     quoted(quotingDealer);
                 }
@@ -1133,7 +1133,7 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
                 dispatchRfq(cmd, session, "Z");
             } else if (messageType == MSG_TYPE_QUOTE_RESPONSE) {
                 RfqCommand cmd = artioFixTranslator.translateQuoteResponse(
-                        buffer, offset, length, intSessionId, rejectCallback);
+                        buffer, offset, length, intSessionId, firmId, rejectCallback);
                 dispatchRfq(cmd, session, "AJ");
             } else if (messageType == MSG_TYPE_QUOTE_REQUEST_REJECT) {
                 RfqCommand cmd = artioFixTranslator.translateQuoteRequestReject(
@@ -1670,8 +1670,8 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         };
     }
 
-    /// Builds + sends `ExecutionReport ExecType=8 (Rejected)` echoing the
-    /// inbound order's identifying fields. Allocates a new encoder per call
+    /// Builds + sends `ExecutionReport ExecType=8 (Rejected)` echoing the inbound order's identifying
+    /// fields (a QuoteResponse's QuoteRespID as ClOrdID, T-0308). Allocates a new encoder per call
     /// (reject path is off the hot path; allocation cost is acceptable).
     private void sendOrderReject(final Session session, final long orderId,
                                  final int ordRejReason, final String reason,
@@ -1887,7 +1887,7 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         public MessageControl onField(final int tag, final AsciiBuffer buffer,
                                        final int offset, final int length) {
             switch (tag) {
-                case TAG_CL_ORD_ID -> clOrdId = readString(buffer, offset, length);
+                case TAG_CL_ORD_ID, ArtioFixDecoders.TAG_QUOTE_RESP_ID -> clOrdId = readString(buffer, offset, length);
                 case TAG_ORIG_CL_ORD_ID -> origClOrdId = readString(buffer, offset, length);
                 case TAG_SYMBOL -> symbol = readString(buffer, offset, length);
                 case TAG_POSS_DUP_FLAG -> possDup = length > 0 && buffer.getByte(offset) == 'Y';

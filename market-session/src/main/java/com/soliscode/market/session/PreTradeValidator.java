@@ -948,6 +948,20 @@ public final class PreTradeValidator implements VenueClockAware {
     /// @return null if all checks pass, or a rejection reason string
     public @Nullable String validateRfqQuoteRequest(final int instrumentId, final int sessionId,
             final int firmId, final String senderCompId) {
+        return validateRfqQuoteRequest(instrumentId, sessionId, firmId, 0);
+    }
+
+    /// As [#validateRfqQuoteRequest(int, int, int, String)], with the kill switch also checked on the
+    /// account the request names (T-0308, Feature 011 Rule RK-2).
+    ///
+    /// @param instrumentId the target instrument
+    /// @param sessionId integer session id of the requester
+    /// @param firmId firm id of the requester
+    /// @param accountId the account the request names, 0 for none
+    ///
+    /// @return null if all checks pass, or a rejection reason string
+    public @Nullable String validateRfqQuoteRequest(final int instrumentId, final int sessionId,
+            final int firmId, final int accountId) {
         // RF-1: Trading mode must be RFQ or BOTH
         Instrument instCfg = instrumentService.findInstrument(instrumentId).orElse(null);
         if (instCfg != null) {
@@ -966,7 +980,7 @@ public final class PreTradeValidator implements VenueClockAware {
         }
 
         // RF-3: Kill switch not active
-        if (killSwitchRegistry.isBlocked(sessionId, firmId, 0)) {
+        if (killSwitchRegistry.isBlocked(sessionId, firmId, accountId)) {
             return "Kill switch active";
         }
 
@@ -990,6 +1004,23 @@ public final class PreTradeValidator implements VenueClockAware {
 
         // all checks passed
         return null;
+    }
+
+    /// T-0308 (Feature 011 Rule RK-2): whether an RFQ party may quote or accept: its firm not
+    /// suspended, and no kill switch on its session, firm or account.
+    ///
+    /// @param sessionId the party's session
+    /// @param firmId its firm, 0 for none
+    /// @param accountId the account it names, 0 for none
+    /// @return `null` when it may, or the refusal (`Firm suspended`, `Kill switch active`)
+    public @Nullable String validateRfqParty(final int sessionId, final int firmId, final int accountId) {
+        if (firmId != 0) {
+            Firm firm = membershipService.findFirm(firmId).orElse(null);
+            if (firm != null && firm.suspended()) {
+                return "Firm suspended";
+            }
+        }
+        return killSwitchRegistry.isBlocked(sessionId, firmId, accountId) ? "Kill switch active" : null;
     }
 
     /// T-0289: the order's notional for the limits, in currency × 10,000 on the instrument's

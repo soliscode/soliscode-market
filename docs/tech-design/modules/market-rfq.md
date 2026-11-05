@@ -1991,6 +1991,19 @@ The session layer (in `market-session`) is responsible for:
 
 The `market-rfq` module has no knowledge of FIX protocol details. All FIX translation is confined to `market-session`.
 
+### 10.7 Risk for Both Sides (T-0308)
+
+Feature 011 design "Risk for both sides", Rule RK.
+
+- **The port.** `RfqRiskCheck` (`market-api`): `check(...)` returns `PASS`, `REQUESTER_BLOCKED`, `REQUESTER_LIMIT`, `DEALER_BLOCKED` or `DEALER_LIMIT`, with `refusal()` the text; `dealerBlocked(dealerId, accountId)`; `executing(tradeId, ...)`. `RfqRiskCheck.NONE` passes everything.
+- **The engine.** `RfqEngine.setRiskCheck(check, withdrawOnDealerLimit)` builds an `RfqRisk` (the check, an engine-owned `BlockedDealers`, the `dealer-limit-refusal` choice), passed to `RfqProcessor.onHitLift` and `autoExecuteBest` with each call.
+  - `RfqProcessor.execute` calls `executing` between `nextTradeId()` and the first `publishTradeExecuted`, only while `RfqEventPublisher.publishing()`.
+  - `withdrawByVenue` withdraws a quote without settling the RFQ (unlike `withdraw`); `sweepBlocked` withdraws every live quote `dealerBlocked` names and settles the RFQ.
+  - `RfqEngine.apply` ends with `sweepBlockedDealers()`: while `BlockedDealers` is not empty (at most four passes), every RFQ in the registry, copied first to a scratch list of its own, is swept and passed to `afterCommand`.
+- **The implementation.** `RfqPreTradeRisk` (`market-session`) with `RfqTradesInFlight`: the order path's `LimitResolver`, `PositionStore`, `DailyVolumeStore`, `KillSwitchRegistry`, `MembershipService` and notional basis; the in-flight sums are read before the stores. `RfqTradeDownstream.setSettled` calls `RfqPreTradeRisk.settled(tradeId)` after both legs are counted.
+- **Wiring.** `RfqConfiguration.rfqPreTradeRisk` (`market-app`): the requester's firm is the RFQ's own (`RfqCommand.firmId` at the request, kept by `RfqProcessor`), a dealer's from `RfqDealerPolicy.firmOf`, a dealer's session from the shared dealer-id map and `SessionRegistry.sessionIdForCompId` (concurrent since T-0308; a dealer id below `DealerListLoader.DEALER_ID_BASE` is a session id). `RfqProcessor.tradeSide()` passes the side the requester trades (a two-way request's 2 as a sell). `market.rfq.risk.dealer-limit-refusal` is read by `@Value` and parsed by `withdrawOnDealerLimit`.
+- **Thread safety.** Every `RfqRiskCheck` call is on the engine thread; `settled` on the RFQ response poller's. `RfqTradesInFlight` holds one lock; the stores and the kill switch are read safely from any thread. Allocation: per RFQ trade (the tally's record), and per sweep pass (a method reference), never per order.
+
 ---
 
 ## Change Log

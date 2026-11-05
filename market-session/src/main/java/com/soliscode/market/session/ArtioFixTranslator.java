@@ -1126,7 +1126,7 @@ public final class ArtioFixTranslator implements VenueClockAware {
             }
 
             String rfqRejection = preTradeValidator.validateRfqQuoteRequest(
-                    instrumentId, sessionId, firmId, senderCompId);
+                    instrumentId, sessionId, firmId, accountIdOf(a.account()));
             if (rfqRejection != null) {
                 rejectCallback.rejectQuoteRequest(quoteReqId, a.symbol(), rfqRefusalReason(rfqRejection),
                         rfqRejection);
@@ -1221,11 +1221,11 @@ public final class ArtioFixTranslator implements VenueClockAware {
     /// @param length body length
     /// @param sessionId session identifier
     /// @param dealerId the id the RFQ engine knows the dealer by (its dealer id, or `sessionId`)
+    /// @param firmId the session's firm, 0 for none (T-0308: a firm suspended or killed may not quote)
     /// @param rejectCallback rejection callback
     /// @return a populated command, or `null` if rejected
-    public @Nullable RfqCommand translateQuote(
-            final DirectBuffer buffer, final int offset, final int length,
-            final int sessionId, final int dealerId, final RejectionCallback rejectCallback) {
+    public @Nullable RfqCommand translateQuote(final DirectBuffer buffer, final int offset, final int length,
+            final int sessionId, final int dealerId, final int firmId, final RejectionCallback rejectCallback) {
         try {
             quoteAcceptor.reset();
             quoteParser.onMessage(buffer, offset, length);
@@ -1254,6 +1254,8 @@ public final class ArtioFixTranslator implements VenueClockAware {
             // T-0288: a price or size the venue cannot hold exactly, or a price the order book would
             // refuse, is refused with a rejecting QuoteStatusReport.
             String refusal = a.inexact != null ? a.inexact : rfqPriceRefusal(rfq.instrumentId(), a.bidPx, a.offerPx);
+            refusal = refusal != null ? refusal : preTradeValidator.validateRfqParty(sessionId, firmId,
+                    accountIdOf(a.account()));
             if (refusal != null) {
                 rejectCallback.rejectQuote(quoteReqId, dealerQuoteId, QUOTE_STATUS_REJECTED, refusal);
                 return null;
@@ -1391,11 +1393,11 @@ public final class ArtioFixTranslator implements VenueClockAware {
     /// @param offset start offset
     /// @param length body length
     /// @param sessionId session identifier
+    /// @param firmId the session's firm, 0 for none (T-0308: a firm suspended or killed may not accept)
     /// @param rejectCallback rejection callback
     /// @return a populated command, or `null` if rejected
-    public @Nullable RfqCommand translateQuoteResponse(
-            final DirectBuffer buffer, final int offset, final int length,
-            final int sessionId, final RejectionCallback rejectCallback) {
+    public @Nullable RfqCommand translateQuoteResponse(final DirectBuffer buffer, final int offset, final int length,
+            final int sessionId, final int firmId, final RejectionCallback rejectCallback) {
         try {
             quoteResponseAcceptor.reset();
             quoteResponseParser.onMessage(buffer, offset, length);
@@ -1453,6 +1455,13 @@ public final class ArtioFixTranslator implements VenueClockAware {
                     && quoteRespType != QUOTE_RESP_PASS) {
                 rejectCallback.rejectBusiness(BUSINESS_REJECT_OTHER, quoteRespId,
                         "QuoteRespType " + quoteRespType + " is not supported from a requester (1, 2 or 6)");
+                return null;
+            }
+            // T-0308 (Rule RK-2): a requester killed or suspended may not accept (the engine checks its account).
+            String blocked = quoteRespType == QUOTE_RESP_HIT_LIFT
+                    ? preTradeValidator.validateRfqParty(sessionId, firmId, 0) : null;
+            if (blocked != null) {
+                rejectWithCause(rejectCallback, 0, ValidationCauses.infer(blocked), blocked);
                 return null;
             }
             long quoteId = 0L;

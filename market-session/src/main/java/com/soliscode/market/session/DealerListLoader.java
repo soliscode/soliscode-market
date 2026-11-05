@@ -34,11 +34,11 @@ import org.slf4j.LoggerFactory;
 /// after construction.
 public final class DealerListLoader {
 
-    private static final Logger log = LoggerFactory.getLogger(DealerListLoader.class);
-
     /// Dealer IDs start above 0x10000000 (268 million) to avoid collision with
     /// integer session IDs, which are 16-bit values allocated by `MarketAcceptor`.
-    private static final int DEALER_ID_BASE = 0x10000000;
+    public static final int DEALER_ID_BASE = 0x10000000;
+
+    private static final Logger log = LoggerFactory.getLogger(DealerListLoader.class);
 
     private final SessionRegistry sessionRegistry;
     private final Map<Integer, List<Integer>> instrumentDealerMap = new HashMap<>();

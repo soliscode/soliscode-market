@@ -1,5 +1,7 @@
 package com.soliscode.market.session;
 
+import com.soliscode.market.api.Notional;
+
 /// Tracks cumulative filled quantity for a single
 /// (accountId/firmId, instrumentId) pair.
 ///
@@ -79,12 +81,28 @@ public final class PositionRecord {
     /// @return `true` if within limits; `false` if breached
     public synchronized boolean checkLimits(final int side, final long orderQty,
             final long maxNetLong, final long maxNetShort, final long maxGross) {
-        long projectedLong = longQty;
-        long projectedShort = shortQty;
+        return checkLimits(side, orderQty, 0L, 0L, maxNetLong, maxNetShort, maxGross);
+    }
+
+    /// T-0308: as [#checkLimits(int, long, long, long, long)], with quantities not yet counted here
+    /// added first (RFQ trades in flight, [RfqTradesInFlight]).
+    ///
+    /// @param side 0=Buy, 1=Sell
+    /// @param orderQty the quantity proposed
+    /// @param extraLong a quantity bought not yet counted
+    /// @param extraShort a quantity sold not yet counted
+    /// @param maxNetLong maximum net long; 0 or less for none
+    /// @param maxNetShort maximum net short; 0 or less for none
+    /// @param maxGross maximum gross; 0 or less for none
+    /// @return `true` if within limits
+    public synchronized boolean checkLimits(final int side, final long orderQty, final long extraLong,
+            final long extraShort, final long maxNetLong, final long maxNetShort, final long maxGross) {
+        long projectedLong = Notional.add(longQty, extraLong);
+        long projectedShort = Notional.add(shortQty, extraShort);
         if (side == 0) {
-            projectedLong += orderQty;
+            projectedLong = Notional.add(projectedLong, orderQty);
         } else {
-            projectedShort += orderQty;
+            projectedShort = Notional.add(projectedShort, orderQty);
         }
 
         long projectedNet = projectedLong - projectedShort;

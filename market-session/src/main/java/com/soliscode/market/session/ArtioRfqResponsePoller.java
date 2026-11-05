@@ -23,6 +23,7 @@ import org.slf4j.LoggerFactory;
 import com.soliscode.market.api.Instrument;
 import com.soliscode.market.api.InstrumentService;
 import com.soliscode.market.api.PriceScale;
+import com.soliscode.market.api.RejectCause;
 import com.soliscode.market.api.RfqEvent;
 import com.soliscode.market.api.RfqEventReader;
 import com.soliscode.market.api.TradingDates;
@@ -104,6 +105,7 @@ public final class ArtioRfqResponsePoller implements Runnable {
     /// T-0302: the instruments (Symbol and reference data), the venue clock, the trading dates.
     private volatile @Nullable InstrumentService instruments;
     private volatile VenueClock clock = VenueClock.SYSTEM;
+    private volatile @Nullable RejectCodeMapper rejectCodes;
     private volatile @Nullable TradingDates tradingDates;
     private final FixInstrumentFields fixFields = new FixInstrumentFields();
     private volatile boolean running = true;
@@ -783,7 +785,7 @@ public final class ArtioRfqResponsePoller implements Runnable {
         enc.execType('8');
         enc.ordStatus('8');
         enc.ordType('D');
-        enc.ordRejReason(0);
+        enc.ordRejReason(ordRejReason(event.text()));
         instrument(enc.instrument(), event.instrumentId());
         int side = event.side() >= 0 ? event.side() : rfq != null ? rfq.side() : 2;
         enc.side(side == 0 ? '1' : side == 1 ? '2' : '7');
@@ -793,6 +795,25 @@ public final class ArtioRfqResponsePoller implements Runnable {
         enc.transactTime(utc(clock.millis()));
         enc.text(event.text());
         return enc;
+    }
+
+    /// T-0308 (Feature 011 Rule RK): a risk refusal gets the order's code for its cause, from the venue's
+    /// mapper (ADR 021): a kill switch or suspension, or an exceeded limit; every other refusal 0.
+    int ordRejReason(final String text) {
+        RejectCause cause = ValidationCauses.infer(text);
+        if (cause != RejectCause.KILL_SWITCH_ACTIVE && cause != RejectCause.EXCEEDS_LIMIT) {
+            return 0;
+        }
+        RejectCodeMapper mapper = rejectCodes;
+        return mapper != null ? mapper.ordRejReason(cause) : cause == RejectCause.EXCEEDS_LIMIT ? 3 : 2;
+    }
+
+    /// T-0308: the venue's reject codes, for a refused acceptance's OrdRejReason; without them a limit
+    /// is 3 and a kill switch 2.
+    ///
+    /// @param mapper the venue's reject-code mapper
+    public void setRejectCodeMapper(final RejectCodeMapper mapper) {
+        this.rejectCodes = mapper;
     }
 
     ExecutionReportEncoder buildTradeExecuted(final RfqEvent event) {

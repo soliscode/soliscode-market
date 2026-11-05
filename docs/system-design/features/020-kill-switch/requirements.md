@@ -61,6 +61,8 @@ When the kill switch fires, in-flight RFQ sessions involving the target are also
 
 RFQ cancellation is handled by routing a `KILL_SWITCH_RFQ` event from the matching layer to the RFQ engine via the session layer. The RFQ engine processes it on the RFQ command consumer thread.
 
+> **Not built.** No `KILL_SWITCH_RFQ` event exists, and QuoteStatus 17 and 11 are not FIX 4.4's. What is built (T-0308, Feature 011 Rule RK): a killed or suspended party can't request, quote or accept, and a killed or suspended dealer's live quotes are withdrawn (QuoteStatusReport 297=6, "Withdrawn by the venue") when an acceptance or AUTO_BEST reaches one of them, not when the kill switch fires. A killed requester's open RFQs stay open; its acceptances are refused.
+
 ### Rule KS-7 — Cancellation Order
 
 When the kill switch fires for a target with orders:

@@ -88,6 +88,26 @@ public final class PositionStore {
                 side, orderQty, maxNetLong, maxNetShort, maxGross);
     }
 
+    /// T-0308: as [#checkLimits(int, int, int, long, long, long, long)], with quantities not yet counted
+    /// here added first (RFQ trades in flight).
+    ///
+    /// @param accountId the account identifier
+    /// @param instrumentId the instrument identifier
+    /// @param side 0=Buy, 1=Sell
+    /// @param orderQty the quantity proposed
+    /// @param extraLong a quantity bought not yet counted
+    /// @param extraShort a quantity sold not yet counted
+    /// @param maxNetLong maximum net long; 0 or less for none
+    /// @param maxNetShort maximum net short; 0 or less for none
+    /// @param maxGross maximum gross; 0 or less for none
+    /// @return `true` if within limits
+    public boolean checkLimits(final int accountId, final int instrumentId, final int side, final long orderQty,
+                               final long extraLong, final long extraShort, final long maxNetLong,
+                               final long maxNetShort, final long maxGross) {
+        return getOrCreate(accountId, instrumentId).checkLimits(
+                side, orderQty, extraLong, extraShort, maxNetLong, maxNetShort, maxGross);
+    }
+
     /// Read-only iteration for metrics or persistence snapshots.
     ///
     /// @param action callback receiving composite key and record

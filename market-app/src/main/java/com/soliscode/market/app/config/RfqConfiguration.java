@@ -2,6 +2,7 @@ package com.soliscode.market.app.config;
 
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 import java.util.function.IntFunction;
@@ -66,17 +67,24 @@ import com.soliscode.market.rfq.strategy.TimerWindowStrategy;
 import com.soliscode.market.rfq.strategy.WeightedStrategy;
 import com.soliscode.market.session.ArtioMarketAcceptor;
 import com.soliscode.market.session.ArtioRfqResponsePoller;
+import com.soliscode.market.session.DailyVolumeStore;
 import com.soliscode.market.session.DealerListLoader;
 import com.soliscode.market.session.DropCopyDispatcher;
 import com.soliscode.market.session.FirmConfigLoader;
+import com.soliscode.market.session.KillSwitchRegistry;
 import com.soliscode.market.session.LastTradePriceCache;
+import com.soliscode.market.session.LimitResolver;
 import com.soliscode.market.session.MutableRfqCommand;
 import com.soliscode.market.session.OfflineSessions;
 import com.soliscode.market.session.PositionFillHandler;
+import com.soliscode.market.session.PositionStore;
+import com.soliscode.market.session.RejectCodeMapper;
 import com.soliscode.market.session.RfqContextLog;
 import com.soliscode.market.session.RfqIds;
 import com.soliscode.market.session.RfqLogonGate;
+import com.soliscode.market.session.RfqPreTradeRisk;
 import com.soliscode.market.session.RfqTradeDownstream;
+import com.soliscode.market.session.RfqTradesInFlight;
 import com.soliscode.market.session.SessionRegistry;
 import com.soliscode.market.session.SessionTradingStateCache;
 import com.soliscode.market.transport.inprocess.InProcessTransport;
@@ -285,6 +293,59 @@ public class RfqConfiguration {
         return RfqDealerRelationships.fromSettings(firms.getIfAvailable());
     }
 
+    /// T-0308 (RQ-8, Feature 011 Rule RK): the risk check the RFQ engine makes on both sides of each
+    /// trade ([RfqPreTradeRisk]): the order path's limits, stores and kill switch, with a dealer's firm
+    /// and session from its dealer id (a requester's firm comes with its QuoteRequest). Every lookup
+    /// here is safe on the RFQ engine thread: the dealer-id map and the CompID → session-id index are
+    /// concurrent, and `RfqDealerPolicy` is the engine's.
+    ///
+    /// @param killSwitchRegistry the kill switch
+    /// @param membershipService the firms, for suspension
+    /// @param limitResolver the limits
+    /// @param positionStore the positions
+    /// @param dailyVolumeStore the daily volume
+    /// @param sessionRegistry the session registry
+    /// @param dealerIdMap the shared CompID → dealer-id map
+    /// @param dealerPolicy a dealer's firm ([RfqDealerPolicy#firmOf])
+    /// @param effectiveConfig each instrument's price basis and multiplier, when wired
+    /// @return the risk check
+    @Bean
+    public RfqPreTradeRisk rfqPreTradeRisk(final KillSwitchRegistry killSwitchRegistry,
+            final MembershipService membershipService, final LimitResolver limitResolver,
+            final PositionStore positionStore, final DailyVolumeStore dailyVolumeStore,
+            final SessionRegistry sessionRegistry, final ConcurrentHashMap<String, Integer> dealerIdMap,
+            final RfqDealerPolicy dealerPolicy,
+            final ObjectProvider<InstrumentEffectiveConfigResolver> effectiveConfig) {
+        RfqPreTradeRisk risk = new RfqPreTradeRisk(killSwitchRegistry, membershipService, limitResolver,
+                positionStore, dailyVolumeStore, new RfqTradesInFlight(),
+                dealerPolicy::firmOf,
+                dealerId -> {
+                    for (Map.Entry<String, Integer> e : dealerIdMap.entrySet()) {
+                        if (e.getValue() == dealerId) {
+                            return Math.max(RfqPreTradeRisk.NO_SESSION, sessionRegistry.sessionIdForCompId(e.getKey()));
+                        }
+                    }
+                    // A dealer the map doesn't name is known by its session id.
+                    return dealerId < DealerListLoader.DEALER_ID_BASE ? dealerId : RfqPreTradeRisk.NO_SESSION;
+                });
+        InstrumentEffectiveConfigResolver resolver = effectiveConfig.getIfAvailable();
+        if (resolver != null) {
+            risk.setNotionalBasisLookup(resolver);
+        }
+        return risk;
+    }
+
+    /// T-0308 (Rule RK-4): `market.rfq.risk.dealer-limit-refusal`, whether a trade refused for the
+    /// dealer's limits withdraws its quote.
+    static boolean withdrawOnDealerLimit(final String value) {
+        return switch (value) {
+            case "KEEP_QUOTE" -> false;
+            case "WITHDRAW_QUOTE" -> true;
+            default -> throw new IllegalStateException("market.rfq.risk.dealer-limit-refusal must be KEEP_QUOTE or "
+                    + "WITHDRAW_QUOTE: " + value);
+        };
+    }
+
     /// T-0311 (RQ-11): the RFQ engine's dealer policy ([RfqDealerPolicy]).
     ///
     /// @param sessionRegistry the session registry
@@ -382,6 +443,8 @@ public class RfqConfiguration {
     /// @param rfqStores ADR 048: the RFQ command log and event journal
     /// @param restartOpenRfqs ADR 048: what a restart does with an open RFQ (`market.rfq.restart.open-rfqs`)
     /// @param dealerPolicy T-0311: the firms behind the dealers, the relationships and the bounds
+    /// @param riskCheck T-0308: both sides' risk, checked before each trade
+    /// @param dealerLimitRefusal T-0308: `market.rfq.risk.dealer-limit-refusal`
     /// @return RFQ engine
     @Bean
     public RfqEngine rfqEngine(
@@ -404,7 +467,9 @@ public class RfqConfiguration {
             final @Value("${market.rfq.quote-selection.weighted.size-weight:#{null}}") @Nullable Double sizeWeight,
             final RfqStores rfqStores,
             final @Value("${market.rfq.restart.open-rfqs:END}") String restartOpenRfqs,
-            final RfqDealerPolicy dealerPolicy) {
+            final RfqDealerPolicy dealerPolicy,
+            final RfqPreTradeRisk riskCheck,
+            final @Value("${market.rfq.risk.dealer-limit-refusal:KEEP_QUOTE}") String dealerLimitRefusal) {
 
         int maxRfqs = rfq.maxConcurrentRfqs();
         // T-0304 (Feature 011 Rule NEG-0): a setting, off by default (was on whenever EXPLICIT).
@@ -465,6 +530,8 @@ public class RfqConfiguration {
         engine.setTrackDealerSessions(true);
         // T-0311 (RQ-11): named dealers, the requester firms' relationships and the bounds.
         engine.setDealerPolicy(dealerPolicy);
+        // T-0308 (RQ-8): both sides' limits, kill switch and suspension before each trade.
+        engine.setRiskCheck(riskCheck, withdrawOnDealerLimit(dealerLimitRefusal));
         // T-0303: LIVE or SEALED presentation, per instrument → group → venue (Feature 033).
         QuotePresentation venuePresentation = rfq.quotePresentation() != null
                 ? rfq.quotePresentation() : QuotePresentation.LIVE;
@@ -613,6 +680,8 @@ public class RfqConfiguration {
     /// @param lastTradePriceCache the last trade prices: the RFQ slot (T-0307, Rule MD-3)
     /// @param dropCopyDispatcher drop copy, where it is on (T-0307)
     /// @param membershipService the accounts' names, for Account (1) (T-0307)
+    /// @param riskCheck T-0308: told when a trade has been counted, so it is no longer in flight
+    /// @param rejectCodeMapper T-0308: the venue's reject codes, for a refused acceptance (ADR 021)
     /// @return RFQ response poller
     @Bean(initMethod = "start", destroyMethod = "stop")
     public ArtioRfqResponsePoller rfqResponsePoller(
@@ -632,7 +701,9 @@ public class RfqConfiguration {
             final PositionFillHandler positionFillHandler,
             final LastTradePriceCache lastTradePriceCache,
             final ObjectProvider<DropCopyDispatcher> dropCopyDispatcher,
-            final MembershipService membershipService) {
+            final MembershipService membershipService,
+            final RfqPreTradeRisk riskCheck,
+            final RejectCodeMapper rejectCodeMapper) {
         RfqContextLog contextLog = rfqStores.contextLog();
         if (contextLog != null) {
             contextLog.replayInto(rfqIds);
@@ -668,7 +739,8 @@ public class RfqConfiguration {
         IntFunction<@Nullable String> accountNames = id -> membershipService.findAccount(id)
                 .map(Account::name).orElse(null);
         poller.setAccountNames(accountNames);
-        poller.addTradeListener(new RfqTradeDownstream(positionFillHandler, lastTradePriceCache,
+        poller.setRejectCodeMapper(rejectCodeMapper);
+        RfqTradeDownstream downstream = new RfqTradeDownstream(positionFillHandler, lastTradePriceCache,
                 dropCopyDispatcher.getIfAvailable(),
                 compId -> {
                     if (compId == null) {
@@ -680,7 +752,10 @@ public class RfqConfiguration {
                 accountNames,
                 instrumentId -> instrumentService.findInstrument(instrumentId).map(Instrument::symbol)
                         .orElse(Integer.toString(instrumentId)),
-                venueClock::millis));
+                venueClock::millis);
+        // T-0308 (design "Trades in flight"): settled once both legs are counted.
+        downstream.setSettled(riskCheck::settled);
+        poller.addTradeListener(downstream);
         if (rfqStores.isDurable()) {
             engineBinder.getIfAvailable(); // the known sessions are held offline once it has bound
             poller.catchUp();

@@ -103,6 +103,13 @@ public class RfqEventPublisher {
         return commandTimeMs;
     }
 
+    /// T-0308: whether events are published (the engine holds the lease); a standby's are suppressed.
+    ///
+    /// @return `true` when events are published
+    public boolean publishing() {
+        return leaseManager.isHeld();
+    }
+
     /// ADR 048: the id of the next trade the current command makes, the same on both its legs:
     /// `(15 << 59) | (seqNo << 20) | n`, the fill-id form with RFQ's shard.
     ///

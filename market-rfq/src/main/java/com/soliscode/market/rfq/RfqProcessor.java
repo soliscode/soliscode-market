@@ -6,6 +6,7 @@ import org.jspecify.annotations.Nullable;
 
 import com.soliscode.market.api.Quote;
 import com.soliscode.market.api.RfqCommand;
+import com.soliscode.market.api.RfqRiskCheck;
 import com.soliscode.market.api.RfqSessionState;
 
 /// Per-RFQ state machine managing the lifecycle of a single RFQ session.
@@ -29,12 +30,22 @@ public class RfqProcessor {
     static final String INDICATIVE_REFUSED =
         "Indicative quote refused: the request asked for tradeable quotes (QuoteType 1)";
 
+    /// T-0308 (Rule RK-6): the text of a quote the venue withdraws.
+    static final String WITHDRAWN_BY_VENUE = "Withdrawn by the venue";
+    /// T-0308 (Rule RK-7): AUTO_BEST found no quote whose trade passes the risk checks.
+    static final String NO_QUOTE_WITHIN_LIMITS = "No quote within the risk limits";
+
     private static final int[] NO_DEALERS = new int[0];
+    /// T-0308: no risk check, for the callers that wire none. Its list stays empty: nothing is blocked.
+    private static final RfqRisk NO_RISK = RfqRisk.none();
 
     private long rfqId;
     private int requesterSessionId;
     /// T-0307: the requester's account, from its QuoteRequest's Account (1); 0 when none.
     private int requesterAccountId;
+    /// T-0308: the requester's firm, from its QuoteRequest (the session layer's, at the request), for
+    /// the risk check; 0 when none.
+    private int requesterFirmId;
     private int instrumentId;
     private int side;                         // RfqSide wire value
     private long requestedQuantity;
@@ -164,6 +175,7 @@ public class RfqProcessor {
         this.rfqId = command.rfqId();
         this.requesterSessionId = command.sessionId();
         this.requesterAccountId = command.accountId();
+        this.requesterFirmId = command.firmId();
         this.instrumentId = command.instrumentId();
         this.side = command.side();
         this.requestedQuantity = command.quantity();
@@ -536,6 +548,24 @@ public class RfqProcessor {
     public void onHitLift(final long quoteId, final RfqEventPublisher publisher,
                           final RfqTradeReporter reporter, final boolean doneAwayNotification,
                           final long nowMs, final long responseRef) {
+        onHitLift(quoteId, publisher, reporter, doneAwayNotification, nowMs, responseRef, NO_RISK);
+    }
+
+    /// As [#onHitLift(long, RfqEventPublisher, RfqTradeReporter, boolean, long, long)], with both
+    /// sides' risk checked before the trade (T-0308, Rule RK). A refusal answers the acceptance and
+    /// nothing trades; a quote whose dealer can't trade (or, under `WITHDRAW_QUOTE`, whose trade the
+    /// dealer's limits refuse) is then withdrawn by the venue.
+    ///
+    /// @param quoteId the quote to execute against
+    /// @param publisher outbound event publisher
+    /// @param reporter trade fill reporter
+    /// @param doneAwayNotification whether to notify losing dealers
+    /// @param nowMs the venue's time (epoch ms), or 0 not to check the quote's validity
+    /// @param responseRef the session layer's reference of the acceptance, echoed on its answer
+    /// @param risk the risk check and the engine's list of blocked dealers
+    public void onHitLift(final long quoteId, final RfqEventPublisher publisher,
+                          final RfqTradeReporter reporter, final boolean doneAwayNotification,
+                          final long nowMs, final long responseRef, final RfqRisk risk) {
         if (autoBest) {
             refuseAcceptance(quoteId, responseRef, "The venue executes against the best quote (AUTO_BEST)", publisher);
             return;
@@ -575,7 +605,22 @@ public class RfqProcessor {
                 publisher);
             return;
         }
-        execute(quote, execPrice, publisher, reporter, doneAwayNotification, responseRef);
+        long execQty = resolveExecQuantity(quote);
+        int verdict = risk.check().check(instrumentId, requesterSessionId, requesterFirmId, requesterAccountId,
+            tradeSide(), quote.dealerSessionId(), quote.accountId(), execPrice, execQty);
+        if (verdict != RfqRiskCheck.PASS) {
+            refuseAcceptance(quoteId, responseRef, risk.check().refusal(), publisher);
+            if (verdict == RfqRiskCheck.DEALER_BLOCKED
+                    || (verdict == RfqRiskCheck.DEALER_LIMIT && risk.withdrawOnDealerLimit())) {
+                if (verdict == RfqRiskCheck.DEALER_BLOCKED) {
+                    risk.blocked().add(quote.dealerSessionId(), quote.accountId());
+                }
+                withdrawByVenue(quote, publisher);
+                afterQuoteGone(publisher, "No tradeable quotes remaining");
+            }
+            return;
+        }
+        execute(quote, execPrice, publisher, reporter, doneAwayNotification, responseRef, risk);
     }
 
     /// Handles COUNTER from the requester (single-round negotiation).
@@ -837,6 +882,24 @@ public class RfqProcessor {
     public void autoExecuteBest(final QuoteSelector selector, final RfqTradeReporter reporter,
                                 final RfqEventPublisher publisher, final boolean doneAwayNotification,
                                 final long nowMs) {
+        autoExecuteBest(selector, reporter, publisher, doneAwayNotification, nowMs, NO_RISK);
+    }
+
+    /// As [#autoExecuteBest(QuoteSelector, RfqTradeReporter, RfqEventPublisher, boolean, long)], with
+    /// both sides' risk checked (T-0308, Rule RK-7): the ranked quotes are tried in turn and the first
+    /// whose trade passes executes. A quote whose dealer can't trade (or, under `WITHDRAW_QUOTE`, whose
+    /// trade the dealer's limits refuse) is withdrawn by the venue on the way; a requester that can't
+    /// trade stops the search. With none passing, the RFQ ends with no trade.
+    ///
+    /// @param selector quote selector for ranking
+    /// @param reporter trade fill reporter
+    /// @param publisher outbound event publisher
+    /// @param doneAwayNotification whether to notify losing dealers
+    /// @param nowMs the venue's time (epoch ms), or 0 not to check validity
+    /// @param risk the risk check and the engine's list of blocked dealers
+    public void autoExecuteBest(final QuoteSelector selector, final RfqTradeReporter reporter,
+                                final RfqEventPublisher publisher, final boolean doneAwayNotification,
+                                final long nowMs, final RfqRisk risk) {
         if (state != RfqSessionState.QUOTES_PRESENTED) {
             return;
         }
@@ -854,23 +917,112 @@ public class RfqProcessor {
         }
         // QuoteSelector returns a ranked list; the first entry is the best.
         QuoteEntry best = null;
+        boolean anyTradeable = false;
+        // T-0308 (Rule RK-7): the requester's own first refusal; with none, the dealer's text.
+        String requesterRefusal = null;
+        int requesterVerdict = RfqRiskCheck.PASS;
+        boolean dealerRefused = false;
         // T-0304: under MINIMUM a quote's size counts as at most the requested quantity.
         long sizeCap = quantityPolicy == 2 /* MINIMUM */ ? requestedQuantity : Long.MAX_VALUE;
         for (Quote candidate : selector.selectAndRank(quoteCollector, side, sizeCap)) {
-            if (candidate instanceof QuoteEntry entry && entry.isTradeable() && resolveExecPrice(entry) > 0) {
+            if (!(candidate instanceof QuoteEntry entry) || !entry.isTradeable()) {
+                continue;
+            }
+            long price = resolveExecPrice(entry);
+            if (price <= 0) {
+                continue;
+            }
+            anyTradeable = true;
+            int verdict = risk.check().check(instrumentId, requesterSessionId, requesterFirmId, requesterAccountId,
+                tradeSide(), entry.dealerSessionId(), entry.accountId(), price, resolveExecQuantity(entry));
+            if (verdict == RfqRiskCheck.PASS) {
                 best = entry;
                 break;
+            }
+            if (verdict == RfqRiskCheck.REQUESTER_BLOCKED || verdict == RfqRiskCheck.REQUESTER_LIMIT) {
+                // A kill switch or suspension before a limit; otherwise the first refusal.
+                if (requesterRefusal == null || (verdict == RfqRiskCheck.REQUESTER_BLOCKED
+                        && requesterVerdict != RfqRiskCheck.REQUESTER_BLOCKED)) {
+                    requesterRefusal = risk.check().refusal();
+                    requesterVerdict = verdict;
+                }
+                if (verdict == RfqRiskCheck.REQUESTER_BLOCKED) {
+                    break;
+                }
+                continue;
+            }
+            dealerRefused = true;
+            if (verdict == RfqRiskCheck.DEALER_BLOCKED) {
+                risk.blocked().add(entry.dealerSessionId(), entry.accountId());
+                withdrawByVenue(entry, publisher);
+            } else if (risk.withdrawOnDealerLimit()) {
+                withdrawByVenue(entry, publisher);
             }
         }
         if (best == null) {
             this.state = RfqSessionState.EXPIRED;
-            publisher.publishRfqEnded(requesterSessionId, rfqId, RfqEventPublisher.QS_EXPIRED,
+            if (!anyTradeable) {
+                publisher.publishRfqEnded(requesterSessionId, rfqId, RfqEventPublisher.QS_EXPIRED,
+                    "No tradeable quotes received");
+                noticeToEveryDealer(publisher, RfqEventPublisher.RESP_EXPIRED, RfqEventPublisher.QS_EXPIRED,
                 "No tradeable quotes received");
+                return;
+            }
+            String why = requesterRefusal != null ? requesterRefusal
+                : dealerRefused ? RfqRiskCheck.DEALER_LIMIT_TEXT : "";
+            publisher.publishRfqEnded(requesterSessionId, rfqId, RfqEventPublisher.QS_EXPIRED,
+                NO_QUOTE_WITHIN_LIMITS + ": " + why);
             noticeToEveryDealer(publisher, RfqEventPublisher.RESP_EXPIRED, RfqEventPublisher.QS_EXPIRED,
-            "No tradeable quotes received");
+                NO_QUOTE_WITHIN_LIMITS);
             return;
         }
-        execute(best, resolveExecPrice(best), publisher, reporter, doneAwayNotification, 0L);
+        execute(best, resolveExecPrice(best), publisher, reporter, doneAwayNotification, 0L, risk);
+    }
+
+    /// T-0308 (Rule RK-5): withdraws by the venue each live quote of this RFQ whose dealer the risk
+    /// check finds unable to trade, then settles the RFQ (it ends when nothing tradeable is left).
+    ///
+    /// @param risk the risk check
+    /// @param publisher outbound event publisher
+    /// @return `true` if a quote was withdrawn
+    public boolean sweepBlocked(final RfqRisk risk, final RfqEventPublisher publisher) {
+        if (isTerminal()) {
+            return false;
+        }
+        boolean withdrew = false;
+        for (Quote q : quoteCollector.collectAllActiveQuotes()) {
+            QuoteEntry entry = (QuoteEntry) q;
+            if (risk.check().dealerBlocked(entry.dealerSessionId(), entry.accountId())) {
+                withdrawByVenue(entry, publisher);
+                withdrew = true;
+            }
+        }
+        if (withdrew) {
+            afterQuoteGone(publisher, "No tradeable quotes remaining");
+        }
+        return withdrew;
+    }
+
+    /// T-0308 (Rule RK-6): the venue withdraws a dealer's live quote. The dealer is told QuoteStatus 6
+    /// (Removed from Market), and the requester when it was shown the quote. Unlike [#withdraw] the RFQ
+    /// is not settled here: the caller does that once its withdrawals are done.
+    private void withdrawByVenue(final QuoteEntry quote, final RfqEventPublisher publisher) {
+        int dealer = quote.dealerSessionId();
+        long withdrawn = quote.quoteId();
+        boolean visible = quotesVisibleToRequester();
+        quoteCollector.withdrawByDealer(dealer);
+        markDone(dealer);
+        publisher.publishQuoteStatusUpdate(dealer, rfqId, withdrawn, RfqEventPublisher.QS_REMOVED_FROM_MARKET,
+            WITHDRAWN_BY_VENUE);
+        if (visible) {
+            publisher.publishQuoteStatusUpdate(requesterSessionId, rfqId, withdrawn,
+                RfqEventPublisher.QS_REMOVED_FROM_MARKET, WITHDRAWN_BY_VENUE);
+        }
+        if (state == RfqSessionState.NEGOTIATING && dealer == counterTargetDealerSessionId) {
+            counterTargetDealerSessionId = 0;
+            counterTargetQuoteId = 0;
+            this.state = RfqSessionState.QUOTES_PRESENTED;
+        }
     }
 
     /// T-0303 (api-contracts "RFQ over FIX 4.4", 9): reports the live quotes a QuoteStatusRequest
@@ -960,6 +1112,7 @@ public class RfqProcessor {
         this.rfqId = 0;
         this.requesterSessionId = 0;
         this.requesterAccountId = 0;
+        this.requesterFirmId = 0;
         this.instrumentId = 0;
         this.side = 0;
         this.requestedQuantity = 0;
@@ -1064,12 +1217,19 @@ public class RfqProcessor {
 
     private void execute(final QuoteEntry quote, final long execPrice, final RfqEventPublisher publisher,
                          final RfqTradeReporter reporter, final boolean doneAwayNotification,
-                         final long responseRef) {
+                         final long responseRef, final RfqRisk risk) {
         long execQty = resolveExecQuantity(quote);
         this.state = RfqSessionState.EXECUTED;
 
         // ADR 048: one trade id on both legs, numbered under the command that executed.
         long tradeId = publisher.nextTradeId();
+        // T-0308 (design "Trades in flight"): counted toward later checks before its first event is
+        // published, since the journal append is synchronous and the poller may count it at once. Not
+        // without the lease: its events are suppressed, and nothing would settle it.
+        if (publisher.publishing()) {
+            risk.check().executing(tradeId, instrumentId, requesterAccountId, tradeSide(), quote.accountId(),
+                execPrice, execQty);
+        }
         publisher.publishTradeExecuted(requesterSessionId, rfqId, quote.quoteId(), instrumentId,
             side, execPrice, execQty, responseRef, tradeId, requesterAccountId);
         // T-0301: each fill goes to its owner's session whatever the anonymization strategy;
@@ -1157,6 +1317,12 @@ public class RfqProcessor {
             case 2 /* MINIMUM */ -> Math.min(quote.quantity(), requestedQuantity);
             default -> requestedQuantity;
         };
+    }
+
+    /// T-0308: the side the requester takes in a trade, 0 buy or 1 sell: a two-way request (2) trades
+    /// at the bid, as a sell ([#resolveExecPrice]), and the dealer takes the other ([#oppositeSide]).
+    private int tradeSide() {
+        return side == 0 ? 0 : 1;
     }
 
     private int oppositeSide(final int sideArg) {

@@ -640,6 +640,8 @@ Rejection for lot-size: `OrdRejReason=0`, `Text="Quote quantity not a multiple o
 
 ### Rule RF-N-1D — Dealer Quote Notional Cap (Optional)
 
+> **T-0308:** Superseded by Feature 011 Rule RK (Risk for Both Sides), never built as written here. Every limit is checked once, on the RFQ trade at execution, for both sides, with the order's texts (the dealer's as "Refused by the dealer's risk limits"); a quote is not checked on its own notional, and a QuoteRequest not on a notional.
+
 Applies to: `Quote (35=S)` at quote-submission time.
 
 If `market.pre-trade.max-order-notional` is configured (globally), or a per-dealer override is set (`market.participants[<firmId>].max-order-notional`), validate:
@@ -664,6 +666,8 @@ A `Quote` must reference an `RfqId` that corresponds to a currently active RFQ s
 
 ### Rule RF-N-1 — RFQ Notional Value Cap (Optional)
 
+> **T-0308:** Superseded by Feature 011 Rule RK (Risk for Both Sides), never built as written here. Every limit is checked once, on the RFQ trade at execution, for both sides, with the order's texts (the dealer's as "Refused by the dealer's risk limits"); a quote is not checked on its own notional, and a QuoteRequest not on a notional.
+
 Applies to: `QuoteResponse` (HIT/LIFT execution), `QuoteRequest`.
 
 If `market.pre-trade.max-order-notional` is configured, validate:
@@ -678,6 +682,8 @@ Rejection: `OrdRejReason=3`, `Text="RFQ notional exceeds maximum"`.
 
 ### Rule RF-N-3 — RFQ Position Limit (Optional)
 
+> **T-0308:** Superseded by Feature 011 Rule RK (Risk for Both Sides), never built as written here. Every limit is checked once, on the RFQ trade at execution, for both sides, with the order's texts (the dealer's as "Refused by the dealer's risk limits"); a quote is not checked on its own notional, and a QuoteRequest not on a notional.
+
 Applies to: `QuoteResponse` (HIT/LIFT execution).
 
 If `market.pre-trade.max-net-long-position` or `market.pre-trade.max-net-short-position` or `market.pre-trade.max-gross-position` is configured, the same position limit checks as Rule N-3 are applied to **both the requester and the winning dealer** at HIT/LIFT execution time, using the accepted quote price and execution quantity.
@@ -691,6 +697,8 @@ Both checks use the same `PositionStore` read path and the same position-limit c
 **Implementation constraint — read-only pre-flight:** Both the requester check and the dealer check must be performed as **read-only evaluations** before any `PositionStore` write occurs. The implementation must evaluate both limits using current `PositionStore` values, and only if both pass should the execution proceed to the fill-notification path that updates `PositionStore`. If the requester check passes but the dealer check fails, no `PositionStore` update may have occurred for the requester — the requester check must not write as a side effect of evaluation. Implementations that write to `PositionStore` before completing all checks violate this rule and may leave the requester's position incremented without a corresponding trade.
 
 ### Rule RF-N-4 — RFQ Daily Volume / Notional (Optional)
+
+> **T-0308:** Superseded by Feature 011 Rule RK (Risk for Both Sides), never built as written here. Every limit is checked once, on the RFQ trade at execution, for both sides, with the order's texts (the dealer's as "Refused by the dealer's risk limits"); a quote is not checked on its own notional, and a QuoteRequest not on a notional.
 
 Applies to: `QuoteResponse` (HIT/LIFT execution).
 
@@ -939,16 +947,16 @@ When an `OrderCancelReplaceRequest` is received:
 | AC-PT-125 | Firm-level rate limit: per-firm override above global; firm within per-firm limit but above global → not rejected (per-firm override applies) | Unit |
 | AC-PT-126 | Firm-level rate limit: per-firm override set to 0; global configured → R-1F skipped for that firm; order accepted | Unit |
 | AC-PT-127 | Session with no firm-id; firm rate limit configured → R-1F skipped for that session | Unit |
-| AC-PT-128 | Dealer quote where `price × qty > max-order-notional` → Rejected, OrdRejReason=3, Text contains "Dealer quote notional" | Unit |
-| AC-PT-129 | Dealer quote where `price × qty ≤ max-order-notional` → not rejected by RF-N-1D | Unit |
-| AC-PT-130 | Two-sided dealer quote: bid side valid, ask side exceeds notional cap → Rejected | Unit |
-| AC-PT-131 | Dealer with per-firm notional override; quote within per-firm limit but above global → not rejected by RF-N-1D (per-firm override applies) | Unit |
-| AC-PT-132 | HIT/LIFT where winning dealer's position would breach their `max-net-short-position` → Rejected, OrdRejReason=3, Text contains "Dealer position limit" | Integration |
-| AC-PT-133 | HIT/LIFT where winning dealer's position is within limits → not rejected by RF-N-3 dealer check | Integration |
-| AC-PT-134 | HIT/LIFT where requester position is within limits but dealer position would breach limit → Rejected; no fill occurs | Integration |
-| AC-PT-135 | HIT/LIFT where requester daily qty is within limit but winning dealer's daily qty would be exceeded → Rejected, OrdRejReason=3, Text contains "Dealer daily volume" | Integration |
-| AC-PT-136 | HIT/LIFT where requester daily notional is within limit but winning dealer's daily notional would be exceeded → Rejected, OrdRejReason=3, Text contains "Dealer daily notional" | Integration |
-| AC-PT-137 | HIT/LIFT where both requester and dealer daily volume are within limits → not rejected by RF-N-4 | Integration |
+| AC-PT-128 | ~~Dealer quote where `price × qty > max-order-notional` → Rejected, OrdRejReason=3, Text contains "Dealer quote notional"~~ Superseded (T-0308): a quote is not checked on its notional; the trade is (Feature 011 AC-RFQ-121, AC-RFQ-122) | Unit |
+| AC-PT-129 | ~~Dealer quote where `price × qty ≤ max-order-notional` → not rejected by RF-N-1D~~ Superseded (T-0308), as AC-PT-128 | Unit |
+| AC-PT-130 | ~~Two-sided dealer quote: bid side valid, ask side exceeds notional cap → Rejected~~ Superseded (T-0308), as AC-PT-128 | Unit |
+| AC-PT-131 | ~~Dealer with per-firm notional override; quote within per-firm limit but above global → not rejected by RF-N-1D (per-firm override applies)~~ Superseded (T-0308), as AC-PT-128 | Unit |
+| AC-PT-132 | ~~HIT/LIFT where winning dealer's position would breach their `max-net-short-position` → Rejected, OrdRejReason=3, Text contains "Dealer position limit"~~ Superseded (T-0308): Feature 011 AC-RFQ-122 (Text "Refused by the dealer's risk limits") | Integration |
+| AC-PT-133 | ~~HIT/LIFT where winning dealer's position is within limits → not rejected by RF-N-3 dealer check~~ Superseded (T-0308): Feature 011 AC-RFQ-122 | Integration |
+| AC-PT-134 | ~~HIT/LIFT where requester position is within limits but dealer position would breach limit → Rejected; no fill occurs~~ Superseded (T-0308): Feature 011 AC-RFQ-122 | Integration |
+| AC-PT-135 | ~~HIT/LIFT where requester daily qty is within limit but winning dealer's daily qty would be exceeded → Rejected, OrdRejReason=3, Text contains "Dealer daily volume"~~ Superseded (T-0308): Feature 011 AC-RFQ-122 | Integration |
+| AC-PT-136 | ~~HIT/LIFT where requester daily notional is within limit but winning dealer's daily notional would be exceeded → Rejected, OrdRejReason=3, Text contains "Dealer daily notional"~~ Superseded (T-0308): Feature 011 AC-RFQ-122 | Integration |
+| AC-PT-137 | ~~HIT/LIFT where both requester and dealer daily volume are within limits → not rejected by RF-N-4~~ Superseded (T-0308): Feature 011 AC-RFQ-121, AC-RFQ-122 | Integration |
 | AC-PT-138 | A NewOrderSingle for an unknown symbol is rejected by `FIXTranslator.translateNewOrderSingle` (before reaching the validator) with `ExecType=Rejected` | Unit + System |
 | AC-PT-139 | A NewOrderSingle with `HandlInst != 1` (manual or semi-automated) is rejected by `FIXTranslator.translateNewOrderSingle` with `ExecType=Rejected, Text="HandlInst must be 1 (automated private)"` | Unit + System |
 | AC-PT-140 | A NewOrderSingle with an unsupported `TimeInForce` value (FIX 4.4 enum values 2 At-the-Opening or 5 Good-Till-Crossing) is rejected at validator step 1 with `ExecType=Rejected, Text="Unsupported TimeInForce"` | Unit + System |
@@ -1156,7 +1164,7 @@ The codes are those of the default (`FIX_SPEC`) reject-code preset; the NYSE-, N
 
 The [Rule-to-OrdRejReason Mapping](#rule-to-ordrejreason-mapping) above is the one reference for the `OrdRejReason` (tag 103) and `Text` (tag 58) of an order's refusal. All rejections produce `ExecType=Rejected, OrdStatus=Rejected` via `ExecutionReport (35=8)`.
 
-T-0264 removed a second table here that disagreed with it on most rows. Its RFQ rows (RF-N-1D, RF-N-3, RF-N-4: dealer notional, position and daily volume) describe checks the venue does not make; a `QuoteRequest` refused by the checks it does make (RF-1 and the instrument, firm and kill-switch checks) is answered with code `0`.
+T-0264 removed a second table here that disagreed with it on most rows. Its RFQ rows (RF-N-1D, RF-N-3, RF-N-4: dealer notional, position and daily volume) described checks the venue never made as written; T-0308 checks both sides of an RFQ trade instead (Feature 011 Rule RK: OrdRejReason 3 for a limit, 2 for a kill switch or suspension at acceptance, api-contracts "RFQ over FIX 4.4", Refusals); a `QuoteRequest` refused by the checks it does make (RF-1 and the instrument, firm and kill-switch checks) is answered with code `0`.
 
 **Note:** `OrdRejReason=0` (Broker / Exchange option) is the catch-all code for rejections that do not map to a more specific FIX 4.4 standard value. Rate-limit rejections always use `OrdRejReason=0` (never `BusinessMessageReject`) so the client OMS receives a properly structured `ExecutionReport` with the rejection recorded.
 

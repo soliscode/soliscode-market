@@ -286,7 +286,7 @@ class ArtioFixTranslatorExactValuesTest {
 
     private @Nullable RfqCommand quote(final Encoder enc) {
         ArtioOutboundTestSupport.EncodedFrame f = ArtioOutboundTestSupport.encode(enc);
-        return translator.translateQuote(f.buffer(), f.offset(), f.length(), 2, 2, callback());
+        return translator.translateQuote(f.buffer(), f.offset(), f.length(), 2, 2, 0, callback());
     }
 
     private static QuoteResponseEncoder quoteResponse(final String quoteId) {
@@ -300,7 +300,7 @@ class ArtioFixTranslatorExactValuesTest {
 
     private @Nullable RfqCommand quoteResponse(final Encoder enc) {
         ArtioOutboundTestSupport.EncodedFrame f = ArtioOutboundTestSupport.encode(enc);
-        return translator.translateQuoteResponse(f.buffer(), f.offset(), f.length(), 1, callback());
+        return translator.translateQuoteResponse(f.buffer(), f.offset(), f.length(), 1, 0, callback());
     }
 
     private ArtioFixTranslator.RejectionCallback callback() {

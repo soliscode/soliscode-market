@@ -60,6 +60,9 @@ class ArtioFixTranslatorRfqTest {
     private ArtioFixTranslator translator;
     private final List<String> rejections = new ArrayList<>();
     private final SessionRegistry sessionRegistry = new SessionRegistry();
+    private final KillSwitchRegistry killSwitch = new KillSwitchRegistry();
+    private final InMemoryMembershipService membershipService = new InMemoryMembershipService();
+    private int lastOrdRejReason = -1;
 
     @BeforeEach
     void setUp() {
@@ -69,7 +72,6 @@ class ArtioFixTranslatorRfqTest {
                         0, 0, false, null, 0, 0, false, false, "DEFAULT", 0, 0),
                 Principal.SYSTEM);
 
-        InMemoryMembershipService membershipService = new InMemoryMembershipService();
         membershipService.applyFirmCreated(
                 new Firm(1, "firm1", false, false, 0L, 0L), Principal.SYSTEM);
         membershipService.applyAccountCreated(
@@ -90,7 +92,7 @@ class ArtioFixTranslatorRfqTest {
         PreTradeValidator preTradeValidator = new PreTradeValidator(
                 instrumentService, new LastTradePriceCache(16), new BestPriceCache(16),
                 msm, tc, sessionRegistry,
-                new KillSwitchRegistry(),
+                killSwitch,
                 membershipService,
                 new RateLimitChecker(MessageWeightTable.allOnes(),
                         new FirmTokenBucketRegistry(), false, null, null, null),
@@ -359,6 +361,72 @@ class ArtioFixTranslatorRfqTest {
                 .startsWith("BMR:6:").contains("QuoteResponse QuoteRespType 6 (Pass)");
     }
 
+    // ---------------------------------------------------------------- T-0308: kill switch and suspension
+
+    @Test
+    void aKilledDealerFirm_mayNotQuote() {
+        long rfqId = seedRfq(REQUESTER, QUOTE_REQ_ID);
+        killSwitch.blockFirm(1);
+
+        assertThat(callQuote(DEALER, 1, quote(RfqIds.venueRfqId(rfqId), "DLR-Q-1", "100", "101", 10L, 10L)))
+                .isNull();
+        assertThat(rejections).containsExactly("QUOTE:5:Kill switch active");
+    }
+
+    @Test
+    void aDealerSessionKilled_orItsFirmSuspended_mayNotQuote() {
+        long rfqId = seedRfq(REQUESTER, QUOTE_REQ_ID);
+        killSwitch.blockSession(DEALER);
+        assertThat(callQuote(DEALER, 0, quote(RfqIds.venueRfqId(rfqId), "DLR-Q-1", "100", "101", 10L, 10L)))
+                .isNull();
+        killSwitch.unblockSession(DEALER);
+        membershipService.applyFirmSuspended(new Firm(1, "firm1", false, true, 0L, 1L), Principal.SYSTEM, "test");
+        assertThat(callQuote(DEALER, 1, quote(RfqIds.venueRfqId(rfqId), "DLR-Q-2", "100", "101", 10L, 10L)))
+                .isNull();
+
+        assertThat(rejections).containsExactly("QUOTE:5:Kill switch active", "QUOTE:5:Firm suspended");
+    }
+
+    @Test
+    void aSuspendedOrKilledRequester_mayNotAccept_refusedWithTheOrdersKillSwitchCode() {
+        long rfqId = seedRfq(REQUESTER, QUOTE_REQ_ID);
+        RfqCommand quoted = Objects.requireNonNull(
+                callQuote(DEALER, quote(RfqIds.venueRfqId(rfqId), "DLR-Q-1", "100", "101", 10L, 10L)));
+        String venueQuoteId = RfqIds.venueQuoteId(quoted.quoteId());
+        membershipService.applyFirmSuspended(new Firm(1, "firm1", false, true, 0L, 1L), Principal.SYSTEM, "test");
+
+        assertThat(callQuoteResponse(REQUESTER, 1, quoteResponse(QUOTE_REQ_ID, "RESP-1", venueQuoteId, 1))).isNull();
+        assertThat(rejections).containsExactly("ORDER:Firm suspended");
+        assertThat(lastOrdRejReason).isEqualTo(2);
+
+        membershipService.applyFirmResumed(new Firm(1, "firm1", false, false, 0L, 2L), Principal.SYSTEM, "test");
+        killSwitch.blockSession(REQUESTER);
+        assertThat(callQuoteResponse(REQUESTER, 1, quoteResponse(QUOTE_REQ_ID, "RESP-2", venueQuoteId, 1))).isNull();
+        assertThat(rejections).last().isEqualTo("ORDER:Kill switch active");
+    }
+
+    @Test
+    void aKilledRequester_mayStillPass() {
+        long rfqId = seedRfq(REQUESTER, QUOTE_REQ_ID);
+        RfqCommand quoted = Objects.requireNonNull(
+                callQuote(DEALER, quote(RfqIds.venueRfqId(rfqId), "DLR-Q-1", "100", "101", 10L, 10L)));
+        killSwitch.blockSession(REQUESTER);
+
+        assertThat(callQuoteResponse(REQUESTER, 0,
+                quoteResponse(QUOTE_REQ_ID, "RESP-1", RfqIds.venueQuoteId(quoted.quoteId()), 6))).isNotNull();
+        assertThat(rejections).isEmpty();
+    }
+
+    @Test
+    void aQuoteRequest_namingAKilledAccount_isRefused() {
+        killSwitch.blockAccount(1);
+        QuoteRequestEncoder enc = quoteRequest(QUOTE_REQ_ID, "AAPL", '1', 5L);
+        enc.relatedSymGroup(1).account("ACCT1");
+
+        assertThat(callQuoteRequest(REQUESTER, enc)).isNull();
+        assertThat(rejections).singleElement().asString().isEqualTo("AG:6:Kill switch active");
+    }
+
     // ---------------------------------------------------------------- QuoteResponse
 
     @Test
@@ -433,7 +501,7 @@ class ArtioFixTranslatorRfqTest {
                 .getBytes(java.nio.charset.StandardCharsets.US_ASCII);
 
         assertThat(translator.translateQuoteResponse(new org.agrona.concurrent.UnsafeBuffer(raw), 0, raw.length,
-                REQUESTER, rejectCallback())).isNull();
+                REQUESTER, 0, rejectCallback())).isNull();
         assertThat(rejections).singleElement().asString().startsWith("BMR:0:").contains("QuoteRespType (694)");
     }
 
@@ -709,7 +777,7 @@ class ArtioFixTranslatorRfqTest {
     private @Nullable RfqCommand callQuote(final int sessionId, final Encoder enc) {
         ArtioOutboundTestSupport.EncodedFrame f = ArtioOutboundTestSupport.encode(enc);
         return translator.translateQuote(f.buffer(), f.offset(), f.length(), sessionId,
-                dealerIdOf(sessionId), rejectCallback());
+                dealerIdOf(sessionId), 0, rejectCallback());
     }
 
     private @Nullable RfqCommand callQuoteCancel(final int sessionId, final Encoder enc) {
@@ -719,8 +787,19 @@ class ArtioFixTranslatorRfqTest {
     }
 
     private @Nullable RfqCommand callQuoteResponse(final int sessionId, final Encoder enc) {
+        return callQuoteResponse(sessionId, 0, enc);
+    }
+
+    private @Nullable RfqCommand callQuoteResponse(final int sessionId, final int firmId, final Encoder enc) {
         ArtioOutboundTestSupport.EncodedFrame f = ArtioOutboundTestSupport.encode(enc);
-        return translator.translateQuoteResponse(f.buffer(), f.offset(), f.length(), sessionId, rejectCallback());
+        return translator.translateQuoteResponse(f.buffer(), f.offset(), f.length(), sessionId, firmId,
+                rejectCallback());
+    }
+
+    private @Nullable RfqCommand callQuote(final int sessionId, final int firmId, final Encoder enc) {
+        ArtioOutboundTestSupport.EncodedFrame f = ArtioOutboundTestSupport.encode(enc);
+        return translator.translateQuote(f.buffer(), f.offset(), f.length(), sessionId,
+                dealerIdOf(sessionId), firmId, rejectCallback());
     }
 
     /// The id the engine knows a session by as a dealer: DEALER1's on each of its logons.
@@ -738,6 +817,12 @@ class ArtioFixTranslatorRfqTest {
         return new ArtioFixTranslator.RejectionCallback() {
             @Override public void rejectOrder(final long orderId, final String reason) {
                 rejections.add("ORDER:" + reason);
+            }
+
+            @Override public void rejectOrderWithReason(final long orderId, final int ordRejReason,
+                    final String reason) {
+                lastOrdRejReason = ordRejReason;
+                rejectOrder(orderId, reason);
             }
 
             @Override public void rejectCancel(final String reason) {

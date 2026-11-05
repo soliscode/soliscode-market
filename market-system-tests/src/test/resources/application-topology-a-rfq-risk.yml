@@ -1,0 +1,36 @@
+# T-0308: RfqRiskSystemTest and RfqRiskAutoBestSystemTest, on top of topology-a-rfq-lifecycle (quoting
+# closes after 2 s). Two RFQ instruments the same two dealers quote: RFQRISK priced per unit, RFQBOND
+# as a percent of par with a contract multiplier of 10, so that the same price and quantity count as
+# a tenth of the notional (Feature 018 Rule NV-1). This list replaces the lifecycle profile's.
+market:
+  rfq:
+    quote-type:
+      default-value: TRADEABLE
+      request-default: TRADEABLE
+  instruments:
+    - id: 61
+      symbol: RFQRISK
+      tick: "1"
+      lowest-price: "1"
+      highest-price: "1000"
+      min-qty: 1
+      max-qty: 10000000
+      lot-size: 1
+      shard: 0
+      trading-mode: RFQ
+      rfq:
+        dealers: [ARTIOCLIENT2, ARTIOCLIENT3]
+    - id: 62
+      symbol: RFQBOND
+      tick: "1"
+      lowest-price: "1"
+      highest-price: "1000"
+      min-qty: 1
+      max-qty: 10000000
+      lot-size: 1
+      shard: 0
+      trading-mode: RFQ
+      price-basis: PERCENT_OF_PAR
+      contract-multiplier: 10
+      rfq:
+        dealers: [ARTIOCLIENT2, ARTIOCLIENT3]

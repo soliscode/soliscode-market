@@ -756,7 +756,7 @@ time; `shard_id` and `seq_no` as before, the source and position).
   listener), `PositionFillHandler.onRfqTrade(accountId, instrumentId, side, qty, price)` for each
   of the two legs, so a lone leg (above) counts in neither: the same notional (`NotionalBasis`, T-0289), `positionStore.onFill` and
   `dailyVolumeStore.onFill`. The daily limits (MAX_DAILY_QTY, MAX_DAILY_NOTIONAL) then count RFQ
-  trades for later orders. Checking an RFQ against the limits is RQ-8 (#308).
+  trades for later orders, and RFQ trades are checked against the limits ("Risk for both sides", T-0308).
 - **Once per trade** (the requester's leg), `LastTradePriceCache.updateRfq(instrument, price)`
   (Rule MD-3): the RFQ slot, which stop triggers never read.
 - **Two writers, no store-wide lock.** These stores are read on every order by `PreTradeValidator`
@@ -929,6 +929,243 @@ now read.
   - `TopologyBRfqDownstreamSystemTest` (Topology B with persistence): settlement read from the RFQ
     journal across a restart; the audit table's rows written once after a restart; the event feed's
     `trades` rows for an RFQ trade (`InMemoryFeedSink`, as `TopologyBMarketFeedSystemTest`).
+
+## Risk for both sides (T-0308, RQ-8)
+
+Before T-0308 an RFQ was checked once, when it was requested: trading mode, the requester firm's
+suspension, the kill switch, the instrument's state and the market (`validateRfqQuoteRequest`).
+Quotes and acceptances had no risk check, and the dealer side none at all. T-0308 checks both
+sides of every RFQ trade against the limits orders meet (Feature 018), on the instrument's notional
+(T-0289), just before it trades. The kill switch and suspension also apply to quotes and
+acceptances. Decided with the user on 2026-11-05 (#308):
+
+- **AUTO_BEST takes the next best quote that passes.** The quotes are tried in rank order, and the
+  first that both sides' checks allow is executed. If none passes, the RFQ ends with no trade and
+  the requester is told why.
+- **A dealer-side refusal depends on its cause.**
+  - A limit breach (notional, position, daily volume) refuses the trade. The breach is specific to
+    this requester and this size, so by default the quote stays live and the requester may accept
+    another. `market.rfq.risk.dealer-limit-refusal: WITHDRAW_QUOTE` withdraws the quote instead.
+  - A killed or suspended dealer refuses the trade, and every live quote it can't trade is
+    withdrawn: the dealer's on every open RFQ, as a kill switch cancels a firm's orders.
+- **The requester's refusal is the order's.** ExecutionReport 150=8, OrdType D, with the order's
+  OrdRejReason: 3 for a limit, 2 for a kill switch or suspension (as `FixSpecRejectCodeMapper`
+  gives an order). api-contracts already listed OrdRejReason 3 for this [RQ-8].
+
+**Feature 004's RFQ rules.** Feature 004 wrote RFQ risk rules that were never built (RF-N-1, a
+notional cap at the QuoteRequest; RF-N-1D, a dealer's quote notional at submission; RF-N-3 and
+RF-N-4, both sides' position and daily volume at execution; RF-WT-1, wash trades). Rule RK of
+Feature 011 supersedes RF-N-1, RF-N-1D, RF-N-3 and RF-N-4: every limit is checked once, on the trade
+itself, at execution, with the order's texts. A quote is not checked on its own notional (the
+trade is). RF-WT-1 stays as written and unbuilt.
+
+**Not in RQ-8.** Feature 020 Rule KS-6, ending a killed requester's RFQs and withdrawing a killed
+dealer's quotes the moment the kill switch fires, stays unbuilt. Under RK a killed requester can't
+accept, and a killed dealer's quotes are withdrawn when an acceptance or AUTO_BEST reaches one. A
+counter (negotiation, off by default) trades nothing by itself, and is not checked at the session
+layer.
+
+**Accounts.** Positions and daily volume are kept per account and instrument (Feature 018 Rule
+PS-1). A side with no account counts in account 0, as an order without one does.
+
+### What is checked, and where
+
+| When | Who | Checked | Where | Refusal |
+|------|-----|---------|-------|---------|
+| QuoteRequest | requester | as before, and now the kill switch on its account (the Account inside NoRelatedSym) | session layer, `validateRfqQuoteRequest` | QuoteRequestReject 658=6, unchanged |
+| Quote | dealer | kill switch (session, firm, account), firm suspended | session layer, `validateRfqParty` | QuoteStatusReport 297=5, Text `Kill switch active` / `Firm suspended` |
+| QuoteResponse hit/lift | requester | kill switch (session, firm), firm suspended; the account its QuoteRequest named is checked by the engine | session layer, `validateRfqParty` | ExecutionReport 150=8, the mapper's code for `KILL_SWITCH_ACTIVE` (2 by default) |
+| The trade, at acceptance or AUTO_BEST | both | kill switch, suspension, and the limits below | RFQ engine, through `RfqRiskCheck` | below |
+
+The session-layer checks refuse early and cheaply. The engine's check is the one that guards the
+trade: it runs on the engine thread, immediately before `execute`, with the quote's own price and
+quantity, so a quote revised or a firm killed after the acceptance was sent is still caught.
+
+**The limits**, each resolved for the side's account, firm and instrument by `LimitResolver` (Rule CFG-2; as built, an account's own limit, else the venue's), and applied only when the venue has risk limits wired, as
+for orders:
+
+- `MAX_ORDER_NOTIONAL`: the trade's notional (`NotionalBasis.notional(qty, price)`, T-0289).
+- `MAX_NET_LONG_POSITION`, `MAX_NET_SHORT_POSITION`, `MAX_GROSS_POSITION`: the side's position after
+  the trade (`PositionStore`), with the side the account takes (the dealer the opposite of the
+  requester's).
+- `MAX_DAILY_QTY`, `MAX_DAILY_NOTIONAL`: the side's day after the trade (`DailyVolumeStore`).
+
+The open-exposure limits (`MAX_OPEN_EXPOSURE`, `MAX_FIRM_OPEN_EXPOSURE`) and the resting-order
+counts don't apply: an RFQ trade leaves nothing open. A live quote is not exposure (RQ-8 checks at
+acceptance).
+
+### `RfqRiskCheck`
+
+A port in `market-api` (`com.soliscode.market.api.RfqRiskCheck`), so the engine (`market-rfq`) and
+its implementation (`market-session`) each depend only on `market-api`:
+
+```java
+int check(int instrumentId, int requesterId, int requesterFirmId, int requesterAccountId,
+          int requesterSide, int dealerId, int dealerAccountId, long price, long quantity);
+          // PASS or a refusal kind; requesterSide 0 buy or 1 sell
+String refusal();                     // the text of the last refusal, for the requester
+boolean dealerBlocked(int dealerId, int dealerAccountId);
+void executing(long tradeId, int instrumentId, int requesterAccountId, int requesterSide,
+               int dealerAccountId, long price, long quantity);
+```
+
+The kinds are `PASS`, `REQUESTER_BLOCKED`, `REQUESTER_LIMIT`, `DEALER_BLOCKED` and `DEALER_LIMIT`.
+The requester side is checked first, in full: whether it can trade, then its limits, then the
+dealer's side the same way. A blocked requester can trade nothing, and its limits are its own to be
+told, before anything of the dealer's (Codex, MR review). The side passed is the one the requester
+trades: a two-way request (Side absent, held as 2) trades at the bid, as a sell, and the dealer
+buys. `RfqRiskCheck.NONE` passes everything (the engine's default, and Topology A tests
+that wire none).
+
+`RfqPreTradeRisk` (`market-session`) implements it with the venue's `LimitResolver`,
+`PositionStore`, `DailyVolumeStore`, `KillSwitchRegistry`, `MembershipService` and notional basis
+lookup, the same objects `PreTradeValidator` holds. Its texts are `PreTradeValidator`'s, so the
+session layer gives them the order's OrdRejReason:
+
+| Kind | Text to the requester | OrdRejReason |
+|------|-----------------------|--------------|
+| `REQUESTER_BLOCKED` | `Kill switch active`, `Firm suspended` | `KILL_SWITCH_ACTIVE`: 2 |
+| `REQUESTER_LIMIT` | `Order notional exceeds maximum`, `Position limit exceeded`, `Daily volume limit exceeded` | `EXCEEDS_LIMIT`: 3 |
+| `DEALER_LIMIT` | `Refused by the dealer's risk limits` | `EXCEEDS_LIMIT`: 3 |
+| `DEALER_BLOCKED` | `Quote no longer active: the dealer cannot trade` | 0, as the other engine refusals |
+
+The code is the venue's `RejectCodeMapper`'s for the cause `ValidationCauses.infer` gives the
+text (ADR 021), so a reject-code preset applies to it as to the same refusal made by the session
+layer; the defaults are the ones shown. `ValidationCauses.infer` learns the dealer's text.
+
+The requester is not told which of the dealer's limits refused, or that the dealer was killed:
+those are the dealer's affairs. The dealer is told nothing of a limit refusal, and of a withdrawal
+only that its quote was removed.
+
+**Firms and sessions.** The engine knows a requester by its session id and a dealer by its dealer
+id. The requester's firm comes with the check, from its QuoteRequest (`RfqCommand.firmId`, held on
+the RFQ). `market-app` gives `RfqPreTradeRisk` a dealer's firm and session id from its dealer id:
+the firm as `RfqDealerPolicy.firmOf` finds it, the session through the shared dealer-id map and
+`SessionRegistry.sessionIdForCompId`, whose index is concurrent since T-0308. Nothing is read from
+the registry's session-id indexes, which only the acceptor's thread may read. A dealer with no
+session found is checked on its firm and account only.
+
+**Trades in flight.** The engine executes a trade before the session layer counts it: positions
+and daily volume move when the RFQ response poller reads the trade from the journal
+(`RfqTradeDownstream`). Two acceptances in quick succession would both see the stores without the
+first. So the tally (`RfqTradesInFlight`) holds each trade executed and not yet counted, per
+account and instrument, under its trade id, and `check` adds it to what the stores hold. The
+protocol, which makes a trade count once or twice, never not at all:
+
+1. **Recorded before it is published.** `RfqProcessor.execute` calls `executing(tradeId, ...)`
+   between `publisher.nextTradeId()` and the first `publishTradeExecuted`: the journal append is
+   synchronous, and the poller could otherwise count and settle the trade before it is recorded,
+   leaving a record nothing removes. Not called while the engine does not hold the lease (its
+   events are suppressed, so nothing would settle it); #310's standby revisits this.
+2. **Settled after it is counted.** `RfqTradeDownstream.onTrade` calls `settled(tradeId)` after it
+   has updated both legs' positions and daily volume. A trade id the tally doesn't hold (journaled
+   by an earlier run, sent at start-up) is ignored.
+3. **The tally read before the stores.** `check` reads the in-flight sums for the account and
+   instrument first (under the tally's lock), then the stores. A trade settled between the two
+   reads is then counted twice; read the other way round it could be counted nowhere.
+
+Counting twice only errs toward refusal, for the moment between a store update and its
+`settled`. The tally is a small map on two threads (the engine's and the poller's) under one lock;
+it allocates per RFQ trade, not per order.
+
+### The engine
+
+- **Withdrawals by the venue go in two steps.** The processor withdraws a refused quote of its own
+  RFQ without ending the RFQ (`withdrawByVenue`, which unlike `withdraw` does not call
+  `afterQuoteGone`), and adds each blocked dealer and account it met to a list the engine owns
+  (`BlockedDealers`, given to the processor with each call, not kept on it: an RFQ that ends in
+  the command is reset and pooled before the sweep runs). At the end of the command, from `apply`,
+  the engine sweeps: every live RFQ's quotes whose dealer and account `dealerBlocked` names are
+  withdrawn the same way, each RFQ then settled by `afterQuoteGone` (it ends when nothing tradeable
+  is left) and passed to `afterCommand`, which releases it when it has ended. The sweep runs over a
+  scratch list of its own, outside any iteration of the registry, and never from inside
+  `afterCommand` or `forEachLive`; it clears the list when done.
+- **An explicit acceptance** (`RfqProcessor.onHitLift`): after the existing checks, `check` with
+  the quote's execution price and quantity.
+  - `PASS`: `execute`.
+  - `REQUESTER_BLOCKED`, `REQUESTER_LIMIT`, `DEALER_LIMIT`: the acceptance is refused with the text
+    (`publishResponseRejected`), and the RFQ stays as it was. Under `WITHDRAW_QUOTE` a
+    `DEALER_LIMIT` quote is then withdrawn by the venue.
+  - `DEALER_BLOCKED`: refused, and the quote withdrawn by the venue; the dealer is recorded for the
+    sweep.
+  - After a withdrawal, `afterQuoteGone`: the RFQ ends ("No tradeable quotes remaining", as today)
+    when it has nothing tradeable left. The refusal is published first.
+- **AUTO_BEST** (`autoExecuteBest`): the ranked quotes, after the expiries as today.
+  - Each candidate is checked in turn. `PASS`: the venue's withdrawals so far are published, then
+    `execute` (the winner keeps the RFQ alive, so no withdrawal ends it).
+  - `DEALER_BLOCKED`, or `DEALER_LIMIT` under `WITHDRAW_QUOTE`: withdrawn by the venue, recorded
+    for the sweep where blocked, and the next is tried. `DEALER_LIMIT` under `KEEP_QUOTE` and
+    `REQUESTER_LIMIT`: the next is tried (a smaller or cheaper quote may fit).
+  - `REQUESTER_BLOCKED`: the search stops.
+  - None passing: the RFQ ends once, `EXPIRED` as when no tradeable quote is left. The requester is
+    told `No quote within the risk limits: <text>`, the text its own first refusal (blocked before
+    limits) or, with none of its own, the dealer's text. Every dealer not done is told
+    `No quote within the risk limits`, with no reason: the requester's limits are not the dealers'
+    affairs.
+- **A withdrawal by the venue**: the dealer is told QuoteStatusReport 297=6 (Removed from Market)
+  for its quote, Text `Withdrawn by the venue`, and the requester, when it was shown the quote, as
+  for any withdrawn quote, with the same text.
+
+The engine's check reads live state (the stores, the kill switch) on the engine thread. ADR 048 §8
+already lists what a replayable engine must log; the check's answer joins that list, logged with
+the command that executed or refused (#310).
+
+### Settings
+
+| Key | Values | Default | Effect |
+|-----|--------|---------|--------|
+| `market.rfq.risk.dealer-limit-refusal` | `KEEP_QUOTE`, `WITHDRAW_QUOTE` | `KEEP_QUOTE` | What a trade refused for the dealer's limits does to its quote |
+
+No other setting: the limits are Feature 018's, the kill switch Feature 020's.
+
+### What else changes
+
+- `PreTradeValidator.validateRfqParty(sessionId, firmId, accountId)`, the kill switch and
+  suspension, called by `ArtioFixTranslator.translateQuote` and `translateQuoteResponse` (hit/lift
+  only), which now take the session's firm.
+- `ArtioRfqResponsePoller.buildResponseRejected`: OrdRejReason from the text through
+  `ValidationCauses.infer` and the venue's `RejectCodeMapper` for the risk texts, else 0 as before.
+- `validateRfqQuoteRequest` takes the request's account, for the kill switch on it.
+- The new checks in `translateQuote` and `translateQuoteResponse` are a few lines each, in
+  `PreTradeValidator.validateRfqParty` (`ArtioFixTranslator` stays under its 2,000-line limit).
+- Feature 004: RF-N-1, RF-N-1D, RF-N-3, RF-N-4 marked superseded by Feature 011 Rule RK, their
+  criteria (AC-PT-128 to AC-PT-137) pointed to AC-RFQ-121 to 127 or retired, and the OrdRejReason
+  reference's RFQ note updated. Feature 020: KS-6 noted unbuilt beside RK. Feature 011: TE-1 and
+  TE-2 point to RK.
+- api-contracts "RFQ over FIX 4.4": the Quote 297=5 row gains the kill switch and suspension; a row
+  for an acceptance refused for a kill switch or suspension; the OrdRejReason 3 row loses [RQ-8]
+  and names the texts; 297=6 `Withdrawn by the venue`; the AUTO_BEST ending; the setting under
+  "Settings that change what is on the wire".
+- `PositionRecord.checkLimits` (and `PositionStore`) take the long and short quantities in flight;
+  `DailyVolumeStore` gets them added to the trade's. `RfqTradeDownstream.setSettled` takes the
+  settle callback; `ArtioRfqResponsePoller.setRejectCodeMapper` the venue's codes.
+- ADR 048 §8 names the risk answer among what #310 logs.
+
+### Tests
+
+- Unit: `RfqPreTradeRiskTest` (each limit, each side, in flight and settled, the basis and
+  multiplier, account over firm over venue, the kill switch at each level, suspension),
+  `RfqProcessorRiskTest` (acceptance refused on each kind with the RFQ left open, `WITHDRAW_QUOTE`,
+  the blocked dealer's quotes withdrawn on two RFQs, AUTO_BEST passing over to the next, none
+  passing), `ArtioFixTranslatorRfqTest` (a killed dealer's Quote, a suspended requester's
+  acceptance), `ArtioRfqResponsePollerTest` (the OrdRejReasons).
+- Unit: `RfqTradesInFlightTest` (recorded, settled, unknown settled, added twice, both sides on
+  one account, a sum too large to hold) and `RfqPreTradeRiskTest.aTradeInFlight_countsBeforeItIsInTheStores_andOnceAfter`
+  (each moment of the protocol: in flight only, counted twice between the store update and the
+  settle, once after), and `.aTradeSettledBetweenTheTwoReads_stillCounts_becauseTheTallyIsReadFirst`
+  (a settle between the tally read and the store reads, through a test hook).
+- System: `RfqRiskSystemTest`:
+  - a requester over its MAX_ORDER_NOTIONAL refused (3) and nothing trades, then a cheaper quote
+    accepted (its position and daily-volume limits are `RfqPreTradeRiskTest`'s: the same check on
+    other stores);
+  - a dealer over its position limit refused (3, the dealer's text), then another quote accepted;
+    under `WITHDRAW_QUOTE` the quote withdrawn;
+  - notional on a basis with a multiplier, passing below and refused above;
+  - a firm killed (firm level) and a firm suspended: each can't request (658=6), quote (297=5) or
+    accept (2);
+  - a dealer firm killed after quoting on two RFQs: an acceptance refused (0), its quotes on both
+    withdrawn (297=6);
+  - AUTO_BEST passing the best quote for the next; none passing, the RFQ ended.
 
 ## High Availability (Topology B/C)
 

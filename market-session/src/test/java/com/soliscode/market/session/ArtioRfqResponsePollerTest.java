@@ -138,6 +138,26 @@ class ArtioRfqResponsePollerTest {
     }
 
     @Test
+    void aRefusedAcceptance_getsTheOrdersCodeForARiskRefusal_andZeroOtherwise() {
+        ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(new QueueRfqEventReader(), new HashMap<>(),
+                new SessionRegistry());
+
+        // T-0308 (Feature 011 Rule RK): without a mapper, a limit 3, a kill switch or suspension 2.
+        assertThat(poller.ordRejReason("Position limit exceeded")).isEqualTo(3);
+        assertThat(poller.ordRejReason(com.soliscode.market.api.RfqRiskCheck.DEALER_LIMIT_TEXT)).isEqualTo(3);
+        assertThat(poller.ordRejReason("Kill switch active")).isEqualTo(2);
+        assertThat(poller.ordRejReason("Firm suspended")).isEqualTo(2);
+        assertThat(poller.ordRejReason(com.soliscode.market.api.RfqRiskCheck.DEALER_BLOCKED_TEXT)).isZero();
+        assertThat(poller.ordRejReason("Quote no longer active")).isZero();
+
+        // The venue's mapper decides, as for an order (ADR 021).
+        poller.setRejectCodeMapper(cause -> cause == com.soliscode.market.api.RejectCause.EXCEEDS_LIMIT ? 99 : 98);
+        assertThat(poller.ordRejReason("Daily volume limit exceeded")).isEqualTo(99);
+        assertThat(poller.ordRejReason("Kill switch active")).isEqualTo(98);
+        assertThat(poller.ordRejReason("Quote no longer active")).isZero();
+    }
+
+    @Test
     void aRequestersFill_reachesItsNewSession_foundByCompId() {
         QueueRfqEventReader queue = new QueueRfqEventReader();
         RfqIds ids = new RfqIds(4);

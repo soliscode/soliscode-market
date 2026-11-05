@@ -138,7 +138,7 @@ with a notice to everyone).
 date, T+N), drop copy (ExecutionReport and TradeCaptureReport), the market-data trade print and
 last price without revealing quotes (MD-1 to MD-3), the event feed, and the daily volume.
 
-**RQ-8. Risk for both sides.** At acceptance, the requester's and the dealer's limits are checked
+**RQ-8. Risk for both sides.** Built by T-0308 (Feature 011 Rule RK). At acceptance, the requester's and the dealer's limits are checked
 on the instrument's notional (price basis and multiplier, T-0289); the kill switch, suspension and
 the venue's limits apply to RFQ as to orders.
 
