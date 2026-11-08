@@ -31,6 +31,14 @@ public interface RfqCommandLog {
     /// @return the number, or 0 if the log is empty
     long lastSeqNo();
 
+    /// T-0309: the venue time of the last command logged, at start-up; the end time of a partial
+    /// best-execution record the start-up journals for an RFQ that a crash left without one.
+    ///
+    /// @return the time (epoch ms), or 0 if the log is empty or keeps nothing
+    default long lastTimestampMs() {
+        return 0L;
+    }
+
     /// T-0307 (ADR 049): reads the log from its start, in order, at start-up (the lone-leg repair),
     /// until the visitor returns `false`. A log that keeps nothing reads nothing.
     ///

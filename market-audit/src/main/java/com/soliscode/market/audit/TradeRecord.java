@@ -36,7 +36,7 @@ public record TradeRecord(
         long transactTimeMs,
         int tradeDate,
         int source,
-        long position) {
+        long position) implements AuditRecord {
 
     /// An order-book trade.
     public static final int ORDER_BOOK = 0;

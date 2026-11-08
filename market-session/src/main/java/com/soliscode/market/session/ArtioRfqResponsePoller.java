@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.locks.LockSupport;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.IntFunction;
 import java.util.function.LongConsumer;
@@ -24,6 +25,8 @@ import com.soliscode.market.api.Instrument;
 import com.soliscode.market.api.InstrumentService;
 import com.soliscode.market.api.PriceScale;
 import com.soliscode.market.api.RejectCause;
+import com.soliscode.market.api.RfqBestExecution;
+import com.soliscode.market.api.RfqBestExecutionView;
 import com.soliscode.market.api.RfqEvent;
 import com.soliscode.market.api.RfqEventReader;
 import com.soliscode.market.api.TradingDates;
@@ -113,6 +116,8 @@ public final class ArtioRfqResponsePoller implements Runnable {
 
     /// T-0307 (ADR 049): told of RFQ trades for the downstream consumers.
     private final List<RfqTradeListener> tradeListeners = new CopyOnWriteArrayList<>();
+    /// T-0309: audit's feed of best-execution records, where the RFQ journal is not durable.
+    private final List<Consumer<RfqBestExecution>> bestExecutionListeners = new CopyOnWriteArrayList<>();
     /// T-0307: a trade's first leg (the requester's), waiting for its second; the reported position
     /// stays before it meanwhile, so a restart between the two legs reads both again.
     private @Nullable RfqEvent firstLeg;
@@ -170,7 +175,8 @@ public final class ArtioRfqResponsePoller implements Runnable {
                         event.rfqId(), e);
             }
             if (type != RfqEvent.ENDED_RECORD && type != RfqEvent.WITHDRAWALS_DONE
-                    && type != RfqEvent.STATUS_REPORT && type != RfqEvent.EOD_CUT) {
+                    && type != RfqEvent.STATUS_REPORT && type != RfqEvent.EOD_CUT
+                    && type != RfqEvent.BEST_EXECUTION) {
                 Session session = sessionIdToFixSession.get(event.targetSessionId());
                 if (session == null || event.targetSessionId() == 0) {
                     session = offlineSessionOf(event);
@@ -218,6 +224,16 @@ public final class ArtioRfqResponsePoller implements Runnable {
                     waiting.tradeId(), waiting.rfqId());
             firstLeg = null;
         }
+        if (type == RfqEvent.BEST_EXECUTION) {
+            RfqBestExecutionView view = event.bestExecution();
+            if (view != null && !bestExecutionListeners.isEmpty()) {
+                RfqBestExecution record = RfqBestExecution.copyOf(view);
+                for (Consumer<RfqBestExecution> listener : bestExecutionListeners) {
+                    listener.accept(record);
+                }
+            }
+            return;
+        }
         if (type != RfqEvent.TRADE_EXECUTED && type != RfqEvent.EOD_CUT) {
             return;
         }
@@ -254,6 +270,15 @@ public final class ArtioRfqResponsePoller implements Runnable {
     /// @param listener the listener
     public void addTradeListener(final RfqTradeListener listener) {
         tradeListeners.add(listener);
+    }
+
+    /// T-0309 (RQ-9): adds a listener of best-execution records, before the poller starts: audit's feed
+    /// where the RFQ journal is not durable. A listener must not block (the poller is on the session
+    /// layer's path).
+    ///
+    /// @param listener the listener
+    public void addBestExecutionListener(final Consumer<RfqBestExecution> listener) {
+        bestExecutionListeners.add(listener);
     }
 
     /// T-0307: where an account's name (Account, 1, on an RFQ ExecutionReport) comes from.
@@ -512,8 +537,9 @@ public final class ArtioRfqResponsePoller implements Runnable {
 
     private void routeEvent(final RfqEvent event) {
         int targetId = event.targetSessionId();
-        if (event.eventType() == RfqEvent.ENDED_RECORD || event.eventType() == RfqEvent.EOD_CUT) {
-            return; // ADR 048, T-0307: the engine's own records, never sent
+        if (event.eventType() == RfqEvent.ENDED_RECORD || event.eventType() == RfqEvent.EOD_CUT
+                || event.eventType() == RfqEvent.BEST_EXECUTION) {
+            return; // ADR 048, T-0307, T-0309: the engine's own records, never sent
         }
         if (event.eventType() == RfqEvent.WITHDRAWALS_DONE) {
             // T-0303 (Feature 011 Rule DC-3): no message; the dealer may log on again.

@@ -1,5 +1,7 @@
 package com.soliscode.market.api;
 
+import org.jspecify.annotations.Nullable;
+
 /// An event from the RFQ engine to the session layer, which sends the FIX message it stands for to
 /// [#targetSessionId] (T-0302, api-contracts "RFQ over FIX 4.4", ADR 047).
 ///
@@ -48,6 +50,11 @@ public interface RfqEvent {
     /// journal, written for the end-of-day run's [RfqCommandType#EOD_CUT]. [#price] is the date as
     /// `yyyymmdd`. Settlement dates an RFQ trade by the first of these after it.
     int EOD_CUT = 14;
+
+    /// T-0309 (RQ-9): no FIX message, never sent: an RFQ's best-execution record, journaled once when the
+    /// RFQ ends ([#bestExecution]). [#rfqId], [#instrumentId] and [#transactTimeMs] (the end) are the
+    /// record's; the target and the participant id are 0, so that no poller routes it.
+    int BEST_EXECUTION = 15;
 
     /// Returns the event type: one of the constants of this interface.
     ///
@@ -178,5 +185,20 @@ public interface RfqEvent {
     /// @return the time, or 0
     default long transactTimeMs() {
         return 0L;
+    }
+
+    /// T-0309 (RQ-9): on [#BEST_EXECUTION], the record; `null` on any other event.
+    ///
+    /// @return the record, or `null`
+    default @Nullable RfqBestExecutionView bestExecution() {
+        return null;
+    }
+
+    /// T-0309: the schema version the journal entry was written under, as read back from a durable
+    /// journal; 0 for an event that was never encoded (the engine's own, Topology A's ring).
+    ///
+    /// @return the version, or 0
+    default int schemaVersion() {
+        return 0;
     }
 }

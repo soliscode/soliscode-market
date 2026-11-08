@@ -5,11 +5,13 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.IntPredicate;
+import java.util.function.IntUnaryOperator;
 
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -19,6 +21,8 @@ import com.soliscode.market.api.AnonymizationStrategy;
 import com.soliscode.market.api.PollIdle;
 import com.soliscode.market.api.QuoteSelectionStrategy;
 import com.soliscode.market.api.QuoteWindowStrategy;
+import com.soliscode.market.api.RfqBestExecution;
+import com.soliscode.market.api.RfqBestExecutionView;
 import com.soliscode.market.api.RfqCommand;
 import com.soliscode.market.api.RfqCommandLog;
 import com.soliscode.market.api.RfqEvent;
@@ -43,6 +47,9 @@ public class RfqEngine {
     static final String DEALER_DISCONNECTED = "Quote withdrawn: the dealer disconnected";
     /// ADR 048: the reason an RFQ open at a restart ended, in Text.
     static final String VENUE_RESTARTED = "Venue restarted";
+    /// T-0309: the journal schema version from which every RFQ's end is followed by its best-execution
+    /// record in the same command ([#recover]'s crash rule).
+    static final int BEST_EXECUTION_SCHEMA_VERSION = 11;
 
     private static final Logger log = LoggerFactory.getLogger(RfqEngine.class);
     private static final int DRAIN_LIMIT = 64;
@@ -61,19 +68,39 @@ public class RfqEngine {
                          long size, String text) { }
 
     /// ADR 048: an RFQ the journal shows open at a restart: its requester and the dealers it invited,
-    /// by participant id.
+    /// by participant id. T-0309: and its open time (`REQUEST_ACCEPTED`'s, 0 in an older entry) and,
+    /// from its invitations, the request's side, quantity and QuoteType, for its partial
+    /// best-execution record.
     private static final class OpenAtRestart {
         final long rfqId;
         final int instrumentId;
         final int requester;
+        final long openTimeMs;
         final List<Integer> dealers = new ArrayList<>();
+        int side;
+        long quantity;
+        int quoteType = 1;
 
-        OpenAtRestart(final long rfqIdArg, final int instrumentIdArg, final int requesterArg) {
+        OpenAtRestart(final long rfqIdArg, final int instrumentIdArg, final int requesterArg,
+                      final long openTimeMsArg) {
             this.rfqId = rfqIdArg;
             this.instrumentId = instrumentIdArg;
             this.requester = requesterArg;
+            this.openTimeMs = openTimeMsArg;
         }
     }
+
+    /// T-0309 (crash rule): an RFQ whose end the journal holds with no best-execution record after it.
+    ///
+    /// @param open the RFQ, as its acceptance and invitations gave it
+    /// @param outcome the outcome code
+    /// @param text the Text the requester was told
+    /// @param tradeId the trade's id, or 0
+    /// @param quoteId the quote traded, or 0
+    /// @param price the trade's price, or 0
+    /// @param quantity the trade's quantity, or 0
+    private record Unrecorded(OpenAtRestart open, int outcome, String text, long tradeId, long quoteId, long price,
+                              long quantity) { }
 
     private final RfqRegistry registry;
     /// T-0301: RFQs that ended during a dealer's "withdraw all", released after the scan.
@@ -147,6 +174,15 @@ public class RfqEngine {
     /// ADR 048: the RFQs the RFQ event journal shows open at start-up ([#recover]), ended by the
     /// restart command.
     private final Map<Long, OpenAtRestart> openAtRestart = new HashMap<>();
+    /// T-0309: the RFQs [#recover] found ended with no best-execution record after the end, in journal
+    /// order.
+    private final Map<Long, Unrecorded> unrecorded = new LinkedHashMap<>();
+    /// T-0309: a target's participant id, 0 when not known; one instance, so that mapping a record's
+    /// dealers allocates no lambda.
+    private final IntUnaryOperator participantOfTarget = this::participantOf;
+    /// T-0309: the quote-selection strategy's name and when this run started, in every record.
+    private String selectionStrategyName = "";
+    private long venueStartTimeMs;
     /// T-0363: the highest RFQ id opened, and how many of the latest RFQs the session layer remembers.
     private long latestRfqId;
     private long rememberedRfqs = Long.MAX_VALUE;
@@ -262,7 +298,10 @@ public class RfqEngine {
         eventPublisherArg.setAwayDealer(target -> trackDealerSessions && reportedDealers.contains(target)
                 && !onlineDealers.contains(target));
         // ADR 048: every event names its target's participant, so it reaches it after a restart.
-        eventPublisherArg.setParticipantOf(target -> participantByTarget.getOrDefault(target, 0));
+        eventPublisherArg.setParticipantOf(participantOfTarget);
+        // T-0309: until configureBestExecution says otherwise, the run started now.
+        this.venueStartTimeMs = clockArg.millis();
+        processorPoolArg.forEach(p -> p.identifyBestExecution(selectionStrategyName, venueStartTimeMs));
         // T-0304: an instrument that names no dealer list (DealerRouter.EVERY_DEALER) is quoted by
         // every dealer logged on; the processor is given them (onlineDealerIds) with the list.
         this.dealerRouter = dealerRouterArg;
@@ -322,10 +361,29 @@ public class RfqEngine {
         apply(command);
     }
 
+    /// ADR 048: a target's participant id, as its commands gave it; 0 when not known.
+    private int participantOf(final int target) {
+        return participantByTarget.getOrDefault(target, 0);
+    }
+
     /// ADR 048: stops the loop of [#run] after the command being applied, so that no command is half
     /// logged or half journaled.
     public void stop() {
         running = false;
+    }
+
+    /// T-0309 (RQ-9): the best-execution record's settings, before [#recover] and [#run]: every pooled
+    /// processor's log gets `maxQuotes` quote slots (`market.rfq.best-execution.max-quotes`), and each
+    /// record names the strategy and this run's start. Without this call: the larger of 64 and the
+    /// dealer capacity, no strategy name, and the engine's construction time.
+    ///
+    /// @param maxQuotes the quotes listed per RFQ, at least `market.rfq.max-dealers`
+    /// @param selectionStrategy the quote-selection strategy's name (`market.rfq.quote-selection.strategy`)
+    /// @param venueStartMs when this run of the RFQ engine started, epoch milliseconds
+    public void configureBestExecution(final int maxQuotes, final String selectionStrategy, final long venueStartMs) {
+        this.selectionStrategyName = selectionStrategy;
+        this.venueStartTimeMs = venueStartMs;
+        processorPool.forEach(p -> p.configureBestExecution(maxQuotes, selectionStrategy, venueStartMs));
     }
 
     /// ADR 048: sets the RFQ command log; the numbering continues from its last command.
@@ -348,9 +406,13 @@ public class RfqEngine {
     /// events), whom each invited, and what disconnects and restarts ended (T-0363), for as long as
     /// the venue remembers the RFQ.
     ///
+    /// T-0309 (crash rule): an RFQ whose end (`RFQ_ENDED` to its requester, or its first fill), written
+    /// under schema version 11 or later, has no `BEST_EXECUTION` after it gets a partial record,
+    /// journaled here before any command, after a lone leg's repair.
+    ///
     /// @param reader a reader from the journal's start
-    /// @return the position of the journal's last event; T-0307: where a lone leg was repaired, the
-    ///     position before the lone leg, so that a poller starting there reads both legs
+    /// @return the position of the journal's last event read; T-0307: where a lone leg was repaired,
+    ///     the position before the lone leg, so that a poller starting there reads both legs
     public long recover(final RfqEventReader reader) {
         RfqEvent event;
         // T-0307: the journal's last event, and whether it is a fill's first leg without its second.
@@ -373,16 +435,31 @@ public class RfqEngine {
             switch (event.eventType()) {
                 case RfqEvent.REQUEST_ACCEPTED -> {
                     latestRfqId = Math.max(latestRfqId, rfqId);
-                    openAtRestart.put(rfqId, new OpenAtRestart(rfqId, event.instrumentId(), event.participantId()));
+                    openAtRestart.put(rfqId, new OpenAtRestart(rfqId, event.instrumentId(), event.participantId(),
+                        event.transactTimeMs()));
                 }
                 case RfqEvent.REQUEST_REJECTED -> latestRfqId = Math.max(latestRfqId, rfqId);
                 case RfqEvent.INVITATION -> {
                     OpenAtRestart open = openAtRestart.get(rfqId);
-                    if (open != null && event.participantId() != 0) {
-                        open.dealers.add(event.participantId());
+                    if (open != null) {
+                        if (open.dealers.isEmpty()) {
+                            open.side = event.side();
+                            open.quantity = event.quantity();
+                            open.quoteType = event.quoteType();
+                        }
+                        if (event.participantId() != 0) {
+                            open.dealers.add(event.participantId());
+                        }
                     }
                 }
-                case RfqEvent.RFQ_ENDED, RfqEvent.TRADE_EXECUTED -> openAtRestart.remove(rfqId);
+                case RfqEvent.RFQ_ENDED, RfqEvent.TRADE_EXECUTED -> {
+                    // The RFQ's first end is its requester's: the requester is told before any dealer.
+                    OpenAtRestart open = openAtRestart.remove(rfqId);
+                    if (open != null && event.schemaVersion() >= BEST_EXECUTION_SCHEMA_VERSION) {
+                        unrecorded.put(rfqId, unrecordedOf(open, event));
+                    }
+                }
+                case RfqEvent.BEST_EXECUTION -> unrecorded.remove(rfqId);
                 case RfqEvent.ENDED_RECORD -> {
                     ArrayDeque<Ended> ended = endedOf(event.participantId());
                     if (ended != null) {
@@ -402,11 +479,68 @@ public class RfqEngine {
             log.info("RFQ restart: {} RFQ(s) were open", openAtRestart.size());
         }
         long tail = reader.position();
+        long start = tail;
         if (lone != null && lone.tradeId() != 0L && repairLoneLeg(lone)) {
             // A first poller start reads both legs, the lone one and its repair, together.
-            return beforeLone;
+            start = beforeLone;
         }
-        return tail;
+        journalUnrecorded();
+        return start;
+    }
+
+    /// T-0309: what an RFQ's end gives its partial record.
+    private static Unrecorded unrecordedOf(final OpenAtRestart open, final RfqEvent end) {
+        if (end.eventType() == RfqEvent.TRADE_EXECUTED) {
+            return new Unrecorded(open, RfqBestExecutionView.OUTCOME_TRADED, "", end.tradeId(), end.quoteId(),
+                end.price(), end.quantity());
+        }
+        int outcome = switch (end.status()) {
+            case RfqEventPublisher.QS_CANCELED_ALL -> RfqBestExecutionView.OUTCOME_CANCELLED;
+            case RfqEventPublisher.QS_REMOVED_FROM_MARKET -> VENUE_RESTARTED.equals(end.text())
+                ? RfqBestExecutionView.OUTCOME_VENUE_RESTARTED : RfqBestExecutionView.OUTCOME_ENDED_BY_VENUE;
+            default -> RfqBestExecutionView.OUTCOME_EXPIRED;
+        };
+        return new Unrecorded(open, outcome, end.text(), 0L, 0L, 0L, 0L);
+    }
+
+    /// T-0309 (crash rule): a partial record for each RFQ [#recover] found ended without one, ending at
+    /// the last logged command's time.
+    private void journalUnrecorded() {
+        if (unrecorded.isEmpty()) {
+            return;
+        }
+        long endMs = commandLog.lastTimestampMs();
+        for (Unrecorded u : unrecorded.values()) {
+            eventPublisher.publishBestExecution(partialRecord(u.open(), u.outcome(), u.text(), u.tradeId(),
+                u.quoteId(), u.price(), u.quantity(), endMs));
+        }
+        if (eventPublisher.publishing()) {
+            log.warn("RFQ restart: {} RFQ(s) ended without a best-execution record; partial records journaled",
+                unrecorded.size());
+        } else {
+            log.info("RFQ restart: {} RFQ(s) ended without a best-execution record; none journaled without the "
+                + "lease", unrecorded.size());
+        }
+        unrecorded.clear();
+    }
+
+    /// T-0309: a partial best-execution record (incomplete) of an RFQ the engine lost: what the journal
+    /// kept of its request and dealers, no quotes.
+    private RfqBestExecution partialRecord(final OpenAtRestart open, final int outcome, final String text,
+                                           final long tradeId, final long quoteId, final long price,
+                                           final long quantity, final long endMs) {
+        List<RfqBestExecution.Dealer> dealers = new ArrayList<>(open.dealers.size());
+        for (int dealer : open.dealers) {
+            dealers.add(new RfqBestExecution.Dealer(dealer, 0, false, false, 0L, null));
+        }
+        long open0 = open.openTimeMs;
+        return new RfqBestExecution(venueStartTimeMs, open.rfqId, open.instrumentId, open.side, open.quantity,
+            open.quoteType, open.requester, 0, 0,
+            executionMode == 1 ? RfqBestExecutionView.MODE_AUTO_BEST : RfqBestExecutionView.MODE_EXPLICIT,
+            sealedPresentation.test(open.instrumentId) ? RfqBestExecutionView.PRESENTATION_SEALED
+                : RfqBestExecutionView.PRESENTATION_LIVE,
+            selectionStrategyName, open0, 0L, endMs, open0 > 0L ? endMs - open0 : 0L, outcome, text, tradeId, quoteId,
+            price, quantity, 0L, 0L, dealers.size(), 0, 0, 0, 0, 0, true, null, null, null, dealers, List.of());
     }
 
     /// T-0307 (ADR 049): the journal ends with a trade's requester leg alone (the process stopped
@@ -474,6 +608,9 @@ public class RfqEngine {
                 remember(dealer, new Ended(open.rfqId, 0L, open.instrumentId, true, 0L, 0L, 0L, VENUE_RESTARTED));
                 eventPublisher.publishRestartEnded(dealer, open.rfqId, open.instrumentId, true, VENUE_RESTARTED);
             }
+            // T-0309 (decision 5): a partial record, until RQ-10 (#310) rebuilds open RFQs.
+            eventPublisher.publishBestExecution(partialRecord(open, RfqBestExecutionView.OUTCOME_VENUE_RESTARTED,
+                VENUE_RESTARTED, 0L, 0L, 0L, 0L, eventPublisher.commandTimeMs()));
         }
         openAtRestart.clear();
     }
@@ -898,8 +1035,13 @@ public class RfqEngine {
         this.allowDealerQuoteUpdate = allow;
     }
 
+    /// T-0309 (RQ-9): every RFQ that opened passes here when it ends; its best-execution record is
+    /// completed and journaled before the processor is reset. A refused request has none.
     private void releaseProcessor(final RfqProcessor processor) {
         long rfqId = processor.rfqId();
+        if (processor.finishBestExecution(quoteSelector, participantOfTarget, eventPublisher.commandTimeMs())) {
+            eventPublisher.publishBestExecution(processor.bestExecution());
+        }
         registry.remove(rfqId);
         anonymizationFilter.removeAll(processor.quoteCollector());
         selectionTimeoutMonitor.cancel(rfqId);

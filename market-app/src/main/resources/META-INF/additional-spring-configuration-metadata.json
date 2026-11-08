@@ -1272,6 +1272,17 @@
       "defaultValue": 65536
     },
     {
+      "name": "market.audit.best-execution-feed-capacity",
+      "type": "java.lang.Integer",
+      "description": "T-0309 (RQ-9): the RFQ best-execution records the RFQ response poller's feed to audit holds, where the RFQ journal is not durable (Topology A, and Topology C without persistence). A power of two of at least 256; a full feed drops and counts (the poller never waits).",
+      "defaultValue": 4096
+    },
+    {
+      "name": "market.rfq.best-execution.max-quotes",
+      "type": "java.lang.Integer",
+      "description": "T-0309 (Feature 011 Rule BX-4): the quotes an RFQ's best-execution record lists. Once full, a new quote takes the place of the oldest no longer standing (a standing quote is always listed) and the record counts those left out. Unset: the larger of 64 and market.rfq.max-dealers. Refused at start-up below market.rfq.max-dealers or above 1,024."
+    },
+    {
       "name": "market.drop-copy.trd-sub-type.order-book",
       "type": "java.lang.Integer",
       "description": "T-0307 (ADR 049): the TrdSubType (829) of an order-book trade's TradeCaptureReport, a venue-defined value; -1 leaves 829 off. Every report carries TrdType (828) 0.",

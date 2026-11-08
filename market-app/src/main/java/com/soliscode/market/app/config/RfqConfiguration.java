@@ -41,6 +41,7 @@ import com.soliscode.market.api.RfqWindowType;
 import com.soliscode.market.api.TradingState;
 import com.soliscode.market.api.Transport;
 import com.soliscode.market.api.VenueClock;
+import com.soliscode.market.app.RfqSettingsValidator;
 import com.soliscode.market.marketdata.MdEventPump;
 import com.soliscode.market.marketdata.RfqTradePrintChannel;
 import com.soliscode.market.refdata.InstrumentEffectiveConfigResolver;
@@ -445,6 +446,7 @@ public class RfqConfiguration {
     /// @param dealerPolicy T-0311: the firms behind the dealers, the relationships and the bounds
     /// @param riskCheck T-0308: both sides' risk, checked before each trade
     /// @param dealerLimitRefusal T-0308: `market.rfq.risk.dealer-limit-refusal`
+    /// @param bestExecutionMaxQuotes T-0309: `market.rfq.best-execution.max-quotes`, 0 when unset
     /// @return RFQ engine
     @Bean
     public RfqEngine rfqEngine(
@@ -469,7 +471,8 @@ public class RfqConfiguration {
             final @Value("${market.rfq.restart.open-rfqs:END}") String restartOpenRfqs,
             final RfqDealerPolicy dealerPolicy,
             final RfqPreTradeRisk riskCheck,
-            final @Value("${market.rfq.risk.dealer-limit-refusal:KEEP_QUOTE}") String dealerLimitRefusal) {
+            final @Value("${market.rfq.risk.dealer-limit-refusal:KEEP_QUOTE}") String dealerLimitRefusal,
+            final @Value("${market.rfq.best-execution.max-quotes:0}") int bestExecutionMaxQuotes) {
 
         int maxRfqs = rfq.maxConcurrentRfqs();
         // T-0304 (Feature 011 Rule NEG-0): a setting, off by default (was on whenever EXPLICIT).
@@ -541,6 +544,13 @@ public class RfqConfiguration {
                     : null;
             return (p != null ? p : venuePresentation) == QuotePresentation.SEALED;
         });
+        // T-0309 (RQ-9): each RFQ's best-execution record, its quotes listed up to the cap (start-up
+        // refuses a cap below max-dealers or above the record's, RfqSettingsValidator), naming the
+        // strategy and this run's start, before recovery journals any partial record.
+        String strategyName = rfq.quoteSelection() != null ? rfq.quoteSelection().strategy().name() : "BEST_PRICE";
+        engine.configureBestExecution(
+                RfqSettingsValidator.bestExecutionMaxQuotes(rfq.maxDealers(), bestExecutionMaxQuotes),
+                strategyName, venueClock.millis());
         // ADR 048: every command numbered and logged; with persistence, the last runs' journal read
         // back and, under END, each RFQ open at the restart ended, before the engine takes a command.
         engine.setCommandLog(rfqStores.commandLog());

@@ -24,11 +24,12 @@ class AuditFeedTest {
         feed.offerMatching(AuditFixtures.fill(0, 0L, 100L, 4, 1, 0L, 0L));
         feed.offerRfq(AuditFixtures.leg(77L, 3L, 5, 0, 2L, 20L));
 
-        List<TradeRecord> read = new ArrayList<>();
+        List<AuditRecord> read = new ArrayList<>();
         assertThat(feed.poll(read, 10)).isEqualTo(2);
 
-        assertThat(read).extracting(TradeRecord::mechanismName).containsExactly("ORDER_BOOK", "RFQ");
-        assertThat(read).extracting(TradeRecord::tradeId).containsExactly(55L, 77L);
+        assertThat(AuditFixtures.trades(read)).extracting(TradeRecord::mechanismName)
+                .containsExactly("ORDER_BOOK", "RFQ");
+        assertThat(AuditFixtures.trades(read)).extracting(TradeRecord::tradeId).containsExactly(55L, 77L);
         assertThat(read.get(1).source()).isEqualTo(TradeRecord.SOURCE_RFQ);
         assertThat(feed.poll(read, 10)).isZero();
     }
@@ -42,7 +43,7 @@ class AuditFeedTest {
 
         assertThat(feed.offerRfq(AuditFixtures.leg(9_999L, 1L, 0, 0, 1L, 1L))).isFalse();
         assertThat(feed.dropped()).isEqualTo(1L);
-        List<TradeRecord> read = new ArrayList<>();
+        List<AuditRecord> read = new ArrayList<>();
         feed.poll(read, 1);
         assertThat(feed.offerRfq(AuditFixtures.leg(10_000L, 1L, 0, 0, 1L, 1L))).isTrue();
     }
@@ -72,11 +73,11 @@ class AuditFeedTest {
         }
         start.countDown();
         Set<Long> seen = new HashSet<>();
-        List<TradeRecord> read = new ArrayList<>();
+        List<AuditRecord> read = new ArrayList<>();
         while (seen.size() < producers * each) {
             read.clear();
             feed.poll(read, 512);
-            read.forEach(r -> seen.add(r.tradeId()));
+            AuditFixtures.trades(read).forEach(r -> seen.add(r.tradeId()));
         }
         for (Thread t : threads) {
             t.join();

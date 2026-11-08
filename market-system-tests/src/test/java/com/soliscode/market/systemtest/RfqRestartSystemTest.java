@@ -5,6 +5,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
@@ -18,7 +19,11 @@ import org.springframework.boot.WebApplicationType;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.context.ConfigurableApplicationContext;
 
+import com.soliscode.market.api.RfqBestExecution;
+import com.soliscode.market.api.RfqBestExecutionRecords;
+import com.soliscode.market.api.RfqBestExecutionView;
 import com.soliscode.market.app.MarketApplication;
+import com.soliscode.market.audit.FileBestExecutionRecords;
 import com.soliscode.market.rfq.RfqEngine;
 import com.soliscode.market.session.MarketStateManager;
 import com.soliscode.market.test.SharedPortAllocator;
@@ -176,6 +181,16 @@ class RfqRestartSystemTest {
             assertThat(answer.view().getString(FixTags.QUOTE_REQ_ID)).isEqualTo(quoteReqId);
             assertThat(answer.view().getString(FixTags.TEXT)).isEqualTo("Venue restarted");
 
+            // T-0309 (Rule BX-7): its best-execution record is a partial one, from what the journal held.
+            RfqBestExecution partial = awaitRecord(new FileBestExecutionRecords(dir.resolve("eod").resolve("audit")),
+                    number(venueRfq));
+            assertThat(partial.outcome()).isEqualTo(RfqBestExecutionView.OUTCOME_VENUE_RESTARTED);
+            assertThat(partial.incomplete()).isTrue();
+            assertThat(partial.endText()).isEqualTo("Venue restarted");
+            assertThat(partial.dealersAsked()).isEqualTo(1);
+            assertThat(partial.openTimeMs()).as("the open time, from REQUEST_ACCEPTED").isPositive();
+            assertThat(partial.quotes()).isEmpty();
+
             String next = openAndQuote(requester, dealer, "QR-" + id(), "DQ-" + id());
             assertThat(number(next)).as("a new RFQ id").isGreaterThan(number(venueRfq));
             assertThat(requester.sequenceErrors()).isZero();
@@ -200,6 +215,17 @@ class RfqRestartSystemTest {
         return UUID.randomUUID().toString().substring(0, 8);
     }
 
+    private static RfqBestExecution awaitRecord(final RfqBestExecutionRecords records, final long rfqId) {
+        long deadline = System.nanoTime() + TIMEOUT.toNanos();
+        Optional<RfqBestExecution> found = records.find(rfqId);
+        while (found.isEmpty() && System.nanoTime() < deadline) {
+            LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(50));
+            found = records.find(rfqId);
+        }
+        assertThat(found).as("the record of R%s", rfqId).isPresent();
+        return found.orElseThrow();
+    }
+
     private static long number(final String venueRfq) {
         return Long.parseLong(venueRfq.substring(1));
     }
@@ -212,7 +238,8 @@ class RfqRestartSystemTest {
                 "--market.persistence.event-log-path=" + dir + "/events",
                 "--market.persistence.snapshot-path=" + dir + "/snapshots",
                 "--market.persistence.session-path=" + dir + "/sessions",
-                "--market.persistence.enabled=true"));
+                "--market.persistence.enabled=true",
+                "--market.eod.output-dir=" + dir + "/eod"));
         ConfigurableApplicationContext ctx = new SpringApplicationBuilder(MarketApplication.class)
                 .bannerMode(Banner.Mode.OFF)
                 .profiles("restart-test", "restart-test-rfq")

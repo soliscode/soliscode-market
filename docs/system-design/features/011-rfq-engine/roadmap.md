@@ -142,7 +142,7 @@ last price without revealing quotes (MD-1 to MD-3), the event feed, and the dail
 on the instrument's notional (price basis and multiplier, T-0289); the kill switch, suspension and
 the venue's limits apply to RFQ as to orders.
 
-**RQ-9. The best-execution record.** For each RFQ: every quote with its timestamps and rank, the
+**RQ-9. The best-execution record.** Built by T-0309 (Feature 011 Rule BX). For each RFQ: every quote with its timestamps and rank, the
 cover price (always captured, whether or not dealers are shown it), the number of dealers asked and
 answering, the time in competition. Kept in audit and exportable through the admin API.
 

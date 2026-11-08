@@ -2004,6 +2004,15 @@ Feature 011 design "Risk for both sides", Rule RK.
 - **Wiring.** `RfqConfiguration.rfqPreTradeRisk` (`market-app`): the requester's firm is the RFQ's own (`RfqCommand.firmId` at the request, kept by `RfqProcessor`), a dealer's from `RfqDealerPolicy.firmOf`, a dealer's session from the shared dealer-id map and `SessionRegistry.sessionIdForCompId` (concurrent since T-0308; a dealer id below `DealerListLoader.DEALER_ID_BASE` is a session id). `RfqProcessor.tradeSide()` passes the side the requester trades (a two-way request's 2 as a sell). `market.rfq.risk.dealer-limit-refusal` is read by `@Value` and parsed by `withdrawOnDealerLimit`.
 - **Thread safety.** Every `RfqRiskCheck` call is on the engine thread; `settled` on the RFQ response poller's. `RfqTradesInFlight` holds one lock; the stores and the kill switch are read safely from any thread. Allocation: per RFQ trade (the tally's record), and per sweep pass (a method reference), never per order.
 
+### 10.8 The Best-Execution Record (T-0309)
+
+Feature 011 design "The best-execution record", Rule BX.
+
+- **`BestExecutionLog`** (one per `RfqProcessor`, pre-allocated: `max-quotes` quote slots, `max-dealers` dealer slots, an arrival-order index) implements `RfqBestExecutionView` (`market-api`). `RfqProcessor`'s hooks fill it with the command's time (`RfqEventPublisher.commandTimeMs()`); every end the requester is told goes through `endRfq(state, quoteStatus, text, publisher)`. `finishBestExecution(selector, participantOf, endTimeMs)` ranks in place (an insertion sort over index arrays for the price ranks; the selector's order, standing quotes only, for the strategy rank), sets the cover and the counts, and returns `false` for a log never opened (a refused request).
+- **`RfqEngine.releaseProcessor`** finishes the log and calls `RfqEventPublisher.publishBestExecution(view)`: the lease checked, one reused event object appended straight to the journal (no participant stamping, no away-dealer filter). `configureBestExecution(maxQuotes, strategyName, venueStartMs)` sizes every pooled processor's log (`RfqProcessorPool.forEach`). `onVenueRestarted` and `recover`'s crash rule journal partial `RfqBestExecution` records (once per start).
+- **Strategies** (`BestPriceStrategy`, `BestPriceAndSizeStrategy`, `WeightedStrategy`) hold one mutable comparator each and sort with `QuoteSort`, a stable insertion sort over `get`/`set`: no allocation per call, for AUTO_BEST too; one instance per engine, consumer thread only.
+- **Allocation.** `BestExecutionAllocationTest` pins zero bytes for finishing, ranking and publishing a record. `participantByTarget` (a `HashMap<Integer, Integer>`) boxes ids above 127 on lookup, as every event's participant stamping already does (a known N-10 gap, as is the publisher's `new Event(...)` per event).
+
 ---
 
 ## Change Log

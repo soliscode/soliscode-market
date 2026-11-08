@@ -1,5 +1,7 @@
 package com.soliscode.market.audit;
 
+import java.util.List;
+
 import com.soliscode.market.api.EventType;
 import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.api.RfqEvent;
@@ -49,5 +51,10 @@ final class AuditFixtures {
             @Override public int accountId() { return account; }
             @Override public long transactTimeMs() { return T; }
         };
+    }
+
+    /// The trade records of a batch, in order (T-0309: a batch also holds best-execution records).
+    static List<TradeRecord> trades(final List<? extends AuditRecord> records) {
+        return records.stream().filter(TradeRecord.class::isInstance).map(TradeRecord.class::cast).toList();
     }
 }

@@ -167,7 +167,7 @@ public final class AuditTradeRecorder implements Runnable {
     /// One source and the batch read from it but not yet written.
     private static final class Reading {
         private final AuditSource source;
-        private final List<TradeRecord> pending = new ArrayList<>();
+        private final List<AuditRecord> pending = new ArrayList<>();
         /// A durable source's position read up to, not yet written (a batch of events none of which
         /// audit records still moves it).
         private boolean pendingPosition;

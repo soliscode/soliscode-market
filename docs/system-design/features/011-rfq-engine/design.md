@@ -1167,6 +1167,392 @@ No other setting: the limits are Feature 018's, the kill switch Feature 020's.
     withdrawn (297=6);
   - AUTO_BEST passing the best quote for the next; none passing, the RFQ ended.
 
+## The best-execution record (T-0309, RQ-9)
+
+For every RFQ the venue keeps, in audit, a record of its competition: every quote with its times
+and ranks, the cover price, the dealers asked and answering, and the time in competition. The admin
+API exports it for one RFQ or for a date. Decided with the user on 2026-11-08 (#309):
+
+1. **Two ranks.** Each quote standing when competition ends gets a *price rank* on each side it
+   quotes (best for the requester first, ties by arrival) and its *strategy rank* (the order the
+   venue's `market.rfq.quote-selection.strategy` puts it in, as AUTO_BEST would try it).
+2. **The cover is by price**: the best price, on the side the requester traded, of a standing quote
+   other than the one executed. It is captured whatever losing dealers are told
+   (`market.rfq.dealer-feedback`, RQ-14): the record is the venue's, not the dealers'.
+3. **The quote history is capped** (`market.rfq.best-execution.max-quotes`); once it is full, a new
+   quote takes the place of the oldest one no longer standing, so a quote that could trade or be the
+   cover is always listed, and the record says how many were left out.
+4. **Export as JSON**, a record or `{date, records}` (a page of them, see below).
+5. **An RFQ a restart ends** gets a partial record, marked incomplete, until RQ-10 (#310) rebuilds
+   open RFQs.
+
+*As built (T-0309).* Where the build settles what the design left open:
+
+- The executed quote is ranked like any standing quote (its end is `EXECUTED`); it is left out only
+  as the cover, so a record shows when the requester took, say, the second-best price.
+- A partial record knows only what the journal holds: requester firm and account 0, `firmsAsked` 0,
+  dealers by participant id with firm 0, the execution mode and presentation the engine has now; the
+  crash rule takes an RFQ's first end after its acceptance as the requester's (the requester is told
+  first), and its executed quote from the requester's leg.
+- Texts are written as ASCII (anything else as `?`), the strategy name capped at 64 bytes.
+- Chronicle allocates about 700 bytes when its queue maps a new chunk of file, whatever was appended;
+  not per record. Encoding a record allocates nothing (`RfqBestExecutionAllocationTest`).
+
+```mermaid
+flowchart LR
+    P[RFQ processor] -->|quotes, responses, end| L[best-ex log - per processor]
+    E[RFQ engine - release] -->|one BEST_EXECUTION entry| J[(rfq/events)]
+    J -->|durable - Topology B| A[audit recorder]
+    J --> RP[RFQ response poller]
+    RP -->|bounded feed - A and C| A
+    A -->|client ids from RfqIds| S[(best-execution file or table)]
+    S --> R[BestExecutionReader]
+    R --> AD[GET /admin/rfq/...]
+```
+
+### Terms
+
+- **Competition** runs from the request's acceptance (the QUOTE_REQUEST command's logged time) to
+  its **end**: the trade, for an RFQ that trades; otherwise the command that ends it (window or
+  selection timeout, the requester's pass, the venue's end, eager expiry, a restart).
+- **A quote** is each Quote the engine accepted: a revision is a quote of its own, which replaces the
+  dealer's previous one. Quotes the engine refused (QuoteStatus 5) are not listed: they never
+  competed. The dealer's acceptance ack (`QUOTE_STATUS` 0) is the quote's arrival.
+- **Standing** at the end: tradeable (firm) and live then, not withdrawn, expired, passed or
+  replaced. Quote expiries are timer commands and can still be queued when the RFQ ends, so a quote
+  whose ValidUntilTime is at or before the end's time is not standing, whatever the collector still
+  says: the record ends it `EXPIRED` at its ValidUntilTime, ranks it 0, and never takes it as the
+  cover (Rule Q-S-6; an acceptance of such a quote is already refused, `onHitLift`). The ranks are
+  numbered over standing quotes only: the price ranks filter such quotes out before sorting, and the
+  strategy rank counts only the standing entries of the selector's ranked list, so the best standing
+  quote is always rank 1. An `EXPIRED` quote's `endedTimeMs` is always its ValidUntilTime, however
+  its expiry was found (a timer, or the engine's own clock read in `onHitLift` or AUTO_BEST, which can
+  be later than the command's logged time). Only standing quotes are ranked; every other quote carries rank 0. An indicative quote
+  is never ranked: it cannot trade.
+- **Times** are the venue time of the command that caused them (`RfqEventPublisher.commandTimeMs()`,
+  the time the command log keeps), never a second clock read, so that a replay (#310) gives the same
+  record.
+
+### What the record holds
+
+`RfqBestExecution`, a record in `market-api` (immutable, built once when the RFQ ends):
+
+| Field | Meaning |
+|-------|---------|
+| `rfqId`, `instrumentId`, `side`, `quantity`, `quoteType` | the request: side 0 buy, 1 sell, 2 two-way; the quantity asked; 1 firm only, 0 indicative allowed |
+| `requesterParticipantId`, `requesterFirmId`, `requesterAccountId` | who asked (ADR 048 participant id; firm and account 0 when none) |
+| `executionMode`, `presentation`, `selectionStrategy` | `EXPLICIT` or `AUTO_BEST`; `SEALED` or `LIVE`; the strategy's name (`BEST_PRICE`, `BEST_PRICE_AND_SIZE`, `WEIGHTED`) |
+| `venueStartTimeMs` | when this run of the RFQ engine started: without persistence RFQ ids start again at 1 in each run, so (`venueStartTimeMs`, `rfqId`) names an RFQ in every topology |
+| `openTimeMs`, `quotingClosedTimeMs`, `endTimeMs`, `timeInCompetitionMs` | acceptance; when quoting closed (0 when it never did: an acceptance or end while open); the end; end − open, or 0 when the open time is not known (an incomplete record) |
+| `outcome`, `endText` | `TRADED`, `EXPIRED`, `CANCELLED` (the requester passed or cancelled), `ENDED_BY_VENUE` (disconnect, instrument closed), `VENUE_RESTARTED`; the Text the requester was told, empty for a trade |
+| `tradeId`, `executedQuoteId`, `tradePrice`, `tradeQuantity` | the trade, or 0 |
+| `coverPrice`, `coverQuoteId` | the cover (decision 2), or 0 when there is none (no trade, or no other standing quote on that side) |
+| `dealersAsked`, `firmsAsked` | the dealer sessions invited, and their distinct firms (a session with no firm counts as one) |
+| `dealersAnswering`, `dealersQuoting`, `dealersPassing` | invited dealers that quoted or passed; that quoted at least once; that passed (a dealer that quoted then passed counts in both) |
+| `quotesNotListed`, `incomplete` | quotes left out by the cap; whether the record lacks what the engine lost (decision 5) |
+| `dealers` | one per invited dealer, in invitation order: participant id, firm id, `quoted`, `passed`, `firstResponseTimeMs` (0 when none) |
+| `quotes` | one per listed quote, in arrival order (each slot carries its arrival number, by which the record sorts them, since a dropped quote's slot is reused): `quoteId`, the dealer's participant and firm ids, `quoteType`, `bidPrice`, `offerPrice`, `bidSize`, `offerSize`, `validUntilTimeMs`, `receivedTimeMs`, `endedTimeMs` (0 when standing), `end`, `bidRank`, `offerRank`, `strategyRank` |
+
+A quote's `end`: `STANDING`, `EXECUTED` (the quote traded), `REPLACED` (by the dealer's next),
+`WITHDRAWN_BY_DEALER` (QuoteCancel), `WITHDRAWN_BY_VENUE` (risk, T-0308), `DEALER_DISCONNECTED`,
+`EXPIRED` (its ValidUntilTime), `PASSED` (the dealer passed after quoting).
+
+**Client ids** are fields of the same record, null as the engine builds it and filled by audit (see
+"Kept in audit"): `venueRfqId` (`R<n>`), `requesterCompId`, `quoteReqId`; on each dealer `compId`;
+on each quote `venueQuoteId` (`Q<n>`), `dealerCompId`, `dealerQuoteId`. Audit stores the record with
+them, and the admin API returns that stored record, so one type, `RfqBestExecution`, carries the
+record from the engine to the export (`withClientIds(...)` returns the filled copy).
+
+**Ranks.** At the end, the standing quotes are ranked:
+
+- `offerRank`: by offer ascending, among those with an offer; `bidRank`: by bid descending, among
+  those with a bid. Ties by `receivedTimeMs`, then by arrival order. Both sides are ranked whatever
+  the request's side, so a two-way RFQ that does not trade has both.
+- `strategyRank`: the order `QuoteSelector.selectAndRank(collector, side, sizeCap)` gives (the size
+  cap as AUTO_BEST passes it under `MINIMUM`), the same call and order AUTO_BEST tries quotes in. It
+  ranks on the side the request trades: offers for a buy, bids for a sell or two-way (as built,
+  T-0308).
+- **Cover**: the requester bought → the best offer of a standing quote other than the executed one;
+  sold, or two-way (which trades at the bid) → the best bid. `coverQuoteId` names it. With no trade,
+  there is no cover (0); the ranks still show the best.
+
+For a traded RFQ the quotes standing are those live when the trade executed: execution changes no
+quote's state, and nothing runs between it and the record.
+
+### Where it is captured: the engine
+
+`BestExecutionLog`, in `market-rfq`, one per `RfqProcessor`, pre-allocated. Capturing, ranking and
+journaling a record allocate nothing on the RFQ consumer (constitution N-10; an allocation test pins
+it, below), but for one gap this task inherits: the engine maps each dealer's session id to its
+participant id through `participantByTarget`, a `HashMap<Integer, Integer>` whose lookup boxes ids
+above 127, as every event's participant stamping already does (a known N-10 gap, with the
+publisher's `new Event(...)` per event). The log is itself the record's
+view (`RfqBestExecutionView`, `market-api`: the summary's getters and indexed getters for dealers
+and quotes; the immutable `RfqBestExecution` implements it too, so the engine's object and a decoded
+or copied record share one type), handed to the journal, which encodes it at once (Chronicle); only
+a journal that keeps the object (Topology A's in-memory ring, where N-10's relaxation applies) copies
+the whole event, a new immutable event holding an `RfqBestExecution` copy, never the reused object. Audit builds its immutable record from the decoded entry, off the RFQ
+consumer.
+
+- Arrays of `max-quotes` quote slots (the fields above, primitives) and of `max-dealers` dealer
+  slots; the open, close and end times; outcome, text, trade.
+- **Hooks in `RfqProcessor`**, each with the command's time:
+  - `open` (accepted): the open time; each invited dealer and its firm (`DealerPolicy.firmOf`); the
+    firm count `invite` already returns; the requester's participant id from the QUOTE_REQUEST
+    command. The log is marked open only here: a refused request (REQUEST_REJECTED) is released too
+    (`refuse` sets CANCELLED), but its log was never opened, so it gets no record.
+  - `onQuote` accepted: a quote slot (`receivedTimeMs`); the dealer's previous quote, if any, ends
+    `REPLACED`; the dealer's `quoted` and `firstResponseTimeMs`.
+  - `onDealerCancel` → `WITHDRAWN_BY_DEALER`; `withdrawByVenue` → `WITHDRAWN_BY_VENUE`;
+    `onDealerDown` → `DEALER_DISCONNECTED`; `onQuoteExpired` → `EXPIRED`; `onDealerPass` → the
+    dealer's `passed` and first response, its live quote `PASSED`.
+  - `closeWindow` → `quotingClosedTimeMs`.
+  - `execute` → the trade, `EXECUTED` on its quote.
+  - Every place that tells the requester the RFQ ended (`publishRfqEnded`) goes through one private
+    `endRfq(state, quoteStatus, text, publisher)`, which also records the outcome and text. The
+    outcome comes from the end: `QS_EXPIRED` → `EXPIRED`, `QS_CANCELED_ALL` → `CANCELLED`,
+    `QS_REMOVED_FROM_MARKET` → `ENDED_BY_VENUE`.
+- **The cap.** When every slot is taken, a new quote takes the slot of the oldest quote no longer
+  standing, and `quotesNotListed` counts the one dropped. Standing quotes are never dropped, so the
+  executed quote, the cover and every ranked quote stay listed: at most `max-dealers` quotes stand at
+  once, so `max-quotes` is never below `market.rfq.max-dealers` (Settings).
+- **Memory.** Each pooled processor holds its log: about 100 bytes a quote slot, so the default pool
+  with 64 slots costs a few megabytes; 1,024 processors at the 1,024-slot maximum about 100 MB.
+- `RfqProcessor.finishBestExecution(selector, participantOf, timeMs)` completes the log in place:
+  ranks over the collector's live tradeable quotes (still intact: [RfqEngine#releaseProcessor] calls
+  it before `reset`; the price ranks by an insertion sort over pre-allocated index arrays, at most
+  1,024 entries; the strategy rank from `QuoteSelector.selectAndRank`. That call allocated: each
+  strategy sorted the collector's reused list with a comparator made per call (capturing the side,
+  the size cap, the weights' bounds), and `List.sort` takes TimSort's scratch array from 32 quotes.
+  Since the record ranks at the end of every RFQ, not only under AUTO_BEST, the strategies now hold
+  one comparator each, with the side, size cap and bounds in mutable fields set before the sort, and
+  each strategy's `rank` sorts the list itself with an insertion sort (`get`/`set` on the reused list,
+  at most 1,024 quotes; every pass over the list an indexed loop, never for-each): no allocation, for
+  AUTO_BEST too, and `QuoteSelectionStrategy`'s interface is unchanged. The order is the same, ties kept in list order as
+  the stable sort kept them), cover, counts, each dealer session id mapped to its participant id through the engine's
+  `participantByTarget` (0 when unknown, as without persistence before a dealer's first command;
+  dealers' entries outlive their RFQs, and the requester's id was taken at open).
+- `reset` clears the log.
+
+### Journaled once, when the RFQ is released
+
+- **`RfqEngine.releaseProcessor`** is the one place every RFQ that opened passes when it ends
+  (trade, timeout, pass, venue end, eager expiry, the risk sweep). Before `reset` it publishes the
+  record: `RfqEventPublisher.publishBestExecution(view)`, a new journal-only event
+  `RfqEvent.BEST_EXECUTION = 15` (like `ENDED_RECORD` and `EOD_CUT`: no FIX message, never sent),
+  through one event object the publisher keeps for it (reused, so nothing is allocated). It does not
+  go through `publish`: that stamps a participant id on an event that has none by copying it into a
+  plain `Event`, which would allocate and lose the record. `publishBestExecution` checks the lease
+  and calls `journal.append` itself, with no participant stamping and no away-dealer test. Its `rfqId`,
+  `instrumentId` and `transactTimeMs` (the end) are the record's; its target and participant id are
+  0, so that no poller, of this release or the last, routes it anywhere. The record is
+  `RfqEvent.bestExecution()`, typed `RfqBestExecutionView` (a new default method, `null` for every
+  other event). As every event, it is not journaled without the lease (a
+  standby). In Topology A an RFQ still open when the process stops gets no record: nothing of it is
+  kept.
+- **`REQUEST_ACCEPTED` carries the open time** from this release (`transactTimeMs`, the command's
+  time; 0 in an older entry), so that a partial record has it.
+- **The RFQs a restart ends** (`onVenueRestarted`): one partial record each, from what `recover`
+  found (`OpenAtRestart`, which now also keeps the open time from `REQUEST_ACCEPTED`: the requester's
+  participant id, the instrument, the dealers invited by participant id): `dealersAsked` that count,
+  no quotes, `outcome` `VENUE_RESTARTED`, the open time (0 for an RFQ opened before this release,
+  and then `timeInCompetitionMs` 0), end the restart command's time, `incomplete` true.
+- **A crash between an RFQ's end and its record.** All of a command's events, the record included,
+  are journaled before the next command's. `recover` keeps the RFQs whose end (`RFQ_ENDED` to the
+  requester, or `TRADE_EXECUTED`) it read with no `BEST_EXECUTION` after it, counting only an end
+  whose entry was written under schema version 11 or later (a new default `RfqEvent.schemaVersion()`,
+  0 unless set: the codec's `Journaled` sets the entry's version, the in-memory journal leaves 0):
+  every RFQ that ended under this release has its record in the same command, so what is left at the
+  tail can only be the last command's RFQs, and none from before the upgrade is counted. For each,
+  the engine journals a partial record before it takes any command, as it repairs a lone leg:
+  `incomplete`; the instrument, requester and open time from its `REQUEST_ACCEPTED` (which `recover`
+  already reads); outcome `TRADED` with the trade id, price and quantity from the leg, else from the
+  `RFQ_ENDED`'s status and text; the end the last logged command's time (`RfqCommandLog` gains
+  `lastTimestampMs()`, read from its tail with `lastSeqNo()`).
+- **SBE, and readers a release behind.** A new message `RfqBestExecution` (template 11, schema
+  version 11): the summary block, then two groups, `dealers` and `quotes`, then `endText` and
+  `selectionStrategy` as var-data, both written from bytes, never through SBE's `String` setters
+  (which call `getBytes`): the strategy's name encoded once at start-up, `endText` encoded into a
+  reused scratch buffer and put with the `put…(DirectBuffer, …)` setter. It travels *after* an ordinary `RfqEvent` entry: `0xFF`, the
+  schema version, the `RfqEvent` block (unchanged in version 11) with event type 15, an empty text,
+  then the `RfqBestExecution` body. A reader of release 0.1.29 (version 10) decodes the `RfqEvent`
+  part as it does any entry (its block length is the same), finds type 15, which none of its readers
+  acts on (target 0, no trade, not an EOD cut), and never reads the bytes after the text; so in a
+  rolling upgrade (Topology B/C: the event feed and a standby may run the older release for a while)
+  an old reader skips the record without misreading it, and its position moves past it as past any
+  event it ignores. A 0.1.29 poller's start-up catch-up does log one WARN a record ("not sent at
+  start-up: no session for participant 0"): noise during the upgrade only.
+- **Readers that keep a position on the RFQ journal are upgraded with the engine.** An old reader
+  that saved its position past a record would lose it for good. Today every such reader runs in the
+  engine's process: the response poller, and the audit recorder of Topology B (the process with the
+  `audit` profile, which runs RFQ); the event feed keeps a position but records no best execution.
+  So nothing writes a record that an old position owner reads. When RQ-10 (#310) adds an RFQ standby
+  and its rolling handoff, the rule it must keep: a process that keeps a position on the RFQ journal
+  is upgraded before, or with, the engine that writes it. This release's `RfqEventCodec.decode` reads the trailing body when the type is
+  15. Every older entry reads as before. The groups have fixed caps, 1,024 quotes and 1,024
+  dealers (`RfqBestExecutionCodec.MAX_QUOTES`, `MAX_DEALERS`), so `MAX_LENGTH` is a constant every
+  process (the event feed's reader too) sizes its buffer from, not a setting; start-up refuses a
+  `max-quotes` or `market.rfq.max-dealers` above them (Settings).
+- **Readers of the journal that must skip it:** the RFQ response poller (with `ENDED_RECORD` and
+  `EOD_CUT`), `recover` (beyond the crash rule above), settlement (`RfqSettlementJournal`,
+  `InProcessSettlementCapture`), the event feed's projections (they ignore unknown types; a test
+  pins it). The poller's catch-up and routing lists of journal-only types gain it.
+
+### Kept in audit
+
+As T-0307's trade records, with the same sources, positions and failure handling:
+
+- **Not in `ROLE_DRIVEN` deployments yet.** RFQ is not supported in an orchestrated deployment
+  (T-0307's table above): the `RFQ_ACTIVE` and `RFQ_STANDBY` roles exist and nothing refuses a
+  manifest that places them, but no configured deployment does, by convention rather than by a check
+  (#310 may add one until this is built). When
+  it does (#283, #310), the `audit` role must open the RFQ journal itself, as it opens matching's
+  transport queue.
+- **A durable RFQ journal** (Topology B, and C with persistence): `RfqJournalSource` turns a `BEST_EXECUTION` event into a
+  `BestExecutionRecord` beside the trade records of the same batch; the position covers both.
+- **Where the RFQ journal is not durable** (Topology A, and C without persistence: the pollers'
+  feed): the RFQ response poller hands each `BEST_EXECUTION` event to its new best-execution
+  listeners; audit's `BestExecutionFeed` takes it, a bounded queue of references
+  (`market.audit.best-execution-feed-capacity`, default 4,096; the event is the in-memory journal's
+  immutable copy). Where it is durable (B, and C with persistence), audit reads the journal itself,
+  as the row above. Full: dropped, counted, ERROR at
+  most once a second, as `AuditFeed`. The poller never waits.
+- **Client ids.** The recorder adds what a client knows each RFQ and quote by, through a new port
+  `RfqClientIds` (`market-api`) that `market-app` implements over the session layer's `RfqIds`
+  (concurrent maps: `rfq(rfqId)`, `quote(quoteId)`, the participant's CompID): the requester's
+  CompID and QuoteReqID, the venue's RFQ id (`R<n>`), each quote's venue QuoteID (`Q<n>`), dealer
+  CompID and the dealer's own QuoteID, each dealer's CompID. The record is written within seconds of
+  its RFQ's end, well inside the `REMEMBERED_RFQS` the session layer keeps; one it no longer knows
+  (or a process without the session layer) gets null, and the export says so. The stored record is
+  that filled copy, which the reader returns.
+- **The trade date** is the end's (`TradingDates`, as trade records).
+- **Files** (`FileAuditStore`): `{output-dir}/audit/best-execution-<yyyy-mm-dd>.log`, one JSON object
+  per line (Jackson, now a dependency of `market-audit`; no Spring), written and flushed with the
+  batch's trade lines before the position. Each line names its source and position. A durable
+  source's position is its journal index. A feed record's is 0: audit takes the pollers' feed only
+  where the RFQ journal is not durable (`AuditConfiguration`: the journal source when
+  `RfqStores.isDurable()`, else the feed), so its positions are in memory, start again in each run
+  and name nothing; and the poller's start-up catch-up, which runs only on a durable journal, never
+  feeds audit. Only lines with a position other than 0 are ever dropped as repeats, by the reader and
+  by the JDBC check; RFQ ids are not used to drop lines: without
+  persistence they start again in each run.
+- **JDBC** (`JdbcAuditStore`, migration V16): table `market_rfq_best_execution`, one row per record,
+  keyed by `shard_id`/`seq_no` (source and position), unique where the position is not 0, null
+  where it is (a Topology A feed record); before each insert the store checks that the key is not there yet (as
+  `EXISTS_SQL` does for trade records), so a replay writes nothing twice and no duplicate ever rolls
+  back a batch. Columns: `venue_start_ms`, `rfq_id` (indexed, not unique), `trade_date` (indexed),
+  `instrument_id`, `outcome`, `open_time_ms`, `end_time_ms`, `trade_id`, `cover_price`,
+  `dealers_asked`, `dealers_answering`, `incomplete`, and `record_json` (the whole record). Written
+  in the batch's transaction. *As built:* a record whose JSON is longer than `record_json`'s
+  1,000,000 characters (reachable only with both caps near 1,024 and very long dealer QuoteIDs) is
+  kept without its quotes, added to `quotesNotListed`, with an ERROR logged (`JdbcAuditStore.fitted`),
+  rather than failing its batch for ever; the file store keeps it whole.
+- **A record and a partial one for the same RFQ.** The crash rule writes a partial record only where
+  none was journaled, but a machine crash can lose the record's journal entry after audit had it: the
+  restart then journals a partial record (crash rule or `VENUE_RESTARTED`) at another position.
+  Partial records exist only with persistence, where RFQ ids are unique across runs, so an
+  incomplete record and a complete one with the same `rfqId` are the same RFQ (an assumption that
+  fails only if a venue switches from no persistence to persistence keeping the same audit directory
+  or database: an old run's R<n> could then hide a new partial record; such a switch should start a
+  new audit store), and every export path
+  shows only the complete one:
+  - JDBC: an incomplete record whose `rfq_id` already has a complete row is not written (checked
+    with the key); a complete one arriving after an incomplete one replaces it in the same
+    transaction.
+  - Files: the reader of a day first collects the ids of the day's complete records (a set of
+    longs), then drops each incomplete line with one of them; `find` takes a complete record over an
+    incomplete one wherever it finds both. A partial record dated on a later day than its complete one
+    (an RFQ open over midnight when the machine crashed) stays in that day's export, marked
+    incomplete; `find` still returns the complete one, since it reads back across days to the first
+    complete match before settling for an incomplete one.
+
+### Exported through the admin API
+
+A new port `RfqBestExecutionRecords` (`market-api`), returning the stored records (client ids
+filled): `Optional<RfqBestExecution> find(long rfqId)` (the latest complete record with that id, else
+the latest incomplete one) and `List<RfqBestExecution> forDate(LocalDate date, int offset, int limit)`;
+implemented in `market-audit` over each store (file: read `best-execution-<date>.log`; by id, the
+files from the newest back, stopping at the first file with a complete match and taking its last;
+JDBC: by
+`rfq_id` ordered by `incomplete` ascending (complete rows first), then `venue_start_ms` and
+`end_time_ms` descending; by `trade_date`
+ordered by `end_time_ms` and the row's own id, a total order, so pages neither repeat nor skip). An id
+never recorded reads every day's file back to the oldest kept: the cost of a 404, bounded by the audit
+files' retention. `market-app` wires it where audit records
+(`AuditConfiguration`), and `AdminConfiguration` hands it to a new
+`AdminRfqRestController` (`market-admin`). The reader is wired with the admin API, not with the
+recorder (`AdminConfiguration`), choosing its store under exactly the recorder's condition through
+one factory both use (`AuditStores` in `market-app`: JDBC when persistence is on and a `DataSource`
+exists, else `{market.eod.output-dir}/audit`), so the admin process
+reads the store whichever process writes it. It only reads; on a host other than the recorder's, only
+the JDBC store is shared, as for any file the venue writes.
+
+- `GET /admin/rfq/{rfqId}/best-execution`: `200` the latest record with that id; `404 NOT_FOUND` when
+  none is kept; `400 INVALID` for an id that is not a number. `rfqId` is the venue's id, with or
+  without its `R`. Without persistence an id is reused after a restart: the record's
+  `venueStartTimeMs` says which run it is from, and the date export lists every run's.
+- `GET /admin/rfq/best-execution?date=YYYY-MM-DD[&offset=n][&limit=m]`: `200 {"date", "offset",
+  "records": [...], "next"}` in end order, at most `limit` records (default 500, at most 5,000);
+  `next` is the offset of the next page, or null after the last; empty when none; `400 INVALID` for
+  a missing or malformed date, or an offset or limit out of range. A page is read from the file or
+  the table, not the whole day held in memory: the file reader streams the day's lines, skipping
+  a line whose (source, position) it has seen (a set of two longs a line, kept while it reads) and
+  an incomplete line its first pass found complete, and counts the offset over the lines it keeps.
+- `500 READ_FAILED` when the store cannot be read (an I/O or SQL error), with the reason logged;
+  a venue that records nothing simply has none: `404`, or an empty page.
+- Prices in the JSON are decimals (`PriceScale`), times ISO-8601 UTC with the epoch ms beside them,
+  ids as above. Sits behind `AdminApiKeyFilter` like every `/admin` path.
+
+### Settings
+
+| Key | Default | Meaning |
+|-----|---------|---------|
+| `market.rfq.best-execution.max-quotes` | the larger of 64 and `market.rfq.max-dealers` | quotes listed per RFQ (decision 3); refused at start-up when set below `market.rfq.max-dealers` or above 1,024 |
+| `market.rfq.max-dealers` (existing) | 64 | now refused at start-up above 1,024, the record's cap on dealers (no deployment is known to set more) |
+| `market.audit.best-execution-feed-capacity` | 4096 | the records the pollers' feed holds (A and C); a power of two, 256 or more |
+
+### What else changes
+
+- `market-api`: `RfqBestExecution` (with `Dealer`, `Quote`, the enums), `RfqEvent.BEST_EXECUTION`,
+  `bestExecution()` and `schemaVersion()`, `RfqCommandLog.lastTimestampMs()`, `RfqClientIds`,
+  `RfqBestExecutionRecords`.
+- `market-transport`: the schema (v11), `RfqBestExecutionCodec`, `RfqEventCodec` dispatching on the
+  first byte, `ChronicleRfqEventJournal`'s buffer.
+- `market-session`: the poller skips the event and calls its best-execution listeners.
+- `market-audit`: `BestExecutionRecord`, the stores, `BestExecutionFeed`, the reader, and Jackson
+  (`jackson-databind`) as a new compile dependency, noted in `build-and-test.md` §2 and the tech
+  design.
+- Docs: Feature 011 requirements (Rule BX, the ACs, the settings), api-contracts (the admin
+  endpoints and the record), tech design, the settings catalog, RELEASES "Unreleased".
+
+### Tests
+
+- Unit (`market-rfq`): `QuoteSelectorTest` (each strategy's order unchanged, ties in list order) and
+  an allocation test (`ThreadMXBean` allocated bytes, after warm-up: zero for `finishBestExecution`,
+  the ranking and `publishBestExecution` to a journal that only counts); in `market-transport`, the
+  same for `RfqEventCodec` encoding a record and the Chronicle journal appending it; `BestExecutionLogTest` (every hook, the cap keeping standing quotes,
+  revisions); `RfqProcessorBestExecutionTest` (ranks both sides with ties, the strategy rank under
+  each strategy, cover for a buy, a sell and a two-way, no cover without a trade, counts, each
+  outcome, LIVE acceptance while open, AUTO_BEST); `RfqEngineBestExecutionTest` (one record per
+  released RFQ, none for a refused request, none without the lease, restart partial records, the
+  crash rule).
+- Unit (`market-transport`): the codec round trip at the longest, the two markers, a version-10
+  entry still read.
+- Unit (`market-audit`): the record from the journal source and the feed, file and JDBC stores
+  (replay writes once), the reader (by id across dates, by date, the repeated line).
+- Unit (`market-admin`): the controller's 200, 404, 400, 500.
+- Unit (`market-session`): `ArtioRfqResponsePollerTest` (a record is never sent, live or at start-up,
+  and reaches the best-execution listeners).
+- System (as built): `RfqBestExecutionSystemTest` (ForkGroup3): four dealer sessions of three firms
+  asked, one revises, one passes, one says nothing, the requester takes the second best; the export
+  for the RFQ and the date holds every quote with its times and ranks, the cover, the counts and the
+  client ids; an RFQ that expires; 404 and 400. `RfqAutoBestSystemTest`: the AUTO_BEST RFQ's record
+  (the best executed, the other the cover, though the requester was shown neither).
+  `TopologyBRfqDownstreamSystemTest`: the record from the durable journal, kept once across a
+  restart. `RfqRestartSystemTest`: the partial record of an RFQ the restart ends. The admin API is
+  called as its controller (these venues run without a web server); the Topology B ones read through
+  `FileBestExecutionRecords`, as the admin API does (their profile turns the admin API off).
+
 ## High Availability (Topology B/C)
 
 The RFQ engine uses the same warm-standby pattern as the matching layer to achieve zero-downtime redeployment.

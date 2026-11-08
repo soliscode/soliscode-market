@@ -13,8 +13,12 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import com.soliscode.market.api.RfqBestExecution;
+import com.soliscode.market.api.RfqBestExecutionEvent;
 import com.soliscode.market.api.RfqEvent;
 import com.soliscode.market.api.RfqEventReader;
+import com.soliscode.market.transport.codec.sbe.BestExecutionFixtures;
+import com.soliscode.market.transport.codec.sbe.RfqBestExecutionCodec;
 import com.soliscode.market.transport.codec.sbe.RfqCommandCodec;
 import com.soliscode.market.transport.codec.sbe.RfqEventCodec;
 
@@ -133,13 +137,63 @@ class ChronicleRfqStoresTest {
         try (ChronicleRfqEventJournal journal = new ChronicleRfqEventJournal(events)) {
             journal.append(event(2));
             try (RfqEventReader reader = journal.readerAfter(0L)) {
-                assertThat(reader.poll()).isEqualTo(old);
+                RfqEvent then = reader.poll();
+                assertThat(then).usingRecursiveComparison().ignoringFields("schemaVersion").isEqualTo(old);
+                assertThat(then).extracting(RfqEvent::schemaVersion).isEqualTo(9);
                 RfqEvent now = reader.poll();
                 assertThat(now).isNotNull();
                 assertThat(now.accountId()).isEqualTo(5);
                 assertThat(now.transactTimeMs()).isEqualTo(1_700_000_000_000L);
                 assertThat(now.rfqId()).isEqualTo(2L);
             }
+        }
+    }
+
+    /// T-0309: a best-execution entry at its caps, between ordinary ones, reads back whole and in
+    /// order, across a reopen; the reused view's later contents are not what was journaled.
+    @Test
+    void aBestExecutionEntry_betweenOrdinaryOnes_readsBackWholeAndInOrder() {
+        RfqBestExecution longest = BestExecutionFixtures.record(2L, RfqBestExecutionCodec.MAX_DEALERS,
+                RfqBestExecutionCodec.MAX_QUOTES, "e".repeat(RfqBestExecutionCodec.MAX_TEXT_BYTES));
+        BestExecutionFixtures.MutableView view = new BestExecutionFixtures.MutableView(longest);
+        List<Long> positions = new ArrayList<>();
+        try (ChronicleRfqEventJournal journal = new ChronicleRfqEventJournal(dir.resolve("events"))) {
+            positions.add(journal.append(event(1)));
+            positions.add(journal.append(new BestExecutionFixtures.ReusedEvent(view)));
+            view.change(99L, "changed", 1L);
+            positions.add(journal.append(event(3)));
+        }
+        try (ChronicleRfqEventJournal journal = new ChronicleRfqEventJournal(dir.resolve("events"));
+             RfqEventReader reader = journal.readerAfter(0L)) {
+            RfqEvent first = reader.poll();
+            assertThat(first).extracting(RfqEvent::rfqId).isEqualTo(1L);
+            RfqEvent second = reader.poll();
+            assertThat(reader.position()).isEqualTo(positions.get(1));
+            assertThat(second).isInstanceOf(RfqBestExecutionEvent.class);
+            assertThat(second.schemaVersion()).isEqualTo(11);
+            assertThat(((RfqBestExecutionEvent) second).record()).isEqualTo(longest);
+            RfqEvent third = reader.poll();
+            assertThat(third).extracting(RfqEvent::rfqId).isEqualTo(3L);
+            assertThat(third.participantId()).isEqualTo(11);
+            assertThat(reader.poll()).isNull();
+            assertThat(journal.lastPosition()).isEqualTo(positions.get(2));
+        }
+    }
+
+    /// T-0309: the venue time of the last command logged, 0 for an empty log.
+    @Test
+    void theCommandLog_givesTheTimeOfItsLastCommand() {
+        RfqCommandCodec.Logged command = new RfqCommandCodec.Logged(1, 3, 0, 0, 0xFF, 1L, 0L, 1, 0L, 0L, 0L, 0L,
+                10L, 0L, 0, 0L, 11, 0L, 0L, 0, List.of(), 0);
+        try (ChronicleRfqCommandLog log = new ChronicleRfqCommandLog(dir.resolve("commands"))) {
+            assertThat(log.lastTimestampMs()).isZero();
+            log.append(1L, 1_000L, command);
+            log.append(2L, 1_700_000_000_042L, command);
+            assertThat(log.lastTimestampMs()).isEqualTo(1_700_000_000_042L);
+        }
+        try (ChronicleRfqCommandLog log = new ChronicleRfqCommandLog(dir.resolve("commands"))) {
+            assertThat(log.lastTimestampMs()).isEqualTo(1_700_000_000_042L);
+            assertThat(log.lastSeqNo()).isEqualTo(2L);
         }
     }
 }

@@ -3,6 +3,8 @@ package com.soliscode.market.transport.codec.sbe;
 import org.agrona.DirectBuffer;
 import org.agrona.MutableDirectBuffer;
 
+import com.soliscode.market.api.RfqBestExecutionEvent;
+import com.soliscode.market.api.RfqBestExecutionView;
 import com.soliscode.market.api.RfqEvent;
 import com.soliscode.market.transport.codec.sbe.generated.RfqEventDecoder;
 import com.soliscode.market.transport.codec.sbe.generated.RfqEventEncoder;
@@ -16,6 +18,11 @@ import com.soliscode.market.transport.codec.sbe.generated.RfqEventEncoder;
 /// that does not start with the marker was written under version 9 (release 0.1.28 and before): a
 /// 96-byte block read at version 9, its account and time 0.
 ///
+/// T-0309 (RQ-9): a `BEST_EXECUTION` entry (schema version 11) is an ordinary entry, type 15 with an
+/// empty text and target and participant 0, followed by the record's body ([RfqBestExecutionCodec]).
+/// A reader of version 10 decodes the ordinary part, which it does not act on, and never reads the
+/// body; this one decodes it as an [RfqBestExecutionEvent]. Encoding such an entry allocates nothing.
+///
 /// Thread safety: not thread-safe; one instance per thread.
 public final class RfqEventCodec {
 
@@ -27,12 +34,20 @@ public final class RfqEventCodec {
     public static final int PREFIX_LENGTH = 2;
     /// The block length of an entry written under schema version 9.
     public static final int VERSION_9_BLOCK_LENGTH = 96;
-    /// The longest encoding.
-    public static final int MAX_LENGTH = PREFIX_LENGTH + RfqEventEncoder.BLOCK_LENGTH
+    /// The schema version of the first entries that can carry a best-execution body (T-0309).
+    public static final int BEST_EXECUTION_VERSION = 11;
+    /// The longest encoding of an entry without a best-execution body (T-0309: the longest of
+    /// release 0.1.29 and before, which its readers sized their buffers to).
+    public static final int MAX_EVENT_LENGTH = PREFIX_LENGTH + RfqEventEncoder.BLOCK_LENGTH
             + RfqEventEncoder.textHeaderLength() + MAX_TEXT_BYTES;
+    /// The longest encoding: a best-execution entry at its caps (T-0309). Every reader of the journal
+    /// sizes its buffer from it, so that it reads whole entries.
+    public static final int MAX_LENGTH = Math.max(MAX_EVENT_LENGTH, PREFIX_LENGTH + RfqEventEncoder.BLOCK_LENGTH
+            + RfqEventEncoder.textHeaderLength() + RfqBestExecutionCodec.MAX_LENGTH);
 
     private final RfqEventEncoder encoder = new RfqEventEncoder();
     private final RfqEventDecoder decoder = new RfqEventDecoder();
+    private final RfqBestExecutionCodec bestExecution = new RfqBestExecutionCodec();
 
     /// Creates a codec.
     public RfqEventCodec() {
@@ -44,7 +59,16 @@ public final class RfqEventCodec {
     /// @param buffer where to write, with room for [#MAX_LENGTH]
     /// @param offset the offset to write at
     /// @return the encoded length
+    /// @throws IllegalArgumentException for a `BEST_EXECUTION` event without its record, or a record
+    ///     over [RfqBestExecutionCodec]'s caps
     public int encode(final RfqEvent event, final MutableDirectBuffer buffer, final int offset) {
+        if (event.eventType() == RfqEvent.BEST_EXECUTION) {
+            RfqBestExecutionView record = event.bestExecution();
+            if (record == null) {
+                throw new IllegalArgumentException("a best-execution event without its record: RFQ " + event.rfqId());
+            }
+            return encodeBestExecution(record, buffer, offset);
+        }
         buffer.putByte(offset, (byte) MARKER);
         buffer.putByte(offset + 1, (byte) RfqEventEncoder.SCHEMA_VERSION);
         encoder.wrap(buffer, offset + PREFIX_LENGTH)
@@ -75,18 +99,55 @@ public final class RfqEventCodec {
         return PREFIX_LENGTH + encoder.encodedLength();
     }
 
+    /// T-0309: the ordinary part (type 15, the record's RFQ, instrument and end time, everything else
+    /// 0, an empty text), then the record's body. Allocates nothing.
+    private int encodeBestExecution(final RfqBestExecutionView record, final MutableDirectBuffer buffer,
+            final int offset) {
+        buffer.putByte(offset, (byte) MARKER);
+        buffer.putByte(offset + 1, (byte) RfqEventEncoder.SCHEMA_VERSION);
+        encoder.wrap(buffer, offset + PREFIX_LENGTH)
+                .eventType((short) RfqEvent.BEST_EXECUTION)
+                .status((short) 0)
+                .side((byte) 0)
+                .quoteType((byte) 0)
+                .targetSessionId(0)
+                .rfqId(record.rfqId())
+                .quoteId(0L)
+                .instrumentId(record.instrumentId())
+                .participantId(0)
+                .price(0L)
+                .quantity(0L)
+                .offerPrice(0L)
+                .bidSize(0L)
+                .offerSize(0L)
+                .expireTimeMs(0L)
+                .requestRef(0L)
+                .tradeId(0L)
+                .accountId(0)
+                .transactTimeMs(record.endTimeMs());
+        encoder.putText(buffer, 0, 0);
+        int body = encoder.limit();
+        return body - offset + bestExecution.encode(record, buffer, body);
+    }
+
     /// Decodes an event.
     ///
     /// @param buffer where to read
     /// @param offset the offset to read at
-    /// @return the event
-    public Journaled decode(final DirectBuffer buffer, final int offset) {
+    /// @return the event: a [Journaled], or (T-0309) an [RfqBestExecutionEvent] for a best-execution entry
+    public RfqEvent decode(final DirectBuffer buffer, final int offset) {
+        int version;
         if ((buffer.getByte(offset) & 0xFF) == MARKER) {
-            int version = buffer.getByte(offset + 1) & 0xFF;
+            version = buffer.getByte(offset + 1) & 0xFF;
             decoder.wrap(buffer, offset + PREFIX_LENGTH, RfqEventDecoder.BLOCK_LENGTH, version);
         } else {
             // T-0307: written under version 9, without the marker: the old block, then the text.
+            version = 9;
             decoder.wrap(buffer, offset, VERSION_9_BLOCK_LENGTH, 9);
+        }
+        if (decoder.eventType() == RfqEvent.BEST_EXECUTION && version >= BEST_EXECUTION_VERSION) {
+            decoder.skipText();
+            return new RfqBestExecutionEvent(bestExecution.decode(buffer, decoder.limit(), version), version);
         }
         int accountId = decoder.accountId();
         if (accountId == RfqEventDecoder.accountIdNullValue()) {
@@ -100,7 +161,7 @@ public final class RfqEventCodec {
                 decoder.quoteId(), decoder.instrumentId(), decoder.side(), decoder.price(), decoder.quantity(),
                 decoder.offerPrice(), decoder.bidSize(), decoder.offerSize(), decoder.expireTimeMs(),
                 decoder.quoteType(), decoder.requestRef(), decoder.participantId(), decoder.tradeId(),
-                decoder.text(), accountId, transactTimeMs);
+                decoder.text(), accountId, transactTimeMs, version);
     }
 
     /// An event read back from the RFQ event journal.
@@ -125,9 +186,45 @@ public final class RfqEventCodec {
     /// @param text the text
     /// @param accountId a fill leg's account (T-0307), 0 when none
     /// @param transactTimeMs a fill's venue time (T-0307), 0 when not known
+    /// @param schemaVersion the schema version the entry was written under (T-0309): its prefix's, 9 for
+    ///     an entry without one, 0 for an event never encoded
     public record Journaled(int eventType, int targetSessionId, int status, long rfqId, long quoteId,
                             int instrumentId, int side, long price, long quantity, long offerPrice, long bidSize,
                             long offerSize, long expireTimeMs, int quoteType, long requestRef, int participantId,
-                            long tradeId, String text, int accountId, long transactTimeMs) implements RfqEvent {
+                            long tradeId, String text, int accountId, long transactTimeMs, int schemaVersion)
+            implements RfqEvent {
+
+        /// An event never encoded: its schema version 0.
+        ///
+        /// @param eventTypeArg the event type
+        /// @param targetSessionIdArg the target
+        /// @param statusArg the FIX code
+        /// @param rfqIdArg the RFQ
+        /// @param quoteIdArg the quote
+        /// @param instrumentIdArg the instrument
+        /// @param sideArg the side
+        /// @param priceArg the bid or single price
+        /// @param quantityArg the quantity
+        /// @param offerPriceArg the offer
+        /// @param bidSizeArg the bid size
+        /// @param offerSizeArg the offer size
+        /// @param expireTimeMsArg the expiry
+        /// @param quoteTypeArg the QuoteType, or -1
+        /// @param requestRefArg the reference of the request answered
+        /// @param participantIdArg the target's participant id
+        /// @param tradeIdArg the trade id
+        /// @param textArg the text
+        /// @param accountIdArg a fill leg's account, 0 when none
+        /// @param transactTimeMsArg a fill's venue time, 0 when not known
+        public Journaled(final int eventTypeArg, final int targetSessionIdArg, final int statusArg,
+                final long rfqIdArg, final long quoteIdArg, final int instrumentIdArg, final int sideArg,
+                final long priceArg, final long quantityArg, final long offerPriceArg, final long bidSizeArg,
+                final long offerSizeArg, final long expireTimeMsArg, final int quoteTypeArg,
+                final long requestRefArg, final int participantIdArg, final long tradeIdArg, final String textArg,
+                final int accountIdArg, final long transactTimeMsArg) {
+            this(eventTypeArg, targetSessionIdArg, statusArg, rfqIdArg, quoteIdArg, instrumentIdArg, sideArg,
+                    priceArg, quantityArg, offerPriceArg, bidSizeArg, offerSizeArg, expireTimeMsArg, quoteTypeArg,
+                    requestRefArg, participantIdArg, tradeIdArg, textArg, accountIdArg, transactTimeMsArg, 0);
+        }
     }
 }

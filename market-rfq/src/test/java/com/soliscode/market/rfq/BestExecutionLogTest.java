@@ -1,0 +1,212 @@
+package com.soliscode.market.rfq;
+
+import java.util.function.IntUnaryOperator;
+
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+
+import com.soliscode.market.api.RfqBestExecutionView;
+import com.soliscode.market.rfq.strategy.BestPriceStrategy;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/// T-0309 (RQ-9): the per-processor best-execution log: each hook, the cap (a new quote takes the slot
+/// of the oldest quote no longer standing; a standing quote is never dropped), revisions, arrival order,
+/// the ranks at the end, and the reset.
+@Tag("unit")
+class BestExecutionLogTest {
+
+    private static final int A = 0x10000001;
+    private static final int B = 0x10000002;
+    private static final int C = 0x10000003;
+    private static final int D = 0x10000004;
+    private static final IntUnaryOperator PARTICIPANT = dealer -> dealer & 0xFF;
+
+    private final BestExecutionLog log = new BestExecutionLog(3, 4);
+    private final QuoteCollector collector = new QuoteCollector(4);
+    private final QuoteSelector selector = new QuoteSelector(new BestPriceStrategy());
+
+    private void open() {
+        log.open(5L, 100, 0, 10L, 1, 11, 900, 7, RfqBestExecutionView.MODE_EXPLICIT,
+                RfqBestExecutionView.PRESENTATION_LIVE, 2, 1_000L);
+        log.invite(A, 501);
+        log.invite(B, 502);
+        log.invite(C, 501);
+        log.invite(D, 0);
+    }
+
+    /// The quote accepted by the collector and the log, as the processor does.
+    private void quote(final int dealer, final long id, final long bid, final long offer, final long validUntil,
+                       final long timeMs) {
+        collector.addOrReplace(dealer, id, bid, offer, 10L, 1, validUntil, true);
+        log.quoteAccepted(dealer, id, 1, bid, offer, 10L, validUntil, timeMs);
+    }
+
+    @Test
+    void theLogOpensOnlyWhenAsked_andTheRequestIsKept() {
+        assertThat(log.opened()).isFalse();
+
+        open();
+
+        assertThat(log.opened()).isTrue();
+        assertThat(log.rfqId()).isEqualTo(5L);
+        assertThat(log.instrumentId()).isEqualTo(100);
+        assertThat(log.quantity()).isEqualTo(10L);
+        assertThat(log.requesterParticipantId()).isEqualTo(11);
+        assertThat(log.requesterFirmId()).isEqualTo(900);
+        assertThat(log.requesterAccountId()).isEqualTo(7);
+        assertThat(log.openTimeMs()).isEqualTo(1_000L);
+        assertThat(log.firmsAsked()).isEqualTo(2);
+        assertThat(log.dealersAsked()).isEqualTo(4);
+        assertThat(log.dealerFirmId(1)).isEqualTo(502);
+    }
+
+    @Test
+    void whenFull_aNewQuoteTakesTheOldestSlotNoLongerStanding_neverAStandingOne_andTheDropIsCounted() {
+        open();
+        quote(A, 1L, 90L, 100L, 0L, 1_001L);
+        quote(B, 2L, 90L, 101L, 0L, 1_002L);
+        quote(B, 3L, 90L, 102L, 0L, 1_003L);   // replaces 2
+        quote(C, 4L, 90L, 103L, 0L, 1_004L);   // full: takes 2's slot
+
+        assertThat(log.quoteCount()).isEqualTo(3);
+        assertThat(ids()).containsExactly(1L, 3L, 4L);
+        assertThat(log.arrivalOf(0)).isEqualTo(1L);
+        assertThat(log.arrivalOf(1)).isEqualTo(3L);
+        assertThat(log.arrivalOf(2)).isEqualTo(4L);
+        assertThat(log.quotesNotListed()).isEqualTo(1);
+
+        quote(D, 5L, 90L, 104L, 0L, 1_005L);   // every listed quote stands: this one is not listed
+
+        assertThat(ids()).containsExactly(1L, 3L, 4L);
+        assertThat(log.quotesNotListed()).isEqualTo(2);
+
+        log.quoteEnded(1L, RfqBestExecutionView.END_WITHDRAWN_BY_DEALER, 1_006L);
+        quote(A, 6L, 90L, 99L, 0L, 1_007L);    // takes 1's slot
+
+        assertThat(ids()).containsExactly(3L, 4L, 6L);
+        assertThat(log.quotesNotListed()).isEqualTo(3);
+    }
+
+    @Test
+    void aRevision_endsTheDealersStandingQuote_replaced_andKeepsTheFirstResponse() {
+        open();
+        quote(A, 1L, 90L, 100L, 0L, 1_001L);
+        quote(A, 2L, 91L, 99L, 0L, 1_005L);
+
+        assertThat(log.quoteEnd(0)).isEqualTo(RfqBestExecutionView.END_REPLACED);
+        assertThat(log.endedTimeMs(0)).isEqualTo(1_005L);
+        assertThat(log.quoteEnd(1)).isEqualTo(RfqBestExecutionView.END_STANDING);
+        assertThat(log.endedTimeMs(1)).isZero();
+        assertThat(log.dealerFirstResponseTimeMs(0)).isEqualTo(1_001L);
+        assertThat(log.dealerQuoted(0)).isTrue();
+        assertThat(log.quoteDealerFirmId(1)).isEqualTo(501);
+        assertThat(log.bidSize(1)).isEqualTo(10L);
+        assertThat(log.offerSize(1)).isEqualTo(10L);
+    }
+
+    @Test
+    void aPass_isTheDealersFirstResponseWhenItHadNone_andEndsItsStandingQuote() {
+        open();
+        quote(A, 1L, 90L, 100L, 0L, 1_001L);
+        log.dealerPassed(A, 1_002L);
+        log.dealerPassed(B, 1_003L);
+
+        assertThat(log.quoteEnd(0)).isEqualTo(RfqBestExecutionView.END_PASSED);
+        assertThat(log.endedTimeMs(0)).isEqualTo(1_002L);
+        assertThat(log.dealerFirstResponseTimeMs(0)).isEqualTo(1_001L);
+        assertThat(log.dealerFirstResponseTimeMs(1)).isEqualTo(1_003L);
+        assertThat(log.dealerPassed(1)).isTrue();
+    }
+
+    @Test
+    void theTradeAndTheEnd_quotingClosedOnce_andNoEndAfterATrade() {
+        open();
+        quote(A, 1L, 90L, 100L, 0L, 1_001L);
+        quote(B, 2L, 95L, 101L, 0L, 1_002L);
+        log.quotingClosed(1_010L);
+        log.quotingClosed(1_020L);
+        log.executed(1L, 77L, 100L, 10L, 1_030L);
+        log.ended(RfqBestExecutionView.OUTCOME_EXPIRED, "late", 1_040L);
+
+        log.finish(collector, selector, 0, Long.MAX_VALUE, PARTICIPANT, 9_999L);
+
+        assertThat(log.quotingClosedTimeMs()).isEqualTo(1_010L);
+        assertThat(log.outcome()).isEqualTo(RfqBestExecutionView.OUTCOME_TRADED);
+        assertThat(log.endText()).isEmpty();
+        assertThat(log.endTimeMs()).isEqualTo(1_030L);
+        assertThat(log.timeInCompetitionMs()).isEqualTo(30L);
+        assertThat(log.tradeId()).isEqualTo(77L);
+        assertThat(log.executedQuoteId()).isEqualTo(1L);
+        assertThat(log.quoteEnd(0)).isEqualTo(RfqBestExecutionView.END_EXECUTED);
+        assertThat(log.offerRank(0)).as("the executed quote is ranked").isEqualTo(1);
+        assertThat(log.coverQuoteId()).isEqualTo(2L);
+        assertThat(log.coverPrice()).isEqualTo(101L);
+        assertThat(log.dealerParticipantId(0)).isEqualTo(1);
+        assertThat(log.quoteDealerParticipantId(1)).isEqualTo(2);
+        assertThat(log.dealersQuoting()).isEqualTo(2);
+        assertThat(log.dealersAnswering()).isEqualTo(2);
+    }
+
+    @Test
+    void atTheEnd_aLiveQuotePastItsValidUntilTimeEndsExpiredAtIt_andTheRanksAreOverStandingQuotesOnly() {
+        open();
+        quote(A, 1L, 95L, 99L, 1_500L, 1_001L);
+        quote(B, 2L, 92L, 101L, 0L, 1_002L);
+        quote(C, 3L, 92L, 100L, 3_000L, 1_002L);
+        log.ended(RfqBestExecutionView.OUTCOME_CANCELLED, "The requester passed", 2_000L);
+
+        log.finish(collector, selector, 0, Long.MAX_VALUE, PARTICIPANT, 9_999L);
+
+        assertThat(log.endTimeMs()).as("the end recorded, not the fallback").isEqualTo(2_000L);
+        assertThat(log.quoteEnd(0)).isEqualTo(RfqBestExecutionView.END_EXPIRED);
+        assertThat(log.endedTimeMs(0)).isEqualTo(1_500L);
+        assertThat(log.offerRank(0)).isZero();
+        assertThat(log.bidRank(0)).isZero();
+        assertThat(log.strategyRank(0)).isZero();
+        assertThat(log.offerRank(1)).isEqualTo(2);
+        assertThat(log.offerRank(2)).isEqualTo(1);
+        // Equal bids at one time: by arrival.
+        assertThat(log.bidRank(1)).isEqualTo(1);
+        assertThat(log.bidRank(2)).isEqualTo(2);
+        assertThat(log.strategyRank(1)).isEqualTo(2);
+        assertThat(log.strategyRank(2)).isEqualTo(1);
+        assertThat(log.coverPrice()).isZero();
+    }
+
+    @Test
+    void reset_clearsTheRfq_andKeepsTheRun() {
+        log.identify("WEIGHTED", 42L);
+        open();
+        quote(A, 1L, 90L, 100L, 0L, 1_001L);
+        log.ended(RfqBestExecutionView.OUTCOME_EXPIRED, "No quotes", 1_100L);
+
+        log.reset();
+
+        assertThat(log.opened()).isFalse();
+        assertThat(log.quoteCount()).isZero();
+        assertThat(log.dealerCount()).isZero();
+        assertThat(log.rfqId()).isZero();
+        assertThat(log.endText()).isEmpty();
+        assertThat(log.quotesNotListed()).isZero();
+        assertThat(log.selectionStrategy()).isEqualTo("WEIGHTED");
+        assertThat(log.venueStartTimeMs()).isEqualTo(42L);
+    }
+
+    @Test
+    void resize_setsTheQuoteSlots() {
+        log.resize(5);
+
+        assertThat(log.capacity()).isEqualTo(5);
+        assertThat(BestExecutionLog.defaultMaxQuotes(8)).isEqualTo(64);
+        assertThat(BestExecutionLog.defaultMaxQuotes(200)).isEqualTo(200);
+    }
+
+    private long[] ids() {
+        long[] ids = new long[log.quoteCount()];
+        for (int i = 0; i < ids.length; i++) {
+            ids[i] = log.quoteId(i);
+        }
+        return ids;
+    }
+}

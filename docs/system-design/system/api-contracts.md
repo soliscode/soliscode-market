@@ -1421,6 +1421,55 @@ When the venue feature catalog (`market.features`, see [architecture.md §5.12](
 ### RFQ
 
 The RFQ flows, fields and refusals are in "RFQ over FIX 4.4" (section 2, FIX Protocol Messages; ADR 047).
+
+#### RFQ best-execution records (T-0309, RQ-9)
+
+Audit keeps one record per RFQ the venue accepted (Feature 011 Rule BX; design "The best-execution
+record"). The admin API exports them, behind `AdminApiKeyFilter` like every `/admin` path:
+
+| Request | Answer |
+|---------|--------|
+| `GET /admin/rfq/{rfqId}/best-execution` | `200` the record: the latest complete one with the id (`R<n>` or `<n>`), else the latest incomplete; `404 NOT_FOUND` when none is kept; `400 INVALID` for an id that is not one |
+| `GET /admin/rfq/best-execution?date=YYYY-MM-DD[&offset=n][&limit=m]` | `200 {"date", "offset", "records": [...], "next"}`: the trading date's records in end order, at most `limit` (default 500, 1 to 5,000); `next` the next page's offset, or null after the last; `400 INVALID` for a missing or malformed date, offset or limit |
+| either | `500 READ_FAILED` when the store cannot be read |
+
+A record (JSON; prices decimals, times ISO-8601 UTC with `…TimeMs` epoch milliseconds beside them,
+null when not known):
+
+- `rfqId`, `venueRfqId` (`R<n>`), `venueStartTime` (this run of the RFQ engine: without persistence
+  RFQ ids start again in each run, so the date export can hold one id twice), `instrumentId`, `side`
+  (`BUY`, `SELL`, `TWO_WAY`), `quantity`, `quoteType` (`TRADEABLE`, `INDICATIVE_ALLOWED`);
+- `requester`: `compId`, `quoteReqId`, `participantId`, `firmId`, `accountId`;
+- `executionMode` (`EXPLICIT`, `AUTO_BEST`), `presentation` (`SEALED`, `LIVE`), `selectionStrategy`;
+- `openTime` (accepted), `quotingClosedTime` (null when quoting never closed: an acceptance or end
+  while open), `endTime` (the trade, or the end), `timeInCompetitionMs` (end less open, 0 when the
+  open is not known);
+- `outcome` (`TRADED`, `EXPIRED`, `CANCELLED`, `ENDED_BY_VENUE`, `VENUE_RESTARTED`) and `endText`
+  (the requester's Text, empty for a trade); `trade` (`tradeId` the SecondaryExecID, `quoteId`,
+  `price`, `quantity`) or null;
+- `coverPrice` and `coverQuoteId`: the best price, on the side the requester traded (offers for a
+  buy, bids for a sell or two-way), of a standing quote other than the executed one; null when none.
+  Captured whatever losing dealers are told;
+- `dealersAsked`, `firmsAsked`, `dealersAnswering` (quoted or passed), `dealersQuoting`,
+  `dealersPassing`, `quotesNotListed` (left out by `market.rfq.best-execution.max-quotes`, or, in the
+  database table only, dropped because the record was too long for its `record_json` column),
+  `incomplete` (a partial record: an RFQ a restart or a crash ended, with no quotes);
+- `dealers`, in invitation order: `compId`, `participantId`, `firmId`, `quoted`, `passed`,
+  `firstResponseTime`;
+- `quotes`, in arrival order (a revision is a quote of its own): `quoteId`, `venueQuoteId`
+  (`Q<n>`), `dealerCompId`, `dealerQuoteId` (the dealer's own QuoteID), `dealerParticipantId`,
+  `dealerFirmId`, `quoteType`, `bidPrice`, `offerPrice`, `bidSize`, `offerSize`, `validUntilTime`,
+  `receivedTime`, `endedTime` (null while standing), `end` (`STANDING`, `EXECUTED`, `REPLACED`,
+  `WITHDRAWN_BY_DEALER`, `WITHDRAWN_BY_VENUE`, `DEALER_DISCONNECTED`, `EXPIRED` at its
+  ValidUntilTime, `PASSED`), `bidRank`, `offerRank` (by price, best first, ties by receipt then
+  arrival) and `strategyRank` (the venue's quote-selection strategy): from 1 over the quotes standing
+  when competition ended, 0 for every other.
+
+Client ids (CompIDs, QuoteReqID, the dealers' QuoteIDs) are null when the session layer no longer
+remembered the RFQ when audit recorded it. In the RFQ event journal the record is event type 15
+(`BEST_EXECUTION`), journal-only, never sent: an ordinary entry (target and participant 0, the RFQ,
+instrument and end time) followed by the `RfqBestExecution` body (SBE schema version 11). From T-0309
+`REQUEST_ACCEPTED` carries the open time in `transactTimeMs`.
 - **Idempotency:** a QuoteReqID, QuoteID or QuoteRespID used again by the same session is refused, so a resent message does not open a second RFQ, quote twice or trade twice.
 
 ---

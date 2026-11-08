@@ -2,7 +2,8 @@ package com.soliscode.market.audit;
 
 import java.util.List;
 
-/// T-0307 (ADR 049): where audit trade records are written, with each durable source's position.
+/// T-0307 (ADR 049): where audit records are written (trade records; T-0309 best-execution records),
+/// with each durable source's position.
 ///
 /// Thread safety: the recorder's thread only.
 public interface AuditStore {
@@ -21,7 +22,7 @@ public interface AuditStore {
     /// @param position the position read up to (ignored for the feed)
     /// @throws AuditWriteException if they were not written; nothing is recorded as written, and
     ///         the same records are written again
-    void write(List<TradeRecord> records, int source, long position);
+    void write(List<? extends AuditRecord> records, int source, long position);
 
     /// Releases what the store holds.
     void close();

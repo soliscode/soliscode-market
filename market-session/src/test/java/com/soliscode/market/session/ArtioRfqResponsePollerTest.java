@@ -1,7 +1,9 @@
 package com.soliscode.market.session;
 
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -10,6 +12,9 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
+import com.soliscode.market.api.RfqBestExecution;
+import com.soliscode.market.api.RfqBestExecutionEvent;
+import com.soliscode.market.api.RfqBestExecutionView;
 import com.soliscode.market.api.RfqEvent;
 import com.soliscode.market.session.artiogen.builder.ExecutionReportEncoder;
 
@@ -381,6 +386,33 @@ class ArtioRfqResponsePollerTest {
 
         assertThat(er).contains("35=8", "150=8", "39=8", "40=D", "103=0", "11=HIT-9", "693=HIT-9", "54=1");
         assertThat(fill).contains("150=F", "11=HIT-10", "693=HIT-10");
+    }
+
+    private static RfqBestExecutionEvent bestExecution(final long rfqId) {
+        return new RfqBestExecutionEvent(new RfqBestExecution(1L, rfqId, 1, 0, 50L, 1, 7, 0, 0, 0, 0, "BEST_PRICE",
+                1_000L, 0L, 2_000L, 1_000L, RfqBestExecutionView.OUTCOME_EXPIRED, "No quotes", 0L, 0L, 0L, 0L, 0L,
+                0L, 1, 1, 0, 0, 0, 0, false, null, null, null, List.of(), List.of()), 11);
+    }
+
+    /// T-0309 (RQ-9): a best-execution record is never sent, live or at start-up, even with a session
+    /// at target 0; it goes to the best-execution listeners (audit's feed) once.
+    @Test
+    void aBestExecutionRecord_isNeverSent_andReachesTheListeners_liveAndAtStartUp() {
+        QueueRfqEventReader queue = new QueueRfqEventReader();
+        Session fixSession = mockSession();
+        Map<Integer, Session> sessionMap = new HashMap<>();
+        sessionMap.put(0, fixSession);
+        ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(queue, sessionMap, new SessionRegistry());
+        List<RfqBestExecution> heard = new ArrayList<>();
+        poller.addBestExecutionListener(heard::add);
+
+        queue.offer(bestExecution(5L));
+        assertThat(poller.catchUp()).isZero();
+        queue.offer(bestExecution(6L));
+        poller.drainAll();
+
+        verify(fixSession, org.mockito.Mockito.never()).trySend(any(Encoder.class));
+        assertThat(heard).extracting(RfqBestExecution::rfqId).containsExactly(5L, 6L);
     }
 
     /// T-0303 (Feature 011 Rule DC-3): the engine's report that a dealer's quotes are withdrawn opens

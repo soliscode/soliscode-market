@@ -5,12 +5,16 @@ import java.util.List;
 
 import org.jspecify.annotations.Nullable;
 
+import com.soliscode.market.api.RfqBestExecution;
+import com.soliscode.market.api.RfqBestExecutionEvent;
+import com.soliscode.market.api.RfqBestExecutionView;
 import com.soliscode.market.api.RfqEvent;
 import com.soliscode.market.api.RfqEventJournal;
 import com.soliscode.market.api.RfqEventReader;
 
 /// A test RFQ event journal: every event kept in a list, positions from 1, with a cursor
-/// ([#poll]) for tests that read the events in order.
+/// ([#poll]) for tests that read the events in order. T-0309: a best-execution record is kept as a copy,
+/// as the in-memory journal keeps it, never the engine's reused event.
 final class ListRfqEventJournal implements RfqEventJournal {
 
     private final List<RfqEvent> events = new ArrayList<>();
@@ -18,7 +22,9 @@ final class ListRfqEventJournal implements RfqEventJournal {
 
     @Override
     public long append(final RfqEvent event) {
-        events.add(event);
+        RfqBestExecutionView record = event.bestExecution();
+        events.add(event.eventType() == RfqEvent.BEST_EXECUTION && record != null
+            ? new RfqBestExecutionEvent(RfqBestExecution.copyOf(record)) : event);
         return events.size();
     }
 

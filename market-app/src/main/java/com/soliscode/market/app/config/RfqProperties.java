@@ -14,7 +14,8 @@ import com.soliscode.market.api.QuotePresentation;
 ///
 /// @param enabled whether RFQ is enabled
 /// @param maxConcurrentRfqs max concurrent RFQ sessions; 0 or less means the default, 1024
-/// @param maxDealers max dealers per RFQ; 0 or less means the default, 64
+/// @param maxDealers max dealers per RFQ, at most 1,024 (T-0309: the most a best-execution record lists;
+///     refused at start-up above); 0 or less means the default, 64
 /// @param quoteWindow quote window settings
 /// @param quoteType quote type settings
 /// @param quoteSelection quote selection strategy settings

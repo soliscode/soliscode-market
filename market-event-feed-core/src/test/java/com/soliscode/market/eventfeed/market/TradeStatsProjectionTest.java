@@ -235,6 +235,9 @@ class TradeStatsProjectionTest {
         rfqTrade(51L, 100, 10, 5_000L);
         projection.rfqEvents().onRecord(new RfqEventCodec.Journaled(RfqEvent.EOD_CUT, 0, 0, 0L, 0L, 0, 0,
                 20_261_104L, 0L, 0L, 0L, 0L, 0L, -1, 0L, 0, 0L, "", 0, 0L), ++seq, sink);
+        // T-0309: a best-execution record (journal-only, type 15) is ignored as well.
+        projection.rfqEvents().onRecord(new RfqEventCodec.Journaled(RfqEvent.BEST_EXECUTION, 0, 0, 51L, 0L, 2, 0,
+                0L, 0L, 0L, 0L, 0L, 0L, -1, 0L, 0, 0L, "", 0, 5_000L), ++seq, sink);
         rfqTrade(52L, 110, 30, 6_000L);
 
         assertThat(row()).containsEntry("tradeCount", 2L).containsEntry("volume", 40L)

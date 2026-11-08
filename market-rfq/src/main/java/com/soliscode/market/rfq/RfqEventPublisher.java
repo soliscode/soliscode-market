@@ -6,6 +6,7 @@ import java.util.function.IntUnaryOperator;
 import org.jspecify.annotations.Nullable;
 
 import com.soliscode.market.api.LeaseManager;
+import com.soliscode.market.api.RfqBestExecutionView;
 import com.soliscode.market.api.RfqEvent;
 import com.soliscode.market.api.RfqEventJournal;
 
@@ -65,6 +66,8 @@ public class RfqEventPublisher {
     private long tradesInCommand;
     /// T-0307: the venue time logged with the command being applied.
     private long commandTimeMs;
+    /// T-0309: the one [RfqEvent#BEST_EXECUTION] event, reused for every record ([#publishBestExecution]).
+    private final BestExecutionEvent bestExecutionEvent = new BestExecutionEvent();
 
     /// Creates a publisher writing to the RFQ event journal.
     ///
@@ -136,7 +139,8 @@ public class RfqEventPublisher {
     }
 
     /// The requester's QuoteRequest is taken: QuoteStatusReport, QuoteStatus 0, with when quoting
-    /// closes.
+    /// closes. T-0309: it carries the command's time (`transactTimeMs`), the RFQ's open time, so that a
+    /// restart's partial best-execution record has it.
     ///
     /// @param requester the requester's session
     /// @param rfqId the RFQ
@@ -145,7 +149,7 @@ public class RfqEventPublisher {
     public void publishRequestAccepted(final int requester, final long rfqId, final int instrumentId,
             final long expireTimeMs) {
         publish(new Event(RfqEvent.REQUEST_ACCEPTED, requester, QS_ACCEPTED, rfqId, 0, instrumentId, 0, 0, 0,
-                0, 0, 0, expireTimeMs, -1, "", 0L, 0, 0L, 0, 0L));
+                0, 0, 0, expireTimeMs, -1, "", 0L, 0, 0L, 0, commandTimeMs));
     }
 
     /// The requester's QuoteRequest is refused: QuoteRequestReject.
@@ -426,6 +430,21 @@ public class RfqEventPublisher {
                 0L));
     }
 
+    /// T-0309 (RQ-9, Feature 011 design "Journaled once, when the RFQ is released"): an RFQ's
+    /// best-execution record, journal-only ([RfqEvent#BEST_EXECUTION]): never sent, so its target and
+    /// participant id are 0, and not through the participant stamping and away-dealer test of the other
+    /// events. One event object, reused, carries the view: the journal encodes it at once, or copies it
+    /// (a journal that keeps events as objects). Nothing is journaled without the lease.
+    ///
+    /// @param view the record
+    public void publishBestExecution(final RfqBestExecutionView view) {
+        if (!leaseManager.isHeld()) {
+            return; // standby -- suppress output
+        }
+        bestExecutionEvent.view = view;
+        journal.append(bestExecutionEvent);
+    }
+
     /// T-0305 (api-contracts "RFQ over FIX 4.4", 10): which targets are dealers that are away. No RFQ
     /// message but an ExecutionReport is published to one, so none can wait for its next session.
     ///
@@ -447,6 +466,24 @@ public class RfqEventPublisher {
         // ADR 048: the journal never drops; the writer waits only when a reader is a whole ring behind.
         journal.append(event.participantId() != 0 ? event
                 : event.withParticipant(participantOf.applyAsInt(event.targetSessionId())));
+    }
+
+    /// T-0309: the reused [RfqEvent#BEST_EXECUTION] event: the record's RFQ, instrument and end, the
+    /// record itself; everything else 0.
+    private static final class BestExecutionEvent implements RfqEvent {
+        private @Nullable RfqBestExecutionView view;
+
+        @Override public int eventType() { return RfqEvent.BEST_EXECUTION; }
+        @Override public int targetSessionId() { return 0; }
+        @Override public int status() { return 0; }
+        @Override public long rfqId() { return view != null ? view.rfqId() : 0L; }
+        @Override public long quoteId() { return 0L; }
+        @Override public int instrumentId() { return view != null ? view.instrumentId() : 0; }
+        @Override public int side() { return 0; }
+        @Override public long price() { return 0L; }
+        @Override public long quantity() { return 0L; }
+        @Override public long transactTimeMs() { return view != null ? view.endTimeMs() : 0L; }
+        @Override public @Nullable RfqBestExecutionView bestExecution() { return view; }
     }
 
     /// One event, as published.

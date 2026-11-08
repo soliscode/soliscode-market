@@ -7,6 +7,8 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.stream.Collectors;
 
+import javax.sql.DataSource;
+
 
 import org.jspecify.annotations.Nullable;
 import org.springframework.beans.factory.ObjectProvider;
@@ -43,6 +45,7 @@ import com.soliscode.market.admin.jmx.MembershipMBean;
 import com.soliscode.market.admin.jmx.SystemConfigMBean;
 import com.soliscode.market.admin.membership.AdminMembershipRestController;
 import com.soliscode.market.admin.response.AdminResponseConverter;
+import com.soliscode.market.admin.rfq.AdminRfqRestController;
 import com.soliscode.market.api.AdminCommandType;
 import com.soliscode.market.api.AuctionSubPhase;
 import com.soliscode.market.api.InstrumentGroupService;
@@ -402,6 +405,23 @@ public class AdminConfiguration {
     public AdminInstrumentGroupRestController adminInstrumentGroupRestController(
             final InstrumentGroupService instrumentGroupService) {
         return new AdminInstrumentGroupRestController(instrumentGroupService);
+    }
+
+    /// T-0309 (RQ-9): the RFQ best-execution records, `GET /admin/rfq/{rfqId}/best-execution` and
+    /// `GET /admin/rfq/best-execution?date=`. The reader is wired with the admin API, not with the
+    /// recorder, and chooses its store exactly as the recorder does ([AuditStores]), so the admin
+    /// process reads the store whichever process writes it.
+    ///
+    /// @param persistence persistence properties, where there are some
+    /// @param dataSource the venue's database, where there is one
+    /// @param eod end-of-day properties (the audit directory)
+    /// @return Spring-registered REST controller
+    @Bean
+    public AdminRfqRestController adminRfqRestController(final ObjectProvider<PersistenceProperties> persistence,
+                                                         final ObjectProvider<DataSource> dataSource,
+                                                         final EodProperties eod) {
+        return new AdminRfqRestController(AuditStores.bestExecutionRecords(persistence.getIfAvailable(),
+                dataSource.getIfAvailable(), eod));
     }
 
     /// Creates the startup checker that verifies admin transport connectivity.

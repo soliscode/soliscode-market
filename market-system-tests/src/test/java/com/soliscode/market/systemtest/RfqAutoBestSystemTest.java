@@ -1,9 +1,11 @@
 package com.soliscode.market.systemtest;
 
+import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.locks.LockSupport;
 
@@ -16,7 +18,9 @@ import org.springframework.boot.Banner;
 import org.springframework.boot.WebApplicationType;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.context.ConfigurableApplicationContext;
+import org.springframework.http.ResponseEntity;
 
+import com.soliscode.market.admin.rfq.AdminRfqRestController;
 import com.soliscode.market.app.MarketApplication;
 import com.soliscode.market.session.MarketStateManager;
 import com.soliscode.market.test.ArtioVenueSessions;
@@ -93,6 +97,7 @@ class RfqAutoBestSystemTest {
     /// quote. Both sides get their fills, the other dealer is told it was done away, and the
     /// requester, which may not accept a quote itself, is shown none.
     @Test
+    @SuppressWarnings("unchecked")
     void theVenueExecutesAgainstTheBestQuote_whenQuotingCloses() {
         String quoteReqId = "AB" + UUID.randomUUID().toString().substring(0, 8);
         requester.send(ArtioQuoteRequestBuilder.create().quoteReqId(quoteReqId).symbol("RFQLIVE")
@@ -117,6 +122,31 @@ class RfqAutoBestSystemTest {
         assertThat(RfqScenarios.awaitWith(dealer, "AJ", FixTags.QUOTE_ID, worse, TIMEOUT).getString(694))
                 .as("Done Away").isEqualTo("5");
         assertThat(requester.capturedMessages()).noneMatch(m -> "S".equals(m.msgType()));
+
+        // T-0309 (RQ-9): its best-execution record: AUTO_BEST, the best quote executed, the other the
+        // cover, both ranked, though the requester was shown neither.
+        Map<String, Object> record = awaitRecord(venueRfq);
+        assertThat(record).containsEntry("executionMode", "AUTO_BEST").containsEntry("outcome", "TRADED")
+                .containsEntry("coverPrice", new BigDecimal("12")).containsEntry("dealersQuoting", 2);
+        List<Map<String, Object>> quotes = (List<Map<String, Object>>) record.get("quotes");
+        assertThat(quotes).filteredOn(q -> best.equals(q.get("dealerQuoteId"))).singleElement()
+                .satisfies(q -> assertThat(q).containsEntry("end", "EXECUTED").containsEntry("offerRank", 1)
+                        .containsEntry("strategyRank", 1));
+        assertThat(quotes).filteredOn(q -> worse.equals(q.get("dealerQuoteId"))).singleElement()
+                .satisfies(q -> assertThat(q).containsEntry("end", "STANDING").containsEntry("offerRank", 2));
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> awaitRecord(final String venueRfqId) {
+        AdminRfqRestController admin = venue.getBean(AdminRfqRestController.class);
+        long deadline = System.nanoTime() + TIMEOUT.toNanos();
+        ResponseEntity<?> response = admin.bestExecution(venueRfqId);
+        while (response.getStatusCode().value() == 404 && System.nanoTime() < deadline) {
+            LockSupport.parkNanos(20_000_000L);
+            response = admin.bestExecution(venueRfqId);
+        }
+        assertThat(response.getStatusCode().value()).as("the record of %s", venueRfqId).isEqualTo(200);
+        return (Map<String, Object>) response.getBody();
     }
 
     /// AC-RFQ-16: with `allow-dealer-quote-update: false` a dealer's second quote is refused.

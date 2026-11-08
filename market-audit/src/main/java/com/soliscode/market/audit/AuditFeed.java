@@ -136,7 +136,7 @@ public final class AuditFeed implements AuditSource {
     }
 
     @Override
-    public int poll(final List<TradeRecord> into, final int max) {
+    public int poll(final List<AuditRecord> into, final int max) {
         int read = 0;
         while (read < max) {
             long pos = dequeue;

@@ -30,6 +30,7 @@ class RfqSettingsValidatorTest {
 
     private final Map<String, Object> keys = new HashMap<>();
     private boolean enabled = true;
+    private int maxDealers;
     private RfqProperties.@Nullable QuoteWindow window;
     private RfqProperties.@Nullable QuoteType quoteType;
     private RfqProperties.@Nullable QuoteSelection selection;
@@ -48,8 +49,8 @@ class RfqSettingsValidatorTest {
     private @Nullable FirmsProperties firms;
 
     private void run() {
-        RfqProperties rfq = new RfqProperties(enabled, 0, 0, window, quoteType, selection, anonymization, mode, 0,
-                doneAway, null, negotiation, negotiationTimeout, quantity, 0, 0, noDealerList);
+        RfqProperties rfq = new RfqProperties(enabled, 0, maxDealers, window, quoteType, selection, anonymization,
+                mode, 0, doneAway, null, negotiation, negotiationTimeout, quantity, 0, 0, noDealerList);
         StandardEnvironment env = new StandardEnvironment();
         env.getPropertySources().addFirst(new MapPropertySource("test", keys));
         new RfqSettingsValidator(rfq, new InstrumentsProperties(instruments),
@@ -364,6 +365,35 @@ class RfqSettingsValidatorTest {
         run();
 
         assertThat(errors).isEmpty();
+    }
+
+    /// T-0309 (Rule BX-4): the best-execution record lists at most 1,024 dealers and quotes, and never
+    /// fewer quotes than dealers; unset, the cap follows max-dealers.
+    @Test
+    void theBestExecutionCaps_areRefusedOutsideTheirRange_andUnsetTheQuotesFollowMaxDealers() {
+        maxDealers = 2_000;
+        keys.put("market.rfq.best-execution.max-quotes", "32");
+        run();
+
+        assertThat(errors).contains(
+                "market.rfq.max-dealers=2000 is above 1024, the most dealers an RFQ's best-execution record lists",
+                "market.rfq.best-execution.max-quotes=32 is below market.rfq.max-dealers (2000): every quote "
+                        + "standing at once must be listed");
+
+        errors.clear();
+        maxDealers = 0;
+        keys.put("market.rfq.best-execution.max-quotes", "2048");
+        run();
+        assertThat(errors).containsExactly("market.rfq.best-execution.max-quotes=2048 is above 1024, the most "
+                + "quotes an RFQ's best-execution record lists");
+
+        errors.clear();
+        keys.put("market.rfq.best-execution.max-quotes", "64");
+        run();
+        assertThat(errors).isEmpty();
+        assertThat(RfqSettingsValidator.bestExecutionMaxQuotes(10, 0)).isEqualTo(64);
+        assertThat(RfqSettingsValidator.bestExecutionMaxQuotes(200, 0)).isEqualTo(200);
+        assertThat(RfqSettingsValidator.bestExecutionMaxQuotes(10, 100)).isEqualTo(100);
     }
 
     @Test

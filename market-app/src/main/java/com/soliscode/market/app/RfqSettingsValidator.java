@@ -21,6 +21,7 @@ import com.soliscode.market.app.config.InstrumentsProperties;
 import com.soliscode.market.app.config.RfqConfiguration;
 import com.soliscode.market.app.config.RfqProperties;
 import com.soliscode.market.app.config.SessionsProperties;
+import com.soliscode.market.transport.codec.sbe.RfqBestExecutionCodec;
 
 /// T-0304 (Feature 011, RQ-4): the RFQ settings checked at start-up, run by [MarketConfigValidator]
 /// so that every refusal is reported together.
@@ -40,6 +41,15 @@ public final class RfqSettingsValidator {
 
     /// ADR 048: what a restart does with an RFQ that was open.
     static final String RESTART_OPEN_RFQS = "market.rfq.restart.open-rfqs";
+
+    /// T-0309: the quotes an RFQ's best-execution record lists.
+    static final String BEST_EXECUTION_MAX_QUOTES = "market.rfq.best-execution.max-quotes";
+    /// T-0309: the record's caps (`RfqBestExecutionCodec.MAX_QUOTES`, `MAX_DEALERS`).
+    static final int MAX_RECORD_QUOTES = RfqBestExecutionCodec.MAX_QUOTES;
+    /// T-0309: see [#MAX_RECORD_QUOTES].
+    static final int MAX_RECORD_DEALERS = RfqBestExecutionCodec.MAX_DEALERS;
+    /// T-0309: the quotes listed when `market.rfq.max-dealers` is lower.
+    static final int DEFAULT_RECORD_QUOTES = 64;
 
     private static final Logger log = LoggerFactory.getLogger(RfqSettingsValidator.class);
 
@@ -123,6 +133,7 @@ public final class RfqSettingsValidator {
         checkRequestDefault(errors, warnings);
         checkRestartOpenRfqs(errors);
         checkDealerBounds(errors);
+        checkBestExecution(errors);
         checkRelationships(errors);
         warnPerInstrument(autoBest, warnings);
     }
@@ -181,6 +192,39 @@ public final class RfqSettingsValidator {
         } else if (isMax && value > capacity) {
             errors.add(key + "=" + value + " is above market.rfq.max-dealers (" + capacity + ")");
         }
+    }
+
+    /// T-0309 (RQ-9): the best-execution record lists at most [#MAX_RECORD_DEALERS] dealers and
+    /// [#MAX_RECORD_QUOTES] quotes (the journal entry's fixed caps), and never fewer quotes than dealers,
+    /// so that every standing quote is listed.
+    private void checkBestExecution(final List<String> errors) {
+        int capacity = rfq.maxDealers();
+        if (capacity > MAX_RECORD_DEALERS) {
+            errors.add("market.rfq.max-dealers=" + capacity + " is above " + MAX_RECORD_DEALERS
+                    + ", the most dealers an RFQ's best-execution record lists");
+        }
+        if (environment == null || !environment.containsProperty(BEST_EXECUTION_MAX_QUOTES)) {
+            return;
+        }
+        int maxQuotes = intProperty(BEST_EXECUTION_MAX_QUOTES, capacity);
+        if (maxQuotes < capacity) {
+            errors.add(BEST_EXECUTION_MAX_QUOTES + "=" + maxQuotes + " is below market.rfq.max-dealers (" + capacity
+                    + "): every quote standing at once must be listed");
+        }
+        if (maxQuotes > MAX_RECORD_QUOTES) {
+            errors.add(BEST_EXECUTION_MAX_QUOTES + "=" + maxQuotes + " is above " + MAX_RECORD_QUOTES
+                    + ", the most quotes an RFQ's best-execution record lists");
+        }
+    }
+
+    /// T-0309: the quotes an RFQ's best-execution record lists: the larger of 64 and
+    /// `market.rfq.max-dealers` unless set.
+    ///
+    /// @param maxDealers `market.rfq.max-dealers`
+    /// @param configured the setting, or 0 when unset
+    /// @return the value
+    public static int bestExecutionMaxQuotes(final int maxDealers, final int configured) {
+        return configured > 0 ? configured : Math.max(DEFAULT_RECORD_QUOTES, maxDealers);
     }
 
     /// T-0311 (RQ-11): each firm's `rfq-dealer-firms` names firms that exist, and not itself.

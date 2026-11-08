@@ -1,5 +1,7 @@
 package com.soliscode.market.rfq;
 
+import java.util.function.Consumer;
+
 import org.jspecify.annotations.Nullable;
 
 /// Fixed-size pool of pre-allocated `RfqProcessor` instances.
@@ -12,6 +14,8 @@ import org.jspecify.annotations.Nullable;
 public class RfqProcessorPool {
 
     private final RfqProcessor[] pool;
+    /// T-0309: every processor of the pool, claimed or not.
+    private final RfqProcessor[] all;
     private int top;
 
     /// Creates a pool of pre-allocated processors.
@@ -25,6 +29,7 @@ public class RfqProcessorPool {
         for (int i = 0; i < maxConcurrentRfqs; i++) {
             pool[i] = new RfqProcessor(maxDealers, enforcer);
         }
+        this.all = pool.clone();
         this.top = maxConcurrentRfqs;
     }
 
@@ -43,6 +48,16 @@ public class RfqProcessorPool {
     /// @param processor the processor to return
     public void release(final RfqProcessor processor) {
         pool[top++] = processor;
+    }
+
+    /// T-0309: runs `action` on every processor of the pool, claimed or not; for configuration at
+    /// start-up.
+    ///
+    /// @param action what to run
+    public void forEach(final Consumer<RfqProcessor> action) {
+        for (RfqProcessor processor : all) {
+            action.accept(processor);
+        }
     }
 
     /// Returns the number of available processors in the pool.

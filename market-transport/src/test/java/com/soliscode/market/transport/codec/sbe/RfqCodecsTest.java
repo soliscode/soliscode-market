@@ -58,10 +58,10 @@ class RfqCodecsTest {
                 12, (15L << 59) | (3L << 20) | 1, "Venue restarted", 44, 1_700_000_000_555L);
 
         int length = codec.encode(in, buffer, 16);
-        RfqEventCodec.Journaled out = codec.decode(buffer, 16);
+        RfqEvent out = codec.decode(buffer, 16);
 
-        assertThat(length).isGreaterThan(0).isLessThanOrEqualTo(RfqEventCodec.MAX_LENGTH);
-        assertThat(out).isEqualTo(in);
+        assertThat(length).isGreaterThan(0).isLessThanOrEqualTo(RfqEventCodec.MAX_EVENT_LENGTH);
+        assertThat(out).isEqualTo(versioned(in, RfqEventCodec.BEST_EXECUTION_VERSION));
     }
 
     @Test
@@ -72,7 +72,7 @@ class RfqCodecsTest {
 
         codec.encode(in, buffer, 0);
 
-        assertThat(codec.decode(buffer, 0)).isEqualTo(in);
+        assertThat(codec.decode(buffer, 0)).isEqualTo(versioned(in, RfqEventCodec.BEST_EXECUTION_VERSION));
     }
 
     @Test
@@ -84,7 +84,7 @@ class RfqCodecsTest {
 
         int length = codec.encode(in, buffer, 0);
 
-        assertThat(length).isLessThanOrEqualTo(RfqEventCodec.MAX_LENGTH);
+        assertThat(length).isLessThanOrEqualTo(RfqEventCodec.MAX_EVENT_LENGTH);
         assertThat(text).startsWith(codec.decode(buffer, 0).text());
     }
 
@@ -134,9 +134,19 @@ class RfqCodecsTest {
                 101_000_000_000L, 5_000L, 102_000_000_000L, 0L, 0L, 0L, -1, 0L, 12, 0L, "Venue restarted", 0, 0L);
         UnsafeBuffer v9 = version9Entry(codec, in);
 
-        RfqEventCodec.Journaled out = codec.decode(v9, 0);
+        RfqEvent out = codec.decode(v9, 0);
 
-        assertThat(out).isEqualTo(in);
+        assertThat(out).isEqualTo(versioned(in, 9));
+        assertThat(out.schemaVersion()).isEqualTo(9);
+    }
+
+    /// T-0309: `event` as read back from an entry written under `version`.
+    static RfqEventCodec.Journaled versioned(final RfqEventCodec.Journaled event, final int version) {
+        return new RfqEventCodec.Journaled(event.eventType(), event.targetSessionId(), event.status(),
+                event.rfqId(), event.quoteId(), event.instrumentId(), event.side(), event.price(), event.quantity(),
+                event.offerPrice(), event.bidSize(), event.offerSize(), event.expireTimeMs(), event.quoteType(),
+                event.requestRef(), event.participantId(), event.tradeId(), event.text(), event.accountId(),
+                event.transactTimeMs(), version);
     }
 
     /// The bytes release 0.1.28 wrote for `event`: its block (the first 96 bytes of today's, whose

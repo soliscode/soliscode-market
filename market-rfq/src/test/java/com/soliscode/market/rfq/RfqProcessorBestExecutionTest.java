@@ -1,0 +1,413 @@
+package com.soliscode.market.rfq;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+
+import com.soliscode.market.api.RfqBestExecution;
+import com.soliscode.market.api.RfqBestExecution.QuoteLine;
+import com.soliscode.market.api.RfqBestExecutionView;
+import com.soliscode.market.api.RfqRiskCheck;
+import com.soliscode.market.rfq.strategy.BestPriceAndSizeStrategy;
+import com.soliscode.market.rfq.strategy.BestPriceStrategy;
+import com.soliscode.market.rfq.strategy.WeightedStrategy;
+
+import static com.soliscode.market.rfq.BestExecutionFixture.DEALER_A;
+import static com.soliscode.market.rfq.BestExecutionFixture.DEALER_B;
+import static com.soliscode.market.rfq.BestExecutionFixture.DEALER_C;
+import static com.soliscode.market.rfq.BestExecutionFixture.FIRM_X;
+import static com.soliscode.market.rfq.BestExecutionFixture.FIRM_Y;
+import static com.soliscode.market.rfq.BestExecutionFixture.INSTRUMENT;
+import static com.soliscode.market.rfq.BestExecutionFixture.QTY;
+import static com.soliscode.market.rfq.BestExecutionFixture.REQUESTER_PARTICIPANT;
+import static com.soliscode.market.rfq.BestExecutionFixture.START;
+import static com.soliscode.market.rfq.BestExecutionFixture.WINDOW_SECONDS;
+import static com.soliscode.market.rfq.BestExecutionFixture.quoteOf;
+import static org.assertj.core.api.Assertions.assertThat;
+
+/// T-0309 (RQ-9, Feature 011 design "The best-execution record"): what the RFQ processor captures of
+/// each RFQ's competition, as the record journaled when the RFQ is released shows it: the quotes with
+/// their times, ends and ranks, the cover, the dealers and the counts, the outcome.
+@Tag("unit")
+class RfqProcessorBestExecutionTest {
+
+    private static final long CLOSE = START + WINDOW_SECONDS * 1000L;
+
+    private final BestExecutionFixture f = new BestExecutionFixture();
+
+    @Test
+    void aBuy_ranksBothSides_tiesByReceiptThenArrival_theCoverIsTheBestOtherOffer_andLiveAcceptanceLeavesNoClose() {
+        f.engine();
+        f.request(1, 0 /* buy */, START);
+        f.quote(1, DEALER_A, 11, 99_000L, 100_000L, START + 1_000L);
+        f.quote(1, DEALER_B, 12, 99_500L, 100_000L, START + 2_000L);
+        f.quote(1, DEALER_C, 13, 99_500L, 101_000L, START + 2_000L);
+
+        f.accept(1, 12, START + 5_000L);
+
+        RfqBestExecution r = f.record();
+        assertThat(r.outcome()).isEqualTo(RfqBestExecutionView.OUTCOME_TRADED);
+        assertThat(r.endText()).isEmpty();
+        assertThat(r.tradeId()).isNotZero();
+        assertThat(r.executedQuoteId()).isEqualTo(12L);
+        assertThat(r.tradePrice()).isEqualTo(100_000L);
+        assertThat(r.tradeQuantity()).isEqualTo(QTY);
+        assertThat(r.openTimeMs()).isEqualTo(START);
+        assertThat(r.endTimeMs()).isEqualTo(START + 5_000L);
+        assertThat(r.timeInCompetitionMs()).isEqualTo(5_000L);
+        assertThat(r.quotingClosedTimeMs()).as("accepted while quoting was open (LIVE)").isZero();
+        assertThat(r.presentation()).isEqualTo(RfqBestExecutionView.PRESENTATION_LIVE);
+        assertThat(r.executionMode()).isEqualTo(RfqBestExecutionView.MODE_EXPLICIT);
+        assertThat(r.incomplete()).isFalse();
+
+        assertThat(r.quotes()).extracting(QuoteLine::quoteId).containsExactly(11L, 12L, 13L);
+        assertThat(r.quotes()).extracting(QuoteLine::offerRank).containsExactly(1, 2, 3);
+        assertThat(r.quotes()).extracting(QuoteLine::bidRank).containsExactly(3, 1, 2);
+        assertThat(r.quotes()).extracting(QuoteLine::strategyRank).containsExactly(1, 2, 3);
+        assertThat(r.quotes()).extracting(QuoteLine::end).containsExactly(RfqBestExecutionView.END_STANDING,
+                RfqBestExecutionView.END_EXECUTED, RfqBestExecutionView.END_STANDING);
+        assertThat(r.quotes()).extracting(QuoteLine::receivedTimeMs)
+                .containsExactly(START + 1_000L, START + 2_000L, START + 2_000L);
+        assertThat(quoteOf(r, 12).endedTimeMs()).isEqualTo(START + 5_000L);
+        assertThat(quoteOf(r, 11).endedTimeMs()).isZero();
+        assertThat(r.coverQuoteId()).isEqualTo(11L);
+        assertThat(r.coverPrice()).isEqualTo(100_000L);
+    }
+
+    @Test
+    void aSell_theCoverIsTheBestOtherBid() {
+        f.engine();
+        f.request(1, 1 /* sell */, START);
+        f.quote(1, DEALER_A, 11, 99_000L, 0L, START + 1_000L);
+        f.quote(1, DEALER_B, 12, 99_500L, 0L, START + 2_000L);
+        f.quote(1, DEALER_C, 13, 98_000L, 0L, START + 3_000L);
+
+        f.accept(1, 12, START + 4_000L);
+
+        RfqBestExecution r = f.record();
+        assertThat(r.side()).isEqualTo(1);
+        assertThat(r.tradePrice()).isEqualTo(99_500L);
+        assertThat(r.quotes()).extracting(QuoteLine::bidRank).containsExactly(2, 1, 3);
+        assertThat(r.quotes()).extracting(QuoteLine::offerRank).containsOnly(0);
+        assertThat(r.quotes()).extracting(QuoteLine::strategyRank).containsExactly(2, 1, 3);
+        assertThat(r.coverQuoteId()).isEqualTo(11L);
+        assertThat(r.coverPrice()).isEqualTo(99_000L);
+    }
+
+    /// Acceptance box 2 (Rule BX-3): the cover is captured whatever losing dealers are told; with
+    /// done-away notices off they are told nothing of the trade, and the record is the same.
+    @Test
+    void theCover_isCapturedWhateverLosingDealersAreTold() {
+        f.doneAwayNotification = false;
+        f.engine();
+        f.request(1, 1 /* sell */, START);
+        f.quote(1, DEALER_A, 11, 99_000L, 0L, START + 1_000L);
+        f.quote(1, DEALER_B, 12, 99_500L, 0L, START + 2_000L);
+        f.quote(1, DEALER_C, 13, 98_000L, 0L, START + 3_000L);
+
+        f.accept(1, 12, START + 4_000L);
+
+        RfqBestExecution r = f.record();
+        assertThat(r.coverQuoteId()).isEqualTo(11L);
+        assertThat(r.coverPrice()).isEqualTo(99_000L);
+        assertThat(r.quotes()).extracting(QuoteLine::bidRank).containsExactly(2, 1, 3);
+    }
+
+    @Test
+    void aTwoWay_tradesAtTheBid_soTheCoverIsTheBestOtherBid_andBothSidesAreRanked() {
+        f.engine();
+        f.request(1, 2 /* two-way */, START);
+        f.quote(1, DEALER_A, 11, 99_000L, 100_000L, START + 1_000L);
+        f.quote(1, DEALER_B, 12, 99_500L, 100_500L, START + 2_000L);
+        f.quote(1, DEALER_C, 13, 98_000L, 99_800L, START + 3_000L);
+
+        f.accept(1, 12, START + 4_000L);
+
+        RfqBestExecution r = f.record();
+        assertThat(r.tradePrice()).isEqualTo(99_500L);
+        assertThat(r.quotes()).extracting(QuoteLine::bidRank).containsExactly(2, 1, 3);
+        assertThat(r.quotes()).extracting(QuoteLine::offerRank).containsExactly(2, 3, 1);
+        assertThat(r.coverQuoteId()).isEqualTo(11L);
+        assertThat(r.coverPrice()).isEqualTo(99_000L);
+        assertThat(r.bidSize(0)).isEqualTo(QTY);
+        assertThat(r.offerSize(0)).isEqualTo(QTY);
+    }
+
+    @Test
+    void withoutATrade_thereIsNoCover_butTheRanksStillShowTheBest_andThePassIsCancelled() {
+        f.engine();
+        f.request(1, 0, START);
+        f.quote(1, DEALER_A, 11, 99_000L, 100_000L, START + 1_000L);
+        f.quote(1, DEALER_B, 12, 99_500L, 99_900L, START + 2_000L);
+
+        f.requesterPass(1, START + 3_000L);
+
+        RfqBestExecution r = f.record();
+        assertThat(r.outcome()).isEqualTo(RfqBestExecutionView.OUTCOME_CANCELLED);
+        assertThat(r.endText()).isEqualTo("The requester passed");
+        assertThat(r.endTimeMs()).isEqualTo(START + 3_000L);
+        assertThat(r.coverPrice()).isZero();
+        assertThat(r.coverQuoteId()).isZero();
+        assertThat(r.tradeId()).isZero();
+        assertThat(r.quotes()).extracting(QuoteLine::offerRank).containsExactly(2, 1);
+        assertThat(r.quotes()).extracting(QuoteLine::strategyRank).containsExactly(2, 1);
+        assertThat(r.quotes()).extracting(QuoteLine::end).containsOnly(RfqBestExecutionView.END_STANDING);
+    }
+
+    @Test
+    void theDealers_inInvitationOrder_withFirmsParticipantsAndResponses_andTheCounts() {
+        f.engine();
+        f.request(1, 0, START);
+        f.quote(1, DEALER_A, 11, 99_000L, 100_000L, START + 1_000L);
+        f.dealerPass(1, DEALER_B, START + 2_000L);
+        f.quote(1, DEALER_C, 13, 99_000L, 100_100L, START + 3_000L);
+        f.dealerPass(1, DEALER_C, START + 4_000L);
+
+        f.accept(1, 11, START + 5_000L);
+
+        RfqBestExecution r = f.record();
+        assertThat(r.requesterParticipantId()).isEqualTo(REQUESTER_PARTICIPANT);
+        assertThat(r.requesterFirmId()).isEqualTo(900);
+        assertThat(r.requesterAccountId()).isEqualTo(7);
+        assertThat(r.instrumentId()).isEqualTo(INSTRUMENT);
+        assertThat(r.quantity()).isEqualTo(QTY);
+        assertThat(r.quoteType()).isEqualTo(1);
+        assertThat(r.selectionStrategy()).isEqualTo("BEST_PRICE");
+        assertThat(r.venueStartTimeMs()).isEqualTo(START - 1_000L);
+        assertThat(r.dealersAsked()).isEqualTo(3);
+        assertThat(r.firmsAsked()).isEqualTo(2);
+        assertThat(r.dealersQuoting()).isEqualTo(2);
+        assertThat(r.dealersPassing()).isEqualTo(2);
+        assertThat(r.dealersAnswering()).isEqualTo(3);
+        // Invited firm by firm: X's first session, Y's, then X's second.
+        assertThat(r.dealers()).extracting(RfqBestExecution.Dealer::participantId).containsExactly(21, 22, 23);
+        assertThat(r.dealers()).extracting(RfqBestExecution.Dealer::firmId).containsExactly(FIRM_X, FIRM_Y, FIRM_X);
+        assertThat(r.dealers()).extracting(RfqBestExecution.Dealer::quoted).containsExactly(true, false, true);
+        assertThat(r.dealers()).extracting(RfqBestExecution.Dealer::passed).containsExactly(false, true, true);
+        assertThat(r.dealers()).extracting(RfqBestExecution.Dealer::firstResponseTimeMs)
+                .containsExactly(START + 1_000L, START + 2_000L, START + 3_000L);
+        assertThat(quoteOf(r, 13).end()).isEqualTo(RfqBestExecutionView.END_PASSED);
+        assertThat(quoteOf(r, 13).endedTimeMs()).isEqualTo(START + 4_000L);
+        assertThat(quoteOf(r, 13).offerRank()).isZero();
+        assertThat(quoteOf(r, 11).dealerParticipantId()).isEqualTo(21);
+        assertThat(quoteOf(r, 11).dealerFirmId()).isEqualTo(FIRM_X);
+        assertThat(r.coverPrice()).as("the passed quote is not standing").isZero();
+    }
+
+    @Test
+    void aRevision_isAQuoteOfItsOwn_thatReplacesTheDealersPrevious_listedInArrivalOrder() {
+        f.engine();
+        f.request(1, 0, START);
+        f.quote(1, DEALER_A, 11, 99_000L, 100_500L, START + 1_000L);
+        f.quote(1, DEALER_B, 12, 99_000L, 100_200L, START + 2_000L);
+        f.quote(1, DEALER_A, 14, 99_000L, 100_000L, START + 3_000L);
+
+        f.requesterPass(1, START + 4_000L);
+
+        RfqBestExecution r = f.record();
+        assertThat(r.quotes()).extracting(QuoteLine::quoteId).containsExactly(11L, 12L, 14L);
+        assertThat(quoteOf(r, 11).end()).isEqualTo(RfqBestExecutionView.END_REPLACED);
+        assertThat(quoteOf(r, 11).endedTimeMs()).isEqualTo(START + 3_000L);
+        assertThat(quoteOf(r, 11).offerRank()).isZero();
+        assertThat(r.quotes()).extracting(QuoteLine::offerRank).containsExactly(0, 2, 1);
+        assertThat(r.dealers().get(0).firstResponseTimeMs()).isEqualTo(START + 1_000L);
+        assertThat(r.dealersQuoting()).isEqualTo(2);
+    }
+
+    @Test
+    void eachWayAQuoteEnds_isRecordedWithItsTime() {
+        f.engine();
+        f.request(1, 0, START);
+        f.quote(1, DEALER_A, 11, 99_000L, 100_000L, QTY, START + 4_000L, START + 1_000L);
+        f.quote(1, DEALER_B, 12, 99_000L, 100_100L, START + 2_000L);
+        f.quote(1, DEALER_C, 13, 99_000L, 100_200L, START + 2_500L);
+        f.fire(2, START + 4_000L);               // A's quote expires by its timer
+        f.dealerCancel(1, DEALER_B, 12, START + 5_000L);
+        f.dealerDown(DEALER_C, START + 6_000L);  // the last quote gone: no dealer left, the RFQ ends
+
+        RfqBestExecution r = f.record();
+        assertThat(r.quotes()).extracting(QuoteLine::end).containsExactly(RfqBestExecutionView.END_EXPIRED,
+                RfqBestExecutionView.END_WITHDRAWN_BY_DEALER, RfqBestExecutionView.END_DEALER_DISCONNECTED);
+        assertThat(r.quotes()).extracting(QuoteLine::endedTimeMs)
+                .containsExactly(START + 4_000L, START + 5_000L, START + 6_000L);
+        assertThat(r.quotes()).extracting(QuoteLine::validUntilTimeMs).containsExactly(START + 4_000L, 0L, 0L);
+        assertThat(r.outcome()).isEqualTo(RfqBestExecutionView.OUTCOME_EXPIRED);
+        assertThat(r.endText()).isEqualTo("No quotes");
+        assertThat(r.endTimeMs()).isEqualTo(START + 6_000L);
+    }
+
+    @Test
+    void aQuotePastItsValidUntilTime_whoseTimerHasNotFired_isExpiredAtIt_unranked_andNeverTheCover() {
+        f.engine();
+        f.request(1, 0, START);
+        f.quote(1, DEALER_A, 11, 99_000L, 99_000L, QTY, START + 10_000L, START + 1_000L);
+        f.quote(1, DEALER_B, 12, 99_000L, 100_000L, START + 2_000L);
+
+        f.accept(1, 12, START + 20_000L);
+
+        RfqBestExecution r = f.record();
+        assertThat(quoteOf(r, 11).end()).isEqualTo(RfqBestExecutionView.END_EXPIRED);
+        assertThat(quoteOf(r, 11).endedTimeMs()).isEqualTo(START + 10_000L);
+        assertThat(quoteOf(r, 11).offerRank()).isZero();
+        assertThat(quoteOf(r, 11).bidRank()).isZero();
+        assertThat(quoteOf(r, 11).strategyRank()).isZero();
+        assertThat(quoteOf(r, 12).offerRank()).isEqualTo(1);
+        assertThat(quoteOf(r, 12).strategyRank()).as("the best standing quote is rank 1").isEqualTo(1);
+        assertThat(r.coverQuoteId()).isZero();
+        assertThat(r.coverPrice()).isZero();
+    }
+
+    @Test
+    void eachOutcome_withTheTextTheRequesterWasTold() {
+        // No tradeable quote when quoting closes.
+        f.engine();
+        f.request(1, 0, START);
+        f.closeQuoting();
+        // The selection timeout.
+        f.request(2, 0, CLOSE + 1_000L);
+        f.quote(2, DEALER_A, 21, 99_000L, 100_000L, CLOSE + 2_000L);
+        f.fire(1, CLOSE + 1_000L + WINDOW_SECONDS * 1000L);
+        f.fire(3, CLOSE + 1_000L + WINDOW_SECONDS * 1000L + 60_000L);
+        // The venue ends it.
+        long third = CLOSE + 200_000L;
+        f.request(3, 0, third);
+        f.instrumentClosed(third + 1_000L);
+
+        List<RfqBestExecution> records = f.records();
+        assertThat(records).extracting(RfqBestExecution::rfqId).containsExactly(1L, 2L, 3L);
+        assertThat(records).extracting(RfqBestExecution::outcome).containsExactly(
+                RfqBestExecutionView.OUTCOME_EXPIRED, RfqBestExecutionView.OUTCOME_EXPIRED,
+                RfqBestExecutionView.OUTCOME_ENDED_BY_VENUE);
+        assertThat(records).extracting(RfqBestExecution::endText).containsExactly("No tradeable quotes received",
+                "Selection timeout expired", "Instrument closed");
+        assertThat(records.get(0).quotingClosedTimeMs()).isEqualTo(CLOSE);
+        assertThat(records.get(0).endTimeMs()).isEqualTo(CLOSE);
+        assertThat(records.get(1).quotingClosedTimeMs()).isEqualTo(CLOSE + 1_000L + WINDOW_SECONDS * 1000L);
+        assertThat(records.get(1).endTimeMs()).isEqualTo(CLOSE + 1_000L + WINDOW_SECONDS * 1000L + 60_000L);
+        assertThat(records.get(2).quotingClosedTimeMs()).isZero();
+        assertThat(records.get(2).endTimeMs()).isEqualTo(third + 1_000L);
+        assertThat(records.get(2).timeInCompetitionMs()).isEqualTo(1_000L);
+    }
+
+    @Test
+    void sealed_presentation_isRecorded_andTheAcceptanceAfterTheCloseKeepsTheClose() {
+        f.engine();
+        f.engine.setSealedPresentation(instrument -> true);
+        f.request(1, 0, START);
+        f.quote(1, DEALER_A, 11, 99_000L, 100_000L, START + 1_000L);
+        f.closeQuoting();
+
+        f.accept(1, 11, CLOSE + 1_000L);
+
+        RfqBestExecution r = f.record();
+        assertThat(r.presentation()).isEqualTo(RfqBestExecutionView.PRESENTATION_SEALED);
+        assertThat(r.quotingClosedTimeMs()).isEqualTo(CLOSE);
+        assertThat(r.endTimeMs()).isEqualTo(CLOSE + 1_000L);
+    }
+
+    @Test
+    void underBestPriceAndSize_theStrategyRankPutsTheLargerSizeFirst_thePriceRanksByReceipt() {
+        f.engine(new BestPriceAndSizeStrategy(), false, 1 /* DEALER_QUANTITY */);
+        f.request(1, 0, START);
+        f.quote(1, DEALER_A, 11, 99_000L, 100_000L, 50L, 0L, START + 1_000L);
+        f.quote(1, DEALER_B, 12, 99_000L, 100_000L, 80L, 0L, START + 2_000L);
+        f.quote(1, DEALER_C, 13, 99_000L, 100_500L, 90L, 0L, START + 3_000L);
+
+        f.requesterPass(1, START + 4_000L);
+
+        RfqBestExecution r = f.record();
+        assertThat(r.quotes()).extracting(QuoteLine::offerRank).containsExactly(1, 2, 3);
+        assertThat(r.quotes()).extracting(QuoteLine::strategyRank).containsExactly(2, 1, 3);
+    }
+
+    @Test
+    void underWeighted_bySizeOnly_theStrategyRankFollowsTheSize() {
+        f.engine(new WeightedStrategy(0.0, 1.0), false, 1 /* DEALER_QUANTITY */);
+        f.request(1, 0, START);
+        f.quote(1, DEALER_A, 11, 99_000L, 100_000L, 50L, 0L, START + 1_000L);
+        f.quote(1, DEALER_B, 12, 99_000L, 101_000L, 90L, 0L, START + 2_000L);
+        f.quote(1, DEALER_C, 13, 99_000L, 102_000L, 70L, 0L, START + 3_000L);
+
+        f.requesterPass(1, START + 4_000L);
+
+        RfqBestExecution r = f.record();
+        assertThat(r.quotes()).extracting(QuoteLine::offerRank).containsExactly(1, 2, 3);
+        assertThat(r.quotes()).extracting(QuoteLine::strategyRank).containsExactly(3, 1, 2);
+    }
+
+    @Test
+    void underBestPrice_equalPricesKeepTheirArrivalOrder() {
+        f.engine(new BestPriceStrategy(), false, 0);
+        f.request(1, 0, START);
+        f.quote(1, DEALER_A, 11, 99_000L, 100_000L, START + 1_000L);
+        f.quote(1, DEALER_B, 12, 99_000L, 100_000L, START + 1_000L);
+        f.quote(1, DEALER_C, 13, 99_000L, 100_000L, START + 1_000L);
+
+        f.requesterPass(1, START + 4_000L);
+
+        RfqBestExecution r = f.record();
+        assertThat(r.quotes()).extracting(QuoteLine::offerRank).containsExactly(1, 2, 3);
+        assertThat(r.quotes()).extracting(QuoteLine::strategyRank).containsExactly(1, 2, 3);
+    }
+
+    @Test
+    void autoBest_executesTheBestThatPassesRisk_theRiskWithdrawnQuoteIsRecorded_andUnranked() {
+        f.engine(new BestPriceStrategy(), true, 0);
+        f.engine.setRiskCheck(new BlockDealer(DEALER_A), false);
+        f.request(1, 0, START);
+        f.quote(1, DEALER_A, 11, 99_000L, 99_500L, START + 1_000L);
+        f.quote(1, DEALER_B, 12, 99_000L, 100_000L, START + 2_000L);
+        f.quote(1, DEALER_C, 13, 99_000L, 100_200L, START + 3_000L);
+
+        f.closeQuoting();
+
+        RfqBestExecution r = f.record();
+        assertThat(r.executionMode()).isEqualTo(RfqBestExecutionView.MODE_AUTO_BEST);
+        assertThat(r.outcome()).isEqualTo(RfqBestExecutionView.OUTCOME_TRADED);
+        assertThat(r.executedQuoteId()).isEqualTo(12L);
+        assertThat(r.quotingClosedTimeMs()).isEqualTo(CLOSE);
+        assertThat(r.endTimeMs()).isEqualTo(CLOSE);
+        assertThat(quoteOf(r, 11).end()).isEqualTo(RfqBestExecutionView.END_WITHDRAWN_BY_VENUE);
+        assertThat(quoteOf(r, 11).endedTimeMs()).isEqualTo(CLOSE);
+        assertThat(r.quotes()).extracting(QuoteLine::offerRank).containsExactly(0, 1, 2);
+        assertThat(r.quotes()).extracting(QuoteLine::strategyRank).containsExactly(0, 1, 2);
+        assertThat(r.coverQuoteId()).isEqualTo(13L);
+        assertThat(r.coverPrice()).isEqualTo(100_200L);
+    }
+
+    /// A risk check under which one dealer cannot trade.
+    private static final class BlockDealer implements RfqRiskCheck {
+        private final int blocked;
+        private final List<Long> trades = new ArrayList<>();
+
+        BlockDealer(final int blockedArg) {
+            this.blocked = blockedArg;
+        }
+
+        @Override
+        public int check(final int instrumentId, final int requesterId, final int requesterFirmId,
+                         final int requesterAccountId, final int requesterSide, final int dealerId,
+                         final int dealerAccountId, final long price, final long quantity) {
+            return dealerId == blocked ? DEALER_BLOCKED : PASS;
+        }
+
+        @Override
+        public String refusal() {
+            return DEALER_BLOCKED_TEXT;
+        }
+
+        @Override
+        public boolean dealerBlocked(final int dealerId, final int dealerAccountId) {
+            return dealerId == blocked;
+        }
+
+        @Override
+        public void executing(final long tradeId, final int instrumentId, final int requesterAccountId,
+                              final int requesterSide, final int dealerAccountId, final long price,
+                              final long quantity) {
+            trades.add(tradeId);
+        }
+    }
+}

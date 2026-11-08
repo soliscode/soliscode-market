@@ -1,5 +1,6 @@
 package com.soliscode.market.rfq.strategy;
 
+import java.util.Comparator;
 import java.util.List;
 
 import com.soliscode.market.api.Quote;
@@ -10,11 +11,16 @@ import com.soliscode.market.api.Side;
 /// Score = priceWeight * normalizedPrice + sizeWeight * normalizedSize.
 /// Higher score wins.
 ///
-/// Thread safety: stateless after construction. Safe for single-threaded access.
+/// T-0309: sorts with one comparator it keeps, the side, size cap and the quotes' bounds set before
+/// each sort, and a stable insertion sort ([QuoteSort]): ranking allocates nothing.
+///
+/// Thread safety: NOT thread-safe (the comparator's fields); one instance per RFQ engine, used on its
+/// consumer thread only.
 public class WeightedStrategy implements QuoteSelectionStrategy {
 
     private final double priceWeight;
     private final double sizeWeight;
+    private final ScoreOrder order = new ScoreOrder();
 
     /// Creates a weighted strategy with the given score weights.
     ///
@@ -36,6 +42,7 @@ public class WeightedStrategy implements QuoteSelectionStrategy {
         if (quotes.isEmpty()) {
             return quotes;
         }
+        boolean buy = side == Side.BUY;
 
         // Find min/max price for normalization
         long minPrice = Long.MAX_VALUE;
@@ -43,8 +50,10 @@ public class WeightedStrategy implements QuoteSelectionStrategy {
         long minQty = Long.MAX_VALUE;
         long maxQty = Long.MIN_VALUE;
 
-        for (Quote q : quotes) {
-            long price = (side == Side.BUY) ? q.askPrice() : q.bidPrice();
+        int n = quotes.size();
+        for (int i = 0; i < n; i++) {
+            Quote q = quotes.get(i);
+            long price = buy ? q.askPrice() : q.bidPrice();
             if (price < minPrice) {
                 minPrice = price;
             }
@@ -60,33 +69,40 @@ public class WeightedStrategy implements QuoteSelectionStrategy {
             }
         }
 
-        final long minP = minPrice;
-        final long maxP = maxPrice;
-        final long minQ = minQty;
-        final long maxQ = maxQty;
-        final long priceRange = maxP - minP;
-        final long qtyRange = maxQ - minQ;
-
-        quotes.sort((a, b) -> {
-            double scoreA = computeScore(a, side, minP, priceRange, minQ, qtyRange, sizeCap);
-            double scoreB = computeScore(b, side, minP, priceRange, minQ, qtyRange, sizeCap);
-            return Double.compare(scoreB, scoreA); // descending (higher score wins)
-        });
-
+        order.buy = buy;
+        order.sizeCap = sizeCap;
+        order.minP = minPrice;
+        order.priceRange = maxPrice - minPrice;
+        order.minQ = minQty;
+        order.qtyRange = maxQty - minQty;
+        QuoteSort.sort(quotes, order);
         return quotes;
     }
 
-    private double computeScore(final Quote q, final Side side,
-                                final long minP, final long priceRange,
-                                final long minQ, final long qtyRange, final long sizeCap) {
-        long price = (side == Side.BUY) ? q.askPrice() : q.bidPrice();
-        // For BUY: lower price is better -> invert normalization
-        double normalizedPrice = (priceRange == 0) ? 1.0 :
-            (side == Side.BUY)
-                ? 1.0 - (double)(price - minP) / priceRange
-                : (double)(price - minP) / priceRange;
-        double normalizedQty = (qtyRange == 0) ? 1.0 :
-            (double)(Math.min(q.quantity(), sizeCap) - minQ) / qtyRange;
-        return priceWeight * normalizedPrice + sizeWeight * normalizedQty;
+    /// The higher score first.
+    private final class ScoreOrder implements Comparator<Quote> {
+        private boolean buy;
+        private long sizeCap = Long.MAX_VALUE;
+        private long minP;
+        private long priceRange;
+        private long minQ;
+        private long qtyRange;
+
+        @Override
+        public int compare(final Quote a, final Quote b) {
+            return Double.compare(score(b), score(a)); // descending (higher score wins)
+        }
+
+        private double score(final Quote q) {
+            long price = buy ? q.askPrice() : q.bidPrice();
+            // For BUY: lower price is better -> invert normalization
+            double normalizedPrice = (priceRange == 0) ? 1.0
+                : buy
+                    ? 1.0 - (double) (price - minP) / priceRange
+                    : (double) (price - minP) / priceRange;
+            double normalizedQty = (qtyRange == 0) ? 1.0
+                : (double) (Math.min(q.quantity(), sizeCap) - minQ) / qtyRange;
+            return priceWeight * normalizedPrice + sizeWeight * normalizedQty;
+        }
     }
 }

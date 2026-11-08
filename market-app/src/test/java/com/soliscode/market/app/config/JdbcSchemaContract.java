@@ -7,6 +7,7 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.Duration;
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
@@ -34,6 +35,9 @@ import com.soliscode.market.api.NewGroupRequest;
 import com.soliscode.market.api.NewSessionRequest;
 import com.soliscode.market.api.PriceScale;
 import com.soliscode.market.api.Principal;
+import com.soliscode.market.api.RfqBestExecution;
+import com.soliscode.market.api.RfqBestExecutionRecords;
+import com.soliscode.market.api.RfqBestExecutionView;
 import com.soliscode.market.api.RfqRole;
 import com.soliscode.market.api.RiskLimitsConfig;
 import com.soliscode.market.api.SecurityIdSource;
@@ -44,7 +48,9 @@ import com.soliscode.market.api.Validator;
 import com.soliscode.market.app.instrument.InstrumentGroupJdbcDualWriter;
 import com.soliscode.market.app.instrument.InstrumentJdbcStore;
 import com.soliscode.market.app.membership.MembershipJdbcDualWriter;
+import com.soliscode.market.audit.BestExecutionRecord;
 import com.soliscode.market.audit.JdbcAuditStore;
+import com.soliscode.market.audit.JdbcBestExecutionRecords;
 import com.soliscode.market.audit.TradeRecord;
 import com.soliscode.market.refdata.InMemoryInstrumentGroupService;
 import com.soliscode.market.refdata.InMemoryInstrumentService;
@@ -92,11 +98,12 @@ abstract class JdbcSchemaContract {
     @Test
     void theMigrations_buildTheSchemaFromAnEmptyDatabase() throws Exception {
         assertThat(Flyway.configure().dataSource(ds).locations("classpath:db/migration").load().info().current()
-                .getVersion().getVersion()).isEqualTo("15");
+                .getVersion().getVersion()).isEqualTo("16");
         assertThat(count("SELECT COUNT(*) FROM market_price_scale WHERE decimals = 9")).isEqualTo(1);
         for (String table : List.of("market_config_properties", "market_instruments", "market_reference_prices",
                 "market_firm_config", "market_config_audit", "market_firms", "market_accounts", "market_sessions",
-                "market_instrument_groups", "market_trade_records", "audit_watermarks", "rfq_dealer_allowlist")) {
+                "market_instrument_groups", "market_trade_records", "audit_watermarks", "rfq_dealer_allowlist",
+                "market_rfq_best_execution")) {
             assertThat(count("SELECT COUNT(*) FROM " + table)).as(table).isZero();
         }
     }
@@ -109,7 +116,7 @@ abstract class JdbcSchemaContract {
         Flyway.configure().dataSource(stopped).locations("classpath:db/migration").target("5").load().migrate();
         Flyway latest = Flyway.configure().dataSource(stopped).locations("classpath:db/migration").load();
         assertThat(latest.migrate().success).isTrue();
-        assertThat(latest.info().current().getVersion().getVersion()).isEqualTo("15");
+        assertThat(latest.info().current().getVersion().getVersion()).isEqualTo("16");
         ds = stopped;
         assertThat(count("SELECT COUNT(*) FROM market_sessions")).isZero();
     }
@@ -284,6 +291,38 @@ abstract class JdbcSchemaContract {
         assertThat(count("SELECT trade_date FROM market_trade_records WHERE trade_id = 77")).isEqualTo(20_251_103);
         assertThat(count("SELECT position FROM audit_watermarks WHERE shard_id = 15")).isEqualTo(2);
         assertThat(store.position(TradeRecord.SOURCE_RFQ)).isEqualTo(2L);
+    }
+
+    /// T-0309 (RQ-9): V16's table takes the best-execution records, once across a replay, and the reader
+    /// finds one by its RFQ and a date's a page at a time, on each database.
+    @Test
+    void theAuditStore_writesBestExecutionRecords_andTheReaderReadsThemBack() throws Exception {
+        JdbcAuditStore store = new JdbcAuditStore(ds);
+        List<BestExecutionRecord> batch = new ArrayList<>();
+        for (int i = 1; i <= 3; i++) {
+            RfqBestExecution r = new RfqBestExecution(1L, i, 5, 0, 10L, 1, 40, 2, 9, 0, 0, "BEST_PRICE", 500L,
+                    2_000L, 3_000L + i, 2_500L + i, RfqBestExecutionView.OUTCOME_TRADED, "", 88L, 7L, 99_515_625_000L,
+                    10L, 99_000_000_000L, 8L, 2, 2, 2, 2, 0, 0, false, "R" + i, "REQ", "qr-" + i,
+                    List.of(new RfqBestExecution.Dealer(41, 3, true, false, 1_000L, "DLR")),
+                    List.of(new RfqBestExecution.QuoteLine(7L, 41, 3, 1, 99_000_000_000L, 99_515_625_000L, 10L, 10L,
+                            0L, 1_000L, 0L, RfqBestExecutionView.END_EXECUTED, 1, 1, 1, "Q7", "DLR", "d-7")));
+            batch.add(new BestExecutionRecord(r, 20_251_103, TradeRecord.SOURCE_RFQ, i));
+        }
+        store.write(batch, TradeRecord.SOURCE_RFQ, 3L);
+        store.write(batch, TradeRecord.SOURCE_RFQ, 3L);
+
+        assertThat(count("SELECT COUNT(*) FROM market_rfq_best_execution")).as("a replay writes nothing").isEqualTo(3);
+        JdbcBestExecutionRecords reader = new JdbcBestExecutionRecords(ds);
+        assertThat(reader.find(2L)).get().satisfies(r -> {
+            assertThat(r.quoteReqId()).isEqualTo("qr-2");
+            assertThat(r.quotes().get(0).dealerQuoteId()).isEqualTo("d-7");
+            assertThat(r.coverPrice()).isEqualTo(99_000_000_000L);
+        });
+        RfqBestExecutionRecords.Page first = reader.forDate(LocalDate.of(2025, 11, 3), 0, 2);
+        assertThat(first.records()).extracting(RfqBestExecution::rfqId).containsExactly(1L, 2L);
+        assertThat(first.more()).isTrue();
+        assertThat(reader.forDate(LocalDate.of(2025, 11, 3), 2, 2).records()).extracting(RfqBestExecution::rfqId)
+                .containsExactly(3L);
     }
 
     private long count(final String sql) throws SQLException {

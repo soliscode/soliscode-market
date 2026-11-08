@@ -10,12 +10,18 @@ import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.soliscode.market.api.RfqBestExecution;
+import com.soliscode.market.api.RfqBestExecutionEvent;
+import com.soliscode.market.api.RfqBestExecutionView;
 import com.soliscode.market.api.RfqEvent;
 import com.soliscode.market.api.RfqEventJournal;
 import com.soliscode.market.api.RfqEventReader;
 
 /// ADR 048 (T-0306): Topology A's RFQ event journal, a ring in memory. Positions count from 1 in
-/// each run. The engine's events are immutable, so the ring holds them as they are. The writer
+/// each run. The engine's events are immutable, so the ring holds them as they are; T-0309: except a
+/// best-execution event, whose event object and record the engine reuses, so the ring holds an
+/// immutable copy of it ([RfqBestExecutionEvent]), the one allocation Topology A's relaxation of
+/// constitution N-10 allows here. The writer
 /// waits only when the slowest reader is a whole ring behind, so no event is ever dropped (ADR 045's
 /// Topology A journal).
 ///
@@ -48,9 +54,22 @@ public final class InMemoryRfqEventJournal implements RfqEventJournal {
         if (position - slowestRead() > slots.length()) {
             waitForReaders(position);
         }
-        slots.set((int) (position - 1) & mask, event);
+        slots.set((int) (position - 1) & mask, kept(event));
         written.set(position); // publishes the slot to the readers
         return position;
+    }
+
+    /// T-0309: what the ring keeps of `event`: the event itself, or an immutable copy of a
+    /// best-execution event the engine reuses.
+    private static RfqEvent kept(final RfqEvent event) {
+        if (event.eventType() != RfqEvent.BEST_EXECUTION || event instanceof RfqBestExecutionEvent) {
+            return event;
+        }
+        RfqBestExecutionView record = event.bestExecution();
+        if (record == null) {
+            throw new IllegalArgumentException("a best-execution event without its record: RFQ " + event.rfqId());
+        }
+        return new RfqBestExecutionEvent(RfqBestExecution.copyOf(record));
     }
 
     @Override

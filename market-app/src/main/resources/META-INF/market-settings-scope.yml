@@ -105,6 +105,8 @@ scopes:
     applies: "The process that records audit trade records (T-0307): the main venue process (audit and session-active roles) outside ROLE_DRIVEN; in ROLE_DRIVEN the audit role or the session-active process, as the orchestrator sets market.audit.record."
   - prefix: market.audit.feed-capacity
     applies: "Where audit is fed by the session process's pollers: Topology A, and the session-active process of Topology C (T-0307)."
+  - prefix: market.audit.best-execution-feed-capacity
+    applies: "Where audit takes the RFQ best-execution records from the RFQ response poller, the RFQ journal not being durable: Topology A, and Topology C without persistence (T-0309)."
   - prefix: market.drop-copy
     applies: "Every topology's session-active role; read only when market.drop-copy.enabled=true."
   - prefix: market.drop-copy.enabled

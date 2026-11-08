@@ -25,7 +25,7 @@ public interface AuditSource {
     /// @param into where the records go
     /// @param max the most events to read
     /// @return the number of events read (records or not); 0 when there is none
-    int poll(List<TradeRecord> into, int max);
+    int poll(List<AuditRecord> into, int max);
 
     /// The position of the last event read (for a durable source).
     ///

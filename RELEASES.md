@@ -5,6 +5,34 @@ Renumbered on 2026-10-20 (T-0268): these releases were made as `1.0.N` and are n
 Each release is installed in the local Maven repository as `0.1.N` and tagged `v0.1.N`.
 See docs/tech-design/reference/build-and-test.md, "Releases".
 
+## Unreleased
+
+Merged since the last release. The next `/release` uses the caller-visible changes below and
+replaces this section with the release's own.
+
+### Caller-visible changes
+
+- **Every RFQ's best-execution record is kept in audit and exported by the admin API (T-0309, RQ-9).** Before, nothing of an RFQ's competition was kept beyond its trade.
+  - **The record:** every quote the venue accepted, in arrival order (a revision is a quote of its own), with its venue and dealer QuoteIDs, dealer, prices, sizes, ValidUntilTime, when it arrived and stopped standing, and how it ended; the dealers asked (sessions and firms) and answering (quoted or passed); the open, quoting-closed and end times and the time in competition; the outcome and the requester's Text; the trade.
+  - **Ranks:** each quote standing at the end of competition is ranked on each side by price and by the venue's quote-selection strategy (user decision).
+  - **The cover:** the best price, on the side the requester traded, of a standing quote other than the one executed (user decision), whatever losing dealers are told.
+  - **Export:** `GET /admin/rfq/{rfqId}/best-execution` (`R` optional; 404 when none is kept, 400 for a bad id) and `GET /admin/rfq/best-execution?date=YYYY-MM-DD[&offset=n][&limit=m]` (`{date, offset, records, next}`, at most 5,000 a page, default 500), JSON with decimal prices and ISO-8601 UTC times; 500 `READ_FAILED` when the store cannot be read.
+  - **Kept** in `{market.eod.output-dir}/audit/best-execution-<date>.log` (JSON lines), or, with persistence and a database, the new table `market_rfq_best_execution` (migration V16).
+  - **A restart** (`restart.open-rfqs` END) gives each RFQ it ends a partial record, marked `incomplete`, until RQ-10 (#310) rebuilds open RFQs (user decision).
+- **The RFQ event journal carries a journal-only event, type 15 (BEST_EXECUTION)**, its record after an ordinary entry (SBE schema version 11, message `RfqBestExecution`); a 0.1.29 reader decodes the entry and ignores it. `REQUEST_ACCEPTED` now carries the open time (`transactTimeMs`).
+- **`market.rfq.max-dealers` above 1,024 is refused at start-up**, the most dealers a best-execution record lists.
+- **Database migration V16 (T-0309)** under persistence with a database: adds `market_rfq_best_execution`.
+
+### Settings
+
+- **Added** `market.rfq.best-execution.max-quotes` (integer, default the larger of 64 and `market.rfq.max-dealers`): T-0309 (RQ-9): the quotes an RFQ's best-execution record lists; once full, a new quote takes the place of the oldest no longer standing, and the record counts those left out. Refused at start-up below `market.rfq.max-dealers` or above 1,024.
+- **Added** `market.audit.best-execution-feed-capacity` (integer, default `4096`): T-0309: the best-execution records the RFQ response poller's feed to audit holds, where the RFQ journal is not durable (Topology A, and C without persistence); a power of two of at least 256. A full feed drops and counts.
+- **Changed** `market.rfq.max-dealers`: now refused at start-up above 1,024.
+
+### Tasks
+
+- T-0309: RFQ best-execution record (RQ-9)
+
 ## 0.1.29 — 2026-11-05
 
 Commit `1c8da94e`. Full system suite: Tests run: 723, Failures: 0, Errors: 0, Skipped: 7.

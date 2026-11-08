@@ -57,7 +57,7 @@ public final class MatchingJournalSource implements AuditSource {
     }
 
     @Override
-    public int poll(final List<TradeRecord> into, final int max) {
+    public int poll(final List<AuditRecord> into, final int max) {
         EventLogTailer reader = tailer;
         if (reader == null) {
             boolean first = position < 0;

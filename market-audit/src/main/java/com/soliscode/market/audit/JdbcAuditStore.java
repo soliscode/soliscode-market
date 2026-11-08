@@ -9,19 +9,44 @@ import java.util.List;
 
 import javax.sql.DataSource;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import com.soliscode.market.api.PriceScale;
+import com.soliscode.market.api.RfqBestExecution;
+import com.soliscode.market.api.RfqBestExecutionView;
 
 /// T-0307 (ADR 049): audit trade records in the table `market_trade_records`, each keyed by its
 /// source and position (`shard_id`, `seq_no`) and written once, with each durable source's position
 /// in `audit_watermarks` in the same transaction: a restart resumes after the position, and a replay
 /// writes nothing twice. Runs on H2 and PostgreSQL (T-0296).
+///
+/// T-0309 (RQ-9): best-execution records go to `market_rfq_best_execution` (migration V16), keyed the
+/// same way and checked before each insert, so a replay writes nothing twice and no duplicate rolls a
+/// batch back. An incomplete record whose RFQ already has a complete row is not written; a complete
+/// record removes the incomplete rows of its RFQ (partial records exist only with persistence, where
+/// RFQ ids are unique across runs).
 public final class JdbcAuditStore implements AuditStore {
+
+    /// T-0309: the length of `record_json` (V16).
+    static final int MAX_RECORD_JSON = 1_000_000;
 
     private static final String EXISTS_SQL = "SELECT 1 FROM market_trade_records WHERE shard_id = ? AND seq_no = ?";
     private static final String INSERT_SQL = "INSERT INTO market_trade_records "
             + "(shard_id, seq_no, mechanism, exec_type, trade_id, ref_trade_id, order_id, account_id, instrument_id,"
             + " side, fill_price, fill_qty, cum_qty, leaves_qty, transact_time_ms, trade_date, timestamp_nanos) "
             + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+    private static final Logger LOG = LoggerFactory.getLogger(JdbcAuditStore.class);
+    private static final String BX_EXISTS_SQL =
+            "SELECT 1 FROM market_rfq_best_execution WHERE shard_id = ? AND seq_no = ?";
+    private static final String BX_COMPLETE_EXISTS_SQL =
+            "SELECT 1 FROM market_rfq_best_execution WHERE rfq_id = ? AND incomplete = FALSE";
+    private static final String BX_DELETE_INCOMPLETE_SQL =
+            "DELETE FROM market_rfq_best_execution WHERE rfq_id = ? AND incomplete = TRUE";
+    private static final String BX_INSERT_SQL = "INSERT INTO market_rfq_best_execution "
+            + "(shard_id, seq_no, venue_start_ms, rfq_id, trade_date, instrument_id, outcome, open_time_ms,"
+            + " end_time_ms, trade_id, cover_price, dealers_asked, dealers_answering, incomplete, record_json) "
+            + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
     private static final String POSITION_SQL = "SELECT position FROM audit_watermarks WHERE shard_id = ?";
     private static final String UPDATE_POSITION_SQL =
             "UPDATE audit_watermarks SET position = ?, updated_at = CURRENT_TIMESTAMP WHERE shard_id = ?";
@@ -51,13 +76,16 @@ public final class JdbcAuditStore implements AuditStore {
     }
 
     @Override
-    public void write(final List<TradeRecord> records, final int source, final long position) {
+    public void write(final List<? extends AuditRecord> records, final int source, final long position) {
         try (Connection conn = dataSource.getConnection()) {
             boolean autoCommit = conn.getAutoCommit();
             conn.setAutoCommit(false);
             try {
-                for (TradeRecord record : records) {
-                    insert(conn, record);
+                for (AuditRecord record : records) {
+                    switch (record) {
+                        case TradeRecord trade -> insert(conn, trade);
+                        case BestExecutionRecord bestExecution -> insert(conn, bestExecution);
+                    }
                 }
                 if (source >= 0) {
                     keepPosition(conn, source, position);
@@ -70,7 +98,7 @@ public final class JdbcAuditStore implements AuditStore {
                 conn.setAutoCommit(autoCommit);
             }
         } catch (SQLException e) {
-            throw new AuditWriteException("Failed to write " + records.size() + " audit trade record(s)", e);
+            throw new AuditWriteException("Failed to write " + records.size() + " audit record(s)", e);
         }
     }
 
@@ -114,6 +142,87 @@ public final class JdbcAuditStore implements AuditStore {
             ps.setInt(col++, record.tradeDate());
             ps.setLong(col, record.transactTimeMs() * 1_000_000L);
             ps.executeUpdate();
+        }
+    }
+
+    private static void insert(final Connection conn, final BestExecutionRecord bx) throws SQLException {
+        RfqBestExecution record = bx.record();
+        boolean keyed = bx.position() != 0L;
+        if (keyed && exists(conn, BX_EXISTS_SQL, bx.source(), bx.position())) {
+            return;
+        }
+        if (record.incomplete()) {
+            try (PreparedStatement ps = conn.prepareStatement(BX_COMPLETE_EXISTS_SQL)) {
+                ps.setLong(1, record.rfqId());
+                try (ResultSet rs = ps.executeQuery()) {
+                    if (rs.next()) {
+                        return;
+                    }
+                }
+            }
+        } else {
+            try (PreparedStatement ps = conn.prepareStatement(BX_DELETE_INCOMPLETE_SQL)) {
+                ps.setLong(1, record.rfqId());
+                ps.executeUpdate();
+            }
+        }
+        try (PreparedStatement ps = conn.prepareStatement(BX_INSERT_SQL)) {
+            int col = 1;
+            if (keyed) {
+                ps.setInt(col++, bx.source());
+                ps.setLong(col++, bx.position());
+            } else {
+                ps.setNull(col++, Types.INTEGER);
+                ps.setNull(col++, Types.BIGINT);
+            }
+            ps.setLong(col++, record.venueStartTimeMs());
+            ps.setLong(col++, record.rfqId());
+            ps.setInt(col++, bx.tradeDate());
+            ps.setInt(col++, record.instrumentId());
+            ps.setString(col++, RfqBestExecutionView.outcomeName(record.outcome()));
+            ps.setLong(col++, record.openTimeMs());
+            ps.setLong(col++, record.endTimeMs());
+            ps.setLong(col++, record.tradeId());
+            ps.setBigDecimal(col++, PriceScale.toBigDecimal(record.coverPrice()));
+            ps.setInt(col++, record.dealersAsked());
+            ps.setInt(col++, record.dealersAnswering());
+            ps.setBoolean(col++, record.incomplete());
+            ps.setString(col, fitted(bx));
+            ps.executeUpdate();
+        }
+    }
+
+    /// The record's JSON, within `record_json`'s length (V16: 1,000,000 characters). A record too long
+    /// for it (both caps near 1,024 and very long dealer QuoteIDs) is kept without its quotes, counted
+    /// as not listed, and logged at ERROR: a record that never fits would otherwise be retried forever
+    /// and stall the RFQ source.
+    static String fitted(final BestExecutionRecord bx) {
+        String json = BestExecutionJson.format(bx);
+        if (json.length() <= MAX_RECORD_JSON) {
+            return json;
+        }
+        RfqBestExecution r = bx.record();
+        LOG.error("Best-execution record of RFQ {} is {} characters, above the table's {}: kept without its {} "
+                + "quote(s)", r.rfqId(), json.length(), MAX_RECORD_JSON, r.quotes().size());
+        RfqBestExecution trimmed = new RfqBestExecution(r.venueStartTimeMs(), r.rfqId(), r.instrumentId(), r.side(),
+                r.quantity(), r.quoteType(), r.requesterParticipantId(), r.requesterFirmId(), r.requesterAccountId(),
+                r.executionMode(), r.presentation(), r.selectionStrategy(), r.openTimeMs(), r.quotingClosedTimeMs(),
+                r.endTimeMs(), r.timeInCompetitionMs(), r.outcome(), r.endText(), r.tradeId(), r.executedQuoteId(),
+                r.tradePrice(), r.tradeQuantity(), r.coverPrice(), r.coverQuoteId(), r.dealersAsked(),
+                r.firmsAsked(), r.dealersAnswering(), r.dealersQuoting(), r.dealersPassing(),
+                r.quotesNotListed() + r.quotes().size(), r.incomplete(), r.venueRfqId(), r.requesterCompId(),
+                r.quoteReqId(), r.dealers(), List.of());
+        return BestExecutionJson.format(new BestExecutionRecord(trimmed, bx.tradeDate(), bx.source(), bx.position()));
+    }
+
+    private static boolean exists(final Connection conn, final String sql, final int source, final long position)
+            throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setInt(1, source);
+            ps.setLong(2, position);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next();
+            }
         }
     }
 

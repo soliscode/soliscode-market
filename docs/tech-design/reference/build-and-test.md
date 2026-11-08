@@ -330,7 +330,7 @@ graph TD
 | `market-matching` | market-api | Matching layer |
 | `market-rfq` | market-api | RFQ engine |
 | `market-marketdata` | market-api | Market data broadcast |
-| `market-audit` | market-api | Off-critical-path audit services |
+| `market-audit` | market-api (and `jackson-databind`, T-0309) | Off-critical-path audit services |
 | `market-admin` | market-api, market-transport | Admin interface: FIX admin sessions, REST controllers, JMX MBeans (Spring web/JMX annotations sanctioned here — see "Spring annotation confinement" below). DI wiring still lives in `market-app` |
 | `market-eod` | market-api | End-of-day processing: settlement position computation, file generation, daily volume reset (Feature 029) |
 | `market-event-feed-core` | market-api, market-transport | Transport-agnostic core of the market event feed (ADR-037, T-0188): read-only Chronicle tailers over the command log, event log, book-changed log and admin broadcast; checkpointing; projections; `FeedSink` output interface. Not a venue process: embedded by the Kafka output (`market-event-feed`, T-0197) and the WebUI venue plugin (`admin-ui`, T-0198). Test scope only on `market-matching` / `market-sequencer` (writer-layout contract tests) |

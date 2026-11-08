@@ -7,6 +7,7 @@ import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.LockSupport;
@@ -18,8 +19,12 @@ import org.springframework.boot.WebApplicationType;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.context.ConfigurableApplicationContext;
 
+import com.soliscode.market.api.RfqBestExecution;
+import com.soliscode.market.api.RfqBestExecutionRecords;
+import com.soliscode.market.api.RfqBestExecutionView;
 import com.soliscode.market.app.MarketApplication;
 import com.soliscode.market.app.config.EndOfDayRun;
+import com.soliscode.market.audit.FileBestExecutionRecords;
 import com.soliscode.market.eventfeed.FeedRuntime;
 import com.soliscode.market.eventfeed.VenueFeed;
 import com.soliscode.market.eventfeed.VenuePaths;
@@ -44,7 +49,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 ///   - the audit trade records hold the trade's two legs once: the restarted recorder resumes after
 ///     its kept position;
 ///   - the event feed reads the RFQ journal (`rfq-events`) and emits the two legs as `trades` rows,
-///     `mechanism` RFQ, keyed by their RFQ journal index.
+///     `mechanism` RFQ, keyed by their RFQ journal index;
+///   - T-0309 (RQ-9): the traded RFQ's best-execution record is kept once, from the durable journal,
+///     and read back after the restart. (An RFQ a restart ends: `RfqRestartSystemTest`.)
 @Tag("system")
 class TopologyBRfqDownstreamSystemTest {
 
@@ -61,11 +68,12 @@ class TopologyBRfqDownstreamSystemTest {
         ResumingOrderEntryClient dealer = new ResumingOrderEntryClient(DEALER, VENUE);
         String tradeId;
         LocalDate tradeDate;
+        String rfq;
 
         ConfigurableApplicationContext ctx1 = start(dir);
         try {
             logOn(port(ctx1), requester, dealer, true);
-            String rfq = openAndQuote(requester, dealer, "QR-" + id(), "DQ-" + id());
+            rfq = openAndQuote(requester, dealer, "QR-" + id(), "DQ-" + id());
             String hitId = "HIT-" + id();
             hit(requester, hitId, presentedQuote(requester, rfq));
             Message fill = requester.awaitMessage(m -> "8".equals(m.msgType()) && "F".equals(field(m, 150))
@@ -93,6 +101,28 @@ class TopologyBRfqDownstreamSystemTest {
             Path audit = dir.resolve("eod").resolve("audit").resolve("trades-" + tradeDate + ".log");
             List<String> legs = awaitLines(audit, tradeId, 2);
             assertThat(legs).hasSize(2).allMatch(l -> l.startsWith("RFQ,2," + tradeId + ","));
+
+            // T-0309: the best-execution records, from the durable journal, each kept once, read back as
+            // the admin API reads them (this profile runs no admin API).
+            RfqBestExecutionRecords records = new FileBestExecutionRecords(dir.resolve("eod").resolve("audit"));
+            RfqBestExecution traded = awaitRecord(records, rfq);
+            assertThat(traded.outcome()).isEqualTo(RfqBestExecutionView.OUTCOME_TRADED);
+            assertThat(traded.incomplete()).isFalse();
+            assertThat(traded.dealersAsked()).isEqualTo(1);
+            assertThat(traded.dealersQuoting()).isEqualTo(1);
+            assertThat(Long.toString(traded.tradeId())).isEqualTo(tradeId);
+            assertThat(traded.coverQuoteId()).as("one quote: no cover").isZero();
+            assertThat(traded.quotes()).singleElement().satisfies(q -> {
+                assertThat(q.end()).isEqualTo(RfqBestExecutionView.END_EXECUTED);
+                assertThat(q.dealerCompId()).isEqualTo(DEALER);
+            });
+            assertThat(traded.requesterCompId()).isEqualTo(REQUESTER);
+            Path bestExecution = dir.resolve("eod").resolve("audit")
+                    .resolve("best-execution-" + tradeDate + ".log");
+            LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(500)); // a duplicate's chance to show
+            assertThat(Files.readAllLines(bestExecution).stream()
+                    .filter(l -> l.contains("\"venueRfqId\":\"" + rfq + "\"")).count())
+                    .as("the traded RFQ's record, once across the restart").isEqualTo(1L);
         } finally {
             requester.close();
             dealer.close();
@@ -118,6 +148,18 @@ class TopologyBRfqDownstreamSystemTest {
             feed.stop();
             feedThread.join(TimeUnit.SECONDS.toMillis(5));
         }
+    }
+
+    private static RfqBestExecution awaitRecord(final RfqBestExecutionRecords records, final String venueRfqId) {
+        long id = Long.parseLong(venueRfqId.substring(1));
+        long deadline = System.nanoTime() + TIMEOUT.toNanos();
+        Optional<RfqBestExecution> found = records.find(id);
+        while (found.isEmpty() && System.nanoTime() < deadline) {
+            LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(50));
+            found = records.find(id);
+        }
+        assertThat(found).as("the record of %s", venueRfqId).isPresent();
+        return found.orElseThrow();
     }
 
     private static List<InMemoryFeedSink.Event> awaitRfqTrades(final InMemoryFeedSink sink, final String tradeId,

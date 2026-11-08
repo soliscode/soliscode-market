@@ -63,11 +63,11 @@ class MatchingJournalSourceTest {
         Queue q = queueOf(3);
         MatchingJournalSource source = new MatchingJournalSource(q::openAfter, 1L, TradeDateFunction.UTC);
 
-        List<TradeRecord> records = new ArrayList<>();
+        List<AuditRecord> records = new ArrayList<>();
         assertThat(source.poll(records, 10)).isEqualTo(2);
 
-        assertThat(records).extracting(TradeRecord::tradeId).containsExactly(2L, 3L);
-        assertThat(records).extracting(TradeRecord::position).containsExactly(2L, 3L);
+        assertThat(AuditFixtures.trades(records)).extracting(TradeRecord::tradeId).containsExactly(2L, 3L);
+        assertThat(AuditFixtures.trades(records)).extracting(TradeRecord::position).containsExactly(2L, 3L);
         assertThat(source.position()).isEqualTo(3L);
     }
 
@@ -76,14 +76,14 @@ class MatchingJournalSourceTest {
         Queue q = queueOf(3);
         MatchingJournalSource source = new MatchingJournalSource(q::openAfter, -1L, TradeDateFunction.UTC);
 
-        List<TradeRecord> records = new ArrayList<>();
+        List<AuditRecord> records = new ArrayList<>();
         assertThat(source.poll(records, 10)).isPositive();
         assertThat(records).isEmpty();
         assertThat(source.position()).isEqualTo(3L);
 
         q.events.add(AuditFixtures.fill(2, 4L, 104L, 4, 0, 1L, 10L));
         source.poll(records, 10);
-        assertThat(records).extracting(TradeRecord::tradeId).containsExactly(4L);
+        assertThat(AuditFixtures.trades(records)).extracting(TradeRecord::tradeId).containsExactly(4L);
     }
 
     @Test
@@ -91,7 +91,7 @@ class MatchingJournalSourceTest {
         Queue q = queueOf(3);
         q.failAt = 2L;
         MatchingJournalSource source = new MatchingJournalSource(q::openAfter, -1L, TradeDateFunction.UTC);
-        List<TradeRecord> records = new ArrayList<>();
+        List<AuditRecord> records = new ArrayList<>();
 
         assertThatThrownBy(() -> source.poll(records, 10)).isInstanceOf(IllegalStateException.class);
         source.poll(records, 10);

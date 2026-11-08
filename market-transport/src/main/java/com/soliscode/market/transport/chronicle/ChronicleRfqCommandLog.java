@@ -25,7 +25,8 @@ import com.soliscode.market.transport.codec.sbe.RfqCommandCodec;
 /// T-0311: an entry's length varies with the dealer firms a QuoteRequest names; each is read by its
 /// own length, so an entry written under schema version 9 (the block alone) reads as naming none.
 ///
-/// Thread safety: [#append] from the RFQ engine's thread; [#lastSeqNo] and [#read] at start-up.
+/// Thread safety: [#append] from the RFQ engine's thread; [#lastSeqNo], [#lastTimestampMs] and [#read]
+/// at start-up.
 public final class ChronicleRfqCommandLog implements RfqCommandLog, AutoCloseable {
 
     private final ChronicleQueue queue;
@@ -53,6 +54,15 @@ public final class ChronicleRfqCommandLog implements RfqCommandLog, AutoCloseabl
         try (ExcerptTailer back = queue.createTailer().direction(TailerDirection.BACKWARD).toEnd()) {
             RfqCommandCodec.Logged last = next(back);
             return last != null ? last.seqNo() : 0L;
+        }
+    }
+
+    /// T-0309: the venue time of the last command (read backwards from the end), 0 for an empty log.
+    @Override
+    public long lastTimestampMs() {
+        try (ExcerptTailer back = queue.createTailer().direction(TailerDirection.BACKWARD).toEnd()) {
+            RfqCommandCodec.Logged last = next(back);
+            return last != null ? last.timestampMs() : 0L;
         }
     }
 

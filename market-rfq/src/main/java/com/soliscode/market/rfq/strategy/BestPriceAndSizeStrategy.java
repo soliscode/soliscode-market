@@ -1,5 +1,6 @@
 package com.soliscode.market.rfq.strategy;
 
+import java.util.Comparator;
 import java.util.List;
 
 import com.soliscode.market.api.Quote;
@@ -8,8 +9,14 @@ import com.soliscode.market.api.Side;
 
 /// Ranks by price first, then by quantity (largest wins among equal prices).
 ///
-/// Thread safety: stateless. Safe for single-threaded access from the RFQ consumer thread.
+/// T-0309: sorts with one comparator it keeps, the side and size cap set before each sort, and a
+/// stable insertion sort ([QuoteSort]): ranking allocates nothing.
+///
+/// Thread safety: NOT thread-safe (the comparator's fields); one instance per RFQ engine, used on its
+/// consumer thread only.
 public class BestPriceAndSizeStrategy implements QuoteSelectionStrategy {
+
+    private final PriceAndSizeOrder order = new PriceAndSizeOrder();
 
     /// Creates a best-price-and-size strategy instance.
     public BestPriceAndSizeStrategy() {}
@@ -22,17 +29,26 @@ public class BestPriceAndSizeStrategy implements QuoteSelectionStrategy {
     /// T-0304: sizes compare as at most `sizeCap`, the quantity each quote would execute.
     @Override
     public List<Quote> rank(final List<Quote> quotes, final Side side, final long sizeCap) {
-        quotes.sort((a, b) -> {
-            long pa = (side == Side.BUY) ? a.askPrice() : a.bidPrice();
-            long pb = (side == Side.BUY) ? b.askPrice() : b.bidPrice();
-            int priceCompare = (side == Side.BUY)
-                ? Long.compare(pa, pb)
-                : Long.compare(pb, pa);
+        order.buy = side == Side.BUY;
+        order.sizeCap = sizeCap;
+        QuoteSort.sort(quotes, order);
+        return quotes;
+    }
+
+    /// The better price first, then the larger size (capped).
+    private static final class PriceAndSizeOrder implements Comparator<Quote> {
+        private boolean buy;
+        private long sizeCap = Long.MAX_VALUE;
+
+        @Override
+        public int compare(final Quote a, final Quote b) {
+            int priceCompare = buy
+                ? Long.compare(a.askPrice(), b.askPrice())
+                : Long.compare(b.bidPrice(), a.bidPrice());
             if (priceCompare != 0) {
                 return priceCompare;
             }
             return Long.compare(Math.min(b.quantity(), sizeCap), Math.min(a.quantity(), sizeCap)); // larger wins
-        });
-        return quotes;
+        }
     }
 }

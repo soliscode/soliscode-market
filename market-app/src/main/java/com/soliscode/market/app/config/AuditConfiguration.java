@@ -26,20 +26,21 @@ import com.soliscode.market.api.Codec;
 import com.soliscode.market.api.EventLogTailerSupplier;
 import com.soliscode.market.api.MatchingCommand;
 import com.soliscode.market.api.MatchingEvent;
+import com.soliscode.market.api.RfqClientIds;
 import com.soliscode.market.api.RfqEvent;
 import com.soliscode.market.audit.AuditFeed;
 import com.soliscode.market.audit.AuditMetrics;
 import com.soliscode.market.audit.AuditSource;
 import com.soliscode.market.audit.AuditStore;
 import com.soliscode.market.audit.AuditTradeRecorder;
-import com.soliscode.market.audit.FileAuditStore;
-import com.soliscode.market.audit.JdbcAuditStore;
+import com.soliscode.market.audit.BestExecutionFeed;
 import com.soliscode.market.audit.MatchingJournalSource;
 import com.soliscode.market.audit.RfqJournalSource;
 import com.soliscode.market.audit.TradeDateFunction;
-import com.soliscode.market.audit.TradeRecordFormatter;
 import com.soliscode.market.session.ArtioOutboundEventPoller;
 import com.soliscode.market.session.ArtioRfqResponsePoller;
+import com.soliscode.market.session.RfqIds;
+import com.soliscode.market.session.RfqIdsClientIds;
 import com.soliscode.market.session.RfqTradeListener;
 import com.soliscode.market.transport.chronicle.ChronicleTransportEventReader;
 import com.soliscode.market.transport.codec.sbe.SbeCodec;
@@ -89,7 +90,10 @@ public class AuditConfiguration {
     /// @param chroniclePath `market.transport.matching-channel.chronicle-path`
     /// @param codecType `market.codec.type`
     /// @param feedCapacity `market.audit.feed-capacity`
-    /// @return the recorder and its feed
+    /// @param rfqIds the session layer's RFQ ids, where it runs here: the client ids of the
+    ///        best-execution records, read lazily on the recorder's thread (T-0309)
+    /// @param bestExecutionFeedCapacity `market.audit.best-execution-feed-capacity`
+    /// @return the recorder and its feeds
     @Bean(destroyMethod = "")
     public AuditRecording auditTradeRecorder(
             final ObjectProvider<PersistenceProperties> persistence,
@@ -103,12 +107,11 @@ public class AuditConfiguration {
             final @Value("${market.transport.matching-channel.type:IN_PROCESS}") String channelType,
             final @Value("${market.transport.matching-channel.chronicle-path:}") String chroniclePath,
             final @Value("${market.codec.type:SBE}") String codecType,
-            final @Value("${market.audit.feed-capacity:65536}") int feedCapacity) {
-        PersistenceProperties p = persistence.getIfAvailable();
-        boolean persisted = p != null && p.enabled();
-        DataSource db = dataSource.getIfAvailable();
-        AuditStore store = persisted && db != null ? new JdbcAuditStore(db)
-                : new FileAuditStore(auditDir(eod), TradeRecordFormatter.Format.CSV);
+            final @Value("${market.audit.feed-capacity:65536}") int feedCapacity,
+            final ObjectProvider<RfqIds> rfqIds,
+            final @Value("${market.audit.best-execution-feed-capacity:4096}") int bestExecutionFeedCapacity) {
+        // T-0309: the recorder and the admin API's reader choose the store the same way (AuditStores).
+        AuditStore store = AuditStores.store(persistence.getIfAvailable(), dataSource.getIfAvailable(), eod);
         TradeDateFunction dates = tradeDates(tradingSessions.getIfAvailable());
         boolean roleDriven = "ROLE_DRIVEN".equalsIgnoreCase(topology);
         List<AuditSource> sources = new ArrayList<>();
@@ -142,16 +145,68 @@ public class AuditConfiguration {
         // RFQ trade legs.
         RfqStores rfq = rfqStores.getIfAvailable();
         boolean rfqResponses = beans.getBeanNamesForType(ArtioRfqResponsePoller.class, false, false).length > 0;
+        // T-0309: and each RFQ's best-execution record, by the same route.
+        RfqClientIds clientIds = new LazyClientIds(rfqIds);
+        BestExecutionFeed bestExecutionFeed = null;
         if (rfq != null && rfq.isDurable()) {
-            sources.add(new RfqJournalSource(rfq.journal(), dates));
-            LOG.info("Audit: RFQ trades from the RFQ event journal");
+            sources.add(new RfqJournalSource(rfq.journal(), dates, clientIds));
+            LOG.info("Audit: RFQ trades and best-execution records from the RFQ event journal");
         } else if (rfqResponses) {
             feed(feed, feedCapacity, dates, sources);
             feedRfq = true;
-            LOG.info("Audit: RFQ trades fed by the RFQ response poller (not durable across a crash)");
+            bestExecutionFeed = new BestExecutionFeed(bestExecutionFeedCapacity, dates, clientIds);
+            sources.add(bestExecutionFeed);
+            LOG.info("Audit: RFQ trades and best-execution records fed by the RFQ response poller "
+                    + "(not durable across a crash)");
         }
         return new AuditRecording(new AuditTradeRecorder(sources, store, new AuditMetrics(), BATCH_SIZE,
-                BACKOFF_NANOS), feed[0], feedMatching, feedRfq);
+                BACKOFF_NANOS), feed[0], feedMatching, feedRfq, bestExecutionFeed);
+    }
+
+    /// T-0309: the session layer's RFQ ids, looked up when the recorder first needs them (the bean is
+    /// not brought forward), [RfqClientIds#NONE] where the session layer does not run here.
+    private static final class LazyClientIds implements RfqClientIds {
+        private final ObjectProvider<RfqIds> provider;
+        private volatile @Nullable RfqClientIds delegate;
+
+        LazyClientIds(final ObjectProvider<RfqIds> providerArg) {
+            this.provider = providerArg;
+        }
+
+        private RfqClientIds ids() {
+            RfqClientIds d = delegate;
+            if (d == null) {
+                RfqIds found = provider.getIfAvailable();
+                d = found != null ? new RfqIdsClientIds(found) : RfqClientIds.NONE;
+                delegate = d;
+            }
+            return d;
+        }
+
+        @Override
+        public @Nullable String requesterCompId(final long rfqId) {
+            return ids().requesterCompId(rfqId);
+        }
+
+        @Override
+        public @Nullable String quoteReqId(final long rfqId) {
+            return ids().quoteReqId(rfqId);
+        }
+
+        @Override
+        public @Nullable String compIdOf(final int participantId) {
+            return ids().compIdOf(participantId);
+        }
+
+        @Override
+        public @Nullable String dealerCompIdOfQuote(final long quoteId) {
+            return ids().dealerCompIdOfQuote(quoteId);
+        }
+
+        @Override
+        public @Nullable String dealerQuoteId(final long quoteId) {
+            return ids().dealerQuoteId(quoteId);
+        }
     }
 
     /// T-0307: the recorder, and the pollers' feed when it has one, with which pollers feed it.
@@ -160,8 +215,10 @@ public class AuditConfiguration {
     /// @param feed the pollers' feed, or `null`
     /// @param feedMatching whether the outbound poller feeds it
     /// @param feedRfq whether the RFQ response poller feeds it
+    /// @param bestExecutionFeed T-0309: the RFQ response poller's feed of best-execution records, or
+    ///        `null` where audit reads the RFQ journal itself (or no RFQ runs here)
     public record AuditRecording(AuditTradeRecorder recorder, @Nullable AuditFeed feed, boolean feedMatching,
-                                 boolean feedRfq) {
+                                 boolean feedRfq, @Nullable BestExecutionFeed bestExecutionFeed) {
     }
 
     /// Once every bean is made, the pollers feed the recorder (where it takes their feed), before
@@ -176,6 +233,11 @@ public class AuditConfiguration {
             final ObjectProvider<ArtioOutboundEventPoller> outboundPoller,
             final ObjectProvider<ArtioRfqResponsePoller> rfqPoller) {
         return () -> {
+            BestExecutionFeed bestExecution = recording.bestExecutionFeed();
+            ArtioRfqResponsePoller responses = rfqPoller.getIfAvailable();
+            if (bestExecution != null && responses != null) {
+                responses.addBestExecutionListener(bestExecution::offer);
+            }
             AuditFeed feed = recording.feed();
             if (feed == null) {
                 return;
@@ -276,10 +338,4 @@ public class AuditConfiguration {
         };
     }
 
-    private static Path auditDir(final EodProperties eod) {
-        if (eod.outputDir() != null) {
-            return Path.of(eod.outputDir(), "audit");
-        }
-        return Path.of(System.getProperty("java.io.tmpdir"), "market-audit");
-    }
 }

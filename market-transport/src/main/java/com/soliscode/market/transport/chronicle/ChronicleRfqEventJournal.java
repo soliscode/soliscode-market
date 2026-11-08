@@ -23,6 +23,9 @@ import com.soliscode.market.transport.codec.sbe.RfqEventCodec;
 /// (`<persistence-dir>/rfq/events`). An event's position is its Chronicle index, the same in every
 /// run, so the ExecIDs derived from it are too.
 ///
+/// T-0309: an entry can carry a best-execution record, up to [RfqEventCodec#MAX_LENGTH] bytes; the
+/// writer's and each reader's buffers are that long, so a reader always reads a whole entry.
+///
 /// Thread safety: [#append] from one thread at a time (the RFQ engine's); each reader on one thread.
 public final class ChronicleRfqEventJournal implements RfqEventJournal, AutoCloseable {
 

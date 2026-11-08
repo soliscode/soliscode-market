@@ -32,7 +32,7 @@ class AuditTradeRecorderTest {
         @Override public long position() { return read; }
 
         @Override
-        public int poll(final List<TradeRecord> into, final int max) {
+        public int poll(final List<AuditRecord> into, final int max) {
             int n = 0;
             while (n < max && read < records.size()) {
                 into.add(records.get(read++));
@@ -43,7 +43,7 @@ class AuditTradeRecorderTest {
     }
 
     private static final class Store implements AuditStore {
-        final List<TradeRecord> written = Collections.synchronizedList(new ArrayList<>());
+        final List<AuditRecord> written = Collections.synchronizedList(new ArrayList<>());
         final List<String> positions = Collections.synchronizedList(new ArrayList<>());
         int failures;
 
@@ -51,7 +51,7 @@ class AuditTradeRecorderTest {
         @Override public void close() { }
 
         @Override
-        public void write(final List<TradeRecord> records, final int source, final long position) {
+        public void write(final List<? extends AuditRecord> records, final int source, final long position) {
             if (failures > 0) {
                 failures--;
                 throw new AuditWriteException("disk full", new java.io.IOException("disk full"));
@@ -94,7 +94,7 @@ class AuditTradeRecorderTest {
         assertThat(store.positions).isEmpty();
         recorder.pollOnce();
 
-        assertThat(store.written).extracting(TradeRecord::position).containsExactly(1L);
+        assertThat(AuditFixtures.trades(store.written)).extracting(TradeRecord::position).containsExactly(1L);
         assertThat(store.positions).containsExactly("15@1");
         assertThat(metrics.writeFailures()).isEqualTo(2L);
         recorder.pollOnce();
@@ -125,7 +125,7 @@ class AuditTradeRecorderTest {
             @Override public long position() { return 0L; }
 
             @Override
-            public int poll(final List<TradeRecord> into, final int max) {
+            public int poll(final List<AuditRecord> into, final int max) {
                 if (calls++ == 0) {
                     throw new IllegalStateException("not this thread's");
                 }

@@ -2,11 +2,19 @@
 <sbe:messageSchema xmlns:sbe="http://fixprotocol.io/2016/sbe"
                    package="com.soliscode.market.transport.codec.sbe.generated"
                    id="1"
-                   version="10"
+                   version="11"
                    semanticVersion="2.0"
                    description="Electronic Market SBE Message Schema"
                    byteOrder="littleEndian">
 
+  <!-- Schema version 11 (T-0309, RQ-9): a new message, RfqBestExecution (template 11), an RFQ's
+       best-execution record: a fixed summary block, the dealers asked and the quotes listed as
+       groups, then the end's text and the selection strategy's name as var-data. It travels after an
+       ordinary RfqEvent entry of type 15 (BEST_EXECUTION) in the RFQ event journal: 0xFF, the schema
+       version, the RfqEvent block with an empty text, then the RfqBestExecution body, with no header
+       (RfqEventCodec, RfqBestExecutionCodec). RfqEvent's block is unchanged, so a reader of version
+       10 decodes such an entry's RfqEvent part, finds a type it does not act on, and never reads the
+       body. Other messages are unchanged. -->
   <!-- Schema version 10 (T-0307, ADR 049): RfqCommand carries the sender's account (accountId, at
        offset 112; block 120). RfqEvent carries a fill leg's account (accountId, 96) and the venue time
        of the command that executed (transactTimeMs, 104; block 112). Both since version 10, so an
@@ -357,6 +365,73 @@
       <field name="quantity"     id="14" type="int64"/>
       <field name="orderCount"   id="15" type="int32"/>
     </group>
+  </sbe:message>
+
+  <!--
+    RfqBestExecution (templateId=11, blockLength=152; schema version 11, T-0309)
+    Written only after an RfqEvent of type 15 in the RFQ event journal, without a header
+    (RfqBestExecutionCodec). Codes are RfqBestExecutionView's.
+  -->
+  <sbe:message name="RfqBestExecution" id="11" blockLength="152"
+               description="An RFQ's best-execution record, as the RFQ event journal keeps it">
+    <field name="venueStartTimeMs"       id="1"  type="int64"  offset="0"/>
+    <field name="rfqId"                  id="2"  type="int64"  offset="8"/>
+    <field name="quantity"               id="3"  type="int64"  offset="16"/>
+    <field name="openTimeMs"             id="4"  type="int64"  offset="24"/>
+    <field name="quotingClosedTimeMs"    id="5"  type="int64"  offset="32"/>
+    <field name="endTimeMs"              id="6"  type="int64"  offset="40"/>
+    <field name="timeInCompetitionMs"    id="7"  type="int64"  offset="48"/>
+    <field name="tradeId"                id="8"  type="int64"  offset="56"/>
+    <field name="executedQuoteId"        id="9"  type="int64"  offset="64"/>
+    <field name="tradePrice"             id="10" type="int64"  offset="72"/>
+    <field name="tradeQuantity"          id="11" type="int64"  offset="80"/>
+    <field name="coverPrice"             id="12" type="int64"  offset="88"/>
+    <field name="coverQuoteId"           id="13" type="int64"  offset="96"/>
+    <field name="instrumentId"           id="14" type="int32"  offset="104"/>
+    <field name="requesterParticipantId" id="15" type="int32"  offset="108"/>
+    <field name="requesterFirmId"        id="16" type="int32"  offset="112"/>
+    <field name="requesterAccountId"     id="17" type="int32"  offset="116"/>
+    <field name="dealersAsked"           id="18" type="int32"  offset="120"/>
+    <field name="firmsAsked"             id="19" type="int32"  offset="124"/>
+    <field name="dealersAnswering"       id="20" type="int32"  offset="128"/>
+    <field name="dealersQuoting"         id="21" type="int32"  offset="132"/>
+    <field name="dealersPassing"         id="22" type="int32"  offset="136"/>
+    <field name="quotesNotListed"        id="23" type="int32"  offset="140"/>
+    <field name="side"                   id="24" type="int8"   offset="144"/>
+    <field name="quoteType"              id="25" type="int8"   offset="145"/>
+    <field name="executionMode"          id="26" type="uint8"  offset="146"/>
+    <field name="presentation"           id="27" type="uint8"  offset="147"/>
+    <field name="outcome"                id="28" type="uint8"  offset="148"/>
+    <field name="incomplete"             id="29" type="uint8"  offset="149"/>
+    <!-- 2 bytes padding to 152 -->
+    <group name="dealers" id="30" dimensionType="groupSizeEncoding" blockLength="24">
+      <field name="firstResponseTimeMs"  id="31" type="int64"  offset="0"/>
+      <field name="participantId"        id="32" type="int32"  offset="8"/>
+      <field name="firmId"               id="33" type="int32"  offset="12"/>
+      <field name="quoted"               id="34" type="uint8"  offset="16"/>
+      <field name="passed"               id="35" type="uint8"  offset="17"/>
+      <!-- 6 bytes padding to 24 -->
+    </group>
+    <group name="quotes" id="40" dimensionType="groupSizeEncoding" blockLength="88">
+      <field name="quoteId"              id="41" type="int64"  offset="0"/>
+      <field name="bidPrice"             id="42" type="int64"  offset="8"/>
+      <field name="offerPrice"           id="43" type="int64"  offset="16"/>
+      <field name="bidSize"              id="44" type="int64"  offset="24"/>
+      <field name="offerSize"            id="45" type="int64"  offset="32"/>
+      <field name="validUntilTimeMs"     id="46" type="int64"  offset="40"/>
+      <field name="receivedTimeMs"       id="47" type="int64"  offset="48"/>
+      <field name="endedTimeMs"          id="48" type="int64"  offset="56"/>
+      <field name="dealerParticipantId"  id="49" type="int32"  offset="64"/>
+      <field name="dealerFirmId"         id="50" type="int32"  offset="68"/>
+      <field name="bidRank"              id="51" type="int32"  offset="72"/>
+      <field name="offerRank"            id="52" type="int32"  offset="76"/>
+      <field name="strategyRank"         id="53" type="int32"  offset="80"/>
+      <field name="quoteType"            id="54" type="int8"   offset="84"/>
+      <field name="end"                  id="55" type="uint8"  offset="85"/>
+      <!-- 2 bytes padding to 88 -->
+    </group>
+    <data  name="endText"                id="60" type="varStringEncoding"/>
+    <data  name="selectionStrategy"      id="61" type="varStringEncoding"/>
   </sbe:message>
 
 </sbe:messageSchema>
