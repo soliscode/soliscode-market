@@ -6,6 +6,7 @@ import java.util.function.Consumer;
 
 import org.jspecify.annotations.NonNull;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -42,7 +43,8 @@ class RfqTimerCommandPublisherTest {
     /// T-0304: `timer-batch-size` caps the timers fired per tick; the rest fire on the next ticks,
     /// in deadline order.
     @Test
-    void fireExpired_firesAtMostTheTimerBatch_andTheRestNextTick() {
+    @DisplayName("fire expired fires at most the timer batch and the rest next tick")
+    void fireExpiredFiresAtMostTheTimerBatchAndTheRestNextTick() {
         long now = 1_000_000L;
         for (long rfq = 1; rfq <= 5; rfq++) {
             publisher.scheduleWindowExpiry(rfq, now - 100 + rfq);
@@ -57,7 +59,8 @@ class RfqTimerCommandPublisherTest {
     /// T-0304: `expiry-batch-size` caps the quote expiries fired per tick. A quote expiry beyond it
     /// stays at the head of the queue, so the timers behind it wait for the next tick too.
     @Test
-    void fireExpired_firesAtMostTheExpiryBatch_ofQuoteExpiries() {
+    @DisplayName("fire expired fires at most the expiry batch of quote expiries")
+    void fireExpiredFiresAtMostTheExpiryBatchOfQuoteExpiries() {
         long now = 1_000_000L;
         publisher.scheduleQuoteExpiry(1L, 11L, now - 50);
         publisher.scheduleQuoteExpiry(1L, 12L, now - 40);
@@ -72,7 +75,8 @@ class RfqTimerCommandPublisherTest {
     }
 
     @Test
-    void fireExpired_sendsWindowExpiry_whenDeadlinePassed() {
+    @DisplayName("fire expired sends window expiry when deadline passed")
+    void fireExpiredSendsWindowExpiryWhenDeadlinePassed() {
         long now = System.currentTimeMillis();
         publisher.scheduleWindowExpiry(1L, now - 100);
 
@@ -86,7 +90,8 @@ class RfqTimerCommandPublisherTest {
     }
 
     @Test
-    void fireExpired_sendsQuoteExpiry_withCorrectQuoteId() {
+    @DisplayName("fire expired sends quote expiry with correct quote id")
+    void fireExpiredSendsQuoteExpiryWithCorrectQuoteId() {
         long now = System.currentTimeMillis();
         publisher.scheduleQuoteExpiry(2L, 999L, now - 50);
 
@@ -100,7 +105,8 @@ class RfqTimerCommandPublisherTest {
     }
 
     @Test
-    void fireExpired_sendsSelectionTimeout() {
+    @DisplayName("fire expired sends selection timeout")
+    void fireExpiredSendsSelectionTimeout() {
         long now = System.currentTimeMillis();
         publisher.scheduleSelectionTimeout(3L, now - 1);
 
@@ -111,7 +117,8 @@ class RfqTimerCommandPublisherTest {
     }
 
     @Test
-    void fireExpired_sendsNegotiationTimeout() {
+    @DisplayName("fire expired sends negotiation timeout")
+    void fireExpiredSendsNegotiationTimeout() {
         long now = System.currentTimeMillis();
         publisher.scheduleNegotiationTimeout(4L, now - 1);
 
@@ -122,7 +129,8 @@ class RfqTimerCommandPublisherTest {
     }
 
     @Test
-    void fireExpired_doesNotFire_whenDeadlineIsInFuture() {
+    @DisplayName("fire expired does not fire when deadline is in future")
+    void fireExpiredDoesNotFireWhenDeadlineIsInFuture() {
         long now = System.currentTimeMillis();
         publisher.scheduleWindowExpiry(5L, now + 60_000);
 
@@ -132,7 +140,8 @@ class RfqTimerCommandPublisherTest {
     }
 
     @Test
-    void fireExpired_firesMultiple_inDeadlineOrder() {
+    @DisplayName("fire expired fires multiple in deadline order")
+    void fireExpiredFiresMultipleInDeadlineOrder() {
         long now = System.currentTimeMillis();
         publisher.scheduleSelectionTimeout(10L, now - 200);
         publisher.scheduleWindowExpiry(11L, now - 100);
@@ -145,7 +154,8 @@ class RfqTimerCommandPublisherTest {
     }
 
     @Test
-    void fireExpired_logsWarn_whenTransportReturnsFalse() {
+    @DisplayName("fire expired logs warn when transport returns false")
+    void fireExpiredLogsWarnWhenTransportReturnsFalse() {
         transportReturns = false;
         long now = System.currentTimeMillis();
         publisher.scheduleWindowExpiry(6L, now - 1);

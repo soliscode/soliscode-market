@@ -3,6 +3,7 @@ package com.soliscode.market.session;
 import java.util.Set;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -68,7 +69,8 @@ class PreTradeValidatorKillSwitchTest {
 
     // AC-KS-01: session blocked rejects new order
     @Test
-    void should_rejectNewOrder_when_sessionBlocked() {
+    @DisplayName("should reject new order when session blocked")
+    void shouldRejectNewOrderWhenSessionBlocked() {
         killSwitchRegistry.blockSession(1);
         String result = validator.validate(ctx(1, 0, 0), 1, null, "D", 0, "SENDER", 0, System.currentTimeMillis());
         assertThat(result).contains("Kill switch");
@@ -76,7 +78,8 @@ class PreTradeValidatorKillSwitchTest {
 
     // AC-KS-02: firm blocked rejects new order
     @Test
-    void should_rejectNewOrder_when_firmBlocked() {
+    @DisplayName("should reject new order when firm blocked")
+    void shouldRejectNewOrderWhenFirmBlocked() {
         killSwitchRegistry.blockFirm(1);
         String result = validator.validate(ctx(1, 1, 0), 1, null, "D", 1, "SENDER", 0, System.currentTimeMillis());
         assertThat(result).contains("Kill switch");
@@ -84,7 +87,8 @@ class PreTradeValidatorKillSwitchTest {
 
     // AC-KS-03: account blocked rejects new order
     @Test
-    void should_rejectNewOrder_when_accountBlocked() {
+    @DisplayName("should reject new order when account blocked")
+    void shouldRejectNewOrderWhenAccountBlocked() {
         killSwitchRegistry.blockAccount(99);
         String result = validator.validate(ctx(1, 0, 99), 1, null, "D", 0, "SENDER", 0, System.currentTimeMillis());
         assertThat(result).contains("Kill switch");
@@ -92,7 +96,8 @@ class PreTradeValidatorKillSwitchTest {
 
     // AC-KS-04: cancel request exempt from session kill switch
     @Test
-    void should_acceptCancelRequest_when_sessionBlocked() {
+    @DisplayName("should accept cancel request when session blocked")
+    void shouldAcceptCancelRequestWhenSessionBlocked() {
         killSwitchRegistry.blockSession(1);
         String result = validator.validate(ctx(1, 0, 0), 1, null, "F", 0, "SENDER", 0, System.currentTimeMillis());
         assertThat(result).isNull();
@@ -100,7 +105,8 @@ class PreTradeValidatorKillSwitchTest {
 
     // AC-KS-05: cancel request exempt from firm kill switch
     @Test
-    void should_acceptCancelRequest_when_firmBlocked() {
+    @DisplayName("should accept cancel request when firm blocked")
+    void shouldAcceptCancelRequestWhenFirmBlocked() {
         killSwitchRegistry.blockFirm(1);
         String result = validator.validate(ctx(1, 1, 0), 1, null, "F", 1, "SENDER", 0, System.currentTimeMillis());
         assertThat(result).isNull();
@@ -108,7 +114,8 @@ class PreTradeValidatorKillSwitchTest {
 
     // AC-KS-06: cancel/replace blocked by session kill switch
     @Test
-    void should_rejectCancelReplace_when_sessionBlocked() {
+    @DisplayName("should reject cancel replace when session blocked")
+    void shouldRejectCancelReplaceWhenSessionBlocked() {
         killSwitchRegistry.blockSession(1);
         String result = validator.validate(ctx(1, 0, 0), 1, null, "G", 0, "SENDER", 0, System.currentTimeMillis());
         assertThat(result).contains("Kill switch");
@@ -116,7 +123,8 @@ class PreTradeValidatorKillSwitchTest {
 
     // AC-KS-07: kill switch checked before instrument state
     @Test
-    void should_checkKillSwitchBeforeInstrumentState_when_bothFail() {
+    @DisplayName("should check kill switch before instrument state when both fail")
+    void shouldCheckKillSwitchBeforeInstrumentStateWhenBothFail() {
         killSwitchRegistry.blockSession(1);
         String result = validator.validate(ctx(1, 0, 0), 1, null, "D", 0, "SENDER", 0, System.currentTimeMillis());
         assertThat(result).contains("Kill switch");
@@ -124,7 +132,8 @@ class PreTradeValidatorKillSwitchTest {
 
     // AC-KS-08: other accounts not blocked
     @Test
-    void should_notBlockOtherAccounts_when_oneAccountBlocked() {
+    @DisplayName("should not block other accounts when one account blocked")
+    void shouldNotBlockOtherAccountsWhenOneAccountBlocked() {
         killSwitchRegistry.blockAccount(99);
         String result = validator.validate(ctx(1, 0, 100), 1, null, "D", 0, "SENDER", 0, System.currentTimeMillis());
         assertThat(result).isNull();

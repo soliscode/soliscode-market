@@ -4,6 +4,7 @@ import java.time.Duration;
 import java.util.UUID;
 
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -56,7 +57,8 @@ class TopologyCRfqMinDealerWindowSystemTest extends TopologyCRelaySystemTest {
     }
 
     @Test
-    void rfq_minDealerWindowStrategy_picksBestSubset() throws Exception {
+    @DisplayName("rfq min dealer window strategy picks best subset")
+    void rfqMinDealerWindowStrategyPicksBestSubset() throws Exception {
         dealer1 = additionalArtioOrderEntryClient("ARTIOCCLIENT2");
         dealer2 = additionalArtioOrderEntryClient("ARTIOCCLIENT3");
         artioOrderEntryClient.clearCaptured();

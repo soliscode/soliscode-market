@@ -1,5 +1,6 @@
 package com.soliscode.market.admin.response;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
@@ -16,7 +17,8 @@ class AdminResponseConverterTest {
     private final AdminResponseConverter converter = new AdminResponseConverter();
 
     @Test
-    void ok_returns200_withResponseBody() {
+    @DisplayName("ok returns 200 with response body")
+    void okReturns200WithResponseBody() {
         SimpleAdminResponse response = SimpleAdminResponse.ok(1L, 42L);
 
         ResponseEntity<?> entity = converter.toResponseEntity(response, "halt", "AAPL");
@@ -31,7 +33,8 @@ class AdminResponseConverterTest {
     }
 
     @Test
-    void ok_nullInstrument_bodyHasNullInstrument() {
+    @DisplayName("ok null instrument body has null instrument")
+    void okNullInstrumentBodyHasNullInstrument() {
         SimpleAdminResponse response = SimpleAdminResponse.ok(1L, 0L);
 
         ResponseEntity<?> entity = converter.toResponseEntity(response, "query-health", null);
@@ -43,7 +46,8 @@ class AdminResponseConverterTest {
     }
 
     @Test
-    void error_returns500() {
+    @DisplayName("error returns 500")
+    void errorReturns500() {
         SimpleAdminResponse response = SimpleAdminResponse.error(1L, "something failed");
 
         ResponseEntity<?> entity = converter.toResponseEntity(response, "halt", null);
@@ -56,7 +60,8 @@ class AdminResponseConverterTest {
     }
 
     @Test
-    void timeout_returns504() {
+    @DisplayName("timeout returns 504")
+    void timeoutReturns504() {
         SimpleAdminResponse response = SimpleAdminResponse.timeout(1L, "sequencer");
 
         ResponseEntity<?> entity = converter.toResponseEntity(response, "halt", null);
@@ -68,7 +73,8 @@ class AdminResponseConverterTest {
     }
 
     @Test
-    void notFound_returns404() {
+    @DisplayName("not found returns 404")
+    void notFoundReturns404() {
         SimpleAdminResponse response = SimpleAdminResponse.notFound(1L, "instrument not found");
 
         ResponseEntity<?> entity = converter.toResponseEntity(response, "halt", "AAPL");
@@ -81,7 +87,8 @@ class AdminResponseConverterTest {
     }
 
     @Test
-    void unauthorized_returns401() {
+    @DisplayName("unauthorized returns 401")
+    void unauthorizedReturns401() {
         SimpleAdminResponse response = SimpleAdminResponse.unauthorized(1L);
 
         ResponseEntity<?> entity = converter.toResponseEntity(response, "halt", null);
@@ -90,7 +97,8 @@ class AdminResponseConverterTest {
     }
 
     @Test
-    void badRequest_returns400() {
+    @DisplayName("bad request returns 400")
+    void badRequestReturns400() {
         SimpleAdminResponse response = SimpleAdminResponse.badRequest(1L, "bad input");
 
         ResponseEntity<?> entity = converter.toResponseEntity(response, "halt", null);
@@ -99,7 +107,8 @@ class AdminResponseConverterTest {
     }
 
     @Test
-    void rateLimited_returns429() {
+    @DisplayName("rate limited returns 429")
+    void rateLimitedReturns429() {
         SimpleAdminResponse response = SimpleAdminResponse.rateLimited(1L);
 
         ResponseEntity<?> entity = converter.toResponseEntity(response, "halt", null);
@@ -108,7 +117,8 @@ class AdminResponseConverterTest {
     }
 
     @Test
-    void invalidState_returns409() {
+    @DisplayName("invalid state returns 409")
+    void invalidStateReturns409() {
         SimpleAdminResponse response = new SimpleAdminResponse(
                 AdminResponseStatus.INVALID_STATE.wireValue(), 1L, 0, "state conflict");
 
@@ -118,7 +128,8 @@ class AdminResponseConverterTest {
     }
 
     @Test
-    void notLeader_returns503() {
+    @DisplayName("not leader returns 503")
+    void notLeaderReturns503() {
         SimpleAdminResponse response = new SimpleAdminResponse(
                 AdminResponseStatus.NOT_LEADER.wireValue(), 1L, 0, "not leader");
 
@@ -128,7 +139,8 @@ class AdminResponseConverterTest {
     }
 
     @Test
-    void unknownStatus_returns500_withUnknownName() {
+    @DisplayName("unknown status returns 500 with unknown name")
+    void unknownStatusReturns500WithUnknownName() {
         SimpleAdminResponse response = new SimpleAdminResponse(99, 1L, 0, "unknown");
 
         ResponseEntity<?> entity = converter.toResponseEntity(response, "halt", null);
@@ -140,7 +152,8 @@ class AdminResponseConverterTest {
     }
 
     @Test
-    void nonOk_blankPayload_usesStatusNameAsMessage() {
+    @DisplayName("non ok blank payload uses status name as message")
+    void nonOkBlankPayloadUsesStatusNameAsMessage() {
         SimpleAdminResponse response = new SimpleAdminResponse(
                 AdminResponseStatus.ERROR.wireValue(), 1L, 0, "");
 

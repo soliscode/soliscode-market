@@ -15,22 +15,22 @@
 
 | AC ID | Test Class | Test Method |
 |-------|-----------|-------------|
-| AC-SMP-01 | `ClobMatchingEngineSmpTest` | `cancelBoth_mode_cancels_both_sides` |
-| AC-SMP-01 | `SelfMatchPreventionSystemTest` | `cancelBoth_sameAccount_cancelsBothSides` |
-| AC-SMP-02 | `ClobMatchingEngineSmpTest` | `cancelResting_mode_cancels_resting_order_and_aggressor_proceeds_to_next_level` |
-| AC-SMP-03 | `ClobMatchingEngineSmpTest` | `cancelAggressive_mode_cancels_aggressor_and_leaves_resting_intact` |
-| AC-SMP-04 | `OrderManagerSmpTest` | `cancelBoth_releases_aggressor_and_resting_state` |
-| AC-SMP-05 | `ClobMatchingEngineSmpTest` | `accountKey_does_not_block_same_firm_different_account` |
-| AC-SMP-05 | `SelfMatchPreventionSystemTest` | `cancelBoth_differentAccount_fillsNormally` |
-| AC-SMP-06 | `ClobMatchingEngineSmpTest` | `firmKey_blocks_same_firm_across_accounts` |
-| AC-SMP-07 | `ClobMatchingEngineSmpTest` | `thirdParty_fills_normally_alongside_blocked_liquidity` |
-| AC-SMP-07 | `OrderManagerSmpTest` | `cancelBoth_third_party_resting_unaffected` |
-| AC-SMP-07 | `SelfMatchPreventionSystemTest` | `cancelBoth_thirdPartyRestingLiquidity_untouched` |
-| AC-SMP-08 | `ClobMatchingEngineSmpTest` | `cancelAggressive_mode_partial_fill_then_cancel_when_self_match_at_next_level` |
-| AC-SMP-09 | `ClobMatchingEngineSmpTest` | `cancelResting_mode_aggressor_rests_when_only_blocked_liquidity_present` |
-| AC-SMP-10 | `ClobMatchingEngineSmpTest` | `none_mode_allows_self_match_at_account_level` (also covers zero-key implicit by mode=NONE) |
+| AC-SMP-01 | `ClobMatchingEngineSmpTest` | `cancelBothModeCancelsBothSides` |
+| AC-SMP-01 | `SelfMatchPreventionSystemTest` | `cancelBothSameAccountCancelsBothSides` |
+| AC-SMP-02 | `ClobMatchingEngineSmpTest` | `cancelRestingModeCancelsRestingOrderAndAggressorProceedsToNextLevel` |
+| AC-SMP-03 | `ClobMatchingEngineSmpTest` | `cancelAggressiveModeCancelsAggressorAndLeavesRestingIntact` |
+| AC-SMP-04 | `OrderManagerSmpTest` | `cancelBothReleasesAggressorAndRestingState` |
+| AC-SMP-05 | `ClobMatchingEngineSmpTest` | `accountKeyDoesNotBlockSameFirmDifferentAccount` |
+| AC-SMP-05 | `SelfMatchPreventionSystemTest` | `cancelBothDifferentAccountFillsNormally` |
+| AC-SMP-06 | `ClobMatchingEngineSmpTest` | `firmKeyBlocksSameFirmAcrossAccounts` |
+| AC-SMP-07 | `ClobMatchingEngineSmpTest` | `thirdPartyFillsNormallyAlongsideBlockedLiquidity` |
+| AC-SMP-07 | `OrderManagerSmpTest` | `cancelBothThirdPartyRestingUnaffected` |
+| AC-SMP-07 | `SelfMatchPreventionSystemTest` | `cancelBothThirdPartyRestingLiquidityUntouched` |
+| AC-SMP-08 | `ClobMatchingEngineSmpTest` | `cancelAggressiveModePartialFillThenCancelWhenSelfMatchAtNextLevel` |
+| AC-SMP-09 | `ClobMatchingEngineSmpTest` | `cancelRestingModeAggressorRestsWhenOnlyBlockedLiquidityPresent` |
+| AC-SMP-10 | `ClobMatchingEngineSmpTest` | `noneModeAllowsSelfMatchAtAccountLevel` (also covers zero-key implicit by mode=NONE) |
 | AC-SMP-11 | (TODO — extend `IocFokMatchingTest`) | FOK dry-run with SMP-blocked liquidity returns `cancel` |
-| AC-SMP-12 | `OrderManagerSmpTest` | `cancelBoth_releases_aggressor_and_resting_state` (verifies live order count drop and `OrderState` released) |
+| AC-SMP-12 | `OrderManagerSmpTest` | `cancelBothReleasesAggressorAndRestingState` (verifies live order count drop and `OrderState` released) |
 
 ## Fixtures
 

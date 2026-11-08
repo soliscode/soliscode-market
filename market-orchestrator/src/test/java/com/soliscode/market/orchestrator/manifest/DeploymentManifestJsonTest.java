@@ -4,6 +4,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 
 import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import tools.jackson.databind.ObjectMapper;
@@ -17,7 +18,8 @@ class DeploymentManifestJsonTest {
     private final ObjectMapper mapper = new ObjectMapper();
 
     @Test
-    void aManifestWithAnEventFeed_roundTrips() {
+    @DisplayName("a manifest with an event feed round trips")
+    void aManifestWithAnEventFeedRoundTrips() {
         DeploymentManifest manifest = manifest(
             new EventFeedSpec("/opt/feed.jar", "kafka:9092", "XNAS", 8097, "/var/lib/feed/cp", List.of("-Xmx1g")));
 
@@ -27,7 +29,8 @@ class DeploymentManifestJsonTest {
     }
 
     @Test
-    void aManifestWithoutAnEventFeed_readsItAsAbsent() {
+    @DisplayName("a manifest without an event feed reads it as absent")
+    void aManifestWithoutAnEventFeedReadsItAsAbsent() {
         String json = new String(mapper.writeValueAsBytes(manifest(null)), StandardCharsets.UTF_8)
             .replace(",\"eventFeed\":null", "");
 
@@ -41,7 +44,8 @@ class DeploymentManifestJsonTest {
     /// T-0092: a manifest written before ADR 041's shards (no `matchingShards`) reads as one shard;
     /// one that names them keeps them.
     @Test
-    void aManifestWithoutMatchingShards_hasOne_andOneWithThemKeepsThem() {
+    @DisplayName("a manifest without matching shards has one and one with them keeps them")
+    void aManifestWithoutMatchingShardsHasOneAndOneWithThemKeepsThem() {
         String json = new String(mapper.writeValueAsBytes(manifest(null)), StandardCharsets.UTF_8)
             .replace(",\"matchingShards\":1", "");
         assertThat(json).doesNotContain("matchingShards");
@@ -57,7 +61,8 @@ class DeploymentManifestJsonTest {
     /// T-0266: a manifest's market-data layer round-trips, with its ports' defaults; one written
     /// before it (no `marketData`) has none.
     @Test
-    void aManifestsMarketDataLayer_roundTrips_andOneWithoutItHasNone() {
+    @DisplayName("a manifests market data layer round trips and one without it has none")
+    void aManifestsMarketDataLayerRoundTripsAndOneWithoutItHasNone() {
         DeploymentManifest layered = manifest(null).withMarketData(new MarketDataSpec(3, 1));
         DeploymentManifest read = mapper.readValue(mapper.writeValueAsBytes(layered), DeploymentManifest.class);
         assertThat(read.marketData()).isEqualTo(new MarketDataSpec(3, 1, 9900, 9800, false));

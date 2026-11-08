@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.ResponseEntity;
@@ -47,7 +48,8 @@ class AdminRfqRestControllerTest {
 
     @Test
     @SuppressWarnings("unchecked")
-    void oneRfqsRecord_isReturned_withDecimalPricesTimesAndNames() {
+    @DisplayName("one rfqs record is returned with decimal prices times and names")
+    void oneRfqsRecordIsReturnedWithDecimalPricesTimesAndNames() {
         when(records.find(12L)).thenReturn(Optional.of(record(12L)));
 
         ResponseEntity<?> response = controller.bestExecution("R12");
@@ -77,7 +79,8 @@ class AdminRfqRestControllerTest {
     }
 
     @Test
-    void anRfqWithNoRecord_is404_andAnIdThatIsNotOne_is400() {
+    @DisplayName("an rfq with no record is 404 and an id that is not one is 400")
+    void anRfqWithNoRecordIs404AndAnIdThatIsNotOneIs400() {
         when(records.find(anyLong())).thenReturn(Optional.empty());
 
         assertThat(controller.bestExecution("R99").getStatusCode().value()).isEqualTo(404);
@@ -87,7 +90,8 @@ class AdminRfqRestControllerTest {
 
     @Test
     @SuppressWarnings("unchecked")
-    void aDate_isReturnedAPageAtATime_withTheNextOffset() {
+    @DisplayName("a date is returned a page at a time with the next offset")
+    void aDateIsReturnedAPageAtATimeWithTheNextOffset() {
         LocalDate day = LocalDate.of(2025, 11, 3);
         when(records.forDate(eq(day), eq(0), eq(2)))
                 .thenReturn(new RfqBestExecutionRecords.Page(List.of(record(1L), record(2L)), true));
@@ -106,7 +110,8 @@ class AdminRfqRestControllerTest {
     }
 
     @Test
-    void aMissingOrBadDateOrPage_is400() {
+    @DisplayName("a missing or bad date or page is 400")
+    void aMissingOrBadDateOrPageIs400() {
         assertThat(controller.bestExecutionForDate(null, null, null).getStatusCode().value()).isEqualTo(400);
         assertThat(controller.bestExecutionForDate("03/11/2025", null, null).getStatusCode().value())
                 .isEqualTo(400);
@@ -117,7 +122,8 @@ class AdminRfqRestControllerTest {
     }
 
     @Test
-    void aStoreThatCannotBeRead_is500() {
+    @DisplayName("a store that cannot be read is 500")
+    void aStoreThatCannotBeReadIs500() {
         RfqBestExecutionRecords.ReadFailedException failure =
                 new RfqBestExecutionRecords.ReadFailedException("disk gone", new RuntimeException());
         when(records.find(anyLong())).thenThrow(failure);

@@ -5,6 +5,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -21,13 +22,15 @@ class FileCheckpointStoreTest {
     Path tmp;
 
     @Test
-    void missingFile_loadsEmpty() {
+    @DisplayName("missing file loads empty")
+    void missingFileLoadsEmpty() {
         FileCheckpointStore store = new FileCheckpointStore(tmp.resolve("feed/checkpoint"), List.of());
         assertThat(store.load()).isEqualTo(Checkpoint.EMPTY);
     }
 
     @Test
-    void saveThenLoad_roundTrips_andLeavesNoTempFile() {
+    @DisplayName("save then load round trips and leaves no temp file")
+    void saveThenLoadRoundTripsAndLeavesNoTempFile() {
         Path file = tmp.resolve("feed/checkpoint");
         FileCheckpointStore store = new FileCheckpointStore(file, List.of());
         store.save(Checkpoint.of(Map.of("event-log", 123L, "command-log", 456L)));
@@ -45,7 +48,8 @@ class FileCheckpointStoreTest {
     }
 
     @Test
-    void malformedFile_isTreatedAsNoCheckpoint() throws Exception {
+    @DisplayName("malformed file is treated as no checkpoint")
+    void malformedFileIsTreatedAsNoCheckpoint() throws Exception {
         Path file = tmp.resolve("checkpoint");
         Files.writeString(file, "event-log=not-a-number\n");
         assertThat(new FileCheckpointStore(file, List.of()).load()).isEqualTo(Checkpoint.EMPTY);
@@ -60,7 +64,8 @@ class FileCheckpointStoreTest {
     /// T-0290 (ADR 046): a checkpoint without the price-scale line was written with prices at 4
     /// decimals; its projection state would be misread, so the feed cold-starts.
     @Test
-    void aCheckpointWrittenBeforeThePriceScale_coldStarts() throws Exception {
+    @DisplayName("a checkpoint written before the price scale cold starts")
+    void aCheckpointWrittenBeforeThePriceScaleColdStarts() throws Exception {
         Path file = tmp.resolve("checkpoint");
         new FileCheckpointStore(file, List.of()).save(Checkpoint.of(Map.of("event-log", 7L)));
         assertThat(Files.readAllLines(file)).contains("@price-scale=9");
@@ -75,7 +80,8 @@ class FileCheckpointStoreTest {
     }
 
     @Test
-    void fileInsideAVenueDirectory_isRejected() {
+    @DisplayName("file inside a venue directory is rejected")
+    void fileInsideAVenueDirectoryIsRejected() {
         Path venue = tmp.resolve("venue/event-log");
         assertThatThrownBy(() -> new FileCheckpointStore(venue.resolve("checkpoint"), List.of(venue)))
                 .isInstanceOf(IllegalArgumentException.class)
@@ -84,7 +90,8 @@ class FileCheckpointStoreTest {
     }
 
     @Test
-    void noCheckpointStore_keepsNothing() {
+    @DisplayName("no checkpoint store keeps nothing")
+    void noCheckpointStoreKeepsNothing() {
         NoCheckpointStore store = new NoCheckpointStore();
         store.save(Checkpoint.of(Map.of("event-log", 1L)));
         assertThat(store.load()).isEqualTo(Checkpoint.EMPTY);

@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -21,7 +22,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 class MdSbeEventDispatcherTest {
 
     @Test
-    void onBookChanged_fansOutToAllPlugins() {
+    @DisplayName("on book changed fans out to all plugins")
+    void onBookChangedFansOutToAllPlugins() {
         CountingPlugin a = new CountingPlugin("a", 1);
         CountingPlugin b = new CountingPlugin("b", 1);
         MdSbePluginRegistry registry = new MdSbePluginRegistry(List.of(a, b), List.of());
@@ -35,7 +37,8 @@ class MdSbeEventDispatcherTest {
     }
 
     @Test
-    void onBookDelta_fansOutToAllPlugins() {
+    @DisplayName("on book delta fans out to all plugins")
+    void onBookDeltaFansOutToAllPlugins() {
         CountingPlugin a = new CountingPlugin("a", 1);
         CountingPlugin b = new CountingPlugin("b", 1);
         MdSbePluginRegistry registry = new MdSbePluginRegistry(List.of(a, b), List.of());
@@ -48,7 +51,8 @@ class MdSbeEventDispatcherTest {
     }
 
     @Test
-    void throwingPlugin_doesNotAffectOtherPlugins_perRulePLG6() {
+    @DisplayName("throwing plugin does not affect other plugins per rule PLG6")
+    void throwingPluginDoesNotAffectOtherPluginsPerRulePLG6() {
         CountingPlugin good = new CountingPlugin("good", 1);
         ThrowingPlugin bad = new ThrowingPlugin("bad", 1);
         // Order matters: bad first, then good — verifies the loop continues past failure.
@@ -63,7 +67,8 @@ class MdSbeEventDispatcherTest {
     }
 
     @Test
-    void allCallbackMethods_routeIndependently() {
+    @DisplayName("all callback methods route independently")
+    void allCallbackMethodsRouteIndependently() {
         CountingPlugin p = new CountingPlugin("p", 1);
         MdSbePluginRegistry registry = new MdSbePluginRegistry(List.of(p), List.of());
         MdSbeEventDispatcher dispatcher = new MdSbeEventDispatcher(registry);
@@ -83,7 +88,8 @@ class MdSbeEventDispatcherTest {
     }
 
     @Test
-    void primitiveOnTrade_buildsRecordWithSameFields_andFansOut() {
+    @DisplayName("primitive on trade builds record with same fields and fans out")
+    void primitiveOnTradeBuildsRecordWithSameFieldsAndFansOut() {
         RecordingPlugin a = new RecordingPlugin("a", 1);
         RecordingPlugin b = new RecordingPlugin("b", 1);
         MdSbePluginRegistry registry = new MdSbePluginRegistry(List.of(a, b), List.of());
@@ -106,7 +112,8 @@ class MdSbeEventDispatcherTest {
     }
 
     @Test
-    void primitiveOnRfqTrade_buildsAnRfqRecord_andFansOut() {
+    @DisplayName("primitive on rfq trade builds an rfq record and fans out")
+    void primitiveOnRfqTradeBuildsAnRfqRecordAndFansOut() {
         // T-0307: an RFQ trade print is a TradeReport with mechanism RFQ.
         RecordingPlugin a = new RecordingPlugin("a", 1);
         MdSbePluginRegistry registry = new MdSbePluginRegistry(List.of(a), List.of());
@@ -119,7 +126,8 @@ class MdSbeEventDispatcherTest {
     }
 
     @Test
-    void primitiveOnSecurityState_mapsTradingState_andFansOut() {
+    @DisplayName("primitive on security state maps trading state and fans out")
+    void primitiveOnSecurityStateMapsTradingStateAndFansOut() {
         RecordingPlugin p = new RecordingPlugin("p", 1);
         MdSbePluginRegistry registry = new MdSbePluginRegistry(List.of(p), List.of());
         MdSbeEventDispatcher dispatcher = new MdSbeEventDispatcher(registry);
@@ -135,7 +143,8 @@ class MdSbeEventDispatcherTest {
     }
 
     @Test
-    void primitiveOnSystemEvent_buildsRecord_andFansOut() {
+    @DisplayName("primitive on system event builds record and fans out")
+    void primitiveOnSystemEventBuildsRecordAndFansOut() {
         RecordingPlugin p = new RecordingPlugin("p", 1);
         MdSbePluginRegistry registry = new MdSbePluginRegistry(List.of(p), List.of());
         MdSbeEventDispatcher dispatcher = new MdSbeEventDispatcher(registry);
@@ -150,13 +159,15 @@ class MdSbeEventDispatcherTest {
 
     @ParameterizedTest
     @EnumSource(TradingState.class)
-    void mapTradingState_isTotalOverAllTradingStates(final TradingState state) {
+    @DisplayName("map trading state is total over all trading states")
+    void mapTradingStateIsTotalOverAllTradingStates(final TradingState state) {
         MdSbeSecurityState wire = MdSbeEventDispatcher.mapTradingState(state);
         assertThat(wire).isNotNull();
     }
 
     @Test
-    void mapTradingState_specificMappings() {
+    @DisplayName("map trading state specific mappings")
+    void mapTradingStateSpecificMappings() {
         // The auction-cycle path quoted in the F-037 wire AC: matching's
         // CONTINUOUS → PRE_OPEN → OPENING_AUCTION → CONTINUOUS maps to
         // wire-state TRADING → AUCTION_PREOPEN → AUCTION_OPENING → TRADING.
@@ -185,7 +196,8 @@ class MdSbeEventDispatcherTest {
     }
 
     @Test
-    void emptyRegistry_dispatchIsNoOp() {
+    @DisplayName("empty registry dispatch is no op")
+    void emptyRegistryDispatchIsNoOp() {
         MdSbePluginRegistry registry = new MdSbePluginRegistry();
         MdSbeEventDispatcher dispatcher = new MdSbeEventDispatcher(registry);
         dispatcher.onBookChanged(42, new StubBookChanged(1L, 42));

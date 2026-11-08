@@ -10,6 +10,7 @@ import java.util.UUID;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -82,7 +83,8 @@ class EndOfDaySystemTest extends TopologyASystemTest {
     /// gone afterwards. (What the file holds is `SettlementSystemTest`'s
     /// subject.)
     @Test
-    void settlementFileWritten_atomicRename() throws IOException {
+    @DisplayName("settlement file written atomic rename")
+    void settlementFileWrittenAtomicRename() throws IOException {
         LocalDate businessDate = LocalDate.of(2026, 4, 9);
         Path expectedFile = outputDir.resolve("settlement_" + businessDate + "_0.csv");
         Path tempFile = outputDir.resolve("settlement_" + businessDate + "_0.csv.tmp");
@@ -107,7 +109,8 @@ class EndOfDaySystemTest extends TopologyASystemTest {
     /// runs; operator routes BUST_TRADE; both sides receive ExecType='H'; corrections file
     /// asserted.
     @Test
-    void correctionRecord_postSnapshotBust() throws IOException {
+    @DisplayName("correction record post snapshot bust")
+    void correctionRecordPostSnapshotBust() throws IOException {
         LocalDate businessDate = LocalDate.of(2026, 4, 10);
         Path settlementFile  = outputDir.resolve("settlement_"  + businessDate + "_0.csv");
         Path correctionsFile = outputDir.resolve("corrections-" + businessDate + ".csv");

@@ -6,6 +6,7 @@ import java.time.LocalTime;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -23,7 +24,8 @@ final class AuctionUncrossDeadlineCalculatorTest {
     private static final ZoneId NY = ZoneId.of("America/New_York");
 
     @Test
-    void should_returnTodayDeadline_when_targetTimeAfterNow() {
+    @DisplayName("should return today deadline when target time after now")
+    void shouldReturnTodayDeadlineWhenTargetTimeAfterNow() {
         // Now: 2026-05-04 09:00:00 ET. Target: 09:30:30 (later today).
         Instant now = ZonedDateTime.of(2026, 5, 4, 9, 0, 0, 0, NY).toInstant();
         Clock clock = Clock.fixed(now, NY);
@@ -43,7 +45,8 @@ final class AuctionUncrossDeadlineCalculatorTest {
     }
 
     @Test
-    void should_returnTomorrowDeadline_when_targetTimeBeforeNow() {
+    @DisplayName("should return tomorrow deadline when target time before now")
+    void shouldReturnTomorrowDeadlineWhenTargetTimeBeforeNow() {
         // Now: 2026-05-04 17:00:00 ET. Target: 09:30:00 (already passed today).
         Instant now = ZonedDateTime.of(2026, 5, 4, 17, 0, 0, 0, NY).toInstant();
         Clock clock = Clock.fixed(now, NY);
@@ -63,7 +66,8 @@ final class AuctionUncrossDeadlineCalculatorTest {
     }
 
     @Test
-    void should_handleZoneIdCorrectly() {
+    @DisplayName("should handle zone id correctly")
+    void shouldHandleZoneIdCorrectly() {
         // Now: 2026-05-04 14:00:00 UTC = 10:00 ET.
         // Target: 11:00 ET = 15:00 UTC. Delta = 1 hour.
         Instant now = ZonedDateTime.of(2026, 5, 4, 14, 0, 0, 0, ZoneId.of("UTC")).toInstant();
@@ -83,7 +87,8 @@ final class AuctionUncrossDeadlineCalculatorTest {
     }
 
     @Test
-    void should_handleMidnightRollover() {
+    @DisplayName("should handle midnight rollover")
+    void shouldHandleMidnightRollover() {
         // Now: 2026-05-04 23:55:00 ET. Target: 00:30 (next day, 35 min away).
         Instant now = ZonedDateTime.of(2026, 5, 4, 23, 55, 0, 0, NY).toInstant();
         Clock clock = Clock.fixed(now, NY);

@@ -7,6 +7,7 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -45,12 +46,14 @@ class InMemoryInstrumentServiceTest {
     // ------------------------------------------------------------------
 
     @Test
-    void findInstrument_returnsEmpty_whenNotRegistered() {
+    @DisplayName("find instrument returns empty when not registered")
+    void findInstrumentReturnsEmptyWhenNotRegistered() {
         assertThat(svc.findInstrument(99)).isEmpty();
     }
 
     @Test
-    void findInstrument_returnsInstrument_afterCreate() throws Exception {
+    @DisplayName("find instrument returns instrument after create")
+    void findInstrumentReturnsInstrumentAfterCreate() throws Exception {
         create(1, "AAPL");
         assertThat(svc.findInstrument(1)).isPresent()
                 .get()
@@ -59,12 +62,14 @@ class InMemoryInstrumentServiceTest {
     }
 
     @Test
-    void findInstrumentBySymbol_returnsEmpty_whenNotRegistered() {
+    @DisplayName("find instrument by symbol returns empty when not registered")
+    void findInstrumentBySymbolReturnsEmptyWhenNotRegistered() {
         assertThat(svc.findInstrumentBySymbol("UNKNOWN")).isEmpty();
     }
 
     @Test
-    void findInstrumentBySymbol_returnsInstrument_afterCreate() throws Exception {
+    @DisplayName("find instrument by symbol returns instrument after create")
+    void findInstrumentBySymbolReturnsInstrumentAfterCreate() throws Exception {
         create(2, "MSFT");
         assertThat(svc.findInstrumentBySymbol("MSFT")).isPresent()
                 .get()
@@ -73,18 +78,21 @@ class InMemoryInstrumentServiceTest {
     }
 
     @Test
-    void resolveInstrumentId_returnsId_whenFound() throws Exception {
+    @DisplayName("resolve instrument id returns id when found")
+    void resolveInstrumentIdReturnsIdWhenFound() throws Exception {
         create(3, "GOOG");
         assertThat(svc.resolveInstrumentId("GOOG")).isEqualTo(3);
     }
 
     @Test
-    void resolveInstrumentId_returnsMinusOne_whenNotFound() {
+    @DisplayName("resolve instrument id returns minus one when not found")
+    void resolveInstrumentIdReturnsMinusOneWhenNotFound() {
         assertThat(svc.resolveInstrumentId("UNKNOWN")).isEqualTo(-1);
     }
 
     @Test
-    void allInstruments_returnsSnapshot_notLiveView() throws Exception {
+    @DisplayName("all instruments returns snapshot not live view")
+    void allInstrumentsReturnsSnapshotNotLiveView() throws Exception {
         create(4, "AMZN");
         Collection<Instrument> snapshot = svc.allInstruments();
         create(5, "META");
@@ -96,7 +104,8 @@ class InMemoryInstrumentServiceTest {
     // ------------------------------------------------------------------
 
     @Test
-    void createInstrument_fails_onNonPositiveId() {
+    @DisplayName("create instrument fails on non positive id")
+    void createInstrumentFailsOnNonPositiveId() {
         CompletableFuture<Instrument> f = svc.createInstrument(
                 new NewInstrumentRequest(0, "SYM", 100L, 0L, 0L, 1L, 0L,
                         TradingMode.ORDER, 1L, 0L, false, null, 0, 0L, null),
@@ -105,7 +114,8 @@ class InMemoryInstrumentServiceTest {
     }
 
     @Test
-    void createInstrument_fails_onBlankSymbol() {
+    @DisplayName("create instrument fails on blank symbol")
+    void createInstrumentFailsOnBlankSymbol() {
         CompletableFuture<Instrument> f = svc.createInstrument(
                 new NewInstrumentRequest(7, "", 100L, 0L, 0L, 1L, 0L,
                         TradingMode.ORDER, 1L, 0L, false, null, 0, 0L, null),
@@ -114,27 +124,31 @@ class InMemoryInstrumentServiceTest {
     }
 
     @Test
-    void createInstrument_fails_onBlankReason() {
+    @DisplayName("create instrument fails on blank reason")
+    void createInstrumentFailsOnBlankReason() {
         CompletableFuture<Instrument> f = svc.createInstrument(req(8, "SYM"), ADMIN, "");
         assertThat(f).isCompletedExceptionally();
     }
 
     @Test
-    void createInstrument_fails_onDuplicateId() throws Exception {
+    @DisplayName("create instrument fails on duplicate id")
+    void createInstrumentFailsOnDuplicateId() throws Exception {
         create(10, "AAA");
         CompletableFuture<Instrument> f = svc.createInstrument(req(10, "BBB"), ADMIN, REASON);
         assertThat(f).isCompletedExceptionally();
     }
 
     @Test
-    void createInstrument_fails_onDuplicateSymbol() throws Exception {
+    @DisplayName("create instrument fails on duplicate symbol")
+    void createInstrumentFailsOnDuplicateSymbol() throws Exception {
         create(11, "DUP");
         CompletableFuture<Instrument> f = svc.createInstrument(req(12, "DUP"), ADMIN, REASON);
         assertThat(f).isCompletedExceptionally();
     }
 
     @Test
-    void createInstrument_fails_onNonPositiveTickSize() {
+    @DisplayName("create instrument fails on non positive tick size")
+    void createInstrumentFailsOnNonPositiveTickSize() {
         CompletableFuture<Instrument> f = svc.createInstrument(
                 new NewInstrumentRequest(13, "SYM", 0L, 0L, 0L, 1L, 0L,
                         TradingMode.ORDER, 1L, 0L, false, null, 0, 0L, null),
@@ -147,7 +161,8 @@ class InMemoryInstrumentServiceTest {
     // ------------------------------------------------------------------
 
     @Test
-    void updateInstrument_appliesTickSizeChange() throws Exception {
+    @DisplayName("update instrument applies tick size change")
+    void updateInstrumentAppliesTickSizeChange() throws Exception {
         create(20, "UPD");
         InstrumentUpdate update = new InstrumentUpdate(
                 200L, null, null, null, null, null, null, null, null, null, null, null, null);
@@ -156,7 +171,8 @@ class InMemoryInstrumentServiceTest {
     }
 
     @Test
-    void updateInstrument_fails_onUnknownId() {
+    @DisplayName("update instrument fails on unknown id")
+    void updateInstrumentFailsOnUnknownId() {
         InstrumentUpdate update = new InstrumentUpdate(
                 200L, null, null, null, null, null, null, null, null, null, null, null, null);
         CompletableFuture<Instrument> f = svc.updateInstrument(999, update, ADMIN, REASON);
@@ -164,7 +180,8 @@ class InMemoryInstrumentServiceTest {
     }
 
     @Test
-    void updateInstrument_fails_onEmptyUpdate() throws Exception {
+    @DisplayName("update instrument fails on empty update")
+    void updateInstrumentFailsOnEmptyUpdate() throws Exception {
         create(21, "EMP");
         InstrumentUpdate empty = new InstrumentUpdate(
                 null, null, null, null, null, null, null, null, null, null, null, null, null);
@@ -173,7 +190,8 @@ class InMemoryInstrumentServiceTest {
     }
 
     @Test
-    void updateInstrument_fails_onNonPositiveTickSize() throws Exception {
+    @DisplayName("update instrument fails on non positive tick size")
+    void updateInstrumentFailsOnNonPositiveTickSize() throws Exception {
         create(22, "TICKS");
         InstrumentUpdate bad = new InstrumentUpdate(
                 -1L, null, null, null, null, null, null, null, null, null, null, null, null);
@@ -186,7 +204,8 @@ class InMemoryInstrumentServiceTest {
     // ------------------------------------------------------------------
 
     @Test
-    void haltInstrument_setsHalted() throws Exception {
+    @DisplayName("halt instrument sets halted")
+    void haltInstrumentSetsHalted() throws Exception {
         create(30, "HALT");
         svc.haltInstrument(30, ADMIN, REASON).get();
         assertThat(svc.findInstrument(30)).isPresent()
@@ -196,7 +215,8 @@ class InMemoryInstrumentServiceTest {
     }
 
     @Test
-    void haltInstrument_isIdempotent_whenAlreadyHalted() throws Exception {
+    @DisplayName("halt instrument is idempotent when already halted")
+    void haltInstrumentIsIdempotentWhenAlreadyHalted() throws Exception {
         create(31, "HALT2");
         svc.haltInstrument(31, ADMIN, REASON).get();
         CompletableFuture<Void> second = svc.haltInstrument(31, ADMIN, REASON);
@@ -204,19 +224,22 @@ class InMemoryInstrumentServiceTest {
     }
 
     @Test
-    void haltInstrument_fails_onUnknownId() {
+    @DisplayName("halt instrument fails on unknown id")
+    void haltInstrumentFailsOnUnknownId() {
         CompletableFuture<Void> f = svc.haltInstrument(999, ADMIN, REASON);
         assertThat(f).isCompletedExceptionally();
     }
 
     @Test
-    void haltInstrument_fails_onBlankReason() throws Exception {
+    @DisplayName("halt instrument fails on blank reason")
+    void haltInstrumentFailsOnBlankReason() throws Exception {
         create(32, "HALT3");
         assertThat(svc.haltInstrument(32, ADMIN, "")).isCompletedExceptionally();
     }
 
     @Test
-    void resumeInstrument_clearsHalted() throws Exception {
+    @DisplayName("resume instrument clears halted")
+    void resumeInstrumentClearsHalted() throws Exception {
         create(33, "RES");
         svc.haltInstrument(33, ADMIN, REASON).get();
         svc.resumeInstrument(33, ADMIN, REASON).get();
@@ -227,7 +250,8 @@ class InMemoryInstrumentServiceTest {
     }
 
     @Test
-    void resumeInstrument_isIdempotent_whenNotHalted() throws Exception {
+    @DisplayName("resume instrument is idempotent when not halted")
+    void resumeInstrumentIsIdempotentWhenNotHalted() throws Exception {
         create(34, "RES2");
         CompletableFuture<Void> f = svc.resumeInstrument(34, ADMIN, REASON);
         assertThat(f).isCompleted();
@@ -238,7 +262,8 @@ class InMemoryInstrumentServiceTest {
     // ------------------------------------------------------------------
 
     @Test
-    void suspendInstrument_setsSuspended() throws Exception {
+    @DisplayName("suspend instrument sets suspended")
+    void suspendInstrumentSetsSuspended() throws Exception {
         create(40, "SUSP");
         svc.suspendInstrument(40, ADMIN, REASON).get();
         assertThat(svc.findInstrument(40)).isPresent()
@@ -248,14 +273,16 @@ class InMemoryInstrumentServiceTest {
     }
 
     @Test
-    void suspendInstrument_isIdempotent_whenAlreadySuspended() throws Exception {
+    @DisplayName("suspend instrument is idempotent when already suspended")
+    void suspendInstrumentIsIdempotentWhenAlreadySuspended() throws Exception {
         create(41, "SUSP2");
         svc.suspendInstrument(41, ADMIN, REASON).get();
         assertThat(svc.suspendInstrument(41, ADMIN, REASON)).isCompleted();
     }
 
     @Test
-    void unsuspendInstrument_clearsSuspended() throws Exception {
+    @DisplayName("unsuspend instrument clears suspended")
+    void unsuspendInstrumentClearsSuspended() throws Exception {
         create(42, "UNSUSP");
         svc.suspendInstrument(42, ADMIN, REASON).get();
         svc.unsuspendInstrument(42, ADMIN, REASON).get();
@@ -266,7 +293,8 @@ class InMemoryInstrumentServiceTest {
     }
 
     @Test
-    void unsuspendInstrument_isIdempotent_whenNotSuspended() throws Exception {
+    @DisplayName("unsuspend instrument is idempotent when not suspended")
+    void unsuspendInstrumentIsIdempotentWhenNotSuspended() throws Exception {
         create(43, "UNSUSP2");
         assertThat(svc.unsuspendInstrument(43, ADMIN, REASON)).isCompleted();
     }
@@ -276,7 +304,8 @@ class InMemoryInstrumentServiceTest {
     // ------------------------------------------------------------------
 
     @Test
-    void onInstrumentCreated_listenerFires_withCorrectInstrument() throws Exception {
+    @DisplayName("on instrument created listener fires with correct instrument")
+    void onInstrumentCreatedListenerFiresWithCorrectInstrument() throws Exception {
         List<Instrument> created = new ArrayList<>();
         svc.onInstrumentCreated((inst, by) -> created.add(inst));
         create(50, "LIST");
@@ -285,7 +314,8 @@ class InMemoryInstrumentServiceTest {
     }
 
     @Test
-    void onInstrumentUpdated_listenerFires_withPreviousAndCurrent() throws Exception {
+    @DisplayName("on instrument updated listener fires with previous and current")
+    void onInstrumentUpdatedListenerFiresWithPreviousAndCurrent() throws Exception {
         create(51, "PREV");
         List<Instrument> previous = new ArrayList<>();
         List<Instrument> current = new ArrayList<>();
@@ -301,7 +331,8 @@ class InMemoryInstrumentServiceTest {
     }
 
     @Test
-    void onInstrumentHalted_listenerFires() throws Exception {
+    @DisplayName("on instrument halted listener fires")
+    void onInstrumentHaltedListenerFires() throws Exception {
         create(52, "HLTL");
         List<String> reasons = new ArrayList<>();
         svc.onInstrumentHalted((inst, by, reason) -> reasons.add(reason));
@@ -310,7 +341,8 @@ class InMemoryInstrumentServiceTest {
     }
 
     @Test
-    void onInstrumentResumed_listenerFires() throws Exception {
+    @DisplayName("on instrument resumed listener fires")
+    void onInstrumentResumedListenerFires() throws Exception {
         create(53, "RESL");
         svc.haltInstrument(53, ADMIN, REASON).get();
         List<Instrument> resumed = new ArrayList<>();
@@ -321,7 +353,8 @@ class InMemoryInstrumentServiceTest {
     }
 
     @Test
-    void onInstrumentSuspended_listenerFires() throws Exception {
+    @DisplayName("on instrument suspended listener fires")
+    void onInstrumentSuspendedListenerFires() throws Exception {
         create(54, "SUSPL");
         List<Instrument> suspended = new ArrayList<>();
         svc.onInstrumentSuspended((inst, by, reason) -> suspended.add(inst));
@@ -331,7 +364,8 @@ class InMemoryInstrumentServiceTest {
     }
 
     @Test
-    void onInstrumentUnsuspended_listenerFires() throws Exception {
+    @DisplayName("on instrument unsuspended listener fires")
+    void onInstrumentUnsuspendedListenerFires() throws Exception {
         create(55, "UNSUSPL");
         svc.suspendInstrument(55, ADMIN, REASON).get();
         List<Instrument> unsuspended = new ArrayList<>();
@@ -346,7 +380,8 @@ class InMemoryInstrumentServiceTest {
     // ------------------------------------------------------------------
 
     @Test
-    void buildInstrument_createsCorrectEntity() {
+    @DisplayName("build instrument creates correct entity")
+    void buildInstrumentCreatesCorrectEntity() {
         NewInstrumentRequest r = req(60, "BUILD");
         Instrument inst = InMemoryInstrumentService.buildInstrument(r, 999L);
         assertThat(inst.id()).isEqualTo(60);
@@ -358,7 +393,8 @@ class InMemoryInstrumentServiceTest {
     }
 
     @Test
-    void applyUpdate_updatesTickSize_preservesOtherFields() {
+    @DisplayName("apply update updates tick size preserves other fields")
+    void applyUpdateUpdatesTickSizePreservesOtherFields() {
         NewInstrumentRequest r = req(61, "UPD2");
         Instrument existing = InMemoryInstrumentService.buildInstrument(r, 1L);
         InstrumentUpdate update = new InstrumentUpdate(
@@ -375,7 +411,8 @@ class InMemoryInstrumentServiceTest {
     // ------------------------------------------------------------------
 
     @Test
-    void applyInstrumentCreated_registersInBothIndexes() {
+    @DisplayName("apply instrument created registers in both indexes")
+    void applyInstrumentCreatedRegistersInBothIndexes() {
         Instrument inst = InMemoryInstrumentService.buildInstrument(req(70, "BYPASS"), 0L);
         svc.applyInstrumentCreated(inst, Principal.SYSTEM);
         assertThat(svc.findInstrument(70)).isPresent();

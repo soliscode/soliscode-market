@@ -5,6 +5,7 @@ import java.util.UUID;
 import java.util.concurrent.locks.LockSupport;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.test.TopologyASystemTest;
@@ -53,7 +54,8 @@ class RfqAuthorizationSystemTest extends TopologyASystemTest {
     }
 
     @Test
-    void aDealerOnlySession_cannotRequestQuotes() {
+    @DisplayName("a dealer only session cannot request quotes")
+    void aDealerOnlySessionCannotRequestQuotes() {
         outsider.send(request("OUT-" + id()));
 
         // T-0302: a refused QuoteRequest is a QuoteRequestReject, 658=6 (Not Authorized to Request Quote).
@@ -63,7 +65,8 @@ class RfqAuthorizationSystemTest extends TopologyASystemTest {
     }
 
     @Test
-    void anUninvitedDealer_cannotQuote() {
+    @DisplayName("an uninvited dealer cannot quote")
+    void anUninvitedDealerCannotQuote() {
         String venueRfq = open("QR-" + id());
 
         outsider.send(quote(venueRfq, "OUT-Q-" + id(), "10", "11"));
@@ -72,7 +75,8 @@ class RfqAuthorizationSystemTest extends TopologyASystemTest {
     }
 
     @Test
-    void aDealer_cannotHitTheRequestersRfq() {
+    @DisplayName("a dealer cannot hit the requesters rfq")
+    void aDealerCannotHitTheRequestersRfq() {
         String quoteReqId = "QR-" + id();
         String venueRfq = open(quoteReqId);
         String dealerQuote = "D2-" + id();
@@ -92,7 +96,8 @@ class RfqAuthorizationSystemTest extends TopologyASystemTest {
     }
 
     @Test
-    void aDealersQuoteCancel_withdrawsOnlyItsOwnQuote_andTheWinnerGetsItsFill() {
+    @DisplayName("a dealers quote cancel withdraws only its own quote and the winner gets its fill")
+    void aDealersQuoteCancelWithdrawsOnlyItsOwnQuoteAndTheWinnerGetsItsFill() {
         String quoteReqId = "QR-" + id();
         String venueRfq = open(quoteReqId);
         String mine = "D2-" + id();
@@ -131,7 +136,8 @@ class RfqAuthorizationSystemTest extends TopologyASystemTest {
     }
 
     @Test
-    void aQuoteReqId_cannotBeUsedTwiceBySession() {
+    @DisplayName("a quote req id cannot be used twice by session")
+    void aQuoteReqIdCannotBeUsedTwiceBySession() {
         String quoteReqId = "QR-dup_" + id();
         open(quoteReqId);
         artioOrderEntryClient.clearCaptured();

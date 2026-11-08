@@ -1,6 +1,7 @@
 package com.soliscode.market.session;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -37,28 +38,32 @@ class PositionFillHandlerTest {
     }
 
     @Test
-    void onEvent_noOp_whenExecTypeIsNotFill() {
+    @DisplayName("on event no op when exec type is not fill")
+    void onEventNoOpWhenExecTypeIsNotFill() {
         // execType=0 (New) — not a fill
         handler.onEvent(event(1L, 0, TEN, 50L));
         assertThat(positionStore.size()).isEqualTo(0);
     }
 
     @Test
-    void onEvent_noOp_whenExecTypeIsCancelled() {
+    @DisplayName("on event no op when exec type is cancelled")
+    void onEventNoOpWhenExecTypeIsCancelled() {
         // execType=3 (Cancelled) — not a fill
         handler.onEvent(event(1L, 3, 0L, 0L));
         assertThat(positionStore.size()).isEqualTo(0);
     }
 
     @Test
-    void onEvent_noOp_whenOrderContextNotFound() {
+    @DisplayName("on event no op when order context not found")
+    void onEventNoOpWhenOrderContextNotFound() {
         // orderId=999 not in store
         handler.onEvent(event(999L, 2, TEN, 50L));
         assertThat(positionStore.size()).isEqualTo(0);
     }
 
     @Test
-    void onEvent_updatesPositionStore_onPartialFill() {
+    @DisplayName("on event updates position store on partial fill")
+    void onEventUpdatesPositionStoreOnPartialFill() {
         // execType=1 (PartialFill)
         handler.onEvent(event(1L, 1, HUNDRED, 30L));
 
@@ -67,7 +72,8 @@ class PositionFillHandlerTest {
     }
 
     @Test
-    void onEvent_updatesPositionStore_onFullFill() {
+    @DisplayName("on event updates position store on full fill")
+    void onEventUpdatesPositionStoreOnFullFill() {
         // execType=2 (Fill)
         handler.onEvent(event(1L, 2, HUNDRED, 100L));
 
@@ -76,7 +82,8 @@ class PositionFillHandlerTest {
     }
 
     @Test
-    void onEvent_updatesDailyVolumeStore_onFill() {
+    @DisplayName("on event updates daily volume store on fill")
+    void onEventUpdatesDailyVolumeStoreOnFill() {
         // execType=2, fillQty=50, fillPrice=100_0000 → notional=5_000_000_0000L
         handler.onEvent(event(1L, 2, HUNDRED, 50L));
 
@@ -86,7 +93,8 @@ class PositionFillHandlerTest {
     }
 
     @Test
-    void onEvent_accumulatesFills_acrossMultiplePartialFills() {
+    @DisplayName("on event accumulates fills across multiple partial fills")
+    void onEventAccumulatesFillsAcrossMultiplePartialFills() {
         handler.onEvent(event(1L, 1, HUNDRED, 30L));
         handler.onEvent(event(1L, 1, HUNDRED, 20L));
         handler.onEvent(event(1L, 2, HUNDRED, 50L));

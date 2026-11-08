@@ -1,6 +1,7 @@
 package com.soliscode.market.transport.codec.sbe;
 
 import org.agrona.concurrent.UnsafeBuffer;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -27,7 +28,8 @@ class RfqBestExecutionCodecTest {
     private final UnsafeBuffer buffer = new UnsafeBuffer(new byte[RfqEventCodec.MAX_LENGTH + 64]);
 
     @Test
-    void aRecordAtItsCaps_roundTrips_withEveryField_andALongTextIsCut() {
+    @DisplayName("a record at its caps round trips with every field and a long text is cut")
+    void aRecordAtItsCapsRoundTripsWithEveryFieldAndALongTextIsCut() {
         String text = "t".repeat(RfqBestExecutionCodec.MAX_TEXT_BYTES + 500);
         RfqBestExecution in = BestExecutionFixtures.record(42L, RfqBestExecutionCodec.MAX_DEALERS,
                 RfqBestExecutionCodec.MAX_QUOTES, text);
@@ -48,7 +50,8 @@ class RfqBestExecutionCodecTest {
     }
 
     @Test
-    void aSmallRecord_roundTrips_andNonAsciiIsWrittenAsAQuestionMark() {
+    @DisplayName("a small record round trips and non ascii is written as a question mark")
+    void aSmallRecordRoundTripsAndNonAsciiIsWrittenAsAQuestionMark() {
         RfqBestExecution in = BestExecutionFixtures.record(7L, 3, 5, "Cancelled by requester é");
 
         codec.encode(new RfqBestExecutionEvent(in), buffer, 0);
@@ -59,7 +62,8 @@ class RfqBestExecutionCodecTest {
     }
 
     @Test
-    void anEmptyRecord_roundTrips() {
+    @DisplayName("an empty record round trips")
+    void anEmptyRecordRoundTrips() {
         RfqBestExecution in = BestExecutionFixtures.record(8L, 0, 0, "");
 
         codec.encode(new RfqBestExecutionEvent(in), buffer, 0);
@@ -68,7 +72,8 @@ class RfqBestExecutionCodecTest {
     }
 
     @Test
-    void moreThanTheCaps_isRefused() {
+    @DisplayName("more than the caps is refused")
+    void moreThanTheCapsIsRefused() {
         RfqBestExecution quotes = BestExecutionFixtures.record(1L, 1, RfqBestExecutionCodec.MAX_QUOTES + 1, "");
         RfqBestExecution dealers = BestExecutionFixtures.record(1L, RfqBestExecutionCodec.MAX_DEALERS + 1, 1, "");
 
@@ -79,7 +84,8 @@ class RfqBestExecutionCodecTest {
     }
 
     @Test
-    void aBestExecutionEventWithoutItsRecord_isRefused() {
+    @DisplayName("a best execution event without its record is refused")
+    void aBestExecutionEventWithoutItsRecordIsRefused() {
         RfqEventCodec.Journaled bare = new RfqEventCodec.Journaled(RfqEvent.BEST_EXECUTION, 0, 0, 1L, 0L, 0, 0, 0L,
                 0L, 0L, 0L, 0L, 0L, 0, 0L, 0, 0L, "", 0, 0L);
 
@@ -87,7 +93,8 @@ class RfqBestExecutionCodecTest {
     }
 
     @Test
-    void theEngineReusedView_isEncodedAsItIsAtAppend() {
+    @DisplayName("the engine reused view is encoded as it is at append")
+    void theEngineReusedViewIsEncodedAsItIsAtAppend() {
         BestExecutionFixtures.MutableView view = new BestExecutionFixtures.MutableView(
                 BestExecutionFixtures.record(3L, 2, 2, "first"));
 
@@ -102,7 +109,8 @@ class RfqBestExecutionCodecTest {
 
     /// The schema version of each entry: its prefix's, and 9 for an entry without one.
     @Test
-    void decodedEntries_carryTheSchemaVersionTheyWereWrittenUnder() {
+    @DisplayName("decoded entries carry the schema version they were written under")
+    void decodedEntriesCarryTheSchemaVersionTheyWereWrittenUnder() {
         RfqEventCodec.Journaled ended = new RfqEventCodec.Journaled(RfqEvent.RFQ_ENDED, 5, 4, 1L, 0L, 3, 0, 0L, 0L,
                 0L, 0L, 0L, 0L, -1, 0L, 6, 0L, "Expired", 0, 1_700_000_000_000L);
 
@@ -126,7 +134,8 @@ class RfqBestExecutionCodecTest {
     /// entry, as its Chronicle reader did, and decodes them its way (the block at the entry's version,
     /// then the text). It finds an ordinary event of type 15, nothing thrown.
     @Test
-    void aReaderOfTheReleaseBefore_readsTheOrdinaryPart_type15_emptyText_noTarget() {
+    @DisplayName("a reader of the release before reads the ordinary part type 15 empty text no target")
+    void aReaderOfTheReleaseBeforeReadsTheOrdinaryPartType15EmptyTextNoTarget() {
         RfqBestExecution in = BestExecutionFixtures.record(42L, RfqBestExecutionCodec.MAX_DEALERS,
                 RfqBestExecutionCodec.MAX_QUOTES, "x".repeat(800));
         int length = codec.encode(new RfqBestExecutionEvent(in), buffer, 0);

@@ -2,6 +2,7 @@ package com.soliscode.market.orchestrator.agent;
 
 import java.time.Duration;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -10,7 +11,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 class CircuitBreakerTest {
 
     @Test
-    void belowThreshold_remainsClosed() {
+    @DisplayName("below threshold remains closed")
+    void belowThresholdRemainsClosed() {
         CircuitBreaker b = new CircuitBreaker(3, Duration.ofMinutes(5));
         long now = System.nanoTime();
         b.recordFailureAt(now);
@@ -20,7 +22,8 @@ class CircuitBreakerTest {
     }
 
     @Test
-    void atThreshold_opens() {
+    @DisplayName("at threshold opens")
+    void atThresholdOpens() {
         CircuitBreaker b = new CircuitBreaker(3, Duration.ofMinutes(5));
         long now = System.nanoTime();
         b.recordFailureAt(now);
@@ -31,7 +34,8 @@ class CircuitBreakerTest {
     }
 
     @Test
-    void failuresOutsideWindow_doNotCount() {
+    @DisplayName("failures outside window do not count")
+    void failuresOutsideWindowDoNotCount() {
         long sec = 1_000_000_000L;
         Duration window = Duration.ofSeconds(5);
         CircuitBreaker b = new CircuitBreaker(3, window);
@@ -51,7 +55,8 @@ class CircuitBreakerTest {
     }
 
     @Test
-    void reset_closesAndClearsHistory() {
+    @DisplayName("reset closes and clears history")
+    void resetClosesAndClearsHistory() {
         CircuitBreaker b = new CircuitBreaker(2, Duration.ofMinutes(5));
         long now = System.nanoTime();
         b.recordFailureAt(now);

@@ -3,6 +3,7 @@ package com.soliscode.market.session;
 import java.util.Objects;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -26,7 +27,8 @@ class OrderContextStoreSenderCompIdTest {
     }
 
     @Test
-    void findByCompIdAndClOrdId_returnsContext_whenAdded() {
+    @DisplayName("find by comp id and cl ord id returns context when added")
+    void findByCompIdAndClOrdIdReturnsContextWhenAdded() {
         MutableOrderContext ctx = newCtx(1L, "C-001", 11 /*sessionId*/, "CLIENT1");
         store.put(ctx);
 
@@ -38,7 +40,8 @@ class OrderContextStoreSenderCompIdTest {
     }
 
     @Test
-    void findByCompIdAndClOrdId_returnsNull_whenSenderCompIdMismatches() {
+    @DisplayName("find by comp id and cl ord id returns null when sender comp id mismatches")
+    void findByCompIdAndClOrdIdReturnsNullWhenSenderCompIdMismatches() {
         store.put(newCtx(1L, "C-001", 11, "CLIENT1"));
 
         MutableOrderContext result = store.findByCompIdAndClOrdId("CLIENT2", "C-001");
@@ -47,7 +50,8 @@ class OrderContextStoreSenderCompIdTest {
     }
 
     @Test
-    void findByCompIdAndClOrdId_returnsNull_whenClOrdIdMismatches() {
+    @DisplayName("find by comp id and cl ord id returns null when cl ord id mismatches")
+    void findByCompIdAndClOrdIdReturnsNullWhenClOrdIdMismatches() {
         store.put(newCtx(1L, "C-001", 11, "CLIENT1"));
 
         MutableOrderContext result = store.findByCompIdAndClOrdId("CLIENT1", "OTHER");
@@ -56,7 +60,8 @@ class OrderContextStoreSenderCompIdTest {
     }
 
     @Test
-    void findByCompIdAndClOrdId_resolvesAfterSessionIdChange() {
+    @DisplayName("find by comp id and cl ord id resolves after session id change")
+    void findByCompIdAndClOrdIdResolvesAfterSessionIdChange() {
         // Participant CLIENT1 placed an order while bound to sessionId=11.
         store.put(newCtx(1L, "C-001", 11, "CLIENT1"));
 
@@ -71,7 +76,8 @@ class OrderContextStoreSenderCompIdTest {
     }
 
     @Test
-    void findByCompIdAndClOrdId_distinguishesContextsByCompId() {
+    @DisplayName("find by comp id and cl ord id distinguishes contexts by comp id")
+    void findByCompIdAndClOrdIdDistinguishesContextsByCompId() {
         // Two participants each used the same client-assigned ClOrdID;
         // ownership lookups must scope by participant identity.
         store.put(newCtx(1L, "C-001", 11, "CLIENT1"));
@@ -87,7 +93,8 @@ class OrderContextStoreSenderCompIdTest {
     }
 
     @Test
-    void findByOrderId_returnsContext_whenAdded() {
+    @DisplayName("find by order id returns context when added")
+    void findByOrderIdReturnsContextWhenAdded() {
         store.put(newCtx(42L, "C-042", 11, "CLIENT1"));
 
         MutableOrderContext result = Objects.requireNonNull(store.findByOrderId(42L));
@@ -96,7 +103,8 @@ class OrderContextStoreSenderCompIdTest {
     }
 
     @Test
-    void findByOrderId_returnsNull_whenAbsent() {
+    @DisplayName("find by order id returns null when absent")
+    void findByOrderIdReturnsNullWhenAbsent() {
         assertThat(store.findByOrderId(7L)).isNull();
     }
 

@@ -4,6 +4,7 @@ import java.time.Duration;
 import java.util.UUID;
 import java.util.concurrent.locks.LockSupport;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.test.IncrementalTopologyASystemTest;
@@ -21,7 +22,8 @@ class MarketDataVenueDisconnectSystemTest extends IncrementalTopologyASystemTest
     private static final String CLIENT = "ARTIOMDT0228";
 
     @Test
-    void theVenueDropsASubscribedClient_whichLogsOnAgainAndSubscribesAfresh() {
+    @DisplayName("the venue drops a subscribed client which logs on again and subscribes afresh")
+    void theVenueDropsASubscribedClientWhichLogsOnAgainAndSubscribesAfresh() {
         ArtioMarketDataTestClient client = additionalArtioMarketDataClient(CLIENT);
         client.subscribe("AAPL");
         client.awaitSnapshot("AAPL", TIMEOUT);
@@ -55,7 +57,8 @@ class MarketDataVenueDisconnectSystemTest extends IncrementalTopologyASystemTest
     }
 
     @Test
-    void droppingAClientThatIsNotLoggedOn_reportsThatThereWasNothingToDrop() {
+    @DisplayName("dropping a client that is not logged on reports that there was nothing to drop")
+    void droppingAClientThatIsNotLoggedOnReportsThatThereWasNothingToDrop() {
         assertThat(dropMarketDataSessionFromVenue("ARTIOMDNOBODY")).isFalse();
     }
 }

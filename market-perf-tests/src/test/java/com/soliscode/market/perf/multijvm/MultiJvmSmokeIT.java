@@ -2,6 +2,7 @@ package com.soliscode.market.perf.multijvm;
 
 import java.time.Duration;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -22,7 +23,8 @@ class MultiJvmSmokeIT extends TopologyBMultiJvmPerfBase {
     private static final Duration EXEC_TIMEOUT = Duration.ofSeconds(10);
 
     @Test
-    void roundTrip_throughCrossProcessChronicleMatchingChannel() throws Exception {
+    @DisplayName("round trip through cross process chronicle matching channel")
+    void roundTripThroughCrossProcessChronicleMatchingChannel() throws Exception {
         String clOrdId = "smoke-" + System.nanoTime();
         orderEntryClient.send(ArtioNewOrderSingleBuilder.create()
             .clOrdId(clOrdId)

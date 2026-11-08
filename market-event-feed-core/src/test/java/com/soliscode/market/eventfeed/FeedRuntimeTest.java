@@ -8,6 +8,7 @@ import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -36,7 +37,8 @@ class FeedRuntimeTest {
     private final RecordingProjection projection = new RecordingProjection();
 
     @Test
-    void recordsFlowThroughProjectionsIntoTheSink_andStatusIsPublished() {
+    @DisplayName("records flow through projections into the sink and status is published")
+    void recordsFlowThroughProjectionsIntoTheSinkAndStatusIsPublished() {
         Path venue = tmp.resolve("venue/values");
         TestQueues.writeLongs(venue, 1, 2, 3);
         try (FeedRuntime runtime = runtime(venue, null)) {
@@ -53,7 +55,8 @@ class FeedRuntimeTest {
     }
 
     @Test
-    void absentVenueQueue_isNotCreated_andIsPickedUpOnceTheVenueWritesIt() {
+    @DisplayName("absent venue queue is not created and is picked up once the venue writes it")
+    void absentVenueQueueIsNotCreatedAndIsPickedUpOnceTheVenueWritesIt() {
         Path venue = tmp.resolve("venue/values");
         try (FeedRuntime runtime = runtime(venue, null)) {
             assertThat(runtime.doWork()).isZero();
@@ -67,7 +70,8 @@ class FeedRuntimeTest {
     }
 
     @Test
-    void restart_resumesFromTheCommittedCheckpoint_withoutReprocessing() {
+    @DisplayName("restart resumes from the committed checkpoint without reprocessing")
+    void restartResumesFromTheCommittedCheckpointWithoutReprocessing() {
         Path venue = tmp.resolve("venue/values");
         Path checkpoint = tmp.resolve("feed/checkpoint");
         TestQueues.writeLongs(venue, 1, 2, 3);
@@ -88,7 +92,8 @@ class FeedRuntimeTest {
     }
 
     @Test
-    void restart_restoresStatefulProjections_fromTheCheckpoint() {
+    @DisplayName("restart restores stateful projections from the checkpoint")
+    void restartRestoresStatefulProjectionsFromTheCheckpoint() {
         Path venue = tmp.resolve("venue/values");
         Path checkpoint = tmp.resolve("feed/checkpoint");
         TestQueues.writeLongs(venue, 1, 2, 3);
@@ -109,7 +114,8 @@ class FeedRuntimeTest {
     }
 
     @Test
-    void aProjectionStateThatCannotBeRestored_isCounted_andTheProjectionStartsEmpty() {
+    @DisplayName("a projection state that cannot be restored is counted and the projection starts empty")
+    void aProjectionStateThatCannotBeRestoredIsCountedAndTheProjectionStartsEmpty() {
         Path venue = tmp.resolve("venue/values");
         Path checkpoint = tmp.resolve("feed/checkpoint");
         new FileCheckpointStore(checkpoint, List.of(venue)).save(
@@ -157,7 +163,8 @@ class FeedRuntimeTest {
     }
 
     @Test
-    void checkpointedIndexThatNoLongerExists_flagsAGap_resetsProjections_andReplays() {
+    @DisplayName("checkpointed index that no longer exists flags a gap resets projections and replays")
+    void checkpointedIndexThatNoLongerExistsFlagsAGapResetsProjectionsAndReplays() {
         Path venue = tmp.resolve("venue/values");
         Path checkpoint = tmp.resolve("feed/checkpoint");
         TestQueues.writeLongs(venue, 1, 2, 3, 4, 5);
@@ -178,7 +185,8 @@ class FeedRuntimeTest {
     }
 
     @Test
-    void sinkBackPressure_stopsPolling_lagGrows_andNothingIsLostOnRecovery() {
+    @DisplayName("sink back pressure stops polling lag grows and nothing is lost on recovery")
+    void sinkBackPressureStopsPollingLagGrowsAndNothingIsLostOnRecovery() {
         Path venue = tmp.resolve("venue/values");
         TestQueues.writeLongs(venue, 1, 2, 3);
         try (FeedRuntime runtime = runtime(venue, null)) {
@@ -226,7 +234,8 @@ class FeedRuntimeTest {
     }
 
     @Test
-    void aProjectionFailure_skipsThatRecord_countsIt_andKeepsGoing() {
+    @DisplayName("a projection failure skips that record counts it and keeps going")
+    void aProjectionFailureSkipsThatRecordCountsItAndKeepsGoing() {
         Path venue = tmp.resolve("venue/values");
         TestQueues.writeLongs(venue, 1, 2, 3);
         Projection<Long> failing = (value, srcSeq, out) -> {
@@ -245,7 +254,8 @@ class FeedRuntimeTest {
     }
 
     @Test
-    void projectionsAreTickedEveryCycle_evenBeforeTheirSourceExists() {
+    @DisplayName("projections are ticked every cycle even before their source exists")
+    void projectionsAreTickedEveryCycleEvenBeforeTheirSourceExists() {
         Path venue = tmp.resolve("venue/values");
         List<Long> ticks = new ArrayList<>();
         Projection<Long> ticking = new Projection<>() {
@@ -274,7 +284,8 @@ class FeedRuntimeTest {
     }
 
     @Test
-    void maxRecordsPerCycle_boundsWorkPerCycle() {
+    @DisplayName("max records per cycle bounds work per cycle")
+    void maxRecordsPerCycleBoundsWorkPerCycle() {
         Path venue = tmp.resolve("venue/values");
         TestQueues.writeLongs(venue, 1, 2, 3, 4, 5);
         try (FeedRuntime runtime = FeedRuntime.builder().sink(sink).clock(clock::get).maxRecordsPerCycle(2)
@@ -287,7 +298,8 @@ class FeedRuntimeTest {
     }
 
     @Test
-    void run_processesUntilStopped() throws Exception {
+    @DisplayName("run processes until stopped")
+    void runProcessesUntilStopped() throws Exception {
         Path venue = tmp.resolve("venue/values");
         TestQueues.writeLongs(venue, 1, 2, 3);
         FeedRuntime runtime = FeedRuntime.builder().sink(sink)

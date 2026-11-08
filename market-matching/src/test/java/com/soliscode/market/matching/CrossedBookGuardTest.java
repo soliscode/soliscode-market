@@ -3,6 +3,7 @@ package com.soliscode.market.matching;
 import java.nio.file.Path;
 import java.util.List;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -53,7 +54,8 @@ class CrossedBookGuardTest {
     }
 
     @Test
-    void ordersThatCross_restDuringAnAuctionCall_andAreAcknowledged() {
+    @DisplayName("orders that cross rest during an auction call and are acknowledged")
+    void ordersThatCrossRestDuringAnAuctionCallAndAreAcknowledged() {
         TestVenue venue = new TestVenue(TradingState.CONTINUOUS, MaxVolumeAuctionStrategy.INSTANCE);
         venue.apply(transition(TradingState.INTRADAY_AUCTION, AuctionSubPhase.COLLECTING));
 
@@ -68,7 +70,8 @@ class CrossedBookGuardTest {
 
     @ParameterizedTest
     @EnumSource(Route.class)
-    void enteringContinuous_uncrossesTheBookFirst(final Route route) {
+    @DisplayName("entering continuous uncrosses the book first")
+    void enteringContinuousUncrossesTheBookFirst(final Route route) {
         TestVenue venue = crossedVenue(route);
 
         venue.apply(transition(TradingState.CONTINUOUS, AuctionSubPhase.NONE));
@@ -87,7 +90,8 @@ class CrossedBookGuardTest {
     /// The admin processor's own resume command (not the sequenced state transition the admin
     /// API sends) takes the same route.
     @Test
-    void anAdminResume_uncrossesTheBookFirst() {
+    @DisplayName("an admin resume uncrosses the book first")
+    void anAdminResumeUncrossesTheBookFirst() {
         TestVenue venue = crossedVenue(Route.HALTED);
 
         venue.admin.onCommand(0L, new ResumeCommand());
@@ -99,7 +103,8 @@ class CrossedBookGuardTest {
     }
 
     @Test
-    void enteringPostClose_fromAClosingCall_uncrossesTheBookFirst() {
+    @DisplayName("entering post close from a closing call uncrosses the book first")
+    void enteringPostCloseFromAClosingCallUncrossesTheBookFirst() {
         TestVenue venue = new TestVenue(TradingState.CONTINUOUS, MaxVolumeAuctionStrategy.INSTANCE);
         venue.apply(transition(TradingState.CLOSING_AUCTION, AuctionSubPhase.COLLECTING));
         venue.apply(order(1, 0, BID, 10));
@@ -113,7 +118,8 @@ class CrossedBookGuardTest {
     }
 
     @Test
-    void anAuctionUncross_leavesNoCross_forContinuousTrading() {
+    @DisplayName("an auction uncross leaves no cross for continuous trading")
+    void anAuctionUncrossLeavesNoCrossForContinuousTrading() {
         TestVenue venue = crossedVenue(Route.INTRADAY_AUCTION);
 
         venue.apply(transition(TradingState.INTRADAY_AUCTION, AuctionSubPhase.UNCROSSING));
@@ -125,7 +131,8 @@ class CrossedBookGuardTest {
 
     @ParameterizedTest
     @EnumSource(Route.class)
-    void enteringContinuous_isRefused_whenTheBookCannotBeUncrossed(final Route route) {
+    @DisplayName("entering continuous is refused when the book cannot be uncrossed")
+    void enteringContinuousIsRefusedWhenTheBookCannotBeUncrossed(final Route route) {
         TestVenue venue = crossedVenue(route, NO_UNCROSS);
         TradingState before = venue.state();
 
@@ -137,7 +144,8 @@ class CrossedBookGuardTest {
     }
 
     @Test
-    void anAuctionThatCannotUncross_endsHalted_notInContinuous() {
+    @DisplayName("an auction that cannot uncross ends halted not in continuous")
+    void anAuctionThatCannotUncrossEndsHaltedNotInContinuous() {
         TestVenue venue = crossedVenue(Route.INTRADAY_AUCTION, NO_UNCROSS);
 
         venue.apply(transition(TradingState.INTRADAY_AUCTION, AuctionSubPhase.UNCROSSING));
@@ -150,7 +158,8 @@ class CrossedBookGuardTest {
     /// fault can produce): the command's order is cancelled with the reason, the instrument is
     /// halted, and resuming it uncrosses the book.
     @Test
-    void aCommandThatFindsTheBookCrossed_isCancelled_andTheInstrumentHalts_thenResumes() {
+    @DisplayName("a command that finds the book crossed is cancelled and the instrument halts then resumes")
+    void aCommandThatFindsTheBookCrossedIsCancelledAndTheInstrumentHaltsThenResumes() {
         TestVenue venue = new TestVenue(TradingState.CONTINUOUS, MaxVolumeAuctionStrategy.INSTANCE);
         venue.engine().bids().insert(new OrderEntry().orderId(98L).price(BID).quantity(10L).entryNanos(1));
         venue.engine().asks().insert(new OrderEntry().orderId(99L).price(ASK).quantity(10L).entryNanos(2));
@@ -174,7 +183,8 @@ class CrossedBookGuardTest {
     /// continuous trading, and another order follows. Recovery replays that command log and ends
     /// in the state the live venue reached.
     @Test
-    void recovery_replaysTheCrossedBookSequence_toTheLiveState(final @TempDir Path dir) {
+    @DisplayName("recovery replays the crossed book sequence to the live state")
+    void recoveryReplaysTheCrossedBookSequenceToTheLiveState(final @TempDir Path dir) {
         List<MatchingCommand> log = List.of(
                 transition(TradingState.CLOSING_AUCTION, AuctionSubPhase.COLLECTING),
                 order(1, 0, BID, 10),

@@ -6,6 +6,7 @@ import java.util.Objects;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -35,7 +36,8 @@ class OrderContextLogWriterTest {
     }
 
     @Test
-    void appendPut_andReplayInto_restoresSingleContext() {
+    @DisplayName("append put and replay into restores single context")
+    void appendPutAndReplayIntoRestoresSingleContext() {
         MutableOrderContext ctx = ctx(1L, "C-001", 5, 1, 0, 2, 0,
                 10_0000L, 100L, 0L, 0L, 1, 2, 0L, null, 0L);
         writer.appendPut(ctx);
@@ -53,7 +55,8 @@ class OrderContextLogWriterTest {
     }
 
     @Test
-    void appendRemove_andReplayInto_removesContext() {
+    @DisplayName("append remove and replay into removes context")
+    void appendRemoveAndReplayIntoRemovesContext() {
         MutableOrderContext ctx = ctx(2L, "C-002", 1, 1, 0, 2, 0,
                 20_0000L, 50L, 0L, 0L, 1, 2, 0L, null, 0L);
         writer.appendPut(ctx);
@@ -67,7 +70,8 @@ class OrderContextLogWriterTest {
     }
 
     @Test
-    void appendUpdateClOrdId_andReplayInto_updatesClOrdId() {
+    @DisplayName("append update cl ord id and replay into updates cl ord id")
+    void appendUpdateClOrdIdAndReplayIntoUpdatesClOrdId() {
         MutableOrderContext ctx = ctx(3L, "C-003", 1, 1, 0, 2, 0,
                 10_0000L, 75L, 0L, 0L, 0, 0, 0L, null, 0L);
         writer.appendPut(ctx);
@@ -82,7 +86,8 @@ class OrderContextLogWriterTest {
     }
 
     @Test
-    void replayInto_emptyLog_isNoOp() {
+    @DisplayName("replay into empty log is no op")
+    void replayIntoEmptyLogIsNoOp() {
         // Write and immediately close without appending anything
         writer.close();
         writer = new OrderContextLogWriter(tempDir.resolve("ocl").toString());
@@ -93,7 +98,8 @@ class OrderContextLogWriterTest {
     }
 
     @Test
-    void appendPut_multiple_replayRestoresAll() {
+    @DisplayName("append put multiple replay restores all")
+    void appendPutMultipleReplayRestoresAll() {
         for (int i = 1; i <= 5; i++) {
             writer.appendPut(ctx((long) i, "C-00" + i, i, 1, 0, 2, 0,
                     10_0000L * i, 100L, 0L, 0L, 0, 0, 0L, null, 0L));

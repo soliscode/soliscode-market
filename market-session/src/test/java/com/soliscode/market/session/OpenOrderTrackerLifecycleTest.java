@@ -1,5 +1,6 @@
 package com.soliscode.market.session;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -22,7 +23,8 @@ class OpenOrderTrackerLifecycleTest {
     // --- Add then release on FILL ---
 
     @Test
-    void should_releaseExposure_when_orderFullyFilled() {
+    @DisplayName("should release exposure when order fully filled")
+    void shouldReleaseExposureWhenOrderFullyFilled() {
         OpenOrderTracker tracker = new OpenOrderTracker(LIMIT);
         tracker.tryAddOrder(1L, 600_000L);
         assertThat(tracker.getExposure()).isEqualTo(600_000L);
@@ -39,7 +41,8 @@ class OpenOrderTrackerLifecycleTest {
     // --- Add then release on CANCEL ---
 
     @Test
-    void should_releaseExposure_when_orderCancelled() {
+    @DisplayName("should release exposure when order cancelled")
+    void shouldReleaseExposureWhenOrderCancelled() {
         OpenOrderTracker tracker = new OpenOrderTracker(LIMIT);
         tracker.tryAddOrder(1L, 400_000L);
         tracker.tryAddOrder(2L, 400_000L);
@@ -55,7 +58,8 @@ class OpenOrderTrackerLifecycleTest {
     // --- Add then release on REJECT (caller-side rollback) ---
 
     @Test
-    void should_releaseExposure_when_orderRejectedAfterAdd() {
+    @DisplayName("should release exposure when order rejected after add")
+    void shouldReleaseExposureWhenOrderRejectedAfterAdd() {
         /// Models the PreTradeValidator pattern where a tentative add is rolled back
         /// when a downstream check rejects the order.
         OpenOrderTracker tracker = new OpenOrderTracker(LIMIT);
@@ -70,7 +74,8 @@ class OpenOrderTrackerLifecycleTest {
     // --- Mixed lifecycle: many adds, partial releases ---
 
     @Test
-    void should_trackExposureCorrectly_acrossMixedLifecycle() {
+    @DisplayName("should track exposure correctly across mixed lifecycle")
+    void shouldTrackExposureCorrectlyAcrossMixedLifecycle() {
         OpenOrderTracker tracker = new OpenOrderTracker(LIMIT);
         tracker.tryAddOrder(1L, 200_000L);
         tracker.tryAddOrder(2L, 300_000L);
@@ -93,7 +98,8 @@ class OpenOrderTrackerLifecycleTest {
     // --- Reject does not change exposure when add itself fails ---
 
     @Test
-    void should_notChangeExposure_when_addRejectedDueToLimit() {
+    @DisplayName("should not change exposure when add rejected due to limit")
+    void shouldNotChangeExposureWhenAddRejectedDueToLimit() {
         OpenOrderTracker tracker = new OpenOrderTracker(LIMIT);
         tracker.tryAddOrder(1L, 900_000L);
         // Second add would exceed limit and is rejected — must NOT consume capacity.

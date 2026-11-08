@@ -3,6 +3,7 @@ package com.soliscode.market.matching;
 import java.util.ArrayList;
 import java.util.List;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -29,7 +30,8 @@ class AuctionTradeTest {
     private static final int SELL = 1;
 
     @Test
-    void anUncrossNeedingMoreThan512FillPairs_fillsEveryMatchedOrder() {
+    @DisplayName("an uncross needing more than 512 fill pairs fills every matched order")
+    void anUncrossNeedingMoreThan512FillPairsFillsEveryMatchedOrder() {
         TestVenue venue = new TestVenue(TradingState.CONTINUOUS, MaxVolumeAuctionStrategy.INSTANCE, null, 1024, false);
         collecting(venue);
         int sellers = 600;
@@ -51,7 +53,8 @@ class AuctionTradeTest {
     }
 
     @Test
-    void eachFillPair_hasAFillIdOnBothOrders_andCanBeBusted() {
+    @DisplayName("each fill pair has a fill id on both orders and can be busted")
+    void eachFillPairHasAFillIdOnBothOrdersAndCanBeBusted() {
         TestVenue venue = new TestVenue(TradingState.CONTINUOUS, MaxVolumeAuctionStrategy.INSTANCE);
         collecting(venue);
         venue.apply(order(1, BUY, 105, 10));
@@ -76,7 +79,8 @@ class AuctionTradeTest {
     }
 
     @Test
-    void eachFillPair_isPrintedToMarketData() {
+    @DisplayName("each fill pair is printed to market data")
+    void eachFillPairIsPrintedToMarketData() {
         TestVenue venue = new TestVenue(TradingState.CONTINUOUS, MaxVolumeAuctionStrategy.INSTANCE);
         List<long[]> prints = new ArrayList<>();
         venue.processor().setMatchingEventListener(new MatchingEventListener() {
@@ -101,7 +105,8 @@ class AuctionTradeTest {
     }
 
     @Test
-    void theAuctionPrice_becomesTheLastTradePrice_whichACollarThenUses() {
+    @DisplayName("the auction price becomes the last trade price which a collar then uses")
+    void theAuctionPriceBecomesTheLastTradePriceWhichACollarThenUses() {
         // A 1% collar around the last trade. A continuous trade at 100 comes first.
         ClobMatchingEngine engine = EngineFixtures.engineWithCollar(
                 MarketOrderPriceProtection.COLLAR, 100, CollarReference.LAST_TRADE);
@@ -127,7 +132,8 @@ class AuctionTradeTest {
     }
 
     @Test
-    void aLastPegEnteredAfterTheUncross_pricesAtTheAuctionPrice() {
+    @DisplayName("a last peg entered after the uncross prices at the auction price")
+    void aLastPegEnteredAfterTheUncrossPricesAtTheAuctionPrice() {
         TestVenue venue = new TestVenue(TradingState.CONTINUOUS, MaxVolumeAuctionStrategy.INSTANCE, null, 64, true);
         collecting(venue);
         venue.apply(order(1, BUY, 150, 5));
@@ -146,7 +152,8 @@ class AuctionTradeTest {
     }
 
     @Test
-    void stopsTheAuctionPriceCrossed_areTriggeredAfterTheUncross_inContinuousTrading() {
+    @DisplayName("stops the auction price crossed are triggered after the uncross in continuous trading")
+    void stopsTheAuctionPriceCrossedAreTriggeredAfterTheUncrossInContinuousTrading() {
         TestVenue venue = new TestVenue(TradingState.CONTINUOUS, MaxVolumeAuctionStrategy.INSTANCE);
         // A buy stop at 120, entered in continuous trading with the market at 100.
         venue.apply(order(1, SELL, 100, 1));
@@ -168,7 +175,8 @@ class AuctionTradeTest {
     }
 
     @Test
-    void afterAClosingUncross_noStopIsTriggered() {
+    @DisplayName("after a closing uncross no stop is triggered")
+    void afterAClosingUncrossNoStopIsTriggered() {
         TestVenue venue = new TestVenue(TradingState.CONTINUOUS, MaxVolumeAuctionStrategy.INSTANCE);
         venue.apply(order(1, SELL, 100, 1));
         venue.apply(order(2, BUY, 100, 1));

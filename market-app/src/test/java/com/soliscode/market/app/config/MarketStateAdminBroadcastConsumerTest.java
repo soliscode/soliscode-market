@@ -3,6 +3,7 @@ package com.soliscode.market.app.config;
 import java.nio.file.Path;
 import java.util.List;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -22,7 +23,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 class MarketStateAdminBroadcastConsumerTest {
 
     @Test
-    void marketStateOpenRecord_flipsManagerToOpen(final @TempDir Path dir) {
+    @DisplayName("market state open record flips manager to open")
+    void marketStateOpenRecordFlipsManagerToOpen(final @TempDir Path dir) {
         try (AdminBroadcastChannel writer = new AdminBroadcastChannel(dir.toString(), false);
              AdminBroadcastChannel reader = new AdminBroadcastChannel(dir.toString(), true)) {
 
@@ -40,7 +42,8 @@ class MarketStateAdminBroadcastConsumerTest {
     }
 
     @Test
-    void marketStateCloseRecord_flipsManagerToClosed(final @TempDir Path dir) {
+    @DisplayName("market state close record flips manager to closed")
+    void marketStateCloseRecordFlipsManagerToClosed(final @TempDir Path dir) {
         try (AdminBroadcastChannel writer = new AdminBroadcastChannel(dir.toString(), false);
              AdminBroadcastChannel reader = new AdminBroadcastChannel(dir.toString(), true)) {
 
@@ -58,7 +61,8 @@ class MarketStateAdminBroadcastConsumerTest {
     }
 
     @Test
-    void multipleOpenCloseRecords_applyInOrder(final @TempDir Path dir) {
+    @DisplayName("multiple open close records apply in order")
+    void multipleOpenCloseRecordsApplyInOrder(final @TempDir Path dir) {
         try (AdminBroadcastChannel writer = new AdminBroadcastChannel(dir.toString(), false);
              AdminBroadcastChannel reader = new AdminBroadcastChannel(dir.toString(), true)) {
 
@@ -78,7 +82,8 @@ class MarketStateAdminBroadcastConsumerTest {
     }
 
     @Test
-    void unrelatedAdminCommand_doesNotChangeMarketState(final @TempDir Path dir) {
+    @DisplayName("unrelated admin command does not change market state")
+    void unrelatedAdminCommandDoesNotChangeMarketState(final @TempDir Path dir) {
         try (AdminBroadcastChannel writer = new AdminBroadcastChannel(dir.toString(), false);
              AdminBroadcastChannel reader = new AdminBroadcastChannel(dir.toString(), true)) {
 
@@ -108,7 +113,8 @@ class MarketStateAdminBroadcastConsumerTest {
     }
 
     @Test
-    void daemonThread_appliesRecordsAsynchronously(final @TempDir Path dir) throws Exception {
+    @DisplayName("daemon thread applies records asynchronously")
+    void daemonThreadAppliesRecordsAsynchronously(final @TempDir Path dir) throws Exception {
         try (AdminBroadcastChannel writer = new AdminBroadcastChannel(dir.toString(), false);
              AdminBroadcastChannel reader = new AdminBroadcastChannel(dir.toString(), true)) {
 
@@ -131,7 +137,8 @@ class MarketStateAdminBroadcastConsumerTest {
     }
 
     @Test
-    void startStop_areIdempotent(final @TempDir Path dir) {
+    @DisplayName("start stop are idempotent")
+    void startStopAreIdempotent(final @TempDir Path dir) {
         try (AdminBroadcastChannel reader = new AdminBroadcastChannel(dir.toString(), true)) {
             var consumer = new MarketStateAdminBroadcastConsumer(
                     reader, new MarketStateManager());

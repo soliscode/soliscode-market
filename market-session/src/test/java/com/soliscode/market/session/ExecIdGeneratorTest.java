@@ -3,6 +3,7 @@ package com.soliscode.market.session;
 import java.util.HashSet;
 import java.util.Set;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -12,7 +13,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 class ExecIdGeneratorTest {
 
     @Test
-    void should_returnMonotonicallyIncreasingIds() {
+    @DisplayName("should return monotonically increasing ids")
+    void shouldReturnMonotonicallyIncreasingIds() {
         ExecIdGenerator gen = new ExecIdGenerator(0L);
         long prev = Long.parseLong(gen.next());
         for (int i = 0; i < 100; i++) {
@@ -23,7 +25,8 @@ class ExecIdGeneratorTest {
     }
 
     @Test
-    void should_neverRepeat_inSequence() {
+    @DisplayName("should never repeat in sequence")
+    void shouldNeverRepeatInSequence() {
         ExecIdGenerator gen = new ExecIdGenerator(0L);
         Set<String> seen = new HashSet<>();
         for (int i = 0; i < 1000; i++) {
@@ -33,14 +36,16 @@ class ExecIdGeneratorTest {
     }
 
     @Test
-    void should_returnDecimalStringFormat() {
+    @DisplayName("should return decimal string format")
+    void shouldReturnDecimalStringFormat() {
         ExecIdGenerator gen = new ExecIdGenerator(0L);
         String id = gen.next();
         assertThat(id).matches("\\d+");
     }
 
     @Test
-    void should_startFromInitialValuePlusOne() {
+    @DisplayName("should start from initial value plus one")
+    void shouldStartFromInitialValuePlusOne() {
         ExecIdGenerator gen = new ExecIdGenerator(100L);
         assertThat(gen.next()).isEqualTo("101");
     }

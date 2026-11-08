@@ -4,6 +4,7 @@ import java.math.BigDecimal;
 import java.time.Duration;
 import java.util.UUID;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -97,7 +98,8 @@ class TopologyCFatFingerSystemTest extends TopologyCRelaySystemTest {
     /// itself), but a second leg priced beyond the post-fill lastTradePx band
     /// is collared.
     @Test
-    void collarFallback_lastTradeUnavailable_usesBestOpposite() {
+    @DisplayName("collar fallback last trade unavailable uses best opposite")
+    void collarFallbackLastTradeUnavailableUsesBestOpposite() {
         ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCCLIENT2");
 
         String ask1 = uniqueId();
@@ -123,7 +125,8 @@ class TopologyCFatFingerSystemTest extends TopologyCRelaySystemTest {
     /// market order has no reference price and no liquidity. The order is
     /// cancelled by the no-liquidity handler.
     @Test
-    void collarReject_whenNoReferencePriceAvailable() {
+    @DisplayName("collar reject when no reference price available")
+    void collarRejectWhenNoReferencePriceAvailable() {
         String mktId = uniqueId();
         artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(mktId).symbol("AAPL").side('1').orderType('1')

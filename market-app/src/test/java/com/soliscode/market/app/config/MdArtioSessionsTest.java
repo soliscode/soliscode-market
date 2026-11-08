@@ -1,5 +1,6 @@
 package com.soliscode.market.app.config;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -19,7 +20,8 @@ class MdArtioSessionsTest {
     private final MdArtioSessions sessions = new MdArtioSessions();
 
     @Test
-    void aSessionIsAcquired_whileItIsActive_andOnlyForItsCompIds() {
+    @DisplayName("a session is acquired while it is active and only for its comp ids")
+    void aSessionIsAcquiredWhileItIsActiveAndOnlyForItsCompIds() {
         Session session = session("MARKET", "MDCLIENT", true);
         assertThat(sessions.isAcquired("MARKET", "MDCLIENT")).isFalse();
 
@@ -33,7 +35,8 @@ class MdArtioSessionsTest {
 
     /// T-0259: the venue's limit on sessions counts the active ones other than the client's own.
     @Test
-    void theActiveSessionsOtherThanAClients_areCounted() {
+    @DisplayName("the active sessions other than a clients are counted")
+    void theActiveSessionsOtherThanAClientsAreCounted() {
         sessions.onAcquired(session("MARKET", "A", true));
         sessions.onAcquired(session("MARKET", "B", true));
         sessions.onAcquired(session("MARKET", "C", false));
@@ -43,7 +46,8 @@ class MdArtioSessionsTest {
     }
 
     @Test
-    void aReconnect_replacesTheEarlierSession() {
+    @DisplayName("a reconnect replaces the earlier session")
+    void aReconnectReplacesTheEarlierSession() {
         sessions.onAcquired(session("MARKET", "MDCLIENT", false));
         sessions.onAcquired(session("MARKET", "MDCLIENT", true));
 
@@ -52,7 +56,8 @@ class MdArtioSessionsTest {
 
     /// T-0228: the request is accepted on the caller's thread and carried out by the drain.
     @Test
-    void disconnectSession_requestsTheDisconnect_andTheDrainCarriesItOut() {
+    @DisplayName("disconnect session requests the disconnect and the drain carries it out")
+    void disconnectSessionRequestsTheDisconnectAndTheDrainCarriesItOut() {
         Session session = session("MARKET", "MDCLIENT", true);
         when(session.isConnected()).thenReturn(true);
         sessions.onAcquired(session);
@@ -66,7 +71,8 @@ class MdArtioSessionsTest {
     }
 
     @Test
-    void disconnectSession_isRefused_whenThereIsNoSessionBetweenTheCompIds() {
+    @DisplayName("disconnect session is refused when there is no session between the comp ids")
+    void disconnectSessionIsRefusedWhenThereIsNoSessionBetweenTheCompIds() {
         sessions.onAcquired(session("MARKET", "MDCLIENT", true));
 
         assertThat(sessions.disconnectSession("MARKET", "OTHER", "test")).isFalse();
@@ -74,7 +80,8 @@ class MdArtioSessionsTest {
     }
 
     @Test
-    void disconnectSession_isRefused_whenTheSessionIsNoLongerActive() {
+    @DisplayName("disconnect session is refused when the session is no longer active")
+    void disconnectSessionIsRefusedWhenTheSessionIsNoLongerActive() {
         Session session = session("MARKET", "MDCLIENT", false);
         sessions.onAcquired(session);
 
@@ -85,7 +92,8 @@ class MdArtioSessionsTest {
 
     /// The client may drop by itself between the request and the drain.
     @Test
-    void theDrain_leavesASessionAlone_ifItDisconnectedInTheMeantime() {
+    @DisplayName("the drain leaves a session alone if it disconnected in the meantime")
+    void theDrainLeavesASessionAloneIfItDisconnectedInTheMeantime() {
         Session session = session("MARKET", "MDCLIENT", true);
         when(session.isConnected()).thenReturn(true);
         sessions.onAcquired(session);

@@ -3,6 +3,7 @@ package com.soliscode.market.marketdata;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -53,7 +54,8 @@ final class RelayMatchingEventConsumerTest {
     }
 
     @Test
-    void rfqTradeFrame_fansToOnRfqTrade_onTheRelaySide() {
+    @DisplayName("rfq trade frame fans to on rfq trade on the relay side")
+    void rfqTradeFrameFansToOnRfqTradeOnTheRelaySide() {
         // T-0307: the relay process prints the RFQ trade it is sent, as the primary did.
         MatchingEventCodec codec = new MatchingEventCodec();
         MatchingEventBroker broker = new MatchingEventBroker();

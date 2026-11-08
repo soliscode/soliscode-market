@@ -15,6 +15,7 @@ import org.flywaydb.core.Flyway;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.Banner;
@@ -77,13 +78,15 @@ class JdbcConfigSourceSystemTest {
     }
 
     @Test
-    void theEmptyDatabase_isMigratedToTheLatestVersion() {
+    @DisplayName("the empty database is migrated to the latest version")
+    void theEmptyDatabaseIsMigratedToTheLatestVersion() {
         Flyway flyway = venue.getBean(Flyway.class);
         assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("16");
     }
 
     @Test
-    void aFirmAndAGroupCreatedAtRuntime_reachTheirTables() throws Exception {
+    @DisplayName("a firm and a group created at runtime reach their tables")
+    void aFirmAndAGroupCreatedAtRuntimeReachTheirTables() throws Exception {
         venue.getBean(MembershipService.class)
                 .createFirm(new NewFirmRequest(9601, "JDBC Firm", false), ADMIN, "jdbc source test")
                 .get(5, TimeUnit.SECONDS);

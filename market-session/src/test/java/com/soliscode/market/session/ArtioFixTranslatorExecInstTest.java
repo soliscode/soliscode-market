@@ -8,6 +8,7 @@ import java.util.Objects;
 import java.util.Set;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -145,7 +146,8 @@ class ArtioFixTranslatorExecInstTest {
     }
 
     @Test
-    void unsupportedFlag_rejectsWithCatalogText() {
+    @DisplayName("unsupported flag rejects with catalog text")
+    void unsupportedFlagRejectsWithCatalogText() {
         NewOrderSingleEncoder nos = buildLimitNos("C-001", '1', 100L, "10");
         nos.execInst("G");
 
@@ -157,7 +159,8 @@ class ArtioFixTranslatorExecInstTest {
     }
 
     @Test
-    void unrecognisedFlag_rejectsAsUnsupported() {
+    @DisplayName("unrecognised flag rejects as unsupported")
+    void unrecognisedFlagRejectsAsUnsupported() {
         NewOrderSingleEncoder nos = buildLimitNos("C-002", '1', 100L, "10");
         nos.execInst("Z");
 
@@ -168,7 +171,8 @@ class ArtioFixTranslatorExecInstTest {
     }
 
     @Test
-    void pdiBuy_atOrAboveBestAsk_rejected() {
+    @DisplayName("pdi buy at or above best ask rejected")
+    void pdiBuyAtOrAboveBestAskRejected() {
         bestPriceCache.update(1, PriceScale.parse("9.9"), PriceScale.parse("10"));
 
         NewOrderSingleEncoder nos = buildLimitNos("C-003", '1', 100L, "10");
@@ -182,7 +186,8 @@ class ArtioFixTranslatorExecInstTest {
     }
 
     @Test
-    void pdiBuy_belowBestAsk_accepted() {
+    @DisplayName("pdi buy below best ask accepted")
+    void pdiBuyBelowBestAskAccepted() {
         bestPriceCache.update(1, PriceScale.parse("9.9"), PriceScale.parse("10"));
 
         // Price 9.99 — below best ask of 10.00.
@@ -198,7 +203,8 @@ class ArtioFixTranslatorExecInstTest {
     }
 
     @Test
-    void pdiMarketOrder_alwaysRejected() {
+    @DisplayName("pdi market order always rejected")
+    void pdiMarketOrderAlwaysRejected() {
         NewOrderSingleEncoder nos = buildMarketNos("C-005", '1', 100L);
         nos.execInst("6");
 
@@ -209,7 +215,8 @@ class ArtioFixTranslatorExecInstTest {
     }
 
     @Test
-    void dniReplace_qtyIncrease_rejected() {
+    @DisplayName("dni replace qty increase rejected")
+    void dniReplaceQtyIncreaseRejected() {
         seedOrder(10L, "ORIG-1", "AAPL", 100L, ExecInstFlags.DNI);
 
         OrderCancelReplaceRequestEncoder ocrr = buildCancelReplace("REP-1", "ORIG-1", 200L, "10");
@@ -221,7 +228,8 @@ class ArtioFixTranslatorExecInstTest {
     }
 
     @Test
-    void dniReplace_qtyEqualOrLower_accepted() {
+    @DisplayName("dni replace qty equal or lower accepted")
+    void dniReplaceQtyEqualOrLowerAccepted() {
         seedOrder(11L, "ORIG-2", "AAPL", 100L, ExecInstFlags.DNI);
 
         OrderCancelReplaceRequestEncoder ocrr = buildCancelReplace("REP-2", "ORIG-2", 50L, "10");
@@ -232,7 +240,8 @@ class ArtioFixTranslatorExecInstTest {
     }
 
     @Test
-    void dnrReplace_qtyDecrease_rejected() {
+    @DisplayName("dnr replace qty decrease rejected")
+    void dnrReplaceQtyDecreaseRejected() {
         seedOrder(12L, "ORIG-3", "AAPL", 100L, ExecInstFlags.DNR);
 
         OrderCancelReplaceRequestEncoder ocrr = buildCancelReplace("REP-3", "ORIG-3", 50L, "10");
@@ -244,7 +253,8 @@ class ArtioFixTranslatorExecInstTest {
     }
 
     @Test
-    void cancelReplace_execInstChanged_rejected() {
+    @DisplayName("cancel replace exec inst changed rejected")
+    void cancelReplaceExecInstChangedRejected() {
         seedOrder(13L, "ORIG-4", "AAPL", 100L, ExecInstFlags.DNI);
 
         OrderCancelReplaceRequestEncoder ocrr = buildCancelReplace("REP-4", "ORIG-4", 100L, "10");
@@ -257,7 +267,8 @@ class ArtioFixTranslatorExecInstTest {
     }
 
     @Test
-    void allowChange_replacesRestingExecInst() {
+    @DisplayName("allow change replaces resting exec inst")
+    void allowChangeReplacesRestingExecInst() {
         useCancelReplacePolicy(ExecInstCancelReplacePolicy.ALLOW_CHANGE);
         seedOrder(20L, "ORIG-A", "AAPL", 100L, ExecInstFlags.DNI);
 
@@ -274,7 +285,8 @@ class ArtioFixTranslatorExecInstTest {
     /// T-0346: an order that takes CINB on a replace is one the CINB monitor watches, though it
     /// was entered without it.
     @Test
-    void allowChange_addingCinb_theOrderIsCancelledWhenNoLongerAtTheBest() {
+    @DisplayName("allow change adding cinb the order is cancelled when no longer at the best")
+    void allowChangeAddingCinbTheOrderIsCancelledWhenNoLongerAtTheBest() {
         useCancelReplacePolicy(ExecInstCancelReplacePolicy.ALLOW_CHANGE);
         seedOrder(23L, "ORIG-D", "AAPL", 100L, ExecInstFlags.NONE);
         List<Long> cancelled = new ArrayList<>();
@@ -296,7 +308,8 @@ class ArtioFixTranslatorExecInstTest {
     }
 
     @Test
-    void allowChange_disabledFlag_rejectedByCatalogGate() {
+    @DisplayName("allow change disabled flag rejected by catalog gate")
+    void allowChangeDisabledFlagRejectedByCatalogGate() {
         useCancelReplacePolicy(ExecInstCancelReplacePolicy.ALLOW_CHANGE);
         seedOrder(21L, "ORIG-B", "AAPL", 100L, ExecInstFlags.DNI);
 
@@ -310,7 +323,8 @@ class ArtioFixTranslatorExecInstTest {
     }
 
     @Test
-    void preserveOriginal_dropsInboundExecInst() {
+    @DisplayName("preserve original drops inbound exec inst")
+    void preserveOriginalDropsInboundExecInst() {
         useCancelReplacePolicy(ExecInstCancelReplacePolicy.PRESERVE_ORIGINAL);
         seedOrder(22L, "ORIG-C", "AAPL", 100L, ExecInstFlags.DNI);
 
@@ -325,7 +339,8 @@ class ArtioFixTranslatorExecInstTest {
     }
 
     @Test
-    void rejectOnChange_isDefaultPolicy() {
+    @DisplayName("reject on change is default policy")
+    void rejectOnChangeIsDefaultPolicy() {
         seedOrder(23L, "ORIG-D", "AAPL", 100L, ExecInstFlags.DNI);
 
         OrderCancelReplaceRequestEncoder ocrr = buildCancelReplace("REP-D", "ORIG-D", 100L, "10");
@@ -337,7 +352,8 @@ class ArtioFixTranslatorExecInstTest {
     }
 
     @Test
-    void cancelReplace_execInstSameAsResting_accepted() {
+    @DisplayName("cancel replace exec inst same as resting accepted")
+    void cancelReplaceExecInstSameAsRestingAccepted() {
         seedOrder(14L, "ORIG-5", "AAPL", 100L, ExecInstFlags.DNI);
 
         OrderCancelReplaceRequestEncoder ocrr = buildCancelReplace("REP-5", "ORIG-5", 100L, "10");

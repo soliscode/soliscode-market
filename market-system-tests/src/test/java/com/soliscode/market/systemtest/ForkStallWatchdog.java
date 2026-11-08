@@ -68,12 +68,12 @@ public final class ForkStallWatchdog implements LauncherSessionListener {
         session.getLauncher().registerTestExecutionListeners(new TestExecutionListener() {
             @Override
             public void executionStarted(final TestIdentifier id) {
-                progress("started " + id.getDisplayName());
+                progress("started " + id.getLegacyReportingName() + " (" + id.getDisplayName() + ")");
             }
 
             @Override
             public void executionFinished(final TestIdentifier id, final TestExecutionResult result) {
-                progress("finished " + id.getDisplayName() + " (" + result.getStatus() + ")");
+                progress("finished " + id.getLegacyReportingName() + " (" + result.getStatus() + ")");
             }
         });
         Thread thread = new Thread(() -> watch(limitNanos), "fork-stall-watchdog");

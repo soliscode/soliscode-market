@@ -6,6 +6,7 @@ import java.util.concurrent.locks.LockSupport;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -73,7 +74,8 @@ class RfqAcceptanceSystemTest extends RfqVenueSupport {
     /// window has closed"; ADR 047: a QuoteStatusReport, not a QuoteRequestReject), and the RFQ,
     /// still presented, can be accepted.
     @Test
-    void aQuoteAfterQuotingHasClosed_isRefused() {
+    @DisplayName("a quote after quoting has closed is refused")
+    void aQuoteAfterQuotingHasClosedIsRefused() {
         String quoteReqId = id("LATE");
         String venueRfq = open(quoteReqId, "RFQLIVE", null);
         long closes = System.nanoTime() + WINDOW_NANOS;
@@ -92,7 +94,8 @@ class RfqAcceptanceSystemTest extends RfqVenueSupport {
 
     /// AC-RFQ-14: a first-response window (W-4) closes on the first quote.
     @Test
-    void underW4_theFirstQuoteClosesQuoting() {
+    @DisplayName("under W4 the first quote closes quoting")
+    void underW4TheFirstQuoteClosesQuoting() {
         // T-0311 (Rule W-4): one dealer firm only, so the second quote comes from Firm Beta's other session.
         ArtioFixTestClient beta2 = client("ARTIOCLIENT2B");
         try {
@@ -115,7 +118,8 @@ class RfqAcceptanceSystemTest extends RfqVenueSupport {
 
     /// AC-RFQ-19: a dealer that has passed may not quote again.
     @Test
-    void aDealerThatPassed_mayNotQuote() {
+    @DisplayName("a dealer that passed may not quote")
+    void aDealerThatPassedMayNotQuote() {
         String quoteReqId = id("PQ");
         String venueRfq = open(quoteReqId, "RFQLIVE", null);
         dealer.send(pass(venueRfq, "RFQLIVE"));
@@ -131,7 +135,8 @@ class RfqAcceptanceSystemTest extends RfqVenueSupport {
     /// AC-RFQ-27 (and AC-RFQ-26): a ValidUntilTime later than the RFQ's close is refused; one before
     /// it is taken.
     @Test
-    void aValidUntilTimePastTheClose_isRefused() {
+    @DisplayName("a valid until time past the close is refused")
+    void aValidUntilTimePastTheCloseIsRefused() {
         String quoteReqId = id("VUT");
         String venueRfq = open(quoteReqId, "RFQLIVE", null);
         String tooLate = id("T");
@@ -148,7 +153,8 @@ class RfqAcceptanceSystemTest extends RfqVenueSupport {
 
     /// AC-RFQ-29: when every tradeable quote has expired and no dealer is left, the RFQ ends at once.
     @Test
-    void whenTheLastQuoteExpires_andNoDealerIsLeft_theRfqEnds() {
+    @DisplayName("when the last quote expires and no dealer is left the rfq ends")
+    void whenTheLastQuoteExpiresAndNoDealerIsLeftTheRfqEnds() {
         String quoteReqId = id("EXP");
         String venueRfq = open(quoteReqId, "RFQLIVE", null);
         venueRfq(otherDealer(), "RFQLIVE");
@@ -177,7 +183,8 @@ class RfqAcceptanceSystemTest extends RfqVenueSupport {
     /// AC-RFQ-74 (and AC-RFQ-75): under the EXACT quantity policy (the default) a quote for another
     /// quantity is refused.
     @Test
-    void aQuoteForAnotherQuantity_isRefused() {
+    @DisplayName("a quote for another quantity is refused")
+    void aQuoteForAnotherQuantityIsRefused() {
         String quoteReqId = id("QTY");
         String venueRfq = open(quoteReqId, "RFQLIVE", null);
         String partial = id("Q");
@@ -192,7 +199,8 @@ class RfqAcceptanceSystemTest extends RfqVenueSupport {
 
     /// AC-RFQ-04: a session whose RFQ role is REQUESTER may not quote (BusinessMessageReject 380=6).
     @Test
-    void aRequesterOnlySession_mayNotQuote() throws Exception {
+    @DisplayName("a requester only session may not quote")
+    void aRequesterOnlySessionMayNotQuote() throws Exception {
         MembershipService membership = venue.getBean(MembershipService.class);
         membership.updateSession(VENUE, "CODCLIENT2", new SessionUpdate(null, null, RfqRole.REQUESTER, null),
                 Principal.SYSTEM, "T-0305 requester only").get();
@@ -215,7 +223,8 @@ class RfqAcceptanceSystemTest extends RfqVenueSupport {
 
     /// AC-RFQ-96: a request when none of the instrument's dealers is logged on is refused (658=8).
     @Test
-    void aRequestNoLoggedOnDealerCanAnswer_isRefused() {
+    @DisplayName("a request no logged on dealer can answer is refused")
+    void aRequestNoLoggedOnDealerCanAnswerIsRefused() {
         String quoteReqId = id("NOD");
         requester.send(request(quoteReqId, "RFQNODLR", null));
 
@@ -229,7 +238,8 @@ class RfqAcceptanceSystemTest extends RfqVenueSupport {
     /// AC-RFQ-49 and AC-RFQ-38: the requester may accept a quote that is not the best; the trade is at
     /// that quote's price, the winner gets only its fill, the other dealer is told it was done away.
     @Test
-    void theRequesterAcceptsANonBestQuote_andOnlyTheLoserIsToldDoneAway() {
+    @DisplayName("the requester accepts a non best quote and only the loser is told done away")
+    void theRequesterAcceptsANonBestQuoteAndOnlyTheLoserIsToldDoneAway() {
         String quoteReqId = id("NB");
         String venueRfq = open(quoteReqId, "RFQLIVE", null);
         venueRfq(otherDealer(), "RFQLIVE");
@@ -257,7 +267,8 @@ class RfqAcceptanceSystemTest extends RfqVenueSupport {
     /// AC-RFQ-34: an acceptance of a quote its dealer has withdrawn is refused with an
     /// ExecutionReport reject.
     @Test
-    void anAcceptanceOfAWithdrawnQuote_isRefused() {
+    @DisplayName("an acceptance of a withdrawn quote is refused")
+    void anAcceptanceOfAWithdrawnQuoteIsRefused() {
         String quoteReqId = id("WDH");
         String venueRfq = open(quoteReqId, "RFQLIVE", null);
         String own = id("Q");
@@ -278,7 +289,8 @@ class RfqAcceptanceSystemTest extends RfqVenueSupport {
     /// AC-RFQ-39 and AC-RFQ-13b: the requester's pass ends the RFQ; the requester is told 297=4, the
     /// dealer that quoted QuoteResponse 6 and the one that did not QuoteStatusReport 297=4 (T-0351).
     @Test
-    void theRequestersPass_endsTheRfq_andEveryDealerIsTold() {
+    @DisplayName("the requesters pass ends the rfq and every dealer is told")
+    void theRequestersPassEndsTheRfqAndEveryDealerIsTold() {
         String quoteReqId = id("RP");
         String venueRfq = open(quoteReqId, "RFQLIVE", null);
         venueRfq(otherDealer(), "RFQLIVE");
@@ -299,7 +311,8 @@ class RfqAcceptanceSystemTest extends RfqVenueSupport {
     /// AC-RFQ-13a: under W-3 the requester's pass ends the RFQ; it does not close the window into a
     /// presentation.
     @Test
-    void underW3_theRequestersPass_endsTheRfq() {
+    @DisplayName("under W3 the requesters pass ends the rfq")
+    void underW3TheRequestersPassEndsTheRfq() {
         String quoteReqId = id("W3P");
         String venueRfq = open(quoteReqId, "RFQW3", null);
         venueRfq(otherDealer(), "RFQW3");
@@ -319,7 +332,8 @@ class RfqAcceptanceSystemTest extends RfqVenueSupport {
     /// AC-RFQ-13: under W-3 quoting stays open past the 2 s timer, but closes at `max-timer-seconds`
     /// (4 s here); the RFQ, presented, can then be accepted.
     @Test
-    void underW3_quotingClosesAtMaxTimerSeconds() {
+    @DisplayName("under W3 quoting closes at max timer seconds")
+    void underW3QuotingClosesAtMaxTimerSeconds() {
         String quoteReqId = id("W3C");
         String venueRfq = open(quoteReqId, "RFQW3", null);
         long cap = System.nanoTime() + Duration.ofMillis(4_300).toNanos();
@@ -338,7 +352,8 @@ class RfqAcceptanceSystemTest extends RfqVenueSupport {
     /// AC-RFQ-41 (ADR 047): a requester's QuoteCancel once quotes are presented is refused
     /// (BusinessMessageReject 380=6), and the RFQ goes on.
     @Test
-    void aRequestersQuoteCancel_onceQuotesArePresented_isRefused() {
+    @DisplayName("a requesters quote cancel once quotes are presented is refused")
+    void aRequestersQuoteCancelOnceQuotesArePresentedIsRefused() {
         String quoteReqId = id("RQC");
         String venueRfq = open(quoteReqId, "RFQLIVE", null);
         long closes = System.nanoTime() + WINDOW_NANOS;
@@ -356,7 +371,8 @@ class RfqAcceptanceSystemTest extends RfqVenueSupport {
     /// AC-RFQ-82: under SEALED and a min-dealer window (W-2, two dealers) nothing is shown until the
     /// second quote closes quoting; then both are, and either can be accepted.
     @Test
-    void underSealedAndW2_quotesAreShownWhenTheMinimumHaveQuoted() {
+    @DisplayName("under sealed and W2 quotes are shown when the minimum have quoted")
+    void underSealedAndW2QuotesAreShownWhenTheMinimumHaveQuoted() {
         String quoteReqId = id("SW2");
         String venueRfq = open(quoteReqId, "RFQSEALW2", null);
         venueRfq(otherDealer(), "RFQSEALW2");
@@ -382,7 +398,8 @@ class RfqAcceptanceSystemTest extends RfqVenueSupport {
     /// AC-RFQ-83: under SEALED and a first-response window (W-4) nothing is shown before the first
     /// quote, which closes quoting and is shown; a second quote is refused.
     @Test
-    void underSealedAndW4_theFirstQuoteIsShownAsItClosesQuoting() {
+    @DisplayName("under sealed and W4 the first quote is shown as it closes quoting")
+    void underSealedAndW4TheFirstQuoteIsShownAsItClosesQuoting() {
         // T-0311 (Rule W-4): one dealer firm only, so the second quote comes from Firm Beta's other session.
         ArtioFixTestClient beta2 = client("ARTIOCLIENT2B");
         try {
@@ -409,7 +426,8 @@ class RfqAcceptanceSystemTest extends RfqVenueSupport {
     /// AC-RFQ-67 (#298): a dealer invited and logged off before quoting is still owed the RFQ's end;
     /// that notice is not kept for it, so the session it logs on with next is not told of the old RFQ.
     @Test
-    void aDealerBackSoonAfterLeaving_isNotToldOfAnRfqThatEndedWhileItWasAway() {
+    @DisplayName("a dealer back soon after leaving is not told of an rfq that ended while it was away")
+    void aDealerBackSoonAfterLeavingIsNotToldOfAnRfqThatEndedWhileItWasAway() {
         String quoteReqId = id("AWAY");
         String venueRfq = open(quoteReqId, "RFQLIVE", null);
         venueRfq(otherDealer(), "RFQLIVE");
@@ -435,7 +453,8 @@ class RfqAcceptanceSystemTest extends RfqVenueSupport {
     /// AC-RFQ-42 (ADR 047: a requester's Cover is refused, BusinessMessageReject 380=0), AC-RFQ-70,
     /// AC-RFQ-71 (QuoteRespType 3 and 7 refused, the RFQ unchanged).
     @Test
-    void aRequestersCoverExpiredOrEnd_isRefused_andTheRfqGoesOn() {
+    @DisplayName("a requesters cover expired or end is refused and the rfq goes on")
+    void aRequestersCoverExpiredOrEndIsRefusedAndTheRfqGoesOn() {
         String quoteReqId = id("RT");
         String venueRfq = open(quoteReqId, "RFQLIVE", null);
         dealer.send(quote(venueRfq, "RFQLIVE", id("Q"), "12", null));
@@ -456,7 +475,8 @@ class RfqAcceptanceSystemTest extends RfqVenueSupport {
     /// AC-RFQ-61: the sole dealer's disconnect once quoting has closed withdraws its quote, and the RFQ
     /// ends with nothing left to accept.
     @Test
-    void theSoleDealersDisconnectAfterTheClose_endsTheRfq() {
+    @DisplayName("the sole dealers disconnect after the close ends the rfq")
+    void theSoleDealersDisconnectAfterTheCloseEndsTheRfq() {
         String quoteReqId = id("SOLE");
         String venueRfq = open(quoteReqId, "RFQLIVE", null);
         long closes = System.nanoTime() + WINDOW_NANOS;
@@ -475,7 +495,8 @@ class RfqAcceptanceSystemTest extends RfqVenueSupport {
     /// AC-RFQ-62: a dealer's disconnect once quoting has closed withdraws its quote; the requester
     /// may still accept another dealer's.
     @Test
-    void aDealersDisconnectAfterTheClose_leavesTheOtherQuotes() {
+    @DisplayName("a dealers disconnect after the close leaves the other quotes")
+    void aDealersDisconnectAfterTheCloseLeavesTheOtherQuotes() {
         String quoteReqId = id("OTH");
         String venueRfq = open(quoteReqId, "RFQLIVE", null);
         long closes = System.nanoTime() + WINDOW_NANOS;
@@ -495,7 +516,8 @@ class RfqAcceptanceSystemTest extends RfqVenueSupport {
     /// AC-RFQ-97: the requester can accept only by a QuoteID it was shown; any other is refused with
     /// BusinessMessageReject 380=1 (api-contracts Refusals), and the RFQ goes on.
     @Test
-    void anAcceptanceNamingAnUnknownQuoteId_isRefused() {
+    @DisplayName("an acceptance naming an unknown quote id is refused")
+    void anAcceptanceNamingAnUnknownQuoteIdIsRefused() {
         String quoteReqId = id("UNK");
         String venueRfq = open(quoteReqId, "RFQW3", null);
 
@@ -516,7 +538,8 @@ class RfqAcceptanceSystemTest extends RfqVenueSupport {
     /// `quote-type.request-default: INDICATIVE` lets a request without QuoteType take indicative
     /// quotes; the invitation says so (537=0).
     @Test
-    void underAnIndicativeDefault_aQuoteWithoutQuoteTypeIsIndicative() {
+    @DisplayName("under an indicative default a quote without quote type is indicative")
+    void underAnIndicativeDefaultAQuoteWithoutQuoteTypeIsIndicative() {
         String quoteReqId = id("IND");
         String venueRfq = open(quoteReqId, "RFQLIVE", null);
         assertThat(awaitWith(dealer, "R", FixTags.QUOTE_REQ_ID, venueRfq).getString(FixTags.QUOTE_TYPE))
@@ -540,7 +563,8 @@ class RfqAcceptanceSystemTest extends RfqVenueSupport {
     /// session's; a QuoteID the session does not know, its own or another session's, is answered
     /// 297=9.
     @Test
-    void aStatusRequestWithoutFilters_coversEveryRfq_andAnUnknownQuoteIsNotFound() {
+    @DisplayName("a status request without filters covers every rfq and an unknown quote is not found")
+    void aStatusRequestWithoutFiltersCoversEveryRfqAndAnUnknownQuoteIsNotFound() {
         String first = id("S1");
         String second = id("S2");
         String rfq1 = open(first, "RFQLIVE", null);
@@ -571,7 +595,8 @@ class RfqAcceptanceSystemTest extends RfqVenueSupport {
 
     /// AC-RFQ-48: an RFQ trade on an instrument that also trades on the book does not touch the book.
     @Test
-    void anRfqTrade_leavesTheBookAlone() {
+    @DisplayName("an rfq trade leaves the book alone")
+    void anRfqTradeLeavesTheBookAlone() {
         String resting = id("BOOK");
         dealer.send(ArtioNewOrderSingleBuilder.create().clOrdId(resting).symbol("RFQBOTH").side('2')
                 .orderType('2').quantity("100").price("11").build(), resting);

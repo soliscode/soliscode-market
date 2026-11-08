@@ -4,6 +4,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
 import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -20,7 +21,8 @@ class SessionColdSpareControllerTest {
             new SessionColdSpareController("host-2", source, binds::incrementAndGet);
 
     @Test
-    void itStaysUnbound_whileAnotherHostIsActive_orNoneIs() {
+    @DisplayName("it stays unbound while another host is active or none is")
+    void itStaysUnboundWhileAnotherHostIsActiveOrNoneIs() {
         controller.start();
 
         source.deliver(null);
@@ -32,7 +34,8 @@ class SessionColdSpareControllerTest {
     }
 
     @Test
-    void itBinds_whenItsHostIsNamed_once_evenIfTheBindingFlaps() {
+    @DisplayName("it binds when its host is named once even if the binding flaps")
+    void itBindsWhenItsHostIsNamedOnceEvenIfTheBindingFlaps() {
         controller.start();
 
         source.deliver("host-2");
@@ -44,7 +47,8 @@ class SessionColdSpareControllerTest {
     }
 
     @Test
-    void itBinds_atStart_ifItsHostIsAlreadyNamed() {
+    @DisplayName("it binds at start if its host is already named")
+    void itBindsAtStartIfItsHostIsAlreadyNamed() {
         source.current = "host-2";
 
         controller.start();
@@ -53,7 +57,8 @@ class SessionColdSpareControllerTest {
     }
 
     @Test
-    void closing_stopsTheWatch() {
+    @DisplayName("closing stops the watch")
+    void closingStopsTheWatch() {
         controller.start();
         controller.close();
 

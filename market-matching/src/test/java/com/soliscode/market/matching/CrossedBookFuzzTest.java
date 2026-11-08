@@ -2,6 +2,7 @@ package com.soliscode.market.matching;
 
 import java.util.Random;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -19,7 +20,8 @@ class CrossedBookFuzzTest {
 
     // AC-CLOB-20: no crossed book after random limit orders
     @Test
-    void should_neverCrossBook_when_randomBuySellLimitOrders() {
+    @DisplayName("should never cross book when random buy sell limit orders")
+    void shouldNeverCrossBookWhenRandomBuySellLimitOrders() {
         ClobMatchingEngine engine = EngineFixtures.defaultEngine();
         Random rng = new Random(SEED);
 
@@ -49,7 +51,8 @@ class CrossedBookFuzzTest {
 
     // AC-CLOB-20: no crossed book with market and IOC orders mixed
     @Test
-    void should_neverCrossBook_when_marketOrdersInterleaved() {
+    @DisplayName("should never cross book when market orders interleaved")
+    void shouldNeverCrossBookWhenMarketOrdersInterleaved() {
         ClobMatchingEngine engine = EngineFixtures.defaultEngine();
         Random rng = new Random(SEED + 1);
 
@@ -74,7 +77,8 @@ class CrossedBookFuzzTest {
 
     // AC-ICE-27: no crossed book with iceberg orders
     @Test
-    void should_neverCrossBook_when_icebergOrdersMixed() {
+    @DisplayName("should never cross book when iceberg orders mixed")
+    void shouldNeverCrossBookWhenIcebergOrdersMixed() {
         ClobMatchingEngine engine = EngineFixtures.defaultEngine();
         Random rng = new Random(SEED + 2);
 

@@ -5,6 +5,7 @@ import java.nio.ByteBuffer;
 import org.agrona.concurrent.UnsafeBuffer;
 import org.agrona.concurrent.status.CountersManager;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -28,7 +29,8 @@ class MatchingHaMetricsTest {
     }
 
     @Test
-    void should_haveCorrectCounterNameConstants() {
+    @DisplayName("should have correct counter name constants")
+    void shouldHaveCorrectCounterNameConstants() {
         assertThat(MatchingHaMetrics.LAST_APPLIED_SEQ_NO).isEqualTo("matching.lastAppliedSeqNo");
         assertThat(MatchingHaMetrics.STANDBY_LAG_SEQUENCES).isEqualTo("matching.ha.standby.lag.sequences");
         assertThat(MatchingHaMetrics.STANDBY_LAG_ALERT_TOTAL).isEqualTo("matching.ha.standby.lag.alert.total");
@@ -40,7 +42,8 @@ class MatchingHaMetricsTest {
     }
 
     @Test
-    void should_claimLastAppliedSeqNo_withProcessorIndex() {
+    @DisplayName("should claim last applied seq no with processor index")
+    void shouldClaimLastAppliedSeqNoWithProcessorIndex() {
         int slot = MatchingHaMetrics.claimLastAppliedSeqNo(countersManager, 0);
         assertThat(slot).isGreaterThanOrEqualTo(0);
 
@@ -49,43 +52,50 @@ class MatchingHaMetricsTest {
     }
 
     @Test
-    void should_claimStandbyLagSequences() {
+    @DisplayName("should claim standby lag sequences")
+    void shouldClaimStandbyLagSequences() {
         int slot = MatchingHaMetrics.claimStandbyLagSequences(countersManager);
         assertThat(slot).isGreaterThanOrEqualTo(0);
     }
 
     @Test
-    void should_claimStandbyLagAlertTotal() {
+    @DisplayName("should claim standby lag alert total")
+    void shouldClaimStandbyLagAlertTotal() {
         int slot = MatchingHaMetrics.claimStandbyLagAlertTotal(countersManager);
         assertThat(slot).isGreaterThanOrEqualTo(0);
     }
 
     @Test
-    void should_claimHeartbeatMissTotal() {
+    @DisplayName("should claim heartbeat miss total")
+    void shouldClaimHeartbeatMissTotal() {
         int slot = MatchingHaMetrics.claimHeartbeatMissTotal(countersManager);
         assertThat(slot).isGreaterThanOrEqualTo(0);
     }
 
     @Test
-    void should_claimReplayFailureTotal() {
+    @DisplayName("should claim replay failure total")
+    void shouldClaimReplayFailureTotal() {
         int slot = MatchingHaMetrics.claimReplayFailureTotal(countersManager);
         assertThat(slot).isGreaterThanOrEqualTo(0);
     }
 
     @Test
-    void should_claimTriggeredPendingSubmittedTotal() {
+    @DisplayName("should claim triggered pending submitted total")
+    void shouldClaimTriggeredPendingSubmittedTotal() {
         int slot = MatchingHaMetrics.claimTriggeredPendingSubmittedTotal(countersManager);
         assertThat(slot).isGreaterThanOrEqualTo(0);
     }
 
     @Test
-    void should_claimEventRoutingActive() {
+    @DisplayName("should claim event routing active")
+    void shouldClaimEventRoutingActive() {
         int slot = MatchingHaMetrics.claimEventRoutingActive(countersManager);
         assertThat(slot).isGreaterThanOrEqualTo(0);
     }
 
     @Test
-    void should_claimDistinctSlots_forAllMetrics() {
+    @DisplayName("should claim distinct slots for all metrics")
+    void shouldClaimDistinctSlotsForAllMetrics() {
         int lagSeq = MatchingHaMetrics.claimStandbyLagSequences(countersManager);
         int lagAlert = MatchingHaMetrics.claimStandbyLagAlertTotal(countersManager);
         int hbMiss = MatchingHaMetrics.claimHeartbeatMissTotal(countersManager);
@@ -101,7 +111,8 @@ class MatchingHaMetricsTest {
     }
 
     @Test
-    void should_allowReadAndWriteOnClaimedSlot() {
+    @DisplayName("should allow read and write on claimed slot")
+    void shouldAllowReadAndWriteOnClaimedSlot() {
         int slot = MatchingHaMetrics.claimStandbyLagSequences(countersManager);
 
         countersManager.setCounterValue(slot, 42L);

@@ -5,6 +5,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.test.TopologyCRelaySystemTest;
@@ -270,7 +271,8 @@ class TopologyCIcebergOrderSystemTest extends TopologyCRelaySystemTest {
     /// the aggressor receives a single fill execution report aggregating the
     /// sweep. Drives AC-ICE-04 / AC-ICE-14.
     @Test
-    void icebergRefill_samePriority_multiClipSweep() {
+    @DisplayName("iceberg refill same priority multi clip sweep")
+    void icebergRefillSamePriorityMultiClipSweep() {
         ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCCLIENT2");
 
         String icebergId = UUID.randomUUID().toString().substring(0, 8);
@@ -312,7 +314,8 @@ class TopologyCIcebergOrderSystemTest extends TopologyCRelaySystemTest {
     /// the remaining hidden reserve. Drives the `min(displayQty,hiddenQty)`
     /// branch in [com.soliscode.market.matching.ClobMatchingEngine.sweepOppositeBook].
     @Test
-    void icebergFinalClip_smallerThanDisplay() {
+    @DisplayName("iceberg final clip smaller than display")
+    void icebergFinalClipSmallerThanDisplay() {
         ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCCLIENT2");
 
         String icebergId = UUID.randomUUID().toString().substring(0, 8);
@@ -352,7 +355,8 @@ class TopologyCIcebergOrderSystemTest extends TopologyCRelaySystemTest {
     /// Total order qty must be tracked across the crossing fills and subsequent
     /// refills.
     @Test
-    void icebergCrossingOnEntry_partialFillsResidualRestsAsIceberg() {
+    @DisplayName("iceberg crossing on entry partial fills residual rests as iceberg")
+    void icebergCrossingOnEntryPartialFillsResidualRestsAsIceberg() {
         ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCCLIENT2");
 
         String restingSellId = UUID.randomUUID().toString().substring(0, 8);

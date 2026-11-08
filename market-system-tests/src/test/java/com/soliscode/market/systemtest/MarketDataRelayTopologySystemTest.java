@@ -4,6 +4,7 @@ import java.math.BigDecimal;
 import java.time.Duration;
 import java.util.UUID;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.test.TopologyBRelaySystemTest;
@@ -54,7 +55,8 @@ class MarketDataRelayTopologySystemTest extends TopologyBRelaySystemTest {
     /// and is fanned out to the incremental subscriber connected to the
     /// relay's FIX market-data acceptor.
     @Test
-    void incrementalSubscribe_receivesInitialSnapshot_thenDelta_acrossRelaySplit()
+    @DisplayName("incremental subscribe receives initial snapshot then delta across relay split")
+    void incrementalSubscribeReceivesInitialSnapshotThenDeltaAcrossRelaySplit()
             throws Exception {
         artioMarketDataClient.subscribeIncremental("AAPL");
 

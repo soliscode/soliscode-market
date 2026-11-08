@@ -7,6 +7,7 @@ import java.util.Objects;
 import java.util.function.Consumer;
 
 import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -41,7 +42,8 @@ class InstrumentProcessorResidualExpiryTest {
     private static final int INSTRUMENT_ID = 1;
 
     @Test
-    void should_expireResidualMooLoo_at_OPENING_AUCTION_to_CONTINUOUS_transition() {
+    @DisplayName("should expire residual moo loo at OPENING AUCTION to CONTINUOUS transition")
+    void shouldExpireResidualMooLooAtOpeningAuctionToContinuousTransition() {
         Fixture f = new Fixture();
         // Move to OPENING_AUCTION COLLECTING and inject a residual MOO buy
         // directly into the bid book.
@@ -67,7 +69,8 @@ class InstrumentProcessorResidualExpiryTest {
     }
 
     @Test
-    void should_expireResidualMocLoc_at_CLOSING_AUCTION_to_POST_CLOSE_transition() {
+    @DisplayName("should expire residual moc loc at CLOSING AUCTION to POST CLOSE transition")
+    void shouldExpireResidualMocLocAtClosingAuctionToPostCloseTransition() {
         Fixture f = new Fixture();
         f.processor.processCommand(f.nextSeqNo++,
                 stateTransition(TradingState.PRE_CLOSE, AuctionSubPhase.NONE, 0L));
@@ -88,7 +91,8 @@ class InstrumentProcessorResidualExpiryTest {
     }
 
     @Test
-    void should_emitExecTypeExpired_with_text_AuctionOrderExpiredNoFillAtUncross() {
+    @DisplayName("should emit exec type expired with text auction order expired no fill at uncross")
+    void shouldEmitExecTypeExpiredWithTextAuctionOrderExpiredNoFillAtUncross() {
         Fixture f = new Fixture();
         f.processor.processCommand(f.nextSeqNo++,
                 stateTransition(TradingState.CLOSED, AuctionSubPhase.NONE, 0L));
@@ -116,7 +120,8 @@ class InstrumentProcessorResidualExpiryTest {
     }
 
     @Test
-    void should_runExpiryBeforeStopTriggers_at_OPENING_AUCTION_to_CONTINUOUS() {
+    @DisplayName("should run expiry before stop triggers at OPENING AUCTION to CONTINUOUS")
+    void shouldRunExpiryBeforeStopTriggersAtOpeningAuctionToContinuous() {
         // T2-4 sequencing: residual auction-only orders are expired before
         // the matching gate flips back to enabled (so any stop list trigger
         // pass at the same boundary cannot trigger off the residual orders).

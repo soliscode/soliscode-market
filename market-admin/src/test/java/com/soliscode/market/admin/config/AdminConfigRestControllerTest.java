@@ -10,6 +10,7 @@ import java.util.Set;
 import jakarta.servlet.http.HttpServletRequest;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
@@ -71,7 +72,8 @@ class AdminConfigRestControllerTest {
     // ------------------------------------------------------------------
 
     @Test
-    void listConfig_returnsAllRegisteredKeys() {
+    @DisplayName("list config returns all registered keys")
+    void listConfigReturnsAllRegisteredKeys() {
         ResponseEntity<?> response = controller.listConfig();
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
@@ -84,7 +86,8 @@ class AdminConfigRestControllerTest {
 
     @Test
     @SuppressWarnings("NullAway")
-    void listConfig_entryIncludesCurrentValueAndMutability() {
+    @DisplayName("list config entry includes current value and mutability")
+    void listConfigEntryIncludesCurrentValueAndMutability() {
         ResponseEntity<?> response = controller.listConfig();
 
         @SuppressWarnings("unchecked")
@@ -105,7 +108,8 @@ class AdminConfigRestControllerTest {
     // ------------------------------------------------------------------
 
     @Test
-    void getConfig_knownKey_returns200WithEntry() {
+    @DisplayName("get config known key returns 200 with entry")
+    void getConfigKnownKeyReturns200WithEntry() {
         ResponseEntity<?> response = controller.getConfig("test.live.key");
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
@@ -116,7 +120,8 @@ class AdminConfigRestControllerTest {
     }
 
     @Test
-    void getConfig_unknownKey_returns404() {
+    @DisplayName("get config unknown key returns 404")
+    void getConfigUnknownKeyReturns404() {
         ResponseEntity<?> response = controller.getConfig("no.such.key");
 
         assertThat(response.getStatusCode().value()).isEqualTo(404);
@@ -130,7 +135,8 @@ class AdminConfigRestControllerTest {
     // ------------------------------------------------------------------
 
     @Test
-    void updateConfig_deferredKey_returns202() {
+    @DisplayName("update config deferred key returns 202")
+    void updateConfigDeferredKeyReturns202() {
         ObjectNode body = JsonNodeFactory.instance.objectNode();
         body.put("value", 99);
         body.put("reason", "deferred test");
@@ -145,7 +151,8 @@ class AdminConfigRestControllerTest {
     }
 
     @Test
-    void updateConfig_liveKey_returns200() {
+    @DisplayName("update config live key returns 200")
+    void updateConfigLiveKeyReturns200() {
         ObjectNode body = JsonNodeFactory.instance.objectNode();
         body.put("value", 100);
         body.put("reason", "live test");
@@ -160,7 +167,8 @@ class AdminConfigRestControllerTest {
     }
 
     @Test
-    void updateConfig_immutableKey_returns422() {
+    @DisplayName("update config immutable key returns 422")
+    void updateConfigImmutableKeyReturns422() {
         ObjectNode body = JsonNodeFactory.instance.objectNode();
         body.put("value", 99);
         body.put("reason", "should be rejected");
@@ -179,7 +187,8 @@ class AdminConfigRestControllerTest {
     // ------------------------------------------------------------------
 
     @Test
-    void updateConfig_success_recordsSuccessCounter() {
+    @DisplayName("update config success records success counter")
+    void updateConfigSuccessRecordsSuccessCounter() {
         ObjectNode body = JsonNodeFactory.instance.objectNode();
         body.put("value", 55);
         body.put("reason", "metered test");
@@ -190,7 +199,8 @@ class AdminConfigRestControllerTest {
     }
 
     @Test
-    void updateConfig_deferred_recordsDeferredCounter() {
+    @DisplayName("update config deferred records deferred counter")
+    void updateConfigDeferredRecordsDeferredCounter() {
         ObjectNode body = JsonNodeFactory.instance.objectNode();
         body.put("value", 5);
         body.put("reason", "deferred metered");
@@ -201,7 +211,8 @@ class AdminConfigRestControllerTest {
     }
 
     @Test
-    void updateConfig_immutable_recordsImmutableCounter() {
+    @DisplayName("update config immutable records immutable counter")
+    void updateConfigImmutableRecordsImmutableCounter() {
         ObjectNode body = JsonNodeFactory.instance.objectNode();
         body.put("value", 99);
         body.put("reason", "immutable test");
@@ -212,7 +223,8 @@ class AdminConfigRestControllerTest {
     }
 
     @Test
-    void deleteConfig_success_recordsSuccessCounter() {
+    @DisplayName("delete config success records success counter")
+    void deleteConfigSuccessRecordsSuccessCounter() {
         ObjectNode body = JsonNodeFactory.instance.objectNode();
         body.put("reason", "reset test");
 
@@ -228,7 +240,8 @@ class AdminConfigRestControllerTest {
     /// A risk limit can be turned off (0) and on again through the typed API, and a reset turns it
     /// off, even where the process was started with the limit set; a negative value is refused.
     @Test
-    void aRiskLimit_isTurnedOffAndOnAgain_andAResetTurnsItOff() {
+    @DisplayName("a risk limit is turned off and on again and a reset turns it off")
+    void aRiskLimitIsTurnedOffAndOnAgainAndAResetTurnsItOff() {
         InMemoryConfigProvider seeded = new InMemoryConfigProvider();
         seeded.set(LimitType.MAX_ORDER_NOTIONAL.configKey(), 5_000L);
         InMemorySystemConfigService risk = new InMemorySystemConfigService(seeded,

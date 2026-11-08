@@ -2,6 +2,7 @@ package com.soliscode.market.session;
 
 import java.util.concurrent.locks.LockSupport;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -13,7 +14,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 class RfqLogonGateTest {
 
     @Test
-    void aDealerWaits_untilTheEngineReportsItsQuotesWithdrawn() {
+    @DisplayName("a dealer waits until the engine reports its quotes withdrawn")
+    void aDealerWaitsUntilTheEngineReportsItsQuotesWithdrawn() {
         RfqLogonGate gate = new RfqLogonGate();
         assertThat(gate.isPending(7)).isFalse();
 
@@ -26,7 +28,8 @@ class RfqLogonGateTest {
     }
 
     @Test
-    void theGateOpensByItself_whenTheReportIsLost() {
+    @DisplayName("the gate opens by itself when the report is lost")
+    void theGateOpensByItselfWhenTheReportIsLost() {
         RfqLogonGate gate = new RfqLogonGate(20_000_000L);
         gate.withdrawing(7);
 

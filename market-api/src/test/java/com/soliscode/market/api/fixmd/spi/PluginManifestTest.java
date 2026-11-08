@@ -2,6 +2,7 @@ package com.soliscode.market.api.fixmd.spi;
 
 import java.util.Optional;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -12,7 +13,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class PluginManifestTest {
 
     @Test
-    void compactCtor_rejectsBlankFormatId() {
+    @DisplayName("compact ctor rejects blank format id")
+    void compactCtorRejectsBlankFormatId() {
         assertThatThrownBy(() -> new PluginManifest(
                 " ", 1, "FIX.4.4", Optional.empty(), Optional.empty(), 0))
                 .isInstanceOf(IllegalArgumentException.class)
@@ -20,7 +22,8 @@ class PluginManifestTest {
     }
 
     @Test
-    void compactCtor_rejectsNonPositiveSchemaVersion() {
+    @DisplayName("compact ctor rejects non positive schema version")
+    void compactCtorRejectsNonPositiveSchemaVersion() {
         assertThatThrownBy(() -> new PluginManifest(
                 "fix.4.4", 0, "FIX.4.4", Optional.empty(), Optional.empty(), 0))
                 .isInstanceOf(IllegalArgumentException.class)
@@ -28,7 +31,8 @@ class PluginManifestTest {
     }
 
     @Test
-    void compactCtor_rejectsBlankBeginString() {
+    @DisplayName("compact ctor rejects blank begin string")
+    void compactCtorRejectsBlankBeginString() {
         assertThatThrownBy(() -> new PluginManifest(
                 "fix.4.4", 1, "  ", Optional.empty(), Optional.empty(), 0))
                 .isInstanceOf(IllegalArgumentException.class)
@@ -36,7 +40,8 @@ class PluginManifestTest {
     }
 
     @Test
-    void compactCtor_rejectsNullExtendsBase() {
+    @DisplayName("compact ctor rejects null extends base")
+    void compactCtorRejectsNullExtendsBase() {
         assertThatThrownBy(() -> new PluginManifest(
                 "fix.4.4", 1, "FIX.4.4", null, Optional.empty(), 0))
                 .isInstanceOf(NullPointerException.class)
@@ -44,7 +49,8 @@ class PluginManifestTest {
     }
 
     @Test
-    void compactCtor_rejectsNullApplVerId() {
+    @DisplayName("compact ctor rejects null appl ver id")
+    void compactCtorRejectsNullApplVerId() {
         assertThatThrownBy(() -> new PluginManifest(
                 "fix.4.4", 1, "FIX.4.4", Optional.empty(), null, 0))
                 .isInstanceOf(NullPointerException.class)
@@ -52,7 +58,8 @@ class PluginManifestTest {
     }
 
     @Test
-    void validManifest_succeeds() {
+    @DisplayName("valid manifest succeeds")
+    void validManifestSucceeds() {
         PluginManifest m = new PluginManifest(
                 "fix.4.4.standard", 1, "FIX.4.4",
                 Optional.of("fix.4.4.base"), Optional.empty(), 8192);

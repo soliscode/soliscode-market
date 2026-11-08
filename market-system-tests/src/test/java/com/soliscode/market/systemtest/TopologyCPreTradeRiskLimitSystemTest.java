@@ -3,6 +3,7 @@ package com.soliscode.market.systemtest;
 import java.time.Duration;
 import java.util.UUID;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -36,7 +37,8 @@ class TopologyCPreTradeRiskLimitSystemTest extends TopologyCRelaySystemTest {
     /// -----------------------------------------------------------------
 
     @Test
-    void maxOrderNotionalCap_rejectsOverLimit() {
+    @DisplayName("max order notional cap rejects over limit")
+    void maxOrderNotionalCapRejectsOverLimit() {
         String id = uniqueId();
         artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(id).symbol("AAPL").side('1').orderType('2')
@@ -107,7 +109,8 @@ class TopologyCPreTradeRiskLimitSystemTest extends TopologyCRelaySystemTest {
     /// -----------------------------------------------------------------
 
     @Test
-    void maxOpenExposureCap_rejectsWhenSumExceeds() {
+    @DisplayName("max open exposure cap rejects when sum exceeds")
+    void maxOpenExposureCapRejectsWhenSumExceeds() {
         String id1 = uniqueId();
         artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(id1).symbol("AAPL").side('1').orderType('2')
@@ -132,7 +135,8 @@ class TopologyCPreTradeRiskLimitSystemTest extends TopologyCRelaySystemTest {
     /// -----------------------------------------------------------------
 
     @Test
-    void maxFirmOpenExposureCap_acrossSessions() {
+    @DisplayName("max firm open exposure cap across sessions")
+    void maxFirmOpenExposureCapAcrossSessions() {
         String id1 = uniqueId();
         artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(id1).symbol("AAPL").side('1').orderType('2')

@@ -8,6 +8,7 @@ import net.openhft.chronicle.queue.ExcerptAppender;
 import net.openhft.chronicle.queue.rollcycles.LegacyRollCycles;
 import net.openhft.chronicle.wire.DocumentContext;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -26,14 +27,16 @@ class ChronicleLogCodecsTest {
     Path tmp;
 
     @Test
-    void eventLogCodec_emptyEntry_isNotDecoded() {
+    @DisplayName("event log codec empty entry is not decoded")
+    void eventLogCodecEmptyEntryIsNotDecoded() {
         assertThat(EventLogRecordCodec.decode(Bytes.allocateElasticOnHeap(), new MutableMatchingEvent())).isFalse();
         assertThat(EventLogRecordCodec.decodeWithClOrdId(Bytes.allocateElasticOnHeap(), new MutableMatchingEvent()))
                 .isFalse();
     }
 
     @Test
-    void eventLogCodec_decodeWithClOrdId_readsTheTrailingString() {
+    @DisplayName("event log codec decode with cl ord id reads the trailing string")
+    void eventLogCodecDecodeWithClOrdIdReadsTheTrailingString() {
         Bytes<?> bytes = eventLogEntry(5L, "ORD-1");
         MutableMatchingEvent event = new MutableMatchingEvent();
 
@@ -43,7 +46,8 @@ class ChronicleLogCodecsTest {
     }
 
     @Test
-    void eventLogCodec_readsTheTrailingFillId_withAndWithoutDecodingClOrdId() {
+    @DisplayName("event log codec reads the trailing fill id with and without decoding cl ord id")
+    void eventLogCodecReadsTheTrailingFillIdWithAndWithoutDecodingClOrdId() {
         for (String clOrdId : new String[] {"ORD-1", ""}) {
             MutableMatchingEvent skipped = new MutableMatchingEvent();
             Bytes<?> first = eventLogEntry(5L, clOrdId);
@@ -62,7 +66,8 @@ class ChronicleLogCodecsTest {
     }
 
     @Test
-    void eventLogCodec_readsTheTrailingRefusalMarker_withAndWithoutDecodingClOrdId() {
+    @DisplayName("event log codec reads the trailing refusal marker with and without decoding cl ord id")
+    void eventLogCodecReadsTheTrailingRefusalMarkerWithAndWithoutDecodingClOrdId() {
         for (String clOrdId : new String[] {"ORD-1", ""}) {
             MutableMatchingEvent skipped = new MutableMatchingEvent();
             Bytes<?> first = eventLogEntry(5L, clOrdId);
@@ -87,7 +92,8 @@ class ChronicleLogCodecsTest {
     }
 
     @Test
-    void eventLogCodec_entryWrittenBeforeT0219_decodesAsNotARefusal() {
+    @DisplayName("event log codec entry written before T0219 decodes as not a refusal")
+    void eventLogCodecEntryWrittenBeforeT0219DecodesAsNotARefusal() {
         // An entry that ends at the fill id (T-0209 format), read into a reused event.
         MutableMatchingEvent event = new MutableMatchingEvent().refusal(3, 4);
         Bytes<?> bytes = eventLogEntry(5L, "ORD-1");
@@ -101,7 +107,8 @@ class ChronicleLogCodecsTest {
     }
 
     @Test
-    void eventLogCodec_entryWrittenBeforeT0209_decodesWithFillIdZero() {
+    @DisplayName("event log codec entry written before T0209 decodes with fill id zero")
+    void eventLogCodecEntryWrittenBeforeT0209DecodesWithFillIdZero() {
         MutableMatchingEvent event = new MutableMatchingEvent().fillId(99L);
 
         assertThat(EventLogRecordCodec.decode(eventLogEntry(5L, "ORD-1"), event)).isTrue();
@@ -110,7 +117,8 @@ class ChronicleLogCodecsTest {
     }
 
     @Test
-    void chronicleEventLogTailer_readsEntriesAndTracksPosition() {
+    @DisplayName("chronicle event log tailer reads entries and tracks position")
+    void chronicleEventLogTailerReadsEntriesAndTracksPosition() {
         Path dir = tmp.resolve("events");
         long index;
         try (ChronicleQueue queue = ChronicleQueue.singleBuilder(dir).rollCycle(LegacyRollCycles.DAILY).build()) {
@@ -132,7 +140,8 @@ class ChronicleLogCodecsTest {
     /// ADR 045: a reader of the events after a position; each carries its journal identity; the
     /// tail is the last entry's index, 0 for an empty log.
     @Test
-    void chronicleEventLogTailer_after_readsTheEventsAfterAPosition_withTheirJournalIdentity() {
+    @DisplayName("chronicle event log tailer after reads the events after a position with their journal identity")
+    void chronicleEventLogTailerAfterReadsTheEventsAfterAPositionWithTheirJournalIdentity() {
         Path dir = tmp.resolve("journal");
         try (ChronicleQueue queue = ChronicleQueue.singleBuilder(dir).rollCycle(LegacyRollCycles.DAILY).build()) {
             ChronicleEventLogTailer empty = ChronicleEventLogTailer.after(
@@ -170,12 +179,14 @@ class ChronicleLogCodecsTest {
     }
 
     @Test
-    void bookChangedCodec_emptyEntry_isNotDecoded() {
+    @DisplayName("book changed codec empty entry is not decoded")
+    void bookChangedCodecEmptyEntryIsNotDecoded() {
         assertThat(BookChangedLogCodec.decode(Bytes.allocateElasticOnHeap(), new BookChangedLogRecord())).isFalse();
     }
 
     @Test
-    void bookChangedCodec_growsLevelArrays_andBoundsChecksLevelAccess() {
+    @DisplayName("book changed codec grows level arrays and bounds checks level access")
+    void bookChangedCodecGrowsLevelArraysAndBoundsChecksLevelAccess() {
         int levels = 40;
         Bytes<?> bytes = Bytes.allocateElasticOnHeap();
         bytes.writeInt(3).writeInt(levels).writeInt(0);
@@ -195,7 +206,8 @@ class ChronicleLogCodecsTest {
     }
 
     @Test
-    void bookChangedCodec_rejectsImplausibleLevelCounts() {
+    @DisplayName("book changed codec rejects implausible level counts")
+    void bookChangedCodecRejectsImplausibleLevelCounts() {
         Bytes<?> negative = Bytes.allocateElasticOnHeap();
         negative.writeInt(1).writeInt(-1).writeInt(0);
         assertThatThrownBy(() -> BookChangedLogCodec.decode(negative, new BookChangedLogRecord()))
@@ -220,7 +232,8 @@ class ChronicleLogCodecsTest {
     /// T-0271: an execution's entry ends with its order's instrument, account and side; an entry
     /// written before has none (read as 0).
     @Test
-    void eventLogCodec_readsTheTrailingAttribution_whenTheEntryHasIt() {
+    @DisplayName("event log codec reads the trailing attribution when the entry has it")
+    void eventLogCodecReadsTheTrailingAttributionWhenTheEntryHasIt() {
         MutableMatchingEvent withIt = new MutableMatchingEvent();
         Bytes<?> entry = eventLogEntry(5L, "ORD-1");
         entry.writeLong(9L);

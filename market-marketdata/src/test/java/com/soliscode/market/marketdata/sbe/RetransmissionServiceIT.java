@@ -13,6 +13,7 @@ import java.util.Map;
 import org.agrona.concurrent.UnsafeBuffer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -49,7 +50,8 @@ class RetransmissionServiceIT {
     }
 
     @Test
-    void inBufferRange_repliesWithDataPerSeqAndEnd() throws IOException {
+    @DisplayName("in buffer range replies with data per seq and end")
+    void inBufferRangeRepliesWithDataPerSeqAndEnd() throws IOException {
         for (long seq = 1; seq <= 5; seq++) {
             appendPayload(store, seq, "data-" + seq);
         }
@@ -66,7 +68,8 @@ class RetransmissionServiceIT {
     }
 
     @Test
-    void agedOutRange_repliesWithGapTooOld() throws IOException {
+    @DisplayName("aged out range replies with gap too old")
+    void agedOutRangeRepliesWithGapTooOld() throws IOException {
         // Fill 8 events into a 4-slot ring; seqNums 1..4 are aged out.
         store = new RingBufferRetransmissionStore(4, 1024);
         service.stop();
@@ -89,7 +92,8 @@ class RetransmissionServiceIT {
     }
 
     @Test
-    void futureRange_repliesWithFutureError() throws IOException {
+    @DisplayName("future range replies with future error")
+    void futureRangeRepliesWithFutureError() throws IOException {
         appendPayload(store, 1L, "p1");
         appendPayload(store, 2L, "p2");
 
@@ -100,7 +104,8 @@ class RetransmissionServiceIT {
     }
 
     @Test
-    void unknownFormat_repliesWithUnknownFormatError() throws IOException {
+    @DisplayName("unknown format replies with unknown format error")
+    void unknownFormatRepliesWithUnknownFormatError() throws IOException {
         appendPayload(store, 1L, "p1");
 
         ClientReply reply = sendRequest(port, "acme.itch", CHANNEL, 1L, 1L);
@@ -110,7 +115,8 @@ class RetransmissionServiceIT {
     }
 
     @Test
-    void unknownChannelOnKnownFormat_repliesWithUnknownChannelError() throws IOException {
+    @DisplayName("unknown channel on known format replies with unknown channel error")
+    void unknownChannelOnKnownFormatRepliesWithUnknownChannelError() throws IOException {
         appendPayload(store, 1L, "p1");
 
         ClientReply reply = sendRequest(port, FORMAT_ID, "snapshot", 1L, 1L);
@@ -120,7 +126,8 @@ class RetransmissionServiceIT {
     }
 
     @Test
-    void invalidRange_repliesWithInvalidRangeError() throws IOException {
+    @DisplayName("invalid range replies with invalid range error")
+    void invalidRangeRepliesWithInvalidRangeError() throws IOException {
         appendPayload(store, 1L, "p1");
 
         // fromSeq > toSeq
@@ -131,7 +138,8 @@ class RetransmissionServiceIT {
     }
 
     @Test
-    void requestsServedCounter_reflectsSuccessfulRequests() throws IOException {
+    @DisplayName("requests served counter reflects successful requests")
+    void requestsServedCounterReflectsSuccessfulRequests() throws IOException {
         for (long seq = 1; seq <= 3; seq++) {
             appendPayload(store, seq, "p-" + seq);
         }
@@ -143,7 +151,8 @@ class RetransmissionServiceIT {
     }
 
     @Test
-    void stop_isCleanAndIdempotent() {
+    @DisplayName("stop is clean and idempotent")
+    void stopIsCleanAndIdempotent() {
         service.stop();
         service.stop();
         // Re-stop on a never-started instance also OK.

@@ -1,5 +1,6 @@
 package com.soliscode.market.session;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -14,7 +15,8 @@ class OpenOrderTrackerTest {
 
     // AC-PT-71: accept when within count limit
     @Test
-    void should_addOrder_when_withinExposureLimit() {
+    @DisplayName("should add order when within exposure limit")
+    void shouldAddOrderWhenWithinExposureLimit() {
         OpenOrderTracker tracker = new OpenOrderTracker(500_000L);
         assertThat(tracker.tryAddOrder(1L, 200_000L)).isTrue();
         assertThat(tracker.tryAddOrder(2L, 200_000L)).isTrue();
@@ -23,7 +25,8 @@ class OpenOrderTrackerTest {
 
     // AC-PT-76: reject when exposure limit exceeded
     @Test
-    void should_rejectOrder_when_exposureLimitExceeded() {
+    @DisplayName("should reject order when exposure limit exceeded")
+    void shouldRejectOrderWhenExposureLimitExceeded() {
         OpenOrderTracker tracker = new OpenOrderTracker(500_000L);
         tracker.tryAddOrder(1L, 400_000L);
         assertThat(tracker.tryAddOrder(2L, 200_000L)).isFalse();
@@ -32,7 +35,8 @@ class OpenOrderTrackerTest {
     }
 
     @Test
-    void should_allowUnlimited_when_bothLimitsDisabled() {
+    @DisplayName("should allow unlimited when both limits disabled")
+    void shouldAllowUnlimitedWhenBothLimitsDisabled() {
         OpenOrderTracker tracker = new OpenOrderTracker(-1);
         for (int i = 0; i < 100; i++) {
             assertThat(tracker.tryAddOrder(i, 1_000_000L)).isTrue();
@@ -44,7 +48,8 @@ class OpenOrderTrackerTest {
 
     // AC-PT-77: exposure decreases on remove
     @Test
-    void should_decreaseExposure_when_orderRemoved() {
+    @DisplayName("should decrease exposure when order removed")
+    void shouldDecreaseExposureWhenOrderRemoved() {
         OpenOrderTracker tracker = new OpenOrderTracker(500_000L);
         tracker.tryAddOrder(1L, 200_000L);
         tracker.tryAddOrder(2L, 100_000L);
@@ -54,7 +59,8 @@ class OpenOrderTrackerTest {
     }
 
     @Test
-    void should_doNothing_when_removingUnknownOrder() {
+    @DisplayName("should do nothing when removing unknown order")
+    void shouldDoNothingWhenRemovingUnknownOrder() {
         OpenOrderTracker tracker = new OpenOrderTracker(-1);
         tracker.tryAddOrder(1L, 100_000L);
         // unknown
@@ -66,7 +72,8 @@ class OpenOrderTrackerTest {
 
     // AC-PT-78: replace reduces notional
     @Test
-    void should_acceptReplace_when_deltaWithinLimit() {
+    @DisplayName("should accept replace when delta within limit")
+    void shouldAcceptReplaceWhenDeltaWithinLimit() {
         OpenOrderTracker tracker = new OpenOrderTracker(500_000L);
         tracker.tryAddOrder(1L, 200_000L);
         tracker.tryAddOrder(2L, 200_000L);
@@ -76,7 +83,8 @@ class OpenOrderTrackerTest {
     }
 
     @Test
-    void should_rejectReplace_when_deltaBreachesLimit() {
+    @DisplayName("should reject replace when delta breaches limit")
+    void shouldRejectReplaceWhenDeltaBreachesLimit() {
         OpenOrderTracker tracker = new OpenOrderTracker(500_000L);
         tracker.tryAddOrder(1L, 200_000L);
         tracker.tryAddOrder(2L, 200_000L);
@@ -87,7 +95,8 @@ class OpenOrderTrackerTest {
     }
 
     @Test
-    void should_treatReplaceAsAddOrder_when_orderIdUnknown() {
+    @DisplayName("should treat replace as add order when order id unknown")
+    void shouldTreatReplaceAsAddOrderWhenOrderIdUnknown() {
         OpenOrderTracker tracker = new OpenOrderTracker(500_000L);
         assertThat(tracker.tryReplaceOrder(999L, 100_000L)).isTrue();
         assertThat(tracker.getExposure()).isEqualTo(100_000L);
@@ -97,7 +106,8 @@ class OpenOrderTrackerTest {
     // --- T-0221 ---
 
     @Test
-    void replace_thatLowersTheTotal_isAccepted_evenWhenOverTheLimit() {
+    @DisplayName("replace that lowers the total is accepted even when over the limit")
+    void replaceThatLowersTheTotalIsAcceptedEvenWhenOverTheLimit() {
         OpenOrderTracker tight = new OpenOrderTracker(100_000L);
         tight.restoreOrder(1L, 500_000L); // tracked from before the limit was lowered
 
@@ -106,7 +116,8 @@ class OpenOrderTrackerTest {
     }
 
     @Test
-    void manyReplaces_thenRemoval_leaveTheTotalAtZero() {
+    @DisplayName("many replaces then removal leave the total at zero")
+    void manyReplacesThenRemovalLeaveTheTotalAtZero() {
         OpenOrderTracker tracker = new OpenOrderTracker(-1);
         tracker.tryAddOrder(1L, 100_000L);
         for (long notional = 110_000L; notional <= 200_000L; notional += 10_000L) {
@@ -121,7 +132,8 @@ class OpenOrderTrackerTest {
     }
 
     @Test
-    void restoreOrder_putsBackWhatWasTrackedBefore_orRemovesTheOrder() {
+    @DisplayName("restore order puts back what was tracked before or removes the order")
+    void restoreOrderPutsBackWhatWasTrackedBeforeOrRemovesTheOrder() {
         OpenOrderTracker tracker = new OpenOrderTracker(-1);
         tracker.tryAddOrder(1L, 300_000L);
         tracker.tryReplaceOrder(1L, 700_000L);

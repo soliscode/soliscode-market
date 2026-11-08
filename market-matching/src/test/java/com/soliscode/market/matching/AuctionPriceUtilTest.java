@@ -1,5 +1,6 @@
 package com.soliscode.market.matching;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -17,28 +18,32 @@ class AuctionPriceUtilTest {
     }
 
     @Test
-    void should_returnMaxValueForMooBuy() {
+    @DisplayName("should return max value for moo buy")
+    void shouldReturnMaxValueForMooBuy() {
         OrderEntry e = entry(OrderType.MOO.wireValue(), 0L);
         assertThat(AuctionPriceUtil.effectivePriceFor(e, Side.BUY.wireValue()))
                 .isEqualTo(Long.MAX_VALUE);
     }
 
     @Test
-    void should_returnMaxValueForMocBuy() {
+    @DisplayName("should return max value for moc buy")
+    void shouldReturnMaxValueForMocBuy() {
         OrderEntry e = entry(OrderType.MOC.wireValue(), 0L);
         assertThat(AuctionPriceUtil.effectivePriceFor(e, Side.BUY.wireValue()))
                 .isEqualTo(Long.MAX_VALUE);
     }
 
     @Test
-    void should_returnMinValueForMooSell() {
+    @DisplayName("should return min value for moo sell")
+    void shouldReturnMinValueForMooSell() {
         OrderEntry e = entry(OrderType.MOO.wireValue(), 0L);
         assertThat(AuctionPriceUtil.effectivePriceFor(e, Side.SELL.wireValue()))
                 .isEqualTo(Long.MIN_VALUE);
     }
 
     @Test
-    void should_returnMinValueForMocSell() {
+    @DisplayName("should return min value for moc sell")
+    void shouldReturnMinValueForMocSell() {
         OrderEntry e = entry(OrderType.MOC.wireValue(), 0L);
         assertThat(AuctionPriceUtil.effectivePriceFor(e, Side.SELL.wireValue()))
                 .isEqualTo(Long.MIN_VALUE);
@@ -46,7 +51,8 @@ class AuctionPriceUtilTest {
 
     @ParameterizedTest
     @ValueSource(ints = {0 /*LIMIT*/, 2 /*IOC*/, 3 /*FOK*/, 5 /*STOP_LIMIT*/, 7 /*LOO*/, 9 /*LOC*/})
-    void should_returnEntryPriceForLimitStyleOrders_buy(final int orderType) {
+    @DisplayName("should return entry price for limit style orders buy")
+    void shouldReturnEntryPriceForLimitStyleOrdersBuy(final int orderType) {
         OrderEntry e = entry(orderType, 12345L);
         assertThat(AuctionPriceUtil.effectivePriceFor(e, Side.BUY.wireValue()))
                 .isEqualTo(12345L);
@@ -54,14 +60,16 @@ class AuctionPriceUtilTest {
 
     @ParameterizedTest
     @ValueSource(ints = {0, 2, 3, 5, 7, 9})
-    void should_returnEntryPriceForLimitStyleOrders_sell(final int orderType) {
+    @DisplayName("should return entry price for limit style orders sell")
+    void shouldReturnEntryPriceForLimitStyleOrdersSell(final int orderType) {
         OrderEntry e = entry(orderType, 67890L);
         assertThat(AuctionPriceUtil.effectivePriceFor(e, Side.SELL.wireValue()))
                 .isEqualTo(67890L);
     }
 
     @Test
-    void should_returnEntryPriceForMarketOrder() {
+    @DisplayName("should return entry price for market order")
+    void shouldReturnEntryPriceForMarketOrder() {
         // MARKET (wire 1) is not auction-only — returns its stored price
         OrderEntry e = entry(OrderType.MARKET.wireValue(), 0L);
         assertThat(AuctionPriceUtil.effectivePriceFor(e, Side.BUY.wireValue()))

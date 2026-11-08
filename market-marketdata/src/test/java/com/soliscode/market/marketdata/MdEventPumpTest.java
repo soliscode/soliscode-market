@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -43,7 +44,8 @@ class MdEventPumpTest {
     }
 
     @Test
-    void bookChanged_isFannedOut_thenReleased() {
+    @DisplayName("book changed is fanned out then released")
+    void bookChangedIsFannedOutThenReleased() {
         StubBookChanged book = new StubBookChanged(INSTRUMENT_ID, 1L);
 
         assertThat(channel.bookChangedTransport().send(book)).isTrue();
@@ -56,7 +58,8 @@ class MdEventPumpTest {
     }
 
     @Test
-    void bookDelta_isFannedOut_thenReleased() {
+    @DisplayName("book delta is fanned out then released")
+    void bookDeltaIsFannedOutThenReleased() {
         StubBookDelta delta = new StubBookDelta(INSTRUMENT_ID, 2L);
 
         assertThat(channel.bookDeltaTransport().send(delta)).isTrue();
@@ -68,7 +71,8 @@ class MdEventPumpTest {
     }
 
     @Test
-    void primitiveEvents_carryFieldFidelity() {
+    @DisplayName("primitive events carry field fidelity")
+    void primitiveEventsCarryFieldFidelity() {
         MatchingEventListener producer = channel.producer();
         producer.onTrade(INSTRUMENT_ID, 42L, 100_500L, 3L, true, 999L);
         producer.onSecurityState(INSTRUMENT_ID, TradingState.HALTED, 5, 888L);
@@ -83,7 +87,8 @@ class MdEventPumpTest {
     }
 
     @Test
-    void mixedEvents_fanOutInExactEmissionOrder() {
+    @DisplayName("mixed events fan out in exact emission order")
+    void mixedEventsFanOutInExactEmissionOrder() {
         MatchingEventListener producer = channel.producer();
         producer.onTrade(INSTRUMENT_ID, 1L, 10L, 1L, false, 1L);
         channel.bookDeltaTransport().send(new StubBookDelta(INSTRUMENT_ID, 1L));
@@ -100,7 +105,8 @@ class MdEventPumpTest {
     }
 
     @Test
-    void envelopes_areRecycled_afterFanOut() {
+    @DisplayName("envelopes are recycled after fan out")
+    void envelopesAreRecycledAfterFanOut() {
         // Capacity 16: cycle 50 events through to prove the free list works.
         for (int i = 0; i < 50; i++) {
             assertThat(channel.bookChangedTransport()
@@ -112,7 +118,8 @@ class MdEventPumpTest {
     }
 
     @Test
-    void bookSend_returnsFalse_whenChannelFull() {
+    @DisplayName("book send returns false when channel full")
+    void bookSendReturnsFalseWhenChannelFull() {
         MdEventChannel tiny = new MdEventChannel(2);
         assertThat(tiny.bookChangedTransport().send(new StubBookChanged(1, 1L))).isTrue();
         assertThat(tiny.bookChangedTransport().send(new StubBookChanged(1, 2L))).isTrue();
@@ -123,7 +130,8 @@ class MdEventPumpTest {
     }
 
     @Test
-    void rfqTradePrints_areDrainedAfterTheEventChannel_toOnRfqTrade() {
+    @DisplayName("rfq trade prints are drained after the event channel to on rfq trade")
+    void rfqTradePrintsAreDrainedAfterTheEventChannelToOnRfqTrade() {
         // T-0307: the pump drains the RFQ print channel each iteration, after its event channel.
         RfqTradePrintChannel rfq = new RfqTradePrintChannel(8);
         pump.setRfqTradePrints(rfq);
@@ -139,7 +147,8 @@ class MdEventPumpTest {
     }
 
     @Test
-    void rfqTradePrint_listenerFailure_doesNotStopThePump() {
+    @DisplayName("rfq trade print listener failure does not stop the pump")
+    void rfqTradePrintListenerFailureDoesNotStopThePump() {
         RfqTradePrintChannel rfq = new RfqTradePrintChannel(8);
         pump.setRfqTradePrints(rfq);
         broker.register(new MatchingEventListener() {
@@ -160,13 +169,15 @@ class MdEventPumpTest {
     }
 
     @Test
-    void withoutAnRfqChannel_thePumpRunsAsBefore() {
+    @DisplayName("without an rfq channel the pump runs as before")
+    void withoutAnRfqChannelThePumpRunsAsBefore() {
         pump.setRfqTradePrints(null);
         assertThat(pump.processEvents()).isZero();
     }
 
     @Test
-    void primitiveOverflow_dropsWithCounter() {
+    @DisplayName("primitive overflow drops with counter")
+    void primitiveOverflowDropsWithCounter() {
         MdEventChannel tiny = new MdEventChannel(2);
         MatchingEventListener producer = tiny.producer();
         producer.onTrade(1, 1L, 1L, 1L, true, 1L);
@@ -177,7 +188,8 @@ class MdEventPumpTest {
     }
 
     @Test
-    void auxiliaryHook_runsEachIteration() {
+    @DisplayName("auxiliary hook runs each iteration")
+    void auxiliaryHookRunsEachIteration() {
         int[] runs = {0};
         pump.setAuxiliary(() -> runs[0]++);
 
@@ -188,7 +200,8 @@ class MdEventPumpTest {
     }
 
     @Test
-    void listenerFailure_doesNotStopPump_orLeakBuffers() {
+    @DisplayName("listener failure does not stop pump or leak buffers")
+    void listenerFailureDoesNotStopPumpOrLeakBuffers() {
         broker.register(new MatchingEventListener() {
             @Override
             public void onBookChanged(final int instrumentId, final BookChanged book) {
@@ -208,7 +221,8 @@ class MdEventPumpTest {
     }
 
     @Test
-    void producerBookCallbacks_areNoOps() {
+    @DisplayName("producer book callbacks are no ops")
+    void producerBookCallbacksAreNoOps() {
         // Book events must travel via the transports (ownership transfer);
         // the producer listener ignores the call-scoped flyweight overloads.
         MatchingEventListener producer = channel.producer();

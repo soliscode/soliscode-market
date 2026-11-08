@@ -4,6 +4,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.actuate.info.Info;
@@ -24,7 +25,8 @@ import static org.mockito.Mockito.when;
 class TimedTasksTest {
 
     @Test
-    void theTasksOfEveryComponent_areCollected_asTheyAreWhenAsked() {
+    @DisplayName("the tasks of every component are collected as they are when asked")
+    void theTasksOfEveryComponentAreCollectedAsTheyAreWhenAsked() {
         TimedTasks tasks = new TimedTasks();
         List<TimedTaskStatus> first = new java.util.ArrayList<>(
                 List.of(new TimedTaskStatus("a/1/x", null, null, TimedTaskStatus.NOT_YET)));
@@ -38,7 +40,8 @@ class TimedTasksTest {
     }
 
     @Test
-    void theExpiryMonitor_isATimedTask_dueAtItsEarliestExpiry() {
+    @DisplayName("the expiry monitor is a timed task due at its earliest expiry")
+    void theExpiryMonitorIsATimedTaskDueAtItsEarliestExpiry() {
         @SuppressWarnings("unchecked")
         Transport<MatchingCommand, MatchingEvent> transport = mock(Transport.class);
         when(transport.send(any())).thenReturn(true);
@@ -64,7 +67,8 @@ class TimedTasksTest {
     }
 
     @Test
-    void theTasks_areExposedOnTheInfoEndpoint() {
+    @DisplayName("the tasks are exposed on the info endpoint")
+    void theTasksAreExposedOnTheInfoEndpoint() {
         TimedTasks tasks = new TimedTasks();
         tasks.add(() -> List.of(
                 new TimedTaskStatus("schedule/1/OPEN", Instant.parse("2026-01-06T09:30:00Z"),

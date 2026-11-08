@@ -3,6 +3,7 @@ package com.soliscode.market.test.etcd;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.TimeUnit;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIf;
 
@@ -37,7 +38,8 @@ class EtcdTestHarnessSmokeIT {
 
     @Test
     @EnabledIf("com.soliscode.market.test.etcd.EtcdTestHarness#isAvailable")
-    void start_get_cas_stop() throws Exception {
+    @DisplayName("start get cas stop")
+    void startGetCasStop() throws Exception {
         try (EtcdTestHarness.Handle handle = EtcdTestHarness.start()) {
             Client client = handle.client();
             assertThat(handle.pid()).as("etcd pid").isPositive();

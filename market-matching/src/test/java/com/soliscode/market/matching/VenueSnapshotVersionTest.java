@@ -1,5 +1,6 @@
 package com.soliscode.market.matching;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -15,7 +16,8 @@ class VenueSnapshotVersionTest {
 
     @ParameterizedTest
     @ValueSource(ints = {1, 2})
-    void aSnapshotAtTheOldScale_isRefused(final int version) {
+    @DisplayName("a snapshot at the old scale is refused")
+    void aSnapshotAtTheOldScaleIsRefused(final int version) {
         byte[] bytes = SnapshotBuffer.forWriting().putInt(VenueSnapshots.MAGIC).putInt(version).putLong(42L)
                 .toByteArray();
         assertThatThrownBy(() -> VenueSnapshots.seqNo(bytes))
@@ -26,14 +28,16 @@ class VenueSnapshotVersionTest {
 
     @ParameterizedTest
     @ValueSource(ints = {0, 4})
-    void anUnknownVersion_isRefused(final int version) {
+    @DisplayName("an unknown version is refused")
+    void anUnknownVersionIsRefused(final int version) {
         byte[] bytes = SnapshotBuffer.forWriting().putInt(VenueSnapshots.MAGIC).putInt(version).putLong(42L)
                 .toByteArray();
         assertThatThrownBy(() -> VenueSnapshots.seqNo(bytes)).hasMessageContaining("Unsupported venue snapshot");
     }
 
     @Test
-    void theCurrentVersion_isRead() {
+    @DisplayName("the current version is read")
+    void theCurrentVersionIsRead() {
         byte[] bytes = SnapshotBuffer.forWriting().putInt(VenueSnapshots.MAGIC).putInt(VenueSnapshots.VERSION)
                 .putLong(42L)
                 .toByteArray();

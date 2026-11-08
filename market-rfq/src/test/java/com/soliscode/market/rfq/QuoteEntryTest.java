@@ -1,5 +1,6 @@
 package com.soliscode.market.rfq;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -9,7 +10,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 class QuoteEntryTest {
 
     @Test
-    void should_storeAllFields_whenSet() {
+    @DisplayName("should store all fields when set")
+    void shouldStoreAllFieldsWhenSet() {
         QuoteEntry entry = new QuoteEntry();
         entry.set(5, 100L, 10000L, 10100L, 50L, 1, 999L);
         assertThat(entry.dealerSessionId()).isEqualTo(5);
@@ -22,7 +24,8 @@ class QuoteEntryTest {
     }
 
     @Test
-    void should_beActiveTradeable_whenQuoteTypeIsOne() {
+    @DisplayName("should be active tradeable when quote type is one")
+    void shouldBeActiveTradeableWhenQuoteTypeIsOne() {
         QuoteEntry entry = new QuoteEntry();
         entry.set(1, 100L, 10000L, 10100L, 50L, 1, 0L);
         assertThat(entry.isActive()).isTrue();
@@ -30,7 +33,8 @@ class QuoteEntryTest {
     }
 
     @Test
-    void should_beActiveIndicative_whenQuoteTypeIsZero() {
+    @DisplayName("should be active indicative when quote type is zero")
+    void shouldBeActiveIndicativeWhenQuoteTypeIsZero() {
         QuoteEntry entry = new QuoteEntry();
         entry.set(1, 100L, 10000L, 10100L, 50L, 0, 0L);
         assertThat(entry.isActive()).isTrue();
@@ -38,7 +42,8 @@ class QuoteEntryTest {
     }
 
     @Test
-    void should_markPassed() {
+    @DisplayName("should mark passed")
+    void shouldMarkPassed() {
         QuoteEntry entry = new QuoteEntry();
         entry.set(1, 100L, 10000L, 10100L, 50L, 1, 0L);
         entry.markPassed();
@@ -47,7 +52,8 @@ class QuoteEntryTest {
     }
 
     @Test
-    void should_markWithdrawn() {
+    @DisplayName("should mark withdrawn")
+    void shouldMarkWithdrawn() {
         QuoteEntry entry = new QuoteEntry();
         entry.set(1, 100L, 10000L, 10100L, 50L, 1, 0L);
         entry.markWithdrawn();
@@ -55,7 +61,8 @@ class QuoteEntryTest {
     }
 
     @Test
-    void should_markExpired() {
+    @DisplayName("should mark expired")
+    void shouldMarkExpired() {
         QuoteEntry entry = new QuoteEntry();
         entry.set(1, 100L, 10000L, 10100L, 50L, 1, 0L);
         entry.markExpired();
@@ -63,14 +70,16 @@ class QuoteEntryTest {
     }
 
     @Test
-    void should_returnMaxValue_whenValidUntilTimeIsZero() {
+    @DisplayName("should return max value when valid until time is zero")
+    void shouldReturnMaxValueWhenValidUntilTimeIsZero() {
         QuoteEntry entry = new QuoteEntry();
         entry.set(1, 100L, 10000L, 10100L, 50L, 1, 0L);
         assertThat(entry.validUntilEpochMs()).isEqualTo(Long.MAX_VALUE);
     }
 
     @Test
-    void should_resetAllFields() {
+    @DisplayName("should reset all fields")
+    void shouldResetAllFields() {
         QuoteEntry entry = new QuoteEntry();
         entry.set(5, 100L, 10000L, 10100L, 50L, 1, 999L);
         entry.reset();
@@ -83,7 +92,8 @@ class QuoteEntryTest {
     }
 
     @Test
-    void should_updateQuote_preservingDealerSessionId() {
+    @DisplayName("should update quote preserving dealer session id")
+    void shouldUpdateQuotePreservingDealerSessionId() {
         QuoteEntry entry = new QuoteEntry();
         entry.set(5, 100L, 10000L, 10100L, 50L, 1, 0L);
         entry.update(200L, 11000L, 11100L, 60L, 1, 0L);

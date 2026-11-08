@@ -7,6 +7,7 @@ import java.util.concurrent.locks.LockSupport;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -80,7 +81,9 @@ class RfqQuoteTypeSystemTest extends TopologyASystemTest {
     }
 
     @Test
-    void underAnIndicativeRequest_anIndicativeQuoteIsTaken_butCannotBeHit_aQuoteWithoutQuoteTypeIsTradeable_andCan()
+    @DisplayName("under an indicative request an indicative quote is taken but cannot be hit a quote without quote "
+            + "type is tradeable and can")
+    void underAnIndicativeRequestAnIndicativeQuoteIsTakenButCannotBeHitAQuoteWithoutQuoteTypeIsTradeableAndCan()
             throws Exception {
         ArtioFixTestClient indicativeDealer = additionalArtioOrderEntryClient("ARTIOCLIENT2");
         ArtioFixTestClient defaultDealer = additionalArtioOrderEntryClient("ARTIOCLIENT3");
@@ -132,7 +135,8 @@ class RfqQuoteTypeSystemTest extends TopologyASystemTest {
     }
 
     @Test
-    void underARequestNamingNoQuoteType_orTradeable_anIndicativeQuoteIsRefused() throws Exception {
+    @DisplayName("under a request naming no quote type or tradeable an indicative quote is refused")
+    void underARequestNamingNoQuoteTypeOrTradeableAnIndicativeQuoteIsRefused() throws Exception {
         ArtioFixTestClient indicativeDealer = additionalArtioOrderEntryClient("ARTIOCLIENT2");
         ArtioFixTestClient tradeableDealer = additionalArtioOrderEntryClient("ARTIOCLIENT3");
         refusedUnder(-1, q7413, indicativeDealer, tradeableDealer);

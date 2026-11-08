@@ -4,6 +4,7 @@ import java.time.Duration;
 import java.util.UUID;
 import java.util.concurrent.locks.LockSupport;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.test.TopologyASystemTest;
@@ -40,7 +41,8 @@ class DropCopySystemTest extends TopologyASystemTest {
     // -----------------------------------------------------------------
 
     @Test
-    void dropCopy_tcrDeliveredToSameFirmDcSession() {
+    @DisplayName("drop copy tcr delivered to same firm dc session")
+    void dropCopyTcrDeliveredToSameFirmDcSession() {
         ArtioFixTestClient dcClient = additionalArtioDropCopyClient("ARTIODCCLIENT1");
         ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCLIENT2");
 
@@ -69,7 +71,8 @@ class DropCopySystemTest extends TopologyASystemTest {
     // -----------------------------------------------------------------
 
     @Test
-    void dropCopy_pairedTcrForAggressorAndPassive() {
+    @DisplayName("drop copy paired tcr for aggressor and passive")
+    void dropCopyPairedTcrForAggressorAndPassive() {
         ArtioFixTestClient dcClient = additionalArtioDropCopyClient("ARTIODCCLIENT1");
         ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCLIENT2");
 
@@ -98,7 +101,8 @@ class DropCopySystemTest extends TopologyASystemTest {
     // -----------------------------------------------------------------
 
     @Test
-    void dropCopy_isolation_neverReceivesUnrelatedFirms() {
+    @DisplayName("drop copy isolation never receives unrelated firms")
+    void dropCopyIsolationNeverReceivesUnrelatedFirms() {
         ArtioFixTestClient dcClient = additionalArtioDropCopyClient("ARTIODCCLIENT3");
         ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCLIENT2");
 
@@ -127,7 +131,8 @@ class DropCopySystemTest extends TopologyASystemTest {
     /// -----------------------------------------------------------------
 
     @Test
-    void dropCopy_dcPortLiveAndConsumerThreadRunning() {
+    @DisplayName("drop copy dc port live and consumer thread running")
+    void dropCopyDcPortLiveAndConsumerThreadRunning() {
         ArtioFixTestClient dcClient = additionalArtioDropCopyClient("ARTIODCCLIENT1");
 
         String orderId = uniqueId();
@@ -143,7 +148,8 @@ class DropCopySystemTest extends TopologyASystemTest {
     /// -----------------------------------------------------------------
 
     @Test
-    void dropCopy_rejectsOrderEntryMessages() {
+    @DisplayName("drop copy rejects order entry messages")
+    void dropCopyRejectsOrderEntryMessages() {
         ArtioFixTestClient dcClient = additionalArtioDropCopyClient("ARTIODCCLIENT1");
 
         String orderId = uniqueId();
@@ -161,7 +167,8 @@ class DropCopySystemTest extends TopologyASystemTest {
     // -----------------------------------------------------------------
 
     @Test
-    void dropCopy_reconnect_resendsRecentReports() throws Exception {
+    @DisplayName("drop copy reconnect resends recent reports")
+    void dropCopyReconnectResendsRecentReports() throws Exception {
         ArtioFixTestClient dcClient = additionalArtioDropCopyClient("ARTIODCCLIENT1");
         ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCLIENT2");
 

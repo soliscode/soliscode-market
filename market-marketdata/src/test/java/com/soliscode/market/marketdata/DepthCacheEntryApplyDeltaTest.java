@@ -2,6 +2,7 @@ package com.soliscode.market.marketdata;
 
 import java.util.EnumSet;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -57,7 +58,8 @@ class DepthCacheEntryApplyDeltaTest {
     }
 
     @Test
-    void should_insertBid_atBestPosition_when_addedFirst() {
+    @DisplayName("should insert bid at best position when added first")
+    void shouldInsertBidAtBestPositionWhenAddedFirst() {
         DepthCacheEntry e = entry(5);
         e.applyDelta(delta(1L, add(0, 100_0000L, 50)));
         assertThat(e.bidCount()).isEqualTo(1);
@@ -67,7 +69,8 @@ class DepthCacheEntryApplyDeltaTest {
     }
 
     @Test
-    void should_insertBid_inDescendingOrder() {
+    @DisplayName("should insert bid in descending order")
+    void shouldInsertBidInDescendingOrder() {
         DepthCacheEntry e = entry(5);
         e.applyDelta(delta(1L, add(0, 100_0000L, 10)));
         e.applyDelta(delta(2L, add(0, 101_0000L, 20))); // better than prior best
@@ -79,7 +82,8 @@ class DepthCacheEntryApplyDeltaTest {
     }
 
     @Test
-    void should_insertAsk_inAscendingOrder() {
+    @DisplayName("should insert ask in ascending order")
+    void shouldInsertAskInAscendingOrder() {
         DepthCacheEntry e = entry(5);
         e.applyDelta(delta(1L, add(1, 101_0000L, 10)));
         e.applyDelta(delta(2L, add(1, 100_0000L, 20))); // better than prior best
@@ -91,7 +95,8 @@ class DepthCacheEntryApplyDeltaTest {
     }
 
     @Test
-    void should_modifyQuantity_atMatchingPrice() {
+    @DisplayName("should modify quantity at matching price")
+    void shouldModifyQuantityAtMatchingPrice() {
         DepthCacheEntry e = entry(5);
         e.applyDelta(delta(1L, add(0, 100_0000L, 10)));
         e.applyDelta(delta(2L, modify(0, 100_0000L, 25)));
@@ -100,7 +105,8 @@ class DepthCacheEntryApplyDeltaTest {
     }
 
     @Test
-    void should_deleteLevel_andCompactArray() {
+    @DisplayName("should delete level and compact array")
+    void shouldDeleteLevelAndCompactArray() {
         DepthCacheEntry e = entry(5);
         e.applyDelta(delta(1L, add(0, 100_0000L, 10)));
         e.applyDelta(delta(2L, add(0,  99_0000L, 20)));
@@ -111,7 +117,8 @@ class DepthCacheEntryApplyDeltaTest {
     }
 
     @Test
-    void should_applyMultipleEntriesInOrder() {
+    @DisplayName("should apply multiple entries in order")
+    void shouldApplyMultipleEntriesInOrder() {
         DepthCacheEntry e = entry(5);
         e.applyDelta(delta(1L,
                 add(0, 100_0000L, 10),
@@ -124,7 +131,8 @@ class DepthCacheEntryApplyDeltaTest {
     }
 
     @Test
-    void should_truncateAddBeyondDepth() {
+    @DisplayName("should truncate add beyond depth")
+    void shouldTruncateAddBeyondDepth() {
         DepthCacheEntry e = entry(2);
         e.applyDelta(delta(1L, add(0, 100_0000L, 10)));
         e.applyDelta(delta(2L, add(0,  99_0000L, 20)));
@@ -136,7 +144,8 @@ class DepthCacheEntryApplyDeltaTest {
     }
 
     @Test
-    void should_displaceWorstLevel_when_newAddIsBetter() {
+    @DisplayName("should displace worst level when new add is better")
+    void shouldDisplaceWorstLevelWhenNewAddIsBetter() {
         DepthCacheEntry e = entry(2);
         e.applyDelta(delta(1L, add(0, 100_0000L, 10)));
         e.applyDelta(delta(2L, add(0,  99_0000L, 20)));
@@ -148,7 +157,8 @@ class DepthCacheEntryApplyDeltaTest {
     }
 
     @Test
-    void should_preserveOrderCounts_when_orderCountEnabled() {
+    @DisplayName("should preserve order counts when order count enabled")
+    void shouldPreserveOrderCountsWhenOrderCountEnabled() {
         DepthCacheEntry e = entryWithOrderCounts(5);
         e.applyDelta(delta(1L, addWithCount(0, 100_0000L, 10, 3)));
         assertThat(e.bidOrderCount(0)).isEqualTo(3);
@@ -157,7 +167,8 @@ class DepthCacheEntryApplyDeltaTest {
     }
 
     @Test
-    void should_advanceLastSequenceNumber_onEachApply() {
+    @DisplayName("should advance last sequence number on each apply")
+    void shouldAdvanceLastSequenceNumberOnEachApply() {
         DepthCacheEntry e = entry(5);
         e.applyDelta(delta(10L, add(0, 100_0000L, 10)));
         assertThat(e.lastSequenceNumber()).isEqualTo(10L);
@@ -166,7 +177,8 @@ class DepthCacheEntryApplyDeltaTest {
     }
 
     @Test
-    void should_silentlyIgnore_modifyAtUnknownPrice() {
+    @DisplayName("should silently ignore modify at unknown price")
+    void shouldSilentlyIgnoreModifyAtUnknownPrice() {
         DepthCacheEntry e = entry(5);
         e.applyDelta(delta(1L, add(0, 100_0000L, 10)));
         // Price not in book — modify is a no-op rather than an error.
@@ -176,7 +188,8 @@ class DepthCacheEntryApplyDeltaTest {
     }
 
     @Test
-    void should_modifyQuantity_onAskSide() {
+    @DisplayName("should modify quantity on ask side")
+    void shouldModifyQuantityOnAskSide() {
         DepthCacheEntry e = entry(5);
         e.applyDelta(delta(1L, add(1, 101_0000L, 10)));
         e.applyDelta(delta(2L, modify(1, 101_0000L, 35)));
@@ -185,7 +198,8 @@ class DepthCacheEntryApplyDeltaTest {
     }
 
     @Test
-    void should_deleteLevel_onAskSide() {
+    @DisplayName("should delete level on ask side")
+    void shouldDeleteLevelOnAskSide() {
         DepthCacheEntry e = entry(5);
         e.applyDelta(delta(1L, add(1, 100_0000L, 10)));
         e.applyDelta(delta(2L, add(1, 101_0000L, 20)));
@@ -195,7 +209,8 @@ class DepthCacheEntryApplyDeltaTest {
     }
 
     @Test
-    void should_clear_resetsOrderCounts_whenEnabled() {
+    @DisplayName("should clear resets order counts when enabled")
+    void shouldClearResetsOrderCountsWhenEnabled() {
         DepthCacheEntry e = entryWithOrderCounts(5);
         e.applyDelta(delta(1L, addWithCount(0, 100_0000L, 10, 3)));
         assertThat(e.bidOrderCount(0)).isEqualTo(3);
@@ -205,7 +220,8 @@ class DepthCacheEntryApplyDeltaTest {
     }
 
     @Test
-    void should_deleteLevel_andCompactOrderCounts_whenOrderCountEnabled() {
+    @DisplayName("should delete level and compact order counts when order count enabled")
+    void shouldDeleteLevelAndCompactOrderCountsWhenOrderCountEnabled() {
         DepthCacheEntry e = entryWithOrderCounts(5);
         e.applyDelta(delta(1L, addWithCount(0, 101_0000L, 20, 2)));
         e.applyDelta(delta(2L, addWithCount(0, 100_0000L, 10, 1)));

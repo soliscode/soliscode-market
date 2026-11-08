@@ -5,6 +5,7 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -17,7 +18,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 class GtdExpiryTimeTest {
 
     @Test
-    void anExpireDate_expiresAtTheEndOfThatDay_inTheVenuesZone() {
+    @DisplayName("an expire date expires at the end of that day in the venues zone")
+    void anExpireDateExpiresAtTheEndOfThatDayInTheVenuesZone() {
         assertThat(at("20260105", "", ZoneOffset.UTC)).isEqualTo(Instant.parse("2026-01-06T00:00:00Z"));
         // Midnight ending 5 January in New York is 05:00 UTC on the 6th.
         assertThat(at("20260105", "", ZoneId.of("America/New_York")))
@@ -25,7 +27,8 @@ class GtdExpiryTimeTest {
     }
 
     @Test
-    void anExpireTime_expiresAtThatUtcInstant_andWinsOverTheDate() {
+    @DisplayName("an expire time expires at that utc instant and wins over the date")
+    void anExpireTimeExpiresAtThatUtcInstantAndWinsOverTheDate() {
         assertThat(at("", "20260105-15:30:00", ZoneOffset.UTC)).isEqualTo(Instant.parse("2026-01-05T15:30:00Z"));
         assertThat(at("20260109", "20260105-15:30:00.250", ZoneId.of("America/New_York")))
                 .isEqualTo(Instant.parse("2026-01-05T15:30:00.250Z"));
@@ -35,7 +38,8 @@ class GtdExpiryTimeTest {
     /// day's session (a Treasury's ends at 17:30 New York); a date that is not a trading day, and
     /// an ExpireTime, are as before.
     @Test
-    void anExpireDate_expiresAtItsTradingDaysSessionEnd_whenTheTradingDatesAreKnown() {
+    @DisplayName("an expire date expires at its trading days session end when the trading dates are known")
+    void anExpireDateExpiresAtItsTradingDaysSessionEndWhenTheTradingDatesAreKnown() {
         ZoneId ny = ZoneId.of("America/New_York");
         TradingDates dates = new TradingDates() {
             @Override
@@ -58,7 +62,8 @@ class GtdExpiryTimeTest {
     }
 
     @Test
-    void neitherField_orAnUnreadableOne_isInvalid() {
+    @DisplayName("neither field or an unreadable one is invalid")
+    void neitherFieldOrAnUnreadableOneIsInvalid() {
         for (String[] bad : new String[][] {{"", ""}, {"2026010", ""}, {"20261305", ""}, {"2026O105", ""},
                 {"", "20260105 15:30:00"}, {"", "20260105-25:30:00"}, {"", "20260105-15:30"},
                 {"", "20260105-15:30:00.1"}}) {

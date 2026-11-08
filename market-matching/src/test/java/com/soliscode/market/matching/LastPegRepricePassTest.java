@@ -6,6 +6,7 @@ import java.util.function.Consumer;
 
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -117,7 +118,8 @@ class LastPegRepricePassTest {
     /// is no last-trade reference yet, then prices at the trade price
     /// once a fill prints.
     @Test
-    void lastPeg_dormantsBeforeFirstTrade_thenPricesAtLastTrade() {
+    @DisplayName("last peg dormants before first trade then prices at last trade")
+    void lastPegDormantsBeforeFirstTradeThenPricesAtLastTrade() {
         // Submit LAST-peg buy first, before any trade has occurred.
         // Reference unavailable → goes dormant (ACCEPT_AND_HOLD).
         processor.processCommand(nextSeqNo++, pegBuy(1L, PegType.LAST_PEG, 50L, 0, 5L));
@@ -140,7 +142,8 @@ class LastPegRepricePassTest {
 
     /// AC-LAST-02 — Positive peg offset adds ticks to the last-trade price.
     @Test
-    void lastPeg_positiveOffset_addsTicks() {
+    @DisplayName("last peg positive offset adds ticks")
+    void lastPegPositiveOffsetAddsTicks() {
         processor.processCommand(nextSeqNo++, pegBuy(1L, PegType.LAST_PEG, 50L, +3, 5L));
 
         // Trigger a trade at 100.
@@ -155,7 +158,8 @@ class LastPegRepricePassTest {
     /// AC-LAST-03 — A subsequent trade at a new price reprices the
     /// resting LAST-peg.
     @Test
-    void lastPeg_repricesOnSubsequentTrade() {
+    @DisplayName("last peg reprices on subsequent trade")
+    void lastPegRepricesOnSubsequentTrade() {
         processor.processCommand(nextSeqNo++, pegBuy(1L, PegType.LAST_PEG, 50L, 0, 5L));
 
         // First trade at 100.
@@ -174,7 +178,8 @@ class LastPegRepricePassTest {
     /// AC-LAST-04 — Cancel of a LAST-peg removes it from both the peg
     /// index and the book/dormant list.
     @Test
-    void lastPeg_cancel_removesFromBookAndIndex() {
+    @DisplayName("last peg cancel removes from book and index")
+    void lastPegCancelRemovesFromBookAndIndex() {
         // Establish a last-trade reference first.
         processor.processCommand(nextSeqNo++, limitSell(10L, 100L, 5L));
         processor.processCommand(nextSeqNo++, limitBuy(11L, 100L, 5L));

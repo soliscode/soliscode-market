@@ -3,6 +3,7 @@ package com.soliscode.market.app.config;
 import java.util.ArrayList;
 import java.util.List;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.api.BookChanged;
@@ -22,7 +23,8 @@ class ClusterMarketDataTest {
     private final List<byte[]> written = new ArrayList<>();
 
     @Test
-    void aBook_isEncodedForTheMarketDataProcesses_andItsBufferGoesBack() {
+    @DisplayName("a book is encoded for the market data processes and its buffer goes back")
+    void aBookIsEncodedForTheMarketDataProcessesAndItsBufferGoesBack() {
         BookChangedBufferPool pool = new BookChangedBufferPool(1, 10);
         ClusterMarketData md = new ClusterMarketData(pool, null, 10, 0);
         md.output((buffer, offset, length) -> {
@@ -65,7 +67,8 @@ class ClusterMarketDataTest {
     }
 
     @Test
-    void beforeItsServiceStarts_theEventsAreDropped() {
+    @DisplayName("before its service starts the events are dropped")
+    void beforeItsServiceStartsTheEventsAreDropped() {
         BookChangedBufferPool pool = new BookChangedBufferPool(1, 10);
         ClusterMarketData md = new ClusterMarketData(pool, null, 10, 0);
         BookChangedBuffer book = pool.claim();
@@ -75,7 +78,8 @@ class ClusterMarketDataTest {
     }
 
     @Test
-    void aBookDeeperThanARecordHolds_isRefusedAtStart() {
+    @DisplayName("a book deeper than a record holds is refused at start")
+    void aBookDeeperThanARecordHoldsIsRefusedAtStart() {
         assertThatThrownBy(() -> new ClusterMarketData(new BookChangedBufferPool(1, 40), null, 40, 0))
                 .isInstanceOf(IllegalStateException.class).hasMessageContaining("book-changed-max-depth 40");
     }

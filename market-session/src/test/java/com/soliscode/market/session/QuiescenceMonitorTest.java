@@ -3,6 +3,7 @@ package com.soliscode.market.session;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -12,7 +13,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 class QuiescenceMonitorTest {
 
     @Test
-    void isQuiescent_returnsFalse_initially() {
+    @DisplayName("is quiescent returns false initially")
+    void isQuiescentReturnsFalseInitially() {
         QuiescenceMonitor monitor = new QuiescenceMonitor(
                 60, 0, QuiescenceMonitor.TimeoutAction.ALERT,
                 () -> 0L, () -> 0L, () -> {});
@@ -20,7 +22,8 @@ class QuiescenceMonitorTest {
     }
 
     @Test
-    void recordCommandSubmitted_doesNotThrow() {
+    @DisplayName("record command submitted does not throw")
+    void recordCommandSubmittedDoesNotThrow() {
         QuiescenceMonitor monitor = new QuiescenceMonitor(
                 60, 0, QuiescenceMonitor.TimeoutAction.ALERT,
                 () -> 0L, () -> 0L, () -> {});
@@ -30,7 +33,8 @@ class QuiescenceMonitorTest {
     }
 
     @Test
-    void stop_causesRunToTerminate() throws InterruptedException {
+    @DisplayName("stop causes run to terminate")
+    void stopCausesRunToTerminate() throws InterruptedException {
         QuiescenceMonitor monitor = new QuiescenceMonitor(
                 60, 0, QuiescenceMonitor.TimeoutAction.ALERT,
                 () -> 1L, () -> 1L, () -> {}); // never quiescent
@@ -46,7 +50,8 @@ class QuiescenceMonitorTest {
     }
 
     @Test
-    void run_achievesQuiescence_whenAllConditionsMet() throws InterruptedException {
+    @DisplayName("run achieves quiescence when all conditions met")
+    void runAchievesQuiescenceWhenAllConditionsMet() throws InterruptedException {
         CountDownLatch latch = new CountDownLatch(1);
         QuiescenceMonitor monitor = new QuiescenceMonitor(
                 0, 0, QuiescenceMonitor.TimeoutAction.ALERT,
@@ -66,7 +71,8 @@ class QuiescenceMonitorTest {
     }
 
     @Test
-    void run_forcesCallback_whenMaxWaitExceededInForceMode() throws InterruptedException {
+    @DisplayName("run forces callback when max wait exceeded in force mode")
+    void runForcesCallbackWhenMaxWaitExceededInForceMode() throws InterruptedException {
         CountDownLatch latch = new CountDownLatch(1);
         // Never quiescent (active RFQ count always 1); FORCE fires after 1 second
         QuiescenceMonitor monitor = new QuiescenceMonitor(
@@ -85,7 +91,8 @@ class QuiescenceMonitorTest {
     }
 
     @Test
-    void run_continuesAfterMaxWait_inAlertMode() throws InterruptedException {
+    @DisplayName("run continues after max wait in alert mode")
+    void runContinuesAfterMaxWaitInAlertMode() throws InterruptedException {
         CountDownLatch latch = new CountDownLatch(1);
         // ALERT mode: timeout logs a warning but continues; quiescence still fires
         QuiescenceMonitor monitor = new QuiescenceMonitor(

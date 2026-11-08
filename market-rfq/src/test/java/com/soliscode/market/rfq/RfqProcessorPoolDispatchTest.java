@@ -5,6 +5,7 @@ import java.util.Map;
 import java.util.Set;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -110,7 +111,8 @@ class RfqProcessorPoolDispatchTest {
     }
 
     @Test
-    void should_consumeOneSlotPerOpenRfq_andReleaseOnTerminal() {
+    @DisplayName("should consume one slot per open rfq and release on terminal")
+    void shouldConsumeOneSlotPerOpenRfqAndReleaseOnTerminal() {
         engine.onCommand(TestRfqCommand.quoteRequest(
                 1L, REQUESTER_SESSION, INSTRUMENT, /* BUY */ 0, 100L));
         assertThat(pool.available()).isEqualTo(POOL_SIZE - 1);
@@ -123,7 +125,8 @@ class RfqProcessorPoolDispatchTest {
     }
 
     @Test
-    void should_handOutDistinctProcessors_whenMultipleRfqsAreInFlight() {
+    @DisplayName("should hand out distinct processors when multiple rfqs are in flight")
+    void shouldHandOutDistinctProcessorsWhenMultipleRfqsAreInFlight() {
         // Cast through field reflection isn't needed — the recording pool wraps
         // the engine's view of the pool. Engine is constructed with the recording
         // pool; the assertion is performed by RecordingPool.claim().
@@ -144,7 +147,8 @@ class RfqProcessorPoolDispatchTest {
     }
 
     @Test
-    void should_releaseProcessor_onCancel() {
+    @DisplayName("should release processor on cancel")
+    void shouldReleaseProcessorOnCancel() {
         engine.onCommand(TestRfqCommand.quoteRequest(
                 1L, REQUESTER_SESSION, INSTRUMENT, 0, 100L));
         // T-0301: the requester ends its RFQ by passing (a QuoteCancel is the dealer's).
@@ -153,7 +157,8 @@ class RfqProcessorPoolDispatchTest {
     }
 
     @Test
-    void should_rejectFurtherRequests_whenPoolFullySaturatedAndNoneTerminal() {
+    @DisplayName("should reject further requests when pool fully saturated and none terminal")
+    void shouldRejectFurtherRequestsWhenPoolFullySaturatedAndNoneTerminal() {
         for (long rfqId = 1; rfqId <= POOL_SIZE; rfqId++) {
             engine.onCommand(TestRfqCommand.quoteRequest(
                     rfqId, REQUESTER_SESSION, INSTRUMENT, 0, 100L));

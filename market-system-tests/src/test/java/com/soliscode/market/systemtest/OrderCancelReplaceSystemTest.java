@@ -5,6 +5,7 @@ import java.time.Duration;
 import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.test.TopologyASystemTest;
@@ -245,7 +246,8 @@ class OrderCancelReplaceSystemTest extends TopologyASystemTest {
     /// fully fills against ARTIOCLIENT2's resting sell, and the replacement
     /// order completes.
     @Test
-    void cancelReplacePriceUp_crossesBookAndFills() {
+    @DisplayName("cancel replace price up crosses book and fills")
+    void cancelReplacePriceUpCrossesBookAndFills() {
         ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCLIENT2");
 
         String sellId = UUID.randomUUID().toString().substring(0, 8);
@@ -299,7 +301,8 @@ class OrderCancelReplaceSystemTest extends TopologyASystemTest {
     /// ST-204: Cancel/replace that flips the side is rejected at the session
     /// layer (FIXTranslator). Side is immutable on cancel/replace.
     @Test
-    void cancelReplaceSideChange_rejected() {
+    @DisplayName("cancel replace side change rejected")
+    void cancelReplaceSideChangeRejected() {
         String origId = UUID.randomUUID().toString().substring(0, 8);
         String replaceId = UUID.randomUUID().toString().substring(0, 8);
 

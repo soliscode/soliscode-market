@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -38,7 +39,8 @@ class RateLimitConfigReloaderTest {
     }
 
     @Test
-    void update_sessionCapacity_reflectsInHolder_andBumpsGeneration() {
+    @DisplayName("update session capacity reflects in holder and bumps generation")
+    void updateSessionCapacityReflectsInHolderAndBumpsGeneration() {
         var svc = new InMemorySystemConfigService();
         var keys = keys();
         var settings = settings();
@@ -52,7 +54,8 @@ class RateLimitConfigReloaderTest {
     }
 
     @Test
-    void update_thenReset_restoresBootedDefault() {
+    @DisplayName("update then reset restores booted default")
+    void updateThenResetRestoresBootedDefault() {
         var svc = new InMemorySystemConfigService();
         var keys = keys();
         var settings = settings();
@@ -68,7 +71,8 @@ class RateLimitConfigReloaderTest {
     }
 
     @Test
-    void update_otrAndWarning_propagateToHolder() {
+    @DisplayName("update otr and warning propagate to holder")
+    void updateOtrAndWarningPropagateToHolder() {
         var svc = new InMemorySystemConfigService();
         var keys = keys();
         var settings = settings();
@@ -84,7 +88,8 @@ class RateLimitConfigReloaderTest {
     }
 
     @Test
-    void watchInt_nullNewValue_fallsBackToKeyDefault() {
+    @DisplayName("watch int null new value falls back to key default")
+    void watchIntNullNewValueFallsBackToKeyDefault() {
         var keys = keys();
         var settings = settings();
         var capturing = new CapturingConfigService();

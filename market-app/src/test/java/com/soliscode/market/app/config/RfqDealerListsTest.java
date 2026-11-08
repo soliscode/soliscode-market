@@ -7,6 +7,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -66,14 +67,16 @@ class RfqDealerListsTest {
     }
 
     @Test
-    void anInstrumentNamingNoList_isQuotedByEveryDealer() {
+    @DisplayName("an instrument naming no list is quoted by every dealer")
+    void anInstrumentNamingNoListIsQuotedByEveryDealer() {
         groups.createGroup(new NewGroupRequest("G1", "G1", null, null, null, null, null, null), OPERATOR, "c");
 
         assertThat(lists(Map.of()).dealersFor(INSTRUMENT)).isSameAs(DealerRouter.EVERY_DEALER);
     }
 
     @Test
-    void anInstrumentNamingNoList_isRefused_whenTheVenueIsSetToReject() {
+    @DisplayName("an instrument naming no list is refused when the venue is set to reject")
+    void anInstrumentNamingNoListIsRefusedWhenTheVenueIsSetToReject() {
         groups.createGroup(new NewGroupRequest("G1", "G1", null, null, null, null, null, null), OPERATOR, "c");
         RfqDealerLists lists =
                 new RfqDealerLists(resolver, Map.of(), dealerIds, RfqProperties.NoDealerList.REJECT);
@@ -86,7 +89,8 @@ class RfqDealerListsTest {
     }
 
     @Test
-    void theGroupsList_isUsed_andAChangeTakesEffectForTheNextRfq() {
+    @DisplayName("the groups list is used and a change takes effect for the next rfq")
+    void theGroupsListIsUsedAndAChangeTakesEffectForTheNextRfq() {
         groups.createGroup(new NewGroupRequest("G1", "G1", null, null, Set.of("D1", "D2"), null, null, null),
                 OPERATOR, "c");
         RfqDealerLists lists = lists(Map.of());
@@ -97,7 +101,8 @@ class RfqDealerListsTest {
     }
 
     @Test
-    void theInstrumentsList_winsOverTheGroups_andAChangeTakesEffectForTheNextRfq() {
+    @DisplayName("the instruments list wins over the groups and a change takes effect for the next rfq")
+    void theInstrumentsListWinsOverTheGroupsAndAChangeTakesEffectForTheNextRfq() {
         groups.createGroup(new NewGroupRequest("G1", "G1", null, null, Set.of("D1"), null, null, null),
                 OPERATOR, "c");
         overrides.set(overrides(Set.of("D2")));
@@ -110,7 +115,8 @@ class RfqDealerListsTest {
     }
 
     @Test
-    void theDatabasesList_winsOverTheGroups_butNotOverTheInstrumentsOwn() {
+    @DisplayName("the databases list wins over the groups but not over the instruments own")
+    void theDatabasesListWinsOverTheGroupsButNotOverTheInstrumentsOwn() {
         groups.createGroup(new NewGroupRequest("G1", "G1", null, null, Set.of("D1"), null, null, null),
                 OPERATOR, "c");
         int[] database = {id("DB1")};
@@ -122,7 +128,8 @@ class RfqDealerListsTest {
     }
 
     @Test
-    void anUnchangedConfiguration_returnsTheSameList() {
+    @DisplayName("an unchanged configuration returns the same list")
+    void anUnchangedConfigurationReturnsTheSameList() {
         groups.createGroup(new NewGroupRequest("G1", "G1", null, null, Set.of("D1"), null, null, null),
                 OPERATOR, "c");
         RfqDealerLists lists = lists(Map.of());

@@ -3,6 +3,7 @@ package com.soliscode.market.matching;
 import java.util.List;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -69,7 +70,8 @@ class OrderManagerCancelReplacePriceCrossTest {
     }
 
     @Test
-    void priceUp_replacementCrossesBook_andFills() {
+    @DisplayName("price up replacement crosses book and fills")
+    void priceUpReplacementCrossesBookAndFills() {
         // CLIENT2-style sell rests at 10100 quantity 100 (different account)
         var sell = MatchingCommandFixtures.limitSell(10L, 10100L, 100L);
         orderManager.process(sell, engine);
@@ -100,7 +102,8 @@ class OrderManagerCancelReplacePriceCrossTest {
     }
 
     @Test
-    void priceUp_replacementCrossesBook_partialFillResidualRests() {
+    @DisplayName("price up replacement crosses book partial fill residual rests")
+    void priceUpReplacementCrossesBookPartialFillResidualRests() {
         // Resting sell qty=40 @10100
         orderManager.process(MatchingCommandFixtures.limitSell(10L, 10100L, 40L), engine);
 

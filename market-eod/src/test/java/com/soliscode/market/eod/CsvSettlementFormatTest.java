@@ -5,6 +5,7 @@ import java.io.IOException;
 import java.time.LocalDate;
 import java.util.List;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -19,12 +20,14 @@ class CsvSettlementFormatTest {
     private final CsvSettlementFormat format = new CsvSettlementFormat();
 
     @Test
-    void should_returnCsvFileExtension() {
+    @DisplayName("should return csv file extension")
+    void shouldReturnCsvFileExtension() {
         assertThat(format.fileExtension()).isEqualTo("csv");
     }
 
     @Test
-    void should_writeHeaderLine() throws IOException {
+    @DisplayName("should write header line")
+    void shouldWriteHeaderLine() throws IOException {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         format.write(List.of(), out);
         String output = out.toString();
@@ -33,7 +36,8 @@ class CsvSettlementFormatTest {
     }
 
     @Test
-    void should_writeOneRecord() throws IOException {
+    @DisplayName("should write one record")
+    void shouldWriteOneRecord() throws IOException {
         SettlementRecord record = new SettlementRecord(
             BDATE, 1, 2, "AAPL", 100L, 40L, 60L, 140L, 3, SDATE);
         ByteArrayOutputStream out = new ByteArrayOutputStream();
@@ -48,7 +52,8 @@ class CsvSettlementFormatTest {
     }
 
     @Test
-    void should_writeMultipleRecords() throws IOException {
+    @DisplayName("should write multiple records")
+    void shouldWriteMultipleRecords() throws IOException {
         SettlementRecord r1 = new SettlementRecord(BDATE, 1, 1, "AAPL", 100L, 0L, 100L, 100L, 1, SDATE);
         SettlementRecord r2 = new SettlementRecord(BDATE, 2, 2, "MSFT", 50L, 20L, 30L, 70L, 2, SDATE);
         ByteArrayOutputStream out = new ByteArrayOutputStream();
@@ -58,7 +63,8 @@ class CsvSettlementFormatTest {
     }
 
     @Test
-    void should_includeBusinessDateAndSettlementDate() throws IOException {
+    @DisplayName("should include business date and settlement date")
+    void shouldIncludeBusinessDateAndSettlementDate() throws IOException {
         SettlementRecord record = new SettlementRecord(BDATE, 1, 1, "AAPL", 100L, 0L, 100L, 100L, 1, SDATE);
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         format.write(List.of(record), out);
@@ -69,7 +75,8 @@ class CsvSettlementFormatTest {
 
     /// T-0252 (Rule EOD-6): a file with no data rows still ends with its trailer, both counts 0.
     @Test
-    void should_writeHeaderAndAZeroTrailer_whenNoRecords() throws IOException {
+    @DisplayName("should write header and a zero trailer when no records")
+    void shouldWriteHeaderAndAZeroTrailerWhenNoRecords() throws IOException {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         format.write(List.of(), out);
         String[] lines = out.toString().split("\n");
@@ -80,7 +87,8 @@ class CsvSettlementFormatTest {
     /// T-0252 (Rule EOD-6): the trailer follows the data rows; `ControlSum` is the sum of the
     /// absolute net quantities, so a short position adds to it.
     @Test
-    void should_endWithATrailer_countingTheRowsAndSummingAbsoluteNetQuantities() throws IOException {
+    @DisplayName("should end with a trailer counting the rows and summing absolute net quantities")
+    void shouldEndWithATrailerCountingTheRowsAndSummingAbsoluteNetQuantities() throws IOException {
         SettlementRecord flat = new SettlementRecord(BDATE, 1, 1, "AAPL", 50L, 50L, 0L, 100L, 2, SDATE);
         SettlementRecord isLong = new SettlementRecord(BDATE, 1, 2, "MSFT", 100L, 40L, 60L, 140L, 3, SDATE);
         SettlementRecord isShort = new SettlementRecord(BDATE, 2, 2, "MSFT", 40L, 100L, -60L, 140L, 3, SDATE);

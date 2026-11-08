@@ -1,5 +1,6 @@
 package com.soliscode.market.app.config;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import uk.co.real_logic.artio.engine.EngineConfiguration;
@@ -13,7 +14,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 class SessionEngineBindingTest {
 
     @Test
-    void theAcceptorIsKnown_butNotBoundAtLaunch() {
+    @DisplayName("the acceptor is known but not bound at launch")
+    void theAcceptorIsKnownButNotBoundAtLaunch() {
         EngineConfiguration cfg = new EngineConfiguration();
 
         SessionArtioLibraryConfiguration.bindLater(cfg, "127.0.0.1", 50_000);

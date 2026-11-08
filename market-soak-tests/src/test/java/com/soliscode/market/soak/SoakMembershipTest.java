@@ -7,6 +7,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Stream;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -24,7 +25,8 @@ class SoakMembershipTest {
     private static final Path ROOT = MODULE.getParent();
 
     @Test
-    void soakTests_liveOnlyInThisModule() throws IOException {
+    @DisplayName("soak tests live only in this module")
+    void soakTestsLiveOnlyInThisModule() throws IOException {
         List<String> outside = new ArrayList<>();
         try (Stream<Path> modules = Files.list(ROOT)) {
             for (Path module : modules.filter(Files::isDirectory).toList()) {
@@ -44,7 +46,8 @@ class SoakMembershipTest {
     }
 
     @Test
-    void everyIntegrationTestHere_isASoakTest() throws IOException {
+    @DisplayName("every integration test here is a soak test")
+    void everyIntegrationTestHereIsASoakTest() throws IOException {
         List<String> unselected = new ArrayList<>();
         try (Stream<Path> files = Files.walk(MODULE.resolve(Path.of("src", "test", "java")))) {
             files.map(p -> p.getFileName().toString())

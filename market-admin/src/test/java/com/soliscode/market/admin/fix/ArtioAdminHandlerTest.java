@@ -5,6 +5,7 @@ import java.util.EnumSet;
 
 import org.agrona.concurrent.UnsafeBuffer;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -96,20 +97,23 @@ class ArtioAdminHandlerTest {
     // ------------------------------------------------------------------
 
     @Test
-    void constructor_fourArg_defaultsFeatureCatalogAndConfigService() {
+    @DisplayName("constructor four arg defaults feature catalog and config service")
+    void constructorFourArgDefaultsFeatureCatalogAndConfigService() {
         ArtioAdminHandler h = new ArtioAdminHandler(router, instrumentResolver, translator, correlationIdGenerator);
         assertThat(h).isNotNull();
     }
 
     @Test
-    void constructor_fiveArg_acceptsConfigService() {
+    @DisplayName("constructor five arg accepts config service")
+    void constructorFiveArgAcceptsConfigService() {
         ArtioAdminHandler h = new ArtioAdminHandler(router, instrumentResolver, translator,
                 correlationIdGenerator, /* systemConfigService */ null);
         assertThat(h).isNotNull();
     }
 
     @Test
-    void constructor_sixArg_acceptsFeatureCatalog() {
+    @DisplayName("constructor six arg accepts feature catalog")
+    void constructorSixArgAcceptsFeatureCatalog() {
         ArtioAdminHandler h = new ArtioAdminHandler(router, instrumentResolver, translator,
                 correlationIdGenerator, null, MarketFeatureSet.empty());
         assertThat(h).isNotNull();
@@ -120,30 +124,35 @@ class ArtioAdminHandlerTest {
     // ------------------------------------------------------------------
 
     @Test
-    void onSessionAcquired_returnsThisAsSessionHandler() {
+    @DisplayName("on session acquired returns this as session handler")
+    void onSessionAcquiredReturnsThisAsSessionHandler() {
         SessionHandler acquired = handler.onSessionAcquired(session, mock(SessionAcquiredInfo.class));
         assertThat(acquired).isSameAs(handler);
     }
 
     @Test
-    void onSessionStart_logsOperator_doesNotThrow() {
+    @DisplayName("on session start logs operator does not throw")
+    void onSessionStartLogsOperatorDoesNotThrow() {
         handler.onSessionStart(session);
         // Pure log path — nothing to assert beyond no exception.
     }
 
     @Test
-    void onDisconnect_returnsContinue() {
+    @DisplayName("on disconnect returns continue")
+    void onDisconnectReturnsContinue() {
         Action result = handler.onDisconnect(/* libraryId */ 0, session, DisconnectReason.LOGOUT);
         assertThat(result).isEqualTo(Action.CONTINUE);
     }
 
     @Test
-    void onTimeout_noOp() {
+    @DisplayName("on timeout no op")
+    void onTimeoutNoOp() {
         handler.onTimeout(0, session);
     }
 
     @Test
-    void onSlowStatus_slowLogsWarn_doesNotThrow() {
+    @DisplayName("on slow status slow logs warn does not throw")
+    void onSlowStatusSlowLogsWarnDoesNotThrow() {
         handler.onSlowStatus(0, session, /* slow */ true);
         handler.onSlowStatus(0, session, /* slow */ false);
     }
@@ -153,7 +162,8 @@ class ArtioAdminHandlerTest {
     // ------------------------------------------------------------------
 
     @Test
-    void onMessage_tradingSessionStatusRequest_routesQuerySystemHealth() {
+    @DisplayName("on message trading session status request routes query system health")
+    void onMessageTradingSessionStatusRequestRoutesQuerySystemHealth() {
         UnsafeBuffer buf = fixBytes("8=FIX.4.4|9=12|35=g|10=000|");
         Action a = handler.onMessage(buf, 0, buf.capacity(), 0, session, 0,
                 MSG_TYPE_TRADING_SESSION_STATUS_REQ, 0L, 0L, mock(OnMessageInfo.class));
@@ -168,7 +178,8 @@ class ArtioAdminHandlerTest {
     // ------------------------------------------------------------------
 
     @Test
-    void onMessage_securityStatusRequest_knownSymbol_routesHaltInstrument() {
+    @DisplayName("on message security status request known symbol routes halt instrument")
+    void onMessageSecurityStatusRequestKnownSymbolRoutesHaltInstrument() {
         when(translator.fromSecurityTradingStatus(anyInt(), anyInt()))
                 .thenReturn(AdminCommandType.HALT_INSTRUMENT.wireValue());
         when(instrumentResolver.isKnownSymbol("AAPL")).thenReturn(true);
@@ -185,7 +196,8 @@ class ArtioAdminHandlerTest {
     }
 
     @Test
-    void onMessage_securityStatusRequest_unknownSymbol_instrumentIdMinusOne() {
+    @DisplayName("on message security status request unknown symbol instrument id minus one")
+    void onMessageSecurityStatusRequestUnknownSymbolInstrumentIdMinusOne() {
         when(translator.fromSecurityTradingStatus(anyInt(), anyInt()))
                 .thenReturn(AdminCommandType.HALT_INSTRUMENT.wireValue());
         when(instrumentResolver.isKnownSymbol(anyString())).thenReturn(false);
@@ -203,7 +215,8 @@ class ArtioAdminHandlerTest {
     // ------------------------------------------------------------------
 
     @Test
-    void onMessage_userRequest_killSwitch_routesCommand() {
+    @DisplayName("on message user request kill switch routes command")
+    void onMessageUserRequestKillSwitchRoutesCommand() {
         when(translator.fromUserRequestType(4))
                 .thenReturn(AdminCommandType.KILL_SWITCH_SESSION.wireValue());
 
@@ -216,7 +229,8 @@ class ArtioAdminHandlerTest {
     }
 
     @Test
-    void onMessage_userRequest_configCommand_withoutSystemConfigService_fallsThroughToRouter() {
+    @DisplayName("on message user request config command without system config service falls through to router")
+    void onMessageUserRequestConfigCommandWithoutSystemConfigServiceFallsThroughToRouter() {
         // When no SystemConfigService is wired, the handler falls through
         // to AdminCommandRouter (matches the QFJ AdminFIXHandler semantics).
         when(translator.fromUserRequestType(12))
@@ -237,7 +251,8 @@ class ArtioAdminHandlerTest {
     // ------------------------------------------------------------------
 
     @Test
-    void onMessage_massAction_routesCommand() {
+    @DisplayName("on message mass action routes command")
+    void onMessageMassActionRoutesCommand() {
         when(translator.fromMassActionType(3))
                 .thenReturn(AdminCommandType.SUSPEND_PARTICIPANT.wireValue());
 
@@ -252,7 +267,8 @@ class ArtioAdminHandlerTest {
     }
 
     @Test
-    void onMessage_massAction_missingClOrdId_doesNotRoute() {
+    @DisplayName("on message mass action missing cl ord id does not route")
+    void onMessageMassActionMissingClOrdIdDoesNotRoute() {
         ArtioAdminHandler h = new ArtioAdminHandler(router, instrumentResolver, translator,
                 correlationIdGenerator, null, featureSetWithMassAction());
         UnsafeBuffer buf = fixBytes("8=FIX.4.4|9=20|35=CA|1373=3|1374=1|10=000|");
@@ -263,7 +279,8 @@ class ArtioAdminHandlerTest {
     }
 
     @Test
-    void onMessage_massAction_featureGateRejects_doesNotRoute() {
+    @DisplayName("on message mass action feature gate rejects does not route")
+    void onMessageMassActionFeatureGateRejectsDoesNotRoute() {
         // Default handler uses MarketFeatureSet.empty() — MASS_ACTION
         // not supported, so 35=CA is rejected before dispatch.
         UnsafeBuffer buf = fixBytes("8=FIX.4.4|9=30|35=CA|11=MA-001|1373=3|1374=1|10=000|");
@@ -278,7 +295,8 @@ class ArtioAdminHandlerTest {
     // ------------------------------------------------------------------
 
     @Test
-    void onMessage_unknownMsgType_doesNotRoute() {
+    @DisplayName("on message unknown msg type does not route")
+    void onMessageUnknownMsgTypeDoesNotRoute() {
         UnsafeBuffer buf = fixBytes("8=FIX.4.4|9=10|35=Z|10=000|");
         Action a = handler.onMessage(buf, 0, buf.capacity(), 0, session, 0,
                 'Z', 0L, 0L, mock(OnMessageInfo.class));
@@ -292,13 +310,15 @@ class ArtioAdminHandlerTest {
     // ------------------------------------------------------------------
 
     @Test
-    void msgTypeToString_singleCharMsgType() {
+    @DisplayName("msg type to string single char msg type")
+    void msgTypeToStringSingleCharMsgType() {
         assertThat(ArtioAdminHandler.msgTypeToString('e')).isEqualTo("e");
         assertThat(ArtioAdminHandler.msgTypeToString('g')).isEqualTo("g");
     }
 
     @Test
-    void msgTypeToString_twoCharMsgType() {
+    @DisplayName("msg type to string two char msg type")
+    void msgTypeToStringTwoCharMsgType() {
         long be = 'B' | ((long) 'E' << 8);
         long ca = 'C' | ((long) 'A' << 8);
         assertThat(ArtioAdminHandler.msgTypeToString(be)).isEqualTo("BE");
@@ -306,7 +326,8 @@ class ArtioAdminHandlerTest {
     }
 
     @Test
-    void operatorId_buildsFromCompositeKey() {
+    @DisplayName("operator id builds from composite key")
+    void operatorIdBuildsFromCompositeKey() {
         assertThat(ArtioAdminHandler.operatorId(session)).isEqualTo("MARKET/ADMIN1");
     }
 
@@ -315,7 +336,8 @@ class ArtioAdminHandlerTest {
     // ------------------------------------------------------------------
 
     @Test
-    void onMessage_securityStatusRequest_emitsSecurityStatusOutbound() {
+    @DisplayName("on message security status request emits security status outbound")
+    void onMessageSecurityStatusRequestEmitsSecurityStatusOutbound() {
         when(translator.fromSecurityTradingStatus(2, 1))
                 .thenReturn(AdminCommandType.HALT_INSTRUMENT.wireValue());
         when(instrumentResolver.isKnownSymbol("AAPL")).thenReturn(true);
@@ -329,7 +351,8 @@ class ArtioAdminHandlerTest {
     }
 
     @Test
-    void onMessage_userRequest_killSwitch_emitsUserResponseOutbound() {
+    @DisplayName("on message user request kill switch emits user response outbound")
+    void onMessageUserRequestKillSwitchEmitsUserResponseOutbound() {
         when(translator.fromUserRequestType(4))
                 .thenReturn(AdminCommandType.KILL_SWITCH_SESSION.wireValue());
 
@@ -341,7 +364,8 @@ class ArtioAdminHandlerTest {
     }
 
     @Test
-    void onMessage_tradingSessionStatus_emitsTradingSessionStatusOutbound() {
+    @DisplayName("on message trading session status emits trading session status outbound")
+    void onMessageTradingSessionStatusEmitsTradingSessionStatusOutbound() {
         UnsafeBuffer buf = fixBytes("8=FIX.4.4|9=20|35=g|10=000|");
         handler.onMessage(buf, 0, buf.capacity(), 0, session, 0,
                 MSG_TYPE_TRADING_SESSION_STATUS_REQ, 0L, 0L, mock(OnMessageInfo.class));
@@ -350,7 +374,8 @@ class ArtioAdminHandlerTest {
     }
 
     @Test
-    void onMessage_massAction_emitsMassActionReportOutbound() {
+    @DisplayName("on message mass action emits mass action report outbound")
+    void onMessageMassActionEmitsMassActionReportOutbound() {
         when(translator.fromMassActionType(3))
                 .thenReturn(AdminCommandType.KILL_SWITCH_SESSION.wireValue());
         when(translator.fromMassActionScope(7))
@@ -366,7 +391,8 @@ class ArtioAdminHandlerTest {
     }
 
     @Test
-    void onMessage_massAction_missingClOrdId_emitsRejectOutbound() {
+    @DisplayName("on message mass action missing cl ord id emits reject outbound")
+    void onMessageMassActionMissingClOrdIdEmitsRejectOutbound() {
         ArtioAdminHandler h = new ArtioAdminHandler(router, instrumentResolver, translator,
                 correlationIdGenerator, null, featureSetWithMassAction());
         UnsafeBuffer buf = fixBytes("8=FIX.4.4|9=20|35=CA|1373=3|1374=7|10=000|");
@@ -377,7 +403,8 @@ class ArtioAdminHandlerTest {
     }
 
     @Test
-    void onMessage_catalogGatedMsgType_emitsBusinessMessageRejectOutbound() {
+    @DisplayName("on message catalog gated msg type emits business message reject outbound")
+    void onMessageCatalogGatedMsgTypeEmitsBusinessMessageRejectOutbound() {
         ArtioAdminHandler h = new ArtioAdminHandler(router, instrumentResolver, translator,
                 correlationIdGenerator, null, MarketFeatureSet.empty());
         UnsafeBuffer buf = fixBytes("8=FIX.4.4|9=20|35=CA|11=X|1373=3|1374=7|10=000|");

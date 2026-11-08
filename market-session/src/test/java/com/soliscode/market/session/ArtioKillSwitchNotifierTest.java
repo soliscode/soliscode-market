@@ -3,6 +3,7 @@ package com.soliscode.market.session;
 import java.util.ArrayList;
 import java.util.List;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -26,7 +27,8 @@ class ArtioKillSwitchNotifierTest {
     private static final String SESSION_ID = "FIX.4.4:MARKET->CLIENT1";
 
     @Test
-    void notifyKillSwitchActivated_doesNotThrow_whenSessionAbsent() {
+    @DisplayName("notify kill switch activated does not throw when session absent")
+    void notifyKillSwitchActivatedDoesNotThrowWhenSessionAbsent() {
         ArtioKillSwitchNotifier notifier =
                 new ArtioKillSwitchNotifier(null, (enc, sid) -> false);
 
@@ -35,7 +37,8 @@ class ArtioKillSwitchNotifierTest {
     }
 
     @Test
-    void notifyKillSwitchReleased_doesNotThrow_whenSessionAbsent() {
+    @DisplayName("notify kill switch released does not throw when session absent")
+    void notifyKillSwitchReleasedDoesNotThrowWhenSessionAbsent() {
         ArtioKillSwitchNotifier notifier =
                 new ArtioKillSwitchNotifier(null, (enc, sid) -> false);
 
@@ -44,7 +47,8 @@ class ArtioKillSwitchNotifierTest {
     }
 
     @Test
-    void notifyKillSwitchActivated_withServerSession_dispatchesHaltedStatus() {
+    @DisplayName("notify kill switch activated with server session dispatches halted status")
+    void notifyKillSwitchActivatedWithServerSessionDispatchesHaltedStatus() {
         CapturingSender capture = new CapturingSender();
         ArtioKillSwitchNotifier notifier = new ArtioKillSwitchNotifier(SESSION_ID, capture);
 
@@ -61,7 +65,8 @@ class ArtioKillSwitchNotifierTest {
     }
 
     @Test
-    void notifyKillSwitchReleased_withServerSession_dispatchesResumedStatus() {
+    @DisplayName("notify kill switch released with server session dispatches resumed status")
+    void notifyKillSwitchReleasedWithServerSessionDispatchesResumedStatus() {
         CapturingSender capture = new CapturingSender();
         ArtioKillSwitchNotifier notifier = new ArtioKillSwitchNotifier(SESSION_ID, capture);
 

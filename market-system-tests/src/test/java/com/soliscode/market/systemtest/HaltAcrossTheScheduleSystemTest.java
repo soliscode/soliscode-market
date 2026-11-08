@@ -7,6 +7,7 @@ import java.util.UUID;
 import java.util.concurrent.locks.LockSupport;
 
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ConfigurableApplicationContext;
@@ -70,7 +71,8 @@ class HaltAcrossTheScheduleSystemTest extends TopologyASystemTest {
     }
 
     @Test
-    void aHaltedInstrument_staysHaltedAcrossTheCloseAndTheNextOpen_andItsDayIsClosedOut() {
+    @DisplayName("a halted instrument stays halted across the close and the next open and its day is closed out")
+    void aHaltedInstrumentStaysHaltedAcrossTheCloseAndTheNextOpenAndItsDayIsClosedOut() {
         String day = id();
         artioOrderEntryClient.send(limit(day, "AAPL", '1', "10", "60").build(), day);
         String gtdToday = id();
@@ -119,7 +121,8 @@ class HaltAcrossTheScheduleSystemTest extends TopologyASystemTest {
     }
 
     @Test
-    void aResumeInsideTradingHours_tradesAgain() {
+    @DisplayName("a resume inside trading hours trades again")
+    void aResumeInsideTradingHoursTradesAgain() {
         assertThat(admin(AdminCommandType.HALT_INSTRUMENT, AAPL).status())
                 .isEqualTo(AdminResponseStatus.OK.wireValue());
 
@@ -131,7 +134,8 @@ class HaltAcrossTheScheduleSystemTest extends TopologyASystemTest {
     }
 
     @Test
-    void aResumeOutsideTradingHours_closesTheInstrument_andTheNextOpenOpensIt() {
+    @DisplayName("a resume outside trading hours closes the instrument and the next open opens it")
+    void aResumeOutsideTradingHoursClosesTheInstrumentAndTheNextOpenOpensIt() {
         assertThat(admin(AdminCommandType.HALT_INSTRUMENT, AAPL).status())
                 .isEqualTo(AdminResponseStatus.OK.wireValue());
         VenueTestClock.setTime(Instant.parse("2026-01-05T16:29:59.500Z"), venue);
@@ -157,7 +161,8 @@ class HaltAcrossTheScheduleSystemTest extends TopologyASystemTest {
     }
 
     @Test
-    void anUnsuspendInTheClosingWindow_goesIntoTheClosingAuctionCall() {
+    @DisplayName("an unsuspend in the closing window goes into the closing auction call")
+    void anUnsuspendInTheClosingWindowGoesIntoTheClosingAuctionCall() {
         assertThat(admin(AdminCommandType.SUSPEND_INSTRUMENT, AAPL).status())
                 .isEqualTo(AdminResponseStatus.OK.wireValue());
         VenueTestClock.setTime(Instant.parse("2026-01-05T15:54:59.500Z"), venue);

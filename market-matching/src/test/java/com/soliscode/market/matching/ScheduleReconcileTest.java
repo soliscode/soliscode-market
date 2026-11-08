@@ -2,6 +2,7 @@ package com.soliscode.market.matching;
 
 import java.util.List;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -24,7 +25,8 @@ class ScheduleReconcileTest {
 
     @ParameterizedTest
     @EnumSource(value = TradingState.class, names = {"HALTED", "SUSPENDED"}, mode = EnumSource.Mode.EXCLUDE)
-    void anInstrumentLeftInAnyScheduledState_isPutIntoTheStateTheScheduleGives(final TradingState left) {
+    @DisplayName("an instrument left in any scheduled state is put into the state the schedule gives")
+    void anInstrumentLeftInAnyScheduledStateIsPutIntoTheStateTheScheduleGives(final TradingState left) {
         for (TradingState scheduled : new TradingState[] {TradingState.CLOSED, TradingState.CONTINUOUS}) {
             TestVenue venue = new TestVenue(left, MaxVolumeAuctionStrategy.INSTANCE);
 
@@ -42,7 +44,8 @@ class ScheduleReconcileTest {
     }
 
     @Test
-    void theStateIsReached_evenWhereTheUsualTransitionsDoNotLeadThere() {
+    @DisplayName("the state is reached even where the usual transitions do not lead there")
+    void theStateIsReachedEvenWhereTheUsualTransitionsDoNotLeadThere() {
         // CLOSED leads only to PRE_OPEN and POST_CLOSE: an ordinary transition to CONTINUOUS is
         // not taken by the state store. The reconciliation is.
         TestVenue ordinary = new TestVenue(TradingState.CLOSED, MaxVolumeAuctionStrategy.INSTANCE);
@@ -56,7 +59,8 @@ class ScheduleReconcileTest {
 
     @ParameterizedTest
     @EnumSource(value = TradingState.class, names = {"HALTED", "SUSPENDED"})
-    void anInstrumentAnOperatorStopped_staysStopped(final TradingState stopped) {
+    @DisplayName("an instrument an operator stopped stays stopped")
+    void anInstrumentAnOperatorStoppedStaysStopped(final TradingState stopped) {
         for (TradingState scheduled : new TradingState[] {TradingState.CLOSED, TradingState.CONTINUOUS}) {
             TestVenue venue = new TestVenue(stopped, MaxVolumeAuctionStrategy.INSTANCE);
 
@@ -69,7 +73,8 @@ class ScheduleReconcileTest {
     }
 
     @Test
-    void anInstrumentInsideItsClosingAuctionWindow_isPutIntoTheCall_withTheNewDeadline() {
+    @DisplayName("an instrument inside its closing auction window is put into the call with the new deadline")
+    void anInstrumentInsideItsClosingAuctionWindowIsPutIntoTheCallWithTheNewDeadline() {
         TestVenue venue = new TestVenue(TradingState.CONTINUOUS, MaxVolumeAuctionStrategy.INSTANCE);
 
         venue.apply(reconcile(TradingState.CLOSING_AUCTION, AuctionSubPhase.COLLECTING, 5_000L));
@@ -89,7 +94,8 @@ class ScheduleReconcileTest {
     }
 
     @Test
-    void matchingIsNotSwitchedOn_overACrossedBook_theBookIsUncrossedFirst() {
+    @DisplayName("matching is not switched on over a crossed book the book is uncrossed first")
+    void matchingIsNotSwitchedOnOverACrossedBookTheBookIsUncrossedFirst() {
         // Orders that cross rest while the instrument is closed to matching.
         TestVenue venue = new TestVenue(TradingState.PRE_OPEN, MaxVolumeAuctionStrategy.INSTANCE);
         venue.apply(order(1L, 0, 105_0000L, 10L));
@@ -105,7 +111,8 @@ class ScheduleReconcileTest {
     }
 
     @Test
-    void anOrdinaryTransition_isNotAReconciliation() {
+    @DisplayName("an ordinary transition is not a reconciliation")
+    void anOrdinaryTransitionIsNotAReconciliation() {
         // Without the marker a transition to the state the instrument is in is announced, as before.
         TestVenue venue = new TestVenue(TradingState.CONTINUOUS, MaxVolumeAuctionStrategy.INSTANCE);
 
@@ -115,7 +122,8 @@ class ScheduleReconcileTest {
     }
 
     @Test
-    void aReplayOfTheSameCommands_reachesTheSameState() {
+    @DisplayName("a replay of the same commands reaches the same state")
+    void aReplayOfTheSameCommandsReachesTheSameState() {
         List<MutableMatchingCommand> commands = List.of(
                 order(1L, 0, 99_0000L, 10L),
                 reconcile(TradingState.CLOSED, AuctionSubPhase.NONE, 0L),

@@ -5,6 +5,7 @@ import java.time.Duration;
 import java.util.UUID;
 import java.util.concurrent.locks.LockSupport;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
@@ -36,7 +37,8 @@ class MarketPhasesAuctionsSystemTest extends IncrementalTopologyASystemTest {
     /// immediately. Both sides receive New (ExecType='0') acknowledgements;
     /// no fill reports are emitted until UNCROSSING fires.
     @Test
-    void auctionCollection_holdsOrders_noImmediateFill() {
+    @DisplayName("auction collection holds orders no immediate fill")
+    void auctionCollectionHoldsOrdersNoImmediateFill() {
         scheduler.triggerOpeningAuctionCollecting(AAPL);
         pause(100);
 
@@ -77,7 +79,8 @@ class MarketPhasesAuctionsSystemTest extends IncrementalTopologyASystemTest {
     /// price when the auction uncrosses. Before T-0213 the ask tripped the crossed-book check
     /// on the matching thread and was never answered.
     @Test
-    void auctionCollection_acceptsOrdersThatCross_andUncrossesThem() {
+    @DisplayName("auction collection accepts orders that cross and uncrosses them")
+    void auctionCollectionAcceptsOrdersThatCrossAndUncrossesThem() {
         scheduler.triggerOpeningAuctionCollecting(AAPL);
         pause(100);
 
@@ -111,7 +114,8 @@ class MarketPhasesAuctionsSystemTest extends IncrementalTopologyASystemTest {
     /// auction fill used to be reported as a complete fill, and the matching engine kept a
     /// filled order open.)
     @Test
-    void auctionFill_reportsOpenAndCumulativeQuantity_andTheRemainderCanBeCancelled() {
+    @DisplayName("auction fill reports open and cumulative quantity and the remainder can be cancelled")
+    void auctionFillReportsOpenAndCumulativeQuantityAndTheRemainderCanBeCancelled() {
         scheduler.triggerOpeningAuctionCollecting(AAPL);
         pause(100);
 
@@ -156,7 +160,8 @@ class MarketPhasesAuctionsSystemTest extends IncrementalTopologyASystemTest {
     /// AC-IMD-18: after auction uncrossing, the market-data layer must emit a
     /// `35=X` book update reflecting the post-auction state.
     @Test
-    void auctionUncrossing_emitsMarketDataUpdate_afterFills_AC_IMD_18() throws Exception {
+    @DisplayName("auction uncrossing emits market data update after fills AC IMD 18")
+    void auctionUncrossingEmitsMarketDataUpdateAfterFillsAcImd18() throws Exception {
         artioMarketDataClient.subscribeIncremental("AAPL");
         FixView baseline = artioMarketDataClient.awaitSnapshot("AAPL", TIMEOUT);
         assertThat(baseline.msgType())
@@ -206,7 +211,8 @@ class MarketPhasesAuctionsSystemTest extends IncrementalTopologyASystemTest {
 
     /// Market orders submitted during PRE_OPEN must be rejected.
     @Test
-    void nonMatchingPhase_rejectsMarketOrder() {
+    @DisplayName("non matching phase rejects market order")
+    void nonMatchingPhaseRejectsMarketOrder() {
         scheduler.triggerPreOpen(AAPL);
         pause(100);
 
@@ -222,7 +228,8 @@ class MarketPhasesAuctionsSystemTest extends IncrementalTopologyASystemTest {
 
     /// IOC orders submitted during auction COLLECTING must be rejected.
     @Test
-    void auctionCollection_rejectsIocOrder() {
+    @DisplayName("auction collection rejects ioc order")
+    void auctionCollectionRejectsIocOrder() {
         scheduler.triggerOpeningAuctionCollecting(AAPL);
         pause(500);
 

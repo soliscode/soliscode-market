@@ -5,6 +5,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.test.AdminRestTopologyASystemTest;
@@ -24,7 +25,8 @@ class AdminRestAuthSystemTest extends AdminRestTopologyASystemTest {
     /// AC-AD-31: REST request without Authorization header returns HTTP 401
     /// with WWW-Authenticate header.
     @Test
-    void admin_unauthorizedCaller_rejected() throws Exception {
+    @DisplayName("admin unauthorized caller rejected")
+    void adminUnauthorizedCallerRejected() throws Exception {
         HttpRequest request = HttpRequest.newBuilder()
                 .uri(URI.create("http://localhost:" + adminPort + "/admin/instruments/AAPL/halt"))
                 .POST(HttpRequest.BodyPublishers.noBody())
@@ -43,7 +45,8 @@ class AdminRestAuthSystemTest extends AdminRestTopologyASystemTest {
 
     /// AC-AD-31 complement: REST request with incorrect key returns 401.
     @Test
-    void admin_wrongKey_rejected() throws Exception {
+    @DisplayName("admin wrong key rejected")
+    void adminWrongKeyRejected() throws Exception {
         HttpRequest request = HttpRequest.newBuilder()
                 .uri(URI.create("http://localhost:" + adminPort + "/admin/instruments/AAPL/halt"))
                 .POST(HttpRequest.BodyPublishers.noBody())
@@ -60,7 +63,8 @@ class AdminRestAuthSystemTest extends AdminRestTopologyASystemTest {
 
     /// AC-AD-33: REST request with correct key returns HTTP 200.
     @Test
-    void admin_validKey_accepted() throws Exception {
+    @DisplayName("admin valid key accepted")
+    void adminValidKeyAccepted() throws Exception {
         HttpRequest request = HttpRequest.newBuilder()
                 .uri(URI.create("http://localhost:" + adminPort + "/admin/health"))
                 .GET()

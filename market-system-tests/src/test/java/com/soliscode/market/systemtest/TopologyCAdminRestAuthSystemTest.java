@@ -5,6 +5,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -24,7 +25,8 @@ class TopologyCAdminRestAuthSystemTest extends TopologyCAdminRelaySystemTest {
     private final HttpClient http = HttpClient.newHttpClient();
 
     @Test
-    void admin_unauthorizedCaller_rejected() throws Exception {
+    @DisplayName("admin unauthorized caller rejected")
+    void adminUnauthorizedCallerRejected() throws Exception {
         HttpRequest request = HttpRequest.newBuilder()
                 .uri(URI.create(adminUrl("/admin/instruments/AAPL/halt")))
                 .POST(HttpRequest.BodyPublishers.noBody())
@@ -42,7 +44,8 @@ class TopologyCAdminRestAuthSystemTest extends TopologyCAdminRelaySystemTest {
     }
 
     @Test
-    void admin_wrongKey_rejected() throws Exception {
+    @DisplayName("admin wrong key rejected")
+    void adminWrongKeyRejected() throws Exception {
         HttpRequest request = HttpRequest.newBuilder()
                 .uri(URI.create(adminUrl("/admin/instruments/AAPL/halt")))
                 .POST(HttpRequest.BodyPublishers.noBody())
@@ -58,7 +61,8 @@ class TopologyCAdminRestAuthSystemTest extends TopologyCAdminRelaySystemTest {
     }
 
     @Test
-    void admin_validKey_accepted() throws Exception {
+    @DisplayName("admin valid key accepted")
+    void adminValidKeyAccepted() throws Exception {
         HttpRequest request = HttpRequest.newBuilder()
                 .uri(URI.create(adminUrl("/admin/health")))
                 .GET()

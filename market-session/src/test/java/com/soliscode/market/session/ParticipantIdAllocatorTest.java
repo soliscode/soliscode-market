@@ -8,6 +8,7 @@ import java.util.Comparator;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -41,7 +42,8 @@ class ParticipantIdAllocatorTest {
     }
 
     @Test
-    void should_allocateNewId_when_compIdUnseen() throws IOException {
+    @DisplayName("should allocate new id when comp id unseen")
+    void shouldAllocateNewIdWhenCompIdUnseen() throws IOException {
         ParticipantIdAllocator a = new ParticipantIdAllocator(allocatorPath);
         a.open();
         int alpha = a.allocateOrGet("ALPHA");
@@ -53,7 +55,8 @@ class ParticipantIdAllocatorTest {
     }
 
     @Test
-    void should_returnSameId_when_compIdSeenAgain() throws IOException {
+    @DisplayName("should return same id when comp id seen again")
+    void shouldReturnSameIdWhenCompIdSeenAgain() throws IOException {
         ParticipantIdAllocator a = new ParticipantIdAllocator(allocatorPath);
         a.open();
         int first = a.allocateOrGet("ALPHA");
@@ -64,7 +67,8 @@ class ParticipantIdAllocatorTest {
     }
 
     @Test
-    void should_persistMapping_acrossSimulatedRestart() throws IOException {
+    @DisplayName("should persist mapping across simulated restart")
+    void shouldPersistMappingAcrossSimulatedRestart() throws IOException {
         ParticipantIdAllocator first = new ParticipantIdAllocator(allocatorPath);
         first.open();
         int alphaBefore = first.allocateOrGet("ALPHA");
@@ -87,7 +91,8 @@ class ParticipantIdAllocatorTest {
     }
 
     @Test
-    void should_writeOneLinePerNewMapping() throws IOException {
+    @DisplayName("should write one line per new mapping")
+    void shouldWriteOneLinePerNewMapping() throws IOException {
         ParticipantIdAllocator a = new ParticipantIdAllocator(allocatorPath);
         a.open();
         a.allocateOrGet("ALPHA");
@@ -102,7 +107,8 @@ class ParticipantIdAllocatorTest {
     }
 
     @Test
-    void should_skipMalformedLines_onOpen() throws IOException {
+    @DisplayName("should skip malformed lines on open")
+    void shouldSkipMalformedLinesOnOpen() throws IOException {
         Path file = Path.of(allocatorPath);
         Files.writeString(file,
                 "ALPHA\t1\n" +
@@ -126,7 +132,8 @@ class ParticipantIdAllocatorTest {
     }
 
     @Test
-    void should_rejectCompId_containingTabOrNewline() throws IOException {
+    @DisplayName("should reject comp id containing tab or newline")
+    void shouldRejectCompIdContainingTabOrNewline() throws IOException {
         ParticipantIdAllocator a = new ParticipantIdAllocator(allocatorPath);
         a.open();
         try {
@@ -146,7 +153,8 @@ class ParticipantIdAllocatorTest {
     }
 
     @Test
-    void should_handleEmptyFile_asFreshBoot() throws IOException {
+    @DisplayName("should handle empty file as fresh boot")
+    void shouldHandleEmptyFileAsFreshBoot() throws IOException {
         Files.createFile(Path.of(allocatorPath));
 
         ParticipantIdAllocator a = new ParticipantIdAllocator(allocatorPath);

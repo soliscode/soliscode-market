@@ -4,6 +4,7 @@ import java.time.Duration;
 import java.util.UUID;
 
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -54,7 +55,8 @@ class TopologyCAdminApiSystemTest extends TopologyCAdminRelaySystemTest {
     }
 
     @Test
-    void suspendParticipant_blocksFurtherOrders() throws Exception {
+    @DisplayName("suspend participant blocks further orders")
+    void suspendParticipantBlocksFurtherOrders() throws Exception {
         String restingId = uniqueId();
         artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(restingId).symbol("AAPL").side('1').orderType('2')
@@ -90,7 +92,8 @@ class TopologyCAdminApiSystemTest extends TopologyCAdminRelaySystemTest {
     }
 
     @Test
-    void unsuspendParticipant_restoresOrderEntry() throws Exception {
+    @DisplayName("unsuspend participant restores order entry")
+    void unsuspendParticipantRestoresOrderEntry() throws Exception {
         membershipService().suspendFirm(FIRM_ID, Principal.SYSTEM, "test")
                 .get(5, java.util.concurrent.TimeUnit.SECONDS);
 
@@ -117,7 +120,8 @@ class TopologyCAdminApiSystemTest extends TopologyCAdminRelaySystemTest {
     }
 
     @Test
-    void admin_runtimeConfigReload_appliesNewLimits() {
+    @DisplayName("admin runtime config reload applies new limits")
+    void adminRuntimeConfigReloadAppliesNewLimits() {
         RiskConfig original = riskConfig();
         try {
             String preReloadId = uniqueId();

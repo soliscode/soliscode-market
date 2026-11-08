@@ -4,6 +4,7 @@ import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -28,7 +29,8 @@ class FrameEnvelopeTest {
     }
 
     @Test
-    void matchingCommand_factory_setsCorrectFrameType() {
+    @DisplayName("matching command factory sets correct frame type")
+    void matchingCommandFactorySetsCorrectFrameType() {
         ByteBuffer buf = ByteBuffer.wrap(new byte[]{1, 2, 3});
         FrameEnvelope env = FrameEnvelope.matchingCommand(buf);
 
@@ -39,7 +41,8 @@ class FrameEnvelopeTest {
     }
 
     @Test
-    void adminCommand_factory_setsCorrectFrameType_andFields() {
+    @DisplayName("admin command factory sets correct frame type and fields")
+    void adminCommandFactorySetsCorrectFrameTypeAndFields() {
         ByteBuffer buf = ByteBuffer.wrap(new byte[]{4, 5, 6});
         AdminCommand cmd = stubCommand(1);
         List<AdminResponse> responses = new ArrayList<>();
@@ -53,13 +56,15 @@ class FrameEnvelopeTest {
     }
 
     @Test
-    void frameTypeConstants_haveDistinctValues() {
+    @DisplayName("frame type constants have distinct values")
+    void frameTypeConstantsHaveDistinctValues() {
         assertThat(FrameEnvelope.FRAME_TYPE_MATCHING_COMMAND)
                 .isNotEqualTo(FrameEnvelope.FRAME_TYPE_ADMIN_COMMAND);
     }
 
     @Test
-    void recordEquality_andHashCode() {
+    @DisplayName("record equality and hash code")
+    void recordEqualityAndHashCode() {
         ByteBuffer buf = ByteBuffer.allocate(4);
         FrameEnvelope a = new FrameEnvelope(
                 FrameEnvelope.FRAME_TYPE_MATCHING_COMMAND, buf, null, null);

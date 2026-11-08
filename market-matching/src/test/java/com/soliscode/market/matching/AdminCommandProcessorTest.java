@@ -1,6 +1,7 @@
 package com.soliscode.market.matching;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -36,7 +37,8 @@ class AdminCommandProcessorTest {
     // ---- recordFill ----
 
     @Test
-    void should_recordFill_inFillIndex() {
+    @DisplayName("should record fill in fill index")
+    void shouldRecordFillInFillIndex() {
         processor.recordFill(1L, 100L, 200L, 10000L, 50L);
 
         FillEntry entry = processor.fillIndex().get(1L);
@@ -50,7 +52,8 @@ class AdminCommandProcessorTest {
     }
 
     @Test
-    void should_notRecordFill_when_poolIsNull() {
+    @DisplayName("should not record fill when pool is null")
+    void shouldNotRecordFillWhenPoolIsNull() {
         AdminCommandProcessor noBust = new AdminCommandProcessor(
                 new InstrumentStateStore[0],
                 new InstrumentProcessor[0]
@@ -60,7 +63,8 @@ class AdminCommandProcessorTest {
     }
 
     @Test
-    void should_evictTheOldestFill_when_poolExhausted() {
+    @DisplayName("should evict the oldest fill when pool exhausted")
+    void shouldEvictTheOldestFillWhenPoolExhausted() {
         // T-0271: the pool is the bust window: the newest fills it can hold stay bustable.
         FillEntryPool tinyPool = new FillEntryPool(2);
         AdminCommandProcessor proc = new AdminCommandProcessor(
@@ -89,7 +93,8 @@ class AdminCommandProcessorTest {
     // ---- AC-TB-01/02: bust marks fill as busted and removes from index ----
 
     @Test
-    void should_bustFill_and_removeFromIndex() {
+    @DisplayName("should bust fill and remove from index")
+    void shouldBustFillAndRemoveFromIndex() {
         processor.recordFill(1L, 100L, 200L, 10000L, 50L);
 
         processor.onCommand(1L, bustCommand(1L));
@@ -99,7 +104,8 @@ class AdminCommandProcessorTest {
     }
 
     @Test
-    void should_releaseFillEntryToPool_afterBust() {
+    @DisplayName("should release fill entry to pool after bust")
+    void shouldReleaseFillEntryToPoolAfterBust() {
         processor.recordFill(1L, 100L, 200L, 10000L, 50L);
         int availableBefore = fillEntryPool.available();
 
@@ -112,7 +118,8 @@ class AdminCommandProcessorTest {
     // ---- AC-TB-03: bust of already-busted fill is no-op ----
 
     @Test
-    void should_noOp_when_bustingAlreadyBustedFill() {
+    @DisplayName("should no op when busting already busted fill")
+    void shouldNoOpWhenBustingAlreadyBustedFill() {
         processor.recordFill(1L, 100L, 200L, 10000L, 50L);
         processor.onCommand(1L, bustCommand(1L));
 
@@ -125,7 +132,8 @@ class AdminCommandProcessorTest {
     // ---- AC-TB-04: bust of non-existent fill is no-op ----
 
     @Test
-    void should_noOp_when_bustingNonExistentFill() {
+    @DisplayName("should no op when busting non existent fill")
+    void shouldNoOpWhenBustingNonExistentFill() {
         int availableBefore = fillEntryPool.available();
         processor.onCommand(1L, bustCommand(999L));
         assertThat(fillEntryPool.available()).isEqualTo(availableBefore);
@@ -134,7 +142,8 @@ class AdminCommandProcessorTest {
     // ---- AC-TB-10/11: correction busts original and records corrected fill ----
 
     @Test
-    void should_correctFill_bustOriginalAndCreateCorrected() {
+    @DisplayName("should correct fill bust original and create corrected")
+    void shouldCorrectFillBustOriginalAndCreateCorrected() {
         processor.recordFill(1L, 100L, 200L, 10000L, 50L);
 
         processor.onCommand(1L, correctCommand(1L, 10500L, 45L));
@@ -154,7 +163,8 @@ class AdminCommandProcessorTest {
     }
 
     @Test
-    void should_correctFill_preserveOriginalPrice_when_correctedPriceIsZero() {
+    @DisplayName("should correct fill preserve original price when corrected price is zero")
+    void shouldCorrectFillPreserveOriginalPriceWhenCorrectedPriceIsZero() {
         processor.recordFill(1L, 100L, 200L, 10000L, 50L);
 
         processor.onCommand(1L, correctCommand(1L, 0L, 45L));
@@ -167,7 +177,8 @@ class AdminCommandProcessorTest {
     }
 
     @Test
-    void should_correctFill_preserveOriginalQty_when_correctedQtyIsZero() {
+    @DisplayName("should correct fill preserve original qty when corrected qty is zero")
+    void shouldCorrectFillPreserveOriginalQtyWhenCorrectedQtyIsZero() {
         processor.recordFill(1L, 100L, 200L, 10000L, 50L);
 
         processor.onCommand(1L, correctCommand(1L, 10500L, 0L));
@@ -182,7 +193,8 @@ class AdminCommandProcessorTest {
     // ---- AC-TB-12: correction of already-busted fill is no-op ----
 
     @Test
-    void should_noOp_when_correctingAlreadyBustedFill() {
+    @DisplayName("should no op when correcting already busted fill")
+    void shouldNoOpWhenCorrectingAlreadyBustedFill() {
         processor.recordFill(1L, 100L, 200L, 10000L, 50L);
         processor.onCommand(1L, bustCommand(1L));
 
@@ -196,7 +208,8 @@ class AdminCommandProcessorTest {
     // ---- AC-TB-13: correction of non-existent fill is no-op ----
 
     @Test
-    void should_noOp_when_correctingNonExistentFill() {
+    @DisplayName("should no op when correcting non existent fill")
+    void shouldNoOpWhenCorrectingNonExistentFill() {
         processor.onCommand(1L, correctCommand(999L, 10500L, 45L));
 
         long correctedFillId = 999L ^ 0x8000_0000_0000_0000L;
@@ -206,7 +219,8 @@ class AdminCommandProcessorTest {
     // ---- AC-TB-20: corrected fill can itself be busted ----
 
     @Test
-    void should_bustCorrectedFill() {
+    @DisplayName("should bust corrected fill")
+    void shouldBustCorrectedFill() {
         processor.recordFill(1L, 100L, 200L, 10000L, 50L);
         processor.onCommand(1L, correctCommand(1L, 10500L, 45L));
 
@@ -220,7 +234,8 @@ class AdminCommandProcessorTest {
     // ---- Unknown command type ----
 
     @Test
-    void should_noOp_when_unknownCommandType() {
+    @DisplayName("should no op when unknown command type")
+    void shouldNoOpWhenUnknownCommandType() {
         // Should not throw
         processor.onCommand(1L, new StubAdminCommand(255, 0, 0, 0, 0, 0L, 0L, 0L, 0L));
     }

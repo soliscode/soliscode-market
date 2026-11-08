@@ -1,5 +1,6 @@
 package com.soliscode.market.admin.config;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -31,7 +32,8 @@ class JsonValueCoercerTest {
     // ------------------------------------------------------------------
 
     @Test
-    void coerce_long_fromNumericNode() {
+    @DisplayName("coerce long from numeric node")
+    void coerceLongFromNumericNode() {
         assertThat(JsonValueCoercer.coerce(long.class, LongNode.valueOf(42L)))
                 .isEqualTo(42L);
         assertThat(JsonValueCoercer.coerce(Long.class, IntNode.valueOf(7)))
@@ -39,7 +41,8 @@ class JsonValueCoercerTest {
     }
 
     @Test
-    void coerce_long_fromNumericText() {
+    @DisplayName("coerce long from numeric text")
+    void coerceLongFromNumericText() {
         assertThat(JsonValueCoercer.coerce(Long.class, text("123")))
                 .isEqualTo(123L);
         assertThat(JsonValueCoercer.coerce(long.class, text("-9")))
@@ -47,7 +50,8 @@ class JsonValueCoercerTest {
     }
 
     @Test
-    void coerce_long_fromNonNumericText_throwsIae() {
+    @DisplayName("coerce long from non numeric text throws iae")
+    void coerceLongFromNonNumericTextThrowsIae() {
         assertThatThrownBy(() -> JsonValueCoercer.coerce(Long.class, text("abc")))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("expected long")
@@ -55,7 +59,8 @@ class JsonValueCoercerTest {
     }
 
     @Test
-    void coerce_long_fromWrongJsonType_throwsIae() {
+    @DisplayName("coerce long from wrong json type throws iae")
+    void coerceLongFromWrongJsonTypeThrowsIae() {
         assertThatThrownBy(() -> JsonValueCoercer.coerce(Long.class, BooleanNode.TRUE))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("expected long")
@@ -67,7 +72,8 @@ class JsonValueCoercerTest {
     // ------------------------------------------------------------------
 
     @Test
-    void coerce_int_fromNumericNode() {
+    @DisplayName("coerce int from numeric node")
+    void coerceIntFromNumericNode() {
         assertThat(JsonValueCoercer.coerce(int.class, IntNode.valueOf(5)))
                 .isEqualTo(5);
         assertThat(JsonValueCoercer.coerce(Integer.class, LongNode.valueOf(11L)))
@@ -75,13 +81,15 @@ class JsonValueCoercerTest {
     }
 
     @Test
-    void coerce_int_fromNumericText() {
+    @DisplayName("coerce int from numeric text")
+    void coerceIntFromNumericText() {
         assertThat(JsonValueCoercer.coerce(Integer.class, text("88")))
                 .isEqualTo(88);
     }
 
     @Test
-    void coerce_int_fromNonNumericText_throwsIae() {
+    @DisplayName("coerce int from non numeric text throws iae")
+    void coerceIntFromNonNumericTextThrowsIae() {
         assertThatThrownBy(() -> JsonValueCoercer.coerce(int.class, text("x12")))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("expected int")
@@ -89,7 +97,8 @@ class JsonValueCoercerTest {
     }
 
     @Test
-    void coerce_int_fromWrongJsonType_throwsIae() {
+    @DisplayName("coerce int from wrong json type throws iae")
+    void coerceIntFromWrongJsonTypeThrowsIae() {
         assertThatThrownBy(() -> JsonValueCoercer.coerce(Integer.class, BooleanNode.FALSE))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("expected int")
@@ -97,7 +106,8 @@ class JsonValueCoercerTest {
     }
 
     @Test
-    void coerce_int_fromOutOfRangeLong_fallsToTextBranch_throwsIae() {
+    @DisplayName("coerce int from out of range long falls to text branch throws iae")
+    void coerceIntFromOutOfRangeLongFallsToTextBranchThrowsIae() {
         // A long that cannot convert to int and is not textual hits the wrong-type branch.
         assertThatThrownBy(() -> JsonValueCoercer.coerce(int.class,
                 LongNode.valueOf(Long.MAX_VALUE)))
@@ -110,7 +120,8 @@ class JsonValueCoercerTest {
     // ------------------------------------------------------------------
 
     @Test
-    void coerce_boolean_fromBooleanNode() {
+    @DisplayName("coerce boolean from boolean node")
+    void coerceBooleanFromBooleanNode() {
         assertThat(JsonValueCoercer.coerce(boolean.class, BooleanNode.TRUE))
                 .isEqualTo(true);
         assertThat(JsonValueCoercer.coerce(Boolean.class, BooleanNode.FALSE))
@@ -118,21 +129,24 @@ class JsonValueCoercerTest {
     }
 
     @Test
-    void coerce_boolean_fromTruthyText() {
+    @DisplayName("coerce boolean from truthy text")
+    void coerceBooleanFromTruthyText() {
         assertThat(JsonValueCoercer.coerce(Boolean.class, text("true"))).isEqualTo(true);
         assertThat(JsonValueCoercer.coerce(Boolean.class, text("TRUE"))).isEqualTo(true);
         assertThat(JsonValueCoercer.coerce(Boolean.class, text("1"))).isEqualTo(true);
     }
 
     @Test
-    void coerce_boolean_fromFalsyText() {
+    @DisplayName("coerce boolean from falsy text")
+    void coerceBooleanFromFalsyText() {
         assertThat(JsonValueCoercer.coerce(boolean.class, text("false"))).isEqualTo(false);
         assertThat(JsonValueCoercer.coerce(boolean.class, text("False"))).isEqualTo(false);
         assertThat(JsonValueCoercer.coerce(boolean.class, text("0"))).isEqualTo(false);
     }
 
     @Test
-    void coerce_boolean_fromBadText_throwsIae() {
+    @DisplayName("coerce boolean from bad text throws iae")
+    void coerceBooleanFromBadTextThrowsIae() {
         assertThatThrownBy(() -> JsonValueCoercer.coerce(Boolean.class, text("yes")))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("expected boolean")
@@ -140,7 +154,8 @@ class JsonValueCoercerTest {
     }
 
     @Test
-    void coerce_boolean_fromWrongJsonType_throwsIae() {
+    @DisplayName("coerce boolean from wrong json type throws iae")
+    void coerceBooleanFromWrongJsonTypeThrowsIae() {
         assertThatThrownBy(() -> JsonValueCoercer.coerce(Boolean.class, IntNode.valueOf(3)))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("expected boolean")
@@ -152,13 +167,15 @@ class JsonValueCoercerTest {
     // ------------------------------------------------------------------
 
     @Test
-    void coerce_string_fromTextNode() {
+    @DisplayName("coerce string from text node")
+    void coerceStringFromTextNode() {
         assertThat(JsonValueCoercer.coerce(String.class, text("hello")))
                 .isEqualTo("hello");
     }
 
     @Test
-    void coerce_string_fromNonTextNode_throwsIae() {
+    @DisplayName("coerce string from non text node throws iae")
+    void coerceStringFromNonTextNodeThrowsIae() {
         assertThatThrownBy(() -> JsonValueCoercer.coerce(String.class, IntNode.valueOf(1)))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("expected string")
@@ -170,7 +187,8 @@ class JsonValueCoercerTest {
     // ------------------------------------------------------------------
 
     @Test
-    void coerce_enum_validConstant() {
+    @DisplayName("coerce enum valid constant")
+    void coerceEnumValidConstant() {
         assertThat(JsonValueCoercer.coerce(TradingMode.class, text("RFQ")))
                 .isEqualTo(TradingMode.RFQ);
         assertThat(JsonValueCoercer.coerce(TradingMode.class, text("BOTH")))
@@ -178,7 +196,8 @@ class JsonValueCoercerTest {
     }
 
     @Test
-    void coerce_enum_unknownConstant_throwsIae() {
+    @DisplayName("coerce enum unknown constant throws iae")
+    void coerceEnumUnknownConstantThrowsIae() {
         assertThatThrownBy(() -> JsonValueCoercer.coerce(TradingMode.class, text("NOPE")))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("unknown enum constant")
@@ -187,7 +206,8 @@ class JsonValueCoercerTest {
     }
 
     @Test
-    void coerce_enum_nonTextNode_throwsIae() {
+    @DisplayName("coerce enum non text node throws iae")
+    void coerceEnumNonTextNodeThrowsIae() {
         assertThatThrownBy(() -> JsonValueCoercer.coerce(TradingMode.class, IntNode.valueOf(0)))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("expected enum-string")
@@ -199,7 +219,8 @@ class JsonValueCoercerTest {
     // ------------------------------------------------------------------
 
     @Test
-    void coerce_nullNode_throwsIae() {
+    @DisplayName("coerce null node throws iae")
+    void coerceNullNodeThrowsIae() {
         assertThatThrownBy(() -> JsonValueCoercer.coerce(Long.class, NullNode.getInstance()))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("must not be null")
@@ -208,7 +229,8 @@ class JsonValueCoercerTest {
 
     @Test
     @SuppressWarnings("NullAway")
-    void coerce_javaNull_throwsIae() {
+    @DisplayName("coerce java null throws iae")
+    void coerceJavaNullThrowsIae() {
         final JsonNode nullNode = null;
         assertThatThrownBy(() -> JsonValueCoercer.coerce(String.class, nullNode))
                 .isInstanceOf(IllegalArgumentException.class)
@@ -220,7 +242,8 @@ class JsonValueCoercerTest {
     // ------------------------------------------------------------------
 
     @Test
-    void coerce_unsupportedType_throwsIae() {
+    @DisplayName("coerce unsupported type throws iae")
+    void coerceUnsupportedTypeThrowsIae() {
         assertThatThrownBy(() -> JsonValueCoercer.coerce(Double.class,
                 DoubleNode.valueOf(1.5d)))
                 .isInstanceOf(IllegalArgumentException.class)
@@ -233,19 +256,22 @@ class JsonValueCoercerTest {
     // ------------------------------------------------------------------
 
     @Test
-    void coerceFromString_long_roundTrip() {
+    @DisplayName("coerce from string long round trip")
+    void coerceFromStringLongRoundTrip() {
         assertThat(JsonValueCoercer.coerceFromString(Long.class, "456"))
                 .isEqualTo(456L);
     }
 
     @Test
-    void coerceFromString_int_roundTrip() {
+    @DisplayName("coerce from string int round trip")
+    void coerceFromStringIntRoundTrip() {
         assertThat(JsonValueCoercer.coerceFromString(int.class, "13"))
                 .isEqualTo(13);
     }
 
     @Test
-    void coerceFromString_boolean_roundTrip() {
+    @DisplayName("coerce from string boolean round trip")
+    void coerceFromStringBooleanRoundTrip() {
         assertThat(JsonValueCoercer.coerceFromString(Boolean.class, "true"))
                 .isEqualTo(true);
         assertThat(JsonValueCoercer.coerceFromString(boolean.class, "0"))
@@ -253,26 +279,30 @@ class JsonValueCoercerTest {
     }
 
     @Test
-    void coerceFromString_string_roundTrip() {
+    @DisplayName("coerce from string string round trip")
+    void coerceFromStringStringRoundTrip() {
         assertThat(JsonValueCoercer.coerceFromString(String.class, "raw"))
                 .isEqualTo("raw");
     }
 
     @Test
-    void coerceFromString_enum_roundTrip() {
+    @DisplayName("coerce from string enum round trip")
+    void coerceFromStringEnumRoundTrip() {
         assertThat(JsonValueCoercer.coerceFromString(TradingMode.class, "ORDER"))
                 .isEqualTo(TradingMode.ORDER);
     }
 
     @Test
-    void coerceFromString_badNumber_throwsIae() {
+    @DisplayName("coerce from string bad number throws iae")
+    void coerceFromStringBadNumberThrowsIae() {
         assertThatThrownBy(() -> JsonValueCoercer.coerceFromString(Long.class, "nope"))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("expected long");
     }
 
     @Test
-    void coerceFromString_usesJsonNodeFactoryTextNode() {
+    @DisplayName("coerce from string uses json node factory text node")
+    void coerceFromStringUsesJsonNodeFactoryTextNode() {
         // Sanity: a StringNode built by the factory behaves identically to coerceFromString.
         final JsonNode node = JsonNodeFactory.instance.textNode("99");
         assertThat(JsonValueCoercer.coerce(Long.class, node)).isEqualTo(99L);

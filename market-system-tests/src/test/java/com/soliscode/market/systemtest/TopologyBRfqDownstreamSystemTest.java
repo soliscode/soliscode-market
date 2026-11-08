@@ -12,6 +12,7 @@ import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.LockSupport;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.Banner;
@@ -62,7 +63,8 @@ class TopologyBRfqDownstreamSystemTest {
     private static final long WINDOW_NANOS = TimeUnit.SECONDS.toNanos(4) + TimeUnit.MILLISECONDS.toNanos(300);
 
     @Test
-    void anRfqTrade_isSettledAuditedOnceAndFed_fromTheJournal_acrossARestart() throws Exception {
+    @DisplayName("an rfq trade is settled audited once and fed from the journal across a restart")
+    void anRfqTradeIsSettledAuditedOnceAndFedFromTheJournalAcrossARestart() throws Exception {
         Path dir = Files.createTempDirectory("rfq-downstream-");
         ResumingOrderEntryClient requester = new ResumingOrderEntryClient(REQUESTER, VENUE);
         ResumingOrderEntryClient dealer = new ResumingOrderEntryClient(DEALER, VENUE);

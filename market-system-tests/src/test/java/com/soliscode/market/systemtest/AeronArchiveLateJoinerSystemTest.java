@@ -11,6 +11,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.springframework.boot.SpringApplication;
@@ -178,7 +179,8 @@ class AeronArchiveLateJoinerSystemTest {
     /// AC-T0010-2: a subsequent live order's DELTA also arrives through the
     /// relay (confirms seamless transition from replay to live subscription).
     @Test
-    void lateJoinRelay_receivesArchivedDepth_thenLiveDeltas() throws Exception {
+    @DisplayName("late join relay receives archived depth then live deltas")
+    void lateJoinRelayReceivesArchivedDepthThenLiveDeltas() throws Exception {
         // Incremental subscribe triggers an initial 35=W snapshot from the
         // relay's depth cache — which must reflect the pre-relay order.
         marketDataClient.subscribeIncremental("AAPL");

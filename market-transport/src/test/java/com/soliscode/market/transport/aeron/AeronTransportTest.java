@@ -13,6 +13,7 @@ import java.util.function.Supplier;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -80,7 +81,8 @@ class AeronTransportTest {
     }
 
     @Test
-    void commandsGoFromTheSessionSideToTheMatchingSide_andEventsBack() {
+    @DisplayName("commands go from the session side to the matching side and events back")
+    void commandsGoFromTheSessionSideToTheMatchingSideAndEventsBack() {
         try (var session = AeronTransport.sessionSide(aeron(), LONG_CODEC, COMMANDS, EVENTS, 5_000);
              var matching = AeronTransport.matchingSide(aeron(), LONG_CODEC, COMMANDS, EVENTS, 5_000)) {
             awaitConnected(session, matching);
@@ -97,7 +99,8 @@ class AeronTransportTest {
     }
 
     @Test
-    void commandsSentFromSeveralThreads_allArrive_andEachThreadsStayInOrder() throws Exception {
+    @DisplayName("commands sent from several threads all arrive and each threads stay in order")
+    void commandsSentFromSeveralThreadsAllArriveAndEachThreadsStayInOrder() throws Exception {
         int threads = 4;
         int perThread = 500;
         try (var session = AeronTransport.sessionSide(aeron(), LONG_CODEC, COMMANDS, EVENTS, 5_000);
@@ -142,7 +145,8 @@ class AeronTransportTest {
     }
 
     @Test
-    void withNoSubscriber_aSendGivesUpAfterItsTimeout_andReturnsFalse() {
+    @DisplayName("with no subscriber a send gives up after its timeout and returns false")
+    void withNoSubscriberASendGivesUpAfterItsTimeoutAndReturnsFalse() {
         try (var session = AeronTransport.sessionSide(aeron(), LONG_CODEC, COMMANDS, EVENTS, 50)) {
             long started = System.nanoTime();
 
@@ -152,7 +156,8 @@ class AeronTransportTest {
     }
 
     @Test
-    void afterClose_sendAndPollDoNothing() {
+    @DisplayName("after close send and poll do nothing")
+    void afterCloseSendAndPollDoNothing() {
         var session = AeronTransport.sessionSide(aeron(), LONG_CODEC, COMMANDS, EVENTS, 50);
         session.close();
 
@@ -162,7 +167,8 @@ class AeronTransportTest {
     }
 
     @Test
-    void overUdp_too() throws IOException {
+    @DisplayName("over udp too")
+    void overUdpToo() throws IOException {
         Endpoint commands = new Endpoint("aeron:udp?endpoint=localhost:" + freePort(), 1001);
         Endpoint events = new Endpoint("aeron:udp?endpoint=localhost:" + freePort(), 1002);
         try (var session = AeronTransport.sessionSide(aeron(), LONG_CODEC, commands, events, 5_000);
@@ -177,7 +183,8 @@ class AeronTransportTest {
     }
 
     @Test
-    void eventsOnAManualMultiDestinationChannel_reachEverySessionSide() throws IOException {
+    @DisplayName("events on a manual multi destination channel reach every session side")
+    void eventsOnAManualMultiDestinationChannelReachEverySessionSide() throws IOException {
         String first = "aeron:udp?endpoint=localhost:" + freePort();
         String second = "aeron:udp?endpoint=localhost:" + freePort();
         Endpoint commands = new Endpoint("aeron:udp?endpoint=localhost:" + freePort(), 1001);

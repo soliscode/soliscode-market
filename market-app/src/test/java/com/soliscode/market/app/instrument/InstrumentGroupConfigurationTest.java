@@ -4,6 +4,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Set;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.ObjectProvider;
@@ -34,7 +35,8 @@ class InstrumentGroupConfigurationTest {
     private final InstrumentGroupConfiguration cfg = new InstrumentGroupConfiguration();
 
     @Test
-    void groupService_seedsYamlGroupsAndDefault() {
+    @DisplayName("group service seeds yaml groups and default")
+    void groupServiceSeedsYamlGroupsAndDefault() {
         InMemoryInstrumentService instSvc = new InMemoryInstrumentService();
         InstrumentGroupsProperties props = propsWithGroups(
                 new InstrumentGroupsProperties.GroupConfig(
@@ -53,7 +55,8 @@ class InstrumentGroupConfigurationTest {
     }
 
     @Test
-    void groupService_skipsBlankGroupIds() {
+    @DisplayName("group service skips blank group ids")
+    void groupServiceSkipsBlankGroupIds() {
         InMemoryInstrumentService instSvc = new InMemoryInstrumentService();
         InstrumentGroupsProperties props = propsWithGroups(
                 new InstrumentGroupsProperties.GroupConfig(
@@ -65,7 +68,8 @@ class InstrumentGroupConfigurationTest {
     }
 
     @Test
-    void groupService_maintainsMembershipIndexFromInstrumentLifecycle() {
+    @DisplayName("group service maintains membership index from instrument lifecycle")
+    void groupServiceMaintainsMembershipIndexFromInstrumentLifecycle() {
         InMemoryInstrumentService instSvc = new InMemoryInstrumentService();
         InstrumentGroupsProperties props = propsWithGroups(
                 new InstrumentGroupsProperties.GroupConfig(
@@ -81,7 +85,8 @@ class InstrumentGroupConfigurationTest {
     }
 
     @Test
-    void groupService_seedsMembershipIndexForPreExistingInstruments() {
+    @DisplayName("group service seeds membership index for pre existing instruments")
+    void groupServiceSeedsMembershipIndexForPreExistingInstruments() {
         InMemoryInstrumentService instSvc = new InMemoryInstrumentService();
         // Instrument exists BEFORE group service is constructed (e.g., YAML
         // bootstrap ran first).
@@ -97,7 +102,8 @@ class InstrumentGroupConfigurationTest {
     }
 
     @Test
-    void resolver_warmsCacheAtStartup() {
+    @DisplayName("resolver warms cache at startup")
+    void resolverWarmsCacheAtStartup() {
         InMemoryInstrumentService instSvc = new InMemoryInstrumentService();
         Instrument inst = new Instrument(
                 1, "AAPL", 100L, 0L, 0L, 1L, 0L, TradingMode.ORDER,
@@ -116,7 +122,8 @@ class InstrumentGroupConfigurationTest {
     }
 
     @Test
-    void resolver_resolvesGroupOverride() {
+    @DisplayName("resolver resolves group override")
+    void resolverResolvesGroupOverride() {
         InMemoryInstrumentService instSvc = new InMemoryInstrumentService();
         InstrumentGroupsProperties props = propsWithGroups(
                 new InstrumentGroupsProperties.GroupConfig(
@@ -138,7 +145,8 @@ class InstrumentGroupConfigurationTest {
     /// T-0311: a group's dealers-per-request bounds seed from its settings; the venue's come from
     /// `market.rfq.dealers-per-request.min` and `.max`, the max defaulting to `market.rfq.max-dealers`.
     @Test
-    void resolver_resolvesDealersPerRequestBoundsFromGroupSettingsAndVenueDefaults() {
+    @DisplayName("resolver resolves dealers per request bounds from group settings and venue defaults")
+    void resolverResolvesDealersPerRequestBoundsFromGroupSettingsAndVenueDefaults() {
         InMemoryInstrumentService instSvc = new InMemoryInstrumentService();
         InstrumentGroupsProperties props = propsWithGroups(new InstrumentGroupsProperties.GroupConfig(
                 "BOUNDS", "Bounds", null, null, null, null, null, null, null, null, null, 3, null));
@@ -161,7 +169,8 @@ class InstrumentGroupConfigurationTest {
     /// T-0311: an instrument applied without the services' checks (as the JDBC store restores one)
     /// that breaks the bounds fails start-up when the check bean is made.
     @Test
-    void rfqDealerBoundsCheck_failsStartUp_onAnInstrumentRestoredOutsideTheBounds() {
+    @DisplayName("rfq dealer bounds check fails start up on an instrument restored outside the bounds")
+    void rfqDealerBoundsCheckFailsStartUpOnAnInstrumentRestoredOutsideTheBounds() {
         InMemoryInstrumentService instSvc = new InMemoryInstrumentService();
         InMemoryInstrumentGroupService groupSvc = cfg.inMemoryInstrumentGroupService(instSvc,
                 propsWithGroups(new InstrumentGroupsProperties.GroupConfig(
@@ -182,7 +191,8 @@ class InstrumentGroupConfigurationTest {
 
     /// T-0311: the check bean is given to both services, so their changes are checked.
     @Test
-    void rfqDealerBoundsCheck_isWiredIntoBothServices() throws Exception {
+    @DisplayName("rfq dealer bounds check is wired into both services")
+    void rfqDealerBoundsCheckIsWiredIntoBothServices() throws Exception {
         InMemoryInstrumentService instSvc = new InMemoryInstrumentService();
         InMemoryInstrumentGroupService groupSvc = cfg.inMemoryInstrumentGroupService(instSvc,
                 propsWithGroups(new InstrumentGroupsProperties.GroupConfig(
@@ -209,7 +219,8 @@ class InstrumentGroupConfigurationTest {
     }
 
     @Test
-    void inMemoryInstrumentGroupService_implementsInstrumentGroupServiceInterface() {
+    @DisplayName("in memory instrument group service implements instrument group service interface")
+    void inMemoryInstrumentGroupServiceImplementsInstrumentGroupServiceInterface() {
         InMemoryInstrumentService instSvc = new InMemoryInstrumentService();
         InstrumentGroupsProperties props = propsWithGroups();
         InMemoryInstrumentGroupService svc = cfg.inMemoryInstrumentGroupService(instSvc, props);

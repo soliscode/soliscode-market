@@ -8,6 +8,7 @@ import java.util.Map;
 
 import org.agrona.DirectBuffer;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -86,7 +87,8 @@ class CancelRefusalRoutingTest {
     // ---------------------------------------------------------------- a participant's request
 
     @Test
-    void refusedReplace_isAnsweredWithACancelReject_andTheOrderIsAsBefore() {
+    @DisplayName("refused replace is answered with a cancel reject and the order is as before")
+    void refusedReplaceIsAnsweredWithACancelRejectAndTheOrderIsAsBefore() {
         MutableOrderContext order = order("ORD-1");
         openOrders.tryAddOrder(SESSION_ID, ORDER_ID, 1_000_000L);
         firmOpenOrders.tryAddOrder(FIRM_ID, ORDER_ID, 1_000_000L);
@@ -121,7 +123,8 @@ class CancelRefusalRoutingTest {
     }
 
     @Test
-    void cancelRefusedBecauseTheOrderIsNoLongerOpen_isTooLate_withTheOrdersStatus() {
+    @DisplayName("cancel refused because the order is no longer open is too late with the orders status")
+    void cancelRefusedBecauseTheOrderIsNoLongerOpenIsTooLateWithTheOrdersStatus() {
         MutableOrderContext order = order("ORD-1");
         acceptCancel(order, "CXL-1");
         order.addFill(100, 1_000_000L);
@@ -135,7 +138,8 @@ class CancelRefusalRoutingTest {
     }
 
     @Test
-    void cancelRefusedInAnAuctionFreeze_saysSo_andTheOrderCanBeCancelledLater() {
+    @DisplayName("cancel refused in an auction freeze says so and the order can be cancelled later")
+    void cancelRefusedInAnAuctionFreezeSaysSoAndTheOrderCanBeCancelledLater() {
         MutableOrderContext order = order("ORD-1");
         acceptCancel(order, "CXL-1");
 
@@ -153,7 +157,8 @@ class CancelRefusalRoutingTest {
     }
 
     @Test
-    void everyRefusalReason_hasAReasonCodeAndAText() {
+    @DisplayName("every refusal reason has a reason code and a text")
+    void everyRefusalReasonHasAReasonCodeAndAText() {
         for (RefusalReason reason : RefusalReason.values()) {
             assertThat(CancelRejects.textFor(reason)).as(reason.name()).isNotBlank();
             assertThat(CancelRejects.cxlRejReasonFor(reason)).as(reason.name())
@@ -162,7 +167,8 @@ class CancelRefusalRoutingTest {
     }
 
     @Test
-    void refusal_neverReportsTheOrderAsRejected_norReleasesItsExposure() {
+    @DisplayName("refusal never reports the order as rejected nor releases its exposure")
+    void refusalNeverReportsTheOrderAsRejectedNorReleasesItsExposure() {
         MutableOrderContext order = order("ORD-1");
         openOrders.tryAddOrder(SESSION_ID, ORDER_ID, 1_000_000L);
         acceptCancel(order, "CXL-1");
@@ -175,7 +181,8 @@ class CancelRefusalRoutingTest {
     }
 
     @Test
-    void duplicateRefusalEvent_isIgnored() {
+    @DisplayName("duplicate refusal event is ignored")
+    void duplicateRefusalEventIsIgnored() {
         MutableOrderContext order = order("ORD-1");
         acceptCancel(order, "CXL-1");
         MatchingEvent refusal = refusal(CommandType.CANCEL, RefusalReason.AUCTION_FREEZE);
@@ -189,7 +196,8 @@ class CancelRefusalRoutingTest {
     // ---------------------------------------------------------------- a cancel the venue generated
 
     @Test
-    void refusedVenueGeneratedCancel_sendsNothing_andCompletesTheMassCancelCount() {
+    @DisplayName("refused venue generated cancel sends nothing and completes the mass cancel count")
+    void refusedVenueGeneratedCancelSendsNothingAndCompletesTheMassCancelCount() {
         MutableOrderContext order = order("ORD-1");
 
         poller.route(refusal(CommandType.CANCEL, RefusalReason.AUCTION_FREEZE));
@@ -200,7 +208,8 @@ class CancelRefusalRoutingTest {
     }
 
     @Test
-    void refusedVenueGeneratedCancel_forAnOfflineParticipant_releasesTheCancelAllGate() {
+    @DisplayName("refused venue generated cancel for an offline participant releases the cancel all gate")
+    void refusedVenueGeneratedCancelForAnOfflineParticipantReleasesTheCancelAllGate() {
         MutableOrderContext order = order("ORD-1");
         sessions.clear();
 
@@ -213,7 +222,8 @@ class CancelRefusalRoutingTest {
     }
 
     @Test
-    void refusalForAnOrderWithNoContext_releasesTheCancelAllGateBySession() {
+    @DisplayName("refusal for an order with no context releases the cancel all gate by session")
+    void refusalForAnOrderWithNoContextReleasesTheCancelAllGateBySession() {
         poller.route(refusal(CommandType.CANCEL, RefusalReason.ORDER_NOT_OPEN));
 
         assertThat(sent).isEmpty();
@@ -221,7 +231,8 @@ class CancelRefusalRoutingTest {
     }
 
     @Test
-    void pendingCancel_isNotAnsweredByARefusedReplace() {
+    @DisplayName("pending cancel is not answered by a refused replace")
+    void pendingCancelIsNotAnsweredByARefusedReplace() {
         // The pending request is a cancel; a refusal of a replace is not its answer.
         MutableOrderContext order = order("ORD-1");
         acceptCancel(order, "CXL-1");
@@ -236,7 +247,9 @@ class CancelRefusalRoutingTest {
     // ---------------------------------------------------------------- a rejected new order
 
     @Test
-    void newOrderRejectedWhileACancelIsPending_isReportedUnderItsOwnClOrdId_thenTheCancelIsTooLate() {
+    @DisplayName("new order rejected while a cancel is pending is reported under its own cl ord id then the cancel is "
+            + "too late")
+    void newOrderRejectedWhileACancelIsPendingIsReportedUnderItsOwnClOrdIdThenTheCancelIsTooLate() {
         MutableOrderContext order = order("ORD-1");
         acceptCancel(order, "CXL-1");
 
@@ -251,7 +264,8 @@ class CancelRefusalRoutingTest {
     }
 
     @Test
-    void replaceConfirmation_resolvesThePendingReplace() {
+    @DisplayName("replace confirmation resolves the pending replace")
+    void replaceConfirmationResolvesThePendingReplace() {
         MutableOrderContext order = order("ORD-1");
         order.beginRequest(true, "RPL-1");
         order.setPendingReplace(true);
@@ -265,7 +279,8 @@ class CancelRefusalRoutingTest {
     }
 
     @Test
-    void unsolicitedCancelWhileAReplaceIsPending_leavesTheReplaceToBeRefused() {
+    @DisplayName("unsolicited cancel while a replace is pending leaves the replace to be refused")
+    void unsolicitedCancelWhileAReplaceIsPendingLeavesTheReplaceToBeRefused() {
         MutableOrderContext order = order("ORD-1");
         order.beginRequest(true, "RPL-1");
         order.setPendingReplace(true);

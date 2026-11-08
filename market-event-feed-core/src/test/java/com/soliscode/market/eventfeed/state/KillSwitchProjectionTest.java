@@ -4,6 +4,7 @@ import java.nio.ByteBuffer;
 import java.util.Arrays;
 import java.util.Map;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.api.CommandType;
@@ -30,7 +31,8 @@ class KillSwitchProjectionTest {
     private final KillSwitchProjection projection = new KillSwitchProjection(codec, () -> 42L);
 
     @Test
-    void killCommand_addsAnUnconfirmedRow_andItsAckConfirmsIt() {
+    @DisplayName("kill command adds an unconfirmed row and its ack confirms it")
+    void killCommandAddsAnUnconfirmedRowAndItsAckConfirmsIt() {
         command(10L, kill(CommandType.KILL_SWITCH_FIRM).firmId(7));
 
         assertThat(row("FIRM:7")).containsEntry("scope", "FIRM").containsEntry("targetId", 7L)
@@ -41,7 +43,8 @@ class KillSwitchProjectionTest {
     }
 
     @Test
-    void ackBeforeItsCommand_isConfirmed_andTheLaterCommandDoesNotUnconfirm() {
+    @DisplayName("ack before its command is confirmed and the later command does not unconfirm")
+    void ackBeforeItsCommandIsConfirmedAndTheLaterCommandDoesNotUnconfirm() {
         ack(KillSwitchScope.SESSION, 3, true, 10L);
         assertThat(row("SESSION:3")).containsEntry("confirmed", true);
 
@@ -50,7 +53,8 @@ class KillSwitchProjectionTest {
     }
 
     @Test
-    void release_deletesTheRow_andStaleRecordsDoNotResurrectIt() {
+    @DisplayName("release deletes the row and stale records do not resurrect it")
+    void releaseDeletesTheRowAndStaleRecordsDoNotResurrectIt() {
         command(10L, kill(CommandType.KILL_SWITCH_ACCOUNT).accountId(9));
         command(11L, release(KillSwitchScope.ACCOUNT).accountId(9));
         assertThat(sink.rows(KillSwitchProjection.ENTITY)).isEmpty();
@@ -61,7 +65,8 @@ class KillSwitchProjectionTest {
     }
 
     @Test
-    void reKill_afterRelease_isUnconfirmedUntilItsOwnAck() {
+    @DisplayName("re kill after release is unconfirmed until its own ack")
+    void reKillAfterReleaseIsUnconfirmedUntilItsOwnAck() {
         command(10L, kill(CommandType.KILL_SWITCH_FIRM).firmId(7));
         ack(KillSwitchScope.FIRM, 7, true, 10L);
         command(11L, release(KillSwitchScope.FIRM).firmId(7));
@@ -83,7 +88,8 @@ class KillSwitchProjectionTest {
     }
 
     @Test
-    void otherCommands_andUndecodablePayloads_areIgnored() {
+    @DisplayName("other commands and undecodable payloads are ignored")
+    void otherCommandsAndUndecodablePayloadsAreIgnored() {
         command(10L, new MutableMatchingCommand().commandType(CommandType.NEW_ORDER.wireValue())
                 .instrumentId(1).firmId(7));
         projection.commandLog().onRecord(CommandLogRecords.of(11L, new byte[] {1, 2, 3}), 11L, sink);
@@ -92,7 +98,8 @@ class KillSwitchProjectionTest {
     }
 
     @Test
-    void recoveryFence_andSourceReset_clearTheTable() {
+    @DisplayName("recovery fence and source reset clear the table")
+    void recoveryFenceAndSourceResetClearTheTable() {
         command(10L, kill(CommandType.KILL_SWITCH_FIRM).firmId(7));
         projection.eventLog().onRecord(new MutableMatchingEvent().eventType(-1), 1L, sink);
         assertThat(sink.rows(KillSwitchProjection.ENTITY)).isEmpty();
@@ -103,7 +110,8 @@ class KillSwitchProjectionTest {
     }
 
     @Test
-    void textCodecCommandLog_isDecodedToo() {
+    @DisplayName("text codec command log is decoded too")
+    void textCodecCommandLogIsDecodedToo() {
         TextCodec text = new TextCodec();
         KillSwitchProjection textProjection = new KillSwitchProjection(text, () -> 42L);
         ByteBuffer buffer = ByteBuffer.allocate(4096);
@@ -116,7 +124,8 @@ class KillSwitchProjectionTest {
     }
 
     @Test
-    void anAckAfterRestoringTheState_confirmsTheRow_andAnOlderAckIsStillIgnored() {
+    @DisplayName("an ack after restoring the state confirms the row and an older ack is still ignored")
+    void anAckAfterRestoringTheStateConfirmsTheRowAndAnOlderAckIsStillIgnored() {
         command(10L, kill(CommandType.KILL_SWITCH_FIRM).firmId(7));
         command(11L, release(KillSwitchScope.FIRM).firmId(7));
         command(12L, kill(CommandType.KILL_SWITCH_FIRM).firmId(7));

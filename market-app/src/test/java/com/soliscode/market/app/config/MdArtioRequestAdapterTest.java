@@ -5,6 +5,7 @@ import java.util.EnumSet;
 
 import org.agrona.DirectBuffer;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
@@ -79,7 +80,8 @@ final class MdArtioRequestAdapterTest {
     }
 
     @Test
-    void aSymbolWithAnIdAbove999_resolves() {
+    @DisplayName("a symbol with an id above 999 resolves")
+    void aSymbolWithAnIdAbove999Resolves() {
         // T-0341: the lookup used to scan ids 0 to 999 only.
         depthCacheStore.register(3_434, new DepthCacheEntry(10, "ZVZZT", EnumSet.of(FieldGroup.DEPTH)));
         when(bridge.onSubscribeArtio(eq(session), eq(3_434), any(byte[].class), anyBoolean(), anyInt()))
@@ -121,7 +123,8 @@ final class MdArtioRequestAdapterTest {
     /// T-0259 — the venue-wide limit counts every session's subscriptions; a request that would
     /// pass it is refused with a 35=Y, as one past the session's limit is.
     @Test
-    void theVenueLimit_countsEverySessionsSubscriptions() {
+    @DisplayName("the venue limit counts every sessions subscriptions")
+    void theVenueLimitCountsEverySessionsSubscriptions() {
         when(bridge.onSubscribeArtio(any(), anyInt(), any(), anyBoolean(), anyInt())).thenReturn(true);
         final MdArtioRequestAdapter adapter = newAdapter(true, null, null);
         adapter.setMaxSubscriptions(1);
@@ -157,7 +160,8 @@ final class MdArtioRequestAdapterTest {
     }
 
     @Test
-    void updateTypeTheVenueDoesNotOffer_isRejectedWithReason6() {
+    @DisplayName("update type the venue does not offer is rejected with reason 6")
+    void updateTypeTheVenueDoesNotOfferIsRejectedWithReason6() {
         when(bridge.profile()).thenReturn(profile(MarketDataProfile.DeliveryModel.SNAPSHOT_ONLY));
         final MdArtioRequestAdapter adapter = newAdapter(true, null, null);
 
@@ -170,7 +174,8 @@ final class MdArtioRequestAdapterTest {
     }
 
     @Test
-    void fullRefreshOnAnIncrementalOnlyVenue_isRejectedWithReason6() {
+    @DisplayName("full refresh on an incremental only venue is rejected with reason 6")
+    void fullRefreshOnAnIncrementalOnlyVenueIsRejectedWithReason6() {
         when(bridge.profile()).thenReturn(profile(MarketDataProfile.DeliveryModel.INCREMENTAL_ONLY));
         final MdArtioRequestAdapter adapter = newAdapter(true, null, null);
 
@@ -182,7 +187,8 @@ final class MdArtioRequestAdapterTest {
     }
 
     @Test
-    void updateTypeMismatch_isAcceptedWhenTheVenueModelWins() {
+    @DisplayName("update type mismatch is accepted when the venue model wins")
+    void updateTypeMismatchIsAcceptedWhenTheVenueModelWins() {
         when(bridge.profile()).thenReturn(profile(MarketDataProfile.DeliveryModel.SNAPSHOT_ONLY)
                 .withUpdateTypeMismatch(MarketDataProfile.UpdateTypeMismatch.VENUE_MODEL_WINS));
         when(bridge.onSubscribeArtio(any(), anyInt(), any(), anyBoolean(), anyInt())).thenReturn(true);
@@ -194,7 +200,8 @@ final class MdArtioRequestAdapterTest {
     }
 
     @Test
-    void entryTypeTheVenueDoesNotPublish_isRejectedWithReason8() {
+    @DisplayName("entry type the venue does not publish is rejected with reason 8")
+    void entryTypeTheVenueDoesNotPublishIsRejectedWithReason8() {
         final MdArtioRequestAdapter adapter = newAdapter(true, null, null);
 
         final boolean ok = adapter.onSubscribe(session, ascii("AAPL"), 4, ascii("REQ-9"), 5, false, 1,
@@ -206,7 +213,8 @@ final class MdArtioRequestAdapterTest {
     }
 
     @Test
-    void requestWithNoEntryTypes_isRejectedWithReason8() {
+    @DisplayName("request with no entry types is rejected with reason 8")
+    void requestWithNoEntryTypesIsRejectedWithReason8() {
         final MdArtioRequestAdapter adapter = newAdapter(true, null, null);
 
         assertThat(adapter.onSubscribe(session, ascii("AAPL"), 4, ascii("REQ-A"), 5, false, 1, 0)).isFalse();
@@ -214,7 +222,8 @@ final class MdArtioRequestAdapterTest {
     }
 
     @Test
-    void entryTypesAreNotChecked_whenTheVenueIgnoresTheRequestList() {
+    @DisplayName("entry types are not checked when the venue ignores the request list")
+    void entryTypesAreNotCheckedWhenTheVenueIgnoresTheRequestList() {
         when(bridge.profile()).thenReturn(MarketDataProfile.defaults()
                 .withEntryTypePolicy(MarketDataProfile.EntryTypePolicy.IGNORE_REQUEST));
         when(bridge.onSubscribeArtio(any(), anyInt(), any(), anyBoolean(), anyInt())).thenReturn(true);
@@ -225,7 +234,8 @@ final class MdArtioRequestAdapterTest {
     }
 
     @Test
-    void tradesOnlyRequest_isPassedToTheBridgeWithItsEntryTypes() {
+    @DisplayName("trades only request is passed to the bridge with its entry types")
+    void tradesOnlyRequestIsPassedToTheBridgeWithItsEntryTypes() {
         when(bridge.onSubscribeArtio(any(), anyInt(), any(), anyBoolean(), anyInt())).thenReturn(true);
         final MdArtioRequestAdapter adapter = newAdapter(true, null, null);
 
@@ -304,7 +314,8 @@ final class MdArtioRequestAdapterTest {
     // ---- T-0231: a request naming several symbols is served for all of them, or rejected whole
 
     @Test
-    void aRequestNamingSeveralSymbols_subscribesEachOfThem() {
+    @DisplayName("a request naming several symbols subscribes each of them")
+    void aRequestNamingSeveralSymbolsSubscribesEachOfThem() {
         when(bridge.onSubscribeArtio(any(), anyInt(), any(), anyBoolean(), anyInt())).thenReturn(true);
         final MdArtioRequestAdapter adapter = newAdapter(true, null, null);
 
@@ -319,7 +330,8 @@ final class MdArtioRequestAdapterTest {
     }
 
     @Test
-    void oneUnknownSymbol_rejectsTheWholeRequest_andSubscribesNone() {
+    @DisplayName("one unknown symbol rejects the whole request and subscribes none")
+    void oneUnknownSymbolRejectsTheWholeRequestAndSubscribesNone() {
         final MdArtioRequestAdapter adapter = newAdapter(true, null, null);
 
         final boolean ok = adapter.onSubscribeAll(session, new String[] {"AAPL", "UNKN", "MSFT"},
@@ -333,7 +345,8 @@ final class MdArtioRequestAdapterTest {
     }
 
     @Test
-    void theSessionLimit_countsEverySymbolTheRequestAdds() {
+    @DisplayName("the session limit counts every symbol the request adds")
+    void theSessionLimitCountsEverySymbolTheRequestAdds() {
         when(bridge.onSubscribeArtio(any(), anyInt(), any(), anyBoolean(), anyInt())).thenReturn(true);
         final MdArtioRequestAdapter adapter = newAdapter(true, /*maxPerSession=*/ 1, null);
 
@@ -347,7 +360,8 @@ final class MdArtioRequestAdapterTest {
     }
 
     @Test
-    void theSymbolsPerRequestLimit_countsTheSymbolsNamed_whateverNoRelatedSymSays() {
+    @DisplayName("the symbols per request limit counts the symbols named whatever no related sym says")
+    void theSymbolsPerRequestLimitCountsTheSymbolsNamedWhateverNoRelatedSymSays() {
         final MdArtioRequestAdapter adapter = newAdapter(true, null, /*maxSymbols=*/ 1);
 
         final boolean ok = adapter.onSubscribeAll(session, new String[] {"AAPL", "MSFT"},
@@ -359,7 +373,8 @@ final class MdArtioRequestAdapterTest {
     }
 
     @Test
-    void aSymbolNamedTwice_isSubscribedOnce() {
+    @DisplayName("a symbol named twice is subscribed once")
+    void aSymbolNamedTwiceIsSubscribedOnce() {
         when(bridge.onSubscribeArtio(any(), anyInt(), any(), anyBoolean(), anyInt())).thenReturn(true);
         final MdArtioRequestAdapter adapter = newAdapter(true, /*maxPerSession=*/ 2, null);
 
@@ -372,7 +387,8 @@ final class MdArtioRequestAdapterTest {
     }
 
     @Test
-    void aBridgeRefusalPartWay_undoesTheSymbolsAlreadySubscribedByTheRequest() {
+    @DisplayName("a bridge refusal part way undoes the symbols already subscribed by the request")
+    void aBridgeRefusalPartWayUndoesTheSymbolsAlreadySubscribedByTheRequest() {
         when(bridge.onSubscribeArtio(eq(session), eq(0), any(byte[].class), anyBoolean(), anyInt())).thenReturn(true);
         when(bridge.onSubscribeArtio(eq(session), eq(1), any(byte[].class), anyBoolean(), anyInt())).thenReturn(false);
         final MdArtioRequestAdapter adapter = newAdapter(true, null, null);
@@ -387,7 +403,8 @@ final class MdArtioRequestAdapterTest {
     }
 
     @Test
-    void anUnsubscribeNamingSeveralSymbols_removesEachOfThem() {
+    @DisplayName("an unsubscribe naming several symbols removes each of them")
+    void anUnsubscribeNamingSeveralSymbolsRemovesEachOfThem() {
         when(bridge.onSubscribeArtio(any(), anyInt(), any(), anyBoolean(), anyInt())).thenReturn(true);
         final MdArtioRequestAdapter adapter = newAdapter(true, null, null);
         adapter.onSubscribeAll(session, new String[] {"AAPL", "MSFT"},
@@ -401,7 +418,8 @@ final class MdArtioRequestAdapterTest {
     }
 
     @Test
-    void anUnservableRequest_isAnsweredWithAReject() {
+    @DisplayName("an unservable request is answered with a reject")
+    void anUnservableRequestIsAnsweredWithAReject() {
         final MdArtioRequestAdapter adapter = newAdapter(true, null, null);
 
         adapter.onUnservableRequest(session, ascii("REQ-8"), 5, true, "Too many symbols in request");
@@ -412,7 +430,8 @@ final class MdArtioRequestAdapterTest {
 
     /// Feature 041 RD-4: an unknown or mismatched SecurityID is refused as an unknown symbol.
     @Test
-    void anUnknownInstrumentBySecurityId_isRejectedWithTheUnknownSymbolReason() {
+    @DisplayName("an unknown instrument by security id is rejected with the unknown symbol reason")
+    void anUnknownInstrumentBySecurityIdIsRejectedWithTheUnknownSymbolReason() {
         final MdArtioRequestAdapter adapter = newAdapter(true, null, null);
 
         adapter.onInstrumentRefused(session, ascii("REQ-9"), 5, true,
@@ -424,7 +443,8 @@ final class MdArtioRequestAdapterTest {
 
     /// Feature 041 RD-4: half a SecurityID pair is refused with no MDReqRejReason.
     @Test
-    void halfASecurityIdPair_isRejectedWithNoReason() {
+    @DisplayName("half a security id pair is rejected with no reason")
+    void halfASecurityIdPairIsRejectedWithNoReason() {
         final MdArtioRequestAdapter adapter = newAdapter(true, null, null);
 
         adapter.onInstrumentRefused(session, ascii("REQ-A"), 5, false, "SecurityID requires SecurityIDSource");

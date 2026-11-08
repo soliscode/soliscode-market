@@ -2,6 +2,7 @@ package com.soliscode.market.matching;
 
 import java.util.Objects;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -13,7 +14,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class DormantEntryPoolTest {
 
     @Test
-    void should_claimEntry_when_poolHasCapacity() {
+    @DisplayName("should claim entry when pool has capacity")
+    void shouldClaimEntryWhenPoolHasCapacity() {
         DormantEntryPool pool = new DormantEntryPool(10);
         DormantEntry entry = pool.claim();
         assertThat(entry).isNotNull();
@@ -21,7 +23,8 @@ class DormantEntryPoolTest {
     }
 
     @Test
-    void should_returnNull_when_poolExhausted() {
+    @DisplayName("should return null when pool exhausted")
+    void shouldReturnNullWhenPoolExhausted() {
         DormantEntryPool pool = new DormantEntryPool(2);
         pool.claim();
         pool.claim();
@@ -29,7 +32,8 @@ class DormantEntryPoolTest {
     }
 
     @Test
-    void should_resetFields_when_claimed() {
+    @DisplayName("should reset fields when claimed")
+    void shouldResetFieldsWhenClaimed() {
         DormantEntryPool pool = new DormantEntryPool(1);
         DormantEntry entry = Objects.requireNonNull(pool.claim());
         entry.orderId = 42L;
@@ -48,7 +52,8 @@ class DormantEntryPoolTest {
     }
 
     @Test
-    void should_releaseAndReclaim() {
+    @DisplayName("should release and reclaim")
+    void shouldReleaseAndReclaim() {
         DormantEntryPool pool = new DormantEntryPool(1);
         DormantEntry entry = Objects.requireNonNull(pool.claim());
         assertThat(pool.available()).isEqualTo(0);
@@ -58,20 +63,23 @@ class DormantEntryPoolTest {
     }
 
     @Test
-    void should_rejectNonPositiveCapacity() {
+    @DisplayName("should reject non positive capacity")
+    void shouldRejectNonPositiveCapacity() {
         assertThatThrownBy(() -> new DormantEntryPool(0))
                 .isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test
-    void should_reportCorrectCapacity() {
+    @DisplayName("should report correct capacity")
+    void shouldReportCorrectCapacity() {
         DormantEntryPool pool = new DormantEntryPool(64);
         assertThat(pool.capacity()).isEqualTo(64);
         assertThat(pool.available()).isEqualTo(64);
     }
 
     @Test
-    void should_supportFullCapacityCycling() {
+    @DisplayName("should support full capacity cycling")
+    void shouldSupportFullCapacityCycling() {
         int capacity = 20;
         DormantEntryPool pool = new DormantEntryPool(capacity);
         DormantEntry[] entries = new DormantEntry[capacity];

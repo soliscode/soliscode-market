@@ -7,6 +7,7 @@ import java.util.Optional;
 import java.util.Set;
 
 import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -23,7 +24,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 class TimerWindowStrategyTest {
 
     @Test
-    void should_returnDeadline_basedOnTimerSeconds() {
+    @DisplayName("should return deadline based on timer seconds")
+    void shouldReturnDeadlineBasedOnTimerSeconds() {
         TimerWindowStrategy strategy = new TimerWindowStrategy(30);
         long before = System.currentTimeMillis();
         long deadline = strategy.onRfqOpened(1L, 1, 0);
@@ -32,7 +34,8 @@ class TimerWindowStrategyTest {
     }
 
     @Test
-    void should_acceptRequesterExpiry_whenSupplied() {
+    @DisplayName("should accept requester expiry when supplied")
+    void shouldAcceptRequesterExpiryWhenSupplied() {
         TimerWindowStrategy strategy = new TimerWindowStrategy(30);
         long requestedExpiry = System.currentTimeMillis() + 20_000;
         long deadline = strategy.onRfqOpened(1L, 1, requestedExpiry);
@@ -40,7 +43,8 @@ class TimerWindowStrategyTest {
     }
 
     @Test
-    void should_neverCloseOnQuoteReceipt() {
+    @DisplayName("should never close on quote receipt")
+    void shouldNeverCloseOnQuoteReceipt() {
         TimerWindowStrategy strategy = new TimerWindowStrategy(30);
         assertThat(strategy.onQuoteReceived(1L, 1)).isFalse();
         assertThat(strategy.onQuoteReceived(1L, 5)).isFalse();
@@ -51,7 +55,8 @@ class TimerWindowStrategyTest {
     // ------------------------------------------------------------------
 
     @Test
-    void should_useResolverDuration_whenInstrumentHasOverride() {
+    @DisplayName("should use resolver duration when instrument has override")
+    void shouldUseResolverDurationWhenInstrumentHasOverride() {
         InstrumentEffectiveConfigResolver resolver = newResolverReturning(
                 1, Duration.ofSeconds(7), Duration.ofSeconds(15));
         TimerWindowStrategy strategy = new TimerWindowStrategy(30, resolver);
@@ -64,7 +69,8 @@ class TimerWindowStrategyTest {
     }
 
     @Test
-    void should_useVenueDefault_whenInstrumentHasNoOverride() {
+    @DisplayName("should use venue default when instrument has no override")
+    void shouldUseVenueDefaultWhenInstrumentHasNoOverride() {
         // Per-instrument override absent; resolver walks to venue tier.
         InstrumentEffectiveConfigResolver resolver = newResolverReturning(
                 1, null, Duration.ofSeconds(20));
@@ -80,7 +86,8 @@ class TimerWindowStrategyTest {
     }
 
     @Test
-    void should_fallBackToStaticTimer_whenResolverThrows() {
+    @DisplayName("should fall back to static timer when resolver throws")
+    void shouldFallBackToStaticTimerWhenResolverThrows() {
         InstrumentEffectiveConfigResolver resolver = throwingResolver();
         TimerWindowStrategy strategy = new TimerWindowStrategy(30, resolver);
 
@@ -92,7 +99,8 @@ class TimerWindowStrategyTest {
     }
 
     @Test
-    void should_honorRequesterExpiry_evenWithResolverPresent() {
+    @DisplayName("should honor requester expiry even with resolver present")
+    void shouldHonorRequesterExpiryEvenWithResolverPresent() {
         InstrumentEffectiveConfigResolver resolver = newResolverReturning(
                 1, Duration.ofSeconds(7), Duration.ofSeconds(15));
         TimerWindowStrategy strategy = new TimerWindowStrategy(30, resolver);

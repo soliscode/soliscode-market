@@ -97,24 +97,24 @@
 
 | Method | Scenario | Validates |
 |--------|----------|-----------|
-| `should_offerAndPollCommand_when_spscMode` | Single producer sends a command; consumer polls it | `send()` returns true; `pollCommand()` returns same object reference |
-| `should_offerAndPollCommand_when_mpscMode` | Single producer sends a command via MPSC queue | Same reference returned; `poll()` returns null on event queue |
-| `should_returnFalse_when_commandQueueFull` | Offer until queue at capacity (N+1 offers) | N-th offer returns true; N+1-th offer returns false |
-| `should_returnNull_when_commandQueueEmpty` | `pollCommand()` on empty transport | Returns null without throwing |
-| `should_sendEventAndPoll_when_consumerSendsEvent` | Consumer calls `sendEvent()`; producer-side calls `poll()` | Returned event is same object reference |
-| `should_returnFalse_when_eventQueueFull` | Fill event queue then offer one more | Extra offer returns false |
-| `should_drainAllEvents_when_limitExceedsDepth` | Three events enqueued; `drain(handler, 10)` called | Handler called exactly 3 times; returns 3 |
-| `should_drainUpToLimit_when_limitLessThanDepth` | Five events enqueued; `drain(handler, 2)` called | Handler called exactly 2 times; 3 events remain |
-| `should_returnFalse_on_send_when_closed` | `close()` then `send()` | Returns false immediately; no NPE |
-| `should_returnNull_on_poll_when_closed` | `close()` then `poll()` | Returns null immediately |
-| `should_returnNull_on_pollCommand_when_closed` | `close()` then `pollCommand()` | Returns null immediately |
-| `should_beIdempotent_when_closedTwice` | `close()` twice | No exception; all subsequent operations return false/null |
-| `should_acceptPowerOfTwoCapacity_when_constructing` | Construct with capacity=64, 128, 1024, 4096 | All succeed without exception |
-| `should_isolateCommandAndEventQueues` | Send command and event simultaneously | Command polled via `pollCommand()`; event polled via `poll()`; no cross-contamination |
-| `should_preserveOrderFifo_when_multipleCommandsSent` | Send 10 commands; poll 10 | Returned in same FIFO order |
-| `should_returnZero_from_drain_when_queueEmpty` | `drain(handler, 5)` on empty transport | Returns 0; handler never called |
+| `shouldOfferAndPollCommandWhenSpscMode` | Single producer sends a command; consumer polls it | `send()` returns true; `pollCommand()` returns same object reference |
+| `shouldOfferAndPollCommandWhenMpscMode` | Single producer sends a command via MPSC queue | Same reference returned; `poll()` returns null on event queue |
+| `shouldReturnFalseWhenCommandQueueFull` | Offer until queue at capacity (N+1 offers) | N-th offer returns true; N+1-th offer returns false |
+| `shouldReturnNullWhenCommandQueueEmpty` | `pollCommand()` on empty transport | Returns null without throwing |
+| `shouldSendEventAndPollWhenConsumerSendsEvent` | Consumer calls `sendEvent()`; producer-side calls `poll()` | Returned event is same object reference |
+| `shouldReturnFalseWhenEventQueueFull` | Fill event queue then offer one more | Extra offer returns false |
+| `shouldDrainAllEventsWhenLimitExceedsDepth` | Three events enqueued; `drain(handler, 10)` called | Handler called exactly 3 times; returns 3 |
+| `shouldDrainUpToLimitWhenLimitLessThanDepth` | Five events enqueued; `drain(handler, 2)` called | Handler called exactly 2 times; 3 events remain |
+| `shouldReturnFalseOnSendWhenClosed` | `close()` then `send()` | Returns false immediately; no NPE |
+| `shouldReturnNullOnPollWhenClosed` | `close()` then `poll()` | Returns null immediately |
+| `shouldReturnNullOnPollCommandWhenClosed` | `close()` then `pollCommand()` | Returns null immediately |
+| `shouldBeIdempotentWhenClosedTwice` | `close()` twice | No exception; all subsequent operations return false/null |
+| `shouldAcceptPowerOfTwoCapacityWhenConstructing` | Construct with capacity=64, 128, 1024, 4096 | All succeed without exception |
+| `shouldIsolateCommandAndEventQueues` | Send command and event simultaneously | Command polled via `pollCommand()`; event polled via `poll()`; no cross-contamination |
+| `shouldPreserveOrderFifoWhenMultipleCommandsSent` | Send 10 commands; poll 10 | Returned in same FIFO order |
+| `shouldReturnZeroFromDrainWhenQueueEmpty` | `drain(handler, 5)` on empty transport | Returns 0; handler never called |
 | `should_notAllocate_when_sendAndPollOnHotPath` | 1,000 send/poll cycles after warmup | No heap allocation detected (via `HeapAllocationInstrumentor` or `jol`) |
-| `should_handleCapacityOf1_when_minimalQueue` | Construct with capacity=1; offer, then offer again | Second offer returns false; after poll, next offer succeeds |
+| `shouldHandleCapacityOf1WhenMinimalQueue` | Construct with capacity=1; offer, then offer again | Second offer returns false; after poll, next offer succeeds |
 
 ### `InProcessTransportFactoryTest`
 
@@ -123,11 +123,11 @@
 
 | Method | Scenario | Validates |
 |--------|----------|-----------|
-| `should_createMpscTransport_when_createMpscCalled` | `factory.createMpsc()` | Returns `InProcessTransport` with MPSC command queue |
-| `should_createSpscTransport_when_createSpscCalled` | `factory.createSpsc()` | Returns `InProcessTransport` with SPSC command queue |
-| `should_throwException_when_capacityNotPowerOfTwo` | Construct factory with capacity=100 | `IllegalArgumentException` thrown |
-| `should_acceptAllPowerOfTwoCapacities` | Construct factory with 1, 2, 4, …, 65536 | All succeed; each created transport has correct capacity |
-| `should_useConfiguredCapacity_when_creating` | Factory with capacity=64; create transport; fill to 64; verify 65th fails | Transport enforces the configured capacity |
+| `shouldCreateMpscTransportWhenCreateMpscCalled` | `factory.createMpsc()` | Returns `InProcessTransport` with MPSC command queue |
+| `shouldCreateSpscTransportWhenCreateSpscCalled` | `factory.createSpsc()` | Returns `InProcessTransport` with SPSC command queue |
+| `shouldThrowExceptionWhenCapacityNotPowerOfTwo` | Construct factory with capacity=100 | `IllegalArgumentException` thrown |
+| `shouldAcceptAllPowerOfTwoCapacities` | Construct factory with 1, 2, 4, …, 65536 | All succeed; each created transport has correct capacity |
+| `shouldUseConfiguredCapacityWhenCreating` | Factory with capacity=64; create transport; fill to 64; verify 65th fails | Transport enforces the configured capacity |
 
 ### `FrameCodecTest`
 
@@ -136,13 +136,13 @@
 
 | Method | Scenario | Validates |
 |--------|----------|-----------|
-| `should_writePayloadSize_when_writeHeaderCalled` | `writeHeader(buffer, 72)` | Buffer position 0 contains big-endian int 72 |
-| `should_readPayloadSize_when_headerPresent` | Buffer has 4 bytes containing int 72; `readHeader()` called | Returns 72 |
-| `should_returnNegativeOne_when_bufferHasFewerThan4Bytes` | Buffer with 3 bytes remaining; `readHeader()` called | Returns -1 |
-| `should_readZeroPayloadSize_when_headerIsZero` | Buffer contains big-endian int 0 | Returns 0 (valid empty payload) |
-| `should_writeMaxInt_when_maxPayloadSize` | `writeHeader(buffer, Integer.MAX_VALUE)` | `readHeader()` returns `Integer.MAX_VALUE` |
-| `should_writeMinimumPayload_when_size1` | `writeHeader(buffer, 1)` | `readHeader()` returns 1 |
-| `should_notAdvancePosition_when_writeHeader` | Check buffer position before and after `writeHeader()` | Position unchanged (writes at index 0 with absolute put) |
+| `shouldWritePayloadSizeWhenWriteHeaderCalled` | `writeHeader(buffer, 72)` | Buffer position 0 contains big-endian int 72 |
+| `shouldReadPayloadSizeWhenHeaderPresent` | Buffer has 4 bytes containing int 72; `readHeader()` called | Returns 72 |
+| `shouldReturnNegativeOneWhenBufferHasFewerThan4Bytes` | Buffer with 3 bytes remaining; `readHeader()` called | Returns -1 |
+| `shouldReadZeroPayloadSizeWhenHeaderIsZero` | Buffer contains big-endian int 0 | Returns 0 (valid empty payload) |
+| `shouldWriteMaxIntWhenMaxPayloadSize` | `writeHeader(buffer, Integer.MAX_VALUE)` | `readHeader()` returns `Integer.MAX_VALUE` |
+| `shouldWriteMinimumPayloadWhenSize1` | `writeHeader(buffer, 1)` | `readHeader()` returns 1 |
+| `shouldNotAdvancePositionWhenWriteHeader` | Check buffer position before and after `writeHeader()` | Position unchanged (writes at index 0 with absolute put) |
 | `should_notAdvancePosition_when_readHeader` | Check buffer position before and after `readHeader()` | Position unchanged (reads at index 0 with absolute get) |
 
 ### `SbeCodecMatchingCommandTest`
@@ -152,19 +152,19 @@
 
 | Method | Scenario | Validates |
 |--------|----------|-----------|
-| `should_encodeAndDecodeNewOrder_when_allFieldsPopulated` | Encode a newOrder fixture; decode; compare all fields | All 13 fields match exactly |
-| `should_encodeAndDecodeCancel_when_commandType2` | commandType=2 encode/decode | `commandType()` returns 2; order fields preserved |
-| `should_encodeAndDecodeMaxValues_when_longFieldsAtMaxLong` | Encode with all long fields = `Long.MAX_VALUE` | All long fields decode correctly (no sign truncation) |
-| `should_encodeAndDecodeZeroValues_when_allFieldsZero` | Encode with all fields = 0 | All fields decode as 0 |
+| `shouldEncodeAndDecodeNewOrderWhenAllFieldsPopulated` | Encode a newOrder fixture; decode; compare all fields | All 13 fields match exactly |
+| `shouldEncodeAndDecodeCancelWhenCommandType2` | commandType=2 encode/decode | `commandType()` returns 2; order fields preserved |
+| `shouldEncodeAndDecodeMaxValuesWhenLongFieldsAtMaxLong` | Encode with all long fields = `Long.MAX_VALUE` | All long fields decode correctly (no sign truncation) |
+| `shouldEncodeAndDecodeZeroValuesWhenAllFieldsZero` | Encode with all fields = 0 | All fields decode as 0 |
 | `should_returnEncodedLength_of72Bytes` | Encode newOrder and check return value | Encoded length = 72 |
-| `should_encodeAtOffset_when_nonZeroOffset` | Encode at offset=8 in a 128-byte buffer | Decode at same offset returns correct fields |
-| `should_returnFlyweightNotCopy_when_decoding` | Decode; check returned type | Returned object is `FlyweightMatchingCommand` instance |
-| `should_invalidateFlyweight_when_subsequentDecodeIsCalled` | Decode command A; store reference; decode command B; read from stored reference | Fields on stored reference now reflect command B (flyweight reuse contract) |
-| `should_encodeSide0And1_when_buyAndSell` | Encode side=0 (BUY), decode; encode side=1 (SELL), decode | Decoded side values match encoded values |
-| `should_encodeAllCommandTypes_when_1Through8` | Encode commandType 1–8 | Each decodes to the same value |
-| `should_encodeAllOrderTypes_when_0Through5` | Encode orderType 0–5 | Each decodes correctly |
-| `should_encodeNegativePrice_when_priceIsNegativeLong` | Encode price = -1L | Decodes to -1L |
-| `should_encodeLargeOrderId_when_upperBitsSet` | orderId with upper 16 bits set (sessionId encoding) | Full 64-bit value survives encode/decode |
+| `shouldEncodeAtOffsetWhenNonZeroOffset` | Encode at offset=8 in a 128-byte buffer | Decode at same offset returns correct fields |
+| `shouldReturnFlyweightNotCopyWhenDecoding` | Decode; check returned type | Returned object is `FlyweightMatchingCommand` instance |
+| `shouldInvalidateFlyweightWhenSubsequentDecodeIsCalled` | Decode command A; store reference; decode command B; read from stored reference | Fields on stored reference now reflect command B (flyweight reuse contract) |
+| `shouldEncodeSide0And1WhenBuyAndSell` | Encode side=0 (BUY), decode; encode side=1 (SELL), decode | Decoded side values match encoded values |
+| `shouldEncodeAllCommandTypesWhen1Through8` | Encode commandType 1–8 | Each decodes to the same value |
+| `shouldEncodeAllOrderTypesWhen0Through5` | Encode orderType 0–5 | Each decodes correctly |
+| `shouldEncodeNegativePriceWhenPriceIsNegativeLong` | Encode price = -1L | Decodes to -1L |
+| `shouldEncodeLargeOrderIdWhenUpperBitsSet` | orderId with upper 16 bits set (sessionId encoding) | Full 64-bit value survives encode/decode |
 | `should_notAllocate_when_encodingAndDecoding` | 10,000 encode/decode cycles after warmup | No heap allocation in steady state |
 
 ### `SbeCodecMatchingEventTest`
@@ -174,15 +174,15 @@
 
 | Method | Scenario | Validates |
 |--------|----------|-----------|
-| `should_encodeAndDecodePartialFill_when_allFieldsPopulated` | Encode a partialFill fixture; decode; compare all fields | eventType, orderId, execType, fillPrice, fillQty, leavesQty, cumQty all match |
-| `should_encodeAndDecodeFullFill_when_leavesQtyZero` | Encode fullFill; decode | leavesQty=0, cumQty equals original quantity |
-| `should_encodeAndDecodeMaxValues_when_longFieldsAtMaxLong` | All long fields = `Long.MAX_VALUE` | All decode correctly |
+| `shouldEncodeAndDecodePartialFillWhenAllFieldsPopulated` | Encode a partialFill fixture; decode; compare all fields | eventType, orderId, execType, fillPrice, fillQty, leavesQty, cumQty all match |
+| `shouldEncodeAndDecodeFullFillWhenLeavesQtyZero` | Encode fullFill; decode | leavesQty=0, cumQty equals original quantity |
+| `shouldEncodeAndDecodeMaxValuesWhenLongFieldsAtMaxLong` | All long fields = `Long.MAX_VALUE` | All decode correctly |
 | `should_returnEncodedLength_of44Bytes` | Encode event; check return value | Encoded length = 44 |
-| `should_returnFlyweightNotCopy_when_decoding` | Decode returns `FlyweightMatchingEvent` | Correct runtime type |
-| `should_invalidateFlyweight_when_subsequentDecodeIsCalled` | Decode event A; store reference; decode event B; read A's reference | Reflects event B (flyweight reuse) |
-| `should_encodeAllEventTypes_when_1Through5` | Encode eventType 1–5; decode each | All decode to same value |
-| `should_encodeAllExecTypes_when_0Through6` | Encode execType 0–6; decode each | All decode correctly |
-| `should_encodeAtNonZeroOffset` | Encode at offset=4; decode at offset=4 | Fields match |
+| `shouldReturnFlyweightNotCopyWhenDecoding` | Decode returns `FlyweightMatchingEvent` | Correct runtime type |
+| `shouldInvalidateFlyweightWhenSubsequentDecodeIsCalled` | Decode event A; store reference; decode event B; read A's reference | Reflects event B (flyweight reuse) |
+| `shouldEncodeAllEventTypesWhen1Through5` | Encode eventType 1–5; decode each | All decode to same value |
+| `shouldEncodeAllExecTypesWhen0Through6` | Encode execType 0–6; decode each | All decode correctly |
+| `shouldEncodeAtNonZeroOffset` | Encode at offset=4; decode at offset=4 | Fields match |
 | `should_notAllocate_when_encodingAndDecoding` | 10,000 cycles after warmup | No heap allocation |
 
 ### `SbeCodecBookChangedTest`
@@ -212,7 +212,7 @@
 | `should_encodeMaxValues_when_longMaxValue` | bestBidPrice and bestAskPrice at `Long.MAX_VALUE` | Decode correctly |
 | `should_encodeZeroValues_when_allZero` | All fields=0 | Decode as 0 |
 | `should_returnEncodedLength_of24Bytes` | Check return value of encode | Returns 24 |
-| `should_encodeAtOffset_when_nonZeroOffset` | Encode at offset=16 | Decode at same offset returns correct fields |
+| `shouldEncodeAtOffsetWhenNonZeroOffset` | Encode at offset=16 | Decode at same offset returns correct fields |
 | `should_notAllocate_when_encodingAndDecoding` | 10,000 cycles after warmup | No heap allocation |
 
 ### `FlyweightMatchingCommandTest`
@@ -222,16 +222,16 @@
 
 | Method | Scenario | Validates |
 |--------|----------|-----------|
-| `should_delegateCommandType_when_accessorCalled` | Mock returns 3; read `commandType()` | Returns 3 |
-| `should_delegateSessionId_when_accessorCalled` | Mock returns 42; read `sessionId()` | Returns 42 |
-| `should_delegateInstrumentId_when_accessorCalled` | Mock returns 1; read `instrumentId()` | Returns 1 |
-| `should_delegateOrderId_when_accessorCalled` | Mock returns large long; read `orderId()` | Returns same long |
-| `should_delegateSide_when_accessorCalled` | Mock returns 1 (SELL); read `side()` | Returns 1 |
-| `should_delegatePrice_when_accessorCalled` | Mock returns 15000000L; read `price()` | Returns same value |
-| `should_delegateStopPrice_when_accessorCalled` | Mock returns 14800000L; read `stopPrice()` | Returns same value |
-| `should_delegateQuantity_when_accessorCalled` | Mock returns 500L; read `quantity()` | Returns 500 |
-| `should_delegateDisplayQuantity_when_accessorCalled` | Mock returns 100L; read `displayQuantity()` | Returns 100 |
-| `should_delegateMinQuantity_when_accessorCalled` | Mock returns 50L; read `minQuantity()` | Returns 50 |
+| `shouldDelegateCommandTypeWhenAccessorCalled` | Mock returns 3; read `commandType()` | Returns 3 |
+| `shouldDelegateSessionIdWhenAccessorCalled` | Mock returns 42; read `sessionId()` | Returns 42 |
+| `shouldDelegateInstrumentIdWhenAccessorCalled` | Mock returns 1; read `instrumentId()` | Returns 1 |
+| `shouldDelegateOrderIdWhenAccessorCalled` | Mock returns large long; read `orderId()` | Returns same long |
+| `shouldDelegateSideWhenAccessorCalled` | Mock returns 1 (SELL); read `side()` | Returns 1 |
+| `shouldDelegatePriceWhenAccessorCalled` | Mock returns 15000000L; read `price()` | Returns same value |
+| `shouldDelegateStopPriceWhenAccessorCalled` | Mock returns 14800000L; read `stopPrice()` | Returns same value |
+| `shouldDelegateQuantityWhenAccessorCalled` | Mock returns 500L; read `quantity()` | Returns 500 |
+| `shouldDelegateDisplayQuantityWhenAccessorCalled` | Mock returns 100L; read `displayQuantity()` | Returns 100 |
+| `shouldDelegateMinQuantityWhenAccessorCalled` | Mock returns 50L; read `minQuantity()` | Returns 50 |
 
 ### `FlyweightMatchingEventTest`
 
@@ -240,14 +240,14 @@
 
 | Method | Scenario | Validates |
 |--------|----------|-----------|
-| `should_delegateEventType_when_accessorCalled` | Mock returns 1; read `eventType()` | Returns 1 |
-| `should_delegateOrderId_when_accessorCalled` | Mock returns large long; read `orderId()` | Returns same value |
-| `should_delegateExecType_when_accessorCalled` | Mock returns 2 (FILL); read `execType()` | Returns 2 |
-| `should_delegateFillPrice_when_accessorCalled` | Mock returns 15000000L; read `fillPrice()` | Returns same value |
-| `should_delegateFillQuantity_when_accessorCalled` | Mock returns 100L; read `fillQuantity()` | Returns 100 |
-| `should_delegateLeavesQuantity_when_accessorCalled` | Mock returns 0L; read `leavesQuantity()` | Returns 0 |
-| `should_delegateCumulativeQuantity_when_accessorCalled` | Mock returns 200L; read `cumulativeQuantity()` | Returns 200 |
-| `should_reflectNewDecoder_when_wrappedWithNewDecoder` | Wrap decoder A, read; wrap decoder B, read | Second read reflects decoder B values |
+| `shouldDelegateEventTypeWhenAccessorCalled` | Mock returns 1; read `eventType()` | Returns 1 |
+| `shouldDelegateOrderIdWhenAccessorCalled` | Mock returns large long; read `orderId()` | Returns same value |
+| `shouldDelegateExecTypeWhenAccessorCalled` | Mock returns 2 (FILL); read `execType()` | Returns 2 |
+| `shouldDelegateFillPriceWhenAccessorCalled` | Mock returns 15000000L; read `fillPrice()` | Returns same value |
+| `shouldDelegateFillQuantityWhenAccessorCalled` | Mock returns 100L; read `fillQuantity()` | Returns 100 |
+| `shouldDelegateLeavesQuantityWhenAccessorCalled` | Mock returns 0L; read `leavesQuantity()` | Returns 0 |
+| `shouldDelegateCumulativeQuantityWhenAccessorCalled` | Mock returns 200L; read `cumulativeQuantity()` | Returns 200 |
+| `shouldReflectNewDecoderWhenWrappedWithNewDecoder` | Wrap decoder A, read; wrap decoder B, read | Second read reflects decoder B values |
 
 ### `TextCodecMatchingCommandTest`
 
@@ -262,9 +262,9 @@
 | `should_roundTrip_when_cancelCommand` | commandType=2, encode then decode | commandType() returns 2 |
 | `should_roundTrip_when_maxValues` | Encode with `Long.MAX_VALUE` fields; decode | All long fields preserved as strings |
 | `should_roundTrip_when_negativeValues` | Encode price=-1L; decode | price() returns -1L |
-| `should_returnMutableMatchingCommand_when_decoding` | Decode returns `MutableMatchingCommand` | Correct runtime type |
-| `should_reuseDecodeTarget_when_decodingTwice` | Decode command A; store reference; decode command B; read A | Same object reference but with B's values (reuse contract) |
-| `should_encodeFieldsInExpectedOrder` | Encode and check first two fields in output | Output starts with `commandType=` |
+| `shouldReturnMutableMatchingCommandWhenDecoding` | Decode returns `MutableMatchingCommand` | Correct runtime type |
+| `shouldReuseDecodeTargetWhenDecodingTwice` | Decode command A; store reference; decode command B; read A | Same object reference but with B's values (reuse contract) |
+| `shouldEncodeFieldsInExpectedOrder` | Encode and check first two fields in output | Output starts with `commandType=` |
 | `should_throw_when_requiredFieldMissing` | Decode a string missing `commandType` field | `IllegalArgumentException` or equivalent thrown |
 
 ### `TextCodecMatchingEventTest`
@@ -278,8 +278,8 @@
 | `should_decodeAllFields_when_validEncodedString` | Decode a valid event wire string | All 7 fields correct |
 | `should_roundTrip_when_encodeAndDecode` | Encode then decode | All fields identical |
 | `should_roundTrip_when_maxValues` | Encode with `Long.MAX_VALUE` fields | All preserved |
-| `should_returnMutableMatchingEvent_when_decoding` | Decode returns `MutableMatchingEvent` | Correct runtime type |
-| `should_reuseDecodeTarget_when_decodingTwice` | Decode event A, decode event B, read from A's reference | Reflects B's values (reuse contract) |
+| `shouldReturnMutableMatchingEventWhenDecoding` | Decode returns `MutableMatchingEvent` | Correct runtime type |
+| `shouldReuseDecodeTargetWhenDecodingTwice` | Decode event A, decode event B, read from A's reference | Reflects B's values (reuse contract) |
 | `should_throw_when_requiredFieldMissing` | Decode string missing `eventType` | Exception thrown |
 | `should_roundTrip_when_zeroValues` | Encode zeros; decode | All fields decode as 0 |
 
@@ -293,10 +293,10 @@
 | `should_returnFluentBuilder_when_setterCalled` | `cmd.commandType(1).sessionId(2)` | Returns same instance; fields set |
 | `should_readBackAllFields_when_allSet` | Set all 13 fields; read all back | All values match |
 | `should_zeroAllFields_when_reset` | Set all fields; call `reset()`; read all | All fields return 0 |
-| `should_implementMatchingCommandInterface` | Assign to `MatchingCommand` reference | Compiles; all accessor methods accessible |
-| `should_setAndReadNegativeLongFields` | price = Long.MIN_VALUE | Reads back correctly |
+| `shouldImplementMatchingCommandInterface` | Assign to `MatchingCommand` reference | Compiles; all accessor methods accessible |
+| `shouldSetAndReadNegativeLongFields` | price = Long.MIN_VALUE | Reads back correctly |
 | `should_setAndReadMaxLongFields` | All long fields = `Long.MAX_VALUE` | All read back correctly |
-| `should_initialiseAllFieldsToZero_when_constructed` | New instance, read all fields | All return 0 without explicit set |
+| `shouldInitialiseAllFieldsToZeroWhenConstructed` | New instance, read all fields | All return 0 without explicit set |
 
 ### `MutableMatchingEventTest`
 
@@ -308,9 +308,9 @@
 | `should_returnFluentBuilder_when_setterCalled` | `event.eventType(1).orderId(99L)` | Returns same instance; fields set |
 | `should_readBackAllFields_when_allSet` | Set all 7 fields; read all back | All values match |
 | `should_zeroAllFields_when_reset` | Set all fields; call `reset()`; read all | All fields return 0 |
-| `should_implementMatchingEventInterface` | Assign to `MatchingEvent` reference | Compiles; all accessors work |
+| `shouldImplementMatchingEventInterface` | Assign to `MatchingEvent` reference | Compiles; all accessors work |
 | `should_setAndReadMaxValues` | All long fields at `Long.MAX_VALUE` | All read back correctly |
-| `should_initialiseAllFieldsToZero_when_constructed` | New instance, read all fields | All return 0 |
+| `shouldInitialiseAllFieldsToZeroWhenConstructed` | New instance, read all fields | All return 0 |
 
 ### `MutableBookChangedTest`
 
@@ -324,8 +324,8 @@
 | `should_setAskLevel_when_setterCalled` | `setAskLevel(1, 15010000L, 200L)` | `askPrice(1)` and `askQuantity(1)` return correct values |
 | `should_setLevelCounts_when_populating` | Set 3 bid levels and 2 ask levels, update counts | `bidLevelCount()` = 3, `askLevelCount()` = 2 |
 | `should_resetLevelCounts_when_resetCalled` | Populate; call `reset()` | `bidLevelCount()` = 0, `askLevelCount()` = 0 |
-| `should_preserveArraysAfterReset_when_resetCalled` | Reset does not set array elements to zero | Arrays retain old values (caller must not rely on reset clearing arrays) |
-| `should_throwException_when_levelIndexOutOfBounds` | `setBidLevel(maxDepth, ...)` | `ArrayIndexOutOfBoundsException` |
+| `shouldPreserveArraysAfterResetWhenResetCalled` | Reset does not set array elements to zero | Arrays retain old values (caller must not rely on reset clearing arrays) |
+| `shouldThrowExceptionWhenLevelIndexOutOfBounds` | `setBidLevel(maxDepth, ...)` | `ArrayIndexOutOfBoundsException` |
 
 ### `DurableTransportTest`
 
@@ -490,11 +490,11 @@ The `market-transport` module does not have a standalone `requirements.md` — i
 
 | Constraint | Source | Test Class | Test Method(s) | Notes |
 |------------|--------|-----------|----------------|-------|
-| In-process transport passes objects by reference with no encoding | ADR-004 | `InProcessTransportTest` | `should_offerAndPollCommand_when_spscMode`, `should_offerAndPollCommand_when_mpscMode` | Same object reference returned from pollCommand |
-| MPSC queue used for multiple-session → one-consumer direction | ADR-004, java-conventions | `InProcessTransportTest` | `should_returnFalse_when_commandQueueFull` (MPSC mode) | MPSC mode construction verified in `InProcessTransportFactoryTest` |
-| SPSC queue used for single-consumer → single-session event direction | ADR-004 | `InProcessTransportTest` | `should_sendEventAndPoll_when_consumerSendsEvent` | |
-| Queue capacity must be power of two | build-and-test.md | `InProcessTransportFactoryTest` | `should_throwException_when_capacityNotPowerOfTwo`, `should_acceptAllPowerOfTwoCapacities` | |
-| Transport closes cleanly; send returns false after close | Transport contract | `InProcessTransportTest` | `should_returnFalse_on_send_when_closed`, `should_beIdempotent_when_closedTwice` | |
+| In-process transport passes objects by reference with no encoding | ADR-004 | `InProcessTransportTest` | `shouldOfferAndPollCommandWhenSpscMode`, `shouldOfferAndPollCommandWhenMpscMode` | Same object reference returned from pollCommand |
+| MPSC queue used for multiple-session → one-consumer direction | ADR-004, java-conventions | `InProcessTransportTest` | `shouldReturnFalseWhenCommandQueueFull` (MPSC mode) | MPSC mode construction verified in `InProcessTransportFactoryTest` |
+| SPSC queue used for single-consumer → single-session event direction | ADR-004 | `InProcessTransportTest` | `shouldSendEventAndPollWhenConsumerSendsEvent` | |
+| Queue capacity must be power of two | build-and-test.md | `InProcessTransportFactoryTest` | `shouldThrowExceptionWhenCapacityNotPowerOfTwo`, `shouldAcceptAllPowerOfTwoCapacities` | |
+| Transport closes cleanly; send returns false after close | Transport contract | `InProcessTransportTest` | `shouldReturnFalseOnSendWhenClosed`, `shouldBeIdempotentWhenClosedTwice` | |
 | SocketTransport uses length-prefixed frames | ADR-004, market-transport.md §4.3 | `SocketTransportSendReceiveTest`, `FrameCodecTest` | Multiple tests | Header = 4-byte big-endian length |
 | Max-frame-size enforced; oversized frames rejected | market-transport.md §4.3 | `SocketTransportErrorHandlingTest` | `should_rejectFrame_when_payloadExceedsMaxFrameSize` | |
 | Malformed frames are discarded; transport continues | market-transport.md §4.3 | `SocketTransportErrorHandlingTest` | `should_returnNull_when_malformedSbeFrameReceived`, `should_continueReading_when_malformedFrameFollowedByGoodFrame` | |
@@ -503,7 +503,7 @@ The `market-transport` module does not have a standalone `requirements.md` — i
 | DurableTransport always uses SBE for persistence log | market-transport.md §4.7 | `DurableTransportTest` | `should_encodePersistWithSbeCodec_when_sendCalled` | |
 | SBE encode/decode is zero-allocation (N-03) | NFR N-03, constitution §3 | `SbeCodecMatchingCommandTest`, `SbeCodecMatchingEventTest`, `SbeCodecEncodeBenchmark` | `should_notAllocate_when_encodingAndDecoding`, JMH `norm.alloc=0` | |
 | InProcessTransport hot-path is zero-allocation (N-03) | NFR N-03 | `InProcessTransportTest`, `InProcessTransportBenchmark` | `should_notAllocate_when_sendAndPollOnHotPath` | |
-| Flyweight valid only until next decode call | market-transport.md §9 | `FlyweightMatchingCommandTest`, `FlyweightMatchingEventTest` | `should_invalidateFlyweight_when_subsequentDecodeIsCalled` | |
+| Flyweight valid only until next decode call | market-transport.md §9 | `FlyweightMatchingCommandTest`, `FlyweightMatchingEventTest` | `shouldInvalidateFlyweightWhenSubsequentDecodeIsCalled` | |
 | SBE encoded MatchingCommand is 72 bytes | market-transport.md §8 | `SbeCodecMatchingCommandTest` | `should_returnEncodedLength_of72Bytes` | |
 | SBE encoded MatchingEvent is 44 bytes | market-transport.md §8 | `SbeCodecMatchingEventTest` | `should_returnEncodedLength_of44Bytes` | |
 | SBE encoded PriceReference is 24 bytes | market-transport.md §8 | `SbeCodecPriceReferenceTest` | `should_returnEncodedLength_of24Bytes` | |

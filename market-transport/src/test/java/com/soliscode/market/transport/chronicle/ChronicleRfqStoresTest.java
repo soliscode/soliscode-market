@@ -9,6 +9,7 @@ import net.openhft.chronicle.queue.rollcycles.LegacyRollCycles;
 import net.openhft.chronicle.wire.DocumentContext;
 
 import org.agrona.concurrent.UnsafeBuffer;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -39,7 +40,8 @@ class ChronicleRfqStoresTest {
     }
 
     @Test
-    void positions_andEvents_surviveAReopen_andAReaderResumesAfterAPosition() {
+    @DisplayName("positions and events survive a reopen and a reader resumes after a position")
+    void positionsAndEventsSurviveAReopenAndAReaderResumesAfterAPosition() {
         List<Long> positions = new ArrayList<>();
         try (ChronicleRfqEventJournal journal = new ChronicleRfqEventJournal(dir.resolve("events"))) {
             positions.add(journal.append(event(1)));
@@ -67,7 +69,8 @@ class ChronicleRfqStoresTest {
     }
 
     @Test
-    void theCommandLog_continuesItsNumbering_acrossAReopen() {
+    @DisplayName("the command log continues its numbering across a reopen")
+    void theCommandLogContinuesItsNumberingAcrossAReopen() {
         RfqCommandCodec.Logged command = new RfqCommandCodec.Logged(1, 3, 0, 0, 0xFF, 1L, 0L, 1, 0L, 0L, 0L, 0L,
                 10L, 0L, 0, 0L, 11, 0L, 0L, 0, List.of(), 0);
         try (ChronicleRfqCommandLog log = new ChronicleRfqCommandLog(dir.resolve("commands"))) {
@@ -85,7 +88,8 @@ class ChronicleRfqStoresTest {
     }
 
     @Test
-    void theCommandLog_keepsTheDealerFirmsNamed_andReadsAVersion9Entry_asNamingNone() {
+    @DisplayName("the command log keeps the dealer firms named and reads a version 9 entry as naming none")
+    void theCommandLogKeepsTheDealerFirmsNamedAndReadsAVersion9EntryAsNamingNone() {
         RfqCommandCodec.Logged named = new RfqCommandCodec.Logged(1, 3, 0, 0, 1, 1L, 0L, 1, 0L, 0L, 0L, 0L,
                 10L, 0L, 0, 0L, 11, 0L, 0L, 4, List.of(2, 5, 6), 9);
         Path commands = dir.resolve("commands-v9");
@@ -118,7 +122,8 @@ class ChronicleRfqStoresTest {
     /// T-0307: an event release 0.1.28 wrote (no marker, the 96-byte block, then its text), read back
     /// through the journal beside one written now: both whole, the old one's account and time 0.
     @Test
-    void theEventJournal_readsAVersion9Entry_withItsText_besideANewOne() {
+    @DisplayName("the event journal reads a version 9 entry with its text beside a new one")
+    void theEventJournalReadsAVersion9EntryWithItsTextBesideANewOne() {
         RfqEventCodec codec = new RfqEventCodec();
         RfqEventCodec.Journaled old = new RfqEventCodec.Journaled(RfqEvent.ENDED_RECORD, 0, 0, 42L, 7L, 9, 1,
                 101_000_000_000L, 5_000L, 102_000_000_000L, 0L, 0L, 0L, -1, 0L, 12, 0L, "Venue restarted", 0, 0L);
@@ -152,7 +157,8 @@ class ChronicleRfqStoresTest {
     /// T-0309: a best-execution entry at its caps, between ordinary ones, reads back whole and in
     /// order, across a reopen; the reused view's later contents are not what was journaled.
     @Test
-    void aBestExecutionEntry_betweenOrdinaryOnes_readsBackWholeAndInOrder() {
+    @DisplayName("a best execution entry between ordinary ones reads back whole and in order")
+    void aBestExecutionEntryBetweenOrdinaryOnesReadsBackWholeAndInOrder() {
         RfqBestExecution longest = BestExecutionFixtures.record(2L, RfqBestExecutionCodec.MAX_DEALERS,
                 RfqBestExecutionCodec.MAX_QUOTES, "e".repeat(RfqBestExecutionCodec.MAX_TEXT_BYTES));
         BestExecutionFixtures.MutableView view = new BestExecutionFixtures.MutableView(longest);
@@ -182,7 +188,8 @@ class ChronicleRfqStoresTest {
 
     /// T-0309: the venue time of the last command logged, 0 for an empty log.
     @Test
-    void theCommandLog_givesTheTimeOfItsLastCommand() {
+    @DisplayName("the command log gives the time of its last command")
+    void theCommandLogGivesTheTimeOfItsLastCommand() {
         RfqCommandCodec.Logged command = new RfqCommandCodec.Logged(1, 3, 0, 0, 0xFF, 1L, 0L, 1, 0L, 0L, 0L, 0L,
                 10L, 0L, 0, 0L, 11, 0L, 0L, 0, List.of(), 0);
         try (ChronicleRfqCommandLog log = new ChronicleRfqCommandLog(dir.resolve("commands"))) {

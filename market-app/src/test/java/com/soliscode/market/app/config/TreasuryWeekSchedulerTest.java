@@ -15,6 +15,7 @@ import java.util.function.Consumer;
 
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -72,7 +73,8 @@ class TreasuryWeekSchedulerTest {
     }
 
     @Test
-    void theOpenIsArmedTheEveningBefore_theCloseOnTheTradingDay_andNoCalls() {
+    @DisplayName("the open is armed the evening before the close on the trading day and no calls")
+    void theOpenIsArmedTheEveningBeforeTheCloseOnTheTradingDayAndNoCalls() {
         TradingScheduler s = scheduler(Clock.fixed(at(SUNDAY, 9, 0), NY));
         assertThat(s.nextFiring(UST, Boundary.OPEN, null)).isEqualTo(at(SUNDAY, 18, 30));
         assertThat(s.nextFiring(UST, Boundary.POST_CLOSE_END, null)).isEqualTo(at(MONDAY, 17, 30));
@@ -82,7 +84,8 @@ class TreasuryWeekSchedulerTest {
     }
 
     @Test
-    void afterFridaysClose_theNextOpenIsSundayEvening() {
+    @DisplayName("after fridays close the next open is sunday evening")
+    void afterFridaysCloseTheNextOpenIsSundayEvening() {
         TradingScheduler s = scheduler(Clock.fixed(at(FRIDAY, 17, 45), NY));
         assertThat(s.nextFiring(UST, Boundary.OPEN, null)).isEqualTo(at(FRIDAY.plusDays(2), 18, 30));
         assertThat(s.nextFiring(UST, Boundary.POST_CLOSE_END, null)).isEqualTo(at(FRIDAY.plusDays(3), 17, 30));
@@ -90,7 +93,8 @@ class TreasuryWeekSchedulerTest {
     }
 
     @Test
-    void sundaysOpen_firesContinuous_andMondaysClose_firesClosed() {
+    @DisplayName("sundays open fires continuous and mondays close fires closed")
+    void sundaysOpenFiresContinuousAndMondaysCloseFiresClosed() {
         ScaledVenueClock clock = new ScaledVenueClock(at(SUNDAY, 18, 30).minusMillis(300), Instant.now(), 1.0);
         TradingScheduler s = new TradingScheduler(transport, new SessionTradingStateCache(), List.of(UST),
                 new OrderContextStore(), new DailyVolumeStore(), Map.of(UST, TREASURY), NY, clock, null);

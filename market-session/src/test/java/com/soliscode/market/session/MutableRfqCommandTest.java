@@ -1,5 +1,6 @@
 package com.soliscode.market.session;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -9,7 +10,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 class MutableRfqCommandTest {
 
     @Test
-    void defaultValues_areCorrect() {
+    @DisplayName("default values are correct")
+    void defaultValuesAreCorrect() {
         MutableRfqCommand cmd = new MutableRfqCommand();
         assertThat(cmd.commandType()).isEqualTo(0);
         assertThat(cmd.sessionId()).isEqualTo(0);
@@ -27,7 +29,8 @@ class MutableRfqCommandTest {
     }
 
     @Test
-    void fluentSetters_setAllFields() {
+    @DisplayName("fluent setters set all fields")
+    void fluentSettersSetAllFields() {
         MutableRfqCommand cmd = new MutableRfqCommand()
                 .commandType(1)
                 .sessionId(2)
@@ -59,7 +62,8 @@ class MutableRfqCommandTest {
     }
 
     @Test
-    void fluentSetters_returnSameInstance_forChaining() {
+    @DisplayName("fluent setters return same instance for chaining")
+    void fluentSettersReturnSameInstanceForChaining() {
         MutableRfqCommand cmd = new MutableRfqCommand();
         assertThat(cmd.commandType(1)).isSameAs(cmd);
         assertThat(cmd.sessionId(1)).isSameAs(cmd);
@@ -77,7 +81,8 @@ class MutableRfqCommandTest {
     }
 
     @Test
-    void reset_clearsAllFields_andRestoresQuoteTypeDefault() {
+    @DisplayName("reset clears all fields and restores quote type default")
+    void resetClearsAllFieldsAndRestoresQuoteTypeDefault() {
         MutableRfqCommand cmd = new MutableRfqCommand()
                 .commandType(5)
                 .sessionId(7)

@@ -5,6 +5,7 @@ import java.util.Map;
 import java.util.function.IntUnaryOperator;
 
 import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -104,17 +105,20 @@ class BestExecutionAllocationTest {
     }
 
     @Test
-    void bestPrice_finishingAndJournalingARecord_allocatesNothing() {
+    @DisplayName("best price finishing and journaling a record allocates nothing")
+    void bestPriceFinishingAndJournalingARecordAllocatesNothing() {
         assertAllocatesNothing(new BestPriceStrategy());
     }
 
     @Test
-    void bestPriceAndSize_finishingAndJournalingARecord_allocatesNothing() {
+    @DisplayName("best price and size finishing and journaling a record allocates nothing")
+    void bestPriceAndSizeFinishingAndJournalingARecordAllocatesNothing() {
         assertAllocatesNothing(new BestPriceAndSizeStrategy());
     }
 
     @Test
-    void weighted_finishingAndJournalingARecord_allocatesNothing() {
+    @DisplayName("weighted finishing and journaling a record allocates nothing")
+    void weightedFinishingAndJournalingARecordAllocatesNothing() {
         assertAllocatesNothing(new WeightedStrategy(0.7, 0.3));
     }
 

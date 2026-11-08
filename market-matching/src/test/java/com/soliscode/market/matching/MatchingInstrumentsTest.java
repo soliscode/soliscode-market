@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.function.Consumer;
 
 import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -41,7 +42,8 @@ class MatchingInstrumentsTest {
     // ------------------------------------------------------------------
 
     @Test
-    void ordersInDifferentInstruments_neverMatch() {
+    @DisplayName("orders in different instruments never match")
+    void ordersInDifferentInstrumentsNeverMatch() {
         MatchingInstruments instruments = new MatchingInstruments(this::processor);
 
         instruments.dispatch(1, buy(101, AAPL, PRICE, 10));
@@ -54,7 +56,8 @@ class MatchingInstrumentsTest {
     }
 
     @Test
-    void ordersInTheSameInstrument_stillMatch() {
+    @DisplayName("orders in the same instrument still match")
+    void ordersInTheSameInstrumentStillMatch() {
         MatchingInstruments instruments = new MatchingInstruments(this::processor);
 
         instruments.dispatch(1, buy(101, AAPL, PRICE, 10));
@@ -69,7 +72,8 @@ class MatchingInstrumentsTest {
     // ------------------------------------------------------------------
 
     @Test
-    void stateTransition_changesOnlyItsInstrument_andPhaseChangeCarriesTheRealInstrumentId() {
+    @DisplayName("state transition changes only its instrument and phase change carries the real instrument id")
+    void stateTransitionChangesOnlyItsInstrumentAndPhaseChangeCarriesTheRealInstrumentId() {
         MatchingInstruments instruments = new MatchingInstruments(this::processor);
         instruments.getOrCreate(AAPL);
         instruments.getOrCreate(MSFT);
@@ -87,7 +91,8 @@ class MatchingInstrumentsTest {
     }
 
     @Test
-    void stateTransitionForAllInstruments_reachesEveryInstrument() {
+    @DisplayName("state transition for all instruments reaches every instrument")
+    void stateTransitionForAllInstrumentsReachesEveryInstrument() {
         MatchingInstruments instruments = new MatchingInstruments(this::processor);
         instruments.getOrCreate(AAPL);
         instruments.getOrCreate(MSFT);
@@ -100,7 +105,8 @@ class MatchingInstrumentsTest {
     }
 
     @Test
-    void adminHalt_transitionsOnlyThatInstrument() {
+    @DisplayName("admin halt transitions only that instrument")
+    void adminHaltTransitionsOnlyThatInstrument() {
         MatchingInstruments instruments = new MatchingInstruments(this::processor);
         instruments.getOrCreate(AAPL);
         instruments.getOrCreate(MSFT);
@@ -117,7 +123,8 @@ class MatchingInstrumentsTest {
     // ------------------------------------------------------------------
 
     @Test
-    void fanOutCommands_reachEveryInstrument() {
+    @DisplayName("fan out commands reach every instrument")
+    void fanOutCommandsReachEveryInstrument() {
         MatchingInstruments instruments = new MatchingInstruments(this::processor);
         instruments.dispatch(1, buy(101, AAPL, PRICE, 10));
         instruments.dispatch(2, buy(102, MSFT, PRICE, 10));
@@ -130,7 +137,8 @@ class MatchingInstrumentsTest {
     }
 
     @Test
-    void unknownInstrument_getsAProcessorOnFirstSight() {
+    @DisplayName("unknown instrument gets a processor on first sight")
+    void unknownInstrumentGetsAProcessorOnFirstSight() {
         MatchingInstruments instruments = new MatchingInstruments(this::processor);
         assertThat(instruments.processor(501)).isNull();
 
@@ -141,7 +149,8 @@ class MatchingInstrumentsTest {
     }
 
     @Test
-    void withoutAFactory_anUnknownInstrumentIsDropped() {
+    @DisplayName("without a factory an unknown instrument is dropped")
+    void withoutAFactoryAnUnknownInstrumentIsDropped() {
         MatchingInstruments instruments = MatchingInstruments.of(processor(AAPL));
 
         instruments.dispatch(1, buy(101, MSFT, PRICE, 1));
@@ -151,7 +160,8 @@ class MatchingInstrumentsTest {
     }
 
     @Test
-    void newProcessors_inheritRecoveryModeAndInitializer() {
+    @DisplayName("new processors inherit recovery mode and initializer")
+    void newProcessorsInheritRecoveryModeAndInitializer() {
         MatchingInstruments instruments = new MatchingInstruments(this::processor);
         List<Integer> initialized = new ArrayList<>();
         instruments.setInitializer(p -> initialized.add(p.instrumentId));
@@ -165,7 +175,8 @@ class MatchingInstrumentsTest {
     }
 
     @Test
-    void shard_numbersLogsAndDispatchesEachCommand_continuingAfterReplay() {
+    @DisplayName("shard numbers logs and dispatches each command continuing after replay")
+    void shardNumbersLogsAndDispatchesEachCommandContinuingAfterReplay() {
         MatchingInstruments instruments = new MatchingInstruments(this::processor);
         instruments.dispatch(41, buy(101, AAPL, PRICE, 1)); // e.g. the last replayed command
         List<Long> logged = new ArrayList<>();

@@ -9,6 +9,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -74,7 +75,8 @@ class InstrumentEffectiveConfigResolverTest {
     }
 
     @Test
-    void resolve_noOverrideAtAnyTier_returnsVenueDefault() {
+    @DisplayName("resolve no override at any tier returns venue default")
+    void resolveNoOverrideAtAnyTierReturnsVenueDefault() {
         overridesA.set(new InstrumentEffectiveConfigResolver.InstrumentOverrides(
                 "DEFAULT", null, null, null, null, null, null));
         InstrumentEffectiveConfig ec = resolver.effective(1);
@@ -84,7 +86,8 @@ class InstrumentEffectiveConfigResolverTest {
     }
 
     @Test
-    void resolve_groupOverrideOnly_returnsGroupValue() {
+    @DisplayName("resolve group override only returns group value")
+    void resolveGroupOverrideOnlyReturnsGroupValue() {
         groupService.createGroup(new NewGroupRequest(
                 "US_LC", "US LC", null, Duration.ofSeconds(30), null, null, null, null),
                 OPERATOR, "create");
@@ -97,7 +100,8 @@ class InstrumentEffectiveConfigResolverTest {
     }
 
     @Test
-    void resolve_instrumentWindowTypeAndMinDealers_winOverGroupAndVenue() {
+    @DisplayName("resolve instrument window type and min dealers win over group and venue")
+    void resolveInstrumentWindowTypeAndMinDealersWinOverGroupAndVenue() {
         // Group tier: MIN_DEALER with threshold 3.
         groupService.createGroup(new NewGroupRequest(
                 "MD", "MD", null, null, null, null, null, null,
@@ -119,7 +123,8 @@ class InstrumentEffectiveConfigResolverTest {
     }
 
     @Test
-    void notionalBasis_isPerUnitTimesOne_whenNoTierSetsIt() {
+    @DisplayName("notional basis is per unit times one when no tier sets it")
+    void notionalBasisIsPerUnitTimesOneWhenNoTierSetsIt() {
         overridesA.set(new InstrumentEffectiveConfigResolver.InstrumentOverrides(
                 "DEFAULT", null, null, null, null, null, null));
         assertThat(resolver.notionalBasis(1)).isSameAs(NotionalBasis.DEFAULT);
@@ -127,7 +132,8 @@ class InstrumentEffectiveConfigResolverTest {
     }
 
     @Test
-    void notionalBasis_comesFromTheGroup_andTheInstrumentWins() {
+    @DisplayName("notional basis comes from the group and the instrument wins")
+    void notionalBasisComesFromTheGroupAndTheInstrumentWins() {
         // T-0289: a Treasury group, percent of par; one instrument in it sets its own multiplier.
         groupService.createGroup(new NewGroupRequest(
                 "UST", "Treasuries", null, null, null, null, null, null, null, null,
@@ -145,7 +151,8 @@ class InstrumentEffectiveConfigResolverTest {
     }
 
     @Test
-    void notionalBasis_followsARebuild() {
+    @DisplayName("notional basis follows a rebuild")
+    void notionalBasisFollowsARebuild() {
         overridesA.set(new InstrumentEffectiveConfigResolver.InstrumentOverrides(
                 "DEFAULT", null, null, null, null, null, null));
         assertThat(resolver.notionalBasis(1)).isSameAs(NotionalBasis.DEFAULT);
@@ -156,14 +163,16 @@ class InstrumentEffectiveConfigResolverTest {
     }
 
     @Test
-    void aGroupWithAMultiplierBelowOne_isRefused() {
+    @DisplayName("a group with a multiplier below one is refused")
+    void aGroupWithAMultiplierBelowOneIsRefused() {
         Throwable refused = groupService.validateCreateGroup(new NewGroupRequest(
                 "BAD", "Bad", null, null, null, null, null, null, null, null, null, 0L), OPERATOR, "create");
         assertThat(refused).hasMessageContaining("contract multiplier must be 1 or more");
     }
 
     @Test
-    void resolve_instrumentMinDealersOnly_windowTypeStillFallsToGroup() {
+    @DisplayName("resolve instrument min dealers only window type still falls to group")
+    void resolveInstrumentMinDealersOnlyWindowTypeStillFallsToGroup() {
         // Group sets the window-type; the instrument overrides only min-dealers.
         groupService.createGroup(new NewGroupRequest(
                 "MD", "MD", null, null, null, null, null, null,
@@ -184,7 +193,8 @@ class InstrumentEffectiveConfigResolverTest {
     }
 
     @Test
-    void rebuildForInstrument_firesForChangedWindowTypeAndMinDealers() {
+    @DisplayName("rebuild for instrument fires for changed window type and min dealers")
+    void rebuildForInstrumentFiresForChangedWindowTypeAndMinDealers() {
         overridesA.set(new InstrumentEffectiveConfigResolver.InstrumentOverrides(
                 "DEFAULT", null, null, null, null, null, null));
         resolver.effective(1); // warm cache
@@ -202,7 +212,8 @@ class InstrumentEffectiveConfigResolverTest {
     }
 
     @Test
-    void resolve_instrumentAndGroupOverride_returnsInstrumentValue() {
+    @DisplayName("resolve instrument and group override returns instrument value")
+    void resolveInstrumentAndGroupOverrideReturnsInstrumentValue() {
         groupService.createGroup(new NewGroupRequest(
                 "US_LC", "US LC", null, Duration.ofSeconds(30), null, null, null, null),
                 OPERATOR, "create");
@@ -216,7 +227,8 @@ class InstrumentEffectiveConfigResolverTest {
 
     /// T-0304: an empty RFQ dealer list counts as none, so it does not hide the group's list.
     @Test
-    void anEmptyInstrumentDealerList_fallsThroughToTheGroups() {
+    @DisplayName("an empty instrument dealer list falls through to the groups")
+    void anEmptyInstrumentDealerListFallsThroughToTheGroups() {
         groupService.createGroup(new NewGroupRequest(
                 "US_LC", "US LC", null, null, Set.of("D1", "D2"), null, null, null),
                 OPERATOR, "create");
@@ -233,7 +245,8 @@ class InstrumentEffectiveConfigResolverTest {
     }
 
     @Test
-    void effectiveValue_typedAccessor_returnsField() {
+    @DisplayName("effective value typed accessor returns field")
+    void effectiveValueTypedAccessorReturnsField() {
         overridesA.set(new InstrumentEffectiveConfigResolver.InstrumentOverrides(
                 "DEFAULT", null, null, null, null, null, null));
         Duration window = resolver.effectiveValue(1, GroupableField.RFQ_QUOTE_WINDOW);
@@ -246,7 +259,8 @@ class InstrumentEffectiveConfigResolverTest {
     }
 
     @Test
-    void rebuildForInstrument_firesOnlyForChangedFields() {
+    @DisplayName("rebuild for instrument fires only for changed fields")
+    void rebuildForInstrumentFiresOnlyForChangedFields() {
         overridesA.set(new InstrumentEffectiveConfigResolver.InstrumentOverrides(
                 "DEFAULT", null, null, null, null, null, null));
         resolver.effective(1); // warm cache
@@ -266,7 +280,8 @@ class InstrumentEffectiveConfigResolverTest {
     }
 
     @Test
-    void rebuildForGroup_firesForAllInstrumentsInGroup() {
+    @DisplayName("rebuild for group fires for all instruments in group")
+    void rebuildForGroupFiresForAllInstrumentsInGroup() {
         groupService.createGroup(new NewGroupRequest(
                 "G1", "G1", null, Duration.ofSeconds(30), null, null, null, null),
                 OPERATOR, "create");
@@ -296,7 +311,8 @@ class InstrumentEffectiveConfigResolverTest {
     }
 
     @Test
-    void rebuildForGroup_doesNotFireForInstrumentWithOwnOverride() {
+    @DisplayName("rebuild for group does not fire for instrument with own override")
+    void rebuildForGroupDoesNotFireForInstrumentWithOwnOverride() {
         groupService.createGroup(new NewGroupRequest(
                 "G1", "G1", null, Duration.ofSeconds(30), null, null, null, null),
                 OPERATOR, "create");
@@ -325,7 +341,8 @@ class InstrumentEffectiveConfigResolverTest {
     }
 
     @Test
-    void rebuildAll_rebuildsEveryCachedEntry() {
+    @DisplayName("rebuild all rebuilds every cached entry")
+    void rebuildAllRebuildsEveryCachedEntry() {
         overridesA.set(new InstrumentEffectiveConfigResolver.InstrumentOverrides(
                 "DEFAULT", null, null, null, null, null, null));
         resolver.effective(1);
@@ -334,7 +351,8 @@ class InstrumentEffectiveConfigResolverTest {
     }
 
     @Test
-    void evict_removesCacheEntry() {
+    @DisplayName("evict removes cache entry")
+    void evictRemovesCacheEntry() {
         overridesA.set(new InstrumentEffectiveConfigResolver.InstrumentOverrides(
                 "DEFAULT", null, null, null, null, null, null));
         resolver.effective(1);
@@ -345,7 +363,8 @@ class InstrumentEffectiveConfigResolverTest {
     }
 
     @Test
-    void listenerThrows_doesNotPreventOtherListeners() {
+    @DisplayName("listener throws does not prevent other listeners")
+    void listenerThrowsDoesNotPreventOtherListeners() {
         overridesA.set(new InstrumentEffectiveConfigResolver.InstrumentOverrides(
                 "DEFAULT", null, null, null, null, null, null));
         resolver.effective(1);

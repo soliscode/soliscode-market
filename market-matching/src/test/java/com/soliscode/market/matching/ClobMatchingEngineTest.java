@@ -4,6 +4,7 @@ import java.util.List;
 import java.util.Objects;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -43,7 +44,8 @@ class ClobMatchingEngineTest {
     // ---- AC-CLOB-01: fill at resting price when aggressor price crosses ----
 
     @Test
-    void should_fill_at_restingAskPrice_when_buyLimitCrossesAsk() {
+    @DisplayName("should fill at resting ask price when buy limit crosses ask")
+    void shouldFillAtRestingAskPriceWhenBuyLimitCrossesAsk() {
         EngineFixtures.restLimitAsk(engine, 1L, 10000L, 100L);
 
         List<MatchingEvent> events = engine.submit(MatchingCommandFixtures.limitBuy(2L, 10100L, 100L));
@@ -59,7 +61,8 @@ class ClobMatchingEngineTest {
     }
 
     @Test
-    void should_restBuySide_when_buyLimitBelowBestAsk() {
+    @DisplayName("should rest buy side when buy limit below best ask")
+    void shouldRestBuySideWhenBuyLimitBelowBestAsk() {
         EngineFixtures.restLimitAsk(engine, 1L, 10000L, 100L);
 
         List<MatchingEvent> events = engine.submit(MatchingCommandFixtures.limitBuy(2L, 9900L, 100L));
@@ -75,7 +78,8 @@ class ClobMatchingEngineTest {
     // ---- AC-CLOB-02: partial fill ----
 
     @Test
-    void should_partialFill_when_buyQtyLessThanRestingQty() {
+    @DisplayName("should partial fill when buy qty less than resting qty")
+    void shouldPartialFillWhenBuyQtyLessThanRestingQty() {
         EngineFixtures.restLimitAsk(engine, 1L, 10000L, 100L);
 
         List<MatchingEvent> events = engine.submit(MatchingCommandFixtures.limitBuy(2L, 10000L, 10L));
@@ -92,7 +96,8 @@ class ClobMatchingEngineTest {
     // ---- AC-CLOB-03: multi-level sweep ----
 
     @Test
-    void should_sweepThreePriceLevels_when_buyEnoughQty() {
+    @DisplayName("should sweep three price levels when buy enough qty")
+    void shouldSweepThreePriceLevelsWhenBuyEnoughQty() {
         EngineFixtures.restLimitAsk(engine, 1L, 10000L, 100L);
         EngineFixtures.restLimitAsk(engine, 2L, 10100L, 100L);
         EngineFixtures.restLimitAsk(engine, 3L, 10200L, 100L);
@@ -107,7 +112,8 @@ class ClobMatchingEngineTest {
     // ---- AC-CLOB-04: FIFO within price level ----
 
     @Test
-    void should_fillFifoAtSamePrice_when_twoBidsAtEqualPrice() {
+    @DisplayName("should fill fifo at same price when two bids at equal price")
+    void shouldFillFifoAtSamePriceWhenTwoBidsAtEqualPrice() {
         // Two bids at same price — sell arrives
         EngineFixtures.restLimitBid(engine, 1L, 10000L, 50L);
         EngineFixtures.restLimitBid(engine, 2L, 10000L, 50L);
@@ -126,7 +132,8 @@ class ClobMatchingEngineTest {
     /// We verify the engine doesn't throw and returns a list (policy tests belong in OrderManager).
 
     @Test
-    void should_notThrow_when_marketBuyHitsEmptyBook() {
+    @DisplayName("should not throw when market buy hits empty book")
+    void shouldNotThrowWhenMarketBuyHitsEmptyBook() {
         ClobMatchingEngine cancelEngine = EngineFixtures.engineWithNoLiquidity(MarketOrderNoLiquidity.CANCEL);
         assertThatNoException().isThrownBy(() ->
                 cancelEngine.submit(MatchingCommandFixtures.marketBuy(1L, 100L)));
@@ -135,7 +142,8 @@ class ClobMatchingEngineTest {
     // ---- AC-CLOB-06: market buy, empty book, REJECT mode ----
 
     @Test
-    void should_notThrow_when_marketBuyHitsEmptyBook_rejectMode() {
+    @DisplayName("should not throw when market buy hits empty book reject mode")
+    void shouldNotThrowWhenMarketBuyHitsEmptyBookRejectMode() {
         ClobMatchingEngine rejectEngine = EngineFixtures.engineWithNoLiquidity(MarketOrderNoLiquidity.REJECT);
         List<MatchingEvent> events = rejectEngine.submit(MatchingCommandFixtures.marketBuy(1L, 100L));
         assertThat(events).isNotNull();
@@ -144,7 +152,8 @@ class ClobMatchingEngineTest {
     // ---- AC-CLOB-07: market buy, partial liquidity ----
 
     @Test
-    void should_fillAvailableLiquidity_when_marketBuyLargerThanBook() {
+    @DisplayName("should fill available liquidity when market buy larger than book")
+    void shouldFillAvailableLiquidityWhenMarketBuyLargerThanBook() {
         ClobMatchingEngine cancelEngine = EngineFixtures.engineWithNoLiquidity(MarketOrderNoLiquidity.CANCEL);
         EngineFixtures.restLimitAsk(cancelEngine, 1L, 10000L, 100L);
 
@@ -158,7 +167,8 @@ class ClobMatchingEngineTest {
     // ---- AC-CLOB-08: cancel/replace decreases qty preserves FIFO in PRESERVE mode ----
 
     @Test
-    void should_preserveQueuePosition_when_cancelReplaceDecreasesQty_PRESERVE_mode() {
+    @DisplayName("should preserve queue position when cancel replace decreases qty PRESERVE mode")
+    void shouldPreserveQueuePositionWhenCancelReplaceDecreasesQtyPRESERVEMode() {
         ClobMatchingEngine localEngine =
                 EngineFixtures.engineWithCancelReplacePriority(CancelReplacePriority.PRESERVE_ON_DECREASE);
         EngineFixtures.restLimitBid(localEngine, 1L, 10000L, 100L);
@@ -184,7 +194,8 @@ class ClobMatchingEngineTest {
     /// aggressor is emitted by OrderManager, not the engine.
 
     @Test
-    void should_notFillAggressor_when_smpCancelAggressiveDetected() {
+    @DisplayName("should not fill aggressor when smp cancel aggressive detected")
+    void shouldNotFillAggressorWhenSmpCancelAggressiveDetected() {
         /// Use IOC so the aggressor does NOT rest after SMP blocks the fill,
         /// which prevents the crossed-book invariant check from firing.
         ClobMatchingEngine smpEngine = EngineFixtures.engineWithSmp(
@@ -216,7 +227,8 @@ class ClobMatchingEngineTest {
     /// Engine cancels the resting order; aggressor's cancel is emitted by OrderManager.
 
     @Test
-    void should_cancelResting_when_smpCancelBothDetected() {
+    @DisplayName("should cancel resting when smp cancel both detected")
+    void shouldCancelRestingWhenSmpCancelBothDetected() {
         ClobMatchingEngine smpEngine = EngineFixtures.engineWithSmp(
                 SelfMatchPrevention.CANCEL_BOTH, SelfMatchPreventionKey.ACCOUNT);
 
@@ -240,7 +252,8 @@ class ClobMatchingEngineTest {
     // ---- AC-CLOB-15: SMP=NONE allows self-match ----
 
     @Test
-    void should_matchNormally_when_smpNoneAndSameAccount() {
+    @DisplayName("should match normally when smp none and same account")
+    void shouldMatchNormallyWhenSmpNoneAndSameAccount() {
         // Default engine has SMP=NONE
         engine.submit(new MutableMatchingCommand()
                 .commandType(1).sessionId(1).instrumentId(1).orderId(1L)
@@ -257,7 +270,8 @@ class ClobMatchingEngineTest {
     // ---- AC-CLOB-19: crossed book invariant ----
 
     @Test
-    void should_neverCrossBook_after_normalMatchingSequence() {
+    @DisplayName("should never cross book after normal matching sequence")
+    void shouldNeverCrossBookAfterNormalMatchingSequence() {
         // Submit several interleaved bids and asks — book should never be crossed
         EngineFixtures.restLimitBid(engine, 1L, 10000L, 100L);
         EngineFixtures.restLimitAsk(engine, 2L, 10200L, 100L);
@@ -270,7 +284,8 @@ class ClobMatchingEngineTest {
     // ---- AC-CLOB-24: cumQty and leavesQty tracking ----
 
     @Test
-    void should_trackCorrectCumQtyAndLeavesQty_acrossMultiLevelSweep() {
+    @DisplayName("should track correct cum qty and leaves qty across multi level sweep")
+    void shouldTrackCorrectCumQtyAndLeavesQtyAcrossMultiLevelSweep() {
         EngineFixtures.restLimitAsk(engine, 1L, 10000L, 100L);
         EngineFixtures.restLimitAsk(engine, 2L, 10100L, 100L);
         EngineFixtures.restLimitAsk(engine, 3L, 10200L, 100L);
@@ -292,7 +307,8 @@ class ClobMatchingEngineTest {
     // ---- Result list reuse (allocation contract) ----
 
     @Test
-    void should_resultListBeReusedNotAllocated_when_multipleSubmitsCalled() {
+    @DisplayName("should result list be reused not allocated when multiple submits called")
+    void shouldResultListBeReusedNotAllocatedWhenMultipleSubmitsCalled() {
         // The engine's internal result list is pre-allocated; submit() now
         // returns a sublist view restricted to the entries written this call.
         // Each call therefore returns a fresh sublist instance, but the
@@ -314,7 +330,8 @@ class ClobMatchingEngineTest {
     // ---- Basic fill correctness ----
 
     @Test
-    void should_returnFillForBothSides_when_crossingLimitOrders() {
+    @DisplayName("should return fill for both sides when crossing limit orders")
+    void shouldReturnFillForBothSidesWhenCrossingLimitOrders() {
         EngineFixtures.restLimitAsk(engine, 1L, 10000L, 100L);
 
         List<MatchingEvent> events = engine.submit(MatchingCommandFixtures.limitBuy(2L, 10000L, 100L));
@@ -328,7 +345,8 @@ class ClobMatchingEngineTest {
     }
 
     @Test
-    void should_returnNewAck_when_limitOrderHasNoOpposite() {
+    @DisplayName("should return new ack when limit order has no opposite")
+    void shouldReturnNewAckWhenLimitOrderHasNoOpposite() {
         /// Engine emits no events for a non-crossing rest; the New ack is
         /// produced by OrderManager. Verify the order rested on the book.
         List<MatchingEvent> events = engine.submit(MatchingCommandFixtures.limitBuy(1L, 10000L, 100L));
@@ -337,12 +355,14 @@ class ClobMatchingEngineTest {
     }
 
     @Test
-    void should_notThrow_when_cancellingUnknownOrder() {
+    @DisplayName("should not throw when cancelling unknown order")
+    void shouldNotThrowWhenCancellingUnknownOrder() {
         assertThatNoException().isThrownBy(() -> engine.submit(MatchingCommandFixtures.cancel(999999L)));
     }
 
     @Test
-    void should_returnNonNullList_on_everySubmit() {
+    @DisplayName("should return non null list on every submit")
+    void shouldReturnNonNullListOnEverySubmit() {
         List<MatchingEvent> result = engine.submit(MatchingCommandFixtures.limitBuy(1L, 10000L, 100L));
         assertThat(result).isNotNull();
     }
@@ -350,7 +370,8 @@ class ClobMatchingEngineTest {
     // ---- AC-CLOB-09: cancel/replace increases qty loses FIFO in RESET mode ----
 
     @Test
-    void should_emitReplaceEvent_when_cancelReplaceChangesPrice() {
+    @DisplayName("should emit replace event when cancel replace changes price")
+    void shouldEmitReplaceEventWhenCancelReplaceChangesPrice() {
         /// CancelReplace emits a Replace event (ExecType=5) via the engine
         /// The actual removal/re-insertion is orchestrated by OrderManager; engine
         /// processes the replacement portion.
@@ -366,7 +387,8 @@ class ClobMatchingEngineTest {
     // ---- AC-CLOB-10: cancel returns ExecType=CANCELLED ----
 
     @Test
-    void should_returnExecTypeCancelled_when_cancelResting() {
+    @DisplayName("should return exec type cancelled when cancel resting")
+    void shouldReturnExecTypeCancelledWhenCancelResting() {
         EngineFixtures.restLimitBid(engine, 1L, 10000L, 100L);
         List<MatchingEvent> events = engine.submit(MatchingCommandFixtures.cancel(1L));
         assertExecType(events, 3); // ExecType=CANCELLED
@@ -375,7 +397,8 @@ class ClobMatchingEngineTest {
     // ---- AC-CLOB-11: cancel/replace returns ExecType=REPLACE ----
 
     @Test
-    void should_returnExecTypeReplace_when_cancelReplacePrice() {
+    @DisplayName("should return exec type replace when cancel replace price")
+    void shouldReturnExecTypeReplaceWhenCancelReplacePrice() {
         EngineFixtures.restLimitBid(engine, 1L, 10000L, 100L);
         List<MatchingEvent> events = engine.submit(MatchingCommandFixtures.cancelReplace(1L, 9900L, 100L));
         assertExecType(events, 5); // ExecType=REPLACE
@@ -384,7 +407,8 @@ class ClobMatchingEngineTest {
     // ---- AC-CLOB-13: SMP CANCEL_RESTING ----
 
     @Test
-    void should_cancelResting_when_smpCancelRestingDetected() {
+    @DisplayName("should cancel resting when smp cancel resting detected")
+    void shouldCancelRestingWhenSmpCancelRestingDetected() {
         ClobMatchingEngine smpEngine = EngineFixtures.engineWithSmp(
                 SelfMatchPrevention.CANCEL_RESTING, SelfMatchPreventionKey.ACCOUNT);
 
@@ -409,7 +433,8 @@ class ClobMatchingEngineTest {
     // ---- IOC order: sweep and cancel residual ----
 
     @Test
-    void should_cancelResidual_when_iocPartiallyFills() {
+    @DisplayName("should cancel residual when ioc partially fills")
+    void shouldCancelResidualWhenIocPartiallyFills() {
         EngineFixtures.restLimitAsk(engine, 1L, 10000L, 50L);
 
         List<MatchingEvent> events = engine.submit(MatchingCommandFixtures.iocBuy(2L, 10000L, 100L));
@@ -421,7 +446,8 @@ class ClobMatchingEngineTest {
     }
 
     @Test
-    void should_notRestOrder_when_iocNoLiquidity() {
+    @DisplayName("should not rest order when ioc no liquidity")
+    void shouldNotRestOrderWhenIocNoLiquidity() {
         /// IOC with no opposite liquidity: engine does not rest the order (ioc=true
         /// skips the rest step). The cancel event is emitted by OrderManager, not the engine.
         List<MatchingEvent> events = engine.submit(MatchingCommandFixtures.iocBuy(1L, 10000L, 100L));
@@ -433,7 +459,8 @@ class ClobMatchingEngineTest {
     // ---- FOK: all or nothing ----
 
     @Test
-    void should_fillCompletely_when_fokHasEnoughLiquidity() {
+    @DisplayName("should fill completely when fok has enough liquidity")
+    void shouldFillCompletelyWhenFokHasEnoughLiquidity() {
         EngineFixtures.restLimitAsk(engine, 1L, 10000L, 100L);
         List<MatchingEvent> events = engine.submit(MatchingCommandFixtures.fokBuy(2L, 10000L, 100L));
         boolean hasFill = events.stream()
@@ -442,7 +469,8 @@ class ClobMatchingEngineTest {
     }
 
     @Test
-    void should_rejectFully_when_fokInsufficientLiquidity() {
+    @DisplayName("should reject fully when fok insufficient liquidity")
+    void shouldRejectFullyWhenFokInsufficientLiquidity() {
         EngineFixtures.restLimitAsk(engine, 1L, 10000L, 50L);
         List<MatchingEvent> events = engine.submit(MatchingCommandFixtures.fokBuy(2L, 10000L, 100L));
         // FOK should be rejected or cancelled, no partial fill
@@ -454,7 +482,8 @@ class ClobMatchingEngineTest {
     // ---- Market sell ----
 
     @Test
-    void should_fill_when_marketSellHitsRestingBid() {
+    @DisplayName("should fill when market sell hits resting bid")
+    void shouldFillWhenMarketSellHitsRestingBid() {
         EngineFixtures.restLimitBid(engine, 1L, 10000L, 100L);
         List<MatchingEvent> events = engine.submit(MatchingCommandFixtures.marketSell(2L, 100L));
         boolean hasFill = events.stream().anyMatch(e -> e.execType() == 1 || e.execType() == 2);
@@ -464,7 +493,8 @@ class ClobMatchingEngineTest {
     // ---- Sell-side partial fill ----
 
     @Test
-    void should_partialFill_when_sellQtyLessThanRestingBidQty() {
+    @DisplayName("should partial fill when sell qty less than resting bid qty")
+    void shouldPartialFillWhenSellQtyLessThanRestingBidQty() {
         EngineFixtures.restLimitBid(engine, 1L, 10000L, 100L);
         List<MatchingEvent> events = engine.submit(MatchingCommandFixtures.limitSell(2L, 10000L, 30L));
 
@@ -477,7 +507,8 @@ class ClobMatchingEngineTest {
     // ---- Empty book invariant ----
 
     @Test
-    void should_haveEmptyBook_afterAllOrdersCancelled() {
+    @DisplayName("should have empty book after all orders cancelled")
+    void shouldHaveEmptyBookAfterAllOrdersCancelled() {
         EngineFixtures.restLimitBid(engine, 1L, 10000L, 100L);
         EngineFixtures.restLimitAsk(engine, 2L, 10200L, 100L);
         // Cancel both via OrderBook directly — engine.submit(cancel) does not
@@ -495,7 +526,8 @@ class ClobMatchingEngineTest {
     // ---- AC-CLOB-18: one fill per resting order, not per price level ----
 
     @Test
-    void should_produceOneFillPerRestingOrder_not_onePerPriceLevel() {
+    @DisplayName("should produce one fill per resting order not one per price level")
+    void shouldProduceOneFillPerRestingOrderNotOnePerPriceLevel() {
         EngineFixtures.restLimitAsk(engine, 1L, 10000L, 100L);
         EngineFixtures.restLimitAsk(engine, 2L, 10100L, 100L);
         EngineFixtures.restLimitAsk(engine, 3L, 10200L, 100L);
@@ -513,7 +545,8 @@ class ClobMatchingEngineTest {
     // ---- AC-CLOB-19: crossed book guard (T-0213: resolves, does not throw) ----
 
     @Test
-    void should_cancelTheOrderAndReportABreach_when_crossedBookCreatedManually() {
+    @DisplayName("should cancel the order and report a breach when crossed book created manually")
+    void shouldCancelTheOrderAndReportABreachWhenCrossedBookCreatedManually() {
         // Manually insert a bid above the best ask to force a crossed book
         engine.bids().insert(new OrderEntry().orderId(99L).price(10500L).quantity(100L).entryNanos(1));
         engine.asks().insert(new OrderEntry().orderId(98L).price(10000L).quantity(100L).entryNanos(1));
@@ -533,7 +566,8 @@ class ClobMatchingEngineTest {
     }
 
     @Test
-    void should_allowACrossedBook_when_matchingIsOff() {
+    @DisplayName("should allow a crossed book when matching is off")
+    void shouldAllowACrossedBookWhenMatchingIsOff() {
         engine.setMatchingEnabled(false);
 
         engine.submit(MatchingCommandFixtures.limitBuy(1L, 10500L, 10L));
@@ -547,7 +581,8 @@ class ClobMatchingEngineTest {
     // ---- AC-CLOB-03 + AC-CLOB-18: fill prices at respective resting prices ----
 
     @Test
-    void should_fillAtRespectiveRestingPrices_when_multiLevelSweep() {
+    @DisplayName("should fill at respective resting prices when multi level sweep")
+    void shouldFillAtRespectiveRestingPricesWhenMultiLevelSweep() {
         EngineFixtures.restLimitAsk(engine, 1L, 10000L, 100L);
         EngineFixtures.restLimitAsk(engine, 2L, 10100L, 100L);
         EngineFixtures.restLimitAsk(engine, 3L, 10200L, 100L);
@@ -570,7 +605,8 @@ class ClobMatchingEngineTest {
     /// removed the old order. For engine-level tests we must remove manually first.
 
     @Test
-    void should_loseQueuePosition_when_cancelReplaceIncreasesQty_PRESERVE_mode() {
+    @DisplayName("should lose queue position when cancel replace increases qty PRESERVE mode")
+    void shouldLoseQueuePositionWhenCancelReplaceIncreasesQtyPRESERVEMode() {
         ClobMatchingEngine preserveEngine =
                 EngineFixtures.engineWithCancelReplacePriority(CancelReplacePriority.PRESERVE_ON_DECREASE);
         EngineFixtures.restLimitBid(preserveEngine, 1L, 10000L, 50L);
@@ -593,7 +629,8 @@ class ClobMatchingEngineTest {
     // ---- AC-CLOB-10: cancel/replace price change loses queue position ----
 
     @Test
-    void should_loseQueuePosition_when_cancelReplacePriceChange_eitherMode() {
+    @DisplayName("should lose queue position when cancel replace price change either mode")
+    void shouldLoseQueuePositionWhenCancelReplacePriceChangeEitherMode() {
         EngineFixtures.restLimitBid(engine, 1L, 10000L, 100L);
         EngineFixtures.restLimitBid(engine, 2L, 10000L, 100L);
 
@@ -614,7 +651,8 @@ class ClobMatchingEngineTest {
     // ---- AC-CLOB-11: cancel/replace decreases qty loses FIFO in RESET mode ----
 
     @Test
-    void should_loseQueuePosition_when_cancelReplaceDecreasesQty_RESET_mode() {
+    @DisplayName("should lose queue position when cancel replace decreases qty RESET mode")
+    void shouldLoseQueuePositionWhenCancelReplaceDecreasesQtyRESETMode() {
         ClobMatchingEngine resetEngine =
                 EngineFixtures.engineWithCancelReplacePriority(CancelReplacePriority.ALWAYS_RESET);
         EngineFixtures.restLimitBid(resetEngine, 1L, 10000L, 100L);
@@ -637,7 +675,8 @@ class ClobMatchingEngineTest {
     // ---- AC-CLOB-13: SMP CANCEL_RESTING then fill next ----
 
     @Test
-    void should_cancelResting_and_fillNext_when_smpCancelRestingDetected() {
+    @DisplayName("should cancel resting and fill next when smp cancel resting detected")
+    void shouldCancelRestingAndFillNextWhenSmpCancelRestingDetected() {
         ClobMatchingEngine smpEngine = EngineFixtures.engineWithSmp(
                 SelfMatchPrevention.CANCEL_RESTING, SelfMatchPreventionKey.ACCOUNT);
 
@@ -667,7 +706,8 @@ class ClobMatchingEngineTest {
     // ---- Sweep price tracking ----
 
     @Test
-    void should_trackSweepHighAndLowPx_afterMultiLevelSweep() {
+    @DisplayName("should track sweep high and low px after multi level sweep")
+    void shouldTrackSweepHighAndLowPxAfterMultiLevelSweep() {
         EngineFixtures.restLimitAsk(engine, 1L, 10000L, 100L);
         EngineFixtures.restLimitAsk(engine, 2L, 10100L, 100L);
         EngineFixtures.restLimitAsk(engine, 3L, 10200L, 100L);
@@ -682,13 +722,15 @@ class ClobMatchingEngineTest {
     // ---- FOK computeFillableQty ----
 
     @Test
-    void should_returnZeroFillableQty_when_bookEmpty() {
+    @DisplayName("should return zero fillable qty when book empty")
+    void shouldReturnZeroFillableQtyWhenBookEmpty() {
         long fillable = engine.computeFillableQty(MatchingCommandFixtures.fokBuy(1L, 10000L, 100L));
         assertThat(fillable).isEqualTo(0L);
     }
 
     @Test
-    void should_returnFillableQty_when_bookHasSufficientLiquidity() {
+    @DisplayName("should return fillable qty when book has sufficient liquidity")
+    void shouldReturnFillableQtyWhenBookHasSufficientLiquidity() {
         EngineFixtures.restLimitAsk(engine, 1L, 10000L, 200L);
         long fillable = engine.computeFillableQty(MatchingCommandFixtures.fokBuy(2L, 10000L, 100L));
         assertThat(fillable).isGreaterThan(0L);
@@ -702,7 +744,8 @@ class ClobMatchingEngineTest {
     /// the engine's raw minQty guard behavior.
 
     @Test
-    void should_skipRestingOrder_when_minQtyNotMet() {
+    @DisplayName("should skip resting order when min qty not met")
+    void shouldSkipRestingOrderWhenMinQtyNotMet() {
         // Rest an ask with minQty=100
         MutableMatchingCommand askCmd = MatchingCommandFixtures.limitSell(1L, 10000L, 100L);
         askCmd.minQuantity(100L);
@@ -717,7 +760,8 @@ class ClobMatchingEngineTest {
     }
 
     @Test
-    void should_fillRestingOrder_when_minQtyMet() {
+    @DisplayName("should fill resting order when min qty met")
+    void shouldFillRestingOrderWhenMinQtyMet() {
         MutableMatchingCommand askCmd = MatchingCommandFixtures.limitSell(1L, 10000L, 100L);
         askCmd.minQuantity(50L);
         engine.submit(askCmd);
@@ -732,7 +776,8 @@ class ClobMatchingEngineTest {
     // ---- SMP with FIRM key ----
 
     @Test
-    void should_applyFirmLevelSmp_when_smpKeyIsFirm() {
+    @DisplayName("should apply firm level smp when smp key is firm")
+    void shouldApplyFirmLevelSmpWhenSmpKeyIsFirm() {
         ClobMatchingEngine smpEngine = EngineFixtures.engineWithSmp(
                 SelfMatchPrevention.CANCEL_AGGRESSIVE, SelfMatchPreventionKey.FIRM);
 
@@ -754,7 +799,8 @@ class ClobMatchingEngineTest {
     // ---- Market sell empty bid book ----
 
     @Test
-    void should_notThrow_when_marketSellHitsEmptyBidBook() {
+    @DisplayName("should not throw when market sell hits empty bid book")
+    void shouldNotThrowWhenMarketSellHitsEmptyBidBook() {
         assertThatNoException().isThrownBy(() ->
                 engine.submit(MatchingCommandFixtures.marketSell(1L, 100L)));
     }
@@ -762,7 +808,8 @@ class ClobMatchingEngineTest {
     // ---- setLastTradePx ----
 
     @Test
-    void should_setLastTradePx_when_called() {
+    @DisplayName("should set last trade px when called")
+    void shouldSetLastTradePxWhenCalled() {
         engine.setLastTradePx(12345L);
         assertThat(engine.lastTradePx()).isEqualTo(12345L);
     }
@@ -773,7 +820,8 @@ class ClobMatchingEngineTest {
     // contract enforced by InstrumentProcessor in production).
 
     @Test
-    void should_acceptLooAsLimitOrder_when_matchingDisabled() {
+    @DisplayName("should accept loo as limit order when matching disabled")
+    void shouldAcceptLooAsLimitOrderWhenMatchingDisabled() {
         engine.setMatchingEnabled(false);
 
         engine.submit(new MutableMatchingCommand()
@@ -789,7 +837,8 @@ class ClobMatchingEngineTest {
     }
 
     @Test
-    void should_acceptMooAsPriceZeroLimitOrder_when_matchingDisabled() {
+    @DisplayName("should accept moo as price zero limit order when matching disabled")
+    void shouldAcceptMooAsPriceZeroLimitOrderWhenMatchingDisabled() {
         engine.setMatchingEnabled(false);
 
         engine.submit(new MutableMatchingCommand()
@@ -805,7 +854,8 @@ class ClobMatchingEngineTest {
     }
 
     @Test
-    void should_acceptMocAsPriceZeroLimitOrder_when_matchingDisabled() {
+    @DisplayName("should accept moc as price zero limit order when matching disabled")
+    void shouldAcceptMocAsPriceZeroLimitOrderWhenMatchingDisabled() {
         engine.setMatchingEnabled(false);
 
         engine.submit(new MutableMatchingCommand()
@@ -820,7 +870,8 @@ class ClobMatchingEngineTest {
     }
 
     @Test
-    void should_acceptLocAsLimitOrder_when_matchingDisabled() {
+    @DisplayName("should accept loc as limit order when matching disabled")
+    void shouldAcceptLocAsLimitOrderWhenMatchingDisabled() {
         engine.setMatchingEnabled(false);
 
         engine.submit(new MutableMatchingCommand()

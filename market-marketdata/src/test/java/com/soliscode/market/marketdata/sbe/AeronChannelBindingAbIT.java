@@ -10,6 +10,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.agrona.concurrent.UnsafeBuffer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.api.BookChanged;
@@ -122,12 +123,14 @@ class AeronChannelBindingAbIT {
     }
 
     @Test
-    void binding_reportsTwoPublications() {
+    @DisplayName("binding reports two publications")
+    void bindingReportsTwoPublications() {
         assertThat(binding.publicationCount()).isEqualTo(2);
     }
 
     @Test
-    void singleEvent_arrivesOnBothStreams_withIdenticalSeqNumAndBytes() {
+    @DisplayName("single event arrives on both streams with identical seq num and bytes")
+    void singleEventArrivesOnBothStreamsWithIdenticalSeqNumAndBytes() {
         plugin.onBookChanged(new EmptyBookChanged(1, 100));
 
         byte[] bytesA = pollOne(subscriptionA);
@@ -144,7 +147,8 @@ class AeronChannelBindingAbIT {
     }
 
     @Test
-    void manyEvents_arriveOnBothStreams_inOrder() {
+    @DisplayName("many events arrive on both streams in order")
+    void manyEventsArriveOnBothStreamsInOrder() {
         int n = 100;
         for (int i = 0; i < n; i++) {
             plugin.onBookChanged(new EmptyBookChanged(1, 100 + i));
@@ -162,7 +166,8 @@ class AeronChannelBindingAbIT {
     }
 
     @Test
-    void abArbitration_subscriberThatDropsAStream_recoversFromBStream() {
+    @DisplayName("ab arbitration subscriber that drops a stream recovers from b stream")
+    void abArbitrationSubscriberThatDropsAStreamRecoversFromBStream() {
         // Simulate an arbitrating subscriber: see seqNums from A and B,
         // deliver only the first one seen per seqNum (= deduplication).
         // Verify that even if A's stream is intentionally drained
@@ -188,7 +193,8 @@ class AeronChannelBindingAbIT {
     }
 
     @Test
-    void backPressureCounters_arePerPublication() {
+    @DisplayName("back pressure counters are per publication")
+    void backPressureCountersArePerPublication() {
         // No back-pressure expected on IPC under normal load — counter
         // semantics are what we verify (per-pub index addressable).
         plugin.onBookChanged(new EmptyBookChanged(1, 1));

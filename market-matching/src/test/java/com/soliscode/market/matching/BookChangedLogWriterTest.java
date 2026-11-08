@@ -8,6 +8,7 @@ import net.openhft.chronicle.wire.DocumentContext;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -41,7 +42,8 @@ class BookChangedLogWriterTest {
     }
 
     @Test
-    void should_writeAndReadBack_when_bookChangedAppended() {
+    @DisplayName("should write and read back when book changed appended")
+    void shouldWriteAndReadBackWhenBookChangedAppended() {
         BookChanged event = new StubBookChanged(
                 42,
                 new long[]{10050L, 10040L},
@@ -71,7 +73,8 @@ class BookChangedLogWriterTest {
 
     @Test
     @SuppressWarnings("NullAway")
-    void should_notThrowOnFailure_when_appendEncountersError() {
+    @DisplayName("should not throw on failure when append encounters error")
+    void shouldNotThrowOnFailureWhenAppendEncountersError() {
         writer.close();
 
         BookChangedLogWriter broken = new BookChangedLogWriter(
@@ -95,7 +98,8 @@ class BookChangedLogWriterTest {
 
     @Test
     @SuppressWarnings("NullAway")
-    void should_notThrow_when_closeCalled() {
+    @DisplayName("should not throw when close called")
+    void shouldNotThrowWhenCloseCalled() {
         writer.close();
         writer = null;
     }

@@ -5,6 +5,7 @@ import java.util.Set;
 
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -64,33 +65,39 @@ class PreTradeValidatorTifTest {
 
     // AC-PT-25: unsupported TIF
     @Test
-    void should_reject_when_timeInForce_isUnsupported() {
+    @DisplayName("should reject when time in force is unsupported")
+    void shouldRejectWhenTimeInForceIsUnsupported() {
         String result = validate(7);
         assertThat(result).contains("TimeInForce");
     }
 
     @Test
-    void should_accept_when_timeInForce_isDay() {
+    @DisplayName("should accept when time in force is day")
+    void shouldAcceptWhenTimeInForceIsDay() {
         assertThat(validate(TimeInForce.DAY.wireValue())).isNull();
     }
 
     @Test
-    void should_accept_when_timeInForce_isGtc() {
+    @DisplayName("should accept when time in force is gtc")
+    void shouldAcceptWhenTimeInForceIsGtc() {
         assertThat(validate(TimeInForce.GTC.wireValue())).isNull();
     }
 
     @Test
-    void should_accept_when_timeInForce_isIoc() {
+    @DisplayName("should accept when time in force is ioc")
+    void shouldAcceptWhenTimeInForceIsIoc() {
         assertThat(validate(TimeInForce.IOC.wireValue())).isNull();
     }
 
     @Test
-    void should_accept_when_timeInForce_isFok() {
+    @DisplayName("should accept when time in force is fok")
+    void shouldAcceptWhenTimeInForceIsFok() {
         assertThat(validate(TimeInForce.FOK.wireValue())).isNull();
     }
 
     @Test
-    void should_accept_when_timeInForce_isGtd() {
+    @DisplayName("should accept when time in force is gtd")
+    void shouldAcceptWhenTimeInForceIsGtd() {
         OrderContext ctx = new OrderContext(
                 (1L << 48) | 1L, "ORD-001", 1, 1,
                 0, 0, TimeInForce.GTD.wireValue(),
@@ -101,7 +108,8 @@ class PreTradeValidatorTifTest {
     }
 
     @Test
-    void should_reject_when_timeInForce_isSessions() {
+    @DisplayName("should reject when time in force is sessions")
+    void shouldRejectWhenTimeInForceIsSessions() {
         // Wire value 2 was historically the "Sessions" TIF for some FIX dialects;
         // Feature 035 reassigned it to OPG (valid auction TIF). With LIMIT
         // (orderType=0) and TIF=OPG the post-translation coherence check

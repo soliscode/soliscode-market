@@ -2,6 +2,7 @@ package com.soliscode.market.app.config;
 
 import java.util.List;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -15,7 +16,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 class TransitionPathTest {
 
     @Test
-    void aMoveTheTableHas_isOneStep() {
+    @DisplayName("a move the table has is one step")
+    void aMoveTheTableHasIsOneStep() {
         assertThat(TransitionPath.between(TradingState.CONTINUOUS, TradingState.PRE_CLOSE))
                 .containsExactly(TradingState.PRE_CLOSE);
         assertThat(TransitionPath.between(TradingState.CLOSED, TradingState.PRE_OPEN))
@@ -25,7 +27,8 @@ class TransitionPathTest {
     }
 
     @Test
-    void aMoveItDoesNotHave_goesByTheShortestAllowedWay() {
+    @DisplayName("a move it does not have goes by the shortest allowed way")
+    void aMoveItDoesNotHaveGoesByTheShortestAllowedWay() {
         assertThat(TransitionPath.between(TradingState.CLOSED, TradingState.CONTINUOUS))
                 .containsExactly(TradingState.PRE_OPEN, TradingState.CONTINUOUS);
         assertThat(TransitionPath.between(TradingState.CONTINUOUS, TradingState.PRE_OPEN))
@@ -37,7 +40,8 @@ class TransitionPathTest {
     }
 
     @Test
-    void everyState_canBeReachedFromEveryOther_andEachStepIsAllowed() {
+    @DisplayName("every state can be reached from every other and each step is allowed")
+    void everyStateCanBeReachedFromEveryOtherAndEachStepIsAllowed() {
         for (TradingState from : TradingState.values()) {
             for (TradingState to : TradingState.values()) {
                 List<TradingState> path = TransitionPath.between(from, to);

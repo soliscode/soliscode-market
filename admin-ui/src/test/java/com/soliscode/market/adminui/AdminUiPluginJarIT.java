@@ -8,6 +8,7 @@ import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 import java.util.jar.Manifest;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -38,7 +39,8 @@ class AdminUiPluginJarIT {
     Path pluginDir;
 
     @Test
-    void pluginJar_carriesTheSpiVersion_andBundlesNoSpiClasses() throws Exception {
+    @DisplayName("plugin jar carries the spi version and bundles no spi classes")
+    void pluginJarCarriesTheSpiVersionAndBundlesNoSpiClasses() throws Exception {
         Path jar = Path.of(System.getProperty("admin-ui.plugin.jar"));
         String expectedSpiVersion = System.getProperty("solis.spi.version");
         assertThat(jar).as("shaded -plugin jar built by maven-shade").exists();
@@ -67,7 +69,8 @@ class AdminUiPluginJarIT {
     }
 
     @Test
-    void theHostDiscoversTheVenuePlugin_withADescriptorMatchingTheManifest() throws Exception {
+    @DisplayName("the host discovers the venue plugin with a descriptor matching the manifest")
+    void theHostDiscoversTheVenuePluginWithADescriptorMatchingTheManifest() throws Exception {
         Path jar = Path.of(System.getProperty("admin-ui.plugin.jar"));
         Version manifestVersion = Version.parse(System.getProperty("solis.spi.version"));
         Files.copy(jar, pluginDir.resolve(jar.getFileName()), StandardCopyOption.REPLACE_EXISTING);

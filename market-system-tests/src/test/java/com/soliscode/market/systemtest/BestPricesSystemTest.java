@@ -8,6 +8,7 @@ import java.util.concurrent.locks.LockSupport;
 
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.Banner;
@@ -84,7 +85,8 @@ class BestPricesSystemTest {
     }
 
     @Test
-    void aMarketOrder_beforeTheFirstTrade_isCountedAtTheBestOffer_andTrades() {
+    @DisplayName("a market order before the first trade is counted at the best offer and trades")
+    void aMarketOrderBeforeTheFirstTradeIsCountedAtTheBestOfferAndTrades() {
         rest(seller, "BPMKT", '2', "10", "100");
         awaitBestAsk(11, "100");
 
@@ -97,7 +99,8 @@ class BestPricesSystemTest {
     }
 
     @Test
-    void thePriceBand_isMeasuredFromTheBestOpposite() {
+    @DisplayName("the price band is measured from the best opposite")
+    void thePriceBandIsMeasuredFromTheBestOpposite() {
         rest(seller, "BPBAND", '2', "10", "100");
         awaitBestAsk(12, "100");
 
@@ -113,7 +116,8 @@ class BestPricesSystemTest {
     }
 
     @Test
-    void aMidpointPeg_isAccepted_onceBothSidesHavePrices() {
+    @DisplayName("a midpoint peg is accepted once both sides have prices")
+    void aMidpointPegIsAcceptedOnceBothSidesHavePrices() {
         String early = id();
         buyer.send(peg(early, "BPPEG", '1', "99"), early);
         assertThat(buyer.awaitExecReport(early, TIMEOUT).getString(FixTags.ORD_STATUS))
@@ -129,7 +133,8 @@ class BestPricesSystemTest {
     }
 
     @Test
-    void aPdiOrder_thatWouldTakeTheBestOffer_isRefused() {
+    @DisplayName("a pdi order that would take the best offer is refused")
+    void aPdiOrderThatWouldTakeTheBestOfferIsRefused() {
         rest(seller, "BPPDI", '2', "10", "100");
         awaitBestAsk(14, "100");
 
@@ -142,7 +147,8 @@ class BestPricesSystemTest {
     }
 
     @Test
-    void aCinbOrder_isCancelled_whenABetterBidArrives() {
+    @DisplayName("a cinb order is cancelled when a better bid arrives")
+    void aCinbOrderIsCancelledWhenABetterBidArrives() {
         String cinb = id();
         buyer.send(ArtioNewOrderSingleBuilder.create().clOrdId(cinb).symbol("BPCINB").side('1').orderType('2')
                 .quantity("10").price("100").execInst("d").build(), cinb);

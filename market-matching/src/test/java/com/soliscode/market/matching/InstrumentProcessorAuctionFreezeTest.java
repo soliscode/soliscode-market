@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.function.Consumer;
 
 import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -38,7 +39,8 @@ class InstrumentProcessorAuctionFreezeTest {
     private static final long FAR_FUTURE_DELTA_NANOS = 60_000L * ONE_MILLI_NANOS;
 
     @Test
-    void should_acceptNewOrder_when_outsideFreezeWindow() {
+    @DisplayName("should accept new order when outside freeze window")
+    void shouldAcceptNewOrderWhenOutsideFreezeWindow() {
         Fixture f = new Fixture(FREEZE_WINDOW_NANOS, FREEZE_WINDOW_NANOS);
         // Drive the state store directly into auction COLLECTING with a
         // far-future uncross deadline. Driving the state store directly is
@@ -57,7 +59,8 @@ class InstrumentProcessorAuctionFreezeTest {
     }
 
     @Test
-    void should_rejectNewOrder_when_insideFreezeWindow_with_OrdRejReason4() {
+    @DisplayName("should reject new order when inside freeze window with ord rej reason 4")
+    void shouldRejectNewOrderWhenInsideFreezeWindowWithOrdRejReason4() {
         Fixture f = new Fixture(FREEZE_WINDOW_NANOS, FREEZE_WINDOW_NANOS);
         // Move into auction COLLECTING with a deadline 1ms away — well inside
         // the 5ms freeze window. (See comment in the prior test re: direct
@@ -77,7 +80,8 @@ class InstrumentProcessorAuctionFreezeTest {
     }
 
     @Test
-    void should_acceptCancel_when_outsideFreezeWindow() {
+    @DisplayName("should accept cancel when outside freeze window")
+    void shouldAcceptCancelWhenOutsideFreezeWindow() {
         // Submit while CONTINUOUS so the order rests; then move into COLLECTING
         // outside the freeze window.
         Fixture f = new Fixture(FREEZE_WINDOW_NANOS, FREEZE_WINDOW_NANOS);
@@ -94,7 +98,8 @@ class InstrumentProcessorAuctionFreezeTest {
     }
 
     @Test
-    void should_rejectCancel_when_insideFreezeWindow_with_CxlRejReason99_AuctionFreeze() {
+    @DisplayName("should reject cancel when inside freeze window with cxl rej reason 99 auction freeze")
+    void shouldRejectCancelWhenInsideFreezeWindowWithCxlRejReason99AuctionFreeze() {
         Fixture f = new Fixture(FREEZE_WINDOW_NANOS, FREEZE_WINDOW_NANOS);
         f.processor.processCommand(f.nextSeqNo++, limitBuy(202L, 100L, 10));
 
@@ -118,7 +123,9 @@ class InstrumentProcessorAuctionFreezeTest {
     }
 
     @Test
-    void should_rejectCancel_when_subPhaseUncrossing_regardlessOfFreezeMillis_with_CxlRejReason99_BookFrozen() {
+    @DisplayName("should reject cancel when sub phase uncrossing regardless of freeze millis with cxl rej reason 99 "
+            + "book frozen")
+    void shouldRejectCancelWhenSubPhaseUncrossingRegardlessOfFreezeMillisWithCxlRejReason99BookFrozen() {
         // freezeMillis = 0 → freeze gate disabled. UNCROSSING still rejects via
         // the always-true clause in InstrumentStateStore.isCancelFrozen.
         Fixture f = new Fixture(0L, 0L);
@@ -146,7 +153,8 @@ class InstrumentProcessorAuctionFreezeTest {
     // layer (OrdRejReason=4 mapping done at session layer via
     // ExecutionReportBuilder against the REJECTED MatchingEvent).
     @Test
-    void should_rejectNewOrder_whenInstrumentHalted() {
+    @DisplayName("should reject new order when instrument halted")
+    void shouldRejectNewOrderWhenInstrumentHalted() {
         Fixture f = new Fixture(0L, 0L);
         f.stateStore.transition(TradingState.HALTED, AuctionSubPhase.NONE);
         f.sessionTransport.clear();
@@ -160,7 +168,8 @@ class InstrumentProcessorAuctionFreezeTest {
     }
 
     @Test
-    void should_rejectNewOrder_whenInstrumentSuspended() {
+    @DisplayName("should reject new order when instrument suspended")
+    void shouldRejectNewOrderWhenInstrumentSuspended() {
         Fixture f = new Fixture(0L, 0L);
         f.stateStore.transition(TradingState.SUSPENDED, AuctionSubPhase.NONE);
         f.sessionTransport.clear();
@@ -172,7 +181,8 @@ class InstrumentProcessorAuctionFreezeTest {
     }
 
     @Test
-    void should_acceptNewOrder_afterResumeFromHalt() {
+    @DisplayName("should accept new order after resume from halt")
+    void shouldAcceptNewOrderAfterResumeFromHalt() {
         Fixture f = new Fixture(0L, 0L);
         f.stateStore.transition(TradingState.HALTED, AuctionSubPhase.NONE);
         f.stateStore.transition(TradingState.CONTINUOUS, AuctionSubPhase.NONE);
@@ -186,7 +196,8 @@ class InstrumentProcessorAuctionFreezeTest {
 
     // T-0219 — a rejected new order is not a refusal: the marker stays clear.
     @Test
-    void rejectedNewOrder_carriesNoRefusalMarker() {
+    @DisplayName("rejected new order carries no refusal marker")
+    void rejectedNewOrderCarriesNoRefusalMarker() {
         Fixture f = new Fixture(0L, 0L);
         f.stateStore.transition(TradingState.HALTED, AuctionSubPhase.NONE);
         f.sessionTransport.clear();
@@ -200,7 +211,8 @@ class InstrumentProcessorAuctionFreezeTest {
     // T-0219 — cancel/replace state gating (venue-wide setting).
 
     @Test
-    void gatedReplace_isRefused_whileTheInstrumentIsHalted_andTheOrderIsUnchanged() {
+    @DisplayName("gated replace is refused while the instrument is halted and the order is unchanged")
+    void gatedReplaceIsRefusedWhileTheInstrumentIsHaltedAndTheOrderIsUnchanged() {
         Fixture f = new Fixture(0L, 0L, true);
         f.processor.processCommand(f.nextSeqNo++, limitBuy(501L, 100L, 10));
         f.stateStore.transition(TradingState.HALTED, AuctionSubPhase.NONE);
@@ -218,7 +230,8 @@ class InstrumentProcessorAuctionFreezeTest {
     }
 
     @Test
-    void gatedReplace_isRefused_whileSuspended() {
+    @DisplayName("gated replace is refused while suspended")
+    void gatedReplaceIsRefusedWhileSuspended() {
         Fixture f = new Fixture(0L, 0L, true);
         f.processor.processCommand(f.nextSeqNo++, limitBuy(502L, 100L, 10));
         f.stateStore.transition(TradingState.SUSPENDED, AuctionSubPhase.NONE);
@@ -231,7 +244,8 @@ class InstrumentProcessorAuctionFreezeTest {
     }
 
     @Test
-    void gatedReplace_isRefused_insideAFreezeWindow_andWhileUncrossing() {
+    @DisplayName("gated replace is refused inside a freeze window and while uncrossing")
+    void gatedReplaceIsRefusedInsideAFreezeWindowAndWhileUncrossing() {
         Fixture f = new Fixture(FREEZE_WINDOW_NANOS, FREEZE_WINDOW_NANOS, true);
         f.processor.processCommand(f.nextSeqNo++, limitBuy(503L, 100L, 10));
         f.stateStore.transition(TradingState.INTRADAY_AUCTION, AuctionSubPhase.COLLECTING);
@@ -251,7 +265,8 @@ class InstrumentProcessorAuctionFreezeTest {
     }
 
     @Test
-    void gatedReplace_ofALimitOrder_isAdmitted_whileAnAuctionCollects_outsideTheFreezeWindow() {
+    @DisplayName("gated replace of a limit order is admitted while an auction collects outside the freeze window")
+    void gatedReplaceOfALimitOrderIsAdmittedWhileAnAuctionCollectsOutsideTheFreezeWindow() {
         Fixture f = new Fixture(FREEZE_WINDOW_NANOS, FREEZE_WINDOW_NANOS, true);
         f.processor.processCommand(f.nextSeqNo++, limitBuy(504L, 100L, 10));
         f.stateStore.transition(TradingState.INTRADAY_AUCTION, AuctionSubPhase.COLLECTING);
@@ -266,7 +281,8 @@ class InstrumentProcessorAuctionFreezeTest {
     }
 
     @Test
-    void ungatedReplace_isAdmitted_inEveryState() {
+    @DisplayName("ungated replace is admitted in every state")
+    void ungatedReplaceIsAdmittedInEveryState() {
         Fixture f = new Fixture(FREEZE_WINDOW_NANOS, FREEZE_WINDOW_NANOS, false);
         f.processor.processCommand(f.nextSeqNo++, limitBuy(505L, 100L, 10));
         f.stateStore.transition(TradingState.HALTED, AuctionSubPhase.NONE);
@@ -281,7 +297,8 @@ class InstrumentProcessorAuctionFreezeTest {
     }
 
     @Test
-    void replaceInContinuousTrading_isNeverGated() {
+    @DisplayName("replace in continuous trading is never gated")
+    void replaceInContinuousTradingIsNeverGated() {
         Fixture f = new Fixture(FREEZE_WINDOW_NANOS, FREEZE_WINDOW_NANOS, true);
         f.processor.processCommand(f.nextSeqNo++, limitBuy(506L, 100L, 10));
         f.sessionTransport.clear();

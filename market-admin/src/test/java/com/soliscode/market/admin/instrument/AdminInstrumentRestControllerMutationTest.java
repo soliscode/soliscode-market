@@ -7,6 +7,7 @@ import java.util.concurrent.CompletableFuture;
 import jakarta.servlet.http.HttpServletRequest;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
@@ -51,7 +52,8 @@ class AdminInstrumentRestControllerMutationTest {
     // ------------------------------------------------------------------
 
     @Test
-    void createInstrument_success_returns200() {
+    @DisplayName("create instrument success returns 200")
+    void createInstrumentSuccessReturns200() {
         ObjectNode body = JsonNodeFactory.instance.objectNode();
         body.put("id", 1);
         body.put("symbol", "AAPL");
@@ -70,7 +72,8 @@ class AdminInstrumentRestControllerMutationTest {
     }
 
     @Test
-    void createInstrument_missingReason_returns400() {
+    @DisplayName("create instrument missing reason returns 400")
+    void createInstrumentMissingReasonReturns400() {
         ObjectNode body = JsonNodeFactory.instance.objectNode();
         body.put("id", 1);
         body.put("symbol", "AAPL");
@@ -87,7 +90,8 @@ class AdminInstrumentRestControllerMutationTest {
     }
 
     @Test
-    void createInstrument_missingIdSymbol_returns400() {
+    @DisplayName("create instrument missing id symbol returns 400")
+    void createInstrumentMissingIdSymbolReturns400() {
         ObjectNode body = JsonNodeFactory.instance.objectNode();
         body.put("tick", "0.01");
         body.put("lotSize", 1L);
@@ -103,7 +107,8 @@ class AdminInstrumentRestControllerMutationTest {
     }
 
     @Test
-    void createInstrument_missingTickLotSize_returns400() {
+    @DisplayName("create instrument missing tick lot size returns 400")
+    void createInstrumentMissingTickLotSizeReturns400() {
         ObjectNode body = JsonNodeFactory.instance.objectNode();
         body.put("id", 1);
         body.put("symbol", "AAPL");
@@ -119,7 +124,8 @@ class AdminInstrumentRestControllerMutationTest {
     }
 
     @Test
-    void createInstrument_missingTradingMode_returns400() {
+    @DisplayName("create instrument missing trading mode returns 400")
+    void createInstrumentMissingTradingModeReturns400() {
         ObjectNode body = JsonNodeFactory.instance.objectNode();
         body.put("id", 1);
         body.put("symbol", "AAPL");
@@ -136,7 +142,8 @@ class AdminInstrumentRestControllerMutationTest {
     }
 
     @Test
-    void createInstrument_invalidTradingMode_returns400() {
+    @DisplayName("create instrument invalid trading mode returns 400")
+    void createInstrumentInvalidTradingModeReturns400() {
         ObjectNode body = JsonNodeFactory.instance.objectNode();
         body.put("id", 1);
         body.put("symbol", "AAPL");
@@ -157,7 +164,8 @@ class AdminInstrumentRestControllerMutationTest {
     /// 9 are refused with 400, never truncated.
     @Test
     @SuppressWarnings("unchecked")
-    void createInstrument_refusesRetiredFieldsAndInexactPrices() {
+    @DisplayName("create instrument refuses retired fields and inexact prices")
+    void createInstrumentRefusesRetiredFieldsAndInexactPrices() {
         ObjectNode retired = createBody(1, "AAPL");
         retired.put("tickSize", 100L);
         ResponseEntity<?> r1 = controller.createInstrument(retired, request);
@@ -177,7 +185,8 @@ class AdminInstrumentRestControllerMutationTest {
 
     @Test
     @SuppressWarnings("unchecked")
-    void aBinaryTick_isCreatedAndPatchedExactly() {
+    @DisplayName("a binary tick is created and patched exactly")
+    void aBinaryTickIsCreatedAndPatchedExactly() {
         ObjectNode body = createBody(1, "UST10Y");
         body.put("tick", "0.00390625");
         body.put("highestPrice", "200");
@@ -195,7 +204,8 @@ class AdminInstrumentRestControllerMutationTest {
     /// refused with 400 when invalid.
     @Test
     @SuppressWarnings("unchecked")
-    void referenceData_isCreatedShownAndCleared_andInvalidDataIsRefused() {
+    @DisplayName("reference data is created shown and cleared and invalid data is refused")
+    void referenceDataIsCreatedShownAndClearedAndInvalidDataIsRefused() {
         ObjectNode body = createBody(7, "UST10Y");
         body.put("tick", "0.00390625");
         ObjectNode ref = body.putObject("reference");
@@ -236,7 +246,8 @@ class AdminInstrumentRestControllerMutationTest {
     // ------------------------------------------------------------------
 
     @Test
-    void updateInstrument_success_returns200() {
+    @DisplayName("update instrument success returns 200")
+    void updateInstrumentSuccessReturns200() {
         createInstrumentFixture(1, "AAPL");
 
         ObjectNode body = JsonNodeFactory.instance.objectNode();
@@ -249,7 +260,8 @@ class AdminInstrumentRestControllerMutationTest {
     }
 
     @Test
-    void updateInstrument_missingReason_returns400() {
+    @DisplayName("update instrument missing reason returns 400")
+    void updateInstrumentMissingReasonReturns400() {
         createInstrumentFixture(1, "AAPL");
 
         ObjectNode body = JsonNodeFactory.instance.objectNode();
@@ -264,7 +276,8 @@ class AdminInstrumentRestControllerMutationTest {
     }
 
     @Test
-    void updateInstrument_emptyUpdate_returns400() {
+    @DisplayName("update instrument empty update returns 400")
+    void updateInstrumentEmptyUpdateReturns400() {
         createInstrumentFixture(1, "AAPL");
 
         ObjectNode body = JsonNodeFactory.instance.objectNode();
@@ -279,7 +292,8 @@ class AdminInstrumentRestControllerMutationTest {
     }
 
     @Test
-    void updateInstrument_invalidTradingMode_returns400() {
+    @DisplayName("update instrument invalid trading mode returns 400")
+    void updateInstrumentInvalidTradingModeReturns400() {
         createInstrumentFixture(1, "AAPL");
 
         ObjectNode body = JsonNodeFactory.instance.objectNode();
@@ -295,7 +309,8 @@ class AdminInstrumentRestControllerMutationTest {
     }
 
     @Test
-    void updateInstrument_setsThePriceBasisAndMultiplier_T0289() {
+    @DisplayName("update instrument sets the price basis and multiplier T0289")
+    void updateInstrumentSetsThePriceBasisAndMultiplierT0289() {
         createInstrumentFixture(1, "UST10Y");
 
         ObjectNode body = JsonNodeFactory.instance.objectNode();
@@ -312,7 +327,8 @@ class AdminInstrumentRestControllerMutationTest {
     }
 
     @Test
-    void updateInstrument_unknownPriceBasis_orMultiplierBelowOne_returns400() {
+    @DisplayName("update instrument unknown price basis or multiplier below one returns 400")
+    void updateInstrumentUnknownPriceBasisOrMultiplierBelowOneReturns400() {
         createInstrumentFixture(1, "UST10Y");
 
         ObjectNode unknown = JsonNodeFactory.instance.objectNode();
@@ -332,7 +348,8 @@ class AdminInstrumentRestControllerMutationTest {
     // ------------------------------------------------------------------
 
     @Test
-    void haltInstrument_success_returns200() {
+    @DisplayName("halt instrument success returns 200")
+    void haltInstrumentSuccessReturns200() {
         createInstrumentFixture(1, "AAPL");
         ObjectNode body = reasonBody("risk");
 
@@ -345,7 +362,8 @@ class AdminInstrumentRestControllerMutationTest {
     }
 
     @Test
-    void haltInstrument_missingReason_returns400() {
+    @DisplayName("halt instrument missing reason returns 400")
+    void haltInstrumentMissingReasonReturns400() {
         createInstrumentFixture(1, "AAPL");
         ObjectNode body = JsonNodeFactory.instance.objectNode();
 
@@ -359,7 +377,8 @@ class AdminInstrumentRestControllerMutationTest {
     // ------------------------------------------------------------------
 
     @Test
-    void resumeInstrument_success_returns200() {
+    @DisplayName("resume instrument success returns 200")
+    void resumeInstrumentSuccessReturns200() {
         createInstrumentFixture(1, "AAPL");
         ObjectNode body = reasonBody("cleared");
 
@@ -369,7 +388,8 @@ class AdminInstrumentRestControllerMutationTest {
     }
 
     @Test
-    void resumeInstrument_missingReason_returns400() {
+    @DisplayName("resume instrument missing reason returns 400")
+    void resumeInstrumentMissingReasonReturns400() {
         createInstrumentFixture(1, "AAPL");
         ResponseEntity<?> response = controller.resumeInstrument(1,
                 JsonNodeFactory.instance.objectNode(), request);
@@ -382,7 +402,8 @@ class AdminInstrumentRestControllerMutationTest {
     // ------------------------------------------------------------------
 
     @Test
-    void suspendInstrument_success_returns200() {
+    @DisplayName("suspend instrument success returns 200")
+    void suspendInstrumentSuccessReturns200() {
         createInstrumentFixture(1, "AAPL");
         ObjectNode body = reasonBody("risk");
 
@@ -392,7 +413,8 @@ class AdminInstrumentRestControllerMutationTest {
     }
 
     @Test
-    void suspendInstrument_missingReason_returns400() {
+    @DisplayName("suspend instrument missing reason returns 400")
+    void suspendInstrumentMissingReasonReturns400() {
         createInstrumentFixture(1, "AAPL");
         ResponseEntity<?> response = controller.suspendInstrument(1,
                 JsonNodeFactory.instance.objectNode(), request);
@@ -405,7 +427,8 @@ class AdminInstrumentRestControllerMutationTest {
     // ------------------------------------------------------------------
 
     @Test
-    void unsuspendInstrument_success_returns200() {
+    @DisplayName("unsuspend instrument success returns 200")
+    void unsuspendInstrumentSuccessReturns200() {
         createInstrumentFixture(1, "AAPL");
         // suspend first so unsuspend is valid
         instrumentService.applyInstrumentSuspended(
@@ -418,7 +441,8 @@ class AdminInstrumentRestControllerMutationTest {
     }
 
     @Test
-    void unsuspendInstrument_missingReason_returns400() {
+    @DisplayName("unsuspend instrument missing reason returns 400")
+    void unsuspendInstrumentMissingReasonReturns400() {
         createInstrumentFixture(1, "AAPL");
         ResponseEntity<?> response = controller.unsuspendInstrument(1,
                 JsonNodeFactory.instance.objectNode(), request);
@@ -431,7 +455,8 @@ class AdminInstrumentRestControllerMutationTest {
     // ------------------------------------------------------------------
 
     @Test
-    void haltInstrument_timeout_returns504() {
+    @DisplayName("halt instrument timeout returns 504")
+    void haltInstrumentTimeoutReturns504() {
         InstrumentService mockSvc = Mockito.mock(InstrumentService.class);
         Mockito.when(mockSvc.haltInstrument(Mockito.anyInt(), Mockito.any(), Mockito.anyString()))
                .thenReturn(new CompletableFuture<>()); // never completes
@@ -443,7 +468,8 @@ class AdminInstrumentRestControllerMutationTest {
     }
 
     @Test
-    void createInstrument_forbidden_returns403() {
+    @DisplayName("create instrument forbidden returns 403")
+    void createInstrumentForbiddenReturns403() {
         InstrumentService mockSvc = Mockito.mock(InstrumentService.class);
         CompletableFuture<Instrument> failed = new CompletableFuture<>();
         failed.completeExceptionally(
@@ -459,7 +485,8 @@ class AdminInstrumentRestControllerMutationTest {
     }
 
     @Test
-    void createInstrument_conflict_returns409() {
+    @DisplayName("create instrument conflict returns 409")
+    void createInstrumentConflictReturns409() {
         InstrumentService mockSvc = Mockito.mock(InstrumentService.class);
         CompletableFuture<Instrument> failed = new CompletableFuture<>();
         failed.completeExceptionally(new IllegalStateException("duplicate instrument id"));
@@ -473,7 +500,8 @@ class AdminInstrumentRestControllerMutationTest {
     }
 
     @Test
-    void haltInstrument_notFound_returns404() {
+    @DisplayName("halt instrument not found returns 404")
+    void haltInstrumentNotFoundReturns404() {
         InstrumentService mockSvc = Mockito.mock(InstrumentService.class);
         CompletableFuture<Void> failed = new CompletableFuture<>();
         failed.completeExceptionally(new IllegalArgumentException("unknown instrument 1"));
@@ -487,7 +515,8 @@ class AdminInstrumentRestControllerMutationTest {
     }
 
     @Test
-    void haltInstrument_internalError_returns500() {
+    @DisplayName("halt instrument internal error returns 500")
+    void haltInstrumentInternalErrorReturns500() {
         InstrumentService mockSvc = Mockito.mock(InstrumentService.class);
         CompletableFuture<Void> failed = new CompletableFuture<>();
         failed.completeExceptionally(new RuntimeException("unexpected error"));
@@ -501,7 +530,8 @@ class AdminInstrumentRestControllerMutationTest {
     }
 
     @Test
-    void haltInstrument_invalidArgNotFound_returns404() {
+    @DisplayName("halt instrument invalid arg not found returns 404")
+    void haltInstrumentInvalidArgNotFoundReturns404() {
         InstrumentService mockSvc = Mockito.mock(InstrumentService.class);
         CompletableFuture<Void> failed = new CompletableFuture<>();
         failed.completeExceptionally(new IllegalArgumentException("unknown instrument 999"));
@@ -515,7 +545,8 @@ class AdminInstrumentRestControllerMutationTest {
     }
 
     @Test
-    void haltInstrument_invalidArgBadRequest_returns400() {
+    @DisplayName("halt instrument invalid arg bad request returns 400")
+    void haltInstrumentInvalidArgBadRequestReturns400() {
         InstrumentService mockSvc = Mockito.mock(InstrumentService.class);
         CompletableFuture<Void> failed = new CompletableFuture<>();
         failed.completeExceptionally(new IllegalArgumentException("bad value"));

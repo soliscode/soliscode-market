@@ -12,6 +12,7 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -104,7 +105,8 @@ class AdminInstrumentRestSystemTest extends AdminRestTopologyASystemTest {
     // ------------------------------------------------------------------
 
     @Test
-    void createInstrument_withValidKey_returns200_andInstrumentVisible() throws Exception {
+    @DisplayName("create instrument with valid key returns 200 and instrument visible")
+    void createInstrumentWithValidKeyReturns200AndInstrumentVisible() throws Exception {
         String body = """
                 {"id": 501, "symbol": "TEST501", "tick": "1", "lotSize": 1,
                  "tradingMode": "ORDER", "reason": "phase5 integration test"}
@@ -129,7 +131,8 @@ class AdminInstrumentRestSystemTest extends AdminRestTopologyASystemTest {
     }
 
     @Test
-    void createInstrument_missingReason_returns400() throws Exception {
+    @DisplayName("create instrument missing reason returns 400")
+    void createInstrumentMissingReasonReturns400() throws Exception {
         String body = """
                 {"id": 502, "symbol": "TEST502", "tick": "1", "lotSize": 1,
                  "tradingMode": "ORDER"}
@@ -141,7 +144,8 @@ class AdminInstrumentRestSystemTest extends AdminRestTopologyASystemTest {
     }
 
     @Test
-    void createInstrument_missingRequiredField_returns400() throws Exception {
+    @DisplayName("create instrument missing required field returns 400")
+    void createInstrumentMissingRequiredFieldReturns400() throws Exception {
         // No tick
         String body = """
                 {"id": 503, "symbol": "TEST503", "lotSize": 1,
@@ -158,7 +162,8 @@ class AdminInstrumentRestSystemTest extends AdminRestTopologyASystemTest {
     // ------------------------------------------------------------------
 
     @Test
-    void updateInstrument_partialUpdate_preservesOtherFields() throws Exception {
+    @DisplayName("update instrument partial update preserves other fields")
+    void updateInstrumentPartialUpdatePreservesOtherFields() throws Exception {
         assertThat(post("/admin/instruments",
                 """
                 {"id": 504, "symbol": "UPDT504", "tick": "1", "lotSize": 1,
@@ -186,7 +191,8 @@ class AdminInstrumentRestSystemTest extends AdminRestTopologyASystemTest {
     // ------------------------------------------------------------------
 
     @Test
-    void haltInstrument_rejectsNewOrders() throws Exception {
+    @DisplayName("halt instrument rejects new orders")
+    void haltInstrumentRejectsNewOrders() throws Exception {
         assertThat(post("/admin/instruments/1/halt",
                 "{\"reason\":\"compliance\"}", VALID_KEY).statusCode()).isEqualTo(200);
         assertThat(instrumentService.findInstrument(AAPL_ID).orElseThrow().halted()).isTrue();
@@ -206,7 +212,8 @@ class AdminInstrumentRestSystemTest extends AdminRestTopologyASystemTest {
     }
 
     @Test
-    void resumeInstrument_restoresOrderEntry() throws Exception {
+    @DisplayName("resume instrument restores order entry")
+    void resumeInstrumentRestoresOrderEntry() throws Exception {
         post("/admin/instruments/1/halt", "{\"reason\":\"halt\"}", VALID_KEY);
 
         // Confirm halted.
@@ -232,7 +239,8 @@ class AdminInstrumentRestSystemTest extends AdminRestTopologyASystemTest {
     }
 
     @Test
-    void haltInstrument_allowsCancel() throws Exception {
+    @DisplayName("halt instrument allows cancel")
+    void haltInstrumentAllowsCancel() throws Exception {
         // Place a resting order before halting.
         String restingId = uniqueId();
         orderEntryClient.send(ArtioNewOrderSingleBuilder.create()
@@ -259,7 +267,8 @@ class AdminInstrumentRestSystemTest extends AdminRestTopologyASystemTest {
     // ------------------------------------------------------------------
 
     @Test
-    void suspendInstrument_rejectsNewOrders() throws Exception {
+    @DisplayName("suspend instrument rejects new orders")
+    void suspendInstrumentRejectsNewOrders() throws Exception {
         assertThat(post("/admin/instruments/1/suspend",
                 "{\"reason\":\"compliance\"}", VALID_KEY).statusCode()).isEqualTo(200);
         assertThat(instrumentService.findInstrument(AAPL_ID).orElseThrow().suspended()).isTrue();
@@ -279,7 +288,8 @@ class AdminInstrumentRestSystemTest extends AdminRestTopologyASystemTest {
     }
 
     @Test
-    void unsuspendInstrument_restoresOrderEntry() throws Exception {
+    @DisplayName("unsuspend instrument restores order entry")
+    void unsuspendInstrumentRestoresOrderEntry() throws Exception {
         post("/admin/instruments/1/suspend", "{\"reason\":\"suspend\"}", VALID_KEY);
 
         String suspendedId = uniqueId();
@@ -308,7 +318,8 @@ class AdminInstrumentRestSystemTest extends AdminRestTopologyASystemTest {
     // ------------------------------------------------------------------
 
     @Test
-    void haltUnknownInstrument_returns404() throws Exception {
+    @DisplayName("halt unknown instrument returns 404")
+    void haltUnknownInstrumentReturns404() throws Exception {
         HttpResponse<String> response = post("/admin/instruments/9999/halt",
                 "{\"reason\":\"test\"}", VALID_KEY);
 
@@ -317,7 +328,8 @@ class AdminInstrumentRestSystemTest extends AdminRestTopologyASystemTest {
     }
 
     @Test
-    void haltInstrument_missingReason_returns400() throws Exception {
+    @DisplayName("halt instrument missing reason returns 400")
+    void haltInstrumentMissingReasonReturns400() throws Exception {
         HttpResponse<String> response = post("/admin/instruments/1/halt",
                 "{}", VALID_KEY);
 
@@ -326,7 +338,8 @@ class AdminInstrumentRestSystemTest extends AdminRestTopologyASystemTest {
     }
 
     @Test
-    void updateInstrument_emptyBody_returns400() throws Exception {
+    @DisplayName("update instrument empty body returns 400")
+    void updateInstrumentEmptyBodyReturns400() throws Exception {
         HttpResponse<String> response = patch("/admin/instruments/1",
                 "{\"reason\":\"no changes\"}", VALID_KEY);
 

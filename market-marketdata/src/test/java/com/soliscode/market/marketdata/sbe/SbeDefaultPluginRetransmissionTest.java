@@ -4,6 +4,7 @@ import java.util.List;
 
 import org.agrona.concurrent.UnsafeBuffer;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.api.BookChanged;
@@ -31,7 +32,8 @@ class SbeDefaultPluginRetransmissionTest {
     }
 
     @Test
-    void onBookChanged_storesPublishedBytesKeyedBySeqNum() {
+    @DisplayName("on book changed stores published bytes keyed by seq num")
+    void onBookChangedStoresPublishedBytesKeyedBySeqNum() {
         plugin.onBookChanged(new EmptyBookChanged(1, 7L));
 
         assertThat(store.writeHead()).isEqualTo(1L);
@@ -53,7 +55,8 @@ class SbeDefaultPluginRetransmissionTest {
     }
 
     @Test
-    void manyEvents_areAllRetrievableFromStoreInOrder() {
+    @DisplayName("many events are all retrievable from store in order")
+    void manyEventsAreAllRetrievableFromStoreInOrder() {
         for (int i = 0; i < 50; i++) {
             plugin.onBookChanged(new EmptyBookChanged(1, 100 + i));
         }
@@ -77,7 +80,8 @@ class SbeDefaultPluginRetransmissionTest {
     }
 
     @Test
-    void noStore_pluginBehavesIdentically_phase1BackwardCompat() {
+    @DisplayName("no store plugin behaves identically phase 1 backward compat")
+    void noStorePluginBehavesIdenticallyPhase1BackwardCompat() {
         // Plugin without a store must still publish to the channel.
         InMemoryChannelBinding ch = new InMemoryChannelBinding("live",
                 MdSbeTransportKind.AERON_MULTICAST);

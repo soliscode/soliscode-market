@@ -3,6 +3,7 @@ package com.soliscode.market.refdata;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -13,14 +14,16 @@ import static org.assertj.core.api.Assertions.assertThat;
 class InMemoryConfigProviderTest {
 
     @Test
-    void should_returnDefault_when_keyNotSet() {
+    @DisplayName("should return default when key not set")
+    void shouldReturnDefaultWhenKeyNotSet() {
         InMemoryConfigProvider provider = new InMemoryConfigProvider();
         assertThat(provider.getLong("missing.key", -1L)).isEqualTo(-1L);
         assertThat(provider.getLong("missing.key", 42L)).isEqualTo(42L);
     }
 
     @Test
-    void should_returnSetValue() {
+    @DisplayName("should return set value")
+    void shouldReturnSetValue() {
         InMemoryConfigProvider provider = new InMemoryConfigProvider();
         provider.set("risk.max-order-notional", 5_000_000L);
         assertThat(provider.getLong("risk.max-order-notional", -1L))
@@ -28,7 +31,8 @@ class InMemoryConfigProviderTest {
     }
 
     @Test
-    void should_overwritePreviousValue() {
+    @DisplayName("should overwrite previous value")
+    void shouldOverwritePreviousValue() {
         InMemoryConfigProvider provider = new InMemoryConfigProvider();
         provider.set("key", 100L);
         provider.set("key", 200L);
@@ -36,7 +40,8 @@ class InMemoryConfigProviderTest {
     }
 
     @Test
-    void should_notifyListener_when_valueChanges() {
+    @DisplayName("should notify listener when value changes")
+    void shouldNotifyListenerWhenValueChanges() {
         InMemoryConfigProvider provider = new InMemoryConfigProvider();
         AtomicReference<String> capturedKey = new AtomicReference<>();
         AtomicLong capturedOld = new AtomicLong();
@@ -55,7 +60,8 @@ class InMemoryConfigProviderTest {
     }
 
     @Test
-    void should_notifyListener_on_subsequentChange() {
+    @DisplayName("should notify listener on subsequent change")
+    void shouldNotifyListenerOnSubsequentChange() {
         InMemoryConfigProvider provider = new InMemoryConfigProvider();
         AtomicLong capturedOld = new AtomicLong();
         AtomicLong capturedNew = new AtomicLong();
@@ -72,7 +78,8 @@ class InMemoryConfigProviderTest {
     }
 
     @Test
-    void should_notNotifyListener_when_valueUnchanged() {
+    @DisplayName("should not notify listener when value unchanged")
+    void shouldNotNotifyListenerWhenValueUnchanged() {
         InMemoryConfigProvider provider = new InMemoryConfigProvider();
         provider.set("key", 100L);
 
@@ -84,7 +91,8 @@ class InMemoryConfigProviderTest {
     }
 
     @Test
-    void should_notNotifyListener_for_differentKey() {
+    @DisplayName("should not notify listener for different key")
+    void shouldNotNotifyListenerForDifferentKey() {
         InMemoryConfigProvider provider = new InMemoryConfigProvider();
         AtomicLong callCount = new AtomicLong(0);
         provider.addListener("key-a", (key, oldValue, newValue) -> callCount.incrementAndGet());
@@ -94,7 +102,8 @@ class InMemoryConfigProviderTest {
     }
 
     @Test
-    void should_supportMultipleListeners_forSameKey() {
+    @DisplayName("should support multiple listeners for same key")
+    void shouldSupportMultipleListenersForSameKey() {
         InMemoryConfigProvider provider = new InMemoryConfigProvider();
         AtomicLong count1 = new AtomicLong(0);
         AtomicLong count2 = new AtomicLong(0);

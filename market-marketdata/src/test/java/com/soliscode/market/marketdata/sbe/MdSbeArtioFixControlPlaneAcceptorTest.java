@@ -11,6 +11,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import org.agrona.MutableDirectBuffer;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -79,7 +80,8 @@ class MdSbeArtioFixControlPlaneAcceptorTest {
     }
 
     @Test
-    void subscribe_authorisedInstrument_repliesWithCustomTags10000to10004() {
+    @DisplayName("subscribe authorised instrument replies with custom tags 10000 to 10004")
+    void subscribeAuthorisedInstrumentRepliesWithCustomTags10000to10004() {
         acceptor.handleMarketDataRequest(session,
                 ascii(SYMBOL), SYMBOL.length(),
                 ascii("REQ-1"), "REQ-1".length(),
@@ -105,7 +107,8 @@ class MdSbeArtioFixControlPlaneAcceptorTest {
     }
 
     @Test
-    void subscribe_unauthorisedInstrument_repliesWith35YAndMDReqRejReason() {
+    @DisplayName("subscribe unauthorised instrument replies with 35=Y and MD req rej reason")
+    void subscribeUnauthorisedInstrumentRepliesWith35YAndMDReqRejReason() {
         controlPlane.stop();
         controlPlane = new FixControlPlane(
                 new MdSbePluginRegistry(List.of(new StubPlugin()), List.of()),
@@ -131,7 +134,8 @@ class MdSbeArtioFixControlPlaneAcceptorTest {
     }
 
     @Test
-    void subscribe_instrumentWithNoChannel_repliesWith35YAndNoMDReqRejReason() {
+    @DisplayName("subscribe instrument with no channel replies with 35=Y and no MD req rej reason")
+    void subscribeInstrumentWithNoChannelRepliesWith35YAndNoMDReqRejReason() {
         // T-0217: no FIX 4.4 reason describes "this feed has no channel for the instrument";
         // the reject carries the text and no 281 (it used to carry 281=99).
         controlPlane.stop();
@@ -154,7 +158,8 @@ class MdSbeArtioFixControlPlaneAcceptorTest {
     }
 
     @Test
-    void subscribe_unknownSymbol_repliesWith35YAndUnknownSymbolReason() {
+    @DisplayName("subscribe unknown symbol replies with 35=Y and unknown symbol reason")
+    void subscribeUnknownSymbolRepliesWith35YAndUnknownSymbolReason() {
         acceptor.handleMarketDataRequest(session,
                 ascii("ZZZZ"), 4, ascii("REQ-3"), 5, (byte) '1');
 
@@ -168,7 +173,8 @@ class MdSbeArtioFixControlPlaneAcceptorTest {
     }
 
     @Test
-    void unsubscribe_removesSubscriptionAndSendsAck() {
+    @DisplayName("unsubscribe removes subscription and sends ack")
+    void unsubscribeRemovesSubscriptionAndSendsAck() {
         acceptor.handleMarketDataRequest(session,
                 ascii(SYMBOL), SYMBOL.length(),
                 ascii("REQ-4a"), "REQ-4a".length(),
@@ -196,7 +202,8 @@ class MdSbeArtioFixControlPlaneAcceptorTest {
     }
 
     @Test
-    void subscribe_missingSymbol_repliesWithUnknownSymbol() {
+    @DisplayName("subscribe missing symbol replies with unknown symbol")
+    void subscribeMissingSymbolRepliesWithUnknownSymbol() {
         acceptor.handleMarketDataRequest(session,
                 ascii(""), 0, ascii("REQ-5"), 5, (byte) '1');
 
@@ -207,7 +214,8 @@ class MdSbeArtioFixControlPlaneAcceptorTest {
     }
 
     @Test
-    void unsupportedSubscriptionRequestType_repliesWithReject() {
+    @DisplayName("unsupported subscription request type replies with reject")
+    void unsupportedSubscriptionRequestTypeRepliesWithReject() {
         acceptor.handleMarketDataRequest(session,
                 ascii(SYMBOL), SYMBOL.length(),
                 ascii("REQ-6"), "REQ-6".length(),
@@ -223,7 +231,8 @@ class MdSbeArtioFixControlPlaneAcceptorTest {
     // ------------------------------------------------------------------
 
     @Test
-    void multiSymbolSubscribe_subscribesEachSymbol_andAnswersEachWithItsOwnAccept() {
+    @DisplayName("multi symbol subscribe subscribes each symbol and answers each with its own accept")
+    void multiSymbolSubscribeSubscribesEachSymbolAndAnswersEachWithItsOwnAccept() {
         twoInstruments(FixControlPlane.Entitlements.ALLOW_ALL);
 
         acceptor.handleMultiSymbolRequest(session, new String[] {SYMBOL, "MSFT"},
@@ -241,7 +250,8 @@ class MdSbeArtioFixControlPlaneAcceptorTest {
     }
 
     @Test
-    void singleSymbolAccept_carriesNoSymbolTag_asBefore() {
+    @DisplayName("single symbol accept carries no symbol tag as before")
+    void singleSymbolAcceptCarriesNoSymbolTagAsBefore() {
         acceptor.handleMarketDataRequest(session, ascii(SYMBOL), SYMBOL.length(),
                 ascii("REQ-S"), "REQ-S".length(), (byte) '1');
 
@@ -249,7 +259,8 @@ class MdSbeArtioFixControlPlaneAcceptorTest {
     }
 
     @Test
-    void multiSymbolSubscribe_withAnUnknownSymbol_isRejectedWhole() {
+    @DisplayName("multi symbol subscribe with an unknown symbol is rejected whole")
+    void multiSymbolSubscribeWithAnUnknownSymbolIsRejectedWhole() {
         twoInstruments(FixControlPlane.Entitlements.ALLOW_ALL);
 
         acceptor.handleMultiSymbolRequest(session, new String[] {SYMBOL, "ZZZZ", "MSFT"},
@@ -262,7 +273,8 @@ class MdSbeArtioFixControlPlaneAcceptorTest {
     }
 
     @Test
-    void multiSymbolSubscribe_withOneSymbolNotEntitled_isRejectedWhole() {
+    @DisplayName("multi symbol subscribe with one symbol not entitled is rejected whole")
+    void multiSymbolSubscribeWithOneSymbolNotEntitledIsRejectedWhole() {
         twoInstruments((sessionId, instrumentId) -> instrumentId == INSTRUMENT_ID);
 
         acceptor.handleMultiSymbolRequest(session, new String[] {SYMBOL, "MSFT"},
@@ -275,7 +287,8 @@ class MdSbeArtioFixControlPlaneAcceptorTest {
     }
 
     @Test
-    void aSymbolNamedTwice_isSubscribedAndAnsweredOnce() {
+    @DisplayName("a symbol named twice is subscribed and answered once")
+    void aSymbolNamedTwiceIsSubscribedAndAnsweredOnce() {
         twoInstruments(FixControlPlane.Entitlements.ALLOW_ALL);
 
         acceptor.handleMultiSymbolRequest(session, new String[] {SYMBOL, SYMBOL, "MSFT"},
@@ -285,7 +298,8 @@ class MdSbeArtioFixControlPlaneAcceptorTest {
     }
 
     @Test
-    void multiSymbolUnsubscribe_removesEachSymbol_withOneAck() {
+    @DisplayName("multi symbol unsubscribe removes each symbol with one ack")
+    void multiSymbolUnsubscribeRemovesEachSymbolWithOneAck() {
         twoInstruments(FixControlPlane.Entitlements.ALLOW_ALL);
         acceptor.handleMultiSymbolRequest(session, new String[] {SYMBOL, "MSFT"},
                 ascii("REQ-M5"), "REQ-M5".length(), (byte) '1');
@@ -300,7 +314,8 @@ class MdSbeArtioFixControlPlaneAcceptorTest {
     }
 
     @Test
-    void aRequestNamingMoreSymbolsThanAreRead_isRejected_notTruncated() {
+    @DisplayName("a request naming more symbols than are read is rejected not truncated")
+    void aRequestNamingMoreSymbolsThanAreReadIsRejectedNotTruncated() {
         acceptor.handleMultiSymbolRequest(session, null, ascii("REQ-M7"), "REQ-M7".length(), (byte) '1');
 
         assertThat(acceptor.captured).hasSize(1);
@@ -309,7 +324,8 @@ class MdSbeArtioFixControlPlaneAcceptorTest {
     }
 
     @Test
-    void theDecoder_keepsEverySymbolOfARequest() {
+    @DisplayName("the decoder keeps every symbol of a request")
+    void theDecoderKeepsEverySymbolOfARequest() {
         twoInstruments(FixControlPlane.Entitlements.ALLOW_ALL);
         final char soh = (char) SOH;
         final String body = "35=V" + soh + "34=2" + soh + "49=FIRMA" + soh + "56=VENUE" + soh
@@ -336,7 +352,8 @@ class MdSbeArtioFixControlPlaneAcceptorTest {
     /// tag. (The acceptor used to look only for channels named `live-a` / `live-b`, which the
     /// venue's plugin does not have, so a started venue's reply named no channel.)
     @Test
-    void accept_carriesTheEndpointsOfTheVenuesLiveAndSnapshotChannels() {
+    @DisplayName("accept carries the endpoints of the venues live and snapshot channels")
+    void acceptCarriesTheEndpointsOfTheVenuesLiveAndSnapshotChannels() {
         controlPlane.stop();
         controlPlane = new FixControlPlane(
                 new MdSbePluginRegistry(List.of(new VenueShapedPlugin()), List.of()),
@@ -445,7 +462,8 @@ class MdSbeArtioFixControlPlaneAcceptorTest {
     }
 
     @Test
-    void securityId_namesTheInstrument_andIsServedAsItsSymbol() {
+    @DisplayName("security id names the instrument and is served as its symbol")
+    void securityIdNamesTheInstrumentAndIsServedAsItsSymbol() {
         final CapturingAcceptor target = securityIdAcceptor();
 
         sendRequest(target, "REQ-S1", "48=" + CUSIP + "|22=1|");
@@ -458,7 +476,8 @@ class MdSbeArtioFixControlPlaneAcceptorTest {
     }
 
     @Test
-    void securityId_withTheMatchingSymbol_isServed() {
+    @DisplayName("security id with the matching symbol is served")
+    void securityIdWithTheMatchingSymbolIsServed() {
         final CapturingAcceptor target = securityIdAcceptor();
 
         sendRequest(target, "REQ-S2", "55=" + SYMBOL + "|48=" + CUSIP + "|22=1|");
@@ -467,7 +486,8 @@ class MdSbeArtioFixControlPlaneAcceptorTest {
     }
 
     @Test
-    void unknownSecurityId_isRejectedAsAnUnknownSymbol() {
+    @DisplayName("unknown security id is rejected as an unknown symbol")
+    void unknownSecurityIdIsRejectedAsAnUnknownSymbol() {
         final CapturingAcceptor target = securityIdAcceptor();
 
         sendRequest(target, "REQ-S3", "48=000000000|22=1|");
@@ -478,7 +498,8 @@ class MdSbeArtioFixControlPlaneAcceptorTest {
     }
 
     @Test
-    void securityIdNamingAnotherInstrumentThanTheSymbol_isRejected() {
+    @DisplayName("security id naming another instrument than the symbol is rejected")
+    void securityIdNamingAnotherInstrumentThanTheSymbolIsRejected() {
         final CapturingAcceptor target = securityIdAcceptor();
 
         sendRequest(target, "REQ-S4", "55=MSFT|48=" + CUSIP + "|22=1|");
@@ -489,7 +510,8 @@ class MdSbeArtioFixControlPlaneAcceptorTest {
     }
 
     @Test
-    void securityIdWithoutItsSource_isRejected() {
+    @DisplayName("security id without its source is rejected")
+    void securityIdWithoutItsSourceIsRejected() {
         final CapturingAcceptor target = securityIdAcceptor();
 
         sendRequest(target, "REQ-S5", "48=" + CUSIP + "|");

@@ -8,6 +8,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import org.agrona.DirectBuffer;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.api.BookChanged;
@@ -166,7 +167,8 @@ final class MdFixAcceptorBridgeTest {
     // ------------------------------------------------------------------
 
     @Test
-    void convergeSnapshots_resnapshotsLaggingFullRefreshSubscriber() {
+    @DisplayName("converge snapshots resnapshots lagging full refresh subscriber")
+    void convergeSnapshotsResnapshotsLaggingFullRefreshSubscriber() {
         // Convergence invariant: a full-refresh subscriber that missed an
         // event-driven fan-out (Race A — the post-rest 35=W dispatched before
         // its subscription was visible) converges to the committed book.
@@ -195,7 +197,8 @@ final class MdFixAcceptorBridgeTest {
     }
 
     @Test
-    void convergeSnapshots_skipsIncrementalSubscriber() {
+    @DisplayName("converge snapshots skips incremental subscriber")
+    void convergeSnapshotsSkipsIncrementalSubscriber() {
         // The convergence refresh must never inject a stray 35=W into an
         // incremental (MDUpdateType=1) subscriber's delta stream.
         depthCacheStore.register(42, makeEntry(42, "INST-42"));
@@ -215,7 +218,8 @@ final class MdFixAcceptorBridgeTest {
     }
 
     @Test
-    void convergeSnapshots_disabledMode_isNoOp() {
+    @DisplayName("converge snapshots disabled mode is no op")
+    void convergeSnapshotsDisabledModeIsNoOp() {
         // AUTHORITATIVE_ON_SUBSCRIBE mode: no periodic refresh.
         depthCacheStore.register(42, makeEntry(42, "INST-42"));
         bridge.configureConvergence(false, /*intervalNanos=*/ 1L);
@@ -232,7 +236,8 @@ final class MdFixAcceptorBridgeTest {
     }
 
     @Test
-    void staleInitialSnapshot_doesNotSupersedeFresherFanout() {
+    @DisplayName("stale initial snapshot does not supersede fresher fanout")
+    void staleInitialSnapshotDoesNotSupersedeFresherFanout() {
         // Race B / keep-highest-seq guard: an event-driven fan-out delivers a
         // snapshot to a still-pending subscriber (transitioning it to ACTIVE)
         // before the queued initial drains; the now-stale initial is dropped.
@@ -259,7 +264,8 @@ final class MdFixAcceptorBridgeTest {
     // ------------------------------------------------------------------
 
     @Test
-    void snapshotOnly_suppresses35X_butStillDelivers35W() {
+    @DisplayName("snapshot only suppresses 35=X but still delivers 35=W")
+    void snapshotOnlySuppresses35XButStillDelivers35W() {
         depthCacheStore.register(42, makeEntry(42, "INST-42"));
         bridge.configureProfile(profileWith(MarketDataProfile.DeliveryModel.SNAPSHOT_ONLY));
         bridge.onSubscribeArtio(artioSession, 42, MD_REQ_ID);
@@ -280,7 +286,8 @@ final class MdFixAcceptorBridgeTest {
     }
 
     @Test
-    void incrementalOnly_suppressesPostInitial35W_butDelivers35X() {
+    @DisplayName("incremental only suppresses post initial 35=W but delivers 35=X")
+    void incrementalOnlySuppressesPostInitial35WButDelivers35X() {
         depthCacheStore.register(42, makeEntry(42, "INST-42"));
         bridge.configureProfile(profileWith(MarketDataProfile.DeliveryModel.INCREMENTAL_ONLY));
         bridge.onSubscribeArtio(artioSession, 42, MD_REQ_ID);
@@ -302,7 +309,8 @@ final class MdFixAcceptorBridgeTest {
     }
 
     @Test
-    void periodicFull_broadcastsSnapshotEachTick_evenWithoutChange() {
+    @DisplayName("periodic full broadcasts snapshot each tick even without change")
+    void periodicFullBroadcastsSnapshotEachTickEvenWithoutChange() {
         depthCacheStore.register(42, makeEntry(42, "INST-42"));
         bridge.configureProfile(profileWith(MarketDataProfile.DeliveryModel.PERIODIC_FULL));
         bridge.onSubscribeArtio(artioSession, 42, MD_REQ_ID);
@@ -318,7 +326,8 @@ final class MdFixAcceptorBridgeTest {
     }
 
     @Test
-    void conflation_suppressesImmediateDelivery_thenFlushesCoalescedSnapshot() {
+    @DisplayName("conflation suppresses immediate delivery then flushes coalesced snapshot")
+    void conflationSuppressesImmediateDeliveryThenFlushesCoalescedSnapshot() {
         depthCacheStore.register(42, makeEntry(42, "INST-42"));
         bridge.configureProfile(new MarketDataProfile(
                 MarketDataProfile.DeliveryModel.EVENTUALLY_CONSISTENT,
@@ -345,7 +354,8 @@ final class MdFixAcceptorBridgeTest {
     }
 
     @Test
-    void periodicSnapshotRecovery_broadcastsRejoinSnapshotEachTick() {
+    @DisplayName("periodic snapshot recovery broadcasts rejoin snapshot each tick")
+    void periodicSnapshotRecoveryBroadcastsRejoinSnapshotEachTick() {
         depthCacheStore.register(42, makeEntry(42, "INST-42"));
         bridge.configureProfile(new MarketDataProfile(
                 MarketDataProfile.DeliveryModel.EVENTUALLY_CONSISTENT,
@@ -369,7 +379,8 @@ final class MdFixAcceptorBridgeTest {
     // ------------------------------------------------------------------
 
     @Test
-    void latency_delaysOutboundDelivery_thenFlushesAfterTheConfiguredDelay() {
+    @DisplayName("latency delays outbound delivery then flushes after the configured delay")
+    void latencyDelaysOutboundDeliveryThenFlushesAfterTheConfiguredDelay() {
         final long latencyNanos = 50L * 1_000_000L; // 50 ms
         depthCacheStore.register(42, makeEntry(42, "INST-42"));
         bridge.configureProfile(new MarketDataProfile(
@@ -399,7 +410,8 @@ final class MdFixAcceptorBridgeTest {
     }
 
     @Test
-    void latencyZero_default_deliversWithNoAddedHold() {
+    @DisplayName("latency zero default delivers with no added hold")
+    void latencyZeroDefaultDeliversWithNoAddedHold() {
         // Default profile (latency 0) is unchanged: the initial snapshot drains
         // and delivers on the first writer pass with no head-of-line hold.
         depthCacheStore.register(42, makeEntry(42, "INST-42"));
@@ -440,7 +452,8 @@ final class MdFixAcceptorBridgeTest {
     }
 
     @Test
-    void replay_reStreamsRetainedRange_inRptSeqOrder() {
+    @DisplayName("replay re streams retained range in rpt seq order")
+    void replayReStreamsRetainedRangeInRptSeqOrder() {
         depthCacheStore.register(42, makeEntry(42, "INST-42"));
         bridge.configureProfile(replayProfile(/*ringSlots=*/ 64));
         bridge.onSubscribeArtio(artioSession, 42, MD_REQ_ID, /*incremental=*/ true);
@@ -472,7 +485,8 @@ final class MdFixAcceptorBridgeTest {
     }
 
     @Test
-    void replay_agedOutRange_fallsBackToSnapshot() {
+    @DisplayName("replay aged out range falls back to snapshot")
+    void replayAgedOutRangeFallsBackToSnapshot() {
         depthCacheStore.register(42, makeEntry(42, "INST-42"));
         // Tiny ring (4 slots): early sequences are overwritten by later wraps.
         bridge.configureProfile(replayProfile(/*ringSlots=*/ 4));
@@ -496,7 +510,8 @@ final class MdFixAcceptorBridgeTest {
     }
 
     @Test
-    void replay_requestWithNoSubscription_isRejected() {
+    @DisplayName("replay request with no subscription is rejected")
+    void replayRequestWithNoSubscriptionIsRejected() {
         depthCacheStore.register(42, makeEntry(42, "INST-42"));
         bridge.configureProfile(replayProfile(/*ringSlots=*/ 64));
         // No subscribe for this session/instrument.
@@ -505,7 +520,8 @@ final class MdFixAcceptorBridgeTest {
     }
 
     @Test
-    void replay_malformedRange_isRejected() {
+    @DisplayName("replay malformed range is rejected")
+    void replayMalformedRangeIsRejected() {
         depthCacheStore.register(42, makeEntry(42, "INST-42"));
         bridge.configureProfile(replayProfile(/*ringSlots=*/ 64));
         bridge.onSubscribeArtio(artioSession, 42, MD_REQ_ID, /*incremental=*/ true);
@@ -553,7 +569,8 @@ final class MdFixAcceptorBridgeTest {
     // ------------------------------------------------------------------
 
     @Test
-    void subscriberJoiningAHaltedInstrument_isSentTheStatusRightAfterItsFirstSnapshot() {
+    @DisplayName("subscriber joining a halted instrument is sent the status right after its first snapshot")
+    void subscriberJoiningAHaltedInstrumentIsSentTheStatusRightAfterItsFirstSnapshot() {
         depthCacheStore.register(42, makeEntry(42, "INST-42"));
         bridge.onSecurityState(42, com.soliscode.market.api.TradingState.HALTED,
                 /*reasonCode=*/0, /*eventTimeNanos=*/0L);
@@ -570,7 +587,8 @@ final class MdFixAcceptorBridgeTest {
     }
 
     @Test
-    void subscriberJoiningAnInstrumentInContinuousTrading_isSentTheSnapshotOnly() {
+    @DisplayName("subscriber joining an instrument in continuous trading is sent the snapshot only")
+    void subscriberJoiningAnInstrumentInContinuousTradingIsSentTheSnapshotOnly() {
         depthCacheStore.register(42, makeEntry(42, "INST-42"));
         // Halted, then resumed: the latest state is normal trading.
         bridge.onSecurityState(42, com.soliscode.market.api.TradingState.HALTED, 0, 0L);
@@ -585,7 +603,8 @@ final class MdFixAcceptorBridgeTest {
     }
 
     @Test
-    void subscriberJoiningAnInstrumentWithNoStateChangeSeen_isSentTheSnapshotOnly() {
+    @DisplayName("subscriber joining an instrument with no state change seen is sent the snapshot only")
+    void subscriberJoiningAnInstrumentWithNoStateChangeSeenIsSentTheSnapshotOnly() {
         depthCacheStore.register(42, makeEntry(42, "INST-42"));
 
         bridge.onSubscribeArtio(artioSession, 42, MD_REQ_ID);
@@ -596,7 +615,8 @@ final class MdFixAcceptorBridgeTest {
     }
 
     @Test
-    void statusChangeWhileTheSubscriberIsStillPending_reachesItAfterTheSnapshot_once() {
+    @DisplayName("status change while the subscriber is still pending reaches it after the snapshot once")
+    void statusChangeWhileTheSubscriberIsStillPendingReachesItAfterTheSnapshotOnce() {
         depthCacheStore.register(42, makeEntry(42, "INST-42"));
         bridge.onSubscribeArtio(artioSession, 42, MD_REQ_ID);
         // Skipped for the pending subscriber by the fan-out...
@@ -661,7 +681,8 @@ final class MdFixAcceptorBridgeTest {
     }
 
     @Test
-    void onRfqTrade_dispatchesATradePrint_markedMdMktRfq_byDefault() {
+    @DisplayName("on rfq trade dispatches a trade print marked md mkt rfq by default")
+    void onRfqTradeDispatchesATradePrintMarkedMdMktRfqByDefault() {
         // T-0307 (ADR 049 §8): the default mark is MDMkt (275) = RFQ, after MDEntrySize.
         depthCacheStore.register(42, makeEntry(42, "INST-42"));
         bridge.onSubscribeArtio(artioSession, 42, MD_REQ_ID);
@@ -679,7 +700,8 @@ final class MdFixAcceptorBridgeTest {
     }
 
     @Test
-    void onRfqTrade_carriesTheConfiguredMark_andOrderBookTradesNone() {
+    @DisplayName("on rfq trade carries the configured mark and order book trades none")
+    void onRfqTradeCarriesTheConfiguredMarkAndOrderBookTradesNone() {
         depthCacheStore.register(42, makeEntry(42, "INST-42"));
         bridge.onSubscribeArtio(artioSession, 42, MD_REQ_ID);
         bridge.drainPendingInitialSnapshots();
@@ -706,7 +728,8 @@ final class MdFixAcceptorBridgeTest {
     }
 
     @Test
-    void onRfqTrade_isTheLastTradeOfSnapshots_withItsMark() {
+    @DisplayName("on rfq trade is the last trade of snapshots with its mark")
+    void onRfqTradeIsTheLastTradeOfSnapshotsWithItsMark() {
         // T-0307: a full-refresh subscriber that asked for the book and trades is sent a snapshot
         // on an RFQ trade (no book change follows one), its trade entry marked.
         depthCacheStore.register(42, makeEntry(42, "INST-42"));
@@ -733,7 +756,8 @@ final class MdFixAcceptorBridgeTest {
     }
 
     @Test
-    void setRfqTradeMark_rejectsAnotherFieldOrAnEmptyValue() {
+    @DisplayName("set rfq trade mark rejects another field or an empty value")
+    void setRfqTradeMarkRejectsAnotherFieldOrAnEmptyValue() {
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> bridge.setRfqTradeMark(58, "RFQ"))
                 .isInstanceOf(IllegalArgumentException.class);
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> bridge.setRfqTradeMark(275, ""))

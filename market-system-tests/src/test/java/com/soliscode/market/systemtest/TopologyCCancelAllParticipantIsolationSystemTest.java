@@ -6,6 +6,7 @@ import java.time.Duration;
 import java.util.UUID;
 import java.util.concurrent.locks.LockSupport;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.Banner;
@@ -54,7 +55,8 @@ class TopologyCCancelAllParticipantIsolationSystemTest {
     private static final int OE_OUTBOUND_STREAM_ID = 14;
 
     @Test
-    void cancelOnDisconnect_doesNotCancelPriorProcessSurvivors_whenSessionIdCoincides()
+    @DisplayName("cancel on disconnect does not cancel prior process survivors when session id coincides")
+    void cancelOnDisconnectDoesNotCancelPriorProcessSurvivorsWhenSessionIdCoincides()
             throws Exception {
         Path dir = Files.createTempDirectory("rc-codisolation-");
         String commandLogPath = dir + "/commands";

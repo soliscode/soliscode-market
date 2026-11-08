@@ -35,9 +35,9 @@ This ADR resolves both as one decision with two faces:
 
 ### For tests
 
-- `TopologyCGtcPersistenceSystemTest.should_preserveGtcOwnership_acrossProcessRestart_byOriginalCompId` flips assertion from `OrderCancelReject Text="Unknown OrigClOrdID"` to `ExecType=Canceled`.
-- `TopologyCStagedAuctionRecoverySystemTest.should_recoverStagedMoc_inAuctionPendingQueue_acrossProcessRestart` flips the same way.
-- `TopologyCStagedAuctionRecoverySystemTest.should_drainStagedMoc_atPreCloseTransition_afterRecovery` is strengthened to require the MOC owner's own fill ER reaches the reconnected client (currently only the contra-side print is asserted).
+- `TopologyCGtcPersistenceSystemTest.shouldPreserveGtcOwnershipAcrossProcessRestartByOriginalCompId` flips assertion from `OrderCancelReject Text="Unknown OrigClOrdID"` to `ExecType=Canceled`.
+- `TopologyCStagedAuctionRecoverySystemTest.shouldRecoverStagedMocInAuctionPendingQueueAcrossProcessRestart` flips the same way.
+- `TopologyCStagedAuctionRecoverySystemTest.shouldDrainStagedMocAtPreCloseTransitionAfterRecovery` is strengthened to require the MOC owner's own fill ER reaches the reconnected client (currently only the contra-side print is asserted).
 - New edge-case system tests cover (a) submit-restart-no-reconnect (replay is harmless and idempotent); (b) two `senderCompID`s with overlapping `clOrdID` values (disambiguated by the senderCompID-keyed lookup); (c) restart with both `AuctionPendingQueue` and `OrderBook` orders.
 - The corresponding scenarios are also exercised under Topology B (in-JVM restart-equivalent harness).
 

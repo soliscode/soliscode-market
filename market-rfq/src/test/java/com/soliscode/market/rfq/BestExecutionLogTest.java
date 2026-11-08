@@ -2,6 +2,7 @@ package com.soliscode.market.rfq;
 
 import java.util.function.IntUnaryOperator;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -43,7 +44,8 @@ class BestExecutionLogTest {
     }
 
     @Test
-    void theLogOpensOnlyWhenAsked_andTheRequestIsKept() {
+    @DisplayName("the log opens only when asked and the request is kept")
+    void theLogOpensOnlyWhenAskedAndTheRequestIsKept() {
         assertThat(log.opened()).isFalse();
 
         open();
@@ -62,7 +64,9 @@ class BestExecutionLogTest {
     }
 
     @Test
-    void whenFull_aNewQuoteTakesTheOldestSlotNoLongerStanding_neverAStandingOne_andTheDropIsCounted() {
+    @DisplayName("when full a new quote takes the oldest slot no longer standing never a standing one and the drop is "
+            + "counted")
+    void whenFullANewQuoteTakesTheOldestSlotNoLongerStandingNeverAStandingOneAndTheDropIsCounted() {
         open();
         quote(A, 1L, 90L, 100L, 0L, 1_001L);
         quote(B, 2L, 90L, 101L, 0L, 1_002L);
@@ -89,7 +93,8 @@ class BestExecutionLogTest {
     }
 
     @Test
-    void aRevision_endsTheDealersStandingQuote_replaced_andKeepsTheFirstResponse() {
+    @DisplayName("a revision ends the dealers standing quote replaced and keeps the first response")
+    void aRevisionEndsTheDealersStandingQuoteReplacedAndKeepsTheFirstResponse() {
         open();
         quote(A, 1L, 90L, 100L, 0L, 1_001L);
         quote(A, 2L, 91L, 99L, 0L, 1_005L);
@@ -106,7 +111,8 @@ class BestExecutionLogTest {
     }
 
     @Test
-    void aPass_isTheDealersFirstResponseWhenItHadNone_andEndsItsStandingQuote() {
+    @DisplayName("a pass is the dealers first response when it had none and ends its standing quote")
+    void aPassIsTheDealersFirstResponseWhenItHadNoneAndEndsItsStandingQuote() {
         open();
         quote(A, 1L, 90L, 100L, 0L, 1_001L);
         log.dealerPassed(A, 1_002L);
@@ -120,7 +126,8 @@ class BestExecutionLogTest {
     }
 
     @Test
-    void theTradeAndTheEnd_quotingClosedOnce_andNoEndAfterATrade() {
+    @DisplayName("the trade and the end quoting closed once and no end after a trade")
+    void theTradeAndTheEndQuotingClosedOnceAndNoEndAfterATrade() {
         open();
         quote(A, 1L, 90L, 100L, 0L, 1_001L);
         quote(B, 2L, 95L, 101L, 0L, 1_002L);
@@ -149,7 +156,9 @@ class BestExecutionLogTest {
     }
 
     @Test
-    void atTheEnd_aLiveQuotePastItsValidUntilTimeEndsExpiredAtIt_andTheRanksAreOverStandingQuotesOnly() {
+    @DisplayName("at the end a live quote past its valid until time ends expired at it and the ranks are over standing "
+            + "quotes only")
+    void atTheEndALiveQuotePastItsValidUntilTimeEndsExpiredAtItAndTheRanksAreOverStandingQuotesOnly() {
         open();
         quote(A, 1L, 95L, 99L, 1_500L, 1_001L);
         quote(B, 2L, 92L, 101L, 0L, 1_002L);
@@ -175,7 +184,8 @@ class BestExecutionLogTest {
     }
 
     @Test
-    void reset_clearsTheRfq_andKeepsTheRun() {
+    @DisplayName("reset clears the rfq and keeps the run")
+    void resetClearsTheRfqAndKeepsTheRun() {
         log.identify("WEIGHTED", 42L);
         open();
         quote(A, 1L, 90L, 100L, 0L, 1_001L);
@@ -194,7 +204,8 @@ class BestExecutionLogTest {
     }
 
     @Test
-    void resize_setsTheQuoteSlots() {
+    @DisplayName("resize sets the quote slots")
+    void resizeSetsTheQuoteSlots() {
         log.resize(5);
 
         assertThat(log.capacity()).isEqualTo(5);

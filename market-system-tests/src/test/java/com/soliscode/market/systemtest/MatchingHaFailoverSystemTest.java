@@ -10,6 +10,7 @@ import org.agrona.concurrent.UnsafeBuffer;
 import org.agrona.concurrent.status.CountersManager;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -60,7 +61,8 @@ class MatchingHaFailoverSystemTest extends TopologyBSystemTest {
     /// re-acquisition, then cancels the order to verify state
     /// survived the failover.
     @Test
-    void shouldPreserveOrders_afterLeaseReleaseAndReacquire() {
+    @DisplayName("should preserve orders after lease release and reacquire")
+    void shouldPreserveOrdersAfterLeaseReleaseAndReacquire() {
         String clOrdId = uid();
 
         // 1. Place a resting buy limit order
@@ -106,7 +108,8 @@ class MatchingHaFailoverSystemTest extends TopologyBSystemTest {
     /// crossing order to verify matching still works after
     /// promotion.
     @Test
-    void shouldMatchOrders_afterPromotion() {
+    @DisplayName("should match orders after promotion")
+    void shouldMatchOrdersAfterPromotion() {
         ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOTBCLIENT2");
         String buyId = uid();
 
@@ -146,7 +149,8 @@ class MatchingHaFailoverSystemTest extends TopologyBSystemTest {
     /// Verifies that promotion with no resting orders does not
     /// cause errors (empty-state edge case).
     @Test
-    void shouldHandlePromotion_withNoRestingOrders() {
+    @DisplayName("should handle promotion with no resting orders")
+    void shouldHandlePromotionWithNoRestingOrders() {
         // Simulate failover cycle with empty book
         long token = leaseManager.currentFencingToken();
         leaseManager.release(token);

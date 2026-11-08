@@ -3,6 +3,7 @@ package com.soliscode.market.admin;
 import java.util.ArrayList;
 import java.util.List;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -21,49 +22,57 @@ class AdminInstrumentResolverTest {
     }
 
     @Test
-    void should_resolveSymbol_toInstrumentId() {
+    @DisplayName("should resolve symbol to instrument id")
+    void shouldResolveSymbolToInstrumentId() {
         assertThat(resolver().resolveSymbol("AAPL")).isEqualTo(1);
         assertThat(resolver().resolveSymbol("MSFT")).isEqualTo(2);
     }
 
     @Test
-    void should_resolveId_toSymbol() {
+    @DisplayName("should resolve id to symbol")
+    void shouldResolveIdToSymbol() {
         assertThat(resolver().resolveId(1)).isEqualTo("AAPL");
         assertThat(resolver().resolveId(3)).isEqualTo("GOOG");
     }
 
     @Test
-    void should_throwInstrumentNotFoundException_forUnknownSymbol() {
+    @DisplayName("should throw instrument not found exception for unknown symbol")
+    void shouldThrowInstrumentNotFoundExceptionForUnknownSymbol() {
         assertThatThrownBy(() -> resolver().resolveSymbol("UNKNOWN"))
             .isInstanceOf(InstrumentNotFoundException.class)
             .hasMessageContaining("UNKNOWN");
     }
 
     @Test
-    void should_throwInstrumentNotFoundException_forUnknownId() {
+    @DisplayName("should throw instrument not found exception for unknown id")
+    void shouldThrowInstrumentNotFoundExceptionForUnknownId() {
         assertThatThrownBy(() -> resolver().resolveId(999))
             .isInstanceOf(InstrumentNotFoundException.class)
             .hasMessageContaining("999");
     }
 
     @Test
-    void should_returnTrue_forKnownSymbol() {
+    @DisplayName("should return true for known symbol")
+    void shouldReturnTrueForKnownSymbol() {
         assertThat(resolver().isKnownSymbol("AAPL")).isTrue();
     }
 
     @Test
-    void should_returnFalse_forUnknownSymbol() {
+    @DisplayName("should return false for unknown symbol")
+    void shouldReturnFalseForUnknownSymbol() {
         assertThat(resolver().isKnownSymbol("XYZ")).isFalse();
     }
 
     @Test
-    void should_handleEmptyInstrumentList() {
+    @DisplayName("should handle empty instrument list")
+    void shouldHandleEmptyInstrumentList() {
         AdminInstrumentResolver empty = new AdminInstrumentResolver(List.of());
         assertThat(empty.isKnownSymbol("AAPL")).isFalse();
     }
 
     @Test
-    void liveSource_resolvesInstrumentsAddedAfterConstruction() {
+    @DisplayName("live source resolves instruments added after construction")
+    void liveSourceResolvesInstrumentsAddedAfterConstruction() {
         List<AdminInstrumentResolver.InstrumentEntry> live = new ArrayList<>();
         AdminInstrumentResolver resolver = new AdminInstrumentResolver(() -> live);
         assertThat(resolver.isKnownSymbol("AAPL")).isFalse();

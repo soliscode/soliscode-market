@@ -3,6 +3,7 @@ package com.soliscode.market.rfq;
 import java.util.Map;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -60,7 +61,8 @@ class RfqProcessorTest {
     }
 
     @Test
-    void should_rejectQuote_whenRfqNotOpen() {
+    @DisplayName("should reject quote when rfq not open")
+    void shouldRejectQuoteWhenRfqNotOpen() {
         openRfq();
         processor.closeWindow(publisher);
         publisher.events().clear();
@@ -78,7 +80,8 @@ class RfqProcessorTest {
     }
 
     @Test
-    void should_rejectQuote_whenQuoteTypeInvalid() {
+    @DisplayName("should reject quote when quote type invalid")
+    void shouldRejectQuoteWhenQuoteTypeInvalid() {
         // Rebuild processor with strict QuoteType enforcement, then open the RFQ
         processor = new RfqProcessor(8, new QuoteTypeEnforcer(true, 1));
         RfqEngineTestSupport.TestRfqCommand req =
@@ -117,7 +120,8 @@ class RfqProcessorTest {
     }
 
     @Test
-    void aRequestNamingNoQuoteType_asksForTradeableQuotes_andRefusesAnIndicativeOne() {
+    @DisplayName("a request naming no quote type asks for tradeable quotes and refuses an indicative one")
+    void aRequestNamingNoQuoteTypeAsksForTradeableQuotesAndRefusesAnIndicativeOne() {
         openRfqAsking(0xFF);
 
         assertThat(publisher.eventsByMethod("Invitation")).hasSize(2).allMatch(e -> e.status() == 1);
@@ -140,7 +144,8 @@ class RfqProcessorTest {
     }
 
     @Test
-    void aRequestForTradeableQuotes_refusesAQuoteThatIsIndicativeByTheVenuesDefault() {
+    @DisplayName("a request for tradeable quotes refuses a quote that is indicative by the venues default")
+    void aRequestForTradeableQuotesRefusesAQuoteThatIsIndicativeByTheVenuesDefault() {
         processor = new RfqProcessor(8, new QuoteTypeEnforcer(false, 0));
         openRfqAsking(1);
         publisher.events().clear();
@@ -152,7 +157,8 @@ class RfqProcessorTest {
     }
 
     @Test
-    void aRequestForIndicativeQuotes_takesThem_andShowsThemAsIndicative() {
+    @DisplayName("a request for indicative quotes takes them and shows them as indicative")
+    void aRequestForIndicativeQuotesTakesThemAndShowsThemAsIndicative() {
         openRfqAsking(0);
 
         assertThat(publisher.eventsByMethod("Invitation")).hasSize(2).allMatch(e -> e.status() == 0);
@@ -178,7 +184,8 @@ class RfqProcessorTest {
     }
 
     @Test
-    void theRequestDefault_appliesToARequestNamingNoQuoteType() {
+    @DisplayName("the request default applies to a request naming no quote type")
+    void theRequestDefaultAppliesToARequestNamingNoQuoteType() {
         processor = new RfqProcessor(8, new QuoteTypeEnforcer(false, 1, 0));
         openRfqAsking(0xFF);
 
@@ -189,14 +196,16 @@ class RfqProcessorTest {
     }
 
     @Test
-    void reset_forgetsTheRequestedQuoteType() {
+    @DisplayName("reset forgets the requested quote type")
+    void resetForgetsTheRequestedQuoteType() {
         openRfqAsking(0);
         processor.reset();
         assertThat(processor.requestedQuoteType()).isEqualTo(1);
     }
 
     @Test
-    void should_rejectQuote_whenQuantityPolicyMismatch() {
+    @DisplayName("should reject quote when quantity policy mismatch")
+    void shouldRejectQuoteWhenQuantityPolicyMismatch() {
         openRfq();
         publisher.events().clear();
 
@@ -210,7 +219,8 @@ class RfqProcessorTest {
     }
 
     @Test
-    void should_transitionToExpired_whenWindowClosesWithNoQuotes() {
+    @DisplayName("should transition to expired when window closes with no quotes")
+    void shouldTransitionToExpiredWhenWindowClosesWithNoQuotes() {
         openRfq();
         publisher.events().clear();
 
@@ -222,7 +232,8 @@ class RfqProcessorTest {
     }
 
     @Test
-    void should_transitionToQuotesPresented_whenWindowClosesWithQuotes() {
+    @DisplayName("should transition to quotes presented when window closes with quotes")
+    void shouldTransitionToQuotesPresentedWhenWindowClosesWithQuotes() {
         openRfq();
         addQuote(DEALER_A, QUOTE_ID_A, 9900L, 10100L);
         publisher.events().clear();
@@ -233,7 +244,8 @@ class RfqProcessorTest {
     }
 
     @Test
-    void should_tellTheRequesterAndEveryDealer_whenTheRequesterPasses() {
+    @DisplayName("should tell the requester and every dealer when the requester passes")
+    void shouldTellTheRequesterAndEveryDealerWhenTheRequesterPasses() {
         openRfq();
         addQuote(DEALER_A, QUOTE_ID_A, 9900L, 10100L);
         addQuote(DEALER_B, QUOTE_ID_B, 9800L, 10200L);
@@ -252,7 +264,8 @@ class RfqProcessorTest {
     }
 
     @Test
-    void should_expireEntireRfq_whenLastQuoteExpires() {
+    @DisplayName("should expire entire rfq when last quote expires")
+    void shouldExpireEntireRfqWhenLastQuoteExpires() {
         openRfq();
         addQuote(DEALER_A, QUOTE_ID_A, 9900L, 10100L);
         processor.closeWindow(publisher);
@@ -266,7 +279,8 @@ class RfqProcessorTest {
     }
 
     @Test
-    void should_noOp_onWindowExpired_whenNotOpen() {
+    @DisplayName("should no op on window expired when not open")
+    void shouldNoOpOnWindowExpiredWhenNotOpen() {
         openRfq();
         addQuote(DEALER_A, QUOTE_ID_A, 9900L, 10100L);
         processor.closeWindow(publisher);
@@ -280,7 +294,8 @@ class RfqProcessorTest {
     }
 
     @Test
-    void should_expireViaSelectionTimeout() {
+    @DisplayName("should expire via selection timeout")
+    void shouldExpireViaSelectionTimeout() {
         openRfq();
         addQuote(DEALER_A, QUOTE_ID_A, 9900L, 10100L);
         processor.closeWindow(publisher);
@@ -296,7 +311,8 @@ class RfqProcessorTest {
     }
 
     @Test
-    void should_expireViaNegotiationTimeout() {
+    @DisplayName("should expire via negotiation timeout")
+    void shouldExpireViaNegotiationTimeout() {
         openRfq();
         addQuote(DEALER_A, QUOTE_ID_A, 9900L, 10100L);
         processor.closeWindow(publisher);

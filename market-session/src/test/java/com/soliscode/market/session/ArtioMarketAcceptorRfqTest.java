@@ -8,6 +8,7 @@ import java.util.function.Consumer;
 
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -103,7 +104,8 @@ class ArtioMarketAcceptorRfqTest {
     }
 
     @Test
-    void aDealersLogon_isRefusedWhileItsQuotesAreBeingWithdrawn() {
+    @DisplayName("a dealers logon is refused while its quotes are being withdrawn")
+    void aDealersLogonIsRefusedWhileItsQuotesAreBeingWithdrawn() {
         gate.withdrawing(DEALER_ID);
 
         acceptor.onSessionStart(mockSession(100L));
@@ -119,7 +121,8 @@ class ArtioMarketAcceptorRfqTest {
     }
 
     @Test
-    void aSessionAcquiredOffline_isNotALogon_andTheDealerIsNotInvited() {
+    @DisplayName("a session acquired offline is not a logon and the dealer is not invited")
+    void aSessionAcquiredOfflineIsNotALogonAndTheDealerIsNotInvited() {
         Session offline = mockSession(99L);
         when(offline.state()).thenReturn(SessionState.DISCONNECTED);
 
@@ -129,7 +132,8 @@ class ArtioMarketAcceptorRfqTest {
     }
 
     @Test
-    void aDealerLoggingOnToASessionRegisteredAway_isInvitedOnce() {
+    @DisplayName("a dealer logging on to a session registered away is invited once")
+    void aDealerLoggingOnToASessionRegisteredAwayIsInvitedOnce() {
         // Artio reattaches the same session object when its participant logs on (T-0269).
         Session session = mockSession(98L);
         when(session.state()).thenReturn(SessionState.DISCONNECTED);
@@ -147,7 +151,8 @@ class ArtioMarketAcceptorRfqTest {
     }
 
     @Test
-    void aDealerLoggingOnThroughANewSessionObject_isInvitedOnce_andRoutedToIt() {
+    @DisplayName("a dealer logging on through a new session object is invited once and routed to it")
+    void aDealerLoggingOnThroughANewSessionObjectIsInvitedOnceAndRoutedToIt() {
         Session away = mockSession(97L);
         when(away.state()).thenReturn(SessionState.DISCONNECTED);
         acceptor.onSessionStart(away);
@@ -163,7 +168,8 @@ class ArtioMarketAcceptorRfqTest {
     /// T-0342: the participant's logon on a session registered away, through a new object, is not a
     /// displacement; its next disconnect cancels its orders and withdraws its quotes (Rule DC-2).
     @Test
-    void aSessionRegisteredAway_replacedByANewObjectAtTheLogon_isNotDisplaced() {
+    @DisplayName("a session registered away replaced by a new object at the logon is not displaced")
+    void aSessionRegisteredAwayReplacedByANewObjectAtTheLogonIsNotDisplaced() {
         Session away = mockSession(96L);
         when(away.state()).thenReturn(SessionState.DISCONNECTED);
         acceptor.onSessionStart(away);
@@ -186,7 +192,9 @@ class ArtioMarketAcceptorRfqTest {
 
     /// T-0342: the same for a session that cannot quote: its orders are cancelled at its disconnect.
     @Test
-    void aRequesterOnlySessionRegisteredAway_replacedByANewObject_hasItsOrdersCancelledAtItsDisconnect() {
+    @DisplayName("a requester only session registered away replaced by a new object has its orders cancelled at its "
+            + "disconnect")
+    void aRequesterOnlySessionRegisteredAwayReplacedByANewObjectHasItsOrdersCancelledAtItsDisconnect() {
         register(true, RfqRole.REQUESTER);
         Session away = mockSession(94L);
         when(away.state()).thenReturn(SessionState.DISCONNECTED);
@@ -202,7 +210,8 @@ class ArtioMarketAcceptorRfqTest {
 
     /// T-0342: a new object for a session whose participant is logged on still displaces it.
     @Test
-    void aNewObjectForASessionLoggedOn_isStillADisplacement() {
+    @DisplayName("a new object for a session logged on is still a displacement")
+    void aNewObjectForASessionLoggedOnIsStillADisplacement() {
         Session first = mockSession(95L);
         acceptor.onSessionStart(first);
         Session second = mockSession(95L);
@@ -217,7 +226,8 @@ class ArtioMarketAcceptorRfqTest {
     }
 
     @Test
-    void aDealersDisconnect_withdrawsItsQuotes_andShutsTheGate() {
+    @DisplayName("a dealers disconnect withdraws its quotes and shuts the gate")
+    void aDealersDisconnectWithdrawsItsQuotesAndShutsTheGate() {
         Session session = mockSession(102L);
         acceptor.onSessionStart(session);
         acceptor.quoted(DEALER_ID);
@@ -234,7 +244,8 @@ class ArtioMarketAcceptorRfqTest {
     }
 
     @Test
-    void withCancelOnDisconnectOff_orOnARelogonDisplacement_theQuotesStay() {
+    @DisplayName("with cancel on disconnect off or on a relogon displacement the quotes stay")
+    void withCancelOnDisconnectOffOrOnARelogonDisplacementTheQuotesStay() {
         register(false);
         Session session = mockSession(103L);
         acceptor.onSessionStart(session);
@@ -255,7 +266,8 @@ class ArtioMarketAcceptorRfqTest {
     /// T-0304: a session that may quote but has not has nothing to withdraw, so its next logon is
     /// not held at the gate (every session of the default RFQ role BOTH is a dealer).
     @Test
-    void aDealerThatHasNotQuoted_isNotHeldAtTheGate() {
+    @DisplayName("a dealer that has not quoted is not held at the gate")
+    void aDealerThatHasNotQuotedIsNotHeldAtTheGate() {
         Session session = mockSession(107L);
         acceptor.onSessionStart(session);
         sent.clear();
@@ -267,7 +279,8 @@ class ArtioMarketAcceptorRfqTest {
     }
 
     @Test
-    void aRemovedDealer_hasItsQuotesWithdrawn_whateverItsSetting() {
+    @DisplayName("a removed dealer has its quotes withdrawn whatever its setting")
+    void aRemovedDealerHasItsQuotesWithdrawnWhateverItsSetting() {
         register(false);
         Session session = mockSession(105L);
         acceptor.onSessionStart(session);
@@ -281,7 +294,8 @@ class ArtioMarketAcceptorRfqTest {
     }
 
     @Test
-    void aSessionDownTheQueueRefuses_leavesTheGateOpen() {
+    @DisplayName("a session down the queue refuses leaves the gate open")
+    void aSessionDownTheQueueRefusesLeavesTheGateOpen() {
         Session session = mockSession(106L);
         acceptor.onSessionStart(session);
         acceptor.quoted(DEALER_ID);

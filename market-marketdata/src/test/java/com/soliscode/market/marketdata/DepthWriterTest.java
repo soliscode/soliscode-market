@@ -3,6 +3,7 @@ package com.soliscode.market.marketdata;
 import java.nio.charset.StandardCharsets;
 import java.util.EnumSet;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -33,7 +34,8 @@ final class DepthWriterTest {
     // ---- DepthWriter ----------------------------------------------------
 
     @Test
-    void depth_emptyBookEmitsSymbolAndZeroEntries() {
+    @DisplayName("depth empty book emits symbol and zero entries")
+    void depthEmptyBookEmitsSymbolAndZeroEntries() {
         final DepthWriter writer = new DepthWriter();
         final DepthCacheEntry e = depthEntry("AAPL");
         final int end = writer.write(buffer, 0, e);
@@ -45,7 +47,8 @@ final class DepthWriterTest {
     }
 
     @Test
-    void depth_writesBidsThenAsksWithPricesAndQtys() {
+    @DisplayName("depth writes bids then asks with prices and qtys")
+    void depthWritesBidsThenAsksWithPricesAndQtys() {
         final DepthWriter writer = new DepthWriter();
         final DepthCacheEntry e = depthEntry("MSFT");
         e.updateFromBookChanged(new StubBookChanged(2, 1));
@@ -76,7 +79,8 @@ final class DepthWriterTest {
     }
 
     @Test
-    void depth_honoursStartingOffset() {
+    @DisplayName("depth honours starting offset")
+    void depthHonoursStartingOffset() {
         final DepthWriter writer = new DepthWriter();
         final DepthCacheEntry e = depthEntry("IBM");
         final int end = writer.write(buffer, 7, e);
@@ -90,7 +94,8 @@ final class DepthWriterTest {
     // ---- TradingStatusWriter --------------------------------------------
 
     @Test
-    void tradingStatus_emitsTag326WithSoh() {
+    @DisplayName("trading status emits tag 326 with soh")
+    void tradingStatusEmitsTag326WithSoh() {
         final TradingStatusWriter writer = new TradingStatusWriter();
         final DepthCacheEntry e = depthEntry("AAPL");
         e.setTradingStatus(2);
@@ -104,7 +109,8 @@ final class DepthWriterTest {
     // ---- LastTradeWriter ------------------------------------------------
 
     @Test
-    void lastTrade_returnsUnchangedOffsetWhenNoTrade() {
+    @DisplayName("last trade returns unchanged offset when no trade")
+    void lastTradeReturnsUnchangedOffsetWhenNoTrade() {
         final LastTradeWriter writer = new LastTradeWriter();
         final DepthCacheEntry e = depthEntry("AAPL");
         // lastPx() defaults to 0 → early return, offset unchanged
@@ -113,7 +119,8 @@ final class DepthWriterTest {
     }
 
     @Test
-    void lastTrade_emitsTradeEntryWhenPricePresent() {
+    @DisplayName("last trade emits trade entry when price present")
+    void lastTradeEmitsTradeEntryWhenPricePresent() {
         final LastTradeWriter writer = new LastTradeWriter();
         final DepthCacheEntry e = depthEntry("AAPL");
         e.updateFromFill(1234500L, 25L);

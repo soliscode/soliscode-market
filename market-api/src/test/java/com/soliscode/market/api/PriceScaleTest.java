@@ -2,6 +2,7 @@ package com.soliscode.market.api;
 
 import java.math.BigDecimal;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -13,7 +14,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class PriceScaleTest {
 
     @Test
-    void everyBinaryTickTo1Over512_isExact() {
+    @DisplayName("every binary tick to 1 over 512 is exact")
+    void everyBinaryTickTo1Over512IsExact() {
         for (int denominator = 2; denominator <= 512; denominator *= 2) {
             assertThat(PriceScale.UNIT % denominator).as("1/" + denominator).isZero();
         }
@@ -23,7 +25,8 @@ class PriceScaleTest {
     }
 
     @Test
-    void format_writesTheDecimalWithoutTrailingZeros() {
+    @DisplayName("format writes the decimal without trailing zeros")
+    void formatWritesTheDecimalWithoutTrailingZeros() {
         assertThat(PriceScale.format(99_515_625_000L)).isEqualTo("99.515625");
         assertThat(PriceScale.format(100L * PriceScale.UNIT)).isEqualTo("100");
         assertThat(PriceScale.format(-500_000_000L)).isEqualTo("-0.5");
@@ -32,7 +35,8 @@ class PriceScaleTest {
     }
 
     @Test
-    void appendTo_matchesFormat() {
+    @DisplayName("append to matches format")
+    void appendToMatchesFormat() {
         long[] prices = {0L, 1L, -1L, 3_906_250L, 99_503_906_250L, -500_000_000L, 100L * PriceScale.UNIT,
             Long.MAX_VALUE, Long.MIN_VALUE + 1};
         for (long price : prices) {
@@ -42,7 +46,8 @@ class PriceScaleTest {
     }
 
     @Test
-    void mantissaAndExponent_areTheShortestExactForm() {
+    @DisplayName("mantissa and exponent are the shortest exact form")
+    void mantissaAndExponentAreTheShortestExactForm() {
         assertThat(PriceScale.mantissa(99_515_625_000L)).isEqualTo(99_515_625L);
         assertThat(PriceScale.exponent(99_515_625_000L)).isEqualTo(6);
         assertThat(PriceScale.mantissa(100L * PriceScale.UNIT)).isEqualTo(100L);
@@ -52,7 +57,8 @@ class PriceScaleTest {
     }
 
     @Test
-    void parse_roundTripsFormat() {
+    @DisplayName("parse round trips format")
+    void parseRoundTripsFormat() {
         String[] decimals = {"0", "1", "0.000000001", "99.515625", "-0.5", "1500", "0.0078125", "0.015625"};
         for (String decimal : decimals) {
             assertThat(PriceScale.format(PriceScale.parse(decimal))).isEqualTo(decimal);
@@ -63,7 +69,8 @@ class PriceScaleTest {
     }
 
     @Test
-    void parse_refusesWhatItCannotHold() {
+    @DisplayName("parse refuses what it cannot hold")
+    void parseRefusesWhatItCannotHold() {
         assertThatThrownBy(() -> PriceScale.parse("0.0000000001")).isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("more than 9 decimals");
         assertThatThrownBy(() -> PriceScale.parse("99999999999")).isInstanceOf(IllegalArgumentException.class)
@@ -73,7 +80,8 @@ class PriceScaleTest {
     }
 
     @Test
-    void toBigDecimal_isExact() {
+    @DisplayName("to big decimal is exact")
+    void toBigDecimalIsExact() {
         assertThat(PriceScale.toBigDecimal(99_503_906_250L)).isEqualByComparingTo(new BigDecimal("99.50390625"));
     }
 }

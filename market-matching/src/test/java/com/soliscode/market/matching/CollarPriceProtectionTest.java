@@ -2,6 +2,7 @@ package com.soliscode.market.matching;
 
 import java.util.List;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -18,7 +19,8 @@ class CollarPriceProtectionTest {
     // ---- AC-CLOB-16: market buy with COLLAR stops sweep when price exceeds band ----
 
     @Test
-    void should_stopSweep_when_marketBuyCollarExceedsBand() {
+    @DisplayName("should stop sweep when market buy collar exceeds band")
+    void shouldStopSweepWhenMarketBuyCollarExceedsBand() {
         // Collar: LAST_TRADE reference, 100 bps (1%) width
         ClobMatchingEngine engine = EngineFixtures.engineWithCollar(
                 MarketOrderPriceProtection.COLLAR, 100, CollarReference.LAST_TRADE);
@@ -52,7 +54,8 @@ class CollarPriceProtectionTest {
     // ---- AC-CLOB-17: market sell with COLLAR stops sweep when price below band ----
 
     @Test
-    void should_stopSweep_when_marketSellCollarBelowBand() {
+    @DisplayName("should stop sweep when market sell collar below band")
+    void shouldStopSweepWhenMarketSellCollarBelowBand() {
         ClobMatchingEngine engine = EngineFixtures.engineWithCollar(
                 MarketOrderPriceProtection.COLLAR, 100, CollarReference.LAST_TRADE);
 
@@ -80,7 +83,8 @@ class CollarPriceProtectionTest {
     // ---- AC-CLOB-22: market order with NONE protection sweeps through all levels ----
 
     @Test
-    void should_sweepAllLevels_when_priceProtectionNone_marketBuy() {
+    @DisplayName("should sweep all levels when price protection none market buy")
+    void shouldSweepAllLevelsWhenPriceProtectionNoneMarketBuy() {
         ClobMatchingEngine engine = EngineFixtures.engineWithCollar(
                 MarketOrderPriceProtection.NONE, 100, CollarReference.LAST_TRADE);
 
@@ -104,7 +108,8 @@ class CollarPriceProtectionTest {
     }
 
     @Test
-    void should_sweepAllLevels_when_priceProtectionNone_marketSell() {
+    @DisplayName("should sweep all levels when price protection none market sell")
+    void shouldSweepAllLevelsWhenPriceProtectionNoneMarketSell() {
         ClobMatchingEngine engine = EngineFixtures.engineWithCollar(
                 MarketOrderPriceProtection.NONE, 100, CollarReference.LAST_TRADE);
 
@@ -129,7 +134,8 @@ class CollarPriceProtectionTest {
     // ---- AC-CLOB-23: collar width calculation ----
 
     @Test
-    void should_calculateCollarBand_correctlyFromBps() {
+    @DisplayName("should calculate collar band correctly from bps")
+    void shouldCalculateCollarBandCorrectlyFromBps() {
         /// 500 bps = 5% band. refPrice=10000, band=500
         /// Buy market: allow up to 10000 + 500 = 10500
         /// After filling at 10500, lastTradePx updates to 10500, so next band = 10500 + 525 = 11025.
@@ -165,7 +171,8 @@ class CollarPriceProtectionTest {
     }
 
     @Test
-    void should_calculateCollarBand_forSellSide() {
+    @DisplayName("should calculate collar band for sell side")
+    void shouldCalculateCollarBandForSellSide() {
         // 200 bps = 2%. refPrice=10000, band=200
         // Sell market: allow down to 10000 - 200 = 9800
 
@@ -199,7 +206,8 @@ class CollarPriceProtectionTest {
     // ---- Collar with BEST_OPPOSITE reference ----
 
     @Test
-    void should_usebestAskAsReference_when_collarRefIsBestOpposite_buyMarket() {
+    @DisplayName("should usebest ask as reference when collar ref is best opposite buy market")
+    void shouldUsebestAskAsReferenceWhenCollarRefIsBestOppositeBuyMarket() {
         // BEST_OPPOSITE resolves on each priceMatches call. For a buy market, it reads
         // asks.bestPrice(). As fills consume asks, the reference shifts. Test with a
         // single resting order to keep the reference stable.
@@ -269,7 +277,8 @@ class CollarPriceProtectionTest {
     // ---- Collar with LAST_TRADE fallback to BEST_OPPOSITE ----
 
     @Test
-    void should_fallbackToBestOpposite_when_lastTradeIsZero() {
+    @DisplayName("should fallback to best opposite when last trade is zero")
+    void shouldFallbackToBestOppositeWhenLastTradeIsZero() {
         ClobMatchingEngine engine = EngineFixtures.engineWithCollar(
                 MarketOrderPriceProtection.COLLAR, 100, CollarReference.LAST_TRADE);
 
@@ -293,7 +302,8 @@ class CollarPriceProtectionTest {
     // ---- Collar with zero collarWidthBps — effectively no collar ----
 
     @Test
-    void should_sweepAll_when_collarWidthBpsIsZero() {
+    @DisplayName("should sweep all when collar width bps is zero")
+    void shouldSweepAllWhenCollarWidthBpsIsZero() {
         ClobMatchingEngine engine = EngineFixtures.engineWithCollar(
                 MarketOrderPriceProtection.COLLAR, 0, CollarReference.LAST_TRADE);
 
@@ -319,7 +329,8 @@ class CollarPriceProtectionTest {
     // ---- Limit order ignores collar ----
 
     @Test
-    void should_ignoreCollar_when_limitOrderCrosses() {
+    @DisplayName("should ignore collar when limit order crosses")
+    void shouldIgnoreCollarWhenLimitOrderCrosses() {
         ClobMatchingEngine engine = EngineFixtures.engineWithCollar(
                 MarketOrderPriceProtection.COLLAR, 100, CollarReference.LAST_TRADE);
 
@@ -339,7 +350,8 @@ class CollarPriceProtectionTest {
     // ---- Collar with REJECT reference and no prices available ----
 
     @Test
-    void should_rejectFill_when_collarRefRejectAndNoPricesAvailable() {
+    @DisplayName("should reject fill when collar ref reject and no prices available")
+    void shouldRejectFillWhenCollarRefRejectAndNoPricesAvailable() {
         ClobMatchingEngine engine = EngineFixtures.engineWithCollar(
                 MarketOrderPriceProtection.COLLAR, 100, CollarReference.REJECT);
 
@@ -359,7 +371,8 @@ class CollarPriceProtectionTest {
     // ---- Collar updates as lastTradePx changes during sweep ----
 
     @Test
-    void should_useOriginalLastTradePx_forEntireSweep() {
+    @DisplayName("should use original last trade px for entire sweep")
+    void shouldUseOriginalLastTradePxForEntireSweep() {
         /// The collar reference is resolved per-resting-order, but lastTradePx
         /// updates during the sweep. This tests that fills update lastTradePx
         /// which affects subsequent collar checks.

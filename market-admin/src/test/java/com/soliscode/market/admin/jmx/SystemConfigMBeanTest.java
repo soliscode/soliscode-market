@@ -7,6 +7,7 @@ import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
@@ -52,7 +53,8 @@ class SystemConfigMBeanTest {
     // ------------------------------------------------------------------
 
     @Test
-    void getCatalogSize_returnsNumberOfKeys() {
+    @DisplayName("get catalog size returns number of keys")
+    void getCatalogSizeReturnsNumberOfKeys() {
         assertThat(mbean.getCatalogSize()).isEqualTo(2);
     }
 
@@ -61,7 +63,8 @@ class SystemConfigMBeanTest {
     // ------------------------------------------------------------------
 
     @Test
-    void getConfigSnapshot_containsAllKeys() {
+    @DisplayName("get config snapshot contains all keys")
+    void getConfigSnapshotContainsAllKeys() {
         String snapshot = mbean.getConfigSnapshot();
 
         assertThat(snapshot).contains("test.int.key=42");
@@ -69,14 +72,16 @@ class SystemConfigMBeanTest {
     }
 
     @Test
-    void getConfigSnapshot_isSortedAlphabetically() {
+    @DisplayName("get config snapshot is sorted alphabetically")
+    void getConfigSnapshotIsSortedAlphabetically() {
         String snapshot = mbean.getConfigSnapshot();
 
         assertThat(snapshot.indexOf("test.int.key=")).isLessThan(snapshot.indexOf("test.int.key2="));
     }
 
     @Test
-    void getConfigSnapshot_includesMutability() {
+    @DisplayName("get config snapshot includes mutability")
+    void getConfigSnapshotIncludesMutability() {
         String snapshot = mbean.getConfigSnapshot();
 
         assertThat(snapshot).contains("[LIVE]");
@@ -88,14 +93,16 @@ class SystemConfigMBeanTest {
     // ------------------------------------------------------------------
 
     @Test
-    void getValue_knownKey_returnsCurrentValue() {
+    @DisplayName("get value known key returns current value")
+    void getValueKnownKeyReturnsCurrentValue() {
         String result = mbean.getValue("test.int.key");
 
         assertThat(result).isEqualTo("42");
     }
 
     @Test
-    void getValue_unknownKey_returnsError() {
+    @DisplayName("get value unknown key returns error")
+    void getValueUnknownKeyReturnsError() {
         String result = mbean.getValue("no.such.key");
 
         assertThat(result).startsWith("ERROR");
@@ -107,7 +114,8 @@ class SystemConfigMBeanTest {
     // ------------------------------------------------------------------
 
     @Test
-    void setValue_success_returnsOk() {
+    @DisplayName("set value success returns ok")
+    void setValueSuccessReturnsOk() {
         String result = mbean.setValue("test.int.key", "99", "test reason");
 
         assertThat(result).isEqualTo("OK");
@@ -115,35 +123,40 @@ class SystemConfigMBeanTest {
     }
 
     @Test
-    void setValue_missingReason_returnsError() {
+    @DisplayName("set value missing reason returns error")
+    void setValueMissingReasonReturnsError() {
         String result = mbean.setValue("test.int.key", "99", "");
 
         assertThat(result).startsWith("ERROR").contains("reason");
     }
 
     @Test
-    void setValue_nullReason_returnsError() {
+    @DisplayName("set value null reason returns error")
+    void setValueNullReasonReturnsError() {
         String result = mbean.setValue("test.int.key", "99", null);
 
         assertThat(result).startsWith("ERROR").contains("reason");
     }
 
     @Test
-    void setValue_unknownKey_returnsError() {
+    @DisplayName("set value unknown key returns error")
+    void setValueUnknownKeyReturnsError() {
         String result = mbean.setValue("no.such.key", "99", "reason");
 
         assertThat(result).startsWith("ERROR").contains("unknown key");
     }
 
     @Test
-    void setValue_invalidValue_returnsError() {
+    @DisplayName("set value invalid value returns error")
+    void setValueInvalidValueReturnsError() {
         String result = mbean.setValue("test.int.key", "not-a-number", "reason");
 
         assertThat(result).startsWith("ERROR");
     }
 
     @Test
-    void setValue_serviceException_returnsError() {
+    @DisplayName("set value service exception returns error")
+    void setValueServiceExceptionReturnsError() {
         SystemConfigService mockService = Mockito.mock(SystemConfigService.class);
         ConfigKeyCatalog catalog = catalogOf(INT_KEY);
         Mockito.when(mockService.catalog()).thenReturn(catalog);
@@ -163,7 +176,8 @@ class SystemConfigMBeanTest {
     // ------------------------------------------------------------------
 
     @Test
-    void resetValue_success_returnsOk() {
+    @DisplayName("reset value success returns ok")
+    void resetValueSuccessReturnsOk() {
         // First set to something other than default
         configService.set(INT_KEY, 99, new Principal("sys", java.util.Set.of(), null), "setup");
         String result = mbean.resetValue("test.int.key", "reset reason");
@@ -172,21 +186,24 @@ class SystemConfigMBeanTest {
     }
 
     @Test
-    void resetValue_missingReason_returnsError() {
+    @DisplayName("reset value missing reason returns error")
+    void resetValueMissingReasonReturnsError() {
         String result = mbean.resetValue("test.int.key", "");
 
         assertThat(result).startsWith("ERROR").contains("reason");
     }
 
     @Test
-    void resetValue_unknownKey_returnsError() {
+    @DisplayName("reset value unknown key returns error")
+    void resetValueUnknownKeyReturnsError() {
         String result = mbean.resetValue("no.such.key", "reason");
 
         assertThat(result).startsWith("ERROR").contains("unknown key");
     }
 
     @Test
-    void resetValue_serviceException_returnsError() {
+    @DisplayName("reset value service exception returns error")
+    void resetValueServiceExceptionReturnsError() {
         SystemConfigService mockService = Mockito.mock(SystemConfigService.class);
         ConfigKeyCatalog catalog = catalogOf(INT_KEY);
         Mockito.when(mockService.catalog()).thenReturn(catalog);

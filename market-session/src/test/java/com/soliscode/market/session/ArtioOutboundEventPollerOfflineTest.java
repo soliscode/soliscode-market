@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Map;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -63,7 +64,8 @@ class ArtioOutboundEventPollerOfflineTest {
     }
 
     @Test
-    void aFillForALoggedOffParticipant_goesToItsSessionHeldOffline() {
+    @DisplayName("a fill for a logged off participant goes to its session held offline")
+    void aFillForALoggedOffParticipantGoesToItsSessionHeldOffline() {
         Session offline = mock(Session.class);
         held.put(OWNER, offline);
 
@@ -73,7 +75,8 @@ class ArtioOutboundEventPollerOfflineTest {
     }
 
     @Test
-    void aFillForALoggedOnParticipant_goesToItsSession() {
+    @DisplayName("a fill for a logged on participant goes to its session")
+    void aFillForALoggedOnParticipantGoesToItsSession() {
         Session online = mock(Session.class, RETURNS_DEEP_STUBS);
         when(online.compositeKey().remoteCompId()).thenReturn(OWNER);
         loggedOn.put(1, online);
@@ -90,7 +93,8 @@ class ArtioOutboundEventPollerOfflineTest {
     /// its logged-on session, not nowhere.
     @Test
     @SuppressWarnings("unchecked")
-    void aFillForAParticipantJustLoggedOn_goesToItsLoggedOnSession() {
+    @DisplayName("a fill for a participant just logged on goes to its logged on session")
+    void aFillForAParticipantJustLoggedOnGoesToItsLoggedOnSession() {
         Session reattached = mock(Session.class);
         poller = new ArtioOutboundEventPoller(mock(Transport.class), store, fillingBuilder(), loggedOn,
                 mock(PendingCancelAllRegistry.class), null, null, null, new SessionTradingStateCache(),
@@ -110,14 +114,16 @@ class ArtioOutboundEventPollerOfflineTest {
     }
 
     @Test
-    void aFillForAParticipantWithNoSession_isNotSent() {
+    @DisplayName("a fill for a participant with no session is not sent")
+    void aFillForAParticipantWithNoSessionIsNotSent() {
         poller.route(fill());
 
         verify(sender, never()).sendExecutionReport(any(), any(OeExecReportView.class), anyBoolean());
     }
 
     @Test
-    void anEodCutMarker_tellsTheEndOfItsBusinessDay() {
+    @DisplayName("an eod cut marker tells the end of its business day")
+    void anEodCutMarkerTellsTheEndOfItsBusinessDay() {
         List<LocalDate> ended = new ArrayList<>();
         poller.setDayEndListener(ended::add);
 

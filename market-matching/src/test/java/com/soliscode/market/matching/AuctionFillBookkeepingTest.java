@@ -4,6 +4,7 @@ import java.util.ArrayDeque;
 import java.util.List;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -42,7 +43,8 @@ class AuctionFillBookkeepingTest {
     }
 
     @Test
-    void aFullyFilledOrder_isNoLongerOpen_andACancelIsRefused() {
+    @DisplayName("a fully filled order is no longer open and a cancel is refused")
+    void aFullyFilledOrderIsNoLongerOpenAndACancelIsRefused() {
         venue.apply(order(1, BUY, P105, 10));
         venue.apply(order(2, SELL, P100, 10));
 
@@ -64,7 +66,8 @@ class AuctionFillBookkeepingTest {
     }
 
     @Test
-    void aPartlyFilledOrder_isReportedPartlyFilled_staysOpen_andItsRemainderCanBeCancelled() {
+    @DisplayName("a partly filled order is reported partly filled stays open and its remainder can be cancelled")
+    void aPartlyFilledOrderIsReportedPartlyFilledStaysOpenAndItsRemainderCanBeCancelled() {
         venue.apply(order(1, BUY, P105, 10));
         venue.apply(order(2, SELL, P100, 4));
 
@@ -87,7 +90,8 @@ class AuctionFillBookkeepingTest {
     }
 
     @Test
-    void anOrderFilledByTwoCounterparties_reportsRunningQuantities() {
+    @DisplayName("an order filled by two counterparties reports running quantities")
+    void anOrderFilledByTwoCounterpartiesReportsRunningQuantities() {
         venue.apply(order(1, BUY, P105, 10));
         venue.apply(order(2, SELL, P100, 4));
         venue.apply(order(3, SELL, P100, 6));
@@ -102,7 +106,8 @@ class AuctionFillBookkeepingTest {
     }
 
     @Test
-    void aPartAuctionFill_thenAContinuousFill_completesTheOrder() {
+    @DisplayName("a part auction fill then a continuous fill completes the order")
+    void aPartAuctionFillThenAContinuousFillCompletesTheOrder() {
         venue.apply(order(1, BUY, P105, 10));
         venue.apply(order(2, SELL, P100, 4));
         uncross();
@@ -117,7 +122,8 @@ class AuctionFillBookkeepingTest {
     }
 
     @Test
-    void aPartlyFilledOrder_keepsItsPlaceAheadOfLaterOrdersAtItsPrice() {
+    @DisplayName("a partly filled order keeps its place ahead of later orders at its price")
+    void aPartlyFilledOrderKeepsItsPlaceAheadOfLaterOrdersAtItsPrice() {
         venue.apply(order(1, BUY, P105, 10));
         venue.apply(order(2, BUY, P105, 10));
         venue.apply(order(3, BUY, P105, 10));
@@ -134,7 +140,8 @@ class AuctionFillBookkeepingTest {
     }
 
     @Test
-    void filledEntries_returnToThePool() {
+    @DisplayName("filled entries return to the pool")
+    void filledEntriesReturnToThePool() {
         int before = venue.engine().orderEntryPool().available();
         venue.apply(order(1, BUY, P105, 10));
         venue.apply(order(2, SELL, P100, 10));
@@ -148,7 +155,8 @@ class AuctionFillBookkeepingTest {
     /// An iceberg rests as it does in continuous matching, and a fill of part of what it has in
     /// the book leaves the rest there: partly filled, still open, same place in the queue.
     @Test
-    void anIcebergFilledInPart_staysOpenWithWhatItHasLeftInTheBook() {
+    @DisplayName("an iceberg filled in part stays open with what it has left in the book")
+    void anIcebergFilledInPartStaysOpenWithWhatItHasLeftInTheBook() {
         venue.apply(MatchingCommandFixtures.icebergLimitBuy(1, P105, 30, 10));
         venue.apply(order(2, SELL, P100, 10));
         long restingBefore = venue.engine().bids().findById(1).quantity();
@@ -167,7 +175,8 @@ class AuctionFillBookkeepingTest {
     /// auction strategy counts only an iceberg's displayed quantity towards the volume, so one
     /// uncross does not empty the entry; the fill is applied directly here.)
     @Test
-    void anIcebergWhoseEntryIsFilledInFull_isRefilledFromItsHiddenQuantity() {
+    @DisplayName("an iceberg whose entry is filled in full is refilled from its hidden quantity")
+    void anIcebergWhoseEntryIsFilledInFullIsRefilledFromItsHiddenQuantity() {
         venue.apply(MatchingCommandFixtures.icebergLimitBuy(1, P105, 30, 10));
         OrderManager orders = venue.processor().orderManager;
         OrderState iceberg = orders.getState(1);

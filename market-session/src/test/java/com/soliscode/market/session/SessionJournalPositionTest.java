@@ -2,6 +2,7 @@ package com.soliscode.market.session;
 
 import java.nio.file.Path;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -17,7 +18,8 @@ class SessionJournalPositionTest {
     Path dir;
 
     @Test
-    void positions_arePersisted_acrossOpens() {
+    @DisplayName("positions are persisted across opens")
+    void positionsArePersistedAcrossOpens() {
         Path file = dir.resolve("positions");
         try (SessionJournalPosition positions = SessionJournalPosition.open(file)) {
             assertThat(positions.fresh()).isTrue();
@@ -32,7 +34,8 @@ class SessionJournalPositionTest {
     }
 
     @Test
-    void aNewFile_startsAtZero_untilInitialised() {
+    @DisplayName("a new file starts at zero until initialised")
+    void aNewFileStartsAtZeroUntilInitialised() {
         try (SessionJournalPosition positions = SessionJournalPosition.open(dir.resolve("sub/positions"))) {
             assertThat(positions.fresh()).isTrue();
             assertThat(positions.reported()).isZero();

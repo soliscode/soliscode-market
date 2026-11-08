@@ -4,6 +4,7 @@ import java.nio.file.Path;
 import java.time.LocalDate;
 import java.util.List;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -19,7 +20,8 @@ class SequenceResetsTest {
     private static final LocalDate TUESDAY = MONDAY.plusDays(1);
 
     @Test
-    void aDate_isResetOnce() {
+    @DisplayName("a date is reset once")
+    void aDateIsResetOnce() {
         SequenceResets resets = new SequenceResets();
         assertThat(resets.isReset(MONDAY)).isFalse();
 
@@ -34,7 +36,8 @@ class SequenceResetsTest {
     }
 
     @Test
-    void aParticipant_isAwaited_untilItLogsOn() {
+    @DisplayName("a participant is awaited until it logs on")
+    void aParticipantIsAwaitedUntilItLogsOn() {
         SequenceResets resets = new SequenceResets();
         resets.reset(MONDAY, List.of("A", "B"));
 
@@ -45,7 +48,8 @@ class SequenceResetsTest {
     }
 
     @Test
-    void theState_isKeptAcrossRestarts(final @TempDir Path dir) {
+    @DisplayName("the state is kept across restarts")
+    void theStateIsKeptAcrossRestarts(final @TempDir Path dir) {
         Path file = dir.resolve("sequence-resets");
         SequenceResets before = new SequenceResets(file);
         before.reset(MONDAY, List.of("A", "B"));

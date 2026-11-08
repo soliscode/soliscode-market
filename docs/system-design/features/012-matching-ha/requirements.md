@@ -100,7 +100,7 @@ During sequencer failover, the matching layer (primary and standby) continues ta
 
 ## Phase 10 Test Coverage
 
-Phase 10.2 system testing (Implementation Gap Plan Phase G) is **complete** as of 2026-04-28. [`MatchingHaFailoverSystemTest`](../../../../market-system-tests/src/test/java/com/soliscode/market/systemtest/MatchingHaFailoverSystemTest.java) runs four scenarios: `shouldPreserveOrders_afterLeaseReleaseAndReacquire`, `shouldMatchOrders_afterPromotion`, `shouldHandlePromotion_withNoRestingOrders`, and `standbyLagAlertEmittedAboveThreshold`. The last scenario constructs a `StandbyLagMonitor` with the live `InstrumentProcessor` list and a synthetic tail and verifies the Agrona lag-alert counter accumulates across `checkLag()` calls. True dual-process failover (two JVMs) is deferred to integration testing.
+Phase 10.2 system testing (Implementation Gap Plan Phase G) is **complete** as of 2026-04-28. [`MatchingHaFailoverSystemTest`](../../../../market-system-tests/src/test/java/com/soliscode/market/systemtest/MatchingHaFailoverSystemTest.java) runs four scenarios: `shouldPreserveOrdersAfterLeaseReleaseAndReacquire`, `shouldMatchOrdersAfterPromotion`, `shouldHandlePromotionWithNoRestingOrders`, and `standbyLagAlertEmittedAboveThreshold`. The last scenario constructs a `StandbyLagMonitor` with the live `InstrumentProcessor` list and a synthetic tail and verifies the Agrona lag-alert counter accumulates across `checkLag()` calls. True dual-process failover (two JVMs) is deferred to integration testing.
 
 ## Dependencies
 

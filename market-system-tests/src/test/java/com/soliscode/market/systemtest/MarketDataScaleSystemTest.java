@@ -12,6 +12,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.LockSupport;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.slf4j.Logger;
@@ -61,7 +62,8 @@ class MarketDataScaleSystemTest {
     private static final String TRADER_COMP_ID = "ARTIORCCLIENT1";
 
     @Test
-    void everySubscription_isServed_at200SessionsAnd2400Subscriptions() throws Exception {
+    @DisplayName("every subscription is served at 200 sessions and 2400 subscriptions")
+    void everySubscriptionIsServedAt200SessionsAnd2400Subscriptions() throws Exception {
         Path dir = Files.createTempDirectory("md-scale-");
         int oePort = SharedPortAllocator.allocate();
         int mdPort = SharedPortAllocator.allocate();

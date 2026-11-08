@@ -7,6 +7,7 @@ import java.util.Objects;
 import java.util.Set;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -55,21 +56,24 @@ class SessionAdminCommandHandlerTest {
     }
 
     @Test
-    void handle_unknownCommandType_returnsNotFound() {
+    @DisplayName("handle unknown command type returns not found")
+    void handleUnknownCommandTypeReturnsNotFound() {
         AdminResponse resp = handler.handle(command(999, 0, 0, 42L));
         assertThat(resp.status()).isEqualTo(AdminResponseStatus.NOT_FOUND.wireValue());
         assertThat(resp.correlationId()).isEqualTo(42L);
     }
 
     @Test
-    void handle_suspendParticipant_unknownSession_returnsNotFound() {
+    @DisplayName("handle suspend participant unknown session returns not found")
+    void handleSuspendParticipantUnknownSessionReturnsNotFound() {
         AdminResponse resp = handler.handle(
                 command(AdminCommandType.SUSPEND_PARTICIPANT.wireValue(), 99, 0, 1L));
         assertThat(resp.status()).isEqualTo(AdminResponseStatus.NOT_FOUND.wireValue());
     }
 
     @Test
-    void handle_suspendParticipant_sessionWithNoFirm_returnsNotFound() {
+    @DisplayName("handle suspend participant session with no firm returns not found")
+    void handleSuspendParticipantSessionWithNoFirmReturnsNotFound() {
         // sessionId=2 has firmId=0
         AdminResponse resp = handler.handle(
                 command(AdminCommandType.SUSPEND_PARTICIPANT.wireValue(), 2, 0, 1L));
@@ -77,7 +81,8 @@ class SessionAdminCommandHandlerTest {
     }
 
     @Test
-    void handle_suspendParticipant_knownSessionAndFirm_returnsOk() {
+    @DisplayName("handle suspend participant known session and firm returns ok")
+    void handleSuspendParticipantKnownSessionAndFirmReturnsOk() {
         AdminResponse resp = handler.handle(
                 command(AdminCommandType.SUSPEND_PARTICIPANT.wireValue(), 1, 0, 5L));
         assertThat(resp.status()).isEqualTo(AdminResponseStatus.OK.wireValue());
@@ -85,7 +90,8 @@ class SessionAdminCommandHandlerTest {
     }
 
     @Test
-    void handle_unsuspendParticipant_knownSession_returnsOk() {
+    @DisplayName("handle unsuspend participant known session returns ok")
+    void handleUnsuspendParticipantKnownSessionReturnsOk() {
         // First suspend
         membershipService.suspendFirm(10, Principal.SYSTEM, "test");
         AdminResponse resp = handler.handle(
@@ -95,7 +101,8 @@ class SessionAdminCommandHandlerTest {
     }
 
     @Test
-    void handle_queryAllSessions_returnsOk() {
+    @DisplayName("handle query all sessions returns ok")
+    void handleQueryAllSessionsReturnsOk() {
         AdminResponse resp = handler.handle(
                 command(AdminCommandType.QUERY_ALL_SESSIONS.wireValue(), 0, 0, 7L));
         assertThat(resp.status()).isEqualTo(AdminResponseStatus.OK.wireValue());
@@ -103,7 +110,8 @@ class SessionAdminCommandHandlerTest {
     }
 
     @Test
-    void handle_querySessionDetail_knownSession_returnsOk() {
+    @DisplayName("handle query session detail known session returns ok")
+    void handleQuerySessionDetailKnownSessionReturnsOk() {
         AdminResponse resp = handler.handle(
                 command(AdminCommandType.QUERY_SESSION_DETAIL.wireValue(), 1, 0, 8L));
         assertThat(resp.status()).isEqualTo(AdminResponseStatus.OK.wireValue());
@@ -112,7 +120,8 @@ class SessionAdminCommandHandlerTest {
     }
 
     @Test
-    void handle_queryParticipant_knownSession_returnsOk() {
+    @DisplayName("handle query participant known session returns ok")
+    void handleQueryParticipantKnownSessionReturnsOk() {
         AdminResponse resp = handler.handle(
                 command(AdminCommandType.QUERY_PARTICIPANT.wireValue(), 1, 0, 9L));
         assertThat(resp.status()).isEqualTo(AdminResponseStatus.OK.wireValue());
@@ -120,14 +129,16 @@ class SessionAdminCommandHandlerTest {
     }
 
     @Test
-    void handle_queryParticipant_unknownSession_returnsNotFound() {
+    @DisplayName("handle query participant unknown session returns not found")
+    void handleQueryParticipantUnknownSessionReturnsNotFound() {
         AdminResponse resp = handler.handle(
                 command(AdminCommandType.QUERY_PARTICIPANT.wireValue(), 999, 0, 10L));
         assertThat(resp.status()).isEqualTo(AdminResponseStatus.NOT_FOUND.wireValue());
     }
 
     @Test
-    void handle_querySystemHealth_returnsOk() {
+    @DisplayName("handle query system health returns ok")
+    void handleQuerySystemHealthReturnsOk() {
         AdminResponse resp = handler.handle(
                 command(AdminCommandType.QUERY_SYSTEM_HEALTH.wireValue(), 0, 0, 11L));
         assertThat(resp.status()).isEqualTo(AdminResponseStatus.OK.wireValue());
@@ -135,7 +146,8 @@ class SessionAdminCommandHandlerTest {
     }
 
     @Test
-    void handle_whenExceptionThrown_returnsError() {
+    @DisplayName("handle when exception thrown returns error")
+    void handleWhenExceptionThrownReturnsError() {
         // Use a membership service that throws on allFirms
         InMemoryMembershipService broken = new InMemoryMembershipService() {
             @Override public Collection<Firm> allFirms() {

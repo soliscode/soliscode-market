@@ -4,6 +4,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.slf4j.Logger;
@@ -27,7 +28,8 @@ class MatchingClusterDeterminismTest {
     private static final int RANDOM_COMMANDS = 20_000;
 
     @Test
-    void threeMembersApplyingTheSameLog_holdIdenticalState() {
+    @DisplayName("three members applying the same log hold identical state")
+    void threeMembersApplyingTheSameLogHoldIdenticalState() {
         try (SpikeCluster cluster = new SpikeCluster(SpikeCluster.workDir("determinism"), 3,
                 new SpikeVenue(4, 1 << 15), "backoff", 2_000, 1 << 16)) {
             cluster.awaitLeader(TIMEOUT);

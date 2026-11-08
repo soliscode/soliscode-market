@@ -4,6 +4,7 @@ import java.time.Duration;
 
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -35,7 +36,8 @@ class ClusterCommandClientSessionTest {
     }
 
     @Test
-    void anIdleProducerThatIsPolled_keepsItsSession() {
+    @DisplayName("an idle producer that is polled keeps its session")
+    void anIdleProducerThatIsPolledKeepsItsSession() {
         try (SpikeCluster cluster = new SpikeCluster(SpikeCluster.workDir("session-idle"), 3,
                 new SpikeVenue(1, 1 << 10), "backoff", 2_000, 1 << 10)) {
             cluster.awaitLeader(TIMEOUT);
@@ -56,7 +58,8 @@ class ClusterCommandClientSessionTest {
     }
 
     @Test
-    void aProducerThatLostItsSession_reconnects_andSendsItsOutboxAgain() {
+    @DisplayName("a producer that lost its session reconnects and sends its outbox again")
+    void aProducerThatLostItsSessionReconnectsAndSendsItsOutboxAgain() {
         try (SpikeCluster cluster = new SpikeCluster(SpikeCluster.workDir("session-lost"), 3,
                 new SpikeVenue(1, 1 << 10), "backoff", 2_000, 1 << 10)) {
             cluster.awaitLeader(TIMEOUT);

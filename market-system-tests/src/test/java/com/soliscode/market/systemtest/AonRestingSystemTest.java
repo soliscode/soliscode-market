@@ -5,6 +5,7 @@ import java.time.Duration;
 import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -41,7 +42,8 @@ class AonRestingSystemTest extends TopologyASystemTest {
     /// single sweep, emitting one terminal ER `ExecType=F (Trade)` with
     /// `CumQty=100, LeavesQty=0`.
     @Test
-    void aonDay_partialThenFullLiquidity_fillsCompletely() {
+    @DisplayName("aon day partial then full liquidity fills completely")
+    void aonDayPartialThenFullLiquidityFillsCompletely() {
         ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCLIENT2");
 
         String partialAskId = uniqueClOrdId();
@@ -88,7 +90,8 @@ class AonRestingSystemTest extends TopologyASystemTest {
     /// AON-DAY against sufficient liquidity at submission fills immediately —
     /// the facility is never engaged.
     @Test
-    void aonDay_sufficientLiquidity_fillsOnSubmission() {
+    @DisplayName("aon day sufficient liquidity fills on submission")
+    void aonDaySufficientLiquidityFillsOnSubmission() {
         ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCLIENT2");
 
         String askId = uniqueClOrdId();
@@ -118,7 +121,8 @@ class AonRestingSystemTest extends TopologyASystemTest {
     /// AON-IOC against partial liquidity cancels immediately — it cannot rest
     /// in the facility (IOC by definition rejects on residual).
     @Test
-    void aonIoc_partialLiquidity_cancels() {
+    @DisplayName("aon ioc partial liquidity cancels")
+    void aonIocPartialLiquidityCancels() {
         ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCLIENT2");
 
         String askId = uniqueClOrdId();

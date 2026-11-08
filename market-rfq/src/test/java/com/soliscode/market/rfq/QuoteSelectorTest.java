@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Random;
 import java.util.function.ToDoubleFunction;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -27,7 +28,8 @@ class QuoteSelectorTest {
     // --- AC-RFQ-25: Tradeable first, indicative appended ---
 
     @Test
-    void should_rankTradeableQuotes_byStrategy() {
+    @DisplayName("should rank tradeable quotes by strategy")
+    void shouldRankTradeableQuotesByStrategy() {
         QuoteSelector selector = new QuoteSelector(new BestPriceStrategy());
         QuoteCollector collector = prepareCollector(10);
         collector.addOrReplace(1, 100L, 10000L, 10200L, 50L, 1, 0L, true); // ask=10200
@@ -40,7 +42,8 @@ class QuoteSelectorTest {
     }
 
     @Test
-    void should_returnEmpty_whenNoTradeableQuotes() {
+    @DisplayName("should return empty when no tradeable quotes")
+    void shouldReturnEmptyWhenNoTradeableQuotes() {
         QuoteSelector selector = new QuoteSelector(new BestPriceStrategy());
         QuoteCollector collector = prepareCollector(10);
         collector.addOrReplace(1, 100L, 10000L, 10100L, 50L, 0, 0L, true); // indicative only
@@ -50,7 +53,8 @@ class QuoteSelectorTest {
     }
 
     @Test
-    void should_handleSingleQuote() {
+    @DisplayName("should handle single quote")
+    void shouldHandleSingleQuote() {
         QuoteSelector selector = new QuoteSelector(new BestPriceStrategy());
         QuoteCollector collector = prepareCollector(10);
         collector.addOrReplace(1, 100L, 10000L, 10100L, 50L, 1, 0L, true);
@@ -60,7 +64,8 @@ class QuoteSelectorTest {
     }
 
     @Test
-    void should_rankSellRfq_byDescendingBid() {
+    @DisplayName("should rank sell rfq by descending bid")
+    void shouldRankSellRfqByDescendingBid() {
         QuoteSelector selector = new QuoteSelector(new BestPriceStrategy());
         QuoteCollector collector = prepareCollector(10);
         collector.addOrReplace(1, 100L, 10000L, 10100L, 50L, 1, 0L, true); // bid=10000
@@ -71,7 +76,8 @@ class QuoteSelectorTest {
     }
 
     @Test
-    void should_excludeWithdrawnQuotes_fromRanking() {
+    @DisplayName("should exclude withdrawn quotes from ranking")
+    void shouldExcludeWithdrawnQuotesFromRanking() {
         QuoteSelector selector = new QuoteSelector(new BestPriceStrategy());
         QuoteCollector collector = prepareCollector(10);
         collector.addOrReplace(1, 100L, 10000L, 10100L, 50L, 1, 0L, true);
@@ -111,7 +117,8 @@ class QuoteSelectorTest {
     }
 
     @Test
-    void bestPrice_ordersAsBefore_tiesInListOrder_bothSides_pastTimSortsThreshold() {
+    @DisplayName("best price orders as before ties in list order both sides past tim sorts threshold")
+    void bestPriceOrdersAsBeforeTiesInListOrderBothSidesPastTimSortsThreshold() {
         QuoteCollector collector = manyQuotes(100, 1L);
         assertThat(ranked(new BestPriceStrategy(), collector, 0, Long.MAX_VALUE))
                 .isEqualTo(reference(collector, Comparator.comparingLong(Quote::askPrice)));
@@ -120,7 +127,8 @@ class QuoteSelectorTest {
     }
 
     @Test
-    void bestPriceAndSize_ordersAsBefore_withTheSizeCap_tiesInListOrder() {
+    @DisplayName("best price and size orders as before with the size cap ties in list order")
+    void bestPriceAndSizeOrdersAsBeforeWithTheSizeCapTiesInListOrder() {
         QuoteCollector collector = manyQuotes(100, 2L);
         long cap = 20L;
         Comparator<Quote> buy = Comparator.<Quote>comparingLong(Quote::askPrice)
@@ -132,7 +140,8 @@ class QuoteSelectorTest {
     }
 
     @Test
-    void weighted_ordersAsBefore_tiesInListOrder() {
+    @DisplayName("weighted orders as before ties in list order")
+    void weightedOrdersAsBeforeTiesInListOrder() {
         QuoteCollector collector = manyQuotes(100, 3L);
         List<Quote> quotes = collector.collectTradeableQuotes();
         long minP = quotes.stream().mapToLong(Quote::askPrice).min().orElseThrow();
@@ -148,7 +157,8 @@ class QuoteSelectorTest {
     }
 
     @Test
-    void equalQuotes_keepTheCollectorsOrder_underEveryStrategy() {
+    @DisplayName("equal quotes keep the collectors order under every strategy")
+    void equalQuotesKeepTheCollectorsOrderUnderEveryStrategy() {
         QuoteCollector collector = prepareCollector(10);
         for (int i = 1; i <= 5; i++) {
             collector.addOrReplace(i, 100L * i, 10_000L, 10_100L, 50L, 1, 0L, true);

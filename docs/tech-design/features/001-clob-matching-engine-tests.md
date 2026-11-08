@@ -143,16 +143,16 @@ OrderBookStateAssert hasRestingQtyAtPrice(long price, long qty)
 | `should_returnNull_when_removeCalledOnAbsentKey` | Remove key not in map | Returns `null`; size unchanged |
 | `should_reflectFull_when_capacityReached` | Insert exactly `capacity` entries | `isFull()==true`, `size()==capacity` |
 | `should_supportIteration_withoutAllocation_when_traversingAllEntries` | Insert 5 entries; iterate via index 0..size-1 | All keys and values accessible in sorted order; no `Iterator` object needed |
-| `should_handleInvertedKeyPattern_when_usedForBidSide` | Keys stored as `Long.MAX_VALUE - price`; insert prices 100, 101, 99 | Iteration produces inverted keys in ascending order; highest bid accessible via `firstKey()` |
+| `shouldHandleInvertedKeyPatternWhenUsedForBidSide` | Keys stored as `Long.MAX_VALUE - price`; insert prices 100, 101, 99 | Iteration produces inverted keys in ascending order; highest bid accessible via `firstKey()` |
 | `should_replaceExistingValue_when_samePutKeyInserted` | Put key 10 twice with different values | `get(10)` returns second value; `size()==1` |
-| `should_handleMinimumCapacity_when_capacityIsOne` | Capacity=1; insert one entry | Works correctly; `isFull()==true` after insert |
+| `shouldHandleMinimumCapacityWhenCapacityIsOne` | Capacity=1; insert one entry | Works correctly; `isFull()==true` after insert |
 | `should_clearAllEntries_when_keySequentiallyRemoved` | Insert 3 entries; remove all | `isEmpty()==true` after last removal |
-| `should_preserveSortOrderAfterRemoval_when_firstKeyRemoved` | Keys 10, 20, 30; remove 10 | `firstKey()==20` |
-| `should_preserveSortOrderAfterRemoval_when_lastKeyRemoved` | Keys 10, 20, 30; remove 30 | `lastKey()==20` |
+| `shouldPreserveSortOrderAfterRemovalWhenFirstKeyRemoved` | Keys 10, 20, 30; remove 10 | `firstKey()==20` |
+| `shouldPreserveSortOrderAfterRemovalWhenLastKeyRemoved` | Keys 10, 20, 30; remove 30 | `lastKey()==20` |
 | `should_returnCorrectBinarySearchPosition_when_duplicateKeyRangeProvided` | Keys 10, 20, 40; call `get(30)` | Returns `null` (absent); no off-by-one |
-| `should_supportLargeKeyRange_when_longMaxValueEdgeUsed` | Keys `Long.MAX_VALUE - 1`, `Long.MAX_VALUE` | No overflow in comparisons; correct sort order |
+| `shouldSupportLargeKeyRangeWhenLongMaxValueEdgeUsed` | Keys `Long.MAX_VALUE - 1`, `Long.MAX_VALUE` | No overflow in comparisons; correct sort order |
 | `should_storeArbitraryValueTypes_when_genericParameterUsed` | `SortedLongKeyMap<ArrayDeque<String>>`; put and get | Returns correct `ArrayDeque` instance |
-| `should_returnSizeZero_when_singleEntryRemovedAfterInsert` | Insert 1 entry, remove it | `size()==0`, `isEmpty()==true` |
+| `shouldReturnSizeZeroWhenSingleEntryRemovedAfterInsert` | Insert 1 entry, remove it | `size()==0`, `isEmpty()==true` |
 | `should_reportIsFull_after_insertAtCapacity_andNotAfterRemoval` | Fill to capacity, then remove one | `isFull()` transitions from `true` to `false` |
 
 ---
@@ -170,17 +170,17 @@ OrderBookStateAssert hasRestingQtyAtPrice(long price, long qty)
 | `should_insertAtCorrectLevel_when_multipleDistinctPrices` | Insert prices 101, 99, 100 (ask side) | `bestPrice()==99`; `levelAt(0)` contains price-99 order |
 | `should_removeExistingOrder_when_removeCalledWithCorrectId` | Insert then remove by orderId+price | Returned `OrderEntry` matches; level removed if empty; deque returned to pool |
 | `should_returnNull_when_removeCalledForAbsentOrderId` | Remove orderId not in book | Returns `null`; book state unchanged |
-| `should_returnDequeToPool_when_priceLevelBecomesEmpty` | Insert single order at price 100, remove it | `ArrayDequePool.available()` increases by 1 |
+| `shouldReturnDequeToPoolWhenPriceLevelBecomesEmpty` | Insert single order at price 100, remove it | `ArrayDequePool.available()` increases by 1 |
 | `should_drainLevelOnPollBest_when_multipleOrdersAtBestPrice` | 3 orders at best price; poll all | Level removed after 3rd poll; `isEmpty()==true` |
 | `should_produceBidPriorityOrder_when_invertedKeyModeUsed` | Bid book; insert prices 99, 101, 100 | `bestPrice()==101` (highest bid first) |
 | `should_produceAskPriorityOrder_when_naturalKeyModeUsed` | Ask book; insert prices 101, 99, 100 | `bestPrice()==99` (lowest ask first) |
-| `should_snapshotEmptyBook_when_depthSnapshotCalledOnEmptyBook` | `depthSnapshot(5, ...)` on empty book | Output arrays contain zeros; no exception |
+| `shouldSnapshotEmptyBookWhenDepthSnapshotCalledOnEmptyBook` | `depthSnapshot(5, ...)` on empty book | Output arrays contain zeros; no exception |
 | `should_snapshotExactlyN_when_moreThanNLevelsPresent` | 6 distinct price levels; depth=3 | Output arrays contain exactly 3 prices in priority order |
 | `should_snapshotAllLevels_when_fewerThanNLevelsPresent` | 2 distinct price levels; depth=5 | Output arrays contain 2 filled entries; remainder zero |
 | `should_aggregateQuantityPerLevel_when_multipleOrdersAtSamePrice` | 3 orders at price 100 with qty 10, 20, 30 | Snapshot shows price=100, qty=60, count=3 |
 | `should_returnLevelCount_when_levelsAddedAndRemoved` | Insert 5 levels, remove 2 | `levelCount()==3` |
 | `should_reuseLevelAfterRemoval_when_samepriceReinserted` | Insert at 100, drain level, insert again at 100 | `levelCount()==1`; FIFO intact for new insertion |
-| `should_preservePartialLevel_when_onlyOneOrderOfManyRemoved` | 3 orders at price 100; remove middle order by id | Level still present; `levelCount()==1`; remaining orders intact |
+| `shouldPreservePartialLevelWhenOnlyOneOrderOfManyRemoved` | 3 orders at price 100; remove middle order by id | Level still present; `levelCount()==1`; remaining orders intact |
 | `should_returnSentinelBestPrice_when_bookIsEmpty` | Empty book `bestPrice()` | Returns `Long.MIN_VALUE` |
 
 ---
@@ -192,8 +192,8 @@ OrderBookStateAssert hasRestingQtyAtPrice(long price, long qty)
 
 | Method | Scenario | Validates |
 |--------|----------|-----------|
-| `should_claimEntry_when_poolHasCapacity` | Pool size 10; claim one | Returns non-null `OrderEntry`; `available()==9` |
-| `should_returnNull_when_poolExhausted` | Claim all 10; claim one more | Returns `null` |
+| `shouldClaimEntryWhenPoolHasCapacity` | Pool size 10; claim one | Returns non-null `OrderEntry`; `available()==9` |
+| `shouldReturnNullWhenPoolExhausted` | Claim all 10; claim one more | Returns `null` |
 | `should_releaseToPool_when_entryReturned` | Claim and release | `available()` returns to initial value |
 | `should_resetEntry_when_released` | Claim, mutate fields, release, reclaim | Reclaimed entry has clean state after `reset()` |
 | `should_reuseEntry_when_claimedAfterRelease` | Release and reclaim same entry | Returns the same or equivalent clean object |
@@ -211,7 +211,7 @@ OrderBookStateAssert hasRestingQtyAtPrice(long price, long qty)
 | Method | Scenario | Validates |
 |--------|----------|-----------|
 | `should_claimDeque_when_poolHasCapacity` | Pool size 5; claim one | Returns non-null `ArrayDeque`; `available()` decrements |
-| `should_returnNull_when_poolExhausted` | Claim all; claim one more | Returns `null` |
+| `shouldReturnNullWhenPoolExhausted` | Claim all; claim one more | Returns `null` |
 | `should_clearDequeOnRelease_when_dequeContainsEntries` | Claim, add elements, release | Released deque is empty (`deque.isEmpty()==true`) |
 | `should_returnToPool_when_released` | Claim and release | `available()` returns to initial value |
 | `should_constructWithInitialCapacity_when_dequeInitialCapacitySet` | `new ArrayDequePool(5, 64)` | Deques are pre-sized to initial capacity (no resizing on typical usage) |
@@ -227,7 +227,7 @@ OrderBookStateAssert hasRestingQtyAtPrice(long price, long qty)
 | Method | Scenario | Validates |
 |--------|----------|-----------|
 | `should_claimState_when_poolHasCapacity` | Pool size 8; claim one | Returns non-null `OrderState`; `available()==7` |
-| `should_returnNull_when_poolExhausted` | Claim all 8; claim one more | Returns `null` |
+| `shouldReturnNullWhenPoolExhausted` | Claim all 8; claim one more | Returns `null` |
 | `should_releaseToPool_when_stateReturned` | Claim and release | `available()` returns to initial value |
 | `should_resetStateOnRelease_when_fieldsPopulated` | Claim, set `leavesQty=100`, release, reclaim | `leavesQty==0` after reset |
 | `should_exhibitStackSemantics_when_claimAndReleaseMixed` | Claim 3, release 1, claim 1 | `available()` stays consistent; no double-free |

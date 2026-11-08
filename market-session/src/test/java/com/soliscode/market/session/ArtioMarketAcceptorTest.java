@@ -5,6 +5,7 @@ import java.util.Set;
 
 import org.agrona.concurrent.UnsafeBuffer;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -90,19 +91,22 @@ class ArtioMarketAcceptorTest {
     }
 
     @Test
-    void compositeKey_static_buildsStringProjection() {
+    @DisplayName("composite key static builds string projection")
+    void compositeKeyStaticBuildsStringProjection() {
         Session session = mockSession(SENDER, TARGET, 100L);
         assertThat(ArtioMarketAcceptor.compositeKey(session)).isEqualTo(COMPOSITE_KEY);
     }
 
     @Test
-    void loggedInSessionIds_emptyBeforeAnyLogon() {
+    @DisplayName("logged in session ids empty before any logon")
+    void loggedInSessionIdsEmptyBeforeAnyLogon() {
         assertThat(acceptor.loggedInSessionIds()).isEmpty();
         assertThat(acceptor.idToSessionMap()).isEmpty();
     }
 
     @Test
-    void onSessionStart_registersOrderEntrySession() {
+    @DisplayName("on session start registers order entry session")
+    void onSessionStartRegistersOrderEntrySession() {
         Session session = mockSession(SENDER, TARGET, 100L);
 
         acceptor.onSessionStart(session);
@@ -115,7 +119,8 @@ class ArtioMarketAcceptorTest {
     }
 
     @Test
-    void onSessionStart_skipsUnknownParticipant() {
+    @DisplayName("on session start skips unknown participant")
+    void onSessionStartSkipsUnknownParticipant() {
         Session session = mockSession(SENDER, "ROGUE", 101L);
 
         acceptor.onSessionStart(session);
@@ -124,7 +129,8 @@ class ArtioMarketAcceptorTest {
     }
 
     @Test
-    void onSessionStart_dropCopySession_doesNotRegisterAsOrderEntry() {
+    @DisplayName("on session start drop copy session does not register as order entry")
+    void onSessionStartDropCopySessionDoesNotRegisterAsOrderEntry() {
         sessionRegistry.register(new SessionRegistry.SessionInfo(
                 SENDER, "DC1", /* firmId */ 7, SessionRegistry.SessionType.DROP_COPY,
                 Set.of(), /* cancelOnDisconnect */ false));
@@ -137,7 +143,8 @@ class ArtioMarketAcceptorTest {
     }
 
     @Test
-    void onSessionStart_blockedByRecoveryGate() {
+    @DisplayName("on session start blocked by recovery gate")
+    void onSessionStartBlockedByRecoveryGate() {
         Session session = mockSession(SENDER, TARGET, 103L);
         ArtioMarketAcceptor acceptorWithoutTopologyA = new ArtioMarketAcceptor(
                 sessionRegistry, new InMemoryInstrumentService(),
@@ -158,7 +165,8 @@ class ArtioMarketAcceptorTest {
     }
 
     @Test
-    void onSessionStart_blockedByQuiescenceGate() {
+    @DisplayName("on session start blocked by quiescence gate")
+    void onSessionStartBlockedByQuiescenceGate() {
         acceptor.setQuiescenceWaiting(true);
         Session session = mockSession(SENDER, TARGET, 104L);
 
@@ -169,7 +177,8 @@ class ArtioMarketAcceptorTest {
 
     /// T-0236 (F-009 Rule P-20): no logon while orders overdue at recovery are being expired.
     @Test
-    void onSessionStart_blockedWhileOverdueGoodTillDateOrdersAreBeingExpired() {
+    @DisplayName("on session start blocked while overdue good till date orders are being expired")
+    void onSessionStartBlockedWhileOverdueGoodTillDateOrdersAreBeingExpired() {
         java.util.concurrent.atomic.AtomicBoolean pending = new java.util.concurrent.atomic.AtomicBoolean(true);
         acceptor.setOverdueExpiryHold(pending::get);
 
@@ -182,7 +191,8 @@ class ArtioMarketAcceptorTest {
     }
 
     @Test
-    void onSessionStart_blockedByPendingCancelAll() {
+    @DisplayName("on session start blocked by pending cancel all")
+    void onSessionStartBlockedByPendingCancelAll() {
         pendingCancelAllRegistry.register(/* sessionId */ 42, SENDER, TARGET, /* affectedOrders */ 0);
         Session session = mockSession(SENDER, TARGET, 105L);
 
@@ -192,7 +202,8 @@ class ArtioMarketAcceptorTest {
     }
 
     @Test
-    void onDisconnect_unregistersSession() {
+    @DisplayName("on disconnect unregisters session")
+    void onDisconnectUnregistersSession() {
         Session session = mockSession(SENDER, TARGET, 106L);
         acceptor.onSessionStart(session);
         assertThat(acceptor.loggedInSessionIds()).isNotEmpty();
@@ -204,7 +215,8 @@ class ArtioMarketAcceptorTest {
     }
 
     @Test
-    void onDisconnect_unknownSession_isIdempotent() {
+    @DisplayName("on disconnect unknown session is idempotent")
+    void onDisconnectUnknownSessionIsIdempotent() {
         Session session = mockSession(SENDER, TARGET, 107L);
         // No prior onSessionStart — onDisconnect should not throw.
         acceptor.onDisconnect(0, session, DisconnectReason.REMOTE_DISCONNECT);
@@ -212,7 +224,8 @@ class ArtioMarketAcceptorTest {
     }
 
     @Test
-    void markDisplacement_recordsCompositeKey() {
+    @DisplayName("mark displacement records composite key")
+    void markDisplacementRecordsCompositeKey() {
         Session session = mockSession(SENDER, TARGET, 108L);
         acceptor.onSessionStart(session);
 
@@ -226,7 +239,8 @@ class ArtioMarketAcceptorTest {
     }
 
     @Test
-    void setRecoveryComplete_flipsBoolean() {
+    @DisplayName("set recovery complete flips boolean")
+    void setRecoveryCompleteFlipsBoolean() {
         // Construct an acceptor with recovery NOT complete.
         ArtioMarketAcceptor blocked = new ArtioMarketAcceptor(
                 sessionRegistry, new InMemoryInstrumentService(),
@@ -254,7 +268,8 @@ class ArtioMarketAcceptorTest {
     /// T-0261: Heartbeats and Logouts reach the handler after Artio has dealt with them. They are
     /// neither refused nor reported, on an order-entry session or a drop-copy one.
     @Test
-    void sessionLevelMessages_areNeitherRejectedNorReported_onOrderEntryOrDropCopySessions() {
+    @DisplayName("session level messages are neither rejected nor reported on order entry or drop copy sessions")
+    void sessionLevelMessagesAreNeitherRejectedNorReportedOnOrderEntryOrDropCopySessions() {
         sessionRegistry.register(new SessionRegistry.SessionInfo(
                 SENDER, "DC1", /* firmId */ 7, SessionRegistry.SessionType.DROP_COPY,
                 Set.of(), /* cancelOnDisconnect */ false));
@@ -277,7 +292,8 @@ class ArtioMarketAcceptorTest {
     /// T-0261: an application message the venue does not handle is refused with a 35=j naming
     /// it, not passed over; on a drop-copy session every application message still is.
     @Test
-    void anUnsupportedApplicationMessage_isRefusedWithABusinessReject() {
+    @DisplayName("an unsupported application message is refused with a business reject")
+    void anUnsupportedApplicationMessageIsRefusedWithABusinessReject() {
         sessionRegistry.register(new SessionRegistry.SessionInfo(
                 SENDER, "DC1", /* firmId */ 7, SessionRegistry.SessionType.DROP_COPY,
                 Set.of(), /* cancelOnDisconnect */ false));
@@ -299,7 +315,8 @@ class ArtioMarketAcceptorTest {
 
     /// T-0237: a session held offline for its participant's reports is not a logon.
     @Test
-    void anOfflineSessionHeldForItsReports_isNotRegistered() {
+    @DisplayName("an offline session held for its reports is not registered")
+    void anOfflineSessionHeldForItsReportsIsNotRegistered() {
         FixLibrary library = mock(FixLibrary.class);
         @SuppressWarnings("unchecked")
         Reply<SessionReplyStatus> request = mock(Reply.class);
@@ -320,7 +337,8 @@ class ArtioMarketAcceptorTest {
     /// T-0269 with T-0237: a session a spare takes over offline is registered, as before, so that
     /// its participant's logon finds it registered, and is not held.
     @Test
-    void aSessionTakenOverOffline_isRegistered_notHeld() {
+    @DisplayName("a session taken over offline is registered not held")
+    void aSessionTakenOverOfflineIsRegisteredNotHeld() {
         OfflineSessions offline = new OfflineSessions(mock(FixLibrary.class), mock(FixEngine.class), SENDER);
         acceptor.setOfflineSessions(offline, new SequenceResets());
         Session takenOver = mockSession(SENDER, TARGET, 121L);
@@ -335,7 +353,8 @@ class ArtioMarketAcceptorTest {
     /// T-0325: a message replayed as the library takes a session (sent between the Logon reply and
     /// the hand-over) is taken on its own logged-on session.
     @Test
-    void aReplayedOrder_isTakenOnItsLoggedOnSession() {
+    @DisplayName("a replayed order is taken on its logged on session")
+    void aReplayedOrderIsTakenOnItsLoggedOnSession() {
         ArtioFixTranslator translator = translatorMock();
         ArtioMarketAcceptor handler = acceptorTranslatingWith(translator);
         Session session = mockSession(SENDER, TARGET, 130L);
@@ -350,7 +369,8 @@ class ArtioMarketAcceptorTest {
     /// T-0325: one replayed to a session handed over offline came from a client that has gone, so it
     /// is not taken (cancel-on-disconnect would never cover it).
     @Test
-    void aReplayedOrder_onASessionThatHasGone_isNotTaken() {
+    @DisplayName("a replayed order on a session that has gone is not taken")
+    void aReplayedOrderOnASessionThatHasGoneIsNotTaken() {
         ArtioFixTranslator translator = translatorMock();
         ArtioMarketAcceptor handler = acceptorTranslatingWith(translator);
         Session session = mockSession(SENDER, TARGET, 131L);
@@ -365,7 +385,8 @@ class ArtioMarketAcceptorTest {
     /// T-0325: nor is one whose SenderCompID is another participant's (Artio routes the catch-up of
     /// every offline session by one connection id).
     @Test
-    void aReplayedOrderFromAnotherParticipant_isNotTaken() {
+    @DisplayName("a replayed order from another participant is not taken")
+    void aReplayedOrderFromAnotherParticipantIsNotTaken() {
         ArtioFixTranslator translator = translatorMock();
         ArtioMarketAcceptor handler = acceptorTranslatingWith(translator);
         Session session = mockSession(SENDER, TARGET, 132L);

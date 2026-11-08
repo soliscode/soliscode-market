@@ -46,7 +46,7 @@ Legend: **WIRED** = implemented and reachable from FIX in the running venue. **N
 | TE-6 requester PASS | WIRED | U | FIX 6 → engine 6 → `onRequesterPass` (`ArtioFixTranslator.java:1243-1247`, `RfqEngine.java:283`). The requester gets no confirmation. Dealers get 297=8 (above). |
 | TE-7 COVER | NOT IMPL | — | FIX 4 → engine 4 → "Unknown QuoteRespType" warn log (`RfqEngine.java:284`). Nothing goes on the wire. |
 | TE-8 selection timeout | NOT-WIRED | U | `SelectionTimeoutMonitor.arm` is never called. `closeWindow` does not arm it (`RfqProcessor.java:131-140`). The config also substitutes 10 s for 0 (`RfqConfiguration.java:266-267`). |
-| TE-9 unsupported QuoteRespType | NOT IMPL (contradicted) | U contradicts the spec | 5 (DoneAway) is treated as PASS (`RfqEngine.java:283`), and a unit test asserts this (`RfqEngineEndToEndTest.should_cancelRfq_whenRequesterSendsDoneAway`). 3 and 7 are logged only, with no BMR. A missing 694 defaults to 0, which is HIT_LIFT (`ArtioFixTranslator.java:1241-1247`). |
+| TE-9 unsupported QuoteRespType | NOT IMPL (contradicted) | U contradicts the spec | 5 (DoneAway) is treated as PASS (`RfqEngine.java:283`), and a unit test asserts this (`RfqEngineEndToEndTest.shouldCancelRfqWhenRequesterSendsDoneAway`). 3 and 7 are logged only, with no BMR. A missing 694 defaults to 0, which is HIT_LIFT (`ArtioFixTranslator.java:1241-1247`). |
 | TE-10/10a premature HIT_LIFT | partial | U | The reject is QSR 297=5 to the requester (`RfqProcessor.java:152-157`), not BMR 35=j. |
 | NEG-0 / NEG counter | NOT-WIRED (mostly) | U | `allow-negotiation` is not a property; `allowNegotiation = executionMode==EXPLICIT`, so it is **on by default** (`RfqConfiguration.java:262`). The counter relay goes out as 297=6 (RemovedFromMarket) with no price (`RfqEventPublisher.java:146-150`). A dealer's updated quote never returns the RFQ to QUOTES_PRESENTED. The negotiation timer is never armed. The negotiation timeout expires the RFQ instead of reverting it (`RfqProcessor.java:305-315`). |
 | TC terminal cleanup | partial | U | Active-quote dealers are notified. INVITED dealers without a quote are not notified (TC-7): `forEachActiveDealer` iterates quotes only (`QuoteCollector.java:190-196`). The requester gets no notice on cancel or pass. |
@@ -68,7 +68,7 @@ Bottom line: on the wire today, one EXPLICIT, TIMER or MIN_DEALER, single-instru
 
 See the table above. Notes on test coverage:
 
-- **System tests over FIX.** These are `RfqSystemTest` (Topology A, 5 tests, `rfq_doneAwayResponse_handled` `@Disabled` at `RfqSystemTest.java:164-171`), `TopologyCRfqSystemTest` (5 tests), `RfqMinDealerWindowSystemTest` and its Topology C port, `PerInstrumentRfqWindowSystemTest`, and `RfqQuoteTypeSystemTest`.
+- **System tests over FIX.** These are `RfqSystemTest` (Topology A, 5 tests, `rfqDoneAwayResponseHandled` `@Disabled` at `RfqSystemTest.java:164-171`), `TopologyCRfqSystemTest` (5 tests), `RfqMinDealerWindowSystemTest` and its Topology C port, `PerInstrumentRfqWindowSystemTest`, and `RfqQuoteTypeSystemTest`.
   - The tests assert mostly that *a* message of a type arrived (`assertThat(broadcast).isNotNull()`, `awaitMessage("8")`), not its contents. Examples: `RfqSystemTest.java:43-44,55,67,89,108`.
   - The anonymization test passes trivially, because no dealer identity is ever sent to the requester (`RfqSystemTest.java:150-158`).
   - No system test checks the dealer's ER.
@@ -78,7 +78,7 @@ See the table above. Notes on test coverage:
   - the engine thread is started (`RfqConfiguration.java:329-335`).
 - **Unit tests.** There are 182 tests across 28 classes in `market-rfq/target/surefire-reports` (an existing report; this audit did not re-run the build).
   - They exercise the engine with engine-level codes, so they cannot catch the FIX-mapping bugs below.
-  - One unit test enshrines a spec violation: `RfqEngineEndToEndTest.should_cancelRfq_whenRequesterSendsDoneAway` treats QuoteRespType 5 as PASS, against TE-9 and AC-RFQ-72.
+  - One unit test enshrines a spec violation: `RfqEngineEndToEndTest.shouldCancelRfqWhenRequesterSendsDoneAway` treats QuoteRespType 5 as PASS, against TE-9 and AC-RFQ-72.
 
 Additional engine-level defects found while classifying:
 

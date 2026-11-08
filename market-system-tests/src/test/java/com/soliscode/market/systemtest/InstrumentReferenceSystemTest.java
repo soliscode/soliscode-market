@@ -10,6 +10,7 @@ import java.util.concurrent.locks.LockSupport;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.Banner;
@@ -105,7 +106,8 @@ class InstrumentReferenceSystemTest {
     }
 
     @Test
-    void theSecurityList_hasEveryInstrument_andTheTreasurysCusipAndTick() {
+    @DisplayName("the security list has every instrument and the treasurys cusip and tick")
+    void theSecurityListHasEveryInstrumentAndTheTreasurysCusipAndTick() {
         SecurityListRequestEncoder request = new SecurityListRequestEncoder();
         request.securityReqID("LIST-" + uniqueId());
         request.securityListRequestType(4);
@@ -118,7 +120,8 @@ class InstrumentReferenceSystemTest {
     }
 
     @Test
-    void theSecurityDefinition_byCusip_describesTheTreasury_andAnUnknownOneCannotMatch() {
+    @DisplayName("the security definition by cusip describes the treasury and an unknown one cannot match")
+    void theSecurityDefinitionByCusipDescribesTheTreasuryAndAnUnknownOneCannotMatch() {
         buyer.clearCaptured();
         SecurityDefinitionRequestEncoder request = new SecurityDefinitionRequestEncoder();
         request.securityReqID("DEF-" + uniqueId());
@@ -138,7 +141,8 @@ class InstrumentReferenceSystemTest {
     }
 
     @Test
-    void anOrderBySecurityId_trades_andItsReportsCarryTheReferenceData() {
+    @DisplayName("an order by security id trades and its reports carry the reference data")
+    void anOrderBySecurityIdTradesAndItsReportsCarryTheReferenceData() {
         String sell = uniqueId();
         seller.send(order(sell, null, CUSIP, '2', "99.515625"), sell);
         FixView sellAck = seller.awaitExecReport(sell, TIMEOUT);
@@ -156,14 +160,16 @@ class InstrumentReferenceSystemTest {
     }
 
     @Test
-    void aMarketDataSubscriptionByCusip_isAnswered_andTheSnapshotCarriesTheReferenceData() {
+    @DisplayName("a market data subscription by cusip is answered and the snapshot carries the reference data")
+    void aMarketDataSubscriptionByCusipIsAnsweredAndTheSnapshotCarriesTheReferenceData() {
         marketData.subscribeBySecurityId("UST10Y", CUSIP, "1");
         FixView snapshot = marketData.awaitSnapshot("UST10Y", TIMEOUT);
         assertThat(raw(snapshot)).contains("|55=UST10Y|48=" + CUSIP + "|22=1|");
     }
 
     @Test
-    void theSecurityList_isAnsweredOnTheMarketDataPortToo() {
+    @DisplayName("the security list is answered on the market data port too")
+    void theSecurityListIsAnsweredOnTheMarketDataPortToo() {
         SecurityListRequestEncoder request = new SecurityListRequestEncoder();
         request.securityReqID("MDLIST-" + uniqueId());
         request.securityListRequestType(4);
@@ -183,7 +189,8 @@ class InstrumentReferenceSystemTest {
     }
 
     @Test
-    void anOrderByAnUnknownOrMismatchedSecurityId_isRejectedWithTheReason() {
+    @DisplayName("an order by an unknown or mismatched security id is rejected with the reason")
+    void anOrderByAnUnknownOrMismatchedSecurityIdIsRejectedWithTheReason() {
         String unknown = uniqueId();
         buyer.send(order(unknown, null, "912810TM0", '1', "99.5"), unknown);
         FixView rejected = buyer.awaitExecReport(unknown, TIMEOUT);

@@ -2,6 +2,7 @@ package com.soliscode.market.session;
 
 import java.util.Map;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -15,7 +16,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 class NotionalTotalsSaturateTest {
 
     @Test
-    void theSessionExposure_saturates_andRefusesWhatFollows() {
+    @DisplayName("the session exposure saturates and refuses what follows")
+    void theSessionExposureSaturatesAndRefusesWhatFollows() {
         OpenOrderTracker tracker = new OpenOrderTracker(1_000_000L);
         assertThat(tracker.tryAddOrder(1L, 500_000L)).isTrue();
         assertThat(tracker.tryAddOrder(2L, Notional.TOO_LARGE)).as("over the limit").isFalse();
@@ -28,7 +30,8 @@ class NotionalTotalsSaturateTest {
     }
 
     @Test
-    void theFirmExposure_refusesANotionalThatWouldWrap() {
+    @DisplayName("the firm exposure refuses a notional that would wrap")
+    void theFirmExposureRefusesANotionalThatWouldWrap() {
         FirmOpenOrderTracker tracker = new FirmOpenOrderTracker(Map.of(10, 1_000_000L));
         assertThat(tracker.tryAddOrder(10, 1L, 900_000L)).isTrue();
         assertThat(tracker.tryAddOrder(10, 2L, Long.MAX_VALUE)).isFalse();
@@ -36,7 +39,8 @@ class NotionalTotalsSaturateTest {
     }
 
     @Test
-    void theDailyTotals_saturate_andRefuseWhatFollows() {
+    @DisplayName("the daily totals saturate and refuse what follows")
+    void theDailyTotalsSaturateAndRefuseWhatFollows() {
         DailyVolumeRecord day = new DailyVolumeRecord();
         day.addFill(10L, Long.MAX_VALUE - 5);
         day.addFill(10L, 100L);

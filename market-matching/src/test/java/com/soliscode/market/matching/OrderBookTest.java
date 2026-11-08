@@ -3,6 +3,7 @@ package com.soliscode.market.matching;
 import java.util.Objects;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -31,14 +32,16 @@ class OrderBookTest {
     }
 
     @Test
-    void should_beEmpty_afterConstruction() {
+    @DisplayName("should be empty after construction")
+    void shouldBeEmptyAfterConstruction() {
         OrderBook book = bidBook();
         assertThat(book.isEmpty()).isTrue();
         assertThat(book.orderCount()).isEqualTo(0);
     }
 
     @Test
-    void should_insertAndPeekBest_bid() {
+    @DisplayName("should insert and peek best bid")
+    void shouldInsertAndPeekBestBid() {
         OrderBook book = bidBook();
         book.insert(entry(1L, 10000L, 100L));
         assertThat(book.isEmpty()).isFalse();
@@ -47,14 +50,16 @@ class OrderBookTest {
     }
 
     @Test
-    void should_insertAndPeekBest_ask() {
+    @DisplayName("should insert and peek best ask")
+    void shouldInsertAndPeekBestAsk() {
         OrderBook book = askBook();
         book.insert(entry(1L, 10000L, 100L));
         assertThat(Objects.requireNonNull(book.peekBest()).orderId()).isEqualTo(1L);
     }
 
     @Test
-    void should_returnBestBidAsHighestPrice() {
+    @DisplayName("should return best bid as highest price")
+    void shouldReturnBestBidAsHighestPrice() {
         OrderBook book = bidBook();
         book.insert(entry(1L, 9900L, 100L));
         book.insert(entry(2L, 10000L, 100L));
@@ -63,7 +68,8 @@ class OrderBookTest {
     }
 
     @Test
-    void should_returnBestAskAsLowestPrice() {
+    @DisplayName("should return best ask as lowest price")
+    void shouldReturnBestAskAsLowestPrice() {
         OrderBook book = askBook();
         book.insert(entry(1L, 10200L, 100L));
         book.insert(entry(2L, 10000L, 100L));
@@ -72,7 +78,8 @@ class OrderBookTest {
     }
 
     @Test
-    void should_maintainFifoWithinPriceLevel() {
+    @DisplayName("should maintain fifo within price level")
+    void shouldMaintainFifoWithinPriceLevel() {
         OrderBook book = bidBook();
         book.insert(entry(1L, 10000L, 100L));
         book.insert(entry(2L, 10000L, 100L));
@@ -84,7 +91,8 @@ class OrderBookTest {
     }
 
     @Test
-    void should_removeSpecificOrder() {
+    @DisplayName("should remove specific order")
+    void shouldRemoveSpecificOrder() {
         OrderBook book = bidBook();
         book.insert(entry(1L, 10000L, 100L));
         book.insert(entry(2L, 10000L, 100L));
@@ -96,29 +104,34 @@ class OrderBookTest {
     }
 
     @Test
-    void should_returnNullOnRemoveUnknown() {
+    @DisplayName("should return null on remove unknown")
+    void shouldReturnNullOnRemoveUnknown() {
         OrderBook book = bidBook();
         book.insert(entry(1L, 10000L, 100L));
         assertThat(book.remove(999L, 10000L)).isNull();
     }
 
     @Test
-    void should_returnNullPeekBest_whenEmpty() {
+    @DisplayName("should return null peek best when empty")
+    void shouldReturnNullPeekBestWhenEmpty() {
         assertThat(bidBook().peekBest()).isNull();
     }
 
     @Test
-    void should_returnNullPollBest_whenEmpty() {
+    @DisplayName("should return null poll best when empty")
+    void shouldReturnNullPollBestWhenEmpty() {
         assertThat(bidBook().pollBest()).isNull();
     }
 
     @Test
-    void should_returnMinValueBestPrice_whenEmpty() {
+    @DisplayName("should return min value best price when empty")
+    void shouldReturnMinValueBestPriceWhenEmpty() {
         assertThat(bidBook().bestPrice()).isEqualTo(Long.MIN_VALUE);
     }
 
     @Test
-    void should_reportCorrectOrderCount() {
+    @DisplayName("should report correct order count")
+    void shouldReportCorrectOrderCount() {
         OrderBook book = askBook();
         book.insert(entry(1L, 10000L, 100L));
         book.insert(entry(2L, 10100L, 100L));
@@ -127,7 +140,8 @@ class OrderBookTest {
     }
 
     @Test
-    void should_removeLevelWhenEmpty() {
+    @DisplayName("should remove level when empty")
+    void shouldRemoveLevelWhenEmpty() {
         OrderBook book = bidBook();
         book.insert(entry(1L, 10000L, 100L));
         book.pollBest();
@@ -135,7 +149,8 @@ class OrderBookTest {
     }
 
     @Test
-    void should_fillDepthSnapshot_bids() {
+    @DisplayName("should fill depth snapshot bids")
+    void shouldFillDepthSnapshotBids() {
         OrderBook book = bidBook();
         book.insert(entry(1L, 10000L, 100L));
         book.insert(entry(2L, 9900L, 200L));
@@ -153,7 +168,8 @@ class OrderBookTest {
     }
 
     @Test
-    void should_fillDepthSnapshot_asks() {
+    @DisplayName("should fill depth snapshot asks")
+    void shouldFillDepthSnapshotAsks() {
         OrderBook book = askBook();
         book.insert(entry(1L, 10000L, 100L));
         book.insert(entry(2L, 10100L, 200L));
@@ -168,7 +184,8 @@ class OrderBookTest {
     }
 
     @Test
-    void should_limitDepthSnapshotToRequestedDepth() {
+    @DisplayName("should limit depth snapshot to requested depth")
+    void shouldLimitDepthSnapshotToRequestedDepth() {
         OrderBook book = askBook();
         book.insert(entry(1L, 10000L, 100L));
         book.insert(entry(2L, 10100L, 200L));
@@ -183,7 +200,8 @@ class OrderBookTest {
     // Additional OrderBook tests for Feature 001
 
     @Test
-    void should_returnDequeToPool_when_priceLevelBecomesEmpty() {
+    @DisplayName("should return deque to pool when price level becomes empty")
+    void shouldReturnDequeToPoolWhenPriceLevelBecomesEmpty() {
         ArrayDequePool<OrderEntry> localPool = new ArrayDequePool<>(64, 8);
         OrderBook book = new OrderBook(64, localPool, true);
         OrderEntry e = entry(1L, 10000L, 100L);
@@ -197,7 +215,8 @@ class OrderBookTest {
     }
 
     @Test
-    void should_preservePartialLevel_when_onlyOneOrderOfManyRemoved() {
+    @DisplayName("should preserve partial level when only one order of many removed")
+    void shouldPreservePartialLevelWhenOnlyOneOrderOfManyRemoved() {
         OrderBook book = bidBook();
         book.insert(entry(1L, 10000L, 100L));
         book.insert(entry(2L, 10000L, 200L));
@@ -210,7 +229,8 @@ class OrderBookTest {
     }
 
     @Test
-    void should_reuseLevel_when_samePriceReinserted() {
+    @DisplayName("should reuse level when same price reinserted")
+    void shouldReuseLevelWhenSamePriceReinserted() {
         OrderBook book = askBook();
         book.insert(entry(1L, 10000L, 100L));
         book.pollBest();
@@ -222,7 +242,8 @@ class OrderBookTest {
     }
 
     @Test
-    void should_snapshotEmptyBook_when_depthSnapshotCalledOnEmptyBook() {
+    @DisplayName("should snapshot empty book when depth snapshot called on empty book")
+    void shouldSnapshotEmptyBookWhenDepthSnapshotCalledOnEmptyBook() {
         OrderBook book = bidBook();
         long[] prices = new long[5];
         long[] quantities = new long[5];
@@ -231,7 +252,8 @@ class OrderBookTest {
     }
 
     @Test
-    void should_forEachLevel_iterateAllLevels() {
+    @DisplayName("should for each level iterate all levels")
+    void shouldForEachLevelIterateAllLevels() {
         OrderBook book = askBook();
         book.insert(entry(1L, 10000L, 100L));
         book.insert(entry(2L, 10100L, 200L));
@@ -243,7 +265,8 @@ class OrderBookTest {
     }
 
     @Test
-    void should_returnLevelsMap() {
+    @DisplayName("should return levels map")
+    void shouldReturnLevelsMap() {
         OrderBook book = askBook();
         book.insert(entry(1L, 10000L, 100L));
         assertThat(book.levels()).isNotNull();

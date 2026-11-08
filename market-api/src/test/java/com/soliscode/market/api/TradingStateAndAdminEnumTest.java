@@ -2,6 +2,7 @@ package com.soliscode.market.api;
 
 import java.util.Arrays;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -15,7 +16,8 @@ class TradingStateAndAdminEnumTest {
     // ------------------------------------------------------------------
 
     @Test
-    void matchingActive_isTrueOnlyFor_continuousAndPostClose() {
+    @DisplayName("matching active is true only for continuous and post close")
+    void matchingActiveIsTrueOnlyForContinuousAndPostClose() {
         assertThat(TradingState.CONTINUOUS.matchingActive()).isTrue();
         assertThat(TradingState.POST_CLOSE.matchingActive()).isTrue();
 
@@ -30,7 +32,8 @@ class TradingStateAndAdminEnumTest {
     }
 
     @Test
-    void acceptsLimitOrders_isFalseFor_closedHaltedSuspended() {
+    @DisplayName("accepts limit orders is false for closed halted suspended")
+    void acceptsLimitOrdersIsFalseForClosedHaltedSuspended() {
         assertThat(TradingState.CLOSED.acceptsLimitOrders()).isFalse();
         assertThat(TradingState.HALTED.acceptsLimitOrders()).isFalse();
         assertThat(TradingState.SUSPENDED.acceptsLimitOrders()).isFalse();
@@ -45,7 +48,8 @@ class TradingStateAndAdminEnumTest {
     }
 
     @Test
-    void bookFrozen_isTrueOnlyFor_haltedAndSuspended() {
+    @DisplayName("book frozen is true only for halted and suspended")
+    void bookFrozenIsTrueOnlyForHaltedAndSuspended() {
         assertThat(TradingState.HALTED.bookFrozen()).isTrue();
         assertThat(TradingState.SUSPENDED.bookFrozen()).isTrue();
 
@@ -56,7 +60,8 @@ class TradingStateAndAdminEnumTest {
     }
 
     @Test
-    void tradingState_wireValue_roundTripsAllConstants() {
+    @DisplayName("trading state wire value round trips all constants")
+    void tradingStateWireValueRoundTripsAllConstants() {
         for (TradingState s : TradingState.values()) {
             assertThat(TradingState.fromWireValue(s.wireValue()))
                     .as("round-trip %s", s)
@@ -65,7 +70,8 @@ class TradingStateAndAdminEnumTest {
     }
 
     @Test
-    void tradingState_wireValues_areDistinctAndContiguous() {
+    @DisplayName("trading state wire values are distinct and contiguous")
+    void tradingStateWireValuesAreDistinctAndContiguous() {
         long distinct = Arrays.stream(TradingState.values())
                 .mapToInt(TradingState::wireValue)
                 .distinct()
@@ -76,7 +82,8 @@ class TradingStateAndAdminEnumTest {
     }
 
     @Test
-    void tradingState_fromWireValue_outOfRange_isNull() {
+    @DisplayName("trading state from wire value out of range is null")
+    void tradingStateFromWireValueOutOfRangeIsNull() {
         assertThat(TradingState.fromWireValue(-1)).isNull();
         assertThat(TradingState.fromWireValue(10)).isNull();
     }
@@ -86,7 +93,8 @@ class TradingStateAndAdminEnumTest {
     // ------------------------------------------------------------------
 
     @Test
-    void auctionSubPhase_wireValue_roundTripsAllConstants() {
+    @DisplayName("auction sub phase wire value round trips all constants")
+    void auctionSubPhaseWireValueRoundTripsAllConstants() {
         for (AuctionSubPhase p : AuctionSubPhase.values()) {
             assertThat(AuctionSubPhase.fromWireValue(p.wireValue()))
                     .as("round-trip %s", p)
@@ -95,7 +103,8 @@ class TradingStateAndAdminEnumTest {
     }
 
     @Test
-    void auctionSubPhase_fromWireValue_outOfRange_isNull() {
+    @DisplayName("auction sub phase from wire value out of range is null")
+    void auctionSubPhaseFromWireValueOutOfRangeIsNull() {
         assertThat(AuctionSubPhase.fromWireValue(-1)).isNull();
         assertThat(AuctionSubPhase.fromWireValue(3)).isNull();
     }
@@ -105,7 +114,8 @@ class TradingStateAndAdminEnumTest {
     // ------------------------------------------------------------------
 
     @Test
-    void adminCommandType_wireValues_areDistinct() {
+    @DisplayName("admin command type wire values are distinct")
+    void adminCommandTypeWireValuesAreDistinct() {
         long distinctWireValues = Arrays.stream(AdminCommandType.values())
                 .mapToInt(AdminCommandType::wireValue)
                 .distinct()
@@ -114,7 +124,8 @@ class TradingStateAndAdminEnumTest {
     }
 
     @Test
-    void adminCommandType_haltInstrument_isSequenced_and_stateMutating_notKillSwitch() {
+    @DisplayName("admin command type halt instrument is sequenced and state mutating not kill switch")
+    void adminCommandTypeHaltInstrumentIsSequencedAndStateMutatingNotKillSwitch() {
         AdminCommandType t = AdminCommandType.HALT_INSTRUMENT;
         assertThat(t.wireValue()).isEqualTo(1);
         assertThat(t.isSequenced()).isTrue();
@@ -124,7 +135,8 @@ class TradingStateAndAdminEnumTest {
     }
 
     @Test
-    void adminCommandType_killSwitchSession_isKillSwitch() {
+    @DisplayName("admin command type kill switch session is kill switch")
+    void adminCommandTypeKillSwitchSessionIsKillSwitch() {
         AdminCommandType t = AdminCommandType.KILL_SWITCH_SESSION;
         assertThat(t.wireValue()).isEqualTo(7);
         assertThat(t.isKillSwitch()).isTrue();
@@ -133,7 +145,8 @@ class TradingStateAndAdminEnumTest {
     }
 
     @Test
-    void adminCommandType_queryInstrumentState_isReadOnly() {
+    @DisplayName("admin command type query instrument state is read only")
+    void adminCommandTypeQueryInstrumentStateIsReadOnly() {
         AdminCommandType t = AdminCommandType.QUERY_INSTRUMENT_STATE;
         assertThat(t.wireValue()).isEqualTo(20);
         assertThat(t.isSequenced()).isFalse();
@@ -142,7 +155,8 @@ class TradingStateAndAdminEnumTest {
     }
 
     @Test
-    void adminCommandType_suspendParticipant_isNotSequenced_butStateMutating() {
+    @DisplayName("admin command type suspend participant is not sequenced but state mutating")
+    void adminCommandTypeSuspendParticipantIsNotSequencedButStateMutating() {
         AdminCommandType t = AdminCommandType.SUSPEND_PARTICIPANT;
         assertThat(t.wireValue()).isEqualTo(10);
         assertThat(t.isSequenced()).isFalse();
@@ -150,13 +164,15 @@ class TradingStateAndAdminEnumTest {
     }
 
     @Test
-    void adminCommandType_updateConfigTyped_wireValue() {
+    @DisplayName("admin command type update config typed wire value")
+    void adminCommandTypeUpdateConfigTypedWireValue() {
         assertThat(AdminCommandType.UPDATE_CONFIG_TYPED.wireValue()).isEqualTo(41);
         assertThat(AdminCommandType.RESET_CONFIG_TYPED.wireValue()).isEqualTo(42);
     }
 
     @Test
-    void adminCommandType_createInstrument_isNotSequenced() {
+    @DisplayName("admin command type create instrument is not sequenced")
+    void adminCommandTypeCreateInstrumentIsNotSequenced() {
         AdminCommandType t = AdminCommandType.CREATE_INSTRUMENT;
         assertThat(t.wireValue()).isEqualTo(60);
         assertThat(t.isSequenced()).isFalse();
@@ -168,7 +184,8 @@ class TradingStateAndAdminEnumTest {
     // ------------------------------------------------------------------
 
     @Test
-    void adminResponseStatus_wireValues_areDistinct() {
+    @DisplayName("admin response status wire values are distinct")
+    void adminResponseStatusWireValuesAreDistinct() {
         long distinct = Arrays.stream(AdminResponseStatus.values())
                 .mapToInt(AdminResponseStatus::wireValue)
                 .distinct()
@@ -177,12 +194,14 @@ class TradingStateAndAdminEnumTest {
     }
 
     @Test
-    void adminResponseStatus_ok_isZero() {
+    @DisplayName("admin response status ok is zero")
+    void adminResponseStatusOkIsZero() {
         assertThat(AdminResponseStatus.OK.wireValue()).isZero();
     }
 
     @Test
-    void adminResponseStatus_allConstants_haveUniqueWireValues() {
+    @DisplayName("admin response status all constants have unique wire values")
+    void adminResponseStatusAllConstantsHaveUniqueWireValues() {
         assertThat(AdminResponseStatus.ERROR.wireValue()).isEqualTo(1);
         assertThat(AdminResponseStatus.INVALID_STATE.wireValue()).isEqualTo(2);
         assertThat(AdminResponseStatus.NOT_FOUND.wireValue()).isEqualTo(3);

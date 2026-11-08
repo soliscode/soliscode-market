@@ -90,13 +90,6 @@
         <property name="files" value="[\\/]market-app[\\/]|AdminRestController\.java|[\\/]market-orchestrator[\\/]|[\\/]market-event-feed[\\/]|[\\/]market-test-support[\\/]|[\\/]market-system-tests[\\/]|[\\/]market-perf-tests[\\/]"/>
     </module>
 
-    <!-- Suppress MethodName check for test source files (BDD-style should_X_when_Y names allowed) -->
-    <module name="SuppressionSingleFilter">
-        <property name="id" value="TestMethodName"/>
-        <property name="files" value="[\\/]src[\\/]test[\\/]"/>
-        <property name="checks" value="MethodName"/>
-    </module>
-
     <!-- BenchmarkHarness is a main-class entry point — utility-class and uncommented-main
          rules do not apply to it. -->
     <module name="SuppressionSingleFilter">
@@ -150,9 +143,9 @@
                      value="Type name ''{0}'' must be PascalCase (no I-prefix, no Impl-suffix)."/>
         </module>
 
-        <!-- Method names: camelCase (suppressed for test files via SuppressionSingleFilter above) -->
+        <!-- Method names: camelCase, in main and test code alike (T-0370; the readable
+             sentence of a test goes in @DisplayName) -->
         <module name="MethodName">
-            <property name="id" value="TestMethodName"/>
             <property name="format" value="^[a-z][a-zA-Z0-9]*$"/>
             <message key="name.invalidPattern"
                      value="Method name ''{0}'' must be camelCase."/>

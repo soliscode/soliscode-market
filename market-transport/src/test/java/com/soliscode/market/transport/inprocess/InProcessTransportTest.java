@@ -4,6 +4,7 @@ import java.util.Objects;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -48,7 +49,8 @@ class InProcessTransportTest {
     }
 
     @Test
-    void should_offerAndPollCommand_when_spscMode() {
+    @DisplayName("should offer and poll command when spsc mode")
+    void shouldOfferAndPollCommandWhenSpscMode() {
         MutableMatchingCommand cmd = makeCmd(1L);
         boolean sent = transport.send(cmd);
         assertThat(sent).isTrue();
@@ -58,7 +60,8 @@ class InProcessTransportTest {
     }
 
     @Test
-    void should_offerAndPollCommand_when_mpscMode() {
+    @DisplayName("should offer and poll command when mpsc mode")
+    void shouldOfferAndPollCommandWhenMpscMode() {
         InProcessTransport<MutableMatchingCommand, MutableMatchingEvent> mpsc =
                 new InProcessTransport<>(16, InProcessTransport.QueueMode.MPSC);
         try {
@@ -71,7 +74,8 @@ class InProcessTransportTest {
     }
 
     @Test
-    void should_returnFalse_when_commandQueueFull() {
+    @DisplayName("should return false when command queue full")
+    void shouldReturnFalseWhenCommandQueueFull() {
         // Fill 16 slots
         for (int i = 0; i < 16; i++) {
             transport.send(makeCmd(i));
@@ -82,12 +86,14 @@ class InProcessTransportTest {
     }
 
     @Test
-    void should_returnNull_when_commandQueueEmpty() {
+    @DisplayName("should return null when command queue empty")
+    void shouldReturnNullWhenCommandQueueEmpty() {
         assertThat(transport.pollCommand()).isNull();
     }
 
     @Test
-    void should_sendEventAndPoll_when_consumerSendsEvent() {
+    @DisplayName("should send event and poll when consumer sends event")
+    void shouldSendEventAndPollWhenConsumerSendsEvent() {
         MutableMatchingEvent evt = makeEvent(5L);
         boolean sent = transport.sendEvent(evt);
         assertThat(sent).isTrue();
@@ -97,7 +103,8 @@ class InProcessTransportTest {
     }
 
     @Test
-    void should_returnFalse_when_eventQueueFull() {
+    @DisplayName("should return false when event queue full")
+    void shouldReturnFalseWhenEventQueueFull() {
         for (int i = 0; i < 16; i++) {
             transport.sendEvent(makeEvent(i));
         }
@@ -106,7 +113,8 @@ class InProcessTransportTest {
     }
 
     @Test
-    void should_drainAllEvents_when_limitExceedsDepth() {
+    @DisplayName("should drain all events when limit exceeds depth")
+    void shouldDrainAllEventsWhenLimitExceedsDepth() {
         transport.sendEvent(makeEvent(1L));
         transport.sendEvent(makeEvent(2L));
         transport.sendEvent(makeEvent(3L));
@@ -118,7 +126,8 @@ class InProcessTransportTest {
     }
 
     @Test
-    void should_drainUpToLimit_when_limitLessThanDepth() {
+    @DisplayName("should drain up to limit when limit less than depth")
+    void shouldDrainUpToLimitWhenLimitLessThanDepth() {
         for (int i = 0; i < 5; i++) {
             transport.sendEvent(makeEvent(i));
         }
@@ -129,25 +138,29 @@ class InProcessTransportTest {
     }
 
     @Test
-    void should_returnFalse_on_send_when_closed() {
+    @DisplayName("should return false on send when closed")
+    void shouldReturnFalseOnSendWhenClosed() {
         transport.close();
         assertThat(transport.send(makeCmd(1L))).isFalse();
     }
 
     @Test
-    void should_returnNull_on_poll_when_closed() {
+    @DisplayName("should return null on poll when closed")
+    void shouldReturnNullOnPollWhenClosed() {
         transport.close();
         assertThat(transport.poll()).isNull();
     }
 
     @Test
-    void should_returnNull_on_pollCommand_when_closed() {
+    @DisplayName("should return null on poll command when closed")
+    void shouldReturnNullOnPollCommandWhenClosed() {
         transport.close();
         assertThat(transport.pollCommand()).isNull();
     }
 
     @Test
-    void should_beIdempotent_when_closedTwice() {
+    @DisplayName("should be idempotent when closed twice")
+    void shouldBeIdempotentWhenClosedTwice() {
         assertThatNoException().isThrownBy(() -> {
             transport.close();
             transport.close();
@@ -155,7 +168,8 @@ class InProcessTransportTest {
     }
 
     @Test
-    void should_acceptPowerOfTwoCapacity_when_constructing() {
+    @DisplayName("should accept power of two capacity when constructing")
+    void shouldAcceptPowerOfTwoCapacityWhenConstructing() {
         for (int cap : new int[]{1, 2, 4, 8, 16, 32, 64, 1024, 4096}) {
             assertThatNoException().isThrownBy(() -> {
                 InProcessTransport<MutableMatchingCommand, MutableMatchingEvent> t =
@@ -166,7 +180,8 @@ class InProcessTransportTest {
     }
 
     @Test
-    void should_isolateCommandAndEventQueues() {
+    @DisplayName("should isolate command and event queues")
+    void shouldIsolateCommandAndEventQueues() {
         MutableMatchingCommand cmd = makeCmd(10L);
         MutableMatchingEvent evt = makeEvent(20L);
 
@@ -182,7 +197,8 @@ class InProcessTransportTest {
     }
 
     @Test
-    void should_preserveOrderFifo_when_multipleCommandsSent() {
+    @DisplayName("should preserve order fifo when multiple commands sent")
+    void shouldPreserveOrderFifoWhenMultipleCommandsSent() {
         long[] orderIds = {100L, 200L, 300L, 400L, 500L, 600L, 700L, 800L, 900L, 1000L};
         for (long id : orderIds) {
             transport.send(makeCmd(id));
@@ -195,7 +211,8 @@ class InProcessTransportTest {
     }
 
     @Test
-    void should_returnZero_from_drain_when_queueEmpty() {
+    @DisplayName("should return zero from drain when queue empty")
+    void shouldReturnZeroFromDrainWhenQueueEmpty() {
         int[] count = {0};
         int drained = transport.drain(e -> count[0]++, 5);
         assertThat(drained).isEqualTo(0);
@@ -203,7 +220,8 @@ class InProcessTransportTest {
     }
 
     @Test
-    void should_handleCapacityOf1_when_minimalQueue() {
+    @DisplayName("should handle capacity of 1 when minimal queue")
+    void shouldHandleCapacityOf1WhenMinimalQueue() {
         // Use a capacity=16 transport. Fill it entirely, verify the next offer fails,
         // drain one slot, and confirm a new offer succeeds.
         InProcessTransport<MutableMatchingCommand, MutableMatchingEvent> t =

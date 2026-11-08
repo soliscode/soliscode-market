@@ -1,5 +1,6 @@
 package com.soliscode.market.session;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -20,7 +21,8 @@ class MutableOrderContextTest {
     }
 
     @Test
-    void reverseFill_decrementsCumQtyAndNotional() {
+    @DisplayName("reverse fill decrements cum qty and notional")
+    void reverseFillDecrementsCumQtyAndNotional() {
         MutableOrderContext ctx = make(1L, "C1", 100L);
         ctx.addFill(40L, 10000L);
         ctx.reverseFill(20L, 10000L);
@@ -30,7 +32,8 @@ class MutableOrderContextTest {
     }
 
     @Test
-    void reverseFill_clampsToZero_whenReversalExceedsCumQty() {
+    @DisplayName("reverse fill clamps to zero when reversal exceeds cum qty")
+    void reverseFillClampsToZeroWhenReversalExceedsCumQty() {
         MutableOrderContext ctx = make(1L, "C1", 100L);
         ctx.addFill(10L, 10000L);
         ctx.reverseFill(999L, 10000L);
@@ -39,7 +42,8 @@ class MutableOrderContextTest {
     }
 
     @Test
-    void reverseFill_clampsLeavesQtyToOriginalQuantity() {
+    @DisplayName("reverse fill clamps leaves qty to original quantity")
+    void reverseFillClampsLeavesQtyToOriginalQuantity() {
         MutableOrderContext ctx = make(1L, "C1", 50L);
         ctx.addFill(10L, 10000L);
         ctx.reverseFill(10L, 10000L);
@@ -47,7 +51,8 @@ class MutableOrderContextTest {
     }
 
     @Test
-    void toImmutable_returnsWrappedOrderContext() {
+    @DisplayName("to immutable returns wrapped order context")
+    void toImmutableReturnsWrappedOrderContext() {
         OrderContext immutable = new OrderContext(
                 42L, "X1", 1, 1, 0, 0, 0,
                 10000L, 100L, 0L, 0L, 0, 0, 0L, 0L, null, 0L, (byte) 0, 0, 0L, 0);
@@ -56,7 +61,8 @@ class MutableOrderContextTest {
     }
 
     @Test
-    void updatePegParams_overridesImmutablePegFields() {
+    @DisplayName("update peg params overrides immutable peg fields")
+    void updatePegParamsOverridesImmutablePegFields() {
         MutableOrderContext ctx = make(1L, "C1", 100L);
         ctx.updatePegParams((byte) 1, -2, 9999L);
         assertThat(ctx.pegType()).isEqualTo((byte) 1);
@@ -65,7 +71,8 @@ class MutableOrderContextTest {
     }
 
     @Test
-    void updateClOrdId_chainsPrevClOrdId_onSecondReplace() {
+    @DisplayName("update cl ord id chains prev cl ord id on second replace")
+    void updateClOrdIdChainsPrevClOrdIdOnSecondReplace() {
         MutableOrderContext ctx = make(1L, "ORIG", 100L);
         ctx.updateClOrdId("REPLACE1");
         ctx.updateClOrdId("REPLACE2");
@@ -74,20 +81,23 @@ class MutableOrderContextTest {
     }
 
     @Test
-    void clOrdId_returnsCurrentClOrdId_afterUpdate() {
+    @DisplayName("cl ord id returns current cl ord id after update")
+    void clOrdIdReturnsCurrentClOrdIdAfterUpdate() {
         MutableOrderContext ctx = make(1L, "ORIG", 100L);
         ctx.updateClOrdId("NEW");
         assertThat(ctx.clOrdId()).isEqualTo("NEW");
     }
 
     @Test
-    void prevClOrdId_isNull_beforeAnyUpdate() {
+    @DisplayName("prev cl ord id is null before any update")
+    void prevClOrdIdIsNullBeforeAnyUpdate() {
         MutableOrderContext ctx = make(1L, "ORIG", 100L);
         assertThat(ctx.prevClOrdId()).isNull();
     }
 
     @Test
-    void setPendingReplace_togglingWorks() {
+    @DisplayName("set pending replace toggling works")
+    void setPendingReplaceTogglingWorks() {
         MutableOrderContext ctx = make(1L, "C1", 100L);
         assertThat(ctx.isPendingReplace()).isFalse();
         ctx.setPendingReplace(true);

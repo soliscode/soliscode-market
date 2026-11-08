@@ -6,6 +6,7 @@ import java.util.UUID;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -79,7 +80,8 @@ class RfqMinDealerWindowSystemTest extends TopologyASystemTest {
     }
 
     @Test
-    void rfq_minDealerWindowStrategy_picksBestSubset() throws Exception {
+    @DisplayName("rfq min dealer window strategy picks best subset")
+    void rfqMinDealerWindowStrategyPicksBestSubset() throws Exception {
         ArtioFixTestClient dealer1 = additionalArtioOrderEntryClient("ARTIOCLIENT2");
         ArtioFixTestClient dealer2 = additionalArtioOrderEntryClient("ARTIOCLIENT3");
         artioOrderEntryClient.clearCaptured();

@@ -268,10 +268,10 @@ processor is not.
   pending transition deferred during AUCTION uncrossing.
 
 **System tests to add:** `TradingStateSystemTest`
-- `continuousToHalted_rejectsNewOrders_allowsCancels`
-- `haltedToContinuous_resumesOrderEntry`
+- `continuousToHaltedRejectsNewOrdersAllowsCancels`
+- `haltedToContinuousResumesOrderEntry`
 - `singleInstrumentSuspended_doesNotAffectOther` (multi-instrument)
-- `closedState_rejectsAllOrderEntry`
+- `closedStateRejectsAllOrderEntry`
 - `restingOrdersSurviveTransitionFromContinuousToHalted`
 
 **Design doc updates:**
@@ -304,7 +304,7 @@ processor is not.
 - `killSwitchSession_blocksNewOrders_allowsCancels`
 - `killSwitchFirm_cancelsAllOpenFirmOrders_acrossSessions`
 - `killSwitchAccount_cancelsAllOpenAccountOrders`
-- `killSwitchLift_restoresOrderEntry`
+- `killSwitchLiftRestoresOrderEntry`
 - `killSwitchDoesNotAffectOtherFirms`
 
 **Design doc updates:**
@@ -371,8 +371,8 @@ already covers.
   stop order before trigger.
 
 **System tests to add (extend `OrderCancelReplaceSystemTest`):**
-- `cancelReplacePriceUp_crossesBookAndFills`
-- `cancelReplaceSideChange_rejected`
+- `cancelReplacePriceUpCrossesBookAndFills`
+- `cancelReplaceSideChangeRejected`
 - `cancelReplaceStopPxBeforeTrigger`
 - `cancelReplaceTifChange_dayToGtc_acceptedOrRejected_perRules`
 - `cancelOfStopOrderInStopList_acknowledged`
@@ -403,8 +403,8 @@ already covers.
 **System tests to add (extend `IcebergOrderSystemTest`):**
 - `icebergRefill_samePriority_keepsQueuePosition`
 - `icebergRefill_displayFirst_losesPriority`
-- `icebergFinalClip_smallerThanDisplay`
-- `icebergCrossingOnEntry_partialFillsResidualRestsAsIceberg`
+- `icebergFinalClipSmallerThanDisplay`
+- `icebergCrossingOnEntryPartialFillsResidualRestsAsIceberg`
 - `icebergBelowMinDisplayQty_rejected`
 
 **Design doc updates:**
@@ -429,8 +429,8 @@ already covers.
 **Unit tests to add:** none (already covered).
 
 **System tests to add (extend `MinQtyOrderSystemTest`):**
-- `minQty_satisfiedByCumulativeMultipleRestingOrders`
-- `restingMinQty_skippedByAggressorBelowThreshold`
+- `minQtySatisfiedByCumulativeMultipleRestingOrders`
+- `restingMinQtySkippedByAggressorBelowThreshold`
 - `cancelReplaceWithMinQty_preservesMinQty`
 
 **Design doc updates:**
@@ -461,10 +461,10 @@ handling is not.
   for subscribe/unsubscribe; reject unknown symbol with 35=Y.
 
 **System tests to add:** `MarketDataLifecycleSystemTest`
-- `subscribe_receivesInitialSnapshotImmediately`
-- `unsubscribe_stopsFurtherSnapshots`
-- `multipleSymbolsSimultaneous_isolatedStreams`
-- `subscribeUnknownSymbol_marketDataRequestReject`
+- `subscribeReceivesInitialSnapshotImmediately`
+- `unsubscribeStopsFurtherSnapshots`
+- `multipleSymbolsSimultaneousIsolatedStreams`
+- `subscribeUnknownSymbolMarketDataRequestReject`
 - `emptyBookSnapshotPublished`
 - `aggregationAcrossOrdersAtSamePriceLevel`
 
@@ -514,9 +514,9 @@ release** does not.
   on cancel/replace.
 
 **System tests to add:** `PreTradeRiskLimitSystemTest`
-- `maxOrderNotionalCap_rejectsOverLimit`
-- `maxOpenExposureCap_rejectsWhenSumExceeds`
-- `maxFirmOpenExposureCap_acrossSessions`
+- `maxOrderNotionalCapRejectsOverLimit`
+- `maxOpenExposureCapRejectsWhenSumExceeds`
+- `maxFirmOpenExposureCapAcrossSessions`
 - `exposureReleasedOnCancel`
 - `exposureReleasedOnFullFill`
 
@@ -547,8 +547,8 @@ plumbing in `ClobMatchingEngine.priceMatches`.
 **System tests to add:** `FatFingerSystemTest`
 - `marketBuyRejectedWhenAskOutsideCollar`
 - `marketBuyAllowedWithinCollar`
-- `collarFallback_lastTradeUnavailable_usesBestOpposite`
-- `collarReject_whenNoReferencePriceAvailable`
+- `collarFallbackLastTradeUnavailableUsesBestOpposite`
+- `collarRejectWhenNoReferencePriceAvailable`
 
 **Design doc updates:**
 - `docs/system-design/features/019-fat-finger-protection/requirements.md`
@@ -568,10 +568,10 @@ plumbing in `ClobMatchingEngine.priceMatches`.
 **Unit tests to add:** none.
 
 **System tests to add:** `RateLimitSystemTest`
-- `messageRateLimit_rejectsWhenExceeded`
-- `orderToTradeRatio_rejectsAfterBreach`
+- `messageRateLimitRejectsWhenExceeded`
+- `orderToTradeRatioRejectsAfterBreach`
 - `rateLimitWindowRolls`
-- `firmRateLimit_independentOfSession`
+- `firmRateLimitIndependentOfSession`
 
 **Design doc updates:**
 - `docs/system-design/features/027-rate-limiting/requirements.md` —
@@ -604,7 +604,7 @@ level (only individual quote/strategy classes are).
   `PostCloseMode` (`NO_ENTRY`, `CANCEL_ONLY`).
 
 **System tests to add:** `AuctionSystemTest`
-- `openingAuction_collectsOrders_uncrossesAtOpeningPrice`
+- `openingAuctionCollectsOrdersUncrossesAtOpeningPrice`
 - `openingAuction_rejectsAggressiveOrdersDuringUncrossing`
 - `closingAuction_withImbalance_publishesIndicator`
 - `postCloseWindDown_cancelsAllRestingOrders`
@@ -634,11 +634,11 @@ level (only individual quote/strategy classes are).
 **Unit tests to add:** none.
 
 **System tests to add:** `EndOfDaySystemTest`
-- `eodCut_dayOrdersCancelled_gtcSurvive`
-- `settlementFileWritten_atomicRename`
+- `eodCutDayOrdersCancelledGtcSurvive`
+- `settlementFileWrittenAtomicRename`
 - `closingPriceStoreUpdated`
-- `dailyVolumeStoreReset_atResetTime`
-- `correctionRecord_postSnapshotBust` (depends on Phase 7.2)
+- `dailyVolumeStoreResetAtResetTime`
+- `correctionRecordPostSnapshotBust` (depends on Phase 7.2)
 
 **Design doc updates:**
 - `docs/system-design/features/029-end-of-day-processing/requirements.md`
@@ -671,11 +671,11 @@ admin sub-component has unit tests; **end-to-end admin flow** does not.
 - `AdminCommandProcessorParticipantSuspendTest`.
 
 **System tests to add:** `AdminApiSystemTest`
-- `admin_haltInstrument_blocksFurtherOrders`
-- `admin_resumeInstrument_restoresOrderEntry`
+- `adminHaltInstrumentBlocksFurtherOrders`
+- `adminResumeInstrumentRestoresOrderEntry`
 - `admin_suspendParticipant_blocksFurtherOrders`
-- `admin_unauthorizedCaller_rejected`
-- `admin_runtimeConfigReload_appliesNewLimits`
+- `adminUnauthorizedCallerRejected`
+- `adminRuntimeConfigReloadAppliesNewLimits`
 
 **Design doc updates:**
 - `docs/system-design/features/021-operator-admin-api/requirements.md` —
@@ -736,9 +736,9 @@ processor plumbing should be checked. Inspect before scheduling tests.
 
 **System tests to add:** `DropCopySystemTest`
 - `dropCopy_receivesMirrorOfExecutionReports`
-- `dropCopy_pairedTcrForAggressorAndPassive`
-- `dropCopy_reconnect_resendsRecentReports`
-- `dropCopy_isolation_neverReceivesUnrelatedFirms`
+- `dropCopyPairedTcrForAggressorAndPassive`
+- `dropCopyReconnectResendsRecentReports`
+- `dropCopyIsolationNeverReceivesUnrelatedFirms`
 
 **Design doc updates:**
 - `docs/system-design/features/017-drop-copy/requirements.md` — add or
@@ -819,12 +819,12 @@ classes have unit tests.
   stripped from quote responses.
 
 **System tests to add:** `RfqSystemTest`
-- `rfq_createRespondSelectExecute_happyPath`
-- `rfq_quoteAnonymization`
-- `rfq_timeoutWithNoResponses_expired`
-- `rfq_cancellationByInitiator`
-- `rfq_minDealerWindowStrategy_picksBestSubset`
-- `rfq_doneAwayResponse_handled`
+- `rfqCreateRespondSelectExecuteHappyPath`
+- `rfqQuoteAnonymization`
+- `rfqTimeoutWithNoResponsesExpired`
+- `rfqCancellationByInitiator`
+- `rfqMinDealerWindowStrategyPicksBestSubset`
+- `rfqDoneAwayResponseHandled`
 
 **Design doc updates:**
 - `docs/system-design/features/011-rfq-engine/requirements.md` — promote
@@ -851,7 +851,7 @@ HA features are being actively developed.
   restart, verify book reconstructed.
 
 **System tests to add:** `PersistenceRecoverySystemTest`
-- `restartMatchingEngine_replaysLog_restoresBook`
+- `restartMatchingEngineReplaysLogRestoresBook`
 - `sequencerDurableLogWritten_beforeDownstreamApply`
 
 ### 10.2 Matching HA failover (Feature 012)

@@ -4,6 +4,7 @@ import java.time.LocalDate;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -39,7 +40,8 @@ class OfflineSessionsTest {
     private final OfflineSessions offline = new OfflineSessions(library, engine, VENUE);
 
     @Test
-    void anOfflineSession_isHeld_untilItsParticipantLogsOn() {
+    @DisplayName("an offline session is held until its participant logs on")
+    void anOfflineSessionIsHeldUntilItsParticipantLogsOn() {
         Session session = session("CLIENT1", SessionState.DISCONNECTED);
         Reply<SessionReplyStatus> ok = completed(SessionReplyStatus.OK);
         when(library.requestSession(eq(1L), anyInt(), anyInt(), anyLong())).thenReturn(ok);
@@ -59,7 +61,8 @@ class OfflineSessionsTest {
     /// T-0269: a spare takes its sessions over offline. They are not this holder's: the acceptor
     /// registers them, and their participants' logons find them registered.
     @Test
-    void anOfflineSessionNotAskedFor_isNotHeld() {
+    @DisplayName("an offline session not asked for is not held")
+    void anOfflineSessionNotAskedForIsNotHeld() {
         Session takenOver = session("CLIENT3", SessionState.DISCONNECTED);
 
         assertThat(offline.onAcquired(takenOver)).isFalse();
@@ -67,7 +70,8 @@ class OfflineSessionsTest {
     }
 
     @Test
-    void aSessionNotHeldYet_isAskedForAndWaitedFor() {
+    @DisplayName("a session not held yet is asked for and waited for")
+    void aSessionNotHeldYetIsAskedForAndWaitedFor() {
         Session session = session("CLIENT2", SessionState.DISCONNECTED);
         Reply<Long> id = completed(42L);
         // The library's thread acquires the session, then answers the request.
@@ -81,7 +85,8 @@ class OfflineSessionsTest {
     /// A session asked for when its participant disconnected is not asked for again: a report
     /// meanwhile waits for that request.
     @Test
-    void aSessionAskedForAlready_isNotAskedForAgain() {
+    @DisplayName("a session asked for already is not asked for again")
+    void aSessionAskedForAlreadyIsNotAskedForAgain() {
         Session session = session("CLIENT2", SessionState.DISCONNECTED);
         Reply<Long> id = completed(42L);
         Reply<SessionReplyStatus> ok = answering(() -> offline.onAcquired(session));
@@ -95,7 +100,8 @@ class OfflineSessionsTest {
     }
 
     @Test
-    void aParticipantTheEngineDoesNotKnow_hasNoSession() {
+    @DisplayName("a participant the engine does not know has no session")
+    void aParticipantTheEngineDoesNotKnowHasNoSession() {
         Reply<Long> unknown = errored();
         when(engine.lookupSessionId(eq(VENUE), eq("NOBODY"), any(), any(), any(), any())).thenReturn(unknown);
 
@@ -104,7 +110,8 @@ class OfflineSessionsTest {
     }
 
     @Test
-    void theDailyReset_resetsEverySession_once_andPrunesTheArchive() {
+    @DisplayName("the daily reset resets every session once and prunes the archive")
+    void theDailyResetResetsEverySessionOnceAndPrunesTheArchive() {
         Session loggedOn = session("ONLINE", SessionState.ACTIVE);
         Session away = session("AWAY", SessionState.DISCONNECTED);
         Reply<SessionReplyStatus> ok = completed(SessionReplyStatus.OK);

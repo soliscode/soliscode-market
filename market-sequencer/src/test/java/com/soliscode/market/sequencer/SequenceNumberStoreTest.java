@@ -6,6 +6,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -23,13 +24,15 @@ class SequenceNumberStoreTest {
     }
 
     @Test
-    void should_returnZero_whenNoFileExists() {
+    @DisplayName("should return zero when no file exists")
+    void shouldReturnZeroWhenNoFileExists() {
         SequenceNumberStore store = new SequenceNumberStore(tempDir.resolve("seq.dat"));
         assertThat(store.read()).isEqualTo(0L);
     }
 
     @Test
-    void should_roundTrip_writeAndRead() {
+    @DisplayName("should round trip write and read")
+    void shouldRoundTripWriteAndRead() {
         Path path = tempDir.resolve("seq.dat");
         SequenceNumberStore store = new SequenceNumberStore(path);
         store.write(42L);
@@ -37,7 +40,8 @@ class SequenceNumberStoreTest {
     }
 
     @Test
-    void should_overwrite_onRepeatedWrites() {
+    @DisplayName("should overwrite on repeated writes")
+    void shouldOverwriteOnRepeatedWrites() {
         Path path = tempDir.resolve("seq.dat");
         SequenceNumberStore store = new SequenceNumberStore(path);
         store.write(10L);
@@ -46,7 +50,8 @@ class SequenceNumberStoreTest {
     }
 
     @Test
-    void should_roundTrip_largeValue() {
+    @DisplayName("should round trip large value")
+    void shouldRoundTripLargeValue() {
         Path path = tempDir.resolve("seq.dat");
         SequenceNumberStore store = new SequenceNumberStore(path);
         store.write(Long.MAX_VALUE);
@@ -54,7 +59,8 @@ class SequenceNumberStoreTest {
     }
 
     @Test
-    void should_roundTrip_zeroValue() {
+    @DisplayName("should round trip zero value")
+    void shouldRoundTripZeroValue() {
         Path path = tempDir.resolve("seq.dat");
         SequenceNumberStore store = new SequenceNumberStore(path);
         store.write(0L);
@@ -62,7 +68,8 @@ class SequenceNumberStoreTest {
     }
 
     @Test
-    void should_returnZero_whenFileTruncated() throws IOException {
+    @DisplayName("should return zero when file truncated")
+    void shouldReturnZeroWhenFileTruncated() throws IOException {
         Path path = tempDir.resolve("seq.dat");
         // too short — should be treated as absent
         Files.write(path, new byte[]{1, 2, 3});
@@ -71,7 +78,8 @@ class SequenceNumberStoreTest {
     }
 
     @Test
-    void should_writeAtomically_tempFileDoesNotPersist() {
+    @DisplayName("should write atomically temp file does not persist")
+    void shouldWriteAtomicallyTempFileDoesNotPersist() {
         Path path = tempDir.resolve("seq.dat");
         SequenceNumberStore store = new SequenceNumberStore(path);
         store.write(99L);
@@ -80,7 +88,8 @@ class SequenceNumberStoreTest {
 
     // SEQ-AC-12: atomic rename crash safety
     @Test
-    void should_persistValueAcrossInstances_when_newStoreOpensExistingFile() {
+    @DisplayName("should persist value across instances when new store opens existing file")
+    void shouldPersistValueAcrossInstancesWhenNewStoreOpensExistingFile() {
         Path path = tempDir.resolve("seq.dat");
         SequenceNumberStore store1 = new SequenceNumberStore(path);
         store1.write(500L);
@@ -91,14 +100,16 @@ class SequenceNumberStoreTest {
 
     // SEQ-AC-13: fresh start
     @Test
-    void should_returnZero_when_metadataFileDoesNotExist() {
+    @DisplayName("should return zero when metadata file does not exist")
+    void shouldReturnZeroWhenMetadataFileDoesNotExist() {
         Path path = tempDir.resolve("nonexistent.dat");
         SequenceNumberStore store = new SequenceNumberStore(path);
         assertThat(store.read()).isEqualTo(0L);
     }
 
     @Test
-    void should_handleCorruptFile_when_fileIsEmpty() throws IOException {
+    @DisplayName("should handle corrupt file when file is empty")
+    void shouldHandleCorruptFileWhenFileIsEmpty() throws IOException {
         Path path = tempDir.resolve("seq.dat");
         Files.write(path, new byte[0]);
         SequenceNumberStore store = new SequenceNumberStore(path);
@@ -106,7 +117,8 @@ class SequenceNumberStoreTest {
     }
 
     @Test
-    void should_writeExactly8Bytes_when_storing() throws IOException {
+    @DisplayName("should write exactly 8 bytes when storing")
+    void shouldWriteExactly8BytesWhenStoring() throws IOException {
         Path path = tempDir.resolve("seq.dat");
         SequenceNumberStore store = new SequenceNumberStore(path);
         store.write(Long.MAX_VALUE);
@@ -115,7 +127,8 @@ class SequenceNumberStoreTest {
     }
 
     @Test
-    void should_preserveNegativeValue_when_storedAndRetrieved() {
+    @DisplayName("should preserve negative value when stored and retrieved")
+    void shouldPreserveNegativeValueWhenStoredAndRetrieved() {
         Path path = tempDir.resolve("seq.dat");
         SequenceNumberStore store = new SequenceNumberStore(path);
         store.write(-1L);
@@ -123,7 +136,8 @@ class SequenceNumberStoreTest {
     }
 
     @Test
-    void should_throwUncheckedIOException_when_parentDirectoryNotWritable() {
+    @DisplayName("should throw unchecked IO exception when parent directory not writable")
+    void shouldThrowUncheckedIOExceptionWhenParentDirectoryNotWritable() {
         // Use a path where the parent directory does not exist
         Path nonExistentParent = tempDir.resolve("nonexistent-dir/subdir/seq.dat");
         SequenceNumberStore store = new SequenceNumberStore(nonExistentParent);

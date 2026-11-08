@@ -6,6 +6,7 @@ import java.util.concurrent.locks.LockSupport;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -61,7 +62,8 @@ class RfqSettingsSystemTest extends RfqVenueSupport {
     // --- quote-window.timer-seconds: 1 ---
 
     @Test
-    void quotingCloses_afterTheConfiguredWindow() {
+    @DisplayName("quoting closes after the configured window")
+    void quotingClosesAfterTheConfiguredWindow() {
         String quoteReqId = id("WIN");
         long sent = System.nanoTime();
         open(quoteReqId, GROUP_ONLY, null);
@@ -75,7 +77,8 @@ class RfqSettingsSystemTest extends RfqVenueSupport {
     // --- allow-dealer-quote-update: false ---
 
     @Test
-    void aDealersSecondQuote_isRefused_whenRevisionsAreOff() {
+    @DisplayName("a dealers second quote is refused when revisions are off")
+    void aDealersSecondQuoteIsRefusedWhenRevisionsAreOff() {
         String quoteReqId = id("UPD");
         String venueRfq = open(quoteReqId, GROUP_ONLY, null);
         dealer.send(quoteOf(venueRfq, GROUP_ONLY, id("Q"), 100));
@@ -90,7 +93,8 @@ class RfqSettingsSystemTest extends RfqVenueSupport {
     // --- allow-negotiation: false (the default) ---
 
     @Test
-    void aCounter_isRefused_whenNegotiationIsOff() {
+    @DisplayName("a counter is refused when negotiation is off")
+    void aCounterIsRefusedWhenNegotiationIsOff() {
         String quoteReqId = id("NEG");
         String venueRfq = open(quoteReqId, GROUP_ONLY, null);
         dealer.send(quoteOf(venueRfq, GROUP_ONLY, id("Q"), 100));
@@ -107,7 +111,8 @@ class RfqSettingsSystemTest extends RfqVenueSupport {
     // --- quantity-matching: MINIMUM ---
 
     @Test
-    void anOverQuote_isTaken_andTradesTheRequestedQuantity() {
+    @DisplayName("an over quote is taken and trades the requested quantity")
+    void anOverQuoteIsTakenAndTradesTheRequestedQuantity() {
         String quoteReqId = id("MIN");
         String venueRfq = open(quoteReqId, GROUP_ONLY, null);
         dealer.send(quoteOf(venueRfq, GROUP_ONLY, id("Q"), 150));
@@ -125,7 +130,8 @@ class RfqSettingsSystemTest extends RfqVenueSupport {
     // --- the dealer list ---
 
     @Test
-    void theGroupsDealerList_changedAtRuntime_takesEffectForTheNextRfq() throws Exception {
+    @DisplayName("the groups dealer list changed at runtime takes effect for the next rfq")
+    void theGroupsDealerListChangedAtRuntimeTakesEffectForTheNextRfq() throws Exception {
         open(id("GRP"), GROUP_ONLY, null);
         settle();
         assertThat(invitationsOn(otherDealer(), GROUP_ONLY)).isZero();
@@ -143,7 +149,8 @@ class RfqSettingsSystemTest extends RfqVenueSupport {
     }
 
     @Test
-    void anInstrumentNamingNoList_isQuotedByEveryDealerLoggedOn_butNotTheRequester() {
+    @DisplayName("an instrument naming no list is quoted by every dealer logged on but not the requester")
+    void anInstrumentNamingNoListIsQuotedByEveryDealerLoggedOnButNotTheRequester() {
         requester.send(request(id("ALL"), NO_LIST, null));
 
         venueRfq(dealer, NO_LIST);
@@ -156,7 +163,8 @@ class RfqSettingsSystemTest extends RfqVenueSupport {
     /// with RFQ role DEALER) is invited to the RFQs opened after its logon, on an instrument that
     /// names no dealer list, and the dealers logged on before it still are.
     @Test
-    void aDealerLoggingOnLater_isInvitedToTheNextRfq_onAnInstrumentNamingNoList() {
+    @DisplayName("a dealer logging on later is invited to the next rfq on an instrument naming no list")
+    void aDealerLoggingOnLaterIsInvitedToTheNextRfqOnAnInstrumentNamingNoList() {
         requester.send(request(id("PRE"), NO_LIST, null));
         venueRfq(dealer, NO_LIST);
 

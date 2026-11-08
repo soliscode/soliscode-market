@@ -4,6 +4,7 @@ import java.time.Duration;
 import java.util.UUID;
 import java.util.concurrent.locks.LockSupport;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
@@ -71,7 +72,8 @@ class AuctionTifsSystemTest extends TopologyASystemTest {
     /// UNCROSSING; the MOO buy fills at the auction clearing price set
     /// by counter-side LIMIT sell liquidity.
     @Test
-    void should_acceptMooDuringPreOpen_andFillAtClearingPrice() {
+    @DisplayName("should accept moo during pre open and fill at clearing price")
+    void shouldAcceptMooDuringPreOpenAndFillAtClearingPrice() {
         ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCLIENT2");
 
         // Drive AAPL through CONTINUOUS → CLOSED → PRE_OPEN →
@@ -114,7 +116,8 @@ class AuctionTifsSystemTest extends TopologyASystemTest {
     /// MOO submitted during CONTINUOUS under STRICT is rejected by
     /// `PreTradeValidator.validateAuctionPhaseAcceptance`.
     @Test
-    void should_rejectMooDuringContinuous_with_phaseText() {
+    @DisplayName("should reject moo during continuous with phase text")
+    void shouldRejectMooDuringContinuousWithPhaseText() {
         String orderId = uniqueId();
         artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(orderId).symbol("AAPL").side('1').orderType('1')
@@ -131,7 +134,8 @@ class AuctionTifsSystemTest extends TopologyASystemTest {
 
     /// LOO with Price submitted during PRE_OPEN under STRICT is accepted.
     @Test
-    void should_acceptLooWithPriceDuringPreOpen() {
+    @DisplayName("should accept loo with price during pre open")
+    void shouldAcceptLooWithPriceDuringPreOpen() {
         ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCLIENT2");
 
         driveToOpeningCollecting();
@@ -160,7 +164,8 @@ class AuctionTifsSystemTest extends TopologyASystemTest {
     /// LOO submitted with no Price is rejected by FIXTranslator with
     /// `OrdRejReason=11` and `Text="LOO requires Price"`.
     @Test
-    void should_rejectLooWithoutPrice_with_OrdRejReason11() {
+    @DisplayName("should reject loo without price with ord rej reason 11")
+    void shouldRejectLooWithoutPriceWithOrdRejReason11() {
         driveToOpeningCollecting();
 
         String orderId = uniqueId();
@@ -180,7 +185,8 @@ class AuctionTifsSystemTest extends TopologyASystemTest {
 
     /// Legacy wire form: `OrdType=M` + `TIF=2` decodes to internal MOO.
     @Test
-    void should_decodeLegacyOrdTypeM_asMOO() {
+    @DisplayName("should decode legacy ord type m as MOO")
+    void shouldDecodeLegacyOrdTypeMAsMOO() {
         ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCLIENT2");
 
         driveToOpeningCollecting();
@@ -211,7 +217,8 @@ class AuctionTifsSystemTest extends TopologyASystemTest {
 
     /// LOC with Price submitted during PRE_CLOSE under STRICT is accepted.
     @Test
-    void should_acceptLocWithPriceDuringPreClose() {
+    @DisplayName("should accept loc with price during pre close")
+    void shouldAcceptLocWithPriceDuringPreClose() {
         ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCLIENT2");
 
         // Stage counter-side liquidity in CONTINUOUS first.
@@ -244,7 +251,8 @@ class AuctionTifsSystemTest extends TopologyASystemTest {
     /// MOC submitted during PRE_CLOSE under STRICT fills at the closing
     /// auction clearing price.
     @Test
-    void should_acceptMocDuringPreClose_andFillAtClearingPrice() {
+    @DisplayName("should accept moc during pre close and fill at clearing price")
+    void shouldAcceptMocDuringPreCloseAndFillAtClearingPrice() {
         ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCLIENT2");
 
         // Counter-side liquidity in CONTINUOUS.
@@ -276,7 +284,8 @@ class AuctionTifsSystemTest extends TopologyASystemTest {
 
     /// Legacy wire form: `OrdType=C` + `TIF=5` decodes to internal MOC.
     @Test
-    void should_decodeLegacyOrdTypeC_asMOC() {
+    @DisplayName("should decode legacy ord type c as MOC")
+    void shouldDecodeLegacyOrdTypeCAsMOC() {
         ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCLIENT2");
 
         // Counter-side liquidity in CONTINUOUS.

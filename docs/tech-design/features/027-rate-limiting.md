@@ -588,7 +588,7 @@ market:
 | AC ID | Criterion | Implementation |
 |-------|-----------|----------------|
 | AC-RL-01 | Messages within session rate limit accepted | `WeightedTokenBucket.tryConsume()` returns true |
-| AC-RL-02 | Messages exceeding session rate limit rejected with correct Text | `RateLimitChecker` returns rejection string; `FIXTranslator` builds appropriate FIX reject message; **system:** `RateLimitSystemTest#messageRateLimit_rejectsWhenExceeded` |
+| AC-RL-02 | Messages exceeding session rate limit rejected with correct Text | `RateLimitChecker` returns rejection string; `FIXTranslator` builds appropriate FIX reject message; **system:** `RateLimitSystemTest#messageRateLimitRejectsWhenExceeded` |
 | AC-RL-03 | Token bucket refills over time | `WeightedTokenBucket.refill()` uses `System.nanoTime()` delta; **system:** `RateLimitSystemTest#rateLimitWindowRolls` |
 | AC-RL-04 | Burst up to capacity accepted; capacity+1 rejected | `tokens = min(capacity, tokens + toAdd)` cap enforcement |
 | AC-RL-05 | Weight 1.0 consumes 1 token | `tryConsume(1.0)` deducts exactly 1.0 |
@@ -599,7 +599,7 @@ market:
 | AC-RL-10 | Firm bucket enabled: deducts from both | `RateLimitChecker` calls both session and firm `tryConsume` |
 | AC-RL-11 | Firm exhausted, session has tokens: rejected "Firm" | Session bucket refunded; firm rejection text returned |
 | AC-RL-12 | Session exhausted, firm has tokens: rejected "Session" | Session bucket check fails first |
-| AC-RL-13 | Multiple sessions in same firm deduct from shared bucket | `FirmTokenBucketRegistry` keyed by `firmId`; same instance returned for all sessions; **system:** `RateLimitSystemTest#firmRateLimit_independentOfSession` |
+| AC-RL-13 | Multiple sessions in same firm deduct from shared bucket | `FirmTokenBucketRegistry` keyed by `firmId`; same instance returned for all sessions; **system:** `RateLimitSystemTest#firmRateLimitIndependentOfSession` |
 | AC-RL-14 | Firm not enabled: only session bucket checked | `firmBucketEnabled=false`; `RateLimitChecker` skips firm check |
 | AC-RL-15 | Rejected message does not consume tokens | `tryConsume` is not called when weight==0; on rejection the consumed tokens are not deducted (tryConsume returns false without deducting) |
 | AC-RL-16 | Warning threshold fires `TradingSessionStatus` | `WeightedTokenBucket.shouldFireWarning()` gates send |

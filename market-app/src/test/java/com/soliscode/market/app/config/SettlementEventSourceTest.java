@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.TreeMap;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -54,7 +55,8 @@ class SettlementEventSourceTest {
     }
 
     @Test
-    void aTrade_isOneFillForEachSide_withItsOrdersAccountInstrumentAndSide() {
+    @DisplayName("a trade is one fill for each side with its orders account instrument and side")
+    void aTradeIsOneFillForEachSideWithItsOrdersAccountInstrumentAndSide() {
         trade(5L, 10_000L, 30L);
 
         assertThat(read(0L, Long.MAX_VALUE)).containsExactly(
@@ -64,7 +66,8 @@ class SettlementEventSourceTest {
     }
 
     @Test
-    void eventsThatAreNotExecutions_andExecutionsWithNoOrderContext_areLeftOut() {
+    @DisplayName("events that are not executions and executions with no order context are left out")
+    void eventsThatAreNotExecutionsAndExecutionsWithNoOrderContextAreLeftOut() {
         capture.accept(event(BUY_ORDER, ExecType.NEW.wireValue(), 0L, 0L, 0L));
         capture.accept(event(BUY_ORDER, ExecType.CANCELLED.wireValue(), 0L, 0L, 0L));
         capture.accept(event(UNKNOWN_ORDER, ExecType.FILL.wireValue(), 10_000L, 30L, 4L));
@@ -78,7 +81,8 @@ class SettlementEventSourceTest {
     }
 
     @Test
-    void aFillsTradeDate_isTheBusinessDateItsPositionFallsIn() {
+    @DisplayName("a fills trade date is the business date its position falls in")
+    void aFillsTradeDateIsTheBusinessDateItsPositionFallsIn() {
         trade(5L, 10_000L, 30L);
         cuts.put(MONDAY, 2L);
         trade(6L, 10_000L, 40L);
@@ -88,7 +92,8 @@ class SettlementEventSourceTest {
     }
 
     @Test
-    void readingStartsAfterAPosition_andStopsAtOne() {
+    @DisplayName("reading starts after a position and stops at one")
+    void readingStartsAfterAPositionAndStopsAtOne() {
         trade(5L, 10_000L, 30L);
         trade(6L, 10_000L, 40L);
         trade(7L, 10_000L, 50L);
@@ -100,7 +105,8 @@ class SettlementEventSourceTest {
     }
 
     @Test
-    void aBust_namesTheFillItBusts() {
+    @DisplayName("a bust names the fill it busts")
+    void aBustNamesTheFillItBusts() {
         trade(5L, 10_000L, 30L);
         capture.accept(event(BUY_ORDER, ExecType.BUST_CANCEL.wireValue(), 10_000L, 30L, 5L));
         capture.accept(event(SELL_ORDER, ExecType.BUST_CANCEL.wireValue(), 10_000L, 30L, 5L));
@@ -113,7 +119,8 @@ class SettlementEventSourceTest {
     }
 
     @Test
-    void aCorrection_carriesWhatTheFillWasBefore_andALaterBustStillNamesTheFirstFillId() {
+    @DisplayName("a correction carries what the fill was before and a later bust still names the first fill id")
+    void aCorrectionCarriesWhatTheFillWasBeforeAndALaterBustStillNamesTheFirstFillId() {
         trade(5L, 10_000L, 30L);
         capture.accept(event(BUY_ORDER, ExecType.BUST_CORRECT.wireValue(), 10_100L, 25L, 5L));
         capture.accept(event(SELL_ORDER, ExecType.BUST_CORRECT.wireValue(), 10_100L, 25L, 5L));
@@ -132,7 +139,8 @@ class SettlementEventSourceTest {
     }
 
     @Test
-    void aCorrectionOfAFillNotReadSinceTheSeek_carriesNothingBefore() {
+    @DisplayName("a correction of a fill not read since the seek carries nothing before")
+    void aCorrectionOfAFillNotReadSinceTheSeekCarriesNothingBefore() {
         trade(5L, 10_000L, 30L);
         capture.accept(event(BUY_ORDER, ExecType.BUST_CORRECT.wireValue(), 10_100L, 25L, 5L));
 
@@ -141,7 +149,8 @@ class SettlementEventSourceTest {
     }
 
     @Test
-    void theCapture_growsPastItsFirstSize_andStartsAgainAfterAReset() {
+    @DisplayName("the capture grows past its first size and starts again after a reset")
+    void theCaptureGrowsPastItsFirstSizeAndStartsAgainAfterAReset() {
         for (int i = 1; i <= 3000; i++) {
             capture.accept(event(BUY_ORDER, ExecType.PARTIAL_FILL.wireValue(), 10_000L, i, i));
         }
@@ -157,7 +166,8 @@ class SettlementEventSourceTest {
     }
 
     @Test
-    void theEventLog_givesTheSameEvents_alsoToAReaderOpenedAfterARestart(final @TempDir Path dir) {
+    @DisplayName("the event log gives the same events also to a reader opened after a restart")
+    void theEventLogGivesTheSameEventsAlsoToAReaderOpenedAfterARestart(final @TempDir Path dir) {
         try (EventLogWriter writer = new EventLogWriter(dir.toString())) {
             writer.append(event(BUY_ORDER, ExecType.NEW.wireValue(), 0L, 0L, 0L));
             writer.append(event(BUY_ORDER, ExecType.FILL.wireValue(), 10_000L, 30L, 5L));
@@ -253,7 +263,8 @@ class SettlementEventSourceTest {
     /// bust of an order whose context the session layer released), and records the end-of-day
     /// runs will not read again are let go.
     @Test
-    void anExecutionCarryingItsAttribution_needsNoContext_andReleasedRecordsAreNotRead() {
+    @DisplayName("an execution carrying its attribution needs no context and released records are not read")
+    void anExecutionCarryingItsAttributionNeedsNoContextAndReleasedRecordsAreNotRead() {
         capture.accept(event(UNKNOWN_ORDER, ExecType.FILL.wireValue(), 10_000L, 30L, 4L).attribution(MSFT, 1, 9));
         trade(5L, 10_000L, 30L);
         assertThat(read(0L, Long.MAX_VALUE)).hasSize(3);

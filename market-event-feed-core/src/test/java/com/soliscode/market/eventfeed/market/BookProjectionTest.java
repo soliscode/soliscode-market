@@ -6,6 +6,7 @@ import java.util.concurrent.atomic.AtomicLong;
 
 import net.openhft.chronicle.bytes.Bytes;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.api.PriceScale;
@@ -24,7 +25,8 @@ class BookProjectionTest {
     private final BookProjection projection = new BookProjection(3, 250L, now::get);
 
     @Test
-    void theRow_flattensTheTopLevels_best_first_withZerosBeyondTheBook() {
+    @DisplayName("the row flattens the top levels best first with zeros beyond the book")
+    void theRowFlattensTheTopLevelsBestFirstWithZerosBeyondTheBook() {
         projection.onRecord(book(7, new long[][] {{100, 5}, {99, 7}}, new long[][] {{101, 2}}), 11L, sink);
         projection.onTick(now.get(), sink);
 
@@ -38,7 +40,8 @@ class BookProjectionTest {
     }
 
     @Test
-    void levelsBeyondTheConfiguredDepth_areDropped() {
+    @DisplayName("levels beyond the configured depth are dropped")
+    void levelsBeyondTheConfiguredDepthAreDropped() {
         projection.onRecord(book(7, new long[][] {{100, 1}, {99, 1}, {98, 1}, {97, 1}}, new long[0][]), 1L, sink);
         projection.onTick(now.get(), sink);
 
@@ -46,7 +49,8 @@ class BookProjectionTest {
     }
 
     @Test
-    void updatesWithinAnInterval_areConflatedToTheLatest_andEmittedOncePerInterval() {
+    @DisplayName("updates within an interval are conflated to the latest and emitted once per interval")
+    void updatesWithinAnIntervalAreConflatedToTheLatestAndEmittedOncePerInterval() {
         projection.onRecord(book(7, new long[][] {{100, 1}}, new long[0][]), 1L, sink);
         projection.onTick(now.get(), sink);
         long rowsAfterFirst = sink.operations();
@@ -68,7 +72,8 @@ class BookProjectionTest {
     }
 
     @Test
-    void underASustainedRate_emitsPerInstrumentNeverExceedOnePerInterval_andHeapStaysFlat() {
+    @DisplayName("under a sustained rate emits per instrument never exceed one per interval and heap stays flat")
+    void underASustainedRateEmitsPerInstrumentNeverExceedOnePerIntervalAndHeapStaysFlat() {
         int instruments = 20;
         long ticks = 10_000;
         long retainedAtWarmUp = 0;
@@ -97,7 +102,8 @@ class BookProjectionTest {
     }
 
     @Test
-    void aSourceReset_clearsTheTable_andTheNextEntryRestoresTheRow() {
+    @DisplayName("a source reset clears the table and the next entry restores the row")
+    void aSourceResetClearsTheTableAndTheNextEntryRestoresTheRow() {
         projection.onRecord(book(7, new long[][] {{100, 5}}, new long[0][]), 1L, sink);
         projection.onTick(now.get(), sink);
 
@@ -110,7 +116,8 @@ class BookProjectionTest {
     }
 
     @Test
-    void aChangeNotYetEmitted_survivesSavingAndRestoringTheState() {
+    @DisplayName("a change not yet emitted survives saving and restoring the state")
+    void aChangeNotYetEmittedSurvivesSavingAndRestoringTheState() {
         projection.onRecord(book(7, new long[][] {{100, 5}}, new long[0][]), 1L, sink);
         projection.onTick(now.get(), sink);
         now.addAndGet(10);

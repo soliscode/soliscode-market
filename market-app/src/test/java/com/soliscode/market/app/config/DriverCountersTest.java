@@ -8,6 +8,7 @@ import java.util.UUID;
 
 import org.agrona.concurrent.UnsafeBuffer;
 import org.agrona.concurrent.status.CountersManager;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -31,7 +32,8 @@ class DriverCountersTest {
     private static final int[] OE_STREAMS = {13, 14};
 
     @Test
-    void publicationsOn_findsIpcPublicationsOnTheStreams_only() {
+    @DisplayName("publications on finds ipc publications on the streams only")
+    void publicationsOnFindsIpcPublicationsOnTheStreamsOnly() {
         CountersManager counters = counters();
         publication(counters, "pub-pos (exclusive): 1871 -942633727 13 aeron:ipc", 13, "aeron:ipc");
         publication(counters, "pub-pos (exclusive): 2265 -942633694 14 aeron:ipc", 14, "aeron:ipc");
@@ -47,7 +49,8 @@ class DriverCountersTest {
     }
 
     @Test
-    void describe_listsPublicationsImagesAndRecordings_only() {
+    @DisplayName("describe lists publications images and recordings only")
+    void describeListsPublicationsImagesAndRecordingsOnly() {
         CountersManager counters = counters();
         counters.allocate("pub-pos (sampled): 7 1234 14 aeron:ipc", AeronCounters.DRIVER_PUBLISHER_POS_TYPE_ID);
         counters.allocate("sub-pos: 9 1234 14 aeron:ipc @0", AeronCounters.DRIVER_SUBSCRIBER_POSITION_TYPE_ID);
@@ -60,20 +63,23 @@ class DriverCountersTest {
     }
 
     @Test
-    void countersThatCannotBeRead_sayWhy() {
+    @DisplayName("counters that cannot be read say why")
+    void countersThatCannotBeReadSayWhy() {
         assertThat(DriverCounters.describe((String) null)).contains("no media-driver directory");
         assertThat(DriverCounters.describe("/nonexistent/aeron-dir")).startsWith("(counters unreadable:");
     }
 
     @Test
-    void aDriverThatHasNotStarted_doesNotHoldTheEngineBack(@TempDir final Path dir) {
+    @DisplayName("a driver that has not started does not hold the engine back")
+    void aDriverThatHasNotStartedDoesNotHoldTheEngineBack(@TempDir final Path dir) {
         DriverCounters.awaitStreamsFree("oe-engine", dir.toString(), OE_STREAMS, Duration.ofSeconds(5),
                 System::nanoTime);
         DriverCounters.awaitStreamsFree("oe-engine", "", OE_STREAMS, Duration.ofSeconds(5), System::nanoTime);
     }
 
     @Test
-    void anEngine_waitsForAPredecessorsPublicationToGo_andRefusesToStartWhileItStays() throws Exception {
+    @DisplayName("an engine waits for a predecessors publication to go and refuses to start while it stays")
+    void anEngineWaitsForAPredecessorsPublicationToGoAndRefusesToStartWhileItStays() throws Exception {
         Path dir = Files.createTempDirectory("driver-counters-");
         try (MediaDriver driver = MediaDriver.launch(new MediaDriver.Context()
                      .aeronDirectoryName(dir.resolve("aeron-" + UUID.randomUUID()).toString())
@@ -104,7 +110,8 @@ class DriverCountersTest {
     }
 
     @Test
-    void anEngineThatLogsNothing_startsAtOnce_besideAnotherOnTheSameStreams() throws Exception {
+    @DisplayName("an engine that logs nothing starts at once beside another on the same streams")
+    void anEngineThatLogsNothingStartsAtOnceBesideAnotherOnTheSameStreams() throws Exception {
         Path dir = Files.createTempDirectory("driver-counters-");
         try (MediaDriver driver = MediaDriver.launch(new MediaDriver.Context()
                      .aeronDirectoryName(dir.resolve("aeron-" + UUID.randomUUID()).toString())

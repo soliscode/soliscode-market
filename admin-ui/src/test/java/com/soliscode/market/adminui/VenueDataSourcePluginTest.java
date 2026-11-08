@@ -11,6 +11,7 @@ import java.util.Map;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -47,7 +48,8 @@ class VenueDataSourcePluginTest {
     }
 
     @Test
-    void servesLiveTables_fromTheVenueQueues_upsertDeleteAndClear() {
+    @DisplayName("serves live tables from the venue queues upsert delete and clear")
+    void servesLiveTablesFromTheVenueQueuesUpsertDeleteAndClear() {
         Path venue = tmp.resolve("venue");
         TestSupport.writeExecReports(venue.resolve("events"), new long[][] {{1, 100}, {2, 50}});
         plugin = start(venue, Map.of());
@@ -68,7 +70,8 @@ class VenueDataSourcePluginTest {
     }
 
     @Test
-    void coldStart_clearsTheTable_beforeReplayingTheVenueLog() {
+    @DisplayName("cold start clears the table before replaying the venue log")
+    void coldStartClearsTheTableBeforeReplayingTheVenueLog() {
         Path venue = tmp.resolve("venue");
         TestSupport.writeExecReports(venue.resolve("events"), new long[][] {{1, 100}});
         plugin = new VenueDataSourcePlugin(VenueProjections.builder().eventLog(new OrdersProjection()).build());
@@ -87,7 +90,8 @@ class VenueDataSourcePluginTest {
     }
 
     @Test
-    void snapshotFollowedByLiveDeltas_reproducesTheTable_withoutDuplicateRowVersions() {
+    @DisplayName("snapshot followed by live deltas reproduces the table without duplicate row versions")
+    void snapshotFollowedByLiveDeltasReproducesTheTableWithoutDuplicateRowVersions() {
         Path venue = tmp.resolve("venue");
         TestSupport.writeExecReports(venue.resolve("events"), new long[][] {{1, 100}, {2, 90}, {3, 80}});
         plugin = start(venue, Map.of());
@@ -115,7 +119,8 @@ class VenueDataSourcePluginTest {
     }
 
     @Test
-    void snapshot_honoursMaxRows() {
+    @DisplayName("snapshot honours max rows")
+    void snapshotHonoursMaxRows() {
         Path venue = tmp.resolve("venue");
         TestSupport.writeExecReports(venue.resolve("events"), new long[][] {{1, 100}, {2, 90}, {3, 80}});
         plugin = start(venue, Map.of());
@@ -128,7 +133,8 @@ class VenueDataSourcePluginTest {
     }
 
     @Test
-    void absentVenueQueues_areNeverCreated_healthStaysUp_andFeedStatusShowsThemClosed() {
+    @DisplayName("absent venue queues are never created health stays up and feed status shows them closed")
+    void absentVenueQueuesAreNeverCreatedHealthStaysUpAndFeedStatusShowsThemClosed() {
         Path venue = tmp.resolve("venue");
         plugin = start(venue, Map.of());
         TestSupport.ViewListener status = new TestSupport.ViewListener();
@@ -142,7 +148,8 @@ class VenueDataSourcePluginTest {
     }
 
     @Test
-    void readingAnExistingVenueQueue_writesNothingUnderIt() throws Exception {
+    @DisplayName("reading an existing venue queue writes nothing under it")
+    void readingAnExistingVenueQueueWritesNothingUnderIt() throws Exception {
         Path venue = tmp.resolve("venue");
         TestSupport.writeExecReports(venue.resolve("events"), new long[][] {{1, 100}, {2, 90}});
         Map<String, String> before = listing(venue);
@@ -157,7 +164,8 @@ class VenueDataSourcePluginTest {
     }
 
     @Test
-    void aTableOverride_mapsATableIdToAnotherEntity() {
+    @DisplayName("a table override maps a table id to another entity")
+    void aTableOverrideMapsATableIdToAnotherEntity() {
         Path venue = tmp.resolve("venue");
         TestSupport.writeExecReports(venue.resolve("events"), new long[][] {{7, 100}});
         plugin = start(venue, Map.of("table.open-orders", "orders"));

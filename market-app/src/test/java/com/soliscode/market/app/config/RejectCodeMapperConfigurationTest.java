@@ -2,6 +2,7 @@ package com.soliscode.market.app.config;
 
 import java.util.Map;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -23,7 +24,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 class RejectCodeMapperConfigurationTest {
 
     @Test
-    void nullConfigBlock_yieldsFixSpecDefaults() {
+    @DisplayName("null config block yields fix spec defaults")
+    void nullConfigBlockYieldsFixSpecDefaults() {
         RejectCodeMapper mapper = SessionConfiguration.buildRejectCodeMapper(null);
         assertThat(mapper.ordRejReason(RejectCause.WRONG_TRADING_PHASE)).isEqualTo(4);
         assertThat(mapper.ordRejReason(RejectCause.AUCTION_FREEZE)).isEqualTo(4);
@@ -32,7 +34,8 @@ class RejectCodeMapperConfigurationTest {
     }
 
     @Test
-    void presetWithoutOverrides_appliesPresetTable() {
+    @DisplayName("preset without overrides applies preset table")
+    void presetWithoutOverridesAppliesPresetTable() {
         RejectCodeMapper mapper = SessionConfiguration.buildRejectCodeMapper(
                 new SessionStoreProperties.RejectCodes(
                         RejectCodePreset.NYSE_STYLE, (java.util.Map<RejectCause, Integer>) null));
@@ -42,7 +45,8 @@ class RejectCodeMapperConfigurationTest {
     }
 
     @Test
-    void overridesWithoutPreset_appliesFixSpecPlusOverrides() {
+    @DisplayName("overrides without preset applies fix spec plus overrides")
+    void overridesWithoutPresetAppliesFixSpecPlusOverrides() {
         RejectCodeMapper mapper = SessionConfiguration.buildRejectCodeMapper(
                 new SessionStoreProperties.RejectCodes(
                         (RejectCodePreset) null,
@@ -54,7 +58,8 @@ class RejectCodeMapperConfigurationTest {
     }
 
     @Test
-    void presetAndOverrides_overridesWin() {
+    @DisplayName("preset and overrides overrides win")
+    void presetAndOverridesOverridesWin() {
         RejectCodeMapper mapper = SessionConfiguration.buildRejectCodeMapper(
                 new SessionStoreProperties.RejectCodes(
                         RejectCodePreset.NYSE_STYLE,
@@ -66,7 +71,8 @@ class RejectCodeMapperConfigurationTest {
     }
 
     @Test
-    void emptyRejectCodesBlock_yieldsFixSpecDefaults() {
+    @DisplayName("empty reject codes block yields fix spec defaults")
+    void emptyRejectCodesBlockYieldsFixSpecDefaults() {
         RejectCodeMapper mapper = SessionConfiguration.buildRejectCodeMapper(
                 new SessionStoreProperties.RejectCodes(
                         (RejectCodePreset) null, (java.util.Map<RejectCause, Integer>) null));
@@ -74,7 +80,8 @@ class RejectCodeMapperConfigurationTest {
     }
 
     @Test
-    void cmePreset_picksUpExecInstOverride() {
+    @DisplayName("cme preset picks up exec inst override")
+    void cmePresetPicksUpExecInstOverride() {
         RejectCodeMapper mapper = SessionConfiguration.buildRejectCodeMapper(
                 new SessionStoreProperties.RejectCodes(
                         RejectCodePreset.CME_STYLE, (java.util.Map<RejectCause, Integer>) null));

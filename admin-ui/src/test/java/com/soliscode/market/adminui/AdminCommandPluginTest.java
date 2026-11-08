@@ -14,6 +14,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.webui.common.field.FieldMap;
@@ -69,7 +70,8 @@ class AdminCommandPluginTest {
     }
 
     @Test
-    void anInstrumentHalt_isPostedToTheTypedEndpoint_withTheKeyAndReason() {
+    @DisplayName("an instrument halt is posted to the typed endpoint with the key and reason")
+    void anInstrumentHaltIsPostedToTheTypedEndpointWithTheKeyAndReason() {
         Outcome outcome = run("market.instrument.halt", Map.of("instrumentId", 7L, "reason", "news pending"));
 
         assertThat(outcome.acked).isTrue();
@@ -83,7 +85,8 @@ class AdminCommandPluginTest {
     }
 
     @Test
-    void aConfigSet_sendsTheValue_andPathSegmentsAreEncoded() {
+    @DisplayName("a config set sends the value and path segments are encoded")
+    void aConfigSetSendsTheValueAndPathSegmentsAreEncoded() {
         run("market.config.set", Map.of("key", "risk.max order", "value", "250", "reason", "open"));
         run("market.session.remove", Map.of("senderCompId", "VENUE", "targetCompId", "CLIENT/1", "reason", "gone"));
 
@@ -95,7 +98,8 @@ class AdminCommandPluginTest {
     }
 
     @Test
-    void aKillSwitch_carriesItsReasonInTheQuery() {
+    @DisplayName("a kill switch carries its reason in the query")
+    void aKillSwitchCarriesItsReasonInTheQuery() {
         run("market.kill-switch.firm", Map.of("firmId", 3L, "reason", "runaway algo"));
         run("market.kill-switch.firm.unblock", Map.of("firmId", 3L, "reason", "fixed"));
 
@@ -106,7 +110,8 @@ class AdminCommandPluginTest {
     }
 
     @Test
-    void aTradingStateHalt_looksUpTheSymbol_andUsesTheSequencedRoute() {
+    @DisplayName("a trading state halt looks up the symbol and uses the sequenced route")
+    void aTradingStateHaltLooksUpTheSymbolAndUsesTheSequencedRoute() {
         Outcome outcome = run("market.trading.halt", Map.of("instrumentId", 7L, "reason", "news pending"));
 
         assertThat(outcome.result).isNotNull();
@@ -121,7 +126,8 @@ class AdminCommandPluginTest {
     }
 
     @Test
-    void aTradingStateCommand_forAnUnknownInstrument_isRejectedWithTheApisCode() {
+    @DisplayName("a trading state command for an unknown instrument is rejected with the apis code")
+    void aTradingStateCommandForAnUnknownInstrumentIsRejectedWithTheApisCode() {
         Outcome outcome = run("market.trading.halt", Map.of("instrumentId", 9L, "reason", "r"));
 
         assertThat(outcome.code).isEqualTo("NOT_FOUND");
@@ -130,7 +136,8 @@ class AdminCommandPluginTest {
     }
 
     @Test
-    void aCommandWithoutAReason_isRejectedOnTheField_andNeverSent() {
+    @DisplayName("a command without a reason is rejected on the field and never sent")
+    void aCommandWithoutAReasonIsRejectedOnTheFieldAndNeverSent() {
         Outcome outcome = run("market.instrument.halt", Map.of("instrumentId", 7L, "reason", " "));
 
         assertThat(outcome.code).isEqualTo("MISSING_REASON");
@@ -140,7 +147,8 @@ class AdminCommandPluginTest {
     }
 
     @Test
-    void theApisStructuredErrorCode_reachesTheForm() {
+    @DisplayName("the apis structured error code reaches the form")
+    void theApisStructuredErrorCodeReachesTheForm() {
         status = 400;
         responseBody = "{\"code\":\"TYPE_MISMATCH\",\"reason\":\"expected a long\"}";
         Outcome typed = run("market.config.set", Map.of("key", "k", "value", "x", "reason", "r"));
@@ -156,7 +164,8 @@ class AdminCommandPluginTest {
     }
 
     @Test
-    void anUnknownCommand_aMissingPathParam_andAnUnreachableApi_areRejected() throws Exception {
+    @DisplayName("an unknown command a missing path param and an unreachable api are rejected")
+    void anUnknownCommandAMissingPathParamAndAnUnreachableApiAreRejected() throws Exception {
         assertThat(run("market.nope", Map.of("reason", "r")).code).isEqualTo("NO_SUCH_COMMAND");
         Outcome missing = run("market.instrument.halt", Map.of("reason", "r"));
         assertThat(missing.code).isEqualTo("MISSING_PARAM");
@@ -168,7 +177,8 @@ class AdminCommandPluginTest {
     }
 
     @Test
-    void theDescriptor_isAnActionOnlyPlugin() {
+    @DisplayName("the descriptor is an action only plugin")
+    void theDescriptorIsAnActionOnlyPlugin() {
         assertThat(plugin.descriptor().pluginId()).isEqualTo(AdminCommandPlugin.PLUGIN_ID);
         assertThat(plugin.descriptor().servesActions()).isTrue();
         assertThat(plugin.descriptor().servesData()).isFalse();

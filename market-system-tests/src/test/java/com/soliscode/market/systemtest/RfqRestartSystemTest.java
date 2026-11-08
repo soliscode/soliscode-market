@@ -12,6 +12,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.LockSupport;
 import java.util.stream.Collectors;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.Banner;
@@ -61,7 +62,8 @@ class RfqRestartSystemTest {
     private static final long WINDOW_NANOS = TimeUnit.SECONDS.toNanos(4) + TimeUnit.MILLISECONDS.toNanos(300);
 
     @Test
-    void anRfqTradesExecIds_areStableAcrossARestart_andNoLaterReportReusesOne() throws Exception {
+    @DisplayName("an rfq trades exec ids are stable across a restart and no later report reuses one")
+    void anRfqTradesExecIdsAreStableAcrossARestartAndNoLaterReportReusesOne() throws Exception {
         Path dir = Files.createTempDirectory("rfq-restart-trade-");
         ResumingOrderEntryClient requester = new ResumingOrderEntryClient(REQUESTER, VENUE);
         ResumingOrderEntryClient dealer = new ResumingOrderEntryClient(DEALER, VENUE);
@@ -124,7 +126,8 @@ class RfqRestartSystemTest {
     }
 
     @Test
-    void anRfqOpenAtARestart_isEnded_andTheRequesterAndTheDealerAreTold() throws Exception {
+    @DisplayName("an rfq open at a restart is ended and the requester and the dealer are told")
+    void anRfqOpenAtARestartIsEndedAndTheRequesterAndTheDealerAreTold() throws Exception {
         Path dir = Files.createTempDirectory("rfq-restart-open-");
         ResumingOrderEntryClient requester = new ResumingOrderEntryClient(REQUESTER, VENUE);
         ResumingOrderEntryClient dealer = new ResumingOrderEntryClient(DEALER, VENUE);

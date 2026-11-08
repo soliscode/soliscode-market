@@ -2,6 +2,7 @@ package com.soliscode.market.systemtest;
 
 import java.time.Duration;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -16,31 +17,36 @@ class TopologyCRfqSystemTest extends TopologyCRelaySystemTest {
     private static final Duration TIMEOUT = Duration.ofSeconds(10);
 
     @Test
-    void rfq_createRespondSelectExecute_happyPath() {
+    @DisplayName("rfq create respond select execute happy path")
+    void rfqCreateRespondSelectExecuteHappyPath() {
         RfqScenarios.happyPath(artioOrderEntryClient, additionalArtioOrderEntryClient("ARTIOCCLIENT2"), "MSFT",
                 TIMEOUT);
     }
 
     @Test
-    void rfq_cancellationByInitiator() {
+    @DisplayName("rfq cancellation by initiator")
+    void rfqCancellationByInitiator() {
         RfqScenarios.cancellationByInitiator(artioOrderEntryClient,
                 additionalArtioOrderEntryClient("ARTIOCCLIENT2"), "MSFT", TIMEOUT);
     }
 
     @Test
-    void rfq_timeoutWithNoResponses_expired() {
+    @DisplayName("rfq timeout with no responses expired")
+    void rfqTimeoutWithNoResponsesExpired() {
         RfqScenarios.timeoutWithNoResponses(artioOrderEntryClient,
                 additionalArtioOrderEntryClient("ARTIOCCLIENT2"), "MSFT", TIMEOUT);
     }
 
     @Test
-    void rfq_quoteAnonymization() {
+    @DisplayName("rfq quote anonymization")
+    void rfqQuoteAnonymization() {
         RfqScenarios.anonymization(artioOrderEntryClient, artioOrderEntryClient.senderCompId(),
                 additionalArtioOrderEntryClient("ARTIOCCLIENT2"), "ARTIOCCLIENT2", "MSFT", TIMEOUT);
     }
 
     @Test
-    void rfq_doneAwayResponse_handled() {
+    @DisplayName("rfq done away response handled")
+    void rfqDoneAwayResponseHandled() {
         RfqScenarios.doneAway(artioOrderEntryClient, additionalArtioOrderEntryClient("ARTIOCCLIENT2"),
                 additionalArtioOrderEntryClient("ARTIOCCLIENT3"), "MSFT", TIMEOUT);
     }

@@ -5,6 +5,7 @@ import java.util.EnumSet;
 import java.util.List;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -62,7 +63,8 @@ class ArtioSecurityStatusBroadcasterTest {
     }
 
     @Test
-    void should_broadcastToEveryLoggedInSession_onTransition() {
+    @DisplayName("should broadcast to every logged in session on transition")
+    void shouldBroadcastToEveryLoggedInSessionOnTransition() {
         newBroadcaster(enabled);
 
         cache.setState(7, TradingState.HALTED);
@@ -75,7 +77,8 @@ class ArtioSecurityStatusBroadcasterTest {
     }
 
     @Test
-    void should_useFullVocabulary326_onContinuous() {
+    @DisplayName("should use full vocabulary 326 on continuous")
+    void shouldUseFullVocabulary326OnContinuous() {
         newBroadcaster(enabled);
 
         cache.setState(7, TradingState.CONTINUOUS);
@@ -85,7 +88,8 @@ class ArtioSecurityStatusBroadcasterTest {
     }
 
     @Test
-    void should_skipOptedOutSessions() {
+    @DisplayName("should skip opted out sessions")
+    void shouldSkipOptedOutSessions() {
         ArtioSecurityStatusBroadcaster b = newBroadcaster(enabled);
         b.setOptOut(SESSION_A, true);
 
@@ -96,7 +100,8 @@ class ArtioSecurityStatusBroadcasterTest {
     }
 
     @Test
-    void should_resumeAfterOptOutCleared() {
+    @DisplayName("should resume after opt out cleared")
+    void shouldResumeAfterOptOutCleared() {
         ArtioSecurityStatusBroadcaster b = newBroadcaster(enabled);
         b.setOptOut(SESSION_A, true);
         b.setOptOut(SESSION_A, false);
@@ -107,7 +112,8 @@ class ArtioSecurityStatusBroadcasterTest {
     }
 
     @Test
-    void should_silentlySkipBroadcast_whenFeatureDisabled() {
+    @DisplayName("should silently skip broadcast when feature disabled")
+    void shouldSilentlySkipBroadcastWhenFeatureDisabled() {
         newBroadcaster(disabled);
 
         cache.setState(7, TradingState.HALTED);
@@ -116,7 +122,8 @@ class ArtioSecurityStatusBroadcasterTest {
     }
 
     @Test
-    void should_skipUnknownInstrument() {
+    @DisplayName("should skip unknown instrument")
+    void shouldSkipUnknownInstrument() {
         newBroadcaster(enabled);
 
         cache.setState(999, TradingState.HALTED);
@@ -125,7 +132,8 @@ class ArtioSecurityStatusBroadcasterTest {
     }
 
     @Test
-    void should_emit327_whenReasonCodeNonZero() {
+    @DisplayName("should emit 327 when reason code non zero")
+    void shouldEmit327WhenReasonCodeNonZero() {
         ArtioSecurityStatusBroadcaster b = newBroadcaster(enabled);
 
         cache.addTransitionListener((id, state, reason, nanos) -> { });
@@ -136,7 +144,8 @@ class ArtioSecurityStatusBroadcasterTest {
     }
 
     @Test
-    void should_sendSnapshotTo_singleSession() {
+    @DisplayName("should send snapshot to single session")
+    void shouldSendSnapshotToSingleSession() {
         ArtioSecurityStatusBroadcaster b = newBroadcaster(enabled);
 
         b.sendSnapshotTo(SESSION_A, 7, TradingState.CONTINUOUS);
@@ -147,7 +156,8 @@ class ArtioSecurityStatusBroadcasterTest {
     }
 
     @Test
-    void mapping_coversFullFix326Vocabulary() {
+    @DisplayName("mapping covers full fix 326 vocabulary")
+    void mappingCoversFullFix326Vocabulary() {
         // T-0291: not available for trading, and pre-open.
         assertThat(ArtioSecurityStatusBroadcaster.tradingStateTo326(TradingState.CLOSED)).isEqualTo(18);
         assertThat(ArtioSecurityStatusBroadcaster.tradingStateTo326(TradingState.PRE_OPEN)).isEqualTo(21);

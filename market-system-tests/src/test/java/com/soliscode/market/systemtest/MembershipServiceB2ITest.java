@@ -3,6 +3,7 @@ package com.soliscode.market.systemtest;
 import java.util.Set;
 import java.util.concurrent.locks.LockSupport;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -33,7 +34,8 @@ class MembershipServiceB2ITest extends TopologyBRelaySystemTest {
     private static final long PROPAGATION_TIMEOUT_MS = 5_000L;
 
     @Test
-    void createFirm_propagatesToRelayOverlay() throws Exception {
+    @DisplayName("create firm propagates to relay overlay")
+    void createFirmPropagatesToRelayOverlay() throws Exception {
         MembershipService primary = primaryContext().getBean(MembershipService.class);
         MembershipService relay = relayContext().getBean(MembershipService.class);
 
@@ -59,7 +61,8 @@ class MembershipServiceB2ITest extends TopologyBRelaySystemTest {
     }
 
     @Test
-    void suspendFirm_andResumeFirm_propagateToRelay() throws Exception {
+    @DisplayName("suspend firm and resume firm propagate to relay")
+    void suspendFirmAndResumeFirmPropagateToRelay() throws Exception {
         MembershipService primary = primaryContext().getBean(MembershipService.class);
         MembershipService relay = relayContext().getBean(MembershipService.class);
 
@@ -86,7 +89,8 @@ class MembershipServiceB2ITest extends TopologyBRelaySystemTest {
     }
 
     @Test
-    void addSession_andRemoveSession_propagateToRelay() throws Exception {
+    @DisplayName("add session and remove session propagate to relay")
+    void addSessionAndRemoveSessionPropagateToRelay() throws Exception {
         MembershipService primary = primaryContext().getBean(MembershipService.class);
         MembershipService relay = relayContext().getBean(MembershipService.class);
 

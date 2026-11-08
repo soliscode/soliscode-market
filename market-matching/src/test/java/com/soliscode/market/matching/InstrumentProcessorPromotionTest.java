@@ -8,6 +8,7 @@ import java.util.function.Consumer;
 
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -112,7 +113,8 @@ class InstrumentProcessorPromotionTest {
     /// held), and routed to session transports after the lease is
     /// acquired and the promotion flag is consumed.
     @Test
-    void shouldRouteEvents_afterLeaseAcquired() {
+    @DisplayName("should route events after lease acquired")
+    void shouldRouteEventsAfterLeaseAcquired() {
         // While standby: place a resting buy — events discarded
         processor.processCommand(nextSeqNo++,
                 MatchingCommandFixtures.limitBuy(
@@ -144,7 +146,8 @@ class InstrumentProcessorPromotionTest {
     /// lease, and verifies that the promotion handler submits a
     /// synthetic NEW_ORDER that produces events.
     @Test
-    void shouldSubmitTriggeredPendingStops_onPromotion() {
+    @DisplayName("should submit triggered pending stops on promotion")
+    void shouldSubmitTriggeredPendingStopsOnPromotion() {
         // Manually add a TRIGGERED_PENDING stop-limit entry
         StopEntry entry = Objects.requireNonNull(stopList.claim());
         assertThat(entry).isNotNull();
@@ -183,7 +186,8 @@ class InstrumentProcessorPromotionTest {
     /// Verifies that a stop-market entry is converted to a MARKET
     /// order type (not LIMIT) during promotion.
     @Test
-    void shouldConvertStopMarket_toMarketOrder_onPromotion() {
+    @DisplayName("should convert stop market to market order on promotion")
+    void shouldConvertStopMarketToMarketOrderOnPromotion() {
         // Add a TRIGGERED_PENDING stop (not stop-limit)
         StopEntry entry = Objects.requireNonNull(stopList.claim());
         assertThat(entry).isNotNull();
@@ -223,7 +227,8 @@ class InstrumentProcessorPromotionTest {
     /// Verifies that double-setting promotionPending does not
     /// cause duplicate promotion or corrupt state.
     @Test
-    void shouldBeIdempotent_whenPromotionPendingSetTwice() {
+    @DisplayName("should be idempotent when promotion pending set twice")
+    void shouldBeIdempotentWhenPromotionPendingSetTwice() {
         leaseManager.tryAcquire();
         processor.setPromotionPending();
         processor.setPromotionPending();
@@ -244,7 +249,8 @@ class InstrumentProcessorPromotionTest {
     /// Verifies that promotion with no triggered-pending stops
     /// completes without error (zero-stop edge case).
     @Test
-    void shouldHandlePromotion_withNoTriggeredPendingStops() {
+    @DisplayName("should handle promotion with no triggered pending stops")
+    void shouldHandlePromotionWithNoTriggeredPendingStops() {
         leaseManager.tryAcquire();
         processor.setPromotionPending();
 

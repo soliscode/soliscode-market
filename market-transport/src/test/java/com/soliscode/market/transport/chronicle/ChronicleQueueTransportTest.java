@@ -5,6 +5,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -47,7 +48,8 @@ class ChronicleQueueTransportTest {
     };
 
     @Test
-    void command_written_by_session_side_is_read_by_matching_side(final @TempDir Path tmp) {
+    @DisplayName("command written by session side is read by matching side")
+    void commandWrittenBySessionSideIsReadByMatchingSide(final @TempDir Path tmp) {
         try (var session = new ChronicleQueueTransport<>(tmp, LONG_CODEC);
              var matching = new ChronicleQueueTransportMatchingSide<>(tmp, LONG_CODEC)) {
 
@@ -66,7 +68,8 @@ class ChronicleQueueTransportTest {
     /// good-till-date monitor, the outbound-event poller). Before, the second thread to send got a
     /// `ThreadingIllegalStateException` from Chronicle Queue and its command was lost.
     @Test
-    void commands_sent_from_several_threads_all_arrive_and_each_threads_stay_in_order(final @TempDir Path tmp)
+    @DisplayName("commands sent from several threads all arrive and each threads stay in order")
+    void commandsSentFromSeveralThreadsAllArriveAndEachThreadsStayInOrder(final @TempDir Path tmp)
             throws Exception {
         int threads = 4;
         int perThread = 200;
@@ -112,7 +115,8 @@ class ChronicleQueueTransportTest {
     }
 
     @Test
-    void event_written_by_matching_side_is_read_by_session_side(final @TempDir Path tmp) {
+    @DisplayName("event written by matching side is read by session side")
+    void eventWrittenByMatchingSideIsReadBySessionSide(final @TempDir Path tmp) {
         try (var session = new ChronicleQueueTransport<>(tmp, LONG_CODEC);
              var matching = new ChronicleQueueTransportMatchingSide<>(tmp, LONG_CODEC)) {
 
@@ -126,7 +130,8 @@ class ChronicleQueueTransportTest {
     }
 
     @Test
-    void drain_returns_count_and_invokes_handler_per_event(final @TempDir Path tmp) {
+    @DisplayName("drain returns count and invokes handler per event")
+    void drainReturnsCountAndInvokesHandlerPerEvent(final @TempDir Path tmp) {
         try (var session = new ChronicleQueueTransport<>(tmp, LONG_CODEC);
              var matching = new ChronicleQueueTransportMatchingSide<>(tmp, LONG_CODEC)) {
 
@@ -143,7 +148,8 @@ class ChronicleQueueTransportTest {
     }
 
     @Test
-    void drain_respects_limit(final @TempDir Path tmp) {
+    @DisplayName("drain respects limit")
+    void drainRespectsLimit(final @TempDir Path tmp) {
         try (var session = new ChronicleQueueTransport<>(tmp, LONG_CODEC);
              var matching = new ChronicleQueueTransportMatchingSide<>(tmp, LONG_CODEC)) {
 
@@ -160,7 +166,8 @@ class ChronicleQueueTransportTest {
     }
 
     @Test
-    void after_close_send_returns_false_poll_returns_null(final @TempDir Path tmp) {
+    @DisplayName("after close send returns false poll returns null")
+    void afterCloseSendReturnsFalsePollReturnsNull(final @TempDir Path tmp) {
         var session = new ChronicleQueueTransport<>(tmp, LONG_CODEC);
         var matching = new ChronicleQueueTransportMatchingSide<>(tmp, LONG_CODEC);
 
@@ -174,7 +181,8 @@ class ChronicleQueueTransportTest {
     }
 
     @Test
-    void bidirectional_send_and_receive_in_one_session(final @TempDir Path tmp) {
+    @DisplayName("bidirectional send and receive in one session")
+    void bidirectionalSendAndReceiveInOneSession(final @TempDir Path tmp) {
         try (var session = new ChronicleQueueTransport<>(tmp, LONG_CODEC);
              var matching = new ChronicleQueueTransportMatchingSide<>(tmp, LONG_CODEC)) {
 

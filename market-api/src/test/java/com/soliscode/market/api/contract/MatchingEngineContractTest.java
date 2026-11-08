@@ -3,6 +3,7 @@ package com.soliscode.market.api.contract;
 import java.util.List;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.api.MatchingCommand;
@@ -30,14 +31,16 @@ public abstract class MatchingEngineContractTest {
     }
 
     @Test
-    void should_returnNonNullList_when_submitted() {
+    @DisplayName("should return non null list when submitted")
+    void shouldReturnNonNullListWhenSubmitted() {
         MatchingCommand cmd = newLimitOrder(0, 10000L, 100L, 1L, 1);
         List<MatchingEvent> result = engine.submit(cmd);
         assertThat(result).isNotNull();
     }
 
     @Test
-    void should_returnNewAck_when_noMatchOnSubmit() {
+    @DisplayName("should return new ack when no match on submit")
+    void shouldReturnNewAckWhenNoMatchOnSubmit() {
         MatchingCommand cmd = newLimitOrder(0, 10000L, 100L, 1L, 1);
         List<MatchingEvent> result = engine.submit(cmd);
         assertThat(result).isNotEmpty();
@@ -47,7 +50,8 @@ public abstract class MatchingEngineContractTest {
     }
 
     @Test
-    void should_returnEmptyList_when_cancelUnknownOrder() {
+    @DisplayName("should return empty list when cancel unknown order")
+    void shouldReturnEmptyListWhenCancelUnknownOrder() {
         MatchingCommand cancelCmd = cancel(999L, 1);
         List<MatchingEvent> result = engine.submit(cancelCmd);
         // Either empty or contains a rejected event
@@ -58,7 +62,8 @@ public abstract class MatchingEngineContractTest {
     }
 
     @Test
-    void should_returnFillEvents_when_matchOccurs() {
+    @DisplayName("should return fill events when match occurs")
+    void shouldReturnFillEventsWhenMatchOccurs() {
         // Place a sell at 10000
         MatchingCommand sell = newLimitOrder(1, 10000L, 100L, 1L, 1);
         engine.submit(sell);
@@ -73,7 +78,8 @@ public abstract class MatchingEngineContractTest {
     }
 
     @Test
-    void should_returnRejectedEvent_when_cancelReplaceUnknownOrder() {
+    @DisplayName("should return rejected event when cancel replace unknown order")
+    void shouldReturnRejectedEventWhenCancelReplaceUnknownOrder() {
         // This test verifies cancel/replace on an unknown order is handled gracefully
         // (either returns rejected event or empty - no exception)
         assertThatNoException().isThrownBy(() -> {
@@ -83,7 +89,8 @@ public abstract class MatchingEngineContractTest {
     }
 
     @Test
-    void should_returnEmptyList_forCancelAll_with_noOpenOrders() {
+    @DisplayName("should return empty list for cancel all with no open orders")
+    void shouldReturnEmptyListForCancelAllWithNoOpenOrders() {
         // With no open orders, cancel-all should return empty list or minimal events
         // We just verify it doesn't throw
         assertThatNoException().isThrownBy(() -> {
@@ -98,7 +105,8 @@ public abstract class MatchingEngineContractTest {
     }
 
     @Test
-    void should_invalidateReturnedList_on_next_submit() {
+    @DisplayName("should invalidate returned list on next submit")
+    void shouldInvalidateReturnedListOnNextSubmit() {
         /// The contract states the same List instance is reused
         MatchingCommand cmd1 = newLimitOrder(0, 10000L, 100L, 1L, 1);
         List<MatchingEvent> firstResult = engine.submit(cmd1);

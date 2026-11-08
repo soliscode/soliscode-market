@@ -12,6 +12,7 @@ import java.util.concurrent.locks.LockSupport;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.ResponseEntity;
@@ -71,7 +72,8 @@ class RfqBestExecutionSystemTest extends RfqVenueSupport {
     /// taken), four dealers asked across three firms, three answering, and the clients' ids.
     @Test
     @SuppressWarnings("unchecked")
-    void anRfqsCompetition_isKeptAndExported_withEveryQuoteTheCoverAndTheDealers() {
+    @DisplayName("an rfqs competition is kept and exported with every quote the cover and the dealers")
+    void anRfqsCompetitionIsKeptAndExportedWithEveryQuoteTheCoverAndTheDealers() {
         String quoteReqId = id("BX");
         String rfq = open(quoteReqId, "SDALL", null);
         String first = id("b1");
@@ -146,7 +148,8 @@ class RfqBestExecutionSystemTest extends RfqVenueSupport {
     /// An RFQ no dealer quotes ends when quoting closes; its record has no quote, no trade and no
     /// cover, and every dealer asked, none answering.
     @Test
-    void anRfqThatExpires_isKept_withNoQuoteNoTradeAndNoCover() {
+    @DisplayName("an rfq that expires is kept with no quote no trade and no cover")
+    void anRfqThatExpiresIsKeptWithNoQuoteNoTradeAndNoCover() {
         String quoteReqId = id("BXE");
         String rfq = open(quoteReqId, "SDALL", null);
         requester.awaitQuoteStatus(quoteReqId, "7", TIMEOUT);
@@ -162,7 +165,8 @@ class RfqBestExecutionSystemTest extends RfqVenueSupport {
 
     /// An id the venue never used is not found, and a malformed one is refused.
     @Test
-    void anUnknownRfq_is404_andAMalformedId_is400() {
+    @DisplayName("an unknown rfq is 404 and a malformed id is 400")
+    void anUnknownRfqIs404AndAMalformedIdIs400() {
         AdminRfqRestController admin = venue.getBean(AdminRfqRestController.class);
 
         assertThat(admin.bestExecution("R999999999").getStatusCode().value()).isEqualTo(404);

@@ -8,6 +8,7 @@ import java.util.concurrent.atomic.AtomicLong;
 
 import org.agrona.DirectBuffer;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
@@ -187,7 +188,8 @@ final class MdArtioFixWriterTest {
     // ------------------------------------------------------------------
 
     @Test
-    void drainPendingHoldsHeadUntilDue_andDoesNotReorderAroundADueSuccessor() {
+    @DisplayName("drain pending holds head until due and does not reorder around a due successor")
+    void drainPendingHoldsHeadUntilDueAndDoesNotReorderAroundADueSuccessor() {
         // A uniform per-venue latency keeps frames FIFO: a held head blocks
         // even a successor whose not-before has already elapsed (no reorder).
         final SubscriberSnapshot subscription = newSubscription();

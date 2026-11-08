@@ -8,6 +8,7 @@ import java.util.concurrent.locks.LockSupport;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.condition.EnabledIf;
@@ -62,7 +63,8 @@ class EtcdStoresSmokeIT {
     // -------------------- Manifest --------------------
 
     @Test
-    void manifestStore_readWriteCas() {
+    @DisplayName("manifest store read write cas")
+    void manifestStoreReadWriteCas() {
         EtcdManifestStore store = new EtcdManifestStore(
             harness.client(), "/it/orchestrator/manifest");
         store.deleteForTest();
@@ -91,7 +93,8 @@ class EtcdStoresSmokeIT {
     // -------------------- Deploy state --------------------
 
     @Test
-    void deployStateStore_perStepCasAndReadAll() {
+    @DisplayName("deploy state store per step cas and read all")
+    void deployStateStorePerStepCasAndReadAll() {
         EtcdDeployStateStore store = new EtcdDeployStateStore(
             harness.client(), "/it/orchestrator/deploys/");
         String deployId = "deploy-123";
@@ -124,7 +127,8 @@ class EtcdStoresSmokeIT {
     // -------------------- Host state --------------------
 
     @Test
-    void hostStateStore_publishReadAndExpiry() {
+    @DisplayName("host state store publish read and expiry")
+    void hostStateStorePublishReadAndExpiry() {
         EtcdHostStateStore store = new EtcdHostStateStore(
             harness.client(), "/it/orchestrator/hosts/", /*ttl*/ 2);
         store.deleteAllForTest();
@@ -151,7 +155,8 @@ class EtcdStoresSmokeIT {
     // -------------------- Migration --------------------
 
     @Test
-    void migrationStore_oneRecordPerInstrument() {
+    @DisplayName("migration store one record per instrument")
+    void migrationStoreOneRecordPerInstrument() {
         EtcdMigrationStore store = new EtcdMigrationStore(
             harness.client(), "/it/orchestrator/migrations/");
         store.deleteForTest(42);
@@ -196,7 +201,8 @@ class EtcdStoresSmokeIT {
     // -------------------- Audit mirror --------------------
 
     @Test
-    void auditMirror_appendAndReadAll() {
+    @DisplayName("audit mirror append and read all")
+    void auditMirrorAppendAndReadAll() {
         EtcdAuditMirror mirror = new EtcdAuditMirror(
             harness.client(), "/it/orchestrator/audit-mirror/");
         mirror.deleteAllForTest();
@@ -233,7 +239,8 @@ class EtcdStoresSmokeIT {
     // -------------------- Coordinator lease --------------------
 
     @Test
-    void coordinatorLease_acquireRenewRevoke() throws Exception {
+    @DisplayName("coordinator lease acquire renew revoke")
+    void coordinatorLeaseAcquireRenewRevoke() throws Exception {
         EtcdCoordinatorLease primitive = new EtcdCoordinatorLease(
             harness.client(), "/it/orchestrator/coordinator-lease", 5);
         primitive.deleteForTest();
@@ -258,7 +265,8 @@ class EtcdStoresSmokeIT {
     }
 
     @Test
-    void coordinatorLeaseManager_lifecycle() throws Exception {
+    @DisplayName("coordinator lease manager lifecycle")
+    void coordinatorLeaseManagerLifecycle() throws Exception {
         EtcdCoordinatorLease primitive = new EtcdCoordinatorLease(
             harness.client(), "/it/orchestrator/coord-lease-mgr", 3);
         primitive.deleteForTest();

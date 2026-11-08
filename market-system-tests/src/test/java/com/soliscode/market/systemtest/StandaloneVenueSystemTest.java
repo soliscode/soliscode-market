@@ -15,6 +15,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.LockSupport;
 
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -93,7 +94,8 @@ class StandaloneVenueSystemTest {
     }
 
     @Test
-    void startedFromItsJar_itSignalsReadiness_tradesAndServesMarketData_andStopsOnSigterm() throws Exception {
+    @DisplayName("started from its jar it signals readiness trades and serves market data and stops on sigterm")
+    void startedFromItsJarItSignalsReadinessTradesAndServesMarketDataAndStopsOnSigterm() throws Exception {
         Path dir = Files.createTempDirectory("standalone-venue-");
         Path ready = dir.resolve("market.ready");
         Path log = dir.resolve("venue.log");
@@ -149,7 +151,8 @@ class StandaloneVenueSystemTest {
     /// T-0270 — every port key given as 0: the venue binds free ports and its readiness file and
     /// `VENUE_READY` line give them; a client reads them back and connects.
     @Test
-    void startedWithEveryPortAtZero_itBindsFreePorts_andReportsThem() throws Exception {
+    @DisplayName("started with every port at zero it binds free ports and reports them")
+    void startedWithEveryPortAtZeroItBindsFreePortsAndReportsThem() throws Exception {
         Path dir = Files.createTempDirectory("standalone-venue-zero-");
         Path ready = dir.resolve("market.ready");
         Path log = dir.resolve("venue.log");

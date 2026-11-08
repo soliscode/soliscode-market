@@ -1,5 +1,6 @@
 package com.soliscode.market.transport.inprocess;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -11,7 +12,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class InProcessTransportFactoryTest {
 
     @Test
-    void should_createMpscTransport_when_createMpscCalled() {
+    @DisplayName("should create mpsc transport when create mpsc called")
+    void shouldCreateMpscTransportWhenCreateMpscCalled() {
         InProcessTransportFactory factory = new InProcessTransportFactory(64);
         InProcessTransport<?, ?> t = factory.createMpsc();
         assertThat(t).isNotNull();
@@ -19,7 +21,8 @@ class InProcessTransportFactoryTest {
     }
 
     @Test
-    void should_createSpscTransport_when_createSpscCalled() {
+    @DisplayName("should create spsc transport when create spsc called")
+    void shouldCreateSpscTransportWhenCreateSpscCalled() {
         InProcessTransportFactory factory = new InProcessTransportFactory(64);
         InProcessTransport<?, ?> t = factory.createSpsc();
         assertThat(t).isNotNull();
@@ -27,13 +30,15 @@ class InProcessTransportFactoryTest {
     }
 
     @Test
-    void should_throwException_when_capacityNotPowerOfTwo() {
+    @DisplayName("should throw exception when capacity not power of two")
+    void shouldThrowExceptionWhenCapacityNotPowerOfTwo() {
         assertThatThrownBy(() -> new InProcessTransportFactory(100))
                 .isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test
-    void should_acceptAllPowerOfTwoCapacities() {
+    @DisplayName("should accept all power of two capacities")
+    void shouldAcceptAllPowerOfTwoCapacities() {
         for (int cap = 1; cap <= 65536; cap *= 2) {
             final int c = cap;
             assertThatNoException().isThrownBy(() -> {
@@ -44,7 +49,8 @@ class InProcessTransportFactoryTest {
     }
 
     @Test
-    void should_useConfiguredCapacity_when_creating() {
+    @DisplayName("should use configured capacity when creating")
+    void shouldUseConfiguredCapacityWhenCreating() {
         InProcessTransportFactory factory = new InProcessTransportFactory(4);
         InProcessTransport<MutableMatchingCommand, MutableMatchingEvent> t = factory.createSpsc();
         try {

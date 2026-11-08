@@ -19,6 +19,7 @@ import java.util.concurrent.TimeUnit;
 import org.agrona.concurrent.UnsafeBuffer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.api.BookChanged;
@@ -42,14 +43,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 ///
 /// Two scenarios cover the F-037 Phase 2 recovery story:
 ///
-///   - **TCP retransmission** (`recovery_viaTcpRetransmission`): a
+///   - **TCP retransmission** (`recoveryViaTcpRetransmission`): a
 ///     late-joining subscriber receives only seqNums after K on the live
 ///     channel. Its arbitrator detects the gap [1..K-1], the
 ///     {@link GapRecoveringSubscriber} requests the missing range from
 ///     the {@link RetransmissionService} over TCP, feeds the replies
 ///     back into the arbitrator, and delivers the full sequence
 ///     [1..N].
-///   - **Snapshot-wait** (`recovery_viaPeriodicSnapshot`): a late
+///   - **Snapshot-wait** (`recoveryViaPeriodicSnapshot`): a late
 ///     joiner subscribes to both live + snapshot channels mid-stream.
 ///     The {@link SnapshotRefresher} (running on a short interval, with
 ///     a {@link DepthCacheSnapshotProvider} sourced from a live
@@ -105,7 +106,8 @@ class SbeMdRecoveryIT {
     // ============================================================
 
     @Test
-    void recovery_viaTcpRetransmission() throws Exception {
+    @DisplayName("recovery via tcp retransmission")
+    void recoveryViaTcpRetransmission() throws Exception {
         ExclusivePublication livePub = aeronClient.addExclusivePublication(
                 LIVE_IPC, LIVE_STREAM_ID);
         Subscription liveSub = aeronClient.addSubscription(LIVE_IPC, LIVE_STREAM_ID);
@@ -180,7 +182,8 @@ class SbeMdRecoveryIT {
     // ============================================================
 
     @Test
-    void recovery_viaPeriodicSnapshot() throws Exception {
+    @DisplayName("recovery via periodic snapshot")
+    void recoveryViaPeriodicSnapshot() throws Exception {
         // Live + snapshot Aeron publications/subscriptions.
         ExclusivePublication livePub = aeronClient.addExclusivePublication(
                 LIVE_IPC, LIVE_STREAM_ID);

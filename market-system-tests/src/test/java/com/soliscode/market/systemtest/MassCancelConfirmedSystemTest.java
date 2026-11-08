@@ -8,6 +8,7 @@ import java.util.UUID;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
@@ -178,7 +179,8 @@ class MassCancelConfirmedSystemTest {
     /// or cancelled) and the `35=r` summary still arrives without waiting for the
     /// confirmation timeout.
     @Test
-    void cancelsRefusedInTheAuctionFreeze_areRejected_andTheMassCancelStillCompletes(
+    @DisplayName("cancels refused in the auction freeze are rejected and the mass cancel still completes")
+    void cancelsRefusedInTheAuctionFreezeAreRejectedAndTheMassCancelStillCompletes(
             final @Autowired com.soliscode.market.app.config.TradingScheduler scheduler) {
         String orderId = uniqueId();
         orderEntryClient.send(ArtioNewOrderSingleBuilder.create()
@@ -247,7 +249,8 @@ class MassCancelConfirmedSystemTest {
     /// participant gets an `OrderCancelReject` and the order is still there, cancellable by
     /// its own ClOrdID. (This context limits the book to 8 levels.)
     @Test
-    void replaceBeyondThePriceLevelLimit_isRejected_andTheOrderIsNotLost() {
+    @DisplayName("replace beyond the price level limit is rejected and the order is not lost")
+    void replaceBeyondThePriceLevelLimitIsRejectedAndTheOrderIsNotLost() {
         // Two orders share the level at 50; seven more levels below it fill the book's limit.
         String orderId = uniqueId();
         for (String[] order : new String[][] {
@@ -289,7 +292,8 @@ class MassCancelConfirmedSystemTest {
     /// the participant got no reply. An order at a level that exists is still accepted, and one
     /// that trades completely on entry is unaffected. (This context limits the book to 8 levels.)
     @Test
-    void newOrderBeyondThePriceLevelLimit_isRejected_andOthersAreUnaffected() {
+    @DisplayName("new order beyond the price level limit is rejected and others are unaffected")
+    void newOrderBeyondThePriceLevelLimitIsRejectedAndOthersAreUnaffected() {
         // Eight bid levels: the book is at its limit.
         for (int price = 50; price > 42; price--) {
             String id = uniqueId();
@@ -337,7 +341,8 @@ class MassCancelConfirmedSystemTest {
     }
 
     @Test
-    void confirmed_perSecurity_35rEmittedAfterAllEr4Reports() throws Exception {
+    @DisplayName("confirmed per security 35r emitted after all er 4 reports")
+    void confirmedPerSecurity35rEmittedAfterAllEr4Reports() throws Exception {
         // Seed two resting buy orders for AAPL.
         String orderA = uniqueId();
         orderEntryClient.send(ArtioNewOrderSingleBuilder.create()

@@ -9,6 +9,7 @@ import org.agrona.MutableDirectBuffer;
 import org.agrona.concurrent.UnsafeBuffer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.api.BookChanged;
@@ -105,7 +106,8 @@ class AeronChannelBindingIT {
     }
 
     @Test
-    void bookChanged_emitsSbeBytesThatAeronSubscriberCanDecode() {
+    @DisplayName("book changed emits sbe bytes that aeron subscriber can decode")
+    void bookChangedEmitsSbeBytesThatAeronSubscriberCanDecode() {
         plugin.onBookChanged(new StubBookChanged(42, 7L,
                 new long[]{100_0000L, 99_0000L}, new long[]{10L, 20L},
                 new long[]{101_0000L, 102_0000L}, new long[]{15L, 25L}));
@@ -143,7 +145,8 @@ class AeronChannelBindingIT {
     }
 
     @Test
-    void multipleEvents_arriveInOrderWithMonotonicSeqNums() {
+    @DisplayName("multiple events arrive in order with monotonic seq nums")
+    void multipleEventsArriveInOrderWithMonotonicSeqNums() {
         plugin.onBookChanged(new StubBookChanged(1, 10L,
                 new long[]{}, new long[]{}, new long[]{}, new long[]{}));
         plugin.onBookChanged(new StubBookChanged(1, 11L,
@@ -165,7 +168,8 @@ class AeronChannelBindingIT {
     }
 
     @Test
-    void noBackPressure_underNormalLoad() {
+    @DisplayName("no back pressure under normal load")
+    void noBackPressureUnderNormalLoad() {
         for (int i = 0; i < 50; i++) {
             plugin.onBookChanged(new StubBookChanged(1, i,
                     new long[]{}, new long[]{}, new long[]{}, new long[]{}));

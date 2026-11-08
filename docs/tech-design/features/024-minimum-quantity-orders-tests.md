@@ -33,7 +33,7 @@
 | `MinQtyAuctionUncrossingTest` | `market-matching` | Integration | Rules MQ-12, AC-MQ-18, AC-MQ-19 — MinQty ignored during uncrossing; resumes in CONTINUOUS |
 | `MinQtyStopLimitIntegrationTest` | `market-matching` | Integration | AC-MQ-20 — stop-limit with MinQty: applied after trigger |
 | `MinQtySweepBenchmark` | `market-matching` | JMH | Throughput impact of MinQty skip check on hot path; `minQty=0` baseline vs `minQty>0` skip path |
-| `MinQtyOrderSystemTest` (Phase 3 extensions) | `market-system-tests` | System | AC-MQ-25 (`minQty_satisfiedByCumulativeMultipleRestingOrders` — per-fill MQ-4 across multiple resting candidates), AC-MQ-26 (`restingMinQty_skippedByAggressorBelowThreshold` — resting-side MQ-3 enforcement). Built on `TopologyASystemTest` |
+| `MinQtyOrderSystemTest` (Phase 3 extensions) | `market-system-tests` | System | AC-MQ-25 (`minQtySatisfiedByCumulativeMultipleRestingOrders` — per-fill MQ-4 across multiple resting candidates), AC-MQ-26 (`restingMinQtySkippedByAggressorBelowThreshold` — resting-side MQ-3 enforcement). Built on `TopologyASystemTest` |
 
 ---
 

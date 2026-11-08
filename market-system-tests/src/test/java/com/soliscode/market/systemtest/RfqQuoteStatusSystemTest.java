@@ -7,6 +7,7 @@ import java.util.concurrent.locks.LockSupport;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -62,7 +63,8 @@ class RfqQuoteStatusSystemTest extends RfqVenueSupport {
     }
 
     @Test
-    void aStatusRequest_isAnsweredForEachWayFix44Asks_withTheSessionsOwnOnly() {
+    @DisplayName("a status request is answered for each way fix 44 asks with the sessions own only")
+    void aStatusRequestIsAnsweredForEachWayFix44AsksWithTheSessionsOwnOnly() {
         String quoteReqId = id("ALL");
         String venueRfq = openRfq(quoteReqId);
         String own = id("D");
@@ -132,7 +134,8 @@ class RfqQuoteStatusSystemTest extends RfqVenueSupport {
     }
 
     @Test
-    void afterADealersReconnect_theAnswerShowsTheQuoteItsDisconnectWithdrew() {
+    @DisplayName("after a dealers reconnect the answer shows the quote its disconnect withdrew")
+    void afterADealersReconnectTheAnswerShowsTheQuoteItsDisconnectWithdrew() {
         String quoteReqId = id("DLR");
         String venueRfq = openRfq(quoteReqId);
         venueRfq(otherDealer(), SYMBOL);
@@ -162,7 +165,8 @@ class RfqQuoteStatusSystemTest extends RfqVenueSupport {
     }
 
     @Test
-    void afterARequestersReconnect_theAnswerShowsWhatIsOpenAndWhatTheDisconnectEnded() {
+    @DisplayName("after a requesters reconnect the answer shows what is open and what the disconnect ended")
+    void afterARequestersReconnectTheAnswerShowsWhatIsOpenAndWhatTheDisconnectEnded() {
         String ended = id("END");
         String endedRfq = openRfq(ended);
 

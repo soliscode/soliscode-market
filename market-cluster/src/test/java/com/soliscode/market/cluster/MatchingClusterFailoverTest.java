@@ -4,6 +4,7 @@ import java.time.Duration;
 import java.util.List;
 
 import org.agrona.collections.Long2LongHashMap;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.slf4j.Logger;
@@ -26,7 +27,8 @@ class MatchingClusterFailoverTest {
     private static final long HEARTBEAT_TIMEOUT_MS = 2_000;
 
     @Test
-    void whenTheLeaderIsKilledUnderLoad_noRequestIsLostOrDuplicated_andServiceResumes() {
+    @DisplayName("when the leader is killed under load no request is lost or duplicated and service resumes")
+    void whenTheLeaderIsKilledUnderLoadNoRequestIsLostOrDuplicatedAndServiceResumes() {
         SpikeVenue venue = new SpikeVenue(4, 1 << 15);
         try (SpikeCluster cluster = new SpikeCluster(SpikeCluster.workDir("failover"), 3, venue, "backoff",
                 HEARTBEAT_TIMEOUT_MS, 1 << 16)) {

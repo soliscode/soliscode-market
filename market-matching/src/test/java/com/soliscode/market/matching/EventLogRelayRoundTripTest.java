@@ -6,6 +6,7 @@ import java.util.List;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -52,7 +53,8 @@ class EventLogRelayRoundTripTest {
     }
 
     @Test
-    void should_roundTripEvents_throughRelayServerAndTransport()
+    @DisplayName("should round trip events through relay server and transport")
+    void shouldRoundTripEventsThroughRelayServerAndTransport()
             throws Exception {
         // Write events with known field values
         MatchingEvent e1 = new StubMatchingEvent(
@@ -86,7 +88,8 @@ class EventLogRelayRoundTripTest {
     }
 
     @Test
-    void should_streamAllEvents_whenStartFromZero()
+    @DisplayName("should stream all events when start from zero")
+    void shouldStreamAllEventsWhenStartFromZero()
             throws Exception {
         // Write 5 events
         writer.append(new StubMatchingEvent(
@@ -120,7 +123,8 @@ class EventLogRelayRoundTripTest {
     }
 
     @Test
-    void should_catchUpFromMiddle_whenStartPositionSpecified()
+    @DisplayName("should catch up from middle when start position specified")
+    void shouldCatchUpFromMiddleWhenStartPositionSpecified()
             throws Exception {
         // Write 5 events, record index of event 3
         writer.append(new StubMatchingEvent(

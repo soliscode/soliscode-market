@@ -13,7 +13,7 @@
 | [`TradeCaptureReportBuilderTest`](../../../market-session/src/test/java/com/soliscode/market/session/TradeCaptureReportBuilderTest.java) | `market-session` | Unit | AC-DC-02, AC-DC-16 — Phase 8.1 |
 | `DropCopyDispatcherTest` | `market-session` | Unit | AC-DC-07, AC-DC-08, AC-DC-12, AC-DC-13, AC-DC-14, AC-DC-15 |
 | [`DropCopyDispatcherFanoutTest`](../../../market-session/src/test/java/com/soliscode/market/session/DropCopyDispatcherFanoutTest.java) | `market-session` | Unit | AC-DC-08, AC-DC-14, AC-DC-15, **AC-DC-22 (regulatory firm-isolation)** — Phase 8.1 |
-| `DropCopySystemTest` | `market-system-tests` | System | **DEFERRED — Phase 8.1**: blocked on four wiring gaps documented in [`017-drop-copy.md` § Phase 8.1 wiring gaps](017-drop-copy.md#phase-81-wiring-gaps-system-test-deferral) and the Phase 8.1 progress entry. Planned scenarios: `dropCopy_receivesMirrorOfExecutionReports`, `dropCopy_pairedTcrForAggressorAndPassive`, `dropCopy_reconnect_resendsRecentReports`, `dropCopy_isolation_neverReceivesUnrelatedFirms`. |
+| `DropCopySystemTest` | `market-system-tests` | System | **DEFERRED — Phase 8.1**: blocked on four wiring gaps documented in [`017-drop-copy.md` § Phase 8.1 wiring gaps](017-drop-copy.md#phase-81-wiring-gaps-system-test-deferral) and the Phase 8.1 progress entry. Planned scenarios: `dropCopy_receivesMirrorOfExecutionReports`, `dropCopyPairedTcrForAggressorAndPassive`, `dropCopyReconnectResendsRecentReports`, `dropCopyIsolationNeverReceivesUnrelatedFirms`. |
 | `DropCopySessionStateTest` | `market-session` | Unit | AC-DC-13 |
 | `DropCopyConsumerThreadTest` | `market-session` | Unit | AC-DC-10, AC-DC-12 |
 | `SessionHandlerDropCopyTest` | `market-session` | Unit | AC-DC-07, AC-DC-09, AC-DC-10 |

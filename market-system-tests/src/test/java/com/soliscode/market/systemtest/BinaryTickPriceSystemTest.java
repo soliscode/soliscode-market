@@ -15,6 +15,7 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.Banner;
@@ -142,7 +143,8 @@ class BinaryTickPriceSystemTest {
     }
 
     @Test
-    void ordersAt99Point515625And99Point50390625_tradeAndAreReportedExactly() {
+    @DisplayName("orders at 99 point 515625 and 99 point 50390625 trade and are reported exactly")
+    void ordersAt99Point515625And99Point50390625TradeAndAreReportedExactly() {
         marketData.subscribe("AAPL");
 
         String lowAsk = uniqueId();
@@ -181,7 +183,8 @@ class BinaryTickPriceSystemTest {
     }
 
     @Test
-    void anRfqQuotedIn256ths_executesExactly() throws Exception {
+    @DisplayName("an rfq quoted in 256 ths executes exactly")
+    void anRfqQuotedIn256thsExecutesExactly() throws Exception {
         window(FieldOverride.set(WINDOW), FieldOverride.set(RfqWindowType.TIMER));
         try {
             ArtioFixTestClient dealer = seller;
@@ -214,7 +217,8 @@ class BinaryTickPriceSystemTest {
     }
 
     @Test
-    void ticksOf256ths128thsAnd64ths_areEnforced_andAnOffTickPriceIsRejectedWithTheReason() throws Exception {
+    @DisplayName("ticks of 256 ths 128 ths and 64 ths are enforced and an off tick price is rejected with the reason")
+    void ticksOf256ths128thsAnd64thsAreEnforcedAndAnOffTickPriceIsRejectedWithTheReason() throws Exception {
         assertThat(rejection("99.501953125")).as("1/512 on a 1/256 tick")
                 .isEqualTo("Price not a multiple of tick size");
         assertThat(rejection("99.50390625")).as("on the 1/256 tick").isNull();

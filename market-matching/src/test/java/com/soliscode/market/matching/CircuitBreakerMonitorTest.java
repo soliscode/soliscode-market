@@ -1,5 +1,6 @@
 package com.soliscode.market.matching;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -14,7 +15,8 @@ class CircuitBreakerMonitorTest {
 
     // AC-MP-37 complement: fill within band does not trigger
     @Test
-    void should_notTrigger_when_fillPriceWithinBand() {
+    @DisplayName("should not trigger when fill price within band")
+    void shouldNotTriggerWhenFillPriceWithinBand() {
         CircuitBreakerMonitor monitor = new CircuitBreakerMonitor(
                 1, 500, CircuitBreakerReference.LAST_TRADE, 60, 5);
         long refPx = 10000L;
@@ -26,7 +28,8 @@ class CircuitBreakerMonitorTest {
 
     // Rule CB-1: fill outside band triggers
     @Test
-    void should_setTriggerFlag_when_fillPriceExceedsBand() {
+    @DisplayName("should set trigger flag when fill price exceeds band")
+    void shouldSetTriggerFlagWhenFillPriceExceedsBand() {
         CircuitBreakerMonitor monitor = new CircuitBreakerMonitor(
                 1, 500, CircuitBreakerReference.LAST_TRADE, 60, 5);
         long refPx = 10000L;
@@ -38,7 +41,8 @@ class CircuitBreakerMonitorTest {
 
     // AC-MP-37, Rule CB-2: cooldown prevents re-trigger
     @Test
-    void should_respectCooldown_when_recentTriggerOccurred() {
+    @DisplayName("should respect cooldown when recent trigger occurred")
+    void shouldRespectCooldownWhenRecentTriggerOccurred() {
         CircuitBreakerMonitor monitor = new CircuitBreakerMonitor(
                 1, 500, CircuitBreakerReference.LAST_TRADE, 60, 5);
         long refPx = 10000L;
@@ -55,7 +59,8 @@ class CircuitBreakerMonitorTest {
     }
 
     @Test
-    void should_allowTriggerAfterCooldown_when_cooldownExpired() {
+    @DisplayName("should allow trigger after cooldown when cooldown expired")
+    void shouldAllowTriggerAfterCooldownWhenCooldownExpired() {
         CircuitBreakerMonitor monitor = new CircuitBreakerMonitor(
                 1, 500, CircuitBreakerReference.LAST_TRADE, 1, 5); // 1 second cooldown
         long refPx = 10000L;
@@ -72,7 +77,8 @@ class CircuitBreakerMonitorTest {
 
     // Rule PH-5: daily cap reached, next breach halts instead of auction
     @Test
-    void should_honorDailyCap_when_maxIntradayAuctionsReached() {
+    @DisplayName("should honor daily cap when max intraday auctions reached")
+    void shouldHonorDailyCapWhenMaxIntradayAuctionsReached() {
         CircuitBreakerMonitor monitor = new CircuitBreakerMonitor(
                 1, 500, CircuitBreakerReference.LAST_TRADE, 0, 2); // dailyCap=2, no cooldown
         long refPx = 10000L;
@@ -91,14 +97,16 @@ class CircuitBreakerMonitorTest {
     }
 
     @Test
-    void should_notTrigger_when_referencePriceIsZero() {
+    @DisplayName("should not trigger when reference price is zero")
+    void shouldNotTriggerWhenReferencePriceIsZero() {
         CircuitBreakerMonitor monitor = new CircuitBreakerMonitor(
                 1, 500, CircuitBreakerReference.LAST_TRADE, 60, 5);
         assertThat(monitor.checkFill(10600L, 0L, System.nanoTime())).isFalse();
     }
 
     @Test
-    void should_resetDailyCount_when_resetDailyCountCalled() {
+    @DisplayName("should reset daily count when reset daily count called")
+    void shouldResetDailyCountWhenResetDailyCountCalled() {
         CircuitBreakerMonitor monitor = new CircuitBreakerMonitor(
                 1, 500, CircuitBreakerReference.LAST_TRADE, 0, 2);
         long refPx = 10000L;

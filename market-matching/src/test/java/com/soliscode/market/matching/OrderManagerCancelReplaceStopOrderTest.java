@@ -3,6 +3,7 @@ package com.soliscode.market.matching;
 import java.util.List;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -57,7 +58,8 @@ class OrderManagerCancelReplaceStopOrderTest {
     }
 
     @Test
-    void cancelOfRestingStopOrder_emitsCancelled_andRemovesFromStopList() {
+    @DisplayName("cancel of resting stop order emits cancelled and removes from stop list")
+    void cancelOfRestingStopOrderEmitsCancelledAndRemovesFromStopList() {
         // Submit a buy stop @11000 — sits on the stop list, not on the order book
         var stopCmd = MatchingCommandFixtures.stopBuy(50L, 11000L, 100L);
         List<MatchingEvent> ackEvents = orderManager.process(stopCmd, engine);

@@ -547,7 +547,7 @@ mvn test -Dtest="WeightedTokenBucketTest,FirmTokenBucketTest,FirmTokenBucketRegi
 mvn test -Dtest=WeightedTokenBucketTest -pl market-session
 
 # Single method
-mvn test -Dtest=WeightedTokenBucketTest#exactCapacityBurst_isAccepted -pl market-session
+mvn test -Dtest=WeightedTokenBucketTest#shouldAllowBurstUpToCapacity -pl market-session
 
 # JMH benchmarks (after mvn package)
 java -jar market-session/target/benchmarks.jar -f 1 -wi 5 -i 10 ".*TokenBucket.*"

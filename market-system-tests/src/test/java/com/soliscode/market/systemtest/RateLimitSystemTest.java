@@ -6,6 +6,7 @@ import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -66,7 +67,8 @@ class RateLimitSystemTest extends TopologyASystemTest {
 
     /// AC-RL-01: message rate limit rejects when exceeded.
     @Test
-    void messageRateLimit_rejectsWhenExceeded() {
+    @DisplayName("message rate limit rejects when exceeded")
+    void messageRateLimitRejectsWhenExceeded() {
         int burst = 20;
         java.util.List<String> ids = new java.util.ArrayList<>(burst);
         for (int i = 0; i < burst; i++) {
@@ -96,7 +98,8 @@ class RateLimitSystemTest extends TopologyASystemTest {
 
     /// AC-RL-02: OTR monitor is wired and recording orders.
     @Test
-    void orderToTradeRatio_monitorIsWired() {
+    @DisplayName("order to trade ratio monitor is wired")
+    void orderToTradeRatioMonitorIsWired() {
         String id = uniqueId();
         artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(id).symbol("AAPL").side('1').orderType('2')
@@ -157,7 +160,8 @@ class RateLimitSystemTest extends TopologyASystemTest {
     /// AC-RL-04: firm rate limit independent of session. Two order-entry
     /// sessions on Firm Beta share the firm-level token bucket.
     @Test
-    void firmRateLimit_independentOfSession() {
+    @DisplayName("firm rate limit independent of session")
+    void firmRateLimitIndependentOfSession() {
         ArtioFixTestClient client1 = additionalArtioOrderEntryClient("ARTIOCLIENT2");
         ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCLIENT2B");
         int burst = 20;

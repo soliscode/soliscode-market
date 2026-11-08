@@ -3,6 +3,7 @@ package com.soliscode.market.marketdata.sbe;
 import org.agrona.DirectBuffer;
 import org.agrona.MutableDirectBuffer;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.api.BookChanged;
@@ -48,7 +49,8 @@ class SbeDefaultPluginTest {
     }
 
     @Test
-    void identity_matchesSchemaConstants() {
+    @DisplayName("identity matches schema constants")
+    void identityMatchesSchemaConstants() {
         assertThat(plugin.formatId()).isEqualTo("venue.default");
         assertThat(plugin.schemaVersion()).isEqualTo(SCHEMA_VERSION);
         assertThat(plugin.channels()).containsExactly(channel);
@@ -56,7 +58,8 @@ class SbeDefaultPluginTest {
     }
 
     @Test
-    void onBookChanged_emitsSnapshotFullRefresh_withCorrectFields() {
+    @DisplayName("on book changed emits snapshot full refresh with correct fields")
+    void onBookChangedEmitsSnapshotFullRefreshWithCorrectFields() {
         plugin.onBookChanged(new TestBookChanged(7L, 42,
                 new long[]{100_000_000_000L, 99_000_000_000L}, new long[]{10, 20},
                 new long[]{101_000_000_000L, 102_000_000_000L}, new long[]{15, 25}));
@@ -93,7 +96,8 @@ class SbeDefaultPluginTest {
     }
 
     @Test
-    void onBookDelta_emitsIncrementalRefresh_withCorrectFields() {
+    @DisplayName("on book delta emits incremental refresh with correct fields")
+    void onBookDeltaEmitsIncrementalRefreshWithCorrectFields() {
         plugin.onBookDelta(new TestBookDelta(11L, 42,
                 new int[]{0, 1},               // side: BUY, SELL
                 new int[]{0, 2},               // action: NEW, DELETE
@@ -123,7 +127,8 @@ class SbeDefaultPluginTest {
     }
 
     @Test
-    void onTrade_emitsTradeReport_withCorrectFields() {
+    @DisplayName("on trade emits trade report with correct fields")
+    void onTradeEmitsTradeReportWithCorrectFields() {
         plugin.onTrade(new MdSbeTrade(42, 999L, 100_500_000_000L, 50L, true, 1_700_000_000L));
 
         DecodedHeader hdr = decodeHeader();
@@ -144,7 +149,8 @@ class SbeDefaultPluginTest {
     }
 
     @Test
-    void onTrade_rfq_emitsTradeReport_withMechanismRfq_atTheEndOfTheBlock() {
+    @DisplayName("on trade rfq emits trade report with mechanism rfq at the end of the block")
+    void onTradeRfqEmitsTradeReportWithMechanismRfqAtTheEndOfTheBlock() {
         // T-0307 (ADR 049 §8): schema version 3 appends `mechanism`; a version-2 decoder reads
         // the block up to it and skips it by blockLength.
         plugin.onTrade(new MdSbeTrade(42, 999L, 100_500_000_000L, 50L, false, 1_700_000_000L,
@@ -173,7 +179,8 @@ class SbeDefaultPluginTest {
     }
 
     @Test
-    void onSecurityState_emitsSecurityStatus_withCorrectFields() {
+    @DisplayName("on security state emits security status with correct fields")
+    void onSecurityStateEmitsSecurityStatusWithCorrectFields() {
         plugin.onSecurityState(new MdSbeSecurityStateEvent(
                 42, MdSbeSecurityState.HALTED, 7, 1_700_000_000L));
 
@@ -190,7 +197,8 @@ class SbeDefaultPluginTest {
     }
 
     @Test
-    void onSystemEvent_emitsSystemEvent_withCorrectFields() {
+    @DisplayName("on system event emits system event with correct fields")
+    void onSystemEventEmitsSystemEventWithCorrectFields() {
         plugin.onSystemEvent(new MdSbeSystemEvent(
                 MdSbeSystemEvent.CODE_MARKET_OPEN, 1_700_000_000L));
 
@@ -205,7 +213,8 @@ class SbeDefaultPluginTest {
     }
 
     @Test
-    void channelSeqNum_isDenseAndMonotonic_acrossMixedMessageTypes_perRuleWIR4() {
+    @DisplayName("channel seq num is dense and monotonic across mixed message types per rule WIR4")
+    void channelSeqNumIsDenseAndMonotonicAcrossMixedMessageTypesPerRuleWIR4() {
         plugin.onBookChanged(new TestBookChanged(1, 42,
                 new long[]{}, new long[]{}, new long[]{}, new long[]{}));
         plugin.onBookDelta(new TestBookDelta(2, 42,

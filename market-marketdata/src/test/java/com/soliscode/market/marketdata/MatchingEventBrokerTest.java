@@ -3,6 +3,7 @@ package com.soliscode.market.marketdata;
 import java.util.ArrayList;
 import java.util.List;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -80,7 +81,8 @@ final class MatchingEventBrokerTest {
     }
 
     @Test
-    void rfqTrade_fansOutInRegistrationOrder_andNeverReachesOnTrade() {
+    @DisplayName("rfq trade fans out in registration order and never reaches on trade")
+    void rfqTradeFansOutInRegistrationOrderAndNeverReachesOnTrade() {
         // T-0307: an RFQ trade is its own callback, so order-book consumers never see it.
         MatchingEventBroker broker = new MatchingEventBroker();
         List<String> trace = new ArrayList<>();
@@ -96,7 +98,8 @@ final class MatchingEventBrokerTest {
     }
 
     @Test
-    void rfqTrade_listenerFailure_doesNotStopFanOut_andTheAdapterForwardsIt() {
+    @DisplayName("rfq trade listener failure does not stop fan out and the adapter forwards it")
+    void rfqTradeListenerFailureDoesNotStopFanOutAndTheAdapterForwardsIt() {
         MatchingEventBroker broker = new MatchingEventBroker();
         List<String> trace = new ArrayList<>();
         broker.register(new MatchingEventListener() {

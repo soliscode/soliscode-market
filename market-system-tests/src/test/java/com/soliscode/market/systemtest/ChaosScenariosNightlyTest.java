@@ -12,6 +12,7 @@ import java.util.concurrent.locks.LockSupport;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.slf4j.Logger;
@@ -36,25 +37,25 @@ import static org.assertj.core.api.Assertions.assertThat;
 ///
 /// The F-036 scenarios, and where each runs:
 ///
-/// - Primary host (host-1) total loss: [#theLeadersHostIsLost_aNewLeaderTakesTheFlow] (the matching
-///   leader's host), and [#theSessionsHostIsLost_theColdSpareTakesTheFlow] (Topology D: the session's).
+/// - Primary host (host-1) total loss: [#theLeadersHostIsLostANewLeaderTakesTheFlow] (the matching
+///   leader's host), and [#theSessionsHostIsLostTheColdSpareTakesTheFlow] (Topology D: the session's).
 /// - Standby host total loss, and arbiter (etcd-only) host loss:
-///   [#aFollowersHostIsLost_theFlowGoesOn]; every host runs a member, and the cluster keeps its majority.
-/// - Matching primary OOM: [#aMatchingMemberCrashes_itsAgentRestartsIt_andItRejoins] (`kill -9`; the
+///   [#aFollowersHostIsLostTheFlowGoesOn]; every host runs a member, and the cluster keeps its majority.
+/// - Matching primary OOM: [#aMatchingMemberCrashesItsAgentRestartsItAndItRejoins] (`kill -9`; the
 ///   agent restarts it).
 /// - Matching primary GC pause beyond the lease TTL:
-///   [#theLeaderStallsBeyondItsHeartbeat_andRejoinsAsAFollower] (`SIGSTOP` past the heartbeat timeout).
-/// - Session-1 crash: [#theSessionProcessCrashes_itsAgentRestartsIt] (C), and
-///   [#theSessionsHostIsLost_theColdSpareTakesTheFlow] (D); with the sessions replicated (T-0269),
-///   [#theSessionsHostIsLost_theSpareResumesItsSessions]: the participants' sessions continue.
-/// - Coordinator crash: [#theCoordinatorCrashes_theFlowGoesOn].
+///   [#theLeaderStallsBeyondItsHeartbeatAndRejoinsAsAFollower] (`SIGSTOP` past the heartbeat timeout).
+/// - Session-1 crash: [#theSessionProcessCrashesItsAgentRestartsIt] (C), and
+///   [#theSessionsHostIsLostTheColdSpareTakesTheFlow] (D); with the sessions replicated (T-0269),
+///   [#theSessionsHostIsLostTheSpareResumesItsSessions]: the participants' sessions continue.
+/// - Coordinator crash: [#theCoordinatorCrashesTheFlowGoesOn].
 /// - Sequencer primary crash: none; a cluster's log is its sequencer (ADR 041).
 ///
 /// Not run here: network partitions and inter-region scenarios (T-0092 leaves out network emulation;
 /// every host is this machine); disk-full, file-descriptor and etcd-disk exhaustion (they need
 /// filesystem quotas the test machine does not give); an etcd member crash (the tests run one etcd);
 /// a market-data primary crash: the scaled-out market-data layer (T-0266) has no primary;
-/// [#aMarketDataProcessCrashes_theSpareTakesItsSlot_andItsSessionsResume] is the crash of one of its
+/// [#aMarketDataProcessCrashesTheSpareTakesItsSlotAndItsSessionsResume] is the crash of one of its
 /// processes.
 ///
 /// Nightly only (`mvn -pl market-system-tests test -Pnightly`): each scenario deploys a venue.
@@ -118,7 +119,8 @@ class ChaosScenariosNightlyTest {
     }
 
     @Test
-    void theLeadersHostIsLost_aNewLeaderTakesTheFlow() throws Exception {
+    @DisplayName("the leaders host is lost a new leader takes the flow")
+    void theLeadersHostIsLostANewLeaderTakesTheFlow() throws Exception {
         OrchestratorProcessFixture fixture = deployTopologyC();
         OrderFlow flow = flow("leader-host");
         LockSupport.parkNanos(Duration.ofSeconds(3).toNanos());
@@ -134,7 +136,8 @@ class ChaosScenariosNightlyTest {
     }
 
     @Test
-    void aFollowersHostIsLost_theFlowGoesOn() throws Exception {
+    @DisplayName("a followers host is lost the flow goes on")
+    void aFollowersHostIsLostTheFlowGoesOn() throws Exception {
         OrchestratorProcessFixture fixture = deployTopologyC();
         OrderFlow flow = flow("follower-host");
         LockSupport.parkNanos(Duration.ofSeconds(3).toNanos());
@@ -155,7 +158,8 @@ class ChaosScenariosNightlyTest {
     }
 
     @Test
-    void aMatchingMemberCrashes_itsAgentRestartsIt_andItRejoins() throws Exception {
+    @DisplayName("a matching member crashes its agent restarts it and it rejoins")
+    void aMatchingMemberCrashesItsAgentRestartsItAndItRejoins() throws Exception {
         deployTopologyC();
         OrderFlow flow = flow("member-crash");
         LockSupport.parkNanos(Duration.ofSeconds(3).toNanos());
@@ -171,7 +175,8 @@ class ChaosScenariosNightlyTest {
     }
 
     @Test
-    void theLeaderStallsBeyondItsHeartbeat_andRejoinsAsAFollower() throws Exception {
+    @DisplayName("the leader stalls beyond its heartbeat and rejoins as a follower")
+    void theLeaderStallsBeyondItsHeartbeatAndRejoinsAsAFollower() throws Exception {
         deployTopologyC();
         OrderFlow flow = flow("leader-stall");
         LockSupport.parkNanos(Duration.ofSeconds(3).toNanos());
@@ -192,7 +197,8 @@ class ChaosScenariosNightlyTest {
     }
 
     @Test
-    void theSessionProcessCrashes_itsAgentRestartsIt() throws Exception {
+    @DisplayName("the session process crashes its agent restarts it")
+    void theSessionProcessCrashesItsAgentRestartsIt() throws Exception {
         deployTopologyC();
         OrderFlow flow = flow("session-crash");
         LockSupport.parkNanos(Duration.ofSeconds(3).toNanos());
@@ -210,7 +216,8 @@ class ChaosScenariosNightlyTest {
     }
 
     @Test
-    void theSessionsHostIsLost_theColdSpareTakesTheFlow() throws Exception {
+    @DisplayName("the sessions host is lost the cold spare takes the flow")
+    void theSessionsHostIsLostTheColdSpareTakesTheFlow() throws Exception {
         OrchestratorProcessFixture fixture = deployTopologyD();
         OrderFlow flow = flow("session-host");
         LockSupport.parkNanos(Duration.ofSeconds(3).toNanos());
@@ -235,7 +242,8 @@ class ChaosScenariosNightlyTest {
     /// over. The participants log on again without resetting their sequence numbers; every report
     /// arrives, any repeat marked `PossDupFlag=Y` or `PossResend=Y` ([ResumingOrderFlow]).
     @Test
-    void theSessionsHostIsLost_theSpareResumesItsSessions() throws Exception {
+    @DisplayName("the sessions host is lost the spare resumes its sessions")
+    void theSessionsHostIsLostTheSpareResumesItsSessions() throws Exception {
         for (int i = 1; i <= 3; i++) {
             drivers.add(OrchestratedVenue.launchDriver("chaos-resume-host-" + i));
         }
@@ -256,7 +264,8 @@ class ChaosScenariosNightlyTest {
     }
 
     @Test
-    void theCoordinatorCrashes_theFlowGoesOn() throws Exception {
+    @DisplayName("the coordinator crashes the flow goes on")
+    void theCoordinatorCrashesTheFlowGoesOn() throws Exception {
         OrchestratorProcessFixture fixture = deployTopologyC();
         OrderFlow flow = flow("coordinator-crash");
         LockSupport.parkNanos(Duration.ofSeconds(3).toNanos());
@@ -273,7 +282,8 @@ class ChaosScenariosNightlyTest {
     /// without resetting its sequence numbers, and its session goes on: its subscription resumes
     /// (not sent again), with the book as it was. The order flow is unharmed.
     @Test
-    void aMarketDataProcessCrashes_theSpareTakesItsSlot_andItsSessionsResume() throws Exception {
+    @DisplayName("a market data process crashes the spare takes its slot and its sessions resume")
+    void aMarketDataProcessCrashesTheSpareTakesItsSlotAndItsSessionsResume() throws Exception {
         MediaDriver driver = OrchestratedVenue.launchDriver("chaos-md");
         drivers.add(driver);
         int processBasePort = MarketDataLayerSystemTest.freeBlock(110);

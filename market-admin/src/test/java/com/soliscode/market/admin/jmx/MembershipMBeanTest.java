@@ -4,6 +4,7 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
@@ -39,12 +40,14 @@ class MembershipMBeanTest {
     // ------------------------------------------------------------------
 
     @Test
-    void getFirmCount_empty_returnsZero() {
+    @DisplayName("get firm count empty returns zero")
+    void getFirmCountEmptyReturnsZero() {
         assertThat(mbean.getFirmCount()).isEqualTo(0);
     }
 
     @Test
-    void getFirmCount_withFirms_returnsCorrectCount() {
+    @DisplayName("get firm count with firms returns correct count")
+    void getFirmCountWithFirmsReturnsCorrectCount() {
         membershipService.applyFirmCreated(new Firm(1, "Alpha", false, false, 0L, 0L), SYSTEM);
         membershipService.applyFirmCreated(new Firm(2, "Beta", false, false, 0L, 0L), SYSTEM);
 
@@ -52,7 +55,8 @@ class MembershipMBeanTest {
     }
 
     @Test
-    void getAccountCount_withAccount_returnsOne() {
+    @DisplayName("get account count with account returns one")
+    void getAccountCountWithAccountReturnsOne() {
         membershipService.applyFirmCreated(new Firm(1, "Alpha", false, false, 0L, 0L), SYSTEM);
         membershipService.applyAccountCreated(account(1, 1, "Acc1"), SYSTEM);
 
@@ -60,7 +64,8 @@ class MembershipMBeanTest {
     }
 
     @Test
-    void getSessionCount_withSession_returnsOne() {
+    @DisplayName("get session count with session returns one")
+    void getSessionCountWithSessionReturnsOne() {
         membershipService.applyFirmCreated(new Firm(1, "Alpha", false, false, 0L, 0L), SYSTEM);
         membershipService.applySessionAdded(session("MKTC", "CLIENT1", 1), SYSTEM);
 
@@ -72,7 +77,8 @@ class MembershipMBeanTest {
     // ------------------------------------------------------------------
 
     @Test
-    void getFirmSummary_withFirms_containsIdAndName() {
+    @DisplayName("get firm summary with firms contains id and name")
+    void getFirmSummaryWithFirmsContainsIdAndName() {
         membershipService.applyFirmCreated(new Firm(2, "Beta", false, false, 0L, 0L), SYSTEM);
         membershipService.applyFirmCreated(new Firm(1, "Alpha", false, false, 0L, 0L), SYSTEM);
 
@@ -84,7 +90,8 @@ class MembershipMBeanTest {
     }
 
     @Test
-    void getAccountSummary_withAccount_containsIdAndName() {
+    @DisplayName("get account summary with account contains id and name")
+    void getAccountSummaryWithAccountContainsIdAndName() {
         membershipService.applyFirmCreated(new Firm(1, "Alpha", false, false, 0L, 0L), SYSTEM);
         membershipService.applyAccountCreated(account(1, 1, "Acc1"), SYSTEM);
 
@@ -94,7 +101,8 @@ class MembershipMBeanTest {
     }
 
     @Test
-    void getSessionSummary_withSession_containsCompIds() {
+    @DisplayName("get session summary with session contains comp ids")
+    void getSessionSummaryWithSessionContainsCompIds() {
         membershipService.applyFirmCreated(new Firm(1, "Alpha", false, false, 0L, 0L), SYSTEM);
         membershipService.applySessionAdded(session("MKTC", "CLIENT1", 1), SYSTEM);
 
@@ -108,7 +116,8 @@ class MembershipMBeanTest {
     // ------------------------------------------------------------------
 
     @Test
-    void findFirm_found_returnsString() {
+    @DisplayName("find firm found returns string")
+    void findFirmFoundReturnsString() {
         membershipService.applyFirmCreated(new Firm(1, "Alpha", false, false, 0L, 0L), SYSTEM);
 
         String result = mbean.findFirm(1);
@@ -117,14 +126,16 @@ class MembershipMBeanTest {
     }
 
     @Test
-    void findFirm_notFound_returnsNotFound() {
+    @DisplayName("find firm not found returns not found")
+    void findFirmNotFoundReturnsNotFound() {
         String result = mbean.findFirm(99);
 
         assertThat(result).contains("NOT_FOUND");
     }
 
     @Test
-    void findAccount_found_returnsString() {
+    @DisplayName("find account found returns string")
+    void findAccountFoundReturnsString() {
         membershipService.applyFirmCreated(new Firm(1, "Alpha", false, false, 0L, 0L), SYSTEM);
         membershipService.applyAccountCreated(account(1, 1, "Acc1"), SYSTEM);
 
@@ -134,7 +145,8 @@ class MembershipMBeanTest {
     }
 
     @Test
-    void findAccount_notFound_returnsNotFound() {
+    @DisplayName("find account not found returns not found")
+    void findAccountNotFoundReturnsNotFound() {
         String result = mbean.findAccount(99);
 
         assertThat(result).contains("NOT_FOUND");
@@ -145,7 +157,8 @@ class MembershipMBeanTest {
     // ------------------------------------------------------------------
 
     @Test
-    void suspendFirm_success_returnsOk() {
+    @DisplayName("suspend firm success returns ok")
+    void suspendFirmSuccessReturnsOk() {
         membershipService.applyFirmCreated(new Firm(1, "Alpha", false, false, 0L, 0L), SYSTEM);
 
         String result = mbean.suspendFirm(1, "compliance");
@@ -154,21 +167,24 @@ class MembershipMBeanTest {
     }
 
     @Test
-    void suspendFirm_missingReason_returnsError() {
+    @DisplayName("suspend firm missing reason returns error")
+    void suspendFirmMissingReasonReturnsError() {
         String result = mbean.suspendFirm(1, "");
 
         assertThat(result).startsWith("ERROR");
     }
 
     @Test
-    void suspendFirm_nullReason_returnsError() {
+    @DisplayName("suspend firm null reason returns error")
+    void suspendFirmNullReasonReturnsError() {
         String result = mbean.suspendFirm(1, null);
 
         assertThat(result).startsWith("ERROR");
     }
 
     @Test
-    void suspendFirm_serviceException_returnsError() {
+    @DisplayName("suspend firm service exception returns error")
+    void suspendFirmServiceExceptionReturnsError() {
         MembershipService mockService = Mockito.mock(MembershipService.class);
         CompletableFuture<Void> failed = new CompletableFuture<>();
         failed.completeExceptionally(new IllegalStateException("already suspended"));
@@ -186,7 +202,8 @@ class MembershipMBeanTest {
     // ------------------------------------------------------------------
 
     @Test
-    void resumeFirm_success_returnsOk() {
+    @DisplayName("resume firm success returns ok")
+    void resumeFirmSuccessReturnsOk() {
         membershipService.applyFirmCreated(new Firm(1, "Alpha", true, false, 0L, 0L), SYSTEM);
 
         String result = mbean.resumeFirm(1, "cleared");
@@ -195,14 +212,16 @@ class MembershipMBeanTest {
     }
 
     @Test
-    void resumeFirm_missingReason_returnsError() {
+    @DisplayName("resume firm missing reason returns error")
+    void resumeFirmMissingReasonReturnsError() {
         String result = mbean.resumeFirm(1, "   ");
 
         assertThat(result).startsWith("ERROR");
     }
 
     @Test
-    void resumeFirm_serviceException_returnsError() {
+    @DisplayName("resume firm service exception returns error")
+    void resumeFirmServiceExceptionReturnsError() {
         MembershipService mockService = Mockito.mock(MembershipService.class);
         CompletableFuture<Void> failed = new CompletableFuture<>();
         failed.completeExceptionally(new RuntimeException("not found"));

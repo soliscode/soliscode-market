@@ -1,5 +1,6 @@
 package com.soliscode.market.transport.inprocess;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -11,7 +12,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 class MutableMatchingEventTest {
 
     @Test
-    void should_buildWithFluentSetters_when_allFieldsSet() {
+    @DisplayName("should build with fluent setters when all fields set")
+    void shouldBuildWithFluentSettersWhenAllFieldsSet() {
         MutableMatchingEvent evt = new MutableMatchingEvent()
                 .eventType(1)
                 .orderId(555L)
@@ -39,7 +41,8 @@ class MutableMatchingEventTest {
     }
 
     @Test
-    void should_resetAllFields_when_resetCalled() {
+    @DisplayName("should reset all fields when reset called")
+    void shouldResetAllFieldsWhenResetCalled() {
         MutableMatchingEvent evt = new MutableMatchingEvent()
                 .eventType(1)
                 .orderId(999L)
@@ -54,20 +57,23 @@ class MutableMatchingEventTest {
     }
 
     @Test
-    void should_defaultClOrdId_to_empty() {
+    @DisplayName("should default cl ord id to empty")
+    void shouldDefaultClOrdIdToEmpty() {
         MutableMatchingEvent evt = new MutableMatchingEvent();
         assertThat(evt.clOrdId()).isEmpty();
     }
 
     @Test
-    void should_returnSameInstance_when_fluent_chaining() {
+    @DisplayName("should return same instance when fluent chaining")
+    void shouldReturnSameInstanceWhenFluentChaining() {
         MutableMatchingEvent evt = new MutableMatchingEvent();
         MutableMatchingEvent result = evt.eventType(1).orderId(2L).execType(0);
         assertThat(result).isSameAs(evt);
     }
 
     @Test
-    void should_allowMaxLongValues_when_boundary() {
+    @DisplayName("should allow max long values when boundary")
+    void shouldAllowMaxLongValuesWhenBoundary() {
         MutableMatchingEvent evt = new MutableMatchingEvent()
                 .orderId(Long.MAX_VALUE)
                 .fillPrice(Long.MAX_VALUE)
@@ -79,13 +85,15 @@ class MutableMatchingEventTest {
 
     @Test
     @SuppressWarnings("NullAway")
-    void should_handleNullClOrdId_gracefully() {
+    @DisplayName("should handle null cl ord id gracefully")
+    void shouldHandleNullClOrdIdGracefully() {
         MutableMatchingEvent evt = new MutableMatchingEvent().clOrdId(null);
         assertThat(evt.clOrdId()).isEmpty();
     }
 
     @Test
-    void should_implementMatchingEventInterface() {
+    @DisplayName("should implement matching event interface")
+    void shouldImplementMatchingEventInterface() {
         MatchingEvent evt = new MutableMatchingEvent()
                 .eventType(1).orderId(42L).execType(2);
         assertThat(evt.eventType()).isEqualTo(1);
@@ -94,7 +102,8 @@ class MutableMatchingEventTest {
     }
 
     @Test
-    void should_initialiseAllFieldsToZero_when_constructed() {
+    @DisplayName("should initialise all fields to zero when constructed")
+    void shouldInitialiseAllFieldsToZeroWhenConstructed() {
         MutableMatchingEvent evt = new MutableMatchingEvent();
         assertThat(evt.eventType()).isEqualTo(0);
         assertThat(evt.orderId()).isEqualTo(0L);

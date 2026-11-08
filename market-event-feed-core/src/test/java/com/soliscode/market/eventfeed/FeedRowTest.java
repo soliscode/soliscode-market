@@ -2,6 +2,7 @@ package com.soliscode.market.eventfeed;
 
 import java.util.List;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -10,7 +11,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class FeedRowTest {
 
     @Test
-    void builder_putsEnvelopeFirst_thenFieldsInOrder() {
+    @DisplayName("builder puts envelope first then fields in order")
+    void builderPutsEnvelopeFirstThenFieldsInOrder() {
         FeedRow row = FeedRow.builder(2, 99L, 1_700L)
                 .string("symbol", "AAPL").int64("qty", 10L).float64("vwap", 1.5).bool("halted", true)
                 .string("omitted", null)
@@ -34,7 +36,8 @@ class FeedRowTest {
     }
 
     @Test
-    void invalidRows_areRejected() {
+    @DisplayName("invalid rows are rejected")
+    void invalidRowsAreRejected() {
         assertThatThrownBy(() -> FeedRow.builder(0, 1L, 1L)).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> FeedRow.builder(1, 1L, 1L).int64("srcSeq", 3L))
                 .isInstanceOf(IllegalArgumentException.class);
@@ -51,7 +54,8 @@ class FeedRowTest {
     }
 
     @Test
-    void feedStatus_rendersFlatPerSourceColumns() {
+    @DisplayName("feed status renders flat per source columns")
+    void feedStatusRendersFlatPerSourceColumns() {
         FeedStatus status = new FeedStatus(
                 List.of(new SourceStatus("event-log", true, 12L, 3L, false),
                         new SourceStatus("admin-broadcast", false, -1L, -1L, true)),

@@ -2,6 +2,7 @@ package com.soliscode.market.marketdata;
 
 import java.util.EnumSet;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -14,7 +15,8 @@ class OrderCountWriterTest {
     private final byte[] buffer = new byte[512];
 
     @Test
-    void write_returnsUnchangedOffset_whenOrderCountsDisabled() {
+    @DisplayName("write returns unchanged offset when order counts disabled")
+    void writeReturnsUnchangedOffsetWhenOrderCountsDisabled() {
         // No ORDER_COUNT field group → hasOrderCounts() = false
         DepthCacheEntry e = new DepthCacheEntry(5, "AAPL", EnumSet.of(FieldGroup.DEPTH));
         int end = writer.write(buffer, 0, e);
@@ -22,7 +24,8 @@ class OrderCountWriterTest {
     }
 
     @Test
-    void write_emitsTag346_forEachBidLevel() {
+    @DisplayName("write emits tag 346 for each bid level")
+    void writeEmitsTag346ForEachBidLevel() {
         DepthCacheEntry e = new DepthCacheEntry(5, "AAPL",
                 EnumSet.of(FieldGroup.DEPTH, FieldGroup.ORDER_COUNT));
         // updateFromBookChanged sets bidCount=1, askCount=0; bidOrderCount defaults to 0
@@ -37,7 +40,8 @@ class OrderCountWriterTest {
     }
 
     @Test
-    void write_emitsTag346_forEachAskLevel() {
+    @DisplayName("write emits tag 346 for each ask level")
+    void writeEmitsTag346ForEachAskLevel() {
         DepthCacheEntry e = new DepthCacheEntry(5, "AAPL",
                 EnumSet.of(FieldGroup.DEPTH, FieldGroup.ORDER_COUNT));
         e.updateFromBookChanged(new StubBookChanged(0, 1));
@@ -50,7 +54,8 @@ class OrderCountWriterTest {
     }
 
     @Test
-    void write_returnsZero_whenNoLevels() {
+    @DisplayName("write returns zero when no levels")
+    void writeReturnsZeroWhenNoLevels() {
         DepthCacheEntry e = new DepthCacheEntry(5, "AAPL",
                 EnumSet.of(FieldGroup.DEPTH, FieldGroup.ORDER_COUNT));
         // Empty book

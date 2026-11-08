@@ -7,6 +7,7 @@ import java.util.function.Consumer;
 
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -120,7 +121,8 @@ class PegIcebergTest {
     /// A BID_PEG buy with displayQty=100, totalQty=500 must be accepted,
     /// rested in the book, and tracked with the correct iceberg fields.
     @Test
-    void pegIceberg_isAccepted_withCorrectIcebergFields() {
+    @DisplayName("peg iceberg is accepted with correct iceberg fields")
+    void pegIcebergIsAcceptedWithCorrectIcebergFields() {
         // Establish best bid at 100 so the peg order has a reference price
         processor.processCommand(nextSeqNo++, limitBuy(1L, 100L, 10L));
         assertThat(engine.bids().bestPrice()).isEqualTo(100L);
@@ -144,7 +146,8 @@ class PegIcebergTest {
     /// After best-bid improves, the BID_PEG iceberg must be repriced to the
     /// new best bid and still present in the book.
     @Test
-    void pegIceberg_afterReprice_orderStillLiveAtNewPrice() {
+    @DisplayName("peg iceberg after reprice order still live at new price")
+    void pegIcebergAfterRepriceOrderStillLiveAtNewPrice() {
         // Establish initial best bid at 100
         processor.processCommand(nextSeqNo++, limitBuy(1L, 100L, 10L));
         assertThat(engine.bids().bestPrice()).isEqualTo(100L);
@@ -172,7 +175,8 @@ class PegIcebergTest {
     /// The iceberg clip size stored in `OrderState.displayQty()` must be
     /// unchanged after a peg reprice (the reserve is not consumed by a reprice).
     @Test
-    void pegIceberg_afterReprice_displayQtyPreserved() {
+    @DisplayName("peg iceberg after reprice display qty preserved")
+    void pegIcebergAfterRepriceDisplayQtyPreserved() {
         // Establish initial best bid at 100
         processor.processCommand(nextSeqNo++, limitBuy(1L, 100L, 10L));
 
@@ -200,7 +204,8 @@ class PegIcebergTest {
     /// same `displayQty` as before — the book sees an iceberg clip, not the
     /// full hidden quantity.
     @Test
-    void pegIceberg_afterReprice_bookEntryHasCorrectDisplayQty() {
+    @DisplayName("peg iceberg after reprice book entry has correct display qty")
+    void pegIcebergAfterRepriceBookEntryHasCorrectDisplayQty() {
         // Establish best bid at 100
         processor.processCommand(nextSeqNo++, limitBuy(1L, 100L, 10L));
 
@@ -227,7 +232,8 @@ class PegIcebergTest {
     /// (Rule PEG-8). So the plain limit order that triggered the best-bid
     /// shift must be ahead of the repriced iceberg at the same level.
     @Test
-    void pegIceberg_afterReprice_isAtTailOfNewPriceLevel() {
+    @DisplayName("peg iceberg after reprice is at tail of new price level")
+    void pegIcebergAfterRepriceIsAtTailOfNewPriceLevel() {
         // Establish initial best bid at 100
         processor.processCommand(nextSeqNo++, limitBuy(1L, 100L, 20L));
 
@@ -257,7 +263,8 @@ class PegIcebergTest {
     /// After two successive reprices the peg-iceberg must still be live,
     /// with displayQty and hiddenQty unchanged (reprice moves price, not qty).
     @Test
-    void pegIceberg_afterTwoReprices_stillLiveWithCorrectQty() {
+    @DisplayName("peg iceberg after two reprices still live with correct qty")
+    void pegIcebergAfterTwoRepricesStillLiveWithCorrectQty() {
         // Establish initial best bid at 100
         processor.processCommand(nextSeqNo++, limitBuy(1L, 100L, 10L));
 
@@ -289,7 +296,8 @@ class PegIcebergTest {
     /// Submitting a bid below the current best bid must NOT trigger a reprice
     /// of the peg-iceberg order.
     @Test
-    void pegIceberg_noReprice_whenBestBidUnchanged() {
+    @DisplayName("peg iceberg no reprice when best bid unchanged")
+    void pegIcebergNoRepriceWhenBestBidUnchanged() {
         // Establish initial best bid at 100
         processor.processCommand(nextSeqNo++, limitBuy(1L, 100L, 10L));
 
@@ -325,7 +333,8 @@ class PegIcebergTest {
     /// submitting the order itself populates the bid book, giving the peg a
     /// reference equal to its own submitted price.
     @Test
-    void pegIceberg_goesDormant_whenNoAskRef_thenActivates() {
+    @DisplayName("peg iceberg goes dormant when no ask ref then activates")
+    void pegIcebergGoesDormantWhenNoAskRefThenActivates() {
         // No resting asks — ASK_PEG buy has no reference → goes dormant.
         // Submit at price=50 (below any likely ask; will not cross anything).
         processor.processCommand(nextSeqNo++, pegIcebergBuy(1L, PegType.ASK_PEG, 50L, 500L, 100L));
@@ -358,7 +367,8 @@ class PegIcebergTest {
     /// A sell-side ASK_PEG iceberg must reprice when best ask drops (improves
     /// for sellers), and its displayQty must be preserved.
     @Test
-    void pegIceberg_askPeg_repricedWhenAskDrops_displayQtyPreserved() {
+    @DisplayName("peg iceberg ask peg repriced when ask drops display qty preserved")
+    void pegIcebergAskPegRepricedWhenAskDropsDisplayQtyPreserved() {
         // Establish best ask at 200
         processor.processCommand(nextSeqNo++, limitSell(1L, 200L, 10L));
         assertThat(engine.asks().bestPrice()).isEqualTo(200L);
@@ -391,7 +401,8 @@ class PegIcebergTest {
     /// independently. Both should arrive at the new price; neither should
     /// erroneously inherit iceberg fields from the other.
     @Test
-    void pegIceberg_mixedWithPlainPeg_bothRepricedIndependently() {
+    @DisplayName("peg iceberg mixed with plain peg both repriced independently")
+    void pegIcebergMixedWithPlainPegBothRepricedIndependently() {
         // Establish initial best bid at 100
         processor.processCommand(nextSeqNo++, limitBuy(1L, 100L, 10L));
 

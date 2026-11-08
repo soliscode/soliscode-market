@@ -3,6 +3,7 @@ package com.soliscode.market.marketdata.spi;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.api.BookChanged;
@@ -16,7 +17,8 @@ import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 class MdSbePluginRegistryTest {
 
     @Test
-    void emptyRegistry_startsAndStopsCleanly() {
+    @DisplayName("empty registry starts and stops cleanly")
+    void emptyRegistryStartsAndStopsCleanly() {
         MdSbePluginRegistry r = new MdSbePluginRegistry();
         r.start();
         r.stop();
@@ -24,7 +26,8 @@ class MdSbePluginRegistryTest {
     }
 
     @Test
-    void explicitPlugin_isRegisteredAndStartedAndStopped() {
+    @DisplayName("explicit plugin is registered and started and stopped")
+    void explicitPluginIsRegisteredAndStartedAndStopped() {
         StubPlugin p = new StubPlugin("test.fmt", 1);
         MdSbePluginRegistry r = new MdSbePluginRegistry(List.of(p), List.of());
         r.start();
@@ -36,7 +39,8 @@ class MdSbePluginRegistryTest {
     }
 
     @Test
-    void duplicateFormatKey_failsBoot_perRulePLG3() {
+    @DisplayName("duplicate format key fails boot per rule PLG3")
+    void duplicateFormatKeyFailsBootPerRulePLG3() {
         StubPlugin a = new StubPlugin("dup.fmt", 1);
         StubPlugin b = new StubPlugin("dup.fmt", 1);
         assertThatExceptionOfType(MdSbePluginException.class)
@@ -46,7 +50,8 @@ class MdSbePluginRegistryTest {
     }
 
     @Test
-    void distinctSchemaVersions_coexist() {
+    @DisplayName("distinct schema versions coexist")
+    void distinctSchemaVersionsCoexist() {
         StubPlugin v1 = new StubPlugin("evo.fmt", 1);
         StubPlugin v2 = new StubPlugin("evo.fmt", 2);
         MdSbePluginRegistry r = new MdSbePluginRegistry(List.of(v1, v2), List.of());
@@ -56,7 +61,8 @@ class MdSbePluginRegistryTest {
     }
 
     @Test
-    void pluginThatFailsToStart_isDroppedFromActiveSet_perRulePLG6() {
+    @DisplayName("plugin that fails to start is dropped from active set per rule PLG6")
+    void pluginThatFailsToStartIsDroppedFromActiveSetPerRulePLG6() {
         StubPlugin good = new StubPlugin("good.fmt", 1);
         ThrowingStartPlugin bad = new ThrowingStartPlugin("bad.fmt", 1);
         MdSbePluginRegistry r = new MdSbePluginRegistry(List.of(good, bad), List.of());
@@ -67,13 +73,15 @@ class MdSbePluginRegistryTest {
     }
 
     @Test
-    void lookup_missingKey_returnsNull() {
+    @DisplayName("lookup missing key returns null")
+    void lookupMissingKeyReturnsNull() {
         MdSbePluginRegistry r = new MdSbePluginRegistry();
         assertThat(r.lookup("not.there", 1)).isNull();
     }
 
     @Test
-    void doubleStart_isIdempotent() {
+    @DisplayName("double start is idempotent")
+    void doubleStartIsIdempotent() {
         StubPlugin p = new StubPlugin("idem.fmt", 1);
         MdSbePluginRegistry r = new MdSbePluginRegistry(List.of(p), List.of());
         r.start();
@@ -82,7 +90,8 @@ class MdSbePluginRegistryTest {
     }
 
     @Test
-    void doubleStop_isIdempotent() {
+    @DisplayName("double stop is idempotent")
+    void doubleStopIsIdempotent() {
         StubPlugin p = new StubPlugin("idem2.fmt", 1);
         MdSbePluginRegistry r = new MdSbePluginRegistry(List.of(p), List.of());
         r.start();

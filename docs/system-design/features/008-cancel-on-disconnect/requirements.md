@@ -54,12 +54,12 @@ From the system architecture data flow (S3.5 in [../../system/architecture.md](.
 | AC-COD-14 | `PendingCancelAllRegistry.decrementBySessionId` follows the same blocking semantics as the CompID-based decrement | Unit[^cod14] |
 | AC-COD-15 | Independent CompID pairs do not share blocking state in `PendingCancelAllRegistry` | Unit[^cod15] |
 
-[^cod04]: Unit: `PendingCancelAllRegistryTest.should_blockReconnect_untilDecrementReachesZero`.
-[^cod05]: Unit: `PendingCancelAllRegistryTest.should_blockReconnect_untilDecrementReachesZero`
+[^cod04]: Unit: `PendingCancelAllRegistryTest.shouldBlockReconnectUntilDecrementReachesZero`.
+[^cod05]: Unit: `PendingCancelAllRegistryTest.shouldBlockReconnectUntilDecrementReachesZero`
     (final decrement clears the entry, unblocking reconnect).
-[^cod13]: Unit: `PendingCancelAllRegistryTest.should_blockReconnect_untilDecrementReachesZero`.
-[^cod14]: Unit: `PendingCancelAllRegistryTest.should_blockReconnect_untilDecrementBySessionIdReachesZero`.
-[^cod15]: Unit: `PendingCancelAllRegistryTest.should_isolateBlocking_acrossCompIdPairs`.
+[^cod13]: Unit: `PendingCancelAllRegistryTest.shouldBlockReconnectUntilDecrementReachesZero`.
+[^cod14]: Unit: `PendingCancelAllRegistryTest.shouldBlockReconnectUntilDecrementBySessionIdReachesZero`.
+[^cod15]: Unit: `PendingCancelAllRegistryTest.shouldIsolateBlockingAcrossCompIdPairs`.
 
 ## Configuration
 

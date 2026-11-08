@@ -34,7 +34,7 @@
 | `SequencerLogWriterTest` | Unit | Chronicle Queue append, write-order invariant (log before store update) |
 | `SequencerLogWriterReplayTest` | Unit | Not yet written — unblocked as of 2026-04-28 (`SequencerLogReplayer` now exists). Plan: write commands → restart → replay log → assert order book reconstructed. |
 | `SequencerRestartIntegrationTest` | Integration | AC-P-12: restart from log-tail seqNo + 1; WARN when store > log tail |
-| `PersistenceRecoverySystemTest` | System | `should_recoverRestingOrders_afterRestart`, `should_recoverAndMatchAfterRestart` — verifies persistence wiring in-process. Full context-restart recovery deferred to a two-context harness. |
+| `PersistenceRecoverySystemTest` | System | `shouldRecoverRestingOrdersAfterRestart`, `shouldRecoverAndMatchAfterRestart` — verifies persistence wiring in-process. Full context-restart recovery deferred to a two-context harness. |
 
 ### market-session module
 

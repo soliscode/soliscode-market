@@ -5,6 +5,7 @@ import java.util.UUID;
 import java.util.concurrent.locks.LockSupport;
 
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
@@ -61,7 +62,8 @@ class AuctionLifecycleSystemTest extends TopologyASystemTest {
     /// UNCROSSING fires, the auction fills at the max-volume price and
     /// the instrument auto-transitions to CONTINUOUS.
     @Test
-    void openingAuction_collectsOrders_uncrossesAtOpeningPrice() {
+    @DisplayName("opening auction collects orders uncrosses at opening price")
+    void openingAuctionCollectsOrdersUncrossesAtOpeningPrice() {
         ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCLIENT2");
 
         // Move to collecting phase.
@@ -107,7 +109,8 @@ class AuctionLifecycleSystemTest extends TopologyASystemTest {
     /// empty book the engine transitions to CONTINUOUS so quickly we can't
     /// race it. Instead we verify CONTINUOUS is restored.
     @Test
-    void openingAuction_rejectsOrdersDuringUncrossing() {
+    @DisplayName("opening auction rejects orders during uncrossing")
+    void openingAuctionRejectsOrdersDuringUncrossing() {
         // Go straight to UNCROSSING (no orders to cross — empty book).
         scheduler.triggerOpeningAuctionUncrossing(AAPL);
         pause(200);
@@ -126,7 +129,8 @@ class AuctionLifecycleSystemTest extends TopologyASystemTest {
     /// Closing auction with unequal buy/sell quantities: the auction
     /// fills at the matchable quantity and the closing price is recorded.
     @Test
-    void closingAuction_withImbalance_producesPartialFills() {
+    @DisplayName("closing auction with imbalance produces partial fills")
+    void closingAuctionWithImbalanceProducesPartialFills() {
         ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCLIENT2");
 
         /// Start in CONTINUOUS — submit orders that will cross in auction.
@@ -161,7 +165,8 @@ class AuctionLifecycleSystemTest extends TopologyASystemTest {
     /// After closing auction, the scheduler transitions to POST_CLOSE.
     /// In POST_CLOSE with NO_ENTRY mode, new orders are rejected.
     @Test
-    void postClose_rejectsNewOrders() {
+    @DisplayName("post close rejects new orders")
+    void postCloseRejectsNewOrders() {
         // Closing auction (empty) → CLOSED → POST_CLOSE.
         scheduler.triggerClosingAuctionCollecting(AAPL);
         pause(50);
@@ -183,7 +188,8 @@ class AuctionLifecycleSystemTest extends TopologyASystemTest {
     /// Drives the full daily schedule: PRE_OPEN → COLLECTING → UNCROSSING
     /// → [CONTINUOUS] → orders accepted → CLOSING → POST_CLOSE.
     @Test
-    void fullDailyCycle_preOpenThroughPostClose() {
+    @DisplayName("full daily cycle pre open through post close")
+    void fullDailyCyclePreOpenThroughPostClose() {
         // PRE_OPEN — orders accepted (pre-trade checks pass for PRE_OPEN).
         scheduler.triggerPreOpen(AAPL);
         pause(100);

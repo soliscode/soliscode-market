@@ -1,5 +1,6 @@
 package com.soliscode.market.rfq.strategy;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -9,14 +10,16 @@ import static org.assertj.core.api.Assertions.assertThat;
 class RequesterControlledStrategyTest {
 
     @Test
-    void should_neverCloseOnQuoteReceipt() {
+    @DisplayName("should never close on quote receipt")
+    void shouldNeverCloseOnQuoteReceipt() {
         RequesterControlledStrategy strategy = new RequesterControlledStrategy(120);
         assertThat(strategy.onQuoteReceived(1L, 1)).isFalse();
         assertThat(strategy.onQuoteReceived(1L, 10)).isFalse();
     }
 
     @Test
-    void should_setMaxTimerDeadline_onRfqOpened() {
+    @DisplayName("should set max timer deadline on rfq opened")
+    void shouldSetMaxTimerDeadlineOnRfqOpened() {
         RequesterControlledStrategy strategy = new RequesterControlledStrategy(120);
         long before = System.currentTimeMillis();
         long deadline = strategy.onRfqOpened(1L, 1, 0);

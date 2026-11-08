@@ -7,6 +7,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -28,7 +29,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class SnapshotRefresherTest {
 
     @Test
-    void constructor_rejects_zeroOrNegativeInterval() {
+    @DisplayName("constructor rejects zero or negative interval")
+    void constructorRejectsZeroOrNegativeInterval() {
         assertThatThrownBy(() -> new SnapshotRefresher(new RecordingPlugin(),
                 instId -> null, new int[]{1}, Duration.ZERO))
                 .isInstanceOf(IllegalArgumentException.class);
@@ -38,7 +40,8 @@ class SnapshotRefresherTest {
     }
 
     @Test
-    void start_isIdempotent() {
+    @DisplayName("start is idempotent")
+    void startIsIdempotent() {
         RecordingPlugin plugin = new RecordingPlugin();
         SnapshotRefresher r = new SnapshotRefresher(plugin,
                 instId -> null, new int[]{1}, Duration.ofSeconds(60));
@@ -51,7 +54,8 @@ class SnapshotRefresherTest {
     }
 
     @Test
-    void stop_isIdempotent_andSafeWhenNeverStarted() {
+    @DisplayName("stop is idempotent and safe when never started")
+    void stopIsIdempotentAndSafeWhenNeverStarted() {
         SnapshotRefresher r = new SnapshotRefresher(new RecordingPlugin(),
                 instId -> null, new int[]{1}, Duration.ofSeconds(60));
         r.stop();  // no-op
@@ -60,7 +64,8 @@ class SnapshotRefresherTest {
     }
 
     @Test
-    void refreshCycle_invokesOnSnapshotRefresh_forEachInstrument() throws Exception {
+    @DisplayName("refresh cycle invokes on snapshot refresh for each instrument")
+    void refreshCycleInvokesOnSnapshotRefreshForEachInstrument() throws Exception {
         RecordingPlugin plugin = new RecordingPlugin();
         // Provider returns a fresh snapshot for every requested id.
         MdSbeSnapshotProvider provider = instId -> new StubBookChanged(instId, instId * 10L);
@@ -83,7 +88,8 @@ class SnapshotRefresherTest {
     }
 
     @Test
-    void refreshCycle_skipsInstrumentsWhereProviderReturnsNull() throws Exception {
+    @DisplayName("refresh cycle skips instruments where provider returns null")
+    void refreshCycleSkipsInstrumentsWhereProviderReturnsNull() throws Exception {
         RecordingPlugin plugin = new RecordingPlugin();
         // Provider returns null for id=2; non-null for others.
         MdSbeSnapshotProvider provider = instId ->
@@ -103,7 +109,8 @@ class SnapshotRefresherTest {
     }
 
     @Test
-    void runtimeExceptionsInPlugin_doNotKillTheRefreshThread() throws Exception {
+    @DisplayName("runtime exceptions in plugin do not kill the refresh thread")
+    void runtimeExceptionsInPluginDoNotKillTheRefreshThread() throws Exception {
         AtomicInteger calls = new AtomicInteger();
         MdSbeFormatPlugin plugin = new RecordingPlugin() {
             @Override
@@ -130,7 +137,8 @@ class SnapshotRefresherTest {
     }
 
     @Test
-    void instrumentIdsArray_isDefensivelyCopied() {
+    @DisplayName("instrument ids array is defensively copied")
+    void instrumentIdsArrayIsDefensivelyCopied() {
         int[] ids = {1, 2, 3};
         SnapshotRefresher r = new SnapshotRefresher(new RecordingPlugin(),
                 instId -> null, ids, Duration.ofSeconds(60));

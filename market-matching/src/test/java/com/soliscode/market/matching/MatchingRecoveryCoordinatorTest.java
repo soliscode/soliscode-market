@@ -10,6 +10,7 @@ import net.openhft.chronicle.wire.DocumentContext;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -53,7 +54,8 @@ class MatchingRecoveryCoordinatorTest {
     }
 
     @Test
-    void withoutASnapshot_theWholeLogIsReplayed() {
+    @DisplayName("without a snapshot the whole log is replayed")
+    void withoutASnapshotTheWholeLogIsReplayed() {
         StubLogReplayer replayer = new StubLogReplayer();
 
         new MatchingRecoveryCoordinator(snapshots, replayer, eventLogWriter, router).recover();
@@ -63,7 +65,8 @@ class MatchingRecoveryCoordinatorTest {
     }
 
     @Test
-    void withoutASnapshotStore_theWholeLogIsReplayed() {
+    @DisplayName("without a snapshot store the whole log is replayed")
+    void withoutASnapshotStoreTheWholeLogIsReplayed() {
         StubLogReplayer replayer = new StubLogReplayer();
 
         new MatchingRecoveryCoordinator(null, replayer, eventLogWriter, router).recover();
@@ -72,7 +75,8 @@ class MatchingRecoveryCoordinatorTest {
     }
 
     @Test
-    void withASnapshot_itIsRestored_andReplayContinuesAfterIt() {
+    @DisplayName("with a snapshot it is restored and replay continues after it")
+    void withASnapshotItIsRestoredAndReplayContinuesAfterIt() {
         byte[] snapshot = {1, 2, 3};
         snapshots.write(400L, snapshot);
         when(router.restoreSnapshot(any())).thenReturn(400L);
@@ -85,7 +89,8 @@ class MatchingRecoveryCoordinatorTest {
     }
 
     @Test
-    void aCorruptNewestSnapshot_fallsBackToTheOlderOne() throws Exception {
+    @DisplayName("a corrupt newest snapshot falls back to the older one")
+    void aCorruptNewestSnapshotFallsBackToTheOlderOne() throws Exception {
         snapshots.write(100L, new byte[] {1});
         snapshots.write(200L, new byte[] {2});
         try (var files = java.nio.file.Files.list(snapshotDir)) {
@@ -101,7 +106,8 @@ class MatchingRecoveryCoordinatorTest {
     }
 
     @Test
-    void should_writeFenceToEventLog_when_recoveryCalled() {
+    @DisplayName("should write fence to event log when recovery called")
+    void shouldWriteFenceToEventLogWhenRecoveryCalled() {
         StubLogReplayer replayer = new StubLogReplayer();
         MatchingRecoveryCoordinator coordinator =
                 new MatchingRecoveryCoordinator(
@@ -129,7 +135,8 @@ class MatchingRecoveryCoordinatorTest {
     }
 
     @Test
-    void should_setRecoveredFlag_when_recoverCompletes() {
+    @DisplayName("should set recovered flag when recover completes")
+    void shouldSetRecoveredFlagWhenRecoverCompletes() {
         StubLogReplayer replayer = new StubLogReplayer();
         MatchingRecoveryCoordinator coordinator =
                 new MatchingRecoveryCoordinator(
@@ -143,7 +150,8 @@ class MatchingRecoveryCoordinatorTest {
     /// T-0213: one command that throws on replay does not stop the venue from starting; the
     /// commands after it are still applied, as they were live.
     @Test
-    void aCommandThatThrowsOnReplay_isLogged_andReplayContinues() {
+    @DisplayName("a command that throws on replay is logged and replay continues")
+    void aCommandThatThrowsOnReplayIsLoggedAndReplayContinues() {
         List<Long> applied = new ArrayList<>();
         doAnswer(invocation -> {
             long seqNo = invocation.getArgument(0, Long.class);
@@ -167,7 +175,8 @@ class MatchingRecoveryCoordinatorTest {
     }
 
     @Test
-    void should_routeCommandsViaRouter_when_replayed() {
+    @DisplayName("should route commands via router when replayed")
+    void shouldRouteCommandsViaRouterWhenReplayed() {
         List<Long> routedSeqNos = new ArrayList<>();
         doAnswer(invocation -> {
             routedSeqNos.add(invocation.getArgument(0, Long.class));

@@ -8,6 +8,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Set;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.eventfeed.FeedSink;
@@ -33,7 +34,8 @@ class AppDefinitionTest {
     private static final JsonMapper JSON = JsonMapper.builder().build();
 
     @Test
-    void theDevDefinition_passesWebUisValidator() throws IOException {
+    @DisplayName("the dev definition passes web uis validator")
+    void theDevDefinitionPassesWebUisValidator() throws IOException {
         List<MetadataError> errors = new MetadataValidator().validate(Files.readString(DEV));
 
         assertThat(errors).isEmpty();
@@ -42,7 +44,8 @@ class AppDefinitionTest {
     /// The production tables name their Kafka topic in `sourceOptions` (WebUI #217, metadataVersion
     /// 1.18): `market.${VENUE_ID}.state.<table>`, resolved from the monolith's environment.
     @Test
-    void theProdDefinition_passesWebUisValidator_withATopicPerTable() throws IOException {
+    @DisplayName("the prod definition passes web uis validator with a topic per table")
+    void theProdDefinitionPassesWebUisValidatorWithATopicPerTable() throws IOException {
         String prod = Files.readString(PROD);
         for (JsonNode table : JSON.readTree(prod).get("tables")) {
             assertThat(table.path("sourceOptions").path("topic").asString())
@@ -53,7 +56,8 @@ class AppDefinitionTest {
     }
 
     @Test
-    void bothModes_shareTheirTablesPanelsAndCommands_onlyTheSourcesDiffer() throws IOException {
+    @DisplayName("both modes share their tables panels and commands only the sources differ")
+    void bothModesShareTheirTablesPanelsAndCommandsOnlyTheSourcesDiffer() throws IOException {
         ObjectNode dev = (ObjectNode) JSON.readTree(Files.readString(DEV));
         ObjectNode prod = (ObjectNode) JSON.readTree(Files.readString(PROD));
         for (ObjectNode doc : List.of(dev, prod)) {
@@ -68,7 +72,8 @@ class AppDefinitionTest {
     }
 
     @Test
-    void everyTableIsAFeedEntity_andEveryActionNamesACommandThePluginRuns() throws IOException {
+    @DisplayName("every table is a feed entity and every action names a command the plugin runs")
+    void everyTableIsAFeedEntityAndEveryActionNamesACommandThePluginRuns() throws IOException {
         JsonNode dev = JSON.readTree(Files.readString(DEV));
         Set<String> entities = new HashSet<>(VenueProjections.STANDARD_STATE_ENTITIES);
         entities.add(FeedSink.FEED_STATUS_ENTITY);

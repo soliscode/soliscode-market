@@ -16,6 +16,7 @@ import java.util.function.UnaryOperator;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -111,7 +112,8 @@ class TopologyBDualOutputEquivalenceSystemTest {
     }
 
     @Test
-    void theDevPluginAndTheKafkaPath_showTheSameRows_forEveryTable() throws Exception {
+    @DisplayName("the dev plugin and the kafka path show the same rows for every table")
+    void theDevPluginAndTheKafkaPathShowTheSameRowsForEveryTable() throws Exception {
         Path work = Files.createTempDirectory(tempDir, "test");
         broker = EmbeddedKafkaBroker.start(work.resolve("broker"));
         Path root = work.resolve("venue");

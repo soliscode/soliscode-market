@@ -3,6 +3,7 @@ package com.soliscode.market.test.fix.standard;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -15,18 +16,21 @@ class StandardFix44Test {
     private static final String HEADER = "8=FIX.4.4|9=100|35=%s|49=MARKET|56=CLIENT|34=2|52=20261102-00:00:00.000|";
 
     @Test
-    void aQuoteResponseAsFix44HasIt_isStandard() {
+    @DisplayName("a quote response as fix 44 has it is standard")
+    void aQuoteResponseAsFix44HasItIsStandard() {
         assertThat(problems("AJ", "693=R1-N1|117=DLR-Q|694=5|55=UST10Y|")).isEmpty();
     }
 
     @Test
-    void aQuoteResponseWithQuoteReqId_leavesTheStandard() {
+    @DisplayName("a quote response with quote req id leaves the standard")
+    void aQuoteResponseWithQuoteReqIdLeavesTheStandard() {
         assertThat(problems("AJ", "693=R1-N1|131=R1|117=DLR-Q|694=5|55=UST10Y|"))
                 .containsExactly("QuoteReqID (131) is not in FIX 4.4's QuoteResponse (35=AJ)");
     }
 
     @Test
-    void aQuoteStatusReportWithoutQuoteIdOrInstrument_leavesTheStandard() {
+    @DisplayName("a quote status report without quote id or instrument leaves the standard")
+    void aQuoteStatusReportWithoutQuoteIdOrInstrumentLeavesTheStandard() {
         assertThat(problems("AI", "131=MY-QR|297=0|"))
                 .containsExactlyInAnyOrder("QuoteID (117), required in FIX 4.4's QuoteStatusReport, is missing",
                         "Symbol (55), required in FIX 4.4's QuoteStatusReport, is missing");
@@ -34,12 +38,14 @@ class StandardFix44Test {
     }
 
     @Test
-    void fieldsInsideARepeatingGroup_areAllowed() {
+    @DisplayName("fields inside a repeating group are allowed")
+    void fieldsInsideARepeatingGroupAreAllowed() {
         assertThat(problems("R", "131=R1|146=1|55=UST10Y|54=1|38=100|126=20261102-00:00:00|")).isEmpty();
     }
 
     @Test
-    void anUnknownMsgType_isReported() {
+    @DisplayName("an unknown msg type is reported")
+    void anUnknownMsgTypeIsReported() {
         assertThat(problems("ZZ", "")).containsExactly("MsgType ZZ is not in FIX 4.4");
     }
 

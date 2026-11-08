@@ -29,7 +29,7 @@
 | `StandbyLagAlertIntegrationTest` | `market-matching` | Integration | AC-HA-04 |
 | `LeaseAcquireLatencyBenchmark` | `market-matching` | JMH | (N-01 adjacency) |
 | `IsHeldVolatileReadBenchmark` | `market-matching` | JMH | N-03 hot-path volatile read cost |
-| `MatchingHaFailoverSystemTest` | `market-system-tests` | System | `shouldPreserveOrders_afterLeaseReleaseAndReacquire`, `shouldMatchOrders_afterPromotion`, `shouldHandlePromotion_withNoRestingOrders`, `standbyLagAlertEmittedAboveThreshold` |
+| `MatchingHaFailoverSystemTest` | `market-system-tests` | System | `shouldPreserveOrdersAfterLeaseReleaseAndReacquire`, `shouldMatchOrdersAfterPromotion`, `shouldHandlePromotionWithNoRestingOrders`, `standbyLagAlertEmittedAboveThreshold` |
 
 ---
 

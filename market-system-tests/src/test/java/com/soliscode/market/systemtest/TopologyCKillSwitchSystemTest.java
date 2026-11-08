@@ -5,6 +5,7 @@ import java.util.UUID;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Disabled;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.session.KillSwitchRegistry;
@@ -50,7 +51,8 @@ class TopologyCKillSwitchSystemTest extends TopologyCRelaySystemTest {
     }
 
     @Test
-    void killSwitchFirm_blocksNewOrders_allowsCancels() {
+    @DisplayName("kill switch firm blocks new orders allows cancels")
+    void killSwitchFirmBlocksNewOrdersAllowsCancels() {
         /// Place a resting buy.
         String restingId = uniqueId();
         artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
@@ -92,7 +94,8 @@ class TopologyCKillSwitchSystemTest extends TopologyCRelaySystemTest {
     /// thread races with the matching-0 thread on the Chronicle Queue StoreAppender.
     @Disabled("topology-c: direct onKillSwitchFirm call unsafe; admin pipeline required")
     @Test
-    void killSwitchFirm_cancelsAllOpenFirmOrders() {
+    @DisplayName("kill switch firm cancels all open firm orders")
+    void killSwitchFirmCancelsAllOpenFirmOrders() {
         ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCCLIENT2");
 
         String id1a = uniqueId();
@@ -122,7 +125,8 @@ class TopologyCKillSwitchSystemTest extends TopologyCRelaySystemTest {
     }
 
     @Test
-    void killSwitchLift_restoresOrderEntry() {
+    @DisplayName("kill switch lift restores order entry")
+    void killSwitchLiftRestoresOrderEntry() {
         int firmId = firmIdFor("ARTIOCCLIENT1");
         killSwitchRegistry().blockFirm(firmId);
 
@@ -147,7 +151,8 @@ class TopologyCKillSwitchSystemTest extends TopologyCRelaySystemTest {
     }
 
     @Test
-    void killSwitch_doesNotAffectOtherFirms() {
+    @DisplayName("kill switch does not affect other firms")
+    void killSwitchDoesNotAffectOtherFirms() {
         ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCCLIENT2");
 
         /// Block CLIENT1's firm only — CLIENT2 has a different firm.

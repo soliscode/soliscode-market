@@ -3,6 +3,7 @@ package com.soliscode.market.app;
 import java.util.List;
 
 import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -194,7 +195,8 @@ class MarketConfigValidatorTest {
     /// T-0253: an unknown settlement mode stops the venue, naming its key, whether or not
     /// settlement is configured.
     @Test
-    void anUnknownSettlementMode_isRefused_namingTheKey() {
+    @DisplayName("an unknown settlement mode is refused naming the key")
+    void anUnknownSettlementModeIsRefusedNamingTheKey() {
         Cfg venue = new Cfg();
         venue.environment = environment("market.eod.settlement-mode", "WEEKLY");
         assertFails(venue, "market.eod.settlement-mode: 'WEEKLY' is not EOD_BATCH or CONTINUOUS");
@@ -208,7 +210,8 @@ class MarketConfigValidatorTest {
 
     /// T-0253: the continuous settlement scan's keys are retired; setting one stops the venue.
     @Test
-    void theRetiredContinuousSettlementKeys_areRefused() {
+    @DisplayName("the retired continuous settlement keys are refused")
+    void theRetiredContinuousSettlementKeysAreRefused() {
         Cfg cfg = new Cfg();
         cfg.environment = environment("market.eod.continuous-settlement-enabled", "true");
         assertFails(cfg, "market.eod.continuous-settlement-enabled was retired by T-0253");
@@ -221,7 +224,8 @@ class MarketConfigValidatorTest {
     /// T-0248: `market.eod.trigger-mode` and `market.eod.reset-time` were never read and are retired;
     /// setting one stops the venue, naming it.
     @Test
-    void theRetiredEndOfDayTriggerKeys_areRefused() {
+    @DisplayName("the retired end of day trigger keys are refused")
+    void theRetiredEndOfDayTriggerKeysAreRefused() {
         Cfg mode = new Cfg();
         mode.environment = environment("market.eod.trigger-mode", "ADMIN_CUT");
         assertFails(mode, "market.eod.trigger-mode was retired by T-0248");
@@ -238,7 +242,8 @@ class MarketConfigValidatorTest {
     /// T-0304: Spring wires the RFQ settings' checks into start-up: a context holding the
     /// validator, with a retired RFQ key set, does not start.
     @Test
-    void theRfqChecks_areWiredIntoStartUp() {
+    @DisplayName("the rfq checks are wired into start up")
+    void theRfqChecksAreWiredIntoStartUp() {
         Cfg cfg = new Cfg();
         try (var ctx = new org.springframework.context.annotation.AnnotationConfigApplicationContext()) {
             ctx.getEnvironment().getPropertySources().addFirst(new org.springframework.core.env.MapPropertySource(
@@ -274,26 +279,30 @@ class MarketConfigValidatorTest {
     }
 
     @Test
-    void should_pass_when_topologyA_withInProcessTransport() {
+    @DisplayName("should pass when topology a with in process transport")
+    void shouldPassWhenTopologyAWithInProcessTransport() {
         assertValidates(new Cfg());
     }
 
     @Test
-    void should_fail_when_topologyA_withSocketTransport() {
+    @DisplayName("should fail when topology a with socket transport")
+    void shouldFailWhenTopologyAWithSocketTransport() {
         Cfg cfg = new Cfg();
         cfg.transport = socketTransport();
         assertFails(cfg, "Topology A requires transport.type=IN_PROCESS");
     }
 
     @Test
-    void should_fail_when_topologyA_withPersistenceEnabled() {
+    @DisplayName("should fail when topology a with persistence enabled")
+    void shouldFailWhenTopologyAWithPersistenceEnabled() {
         Cfg cfg = new Cfg();
         cfg.persistence = validPersistence();
         assertFails(cfg, "Persistence is not supported in Topology A");
     }
 
     @Test
-    void should_fail_when_collarWidthBpsIsZero() {
+    @DisplayName("should fail when collar width bps is zero")
+    void shouldFailWhenCollarWidthBpsIsZero() {
         Cfg cfg = new Cfg();
         cfg.matching = matching(1, 1000, 100, 10,
                 new MatchingProperties.MarketOrderCollar(
@@ -303,7 +312,8 @@ class MarketConfigValidatorTest {
     }
 
     @Test
-    void should_fail_when_marketDataDepthIsZero() {
+    @DisplayName("should fail when market data depth is zero")
+    void shouldFailWhenMarketDataDepthIsZero() {
         Cfg cfg = new Cfg();
         cfg.marketData = new MarketDataProperties(
                 0, 0, 1, 256, 4096, List.of(), 256, null);
@@ -311,7 +321,8 @@ class MarketConfigValidatorTest {
     }
 
     @Test
-    void should_fail_when_matchingThreadCountIsZero() {
+    @DisplayName("should fail when matching thread count is zero")
+    void shouldFailWhenMatchingThreadCountIsZero() {
         Cfg cfg = new Cfg();
         cfg.matching = matching(0, 1000, 100, 10, null,
                 MatchingProperties.MarketOrderPriceProtection.NONE);
@@ -319,7 +330,8 @@ class MarketConfigValidatorTest {
     }
 
     @Test
-    void should_fail_when_matchingThreadCountAboveOne() {
+    @DisplayName("should fail when matching thread count above one")
+    void shouldFailWhenMatchingThreadCountAboveOne() {
         // T-0202: every shard would consume the same inbound command queue (T-0203).
         Cfg cfg = new Cfg();
         cfg.matching = matching(2, 1000, 100, 10, null,
@@ -328,7 +340,8 @@ class MarketConfigValidatorTest {
     }
 
     @Test
-    void should_fail_when_leaseTtlTooShort() {
+    @DisplayName("should fail when lease ttl too short")
+    void shouldFailWhenLeaseTtlTooShort() {
         // heartbeat=5, ttl=9 => heartbeat >= ttl/2 (5 >= 4.5) => fail
         Cfg cfg = new Cfg();
         cfg.lease = new LeaseProperties(
@@ -337,7 +350,8 @@ class MarketConfigValidatorTest {
     }
 
     @Test
-    void should_fail_when_leaseTtlLessThan2() {
+    @DisplayName("should fail when lease ttl less than 2")
+    void shouldFailWhenLeaseTtlLessThan2() {
         Cfg cfg = new Cfg();
         cfg.lease = new LeaseProperties(
                 LeaseProperties.LeaseType.IN_MEMORY, 1, 0, null);
@@ -346,7 +360,8 @@ class MarketConfigValidatorTest {
 
     /// T-0338: a schedule given in part is checked with the venue's defaults for what it leaves out.
     @Test
-    void should_pass_when_aScheduleIsGivenInPart() {
+    @DisplayName("should pass when a schedule is given in part")
+    void shouldPassWhenAScheduleIsGivenInPart() {
         Cfg cfg = new Cfg();
         cfg.instruments = boundInstruments(java.util.Map.of(
                 "market.instruments[0].schedule.opening-uncross-time", "09:30:00",
@@ -356,7 +371,8 @@ class MarketConfigValidatorTest {
 
     /// T-0338: a time given that the venue's defaults put out of order is named by its key.
     @Test
-    void should_fail_when_aScheduleGivenInPartIsOutOfOrderWithTheDefaults() {
+    @DisplayName("should fail when a schedule given in part is out of order with the defaults")
+    void shouldFailWhenAScheduleGivenInPartIsOutOfOrderWithTheDefaults() {
         Cfg cfg = new Cfg();
         cfg.instruments = boundInstruments(java.util.Map.of("market.instruments[0].schedule.open-time", "16:00"));
         assertFails(cfg, "market.instruments[MSFT].schedule.pre-close-time 15:55 is before the open"
@@ -376,7 +392,8 @@ class MarketConfigValidatorTest {
     }
 
     @Test
-    void should_fail_when_duplicateInstrumentIds() {
+    @DisplayName("should fail when duplicate instrument ids")
+    void shouldFailWhenDuplicateInstrumentIds() {
         var inst1 = new InstrumentsProperties.InstrumentConfig(
                 1, "AAPL", 1, null, null, null, null, null, null, null, 0, null, null, null);
         var inst2 = new InstrumentsProperties.InstrumentConfig(
@@ -387,7 +404,8 @@ class MarketConfigValidatorTest {
     }
 
     @Test
-    void should_fail_when_duplicateInstrumentSymbols() {
+    @DisplayName("should fail when duplicate instrument symbols")
+    void shouldFailWhenDuplicateInstrumentSymbols() {
         var inst1 = new InstrumentsProperties.InstrumentConfig(
                 1, "AAPL", 1, null, null, null, null, null, null, null, 0, null, null, null);
         var inst2 = new InstrumentsProperties.InstrumentConfig(
@@ -398,7 +416,8 @@ class MarketConfigValidatorTest {
     }
 
     @Test
-    void should_fail_when_aContractMultiplierIsBelowOne() {
+    @DisplayName("should fail when a contract multiplier is below one")
+    void shouldFailWhenAContractMultiplierIsBelowOne() {
         // T-0289: on an instrument and on a group.
         var inst = new InstrumentsProperties.InstrumentConfig(
                 1, "UST10Y", 1, null, null, null, null, null, null, null, 0, null, null, null,
@@ -429,7 +448,8 @@ class MarketConfigValidatorTest {
     }
 
     @Test
-    void theRetiredRawPriceKeys_areRefused_withTheDecimalToSet() {
+    @DisplayName("the retired raw price keys are refused with the decimal to set")
+    void theRetiredRawPriceKeysAreRefusedWithTheDecimalToSet() {
         assertFails(withInstrument(priced(100, null, null, null, null, null)),
                 "market.instruments[UST10Y].tick-size was retired by T-0290 (ADR 046): tick-size: 100 is 0.01;"
                         + " set tick: \"0.01\"");
@@ -440,7 +460,8 @@ class MarketConfigValidatorTest {
     }
 
     @Test
-    void aTick_isRequired_andMustBeAPositiveDecimalTheVenueCanHold() {
+    @DisplayName("a tick is required and must be a positive decimal the venue can hold")
+    void aTickIsRequiredAndMustBeAPositiveDecimalTheVenueCanHold() {
         assertFails(withInstrument(priced(null, null, null, null, null, null)),
                 "market.instruments[UST10Y].tick is required");
         assertFails(withInstrument(priced(null, null, null, "0", null, null)), ".tick must be positive");
@@ -449,7 +470,8 @@ class MarketConfigValidatorTest {
     }
 
     @Test
-    void binaryTicks_andDecimalLimits_validate() {
+    @DisplayName("binary ticks and decimal limits validate")
+    void binaryTicksAndDecimalLimitsValidate() {
         for (String tick : new String[] {"0.00390625", "0.0078125", "0.015625", "0.01", "1"}) {
             assertValidates(withInstrument(priced(null, null, null, tick, "0.00390625", "200")));
         }
@@ -457,7 +479,8 @@ class MarketConfigValidatorTest {
 
     /// Feature 041 RD-2 (T-0294): reference data is checked at start-up, naming the field.
     @Test
-    void anInstrumentsReferenceData_isValidated_andACusipIdentifiesOneInstrument() {
+    @DisplayName("an instruments reference data is validated and a cusip identifies one instrument")
+    void anInstrumentsReferenceDataIsValidatedAndACusipIdentifiesOneInstrument() {
         InstrumentsProperties.InstrumentConfig.ReferenceConfig good = new InstrumentsProperties.InstrumentConfig
                 .ReferenceConfig("TNOTE", "91282CJL6", com.soliscode.market.api.SecurityIdSource.CUSIP, "4.5",
                 "2033-11-15", null, "USD");
@@ -487,7 +510,8 @@ class MarketConfigValidatorTest {
     }
 
     @Test
-    void aLowestPriceAboveTheHighest_isRefused() {
+    @DisplayName("a lowest price above the highest is refused")
+    void aLowestPriceAboveTheHighestIsRefused() {
         assertFails(withInstrument(priced(null, null, null, "0.01", "200", "100")),
                 ".lowest-price 200 is above highest-price 100");
     }
@@ -497,7 +521,8 @@ class MarketConfigValidatorTest {
     // ------------------------------------------------------------------
 
     @Test
-    void should_fail_when_duplicateGroupIds() {
+    @DisplayName("should fail when duplicate group ids")
+    void shouldFailWhenDuplicateGroupIds() {
         var g1 = new InstrumentGroupsProperties.GroupConfig(
                 "G1", "Group 1", null, null, null, null, null, null);
         var g2 = new InstrumentGroupsProperties.GroupConfig(
@@ -508,7 +533,8 @@ class MarketConfigValidatorTest {
     }
 
     @Test
-    void should_fail_when_blankGroupName() {
+    @DisplayName("should fail when blank group name")
+    void shouldFailWhenBlankGroupName() {
         var g = new InstrumentGroupsProperties.GroupConfig(
                 "G1", "", null, null, null, null, null, null);
         Cfg cfg = new Cfg();
@@ -517,7 +543,8 @@ class MarketConfigValidatorTest {
     }
 
     @Test
-    void should_fail_when_instrumentReferencesUnknownGroup() {
+    @DisplayName("should fail when instrument references unknown group")
+    void shouldFailWhenInstrumentReferencesUnknownGroup() {
         var inst = new InstrumentsProperties.InstrumentConfig(
                 1, "AAPL", 1, null, null, null, null, null, null, null, 0, null, null,
                 "UNKNOWN_GROUP");
@@ -527,7 +554,8 @@ class MarketConfigValidatorTest {
     }
 
     @Test
-    void should_pass_when_instrumentInDeclaredGroup() {
+    @DisplayName("should pass when instrument in declared group")
+    void shouldPassWhenInstrumentInDeclaredGroup() {
         var g = new InstrumentGroupsProperties.GroupConfig(
                 "US_LC", "US Large Cap", null, null, null, null, null, null);
         var inst = new InstrumentsProperties.InstrumentConfig(
@@ -540,7 +568,8 @@ class MarketConfigValidatorTest {
     }
 
     @Test
-    void should_fail_when_perInstrumentRfqWindowIsZero() {
+    @DisplayName("should fail when per instrument rfq window is zero")
+    void shouldFailWhenPerInstrumentRfqWindowIsZero() {
         var rfq = new InstrumentsProperties.InstrumentConfig.RfqInstrumentConfig(
                 List.of(), java.time.Duration.ZERO);
         var inst = new InstrumentsProperties.InstrumentConfig(
@@ -552,7 +581,8 @@ class MarketConfigValidatorTest {
     }
 
     @Test
-    void should_fail_when_perInstrumentRfqWindowIsNegative() {
+    @DisplayName("should fail when per instrument rfq window is negative")
+    void shouldFailWhenPerInstrumentRfqWindowIsNegative() {
         var rfq = new InstrumentsProperties.InstrumentConfig.RfqInstrumentConfig(
                 List.of(), java.time.Duration.ofSeconds(-5));
         var inst = new InstrumentsProperties.InstrumentConfig(
@@ -564,7 +594,8 @@ class MarketConfigValidatorTest {
     }
 
     @Test
-    void should_pass_when_perInstrumentRfqWindowIsPositive() {
+    @DisplayName("should pass when per instrument rfq window is positive")
+    void shouldPassWhenPerInstrumentRfqWindowIsPositive() {
         var rfq = new InstrumentsProperties.InstrumentConfig.RfqInstrumentConfig(
                 List.of(), java.time.Duration.ofSeconds(10));
         var inst = new InstrumentsProperties.InstrumentConfig(
@@ -576,7 +607,8 @@ class MarketConfigValidatorTest {
     }
 
     @Test
-    void should_pass_when_instrumentImplicitlyInDefault() {
+    @DisplayName("should pass when instrument implicitly in default")
+    void shouldPassWhenInstrumentImplicitlyInDefault() {
         var inst = new InstrumentsProperties.InstrumentConfig(
                 1, "AAPL", 1, null, null, null, null, null, null, null, 0, null, null,
                 null);
@@ -586,7 +618,8 @@ class MarketConfigValidatorTest {
     }
 
     @Test
-    void should_fail_when_duplicateSessions() {
+    @DisplayName("should fail when duplicate sessions")
+    void shouldFailWhenDuplicateSessions() {
         var sess1 = new SessionsProperties.SessionConfig("MARKET", "TRADER1", 30, false, null, null);
         var sess2 = new SessionsProperties.SessionConfig("MARKET", "TRADER1", 30, false, null, null);
         Cfg cfg = new Cfg();
@@ -601,7 +634,8 @@ class MarketConfigValidatorTest {
     }
 
     @Test
-    void should_validate_when_rfqEnabled_withMaxConcurrentRfqsLeftOut() {
+    @DisplayName("should validate when rfq enabled with max concurrent rfqs left out")
+    void shouldValidateWhenRfqEnabledWithMaxConcurrentRfqsLeftOut() {
         // T-0280: left out, it takes its default rather than refusing start-up.
         Cfg cfg = new Cfg();
         cfg.rfq = new RfqProperties(
@@ -611,7 +645,8 @@ class MarketConfigValidatorTest {
     }
 
     @Test
-    void should_fail_when_priceBandEnabled_withZeroWidthBps() {
+    @DisplayName("should fail when price band enabled with zero width bps")
+    void shouldFailWhenPriceBandEnabledWithZeroWidthBps() {
         var priceBand = new PreTradeProperties.PriceBand(
                 true, PreTradeProperties.PriceBand.PriceBandReference.LAST_TRADE, 0);
         Cfg cfg = new Cfg();
@@ -620,7 +655,8 @@ class MarketConfigValidatorTest {
     }
 
     @Test
-    void should_collectMultipleErrors_when_multipleValidationsFail() {
+    @DisplayName("should collect multiple errors when multiple validations fail")
+    void shouldCollectMultipleErrorsWhenMultipleValidationsFail() {
         Cfg cfg = new Cfg();
         cfg.matching = matching(
                 0,    // thread-count 0 — error
@@ -635,7 +671,8 @@ class MarketConfigValidatorTest {
     }
 
     @Test
-    void should_fail_when_jdbcSource_withoutDatasourceUrl() {
+    @DisplayName("should fail when jdbc source without datasource url")
+    void shouldFailWhenJdbcSourceWithoutDatasourceUrl() {
         Cfg cfg = new Cfg();
         cfg.configSource = new ConfigSourceProperties(
                 ConfigSourceProperties.Source.JDBC,
@@ -645,7 +682,8 @@ class MarketConfigValidatorTest {
 
     @Test
     @SuppressWarnings("NullAway")
-    void should_fail_when_persistenceEnabled_withMissingPaths() {
+    @DisplayName("should fail when persistence enabled with missing paths")
+    void shouldFailWhenPersistenceEnabledWithMissingPaths() {
         Cfg cfg = new Cfg().topologyB();
         cfg.persistence = new PersistenceProperties(
                 true, 60, null, null, null); // missing paths
@@ -654,7 +692,8 @@ class MarketConfigValidatorTest {
 
     @Test
     @SuppressWarnings("NullAway")
-    void should_fail_when_referencePriceFileStore_withoutFilePath() {
+    @DisplayName("should fail when reference price file store without file path")
+    void shouldFailWhenReferencePriceFileStoreWithoutFilePath() {
         var refPrice = new SessionStoreProperties.ReferencePrice(
                 SessionStoreProperties.ReferencePrice.ReferencePriceStoreType.FILE, null);
         Cfg cfg = new Cfg();
@@ -665,7 +704,8 @@ class MarketConfigValidatorTest {
 
     /// T-0260: the pool is checked against the venue-wide limit, which every order counts toward.
     @Test
-    void should_fail_when_poolSizeSmallerThanMaxVenueRestingOrders() {
+    @DisplayName("should fail when pool size smaller than max venue resting orders")
+    void shouldFailWhenPoolSizeSmallerThanMaxVenueRestingOrders() {
         Cfg cfg = new Cfg();
         cfg.matching = matching(1, 100, 100, 10, null,
                 MatchingProperties.MarketOrderPriceProtection.NONE);
@@ -676,7 +716,8 @@ class MarketConfigValidatorTest {
     /// T-0260: a per-session limit above the pool is allowed: the venue-wide limit (by default the
     /// pool's size) keeps the pool from running out.
     @Test
-    void should_pass_when_perSessionLimitExceedsThePool() {
+    @DisplayName("should pass when per session limit exceeds the pool")
+    void shouldPassWhenPerSessionLimitExceedsThePool() {
         Cfg cfg = new Cfg();
         cfg.matching = matching(1, 100, 100, 10, null,
                 MatchingProperties.MarketOrderPriceProtection.NONE);
@@ -686,7 +727,8 @@ class MarketConfigValidatorTest {
 
     @Test
     @SuppressWarnings("NullAway")
-    void should_fail_when_topologyA_withHighPerfTransport() {
+    @DisplayName("should fail when topology a with high perf transport")
+    void shouldFailWhenTopologyAWithHighPerfTransport() {
         Cfg cfg = new Cfg();
         cfg.transport = new TransportProperties(
                 TransportProperties.TransportType.HIGH_PERF,
@@ -695,21 +737,24 @@ class MarketConfigValidatorTest {
     }
 
     @Test
-    void should_fail_when_topologyBC_withInProcessTransport() {
+    @DisplayName("should fail when topology BC with in process transport")
+    void shouldFailWhenTopologyBCWithInProcessTransport() {
         Cfg cfg = new Cfg().topologyB();
         cfg.transport = inProcess();
         assertFails(cfg, "Topology B/C requires transport.type=SOCKET or HIGH_PERF");
     }
 
     @Test
-    void should_fail_when_topologyBC_withPersistenceDisabled() {
+    @DisplayName("should fail when topology BC with persistence disabled")
+    void shouldFailWhenTopologyBCWithPersistenceDisabled() {
         Cfg cfg = new Cfg().topologyB();
         cfg.persistence = noPersistence();
         assertFails(cfg, "Persistence must be enabled in Topology B/C");
     }
 
     @Test
-    void should_fail_when_highPerf_withTextCodec() {
+    @DisplayName("should fail when high perf with text codec")
+    void shouldFailWhenHighPerfWithTextCodec() {
         Cfg cfg = new Cfg().topologyB();
         cfg.transport = new TransportProperties(
                 TransportProperties.TransportType.HIGH_PERF,
@@ -719,7 +764,8 @@ class MarketConfigValidatorTest {
     }
 
     @Test
-    void should_pass_when_highPerf_withSbeCodec() {
+    @DisplayName("should pass when high perf with sbe codec")
+    void shouldPassWhenHighPerfWithSbeCodec() {
         Cfg cfg = new Cfg().topologyB();
         cfg.transport = new TransportProperties(
                 TransportProperties.TransportType.HIGH_PERF,
@@ -729,7 +775,8 @@ class MarketConfigValidatorTest {
     }
 
     @Test
-    void should_fail_when_collarEnabled_andWidthBpsNegative() {
+    @DisplayName("should fail when collar enabled and width bps negative")
+    void shouldFailWhenCollarEnabledAndWidthBpsNegative() {
         Cfg cfg = new Cfg();
         cfg.matching = matching(1, 1000, 100, 10,
                 new MatchingProperties.MarketOrderCollar(
@@ -739,7 +786,8 @@ class MarketConfigValidatorTest {
     }
 
     @Test
-    void should_pass_when_collarEnabled_andWidthBpsOne() {
+    @DisplayName("should pass when collar enabled and width bps one")
+    void shouldPassWhenCollarEnabledAndWidthBpsOne() {
         Cfg cfg = new Cfg();
         cfg.matching = matching(1, 1000, 100, 10,
                 new MatchingProperties.MarketOrderCollar(
@@ -749,7 +797,8 @@ class MarketConfigValidatorTest {
     }
 
     @Test
-    void should_pass_when_poolSizeEqualsMaxVenueRestingOrders() {
+    @DisplayName("should pass when pool size equals max venue resting orders")
+    void shouldPassWhenPoolSizeEqualsMaxVenueRestingOrders() {
         Cfg cfg = new Cfg();
         cfg.matching = matching(1, 100, 100, 10, null,
                 MatchingProperties.MarketOrderPriceProtection.NONE);
@@ -759,7 +808,8 @@ class MarketConfigValidatorTest {
 
     @Test
     @SuppressWarnings("NullAway")
-    void should_pass_when_referencePriceFile_andPathPresent() {
+    @DisplayName("should pass when reference price file and path present")
+    void shouldPassWhenReferencePriceFileAndPathPresent() {
         var refPrice = new SessionStoreProperties.ReferencePrice(
                 SessionStoreProperties.ReferencePrice.ReferencePriceStoreType.FILE,
                 "/tmp/ref.dat");
@@ -770,7 +820,8 @@ class MarketConfigValidatorTest {
     }
 
     @Test
-    void should_fail_when_topologyBC_andEtcdEndpointsEmpty() {
+    @DisplayName("should fail when topology BC and etcd endpoints empty")
+    void shouldFailWhenTopologyBCAndEtcdEndpointsEmpty() {
         Cfg cfg = new Cfg().topologyB();
         cfg.lease = new LeaseProperties(
                 LeaseProperties.LeaseType.ETCD,
@@ -780,7 +831,8 @@ class MarketConfigValidatorTest {
     }
 
     @Test
-    void should_fail_when_heartbeatIntervalTooLarge() {
+    @DisplayName("should fail when heartbeat interval too large")
+    void shouldFailWhenHeartbeatIntervalTooLarge() {
         // heartbeat=10, ttl=20 => heartbeat >= ttl/2 (10 >= 10) => fail
         Cfg cfg = new Cfg();
         cfg.lease = new LeaseProperties(
@@ -789,7 +841,8 @@ class MarketConfigValidatorTest {
     }
 
     @Test
-    void should_fail_when_stopTriggerDeferred_withZeroBatchSize() {
+    @DisplayName("should fail when stop trigger deferred with zero batch size")
+    void shouldFailWhenStopTriggerDeferredWithZeroBatchSize() {
         Cfg cfg = new Cfg();
         cfg.matching = matching(1, 1000, 100,
                 0, // batch-size = 0 — error
@@ -823,7 +876,8 @@ class MarketConfigValidatorTest {
     }
 
     @Test
-    void should_pass_when_incrementalEnabled_withValidConfig() {
+    @DisplayName("should pass when incremental enabled with valid config")
+    void shouldPassWhenIncrementalEnabledWithValidConfig() {
         var inc = new MarketDataProperties.Incremental(
                 /*enabled=*/true, /*maxDeltaEntries=*/32,
                 /*deltaBufferSize=*/0, /*relayDeltaQueueCapacity=*/64);
@@ -831,7 +885,8 @@ class MarketConfigValidatorTest {
     }
 
     @Test
-    void should_validate_when_incrementalEnabled_withMaxDeltaEntriesLeftOut() {
+    @DisplayName("should validate when incremental enabled with max delta entries left out")
+    void shouldValidateWhenIncrementalEnabledWithMaxDeltaEntriesLeftOut() {
         // T-0280: left out, it takes its default rather than refusing start-up.
         var inc = new MarketDataProperties.Incremental(
                 true, 0, 0, 64);
@@ -840,7 +895,8 @@ class MarketConfigValidatorTest {
     }
 
     @Test
-    void should_fail_when_incrementalEnabled_withNegativeDeltaBufferSize() {
+    @DisplayName("should fail when incremental enabled with negative delta buffer size")
+    void shouldFailWhenIncrementalEnabledWithNegativeDeltaBufferSize() {
         var inc = new MarketDataProperties.Incremental(
                 true, 32, -1, 64);
         assertFails(topologyAWith(marketDataWithIncremental(inc)),
@@ -848,7 +904,8 @@ class MarketConfigValidatorTest {
     }
 
     @Test
-    void should_fail_when_incrementalEnabled_withDeltaBufferSizeBelowMinimum() {
+    @DisplayName("should fail when incremental enabled with delta buffer size below minimum")
+    void shouldFailWhenIncrementalEnabledWithDeltaBufferSizeBelowMinimum() {
         // max-delta-entries=32, ORDER_COUNT disabled → minimum = 20 + 32*20 = 660
         var inc = new MarketDataProperties.Incremental(
                 true, 32, /*deltaBufferSize=*/100, 64);
@@ -857,7 +914,8 @@ class MarketConfigValidatorTest {
     }
 
     @Test
-    void should_validate_when_incrementalEnabled_withRelayQueueCapacityLeftOut() {
+    @DisplayName("should validate when incremental enabled with relay queue capacity left out")
+    void shouldValidateWhenIncrementalEnabledWithRelayQueueCapacityLeftOut() {
         // T-0280: left out, it takes its default rather than refusing start-up.
         var inc = new MarketDataProperties.Incremental(
                 true, 32, 0, 0);
@@ -867,7 +925,8 @@ class MarketConfigValidatorTest {
     }
 
     @Test
-    void should_skip_incrementalValidation_whenDisabled() {
+    @DisplayName("should skip incremental validation when disabled")
+    void shouldSkipIncrementalValidationWhenDisabled() {
         // enabled=false: any maxDeltaEntries / buffer-size value is ignored.
         var inc = new MarketDataProperties.Incremental(
                 false, 0, -1, 0);
@@ -875,23 +934,27 @@ class MarketConfigValidatorTest {
     }
 
     @Test
-    void should_pass_when_subscriptionLimitUnconfigured() {
+    @DisplayName("should pass when subscription limit unconfigured")
+    void shouldPassWhenSubscriptionLimitUnconfigured() {
         assertValidates(topologyAWith(marketDataWithLimit(null)));
     }
 
     @Test
-    void should_pass_when_subscriptionLimitPositive() {
+    @DisplayName("should pass when subscription limit positive")
+    void shouldPassWhenSubscriptionLimitPositive() {
         assertValidates(topologyAWith(marketDataWithLimit(10)));
     }
 
     @Test
-    void should_fail_when_subscriptionLimitZero() {
+    @DisplayName("should fail when subscription limit zero")
+    void shouldFailWhenSubscriptionLimitZero() {
         assertFails(topologyAWith(marketDataWithLimit(0)),
                 "market-data.max-subscriptions-per-session must be >= 1");
     }
 
     @Test
-    void should_fail_when_subscriptionLimitNegative() {
+    @DisplayName("should fail when subscription limit negative")
+    void shouldFailWhenSubscriptionLimitNegative() {
         assertFails(topologyAWith(marketDataWithLimit(-5)),
                 "market-data.max-subscriptions-per-session must be >= 1");
     }
@@ -905,23 +968,27 @@ class MarketConfigValidatorTest {
     }
 
     @Test
-    void should_pass_when_maxSymbolsPerRequestUnconfigured() {
+    @DisplayName("should pass when max symbols per request unconfigured")
+    void shouldPassWhenMaxSymbolsPerRequestUnconfigured() {
         assertValidates(topologyAWith(marketDataWithSymbolLimit(null)));
     }
 
     @Test
-    void should_pass_when_maxSymbolsPerRequestPositive() {
+    @DisplayName("should pass when max symbols per request positive")
+    void shouldPassWhenMaxSymbolsPerRequestPositive() {
         assertValidates(topologyAWith(marketDataWithSymbolLimit(16)));
     }
 
     @Test
-    void should_fail_when_maxSymbolsPerRequestZero() {
+    @DisplayName("should fail when max symbols per request zero")
+    void shouldFailWhenMaxSymbolsPerRequestZero() {
         assertFails(topologyAWith(marketDataWithSymbolLimit(0)),
                 "market-data.max-symbols-per-request must be >= 1");
     }
 
     @Test
-    void should_fail_when_maxSymbolsPerRequestNegative() {
+    @DisplayName("should fail when max symbols per request negative")
+    void shouldFailWhenMaxSymbolsPerRequestNegative() {
         assertFails(topologyAWith(marketDataWithSymbolLimit(-3)),
                 "market-data.max-symbols-per-request must be >= 1");
     }
@@ -931,7 +998,8 @@ class MarketConfigValidatorTest {
     /// -------------------------------------------------------------------------
 
     @Test
-    void should_fail_when_topologyBC_andQuiescenceAbsent() {
+    @DisplayName("should fail when topology BC and quiescence absent")
+    void shouldFailWhenTopologyBCAndQuiescenceAbsent() {
         Cfg cfg = new Cfg().topologyB();
         // T-0145: an absent market.quiescence block binds all-zero.
         cfg.quiescence = new QuiescenceProperties(0, 0, 0);
@@ -939,21 +1007,24 @@ class MarketConfigValidatorTest {
     }
 
     @Test
-    void should_fail_when_topologyBC_andMinQuietSecondsZero() {
+    @DisplayName("should fail when topology BC and min quiet seconds zero")
+    void shouldFailWhenTopologyBCAndMinQuietSecondsZero() {
         Cfg cfg = new Cfg().topologyB();
         cfg.quiescence = new QuiescenceProperties(0, 0, 0);
         assertFails(cfg, "quiescence.min-quiet-seconds is required in Topology B/C");
     }
 
     @Test
-    void should_pass_when_topologyBC_andQuiescenceValid() {
+    @DisplayName("should pass when topology BC and quiescence valid")
+    void shouldPassWhenTopologyBCAndQuiescenceValid() {
         Cfg cfg = new Cfg().topologyB();
         cfg.quiescence = new QuiescenceProperties(5, 30, 30);
         assertValidates(cfg);
     }
 
     @Test
-    void should_pass_when_topologyA_andQuiescenceAbsent() {
+    @DisplayName("should pass when topology a and quiescence absent")
+    void shouldPassWhenTopologyAAndQuiescenceAbsent() {
         assertValidates(new Cfg());
     }
 }

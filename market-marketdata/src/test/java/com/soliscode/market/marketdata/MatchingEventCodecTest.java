@@ -1,5 +1,6 @@
 package com.soliscode.market.marketdata;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -220,7 +221,8 @@ final class MatchingEventCodecTest {
     }
 
     @Test
-    void rfqTradeRoundTripsAllFields_toOnRfqTrade_only() {
+    @DisplayName("rfq trade round trips all fields to on rfq trade only")
+    void rfqTradeRoundTripsAllFieldsToOnRfqTradeOnly() {
         // T-0307: an RFQ trade frame decodes to onRfqTrade, never onTrade.
         MatchingEventCodec codec = new MatchingEventCodec();
         byte[] buf = new byte[MatchingEventCodec.TRADE_BODY_BYTES];
@@ -243,7 +245,8 @@ final class MatchingEventCodecTest {
     }
 
     @Test
-    void rfqTradeSubType_isNoneThePreviousReleaseKnows() {
+    @DisplayName("rfq trade sub type is none the previous release knows")
+    void rfqTradeSubTypeIsNoneThePreviousReleaseKnows() {
         // A relay of the previous release knows sub-types 0x01..0x05 and throws on any other
         // (its decoder's default branch), so it skips an RFQ trade rather than print it as an
         // order-book trade. Order-book trade frames are unchanged.

@@ -2,6 +2,7 @@ package com.soliscode.market.session;
 
 import java.util.HashMap;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -38,7 +39,8 @@ class ArtioOutboundEventPollerBestPricesTest {
     }
 
     @Test
-    void bestPrices_updateTheCache_perInstrument() {
+    @DisplayName("best prices update the cache per instrument")
+    void bestPricesUpdateTheCachePerInstrument() {
         ArtioOutboundEventPoller poller = poller();
 
         poller.route(bestPrices(7, 99_500_000_000L, 0L));
@@ -55,7 +57,8 @@ class ArtioOutboundEventPollerBestPricesTest {
     }
 
     @Test
-    void withoutACache_theEventIsStillNotAnOrderEvent() {
+    @DisplayName("without a cache the event is still not an order event")
+    void withoutACacheTheEventIsStillNotAnOrderEvent() {
         @SuppressWarnings("unchecked")
         ArtioOutboundEventPoller poller = new ArtioOutboundEventPoller(
                 (Transport<MatchingCommand, MatchingEvent>) mock(Transport.class),

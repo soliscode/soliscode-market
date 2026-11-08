@@ -3,6 +3,7 @@ package com.soliscode.market.systemtest;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -50,7 +51,8 @@ class RfqRiskAutoBestSystemTest extends RfqVenueSupport {
     }
 
     @Test
-    void theBestQuote_refusedForItsDealersLimit_isWithdrawn_andTheNextBestTrades() {
+    @DisplayName("the best quote refused for its dealers limit is withdrawn and the next best trades")
+    void theBestQuoteRefusedForItsDealersLimitIsWithdrawnAndTheNextBestTrades() {
         String quoteReqId = id("REQ");
         String rfq = open(quoteReqId, RISK, null);
         String best = id("Q");
@@ -65,7 +67,8 @@ class RfqRiskAutoBestSystemTest extends RfqVenueSupport {
     }
 
     @Test
-    void withNoQuotePassing_theRfqEnds_withNoTrade_andTheRequesterIsToldWhy() {
+    @DisplayName("with no quote passing the rfq ends with no trade and the requester is told why")
+    void withNoQuotePassingTheRfqEndsWithNoTradeAndTheRequesterIsToldWhy() {
         String quoteReqId = id("REQ");
         String rfq = open(quoteReqId, RISK, null);
         dealer.send(onAccount(quote(rfq, RISK, id("Q"), "40", null), "BETASHORT"));

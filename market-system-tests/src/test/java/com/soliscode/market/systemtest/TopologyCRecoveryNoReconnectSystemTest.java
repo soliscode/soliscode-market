@@ -6,6 +6,7 @@ import java.time.Duration;
 import java.util.UUID;
 import java.util.concurrent.locks.LockSupport;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.Banner;
@@ -58,7 +59,8 @@ class TopologyCRecoveryNoReconnectSystemTest {
     /// has 1 record post-replay); (b) no logon happens, no clients
     /// connect; (c) context 2 shuts down cleanly.
     @Test
-    void replay_isHarmless_whenParticipantNeverReconnects() throws Exception {
+    @DisplayName("replay is harmless when participant never reconnects")
+    void replayIsHarmlessWhenParticipantNeverReconnects() throws Exception {
         Path dir = Files.createTempDirectory("rc-no-reconnect-");
         String commandLogPath = dir + "/commands";
         String eventLogPath = dir + "/events";

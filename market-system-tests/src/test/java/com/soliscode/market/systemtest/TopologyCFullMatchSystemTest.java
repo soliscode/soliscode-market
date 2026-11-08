@@ -4,6 +4,7 @@ import java.math.BigDecimal;
 import java.time.Duration;
 import java.util.UUID;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.test.TopologyCRelaySystemTest;
@@ -83,7 +84,8 @@ class TopologyCFullMatchSystemTest extends TopologyCRelaySystemTest {
     /// Aggressor price is higher than resting price: fill occurs at resting price.
     /// CLIENT1 buys at 105, CLIENT2 sells at 100 -> fill at 100.
     @Test
-    void aggressorPriceHigher_fillsAtRestingPrice() {
+    @DisplayName("aggressor price higher fills at resting price")
+    void aggressorPriceHigherFillsAtRestingPrice() {
         ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCCLIENT2");
 
         String sellId = UUID.randomUUID().toString().substring(0, 8);

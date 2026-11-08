@@ -7,6 +7,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import org.agrona.DirectBuffer;
 import org.agrona.concurrent.UnsafeBuffer;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -32,7 +33,8 @@ class LockedArtioFrameSenderTest {
     private static final long MESSAGE_TYPE = 'W';
 
     @Test
-    void theFrame_isFramedWithTheNextSequenceNumber_andSentWithIt() {
+    @DisplayName("the frame is framed with the next sequence number and sent with it")
+    void theFrameIsFramedWithTheNextSequenceNumberAndSentWithIt() {
         Session session = mock(Session.class);
         when(session.lastSentMsgSeqNum()).thenReturn(41);
         when(session.trySend(any(DirectBuffer.class), anyInt(), anyInt(), anyInt(), anyLong())).thenReturn(7L);
@@ -46,7 +48,8 @@ class LockedArtioFrameSenderTest {
     }
 
     @Test
-    void whileOneSendIsFraming_anotherSendOnTheSessionWaits() throws Exception {
+    @DisplayName("while one send is framing another send on the session waits")
+    void whileOneSendIsFramingAnotherSendOnTheSessionWaits() throws Exception {
         Session session = mock(Session.class);
         when(session.trySend(any(DirectBuffer.class), anyInt(), anyInt(), anyInt(), anyLong())).thenReturn(1L);
         CompletableFuture<Long> other = new CompletableFuture<>();

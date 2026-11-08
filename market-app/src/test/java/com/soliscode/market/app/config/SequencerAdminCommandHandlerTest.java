@@ -10,6 +10,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
 import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -43,7 +44,8 @@ class SequencerAdminCommandHandlerTest {
             new AdminCommandProcessor(MatchingInstruments.of(), null, 0, null), cache, List.of(1, 2), matching);
 
     @Test
-    void halt_isSequencedAsAStateTransition_andMirroredToTheSessionCache() {
+    @DisplayName("halt is sequenced as a state transition and mirrored to the session cache")
+    void haltIsSequencedAsAStateTransitionAndMirroredToTheSessionCache() {
         AdminResponse response = handler.handle(command(AdminCommandType.HALT_INSTRUMENT).withInstrumentId(2));
 
         assertThat(response.status()).isEqualTo(AdminResponseStatus.OK.wireValue());
@@ -56,7 +58,8 @@ class SequencerAdminCommandHandlerTest {
     }
 
     @Test
-    void transitionForAllInstruments_mirrorsEveryConfiguredInstrument() {
+    @DisplayName("transition for all instruments mirrors every configured instrument")
+    void transitionForAllInstrumentsMirrorsEveryConfiguredInstrument() {
         handler.handle(command(AdminCommandType.SUSPEND_INSTRUMENT).withInstrumentId(-1));
 
         assertThat(matching.only().instrumentId()).isEqualTo(-1);
@@ -65,7 +68,8 @@ class SequencerAdminCommandHandlerTest {
     }
 
     @Test
-    void killSwitch_isSequencedWithItsTarget() {
+    @DisplayName("kill switch is sequenced with its target")
+    void killSwitchIsSequencedWithItsTarget() {
         handler.handle(command(AdminCommandType.KILL_SWITCH_ACCOUNT).withAccountId(9));
 
         MatchingCommand sent = matching.only();
@@ -74,7 +78,8 @@ class SequencerAdminCommandHandlerTest {
     }
 
     @Test
-    void unblock_isSequencedAsARelease_withScopeAndTarget() {
+    @DisplayName("unblock is sequenced as a release with scope and target")
+    void unblockIsSequencedAsAReleaseWithScopeAndTarget() {
         handler.handle(command(AdminCommandType.UNBLOCK_TARGET)
                 .withParameter(KillSwitchScope.SESSION.wireValue()).withSessionId(4));
 
@@ -85,7 +90,8 @@ class SequencerAdminCommandHandlerTest {
     }
 
     @Test
-    void unblockWithoutScope_isRejected_andNothingIsSequenced() {
+    @DisplayName("unblock without scope is rejected and nothing is sequenced")
+    void unblockWithoutScopeIsRejectedAndNothingIsSequenced() {
         AdminResponse response = handler.handle(command(AdminCommandType.UNBLOCK_TARGET));
 
         assertThat(response.status()).isEqualTo(AdminResponseStatus.BAD_REQUEST.wireValue());
@@ -93,7 +99,8 @@ class SequencerAdminCommandHandlerTest {
     }
 
     @Test
-    void fullMatchingQueue_isAnError_andTheCacheIsNotChanged() {
+    @DisplayName("full matching queue is an error and the cache is not changed")
+    void fullMatchingQueueIsAnErrorAndTheCacheIsNotChanged() {
         matching.accept = false;
 
         AdminResponse response = handler.handle(command(AdminCommandType.HALT_INSTRUMENT).withInstrumentId(1));
@@ -103,7 +110,8 @@ class SequencerAdminCommandHandlerTest {
     }
 
     @Test
-    void transitions_carryIncreasingTokens() {
+    @DisplayName("transitions carry increasing tokens")
+    void transitionsCarryIncreasingTokens() {
         handler.handle(command(AdminCommandType.HALT_INSTRUMENT).withInstrumentId(1));
         handler.handle(command(AdminCommandType.RESUME_INSTRUMENT).withInstrumentId(1));
 
@@ -112,7 +120,8 @@ class SequencerAdminCommandHandlerTest {
     }
 
     @Test
-    void withAPhaseChangeFeed_theHandlerWaitsForItsPhaseChange_insteadOfWritingTheCache() {
+    @DisplayName("with a phase change feed the handler waits for its phase change instead of writing the cache")
+    void withAPhaseChangeFeedTheHandlerWaitsForItsPhaseChangeInsteadOfWritingTheCache() {
         cache.attachPhaseChangeFeed();
         AtomicInteger writes = new AtomicInteger();
         cache.addTransitionListener((id, state, reason, nanos) -> writes.incrementAndGet());
@@ -132,7 +141,8 @@ class SequencerAdminCommandHandlerTest {
     /// T-0244: the matching layer refuses a transition the table does not allow and announces,
     /// under the transition's token, the state the instrument stays in. The operator is told.
     @Test
-    void aTransitionTheMatchingLayerRefuses_isAnsweredInvalidState_andTheCacheKeepsTheRealState() {
+    @DisplayName("a transition the matching layer refuses is answered invalid state and the cache keeps the real state")
+    void aTransitionTheMatchingLayerRefusesIsAnsweredInvalidStateAndTheCacheKeepsTheRealState() {
         cache.attachPhaseChangeFeed();
         cache.updateFromPhaseChange(1, TradingState.CLOSED, AuctionSubPhase.NONE, 0L, 0L);
         // The matching layer: a halt of a closed instrument is not allowed; it re-announces CLOSED.
@@ -149,7 +159,8 @@ class SequencerAdminCommandHandlerTest {
     }
 
     @Test
-    void aTransitionForAllInstruments_refusedForSome_namesThem() {
+    @DisplayName("a transition for all instruments refused for some names them")
+    void aTransitionForAllInstrumentsRefusedForSomeNamesThem() {
         cache.attachPhaseChangeFeed();
         cache.updateFromPhaseChange(2, TradingState.CLOSED, AuctionSubPhase.NONE, 0L, 0L);
         // Instrument 1 is halted; instrument 2, closed, is not.
@@ -168,7 +179,8 @@ class SequencerAdminCommandHandlerTest {
     }
 
     @Test
-    void withAPhaseChangeFeed_thatNeverAnswers_theCacheIsWrittenAfterTheTimeout() {
+    @DisplayName("with a phase change feed that never answers the cache is written after the timeout")
+    void withAPhaseChangeFeedThatNeverAnswersTheCacheIsWrittenAfterTheTimeout() {
         cache.attachPhaseChangeFeed();
         SequencerAdminCommandHandler quick = new SequencerAdminCommandHandler(
                 new AdminCommandProcessor(MatchingInstruments.of(), null, 0, null), cache, List.of(1, 2), matching,
@@ -186,7 +198,8 @@ class SequencerAdminCommandHandlerTest {
     // ---------------------------------------------------------------------------------------------
 
     @Test
-    void aResumeInsideTradingHours_goesToContinuousTrading_asBefore() {
+    @DisplayName("a resume inside trading hours goes to continuous trading as before")
+    void aResumeInsideTradingHoursGoesToContinuousTradingAsBefore() {
         SequencerAdminCommandHandler scheduled = scheduledAt("2026-01-05T12:00:00Z");
         cache.setState(1, TradingState.HALTED);
 
@@ -199,7 +212,8 @@ class SequencerAdminCommandHandlerTest {
     }
 
     @Test
-    void aResumeInTheClosingWindow_goesIntoTheClosingAuctionCall() {
+    @DisplayName("a resume in the closing window goes into the closing auction call")
+    void aResumeInTheClosingWindowGoesIntoTheClosingAuctionCall() {
         SequencerAdminCommandHandler scheduled = scheduledAt("2026-01-05T15:57:00Z");
         cache.setState(1, TradingState.HALTED);
 
@@ -214,7 +228,8 @@ class SequencerAdminCommandHandlerTest {
     }
 
     @Test
-    void aResumeOutsideTradingHours_closesTheInstrument_andSoDoesAnUnsuspend() {
+    @DisplayName("a resume outside trading hours closes the instrument and so does an unsuspend")
+    void aResumeOutsideTradingHoursClosesTheInstrumentAndSoDoesAnUnsuspend() {
         SequencerAdminCommandHandler scheduled = scheduledAt("2026-01-05T18:00:00Z");
         cache.setState(1, TradingState.HALTED);
         cache.setState(2, TradingState.SUSPENDED);
@@ -231,7 +246,8 @@ class SequencerAdminCommandHandlerTest {
     }
 
     @Test
-    void aResumeViaAnAuction_outsideTradingHours_closesTheInstrument_insideThemRunsTheAuction() {
+    @DisplayName("a resume via an auction outside trading hours closes the instrument inside them runs the auction")
+    void aResumeViaAnAuctionOutsideTradingHoursClosesTheInstrumentInsideThemRunsTheAuction() {
         SequencerAdminCommandHandler late = scheduledAt("2026-01-05T18:00:00Z");
         cache.setState(1, TradingState.HALTED);
         late.handle(command(AdminCommandType.RESUME_INSTRUMENT_AUCTION).withInstrumentId(1));
@@ -246,7 +262,8 @@ class SequencerAdminCommandHandlerTest {
     }
 
     @Test
-    void aResumeOfAnInstrumentThatIsNotStopped_isAsBefore_whateverTheTime() {
+    @DisplayName("a resume of an instrument that is not stopped is as before whatever the time")
+    void aResumeOfAnInstrumentThatIsNotStoppedIsAsBeforeWhateverTheTime() {
         SequencerAdminCommandHandler scheduled = scheduledAt("2026-01-05T18:00:00Z");
         cache.setState(1, TradingState.CONTINUOUS);
 
@@ -257,7 +274,8 @@ class SequencerAdminCommandHandlerTest {
     }
 
     @Test
-    void aResumeOfEveryInstrument_isSentForEachWithItsOwnTarget() {
+    @DisplayName("a resume of every instrument is sent for each with its own target")
+    void aResumeOfEveryInstrumentIsSentForEachWithItsOwnTarget() {
         SequencerAdminCommandHandler scheduled = scheduledAt("2026-01-05T18:00:00Z");
         cache.setState(1, TradingState.HALTED);
         cache.setState(2, TradingState.PRE_OPEN);
@@ -271,7 +289,8 @@ class SequencerAdminCommandHandlerTest {
     }
 
     @Test
-    void aResumeTheMatchingLayerRefuses_isAnsweredInvalidState() {
+    @DisplayName("a resume the matching layer refuses is answered invalid state")
+    void aResumeTheMatchingLayerRefusesIsAnsweredInvalidState() {
         SequencerAdminCommandHandler scheduled = scheduledAt("2026-01-05T12:00:00Z");
         cache.attachPhaseChangeFeed();
         cache.updateFromPhaseChange(1, TradingState.HALTED, AuctionSubPhase.NONE, 0L, 0L);

@@ -1,5 +1,6 @@
 package com.soliscode.market.app.config;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -19,24 +20,28 @@ class RfqQuoteTypeDefaultTest {
     private static final int ABSENT = 0xFF;
 
     @Test
-    void indicative_givesCode0() {
+    @DisplayName("indicative gives code 0")
+    void indicativeGivesCode0() {
         assertThat(defaultFor(new RfqProperties.QuoteType(RfqProperties.QuoteType.QuoteTypeDefault.INDICATIVE)))
                 .isZero();
     }
 
     @Test
-    void tradeable_givesCode1() {
+    @DisplayName("tradeable gives code 1")
+    void tradeableGivesCode1() {
         assertThat(defaultFor(new RfqProperties.QuoteType(RfqProperties.QuoteType.QuoteTypeDefault.TRADEABLE)))
                 .isEqualTo(1);
     }
 
     @Test
-    void leftOut_isTradeable() {
+    @DisplayName("left out is tradeable")
+    void leftOutIsTradeable() {
         assertThat(defaultFor(null)).isEqualTo(1);
     }
 
     @Test
-    void aQuoteThatStatesItsType_keepsIt() {
+    @DisplayName("a quote that states its type keeps it")
+    void aQuoteThatStatesItsTypeKeepsIt() {
         QuoteTypeEnforcer enforcer = new RfqConfiguration().quoteTypeEnforcer(rfq(null), false, "TRADEABLE");
         assertThat(enforcer.enforceQuoteType(quote(0))).isZero();
         assertThat(enforcer.enforceQuoteType(quote(1))).isEqualTo(1);
@@ -45,7 +50,8 @@ class RfqQuoteTypeDefaultTest {
     /// T-0304: `market.rfq.quote-type.require-dealer-specification=true` refuses a Quote without
     /// QuoteType (the enforcer answers -1, "QuoteType required"); one that states it is kept.
     @Test
-    void requiringTheType_refusesAQuoteWithout() {
+    @DisplayName("requiring the type refuses a quote without")
+    void requiringTheTypeRefusesAQuoteWithout() {
         QuoteTypeEnforcer enforcer = new RfqConfiguration().quoteTypeEnforcer(rfq(null), true, "TRADEABLE");
         assertThat(enforcer.enforceQuoteType(quote(ABSENT))).isNegative();
         assertThat(enforcer.enforceQuoteType(quote(1))).isEqualTo(1);
@@ -54,7 +60,8 @@ class RfqQuoteTypeDefaultTest {
     /// T-0342: `market.rfq.quote-type.request-default` gives what a QuoteRequest without QuoteType
     /// asks for; a value that is neither type stops the bean.
     @Test
-    void theRequestDefault_givesWhatARequestWithoutQuoteTypeAsksFor() {
+    @DisplayName("the request default gives what a request without quote type asks for")
+    void theRequestDefaultGivesWhatARequestWithoutQuoteTypeAsksFor() {
         assertThat(new RfqConfiguration().quoteTypeEnforcer(rfq(null), false, "TRADEABLE")
                 .requestedQuoteType(quote(ABSENT))).isEqualTo(1);
         assertThat(new RfqConfiguration().quoteTypeEnforcer(rfq(null), false, "INDICATIVE")

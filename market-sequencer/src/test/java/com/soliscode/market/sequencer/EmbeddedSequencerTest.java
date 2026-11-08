@@ -7,6 +7,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -16,13 +17,15 @@ import static org.assertj.core.api.Assertions.assertThat;
 class EmbeddedSequencerTest {
 
     @Test
-    void should_startAtOne_when_firstSequenceCalled() {
+    @DisplayName("should start at one when first sequence called")
+    void shouldStartAtOneWhenFirstSequenceCalled() {
         EmbeddedSequencer seq = new EmbeddedSequencer();
         assertThat(seq.sequence()).isEqualTo(1L);
     }
 
     @Test
-    void should_incrementMonotonically_when_sequenceCalledMultipleTimes() {
+    @DisplayName("should increment monotonically when sequence called multiple times")
+    void shouldIncrementMonotonicallyWhenSequenceCalledMultipleTimes() {
         EmbeddedSequencer seq = new EmbeddedSequencer();
         long prev = seq.sequence();
         for (int i = 0; i < 100; i++) {
@@ -33,7 +36,8 @@ class EmbeddedSequencerTest {
     }
 
     @Test
-    void should_returnLastAssigned_after_sequence() {
+    @DisplayName("should return last assigned after sequence")
+    void shouldReturnLastAssignedAfterSequence() {
         EmbeddedSequencer seq = new EmbeddedSequencer();
         seq.sequence();
         seq.sequence();
@@ -42,7 +46,8 @@ class EmbeddedSequencerTest {
     }
 
     @Test
-    void should_produceUniqueSequences_under_concurrentAccess() throws InterruptedException {
+    @DisplayName("should produce unique sequences under concurrent access")
+    void shouldProduceUniqueSequencesUnderConcurrentAccess() throws InterruptedException {
         EmbeddedSequencer seq = new EmbeddedSequencer();
         int threads = 8;
         int callsPerThread = 1000;
@@ -75,14 +80,16 @@ class EmbeddedSequencerTest {
     }
 
     @Test
-    void should_startFromZeroLastAssigned_before_firstCall() {
+    @DisplayName("should start from zero last assigned before first call")
+    void shouldStartFromZeroLastAssignedBeforeFirstCall() {
         EmbeddedSequencer seq = new EmbeddedSequencer();
         assertThat(seq.lastAssigned()).isEqualTo(0L);
     }
 
     // SEQ-AC-14: no gaps under concurrent access
     @Test
-    void should_returnNoGaps_when_calledConcurrently() throws InterruptedException {
+    @DisplayName("should return no gaps when called concurrently")
+    void shouldReturnNoGapsWhenCalledConcurrently() throws InterruptedException {
         EmbeddedSequencer seq = new EmbeddedSequencer();
         int threads = 100;
         Set<Long> results = Collections.synchronizedSet(new HashSet<>());
@@ -116,7 +123,8 @@ class EmbeddedSequencerTest {
 
     // SEQ-AC-14: thread safety under high contention
     @Test
-    void should_beThreadSafe_when_multipleThreadsCallSequenceConcurrently() throws InterruptedException {
+    @DisplayName("should be thread safe when multiple threads call sequence concurrently")
+    void shouldBeThreadSafeWhenMultipleThreadsCallSequenceConcurrently() throws InterruptedException {
         EmbeddedSequencer seq = new EmbeddedSequencer();
         int threadCount = 4;
         int callsPerThread = 500;
@@ -152,7 +160,8 @@ class EmbeddedSequencerTest {
     }
 
     @Test
-    void should_reflectLastAssignedAfterSequenceCalls() {
+    @DisplayName("should reflect last assigned after sequence calls")
+    void shouldReflectLastAssignedAfterSequenceCalls() {
         EmbeddedSequencer seq = new EmbeddedSequencer();
         seq.sequence();
         seq.sequence();

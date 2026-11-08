@@ -5,6 +5,7 @@ import java.nio.file.Path;
 import java.util.HashSet;
 import java.util.Set;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -22,7 +23,8 @@ class OrderIdSourceTest {
     Path dir;
 
     @Test
-    void preAndPostRestartCounters_areDisjoint_withoutReseeding() throws IOException {
+    @DisplayName("pre and post restart counters are disjoint without reseeding")
+    void preAndPostRestartCountersAreDisjointWithoutReseeding() throws IOException {
         String watermark = dir.resolve("orderid-watermark").toString();
 
         Set<Long> preRestart = new HashSet<>();
@@ -49,7 +51,8 @@ class OrderIdSourceTest {
     }
 
     @Test
-    void fallbackCounter_usedOnlyWithoutAllocator_andSeedIsIgnoredWhenAllocatorBacked()
+    @DisplayName("fallback counter used only without allocator and seed is ignored when allocator backed")
+    void fallbackCounterUsedOnlyWithoutAllocatorAndSeedIsIgnoredWhenAllocatorBacked()
             throws IOException {
         OrderIdSource fallback = new OrderIdSource(null);
         assertThat(fallback.allocatorBacked()).isFalse();
@@ -72,7 +75,8 @@ class OrderIdSourceTest {
     /// spare) shares no watermark file with it; each raises its counter to a floor from its
     /// producer epoch, so the replacement's ids are above the replaced one's.
     @Test
-    void aRaisedFloor_putsTheNextIdAboveIt_withOrWithoutTheAllocator() throws IOException {
+    @DisplayName("a raised floor puts the next id above it with or without the allocator")
+    void aRaisedFloorPutsTheNextIdAboveItWithOrWithoutTheAllocator() throws IOException {
         OrderIdSource fallback = new OrderIdSource(null);
         fallback.next();
         fallback.raiseFloor(5L << 20);

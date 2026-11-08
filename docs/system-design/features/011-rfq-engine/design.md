@@ -905,14 +905,14 @@ now read.
   - `TradeStatsProjection` with RFQ rows, a resumed checkpoint between two legs, and a reset of one
     source alone; the audit writer's failed flush retried, the position unmoved; the relay codec's
     RFQ frame skipped by a decoder of the previous release; the settings validator.
-- **System** (*as built:* `RfqDownstreamSystemTest.anRfqTrade_reachesTheReportsDropCopyMarketDataVolumeAuditAndSettlement`
+- **System** (*as built:* `RfqDownstreamSystemTest.anRfqTradeReachesTheReportsDropCopyMarketDataVolumeAuditAndSettlement`
   checks one RFQ trade: both ExecutionReports' Account, TransactTime and 527; the TCR to the
   requester's firm's drop-copy session (828, 829=2, 880, 527, 552); the print's 275=RFQ and no 282
   or 117; the daily volume, position and RFQ last-price slot read from the stores; the audit file's
   two RFQ lines; the settlement file after an end of day. The order-book TCR's 829 and 880 and the
   late-logon session are checked by unit tests; a later order refused by the price band or the
   daily quantity is not tested end to end.
-  `TopologyBRfqDownstreamSystemTest.anRfqTrade_isSettledAuditedOnceAndFed_fromTheJournal_acrossARestart`
+  `TopologyBRfqDownstreamSystemTest.anRfqTradeIsSettledAuditedOnceAndFedFromTheJournalAcrossARestart`
   (the `restart-test` venue with persistence, no DataSource, so the file store): an RFQ trade, a
   restart, then the end of day settles both legs from the RFQ journal, the audit file holds each leg
   once, and the event feed over the venue's queues emits both legs as `trades` rows, `mechanism`
@@ -1150,9 +1150,9 @@ No other setting: the limits are Feature 018's, the kill switch Feature 020's.
   passing), `ArtioFixTranslatorRfqTest` (a killed dealer's Quote, a suspended requester's
   acceptance), `ArtioRfqResponsePollerTest` (the OrdRejReasons).
 - Unit: `RfqTradesInFlightTest` (recorded, settled, unknown settled, added twice, both sides on
-  one account, a sum too large to hold) and `RfqPreTradeRiskTest.aTradeInFlight_countsBeforeItIsInTheStores_andOnceAfter`
+  one account, a sum too large to hold) and `RfqPreTradeRiskTest.aTradeInFlightCountsBeforeItIsInTheStoresAndOnceAfter`
   (each moment of the protocol: in flight only, counted twice between the store update and the
-  settle, once after), and `.aTradeSettledBetweenTheTwoReads_stillCounts_becauseTheTallyIsReadFirst`
+  settle, once after), and `.aTradeSettledBetweenTheTwoReadsStillCountsBecauseTheTallyIsReadFirst`
   (a settle between the tally read and the store reads, through a test hook).
 - System: `RfqRiskSystemTest`:
   - a requester over its MAX_ORDER_NOTIONAL refused (3) and nothing trades, then a cheaper quote

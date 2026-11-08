@@ -1,5 +1,6 @@
 package com.soliscode.market.admin;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -13,7 +14,8 @@ class AdminCommandLoggerTest {
     private final AdminCommandLogger logger = new AdminCommandLogger();
 
     @Test
-    void should_logWithoutException_forValidCommandAndResponse() {
+    @DisplayName("should log without exception for valid command and response")
+    void shouldLogWithoutExceptionForValidCommandAndResponse() {
         SimpleAdminCommand cmd = new SimpleAdminCommand()
             .withCommandType(AdminCommandType.HALT_INSTRUMENT.wireValue())
             .withInstrumentId(1)
@@ -24,7 +26,8 @@ class AdminCommandLoggerTest {
     }
 
     @Test
-    void should_handleUnknownCommandType() {
+    @DisplayName("should handle unknown command type")
+    void shouldHandleUnknownCommandType() {
         SimpleAdminCommand cmd = new SimpleAdminCommand().withCommandType(999);
         SimpleAdminResponse resp = SimpleAdminResponse.ok(1L, 0L);
         assertThatCode(() -> logger.log(cmd, resp, "operator", System.nanoTime()))
@@ -32,7 +35,8 @@ class AdminCommandLoggerTest {
     }
 
     @Test
-    void should_handleUnknownResponseStatus() {
+    @DisplayName("should handle unknown response status")
+    void shouldHandleUnknownResponseStatus() {
         SimpleAdminCommand cmd = new SimpleAdminCommand()
             .withCommandType(AdminCommandType.HALT_INSTRUMENT.wireValue());
         SimpleAdminResponse resp = new SimpleAdminResponse(999, 1L, 0L, "");
@@ -41,7 +45,8 @@ class AdminCommandLoggerTest {
     }
 
     @Test
-    void should_handleErrorResponse() {
+    @DisplayName("should handle error response")
+    void shouldHandleErrorResponse() {
         SimpleAdminCommand cmd = new SimpleAdminCommand()
             .withCommandType(AdminCommandType.HALT_INSTRUMENT.wireValue())
             .withCorrelationId(1L);
@@ -51,7 +56,8 @@ class AdminCommandLoggerTest {
     }
 
     @Test
-    void should_logAllAdminCommandTypes() {
+    @DisplayName("should log all admin command types")
+    void shouldLogAllAdminCommandTypes() {
         for (AdminCommandType type : AdminCommandType.values()) {
             SimpleAdminCommand cmd = new SimpleAdminCommand()
                 .withCommandType(type.wireValue())

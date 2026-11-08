@@ -4,6 +4,7 @@ import java.time.LocalDate;
 import java.util.List;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -36,13 +37,15 @@ class SettlementPositionAccumulatorTest {
     }
 
     @Test
-    void should_returnEmptyList_when_noEventsAccumulated() {
+    @DisplayName("should return empty list when no events accumulated")
+    void shouldReturnEmptyListWhenNoEventsAccumulated() {
         List<SettlementRecord> records = acc.buildRecords(BDATE, SDATE);
         assertThat(records).isEmpty();
     }
 
     @Test
-    void should_accumulateBuyFill_into_longQty() {
+    @DisplayName("should accumulate buy fill into long qty")
+    void shouldAccumulateBuyFillIntoLongQty() {
         acc.accumulateFill(buyFill(1, 1, 100L));
         List<SettlementRecord> records = acc.buildRecords(BDATE, SDATE);
         assertThat(records).hasSize(1);
@@ -52,7 +55,8 @@ class SettlementPositionAccumulatorTest {
     }
 
     @Test
-    void should_accumulateSellFill_into_shortQty() {
+    @DisplayName("should accumulate sell fill into short qty")
+    void shouldAccumulateSellFillIntoShortQty() {
         acc.accumulateFill(sellFill(1, 1, 50L));
         List<SettlementRecord> records = acc.buildRecords(BDATE, SDATE);
         assertThat(records).hasSize(1);
@@ -62,7 +66,8 @@ class SettlementPositionAccumulatorTest {
     }
 
     @Test
-    void should_computeNetQty_correctly() {
+    @DisplayName("should compute net qty correctly")
+    void shouldComputeNetQtyCorrectly() {
         acc.accumulateFill(buyFill(1, 1, 100L));
         acc.accumulateFill(sellFill(1, 1, 30L));
         SettlementRecord r = acc.buildRecords(BDATE, SDATE).get(0);
@@ -70,7 +75,8 @@ class SettlementPositionAccumulatorTest {
     }
 
     @Test
-    void should_computeGrossTraded_correctly() {
+    @DisplayName("should compute gross traded correctly")
+    void shouldComputeGrossTradedCorrectly() {
         acc.accumulateFill(buyFill(1, 1, 100L));
         acc.accumulateFill(sellFill(1, 1, 40L));
         SettlementRecord r = acc.buildRecords(BDATE, SDATE).get(0);
@@ -78,7 +84,8 @@ class SettlementPositionAccumulatorTest {
     }
 
     @Test
-    void should_countFills_in_settledFillCount() {
+    @DisplayName("should count fills in settled fill count")
+    void shouldCountFillsInSettledFillCount() {
         acc.accumulateFill(buyFill(1, 1, 100L));
         acc.accumulateFill(buyFill(1, 1, 50L));
         acc.accumulateFill(sellFill(1, 1, 30L));
@@ -87,7 +94,8 @@ class SettlementPositionAccumulatorTest {
     }
 
     @Test
-    void should_trackSeparateRecords_when_differentAccounts() {
+    @DisplayName("should track separate records when different accounts")
+    void shouldTrackSeparateRecordsWhenDifferentAccounts() {
         acc.accumulateFill(buyFill(1, 1, 100L));
         acc.accumulateFill(buyFill(2, 1, 200L));
         List<SettlementRecord> records = acc.buildRecords(BDATE, SDATE);
@@ -95,7 +103,8 @@ class SettlementPositionAccumulatorTest {
     }
 
     @Test
-    void should_trackSeparateRecords_when_differentInstruments() {
+    @DisplayName("should track separate records when different instruments")
+    void shouldTrackSeparateRecordsWhenDifferentInstruments() {
         acc.accumulateFill(buyFill(1, 1, 100L));
         acc.accumulateFill(buyFill(1, 2, 50L));
         List<SettlementRecord> records = acc.buildRecords(BDATE, SDATE);
@@ -103,7 +112,8 @@ class SettlementPositionAccumulatorTest {
     }
 
     @Test
-    void should_reverseFill_when_bustApplied() {
+    @DisplayName("should reverse fill when bust applied")
+    void shouldReverseFillWhenBustApplied() {
         acc.accumulateFill(buyFill(1, 1, 100L));
         BustEvent bust = new BustEvent(3L, 1L, 1, 1, 0, 10000L, 100L);
         acc.applyBust(bust);
@@ -113,14 +123,16 @@ class SettlementPositionAccumulatorTest {
     }
 
     @Test
-    void should_ignoreUnknownBust_when_noAccumulatorExists() {
+    @DisplayName("should ignore unknown bust when no accumulator exists")
+    void shouldIgnoreUnknownBustWhenNoAccumulatorExists() {
         BustEvent bust = new BustEvent(3L, 1L, 99, 99, 0, 10000L, 50L);
         // Must not throw
         assertThatCode(() -> acc.applyBust(bust)).doesNotThrowAnyException();
     }
 
     @Test
-    void should_applyCorrectionDelta_when_correctionReceived() {
+    @DisplayName("should apply correction delta when correction received")
+    void shouldApplyCorrectionDeltaWhenCorrectionReceived() {
         // Accumulate original buy of 100, then correct to 80
         acc.accumulateFill(buyFill(1, 1, 100L));
         CorrectionEvent correction = new CorrectionEvent(4L, 1L, 1, 1, 0, 10000L, 100L, 10000L, 80L);
@@ -130,14 +142,16 @@ class SettlementPositionAccumulatorTest {
     }
 
     @Test
-    void should_clearAllPositions_after_reset() {
+    @DisplayName("should clear all positions after reset")
+    void shouldClearAllPositionsAfterReset() {
         acc.accumulateFill(buyFill(1, 1, 100L));
         acc.reset();
         assertThat(acc.buildRecords(BDATE, SDATE)).isEmpty();
     }
 
     @Test
-    void should_storeBusinessDateAndSettlementDate_in_record() {
+    @DisplayName("should store business date and settlement date in record")
+    void shouldStoreBusinessDateAndSettlementDateInRecord() {
         acc.accumulateFill(buyFill(1, 1, 100L));
         SettlementRecord r = acc.buildRecords(BDATE, SDATE).get(0);
         assertThat(r.businessDate()).isEqualTo(BDATE);

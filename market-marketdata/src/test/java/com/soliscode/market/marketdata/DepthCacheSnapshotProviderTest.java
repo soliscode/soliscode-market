@@ -6,6 +6,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -40,14 +41,16 @@ class DepthCacheSnapshotProviderTest {
     }
 
     @Test
-    void should_returnNull_when_instrumentNotRegistered() {
+    @DisplayName("should return null when instrument not registered")
+    void shouldReturnNullWhenInstrumentNotRegistered() {
         DepthCacheStore store = new DepthCacheStore(4);
         DepthCacheSnapshotProvider provider = new DepthCacheSnapshotProvider(store, 5);
         assertThat(provider.bookChangedFor(99)).isNull();
     }
 
     @Test
-    void should_returnPopulatedFlyweight_when_instrumentRegistered() {
+    @DisplayName("should return populated flyweight when instrument registered")
+    void shouldReturnPopulatedFlyweightWhenInstrumentRegistered() {
         DepthCacheStore store = storeWithOneInstrument(1, "AAPL", 5);
         store.get(1).updateFromBookChanged(stub(1, 42L,
                 new long[]{10000L, 9900L}, new long[]{100L, 200L},
@@ -69,7 +72,8 @@ class DepthCacheSnapshotProviderTest {
     }
 
     @Test
-    void should_reflectMostRecentState_when_calledMultipleTimes() {
+    @DisplayName("should reflect most recent state when called multiple times")
+    void shouldReflectMostRecentStateWhenCalledMultipleTimes() {
         DepthCacheStore store = storeWithOneInstrument(1, "AAPL", 5);
         DepthCacheSnapshotProvider provider = new DepthCacheSnapshotProvider(store, 5);
 
@@ -91,7 +95,8 @@ class DepthCacheSnapshotProviderTest {
     }
 
     @Test
-    void should_routeCorrectly_when_multipleInstrumentsRegistered() {
+    @DisplayName("should route correctly when multiple instruments registered")
+    void shouldRouteCorrectlyWhenMultipleInstrumentsRegistered() {
         DepthCacheStore store = new DepthCacheStore(4);
         store.register(1, new DepthCacheEntry(5, "AAPL", EnumSet.of(FieldGroup.DEPTH)));
         store.register(2, new DepthCacheEntry(5, "MSFT", EnumSet.of(FieldGroup.DEPTH)));
@@ -129,7 +134,8 @@ class DepthCacheSnapshotProviderTest {
     /// non-null read (proving the seq-lock retry succeeds enough to make
     /// the path useful in practice).
     @Test
-    void should_observeConsistentSnapshots_when_writerConcurrentlyMutates() throws Exception {
+    @DisplayName("should observe consistent snapshots when writer concurrently mutates")
+    void shouldObserveConsistentSnapshotsWhenWriterConcurrentlyMutates() throws Exception {
         DepthCacheStore store = storeWithOneInstrument(1, "AAPL", 4);
         DepthCacheEntry entry = store.get(1);
 
@@ -228,7 +234,8 @@ class DepthCacheSnapshotProviderTest {
     /// and return null rather than spin forever. We use a small cap (4) so
     /// the test runs in microseconds.
     @Test
-    void should_returnNull_when_writerStarvesReaderBeyondRetryCap() {
+    @DisplayName("should return null when writer starves reader beyond retry cap")
+    void shouldReturnNullWhenWriterStarvesReaderBeyondRetryCap() {
         DepthCacheStore store = new DepthCacheStore(4);
         // Permanently-odd generation simulates a writer that incremented
         // gen to odd, then never finished — no even read is ever possible.

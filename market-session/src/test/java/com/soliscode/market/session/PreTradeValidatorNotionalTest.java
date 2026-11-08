@@ -6,6 +6,7 @@ import java.util.Set;
 
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -59,7 +60,8 @@ class PreTradeValidatorNotionalTest {
     // ------------------------------------------------------------- basis
 
     @Test
-    void aTreasuryOrderOfOneMillionFaceAt99Point5_countsAs995Thousand() {
+    @DisplayName("a treasury order of one million face at 99 point 5 counts as 995 thousand")
+    void aTreasuryOrderOfOneMillionFaceAt99Point5CountsAs995Thousand() {
         PreTradeValidator v = validator(limits(-1, -1, 995_000 * DOLLAR));
         assertThat(validate(v, limit(TREASURY, Side.BUY, px("99.5"), 1_000_000))).isNull();
         assertThat(validate(v, limit(TREASURY, Side.BUY, px("99.50001"), 1_000_000)))
@@ -69,7 +71,8 @@ class PreTradeValidatorNotionalTest {
     }
 
     @Test
-    void theDailyNotional_countsOnTheBasisToo() {
+    @DisplayName("the daily notional counts on the basis too")
+    void theDailyNotionalCountsOnTheBasisToo() {
         PreTradeValidator v = validator(limits(2_000_000 * DOLLAR, -1, -1));
         dailyVolumeStore.onFill(1, TREASURY, 1_000_000, 995_000 * DOLLAR);
         assertThat(validate(v, limit(TREASURY, Side.BUY, px("100"), 1_000_000))).as("$995k + $1m").isNull();
@@ -78,7 +81,8 @@ class PreTradeValidatorNotionalTest {
     }
 
     @Test
-    void aNotionalTooLargeToHold_isRefused_notWrappedPastTheLimit() {
+    @DisplayName("a notional too large to hold is refused not wrapped past the limit")
+    void aNotionalTooLargeToHoldIsRefusedNotWrappedPastTheLimit() {
         PreTradeValidator v = validator(limits(-1, -1, 1_000_000 * DOLLAR));
         // 9.2e13 at a price of 10,000 overflows a long; wrapped, it could have passed the cap.
         assertThat(validate(v, limit(EQUITY, Side.BUY, px("10000"), 92_233_720_368_547L)))
@@ -88,7 +92,8 @@ class PreTradeValidatorNotionalTest {
     // ------------------------------------------------------- market orders
 
     @Test
-    void aMarketBuy_isCountedAtTheBestAsk_andRefusedByTheOrderCap() {
+    @DisplayName("a market buy is counted at the best ask and refused by the order cap")
+    void aMarketBuyIsCountedAtTheBestAskAndRefusedByTheOrderCap() {
         PreTradeValidator v = validator(limits(-1, -1, 10_000 * DOLLAR));
         bestPrices.update(EQUITY, px("99"), px("101"));          // 99 / 101
         assertThat(validate(v, market(EQUITY, Side.BUY, 100))).as("100 × 101 = $10,100")
@@ -97,7 +102,8 @@ class PreTradeValidatorNotionalTest {
     }
 
     @Test
-    void aMarketSell_isCountedAtTheBestBid() {
+    @DisplayName("a market sell is counted at the best bid")
+    void aMarketSellIsCountedAtTheBestBid() {
         PreTradeValidator v = validator(limits(-1, -1, 10_000 * DOLLAR));
         bestPrices.update(EQUITY, px("99"), px("101"));
         assertThat(validate(v, market(EQUITY, Side.SELL, 101))).as("101 × 99 = $9,999").isNull();
@@ -106,7 +112,8 @@ class PreTradeValidatorNotionalTest {
     }
 
     @Test
-    void aMarketOrder_fallsBackToTheLastTrade() {
+    @DisplayName("a market order falls back to the last trade")
+    void aMarketOrderFallsBackToTheLastTrade() {
         PreTradeValidator v = validator(limits(-1, -1, 10_000 * DOLLAR));
         lastTrade.updateClob(EQUITY, px("100"));                // 100
         assertThat(validate(v, market(EQUITY, Side.BUY, 101))).isEqualTo(PreTradeValidator.ORDER_NOTIONAL_EXCEEDED);
@@ -114,7 +121,8 @@ class PreTradeValidatorNotionalTest {
     }
 
     @Test
-    void aMarketBuy_isCountedAtTheCollarsUpperBound_whenTheCollarIsOn() {
+    @DisplayName("a market buy is counted at the collars upper bound when the collar is on")
+    void aMarketBuyIsCountedAtTheCollarsUpperBoundWhenTheCollarIsOn() {
         PreTradeValidator v = validator(limits(-1, -1, 10_000 * DOLLAR));
         v.setMarketOrderCollar(collar(500, true));               // 5% over the last trade
         lastTrade.updateClob(EQUITY, px("100"));                // 100 → bound 105
@@ -127,7 +135,8 @@ class PreTradeValidatorNotionalTest {
     }
 
     @Test
-    void aMarketOrderWithNoReferencePrice_isRefused_whileANotionalLimitApplies() {
+    @DisplayName("a market order with no reference price is refused while a notional limit applies")
+    void aMarketOrderWithNoReferencePriceIsRefusedWhileANotionalLimitApplies() {
         assertThat(validate(validator(limits(-1, -1, 10_000 * DOLLAR)), market(EQUITY, Side.BUY, 1)))
                 .isEqualTo(PreTradeValidator.MARKET_ORDER_NO_REFERENCE_PRICE);
         assertThat(validate(validator(limits(10_000 * DOLLAR, -1, -1)), market(EQUITY, Side.BUY, 1)))
@@ -141,7 +150,8 @@ class PreTradeValidatorNotionalTest {
     }
 
     @Test
-    void withNoReference_MAX_PRICE_countsAtTheInstrumentsMaxPrice_andRefusesWhenThereIsNone() {
+    @DisplayName("with no reference MAX PRICE counts at the instruments max price and refuses when there is none")
+    void withNoReferenceMaxPriceCountsAtTheInstrumentsMaxPriceAndRefusesWhenThereIsNone() {
         // AAPL gets a max price of 200; UST10Y has none.
         instrumentService.applyInstrumentCreated(
                 new Instrument(EQUITY, "AAPL", 1, 0, px("200"), 1, 0, TradingMode.ORDER,
@@ -157,14 +167,16 @@ class PreTradeValidatorNotionalTest {
     }
 
     @Test
-    void withNoReference_ALLOW_countsItAsZero() {
+    @DisplayName("with no reference ALLOW counts it as zero")
+    void withNoReferenceALLOWCountsItAsZero() {
         PreTradeValidator v = validator(limits(1 * DOLLAR, 1 * DOLLAR, 1 * DOLLAR));
         v.setMarketOrderNoReference(MarketOrderNoReference.ALLOW);
         assertThat(validate(v, market(EQUITY, Side.BUY, 1_000_000))).isNull();
     }
 
     @Test
-    void theNoReferenceRule_appliesOnlyWhenThereIsNoReferencePrice() {
+    @DisplayName("the no reference rule applies only when there is no reference price")
+    void theNoReferenceRuleAppliesOnlyWhenThereIsNoReferencePrice() {
         PreTradeValidator v = validator(limits(-1, -1, 10_000 * DOLLAR));
         v.setMarketOrderNoReference(MarketOrderNoReference.ALLOW);
         bestPrices.update(EQUITY, px("99"), px("101"));

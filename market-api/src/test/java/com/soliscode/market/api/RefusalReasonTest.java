@@ -3,6 +3,7 @@ package com.soliscode.market.api;
 import java.util.HashSet;
 import java.util.Set;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -14,7 +15,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 class RefusalReasonTest {
 
     @Test
-    void wireValues_areDistinct_andRoundTrip() {
+    @DisplayName("wire values are distinct and round trip")
+    void wireValuesAreDistinctAndRoundTrip() {
         Set<Integer> seen = new HashSet<>();
         for (RefusalReason reason : RefusalReason.values()) {
             assertThat(seen.add(reason.wireValue())).as(reason.name()).isTrue();
@@ -24,13 +26,15 @@ class RefusalReasonTest {
     }
 
     @Test
-    void unknownWireValue_isOther() {
+    @DisplayName("unknown wire value is other")
+    void unknownWireValueIsOther() {
         assertThat(RefusalReason.fromWire(200)).isEqualTo(RefusalReason.OTHER);
         assertThat(RefusalReason.fromWire(-1)).isEqualTo(RefusalReason.OTHER);
     }
 
     @Test
-    void event_isNotARefusalByDefault() {
+    @DisplayName("event is not a refusal by default")
+    void eventIsNotARefusalByDefault() {
         MatchingEvent event = plainEvent();
 
         assertThat(event.refusedCommandType()).isZero();
@@ -39,7 +43,8 @@ class RefusalReasonTest {
     }
 
     @Test
-    void event_withARefusedCommandType_isARefusal() {
+    @DisplayName("event with a refused command type is a refusal")
+    void eventWithARefusedCommandTypeIsARefusal() {
         MatchingEvent refusal = new Delegating(plainEvent()) {
             @Override public int refusedCommandType() { return CommandType.CANCEL_REPLACE.wireValue(); }
             @Override public int refusalReason() { return RefusalReason.ORDER_TYPE_CHANGE.wireValue(); }
@@ -50,7 +55,8 @@ class RefusalReasonTest {
     }
 
     @Test
-    void reportedClass_groupsOrderTypesAsAParticipantSeesThem() {
+    @DisplayName("reported class groups order types as a participant sees them")
+    void reportedClassGroupsOrderTypesAsAParticipantSeesThem() {
         int limit = OrderType.LIMIT.wireValue();
         assertThat(OrderType.reportedClass(OrderType.MARKET.wireValue())).isEqualTo(OrderType.MARKET.wireValue());
         assertThat(OrderType.reportedClass(OrderType.STOP.wireValue())).isEqualTo(OrderType.STOP.wireValue());

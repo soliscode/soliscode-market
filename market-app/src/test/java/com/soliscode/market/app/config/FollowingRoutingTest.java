@@ -2,6 +2,7 @@ package com.soliscode.market.app.config;
 
 import java.util.List;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.api.MatchingEvent;
@@ -14,7 +15,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 final class FollowingRoutingTest {
 
     @Test
-    void aSpareRoutesWhatItsActiveReported_thenEverything() {
+    @DisplayName("a spare routes what its active reported then everything")
+    void aSpareRoutesWhatItsActiveReportedThenEverything() {
         FollowingRouting routing = new FollowingRouting(List.of());
 
         assertThat(routing.following()).isTrue();

@@ -11,6 +11,7 @@ import org.h2.jdbcx.JdbcDataSource;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -76,7 +77,8 @@ class InstrumentGroupJdbcDualWriterTest {
     }
 
     @Test
-    void createGroup_writesRowWithAllFields() throws Exception {
+    @DisplayName("create group writes row with all fields")
+    void createGroupWritesRowWithAllFields() throws Exception {
         InMemoryInstrumentGroupService svc = new InMemoryInstrumentGroupService();
         writer = new InstrumentGroupJdbcDualWriter(ds, Runnable::run, false);
         writer.register(svc);
@@ -99,7 +101,8 @@ class InstrumentGroupJdbcDualWriterTest {
     }
 
     @Test
-    void updateGroup_overwritesRow() throws Exception {
+    @DisplayName("update group overwrites row")
+    void updateGroupOverwritesRow() throws Exception {
         InMemoryInstrumentGroupService svc = new InMemoryInstrumentGroupService();
         writer = new InstrumentGroupJdbcDualWriter(ds, Runnable::run, false);
         writer.register(svc);
@@ -149,7 +152,8 @@ class InstrumentGroupJdbcDualWriterTest {
     }
 
     @Test
-    void deleteGroup_removesRow() throws Exception {
+    @DisplayName("delete group removes row")
+    void deleteGroupRemovesRow() throws Exception {
         InMemoryInstrumentGroupService svc = new InMemoryInstrumentGroupService();
         writer = new InstrumentGroupJdbcDualWriter(ds, Runnable::run, false);
         writer.register(svc);
@@ -163,7 +167,8 @@ class InstrumentGroupJdbcDualWriterTest {
     }
 
     @Test
-    void replayOriginatedEvent_isSkipped() throws Exception {
+    @DisplayName("replay originated event is skipped")
+    void replayOriginatedEventIsSkipped() throws Exception {
         InMemoryInstrumentGroupService svc = new InMemoryInstrumentGroupService();
         writer = new InstrumentGroupJdbcDualWriter(ds, Runnable::run, false);
         writer.register(svc);
@@ -179,7 +184,8 @@ class InstrumentGroupJdbcDualWriterTest {
     }
 
     @Test
-    void nullableFields_storedAsNull() throws Exception {
+    @DisplayName("nullable fields stored as null")
+    void nullableFieldsStoredAsNull() throws Exception {
         InMemoryInstrumentGroupService svc = new InMemoryInstrumentGroupService();
         writer = new InstrumentGroupJdbcDualWriter(ds, Runnable::run, false);
         writer.register(svc);
@@ -198,7 +204,8 @@ class InstrumentGroupJdbcDualWriterTest {
     }
 
     @Test
-    void multipleUpdates_idempotentMerge() throws Exception {
+    @DisplayName("multiple updates idempotent merge")
+    void multipleUpdatesIdempotentMerge() throws Exception {
         InMemoryInstrumentGroupService svc = new InMemoryInstrumentGroupService();
         writer = new InstrumentGroupJdbcDualWriter(ds, Runnable::run, false);
         writer.register(svc);

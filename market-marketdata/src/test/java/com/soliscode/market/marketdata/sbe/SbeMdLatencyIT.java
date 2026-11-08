@@ -11,6 +11,7 @@ import java.util.concurrent.locks.LockSupport;
 import org.agrona.concurrent.UnsafeBuffer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -140,7 +141,8 @@ class SbeMdLatencyIT {
     }
 
     @Test
-    void pushLatency_p99BelowThreshold() throws Exception {
+    @DisplayName("push latency p99 below threshold")
+    void pushLatencyP99BelowThreshold() throws Exception {
         // Start a poller thread that captures sendTime + arrival nanos
         // for each fragment. Run on a separate thread so the main
         // thread can submit events at the configured rate without

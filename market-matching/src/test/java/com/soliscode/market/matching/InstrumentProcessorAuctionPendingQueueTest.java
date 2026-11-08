@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.function.Consumer;
 
 import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -37,7 +38,8 @@ class InstrumentProcessorAuctionPendingQueueTest {
     private static final int INSTRUMENT_ID = 1;
 
     @Test
-    void should_routeMooDuringPreOpen_toBook_under_STRICT() {
+    @DisplayName("should route moo during pre open to book under STRICT")
+    void shouldRouteMooDuringPreOpenToBookUnderSTRICT() {
         Fixture f = new Fixture(EntryPolicy.STRICT, TradingState.PRE_OPEN);
 
         f.processor.processCommand(f.nextSeqNo++, mooBuy(101L, 100));
@@ -51,7 +53,8 @@ class InstrumentProcessorAuctionPendingQueueTest {
     }
 
     @Test
-    void should_rejectMooDuringContinuous_under_STRICT_with_OrdRejReason4() {
+    @DisplayName("should reject moo during continuous under STRICT with ord rej reason 4")
+    void shouldRejectMooDuringContinuousUnderSTRICTWithOrdRejReason4() {
         Fixture f = new Fixture(EntryPolicy.STRICT, TradingState.CONTINUOUS);
 
         f.processor.processCommand(f.nextSeqNo++, mooBuy(102L, 100));
@@ -66,7 +69,8 @@ class InstrumentProcessorAuctionPendingQueueTest {
     }
 
     @Test
-    void should_routeMocDuringContinuous_toQueue_under_STAGED() {
+    @DisplayName("should route moc during continuous to queue under STAGED")
+    void shouldRouteMocDuringContinuousToQueueUnderSTAGED() {
         Fixture f = new Fixture(EntryPolicy.STAGED, TradingState.CONTINUOUS);
 
         f.processor.processCommand(f.nextSeqNo++, mocBuy(201L, 50));
@@ -78,7 +82,8 @@ class InstrumentProcessorAuctionPendingQueueTest {
     }
 
     @Test
-    void should_routeMocDuringPreClose_toBook_under_STAGED() {
+    @DisplayName("should route moc during pre close to book under STAGED")
+    void shouldRouteMocDuringPreCloseToBookUnderSTAGED() {
         Fixture f = new Fixture(EntryPolicy.STAGED, TradingState.PRE_CLOSE);
 
         f.processor.processCommand(f.nextSeqNo++, mocBuy(202L, 75));
@@ -91,7 +96,8 @@ class InstrumentProcessorAuctionPendingQueueTest {
     }
 
     @Test
-    void should_drainQueueAtContinuousToPreClose_transition() {
+    @DisplayName("should drain queue at continuous to pre close transition")
+    void shouldDrainQueueAtContinuousToPreCloseTransition() {
         Fixture f = new Fixture(EntryPolicy.STAGED, TradingState.CONTINUOUS);
 
         // Queue two closing-bound MOCs during CONTINUOUS.
@@ -111,7 +117,8 @@ class InstrumentProcessorAuctionPendingQueueTest {
     }
 
     @Test
-    void should_emitStaleCacheCounter_when_matchingLayerRejectsPhaseInDefenceInDepth() {
+    @DisplayName("should emit stale cache counter when matching layer rejects phase in defence in depth")
+    void shouldEmitStaleCacheCounterWhenMatchingLayerRejectsPhaseInDefenceInDepth() {
         Fixture f = new Fixture(EntryPolicy.STRICT, TradingState.CONTINUOUS);
         SimpleMeterRegistry registry = new SimpleMeterRegistry();
         f.processor.setMeterRegistry(registry);
@@ -137,7 +144,8 @@ class InstrumentProcessorAuctionPendingQueueTest {
     /// T-0222: a staged order whose price needs a level the book cannot create is expired at
     /// the drain. It used to throw on the matching thread in the middle of the phase change.
     @Test
-    void should_expireAStagedOrder_when_theBookHasNoLevelForIt_atTheDrain() {
+    @DisplayName("should expire a staged order when the book has no level for it at the drain")
+    void shouldExpireAStagedOrderWhenTheBookHasNoLevelForItAtTheDrain() {
         Fixture f = new Fixture(EntryPolicy.STAGED, TradingState.CONTINUOUS,
                 EngineFixtures.engineWithLevelLimit(1));
         // The book's one level is taken by a resting limit order.

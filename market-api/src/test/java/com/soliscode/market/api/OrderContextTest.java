@@ -1,5 +1,6 @@
 package com.soliscode.market.api;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -14,19 +15,22 @@ class OrderContextTest {
     }
 
     @Test
-    void should_preserveClOrdId_as_string() {
+    @DisplayName("should preserve cl ord id as string")
+    void shouldPreserveClOrdIdAsString() {
         OrderContext ctx = build(1L, "ABC-123");
         assertThat(ctx.clOrdId()).isEqualTo("ABC-123");
     }
 
     @Test
-    void should_preserveOrderId() {
+    @DisplayName("should preserve order id")
+    void shouldPreserveOrderId() {
         OrderContext ctx = build(9876543210L, "X");
         assertThat(ctx.orderId()).isEqualTo(9876543210L);
     }
 
     @Test
-    void should_preserveOrigClOrdId_independently() {
+    @DisplayName("should preserve orig cl ord id independently")
+    void shouldPreserveOrigClOrdIdIndependently() {
         // OrderContext is a record - all fields are independent
         OrderContext ctx1 = build(1L, "ORD-1");
         OrderContext ctx2 = build(2L, "ORD-2");
@@ -35,7 +39,8 @@ class OrderContextTest {
     }
 
     @Test
-    void should_storeAndRetrieveAllFixFields() {
+    @DisplayName("should store and retrieve all fix fields")
+    void shouldStoreAndRetrieveAllFixFields() {
         OrderContext ctx = new OrderContext(
                 42L,
                 "CL-042",
@@ -75,7 +80,8 @@ class OrderContextTest {
     }
 
     @Test
-    void should_holdIndependentStatePerInstance() {
+    @DisplayName("should hold independent state per instance")
+    void shouldHoldIndependentStatePerInstance() {
         OrderContext ctx1 = build(1L, "ORD-A");
         OrderContext ctx2 = build(2L, "ORD-B");
 
@@ -84,14 +90,16 @@ class OrderContextTest {
     }
 
     @Test
-    void should_supportGtdExpireAt_zeroForNonGtd() {
+    @DisplayName("should support gtd expire at zero for non gtd")
+    void shouldSupportGtdExpireAtZeroForNonGtd() {
         OrderContext ctx = new OrderContext(1L, "X", 1, 1, 0, 0, 0,
                 0L, 100L, 0L, 0L, 1, 1, 0L, 0L, null, 0L, (byte) 0, 0, 0L, 0);
         assertThat(ctx.gtdExpireAt()).isEqualTo(0L);
     }
 
     @Test
-    void should_supportGtdExpireAt_nonZeroForGtd() {
+    @DisplayName("should support gtd expire at non zero for gtd")
+    void shouldSupportGtdExpireAtNonZeroForGtd() {
         long expiry = System.currentTimeMillis() + 86400_000L;
         OrderContext ctx = new OrderContext(1L, "X", 1, 1, 0, 0, 6,
                 0L, 100L, 0L, 0L, 1, 1, expiry, 0L, null, 0L, (byte) 0, 0, 0L, 0);
@@ -99,7 +107,8 @@ class OrderContextTest {
     }
 
     @Test
-    void should_supportEquality_when_sameFields() {
+    @DisplayName("should support equality when same fields")
+    void shouldSupportEqualityWhenSameFields() {
         OrderContext a = build(1L, "ORD-1");
         OrderContext b = build(1L, "ORD-1");
         assertThat(a).isEqualTo(b);
@@ -107,14 +116,16 @@ class OrderContextTest {
     }
 
     @Test
-    void should_notBeEqual_when_differentOrderId() {
+    @DisplayName("should not be equal when different order id")
+    void shouldNotBeEqualWhenDifferentOrderId() {
         OrderContext a = build(1L, "ORD-1");
         OrderContext b = build(2L, "ORD-1");
         assertThat(a).isNotEqualTo(b);
     }
 
     @Test
-    void should_supportToString_withFieldValues() {
+    @DisplayName("should support to string with field values")
+    void shouldSupportToStringWithFieldValues() {
         OrderContext ctx = build(42L, "CL-42");
         String str = ctx.toString();
         assertThat(str).contains("42");
@@ -122,28 +133,32 @@ class OrderContextTest {
     }
 
     @Test
-    void should_preserveReceiptTimestampNs() {
+    @DisplayName("should preserve receipt timestamp ns")
+    void shouldPreserveReceiptTimestampNs() {
         OrderContext ctx = new OrderContext(1L, "X", 1, 1, 0, 0, 0,
                 0L, 100L, 0L, 0L, 1, 1, 0L, 999_999_999L, null, 0L, (byte) 0, 0, 0L, 0);
         assertThat(ctx.receiptTimestampNs()).isEqualTo(999_999_999L);
     }
 
     @Test
-    void should_preserveDisplayQuantity() {
+    @DisplayName("should preserve display quantity")
+    void shouldPreserveDisplayQuantity() {
         OrderContext ctx = new OrderContext(1L, "X", 1, 1, 0, 0, 0,
                 0L, 100L, 25L, 0L, 1, 1, 0L, 0L, null, 0L, (byte) 0, 0, 0L, 0);
         assertThat(ctx.displayQuantity()).isEqualTo(25L);
     }
 
     @Test
-    void should_preserveMinQuantity() {
+    @DisplayName("should preserve min quantity")
+    void shouldPreserveMinQuantity() {
         OrderContext ctx = new OrderContext(1L, "X", 1, 1, 0, 0, 0,
                 0L, 100L, 0L, 10L, 1, 1, 0L, 0L, null, 0L, (byte) 0, 0, 0L, 0);
         assertThat(ctx.minQuantity()).isEqualTo(10L);
     }
 
     @Test
-    void should_encodeSessionIdInUpperBitsOfOrderId() {
+    @DisplayName("should encode session id in upper bits of order id")
+    void shouldEncodeSessionIdInUpperBitsOfOrderId() {
         int sessionId = 5;
         long counter = 42L;
         long orderId = ((long) sessionId << 48) | counter;

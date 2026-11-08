@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import org.jctools.queues.MpscArrayQueue;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -16,7 +17,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 class RfqCommandConsumerTest {
 
     @Test
-    void drain_invokesHandler_viaCustomDrainFunction() {
+    @DisplayName("drain invokes handler via custom drain function")
+    void drainInvokesHandlerViaCustomDrainFunction() {
         List<RfqCommand> received = new ArrayList<>();
         TestRfqCommand cmd = new TestRfqCommand();
         cmd.commandType = 1;
@@ -32,7 +34,8 @@ class RfqCommandConsumerTest {
     }
 
     @Test
-    void drain_returnsZero_whenNothingInQueue() {
+    @DisplayName("drain returns zero when nothing in queue")
+    void drainReturnsZeroWhenNothingInQueue() {
         MpscArrayQueue<RfqCommand> queue = new MpscArrayQueue<>(16);
         RfqCommandConsumer consumer = new RfqCommandConsumer(queue);
         List<RfqCommand> received = new ArrayList<>();
@@ -44,7 +47,8 @@ class RfqCommandConsumerTest {
     }
 
     @Test
-    void drain_drainsFromJctoolsQueue() {
+    @DisplayName("drain drains from jctools queue")
+    void drainDrainsFromJctoolsQueue() {
         MpscArrayQueue<RfqCommand> queue = new MpscArrayQueue<>(16);
         TestRfqCommand c1 = TestRfqCommand.quoteRequest(1L, 10, 100, 0, 50L);
         TestRfqCommand c2 = TestRfqCommand.quoteRequest(2L, 10, 100, 0, 50L);
@@ -61,7 +65,8 @@ class RfqCommandConsumerTest {
     }
 
     @Test
-    void drain_respectsLimit() {
+    @DisplayName("drain respects limit")
+    void drainRespectsLimit() {
         MpscArrayQueue<RfqCommand> queue = new MpscArrayQueue<>(16);
         for (int i = 0; i < 5; i++) {
             queue.offer(TestRfqCommand.quoteRequest(i, 10, 100, 0, 1L));

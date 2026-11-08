@@ -3,6 +3,7 @@ package com.soliscode.market.rfq;
 import java.util.ArrayList;
 import java.util.List;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -38,7 +39,9 @@ class RfqProcessorBestExecutionTest {
     private final BestExecutionFixture f = new BestExecutionFixture();
 
     @Test
-    void aBuy_ranksBothSides_tiesByReceiptThenArrival_theCoverIsTheBestOtherOffer_andLiveAcceptanceLeavesNoClose() {
+    @DisplayName("a buy ranks both sides ties by receipt then arrival the cover is the best other offer and live "
+            + "acceptance leaves no close")
+    void aBuyRanksBothSidesTiesByReceiptThenArrivalTheCoverIsTheBestOtherOfferAndLiveAcceptanceLeavesNoClose() {
         f.engine();
         f.request(1, 0 /* buy */, START);
         f.quote(1, DEALER_A, 11, 99_000L, 100_000L, START + 1_000L);
@@ -77,7 +80,8 @@ class RfqProcessorBestExecutionTest {
     }
 
     @Test
-    void aSell_theCoverIsTheBestOtherBid() {
+    @DisplayName("a sell the cover is the best other bid")
+    void aSellTheCoverIsTheBestOtherBid() {
         f.engine();
         f.request(1, 1 /* sell */, START);
         f.quote(1, DEALER_A, 11, 99_000L, 0L, START + 1_000L);
@@ -99,7 +103,8 @@ class RfqProcessorBestExecutionTest {
     /// Acceptance box 2 (Rule BX-3): the cover is captured whatever losing dealers are told; with
     /// done-away notices off they are told nothing of the trade, and the record is the same.
     @Test
-    void theCover_isCapturedWhateverLosingDealersAreTold() {
+    @DisplayName("the cover is captured whatever losing dealers are told")
+    void theCoverIsCapturedWhateverLosingDealersAreTold() {
         f.doneAwayNotification = false;
         f.engine();
         f.request(1, 1 /* sell */, START);
@@ -116,7 +121,8 @@ class RfqProcessorBestExecutionTest {
     }
 
     @Test
-    void aTwoWay_tradesAtTheBid_soTheCoverIsTheBestOtherBid_andBothSidesAreRanked() {
+    @DisplayName("a two way trades at the bid so the cover is the best other bid and both sides are ranked")
+    void aTwoWayTradesAtTheBidSoTheCoverIsTheBestOtherBidAndBothSidesAreRanked() {
         f.engine();
         f.request(1, 2 /* two-way */, START);
         f.quote(1, DEALER_A, 11, 99_000L, 100_000L, START + 1_000L);
@@ -136,7 +142,8 @@ class RfqProcessorBestExecutionTest {
     }
 
     @Test
-    void withoutATrade_thereIsNoCover_butTheRanksStillShowTheBest_andThePassIsCancelled() {
+    @DisplayName("without a trade there is no cover but the ranks still show the best and the pass is cancelled")
+    void withoutATradeThereIsNoCoverButTheRanksStillShowTheBestAndThePassIsCancelled() {
         f.engine();
         f.request(1, 0, START);
         f.quote(1, DEALER_A, 11, 99_000L, 100_000L, START + 1_000L);
@@ -157,7 +164,8 @@ class RfqProcessorBestExecutionTest {
     }
 
     @Test
-    void theDealers_inInvitationOrder_withFirmsParticipantsAndResponses_andTheCounts() {
+    @DisplayName("the dealers in invitation order with firms participants and responses and the counts")
+    void theDealersInInvitationOrderWithFirmsParticipantsAndResponsesAndTheCounts() {
         f.engine();
         f.request(1, 0, START);
         f.quote(1, DEALER_A, 11, 99_000L, 100_000L, START + 1_000L);
@@ -197,7 +205,8 @@ class RfqProcessorBestExecutionTest {
     }
 
     @Test
-    void aRevision_isAQuoteOfItsOwn_thatReplacesTheDealersPrevious_listedInArrivalOrder() {
+    @DisplayName("a revision is a quote of its own that replaces the dealers previous listed in arrival order")
+    void aRevisionIsAQuoteOfItsOwnThatReplacesTheDealersPreviousListedInArrivalOrder() {
         f.engine();
         f.request(1, 0, START);
         f.quote(1, DEALER_A, 11, 99_000L, 100_500L, START + 1_000L);
@@ -217,7 +226,8 @@ class RfqProcessorBestExecutionTest {
     }
 
     @Test
-    void eachWayAQuoteEnds_isRecordedWithItsTime() {
+    @DisplayName("each way a quote ends is recorded with its time")
+    void eachWayAQuoteEndsIsRecordedWithItsTime() {
         f.engine();
         f.request(1, 0, START);
         f.quote(1, DEALER_A, 11, 99_000L, 100_000L, QTY, START + 4_000L, START + 1_000L);
@@ -239,7 +249,9 @@ class RfqProcessorBestExecutionTest {
     }
 
     @Test
-    void aQuotePastItsValidUntilTime_whoseTimerHasNotFired_isExpiredAtIt_unranked_andNeverTheCover() {
+    @DisplayName("a quote past its valid until time whose timer has not fired is expired at it unranked and never the "
+            + "cover")
+    void aQuotePastItsValidUntilTimeWhoseTimerHasNotFiredIsExpiredAtItUnrankedAndNeverTheCover() {
         f.engine();
         f.request(1, 0, START);
         f.quote(1, DEALER_A, 11, 99_000L, 99_000L, QTY, START + 10_000L, START + 1_000L);
@@ -260,7 +272,8 @@ class RfqProcessorBestExecutionTest {
     }
 
     @Test
-    void eachOutcome_withTheTextTheRequesterWasTold() {
+    @DisplayName("each outcome with the text the requester was told")
+    void eachOutcomeWithTheTextTheRequesterWasTold() {
         // No tradeable quote when quoting closes.
         f.engine();
         f.request(1, 0, START);
@@ -292,7 +305,8 @@ class RfqProcessorBestExecutionTest {
     }
 
     @Test
-    void sealed_presentation_isRecorded_andTheAcceptanceAfterTheCloseKeepsTheClose() {
+    @DisplayName("sealed presentation is recorded and the acceptance after the close keeps the close")
+    void sealedPresentationIsRecordedAndTheAcceptanceAfterTheCloseKeepsTheClose() {
         f.engine();
         f.engine.setSealedPresentation(instrument -> true);
         f.request(1, 0, START);
@@ -308,7 +322,8 @@ class RfqProcessorBestExecutionTest {
     }
 
     @Test
-    void underBestPriceAndSize_theStrategyRankPutsTheLargerSizeFirst_thePriceRanksByReceipt() {
+    @DisplayName("under best price and size the strategy rank puts the larger size first the price ranks by receipt")
+    void underBestPriceAndSizeTheStrategyRankPutsTheLargerSizeFirstThePriceRanksByReceipt() {
         f.engine(new BestPriceAndSizeStrategy(), false, 1 /* DEALER_QUANTITY */);
         f.request(1, 0, START);
         f.quote(1, DEALER_A, 11, 99_000L, 100_000L, 50L, 0L, START + 1_000L);
@@ -323,7 +338,8 @@ class RfqProcessorBestExecutionTest {
     }
 
     @Test
-    void underWeighted_bySizeOnly_theStrategyRankFollowsTheSize() {
+    @DisplayName("under weighted by size only the strategy rank follows the size")
+    void underWeightedBySizeOnlyTheStrategyRankFollowsTheSize() {
         f.engine(new WeightedStrategy(0.0, 1.0), false, 1 /* DEALER_QUANTITY */);
         f.request(1, 0, START);
         f.quote(1, DEALER_A, 11, 99_000L, 100_000L, 50L, 0L, START + 1_000L);
@@ -338,7 +354,8 @@ class RfqProcessorBestExecutionTest {
     }
 
     @Test
-    void underBestPrice_equalPricesKeepTheirArrivalOrder() {
+    @DisplayName("under best price equal prices keep their arrival order")
+    void underBestPriceEqualPricesKeepTheirArrivalOrder() {
         f.engine(new BestPriceStrategy(), false, 0);
         f.request(1, 0, START);
         f.quote(1, DEALER_A, 11, 99_000L, 100_000L, START + 1_000L);
@@ -353,7 +370,8 @@ class RfqProcessorBestExecutionTest {
     }
 
     @Test
-    void autoBest_executesTheBestThatPassesRisk_theRiskWithdrawnQuoteIsRecorded_andUnranked() {
+    @DisplayName("auto best executes the best that passes risk the risk withdrawn quote is recorded and unranked")
+    void autoBestExecutesTheBestThatPassesRiskTheRiskWithdrawnQuoteIsRecordedAndUnranked() {
         f.engine(new BestPriceStrategy(), true, 0);
         f.engine.setRiskCheck(new BlockDealer(DEALER_A), false);
         f.request(1, 0, START);

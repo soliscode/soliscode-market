@@ -1,5 +1,6 @@
 package com.soliscode.market.api;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -11,7 +12,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 class ModuleDependencyTest {
 
     @Test
-    void should_haveNoThirdPartyCompileDependencies() {
+    @DisplayName("should have no third party compile dependencies")
+    void shouldHaveNoThirdPartyCompileDependencies() {
         // market-api classes should only depend on java.* and com.soliscode.market.api.*
         // Verify key interfaces and classes load without any third-party framework on classpath
         // This test runs in the market-api module which has no compile-scope third-party deps.

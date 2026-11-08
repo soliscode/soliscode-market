@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.locks.LockSupport;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestMethodOrder;
@@ -63,7 +64,8 @@ class SessionLifecycleLatencyIT extends IncrementalTopologyASystemTest {
     /// §4.1 Logon RTT. Drops the TCP layer and lets QFJ reconnect; measures
     /// the 35=A send-to-arrival round-trip for each iteration.
     @Test
-    void logonRtt_p99BelowDevSlo() {
+    @DisplayName("logon rtt p99 below dev slo")
+    void logonRttP99BelowDevSlo() {
         // Wait for the initial Logon (from JVM-wide @BeforeEach) to fully
         // settle before kicking off iterations.
         LockSupport.parkNanos(WARMUP_NANOS_LOGON);
@@ -95,7 +97,8 @@ class SessionLifecycleLatencyIT extends IncrementalTopologyASystemTest {
     /// "Heartbeat RTT" SLI. Sends a 35=1 TestRequest with a unique
     /// TestReqID and measures arrival of the venue's 35=0 echo.
     @Test
-    void testRequestRtt_p99BelowDevSlo() {
+    @DisplayName("test request rtt p99 below dev slo")
+    void testRequestRttP99BelowDevSlo() {
         // Burn a small warmup so JIT settles before measurement.
         for (int i = 0; i < 10; i++) {
             String warmupId = "warmup-tr-" + UUID.randomUUID();
@@ -133,7 +136,8 @@ class SessionLifecycleLatencyIT extends IncrementalTopologyASystemTest {
     /// internal heartbeat round-trip processing time, which is
     /// not externally observable. This is a cadence presence check.
     @Test
-    void heartbeatPresence_inteRrivalsObserved() {
+    @DisplayName("heartbeat presence inte rrivals observed")
+    void heartbeatPresenceInteRrivalsObserved() {
         orderEntryClient.clearLifecycleTaps();
         // Heartbeat interval is 30 s for ICLIENT1 (per
         // application-topology-a-incremental.yml). Wait for at least N

@@ -2,6 +2,7 @@ package com.soliscode.market.matching;
 
 import java.util.concurrent.atomic.AtomicLong;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -16,7 +17,8 @@ class EtcdLeaseManagerTest {
 
     // AC-MHA-1: successful acquisition sets held=true and returns token
     @Test
-    void should_becomeHeld_when_acquireSucceeds() {
+    @DisplayName("should become held when acquire succeeds")
+    void shouldBecomeHeldWhenAcquireSucceeds() {
         EtcdLeaseManager manager = new EtcdLeaseManager(
                 () -> 42L, token -> {}, token -> {});
 
@@ -29,7 +31,8 @@ class EtcdLeaseManagerTest {
 
     // AC-MHA-1: failed acquisition (returns -1) does not change state
     @Test
-    void should_remainNotHeld_when_acquireFails() {
+    @DisplayName("should remain not held when acquire fails")
+    void shouldRemainNotHeldWhenAcquireFails() {
         EtcdLeaseManager manager = new EtcdLeaseManager(
                 () -> -1L, token -> {}, token -> {});
 
@@ -41,7 +44,8 @@ class EtcdLeaseManagerTest {
 
     // AC-MHA-5: fencing token from acquire is preserved
     @Test
-    void should_returnFencingToken_afterAcquire() {
+    @DisplayName("should return fencing token after acquire")
+    void shouldReturnFencingTokenAfterAcquire() {
         EtcdLeaseManager manager = new EtcdLeaseManager(
                 () -> 99L, token -> {}, token -> {});
 
@@ -52,7 +56,8 @@ class EtcdLeaseManagerTest {
 
     // AC-MHA-2: heartbeat with current token delegates to callback
     @Test
-    void should_callHeartbeatFunction_when_tokenIsCurrent() {
+    @DisplayName("should call heartbeat function when token is current")
+    void shouldCallHeartbeatFunctionWhenTokenIsCurrent() {
         AtomicLong heartbeatToken = new AtomicLong(-1L);
         EtcdLeaseManager manager = new EtcdLeaseManager(
                 () -> 10L, heartbeatToken::set, token -> {});
@@ -65,7 +70,8 @@ class EtcdLeaseManagerTest {
 
     // AC-MHA-2: heartbeat with stale token is ignored
     @Test
-    void should_ignoreHeartbeat_when_tokenIsStale() {
+    @DisplayName("should ignore heartbeat when token is stale")
+    void shouldIgnoreHeartbeatWhenTokenIsStale() {
         AtomicLong heartbeatToken = new AtomicLong(-1L);
         EtcdLeaseManager manager = new EtcdLeaseManager(
                 () -> 10L, heartbeatToken::set, token -> {});
@@ -79,7 +85,8 @@ class EtcdLeaseManagerTest {
 
     // AC-MHA-4: release with current token transitions to not-held
     @Test
-    void should_becomeNotHeld_when_released() {
+    @DisplayName("should become not held when released")
+    void shouldBecomeNotHeldWhenReleased() {
         AtomicLong releasedToken = new AtomicLong(-1L);
         EtcdLeaseManager manager = new EtcdLeaseManager(
                 () -> 10L, token -> {}, releasedToken::set);
@@ -95,7 +102,8 @@ class EtcdLeaseManagerTest {
 
     // AC-MHA-4: release with stale token is ignored
     @Test
-    void should_ignoreRelease_when_tokenIsStale() {
+    @DisplayName("should ignore release when token is stale")
+    void shouldIgnoreReleaseWhenTokenIsStale() {
         AtomicLong releasedToken = new AtomicLong(-1L);
         EtcdLeaseManager manager = new EtcdLeaseManager(
                 () -> 10L, token -> {}, releasedToken::set);
@@ -109,7 +117,8 @@ class EtcdLeaseManagerTest {
 
     // AC-MHA-6: onLeaseExpired transitions to not-held
     @Test
-    void should_becomeNotHeld_when_leaseExpires() {
+    @DisplayName("should become not held when lease expires")
+    void shouldBecomeNotHeldWhenLeaseExpires() {
         EtcdLeaseManager manager = new EtcdLeaseManager(
                 () -> 10L, token -> {}, token -> {});
 
@@ -122,7 +131,8 @@ class EtcdLeaseManagerTest {
     }
 
     @Test
-    void should_notBeHeld_initially() {
+    @DisplayName("should not be held initially")
+    void shouldNotBeHeldInitially() {
         EtcdLeaseManager manager = new EtcdLeaseManager(
                 () -> 1L, token -> {}, token -> {});
 
@@ -131,7 +141,8 @@ class EtcdLeaseManagerTest {
     }
 
     @Test
-    void should_notThrow_when_heartbeatCallbackFails() {
+    @DisplayName("should not throw when heartbeat callback fails")
+    void shouldNotThrowWhenHeartbeatCallbackFails() {
         EtcdLeaseManager manager = new EtcdLeaseManager(
                 () -> 10L,
                 token -> { throw new RuntimeException("etcd unavailable"); },
@@ -145,7 +156,8 @@ class EtcdLeaseManagerTest {
     }
 
     @Test
-    void should_notThrow_when_releaseCallbackFails() {
+    @DisplayName("should not throw when release callback fails")
+    void shouldNotThrowWhenReleaseCallbackFails() {
         EtcdLeaseManager manager = new EtcdLeaseManager(
                 () -> 10L,
                 token -> {},
@@ -160,7 +172,8 @@ class EtcdLeaseManagerTest {
 
     // AC-MHA-5: reacquire gets new fencing token
     @Test
-    void should_updateFencingToken_on_reacquire() {
+    @DisplayName("should update fencing token on reacquire")
+    void shouldUpdateFencingTokenOnReacquire() {
         AtomicLong tokenSequence = new AtomicLong(10L);
         EtcdLeaseManager manager = new EtcdLeaseManager(
                 () -> tokenSequence.getAndAdd(10L), token -> {}, token -> {});

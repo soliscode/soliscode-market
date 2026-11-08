@@ -9,6 +9,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -35,7 +36,8 @@ class OeFixPluginRegistryTest {
     private final List<String> lifecycle = new ArrayList<>();
 
     @Test
-    void loadsTheInTreePlugin_andAssignsDenseIndexes() {
+    @DisplayName("loads the in tree plugin and assigns dense indexes")
+    void loadsTheInTreePluginAndAssignsDenseIndexes() {
         StubPlugin acme = new StubPlugin("fix.4.4.acme", 1, "FIX.4.4", Optional.empty());
         OeFixPluginRegistry registry = new OeFixPluginRegistry(
                 List.of(new Fix44OeStandardPlugin(), acme), Map.of());
@@ -74,7 +76,8 @@ class OeFixPluginRegistryTest {
     }
 
     @Test
-    void unknownFormatId_isRejectedOnLookup() {
+    @DisplayName("unknown format id is rejected on lookup")
+    void unknownFormatIdIsRejectedOnLookup() {
         OeFixPluginRegistry registry = new OeFixPluginRegistry(List.of(new Fix44OeStandardPlugin()), Map.of());
         registry.start();
 
@@ -83,7 +86,8 @@ class OeFixPluginRegistryTest {
     }
 
     @Test
-    void duplicateIdentity_failsBoot_namingBothPlugins() {
+    @DisplayName("duplicate identity fails boot naming both plugins")
+    void duplicateIdentityFailsBootNamingBothPlugins() {
         OeFixPluginRegistry registry = new OeFixPluginRegistry(
                 List.of(new Fix44OeStandardPlugin(),
                         new StubPlugin("fix.4.4.oe.standard", 1, "FIX.4.4", Optional.empty())),
@@ -96,7 +100,8 @@ class OeFixPluginRegistryTest {
     }
 
     @Test
-    void sameFormatIdWithADifferentSchemaVersion_isADuplicateFormatId() {
+    @DisplayName("same format id with a different schema version is a duplicate format id")
+    void sameFormatIdWithADifferentSchemaVersionIsADuplicateFormatId() {
         // Lookup is by format id, so two versions of one format cannot both be loaded.
         OeFixPluginRegistry registry = new OeFixPluginRegistry(
                 List.of(new StubPlugin("fix.4.4.acme", 1, "FIX.4.4", Optional.empty()),
@@ -108,7 +113,8 @@ class OeFixPluginRegistryTest {
     }
 
     @Test
-    void fixtDialectWithoutAnApplicationVersion_failsBoot() {
+    @DisplayName("fixt dialect without an application version fails boot")
+    void fixtDialectWithoutAnApplicationVersionFailsBoot() {
         OeFixPluginRegistry registry = new OeFixPluginRegistry(
                 List.of(new StubPlugin("fix.5.0sp2.acme", 1, "FIXT.1.1", Optional.empty())), Map.of());
 
@@ -117,7 +123,8 @@ class OeFixPluginRegistryTest {
     }
 
     @Test
-    void applicationVersionOnANonFixtDialect_failsBoot() {
+    @DisplayName("application version on a non fixt dialect fails boot")
+    void applicationVersionOnANonFixtDialectFailsBoot() {
         OeFixPluginRegistry registry = new OeFixPluginRegistry(
                 List.of(new StubPlugin("fix.4.4.acme", 1, "FIX.4.4", Optional.of("9"))), Map.of());
 
@@ -126,7 +133,8 @@ class OeFixPluginRegistryTest {
     }
 
     @Test
-    void fixtDialectWithAnApplicationVersion_loads() {
+    @DisplayName("fixt dialect with an application version loads")
+    void fixtDialectWithAnApplicationVersionLoads() {
         OeFixPluginRegistry registry = new OeFixPluginRegistry(
                 List.of(new StubPlugin("fix.5.0sp2.acme", 1, "FIXT.1.1", Optional.of("9"))), Map.of());
         registry.start();
@@ -135,7 +143,8 @@ class OeFixPluginRegistryTest {
     }
 
     @Test
-    void malformedDictionary_failsBoot_namingThePlugin() {
+    @DisplayName("malformed dictionary fails boot naming the plugin")
+    void malformedDictionaryFailsBootNamingThePlugin() {
         StubPlugin broken = new StubPlugin("fix.4.4.acme", 1, "FIX.4.4", Optional.empty());
         broken.dictionary = "<fix><unclosed></fix>";
         OeFixPluginRegistry registry = new OeFixPluginRegistry(List.of(broken), Map.of());
@@ -145,7 +154,8 @@ class OeFixPluginRegistryTest {
     }
 
     @Test
-    void dictionaryWithTheWrongRoot_failsBoot() {
+    @DisplayName("dictionary with the wrong root fails boot")
+    void dictionaryWithTheWrongRootFailsBoot() {
         StubPlugin broken = new StubPlugin("fix.4.4.acme", 1, "FIX.4.4", Optional.empty());
         broken.dictionary = "<sbe/>";
         OeFixPluginRegistry registry = new OeFixPluginRegistry(List.of(broken), Map.of());
@@ -155,7 +165,8 @@ class OeFixPluginRegistryTest {
     }
 
     @Test
-    void invalidPlugin_failsBootBeforeAnyPluginIsStarted() {
+    @DisplayName("invalid plugin fails boot before any plugin is started")
+    void invalidPluginFailsBootBeforeAnyPluginIsStarted() {
         StubPlugin good = new StubPlugin("fix.4.4.good", 1, "FIX.4.4", Optional.empty());
         StubPlugin broken = new StubPlugin("fix.4.4.broken", 1, "FIX.4.4", Optional.empty());
         broken.dictionary = "not xml";
@@ -166,7 +177,8 @@ class OeFixPluginRegistryTest {
     }
 
     @Test
-    void pluginThatThrowsOnStart_failsBoot_andStopsThePluginsAlreadyStarted() {
+    @DisplayName("plugin that throws on start fails boot and stops the plugins already started")
+    void pluginThatThrowsOnStartFailsBootAndStopsThePluginsAlreadyStarted() {
         StubPlugin first = new StubPlugin("fix.4.4.first", 1, "FIX.4.4", Optional.empty());
         StubPlugin failing = new StubPlugin("fix.4.4.failing", 1, "FIX.4.4", Optional.empty());
         failing.failStart = true;
@@ -178,7 +190,8 @@ class OeFixPluginRegistryTest {
     }
 
     @Test
-    void stop_stopsEveryPlugin_evenIfOneThrows() {
+    @DisplayName("stop stops every plugin even if one throws")
+    void stopStopsEveryPluginEvenIfOneThrows() {
         StubPlugin first = new StubPlugin("fix.4.4.first", 1, "FIX.4.4", Optional.empty());
         first.failStop = true;
         StubPlugin second = new StubPlugin("fix.4.4.second", 1, "FIX.4.4", Optional.empty());

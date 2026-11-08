@@ -2,6 +2,7 @@ package com.soliscode.market.app.config;
 
 import java.util.Map;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.core.env.StandardEnvironment;
@@ -13,7 +14,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class BoundPortsTest {
 
     @Test
-    void theReadinessLine_givesThePortsBound_andTheConfiguredOnesForPortsNotBound() {
+    @DisplayName("the readiness line gives the ports bound and the configured ones for ports not bound")
+    void theReadinessLineGivesThePortsBoundAndTheConfiguredOnesForPortsNotBound() {
         BoundPorts bound = new BoundPorts();
         bound.bound(BoundPorts.ORDER_ENTRY, 40001);
         bound.bound(BoundPorts.HTTP, 40003);
@@ -25,7 +27,8 @@ class BoundPortsTest {
     }
 
     @Test
-    void dropCopy_isReportedWhereItIsEnabled() {
+    @DisplayName("drop copy is reported where it is enabled")
+    void dropCopyIsReportedWhereItIsEnabled() {
         BoundPorts bound = new BoundPorts();
         bound.bound(BoundPorts.DROP_COPY, 40002);
         StandardEnvironment environment = environment(Map.of("market.drop-copy.enabled", "true"));
@@ -35,7 +38,8 @@ class BoundPortsTest {
     }
 
     @Test
-    void portZero_isRefused_whereThePortIsNotBoundAtStart_namingTheKey() {
+    @DisplayName("port zero is refused where the port is not bound at start naming the key")
+    void portZeroIsRefusedWhereThePortIsNotBoundAtStartNamingTheKey() {
         BoundPorts.requireReportable(BoundPorts.ORDER_ENTRY, 0, true, "n/a");
         BoundPorts.requireReportable(BoundPorts.ORDER_ENTRY, 9876, false, "n/a");
         assertThatThrownBy(() -> BoundPorts.requireReportable(BoundPorts.ORDER_ENTRY, 0, false,

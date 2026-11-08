@@ -3,6 +3,7 @@ package com.soliscode.market.matching;
 import java.util.Objects;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -36,7 +37,8 @@ class IcebergFinalClipTest {
     }
 
     @Test
-    void refillClipSize_isMinOfDisplayAndHidden_when_hiddenLessThanDisplay() {
+    @DisplayName("refill clip size is min of display and hidden when hidden less than display")
+    void refillClipSizeIsMinOfDisplayAndHiddenWhenHiddenLessThanDisplay() {
         // Iceberg sell: total=130, display=100 → hidden=30 (less than displayQty)
         MutableMatchingCommand iceCmd = new MutableMatchingCommand()
                 .commandType(1).sessionId(1).instrumentId(1).orderId(1L)

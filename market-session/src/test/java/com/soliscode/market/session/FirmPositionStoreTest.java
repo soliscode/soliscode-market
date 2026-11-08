@@ -1,6 +1,7 @@
 package com.soliscode.market.session;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -19,7 +20,8 @@ class FirmPositionStoreTest {
     }
 
     @Test
-    void should_createNewRecord_when_firstAccess() {
+    @DisplayName("should create new record when first access")
+    void shouldCreateNewRecordWhenFirstAccess() {
         PositionRecord record = store.getOrCreate(10, 100);
         assertThat(record).isNotNull();
         assertThat(record.longQty()).isZero();
@@ -27,7 +29,8 @@ class FirmPositionStoreTest {
     }
 
     @Test
-    void should_returnSameRecord_when_accessedTwice() {
+    @DisplayName("should return same record when accessed twice")
+    void shouldReturnSameRecordWhenAccessedTwice() {
         PositionRecord first = store.getOrCreate(10, 100);
         PositionRecord second = store.getOrCreate(10, 100);
         assertThat(second).isSameAs(first);
@@ -35,7 +38,8 @@ class FirmPositionStoreTest {
 
     // AC-PT-57: firm-level fill tracking
     @Test
-    void should_trackFillsPerFirm() {
+    @DisplayName("should track fills per firm")
+    void shouldTrackFillsPerFirm() {
         store.onFill(10, 100, 0, 50L);
         store.onFill(10, 100, 1, 20L);
         PositionRecord record = store.getOrCreate(10, 100);
@@ -45,7 +49,8 @@ class FirmPositionStoreTest {
 
     // AC-PT-58: different firms get different records
     @Test
-    void should_isolateByFirmId() {
+    @DisplayName("should isolate by firm id")
+    void shouldIsolateByFirmId() {
         store.onFill(10, 100, 0, 50L);
         store.onFill(20, 100, 0, 30L);
         assertThat(store.getOrCreate(10, 100).longQty()).isEqualTo(50L);
@@ -53,7 +58,8 @@ class FirmPositionStoreTest {
     }
 
     @Test
-    void should_resetSingleRecord() {
+    @DisplayName("should reset single record")
+    void shouldResetSingleRecord() {
         store.onFill(10, 100, 0, 100L);
         store.reset(10, 100, 5L, 3L);
         PositionRecord record = store.getOrCreate(10, 100);
@@ -62,7 +68,8 @@ class FirmPositionStoreTest {
     }
 
     @Test
-    void should_trackSize() {
+    @DisplayName("should track size")
+    void shouldTrackSize() {
         assertThat(store.size()).isZero();
         store.getOrCreate(10, 100);
         store.getOrCreate(20, 200);

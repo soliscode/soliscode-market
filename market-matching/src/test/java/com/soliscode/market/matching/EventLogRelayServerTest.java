@@ -13,6 +13,7 @@ import net.openhft.chronicle.queue.ChronicleQueue;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -60,7 +61,8 @@ class EventLogRelayServerTest {
     }
 
     @Test
-    void should_acceptConnection_andStreamEvents()
+    @DisplayName("should accept connection and stream events")
+    void shouldAcceptConnectionAndStreamEvents()
             throws Exception {
         // Write 3 events
         MatchingEvent e1 = buildEvent(1, 100L, 0, 1001L);
@@ -84,7 +86,8 @@ class EventLogRelayServerTest {
     }
 
     @Test
-    void should_streamFromRequestedPosition() throws Exception {
+    @DisplayName("should stream from requested position")
+    void shouldStreamFromRequestedPosition() throws Exception {
         // Write 5 events and record index of event 3
         writer.append(buildEvent(1, 100L, 0, 1001L));
         writer.append(buildEvent(1, 101L, 0, 1002L));
@@ -109,7 +112,8 @@ class EventLogRelayServerTest {
     }
 
     @Test
-    void should_handleClientDisconnect_gracefully()
+    @DisplayName("should handle client disconnect gracefully")
+    void shouldHandleClientDisconnectGracefully()
             throws Exception {
         // Write some events
         writer.append(buildEvent(1, 100L, 0, 1001L));
@@ -133,7 +137,8 @@ class EventLogRelayServerTest {
     }
 
     @Test
-    void should_publishAddress_onStart() throws Exception {
+    @DisplayName("should publish address on start")
+    void shouldPublishAddressOnStart() throws Exception {
         AtomicReference<String> publishedHost =
                 new AtomicReference<>();
         AtomicInteger publishedPort = new AtomicInteger(-1);

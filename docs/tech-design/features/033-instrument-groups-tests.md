@@ -175,15 +175,15 @@ Runs as part of the existing latency benchmark suite, gated behind `-Pperformanc
 |----|-----------|-------------|
 | AC-1 | `InstrumentGroupBroadcastB2ITest` | `createGroup_propagatesToPeerProcess` |
 | AC-2 | `InMemoryInstrumentGroupServiceTest` | `createGroup_duplicateId_returnsDuplicateGroupIdError` |
-| AC-3 | `InstrumentEffectiveConfigResolverTest` | `resolve_noOverrideAtAnyTier_returnsVenueDefault` |
-| AC-4 | `InstrumentEffectiveConfigResolverTest` | `resolve_groupOverrideOnly_returnsGroupValue` |
-| AC-5 | `InstrumentEffectiveConfigResolverTest` | `resolve_instrumentAndGroupOverride_returnsInstrumentValue` |
+| AC-3 | `InstrumentEffectiveConfigResolverTest` | `resolveNoOverrideAtAnyTierReturnsVenueDefault` |
+| AC-4 | `InstrumentEffectiveConfigResolverTest` | `resolveGroupOverrideOnlyReturnsGroupValue` |
+| AC-5 | `InstrumentEffectiveConfigResolverTest` | `resolveInstrumentAndGroupOverrideReturnsInstrumentValue` |
 | AC-6 | `InstrumentEffectiveConfigResolverTest` | `groupUpdate_firesOnlyForInstrumentsWithoutOwnOverride` |
 | AC-7 | `InstrumentGroupTopologyCSystemTest` | `instrumentReassignment_switchesEffectiveWindow` (also `InstrumentEffectiveConfigResolverTest.reassignmentChangesEffectiveValues`) |
-| AC-8 | `InstrumentGroupBroadcastB2ITest` | `replayFromStart_convergesWithRunningPeer` |
+| AC-8 | `InstrumentGroupBroadcastB2ITest` | `replayFromStartConvergesWithRunningPeer` |
 | AC-9 | `InstrumentGroupTopologyCSystemTest` | `groupUpdate_propagatesToBothRfqEngines` |
-| AC-10 | `InMemoryInstrumentGroupServiceTest` | `deleteGroup_nonEmpty_returnsGroupNotEmpty` |
-| AC-11 | `InMemoryInstrumentGroupServiceTest` | `deleteGroup_default_returnsImmutableGroup` |
+| AC-10 | `InMemoryInstrumentGroupServiceTest` | `deleteGroupNonEmptyReturnsGroupNotEmpty` |
+| AC-11 | `InMemoryInstrumentGroupServiceTest` | `deleteGroupDefaultReturnsImmutableGroup` |
 | AC-12 | `AdminInstrumentGroupRestControllerMutationTest` | `createGroup_missingReason_returns400` |
 | AC-13 | `AdminInstrumentGroupRestControllerErrorTest` | `createGroup_firmAdminPrincipal_returns403`, `updateGroup_riskAdmin_nonRiskField_returns403` |
 | AC-14 | `InstrumentGroupBroadcastB2ITest` | `restartReplaysSurvivingCommands` |
@@ -191,7 +191,7 @@ Runs as part of the existing latency benchmark suite, gated behind `-Pperformanc
 | AC-16 | `MarketConfigValidatorInstrumentGroupsTest` | `unknownGroupReference_returnsFatal`, `duplicateGroupId_returnsFatal` |
 | AC-17 | `MarketConfigValidatorInstrumentGroupsTest` | `unknownGroupField_returnsFatal` |
 | AC-18 | `InstrumentEffectiveConfigResolverTest` | `concurrentRebuildAndRead_neverReturnsTornInstance` |
-| AC-19 | `InMemoryInstrumentGroupServiceTest` | `listenerThrows_otherListenersStillFire`, `listenerInvocation_zeroAllocation` |
+| AC-19 | `InMemoryInstrumentGroupServiceTest` | `listenerThrowsOtherListenersStillFire`, `listenerInvocation_zeroAllocation` |
 
 Every AC traces to at least one test; AC-7 and AC-13 trace to two each (one unit + one system / two unit).
 

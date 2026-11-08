@@ -8,6 +8,7 @@ import java.util.UUID;
 import java.util.concurrent.locks.LockSupport;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.test.TopologyASystemTest;
@@ -55,7 +56,8 @@ class RfqStandardFix44SystemTest extends TopologyASystemTest {
     }
 
     @Test
-    void anAcceptanceByQuoteIdAlone_trades() {
+    @DisplayName("an acceptance by quote id alone trades")
+    void anAcceptanceByQuoteIdAloneTrades() {
         String quoteReqId = "QR-" + id();
         Rfq rfq = openAndQuote(quoteReqId, "D-" + id());
 
@@ -85,7 +87,8 @@ class RfqStandardFix44SystemTest extends TopologyASystemTest {
     }
 
     @Test
-    void aPassByQuoteIdAlone_endsTheRfq() {
+    @DisplayName("a pass by quote id alone ends the rfq")
+    void aPassByQuoteIdAloneEndsTheRfq() {
         String quoteReqId = "QR-" + id();
         String dealerQuote = "D-" + id();
         Rfq rfq = openAndQuote(quoteReqId, dealerQuote);

@@ -13,6 +13,7 @@ import java.util.concurrent.locks.LockSupport;
 import org.agrona.concurrent.UnsafeBuffer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.slf4j.Logger;
@@ -121,12 +122,14 @@ class SbeMdScalingIT {
     }
 
     @Test
-    void fanOut_K10_allSubscribersReceiveAllEventsInOrder() throws Exception {
+    @DisplayName("fan out K10 all subscribers receive all events in order")
+    void fanOutK10AllSubscribersReceiveAllEventsInOrder() throws Exception {
         runFanOutScenario(10, EVENTS_PER_RUN);
     }
 
     @Test
-    void fanOut_K100_allSubscribersReceiveAllEventsInOrder() throws Exception {
+    @DisplayName("fan out K100 all subscribers receive all events in order")
+    void fanOutK100AllSubscribersReceiveAllEventsInOrder() throws Exception {
         runFanOutScenario(100, EVENTS_PER_RUN);
     }
 
@@ -136,7 +139,8 @@ class SbeMdScalingIT {
     /// be heavy on shared CI hardware; opt-in keeps CI green.
     @Test
     @EnabledIfSystemProperty(named = "market.scaling.k1000", matches = "true")
-    void fanOut_K1000_allSubscribersReceiveAllEventsInOrder() throws Exception {
+    @DisplayName("fan out K1000 all subscribers receive all events in order")
+    void fanOutK1000AllSubscribersReceiveAllEventsInOrder() throws Exception {
         runFanOutScenario(1_000, EVENTS_PER_RUN);
     }
 

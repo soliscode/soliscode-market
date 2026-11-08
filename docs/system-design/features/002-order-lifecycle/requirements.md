@@ -180,9 +180,9 @@ Rule 6 also applies to `OrderCancelRequest` targeting an order with `pendingRepl
 | AC-OL-29 | Cancel/replace that flips `Side` (e.g. BUY→SELL) is rejected at the session layer with `OrderCancelReject` and reason "Side cannot be changed on cancel/replace" | Unit + System[^ol-29] |
 | AC-OL-30 | Cancel of a stop order that is still resting on the `StopList` (pre-trigger) is acknowledged with `ExecType=Cancelled` and removed from the stop list | Unit[^ol-30] |
 
-[^ol-28]: Verified by `OrderManagerCancelReplacePriceCrossTest` (matching unit) and `OrderCancelReplaceSystemTest.cancelReplacePriceUp_crossesBookAndFills` (system). The Phase 3 fix to `ClobMatchingEngine.processCancelReplace` (post-sweep cumQty in `emitReplaceEvent`) was driven by the unit test.
-[^ol-29]: Verified by `FIXTranslatorCancelReplaceTest.should_reject_when_sideChanged` (session unit) and `OrderCancelReplaceSystemTest.cancelReplaceSideChange_rejected` (system).
-[^ol-30]: Verified by `OrderManagerCancelReplaceStopOrderTest.cancelOfRestingStopOrder_emitsCancelled_andRemovesFromStopList`.
+[^ol-28]: Verified by `OrderManagerCancelReplacePriceCrossTest` (matching unit) and `OrderCancelReplaceSystemTest.cancelReplacePriceUpCrossesBookAndFills` (system). The Phase 3 fix to `ClobMatchingEngine.processCancelReplace` (post-sweep cumQty in `emitReplaceEvent`) was driven by the unit test.
+[^ol-29]: Verified by `FIXTranslatorCancelReplaceTest.shouldRejectWhenSideChanged` (session unit) and `OrderCancelReplaceSystemTest.cancelReplaceSideChangeRejected` (system).
+[^ol-30]: Verified by `OrderManagerCancelReplaceStopOrderTest.cancelOfRestingStopOrderEmitsCancelledAndRemovesFromStopList`.
 
 ## Configuration
 

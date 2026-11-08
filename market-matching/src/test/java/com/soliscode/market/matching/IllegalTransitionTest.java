@@ -3,6 +3,7 @@ package com.soliscode.market.matching;
 import java.util.ArrayList;
 import java.util.List;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -60,7 +61,8 @@ class IllegalTransitionTest {
     /// any state.
     @ParameterizedTest
     @EnumSource(TradingState.class)
-    void aTransitionTheTableDoesNotAllow_changesNothing_andTheCurrentStateIsAnnounced(final TradingState from) {
+    @DisplayName("a transition the table does not allow changes nothing and the current state is announced")
+    void aTransitionTheTableDoesNotAllowChangesNothingAndTheCurrentStateIsAnnounced(final TradingState from) {
         for (TradingState to : TradingState.values()) {
             TestVenue venue = new TestVenue(from, MaxVolumeAuctionStrategy.INSTANCE);
             boolean matchingBefore = venue.engine().isMatchingEnabled();
@@ -85,7 +87,8 @@ class IllegalTransitionTest {
     }
 
     @Test
-    void theOldHalfApplication_isGone_aClosedInstrumentAskedToTrade_staysShut() {
+    @DisplayName("the old half application is gone a closed instrument asked to trade stays shut")
+    void theOldHalfApplicationIsGoneAClosedInstrumentAskedToTradeStaysShut() {
         TestVenue venue = new TestVenue(TradingState.CLOSED, MaxVolumeAuctionStrategy.INSTANCE);
 
         venue.apply(transition(TradingState.CONTINUOUS));
@@ -100,7 +103,8 @@ class IllegalTransitionTest {
     // ---- the scheduled open ----
 
     @Test
-    void aScheduledOpen_takesAClosedInstrumentThroughPreOpen_toContinuous() {
+    @DisplayName("a scheduled open takes a closed instrument through pre open to continuous")
+    void aScheduledOpenTakesAClosedInstrumentThroughPreOpenToContinuous() {
         TestVenue venue = new TestVenue(TradingState.CLOSED, MaxVolumeAuctionStrategy.INSTANCE);
 
         venue.apply(scheduledOpen(TradingState.CONTINUOUS, AuctionSubPhase.NONE));
@@ -111,7 +115,8 @@ class IllegalTransitionTest {
     }
 
     @Test
-    void aScheduledOpen_ofAnInstrumentAlreadyInPreOpen_goesStraightToContinuous() {
+    @DisplayName("a scheduled open of an instrument already in pre open goes straight to continuous")
+    void aScheduledOpenOfAnInstrumentAlreadyInPreOpenGoesStraightToContinuous() {
         // Where the end-of-day run left it.
         TestVenue venue = new TestVenue(TradingState.PRE_OPEN, MaxVolumeAuctionStrategy.INSTANCE);
 
@@ -122,7 +127,8 @@ class IllegalTransitionTest {
     }
 
     @Test
-    void aScheduledOpeningUncross_runsTheOpeningAuction_fromClosedOrFromPreOpen() {
+    @DisplayName("a scheduled opening uncross runs the opening auction from closed or from pre open")
+    void aScheduledOpeningUncrossRunsTheOpeningAuctionFromClosedOrFromPreOpen() {
         for (TradingState night : new TradingState[] {TradingState.CLOSED, TradingState.PRE_OPEN}) {
             TestVenue venue = new TestVenue(TradingState.PRE_OPEN, MaxVolumeAuctionStrategy.INSTANCE);
             // Orders entered before the open, which cross.
@@ -142,7 +148,8 @@ class IllegalTransitionTest {
     }
 
     @Test
-    void aScheduledOpen_ofAnInstrumentAlreadyTrading_changesNothingAboutIt() {
+    @DisplayName("a scheduled open of an instrument already trading changes nothing about it")
+    void aScheduledOpenOfAnInstrumentAlreadyTradingChangesNothingAboutIt() {
         TestVenue venue = new TestVenue(TradingState.CONTINUOUS, MaxVolumeAuctionStrategy.INSTANCE);
 
         venue.apply(scheduledOpen(TradingState.CONTINUOUS, AuctionSubPhase.NONE));
@@ -152,7 +159,8 @@ class IllegalTransitionTest {
     }
 
     @Test
-    void aScheduledOpeningUncross_afterTheOpen_isRefused_theInstrumentKeepsTrading() {
+    @DisplayName("a scheduled opening uncross after the open is refused the instrument keeps trading")
+    void aScheduledOpeningUncrossAfterTheOpenIsRefusedTheInstrumentKeepsTrading() {
         // The default schedule opens at 09:30:00 and has its opening uncross at 09:30:30.
         TestVenue venue = new TestVenue(TradingState.CONTINUOUS, MaxVolumeAuctionStrategy.INSTANCE);
 
@@ -166,7 +174,8 @@ class IllegalTransitionTest {
     // ---- the whole day, and what a snapshot records ----
 
     @Test
-    void theScheduledDay_fromClosedThroughTheOpenToClosed_usesAllowedTransitionsOnly() {
+    @DisplayName("the scheduled day from closed through the open to closed uses allowed transitions only")
+    void theScheduledDayFromClosedThroughTheOpenToClosedUsesAllowedTransitionsOnly() {
         TestVenue venue = new TestVenue(TradingState.CLOSED, MaxVolumeAuctionStrategy.INSTANCE);
         List<TradingState> states = new ArrayList<>();
 
@@ -197,7 +206,8 @@ class IllegalTransitionTest {
     }
 
     @Test
-    void aSnapshotTakenAfterTheScheduledOpen_recordsTheStateTheInstrumentTradesIn() {
+    @DisplayName("a snapshot taken after the scheduled open records the state the instrument trades in")
+    void aSnapshotTakenAfterTheScheduledOpenRecordsTheStateTheInstrumentTradesIn() {
         TestVenue venue = new TestVenue(TradingState.CLOSED, MaxVolumeAuctionStrategy.INSTANCE);
         venue.apply(scheduledOpen(TradingState.CONTINUOUS, AuctionSubPhase.NONE));
         venue.apply(order(1L, 0, 99_0000L, 10L));

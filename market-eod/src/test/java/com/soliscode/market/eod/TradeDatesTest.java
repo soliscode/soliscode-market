@@ -3,6 +3,7 @@ package com.soliscode.market.eod;
 import java.time.LocalDate;
 import java.util.TreeMap;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -15,7 +16,8 @@ class TradeDatesTest {
     private static final LocalDate MONDAY = LocalDate.of(2026, 1, 5);
 
     @Test
-    void anEvent_belongsToTheFirstCutAtOrAfterIt_andToTheOpenDateAfterEveryCut() {
+    @DisplayName("an event belongs to the first cut at or after it and to the open date after every cut")
+    void anEventBelongsToTheFirstCutAtOrAfterItAndToTheOpenDateAfterEveryCut() {
         TreeMap<LocalDate, Long> cuts = new TreeMap<>();
         cuts.put(MONDAY, 10L);
         cuts.put(MONDAY.plusDays(1), 10L);
@@ -31,7 +33,8 @@ class TradeDatesTest {
     }
 
     @Test
-    void withNoCut_everyEventIsOfTheOpenDate() {
+    @DisplayName("with no cut every event is of the open date")
+    void withNoCutEveryEventIsOfTheOpenDate() {
         TradeDates dates = TradeDates.of(new TreeMap<>(), MONDAY);
 
         assertThat(dates.dateOf(1L)).isEqualTo(MONDAY);

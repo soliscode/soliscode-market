@@ -2,6 +2,7 @@ package com.soliscode.market.matching;
 
 import java.util.List;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -21,7 +22,8 @@ class ClobMatchingEngineCancelLeavesTest {
     private static final int FIRM = 100;
 
     @Test
-    void selfMatch_cancelBoth_restingOrderAndAggressorBothReportZeroLeaves() {
+    @DisplayName("self match cancel both resting order and aggressor both report zero leaves")
+    void selfMatchCancelBothRestingOrderAndAggressorBothReportZeroLeaves() {
         ClobMatchingEngine engine = EngineFixtures.engineWithSmp(
                 SelfMatchPrevention.CANCEL_BOTH, SelfMatchPreventionKey.ACCOUNT);
         engine.submit(MatchingCommandFixtures.limitBuyWithAccount(1L, 10_000L, 100L, ACCOUNT, FIRM));
@@ -34,7 +36,8 @@ class ClobMatchingEngineCancelLeavesTest {
     }
 
     @Test
-    void selfMatch_cancelResting_reportsZeroLeavesForTheRestingOrder() {
+    @DisplayName("self match cancel resting reports zero leaves for the resting order")
+    void selfMatchCancelRestingReportsZeroLeavesForTheRestingOrder() {
         ClobMatchingEngine engine = EngineFixtures.engineWithSmp(
                 SelfMatchPrevention.CANCEL_RESTING, SelfMatchPreventionKey.ACCOUNT);
         engine.submit(MatchingCommandFixtures.limitBuyWithAccount(1L, 10_000L, 100L, ACCOUNT, FIRM));
@@ -46,7 +49,8 @@ class ClobMatchingEngineCancelLeavesTest {
     }
 
     @Test
-    void selfMatch_cancelAggressive_reportsZeroLeavesForTheAggressor() {
+    @DisplayName("self match cancel aggressive reports zero leaves for the aggressor")
+    void selfMatchCancelAggressiveReportsZeroLeavesForTheAggressor() {
         ClobMatchingEngine engine = EngineFixtures.engineWithSmp(
                 SelfMatchPrevention.CANCEL_AGGRESSIVE, SelfMatchPreventionKey.ACCOUNT);
         engine.submit(MatchingCommandFixtures.limitBuyWithAccount(1L, 10_000L, 100L, ACCOUNT, FIRM));
@@ -58,7 +62,8 @@ class ClobMatchingEngineCancelLeavesTest {
     }
 
     @Test
-    void marketOrder_residualAfterTheBookIsExhausted_isCancelledWithZeroLeaves() {
+    @DisplayName("market order residual after the book is exhausted is cancelled with zero leaves")
+    void marketOrderResidualAfterTheBookIsExhaustedIsCancelledWithZeroLeaves() {
         ClobMatchingEngine engine = EngineFixtures.defaultEngine();
         EngineFixtures.restLimitAsk(engine, 1L, 10_000L, 40L);
 
@@ -69,7 +74,8 @@ class ClobMatchingEngineCancelLeavesTest {
     }
 
     @Test
-    void marketAndIocOrders_whileMatchingIsOff_areCancelledWithZeroLeaves() {
+    @DisplayName("market and ioc orders while matching is off are cancelled with zero leaves")
+    void marketAndIocOrdersWhileMatchingIsOffAreCancelledWithZeroLeaves() {
         ClobMatchingEngine engine = EngineFixtures.defaultEngine();
         engine.setMatchingEnabled(false);
 
@@ -82,7 +88,8 @@ class ClobMatchingEngineCancelLeavesTest {
     }
 
     @Test
-    void requestedCancel_reportsZeroLeaves_asBefore() {
+    @DisplayName("requested cancel reports zero leaves as before")
+    void requestedCancelReportsZeroLeavesAsBefore() {
         ClobMatchingEngine engine = EngineFixtures.defaultEngine();
         EngineFixtures.restLimitBid(engine, 1L, 10_000L, 100L);
 

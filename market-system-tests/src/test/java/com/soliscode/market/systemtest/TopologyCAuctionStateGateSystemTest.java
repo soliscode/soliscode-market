@@ -4,6 +4,7 @@ import java.time.Duration;
 import java.util.UUID;
 
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -46,7 +47,8 @@ class TopologyCAuctionStateGateSystemTest extends TopologyCRelaySystemTest {
     }
 
     @Test
-    void openingAuction_collectingPhase_acceptsLimitOrders() {
+    @DisplayName("opening auction collecting phase accepts limit orders")
+    void openingAuctionCollectingPhaseAcceptsLimitOrders() {
         // An auction call is entered from a halt ("resume via auction"): CONTINUOUS does not lead
         // to OPENING_AUCTION, and the matching layer refuses a transition its table does not have
         // (T-0244). Before, this test resumed-into-auction an instrument that was trading, which
@@ -80,7 +82,8 @@ class TopologyCAuctionStateGateSystemTest extends TopologyCRelaySystemTest {
     }
 
     @Test
-    void suspendInstrument_rejectsAllNewOrders() {
+    @DisplayName("suspend instrument rejects all new orders")
+    void suspendInstrumentRejectsAllNewOrders() {
         AdminResponse response = adminCommandRouter().route(
                 new SimpleAdminCommand()
                         .withCommandType(AdminCommandType.SUSPEND_INSTRUMENT.wireValue())

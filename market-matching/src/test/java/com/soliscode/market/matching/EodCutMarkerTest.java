@@ -2,6 +2,7 @@ package com.soliscode.market.matching;
 
 import java.util.List;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.api.CommandType;
@@ -21,7 +22,8 @@ class EodCutMarkerTest {
     private static final long DATE = 20260105L;
 
     @Test
-    void anEodCut_emitsOneMarker_afterTheEventsBeforeIt_withItsDateAndSequenceNumber() {
+    @DisplayName("an eod cut emits one marker after the events before it with its date and sequence number")
+    void anEodCutEmitsOneMarkerAfterTheEventsBeforeItWithItsDateAndSequenceNumber() {
         TestVenue venue = new TestVenue(TradingState.CONTINUOUS, MaxVolumeAuctionStrategy.INSTANCE);
         venue.instruments.getOrCreate(2);
         venue.apply(order(11L, Side.BUY));
@@ -40,7 +42,8 @@ class EodCutMarkerTest {
     }
 
     @Test
-    void aReplayedEodCut_emitsNothing() {
+    @DisplayName("a replayed eod cut emits nothing")
+    void aReplayedEodCutEmitsNothing() {
         TestVenue venue = new TestVenue(TradingState.CONTINUOUS, MaxVolumeAuctionStrategy.INSTANCE);
         venue.instruments.setRecoveryMode(true);
         venue.apply(eodCut());
@@ -49,7 +52,8 @@ class EodCutMarkerTest {
     }
 
     @Test
-    void anEodCut_reachesEveryShard() {
+    @DisplayName("an eod cut reaches every shard")
+    void anEodCutReachesEveryShard() {
         assertThat(MatchingInstruments.isVenueWide(eodCut())).isTrue();
         assertThat(MatchingInstruments.affects(eodCut(), 7)).isTrue();
     }

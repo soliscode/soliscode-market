@@ -3,6 +3,7 @@ package com.soliscode.market.orchestrator.metrics;
 import java.time.Duration;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -14,7 +15,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 class OrchestratorMicrometerBinderTest {
 
     @Test
-    void registers_all_named_meters() {
+    @DisplayName("registers all named meters")
+    void registersAllNamedMeters() {
         SimpleMeterRegistry reg = new SimpleMeterRegistry();
         OrchestratorMicrometerBinder.Sources sources = new TestSources();
         new OrchestratorMicrometerBinder(reg, sources);
@@ -34,7 +36,8 @@ class OrchestratorMicrometerBinderTest {
     }
 
     @Test
-    void gauges_read_through_to_sources() {
+    @DisplayName("gauges read through to sources")
+    void gaugesReadThroughToSources() {
         SimpleMeterRegistry reg = new SimpleMeterRegistry();
         TestSources sources = new TestSources();
         new OrchestratorMicrometerBinder(reg, sources);
@@ -54,7 +57,8 @@ class OrchestratorMicrometerBinderTest {
     }
 
     @Test
-    void counters_and_timers_record() {
+    @DisplayName("counters and timers record")
+    void countersAndTimersRecord() {
         SimpleMeterRegistry reg = new SimpleMeterRegistry();
         OrchestratorMicrometerBinder binder = new OrchestratorMicrometerBinder(
             reg, new TestSources());

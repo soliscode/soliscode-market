@@ -1,5 +1,6 @@
 package com.soliscode.market.orchestrator.cli;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import picocli.CommandLine;
@@ -21,7 +22,8 @@ class OrchestratorCliParseTest {
     }
 
     @Test
-    void apply_parses_manifest_path_and_operator() {
+    @DisplayName("apply parses manifest path and operator")
+    void applyParsesManifestPathAndOperator() {
         ParseResult pr = parser().parseArgs(
             "apply", "/tmp/manifest.json", "--operator", "alice");
         assertThat(pr.subcommand()).isNotNull();
@@ -32,7 +34,8 @@ class OrchestratorCliParseTest {
     }
 
     @Test
-    void deploy_advance_parses_deployId() {
+    @DisplayName("deploy advance parses deploy id")
+    void deployAdvanceParsesDeployId() {
         ParseResult pr = parser().parseArgs("deploy", "advance", "deploy-abc-123");
         ParseResult deploy = pr.subcommand();
         assertThat(deploy.commandSpec().name()).isEqualTo("deploy");
@@ -44,7 +47,8 @@ class OrchestratorCliParseTest {
     }
 
     @Test
-    void deploy_abort_parses_deployId() {
+    @DisplayName("deploy abort parses deploy id")
+    void deployAbortParsesDeployId() {
         ParseResult pr = parser().parseArgs("deploy", "abort", "d-99");
         OrchestratorCli.DeployAbortCommand cmd =
             pr.subcommand().subcommand().commandSpec().commandLine().getCommand();
@@ -52,7 +56,8 @@ class OrchestratorCliParseTest {
     }
 
     @Test
-    void failover_parses_int_shard_id() {
+    @DisplayName("failover parses int shard id")
+    void failoverParsesIntShardId() {
         ParseResult pr = parser().parseArgs("failover", "7");
         OrchestratorCli.FailoverCommand cmd =
             pr.subcommand().commandSpec().commandLine().getCommand();
@@ -60,7 +65,8 @@ class OrchestratorCliParseTest {
     }
 
     @Test
-    void migrate_parses_all_required_options() {
+    @DisplayName("migrate parses all required options")
+    void migrateParsesAllRequiredOptions() {
         ParseResult pr = parser().parseArgs(
             "migrate", "42",
             "--from", "1",
@@ -77,7 +83,8 @@ class OrchestratorCliParseTest {
     }
 
     @Test
-    void migrate_defaults_reason_to_operator() {
+    @DisplayName("migrate defaults reason to operator")
+    void migrateDefaultsReasonToOperator() {
         ParseResult pr = parser().parseArgs(
             "migrate", "42", "--from", "1", "--to", "5", "--operator", "alice");
         OrchestratorCli.MigrateCommand cmd =
@@ -86,14 +93,16 @@ class OrchestratorCliParseTest {
     }
 
     @Test
-    void migrate_missing_required_option_throws() {
+    @DisplayName("migrate missing required option throws")
+    void migrateMissingRequiredOptionThrows() {
         assertThatThrownBy(() -> parser().parseArgs(
                 "migrate", "42", "--to", "5", "--operator", "alice"))
             .isInstanceOf(CommandLine.MissingParameterException.class);
     }
 
     @Test
-    void migration_status_parses_instrument_id() {
+    @DisplayName("migration status parses instrument id")
+    void migrationStatusParsesInstrumentId() {
         ParseResult pr = parser().parseArgs("migration-status", "42");
         OrchestratorCli.MigrationStatusCommand cmd =
             pr.subcommand().commandSpec().commandLine().getCommand();
@@ -101,7 +110,8 @@ class OrchestratorCliParseTest {
     }
 
     @Test
-    void cancel_migration_parses_instrument_id() {
+    @DisplayName("cancel migration parses instrument id")
+    void cancelMigrationParsesInstrumentId() {
         ParseResult pr = parser().parseArgs("cancel-migration", "42");
         OrchestratorCli.CancelMigrationCommand cmd =
             pr.subcommand().commandSpec().commandLine().getCommand();
@@ -109,7 +119,8 @@ class OrchestratorCliParseTest {
     }
 
     @Test
-    void global_coordinator_url_option_recognised() {
+    @DisplayName("global coordinator url option recognised")
+    void globalCoordinatorUrlOptionRecognised() {
         ParseResult pr = parser().parseArgs(
             "--coordinator", "http://prod-coord:9000", "status");
         OrchestratorCli root = pr.commandSpec().commandLine().getCommand();
@@ -117,7 +128,8 @@ class OrchestratorCliParseTest {
     }
 
     @Test
-    void global_token_option_recognised() {
+    @DisplayName("global token option recognised")
+    void globalTokenOptionRecognised() {
         ParseResult pr = parser().parseArgs(
             "--token", "secret-bearer", "status");
         OrchestratorCli root = pr.commandSpec().commandLine().getCommand();
@@ -125,7 +137,8 @@ class OrchestratorCliParseTest {
     }
 
     @Test
-    void session_bind_parses_required_options() {
+    @DisplayName("session bind parses required options")
+    void sessionBindParsesRequiredOptions() {
         ParseResult pr = parser().parseArgs(
             "session-bind",
             "--region", "us-east-prod",
@@ -139,14 +152,16 @@ class OrchestratorCliParseTest {
     }
 
     @Test
-    void session_bind_missing_required_throws() {
+    @DisplayName("session bind missing required throws")
+    void sessionBindMissingRequiredThrows() {
         assertThatThrownBy(() -> parser().parseArgs(
                 "session-bind", "--region", "us-east-prod", "--host", "host-2"))
             .isInstanceOf(CommandLine.MissingParameterException.class);
     }
 
     @Test
-    void session_binding_parses_region() {
+    @DisplayName("session binding parses region")
+    void sessionBindingParsesRegion() {
         ParseResult pr = parser().parseArgs("session-binding", "us-east-prod");
         OrchestratorCli.SessionBindingCommand cmd =
             pr.subcommand().commandSpec().commandLine().getCommand();
@@ -154,7 +169,8 @@ class OrchestratorCliParseTest {
     }
 
     @Test
-    void drain_parses_required_options() {
+    @DisplayName("drain parses required options")
+    void drainParsesRequiredOptions() {
         ParseResult pr = parser().parseArgs(
             "drain", "--host", "host-2", "--operator", "alice");
         OrchestratorCli.DrainCommand cmd =
@@ -164,7 +180,8 @@ class OrchestratorCliParseTest {
     }
 
     @Test
-    void drain_missing_required_option_throws() {
+    @DisplayName("drain missing required option throws")
+    void drainMissingRequiredOptionThrows() {
         assertThatThrownBy(() -> parser().parseArgs(
                 "drain", "--host", "host-2"))
             .isInstanceOf(CommandLine.MissingParameterException.class);

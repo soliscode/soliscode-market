@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -30,7 +31,8 @@ class MatchingDispatchFailureHandlerTest {
     }
 
     @Test
-    void newOrderFailure_removesPhantomContext_andRejectsOrder() {
+    @DisplayName("new order failure removes phantom context and rejects order")
+    void newOrderFailureRemovesPhantomContextAndRejectsOrder() {
         store.put(context(101L, "NEW-1"));
         handler.onDispatchFailure(command(CommandType.NEW_ORDER, 101L), rejects);
 
@@ -42,7 +44,8 @@ class MatchingDispatchFailureHandlerTest {
     }
 
     @Test
-    void cancelFailure_restoresClOrdIdChain_andRejectsCancel() {
+    @DisplayName("cancel failure restores cl ord id chain and rejects cancel")
+    void cancelFailureRestoresClOrdIdChainAndRejectsCancel() {
         MutableOrderContext order = context(202L, "ORIG-2");
         store.put(order);
         // The translator records the request, then mutates the chain, BEFORE dispatch:
@@ -64,7 +67,8 @@ class MatchingDispatchFailureHandlerTest {
     }
 
     @Test
-    void replaceFailure_clearsPendingReplace_restoresChain_andRejectsCancel() {
+    @DisplayName("replace failure clears pending replace restores chain and rejects cancel")
+    void replaceFailureClearsPendingReplaceRestoresChainAndRejectsCancel() {
         MutableOrderContext ctx = context(303L, "ORIG-3");
         store.put(ctx);
         ctx.beginRequest(true, "RPL-3");
@@ -86,7 +90,8 @@ class MatchingDispatchFailureHandlerTest {
     /// T-0221: a new order that cannot be forwarded never produces a terminal event, so the
     /// exposure its pre-trade check counted is released here.
     @Test
-    void newOrderFailure_releasesTheExposureCountedForTheOrder() {
+    @DisplayName("new order failure releases the exposure counted for the order")
+    void newOrderFailureReleasesTheExposureCountedForTheOrder() {
         OpenOrderTrackers openOrders = new OpenOrderTrackers(-1);
         FirmOpenOrderTracker firmOpenOrders = new FirmOpenOrderTracker(null);
         MatchingDispatchFailureHandler guarded = new MatchingDispatchFailureHandler(store,
@@ -105,7 +110,8 @@ class MatchingDispatchFailureHandlerTest {
     /// T-0221: a cancel/replace that cannot be forwarded puts the order's exposure back to
     /// what was tracked before the request, for the session and the firm.
     @Test
-    void replaceFailure_restoresTheOrdersExposure() {
+    @DisplayName("replace failure restores the orders exposure")
+    void replaceFailureRestoresTheOrdersExposure() {
         OpenOrderTrackers openOrders = new OpenOrderTrackers(-1);
         FirmOpenOrderTracker firmOpenOrders = new FirmOpenOrderTracker(null);
         MatchingDispatchFailureHandler guarded = new MatchingDispatchFailureHandler(store,
@@ -128,7 +134,8 @@ class MatchingDispatchFailureHandlerTest {
     }
 
     @Test
-    void derivedCommandFailure_logsOnly_noClientReject() {
+    @DisplayName("derived command failure logs only no client reject")
+    void derivedCommandFailureLogsOnlyNoClientReject() {
         store.put(context(404L, "DRV-4"));
         handler.onDispatchFailure(command(CommandType.CANCEL_ALL, 404L), null);
 

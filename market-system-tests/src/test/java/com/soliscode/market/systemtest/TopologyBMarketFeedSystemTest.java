@@ -13,6 +13,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.LockSupport;
 
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -88,7 +89,8 @@ class TopologyBMarketFeedSystemTest {
     }
 
     @Test
-    void theBookRow_agreesWithTheFixSnapshot_andTradeStatsFollowTheTrades() throws Exception {
+    @DisplayName("the book row agrees with the fix snapshot and trade stats follow the trades")
+    void theBookRowAgreesWithTheFixSnapshotAndTradeStatsFollowTheTrades() throws Exception {
         Path root = work.resolve("venue");
         venue = startVenue(root);
         venue.getBean(MarketStateManager.class).open();

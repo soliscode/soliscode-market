@@ -16,6 +16,7 @@ import java.util.regex.Pattern;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.slf4j.Logger;
@@ -91,7 +92,8 @@ class MigrationDuringTradingSystemTest {
     }
 
     @Test
-    void anInstrumentMigratesBetweenShards_at200OrdersASecond_losingAndDuplicatingNothing() throws Exception {
+    @DisplayName("an instrument migrates between shards at 200 orders a second losing and duplicating nothing")
+    void anInstrumentMigratesBetweenShardsAt200OrdersASecondLosingAndDuplicatingNothing() throws Exception {
         MediaDriver driver = driver();
         int orderEntryPort = SharedPortAllocator.allocate();
         Path overlay = workDir.resolve("overlay.yml");

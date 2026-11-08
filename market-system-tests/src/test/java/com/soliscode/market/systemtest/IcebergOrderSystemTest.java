@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.test.TopologyASystemTest;
@@ -247,7 +248,8 @@ class IcebergOrderSystemTest extends TopologyASystemTest {
     /// order large enough to consume more than one displayed clip drains the
     /// iceberg through multiple refills inside one matching submit.
     @Test
-    void icebergRefill_samePriority_multiClipSweep() {
+    @DisplayName("iceberg refill same priority multi clip sweep")
+    void icebergRefillSamePriorityMultiClipSweep() {
         ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCLIENT2");
 
         String icebergId = UUID.randomUUID().toString().substring(0, 8);
@@ -286,7 +288,8 @@ class IcebergOrderSystemTest extends TopologyASystemTest {
     /// is smaller than `displayQty`, the last refilled clip is sized to
     /// the remaining hidden reserve.
     @Test
-    void icebergFinalClip_smallerThanDisplay() {
+    @DisplayName("iceberg final clip smaller than display")
+    void icebergFinalClipSmallerThanDisplay() {
         ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCLIENT2");
 
         String icebergId = UUID.randomUUID().toString().substring(0, 8);
@@ -323,7 +326,8 @@ class IcebergOrderSystemTest extends TopologyASystemTest {
     /// ST-222: An iceberg submitted into a crossing book partially fills against
     /// the resting opposite side and the residual rests as a (smaller) iceberg.
     @Test
-    void icebergCrossingOnEntry_partialFillsResidualRestsAsIceberg() {
+    @DisplayName("iceberg crossing on entry partial fills residual rests as iceberg")
+    void icebergCrossingOnEntryPartialFillsResidualRestsAsIceberg() {
         ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCLIENT2");
 
         String restingSellId = UUID.randomUUID().toString().substring(0, 8);

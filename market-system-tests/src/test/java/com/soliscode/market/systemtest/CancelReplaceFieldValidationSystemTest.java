@@ -5,6 +5,7 @@ import java.time.Duration;
 import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.test.TopologyASystemTest;
@@ -41,7 +42,8 @@ class CancelReplaceFieldValidationSystemTest extends TopologyASystemTest {
     /// ARTIOCLIENT3 sells 100@100. ARTIOCLIENT1 should fill first because
     /// quantity decrease preserves priority.
     @Test
-    void cancelReplaceQuantityDown_preservesPriority() {
+    @DisplayName("cancel replace quantity down preserves priority")
+    void cancelReplaceQuantityDownPreservesPriority() {
         ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCLIENT2");
         ArtioFixTestClient client3 = additionalArtioOrderEntryClient("ARTIOCLIENT3");
 
@@ -125,7 +127,8 @@ class CancelReplaceFieldValidationSystemTest extends TopologyASystemTest {
     /// sells 100@100. ARTIOCLIENT2 should fill first because ARTIOCLIENT1's
     /// quantity increase reset its priority to the back of the queue.
     @Test
-    void cancelReplaceQuantityUp_resetsPriority() {
+    @DisplayName("cancel replace quantity up resets priority")
+    void cancelReplaceQuantityUpResetsPriority() {
         ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCLIENT2");
         ArtioFixTestClient client3 = additionalArtioOrderEntryClient("ARTIOCLIENT3");
 

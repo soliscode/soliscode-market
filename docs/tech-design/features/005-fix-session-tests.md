@@ -305,7 +305,7 @@ Each row of the FIX OrdType × TimeInForce → SBE orderType matrix is a separat
 |--------|------------------|
 | `should_storeAndRetrieve_orderContext_by_orderId` | put/get round-trip |
 | `should_index_clOrdId_to_orderId_on_put` | lookupByClOrdId returns orderId after put |
-| `should_returnNull_when_orderIdNotFound` | get returns null for unknown orderId |
+| `shouldReturnNullWhenOrderIdNotFound` | get returns null for unknown orderId |
 | `should_returnNull_when_clOrdIdNotFound` | lookupByClOrdId returns null for unknown clOrdId |
 | `should_removeFromBothIndexes_on_remove` | get and lookupByClOrdId both return null after remove |
 | `should_resetClOrdIdIndex_without_affecting_primary_index` | resetClOrdIdIndex clears secondary index; primary index intact (Rule S-05) |

@@ -8,6 +8,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.locks.LockSupport;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.Banner;
@@ -51,7 +52,8 @@ class TopologyCOrderIdUniquenessSystemTest {
     private static final String CLIENT_COMP_ID = "ARTIORCCLIENT1";
 
     @Test
-    void should_issueDisjointOrderIds_acrossProcessRestart() throws Exception {
+    @DisplayName("should issue disjoint order ids across process restart")
+    void shouldIssueDisjointOrderIdsAcrossProcessRestart() throws Exception {
         Path dir = Files.createTempDirectory("oc-orderid-uniqueness-");
         String commandLogPath = dir + "/commands";
         String eventLogPath = dir + "/events";

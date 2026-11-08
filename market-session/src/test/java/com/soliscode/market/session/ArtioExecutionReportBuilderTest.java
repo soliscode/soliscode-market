@@ -4,6 +4,7 @@ import java.util.Objects;
 
 import org.assertj.core.data.Offset;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -83,56 +84,64 @@ class ArtioExecutionReportBuilderTest {
     // --- ExecType mapping ---
 
     @Test
-    void should_mapSbeNew_to_fixExecType0() {
+    @DisplayName("should map sbe new to fix exec type 0")
+    void shouldMapSbeNewToFixExecType0() {
         ExecutionReportEncoder encoder = Objects.requireNonNull(
                 builder.build(event(ExecType.NEW.wireValue(), 0, 0, 100, 1), makeCtx(), 0));
         assertThat(decode(encoder).execType()).isEqualTo('0');
     }
 
     @Test
-    void should_mapSbePartialFill_to_fixExecTypeF() {
+    @DisplayName("should map sbe partial fill to fix exec type f")
+    void shouldMapSbePartialFillToFixExecTypeF() {
         ExecutionReportEncoder encoder = Objects.requireNonNull(
                 builder.build(event(ExecType.PARTIAL_FILL.wireValue(), PX_1, 50, 50, 2), makeCtx(), 0));
         assertThat(decode(encoder).execType()).isEqualTo('F');
     }
 
     @Test
-    void should_mapSbeFill_to_fixExecTypeF() {
+    @DisplayName("should map sbe fill to fix exec type f")
+    void shouldMapSbeFillToFixExecTypeF() {
         ExecutionReportEncoder encoder = Objects.requireNonNull(
                 builder.build(event(ExecType.FILL.wireValue(), PX_1, 100, 0, 3), makeCtx(), 0));
         assertThat(decode(encoder).execType()).isEqualTo('F');
     }
 
     @Test
-    void should_mapSbeCancelled_to_fixExecType4() {
+    @DisplayName("should map sbe cancelled to fix exec type 4")
+    void shouldMapSbeCancelledToFixExecType4() {
         ExecutionReportEncoder encoder = Objects.requireNonNull(
                 builder.build(event(ExecType.CANCELLED.wireValue(), 0, 0, 0, 4), makeCtx(), 0));
         assertThat(decode(encoder).execType()).isEqualTo('4');
     }
 
     @Test
-    void should_mapSbeRejected_to_fixExecType8() {
+    @DisplayName("should map sbe rejected to fix exec type 8")
+    void shouldMapSbeRejectedToFixExecType8() {
         ExecutionReportEncoder encoder = Objects.requireNonNull(
                 builder.build(event(ExecType.REJECTED.wireValue(), 0, 0, 0, 5), makeCtx(), 0));
         assertThat(decode(encoder).execType()).isEqualTo('8');
     }
 
     @Test
-    void should_mapSbeReplace_to_fixExecType5() {
+    @DisplayName("should map sbe replace to fix exec type 5")
+    void shouldMapSbeReplaceToFixExecType5() {
         ExecutionReportEncoder encoder = Objects.requireNonNull(
                 builder.build(event(ExecType.REPLACE.wireValue(), 0, 0, 50, 6), makeCtx(), 0));
         assertThat(decode(encoder).execType()).isEqualTo('5');
     }
 
     @Test
-    void should_mapSbeExpired_to_fixExecTypeC() {
+    @DisplayName("should map sbe expired to fix exec type c")
+    void shouldMapSbeExpiredToFixExecTypeC() {
         ExecutionReportEncoder encoder = Objects.requireNonNull(
                 builder.build(event(ExecType.EXPIRED.wireValue(), 0, 0, 0, 7), makeCtx(), 0));
         assertThat(decode(encoder).execType()).isEqualTo('C');
     }
 
     @Test
-    void should_emitHandlInst_asChar1() {
+    @DisplayName("should emit handl inst as char 1")
+    void shouldEmitHandlInstAsChar1() {
         ExecutionReportEncoder encoder = Objects.requireNonNull(
                 builder.build(event(ExecType.NEW.wireValue(), 0, 0, 100, 26), makeCtx(), 0));
         assertThat(decode(encoder).handlInst()).isEqualTo('1');
@@ -141,14 +150,16 @@ class ArtioExecutionReportBuilderTest {
     // --- OrdStatus derivation ---
 
     @Test
-    void should_deriveOrdStatusFilled_when_leavesQtyZero_and_fill() {
+    @DisplayName("should derive ord status filled when leaves qty zero and fill")
+    void shouldDeriveOrdStatusFilledWhenLeavesQtyZeroAndFill() {
         ExecutionReportEncoder encoder = Objects.requireNonNull(
                 builder.build(event(ExecType.FILL.wireValue(), PX_1, 100, 0, 8), makeCtx(), 0));
         assertThat(decode(encoder).ordStatus()).isEqualTo('2');
     }
 
     @Test
-    void should_deriveOrdStatusPartiallyFilled_when_leavesQtyPositive() {
+    @DisplayName("should derive ord status partially filled when leaves qty positive")
+    void shouldDeriveOrdStatusPartiallyFilledWhenLeavesQtyPositive() {
         ExecutionReportEncoder encoder = Objects.requireNonNull(
                 builder.build(event(ExecType.PARTIAL_FILL.wireValue(), PX_1, 50, 50, 9), makeCtx(), 0));
         assertThat(decode(encoder).ordStatus()).isEqualTo('1');
@@ -157,21 +168,24 @@ class ArtioExecutionReportBuilderTest {
     // --- Fill tracking ---
 
     @Test
-    void should_updateCumQty_when_fillReceived() {
+    @DisplayName("should update cum qty when fill received")
+    void shouldUpdateCumQtyWhenFillReceived() {
         MutableOrderContext ctx = makeCtx();
         builder.build(event(ExecType.PARTIAL_FILL.wireValue(), PX_1, 50, 50, 10), ctx, 0);
         assertThat(ctx.cumQty()).isEqualTo(50);
     }
 
     @Test
-    void should_updateCumNotional_when_fillReceived() {
+    @DisplayName("should update cum notional when fill received")
+    void shouldUpdateCumNotionalWhenFillReceived() {
         MutableOrderContext ctx = makeCtx();
         builder.build(event(ExecType.PARTIAL_FILL.wireValue(), PX_1, 10, 90, 11), ctx, 0);
         assertThat(ctx.averagePrice()).isEqualTo(PX_1);
     }
 
     @Test
-    void should_computeAvgPx_from_cumNotional_and_cumQty() {
+    @DisplayName("should compute avg px from cum notional and cum qty")
+    void shouldComputeAvgPxFromCumNotionalAndCumQty() {
         MutableOrderContext ctx = makeCtx();
         builder.build(event(ExecType.PARTIAL_FILL.wireValue(), PX_1, 50, 50, 12), ctx, 0);
         ExecutionReportEncoder encoder = Objects.requireNonNull(
@@ -181,7 +195,8 @@ class ArtioExecutionReportBuilderTest {
     }
 
     @Test
-    void should_setAvgPxZero_when_noFill() {
+    @DisplayName("should set avg px zero when no fill")
+    void shouldSetAvgPxZeroWhenNoFill() {
         MutableOrderContext ctx = makeCtx();
         ExecutionReportEncoder encoder = Objects.requireNonNull(
                 builder.build(event(ExecType.NEW.wireValue(), 0, 0, 100, 14), ctx, 0));
@@ -191,7 +206,8 @@ class ArtioExecutionReportBuilderTest {
     // --- Fill price tags ---
 
     @Test
-    void should_setLastPxAndLastQty_when_fillEvent() {
+    @DisplayName("should set last px and last qty when fill event")
+    void shouldSetLastPxAndLastQtyWhenFillEvent() {
         ExecutionReportEncoder encoder = Objects.requireNonNull(
                 builder.build(event(ExecType.FILL.wireValue(), PX_1_5, 100, 0, 15), makeCtx(), 0));
         ExecutionReportDecoder decoder = decode(encoder);
@@ -202,14 +218,16 @@ class ArtioExecutionReportBuilderTest {
     // --- ClOrdId and OrderId population ---
 
     @Test
-    void should_populateClOrdIdFromOrderContext() {
+    @DisplayName("should populate cl ord id from order context")
+    void shouldPopulateClOrdIdFromOrderContext() {
         ExecutionReportEncoder encoder = Objects.requireNonNull(
                 builder.build(event(ExecType.NEW.wireValue(), 0, 0, 100, 16), makeCtx(), 0));
         assertThat(decode(encoder).clOrdIDAsString()).isEqualTo("ORD-001");
     }
 
     @Test
-    void should_populateOrderIdAsDecimalString() {
+    @DisplayName("should populate order id as decimal string")
+    void shouldPopulateOrderIdAsDecimalString() {
         long orderId = (1L << 48) | 1L;
         ExecutionReportEncoder encoder = Objects.requireNonNull(
                 builder.build(event(ExecType.NEW.wireValue(), 0, 0, 100, 17), makeCtx(), 0));
@@ -219,7 +237,8 @@ class ArtioExecutionReportBuilderTest {
     // --- PendingReplace clearing ---
 
     @Test
-    void should_clearPendingReplaceFlag_when_resolutionEvent() {
+    @DisplayName("should clear pending replace flag when resolution event")
+    void shouldClearPendingReplaceFlagWhenResolutionEvent() {
         MutableOrderContext ctx = makeCtx();
         ctx.setPendingReplace(true);
         builder.build(event(ExecType.CANCELLED.wireValue(), 0, 0, 0, 18), ctx, 0);
@@ -227,7 +246,8 @@ class ArtioExecutionReportBuilderTest {
     }
 
     @Test
-    void should_notClearPendingReplace_when_partialFill() {
+    @DisplayName("should not clear pending replace when partial fill")
+    void shouldNotClearPendingReplaceWhenPartialFill() {
         MutableOrderContext ctx = makeCtx();
         ctx.setPendingReplace(true);
         builder.build(event(ExecType.PARTIAL_FILL.wireValue(), PX_1, 50, 50, 19), ctx, 0);
@@ -237,7 +257,8 @@ class ArtioExecutionReportBuilderTest {
     // --- Duplicate event filter ---
 
     @Test
-    void should_returnNull_when_duplicateEventFilterRejects() {
+    @DisplayName("should return null when duplicate event filter rejects")
+    void shouldReturnNullWhenDuplicateEventFilterRejects() {
         MutableOrderContext ctx = makeCtx();
         builder.build(event(ExecType.NEW.wireValue(), 0, 0, 100, 20), ctx, 0);
         ExecutionReportEncoder dup = builder.build(event(ExecType.NEW.wireValue(), 0, 0, 100, 20), ctx, 0);
@@ -247,7 +268,8 @@ class ArtioExecutionReportBuilderTest {
     // --- Last trade price cache feed ---
 
     @Test
-    void should_feedLastTradePrice_when_fillOccurs() {
+    @DisplayName("should feed last trade price when fill occurs")
+    void shouldFeedLastTradePriceWhenFillOccurs() {
         builder.build(event(ExecType.FILL.wireValue(), PX_1_5, 100, 0, 21), makeCtx(), 0);
         assertThat(lastTradePriceCache.getLastPrice(1)).isEqualTo(PX_1_5);
     }
@@ -255,7 +277,8 @@ class ArtioExecutionReportBuilderTest {
     // --- OTR monitor ---
 
     @Test
-    void should_recordTrade_on_otrMonitor_when_fill() {
+    @DisplayName("should record trade on otr monitor when fill")
+    void shouldRecordTradeOnOtrMonitorWhenFill() {
         OrderToTradeMonitor otr = new OrderToTradeMonitor(300);
         builder.setSessionRateLimitCtx(new SessionRateLimitContext(null, otr));
         builder.build(event(ExecType.FILL.wireValue(), PX_1, 100, 0, 22), makeCtx(), 0);
@@ -263,7 +286,8 @@ class ArtioExecutionReportBuilderTest {
     }
 
     @Test
-    void should_notRecordTrade_when_newEvent() {
+    @DisplayName("should not record trade when new event")
+    void shouldNotRecordTradeWhenNewEvent() {
         OrderToTradeMonitor otr = new OrderToTradeMonitor(300);
         builder.setSessionRateLimitCtx(new SessionRateLimitContext(null, otr));
         builder.build(event(ExecType.NEW.wireValue(), 0, 0, 100, 23), makeCtx(), 0);
@@ -273,14 +297,16 @@ class ArtioExecutionReportBuilderTest {
     // --- Account tag ---
 
     @Test
-    void should_includeAccountTag_when_accountPresent() {
+    @DisplayName("should include account tag when account present")
+    void shouldIncludeAccountTagWhenAccountPresent() {
         ExecutionReportEncoder encoder = Objects.requireNonNull(
                 builder.build(event(ExecType.NEW.wireValue(), 0, 0, 100, 24), makeCtx(), 0));
         assertThat(decode(encoder).accountAsString()).isEqualTo("ACC1");
     }
 
     @Test
-    void should_omitAccountTag_when_accountAbsent() {
+    @DisplayName("should omit account tag when account absent")
+    void shouldOmitAccountTagWhenAccountAbsent() {
         OrderContext immutable = new OrderContext(
                 (1L << 48) | 1L, "ORD-001", 1, 1, 0, 0, 0,
                 PX_1, 100L, 0L, 0L, 0, 0, 0L, 0L, null, 0L, (byte) 0, 0, 0L, 0);
@@ -293,14 +319,16 @@ class ArtioExecutionReportBuilderTest {
     // --- OrdType, OrderQty, Price, TimeInForce, TransactTime ---
 
     @Test
-    void should_emitOrdType_limitOrder_asChar2() {
+    @DisplayName("should emit ord type limit order as char 2")
+    void shouldEmitOrdTypeLimitOrderAsChar2() {
         ExecutionReportEncoder encoder = Objects.requireNonNull(
                 builder.build(event(ExecType.NEW.wireValue(), 0, 0, 100, 30), makeCtx(), 0));
         assertThat(decode(encoder).ordType()).isEqualTo('2');
     }
 
     @Test
-    void should_emitOrdType_marketOrder_asChar1() {
+    @DisplayName("should emit ord type market order as char 1")
+    void shouldEmitOrdTypeMarketOrderAsChar1() {
         OrderContext immutable = new OrderContext(
                 (1L << 48) | 1L, "ORD-MKT", 1, 1, 0, /*orderType=Market*/1, 0,
                 0L, 100L, 0L, 0L, 0, 0, 0L, 0L, null, 0L, (byte) 0, 0, 0L, 0);
@@ -311,14 +339,16 @@ class ArtioExecutionReportBuilderTest {
     }
 
     @Test
-    void should_emitOrderQty() {
+    @DisplayName("should emit order qty")
+    void shouldEmitOrderQty() {
         ExecutionReportEncoder encoder = Objects.requireNonNull(
                 builder.build(event(ExecType.NEW.wireValue(), 0, 0, 100, 32), makeCtx(), 0));
         assertThat(decode(encoder).orderQty().toDouble()).isEqualTo(100.0);
     }
 
     @Test
-    void should_emitPrice_when_limitOrder() {
+    @DisplayName("should emit price when limit order")
+    void shouldEmitPriceWhenLimitOrder() {
         ExecutionReportEncoder encoder = Objects.requireNonNull(
                 builder.build(event(ExecType.NEW.wireValue(), 0, 0, 100, 33), makeCtx(), 0));
         ExecutionReportDecoder decoder = decode(encoder);
@@ -327,7 +357,8 @@ class ArtioExecutionReportBuilderTest {
     }
 
     @Test
-    void should_omitPrice_when_marketOrder() {
+    @DisplayName("should omit price when market order")
+    void shouldOmitPriceWhenMarketOrder() {
         OrderContext immutable = new OrderContext(
                 (1L << 48) | 1L, "ORD-MKT2", 1, 1, 0, 1, 0,
                 0L, 100L, 0L, 0L, 0, 0, 0L, 0L, null, 0L, (byte) 0, 0, 0L, 0);
@@ -338,7 +369,8 @@ class ArtioExecutionReportBuilderTest {
     }
 
     @Test
-    void should_emitTimeInForce_fromOrderContext() {
+    @DisplayName("should emit time in force from order context")
+    void shouldEmitTimeInForceFromOrderContext() {
         // timeInForce=0 (DAY) in makeCtx() → FIX char '0'
         ExecutionReportEncoder encoder = Objects.requireNonNull(
                 builder.build(event(ExecType.NEW.wireValue(), 0, 0, 100, 35), makeCtx(), 0));
@@ -346,7 +378,8 @@ class ArtioExecutionReportBuilderTest {
     }
 
     @Test
-    void should_emitTransactTime() {
+    @DisplayName("should emit transact time")
+    void shouldEmitTransactTime() {
         ExecutionReportEncoder encoder = Objects.requireNonNull(
                 builder.build(event(ExecType.NEW.wireValue(), 0, 0, 100, 36), makeCtx(), 0));
         assertThat(decode(encoder).hasTransactTime()).isTrue();
@@ -355,7 +388,8 @@ class ArtioExecutionReportBuilderTest {
     // --- OrigClOrdID on Replace ---
 
     @Test
-    void should_emitOrigClOrdId_on_replace() {
+    @DisplayName("should emit orig cl ord id on replace")
+    void shouldEmitOrigClOrdIdOnReplace() {
         MutableOrderContext ctx = makeCtx();    // initial clOrdId = "ORD-001"
         ctx.updateClOrdId("ORD-002");           // saves "ORD-001" as prevClOrdId
         ExecutionReportEncoder encoder = Objects.requireNonNull(
@@ -366,7 +400,8 @@ class ArtioExecutionReportBuilderTest {
     }
 
     @Test
-    void should_notEmitOrigClOrdId_on_new() {
+    @DisplayName("should not emit orig cl ord id on new")
+    void shouldNotEmitOrigClOrdIdOnNew() {
         ExecutionReportEncoder encoder = Objects.requireNonNull(
                 builder.build(event(ExecType.NEW.wireValue(), 0, 0, 100, 38), makeCtx(), 0));
         assertThat(decode(encoder).hasOrigClOrdID()).isFalse();
@@ -375,7 +410,8 @@ class ArtioExecutionReportBuilderTest {
     // --- ExpireDate (tag 432) for GTD orders ---
 
     @Test
-    void should_emitExpireDate_when_gtdOrderWithExpireDate() {
+    @DisplayName("should emit expire date when gtd order with expire date")
+    void shouldEmitExpireDateWhenGtdOrderWithExpireDate() {
         OrderContext immutable = new OrderContext(
                 (1L << 48) | 1L, "ORD-GTD", 1, 1, 0, 0, 6,
                 PX_1, 100L, 0L, 0L, 0, 0, System.currentTimeMillis() + 86_400_000L, 0L,
@@ -389,7 +425,8 @@ class ArtioExecutionReportBuilderTest {
     }
 
     @Test
-    void should_omitExpireDate_when_nonGtdOrder() {
+    @DisplayName("should omit expire date when non gtd order")
+    void shouldOmitExpireDateWhenNonGtdOrder() {
         ExecutionReportEncoder encoder = Objects.requireNonNull(
                 builder.build(event(ExecType.NEW.wireValue(), 0, 0, 100, 40), makeCtx(), 0));
         assertThat(decode(encoder).hasExpireDate()).isFalse();
@@ -398,7 +435,8 @@ class ArtioExecutionReportBuilderTest {
     // --- StopPx (tag 99) for stop orders ---
 
     @Test
-    void should_emitStopPx_when_stopOrder() {
+    @DisplayName("should emit stop px when stop order")
+    void shouldEmitStopPxWhenStopOrder() {
         OrderContext immutable = new OrderContext(
                 (1L << 48) | 1L, "ORD-STOP", 1, 1, 0, 4, 0,
                 PX_1, 100L, 0L, 0L, 0, 0, 0L, 0L, null, PX_9_5, (byte) 0, 0, 0L, 0);
@@ -411,7 +449,8 @@ class ArtioExecutionReportBuilderTest {
     }
 
     @Test
-    void should_omitStopPx_when_nonStopOrder() {
+    @DisplayName("should omit stop px when non stop order")
+    void shouldOmitStopPxWhenNonStopOrder() {
         ExecutionReportEncoder encoder = Objects.requireNonNull(
                 builder.build(event(ExecType.NEW.wireValue(), 0, 0, 100, 42), makeCtx(), 0));
         assertThat(decode(encoder).hasStopPx()).isFalse();
@@ -420,7 +459,8 @@ class ArtioExecutionReportBuilderTest {
     // --- buildOrderStatus (35=AF response stream) ---
 
     @Test
-    void buildOrderStatus_setsExecTypeI_andOrdStatusNew_forUnfilledOrder() {
+    @DisplayName("build order status sets exec type i and ord status new for unfilled order")
+    void buildOrderStatusSetsExecTypeIAndOrdStatusNewForUnfilledOrder() {
         ExecutionReportDecoder decoder = decode(builder.buildOrderStatus(makeCtx(), "MS-REQ-1"));
         assertThat(decoder.header().msgTypeAsString()).isEqualTo("8");
         assertThat(decoder.execType()).isEqualTo('I');
@@ -434,7 +474,8 @@ class ArtioExecutionReportBuilderTest {
     }
 
     @Test
-    void buildOrderStatus_setsOrdStatusPartialFill_whenCumQtyPositiveAndLeavesPositive() {
+    @DisplayName("build order status sets ord status partial fill when cum qty positive and leaves positive")
+    void buildOrderStatusSetsOrdStatusPartialFillWhenCumQtyPositiveAndLeavesPositive() {
         MutableOrderContext ctx = makeCtx();
         ctx.addFill(40L, PX_1);
         ExecutionReportDecoder decoder = decode(builder.buildOrderStatus(ctx, "MS-REQ-2"));
@@ -444,14 +485,16 @@ class ArtioExecutionReportBuilderTest {
     }
 
     @Test
-    void buildOrderStatus_doesNotSetLastPxOrLastQty() {
+    @DisplayName("build order status does not set last px or last qty")
+    void buildOrderStatusDoesNotSetLastPxOrLastQty() {
         ExecutionReportDecoder decoder = decode(builder.buildOrderStatus(makeCtx(), "MS-REQ-3"));
         assertThat(decoder.hasLastPx()).isFalse();
         assertThat(decoder.hasLastQty()).isFalse();
     }
 
     @Test
-    void buildOrderStatus_doesNotMutateContext_norFireDuplicateFilter() {
+    @DisplayName("build order status does not mutate context nor fire duplicate filter")
+    void buildOrderStatusDoesNotMutateContextNorFireDuplicateFilter() {
         MutableOrderContext ctx = makeCtx();
         long cumQtyBefore = ctx.cumQty();
         long leavesBefore = ctx.leavesQty();
@@ -462,7 +505,8 @@ class ArtioExecutionReportBuilderTest {
     }
 
     @Test
-    void buildOrderStatus_echoesMassStatusReqId() {
+    @DisplayName("build order status echoes mass status req id")
+    void buildOrderStatusEchoesMassStatusReqId() {
         ExecutionReportDecoder decoder = decode(builder.buildOrderStatus(makeCtx(), "MY-CORRELATION-XYZ"));
         assertThat(decoder.massStatusReqIDAsString()).isEqualTo("MY-CORRELATION-XYZ");
     }
@@ -470,7 +514,8 @@ class ArtioExecutionReportBuilderTest {
     // --- T-0045: suspend builders ---
 
     @Test
-    void buildSuspended_emitsExecType9AndOrdStatus9() {
+    @DisplayName("build suspended emits exec type 9 and ord status 9")
+    void buildSuspendedEmitsExecType9AndOrdStatus9() {
         MutableOrderContext ctx = makeCtx();
         ctx.markSuspended();
 
@@ -487,7 +532,8 @@ class ArtioExecutionReportBuilderTest {
     }
 
     @Test
-    void buildSuspendedCancel_emitsExecType4AndOrdStatus4_leavesZero() {
+    @DisplayName("build suspended cancel emits exec type 4 and ord status 4 leaves zero")
+    void buildSuspendedCancelEmitsExecType4AndOrdStatus4LeavesZero() {
         MutableOrderContext ctx = makeCtx();
         ctx.markSuspended();
 
@@ -500,7 +546,8 @@ class ArtioExecutionReportBuilderTest {
     }
 
     @Test
-    void buildOrderStatus_suspendedContext_emitsOrdStatus9() {
+    @DisplayName("build order status suspended context emits ord status 9")
+    void buildOrderStatusSuspendedContextEmitsOrdStatus9() {
         MutableOrderContext ctx = makeCtx();
         ctx.markSuspended();
 
@@ -522,40 +569,46 @@ class ArtioExecutionReportBuilderTest {
     }
 
     @Test
-    void build_emitsFix54Buy_forDomainSide0() {
+    @DisplayName("build emits fix 54 buy for domain side 0")
+    void buildEmitsFix54BuyForDomainSide0() {
         ExecutionReportEncoder encoder = Objects.requireNonNull(
                 builder.build(event(ExecType.NEW.wireValue(), 0, 0, 100, 100), makeCtxWithSide(0), 0));
         assertThat(decode(encoder).side()).isEqualTo('1');
     }
 
     @Test
-    void build_emitsFix54Sell_forDomainSide1() {
+    @DisplayName("build emits fix 54 sell for domain side 1")
+    void buildEmitsFix54SellForDomainSide1() {
         ExecutionReportEncoder encoder = Objects.requireNonNull(
                 builder.build(event(ExecType.NEW.wireValue(), 0, 0, 100, 101), makeCtxWithSide(1), 0));
         assertThat(decode(encoder).side()).isEqualTo('2');
     }
 
     @Test
-    void buildOrderStatus_emitsFix54Buy_forDomainSide0() {
+    @DisplayName("build order status emits fix 54 buy for domain side 0")
+    void buildOrderStatusEmitsFix54BuyForDomainSide0() {
         ExecutionReportEncoder encoder = builder.buildOrderStatus(makeCtxWithSide(0), "MS-REQ-SIDE-BUY");
         assertThat(decode(encoder).side()).isEqualTo('1');
     }
 
     @Test
-    void buildOrderStatus_emitsFix54Sell_forDomainSide1() {
+    @DisplayName("build order status emits fix 54 sell for domain side 1")
+    void buildOrderStatusEmitsFix54SellForDomainSide1() {
         ExecutionReportEncoder encoder = builder.buildOrderStatus(makeCtxWithSide(1), "MS-REQ-SIDE-SELL");
         assertThat(decode(encoder).side()).isEqualTo('2');
     }
 
     @Test
-    void buildSuspended_emitsFix54Buy_forDomainSide0() {
+    @DisplayName("build suspended emits fix 54 buy for domain side 0")
+    void buildSuspendedEmitsFix54BuyForDomainSide0() {
         MutableOrderContext ctx = makeCtxWithSide(0);
         ctx.markSuspended();
         assertThat(decode(builder.buildSuspended(ctx)).side()).isEqualTo('1');
     }
 
     @Test
-    void buildSuspended_emitsFix54Sell_forDomainSide1() {
+    @DisplayName("build suspended emits fix 54 sell for domain side 1")
+    void buildSuspendedEmitsFix54SellForDomainSide1() {
         MutableOrderContext ctx = makeCtxWithSide(1);
         ctx.markSuspended();
         assertThat(decode(builder.buildSuspended(ctx)).side()).isEqualTo('2');

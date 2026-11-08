@@ -8,6 +8,7 @@ import java.sql.Statement;
 import java.util.List;
 
 import org.h2.jdbcx.JdbcDataSource;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -29,7 +30,8 @@ class AuditStoresTest {
     }
 
     @Test
-    void theFileStore_writesEachRecordInItsDatesFile_andThePositionAfter() throws Exception {
+    @DisplayName("the file store writes each record in its dates file and the position after")
+    void theFileStoreWritesEachRecordInItsDatesFileAndThePositionAfter() throws Exception {
         FileAuditStore store = new FileAuditStore(dir, TradeRecordFormatter.Format.CSV);
         assertThat(store.position(15)).isEqualTo(-1L);
 
@@ -43,7 +45,8 @@ class AuditStoresTest {
     }
 
     @Test
-    void theJdbcStore_writesRecordsAndPositionInOneTransaction_andAReplayOnce() throws Exception {
+    @DisplayName("the jdbc store writes records and position in one transaction and a replay once")
+    void theJdbcStoreWritesRecordsAndPositionInOneTransactionAndAReplayOnce() throws Exception {
         JdbcDataSource ds = new JdbcDataSource();
         ds.setURL("jdbc:h2:mem:audit-" + System.nanoTime() + ";DB_CLOSE_DELAY=-1");
         try (Connection c = ds.getConnection(); Statement s = c.createStatement()) {

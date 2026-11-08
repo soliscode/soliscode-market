@@ -3,6 +3,7 @@ package com.soliscode.market.api;
 import java.time.Duration;
 import java.util.Set;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -20,12 +21,14 @@ class InstrumentUpdateTest {
     }
 
     @Test
-    void isEmpty_allUnset_isTrue() {
+    @DisplayName("is empty all unset is true")
+    void isEmptyAllUnsetIsTrue() {
         assertThat(empty().isEmpty()).isTrue();
     }
 
     @Test
-    void isEmpty_eachStaticField_flipsToFalse() {
+    @DisplayName("is empty each static field flips to false")
+    void isEmptyEachStaticFieldFlipsToFalse() {
         assertThat(new InstrumentUpdate(1L, null, null, null, null, null, null, null,
                 null, null, null, null, null).isEmpty()).isFalse();                // tickSize
         assertThat(new InstrumentUpdate(null, 1L, null, null, null, null, null, null,
@@ -55,7 +58,8 @@ class InstrumentUpdateTest {
     }
 
     @Test
-    void isEmpty_eachOverrideField_flipsToFalse() {
+    @DisplayName("is empty each override field flips to false")
+    void isEmptyEachOverrideFieldFlipsToFalse() {
         assertThat(withOverride(0).isEmpty()).isFalse(); // tradingScheduleJson
         assertThat(withOverride(1).isEmpty()).isFalse(); // rfqQuoteWindow
         assertThat(withOverride(2).isEmpty()).isFalse(); // rfqDealers
@@ -94,7 +98,8 @@ class InstrumentUpdateTest {
     }
 
     @Test
-    void backCompat13ArgCtor_defaultsOverridesToKeep() {
+    @DisplayName("back compat 13 arg ctor defaults overrides to keep")
+    void backCompat13ArgCtorDefaultsOverridesToKeep() {
         InstrumentUpdate u = new InstrumentUpdate(
                 1L, 2L, 3L, 4L, 5L, TradingMode.BOTH, 6L, 7L, true, "REF", 9, 10L, "G1");
         assertThat(u.tickSize()).isEqualTo(1L);

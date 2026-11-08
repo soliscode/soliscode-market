@@ -12,6 +12,7 @@ import java.util.function.Consumer;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.orchestrator.audit.AuditMirror;
@@ -80,7 +81,8 @@ class FailoverPolicyTest {
     }
 
     @Test
-    void leaseLoss_triggers_handoff_and_emits_audit() throws Exception {
+    @DisplayName("lease loss triggers handoff and emits audit")
+    void leaseLossTriggersHandoffAndEmitsAudit() throws Exception {
         // Seed worker reports so the handoff protocol can complete.
         // Primary starts having accepted up to seq-num 100; standby is
         // pre-paired and replays as the protocol dictates.

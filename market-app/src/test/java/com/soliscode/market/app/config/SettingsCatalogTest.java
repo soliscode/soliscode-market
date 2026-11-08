@@ -16,6 +16,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.context.properties.bind.Bindable;
@@ -64,7 +65,8 @@ class SettingsCatalogTest {
     private final Path root = Path.of("..").toAbsolutePath().normalize();
 
     @Test
-    void everyKeyTheVenueReads_isInTheCatalog_described_andScoped() throws IOException {
+    @DisplayName("every key the venue reads is in the catalog described and scoped")
+    void everyKeyTheVenueReadsIsInTheCatalogDescribedAndScoped() throws IOException {
         JsonNode catalog = catalog();
         List<Pattern> keys = new ArrayList<>();
         Map<String, JsonNode> byKey = new TreeMap<>();
@@ -107,7 +109,8 @@ class SettingsCatalogTest {
     /// (as `trading-mode` was) could be read without the catalog naming it. Every key the instrument
     /// record binds, a nested block's under its own key, is one of the setting's fields, described.
     @Test
-    void everyKeyAnInstrumentBinds_isAFieldOfMarketInstruments_described() throws IOException {
+    @DisplayName("every key an instrument binds is a field of market instruments described")
+    void everyKeyAnInstrumentBindsIsAFieldOfMarketInstrumentsDescribed() throws IOException {
         Set<String> bound = new TreeSet<>();
         bound(InstrumentsProperties.InstrumentConfig.class, "", bound);
         assertThat(bound).as("keys bound (sanity)").contains("trading-mode", "tick", "price-band.enabled",
@@ -130,7 +133,8 @@ class SettingsCatalogTest {
     }
 
     @Test
-    void tradingMode_isNamed_withItsValues_itsDefaultOrder_andWhatEachRefuses() throws IOException {
+    @DisplayName("trading mode is named with its values its default order and what each refuses")
+    void tradingModeIsNamedWithItsValuesItsDefaultOrderAndWhatEachRefuses() throws IOException {
         JsonNode field = field(setting("market.instruments"), "trading-mode");
         assertThat(field.path("type").asString()).isEqualTo("enum");
         List<String> values = new ArrayList<>();
@@ -145,7 +149,8 @@ class SettingsCatalogTest {
     }
 
     @Test
-    void theRequiredAndRetiredInstrumentKeys_areMarked() throws IOException {
+    @DisplayName("the required and retired instrument keys are marked")
+    void theRequiredAndRetiredInstrumentKeysAreMarked() throws IOException {
         JsonNode instruments = setting("market.instruments");
         Set<String> required = new TreeSet<>();
         Map<String, String> retired = new TreeMap<>();
@@ -168,7 +173,8 @@ class SettingsCatalogTest {
     /// The defaults published for an instrument's keys are what the venue makes of an instrument that
     /// sets only its required keys: bound as Spring binds it, and seeded as the venue seeds it.
     @Test
-    void theInstrumentDefaults_areWhatTheVenueAppliesToAnInstrumentThatLeavesThemOut() throws IOException {
+    @DisplayName("the instrument defaults are what the venue applies to an instrument that leaves them out")
+    void theInstrumentDefaultsAreWhatTheVenueAppliesToAnInstrumentThatLeavesThemOut() throws IOException {
         InstrumentsProperties props = new Binder(new MapConfigurationPropertySource(Map.of(
                 "market.instruments[0].id", "7", "market.instruments[0].symbol", "BARE",
                 "market.instruments[0].tick", "0.01")))
@@ -239,7 +245,8 @@ class SettingsCatalogTest {
     }
 
     @Test
-    void theRuntimeChangeableSettings_areSettings_andEveryRegistrarIsKnown() throws IOException {
+    @DisplayName("the runtime changeable settings are settings and every registrar is known")
+    void theRuntimeChangeableSettingsAreSettingsAndEveryRegistrarIsKnown() throws IOException {
         Set<String> settings = new TreeSet<>();
         catalog().path("settings").forEach(s -> settings.add(s.path("key").asString()));
         assertThat(SettingsCatalogGenerator.runtimeKeys()).isNotEmpty().allSatisfy(key ->
@@ -262,7 +269,8 @@ class SettingsCatalogTest {
     }
 
     @Test
-    void theDocsPage_isTheGeneratedOne() throws IOException {
+    @DisplayName("the docs page is the generated one")
+    void theDocsPageIsTheGeneratedOne() throws IOException {
         String generated = SettingsCatalogGenerator.markdown(catalog());
         Path docs = root.resolve("docs/tech-design/reference/settings.md");
         assertThat(Files.exists(docs) ? Files.readString(docs) : "")

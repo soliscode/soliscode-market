@@ -6,6 +6,7 @@ import java.util.Set;
 
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -110,7 +111,8 @@ class PreTradeValidatorRiskTest {
     // --- Step 23: N-1 notional cap ---
 
     @Test
-    void should_reject_when_orderNotionalExceedsLimit_N1() {
+    @DisplayName("should reject when order notional exceeds limit N1")
+    void shouldRejectWhenOrderNotionalExceedsLimitN1() {
         // maxOrderNotional = 1,000,000 (price * qty must be <= this)
         RiskConfig config = new RiskConfig(-1, -1, -1, -1, -1, -1, -1, 1_000_000L);
         PreTradeValidator validator = makeValidator(config);
@@ -121,7 +123,8 @@ class PreTradeValidatorRiskTest {
     }
 
     @Test
-    void should_accept_when_orderNotionalWithinLimit_N1() {
+    @DisplayName("should accept when order notional within limit N1")
+    void shouldAcceptWhenOrderNotionalWithinLimitN1() {
         RiskConfig config = new RiskConfig(-1, -1, -1, -1, -1, -1, -1, 1_000_000L);
         PreTradeValidator validator = makeValidator(config);
 
@@ -131,7 +134,8 @@ class PreTradeValidatorRiskTest {
     }
 
     @Test
-    void should_skip_N1_when_limitNotConfigured() {
+    @DisplayName("should skip N1 when limit not configured")
+    void shouldSkipN1WhenLimitNotConfigured() {
         RiskConfig config = new RiskConfig(-1, -1, -1, -1, -1, -1, -1, -1);
         PreTradeValidator validator = makeValidator(config);
 
@@ -143,7 +147,8 @@ class PreTradeValidatorRiskTest {
     // --- Step 24: N-2 open exposure ---
 
     @Test
-    void should_reject_when_openExposureLimitExceeded_N2() {
+    @DisplayName("should reject when open exposure limit exceeded N2")
+    void shouldRejectWhenOpenExposureLimitExceededN2() {
         // maxOpenExposure = 500,000
         RiskConfig config = new RiskConfig(-1, -1, -1, -1, -1, 500_000L, -1, -1);
         // Pre-set existing exposure
@@ -157,7 +162,8 @@ class PreTradeValidatorRiskTest {
     }
 
     @Test
-    void should_accept_when_openExposureWithinLimit_N2() {
+    @DisplayName("should accept when open exposure within limit N2")
+    void shouldAcceptWhenOpenExposureWithinLimitN2() {
         RiskConfig config = new RiskConfig(-1, -1, -1, -1, -1, 500_000L, -1, -1);
         openOrderTracker = new OpenOrderTrackers(500_000L);
         openOrderTracker.tryAddOrder(1, 1L, 200_000L);
@@ -171,7 +177,8 @@ class PreTradeValidatorRiskTest {
     // --- Step 24a: N-2F firm open exposure ---
 
     @Test
-    void should_reject_when_firmExposureLimitExceeded_N2F() {
+    @DisplayName("should reject when firm exposure limit exceeded N2F")
+    void shouldRejectWhenFirmExposureLimitExceededN2F() {
         RiskConfig config = new RiskConfig(-1, -1, -1, -1, -1, -1, 1_000_000L, -1);
         // Pre-load firm exposure
         firmOpenOrderTracker = new FirmOpenOrderTracker(Map.of(10, 1_000_000L));
@@ -184,7 +191,8 @@ class PreTradeValidatorRiskTest {
     }
 
     @Test
-    void should_accept_when_firmExposureWithinLimit_N2F() {
+    @DisplayName("should accept when firm exposure within limit N2F")
+    void shouldAcceptWhenFirmExposureWithinLimitN2F() {
         RiskConfig config = new RiskConfig(-1, -1, -1, -1, -1, -1, 1_000_000L, -1);
         firmOpenOrderTracker = new FirmOpenOrderTracker(Map.of(10, 1_000_000L));
         firmOpenOrderTracker.tryAddOrder(10, 77L, 500_000L);
@@ -215,7 +223,8 @@ class PreTradeValidatorRiskTest {
     }
 
     @Test
-    void replacesOfOneOrder_thenItsCancel_leaveSessionAndFirmExposureAtZero() {
+    @DisplayName("replaces of one order then its cancel leave session and firm exposure at zero")
+    void replacesOfOneOrderThenItsCancelLeaveSessionAndFirmExposureAtZero() {
         PreTradeValidator validator = exposureValidator(100_000_000L, 100_000_000L,
                 new RiskConfig(-1, -1, -1, -1, -1, 100_000_000L, 100_000_000L, -1));
 
@@ -238,7 +247,8 @@ class PreTradeValidatorRiskTest {
     }
 
     @Test
-    void replace_isCheckedAgainstTheLimitOnTheDifference() {
+    @DisplayName("replace is checked against the limit on the difference")
+    void replaceIsCheckedAgainstTheLimitOnTheDifference() {
         PreTradeValidator validator = exposureValidator(500_000L, 500_000L,
                 new RiskConfig(-1, -1, -1, -1, -1, 500_000L, 500_000L, -1));
         assertThat(validate(validator, buyOrderWithFirm(ONE, 40L, FIRM), FIRM)).isNull();
@@ -259,7 +269,8 @@ class PreTradeValidatorRiskTest {
     }
 
     @Test
-    void replace_rejectedOnTheFirmLimit_leavesTheSessionExposureAsItWas() {
+    @DisplayName("replace rejected on the firm limit leaves the session exposure as it was")
+    void replaceRejectedOnTheFirmLimitLeavesTheSessionExposureAsItWas() {
         PreTradeValidator validator = exposureValidator(10_000_000L, 500_000L,
                 new RiskConfig(-1, -1, -1, -1, -1, 10_000_000L, 500_000L, -1));
         assertThat(validate(validator, buyOrderWithFirm(ONE, 40L, FIRM), FIRM)).isNull();
@@ -272,7 +283,8 @@ class PreTradeValidatorRiskTest {
     }
 
     @Test
-    void replace_atTheRestingOrderLimit_isNotCountedAsAnotherOrder() {
+    @DisplayName("replace at the resting order limit is not counted as another order")
+    void replaceAtTheRestingOrderLimitIsNotCountedAsAnotherOrder() {
         openOrderTracker = new OpenOrderTrackers(100_000_000L);
         firmOpenOrderTracker = new FirmOpenOrderTracker(Map.of(FIRM, 100_000_000L));
         PreTradeValidator validator = makeValidator(
@@ -288,7 +300,8 @@ class PreTradeValidatorRiskTest {
     /// T-0260 (Rule R-2): a session at its resting-order limit is refused, naming the limit, and
     /// the exposure the order would have counted is given back.
     @Test
-    void newOrder_atTheSessionsRestingOrderLimit_isRefused_andCountsNoExposure() {
+    @DisplayName("new order at the sessions resting order limit is refused and counts no exposure")
+    void newOrderAtTheSessionsRestingOrderLimitIsRefusedAndCountsNoExposure() {
         PreTradeValidator validator = exposureValidator(100_000_000L, 100_000_000L,
                 new RiskConfig(-1, -1, -1, -1, -1, 100_000_000L, 100_000_000L, -1));
         RestingOrderCounts counts = new RestingOrderCounts(1, 0, 0);
@@ -303,7 +316,8 @@ class PreTradeValidatorRiskTest {
     }
 
     @Test
-    void replace_rejectedByALaterCheck_leavesBothTotalsAsBefore() {
+    @DisplayName("replace rejected by a later check leaves both totals as before")
+    void replaceRejectedByALaterCheckLeavesBothTotalsAsBefore() {
         // Daily quantity limit 50: the order (20) passes, a replace to 60 does not.
         PreTradeValidator validator = exposureValidator(100_000_000L, 100_000_000L,
                 new RiskConfig(-1, -1, -1, 50L, -1, 100_000_000L, 100_000_000L, -1));
@@ -318,7 +332,8 @@ class PreTradeValidatorRiskTest {
     }
 
     @Test
-    void newOrder_rejectedByALaterCheck_leavesNoExposureBehind() {
+    @DisplayName("new order rejected by a later check leaves no exposure behind")
+    void newOrderRejectedByALaterCheckLeavesNoExposureBehind() {
         PreTradeValidator validator = exposureValidator(100_000_000L, 100_000_000L,
                 new RiskConfig(-1, -1, -1, 50L, -1, 100_000_000L, 100_000_000L, -1));
 
@@ -330,7 +345,8 @@ class PreTradeValidatorRiskTest {
     }
 
     @Test
-    void should_skip_N2F_when_firmIdIsZero() {
+    @DisplayName("should skip N2F when firm id is zero")
+    void shouldSkipN2FWhenFirmIdIsZero() {
         RiskConfig config = new RiskConfig(-1, -1, -1, -1, -1, -1, 1_000_000L, -1);
         PreTradeValidator validator = makeValidator(config);
 
@@ -342,7 +358,8 @@ class PreTradeValidatorRiskTest {
     // --- Step 25: N-3 position limit ---
 
     @Test
-    void should_reject_when_positionLimitBreached_N3() {
+    @DisplayName("should reject when position limit breached N3")
+    void shouldRejectWhenPositionLimitBreachedN3() {
         RiskConfig config = new RiskConfig(100L, -1, -1, -1, -1, -1, -1, -1);
         PreTradeValidator validator = makeValidator(config);
         // long=90
@@ -354,7 +371,8 @@ class PreTradeValidatorRiskTest {
     }
 
     @Test
-    void should_accept_when_withinPositionLimit_N3() {
+    @DisplayName("should accept when within position limit N3")
+    void shouldAcceptWhenWithinPositionLimitN3() {
         RiskConfig config = new RiskConfig(100L, -1, -1, -1, -1, -1, -1, -1);
         PreTradeValidator validator = makeValidator(config);
         // long=50
@@ -366,7 +384,8 @@ class PreTradeValidatorRiskTest {
     }
 
     @Test
-    void should_reject_shortPosition_when_exceeded_N3() {
+    @DisplayName("should reject short position when exceeded N3")
+    void shouldRejectShortPositionWhenExceededN3() {
         RiskConfig config = new RiskConfig(-1, 100L, -1, -1, -1, -1, -1, -1);
         PreTradeValidator validator = makeValidator(config);
         // short=90
@@ -378,7 +397,8 @@ class PreTradeValidatorRiskTest {
     }
 
     @Test
-    void should_skip_N3_when_allPositionLimitsDisabled() {
+    @DisplayName("should skip N3 when all position limits disabled")
+    void shouldSkipN3WhenAllPositionLimitsDisabled() {
         RiskConfig config = new RiskConfig(-1, -1, -1, -1, -1, -1, -1, -1);
         PreTradeValidator validator = makeValidator(config);
         positionStore.onFill(1, 1, 0, 999_999L);
@@ -390,7 +410,8 @@ class PreTradeValidatorRiskTest {
     // --- Step 26: N-4 daily volume ---
 
     @Test
-    void should_reject_when_dailyQtyExceeded_N4() {
+    @DisplayName("should reject when daily qty exceeded N4")
+    void shouldRejectWhenDailyQtyExceededN4() {
         RiskConfig config = new RiskConfig(-1, -1, -1, 100L, -1, -1, -1, -1);
         PreTradeValidator validator = makeValidator(config);
         dailyVolumeStore.onFill(1, 1, 90L, 0L);
@@ -401,7 +422,8 @@ class PreTradeValidatorRiskTest {
     }
 
     @Test
-    void should_reject_when_dailyNotionalExceeded_N4() {
+    @DisplayName("should reject when daily notional exceeded N4")
+    void shouldRejectWhenDailyNotionalExceededN4() {
         RiskConfig config = new RiskConfig(-1, -1, -1, -1, 1_000_000L, -1, -1, -1);
         PreTradeValidator validator = makeValidator(config);
         dailyVolumeStore.onFill(1, 1, 0L, 900_000L);
@@ -412,7 +434,8 @@ class PreTradeValidatorRiskTest {
     }
 
     @Test
-    void should_accept_when_withinDailyLimits_N4() {
+    @DisplayName("should accept when within daily limits N4")
+    void shouldAcceptWhenWithinDailyLimitsN4() {
         RiskConfig config = new RiskConfig(-1, -1, -1, 100L, 1_000_000L, -1, -1, -1);
         PreTradeValidator validator = makeValidator(config);
         dailyVolumeStore.onFill(1, 1, 50L, 250_000L);
@@ -423,7 +446,8 @@ class PreTradeValidatorRiskTest {
     }
 
     @Test
-    void should_skip_N4_when_dailyLimitsDisabled() {
+    @DisplayName("should skip N4 when daily limits disabled")
+    void shouldSkipN4WhenDailyLimitsDisabled() {
         RiskConfig config = new RiskConfig(-1, -1, -1, -1, -1, -1, -1, -1);
         PreTradeValidator validator = makeValidator(config);
         dailyVolumeStore.onFill(1, 1, 999_999L, 999_999_999L);
@@ -435,7 +459,8 @@ class PreTradeValidatorRiskTest {
     // --- Backward compatibility: null stores ---
 
     @Test
-    void should_passThrough_when_positionStoreIsNull() {
+    @DisplayName("should pass through when position store is null")
+    void shouldPassThroughWhenPositionStoreIsNull() {
         RiskConfig config = new RiskConfig(100L, 100L, 100L, -1, -1, -1, -1, -1);
         PreTradeValidator validator = makeValidatorNullStores(config);
 
@@ -445,7 +470,8 @@ class PreTradeValidatorRiskTest {
     }
 
     @Test
-    void should_passThrough_when_dailyVolumeStoreIsNull() {
+    @DisplayName("should pass through when daily volume store is null")
+    void shouldPassThroughWhenDailyVolumeStoreIsNull() {
         RiskConfig config = new RiskConfig(-1, -1, -1, 1L, 1L, -1, -1, -1);
         PreTradeValidator validator = makeValidatorNullStores(config);
 
@@ -454,7 +480,8 @@ class PreTradeValidatorRiskTest {
     }
 
     @Test
-    void should_passThrough_when_openOrderTrackerIsNull() {
+    @DisplayName("should pass through when open order tracker is null")
+    void shouldPassThroughWhenOpenOrderTrackerIsNull() {
         RiskConfig config = new RiskConfig(-1, -1, -1, -1, -1, 1L, -1, -1);
         PreTradeValidator validator = makeValidatorNullStores(config);
 
@@ -463,7 +490,8 @@ class PreTradeValidatorRiskTest {
     }
 
     @Test
-    void should_passThrough_when_limitResolverIsNull() {
+    @DisplayName("should pass through when limit resolver is null")
+    void shouldPassThroughWhenLimitResolverIsNull() {
         // Uses the older constructor that passes null for all risk stores
         MarketStateManager msm = new MarketStateManager();
         msm.open();

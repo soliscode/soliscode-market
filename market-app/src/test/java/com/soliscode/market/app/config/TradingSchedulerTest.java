@@ -9,6 +9,7 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.function.Consumer;
 
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.api.AuctionSubPhase;
@@ -48,7 +49,8 @@ final class TradingSchedulerTest {
     }
 
     @Test
-    void should_scheduleOpenAtConfiguredTime() {
+    @DisplayName("should schedule open at configured time")
+    void shouldScheduleOpenAtConfiguredTime() {
         Clock clock = Clock.fixed(
                 ZonedDateTime.of(2026, 5, 4, 8, 0, 0, 0, NY).toInstant(), NY);
         Map<Integer, InstrumentsProperties.InstrumentConfig.Schedule> schedules = Map.of(
@@ -60,7 +62,8 @@ final class TradingSchedulerTest {
     }
 
     @Test
-    void should_scheduleOpeningUncrossAtConfiguredTime() {
+    @DisplayName("should schedule opening uncross at configured time")
+    void shouldScheduleOpeningUncrossAtConfiguredTime() {
         Clock clock = Clock.fixed(
                 ZonedDateTime.of(2026, 5, 4, 8, 0, 0, 0, NY).toInstant(), NY);
         Map<Integer, InstrumentsProperties.InstrumentConfig.Schedule> schedules = Map.of(
@@ -73,7 +76,8 @@ final class TradingSchedulerTest {
     }
 
     @Test
-    void should_advanceTimeViaInjectedClock_inTests() {
+    @DisplayName("should advance time via injected clock in tests")
+    void shouldAdvanceTimeViaInjectedClockInTests() {
         Clock t0 = Clock.fixed(
                 ZonedDateTime.of(2026, 5, 4, 8, 0, 0, 0, NY).toInstant(), NY);
         newScheduler(Map.of(1, InstrumentsProperties.InstrumentConfig.Schedule.equityDefaults()), t0);
@@ -82,7 +86,8 @@ final class TradingSchedulerTest {
     }
 
     @Test
-    void should_emitStateTransitionCommands_atScheduledBoundaries() {
+    @DisplayName("should emit state transition commands at scheduled boundaries")
+    void shouldEmitStateTransitionCommandsAtScheduledBoundaries() {
         Clock clock = Clock.fixed(
                 ZonedDateTime.of(2026, 5, 4, 8, 0, 0, 0, NY).toInstant(), NY);
         Map<Integer, InstrumentsProperties.InstrumentConfig.Schedule> schedules = Map.of(
@@ -117,7 +122,8 @@ final class TradingSchedulerTest {
     /// On a clock running 120 times real speed, a boundary one venue minute away fires after
     /// half a real second.
     @Test
-    void aFastVenueClock_firesABoundaryEarlyInRealTime() {
+    @DisplayName("a fast venue clock fires a boundary early in real time")
+    void aFastVenueClockFiresABoundaryEarlyInRealTime() {
         ScaledVenueClock clock = venueClockAt(9, 29, 0, 120.0);
         newScheduler(clock);
         scheduler.start();
@@ -127,7 +133,8 @@ final class TradingSchedulerTest {
 
     /// A stopped clock fires nothing; moving it to just before the open arms the open for then.
     @Test
-    void movingTheVenueClock_rearmsTheBoundaries() {
+    @DisplayName("moving the venue clock rearms the boundaries")
+    void movingTheVenueClockRearmsTheBoundaries() {
         ScaledVenueClock clock = venueClockAt(8, 0, 0, 0.0);
         newScheduler(clock);
         scheduler.start();
@@ -194,7 +201,8 @@ final class TradingSchedulerTest {
     /// T-0195: a single-JVM venue (no broadcast consumer applies MARKET_STATE_*) opens its own session
     /// layer's market when the scheduler bootstraps the open — before, only in-process tests could.
     @Test
-    void bootstrapOpen_alsoOpensTheLocalMarketState_whenNoBroadcastIsWired() {
+    @DisplayName("bootstrap open also opens the local market state when no broadcast is wired")
+    void bootstrapOpenAlsoOpensTheLocalMarketStateWhenNoBroadcastIsWired() {
         newScheduler(Map.of(1, InstrumentsProperties.InstrumentConfig.Schedule.equityDefaults()),
                 Clock.systemUTC());
         MarketStateManager market = new MarketStateManager();
@@ -212,7 +220,8 @@ final class TradingSchedulerTest {
     }
 
     @Test
-    void publishMarketStateOpen_withoutChannel_isNoOpReturningMinusOne(
+    @DisplayName("publish market state open without channel is no op returning minus one")
+    void publishMarketStateOpenWithoutChannelIsNoOpReturningMinusOne(
             final @org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) {
         Clock clock = Clock.fixed(
                 ZonedDateTime.of(2026, 5, 4, 8, 0, 0, 0, NY).toInstant(), NY);
@@ -225,7 +234,8 @@ final class TradingSchedulerTest {
     }
 
     @Test
-    void publishMarketStateOpen_withChannel_writesFrameWithMarketStateOpenCommand(
+    @DisplayName("publish market state open with channel writes frame with market state open command")
+    void publishMarketStateOpenWithChannelWritesFrameWithMarketStateOpenCommand(
             final @org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) {
         Clock clock = Clock.fixed(
                 ZonedDateTime.of(2026, 5, 4, 8, 0, 0, 0, NY).toInstant(), NY);
@@ -268,7 +278,8 @@ final class TradingSchedulerTest {
     }
 
     @Test
-    void publishMarketStateClose_withChannel_writesFrameWithMarketStateCloseCommand(
+    @DisplayName("publish market state close with channel writes frame with market state close command")
+    void publishMarketStateCloseWithChannelWritesFrameWithMarketStateCloseCommand(
             final @org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) {
         Clock clock = Clock.fixed(
                 ZonedDateTime.of(2026, 5, 4, 17, 0, 0, 0, NY).toInstant(), NY);

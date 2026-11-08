@@ -65,7 +65,7 @@ import com.soliscode.market.transport.inprocess.MutableMatchingCommand;
 /// - `SessionRegistry` (FIX session bindings — managed by `MarketAcceptor`
 ///   logon/logout lifecycle).
 /// - Drop-copy seqnum file store (file-based; some tests like
-///   `DropCopySystemTest.dropCopy_reconnect_resendsRecentReports`
+///   `DropCopySystemTest.dropCopyReconnectResendsRecentReports`
 ///   intentionally rely on cross-test continuity within one JVM).
 ///
 /// **What IS reset as of T-0159:**

@@ -7,6 +7,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -23,76 +24,88 @@ class KillSwitchRegistryTest {
     }
 
     @Test
-    void should_beEmptyAtInit() {
+    @DisplayName("should be empty at init")
+    void shouldBeEmptyAtInit() {
         assertThat(registry.isSessionBlocked(1)).isFalse();
         assertThat(registry.isFirmBlocked(1)).isFalse();
         assertThat(registry.isAccountBlocked(1)).isFalse();
     }
 
     @Test
-    void should_blockSession_when_blockSessionCalled() {
+    @DisplayName("should block session when block session called")
+    void shouldBlockSessionWhenBlockSessionCalled() {
         registry.blockSession(42);
         assertThat(registry.isSessionBlocked(42)).isTrue();
     }
 
     @Test
-    void should_unblockSession_when_unblockSessionCalled() {
+    @DisplayName("should unblock session when unblock session called")
+    void shouldUnblockSessionWhenUnblockSessionCalled() {
         registry.blockSession(42);
         registry.unblockSession(42);
         assertThat(registry.isSessionBlocked(42)).isFalse();
     }
 
     @Test
-    void should_blockFirm_when_blockFirmCalled() {
+    @DisplayName("should block firm when block firm called")
+    void shouldBlockFirmWhenBlockFirmCalled() {
         registry.blockFirm(7);
         assertThat(registry.isFirmBlocked(7)).isTrue();
     }
 
     @Test
-    void should_unblockFirm_when_unblockFirmCalled() {
+    @DisplayName("should unblock firm when unblock firm called")
+    void shouldUnblockFirmWhenUnblockFirmCalled() {
         registry.blockFirm(7);
         registry.unblockFirm(7);
         assertThat(registry.isFirmBlocked(7)).isFalse();
     }
 
     @Test
-    void should_blockAccount_when_blockAccountCalled() {
+    @DisplayName("should block account when block account called")
+    void shouldBlockAccountWhenBlockAccountCalled() {
         registry.blockAccount(99);
         assertThat(registry.isAccountBlocked(99)).isTrue();
     }
 
     @Test
-    void should_unblockAccount_when_unblockAccountCalled() {
+    @DisplayName("should unblock account when unblock account called")
+    void shouldUnblockAccountWhenUnblockAccountCalled() {
         registry.blockAccount(99);
         registry.unblockAccount(99);
         assertThat(registry.isAccountBlocked(99)).isFalse();
     }
 
     @Test
-    void should_returnTrue_from_isBlocked_when_sessionBlocked() {
+    @DisplayName("should return true from is blocked when session blocked")
+    void shouldReturnTrueFromIsBlockedWhenSessionBlocked() {
         registry.blockSession(1);
         assertThat(registry.isBlocked(1, 2, 3)).isTrue();
     }
 
     @Test
-    void should_returnTrue_from_isBlocked_when_firmBlocked() {
+    @DisplayName("should return true from is blocked when firm blocked")
+    void shouldReturnTrueFromIsBlockedWhenFirmBlocked() {
         registry.blockFirm(2);
         assertThat(registry.isBlocked(1, 2, 3)).isTrue();
     }
 
     @Test
-    void should_returnTrue_from_isBlocked_when_accountBlocked() {
+    @DisplayName("should return true from is blocked when account blocked")
+    void shouldReturnTrueFromIsBlockedWhenAccountBlocked() {
         registry.blockAccount(3);
         assertThat(registry.isBlocked(1, 2, 3)).isTrue();
     }
 
     @Test
-    void should_returnFalse_from_isBlocked_when_noneBlocked() {
+    @DisplayName("should return false from is blocked when none blocked")
+    void shouldReturnFalseFromIsBlockedWhenNoneBlocked() {
         assertThat(registry.isBlocked(1, 2, 3)).isFalse();
     }
 
     @Test
-    void should_beIdempotent_when_blockCalledTwice() {
+    @DisplayName("should be idempotent when block called twice")
+    void shouldBeIdempotentWhenBlockCalledTwice() {
         registry.blockSession(5);
         registry.blockSession(5);
         assertThat(registry.isSessionBlocked(5)).isTrue();
@@ -101,14 +114,16 @@ class KillSwitchRegistryTest {
     }
 
     @Test
-    void should_keepFirmAndSessionIndependent() {
+    @DisplayName("should keep firm and session independent")
+    void shouldKeepFirmAndSessionIndependent() {
         registry.blockSession(1);
         assertThat(registry.isFirmBlocked(1)).isFalse();
         assertThat(registry.isSessionBlocked(1)).isTrue();
     }
 
     @Test
-    void should_clearAll_when_clearAllCalled() {
+    @DisplayName("should clear all when clear all called")
+    void shouldClearAllWhenClearAllCalled() {
         registry.blockSession(1);
         registry.blockFirm(2);
         registry.blockAccount(3);
@@ -119,7 +134,8 @@ class KillSwitchRegistryTest {
     }
 
     @Test
-    void should_beThreadSafe_underConcurrentAccess() throws InterruptedException {
+    @DisplayName("should be thread safe under concurrent access")
+    void shouldBeThreadSafeUnderConcurrentAccess() throws InterruptedException {
         int threadCount = 8;
         ExecutorService executor = Executors.newFixedThreadPool(threadCount);
         CountDownLatch latch = new CountDownLatch(1);

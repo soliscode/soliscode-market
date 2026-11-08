@@ -5,6 +5,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.util.OptionalInt;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -39,7 +40,8 @@ final class StandardPluginInstrumentReferenceTest {
     private final byte[] buf = new byte[2048];
 
     @Test
-    void incrementalRefresh_carriesTheReferenceInEachEntry() {
+    @DisplayName("incremental refresh carries the reference in each entry")
+    void incrementalRefreshCarriesTheReferenceInEachEntry() {
         final int len = plugin.encodeIncrementalRefreshBody(incremental(TREASURY), buf, 0);
 
         assertThat(text(len)).isEqualTo("35=X|83=100|268=2|"
@@ -48,28 +50,32 @@ final class StandardPluginInstrumentReferenceTest {
     }
 
     @Test
-    void snapshot_carriesTheReferenceAfterTheSymbol() {
+    @DisplayName("snapshot carries the reference after the symbol")
+    void snapshotCarriesTheReferenceAfterTheSymbol() {
         final int len = plugin.encodeSnapshotFullRefreshBody(snapshot(TREASURY), buf, 0);
 
         assertThat(text(len)).isEqualTo("35=W|83=200|" + TREASURY_FIELDS + "268=1|269=0|270=99.5|271=10|");
     }
 
     @Test
-    void tradePrint_carriesTheReferenceAfterTheSymbol() {
+    @DisplayName("trade print carries the reference after the symbol")
+    void tradePrintCarriesTheReferenceAfterTheSymbol() {
         final int len = plugin.encodeTradePrintBody(trade(TREASURY), buf, 0);
 
         assertThat(text(len)).isEqualTo("35=X|268=1|279=0|269=2|278=300|" + TREASURY_FIELDS + "270=100.5|271=10|");
     }
 
     @Test
-    void securityStatus_carriesTheReferenceAfterTheSymbol() {
+    @DisplayName("security status carries the reference after the symbol")
+    void securityStatusCarriesTheReferenceAfterTheSymbol() {
         final int len = plugin.encodeSecurityStatusBody(status(TREASURY), buf, 0);
 
         assertThat(text(len)).isEqualTo("35=f|83=9|" + TREASURY_FIELDS + "326=17|");
     }
 
     @Test
-    void theFix50Sp2Dialect_carriesTheSameFields() {
+    @DisplayName("the fix 50 sp 2 dialect carries the same fields")
+    void theFix50Sp2DialectCarriesTheSameFields() {
         final AbstractStandardMdFormatPlugin fix50 = new Fix50Sp2StandardPlugin();
 
         final int len = fix50.encodeSecurityStatusBody(status(TREASURY), buf, 0);
@@ -78,7 +84,8 @@ final class StandardPluginInstrumentReferenceTest {
     }
 
     @Test
-    void anInstrumentWithoutReferenceData_isEncodedAsBefore() {
+    @DisplayName("an instrument without reference data is encoded as before")
+    void anInstrumentWithoutReferenceDataIsEncodedAsBefore() {
         assertThat(text(plugin.encodeIncrementalRefreshBody(incremental(InstrumentReference.NONE), buf, 0)))
                 .isEqualTo("35=X|83=100|268=2|279=0|269=0|55=UST10Y|270=100.5|271=50|"
                         + "279=1|269=1|55=UST10Y|270=101|271=25|");
@@ -91,7 +98,8 @@ final class StandardPluginInstrumentReferenceTest {
     }
 
     @Test
-    void onlyTheFieldsTheInstrumentHas_areWritten() {
+    @DisplayName("only the fields the instrument has are written")
+    void onlyTheFieldsTheInstrumentHasAreWritten() {
         final InstrumentReference typeOnly = new InstrumentReference("CS", null, null, null, null, null, "USD");
 
         assertThat(text(plugin.encodeSecurityStatusBody(status(typeOnly), buf, 0)))
@@ -99,7 +107,8 @@ final class StandardPluginInstrumentReferenceTest {
     }
 
     @Test
-    void theCoupon_isWrittenAsADecimalWithoutTrailingZeros() {
+    @DisplayName("the coupon is written as a decimal without trailing zeros")
+    void theCouponIsWrittenAsADecimalWithoutTrailingZeros() {
         assertThat(coupon("5")).isEqualTo("223=5|");
         assertThat(coupon("0.500")).isEqualTo("223=0.5|");
         assertThat(coupon("0")).isEqualTo("223=0|");

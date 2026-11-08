@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
@@ -52,7 +53,8 @@ class MarketDataDeliveryContractSystemTest extends IncrementalTopologyASystemTes
     }
 
     @Test
-    void bookChange_fullRefreshGetsASnapshot_incrementalGetsADelta() {
+    @DisplayName("book change full refresh gets a snapshot incremental gets a delta")
+    void bookChangeFullRefreshGetsASnapshotIncrementalGetsADelta() {
         fullRefresh.subscribe("AAPL");
         fullRefresh.awaitSnapshot("AAPL", TIMEOUT);
         incremental.subscribeIncremental("AAPL");
@@ -86,7 +88,8 @@ class MarketDataDeliveryContractSystemTest extends IncrementalTopologyASystemTes
     }
 
     @Test
-    void trade_reachesOnlySubscribersThatAskedForTrades_eachInItsOwnForm() {
+    @DisplayName("trade reaches only subscribers that asked for trades each in its own form")
+    void tradeReachesOnlySubscribersThatAskedForTradesEachInItsOwnForm() {
         fullRefresh.requestTrades(true);
         fullRefresh.subscribe("AAPL");
         fullRefresh.awaitSnapshot("AAPL", TIMEOUT);
@@ -128,7 +131,8 @@ class MarketDataDeliveryContractSystemTest extends IncrementalTopologyASystemTes
     /// T-0234: a trade made by an auction uncross is published like any other trade. (An uncross
     /// used to change the book without any trade reaching market data.)
     @Test
-    void auctionTrade_reachesSubscribersThatAskedForTrades() {
+    @DisplayName("auction trade reaches subscribers that asked for trades")
+    void auctionTradeReachesSubscribersThatAskedForTrades() {
         fullRefresh.requestTrades(true);
         fullRefresh.subscribe("AAPL");
         fullRefresh.awaitSnapshot("AAPL", TIMEOUT);
@@ -170,7 +174,8 @@ class MarketDataDeliveryContractSystemTest extends IncrementalTopologyASystemTes
     }
 
     @Test
-    void halt_bothSubscribersGetTheStatus_andTheFrozenBook() {
+    @DisplayName("halt both subscribers get the status and the frozen book")
+    void haltBothSubscribersGetTheStatusAndTheFrozenBook() {
         fullRefresh.subscribe("AAPL");
         fullRefresh.awaitSnapshot("AAPL", TIMEOUT);
         incremental.subscribeIncremental("AAPL");

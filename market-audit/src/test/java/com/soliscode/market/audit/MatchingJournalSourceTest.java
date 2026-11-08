@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -59,7 +60,8 @@ class MatchingJournalSourceTest {
     }
 
     @Test
-    void afterAKeptPosition_eachExecutionIsRecorded_withItsPosition() {
+    @DisplayName("after a kept position each execution is recorded with its position")
+    void afterAKeptPositionEachExecutionIsRecordedWithItsPosition() {
         Queue q = queueOf(3);
         MatchingJournalSource source = new MatchingJournalSource(q::openAfter, 1L, TradeDateFunction.UTC);
 
@@ -72,7 +74,8 @@ class MatchingJournalSourceTest {
     }
 
     @Test
-    void theFirstStart_skipsWhatTheQueueHolds_andRecordsOnlyWhatFollows() {
+    @DisplayName("the first start skips what the queue holds and records only what follows")
+    void theFirstStartSkipsWhatTheQueueHoldsAndRecordsOnlyWhatFollows() {
         Queue q = queueOf(3);
         MatchingJournalSource source = new MatchingJournalSource(q::openAfter, -1L, TradeDateFunction.UTC);
 
@@ -87,7 +90,8 @@ class MatchingJournalSourceTest {
     }
 
     @Test
-    void aReadThatFailsDuringTheFirstStartsSkip_leavesItToBeDoneAgainWhole() {
+    @DisplayName("a read that fails during the first starts skip leaves it to be done again whole")
+    void aReadThatFailsDuringTheFirstStartsSkipLeavesItToBeDoneAgainWhole() {
         Queue q = queueOf(3);
         q.failAt = 2L;
         MatchingJournalSource source = new MatchingJournalSource(q::openAfter, -1L, TradeDateFunction.UTC);

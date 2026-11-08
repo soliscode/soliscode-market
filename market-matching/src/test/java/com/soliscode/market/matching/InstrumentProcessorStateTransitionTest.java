@@ -7,6 +7,7 @@ import java.util.function.Consumer;
 
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -97,7 +98,8 @@ class InstrumentProcessorStateTransitionTest {
     }
 
     @Test
-    void should_transitionState_when_stateTransitionCommandReceived() {
+    @DisplayName("should transition state when state transition command received")
+    void shouldTransitionStateWhenStateTransitionCommandReceived() {
         assertThat(stateStore.getState()).isEqualTo(TradingState.CONTINUOUS);
 
         processor.processCommand(nextSeqNo++, stateTransitionTo(TradingState.HALTED));
@@ -107,7 +109,8 @@ class InstrumentProcessorStateTransitionTest {
     }
 
     @Test
-    void should_rejectNewOrder_when_stateIsHalted() {
+    @DisplayName("should reject new order when state is halted")
+    void shouldRejectNewOrderWhenStateIsHalted() {
         processor.processCommand(nextSeqNo++, stateTransitionTo(TradingState.HALTED));
         sessionTransport.clear();
 
@@ -122,7 +125,8 @@ class InstrumentProcessorStateTransitionTest {
     }
 
     @Test
-    void should_acceptCancel_when_stateIsHalted() {
+    @DisplayName("should accept cancel when state is halted")
+    void shouldAcceptCancelWhenStateIsHalted() {
         // Submit a resting order while CONTINUOUS
         processor.processCommand(nextSeqNo++,
                 MatchingCommandFixtures.limitBuy(202L, 90_0000L, 5));
@@ -142,7 +146,8 @@ class InstrumentProcessorStateTransitionTest {
     }
 
     @Test
-    void should_resumeOrderEntry_when_haltedThenContinuous() {
+    @DisplayName("should resume order entry when halted then continuous")
+    void shouldResumeOrderEntryWhenHaltedThenContinuous() {
         processor.processCommand(nextSeqNo++, stateTransitionTo(TradingState.HALTED));
         processor.processCommand(nextSeqNo++, stateTransitionTo(TradingState.CONTINUOUS));
         assertThat(stateStore.getState()).isEqualTo(TradingState.CONTINUOUS);
@@ -157,7 +162,8 @@ class InstrumentProcessorStateTransitionTest {
     }
 
     @Test
-    void should_deferStateTransition_when_inAuctionUncrossing() {
+    @DisplayName("should defer state transition when in auction uncrossing")
+    void shouldDeferStateTransitionWhenInAuctionUncrossing() {
         // Move into OPENING_AUCTION via the legal CONTINUOUS path:
         // CONTINUOUS → INTRADAY_AUCTION (any auction state freezes only when UNCROSSING).
         // Use INTRADAY_AUCTION since CONTINUOUS → OPENING_AUCTION is illegal.
@@ -176,7 +182,8 @@ class InstrumentProcessorStateTransitionTest {
     }
 
     @Test
-    void should_applyHaltImmediately_when_inAuctionUncrossing() {
+    @DisplayName("should apply halt immediately when in auction uncrossing")
+    void shouldApplyHaltImmediatelyWhenInAuctionUncrossing() {
         // Frozen-book guard should still let HALTED/SUSPENDED through (per
         // handleStateTransition: only non-HALTED/SUSPENDED targets defer).
         processor.processCommand(nextSeqNo++, stateTransitionTo(TradingState.INTRADAY_AUCTION));
@@ -196,7 +203,8 @@ class InstrumentProcessorStateTransitionTest {
     /// is unambiguous regardless of the underlying enum declaration order.
 
     @Test
-    void should_decodeCollectingSubPhase_when_displayQuantityIsOne() {
+    @DisplayName("should decode collecting sub phase when display quantity is one")
+    void shouldDecodeCollectingSubPhaseWhenDisplayQuantityIsOne() {
         // CONTINUOUS -> INTRADAY_AUCTION COLLECTING via the wire path.
         processor.processCommand(nextSeqNo++,
                 stateTransitionWithSubPhase(TradingState.INTRADAY_AUCTION, /* wire */ 1L));
@@ -206,7 +214,8 @@ class InstrumentProcessorStateTransitionTest {
     }
 
     @Test
-    void should_decodeUncrossingSubPhase_when_displayQuantityIsTwo() {
+    @DisplayName("should decode uncrossing sub phase when display quantity is two")
+    void shouldDecodeUncrossingSubPhaseWhenDisplayQuantityIsTwo() {
         processor.processCommand(nextSeqNo++,
                 stateTransitionWithSubPhase(TradingState.INTRADAY_AUCTION, /* wire */ 1L));
         // Same-state transition to UNCROSSING. The handler runs the auction
@@ -222,7 +231,8 @@ class InstrumentProcessorStateTransitionTest {
     }
 
     @Test
-    void should_decodeNoneSubPhase_when_displayQuantityIsZero() {
+    @DisplayName("should decode none sub phase when display quantity is zero")
+    void shouldDecodeNoneSubPhaseWhenDisplayQuantityIsZero() {
         // displayQuantity defaulting to 0 (the sentinel) decodes as NONE,
         // preserving compatibility with existing fixtures that never set
         // displayQuantity.
@@ -232,7 +242,8 @@ class InstrumentProcessorStateTransitionTest {
     }
 
     @Test
-    void should_decodeNoneSubPhase_when_displayQuantityIsThree() {
+    @DisplayName("should decode none sub phase when display quantity is three")
+    void shouldDecodeNoneSubPhaseWhenDisplayQuantityIsThree() {
         // Wire 3 = AuctionSubPhase.NONE.ordinal() + 1 (NONE explicitly encoded).
         // Must also land as NONE.
         processor.processCommand(nextSeqNo++,

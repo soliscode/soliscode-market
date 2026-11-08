@@ -2,6 +2,7 @@ package com.soliscode.market.eod;
 
 import java.time.LocalDate;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -16,28 +17,32 @@ class BusinessCalendarTest {
     /// 2025-01-18 Saturday, 2025-01-19 Sunday
 
     @Test
-    void should_recognizeWeekday_as_businessDay() {
+    @DisplayName("should recognize weekday as business day")
+    void shouldRecognizeWeekdayAsBusinessDay() {
         BusinessCalendar cal = new BusinessCalendar();
         assertThat(cal.isBusinessDay(LocalDate.of(2025, 1, 13))).isTrue(); // Monday
         assertThat(cal.isBusinessDay(LocalDate.of(2025, 1, 17))).isTrue(); // Friday
     }
 
     @Test
-    void should_recognizeWeekend_as_nonBusinessDay() {
+    @DisplayName("should recognize weekend as non business day")
+    void shouldRecognizeWeekendAsNonBusinessDay() {
         BusinessCalendar cal = new BusinessCalendar();
         assertThat(cal.isBusinessDay(LocalDate.of(2025, 1, 18))).isFalse(); // Saturday
         assertThat(cal.isBusinessDay(LocalDate.of(2025, 1, 19))).isFalse(); // Sunday
     }
 
     @Test
-    void should_recognizeHoliday_as_nonBusinessDay() {
+    @DisplayName("should recognize holiday as non business day")
+    void shouldRecognizeHolidayAsNonBusinessDay() {
         LocalDate holiday = LocalDate.of(2025, 1, 20); // Monday
         BusinessCalendar cal = new BusinessCalendar(weekdaysExcept(holiday));
         assertThat(cal.isBusinessDay(holiday)).isFalse();
     }
 
     @Test
-    void should_calculateSettlementDate_tPlusTwo_skippingWeekend() {
+    @DisplayName("should calculate settlement date t plus two skipping weekend")
+    void shouldCalculateSettlementDateTPlusTwoSkippingWeekend() {
         // Friday 2025-01-17, T+2 = Tuesday 2025-01-21 (skips Saturday+Sunday)
         BusinessCalendar cal = new BusinessCalendar();
         LocalDate result = cal.settlementDate(LocalDate.of(2025, 1, 17), 2);
@@ -45,7 +50,8 @@ class BusinessCalendarTest {
     }
 
     @Test
-    void should_calculateSettlementDate_tPlusOne_midweek() {
+    @DisplayName("should calculate settlement date t plus one midweek")
+    void shouldCalculateSettlementDateTPlusOneMidweek() {
         // Wednesday 2025-01-15, T+1 = Thursday 2025-01-16
         BusinessCalendar cal = new BusinessCalendar();
         LocalDate result = cal.settlementDate(LocalDate.of(2025, 1, 15), 1);
@@ -53,7 +59,8 @@ class BusinessCalendarTest {
     }
 
     @Test
-    void should_calculateSettlementDate_tPlusZero_returnsSameDay() {
+    @DisplayName("should calculate settlement date t plus zero returns same day")
+    void shouldCalculateSettlementDateTPlusZeroReturnsSameDay() {
         // T+0 returns same day
         BusinessCalendar cal = new BusinessCalendar();
         LocalDate date = LocalDate.of(2025, 1, 15);
@@ -61,7 +68,8 @@ class BusinessCalendarTest {
     }
 
     @Test
-    void should_skipHoliday_when_calculatingSettlementDate() {
+    @DisplayName("should skip holiday when calculating settlement date")
+    void shouldSkipHolidayWhenCalculatingSettlementDate() {
         /// Thursday 2025-01-16, T+1 = Friday 2025-01-17 normally,
         /// but if 2025-01-17 is holiday, then Monday 2025-01-20
         LocalDate holiday = LocalDate.of(2025, 1, 17);
@@ -73,7 +81,8 @@ class BusinessCalendarTest {
     /// T-0240 / ADR-040: a business day is a trading day of the venue's calendar, whatever its
     /// weekly pattern.
     @Test
-    void should_followTheTradingCalendar_whenItsWeekIsNotMondayToFriday() {
+    @DisplayName("should follow the trading calendar when its week is not monday to friday")
+    void shouldFollowTheTradingCalendarWhenItsWeekIsNotMondayToFriday() {
         // Trades Sunday to Thursday.
         TradingCalendar sundayToThursday = date -> date.getDayOfWeek() != java.time.DayOfWeek.FRIDAY
                 && date.getDayOfWeek() != java.time.DayOfWeek.SATURDAY;

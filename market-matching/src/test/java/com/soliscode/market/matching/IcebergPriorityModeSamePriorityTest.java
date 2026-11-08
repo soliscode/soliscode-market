@@ -4,6 +4,7 @@ import java.util.List;
 import java.util.Objects;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -47,7 +48,8 @@ class IcebergPriorityModeSamePriorityTest {
     /// `OrderState` is preserved by the OrderManager so the refilled
     /// clip remains tracked.
     @Test
-    void icebergEntryFullyConsumed_engineRefillsFromHidden() {
+    @DisplayName("iceberg entry fully consumed engine refills from hidden")
+    void icebergEntryFullyConsumedEngineRefillsFromHidden() {
         // Iceberg sell: total=200, display=50 → hidden=150
         MutableMatchingCommand iceCmd = new MutableMatchingCommand()
                 .commandType(1).sessionId(1).instrumentId(1).orderId(1L)

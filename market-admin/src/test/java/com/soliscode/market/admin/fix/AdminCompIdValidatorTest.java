@@ -2,6 +2,7 @@ package com.soliscode.market.admin.fix;
 
 import java.util.List;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -13,7 +14,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 class AdminCompIdValidatorTest {
 
     @Test
-    void should_authorizeConfiguredPair() {
+    @DisplayName("should authorize configured pair")
+    void shouldAuthorizeConfiguredPair() {
         AdminCompIdValidator validator = new AdminCompIdValidator(List.of(
             new AdminProperties.AuthorizedCompId("ADMIN", "MARKET")
         ));
@@ -21,7 +23,8 @@ class AdminCompIdValidatorTest {
     }
 
     @Test
-    void should_rejectUnauthorizedPair() {
+    @DisplayName("should reject unauthorized pair")
+    void shouldRejectUnauthorizedPair() {
         AdminCompIdValidator validator = new AdminCompIdValidator(List.of(
             new AdminProperties.AuthorizedCompId("ADMIN", "MARKET")
         ));
@@ -29,7 +32,8 @@ class AdminCompIdValidatorTest {
     }
 
     @Test
-    void should_rejectReversedPair() {
+    @DisplayName("should reject reversed pair")
+    void shouldRejectReversedPair() {
         AdminCompIdValidator validator = new AdminCompIdValidator(List.of(
             new AdminProperties.AuthorizedCompId("ADMIN", "MARKET")
         ));
@@ -37,7 +41,8 @@ class AdminCompIdValidatorTest {
     }
 
     @Test
-    void should_supportMultipleAuthorizedPairs() {
+    @DisplayName("should support multiple authorized pairs")
+    void shouldSupportMultipleAuthorizedPairs() {
         AdminCompIdValidator validator = new AdminCompIdValidator(List.of(
             new AdminProperties.AuthorizedCompId("ADMIN1", "MARKET"),
             new AdminProperties.AuthorizedCompId("ADMIN2", "MARKET")
@@ -48,7 +53,8 @@ class AdminCompIdValidatorTest {
     }
 
     @Test
-    void should_handleEmptyAuthorizedList() {
+    @DisplayName("should handle empty authorized list")
+    void shouldHandleEmptyAuthorizedList() {
         AdminCompIdValidator validator = new AdminCompIdValidator(List.of());
         assertThat(validator.isAuthorized("ADMIN", "MARKET")).isFalse();
     }

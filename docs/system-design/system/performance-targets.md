@@ -418,7 +418,7 @@ F-037 closes the ~10× gap to tier-1 binary multicast venues that T-0097's exter
 
 ### §4.1 session establishment — T-0072 (dev-A), T-0079 (dev-B), T-0096 (dev-B') measurements
 
-`SessionLifecycleLatencyIT.logonRtt_p99BelowDevSlo` (dev-A) / `SessionLifecycleLatencyTopologyBIT` (dev-B) / `SessionLifecycleLatencyMultiJvmIT` (dev-B'), 10 iterations. Each iteration drops the TCP layer via `FixTestClient.disconnect()` and waits for the QFJ initiator's automatic reconnect; the tap-captured time from `toAdmin(35=A)` to `fromAdmin(35=A)` is the Logon round-trip.
+`SessionLifecycleLatencyIT.logonRttP99BelowDevSlo` (dev-A) / `SessionLifecycleLatencyTopologyBIT` (dev-B) / `SessionLifecycleLatencyMultiJvmIT` (dev-B'), 10 iterations. Each iteration drops the TCP layer via `FixTestClient.disconnect()` and waits for the QFJ initiator's automatic reconnect; the tap-captured time from `toAdmin(35=A)` to `fromAdmin(35=A)` is the Logon round-trip.
 
 | SLI (§4.1 row) | dev SLO | dev-A p99 | dev-B p99 | dev-B' p99 | Status |
 |----------------|---------|-----------|-----------|------------|--------|
@@ -545,7 +545,7 @@ No production-class hardware is currently available to the project. **Every "pro
 
 ### Diagnostic-tooling notes
 
-- `LatencyTaps` per-stage histograms (`t1..t5`) **drop coverage on test runs that include cancel / cancel-replace / mass-op scenarios in the same JVM**. The taps fire only on the new-order path (`SessionHandler.handleNewOrder`); cancel and replace skip those taps, so when `sustainedOrderFlow_p99LatencyBelowThreshold` runs LAST in `SustainedThroughputIT`'s alphabetical method ordering, the per-stage maps fill up with prior-test entries faster than the 90%-coverage threshold can be met. The round-trip number is unaffected (test-level `sendTimesNs[i]` / `arrivalTimeNs(clOrdId)`); only the per-stage decomposition needs to be re-run in isolation (e.g. `-Dtest=SustainedThroughputIT#sustainedOrderFlow_p99LatencyBelowThreshold`) for valid stage histograms. Captured in the test caveat above.
+- `LatencyTaps` per-stage histograms (`t1..t5`) **drop coverage on test runs that include cancel / cancel-replace / mass-op scenarios in the same JVM**. The taps fire only on the new-order path (`SessionHandler.handleNewOrder`); cancel and replace skip those taps, so when `sustainedOrderFlowP99LatencyBelowThreshold` runs LAST in `SustainedThroughputIT`'s alphabetical method ordering, the per-stage maps fill up with prior-test entries faster than the 90%-coverage threshold can be met. The round-trip number is unaffected (test-level `sendTimesNs[i]` / `arrivalTimeNs(clOrdId)`); only the per-stage decomposition needs to be re-run in isolation (e.g. `-Dtest=SustainedThroughputIT#sustainedOrderFlowP99LatencyBelowThreshold`) for valid stage histograms. Captured in the test caveat above.
 
 ## 10. Change-control note
 

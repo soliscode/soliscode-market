@@ -1,5 +1,6 @@
 package com.soliscode.market.app.config;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -14,7 +15,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 class SessionArtioPropertiesTest {
 
     @Test
-    void defaults_offWithSensiblePorts() {
+    @DisplayName("defaults off with sensible ports")
+    void defaultsOffWithSensiblePorts() {
         ArtioProperties.Session s = ArtioProperties.Session.defaults();
         assertThat(s.enabled()).isFalse();
         assertThat(s.orderEntryPort()).isEqualTo(9876);
@@ -24,7 +26,8 @@ class SessionArtioPropertiesTest {
     }
 
     @Test
-    void canonicalConstructor_clampsNegativePorts() {
+    @DisplayName("canonical constructor clamps negative ports")
+    void canonicalConstructorClampsNegativePorts() {
         ArtioProperties.Session s = new ArtioProperties.Session(
                 /* enabled */ true,
                 /* orderEntryPort */ -1,
@@ -38,7 +41,8 @@ class SessionArtioPropertiesTest {
     }
 
     @Test
-    void canonicalConstructor_preservesValidValues() {
+    @DisplayName("canonical constructor preserves valid values")
+    void canonicalConstructorPreservesValidValues() {
         ArtioProperties.Session s = new ArtioProperties.Session(
                 true, 11111, 11112, 11113, 7);
         assertThat(s.enabled()).isTrue();
@@ -49,14 +53,16 @@ class SessionArtioPropertiesTest {
     }
 
     @Test
-    void artioProperties_defaultsHaveSessionTree() {
+    @DisplayName("artio properties defaults have session tree")
+    void artioPropertiesDefaultsHaveSessionTree() {
         ArtioProperties p = new ArtioProperties();
         assertThat(p.session()).isNotNull();
         assertThat(p.session().enabled()).isFalse();
     }
 
     @Test
-    void artioProperties_canonicalConstructor_handlesNullSession() {
+    @DisplayName("artio properties canonical constructor handles null session")
+    void artioPropertiesCanonicalConstructorHandlesNullSession() {
         ArtioProperties p = new ArtioProperties(
                 /* enabled */ false, /* externalDriver */ false,
                 /* aeronDirectory */ "", /* mediaDriverThreadingMode */ "",

@@ -1,5 +1,6 @@
 package com.soliscode.market.session;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -14,7 +15,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 class ConfigKeysRegistrarTest {
 
     @Test
-    void rateLimitRegistrar_exposesAllSevenRateLimitKeys() {
+    @DisplayName("rate limit registrar exposes all seven rate limit keys")
+    void rateLimitRegistrarExposesAllSevenRateLimitKeys() {
         RateLimitKeys keys = new RateLimitKeys(100, 50, 200, 80, 4.0,
                 RateLimitChecker.OtrAction.MONITOR, 90.0);
         var registrar = new RateLimitKeysRegistrar(keys);
@@ -26,7 +28,8 @@ class ConfigKeysRegistrarTest {
     }
 
     @Test
-    void riskRegistrar_exposesEveryRiskKey() {
+    @DisplayName("risk registrar exposes every risk key")
+    void riskRegistrarExposesEveryRiskKey() {
         // T-0280: all eight, so each can be turned off and on through the admin API.
         var registrar = new RiskKeysRegistrar();
 

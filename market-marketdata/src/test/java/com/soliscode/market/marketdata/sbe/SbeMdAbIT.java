@@ -12,6 +12,7 @@ import java.util.function.LongPredicate;
 import org.agrona.concurrent.UnsafeBuffer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.api.BookChanged;
@@ -130,7 +131,8 @@ class SbeMdAbIT {
     }
 
     @Test
-    void everyOtherDropOnA_arbitratorRecoversFullSequence() {
+    @DisplayName("every other drop on a arbitrator recovers full sequence")
+    void everyOtherDropOnAArbitratorRecoversFullSequence() {
         int n = 100;
         emitN(n);
 
@@ -153,7 +155,8 @@ class SbeMdAbIT {
     }
 
     @Test
-    void firstHalfDropOnA_arbitratorRecoversViaB() {
+    @DisplayName("first half drop on a arbitrator recovers via b")
+    void firstHalfDropOnAArbitratorRecoversViaB() {
         int n = 60;
         emitN(n);
 
@@ -175,7 +178,8 @@ class SbeMdAbIT {
     }
 
     @Test
-    void alternatingDropsOnBothStreams_arbitratorRecoversWhenComplementary() {
+    @DisplayName("alternating drops on both streams arbitrator recovers when complementary")
+    void alternatingDropsOnBothStreamsArbitratorRecoversWhenComplementary() {
         int n = 80;
         emitN(n);
 
@@ -195,7 +199,8 @@ class SbeMdAbIT {
     }
 
     @Test
-    void identicalDropsOnBothStreams_arbitratorHasGaps_demonstratesABLimit() {
+    @DisplayName("identical drops on both streams arbitrator has gaps demonstrates AB limit")
+    void identicalDropsOnBothStreamsArbitratorHasGapsDemonstratesABLimit() {
         // Sanity check that the test infrastructure is actually testing
         // something. If BOTH streams drop the same seqNum, A/B can't
         // help — the subscriber must fall back to the snapshot +

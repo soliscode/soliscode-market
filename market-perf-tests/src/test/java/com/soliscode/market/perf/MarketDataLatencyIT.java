@@ -10,6 +10,7 @@ import java.util.concurrent.locks.LockSupport;
 
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestMethodOrder;
@@ -161,7 +162,8 @@ class MarketDataLatencyIT extends IncrementalTopologyASystemTest {
     }
 
     @Test
-    void snapshotRtt_p99BelowDevSlo() throws Exception {
+    @DisplayName("snapshot rtt p99 below dev slo")
+    void snapshotRttP99BelowDevSlo() throws Exception {
         // Drain any in-flight snapshots from prior tests / context boot.
         marketDataClient.drainAndClear(Duration.ofMillis(200));
         marketDataClient.clearLatencyTaps();
@@ -193,7 +195,8 @@ class MarketDataLatencyIT extends IncrementalTopologyASystemTest {
     }
 
     @Test
-    void subscribeToFirstSnapshot_p99BelowDevSlo() throws Exception {
+    @DisplayName("subscribe to first snapshot p99 below dev slo")
+    void subscribeToFirstSnapshotP99BelowDevSlo() throws Exception {
         marketDataClient.drainAndClear(Duration.ofMillis(200));
         marketDataClient.clearLatencyTaps();
 
@@ -231,7 +234,8 @@ class MarketDataLatencyIT extends IncrementalTopologyASystemTest {
     /// N=2 is the ceiling on the current dev-A YAML (AAPL + MSFT). N=5/10
     /// requires a YAML extension; called out in §9 caveats.
     @Test
-    void aaMultiInstrumentPushLatency_n2_p99BelowDevSlo() throws Exception {
+    @DisplayName("aa multi instrument push latency n2 p99 below dev slo")
+    void aaMultiInstrumentPushLatencyN2P99BelowDevSlo() throws Exception {
         if (!LatencyTaps.enabled()) {
             log.warn("PERF md.push.n2 SKIPPED — latency taps disabled. "
                     + "Re-run with -Dmarket.perf.latency-taps=true.");
@@ -359,7 +363,8 @@ class MarketDataLatencyIT extends IncrementalTopologyASystemTest {
     /// other two as transient clients started inside the test method
     /// and stopped at the end).
     @Test
-    void abSubscriberCountPushLatency_k3_p99BelowDevSlo() throws Exception {
+    @DisplayName("ab subscriber count push latency k3 p99 below dev slo")
+    void abSubscriberCountPushLatencyK3P99BelowDevSlo() throws Exception {
         if (!LatencyTaps.enabled()) {
             log.warn("PERF md.push.k3 SKIPPED — latency taps disabled. "
                     + "Re-run with -Dmarket.perf.latency-taps=true.");
@@ -486,7 +491,8 @@ class MarketDataLatencyIT extends IncrementalTopologyASystemTest {
     }
 
     @Test
-    void incrementalPushLatency_p99BelowDevSlo() throws Exception {
+    @DisplayName("incremental push latency p99 below dev slo")
+    void incrementalPushLatencyP99BelowDevSlo() throws Exception {
         if (!LatencyTaps.enabled()) {
             log.warn("PERF md.push SKIPPED — latency taps disabled. "
                     + "Re-run with -Dmarket.perf.latency-taps=true to capture the "

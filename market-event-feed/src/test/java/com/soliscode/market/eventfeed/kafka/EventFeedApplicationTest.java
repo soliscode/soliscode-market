@@ -13,6 +13,7 @@ import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.consumer.KafkaConsumer;
 import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.common.serialization.StringDeserializer;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.WebApplicationType;
@@ -36,7 +37,8 @@ class EventFeedApplicationTest {
     Path dir;
 
     @Test
-    void theProcess_boots_isHealthy_andPublishesItsStatus() throws Exception {
+    @DisplayName("the process boots is healthy and publishes its status")
+    void theProcessBootsIsHealthyAndPublishesItsStatus() throws Exception {
         try (EmbeddedKafkaBroker broker = EmbeddedKafkaBroker.start(dir.resolve("broker"))) {
             Path venue = Files.createDirectories(dir.resolve("venue"));
             try (ConfigurableApplicationContext app = new SpringApplicationBuilder(EventFeedApplication.class)

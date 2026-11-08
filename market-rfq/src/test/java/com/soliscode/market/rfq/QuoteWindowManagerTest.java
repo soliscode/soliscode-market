@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.function.Consumer;
 
 import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -24,7 +25,8 @@ class QuoteWindowManagerTest {
     // --- AC-RFQ-09/10/11: Window management ---
 
     @Test
-    void should_delegateOnQuoteReceived_toStrategy() {
+    @DisplayName("should delegate on quote received to strategy")
+    void shouldDelegateOnQuoteReceivedToStrategy() {
         QuoteWindowStrategy strategy = new StubStrategy(0, true);
         QuoteWindowManager manager = new QuoteWindowManager(strategy, timerPublisher, 120);
         boolean close = manager.onQuoteReceived(1L, 1);
@@ -32,7 +34,8 @@ class QuoteWindowManagerTest {
     }
 
     @Test
-    void should_returnFalse_whenStrategyReturnsFalse() {
+    @DisplayName("should return false when strategy returns false")
+    void shouldReturnFalseWhenStrategyReturnsFalse() {
         QuoteWindowStrategy strategy = new StubStrategy(0, false);
         QuoteWindowManager manager = new QuoteWindowManager(strategy, timerPublisher, 120);
         boolean close = manager.onQuoteReceived(1L, 2);
@@ -40,7 +43,8 @@ class QuoteWindowManagerTest {
     }
 
     @Test
-    void should_computeDeadline_fromStrategy() {
+    @DisplayName("should compute deadline from strategy")
+    void shouldComputeDeadlineFromStrategy() {
         long expectedDeadline = System.currentTimeMillis() + 30_000;
         QuoteWindowStrategy strategy = new StubStrategy(expectedDeadline, false);
         QuoteWindowManager manager = new QuoteWindowManager(strategy, timerPublisher, 120);
@@ -49,7 +53,8 @@ class QuoteWindowManagerTest {
     }
 
     @Test
-    void should_capDeadline_atMaxTimerSeconds() {
+    @DisplayName("should cap deadline at max timer seconds")
+    void shouldCapDeadlineAtMaxTimerSeconds() {
         long farFuture = System.currentTimeMillis() + 999_000;
         QuoteWindowStrategy strategy = new StubStrategy(farFuture, false);
         QuoteWindowManager manager = new QuoteWindowManager(strategy, timerPublisher, 120);
@@ -60,7 +65,8 @@ class QuoteWindowManagerTest {
     }
 
     @Test
-    void should_acceptRequesterExpiry_withinMax() {
+    @DisplayName("should accept requester expiry within max")
+    void shouldAcceptRequesterExpiryWithinMax() {
         long requestedExpiry = System.currentTimeMillis() + 60_000;
         QuoteWindowStrategy strategy = new StubStrategy(requestedExpiry, false);
         QuoteWindowManager manager = new QuoteWindowManager(strategy, timerPublisher, 120);
@@ -69,7 +75,8 @@ class QuoteWindowManagerTest {
     }
 
     @Test
-    void should_scheduleTimer_whenStrategyReturnsFiniteDeadline() {
+    @DisplayName("should schedule timer when strategy returns finite deadline")
+    void shouldScheduleTimerWhenStrategyReturnsFiniteDeadline() {
         long expectedDeadline = System.currentTimeMillis() + 30_000;
         QuoteWindowStrategy strategy = new StubStrategy(expectedDeadline, false);
         QuoteWindowManager manager = new QuoteWindowManager(strategy, timerPublisher, 120);

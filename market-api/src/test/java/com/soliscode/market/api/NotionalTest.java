@@ -1,5 +1,6 @@
 package com.soliscode.market.api;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -15,26 +16,31 @@ class NotionalTest {
     private static final long PX = PriceScale.UNIT;
 
     @Test
-    void perUnit_isQuantityTimesPrice() {
+    @DisplayName("per unit is quantity times price")
+    void perUnitIsQuantityTimesPrice() {
         // 100 shares at $25.50 = $2,550.
         assertThat(Notional.of(100, 25_500_000_000L, PriceBasis.PER_UNIT, 1)).isEqualTo(2_550 * DOLLAR);
     }
 
     @Test
-    void aTreasuryOrderOfOneMillionFaceAt99Point5_is995Thousand() {
+    @DisplayName("a treasury order of one million face at 99 point 5 is 995 thousand")
+    void aTreasuryOrderOfOneMillionFaceAt99Point5Is995Thousand() {
         assertThat(Notional.of(1_000_000, 99_500_000_000L, PriceBasis.PERCENT_OF_PAR, 1)).isEqualTo(995_000 * DOLLAR);
         assertThat(NotionalBasis.of(PriceBasis.PERCENT_OF_PAR, null).notional(1_000_000, 99_500_000_000L))
                 .isEqualTo(995_000 * DOLLAR);
     }
 
     @Test
-    void theMultiplier_scalesTheNotional() {
+    @DisplayName("the multiplier scales the notional")
+    void theMultiplierScalesTheNotional() {
         // 2 contracts of a 50× future at 4,000.25.
         assertThat(Notional.of(2, 4_000_250_000_000L, PriceBasis.PER_UNIT, 50)).isEqualTo(400_025 * DOLLAR);
     }
 
     @Test
-    void oneBillionFaceAtPar_atAPriceScaleOf10To9_isExact_thoughQuantityTimesPriceDoesNotFitALong() {
+    @DisplayName("one billion face at par at a price scale of 10 to 9 is exact though quantity times price does not "
+            + "fit a long")
+    void oneBillionFaceAtParAtAPriceScaleOf10To9IsExactThoughQuantityTimesPriceDoesNotFitALong() {
         long price = 100L * 1_000_000_000L;              // 100.000000000 at 9 decimals
         long quantity = 1_000_000_000L;                  // $1bn face
         assertThat(Math.multiplyHigh(quantity, price)).as("q × p overflows 64 bits").isNotZero();
@@ -43,7 +49,8 @@ class NotionalTest {
     }
 
     @Test
-    void aNotionalThatDoesNotFit_isTooLarge_neverWrapped() {
+    @DisplayName("a notional that does not fit is too large never wrapped")
+    void aNotionalThatDoesNotFitIsTooLargeNeverWrapped() {
         assertThat(Notional.of(Long.MAX_VALUE, Long.MAX_VALUE, PriceBasis.PER_UNIT, 1))
                 .isEqualTo(Notional.TOO_LARGE);
         assertThat(Notional.of(1_000_000_000_000L, 1_000_000L * PX, PriceBasis.PER_UNIT, 1))
@@ -56,26 +63,30 @@ class NotionalTest {
     }
 
     @Test
-    void aNegativePrice_countsByItsMagnitude() {
+    @DisplayName("a negative price counts by its magnitude")
+    void aNegativePriceCountsByItsMagnitude() {
         assertThat(Notional.of(10, -2_500_000_000L, PriceBasis.PER_UNIT, 1)).isEqualTo(25 * DOLLAR);
         assertThat(Notional.of(1, Long.MIN_VALUE, PriceBasis.PER_UNIT, 1)).isPositive();
     }
 
     @Test
-    void nothingTraded_isZero() {
+    @DisplayName("nothing traded is zero")
+    void nothingTradedIsZero() {
         assertThat(Notional.of(0, 99_500_000_000L, PriceBasis.PERCENT_OF_PAR, 1)).isZero();
         assertThat(Notional.of(100, 0, PriceBasis.PER_UNIT, 1)).isZero();
     }
 
     @Test
-    void aFinerPriceScale_givesTheSameNotional_soALimitKeepsItsMeaning() {
+    @DisplayName("a finer price scale gives the same notional so a limit keeps its meaning")
+    void aFinerPriceScaleGivesTheSameNotionalSoALimitKeepsItsMeaning() {
         long atScale4 = Notional.of(1_000_000, 995_000, 4, PriceBasis.PERCENT_OF_PAR, 1);
         long atScale9 = Notional.of(1_000_000, 99_500_000_000L, 9, PriceBasis.PERCENT_OF_PAR, 1);
         assertThat(atScale9).isEqualTo(atScale4).isEqualTo(995_000 * DOLLAR);
     }
 
     @Test
-    void sums_saturateInsteadOfWrapping() {
+    @DisplayName("sums saturate instead of wrapping")
+    void sumsSaturateInsteadOfWrapping() {
         assertThat(Notional.add(Long.MAX_VALUE - 1, 5)).isEqualTo(Long.MAX_VALUE);
         assertThat(Notional.add(Notional.TOO_LARGE, Notional.TOO_LARGE)).isEqualTo(Long.MAX_VALUE);
         assertThat(Notional.add(3, 4)).isEqualTo(7);
@@ -83,7 +94,8 @@ class NotionalTest {
     }
 
     @Test
-    void aMultiplierBelowOne_isRefused() {
+    @DisplayName("a multiplier below one is refused")
+    void aMultiplierBelowOneIsRefused() {
         assertThatThrownBy(() -> new NotionalBasis(PriceBasis.PER_UNIT, 0))
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> Notional.of(1, 1, PriceBasis.PER_UNIT, 0))

@@ -9,6 +9,7 @@ import java.util.function.Consumer;
 
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -122,7 +123,8 @@ class PegOrderBookInvariantTest {
     }
 
     @Test
-    void orderBook_isNeverCrossed_afterArbitraryPegAndLimitSequences() {
+    @DisplayName("order book is never crossed after arbitrary peg and limit sequences")
+    void orderBookIsNeverCrossedAfterArbitraryPegAndLimitSequences() {
         Random rng = new Random(0xDEADBEEFL);
         List<Long> submittedIds = new ArrayList<>();
         long nextOrderId = 1L;

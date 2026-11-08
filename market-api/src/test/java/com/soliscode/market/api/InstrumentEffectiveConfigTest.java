@@ -4,6 +4,7 @@ import java.time.Duration;
 import java.util.Map;
 import java.util.Set;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -20,7 +21,8 @@ class InstrumentEffectiveConfigTest {
     }
 
     @Test
-    void value_returnsRightComponent_forEachGroupableField() {
+    @DisplayName("value returns right component for each groupable field")
+    void valueReturnsRightComponentForEachGroupableField() {
         InstrumentEffectiveConfig c = full();
         assertThat(c.value(GroupableField.TRADING_SCHEDULE_JSON)).isEqualTo("sched");
         assertThat(c.value(GroupableField.RFQ_QUOTE_WINDOW)).isEqualTo(Duration.ofSeconds(30));
@@ -36,7 +38,8 @@ class InstrumentEffectiveConfigTest {
     }
 
     @Test
-    void backCompat9ArgCtor_defaultsWindowTypeTimer_andMinDealersOne() {
+    @DisplayName("back compat 9 arg ctor defaults window type timer and min dealers one")
+    void backCompat9ArgCtorDefaultsWindowTypeTimerAndMinDealersOne() {
         InstrumentEffectiveConfig c = new InstrumentEffectiveConfig(
                 1, "G1", "sched", Duration.ofSeconds(30), Set.of("D1"), "band",
                 new RiskLimitsConfig(1000L, null, null), Set.of(TradingMode.RFQ), Map.of());

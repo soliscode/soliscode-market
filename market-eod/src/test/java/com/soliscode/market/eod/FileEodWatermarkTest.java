@@ -6,6 +6,7 @@ import java.nio.file.Path;
 import java.time.LocalDate;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -25,20 +26,23 @@ class FileEodWatermarkTest {
     }
 
     @Test
-    void should_returnNegativeOne_whenNoFileExists() {
+    @DisplayName("should return negative one when no file exists")
+    void shouldReturnNegativeOneWhenNoFileExists() {
         FileEodWatermark wm = new FileEodWatermark(tempDir, 0);
         assertThat(wm.lastCommittedPosition(DATE)).isEqualTo(-1L);
     }
 
     @Test
-    void should_persistAndReadPosition() {
+    @DisplayName("should persist and read position")
+    void shouldPersistAndReadPosition() {
         FileEodWatermark wm = new FileEodWatermark(tempDir, 0);
         wm.writeAtomic(DATE, 42L);
         assertThat(wm.lastCommittedPosition(DATE)).isEqualTo(42L);
     }
 
     @Test
-    void should_overwriteExistingPosition() {
+    @DisplayName("should overwrite existing position")
+    void shouldOverwriteExistingPosition() {
         FileEodWatermark wm = new FileEodWatermark(tempDir, 0);
         wm.writeAtomic(DATE, 10L);
         wm.writeAtomic(DATE, 99L);
@@ -46,7 +50,8 @@ class FileEodWatermarkTest {
     }
 
     @Test
-    void should_trackSeparatePositions_perDate() {
+    @DisplayName("should track separate positions per date")
+    void shouldTrackSeparatePositionsPerDate() {
         FileEodWatermark wm = new FileEodWatermark(tempDir, 0);
         LocalDate date1 = LocalDate.of(2025, 1, 15);
         LocalDate date2 = LocalDate.of(2025, 1, 16);
@@ -57,7 +62,8 @@ class FileEodWatermarkTest {
     }
 
     @Test
-    void should_useDifferentFiles_perShard() {
+    @DisplayName("should use different files per shard")
+    void shouldUseDifferentFilesPerShard() {
         FileEodWatermark shard0 = new FileEodWatermark(tempDir, 0);
         FileEodWatermark shard1 = new FileEodWatermark(tempDir, 1);
         shard0.writeAtomic(DATE, 10L);
@@ -67,7 +73,8 @@ class FileEodWatermarkTest {
     }
 
     @Test
-    void should_handleCorruptWatermarkFile() throws IOException {
+    @DisplayName("should handle corrupt watermark file")
+    void shouldHandleCorruptWatermarkFile() throws IOException {
         Path watermarkFile = tempDir.resolve("watermark_" + DATE + "_0.txt");
         Files.writeString(watermarkFile, "corrupt");
         FileEodWatermark wm = new FileEodWatermark(tempDir, 0);
@@ -75,7 +82,8 @@ class FileEodWatermarkTest {
     }
 
     @Test
-    void should_surviveRestart() {
+    @DisplayName("should survive restart")
+    void shouldSurviveRestart() {
         FileEodWatermark wm1 = new FileEodWatermark(tempDir, 0);
         wm1.writeAtomic(DATE, 42L);
         // Simulate restart with new instance
@@ -84,7 +92,8 @@ class FileEodWatermarkTest {
     }
 
     @Test
-    void committed_listsEveryCutOfTheShard_andPositionBeforeIsTheLatestEarlierOne(final @TempDir Path dir) {
+    @DisplayName("committed lists every cut of the shard and position before is the latest earlier one")
+    void committedListsEveryCutOfTheShardAndPositionBeforeIsTheLatestEarlierOne(final @TempDir Path dir) {
         FileEodWatermark cuts = new FileEodWatermark(dir, 0);
         new FileEodWatermark(dir, 1).writeAtomic(LocalDate.of(2026, 1, 5), 999L);
         cuts.writeAtomic(LocalDate.of(2026, 1, 5), 10L);
@@ -102,7 +111,8 @@ class FileEodWatermarkTest {
     }
 
     @Test
-    void clear_deletesTheCutsOfItsShardOnly(final @TempDir Path dir) {
+    @DisplayName("clear deletes the cuts of its shard only")
+    void clearDeletesTheCutsOfItsShardOnly(final @TempDir Path dir) {
         FileEodWatermark cuts = new FileEodWatermark(dir, 0);
         FileEodWatermark other = new FileEodWatermark(dir, 1);
         cuts.writeAtomic(LocalDate.of(2026, 1, 5), 10L);
@@ -115,7 +125,8 @@ class FileEodWatermarkTest {
     }
 
     @Test
-    void aCutThatCannotBeWritten_isAnError(final @TempDir Path dir) throws java.io.IOException {
+    @DisplayName("a cut that cannot be written is an error")
+    void aCutThatCannotBeWrittenIsAnError(final @TempDir Path dir) throws java.io.IOException {
         Path notADirectory = java.nio.file.Files.writeString(dir.resolve("file"), "x");
 
         org.assertj.core.api.Assertions.assertThatThrownBy(

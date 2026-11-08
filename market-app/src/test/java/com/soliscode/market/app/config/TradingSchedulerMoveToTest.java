@@ -10,6 +10,7 @@ import java.util.function.Consumer;
 
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -51,7 +52,8 @@ class TradingSchedulerMoveToTest {
     }
 
     @Test
-    void aMoveByWayOfAnotherState_returnsOnlyWhenEveryPhaseChangeHasBeenApplied() {
+    @DisplayName("a move by way of another state returns only when every phase change has been applied")
+    void aMoveByWayOfAnotherStateReturnsOnlyWhenEveryPhaseChangeHasBeenApplied() {
         cache.attachPhaseChangeFeed();
         cache.setState(AAPL, TradingState.CONTINUOUS);
         TradingScheduler s = scheduler(new LateMatchingLayer());
@@ -64,7 +66,8 @@ class TradingSchedulerMoveToTest {
     }
 
     @Test
-    void whereNoPhaseChangesFeedTheCache_theMoveDoesNotWait() {
+    @DisplayName("where no phase changes feed the cache the move does not wait")
+    void whereNoPhaseChangesFeedTheCacheTheMoveDoesNotWait() {
         cache.setState(AAPL, TradingState.CONTINUOUS);
         TradingScheduler s = scheduler(new LateMatchingLayer());
         long start = System.nanoTime();

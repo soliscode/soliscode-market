@@ -9,6 +9,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.LockSupport;
 
 import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestMethodOrder;
@@ -83,7 +84,8 @@ class MarketDataLatencyTopologyBIT extends IncrementalTopologyBSystemTest {
     private static final double PUSH_P99_DEV_SLO_MS = 20.0;
 
     @Test
-    void snapshotRtt_p99BelowDevSlo() throws Exception {
+    @DisplayName("snapshot rtt p99 below dev slo")
+    void snapshotRttP99BelowDevSlo() throws Exception {
         marketDataClient.drainAndClear(Duration.ofMillis(200));
         marketDataClient.clearLatencyTaps();
 
@@ -110,7 +112,8 @@ class MarketDataLatencyTopologyBIT extends IncrementalTopologyBSystemTest {
     }
 
     @Test
-    void subscribeToFirstSnapshot_p99BelowDevSlo() throws Exception {
+    @DisplayName("subscribe to first snapshot p99 below dev slo")
+    void subscribeToFirstSnapshotP99BelowDevSlo() throws Exception {
         marketDataClient.drainAndClear(Duration.ofMillis(200));
         marketDataClient.clearLatencyTaps();
 
@@ -138,7 +141,8 @@ class MarketDataLatencyTopologyBIT extends IncrementalTopologyBSystemTest {
     }
 
     @Test
-    void incrementalPushLatency_p99BelowDevSlo() throws Exception {
+    @DisplayName("incremental push latency p99 below dev slo")
+    void incrementalPushLatencyP99BelowDevSlo() throws Exception {
         if (!LatencyTaps.enabled()) {
             log.warn("PERF md.push SKIPPED (dev-B) — latency taps disabled. "
                     + "Re-run with -Dmarket.perf.latency-taps=true to capture the "

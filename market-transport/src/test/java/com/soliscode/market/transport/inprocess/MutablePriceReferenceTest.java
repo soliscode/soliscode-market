@@ -1,5 +1,6 @@
 package com.soliscode.market.transport.inprocess;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -9,7 +10,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 class MutablePriceReferenceTest {
 
     @Test
-    void should_initializeAllFieldsToZero() {
+    @DisplayName("should initialize all fields to zero")
+    void shouldInitializeAllFieldsToZero() {
         MutablePriceReference pr = new MutablePriceReference();
         assertThat(pr.eventType()).isEqualTo(0);
         assertThat(pr.instrumentId()).isEqualTo(0);
@@ -18,7 +20,8 @@ class MutablePriceReferenceTest {
     }
 
     @Test
-    void should_setAndGetAllFields() {
+    @DisplayName("should set and get all fields")
+    void shouldSetAndGetAllFields() {
         MutablePriceReference pr = new MutablePriceReference()
                 .eventType(3)
                 .instrumentId(5)
@@ -32,7 +35,8 @@ class MutablePriceReferenceTest {
     }
 
     @Test
-    void should_resetAllFieldsToZero() {
+    @DisplayName("should reset all fields to zero")
+    void shouldResetAllFieldsToZero() {
         MutablePriceReference pr = new MutablePriceReference()
                 .eventType(3)
                 .instrumentId(5)
@@ -48,7 +52,8 @@ class MutablePriceReferenceTest {
     }
 
     @Test
-    void should_supportFluentChaining() {
+    @DisplayName("should support fluent chaining")
+    void shouldSupportFluentChaining() {
         MutablePriceReference pr = new MutablePriceReference()
                 .eventType(1)
                 .instrumentId(2)

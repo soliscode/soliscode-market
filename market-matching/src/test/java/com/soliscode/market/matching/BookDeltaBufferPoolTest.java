@@ -1,5 +1,6 @@
 package com.soliscode.market.matching;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -15,7 +16,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class BookDeltaBufferPoolTest {
 
     @Test
-    void should_returnPreAllocatedBuffer_when_claimed() {
+    @DisplayName("should return pre allocated buffer when claimed")
+    void shouldReturnPreAllocatedBufferWhenClaimed() {
         BookDeltaBufferPool pool = new BookDeltaBufferPool(4, 32, false);
         MutableBookDelta buf = pool.claim();
         assertThat(buf).isNotNull();
@@ -24,7 +26,8 @@ class BookDeltaBufferPoolTest {
     }
 
     @Test
-    void should_returnBufferToPool_when_released() {
+    @DisplayName("should return buffer to pool when released")
+    void shouldReturnBufferToPoolWhenReleased() {
         BookDeltaBufferPool pool = new BookDeltaBufferPool(1, 8, false);
         MutableBookDelta first = pool.claim();
         assertThat(first).isNotNull();
@@ -36,7 +39,8 @@ class BookDeltaBufferPoolTest {
     }
 
     @Test
-    void should_resetEntryCount_when_claimed() {
+    @DisplayName("should reset entry count when claimed")
+    void shouldResetEntryCountWhenClaimed() {
         BookDeltaBufferPool pool = new BookDeltaBufferPool(1, 8, false);
         MutableBookDelta buf = pool.claim();
         assertThat(buf).isNotNull();
@@ -50,7 +54,8 @@ class BookDeltaBufferPoolTest {
     }
 
     @Test
-    void should_returnNull_when_poolExhausted() {
+    @DisplayName("should return null when pool exhausted")
+    void shouldReturnNullWhenPoolExhausted() {
         BookDeltaBufferPool pool = new BookDeltaBufferPool(2, 8, false);
         pool.claim();
         pool.claim();
@@ -58,7 +63,8 @@ class BookDeltaBufferPoolTest {
     }
 
     @Test
-    void should_honorOrderCountFlag_perPool() {
+    @DisplayName("should honor order count flag per pool")
+    void shouldHonorOrderCountFlagPerPool() {
         BookDeltaBufferPool withCounts = new BookDeltaBufferPool(1, 8, true);
         BookDeltaBufferPool withoutCounts = new BookDeltaBufferPool(1, 8, false);
 
@@ -71,7 +77,8 @@ class BookDeltaBufferPoolTest {
     }
 
     @Test
-    void should_rejectNonPositivePoolSize() {
+    @DisplayName("should reject non positive pool size")
+    void shouldRejectNonPositivePoolSize() {
         assertThatThrownBy(() -> new BookDeltaBufferPool(0, 8, false))
                 .isInstanceOf(IllegalArgumentException.class);
     }

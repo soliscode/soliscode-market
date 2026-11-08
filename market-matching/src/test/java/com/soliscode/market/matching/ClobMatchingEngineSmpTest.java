@@ -4,6 +4,7 @@ import java.util.List;
 import java.util.Objects;
 
 import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -55,7 +56,8 @@ class ClobMatchingEngineSmpTest {
     // ---------- AC-SMP-01: NONE mode allows self-match ----------
 
     @Test
-    void none_mode_allows_self_match_at_account_level() {
+    @DisplayName("none mode allows self match at account level")
+    void noneModeAllowsSelfMatchAtAccountLevel() {
         ClobMatchingEngine engine = EngineFixtures.engineWithSmp(
                 SelfMatchPrevention.NONE, SelfMatchPreventionKey.ACCOUNT);
 
@@ -72,7 +74,8 @@ class ClobMatchingEngineSmpTest {
     // ---------- AC-SMP-02: CANCEL_RESTING (account key) ----------
 
     @Test
-    void cancelResting_mode_cancels_resting_order_and_aggressor_proceeds_to_next_level() {
+    @DisplayName("cancel resting mode cancels resting order and aggressor proceeds to next level")
+    void cancelRestingModeCancelsRestingOrderAndAggressorProceedsToNextLevel() {
         ClobMatchingEngine engine = EngineFixtures.engineWithSmp(
                 SelfMatchPrevention.CANCEL_RESTING, SelfMatchPreventionKey.ACCOUNT);
 
@@ -98,7 +101,8 @@ class ClobMatchingEngineSmpTest {
     }
 
     @Test
-    void cancelResting_mode_aggressor_rests_when_only_blocked_liquidity_present() {
+    @DisplayName("cancel resting mode aggressor rests when only blocked liquidity present")
+    void cancelRestingModeAggressorRestsWhenOnlyBlockedLiquidityPresent() {
         ClobMatchingEngine engine = EngineFixtures.engineWithSmp(
                 SelfMatchPrevention.CANCEL_RESTING, SelfMatchPreventionKey.ACCOUNT);
 
@@ -117,7 +121,8 @@ class ClobMatchingEngineSmpTest {
     // ---------- AC-SMP-03: CANCEL_AGGRESSIVE ----------
 
     @Test
-    void cancelAggressive_mode_cancels_aggressor_and_leaves_resting_intact() {
+    @DisplayName("cancel aggressive mode cancels aggressor and leaves resting intact")
+    void cancelAggressiveModeCancelsAggressorAndLeavesRestingIntact() {
         ClobMatchingEngine engine = EngineFixtures.engineWithSmp(
                 SelfMatchPrevention.CANCEL_AGGRESSIVE, SelfMatchPreventionKey.ACCOUNT);
 
@@ -137,7 +142,8 @@ class ClobMatchingEngineSmpTest {
     }
 
     @Test
-    void cancelAggressive_mode_partial_fill_then_cancel_when_self_match_at_next_level() {
+    @DisplayName("cancel aggressive mode partial fill then cancel when self match at next level")
+    void cancelAggressiveModePartialFillThenCancelWhenSelfMatchAtNextLevel() {
         ClobMatchingEngine engine = EngineFixtures.engineWithSmp(
                 SelfMatchPrevention.CANCEL_AGGRESSIVE, SelfMatchPreventionKey.ACCOUNT);
 
@@ -162,7 +168,8 @@ class ClobMatchingEngineSmpTest {
     // ---------- AC-SMP-04: CANCEL_BOTH ----------
 
     @Test
-    void cancelBoth_mode_cancels_both_sides() {
+    @DisplayName("cancel both mode cancels both sides")
+    void cancelBothModeCancelsBothSides() {
         ClobMatchingEngine engine = EngineFixtures.engineWithSmp(
                 SelfMatchPrevention.CANCEL_BOTH, SelfMatchPreventionKey.ACCOUNT);
 
@@ -181,7 +188,8 @@ class ClobMatchingEngineSmpTest {
     // ---------- AC-SMP-05: ACCOUNT key — same firm, different account allowed ----------
 
     @Test
-    void accountKey_does_not_block_same_firm_different_account() {
+    @DisplayName("account key does not block same firm different account")
+    void accountKeyDoesNotBlockSameFirmDifferentAccount() {
         ClobMatchingEngine engine = EngineFixtures.engineWithSmp(
                 SelfMatchPrevention.CANCEL_RESTING, SelfMatchPreventionKey.ACCOUNT);
 
@@ -198,7 +206,8 @@ class ClobMatchingEngineSmpTest {
     // ---------- AC-SMP-06: FIRM key — same firm, different account blocked ----------
 
     @Test
-    void firmKey_blocks_same_firm_across_accounts() {
+    @DisplayName("firm key blocks same firm across accounts")
+    void firmKeyBlocksSameFirmAcrossAccounts() {
         ClobMatchingEngine engine = EngineFixtures.engineWithSmp(
                 SelfMatchPrevention.CANCEL_RESTING, SelfMatchPreventionKey.FIRM);
 
@@ -216,7 +225,8 @@ class ClobMatchingEngineSmpTest {
     // ---------- AC-SMP-07: third-party orders fill normally despite SMP-blocked liquidity ----------
 
     @Test
-    void thirdParty_fills_normally_alongside_blocked_liquidity() {
+    @DisplayName("third party fills normally alongside blocked liquidity")
+    void thirdPartyFillsNormallyAlongsideBlockedLiquidity() {
         ClobMatchingEngine engine = EngineFixtures.engineWithSmp(
                 SelfMatchPrevention.CANCEL_RESTING, SelfMatchPreventionKey.FIRM);
 

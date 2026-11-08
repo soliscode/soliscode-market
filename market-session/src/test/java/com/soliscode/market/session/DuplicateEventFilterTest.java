@@ -1,5 +1,6 @@
 package com.soliscode.market.session;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -27,34 +28,39 @@ class DuplicateEventFilterTest {
     }
 
     @Test
-    void should_acceptFirstEvent() {
+    @DisplayName("should accept first event")
+    void shouldAcceptFirstEvent() {
         DuplicateEventFilter filter = new DuplicateEventFilter(1);
         assertThat(filter.accept(event(1L), 0)).isTrue();
     }
 
     @Test
-    void should_rejectDuplicateSeqNo() {
+    @DisplayName("should reject duplicate seq no")
+    void shouldRejectDuplicateSeqNo() {
         DuplicateEventFilter filter = new DuplicateEventFilter(1);
         filter.accept(event(5L), 0);
         assertThat(filter.accept(event(5L), 0)).isFalse();
     }
 
     @Test
-    void should_rejectLowerSeqNo() {
+    @DisplayName("should reject lower seq no")
+    void shouldRejectLowerSeqNo() {
         DuplicateEventFilter filter = new DuplicateEventFilter(1);
         filter.accept(event(5L), 0);
         assertThat(filter.accept(event(3L), 0)).isFalse();
     }
 
     @Test
-    void should_acceptHigherSeqNo() {
+    @DisplayName("should accept higher seq no")
+    void shouldAcceptHigherSeqNo() {
         DuplicateEventFilter filter = new DuplicateEventFilter(1);
         filter.accept(event(5L), 0);
         assertThat(filter.accept(event(6L), 0)).isTrue();
     }
 
     @Test
-    void should_alwaysAcceptSeqNoZero() {
+    @DisplayName("should always accept seq no zero")
+    void shouldAlwaysAcceptSeqNoZero() {
         DuplicateEventFilter filter = new DuplicateEventFilter(1);
         filter.accept(event(5L), 0);
         // seqNo=0 always passes (Topology A)
@@ -62,7 +68,8 @@ class DuplicateEventFilterTest {
     }
 
     @Test
-    void should_trackPerShardIndependently() {
+    @DisplayName("should track per shard independently")
+    void shouldTrackPerShardIndependently() {
         DuplicateEventFilter filter = new DuplicateEventFilter(2);
         filter.accept(event(5L), 0);
         filter.accept(event(10L), 1);
@@ -74,7 +81,8 @@ class DuplicateEventFilterTest {
     }
 
     @Test
-    void should_primeHighWaterMark() {
+    @DisplayName("should prime high water mark")
+    void shouldPrimeHighWaterMark() {
         DuplicateEventFilter filter = new DuplicateEventFilter(1);
         filter.primeFromCatchUp(0, 100L);
         assertThat(filter.accept(event(100L), 0)).isFalse();
@@ -82,7 +90,8 @@ class DuplicateEventFilterTest {
     }
 
     @Test
-    void should_notLowerHighWaterOnPrime() {
+    @DisplayName("should not lower high water on prime")
+    void shouldNotLowerHighWaterOnPrime() {
         DuplicateEventFilter filter = new DuplicateEventFilter(1);
         filter.accept(event(50L), 0);
         filter.primeFromCatchUp(0, 30L);
@@ -92,7 +101,8 @@ class DuplicateEventFilterTest {
     }
 
     @Test
-    void should_acceptConsecutiveSeqNos() {
+    @DisplayName("should accept consecutive seq nos")
+    void shouldAcceptConsecutiveSeqNos() {
         DuplicateEventFilter filter = new DuplicateEventFilter(1);
         for (long i = 1; i <= 100; i++) {
             assertThat(filter.accept(event(i), 0)).isTrue();

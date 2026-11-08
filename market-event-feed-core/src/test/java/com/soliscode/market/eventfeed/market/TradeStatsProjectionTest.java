@@ -7,6 +7,7 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.api.CommandType;
@@ -45,7 +46,8 @@ class TradeStatsProjectionTest {
     private long seq;
 
     @Test
-    void fills_busts_andCorrections_giveTheGoldenValues() {
+    @DisplayName("fills busts and corrections give the golden values")
+    void fillsBustsAndCorrectionsGiveTheGoldenValues() {
         order(1, Side.BUY);
         order(2, Side.SELL);
         order(3, Side.BUY);
@@ -74,7 +76,8 @@ class TradeStatsProjectionTest {
     }
 
     @Test
-    void auctionFills_withoutAFillId_areCountedOnce_onTheBuySide() {
+    @DisplayName("auction fills without a fill id are counted once on the buy side")
+    void auctionFillsWithoutAFillIdAreCountedOnceOnTheBuySide() {
         order(1, Side.BUY);
         order(2, Side.SELL);
 
@@ -84,7 +87,8 @@ class TradeStatsProjectionTest {
     }
 
     @Test
-    void aFillReadBeforeItsOrdersCommand_isAppliedWhenTheCommandIsRead() {
+    @DisplayName("a fill read before its orders command is applied when the command is read")
+    void aFillReadBeforeItsOrdersCommandIsAppliedWhenTheCommandIsRead() {
         order(2, Side.SELL);
         fill(1, 100, 10, F1, 0);           // order 1's command not read yet
         fill(2, 100, 10, F1, 0);           // counted now, via order 2
@@ -101,7 +105,8 @@ class TradeStatsProjectionTest {
     }
 
     @Test
-    void aRefusedCancelOrReplace_isNotTheEndOfTheOrder_norATradeRecord() {
+    @DisplayName("a refused cancel or replace is not the end of the order nor a trade record")
+    void aRefusedCancelOrReplaceIsNotTheEndOfTheOrderNorATradeRecord() {
         // T-0219: REJECTED with the refusal marker says a request was refused; the order is
         // still open, so a fill that follows is still joined to it.
         order(1, Side.BUY);
@@ -118,7 +123,8 @@ class TradeStatsProjectionTest {
     }
 
     @Test
-    void aBustOfAFillOlderThanTheHistory_isSkipped() {
+    @DisplayName("a bust of a fill older than the history is skipped")
+    void aBustOfAFillOlderThanTheHistoryIsSkipped() {
         TradeStatsProjection small = new TradeStatsProjection(codec, 0L, 2, now::get);
         for (int i = 1; i <= 6; i++) {
             command(small, i, i % 2 == 1 ? Side.BUY : Side.SELL);
@@ -135,7 +141,8 @@ class TradeStatsProjectionTest {
     }
 
     @Test
-    void everyReport_isATradeRecord_withItsSideAndEventSeqNo() {
+    @DisplayName("every report is a trade record with its side and event seq no")
+    void everyReportIsATradeRecordWithItsSideAndEventSeqNo() {
         order(1, Side.BUY);   // seq 1
         order(2, Side.SELL);  // seq 2
         trade(1, 2, 100, 10, F1, 0);                   // seq 3, 4
@@ -156,14 +163,16 @@ class TradeStatsProjectionTest {
     }
 
     @Test
-    void aBustOfAFillOlderThanTheHistory_isStillRecorded_withoutInstrumentOrSide() {
+    @DisplayName("a bust of a fill older than the history is still recorded without instrument or side")
+    void aBustOfAFillOlderThanTheHistoryIsStillRecordedWithoutInstrumentOrSide() {
         event(projection, ExecType.BUST_CANCEL, 42, 100, 1, F1, 0);
 
         assertThat(trades()).containsExactly("1 BUY BUST_CANCEL " + F1 + " 100 1 0");
     }
 
     @Test
-    void anEventLogReset_clearsTheTable() {
+    @DisplayName("an event log reset clears the table")
+    void anEventLogResetClearsTheTable() {
         order(1, Side.BUY);
         order(2, Side.SELL);
         trade(1, 2, 100, 10, F1, 0);
@@ -190,7 +199,8 @@ class TradeStatsProjectionTest {
     }
 
     @Test
-    void savingAndRestoringTheState_atAnyPoint_givesTheUninterruptedResult() {
+    @DisplayName("saving and restoring the state at any point gives the uninterrupted result")
+    void savingAndRestoringTheStateAtAnyPointGivesTheUninterruptedResult() {
         List<Consumer<TradeStatsProjection>> steps = List.of(
                 t -> command(t, 1, Side.BUY), t -> command(t, 2, Side.SELL),
                 t -> command(t, 3, Side.BUY), t -> command(t, 4, Side.SELL),
@@ -210,7 +220,8 @@ class TradeStatsProjectionTest {
     // ---------------------------------------------------------------- T-0307: RFQ trades
 
     @Test
-    void anRfqTradesLegs_areTwoTradeRecords_withTheirFields() {
+    @DisplayName("an rfq trades legs are two trade records with their fields")
+    void anRfqTradesLegsAreTwoTradeRecordsWithTheirFields() {
         rfqLeg(projection, Side.BUY.wireValue(), 51L, 101, 25, 5_000L);  // seq 1
         rfqLeg(projection, Side.SELL.wireValue(), 51L, 101, 25, 5_000L); // seq 2
 
@@ -231,7 +242,8 @@ class TradeStatsProjectionTest {
     }
 
     @Test
-    void anRfqTrade_countsOnce_andOtherRfqEventsAreIgnored() {
+    @DisplayName("an rfq trade counts once and other rfq events are ignored")
+    void anRfqTradeCountsOnceAndOtherRfqEventsAreIgnored() {
         rfqTrade(51L, 100, 10, 5_000L);
         projection.rfqEvents().onRecord(new RfqEventCodec.Journaled(RfqEvent.EOD_CUT, 0, 0, 0L, 0L, 0, 0,
                 20_261_104L, 0L, 0L, 0L, 0L, 0L, -1, 0L, 0, 0L, "", 0, 0L), ++seq, sink);
@@ -246,7 +258,8 @@ class TradeStatsProjectionTest {
     }
 
     @Test
-    void theRow_combinesBothMechanisms_lastByTradeTime() {
+    @DisplayName("the row combines both mechanisms last by trade time")
+    void theRowCombinesBothMechanismsLastByTradeTime() {
         order(1, Side.BUY);
         order(2, Side.SELL);
         order(3, Side.BUY);
@@ -268,7 +281,8 @@ class TradeStatsProjectionTest {
     }
 
     @Test
-    void aFeedResumedBetweenAnRfqTradesLegs_doesNotCountTheSecond() {
+    @DisplayName("a feed resumed between an rfq trades legs does not count the second")
+    void aFeedResumedBetweenAnRfqTradesLegsDoesNotCountTheSecond() {
         TradeStatsProjection before = new TradeStatsProjection(codec, 0L, 64, now::get);
         rfqLeg(before, Side.BUY.wireValue(), 51L, 100, 10, 5_000L);
         byte[] state = before.saveState();
@@ -282,7 +296,8 @@ class TradeStatsProjectionTest {
     }
 
     @Test
-    void anRfqJournalReset_clearsOnlyTheRfqPart() {
+    @DisplayName("an rfq journal reset clears only the rfq part")
+    void anRfqJournalResetClearsOnlyTheRfqPart() {
         order(1, Side.BUY);
         order(2, Side.SELL);
         tradeAt(1, 2, 100, 10, F1, 0, 1_000L);
@@ -305,7 +320,8 @@ class TradeStatsProjectionTest {
     }
 
     @Test
-    void anEventLogReset_clearsOnlyTheOrderBookPart() {
+    @DisplayName("an event log reset clears only the order book part")
+    void anEventLogResetClearsOnlyTheOrderBookPart() {
         order(1, Side.BUY);
         order(2, Side.SELL);
         tradeAt(1, 2, 100, 10, F1, 0, 3_000L);
@@ -319,7 +335,8 @@ class TradeStatsProjectionTest {
     }
 
     @Test
-    void savingAndRestoringWithBothMechanisms_givesTheUninterruptedResult() {
+    @DisplayName("saving and restoring with both mechanisms gives the uninterrupted result")
+    void savingAndRestoringWithBothMechanismsGivesTheUninterruptedResult() {
         List<Consumer<TradeStatsProjection>> steps = List.of(
                 t -> command(t, 1, Side.BUY), t -> command(t, 2, Side.SELL),
                 t -> eventAt(t, ExecType.FILL, 1, 100, 10, F1, 0, 1_000L),
@@ -337,7 +354,8 @@ class TradeStatsProjectionTest {
     }
 
     @Test
-    void aStateSavedBeforePerMechanismFigures_isRestoredAsTheOrderBookPart() {
+    @DisplayName("a state saved before per mechanism figures is restored as the order book part")
+    void aStateSavedBeforePerMechanismFiguresIsRestoredAsTheOrderBookPart() {
         int capacity = 64;
         StateCodec old = StateCodec.writer();
         old.putInt(0); // orders

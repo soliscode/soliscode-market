@@ -6,6 +6,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -30,7 +31,8 @@ class DealerListLoaderTest {
     }
 
     @Test
-    void addDealer_knownCompId_registersForInstrument() {
+    @DisplayName("add dealer known comp id registers for instrument")
+    void addDealerKnownCompIdRegistersForInstrument() {
         loader.addDealer(1, "DEALER1");
 
         Map<Integer, int[]> map = loader.buildInstrumentDealerMap();
@@ -44,7 +46,8 @@ class DealerListLoaderTest {
     }
 
     @Test
-    void addDealer_unknownCompId_isIgnored() {
+    @DisplayName("add dealer unknown comp id is ignored")
+    void addDealerUnknownCompIdIsIgnored() {
         loader.addDealer(1, "UNKNOWN_DEALER");
 
         Map<Integer, int[]> map = loader.buildInstrumentDealerMap();
@@ -53,7 +56,8 @@ class DealerListLoaderTest {
     }
 
     @Test
-    void addDealer_multipleInstruments_registeredIndependently() {
+    @DisplayName("add dealer multiple instruments registered independently")
+    void addDealerMultipleInstrumentsRegisteredIndependently() {
         loader.addDealer(1, "DEALER1");
         loader.addDealer(2, "DEALER2");
 
@@ -67,7 +71,8 @@ class DealerListLoaderTest {
     }
 
     @Test
-    void addDealer_sameDealerTwice_deduplicatedInAllDealers() {
+    @DisplayName("add dealer same dealer twice deduplicated in all dealers")
+    void addDealerSameDealerTwiceDeduplicatedInAllDealers() {
         loader.addDealer(1, "DEALER1");
         loader.addDealer(2, "DEALER1"); // same dealer, different instrument
 
@@ -78,7 +83,8 @@ class DealerListLoaderTest {
     }
 
     @Test
-    void buildAllDealers_returnsAllUniqueSessionIds() {
+    @DisplayName("build all dealers returns all unique session ids")
+    void buildAllDealersReturnsAllUniqueSessionIds() {
         loader.addDealer(1, "DEALER1");
         loader.addDealer(2, "DEALER2");
 
@@ -90,19 +96,22 @@ class DealerListLoaderTest {
     }
 
     @Test
-    void buildInstrumentDealerMap_returnsEmptyMap_whenNoAddCalled() {
+    @DisplayName("build instrument dealer map returns empty map when no add called")
+    void buildInstrumentDealerMapReturnsEmptyMapWhenNoAddCalled() {
         Map<Integer, int[]> map = loader.buildInstrumentDealerMap();
         assertThat(map).isEmpty();
     }
 
     @Test
-    void buildAllDealers_returnsEmptyArray_whenNoAddCalled() {
+    @DisplayName("build all dealers returns empty array when no add called")
+    void buildAllDealersReturnsEmptyArrayWhenNoAddCalled() {
         int[] all = loader.buildAllDealers();
         assertThat(all).isEmpty();
     }
 
     @Test
-    void dealerIds_areUniquePerCompId_notPerFirm() {
+    @DisplayName("dealer ids are unique per comp id not per firm")
+    void dealerIdsAreUniquePerCompIdNotPerFirm() {
         // DEALER1 and DEALER2 both belong to different firms (10, 20), but the
         // important invariant is that each CompID gets a unique dealer ID even
         // if two CompIDs happened to share a firmId.
@@ -119,7 +128,8 @@ class DealerListLoaderTest {
     /// T-0304: a dealer's id is stable and unique, whoever assigns it first: the loader at start-up,
     /// the acceptor at the dealer's logon, or a dealer list resolved when an RFQ opens.
     @Test
-    void dealerIdFor_isStableAndUnique_whoeverAssignsIt() {
+    @DisplayName("dealer id for is stable and unique whoever assigns it")
+    void dealerIdForIsStableAndUniqueWhoeverAssignsIt() {
         Map<String, Integer> ids = new ConcurrentHashMap<>();
         int first = DealerListLoader.dealerIdFor(ids, "DEALER1");
         int second = DealerListLoader.dealerIdFor(ids, "DEALER2");

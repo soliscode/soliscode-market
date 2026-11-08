@@ -3,6 +3,7 @@ package com.soliscode.market.transport.codec.text;
 import java.nio.ByteBuffer;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -44,7 +45,8 @@ class TextCodecMatchingCommandTest {
     }
 
     @Test
-    void should_roundTrip_allFields() {
+    @DisplayName("should round trip all fields")
+    void shouldRoundTripAllFields() {
         MutableMatchingCommand original = newOrderCmd();
         int len = codec.encode(original, buffer, 0);
         buffer.flip();
@@ -67,14 +69,16 @@ class TextCodecMatchingCommandTest {
     }
 
     @Test
-    void should_encodeNonZeroBytes() {
+    @DisplayName("should encode non zero bytes")
+    void shouldEncodeNonZeroBytes() {
         MutableMatchingCommand cmd = newOrderCmd();
         int len = codec.encode(cmd, buffer, 0);
         assertThat(len).isGreaterThan(0);
     }
 
     @Test
-    void should_roundTrip_cancelCommand() {
+    @DisplayName("should round trip cancel command")
+    void shouldRoundTripCancelCommand() {
         MutableMatchingCommand cancel = new MutableMatchingCommand()
                 .commandType(2)
                 .sessionId(5)
@@ -90,7 +94,8 @@ class TextCodecMatchingCommandTest {
     }
 
     @Test
-    void should_roundTrip_maxValues() {
+    @DisplayName("should round trip max values")
+    void shouldRoundTripMaxValues() {
         MutableMatchingCommand cmd = new MutableMatchingCommand()
                 .commandType(Integer.MAX_VALUE)
                 .sessionId(Integer.MAX_VALUE)
@@ -117,7 +122,8 @@ class TextCodecMatchingCommandTest {
     }
 
     @Test
-    void should_roundTrip_zeroValues() {
+    @DisplayName("should round trip zero values")
+    void shouldRoundTripZeroValues() {
         MutableMatchingCommand cmd = new MutableMatchingCommand()
                 .commandType(0)
                 .sessionId(0)
@@ -144,7 +150,8 @@ class TextCodecMatchingCommandTest {
     }
 
     @Test
-    void should_roundTrip_clOrdId() {
+    @DisplayName("should round trip cl ord id")
+    void shouldRoundTripClOrdId() {
         MutableMatchingCommand cmd = newOrderCmd().clOrdId("MY-SPECIAL-ID-42");
         int len = codec.encode(cmd, buffer, 0);
         buffer.flip();
@@ -153,7 +160,8 @@ class TextCodecMatchingCommandTest {
     }
 
     @Test
-    void should_roundTrip_stopLimitOrder() {
+    @DisplayName("should round trip stop limit order")
+    void shouldRoundTripStopLimitOrder() {
         MutableMatchingCommand cmd = new MutableMatchingCommand()
                 .commandType(1)
                 .sessionId(1)
@@ -174,7 +182,8 @@ class TextCodecMatchingCommandTest {
     }
 
     @Test
-    void should_roundTrip_icebergOrder() {
+    @DisplayName("should round trip iceberg order")
+    void shouldRoundTripIcebergOrder() {
         MutableMatchingCommand cmd = newOrderCmd()
                 .displayQuantity(25L)
                 .minQuantity(10L);
@@ -187,7 +196,8 @@ class TextCodecMatchingCommandTest {
     }
 
     @Test
-    void should_roundTrip_receiptTimestamp() {
+    @DisplayName("should round trip receipt timestamp")
+    void shouldRoundTripReceiptTimestamp() {
         MutableMatchingCommand cmd = newOrderCmd().receiptTimestampNs(123456789L);
         int len = codec.encode(cmd, buffer, 0);
         buffer.flip();
@@ -196,7 +206,8 @@ class TextCodecMatchingCommandTest {
     }
 
     @Test
-    void should_producePipeDelimitedFormat() {
+    @DisplayName("should produce pipe delimited format")
+    void shouldProducePipeDelimitedFormat() {
         MutableMatchingCommand cmd = newOrderCmd();
         int len = codec.encode(cmd, buffer, 0);
         buffer.flip();
@@ -209,7 +220,8 @@ class TextCodecMatchingCommandTest {
     }
 
     @Test
-    void should_returnMutableMatchingCommand_when_decoding() {
+    @DisplayName("should return mutable matching command when decoding")
+    void shouldReturnMutableMatchingCommandWhenDecoding() {
         MutableMatchingCommand cmd = newOrderCmd();
         codec.encode(cmd, buffer, 0);
         buffer.flip();
@@ -218,7 +230,8 @@ class TextCodecMatchingCommandTest {
     }
 
     @Test
-    void should_reuseDecodeTarget_when_decodingTwice() {
+    @DisplayName("should reuse decode target when decoding twice")
+    void shouldReuseDecodeTargetWhenDecodingTwice() {
         MutableMatchingCommand cmd1 = newOrderCmd().orderId(111L);
         MutableMatchingCommand cmd2 = newOrderCmd().orderId(222L);
 
@@ -239,7 +252,8 @@ class TextCodecMatchingCommandTest {
     }
 
     @Test
-    void should_encodeFieldsInExpectedOrder() {
+    @DisplayName("should encode fields in expected order")
+    void shouldEncodeFieldsInExpectedOrder() {
         MutableMatchingCommand cmd = newOrderCmd();
         int len = codec.encode(cmd, buffer, 0);
         buffer.flip();
@@ -250,7 +264,8 @@ class TextCodecMatchingCommandTest {
     }
 
     @Test
-    void should_roundTrip_negativePrice() {
+    @DisplayName("should round trip negative price")
+    void shouldRoundTripNegativePrice() {
         MutableMatchingCommand cmd = newOrderCmd().price(-1L);
         int len = codec.encode(cmd, buffer, 0);
         buffer.flip();

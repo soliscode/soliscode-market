@@ -1,5 +1,6 @@
 package com.soliscode.market.rfq;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -29,38 +30,44 @@ class QuoteTypeEnforcerTest {
     }
 
     @Test
-    void should_returnSpecifiedQuoteType_whenPresent() {
+    @DisplayName("should return specified quote type when present")
+    void shouldReturnSpecifiedQuoteTypeWhenPresent() {
         QuoteTypeEnforcer enforcer = new QuoteTypeEnforcer(false, 1);
         assertThat(enforcer.enforceQuoteType(commandWithQuoteType(0))).isEqualTo(0);
         assertThat(enforcer.enforceQuoteType(commandWithQuoteType(1))).isEqualTo(1);
     }
 
     @Test
-    void should_returnDefault_whenAbsentAndNotRequired() {
+    @DisplayName("should return default when absent and not required")
+    void shouldReturnDefaultWhenAbsentAndNotRequired() {
         QuoteTypeEnforcer enforcer = new QuoteTypeEnforcer(false, 1);
         assertThat(enforcer.enforceQuoteType(commandWithQuoteType(0xFF))).isEqualTo(1);
     }
 
     @Test
-    void should_reject_whenAbsentAndRequired() {
+    @DisplayName("should reject when absent and required")
+    void shouldRejectWhenAbsentAndRequired() {
         QuoteTypeEnforcer enforcer = new QuoteTypeEnforcer(true, 1);
         assertThat(enforcer.enforceQuoteType(commandWithQuoteType(0xFF))).isEqualTo(-1);
     }
 
     @Test
-    void should_acceptTradeableQuoteType_whenRequired() {
+    @DisplayName("should accept tradeable quote type when required")
+    void shouldAcceptTradeableQuoteTypeWhenRequired() {
         QuoteTypeEnforcer enforcer = new QuoteTypeEnforcer(true, 0);
         assertThat(enforcer.enforceQuoteType(commandWithQuoteType(1))).isEqualTo(1);
     }
 
     @Test
-    void should_useDefaultZero_whenConfigured() {
+    @DisplayName("should use default zero when configured")
+    void shouldUseDefaultZeroWhenConfigured() {
         QuoteTypeEnforcer enforcer = new QuoteTypeEnforcer(false, 0);
         assertThat(enforcer.enforceQuoteType(commandWithQuoteType(0xFF))).isEqualTo(0);
     }
 
     @Test
-    void aRequest_asksForWhatItNames_elseForTheRequestDefault() {
+    @DisplayName("a request asks for what it names else for the request default")
+    void aRequestAsksForWhatItNamesElseForTheRequestDefault() {
         QuoteTypeEnforcer tradeableByDefault = new QuoteTypeEnforcer(false, 0);
         assertThat(tradeableByDefault.requestedQuoteType(commandWithQuoteType(0xFF))).isEqualTo(1);
         assertThat(tradeableByDefault.requestedQuoteType(commandWithQuoteType(0))).isEqualTo(0);

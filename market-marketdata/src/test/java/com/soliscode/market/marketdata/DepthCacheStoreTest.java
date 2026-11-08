@@ -2,6 +2,7 @@ package com.soliscode.market.marketdata;
 
 import java.util.EnumSet;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -15,7 +16,8 @@ class DepthCacheStoreTest {
     }
 
     @Test
-    void aSymbol_resolvesToItsInstrument_whateverTheId() {
+    @DisplayName("a symbol resolves to its instrument whatever the id")
+    void aSymbolResolvesToItsInstrumentWhateverTheId() {
         DepthCacheStore store = new DepthCacheStore(4);
         store.register(1, makeEntry());
         store.register(3_434, new DepthCacheEntry(5, "MSFT", EnumSet.of(FieldGroup.DEPTH)));
@@ -26,7 +28,8 @@ class DepthCacheStoreTest {
     }
 
     @Test
-    void aReRegisteredInstrument_isFoundByItsNewSymbolOnly() {
+    @DisplayName("a re registered instrument is found by its new symbol only")
+    void aReRegisteredInstrumentIsFoundByItsNewSymbolOnly() {
         DepthCacheStore store = new DepthCacheStore(4);
         store.register(7, makeEntry());
         store.register(7, new DepthCacheEntry(5, "MSFT", EnumSet.of(FieldGroup.DEPTH)));
@@ -36,13 +39,15 @@ class DepthCacheStoreTest {
     }
 
     @Test
-    void should_returnNull_when_instrumentNotRegistered() {
+    @DisplayName("should return null when instrument not registered")
+    void shouldReturnNullWhenInstrumentNotRegistered() {
         DepthCacheStore store = new DepthCacheStore(10);
         assertThat(store.get(99)).isNull();
     }
 
     @Test
-    void should_storeAndRetrieve_when_registered() {
+    @DisplayName("should store and retrieve when registered")
+    void shouldStoreAndRetrieveWhenRegistered() {
         DepthCacheStore store = new DepthCacheStore(10);
         DepthCacheEntry entry = makeEntry();
         store.register(1, entry);
@@ -50,7 +55,8 @@ class DepthCacheStoreTest {
     }
 
     @Test
-    void should_returnCorrectEntry_when_multipleInstrumentsRegistered() {
+    @DisplayName("should return correct entry when multiple instruments registered")
+    void shouldReturnCorrectEntryWhenMultipleInstrumentsRegistered() {
         DepthCacheStore store = new DepthCacheStore(10);
         DepthCacheEntry e1 = makeEntry();
         DepthCacheEntry e2 = new DepthCacheEntry(5, "MSFT", EnumSet.of(FieldGroup.DEPTH));
@@ -61,7 +67,8 @@ class DepthCacheStoreTest {
     }
 
     @Test
-    void should_overwrite_when_sameInstrumentRegisteredTwice() {
+    @DisplayName("should overwrite when same instrument registered twice")
+    void shouldOverwriteWhenSameInstrumentRegisteredTwice() {
         DepthCacheStore store = new DepthCacheStore(10);
         DepthCacheEntry e1 = makeEntry();
         DepthCacheEntry e2 = makeEntry();
@@ -71,7 +78,8 @@ class DepthCacheStoreTest {
     }
 
     @Test
-    void reset_clearsBidCount_onAllRegisteredEntries() {
+    @DisplayName("reset clears bid count on all registered entries")
+    void resetClearsBidCountOnAllRegisteredEntries() {
         DepthCacheStore store = new DepthCacheStore(10);
         DepthCacheEntry e1 = makeEntry();
         DepthCacheEntry e2 = new DepthCacheEntry(5, "MSFT", EnumSet.of(FieldGroup.DEPTH));

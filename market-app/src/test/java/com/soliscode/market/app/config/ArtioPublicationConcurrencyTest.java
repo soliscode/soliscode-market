@@ -15,6 +15,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.LockSupport;
 
 import org.agrona.DirectBuffer;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -58,7 +59,8 @@ final class ArtioPublicationConcurrencyTest {
     private static final int INITIATOR_OUTBOUND_STREAM = 32;
 
     @Test
-    void concurrentSendsToSessionsOfOneLibrary_neitherCorruptNorWedge() throws Exception {
+    @DisplayName("concurrent sends to sessions of one library neither corrupt nor wedge")
+    void concurrentSendsToSessionsOfOneLibraryNeitherCorruptNorWedge() throws Exception {
         int port;
         try (ServerSocket probe = new ServerSocket(0)) {
             port = probe.getLocalPort();

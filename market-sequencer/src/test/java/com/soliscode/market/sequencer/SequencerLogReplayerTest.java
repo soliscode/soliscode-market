@@ -9,6 +9,7 @@ import java.util.List;
 import org.agrona.concurrent.UnsafeBuffer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -51,14 +52,16 @@ class SequencerLogReplayerTest {
     }
 
     @Test
-    void should_returnZero_when_emptyLog() {
+    @DisplayName("should return zero when empty log")
+    void shouldReturnZeroWhenEmptyLog() {
         openReplayer();
         long count = replayer.replay(1L, (seqNo, cmd) -> { });
         assertThat(count).isEqualTo(0L);
     }
 
     @Test
-    void should_callCallbackOnce_when_singleEntry() {
+    @DisplayName("should call callback once when single entry")
+    void shouldCallCallbackOnceWhenSingleEntry() {
         writeCommand(1L, 42, 100L);
         openReplayer();
 
@@ -70,7 +73,8 @@ class SequencerLogReplayerTest {
     }
 
     @Test
-    void should_replayInOrder_when_multipleEntries() {
+    @DisplayName("should replay in order when multiple entries")
+    void shouldReplayInOrderWhenMultipleEntries() {
         writeCommand(1L, 42, 100L);
         writeCommand(2L, 42, 101L);
         writeCommand(3L, 42, 102L);
@@ -84,7 +88,8 @@ class SequencerLogReplayerTest {
     }
 
     @Test
-    void should_skipEarlierEntries_when_startFromMiddle() {
+    @DisplayName("should skip earlier entries when start from middle")
+    void shouldSkipEarlierEntriesWhenStartFromMiddle() {
         writeCommand(1L, 42, 100L);
         writeCommand(2L, 42, 101L);
         writeCommand(3L, 42, 102L);
@@ -100,7 +105,8 @@ class SequencerLogReplayerTest {
     }
 
     @Test
-    void should_decodePayloadFields_when_commandReplayed() {
+    @DisplayName("should decode payload fields when command replayed")
+    void shouldDecodePayloadFieldsWhenCommandReplayed() {
         writeCommand(1L, 42, 12345L);
         openReplayer();
 

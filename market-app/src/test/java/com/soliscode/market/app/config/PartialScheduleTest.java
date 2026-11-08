@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Map;
 
 import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.context.properties.bind.Binder;
@@ -25,7 +26,8 @@ class PartialScheduleTest {
     private static final String AT = "market.instruments[0].schedule.";
 
     @Test
-    void timesLeftOut_takeTheVenueDefaults() {
+    @DisplayName("times left out take the venue defaults")
+    void timesLeftOutTakeTheVenueDefaults() {
         Schedule resolved = bind(Map.of(
                 AT + "opening-uncross-time", "09:30:00",
                 AT + "open-time", "09:30:01")).withVenueDefaults(venue(null));
@@ -39,7 +41,8 @@ class PartialScheduleTest {
     }
 
     @Test
-    void timesLeftOut_areNamedByKey() {
+    @DisplayName("times left out are named by key")
+    void timesLeftOutAreNamedByKey() {
         Schedule bound = bind(Map.of(AT + "opening-uncross-time", "09:30:00", AT + "open-time", "09:30:01"));
 
         assertThat(bound.timesLeftOut(venue(null)))
@@ -50,7 +53,8 @@ class PartialScheduleTest {
     }
 
     @Test
-    void anOpenAndPostCloseEndLeftOut_takeTheVenueDefaults() {
+    @DisplayName("an open and post close end left out take the venue defaults")
+    void anOpenAndPostCloseEndLeftOutTakeTheVenueDefaults() {
         Schedule resolved = bind(Map.of(AT + "pre-close-time", "15:50")).withVenueDefaults(venue(null));
 
         assertThat(resolved.openTime()).isEqualTo(LocalTime.of(9, 30));
@@ -60,7 +64,8 @@ class PartialScheduleTest {
     }
 
     @Test
-    void aWholeScheduleLeftOut_isTheVenueDefault() {
+    @DisplayName("a whole schedule left out is the venue default")
+    void aWholeScheduleLeftOutIsTheVenueDefault() {
         InstrumentsProperties.InstrumentConfig instrument = instruments(Map.of(
                 "market.instruments[0].symbol", "MSFT")).getFirst();
 
@@ -74,7 +79,8 @@ class PartialScheduleTest {
 
     /// Without auctions, a call time left out is the open or the post-close end, not the default's.
     @Test
-    void withoutAuctions_callTimesLeftOut_areTheOpenAndTheEnd() {
+    @DisplayName("without auctions call times left out are the open and the end")
+    void withoutAuctionsCallTimesLeftOutAreTheOpenAndTheEnd() {
         Map<String, String> times = Map.of(AT + "open-time", "08:00", AT + "post-close-end-time", "17:00");
 
         for (Schedule resolved : List.of(
@@ -90,7 +96,8 @@ class PartialScheduleTest {
 
     /// A time given that the defaults put out of order is reported by its key.
     @Test
-    void aGivenTimeOutOfOrderWithTheDefaults_isAProblem() {
+    @DisplayName("a given time out of order with the defaults is a problem")
+    void aGivenTimeOutOfOrderWithTheDefaultsIsAProblem() {
         Schedule resolved = bind(Map.of(AT + "open-time", "16:00")).withVenueDefaults(venue(null));
 
         assertThat(resolved.problems()).singleElement().asString().startsWith("pre-close-time 15:55");

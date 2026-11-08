@@ -8,6 +8,7 @@ import java.util.Set;
 import java.util.function.Consumer;
 
 import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -52,7 +53,8 @@ class VenueSnapshotEquivalenceTest {
     private static final int I2 = 2;
 
     @Test
-    void restoreThenReplay_equalsFullReplay_atEveryCutPoint() {
+    @DisplayName("restore then replay equals full replay at every cut point")
+    void restoreThenReplayEqualsFullReplayAtEveryCutPoint() {
         List<MatchingCommand> scenario = scenario();
         Venue full = new Venue();
         for (int i = 0; i < scenario.size(); i++) {
@@ -103,7 +105,8 @@ class VenueSnapshotEquivalenceTest {
     }
 
     @Test
-    void aRestoredVenue_behavesLikeTheFullyReplayedOne() {
+    @DisplayName("a restored venue behaves like the fully replayed one")
+    void aRestoredVenueBehavesLikeTheFullyReplayedOne() {
         List<MatchingCommand> scenario = scenario();
         int cut = scenario.size() / 2;
         Venue full = new Venue();

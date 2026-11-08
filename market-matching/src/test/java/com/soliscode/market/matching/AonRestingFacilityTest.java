@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -66,7 +67,8 @@ class AonRestingFacilityTest {
 
     /// AC-AON-01 — AON-DAY against empty book parks off-ladder.
     @Test
-    void aonDay_emptyBook_parksOffLadder() {
+    @DisplayName("aon day empty book parks off ladder")
+    void aonDayEmptyBookParksOffLadder() {
         MutableMatchingCommand aon = aonBuy(1L, 10000L, 100L, /*tif=*/0);
 
         List<MatchingEvent> events = List.copyOf(orderManager.process(aon, engine));
@@ -86,7 +88,8 @@ class AonRestingFacilityTest {
     /// AC-AON-02 — Resting AON lights up when contra-side liquidity arrives in
     /// sufficient size; fills in a single sweep and emits a terminal FILL.
     @Test
-    void aonDay_partialThenFull_fillsOnFollowupContra() {
+    @DisplayName("aon day partial then full fills on followup contra")
+    void aonDayPartialThenFullFillsOnFollowupContra() {
         // Partial liquidity: 40 lots — not enough for the 100-lot AON
         orderManager.process(MatchingCommandFixtures.limitSell(10L, 10000L, 40L), engine);
         // AON BUY 100 @ 10000 — parks
@@ -119,7 +122,8 @@ class AonRestingFacilityTest {
     /// AC-AON-03 — AON-IOC cannot rest; partial fill ability cancels the order
     /// outright (no New ack).
     @Test
-    void aonIoc_partialAvailable_cancelsImmediately() {
+    @DisplayName("aon ioc partial available cancels immediately")
+    void aonIocPartialAvailableCancelsImmediately() {
         orderManager.process(MatchingCommandFixtures.limitSell(10L, 10000L, 40L), engine);
 
         List<MatchingEvent> events = List.copyOf(orderManager.process(
@@ -140,7 +144,8 @@ class AonRestingFacilityTest {
     /// AC-AON-04 — Sufficient liquidity at submission fills immediately without
     /// ever touching the facility.
     @Test
-    void aonDay_sufficientLiquidity_fillsOnSubmission() {
+    @DisplayName("aon day sufficient liquidity fills on submission")
+    void aonDaySufficientLiquidityFillsOnSubmission() {
         orderManager.process(MatchingCommandFixtures.limitSell(10L, 10000L, 100L), engine);
 
         List<MatchingEvent> events = List.copyOf(
@@ -159,7 +164,8 @@ class AonRestingFacilityTest {
     /// AC-AON-05 — Cancel of a resting AON releases it from the facility and
     /// emits a Cancelled event with leaves=0.
     @Test
-    void cancel_restingAon_emptiesFacility() {
+    @DisplayName("cancel resting aon empties facility")
+    void cancelRestingAonEmptiesFacility() {
         orderManager.process(aonBuy(1L, 10000L, 100L, 0), engine);
         assertThat(orderManager.aonRestingCount()).isEqualTo(1);
 
@@ -176,7 +182,8 @@ class AonRestingFacilityTest {
     /// AC-AON-06 — Limit price is respected. AON BUY @ 10000 cannot fill against
     /// resting asks priced above 10000 even when the displayed size is sufficient.
     @Test
-    void aonDay_limitPriceBlocksMatch_keepsResting() {
+    @DisplayName("aon day limit price blocks match keeps resting")
+    void aonDayLimitPriceBlocksMatchKeepsResting() {
         // Asks priced ABOVE the AON's limit — not crossable
         orderManager.process(MatchingCommandFixtures.limitSell(10L, 10100L, 100L), engine);
         orderManager.process(aonBuy(1L, 10000L, 100L, 0), engine);
@@ -193,7 +200,8 @@ class AonRestingFacilityTest {
     /// AC-AON-07 — FIFO ordering. The oldest resting AON consumes new contra
     /// liquidity first, leaving the younger AON parked.
     @Test
-    void multipleRestingAon_fifoOrder() {
+    @DisplayName("multiple resting aon fifo order")
+    void multipleRestingAonFifoOrder() {
         // Two resting AONs, both 100-lot at 10000
         orderManager.process(aonBuy(1L, 10000L, 100L, 0), engine);
         orderManager.process(aonBuy(2L, 10000L, 100L, 0), engine);
@@ -225,7 +233,8 @@ class AonRestingFacilityTest {
     /// AC-AON-08 — SMP blocks self-trade in the AON predicate. Resting contra
     /// order is from the same account; AON cannot consume it, so it stays parked.
     @Test
-    void aonDay_smpBlocksSelfTrade_keepsResting() {
+    @DisplayName("aon day smp blocks self trade keeps resting")
+    void aonDaySmpBlocksSelfTradeKeepsResting() {
         // Resting sell from account 1
         MutableMatchingCommand sell = MatchingCommandFixtures.limitSell(10L, 10000L, 100L)
                 .accountId(1).firmId(1);
@@ -253,7 +262,8 @@ class AonRestingFacilityTest {
     /// whole re-evaluation pass (pre-T-0147, the second submission's
     /// reset-in-place engine pool overwrote them).
     @Test
-    void multiAonReEvaluation_eventsFromEarlierSubmissionsStayIntact() {
+    @DisplayName("multi aon re evaluation events from earlier submissions stay intact")
+    void multiAonReEvaluationEventsFromEarlierSubmissionsStayIntact() {
         // 50 lots resting — not enough for either AON
         orderManager.process(MatchingCommandFixtures.limitSell(10L, 10000L, 50L), engine);
         // AON BUY #1: 100 lots — parks

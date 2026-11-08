@@ -5,6 +5,7 @@ import java.util.Objects;
 import java.util.Set;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -66,7 +67,8 @@ class CancelOnDisconnectHandlerTest {
 
     // AC-COD-01: CoD=true with open orders dispatches CancelAll
     @Test
-    void should_dispatchCancelAll_when_codEnabledAndOpenOrders() {
+    @DisplayName("should dispatch cancel all when cod enabled and open orders")
+    void shouldDispatchCancelAllWhenCodEnabledAndOpenOrders() {
         registerSession(true);
         addOpenOrder(1L, 42);
         addOpenOrder(2L, 42);
@@ -81,7 +83,8 @@ class CancelOnDisconnectHandlerTest {
 
     // AC-COD-01: register in PendingCancelAll
     @Test
-    void should_registerInPendingCancelAll_when_cancelDispatched() {
+    @DisplayName("should register in pending cancel all when cancel dispatched")
+    void shouldRegisterInPendingCancelAllWhenCancelDispatched() {
         registerSession(true);
         addOpenOrder(1L, 42);
         addOpenOrder(2L, 42);
@@ -95,7 +98,8 @@ class CancelOnDisconnectHandlerTest {
 
     // AC-COD-03: CoD=false no dispatch
     @Test
-    void should_notDispatch_when_codDisabledForSession() {
+    @DisplayName("should not dispatch when cod disabled for session")
+    void shouldNotDispatchWhenCodDisabledForSession() {
         registerSession(false);
         addOpenOrder(1L, 42);
 
@@ -105,7 +109,8 @@ class CancelOnDisconnectHandlerTest {
     }
 
     @Test
-    void should_notRegisterPendingCancelAll_when_codDisabled() {
+    @DisplayName("should not register pending cancel all when cod disabled")
+    void shouldNotRegisterPendingCancelAllWhenCodDisabled() {
         registerSession(false);
         addOpenOrder(1L, 42);
 
@@ -116,7 +121,8 @@ class CancelOnDisconnectHandlerTest {
 
     // No open orders
     @Test
-    void should_notDispatch_when_noOpenOrders() {
+    @DisplayName("should not dispatch when no open orders")
+    void shouldNotDispatchWhenNoOpenOrders() {
         registerSession(true);
 
         handler.onDisconnect(42, "SENDER", "TARGET");
@@ -127,7 +133,8 @@ class CancelOnDisconnectHandlerTest {
 
     // Mixed terminal and non-terminal orders
     @Test
-    void should_countNonTerminalOrders_accurately() {
+    @DisplayName("should count non terminal orders accurately")
+    void shouldCountNonTerminalOrdersAccurately() {
         registerSession(true);
         addOpenOrder(1L, 42);
         addOpenOrder(2L, 42);
@@ -142,7 +149,8 @@ class CancelOnDisconnectHandlerTest {
 
     // Session with no orders
     @Test
-    void should_handleCancelOnDisconnect_for_sessionWithoutAnyOrders() {
+    @DisplayName("should handle cancel on disconnect for session without any orders")
+    void shouldHandleCancelOnDisconnectForSessionWithoutAnyOrders() {
         registerSession(true);
         handler.onDisconnect(42, "SENDER", "TARGET");
         assertThat(dispatchedCommands).isEmpty();
@@ -150,14 +158,16 @@ class CancelOnDisconnectHandlerTest {
 
     // Unknown session (no participant info)
     @Test
-    void should_noOp_when_sessionInfoNotFound() {
+    @DisplayName("should no op when session info not found")
+    void shouldNoOpWhenSessionInfoNotFound() {
         handler.onDisconnect(42, "SENDER", "TARGET");
         assertThat(dispatchedCommands).isEmpty();
     }
 
     // senderCompId / targetCompId form (the sole onDisconnect overload).
     @Test
-    void artioOverload_dispatchesCancelAll_when_codEnabledAndOpenOrders() {
+    @DisplayName("artio overload dispatches cancel all when cod enabled and open orders")
+    void artioOverloadDispatchesCancelAllWhenCodEnabledAndOpenOrders() {
         registerSession(true);
         addOpenOrder(1L, 42);
         addOpenOrder(2L, 42);
@@ -171,7 +181,8 @@ class CancelOnDisconnectHandlerTest {
     }
 
     @Test
-    void artioOverload_noOp_when_codDisabled() {
+    @DisplayName("artio overload no op when cod disabled")
+    void artioOverloadNoOpWhenCodDisabled() {
         registerSession(false);
         addOpenOrder(1L, 42);
 
@@ -184,7 +195,8 @@ class CancelOnDisconnectHandlerTest {
     /// register the pending gate: no CANCELLED confirmations will ever
     /// arrive, so registration would block the participant's reconnection.
     @Test
-    void should_skipPendingRegistration_when_dispatchFails() {
+    @DisplayName("should skip pending registration when dispatch fails")
+    void shouldSkipPendingRegistrationWhenDispatchFails() {
         SessionDispatcherTest.FakeTransport fullShard = new SessionDispatcherTest.FakeTransport();
         fullShard.setShouldReturnFull(true);
         @SuppressWarnings("unchecked")

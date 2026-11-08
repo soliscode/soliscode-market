@@ -7,6 +7,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -40,7 +41,8 @@ class ConfigBroadcastTailerTest {
             Validator.alwaysValid());
 
     @Test
-    void drain_applies_recordToLocalOverlay(final @TempDir Path dir) {
+    @DisplayName("drain applies record to local overlay")
+    void drainAppliesRecordToLocalOverlay(final @TempDir Path dir) {
         ConfigKeyCatalog catalog = singletonCatalog(KEY);
         try (AdminBroadcastChannel writer =
                      new AdminBroadcastChannel(dir.toString(), false);
@@ -78,7 +80,8 @@ class ConfigBroadcastTailerTest {
     }
 
     @Test
-    void drain_skips_unknownKey(final @TempDir Path dir) {
+    @DisplayName("drain skips unknown key")
+    void drainSkipsUnknownKey(final @TempDir Path dir) {
         ConfigKeyCatalog empty = new ConfigKeyCatalog() {
             @Override
             public Optional<ConfigKey<?>> find(final String name) {

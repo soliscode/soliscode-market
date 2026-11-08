@@ -14,6 +14,7 @@ import java.util.concurrent.locks.LockSupport;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.slf4j.Logger;
@@ -84,7 +85,8 @@ class RollingDeploySystemTest {
     }
 
     @Test
-    void aRollingDeployOfTheMatchingCluster_underSteadyOrderFlow_rejectsAndLosesNoOrder() throws Exception {
+    @DisplayName("a rolling deploy of the matching cluster under steady order flow rejects and loses no order")
+    void aRollingDeployOfTheMatchingClusterUnderSteadyOrderFlowRejectsAndLosesNoOrder() throws Exception {
         MediaDriver driver = driver();
         int orderEntryPort = SharedPortAllocator.allocate();
         Path overlay = workDir.resolve("overlay.yml");

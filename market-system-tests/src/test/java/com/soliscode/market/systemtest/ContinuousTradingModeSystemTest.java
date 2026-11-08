@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.locks.LockSupport;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.Banner;
@@ -59,7 +60,8 @@ class ContinuousTradingModeSystemTest {
     private static final int AAPL = 1;
 
     @Test
-    void startedOutsideTradingHours_itTrades_acrossMidnight_andPastTheDefaultClose() throws Exception {
+    @DisplayName("started outside trading hours it trades across midnight and past the default close")
+    void startedOutsideTradingHoursItTradesAcrossMidnightAndPastTheDefaultClose() throws Exception {
         Path dir = Files.createTempDirectory("continuous-mode-");
         int oePort = SharedPortAllocator.allocate();
         ConfigurableApplicationContext venue = startVenue(oePort, dir,
@@ -123,7 +125,8 @@ class ContinuousTradingModeSystemTest {
     /// on the venue clock, while the instrument keeps trading: its Day orders end, the day's trades
     /// are settled, and those made after the cut are the next day's.
     @Test
-    void withTheAdministrativeCut_theEndOfDayRunsAtTheCut_whileTheInstrumentKeepsTrading() throws Exception {
+    @DisplayName("with the administrative cut the end of day runs at the cut while the instrument keeps trading")
+    void withTheAdministrativeCutTheEndOfDayRunsAtTheCutWhileTheInstrumentKeepsTrading() throws Exception {
         Path dir = Files.createTempDirectory("continuous-admin-cut-");
         int oePort = SharedPortAllocator.allocate();
         ConfigurableApplicationContext venue = startVenue(oePort, dir,

@@ -5,6 +5,7 @@ import java.util.Objects;
 import java.util.Set;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -48,28 +49,32 @@ class AdminCommandHandlerTest {
     }
 
     @Test
-    void handle_killSwitchSession_blocksSession_returnsOk() {
+    @DisplayName("handle kill switch session blocks session returns ok")
+    void handleKillSwitchSessionBlocksSessionReturnsOk() {
         AdminResponse resp = handler.handle(command(AdminCommandType.KILL_SWITCH_SESSION.wireValue(), 5, 0, 0, 1L));
         assertThat(resp.status()).isEqualTo(AdminResponseStatus.OK.wireValue());
         assertThat(killSwitchRegistry.isSessionBlocked(5)).isTrue();
     }
 
     @Test
-    void handle_killSwitchFirm_blocksFirm_returnsOk() {
+    @DisplayName("handle kill switch firm blocks firm returns ok")
+    void handleKillSwitchFirmBlocksFirmReturnsOk() {
         AdminResponse resp = handler.handle(command(AdminCommandType.KILL_SWITCH_FIRM.wireValue(), 0, 3, 0, 2L));
         assertThat(resp.status()).isEqualTo(AdminResponseStatus.OK.wireValue());
         assertThat(killSwitchRegistry.isFirmBlocked(3)).isTrue();
     }
 
     @Test
-    void handle_killSwitchAccount_blocksAccount_returnsOk() {
+    @DisplayName("handle kill switch account blocks account returns ok")
+    void handleKillSwitchAccountBlocksAccountReturnsOk() {
         AdminResponse resp = handler.handle(command(AdminCommandType.KILL_SWITCH_ACCOUNT.wireValue(), 0, 0, 7, 3L));
         assertThat(resp.status()).isEqualTo(AdminResponseStatus.OK.wireValue());
         assertThat(killSwitchRegistry.isAccountBlocked(7)).isTrue();
     }
 
     @Test
-    void handle_blockTarget_blocksExactlyTheScopedTarget() {
+    @DisplayName("handle block target blocks exactly the scoped target")
+    void handleBlockTargetBlocksExactlyTheScopedTarget() {
         AdminResponse resp = handler.handle(scoped(AdminCommandType.BLOCK_TARGET, KillSwitchScope.SESSION, 9, 0, 0));
         assertThat(resp.status()).isEqualTo(AdminResponseStatus.OK.wireValue());
         assertThat(killSwitchRegistry.isSessionBlocked(9)).isTrue();
@@ -83,7 +88,8 @@ class AdminCommandHandlerTest {
     }
 
     @Test
-    void handle_unblockTarget_unblocksExactlyTheScopedTarget() {
+    @DisplayName("handle unblock target unblocks exactly the scoped target")
+    void handleUnblockTargetUnblocksExactlyTheScopedTarget() {
         killSwitchRegistry.blockSession(11);
         killSwitchRegistry.blockSession(12);
         killSwitchRegistry.blockFirm(5);
@@ -103,14 +109,16 @@ class AdminCommandHandlerTest {
     }
 
     @Test
-    void handle_blockOrUnblock_withoutScope_isRejected() {
+    @DisplayName("handle block or unblock without scope is rejected")
+    void handleBlockOrUnblockWithoutScopeIsRejected() {
         AdminResponse resp = handler.handle(command(AdminCommandType.BLOCK_TARGET.wireValue(), 9, 0, 0, 4L));
         assertThat(resp.status()).isEqualTo(AdminResponseStatus.ERROR.wireValue());
         assertThat(killSwitchRegistry.isSessionBlocked(9)).isFalse();
     }
 
     @Test
-    void handle_queryBlocked_listsEveryBlockedTarget() {
+    @DisplayName("handle query blocked lists every blocked target")
+    void handleQueryBlockedListsEveryBlockedTarget() {
         killSwitchRegistry.blockSession(12);
         killSwitchRegistry.blockSession(3);
         killSwitchRegistry.blockFirm(5);
@@ -120,13 +128,15 @@ class AdminCommandHandlerTest {
     }
 
     @Test
-    void handle_delegatesToSessionAdminHandler_forQueryAllSessions() {
+    @DisplayName("handle delegates to session admin handler for query all sessions")
+    void handleDelegatesToSessionAdminHandlerForQueryAllSessions() {
         AdminResponse resp = handler.handle(command(AdminCommandType.QUERY_ALL_SESSIONS.wireValue(), 0, 0, 0, 6L));
         assertThat(resp.status()).isEqualTo(AdminResponseStatus.OK.wireValue());
     }
 
     @Test
-    void handle_unknownCommandType_returnsNotFound() {
+    @DisplayName("handle unknown command type returns not found")
+    void handleUnknownCommandTypeReturnsNotFound() {
         AdminResponse resp = handler.handle(command(999, 0, 0, 0, 7L));
         assertThat(resp.status()).isEqualTo(AdminResponseStatus.NOT_FOUND.wireValue());
     }

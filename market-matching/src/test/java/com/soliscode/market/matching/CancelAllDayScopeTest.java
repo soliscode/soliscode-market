@@ -1,5 +1,6 @@
 package com.soliscode.market.matching;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -22,7 +23,8 @@ class CancelAllDayScopeTest {
     private static final int CANCELLED = ExecType.CANCELLED.wireValue();
 
     @Test
-    void sentForOneInstrument_itCancelsThatInstrumentsDayOrders_only() {
+    @DisplayName("sent for one instrument it cancels that instruments day orders only")
+    void sentForOneInstrumentItCancelsThatInstrumentsDayOrdersOnly() {
         TestVenue venue = venueWithOrders();
 
         venue.apply(cancelAllDay().instrumentId(SECOND).quantity(MatchingInstruments.ONE_INSTRUMENT));
@@ -33,7 +35,8 @@ class CancelAllDayScopeTest {
     }
 
     @Test
-    void sentForEveryInstrument_itCancelsAllDayOrders_andNoOthers() {
+    @DisplayName("sent for every instrument it cancels all day orders and no others")
+    void sentForEveryInstrumentItCancelsAllDayOrdersAndNoOthers() {
         TestVenue venue = venueWithOrders();
 
         venue.apply(cancelAllDay());
@@ -46,7 +49,8 @@ class CancelAllDayScopeTest {
     }
 
     @Test
-    void sentForAnInstrumentThatDoesNotExist_itDoesNothing() {
+    @DisplayName("sent for an instrument that does not exist it does nothing")
+    void sentForAnInstrumentThatDoesNotExistItDoesNothing() {
         TestVenue venue = venueWithOrders();
 
         venue.apply(cancelAllDay().instrumentId(99).quantity(MatchingInstruments.ONE_INSTRUMENT));
@@ -56,7 +60,8 @@ class CancelAllDayScopeTest {
     }
 
     @Test
-    void sentTwice_theSecondCancelsNothingMore() {
+    @DisplayName("sent twice the second cancels nothing more")
+    void sentTwiceTheSecondCancelsNothingMore() {
         TestVenue venue = venueWithOrders();
         venue.apply(cancelAllDay());
         int eventsAfterTheFirst = venue.events.size();

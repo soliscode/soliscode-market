@@ -4,6 +4,7 @@ import java.time.Duration;
 import java.util.UUID;
 
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
@@ -59,7 +60,8 @@ class AdminHaltResumeSystemTest extends TopologyASystemTest {
     /// the instrument to HALTED; subsequent NewOrderSingle is rejected by
     /// PreTradeValidator; cancels of resting orders are still permitted.
     @Test
-    void admin_haltInstrument_blocksFurtherOrders() {
+    @DisplayName("admin halt instrument blocks further orders")
+    void adminHaltInstrumentBlocksFurtherOrders() {
         /// Place a resting buy before halt.
         String restingId = uniqueId();
         artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
@@ -107,7 +109,8 @@ class AdminHaltResumeSystemTest extends TopologyASystemTest {
 
     /// AC-AD-04 end-to-end: RESUME_INSTRUMENT after a halt restores order entry.
     @Test
-    void admin_resumeInstrument_restoresOrderEntry() {
+    @DisplayName("admin resume instrument restores order entry")
+    void adminResumeInstrumentRestoresOrderEntry() {
         // Halt first.
         adminCommandRouter.route(
                 new SimpleAdminCommand()

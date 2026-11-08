@@ -103,30 +103,30 @@ OrderContext build()
 
 | Method | Scenario | Validates |
 |--------|----------|-----------|
-| `should_returnNull_when_keyNotPresent` | `get()` on empty map | Returns `null` |
-| `should_insertAndRetrieve_when_singleEntry` | Single put/get round-trip | `get(k)` returns inserted value |
-| `should_maintainAscendingKeyOrder_when_insertedOutOfOrder` | Insert keys {5,1,3}; iterate | `forEach` visits keys in order 1,3,5 |
-| `should_returnPreviousValue_when_keyReplaced` | `put()` with existing key | Returns prior value; `size()` unchanged |
-| `should_returnNull_when_removingAbsentKey` | `remove()` on absent key | Returns `null`; size unchanged |
-| `should_decrementSize_when_keyRemoved` | `remove()` on present key | Returns removed value; `size()` decrements |
-| `should_provideFirstKey_when_mapNonEmpty` | Insert {3,1,2}; `firstKey()` | Returns 1 |
-| `should_provideLastKey_when_mapNonEmpty` | Insert {3,1,2}; `lastKey()` | Returns 3 |
-| `should_throwOnFirstKey_when_mapEmpty` | `firstKey()` on empty map | Throws `NoSuchElementException` (or implementation-defined exception) |
-| `should_throwOnLastKey_when_mapEmpty` | `lastKey()` on empty map | Throws `NoSuchElementException` |
-| `should_rejectInsert_when_capacityExceeded` | Insert `capacity + 1` entries | Throws `IllegalStateException` or defined overflow exception |
-| `should_handleMaxLongKey` | `put(Long.MAX_VALUE, v)` | Insert and retrieve succeeds; `lastKey()` = `Long.MAX_VALUE` |
-| `should_handleMinLongKey` | `put(Long.MIN_VALUE, v)` | `firstKey()` = `Long.MIN_VALUE` |
-| `should_handleBidPriceKeyConvention` | Keys = `Long.MAX_VALUE - price` for bids | Descending price iteration via ascending key order |
-| `should_iterateInKeyOrderWithoutAllocation` | `forEach` over 100 entries | All entries visited; consumer captures count only (no object allocation assertion, tested in benchmark) |
-| `should_returnTrueForIsEmpty_when_noEntries` | Fresh map | `isEmpty()` = true |
-| `should_returnFalseForIsEmpty_when_hasEntries` | After one put | `isEmpty()` = false |
-| `should_reportCorrectSize_when_multipleOpsPerformed` | Put 5, remove 2 | `size()` = 3 |
-| `should_supportDuplicateValueObjects` | Two keys mapping to equal values | Both stored; `get()` returns distinct instances by key |
-| `should_preserveInsertOrder_within_forEachIteration` | Keys inserted in reverse order, iterated | `forEach` yields ascending key order |
-| `should_allowReinsertion_after_removal` | Put key, remove key, put same key again | Second value retrieved correctly |
-| `should_returnZeroSize_when_empty` | New map | `size()` = 0 |
-| `should_iterateAllEntries_when_fullCapacity` | Fill to capacity, `forEach` | All entries visited exactly once |
-| `should_correctlyLocateSurroundingKeys_after_interleaved_operations` | Put {1,5,3}, remove 3, put 4 | Key order is {1,4,5} |
+| `shouldReturnNullWhenKeyNotPresent` | `get()` on empty map | Returns `null` |
+| `shouldInsertAndRetrieveWhenSingleEntry` | Single put/get round-trip | `get(k)` returns inserted value |
+| `shouldMaintainAscendingKeyOrderWhenInsertedOutOfOrder` | Insert keys {5,1,3}; iterate | `forEach` visits keys in order 1,3,5 |
+| `shouldReturnPreviousValueWhenKeyReplaced` | `put()` with existing key | Returns prior value; `size()` unchanged |
+| `shouldReturnNullWhenRemovingAbsentKey` | `remove()` on absent key | Returns `null`; size unchanged |
+| `shouldDecrementSizeWhenKeyRemoved` | `remove()` on present key | Returns removed value; `size()` decrements |
+| `shouldProvideFirstKeyWhenMapNonEmpty` | Insert {3,1,2}; `firstKey()` | Returns 1 |
+| `shouldProvideLastKeyWhenMapNonEmpty` | Insert {3,1,2}; `lastKey()` | Returns 3 |
+| `shouldThrowOnFirstKeyWhenMapEmpty` | `firstKey()` on empty map | Throws `NoSuchElementException` (or implementation-defined exception) |
+| `shouldThrowOnLastKeyWhenMapEmpty` | `lastKey()` on empty map | Throws `NoSuchElementException` |
+| `shouldRejectInsertWhenCapacityExceeded` | Insert `capacity + 1` entries | Throws `IllegalStateException` or defined overflow exception |
+| `shouldHandleMaxLongKey` | `put(Long.MAX_VALUE, v)` | Insert and retrieve succeeds; `lastKey()` = `Long.MAX_VALUE` |
+| `shouldHandleMinLongKey` | `put(Long.MIN_VALUE, v)` | `firstKey()` = `Long.MIN_VALUE` |
+| `shouldHandleBidPriceKeyConvention` | Keys = `Long.MAX_VALUE - price` for bids | Descending price iteration via ascending key order |
+| `shouldIterateInKeyOrderWithoutAllocation` | `forEach` over 100 entries | All entries visited; consumer captures count only (no object allocation assertion, tested in benchmark) |
+| `shouldReturnTrueForIsEmptyWhenNoEntries` | Fresh map | `isEmpty()` = true |
+| `shouldReturnFalseForIsEmptyWhenHasEntries` | After one put | `isEmpty()` = false |
+| `shouldReportCorrectSizeWhenMultipleOpsPerformed` | Put 5, remove 2 | `size()` = 3 |
+| `shouldSupportDuplicateValueObjects` | Two keys mapping to equal values | Both stored; `get()` returns distinct instances by key |
+| `shouldPreserveInsertOrderWithinForEachIteration` | Keys inserted in reverse order, iterated | `forEach` yields ascending key order |
+| `shouldAllowReinsertionAfterRemoval` | Put key, remove key, put same key again | Second value retrieved correctly |
+| `shouldReturnZeroSizeWhenEmpty` | New map | `size()` = 0 |
+| `shouldIterateAllEntriesWhenFullCapacity` | Fill to capacity, `forEach` | All entries visited exactly once |
+| `shouldCorrectlyLocateSurroundingKeysAfterInterleavedOperations` | Put {1,5,3}, remove 3, put 4 | Key order is {1,4,5} |
 
 ### `OrderContextTest`
 
@@ -146,10 +146,10 @@ OrderContext build()
 | `should_accumulateCumNotional_for_avgPxComputation` | Fill at price 1000000000 (i.e. 1.0), qty 50 | `cumNotional` (128-bit) = 50 × 1000000000; `averagePrice()` = 1000000000 |
 | `should_decreaseLeavesQty_on_each_partial_fill` | Order qty 300, two fills of 100 | `leavesQty` = 100 |
 | `should_setLeavesQtyToZero_on_full_fill` | Order qty 100, fill qty 100 | `leavesQty` = 0 |
-| `should_preserveClOrdId_as_string` | Set `clOrdId = "ABC-123"` | Retrieved as `"ABC-123"` (no interning) |
-| `should_preserveOrigClOrdId_independently` | Set both `clOrdId` and `origClOrdId` | Both fields hold distinct values |
-| `should_storeAndRetrieveAllFixFields` | Build with all fields set | Each accessor returns the set value |
-| `should_holdIndependentStatePerInstance` | Two `OrderContext` instances | Mutation of one does not affect the other |
+| `shouldPreserveClOrdIdAsString` | Set `clOrdId = "ABC-123"` | Retrieved as `"ABC-123"` (no interning) |
+| `shouldPreserveOrigClOrdIdIndependently` | Set both `clOrdId` and `origClOrdId` | Both fields hold distinct values |
+| `shouldStoreAndRetrieveAllFixFields` | Build with all fields set | Each accessor returns the set value |
+| `shouldHoldIndependentStatePerInstance` | Two `OrderContext` instances | Mutation of one does not affect the other |
 
 ### `SideTest`
 
@@ -158,10 +158,10 @@ OrderContext build()
 
 | Method | Scenario | Validates |
 |--------|----------|-----------|
-| `should_haveCorrectWireValue_forBuy` | `Side.BUY.wireValue()` | Returns 0 |
-| `should_haveCorrectWireValue_forSell` | `Side.SELL.wireValue()` | Returns 1 |
-| `should_haveExactlyTwoValues` | `Side.values().length` | Returns 2 |
-| `should_beRetrievableByOrdinal` | `Side.values()[0]` | Returns `BUY` |
+| `shouldHaveCorrectWireValueForBuy` | `Side.BUY.wireValue()` | Returns 0 |
+| `shouldHaveCorrectWireValueForSell` | `Side.SELL.wireValue()` | Returns 1 |
+| `shouldHaveExactlyTwoValues` | `Side.values().length` | Returns 2 |
+| `shouldBeRetrievableByOrdinal` | `Side.values()[0]` | Returns `BUY` |
 
 ### `OrderTypeTest`
 
@@ -170,12 +170,12 @@ OrderContext build()
 
 | Method | Scenario | Validates |
 |--------|----------|-----------|
-| `should_haveCorrectWireValue_forLimit` | `LIMIT.wireValue()` | 0 |
-| `should_haveCorrectWireValue_forMarket` | `MARKET.wireValue()` | 1 |
-| `should_haveCorrectWireValue_forIoc` | `IOC.wireValue()` | 2 |
-| `should_haveCorrectWireValue_forFok` | `FOK.wireValue()` | 3 |
-| `should_haveCorrectWireValue_forStop` | `STOP.wireValue()` | 4 |
-| `should_haveCorrectWireValue_forStopLimit` | `STOP_LIMIT.wireValue()` | 5 |
+| `shouldHaveCorrectWireValueForLimit` | `LIMIT.wireValue()` | 0 |
+| `shouldHaveCorrectWireValueForMarket` | `MARKET.wireValue()` | 1 |
+| `shouldHaveCorrectWireValueForIoc` | `IOC.wireValue()` | 2 |
+| `shouldHaveCorrectWireValueForFok` | `FOK.wireValue()` | 3 |
+| `shouldHaveCorrectWireValueForStop` | `STOP.wireValue()` | 4 |
+| `shouldHaveCorrectWireValueForStopLimit` | `STOP_LIMIT.wireValue()` | 5 |
 
 ### `TimeInForceTest`
 
@@ -184,11 +184,11 @@ OrderContext build()
 
 | Method | Scenario | Validates |
 |--------|----------|-----------|
-| `should_haveCorrectWireValue_forDay` | `DAY.wireValue()` | 0 |
-| `should_haveCorrectWireValue_forGtc` | `GTC.wireValue()` | 1 |
-| `should_haveCorrectWireValue_forIoc` | `IOC.wireValue()` | 3 |
-| `should_haveCorrectWireValue_forFok` | `FOK.wireValue()` | 4 |
-| `should_haveCorrectWireValue_forGtd` | `GTD.wireValue()` | 6 |
+| `shouldHaveCorrectWireValueForDay` | `DAY.wireValue()` | 0 |
+| `shouldHaveCorrectWireValueForGtc` | `GTC.wireValue()` | 1 |
+| `shouldHaveCorrectWireValueForIoc` | `IOC.wireValue()` | 3 |
+| `shouldHaveCorrectWireValueForFok` | `FOK.wireValue()` | 4 |
+| `shouldHaveCorrectWireValueForGtd` | `GTD.wireValue()` | 6 |
 
 ### `ExecTypeTest`
 
@@ -197,13 +197,13 @@ OrderContext build()
 
 | Method | Scenario | Validates |
 |--------|----------|-----------|
-| `should_haveCorrectWireValue_forNew` | `NEW.wireValue()` | 0 |
-| `should_haveCorrectWireValue_forPartialFill` | `PARTIAL_FILL.wireValue()` | 1 |
-| `should_haveCorrectWireValue_forFill` | `FILL.wireValue()` | 2 |
-| `should_haveCorrectWireValue_forCancelled` | `CANCELLED.wireValue()` | 3 (not FIX '4') |
-| `should_haveCorrectWireValue_forRejected` | `REJECTED.wireValue()` | 4 (not FIX '8') |
-| `should_haveCorrectWireValue_forReplace` | `REPLACE.wireValue()` | 5 |
-| `should_haveCorrectWireValue_forExpired` | `EXPIRED.wireValue()` | 6 |
+| `shouldHaveCorrectWireValueForNew` | `NEW.wireValue()` | 0 |
+| `shouldHaveCorrectWireValueForPartialFill` | `PARTIAL_FILL.wireValue()` | 1 |
+| `shouldHaveCorrectWireValueForFill` | `FILL.wireValue()` | 2 |
+| `shouldHaveCorrectWireValueForCancelled` | `CANCELLED.wireValue()` | 3 (not FIX '4') |
+| `shouldHaveCorrectWireValueForRejected` | `REJECTED.wireValue()` | 4 (not FIX '8') |
+| `shouldHaveCorrectWireValueForReplace` | `REPLACE.wireValue()` | 5 |
+| `shouldHaveCorrectWireValueForExpired` | `EXPIRED.wireValue()` | 6 |
 
 ### `CommandTypeTest`
 
@@ -212,14 +212,14 @@ OrderContext build()
 
 | Method | Scenario | Validates |
 |--------|----------|-----------|
-| `should_haveCorrectWireValue_forNewOrder` | `NEW_ORDER.wireValue()` | 1 |
-| `should_haveCorrectWireValue_forCancel` | `CANCEL.wireValue()` | 2 |
-| `should_haveCorrectWireValue_forCancelReplace` | `CANCEL_REPLACE.wireValue()` | 3 |
-| `should_haveCorrectWireValue_forCancelAll` | `CANCEL_ALL.wireValue()` | 4 |
-| `should_haveCorrectWireValue_forStateTransition` | `STATE_TRANSITION.wireValue()` | 5 |
-| `should_haveCorrectWireValue_forKillSwitchSession` | `KILL_SWITCH_SESSION.wireValue()` | 6 |
-| `should_haveCorrectWireValue_forKillSwitchFirm` | `KILL_SWITCH_FIRM.wireValue()` | 7 |
-| `should_haveCorrectWireValue_forKillSwitchAccount` | `KILL_SWITCH_ACCOUNT.wireValue()` | 8 |
+| `shouldHaveCorrectWireValueForNewOrder` | `NEW_ORDER.wireValue()` | 1 |
+| `shouldHaveCorrectWireValueForCancel` | `CANCEL.wireValue()` | 2 |
+| `shouldHaveCorrectWireValueForCancelReplace` | `CANCEL_REPLACE.wireValue()` | 3 |
+| `shouldHaveCorrectWireValueForCancelAll` | `CANCEL_ALL.wireValue()` | 4 |
+| `shouldHaveCorrectWireValueForStateTransition` | `STATE_TRANSITION.wireValue()` | 5 |
+| `shouldHaveCorrectWireValueForKillSwitchSession` | `KILL_SWITCH_SESSION.wireValue()` | 6 |
+| `shouldHaveCorrectWireValueForKillSwitchFirm` | `KILL_SWITCH_FIRM.wireValue()` | 7 |
+| `shouldHaveCorrectWireValueForKillSwitchAccount` | `KILL_SWITCH_ACCOUNT.wireValue()` | 8 |
 
 ### `EventTypeTest`
 
@@ -228,11 +228,11 @@ OrderContext build()
 
 | Method | Scenario | Validates |
 |--------|----------|-----------|
-| `should_haveCorrectWireValue_forExecReport` | `EXEC_REPORT.wireValue()` | 1 |
-| `should_haveCorrectWireValue_forBookChanged` | `BOOK_CHANGED.wireValue()` | 2 |
-| `should_haveCorrectWireValue_forPriceReference` | `PRICE_REFERENCE.wireValue()` | 3 |
-| `should_haveCorrectWireValue_forPhaseChange` | `PHASE_CHANGE.wireValue()` | 4 |
-| `should_haveCorrectWireValue_forKillSwitchAck` | `KILL_SWITCH_ACK.wireValue()` | 5 |
+| `shouldHaveCorrectWireValueForExecReport` | `EXEC_REPORT.wireValue()` | 1 |
+| `shouldHaveCorrectWireValueForBookChanged` | `BOOK_CHANGED.wireValue()` | 2 |
+| `shouldHaveCorrectWireValueForPriceReference` | `PRICE_REFERENCE.wireValue()` | 3 |
+| `shouldHaveCorrectWireValueForPhaseChange` | `PHASE_CHANGE.wireValue()` | 4 |
+| `shouldHaveCorrectWireValueForKillSwitchAck` | `KILL_SWITCH_ACK.wireValue()` | 5 |
 
 ### `RfqEnumTest`
 
@@ -241,18 +241,18 @@ OrderContext build()
 
 | Method | Scenario | Validates |
 |--------|----------|-----------|
-| `should_haveCorrectWireValues_forRfqSide` | All three values | BUY=0, SELL=1, TWO_WAY=2 |
-| `should_haveCorrectWireValues_forRfqCommandType` | All five values | 1-5 sequential |
-| `should_haveCorrectWireValues_forRfqEventType` | All six values | 1-6 sequential |
+| `shouldHaveCorrectWireValuesForRfqSide` | All three values | BUY=0, SELL=1, TWO_WAY=2 |
+| `shouldHaveCorrectWireValuesForRfqCommandType` | All five values | 1-5 sequential |
+| `shouldHaveCorrectWireValuesForRfqEventType` | All six values | 1-6 sequential |
 | `should_haveNoWireValue_forRfqStage` | Two enum values exist | `QUOTE_PRESENTATION`, `TRADE_EXECUTION` |
-| `should_haveAllStates_forRfqSessionState` | Six enum values | OPEN, QUOTES_PRESENTED, NEGOTIATING, EXECUTED, EXPIRED, CANCELLED |
-| `should_haveCorrectWireValues_forTimerType` | WINDOW_EXPIRED, QUOTE_EXPIRED | 1, 2 |
-| `should_haveAllModes_forTradingMode` | Three enum values | ORDER, RFQ, BOTH |
-| `should_haveNoDuplicateWireValues_forRfqCommandType` | All wire values | All distinct |
-| `should_haveNoDuplicateWireValues_forRfqEventType` | All wire values | All distinct |
-| `should_haveNoDuplicateWireValues_forCommandType` | All wire values | 1-8, no collision |
-| `should_haveNoDuplicateWireValues_forEventType` | All wire values | 1-5, no collision |
-| `should_haveNoDuplicateWireValues_forExecType` | All wire values | 0-6, no collision |
+| `shouldHaveAllStatesForRfqSessionState` | Six enum values | OPEN, QUOTES_PRESENTED, NEGOTIATING, EXECUTED, EXPIRED, CANCELLED |
+| `shouldHaveCorrectWireValuesForTimerType` | WINDOW_EXPIRED, QUOTE_EXPIRED | 1, 2 |
+| `shouldHaveAllModesForTradingMode` | Three enum values | ORDER, RFQ, BOTH |
+| `shouldHaveNoDuplicateWireValuesForRfqCommandType` | All wire values | All distinct |
+| `shouldHaveNoDuplicateWireValuesForRfqEventType` | All wire values | All distinct |
+| `shouldHaveNoDuplicateWireValuesForCommandType` | All wire values | 1-8, no collision |
+| `shouldHaveNoDuplicateWireValuesForEventType` | All wire values | 1-5, no collision |
+| `shouldHaveNoDuplicateWireValuesForExecType` | All wire values | 0-6, no collision |
 
 ### `TransportContractTest`
 
@@ -269,16 +269,16 @@ public abstract class TransportContractTest {
 
 | Method | Scenario | Validates |
 |--------|----------|-----------|
-| `should_returnTrue_when_commandSuccessfullySent` | Send one command to empty queue | `send()` returns `true` |
-| `should_returnFalse_when_sendToFullTransport` | Fill to capacity then send one more | `send()` returns `false` without throwing |
-| `should_returnNull_when_pollOnEmptyQueue` | `poll()` on empty transport | Returns `null` |
+| `shouldReturnTrueWhenCommandSuccessfullySent` | Send one command to empty queue | `send()` returns `true` |
+| `shouldReturnFalseWhenSendToFullTransport` | Fill to capacity then send one more | `send()` returns `false` without throwing |
+| `shouldReturnNullWhenPollOnEmptyQueue` | `poll()` on empty transport | Returns `null` |
 | `should_roundTrip_command_via_send_and_poll` | Send one command; poll it back | Polled event/command fields match sent fields |
 | `should_drainUpToLimit_events` | Enqueue 5 events; `drain(h, 3)` | Handler called 3 times; returns 3 |
-| `should_drainZero_when_empty` | `drain(h, 10)` on empty transport | Handler never called; returns 0 |
-| `should_returnFalseOnSend_after_close` | `close()` then `send()` | Returns `false` |
-| `should_returnNullOnPoll_after_close` | `close()` then `poll()` | Returns `null` |
-| `should_beIdempotent_on_close` | `close()` twice | No exception thrown |
-| `should_processCommandsInFifoOrder` | Send 3 commands with identifiable orderId values | `poll()` returns them in send order |
+| `shouldDrainZeroWhenEmpty` | `drain(h, 10)` on empty transport | Handler never called; returns 0 |
+| `shouldReturnFalseOnSendAfterClose` | `close()` then `send()` | Returns `false` |
+| `shouldReturnNullOnPollAfterClose` | `close()` then `poll()` | Returns `null` |
+| `shouldBeIdempotentOnClose` | `close()` twice | No exception thrown |
+| `shouldProcessCommandsInFifoOrder` | Send 3 commands with identifiable orderId values | `poll()` returns them in send order |
 
 ### `MatchingEngineContractTest`
 
@@ -296,14 +296,14 @@ public abstract class MatchingEngineContractTest {
 
 | Method | Scenario | Validates |
 |--------|----------|-----------|
-| `should_returnNonNullList_when_submitted` | Any valid command | Return value is never `null` |
-| `should_returnNewAck_when_noMatchOnSubmit` | Buy limit with no opposing | Result contains `ExecType=NEW` event |
+| `shouldReturnNonNullListWhenSubmitted` | Any valid command | Return value is never `null` |
+| `shouldReturnNewAckWhenNoMatchOnSubmit` | Buy limit with no opposing | Result contains `ExecType=NEW` event |
 | `should_throwIllegalState_when_bookIsCrossedAfterProcessing` | Engine in crossed state | `IllegalStateException` thrown |
-| `should_invalidateReturnedList_on_next_submit` | Retain list reference; call submit again | List contents replaced (reference still valid but reflects new call) |
-| `should_returnEmptyList_when_cancelUnknownOrder` | Cancel for `orderId` not in book | Result contains `ExecType=REJECTED` event |
-| `should_returnFillEvents_when_matchOccurs` | Crossing bid/ask orders | Fill events with non-zero `fillPrice` and `fillQuantity` |
-| `should_returnRejectedEvent_when_cancelReplaceUnknownOrder` | CancelReplace with unknown orderId | `ExecType=REJECTED` in result |
-| `should_returnEmptyList_forCancelAll_with_noOpenOrders` | `CancelAll` on empty engine | Empty result list |
+| `shouldInvalidateReturnedListOnNextSubmit` | Retain list reference; call submit again | List contents replaced (reference still valid but reflects new call) |
+| `shouldReturnEmptyListWhenCancelUnknownOrder` | Cancel for `orderId` not in book | Result contains `ExecType=REJECTED` event |
+| `shouldReturnFillEventsWhenMatchOccurs` | Crossing bid/ask orders | Fill events with non-zero `fillPrice` and `fillQuantity` |
+| `shouldReturnRejectedEventWhenCancelReplaceUnknownOrder` | CancelReplace with unknown orderId | `ExecType=REJECTED` in result |
+| `shouldReturnEmptyListForCancelAllWithNoOpenOrders` | `CancelAll` on empty engine | Empty result list |
 
 ### `LeaseManagerContractTest`
 
@@ -319,16 +319,16 @@ public abstract class LeaseManagerContractTest {
 
 | Method | Scenario | Validates |
 |--------|----------|-----------|
-| `should_returnPositiveToken_when_leaseAcquired` | Fresh `LeaseManager`; `tryAcquire()` | Returns positive token |
-| `should_indicateHeld_when_acquired` | `tryAcquire()` succeeds | `isHeld()` = true |
-| `should_returnCurrentToken_when_leaseHeld` | After `tryAcquire()` | `currentFencingToken()` equals returned token |
-| `should_returnNegativeOne_when_alreadyHeld` | `tryAcquire()` twice on same manager | Second call returns -1 |
-| `should_indicateNotHeld_after_release` | Acquire then `release(token)` | `isHeld()` = false after release |
-| `should_permitReacquisition_after_release` | Acquire, release, acquire again | Second `tryAcquire()` returns positive token |
-| `should_incrementToken_on_reacquisition` | Acquire, release, acquire | Second token > first token |
-| `should_noOp_on_heartbeat_with_staleToken` | Acquire, then `heartbeat(token - 1)` | No exception; `isHeld()` unchanged |
-| `should_noOp_on_release_with_staleToken` | Acquire, release with wrong token | `isHeld()` unchanged (still held or already released per impl contract) |
-| `should_beThreadSafe_for_isHeld_and_currentFencingToken` | Concurrent `isHeld()` + `currentFencingToken()` reads | No data race / no exception |
+| `shouldReturnPositiveTokenWhenLeaseAcquired` | Fresh `LeaseManager`; `tryAcquire()` | Returns positive token |
+| `shouldIndicateHeldWhenAcquired` | `tryAcquire()` succeeds | `isHeld()` = true |
+| `shouldReturnCurrentTokenWhenLeaseHeld` | After `tryAcquire()` | `currentFencingToken()` equals returned token |
+| `shouldReturnNegativeOneWhenAlreadyHeld` | `tryAcquire()` twice on same manager | Second call returns -1 |
+| `shouldIndicateNotHeldAfterRelease` | Acquire then `release(token)` | `isHeld()` = false after release |
+| `shouldPermitReacquisitionAfterRelease` | Acquire, release, acquire again | Second `tryAcquire()` returns positive token |
+| `shouldIncrementTokenOnReacquisition` | Acquire, release, acquire | Second token > first token |
+| `shouldNoOpOnHeartbeatWithStaleToken` | Acquire, then `heartbeat(token - 1)` | No exception; `isHeld()` unchanged |
+| `shouldNoOpOnReleaseWithStaleToken` | Acquire, release with wrong token | `isHeld()` unchanged (still held or already released per impl contract) |
+| `shouldBeThreadSafeForIsHeldAndCurrentFencingToken` | Concurrent `isHeld()` + `currentFencingToken()` reads | No data race / no exception |
 
 ### `ModuleDependencyTest`
 
@@ -337,7 +337,7 @@ public abstract class LeaseManagerContractTest {
 
 | Method | Scenario | Validates |
 |--------|----------|-----------|
-| `should_haveNoThirdPartyCompileDependencies` | Inspect classpath entries visible at compile scope | Only `rt.jar` / JDK modules; zero third-party JARs |
+| `shouldHaveNoThirdPartyCompileDependencies` | Inspect classpath entries visible at compile scope | Only `rt.jar` / JDK modules; zero third-party JARs |
 
 **Implementation note:** This test uses the `ClassLoader.getSystemClassLoader().getURLs()` (or `ModuleLayer` API in Java 25) to enumerate compile-time classpath entries at test runtime. Any entry not from the JDK constitutes a failure. This test enforces the module constraint documented in section 1 of `market-api.md`.
 
@@ -398,13 +398,13 @@ public static class MapState {
 | N-03: Allocation-free hot path — `SortedLongKeyMap` | `SortedLongKeyMapBenchmark` | `benchmarkForEach_fullIteration` with `-prof gc` | Zero allocation per `forEach` call |
 | N-06: Independent testability of matching engine | `MatchingEngineContractTest` | All methods | Engine is fully testable against the interface alone |
 | N-08: Extensibility via strategy interfaces | `TransportContractTest`, `MatchingEngineContractTest`, `LeaseManagerContractTest` | All contract methods | New implementations tested by extending the abstract test class |
-| ADR-001: No cross-layer compile deps | `ModuleDependencyTest` | `should_haveNoThirdPartyCompileDependencies` | Zero third-party JAR dependencies enforced at test time |
-| ADR-004: Transport/codec separation | `TransportContractTest` | `should_returnFalseOnSend_after_close`, `should_returnNullOnPoll_after_close` | Transport contract is codec-agnostic |
+| ADR-001: No cross-layer compile deps | `ModuleDependencyTest` | `shouldHaveNoThirdPartyCompileDependencies` | Zero third-party JAR dependencies enforced at test time |
+| ADR-004: Transport/codec separation | `TransportContractTest` | `shouldReturnFalseOnSendAfterClose`, `shouldReturnNullOnPollAfterClose` | Transport contract is codec-agnostic |
 | Wire value correctness (all `commandType` / `eventType` routing) | `CommandTypeTest`, `EventTypeTest`, `ExecTypeTest`, `RfqEnumTest` | All wire-value assertion methods | Prevents silent routing failures if a wire value is changed |
-| `CommandType` 5–8 (kill switch / state transition) present | `CommandTypeTest` | `should_haveCorrectWireValue_forStateTransition`, `should_haveCorrectWireValue_forKillSwitchSession`, `should_haveCorrectWireValue_forKillSwitchFirm`, `should_haveCorrectWireValue_forKillSwitchAccount` | ADR traceable to Features 016 and 020 |
-| `EventType` 4–5 (phase change / kill switch ack) present | `EventTypeTest` | `should_haveCorrectWireValue_forPhaseChange`, `should_haveCorrectWireValue_forKillSwitchAck` | No collision between feature 016 (=4) and 020 (=5) |
+| `CommandType` 5–8 (kill switch / state transition) present | `CommandTypeTest` | `shouldHaveCorrectWireValueForStateTransition`, `shouldHaveCorrectWireValueForKillSwitchSession`, `shouldHaveCorrectWireValueForKillSwitchFirm`, `shouldHaveCorrectWireValueForKillSwitchAccount` | ADR traceable to Features 016 and 020 |
+| `EventType` 4–5 (phase change / kill switch ack) present | `EventTypeTest` | `shouldHaveCorrectWireValueForPhaseChange`, `shouldHaveCorrectWireValueForKillSwitchAck` | No collision between feature 016 (=4) and 020 (=5) |
 | `pendingReplace` flag semantics | `OrderContextTest` | `should_notClearPendingReplace_when_partialFillArrives`, `should_clearPendingReplace_*` | Session layer depends on this for duplicate cancel-replace rejection |
-| Bid key encoding convention (`Long.MAX_VALUE - price`) | `SortedLongKeyMapTest` | `should_handleBidPriceKeyConvention` | Ensures descending price iteration for bids works correctly |
+| Bid key encoding convention (`Long.MAX_VALUE - price`) | `SortedLongKeyMapTest` | `shouldHandleBidPriceKeyConvention` | Ensures descending price iteration for bids works correctly |
 
 ---
 
@@ -465,8 +465,8 @@ Downstream modules (e.g., `market-transport`, `market-matching`) declare:
 
 | Area | Gap | Mitigation |
 |------|-----|------------|
-| `SortedLongKeyMap` allocation contract | The `should_iterateAllEntries_when_fullCapacity` and `benchmarkForEach_fullIteration` tests assert no allocation indirectly via JMH `-prof gc`. A unit-level allocation assertion (e.g., using a custom `AllocationRecorder`) would be more precise but requires instrumentation not available in standard JUnit 5. | JMH gc profiler is sufficient for N-03 validation; document expectation in test comments. |
+| `SortedLongKeyMap` allocation contract | The `shouldIterateAllEntriesWhenFullCapacity` and `benchmarkForEach_fullIteration` tests assert no allocation indirectly via JMH `-prof gc`. A unit-level allocation assertion (e.g., using a custom `AllocationRecorder`) would be more precise but requires instrumentation not available in standard JUnit 5. | JMH gc profiler is sufficient for N-03 validation; document expectation in test comments. |
 | `ModuleDependencyTest` implementation | Enumerating compile-scope dependencies from within the running JVM is environment-dependent (module path vs classpath). Java 25 module system may require using `ModuleLayer` instead of `ClassLoader.getSystemClassLoader().getURLs()`. | Prototype the approach at implementation time; fall back to a Maven Enforcer rule if in-JVM reflection is unreliable. |
 | Contract test reuse across modules | Abstract contract tests must be packaged as `test-jar` and declared as `test`-scope dependencies in consuming modules. This is an unconventional Maven pattern that may require explicit configuration. | Documented in the Test Configuration section; validated during `market-transport` module implementation. |
 | `MatchingEngineContractTest` crossed-book trigger | The contract test must trigger a crossed-book state without depending on internal implementation details of the engine. This may be difficult to achieve through the public `submit()` API alone without cooperation from the concrete engine. | The contract test may need a protected `injectCrossedState()` hook that concrete test subclasses implement; or the test may simply document that the crossed-book invariant is verified in the concrete implementation test rather than the abstract contract. |
-| `OrderContext` field completeness | `OrderContext` has many fields; the test covers the semantically important ones (`pendingReplace`, cumulative fields). Trivial accessor tests for static fields (`senderCompId`, `symbol`, etc.) are intentionally omitted. | Cover static-field round-trips via `OrderContextBuilder` in `should_storeAndRetrieveAllFixFields`; individual getter/setter tests not warranted. |
+| `OrderContext` field completeness | `OrderContext` has many fields; the test covers the semantically important ones (`pendingReplace`, cumulative fields). Trivial accessor tests for static fields (`senderCompId`, `symbol`, etc.) are intentionally omitted. | Cover static-field round-trips via `OrderContextBuilder` in `shouldStoreAndRetrieveAllFixFields`; individual getter/setter tests not warranted. |

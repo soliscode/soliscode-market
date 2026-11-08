@@ -1,5 +1,6 @@
 package com.soliscode.market.api;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -10,7 +11,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class FieldOverrideTest {
 
     @Test
-    void keep_isKeepOnly_andNullValue() {
+    @DisplayName("keep is keep only and null value")
+    void keepIsKeepOnlyAndNullValue() {
         FieldOverride<String> o = FieldOverride.keep();
         assertThat(o.state()).isEqualTo(FieldOverride.State.KEEP);
         assertThat(o.value()).isNull();
@@ -20,7 +22,8 @@ class FieldOverrideTest {
     }
 
     @Test
-    void clear_isClearOnly_andNullValue() {
+    @DisplayName("clear is clear only and null value")
+    void clearIsClearOnlyAndNullValue() {
         FieldOverride<String> o = FieldOverride.clear();
         assertThat(o.state()).isEqualTo(FieldOverride.State.CLEAR);
         assertThat(o.value()).isNull();
@@ -30,7 +33,8 @@ class FieldOverrideTest {
     }
 
     @Test
-    void set_isSetOnly_andCarriesValue() {
+    @DisplayName("set is set only and carries value")
+    void setIsSetOnlyAndCarriesValue() {
         FieldOverride<String> o = FieldOverride.set("v");
         assertThat(o.state()).isEqualTo(FieldOverride.State.SET);
         assertThat(o.value()).isEqualTo("v");
@@ -40,7 +44,8 @@ class FieldOverrideTest {
     }
 
     @Test
-    void set_null_throws() {
+    @DisplayName("set null throws")
+    void setNullThrows() {
         assertThatThrownBy(() -> FieldOverride.set(null))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("non-null");

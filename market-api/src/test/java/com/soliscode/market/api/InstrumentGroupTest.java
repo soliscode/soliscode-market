@@ -4,6 +4,7 @@ import java.time.Duration;
 import java.util.Objects;
 import java.util.Set;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -14,7 +15,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class InstrumentGroupTest {
 
     @Test
-    void construct_validFields_succeeds() {
+    @DisplayName("construct valid fields succeeds")
+    void constructValidFieldsSucceeds() {
         InstrumentGroup g = new InstrumentGroup(
                 "US_LARGE_CAP", "US Large Cap", null,
                 Duration.ofSeconds(30), Set.of("CLIENT2"), null, null, null,
@@ -26,7 +28,8 @@ class InstrumentGroupTest {
     }
 
     @Test
-    void construct_blankGroupId_throws() {
+    @DisplayName("construct blank group id throws")
+    void constructBlankGroupIdThrows() {
         assertThatThrownBy(() -> new InstrumentGroup(
                 " ", "name", null, null, null, null, null, null, 0L, 0L))
                 .isInstanceOf(IllegalArgumentException.class)
@@ -34,7 +37,8 @@ class InstrumentGroupTest {
     }
 
     @Test
-    void construct_invalidGroupIdCharacters_throws() {
+    @DisplayName("construct invalid group id characters throws")
+    void constructInvalidGroupIdCharactersThrows() {
         assertThatThrownBy(() -> new InstrumentGroup(
                 "bad id with spaces", "name", null, null, null, null, null, null, 0L, 0L))
                 .isInstanceOf(IllegalArgumentException.class)
@@ -42,13 +46,15 @@ class InstrumentGroupTest {
     }
 
     @Test
-    void construct_groupIdAllowsAlnumDashUnderscore() {
+    @DisplayName("construct group id allows alnum dash underscore")
+    void constructGroupIdAllowsAlnumDashUnderscore() {
         // Should not throw
         new InstrumentGroup("US-LARGE_CAP-1", "x", null, null, null, null, null, null, 0L, 0L);
     }
 
     @Test
-    void construct_blankName_throws() {
+    @DisplayName("construct blank name throws")
+    void constructBlankNameThrows() {
         assertThatThrownBy(() -> new InstrumentGroup(
                 "G1", "", null, null, null, null, null, null, 0L, 0L))
                 .isInstanceOf(IllegalArgumentException.class)
@@ -56,7 +62,8 @@ class InstrumentGroupTest {
     }
 
     @Test
-    void withRfqQuoteWindow_replacesOnlyThatField() {
+    @DisplayName("with rfq quote window replaces only that field")
+    void withRfqQuoteWindowReplacesOnlyThatField() {
         InstrumentGroup base = new InstrumentGroup(
                 "G1", "name", "sched-json", Duration.ofSeconds(30),
                 Set.of("D1"), "band-json",
@@ -75,7 +82,8 @@ class InstrumentGroupTest {
     }
 
     @Test
-    void withRfqQuoteWindow_nullClearsOverride() {
+    @DisplayName("with rfq quote window null clears override")
+    void withRfqQuoteWindowNullClearsOverride() {
         InstrumentGroup base = new InstrumentGroup(
                 "G1", "n", null, Duration.ofSeconds(30), null, null, null, null, 0L, 0L);
         InstrumentGroup cleared = base.withRfqQuoteWindow(null, 1L);
@@ -83,7 +91,8 @@ class InstrumentGroupTest {
     }
 
     @Test
-    void withName_blankName_throws() {
+    @DisplayName("with name blank name throws")
+    void withNameBlankNameThrows() {
         InstrumentGroup base = new InstrumentGroup(
                 "G1", "n", null, null, null, null, null, null, 0L, 0L);
         assertThatThrownBy(() -> base.withName("", 1L))
@@ -91,7 +100,8 @@ class InstrumentGroupTest {
     }
 
     @Test
-    void defaultGroupIdConstant_matchesExpectedString() {
+    @DisplayName("default group id constant matches expected string")
+    void defaultGroupIdConstantMatchesExpectedString() {
         assertThat(InstrumentGroup.DEFAULT_GROUP_ID).isEqualTo("DEFAULT");
     }
 
@@ -114,7 +124,8 @@ class InstrumentGroupTest {
     }
 
     @Test
-    void withTradingScheduleJson_changesOnlyThatField() {
+    @DisplayName("with trading schedule json changes only that field")
+    void withTradingScheduleJsonChangesOnlyThatField() {
         InstrumentGroup u = populated().withTradingScheduleJson("new-sched", 200L);
         assertThat(u.tradingScheduleJson()).isEqualTo("new-sched");
         assertThat(u.rfqQuoteWindow()).isEqualTo(Duration.ofSeconds(30));
@@ -123,7 +134,8 @@ class InstrumentGroupTest {
     }
 
     @Test
-    void withRfqDealers_changesOnlyThatField() {
+    @DisplayName("with rfq dealers changes only that field")
+    void withRfqDealersChangesOnlyThatField() {
         InstrumentGroup u = populated().withRfqDealers(Set.of("D2", "D3"), 200L);
         assertThat(u.rfqDealers()).containsExactlyInAnyOrder("D2", "D3");
         assertThat(u.tradingScheduleJson()).isEqualTo("sched");
@@ -131,7 +143,8 @@ class InstrumentGroupTest {
     }
 
     @Test
-    void withRfqQuoteWindowType_changesOnlyThatField() {
+    @DisplayName("with rfq quote window type changes only that field")
+    void withRfqQuoteWindowTypeChangesOnlyThatField() {
         InstrumentGroup u = populated().withRfqQuoteWindowType(RfqWindowType.MIN_DEALER, 200L);
         assertThat(u.rfqQuoteWindowType()).isEqualTo(RfqWindowType.MIN_DEALER);
         assertThat(u.rfqMinDealers()).isEqualTo(2);
@@ -139,7 +152,8 @@ class InstrumentGroupTest {
     }
 
     @Test
-    void withRfqMinDealers_changesOnlyThatField() {
+    @DisplayName("with rfq min dealers changes only that field")
+    void withRfqMinDealersChangesOnlyThatField() {
         InstrumentGroup u = populated().withRfqMinDealers(5, 200L);
         assertThat(u.rfqMinDealers()).isEqualTo(5);
         assertThat(u.rfqQuoteWindowType()).isEqualTo(RfqWindowType.TIMER);
@@ -147,7 +161,8 @@ class InstrumentGroupTest {
     }
 
     @Test
-    void withPriceBandJson_changesOnlyThatField() {
+    @DisplayName("with price band json changes only that field")
+    void withPriceBandJsonChangesOnlyThatField() {
         InstrumentGroup u = populated().withPriceBandJson("new-band", 200L);
         assertThat(u.priceBandJson()).isEqualTo("new-band");
         assertThat(u.rfqDealers()).containsExactly("D1");
@@ -155,21 +170,24 @@ class InstrumentGroupTest {
     }
 
     @Test
-    void withRiskLimits_changesOnlyThatField() {
+    @DisplayName("with risk limits changes only that field")
+    void withRiskLimitsChangesOnlyThatField() {
         InstrumentGroup u = populated().withRiskLimits(new RiskLimitsConfig(9L, null, null), 200L);
         assertThat(Objects.requireNonNull(u.riskLimits()).maxOrderNotional()).isEqualTo(9L);
         assertSiblingsPreserved(u);
     }
 
     @Test
-    void withSessionTypeEligibility_changesOnlyThatField() {
+    @DisplayName("with session type eligibility changes only that field")
+    void withSessionTypeEligibilityChangesOnlyThatField() {
         InstrumentGroup u = populated().withSessionTypeEligibility(Set.of(TradingMode.ORDER), 200L);
         assertThat(u.sessionTypeEligibility()).containsExactly(TradingMode.ORDER);
         assertSiblingsPreserved(u);
     }
 
     @Test
-    void withName_changesOnlyName_andStampsTimestamp() {
+    @DisplayName("with name changes only name and stamps timestamp")
+    void withNameChangesOnlyNameAndStampsTimestamp() {
         InstrumentGroup u = populated().withName("new name", 200L);
         assertThat(u.name()).isEqualTo("new name");
         assertThat(u.groupId()).isEqualTo("G1");
@@ -178,17 +196,20 @@ class InstrumentGroupTest {
     }
 
     @Test
-    void withTradingScheduleJson_nullClears() {
+    @DisplayName("with trading schedule json null clears")
+    void withTradingScheduleJsonNullClears() {
         assertThat(populated().withTradingScheduleJson(null, 1L).tradingScheduleJson()).isNull();
     }
 
     @Test
-    void withRfqDealers_nullClears() {
+    @DisplayName("with rfq dealers null clears")
+    void withRfqDealersNullClears() {
         assertThat(populated().withRfqDealers(null, 1L).rfqDealers()).isNull();
     }
 
     @Test
-    void backCompat10ArgCtor_leavesT0161FieldsNull() {
+    @DisplayName("back compat 10 arg ctor leaves T0161 fields null")
+    void backCompat10ArgCtorLeavesT0161FieldsNull() {
         InstrumentGroup g = new InstrumentGroup(
                 "G1", "name", "sched", Duration.ofSeconds(30), Set.of("D1"), "band",
                 new RiskLimitsConfig(1L, null, null), Set.of(TradingMode.RFQ), 100L, 200L);

@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.function.Consumer;
 
 import org.jspecify.annotations.NonNull;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -26,7 +27,8 @@ class RfqTimerStateTrackerTest {
     }
 
     @Test
-    void flushToSequencer_isNoOp_whenNoPendingTimers() {
+    @DisplayName("flush to sequencer is no op when no pending timers")
+    void flushToSequencerIsNoOpWhenNoPendingTimers() {
         CapturingTransport transport = new CapturingTransport();
         RfqTimerStateTracker tracker = new RfqTimerStateTracker();
 
@@ -36,7 +38,8 @@ class RfqTimerStateTrackerTest {
     }
 
     @Test
-    void recordFiredPending_thenFlush_sendsTimerCommand() {
+    @DisplayName("record fired pending then flush sends timer command")
+    void recordFiredPendingThenFlushSendsTimerCommand() {
         CapturingTransport transport = new CapturingTransport();
         RfqTimerStateTracker tracker = new RfqTimerStateTracker();
 
@@ -51,7 +54,8 @@ class RfqTimerStateTrackerTest {
     }
 
     @Test
-    void flush_sendsAllPendingTimers_inRecordedOrder() {
+    @DisplayName("flush sends all pending timers in recorded order")
+    void flushSendsAllPendingTimersInRecordedOrder() {
         CapturingTransport transport = new CapturingTransport();
         RfqTimerStateTracker tracker = new RfqTimerStateTracker();
 
@@ -68,7 +72,8 @@ class RfqTimerStateTrackerTest {
     }
 
     @Test
-    void flush_clearsPendingList_soDoubleFlushSendsNothing() {
+    @DisplayName("flush clears pending list so double flush sends nothing")
+    void flushClearsPendingListSoDoubleFlushSendsNothing() {
         CapturingTransport transport = new CapturingTransport();
         RfqTimerStateTracker tracker = new RfqTimerStateTracker();
 

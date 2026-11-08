@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.function.Consumer;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -17,7 +18,8 @@ class AuctionPendingQueueTest {
     }
 
     @Test
-    void should_addToOpeningPartition_when_addOpeningCalled() {
+    @DisplayName("should add to opening partition when add opening called")
+    void shouldAddToOpeningPartitionWhenAddOpeningCalled() {
         AuctionPendingQueue q = new AuctionPendingQueue(16);
         q.addOpening(1L, entry(1L));
         q.addOpening(2L, entry(2L));
@@ -29,7 +31,8 @@ class AuctionPendingQueueTest {
     }
 
     @Test
-    void should_addToClosingPartition_when_addClosingCalled() {
+    @DisplayName("should add to closing partition when add closing called")
+    void shouldAddToClosingPartitionWhenAddClosingCalled() {
         AuctionPendingQueue q = new AuctionPendingQueue(16);
         q.addClosing(10L, entry(10L));
         q.addClosing(11L, entry(11L));
@@ -38,7 +41,8 @@ class AuctionPendingQueueTest {
     }
 
     @Test
-    void should_drainOpeningOnly_when_drainOpeningCalled() {
+    @DisplayName("should drain opening only when drain opening called")
+    void shouldDrainOpeningOnlyWhenDrainOpeningCalled() {
         AuctionPendingQueue q = new AuctionPendingQueue(16);
         q.addOpening(1L, entry(1L));
         q.addOpening(2L, entry(2L));
@@ -54,7 +58,8 @@ class AuctionPendingQueueTest {
     }
 
     @Test
-    void should_drainClosingOnly_when_drainClosingCalled() {
+    @DisplayName("should drain closing only when drain closing called")
+    void shouldDrainClosingOnlyWhenDrainClosingCalled() {
         AuctionPendingQueue q = new AuctionPendingQueue(16);
         q.addOpening(1L, entry(1L));
         q.addClosing(10L, entry(10L));
@@ -69,7 +74,8 @@ class AuctionPendingQueueTest {
     }
 
     @Test
-    void should_drainInFifoOrder_when_multipleEntriesAdded() {
+    @DisplayName("should drain in fifo order when multiple entries added")
+    void shouldDrainInFifoOrderWhenMultipleEntriesAdded() {
         AuctionPendingQueue q = new AuctionPendingQueue(16);
         for (long id = 1; id <= 5; id++) {
             q.addOpening(id, entry(id));
@@ -80,7 +86,8 @@ class AuctionPendingQueueTest {
     }
 
     @Test
-    void should_skipTombstones_when_drainAfterRemove() {
+    @DisplayName("should skip tombstones when drain after remove")
+    void shouldSkipTombstonesWhenDrainAfterRemove() {
         AuctionPendingQueue q = new AuctionPendingQueue(16);
         q.addOpening(1L, entry(1L));
         q.addOpening(2L, entry(2L));
@@ -97,7 +104,8 @@ class AuctionPendingQueueTest {
     }
 
     @Test
-    void should_compactList_when_tombstoneRatioExceedsHalf() {
+    @DisplayName("should compact list when tombstone ratio exceeds half")
+    void shouldCompactListWhenTombstoneRatioExceedsHalf() {
         AuctionPendingQueue q = new AuctionPendingQueue(16);
         for (long id = 1; id <= 5; id++) {
             q.addOpening(id, entry(id));
@@ -115,7 +123,8 @@ class AuctionPendingQueueTest {
     }
 
     @Test
-    void should_returnNull_when_removeMissingEntry() {
+    @DisplayName("should return null when remove missing entry")
+    void shouldReturnNullWhenRemoveMissingEntry() {
         AuctionPendingQueue q = new AuctionPendingQueue(16);
         q.addOpening(1L, entry(1L));
         assertThat(q.remove(999L)).isNull();
@@ -123,7 +132,8 @@ class AuctionPendingQueueTest {
     }
 
     @Test
-    void should_clearAllPartitions_when_clearCalled() {
+    @DisplayName("should clear all partitions when clear called")
+    void shouldClearAllPartitionsWhenClearCalled() {
         AuctionPendingQueue q = new AuctionPendingQueue(16);
         q.addOpening(1L, entry(1L));
         q.addClosing(10L, entry(10L));
@@ -136,7 +146,8 @@ class AuctionPendingQueueTest {
     }
 
     @Test
-    void should_preAllocateBackingMaps_when_constructedWithCapacity() {
+    @DisplayName("should pre allocate backing maps when constructed with capacity")
+    void shouldPreAllocateBackingMapsWhenConstructedWithCapacity() {
         // Sanity: large capacity should not throw and should accept many adds
         AuctionPendingQueue q = new AuctionPendingQueue(4096);
         for (long id = 1; id <= 100; id++) {
@@ -146,7 +157,8 @@ class AuctionPendingQueueTest {
     }
 
     @Test
-    void should_invokeSinkExactlyOncePerLiveEntry_during_drain() {
+    @DisplayName("should invoke sink exactly once per live entry during drain")
+    void shouldInvokeSinkExactlyOncePerLiveEntryDuringDrain() {
         // Structural alloc-discipline check: count sink invocations equals
         // the live count at drain time.
         AuctionPendingQueue q = new AuctionPendingQueue(16);

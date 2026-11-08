@@ -9,6 +9,7 @@ import net.openhft.chronicle.queue.rollcycles.LegacyRollCycles;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -41,14 +42,16 @@ class ChronicleRelayChannelTest {
     }
 
     @Test
-    void pollFrame_returnsFalse_whenChannelIsEmpty() {
+    @DisplayName("poll frame returns false when channel is empty")
+    void pollFrameReturnsFalseWhenChannelIsEmpty() {
         CapturingHandler handler = new CapturingHandler();
         assertThat(channel.pollFrame(handler)).isFalse();
         assertThat(handler.frames).isEmpty();
     }
 
     @Test
-    void publishAndPoll_matchingEventFrame_roundtripsHeaderAndBody() {
+    @DisplayName("publish and poll matching event frame roundtrips header and body")
+    void publishAndPollMatchingEventFrameRoundtripsHeaderAndBody() {
         byte[] body = new byte[]{1, 2, 3, 4, 5};
         assertThat(channel.publishFrame(RelayFrameType.MATCHING_EVENT.value(),
                 /*instrumentId=*/42, /*seq=*/100L,
@@ -66,7 +69,8 @@ class ChronicleRelayChannelTest {
     }
 
     @Test
-    void publishAndPoll_dumpFrames_roundtripInOrder() {
+    @DisplayName("publish and poll dump frames roundtrip in order")
+    void publishAndPollDumpFramesRoundtripInOrder() {
         channel.publishFrame(RelayFrameType.DUMP_BEGIN.value(),
                 /*instrumentId=*/-1, /*seq=*/0L, new byte[0], 0, 0);
         channel.publishFrame(RelayFrameType.DUMP_ENTRY.value(),
@@ -100,7 +104,8 @@ class ChronicleRelayChannelTest {
     }
 
     @Test
-    void publishAndPoll_interleavedMatchingEvents_preservesFrameBoundaries() {
+    @DisplayName("publish and poll interleaved matching events preserves frame boundaries")
+    void publishAndPollInterleavedMatchingEventsPreservesFrameBoundaries() {
         channel.publishFrame(RelayFrameType.MATCHING_EVENT.value(), 1, 10L,
                 new byte[]{1}, 0, 1);
         channel.publishFrame(RelayFrameType.MATCHING_EVENT.value(), 1, 11L,
@@ -124,7 +129,8 @@ class ChronicleRelayChannelTest {
     }
 
     @Test
-    void publishFrame_oversizedBody_throwsOnPoll() {
+    @DisplayName("publish frame oversized body throws on poll")
+    void publishFrameOversizedBodyThrowsOnPoll() {
         int oversize = MAX_BODY + 16;
         byte[] big = new byte[oversize];
         Arrays.fill(big, (byte) 0x77);
@@ -141,7 +147,8 @@ class ChronicleRelayChannelTest {
     /// because Feature 006 callers predate `pollFrame` and still expect the
     /// flatter `(instrumentId, body, offset, length)` callback.
     @Test
-    void poll_backCompat_surfacesFrameBodies() {
+    @DisplayName("poll back compat surfaces frame bodies")
+    void pollBackCompatSurfacesFrameBodies() {
         channel.publish(/*instrumentId=*/99, new byte[]{9, 8, 7}, 0, 3);
 
         List<byte[]> captured = new ArrayList<>();

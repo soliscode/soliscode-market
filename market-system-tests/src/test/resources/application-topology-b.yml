@@ -147,7 +147,7 @@ market:
           cancel-on-disconnect: true
           allowed-instruments: "*"
         # T-0131 — Artio sibling of TBCLIENT2 used by multi-session
-        # smoke tests (fullMatch_producesFills / partialMatch_leavesResidue).
+        # smoke tests (fullMatchProducesFills / partialMatchLeavesResidue).
         - target-comp-id: ARTIOTBCLIENT2
           heartbeat-interval: 30
           cancel-on-disconnect: true
@@ -160,7 +160,7 @@ market:
           cancel-on-disconnect: true
           allowed-instruments: "*"
         # T-0131 — Artio sibling of TBCLIENT3 used by SMP tests
-        # (TopologyBSmpSystemTest.cancelBoth_thirdPartyRestingLiquidity_untouched).
+        # (TopologyBSmpSystemTest.cancelBothThirdPartyRestingLiquidityUntouched).
         - target-comp-id: ARTIOTBCLIENT3
           heartbeat-interval: 30
           cancel-on-disconnect: true

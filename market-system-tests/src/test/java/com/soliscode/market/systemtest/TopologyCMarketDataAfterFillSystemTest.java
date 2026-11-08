@@ -4,6 +4,7 @@ import java.math.BigDecimal;
 import java.time.Duration;
 import java.util.UUID;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -88,7 +89,8 @@ class TopologyCMarketDataAfterFillSystemTest extends TopologyCRelaySystemTest {
     /// confirmed in the relay cache via 35=X, re-subscribe — the snapshot must
     /// show ask 100@100 (100 units remaining at that price level).
     @Test
-    void partialFill_reducedQuantityInSnapshot() {
+    @DisplayName("partial fill reduced quantity in snapshot")
+    void partialFillReducedQuantityInSnapshot() {
         ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCCLIENT2");
 
         // Subscribe first — drain the initial (empty) relay cache baseline.

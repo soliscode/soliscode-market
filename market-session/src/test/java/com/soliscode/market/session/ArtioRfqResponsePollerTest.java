@@ -8,6 +8,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -81,7 +82,8 @@ class ArtioRfqResponsePollerTest {
     }
 
     @Test
-    void poller_drains_allEventTypes_andSendsViaSession() {
+    @DisplayName("poller drains all event types and sends via session")
+    void pollerDrainsAllEventTypesAndSendsViaSession() {
         QueueRfqEventReader queue = new QueueRfqEventReader();
         Session fixSession = mockSession();
         Map<Integer, Session> sessionMap = new HashMap<>();
@@ -102,7 +104,8 @@ class ArtioRfqResponsePollerTest {
     }
 
     @Test
-    void poller_ignoresEvent_whenTargetIdNotInSessionMap() {
+    @DisplayName("poller ignores event when target id not in session map")
+    void pollerIgnoresEventWhenTargetIdNotInSessionMap() {
         QueueRfqEventReader queue = new QueueRfqEventReader();
         Map<Integer, Session> sessionMap = new HashMap<>();
         SessionRegistry registry = new SessionRegistry();
@@ -118,7 +121,8 @@ class ArtioRfqResponsePollerTest {
     /// not kept, so it can never reach the dealer's next session and be taken for a new RFQ's; an
     /// ExecutionReport is kept and sent once a session of its participant is there.
     @Test
-    void aNoticeForATargetThatIsAway_isNotKept_butAnExecutionReportIs() {
+    @DisplayName("a notice for a target that is away is not kept but an execution report is")
+    void aNoticeForATargetThatIsAwayIsNotKeptButAnExecutionReportIs() {
         QueueRfqEventReader queue = new QueueRfqEventReader();
         Map<Integer, Session> sessionMap = new HashMap<>();
         RfqIds ids = new RfqIds(4);
@@ -143,7 +147,8 @@ class ArtioRfqResponsePollerTest {
     }
 
     @Test
-    void aRefusedAcceptance_getsTheOrdersCodeForARiskRefusal_andZeroOtherwise() {
+    @DisplayName("a refused acceptance gets the orders code for a risk refusal and zero otherwise")
+    void aRefusedAcceptanceGetsTheOrdersCodeForARiskRefusalAndZeroOtherwise() {
         ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(new QueueRfqEventReader(), new HashMap<>(),
                 new SessionRegistry());
 
@@ -163,7 +168,8 @@ class ArtioRfqResponsePollerTest {
     }
 
     @Test
-    void aRequestersFill_reachesItsNewSession_foundByCompId() {
+    @DisplayName("a requesters fill reaches its new session found by comp id")
+    void aRequestersFillReachesItsNewSessionFoundByCompId() {
         QueueRfqEventReader queue = new QueueRfqEventReader();
         RfqIds ids = new RfqIds(4);
         long rfqId = ids.openRfq(42, "MY-QR", 1, 0, "REQ1");
@@ -186,7 +192,8 @@ class ArtioRfqResponsePollerTest {
     }
 
     @Test
-    void thePendingRetry_asksTheOfflineRoute_onlyOnceItsIntervalHasPassed() {
+    @DisplayName("the pending retry asks the offline route only once its interval has passed")
+    void thePendingRetryAsksTheOfflineRouteOnlyOnceItsIntervalHasPassed() {
         QueueRfqEventReader queue = new QueueRfqEventReader();
         RfqIds ids = new RfqIds(4);
         long rfqId = ids.openRfq(42, "MY-QR", 1, 0, "REQ1");
@@ -209,7 +216,8 @@ class ArtioRfqResponsePollerTest {
     }
 
     @Test
-    void anEventForATargetWithNoSession_isNeverSentToASessionOfTheSameFirmId() {
+    @DisplayName("an event for a target with no session is never sent to a session of the same firm id")
+    void anEventForATargetWithNoSessionIsNeverSentToASessionOfTheSameFirmId() {
         // T-0301 (#292): the poller used to fall back to a session whose firm id equalled the
         // target, so an event for a target id that was not a logged-on session (the winning
         // dealer's fill under ANONYMOUS went to such an id) could reach another participant.
@@ -230,7 +238,8 @@ class ArtioRfqResponsePollerTest {
     }
 
     @Test
-    void theRequester_seesItsOwnQuoteReqId_andTheVenuesQuoteIds() {
+    @DisplayName("the requester sees its own quote req id and the venues quote ids")
+    void theRequesterSeesItsOwnQuoteReqIdAndTheVenuesQuoteIds() {
         RfqIds ids = new RfqIds(4);
         long rfqId = ids.openRfq(42, "MY-QR", 1);
         long quoteId = ids.newQuote("DLR", 7, "DLR-Q", rfqId);
@@ -250,7 +259,8 @@ class ArtioRfqResponsePollerTest {
     }
 
     @Test
-    void sessionMap_returnsLiveReference() {
+    @DisplayName("session map returns live reference")
+    void sessionMapReturnsLiveReference() {
         QueueRfqEventReader queue = new QueueRfqEventReader();
         Map<Integer, Session> sessionMap = new HashMap<>();
         sessionMap.put(1, mockSession());
@@ -264,7 +274,8 @@ class ArtioRfqResponsePollerTest {
     /// same CompID) under its own QuoteReqID; an open RFQ carries when quoting closes; a dealer's
     /// withdrawn quote its own QuoteID and the reason; a QuoteStatus 9 answer the QuoteID named.
     @Test
-    void aStatusReport_namesTheIdsTheParticipantKnows_onANewLogon() {
+    @DisplayName("a status report names the ids the participant knows on a new logon")
+    void aStatusReportNamesTheIdsTheParticipantKnowsOnANewLogon() {
         RfqIds ids = new RfqIds(4);
         long rfqId = ids.openRfq(42, "MY-QR", 1, 0, "REQ1");
         long quoteId = ids.newQuote("DLR", 7, "DLR-Q", rfqId);
@@ -346,7 +357,8 @@ class ArtioRfqResponsePollerTest {
     /// T-0303: an answer to a QuoteStatusRequest echoes its QuoteStatusReqID and names the quote as
     /// the session knows it; with no quote it is QuoteStatus 9.
     @Test
-    void aStatusReport_echoesTheQuoteStatusReqId() {
+    @DisplayName("a status report echoes the quote status req id")
+    void aStatusReportEchoesTheQuoteStatusReqId() {
         RfqIds ids = new RfqIds(4);
         long rfqId = ids.openRfq(42, "MY-QR", 1);
         long quoteId = ids.newQuote("DLR", 7, "DLR-Q", rfqId);
@@ -371,7 +383,8 @@ class ArtioRfqResponsePollerTest {
 
     /// T-0303: a refused acceptance is an ExecutionReport reject echoing the hit's QuoteRespID.
     @Test
-    void aRefusedAcceptance_isAnExecutionReportReject() {
+    @DisplayName("a refused acceptance is an execution report reject")
+    void aRefusedAcceptanceIsAnExecutionReportReject() {
         RfqIds ids = new RfqIds(4);
         long rfqId = ids.openRfq(42, "MY-QR", 1);
         long first = ids.registerResponse("HIT-9");
@@ -397,7 +410,8 @@ class ArtioRfqResponsePollerTest {
     /// T-0309 (RQ-9): a best-execution record is never sent, live or at start-up, even with a session
     /// at target 0; it goes to the best-execution listeners (audit's feed) once.
     @Test
-    void aBestExecutionRecord_isNeverSent_andReachesTheListeners_liveAndAtStartUp() {
+    @DisplayName("a best execution record is never sent and reaches the listeners live and at start up")
+    void aBestExecutionRecordIsNeverSentAndReachesTheListenersLiveAndAtStartUp() {
         QueueRfqEventReader queue = new QueueRfqEventReader();
         Session fixSession = mockSession();
         Map<Integer, Session> sessionMap = new HashMap<>();
@@ -418,7 +432,8 @@ class ArtioRfqResponsePollerTest {
     /// T-0303 (Feature 011 Rule DC-3): the engine's report that a dealer's quotes are withdrawn opens
     /// its logon gate; nothing is sent.
     @Test
-    void withdrawalsDone_opensTheDealersLogonGate() {
+    @DisplayName("withdrawals done opens the dealers logon gate")
+    void withdrawalsDoneOpensTheDealersLogonGate() {
         QueueRfqEventReader queue = new QueueRfqEventReader();
         ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(queue, new HashMap<>(), new SessionRegistry());
         RfqLogonGate gate = new RfqLogonGate();
@@ -435,7 +450,8 @@ class ArtioRfqResponsePollerTest {
     /// held offline (the requester by the CompID its RFQ keeps, a dealer by its dealer id), or to its
     /// live session when it has logged on again under a new session id.
     @Test
-    void anExecutionReportForAnAbsentTarget_findsTheParticipantsOtherSession() {
+    @DisplayName("an execution report for an absent target finds the participants other session")
+    void anExecutionReportForAnAbsentTargetFindsTheParticipantsOtherSession() {
         RfqIds ids = new RfqIds(4);
         long rfqId = ids.openRfq(42, "MY-QR", 1, 0, "BUYER");
         ArtioRfqResponsePoller poller = pollerWith(ids);
@@ -506,7 +522,8 @@ class ArtioRfqResponsePollerTest {
     }
 
     @Test
-    void theInvitation_isAQuoteRequest_withTheInstrumentSideQuantityAndExpiry() {
+    @DisplayName("the invitation is a quote request with the instrument side quantity and expiry")
+    void theInvitationIsAQuoteRequestWithTheInstrumentSideQuantityAndExpiry() {
         RfqIds ids = new RfqIds(4);
         long rfqId = ids.openRfq(42, "MY-QR", 1);
         ArtioRfqResponsePoller poller = pollerWith(ids);
@@ -519,7 +536,8 @@ class ArtioRfqResponsePollerTest {
 
     /// T-0342: the invitation carries the QuoteType the requester asked for.
     @Test
-    void theInvitation_toAnIndicativeRequest_carriesQuoteType0() {
+    @DisplayName("the invitation to an indicative request carries quote type 0")
+    void theInvitationToAnIndicativeRequestCarriesQuoteType0() {
         RfqIds ids = new RfqIds(4);
         long rfqId = ids.openRfq(42, "MY-QR", 1);
 
@@ -529,7 +547,8 @@ class ArtioRfqResponsePollerTest {
     }
 
     @Test
-    void aPresentedQuote_isAQuote_underTheVenuesQuoteId_withBothSides() {
+    @DisplayName("a presented quote is a quote under the venues quote id with both sides")
+    void aPresentedQuoteIsAQuoteUnderTheVenuesQuoteIdWithBothSides() {
         RfqIds ids = new RfqIds(4);
         long rfqId = ids.openRfq(42, "MY-QR", 1);
         long quoteId = ids.newQuote("DLR", 7, "DLR-Q", rfqId);
@@ -541,7 +560,8 @@ class ArtioRfqResponsePollerTest {
     }
 
     @Test
-    void theRequestersFill_echoesItsHit_andIsMarkedPreviouslyQuoted() {
+    @DisplayName("the requesters fill echoes its hit and is marked previously quoted")
+    void theRequestersFillEchoesItsHitAndIsMarkedPreviouslyQuoted() {
         RfqIds ids = new RfqIds(4);
         long rfqId = ids.openRfq(42, "MY-QR", 1);
         long quoteId = ids.newQuote("DLR", 7, "DLR-Q", rfqId);
@@ -561,7 +581,8 @@ class ArtioRfqResponsePollerTest {
 
     /// T-0351: FIX 4.4's QuoteResponse has no QuoteReqID; the dealer's own QuoteID names the quote.
     @Test
-    void aDealerNotice_isAQuoteResponse_withTheDealersOwnQuoteId_andNoQuoteReqId() {
+    @DisplayName("a dealer notice is a quote response with the dealers own quote id and no quote req id")
+    void aDealerNoticeIsAQuoteResponseWithTheDealersOwnQuoteIdAndNoQuoteReqId() {
         RfqIds ids = new RfqIds(4);
         long rfqId = ids.openRfq(42, "MY-QR", 1);
         long quoteId = ids.newQuote("DLR", 7, "DLR-Q", rfqId);
@@ -573,7 +594,8 @@ class ArtioRfqResponsePollerTest {
 
     /// T-0351: a notice naming no quote (the engine sends none) still carries a QuoteID: the RFQ's.
     @Test
-    void aDealerNotice_withoutAQuote_carriesTheRfqsIdAsQuoteId() {
+    @DisplayName("a dealer notice without a quote carries the rfqs id as quote id")
+    void aDealerNoticeWithoutAQuoteCarriesTheRfqsIdAsQuoteId() {
         RfqIds ids = new RfqIds(4);
         long rfqId = ids.openRfq(42, "MY-QR", 1);
 
@@ -583,7 +605,8 @@ class ArtioRfqResponsePollerTest {
     }
 
     @Test
-    void aRefusedRequest_isAQuoteRequestReject_withItsReason() {
+    @DisplayName("a refused request is a quote request reject with its reason")
+    void aRefusedRequestIsAQuoteRequestRejectWithItsReason() {
         RfqIds ids = new RfqIds(4);
         long rfqId = ids.openRfq(42, "MY-QR", 1);
 
@@ -595,7 +618,8 @@ class ArtioRfqResponsePollerTest {
     /// T-0351: a report about the whole RFQ carries the RFQ's id as QuoteID (FIX 4.4 requires one)
     /// and its instrument, found from the RFQ when the event has none.
     @Test
-    void theRfqsEnd_isAStatusReportWithTheRfqsIdAsQuoteId() {
+    @DisplayName("the rfqs end is a status report with the rfqs id as quote id")
+    void theRfqsEndIsAStatusReportWithTheRfqsIdAsQuoteId() {
         RfqIds ids = new RfqIds(4);
         long rfqId = ids.openRfq(42, "MY-QR", 1);
 
@@ -606,7 +630,8 @@ class ArtioRfqResponsePollerTest {
 
     /// T-0351: a dealer without a quote is told the RFQ's end the same way, under the venue's ids.
     @Test
-    void theRfqsEnd_toADealer_namesTheRfqByTheVenuesId() {
+    @DisplayName("the rfqs end to a dealer names the rfq by the venues id")
+    void theRfqsEndToADealerNamesTheRfqByTheVenuesId() {
         RfqIds ids = new RfqIds(4);
         long rfqId = ids.openRfq(42, "MY-QR", 1);
 

@@ -3,6 +3,7 @@ package com.soliscode.market.app.config;
 import java.util.Map;
 import java.util.Optional;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.api.fixmd.spi.PluginManifest;
@@ -42,7 +43,8 @@ final class MdLogonAuthenticationStrategyTest {
     /// T-0259 — the venue's limit on market-data sessions: a new session is refused once the
     /// others reach it; a client logging on again does not count against itself.
     @Test
-    void aLogonPastTheVenuesSessionLimit_isRefused() {
+    @DisplayName("a logon past the venues session limit is refused")
+    void aLogonPastTheVenuesSessionLimitIsRefused() {
         final Map<String, Integer> othersByCompId = Map.of("MD44", 2, "SOMEONE", 1);
         final MdLogonAuthenticationStrategy limited =
                 new MdLogonAuthenticationStrategy(resolver, othersByCompId::get, 2);

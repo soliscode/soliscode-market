@@ -3,6 +3,7 @@ package com.soliscode.market.systemtest;
 import java.time.Duration;
 import java.util.UUID;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.test.IncrementalTopologyASystemTest;
@@ -36,7 +37,8 @@ class MarketDataReplaySystemTest extends IncrementalTopologyASystemTest {
     /// `RptSeq` order, after which the live stream resumes with the next
     /// contiguous sequence.
     @Test
-    void replayRequest_reStreamsRetainedRange_inOrder_thenStreamResumes() throws Exception {
+    @DisplayName("replay request re streams retained range in order then stream resumes")
+    void replayRequestReStreamsRetainedRangeInOrderThenStreamResumes() throws Exception {
         artioMarketDataClient.subscribeIncremental("AAPL");
         artioMarketDataClient.awaitSnapshot("AAPL", TIMEOUT); // initial 35=W baseline
 

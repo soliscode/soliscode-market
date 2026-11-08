@@ -2,6 +2,7 @@ package com.soliscode.market.app.config;
 
 import java.nio.file.Path;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -13,12 +14,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 class OrderEntrySessionPathTest {
 
     @Test
-    void theKey_isWhereTheSessionsAreKept() {
+    @DisplayName("the key is where the sessions are kept")
+    void theKeyIsWhereTheSessionsAreKept() {
         assertThat(SessionArtioLibraryConfiguration.sessionPath("/v/sessions")).isEqualTo(Path.of("/v/sessions"));
     }
 
     @Test
-    void withoutTheKey_theyAreWorkingFiles() {
+    @DisplayName("without the key they are working files")
+    void withoutTheKeyTheyAreWorkingFiles() {
         assertThat(SessionArtioLibraryConfiguration.sessionPath("")).isNull();
     }
 }

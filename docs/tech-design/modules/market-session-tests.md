@@ -230,9 +230,9 @@
 | Method | Scenario | Validates |
 |--------|----------|-----------|
 | `should_returnNullAndStop_at_firstFailure_when_step3Fails` | Step 3 condition fails (HALTED instrument) | Returns non-null rejection; step 4 not evaluated |
-| `should_passAllSteps_when_allConditionsMet` | All checks pass | Returns null |
+| `shouldPassAllStepsWhenAllConditionsMet` | All checks pass | Returns null |
 | `should_evaluateStep0BeforeStep1_when_killSwitchActive` | Kill switch active; step 1 would also fail | Rejection text references kill switch, not step 1 |
-| `should_exemptCancel_from_allSteps` | OrderCancelRequest; all steps would fail | Returns null (cancel exempt) |
+| `shouldExemptCancelFromAllSteps` | OrderCancelRequest; all steps would fail | Returns null (cancel exempt) |
 | `should_stopAtStep3_not_reach_step4` | Step 3 fails; step 4 would also fail | Rejection from step 3 rule |
 | `should_evaluateStep16After15_when_priceBoundsPass` | P-2 passes; P-3 fails | P-3 rejection text |
 | `should_stopAtStep11_when_rateLimitExceeded` | RateLimitChecker returns rejection | Returns rate limit rejection; step 12 not checked |
@@ -240,7 +240,7 @@
 | `should_applyStepOneA_afterStepOne_for_pegOrders` | Peg order; step 1 passes; step 1a (TIF=IOC) fails | P-PEG-4 rejection text |
 | `should_applyAllApplicableSteps_for_cancelReplace_with_priceChange` | G with new price; P-3 fails | P-3 rejection |
 | `should_evaluateInstrumentState_before_participantAuth` | Step 3 (HALTED) vs step 5 (unauthorized symbol) | Step 3 rejects first |
-| `should_returnNullForCancelRequest_when_allChecksWouldFail` | All step conditions fail; message type = F | null returned |
+| `shouldReturnNullForCancelRequestWhenAllChecksWouldFail` | All step conditions fail; message type = F | null returned |
 
 ### `PreTradeValidatorKillSwitchTest`
 
@@ -249,14 +249,14 @@
 
 | Method | Scenario | Validates |
 |--------|----------|-----------|
-| `should_rejectNewOrder_when_sessionBlocked` | Session in KillSwitchRegistry | ExecType=Rejected, Text contains "Kill switch" |
-| `should_rejectNewOrder_when_firmBlocked` | Firm in KillSwitchRegistry | Rejected at step 0 |
-| `should_rejectNewOrder_when_accountBlocked` | Account in KillSwitchRegistry | Rejected at step 0 |
-| `should_acceptCancelRequest_when_sessionBlocked` | F message; session blocked | Returns null (cancel exempt from step 0) |
-| `should_acceptCancelRequest_when_firmBlocked` | F message; firm blocked | Returns null |
-| `should_rejectCancelReplace_when_sessionBlocked` | G message; session blocked | Returns non-null |
-| `should_checkKillSwitchBeforeInstrumentState_when_bothFail` | Both step 0 and step 3 conditions fail | Step 0 rejection text |
-| `should_notBlockOtherAccounts_when_oneAccountBlocked` | Account A blocked; order with account B | Returns null |
+| `shouldRejectNewOrderWhenSessionBlocked` | Session in KillSwitchRegistry | ExecType=Rejected, Text contains "Kill switch" |
+| `shouldRejectNewOrderWhenFirmBlocked` | Firm in KillSwitchRegistry | Rejected at step 0 |
+| `shouldRejectNewOrderWhenAccountBlocked` | Account in KillSwitchRegistry | Rejected at step 0 |
+| `shouldAcceptCancelRequestWhenSessionBlocked` | F message; session blocked | Returns null (cancel exempt from step 0) |
+| `shouldAcceptCancelRequestWhenFirmBlocked` | F message; firm blocked | Returns null |
+| `shouldRejectCancelReplaceWhenSessionBlocked` | G message; session blocked | Returns non-null |
+| `shouldCheckKillSwitchBeforeInstrumentStateWhenBothFail` | Both step 0 and step 3 conditions fail | Step 0 rejection text |
+| `shouldNotBlockOtherAccountsWhenOneAccountBlocked` | Account A blocked; order with account B | Returns null |
 
 ### `PreTradeValidatorPriceTest`
 
@@ -324,7 +324,7 @@
 | `should_rejectGtdInPast_when_T4applies` | ExpireDate is yesterday | OrdRejReason=4, T-4 text |
 | `should_acceptGtdInFuture_when_T4applies` | ExpireDate is tomorrow | null |
 | `should_skipT4_when_tifIsNotGtd` | TIF=Day | null |
-| `should_reject_gtdOrder_when_expiryIsPastTheLastAllowedDay` (and the boundary, venue-zone and unset cases beside it, T-0236) | Expiry one millisecond past the end of the 30th day; maxGtdDays=30 | `GTD expiry exceeds max-gtd-days limit` (`OrdRejReason=11`, asserted in `ArtioFixTranslatorNewOrderTest`) |
+| `shouldRejectGtdOrderWhenExpiryIsPastTheLastAllowedDay` (and the boundary, venue-zone and unset cases beside it, T-0236) | Expiry one millisecond past the end of the 30th day; maxGtdDays=30 | `GTD expiry exceeds max-gtd-days limit` (`OrdRejReason=11`, asserted in `ArtioFixTranslatorNewOrderTest`) |
 
 ### `PreTradeValidatorInstrumentStateTest`
 
@@ -333,12 +333,12 @@
 
 | Method | Scenario | Validates |
 |--------|----------|-----------|
-| `should_rejectNewOrder_when_instrumentHalted` | TradingState=HALTED | OrdRejReason=2, I-1 text |
-| `should_rejectNewOrder_when_instrumentSuspended` | TradingState=SUSPENDED | OrdRejReason=2 |
-| `should_rejectNewOrder_when_instrumentClosed` | TradingState=CLOSED | OrdRejReason=2 |
-| `should_acceptCancel_when_instrumentHalted` | F message; HALTED | null |
+| `shouldRejectNewOrderWhenInstrumentHalted` | TradingState=HALTED | OrdRejReason=2, I-1 text |
+| `shouldRejectNewOrderWhenInstrumentSuspended` | TradingState=SUSPENDED | OrdRejReason=2 |
+| `shouldRejectNewOrderWhenInstrumentClosed` | TradingState=CLOSED | OrdRejReason=2 |
+| `shouldAcceptCancelWhenInstrumentHalted` | F message; HALTED | null |
 | `should_rejectAllMessages_when_auctionUncrossing_including_cancel` | TradingState=OPENING_AUCTION | Returns non-null for F, D, G |
-| `should_acceptNewOrder_when_instrumentContinuous` | TradingState=CONTINUOUS | null |
+| `shouldAcceptNewOrderWhenInstrumentContinuous` | TradingState=CONTINUOUS | null |
 | `should_rejectMarketOrder_in_preOpen_when_phaseEnforced` | TradingState=PRE_OPEN; market order | OrdRejReason=2, I-2 text |
 | `should_acceptLimitOrder_in_preOpen_when_phaseEnforced` | TradingState=PRE_OPEN; limit order | null |
 | `should_rejectStopOrder_in_closingAuction` | TradingState=CLOSING_AUCTION collection; stop order | OrdRejReason=2 |
@@ -362,7 +362,7 @@
 | `should_rejectUnauthorizedSymbol_when_A2configured` | symbol not in allowlist | OrdRejReason=1, A-2 text |
 | `should_acceptAuthorizedSymbol_when_A2configured` | symbol in allowlist | null |
 | `should_acceptAllSymbols_when_noAllowlistConfigured` | allowlist empty | null |
-| `should_acceptCancel_for_unauthorizedSymbol` | F message; symbol not authorized | null |
+| `shouldAcceptCancelForUnauthorizedSymbol` | F message; symbol not authorized | null |
 | `should_evaluateSuspensionBeforeSymbolAuth_when_bothFail` | suspended and unauthorized | A-1 text (not A-2) |
 | `should_checkSuspensionWithCorrectSenderCompId` | multiple sessions; correct one suspended | only the suspended session rejects |
 
@@ -373,25 +373,25 @@
 
 | Method | Scenario | Validates |
 |--------|----------|-----------|
-| `should_mapSbeNew_to_fixExecType0` | SBE execType=0 (NEW) | FIX ExecType='0' |
-| `should_mapSbePartialFill_to_fixExecTypeF` | SBE execType=1 (PARTIAL_FILL) | FIX ExecType='F' |
-| `should_mapSbeFill_to_fixExecTypeF` | SBE execType=2 (FILL) | FIX ExecType='F' |
-| `should_mapSbeCancelled_to_fixExecType4` | SBE execType=3 | FIX ExecType='4' |
-| `should_mapSbeRejected_to_fixExecType8` | SBE execType=4 | FIX ExecType='8' |
-| `should_mapSbeReplace_to_fixExecType5` | SBE execType=5 | FIX ExecType='5' |
-| `should_mapSbeExpired_to_fixExecTypeC` | SBE execType=6 | FIX ExecType='C' |
-| `should_deriveOrdStatusFilled_when_leavesQtyZero_and_fill` | leavesQty=0, execType=FILL | OrdStatus='2' (Filled) |
+| `shouldMapSbeNewToFixExecType0` | SBE execType=0 (NEW) | FIX ExecType='0' |
+| `shouldMapSbePartialFillToFixExecTypeF` | SBE execType=1 (PARTIAL_FILL) | FIX ExecType='F' |
+| `shouldMapSbeFillToFixExecTypeF` | SBE execType=2 (FILL) | FIX ExecType='F' |
+| `shouldMapSbeCancelledToFixExecType4` | SBE execType=3 | FIX ExecType='4' |
+| `shouldMapSbeRejectedToFixExecType8` | SBE execType=4 | FIX ExecType='8' |
+| `shouldMapSbeReplaceToFixExecType5` | SBE execType=5 | FIX ExecType='5' |
+| `shouldMapSbeExpiredToFixExecTypeC` | SBE execType=6 | FIX ExecType='C' |
+| `shouldDeriveOrdStatusFilledWhenLeavesQtyZeroAndFill` | leavesQty=0, execType=FILL | OrdStatus='2' (Filled) |
 | `should_deriveOrdStatusPartiallyFilled_when_leavesQtyPositive_and_partialFill` | leavesQty>0, execType=PARTIAL_FILL | OrdStatus='1' |
-| `should_updateCumQty_when_fillReceived` | partial fill qty=50 | OrderContext.cumQty += 50 |
-| `should_updateCumNotional_when_fillReceived` | fill px=100, qty=10 | cumNotional += 1000 |
-| `should_computeAvgPx_from_cumNotional_and_cumQty` | cumNotional=15000, cumQty=100 | AvgPx=150 (fixed-point) |
-| `should_setAvgPxZero_when_noFill` | NEW event (no fill) | AvgPx=0 |
-| `should_setLastPxAndLastQty_when_fillEvent` | fill event | LastPx, LastQty tags present |
-| `should_populateClOrdIdFromOrderContext` | fill event | ClOrdID = ctx.clOrdId() |
-| `should_populateOrderIdAsDecimalString` | any event | OrderID = Long.toString(orderId) |
-| `should_clearPendingReplaceFlag_when_resolutionEvent` | execType=CANCELLED | OrderContext.pendingReplace = false |
-| `should_notClearPendingReplace_when_partialFill` | execType=PARTIAL_FILL | pendingReplace unchanged |
-| `should_returnNull_when_duplicateEventFilterRejects` | filter.accept() = false | null returned |
+| `shouldUpdateCumQtyWhenFillReceived` | partial fill qty=50 | OrderContext.cumQty += 50 |
+| `shouldUpdateCumNotionalWhenFillReceived` | fill px=100, qty=10 | cumNotional += 1000 |
+| `shouldComputeAvgPxFromCumNotionalAndCumQty` | cumNotional=15000, cumQty=100 | AvgPx=150 (fixed-point) |
+| `shouldSetAvgPxZeroWhenNoFill` | NEW event (no fill) | AvgPx=0 |
+| `shouldSetLastPxAndLastQtyWhenFillEvent` | fill event | LastPx, LastQty tags present |
+| `shouldPopulateClOrdIdFromOrderContext` | fill event | ClOrdID = ctx.clOrdId() |
+| `shouldPopulateOrderIdAsDecimalString` | any event | OrderID = Long.toString(orderId) |
+| `shouldClearPendingReplaceFlagWhenResolutionEvent` | execType=CANCELLED | OrderContext.pendingReplace = false |
+| `shouldNotClearPendingReplaceWhenPartialFill` | execType=PARTIAL_FILL | pendingReplace unchanged |
+| `shouldReturnNullWhenDuplicateEventFilterRejects` | filter.accept() = false | null returned |
 | `should_callFeedLastTradePrice_when_fillOccurs` | fill event | LastTradePriceCache.updateClob() called |
 | `should_recordTrade_on_otrMonitor_when_fillOrPartialFill` | fill or partial fill | otrMonitor.recordTrade() called |
 | `should_notRecordTrade_when_newOrCancelledEvent` | NEW event | otrMonitor.recordTrade() not called |
@@ -422,7 +422,7 @@
 | Method | Scenario | Validates |
 |--------|----------|-----------|
 | `should_retrieveContextByOrderId_when_contextStored` | put then get | returns same context |
-| `should_returnNull_when_orderIdNotFound` | get on unknown orderId | null |
+| `shouldReturnNullWhenOrderIdNotFound` | get on unknown orderId | null |
 | `should_lookupByClOrdId_when_secondaryIndexPopulated` | put then lookupByClOrdId | returns correct orderId |
 | `should_returnNull_when_clOrdIdNotFound` | lookupByClOrdId on unknown | null |
 | `should_updateClOrdId_atomically_when_cancelReplace` | updateClOrdId(old, new) | old key removed; new key maps to same orderId |
@@ -460,13 +460,13 @@
 | Method | Scenario | Validates |
 |--------|----------|-----------|
 | `should_routeToCorrectShard_when_instrumentMapped` | instrumentId=1 → shard 0 | command sent to shard 0 transport only |
-| `should_routeToDifferentShard_when_instrumentOnShard1` | instrumentId=2 → shard 1 | command sent to shard 1 transport only |
-| `should_broadcastCancelAll_to_all_shards` | CancelAll command | sent to every shard transport |
-| `should_broadcastKillSwitchSession_to_all_shards` | KILL_SWITCH_SESSION command | sent to every shard |
-| `should_broadcastKillSwitchFirm_to_all_shards` | KILL_SWITCH_FIRM command | sent to every shard |
-| `should_broadcastKillSwitchAccount_to_all_shards` | KILL_SWITCH_ACCOUNT command | sent to every shard |
-| `should_rejectOrder_when_inboundQueueFull` | FakeTransport.send returns false | returns false; backpressure propagated |
-| `should_returnTrue_when_commandSentSuccessfully` | normal routing | returns true |
+| `shouldRouteToDifferentShardWhenInstrumentOnShard1` | instrumentId=2 → shard 1 | command sent to shard 1 transport only |
+| `shouldBroadcastCancelAllToAllShards` | CancelAll command | sent to every shard transport |
+| `shouldBroadcastKillSwitchSessionToAllShards` | KILL_SWITCH_SESSION command | sent to every shard |
+| `shouldBroadcastKillSwitchFirmToAllShards` | KILL_SWITCH_FIRM command | sent to every shard |
+| `shouldBroadcastKillSwitchAccountToAllShards` | KILL_SWITCH_ACCOUNT command | sent to every shard |
+| `shouldRejectOrderWhenInboundQueueFull` | FakeTransport.send returns false | returns false; backpressure propagated |
+| `shouldReturnTrueWhenCommandSentSuccessfully` | normal routing | returns true |
 
 ### `CancelOnDisconnectHandlerTest`
 
@@ -475,14 +475,14 @@
 
 | Method | Scenario | Validates |
 |--------|----------|-----------|
-| `should_dispatchCancelAll_when_codEnabledAndOpenOrders` | CoD=true; 3 open orders | SessionDispatcher.dispatch() called with CancelAll |
-| `should_registerInPendingCancelAll_when_cancelDispatched` | CoD=true; pendingCount=3 | PendingCancelAllRegistry.register(sessionId, senderComp, targetComp, 3) |
-| `should_notDispatch_when_codDisabledForSession` | CoD=false | SessionDispatcher.dispatch() not called |
-| `should_notRegisterPendingCancelAll_when_codDisabled` | CoD=false | PendingCancelAllRegistry.register not called |
-| `should_notDispatch_when_noOpenOrders` | CoD=true; 0 open orders | no CancelAll sent; no PendingCancelAll entry |
+| `shouldDispatchCancelAllWhenCodEnabledAndOpenOrders` | CoD=true; 3 open orders | SessionDispatcher.dispatch() called with CancelAll |
+| `shouldRegisterInPendingCancelAllWhenCancelDispatched` | CoD=true; pendingCount=3 | PendingCancelAllRegistry.register(sessionId, senderComp, targetComp, 3) |
+| `shouldNotDispatchWhenCodDisabledForSession` | CoD=false | SessionDispatcher.dispatch() not called |
+| `shouldNotRegisterPendingCancelAllWhenCodDisabled` | CoD=false | PendingCancelAllRegistry.register not called |
+| `shouldNotDispatchWhenNoOpenOrders` | CoD=true; 0 open orders | no CancelAll sent; no PendingCancelAll entry |
 | `should_removeSpscQueueFromRouting_before_dispatching` | CoD=true | SPSC routing removed before CancelAll enqueued |
-| `should_countNonTerminalOrders_accurately` | 5 orders; 2 filled | pendingCount=3 |
-| `should_handleCancelOnDisconnect_for_sessionWithoutAnyOrders` | no orders in store | no-op |
+| `shouldCountNonTerminalOrdersAccurately` | 5 orders; 2 filled | pendingCount=3 |
+| `shouldHandleCancelOnDisconnectForSessionWithoutAnyOrders` | no orders in store | no-op |
 | `should_setCorrectSessionIdOnCancelAllCommand` | sessionId=42 | CancelAll.sessionId == 42 |
 | `should_broadcastCancelAll_to_allShards_via_sessionDispatcher` | 2 shards | dispatcher called with broadcast command |
 
@@ -518,7 +518,7 @@
 | `should_consumeFromFirmBucket_when_sufficientTokens` | single session call | true returned; tokens decremented |
 | `should_rejectFromFirmBucket_when_exhausted` | fill up bucket then tryConsume | false returned |
 | `should_refundToFirmBucket_when_refundCalled` | consume then refund | tokens restored |
-| `should_allowConcurrentConsumptions_safely` | 4 threads each consume 1 token; capacity=3 | exactly 3 succeed; 1 fails |
+| `shouldAllowConcurrentConsumptionsSafely` | 4 threads each consume 1 token; capacity=3 | exactly 3 succeed; 1 fails |
 | `should_maintainCorrectTokenCount_under_concurrent_load` | 10 threads; random consume/refund | final token count matches expected |
 | `should_consumeShared_across_multiple_sessions` | 2 sessions each consume 5; capacity=8 | total deducted = 8; last call fails |
 | `should_respectCapacityCap_when_refilling_over_time` | refill beyond capacity | capped at capacity |
@@ -541,7 +541,7 @@
 | `should_wrapCircularBuffer_correctly` | advance past windowSeconds | oldest slots reused |
 | `should_countRecordOrder_and_recordTrade_incrementally` | interleaved calls | running counts correct |
 | `should_sumAll_windowSlots_for_ratio` | activity spread across multiple seconds | all active slots summed |
-| `should_handleSingleSlotWindow` | windowSeconds=1 | oldest data evicted after 1 second |
+| `shouldHandleSingleSlotWindow` | windowSeconds=1 | oldest data evicted after 1 second |
 | `should_preserveInitialStateAsInfinity` | fresh monitor | infinity ratio |
 
 ### `RateLimitCheckerTest`
@@ -802,21 +802,21 @@ public String benchmarkValidateNewOrder(ValidatorState state) {
 | AC-FS-18 | `PreTradeValidatorParticipantTest` | `should_acceptAllSymbols_when_noAllowlistConfigured` | |
 | AC-COD-01 | `CancelOnDisconnectIntegrationTest` | `should_sendCancelAll_when_cleanLogout_and_codEnabled` | |
 | AC-COD-02a | `CancelOnDisconnectIntegrationTest` | `should_sendCancelAll_when_socketClose_and_codEnabled` | |
-| AC-COD-03 | `CancelOnDisconnectHandlerTest`, `CancelOnDisconnectIntegrationTest` | `should_notDispatch_when_codDisabledForSession`, `should_notSendCancelAll_when_codDisabled` | |
+| AC-COD-03 | `CancelOnDisconnectHandlerTest`, `CancelOnDisconnectIntegrationTest` | `shouldNotDispatchWhenCodDisabledForSession`, `should_notSendCancelAll_when_codDisabled` | |
 | AC-COD-04 | `CancelOnDisconnectIntegrationTest` | `should_rejectReconnect_when_pendingCancelAllActive` | |
 | AC-COD-05 | `CancelOnDisconnectIntegrationTest` | `should_allowReconnect_after_pendingCancelAllResolves` | |
 | AC-COD-07 | `CancelOnDisconnectIntegrationTest` | `should_handleConcurrentFillAndCancelAll_correctly` | |
 | AC-COD-08 | `SessionIdAllocatorTest`, `CancelOnDisconnectIntegrationTest` | `should_assignFreshSessionId_to_reconnecting_client` | |
 | AC-COD-09 | `CancelOnDisconnectIntegrationTest` | `should_handleDoubleCancelAll_idempotently` | |
 | AC-COD-10 | `CancelOnDisconnectIntegrationTest` | `should_preserveGtcOrders_when_codFalseAndMarketClose` | Requires TradingScheduler mock |
-| AC-KS-02 | `PreTradeValidatorKillSwitchTest` | `should_rejectNewOrder_when_sessionBlocked` | |
-| AC-KS-03 | `PreTradeValidatorKillSwitchTest` | `should_acceptCancelRequest_when_sessionBlocked` | |
-| AC-KS-07 | `PreTradeValidatorKillSwitchTest` | `should_notBlockOtherAccounts_when_oneAccountBlocked` | |
-| AC-KS-09 | `KillSwitchRegistryTest` | `should_rejectNewOrder_when_sessionBlocked` + text assertion | Text checked in integration |
+| AC-KS-02 | `PreTradeValidatorKillSwitchTest` | `shouldRejectNewOrderWhenSessionBlocked` | |
+| AC-KS-03 | `PreTradeValidatorKillSwitchTest` | `shouldAcceptCancelRequestWhenSessionBlocked` | |
+| AC-KS-07 | `PreTradeValidatorKillSwitchTest` | `shouldNotBlockOtherAccountsWhenOneAccountBlocked` | |
+| AC-KS-09 | `KillSwitchRegistryTest` | `shouldRejectNewOrderWhenSessionBlocked` + text assertion | Text checked in integration |
 | AC-KS-15 | `SessionDispatcherTest`, `CancelOnDisconnectHandlerTest` | command type constants verified | Unit |
 | AC-KS-17 | `KillSwitchRegistryTest` | `should_beIdempotent_when_blockingAlreadyBlockedTarget` | |
 | AC-KS-18 | `KillSwitchRegistryTest` | `should_maintainIndependence_when_firmAndSessionBlockedSeparately` | |
-| AC-KS-24 | `PreTradeValidatorKillSwitchTest` | `should_checkKillSwitchBeforeInstrumentState_when_bothFail` | |
+| AC-KS-24 | `PreTradeValidatorKillSwitchTest` | `shouldCheckKillSwitchBeforeInstrumentStateWhenBothFail` | |
 | AC-RL-01 | `WeightedTokenBucketTest`, `RateLimitCheckerTest` | `should_acceptMessage_when_sufficientTokens` | |
 | AC-RL-02 | `RateLimitCheckerTest` | `should_rejectWithSessionText_when_sessionBucketExhausted` | |
 | AC-RL-03 | `WeightedTokenBucketTest` | `should_refillTokens_over_time` | |
@@ -838,7 +838,7 @@ public String benchmarkValidateNewOrder(ValidatorState state) {
 | AC-RL-23 | `OrderToTradeMonitorTest` | `should_returnInfinity_when_tradeCountIsZero` | |
 | AC-RL-24 | `OrderToTradeMonitorTest` | `should_evictOldOrders_when_windowExpires` | |
 | AC-RL-29 | `RateLimitCheckerTest` | `should_returnNull_when_rateLimitingDisabled` | |
-| AC-RL-30 | `FirmTokenBucketTest` | `should_allowConcurrentConsumptions_safely` | Concurrency category |
+| AC-RL-30 | `FirmTokenBucketTest` | `shouldAllowConcurrentConsumptionsSafely` | Concurrency category |
 | DC-01 | `DropCopyIntegrationTest` | `should_rejectOrderEntryFromDcSession` | AC ID = DC-01 per spec |
 | DC-05 | `DropCopyIntegrationTest` | `should_deliverTradeCaptureReport_when_fillOccurs_and_dcSessionConnected` | |
 | DC-06 | `TradeCaptureReportBuilderTest` | `should_buildNoSidesGroup_with_twoEntries` | Both sides in each report |

@@ -3,6 +3,7 @@ package com.soliscode.market.systemtest;
 import java.time.Duration;
 
 import org.junit.jupiter.api.Disabled;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.test.TopologyASystemTest;
@@ -26,7 +27,8 @@ class SessionLogonLogoutSystemTest extends TopologyASystemTest {
     /// logon timeout. If we reach this test, logon succeeded and heartbeats are
     /// being exchanged.
     @Test
-    void logon_succeeds_andHeartbeatsExchanged() {
+    @DisplayName("logon succeeds and heartbeats exchanged")
+    void logonSucceedsAndHeartbeatsExchanged() {
         org.assertj.core.api.Assertions.assertThat(artioOrderEntryClient).isNotNull();
         org.assertj.core.api.Assertions.assertThat(artioOrderEntryClient.sessionId()).isNotNull();
     }
@@ -35,7 +37,8 @@ class SessionLogonLogoutSystemTest extends TopologyASystemTest {
     /// `additionalArtioOrderEntryClient` returns a started client; the base
     /// class's `@AfterEach` calls `stop()` so this test doesn't manage teardown.
     @Test
-    void logout_graceful() {
+    @DisplayName("logout graceful")
+    void logoutGraceful() {
         ArtioFixTestClient additionalClient = additionalArtioOrderEntryClient("ARTIOCLIENT2");
 
         // If we get here, the client connected and logged on successfully

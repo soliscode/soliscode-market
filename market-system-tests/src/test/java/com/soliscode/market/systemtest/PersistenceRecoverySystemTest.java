@@ -5,6 +5,7 @@ import java.time.Duration;
 import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -53,7 +54,8 @@ class PersistenceRecoverySystemTest extends TopologyBSystemTest {
     /// 4. Send a cancel for the resting order.
     /// 5. Verify ExecType=Cancelled.
     @Test
-    void should_recoverRestingOrders_afterRestart() {
+    @DisplayName("should recover resting orders after restart")
+    void shouldRecoverRestingOrdersAfterRestart() {
         String clOrdId = uniqueClOrdId();
 
         // Place a resting buy limit order at price 50 (low
@@ -99,7 +101,8 @@ class PersistenceRecoverySystemTest extends TopologyBSystemTest {
     /// 4. ARTIOTBCLIENT2 sends a sell limit at price 100.
     /// 5. Verify fill on the sell side.
     @Test
-    void should_recoverAndMatchAfterRestart() {
+    @DisplayName("should recover and match after restart")
+    void shouldRecoverAndMatchAfterRestart() {
         ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOTBCLIENT2");
         String buyClOrdId = uniqueClOrdId();
         String sellClOrdId = uniqueClOrdId();

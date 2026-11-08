@@ -1,5 +1,6 @@
 package com.soliscode.market.session;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -17,7 +18,8 @@ class RestingOrderCountsTest {
     private static final int FIRM_Y = 20;
 
     @Test
-    void twoSessionsEachUnderTheirLimit_areBothAccepted_whenTheirTotalIsOverIt() {
+    @DisplayName("two sessions each under their limit are both accepted when their total is over it")
+    void twoSessionsEachUnderTheirLimitAreBothAcceptedWhenTheirTotalIsOverIt() {
         RestingOrderCounts counts = new RestingOrderCounts(2, 0, 0);
 
         assertThat(counts.tryAdd(1L, SESSION_A, FIRM_X)).isNull();
@@ -30,7 +32,8 @@ class RestingOrderCountsTest {
     }
 
     @Test
-    void aFirm_isLimitedAcrossItsSessions() {
+    @DisplayName("a firm is limited across its sessions")
+    void aFirmIsLimitedAcrossItsSessions() {
         RestingOrderCounts counts = new RestingOrderCounts(0, 2, 0);
 
         assertThat(counts.tryAdd(1L, SESSION_A, FIRM_X)).isNull();
@@ -43,7 +46,8 @@ class RestingOrderCountsTest {
     }
 
     @Test
-    void theVenue_isLimitedAcrossEverySession() {
+    @DisplayName("the venue is limited across every session")
+    void theVenueIsLimitedAcrossEverySession() {
         RestingOrderCounts counts = new RestingOrderCounts(10, 10, 3);
         counts.tryAdd(1L, SESSION_A, FIRM_X);
         counts.tryAdd(2L, SESSION_B, FIRM_Y);
@@ -53,7 +57,8 @@ class RestingOrderCountsTest {
     }
 
     @Test
-    void eachRefusal_namesItsLimit() {
+    @DisplayName("each refusal names its limit")
+    void eachRefusalNamesItsLimit() {
         assertThat(RestingOrderCounts.Layer.SESSION.refusal())
                 .isEqualTo("Maximum resting order count exceeded: session");
         assertThat(RestingOrderCounts.Layer.FIRM.refusal()).isEqualTo("Maximum resting order count exceeded: firm");
@@ -61,7 +66,8 @@ class RestingOrderCountsTest {
     }
 
     @Test
-    void anOrderCountedAlready_isNotCountedAgain_norRefused() {
+    @DisplayName("an order counted already is not counted again nor refused")
+    void anOrderCountedAlreadyIsNotCountedAgainNorRefused() {
         RestingOrderCounts counts = new RestingOrderCounts(1, 1, 1);
         counts.tryAdd(1L, SESSION_A, FIRM_X);
 
@@ -70,7 +76,8 @@ class RestingOrderCountsTest {
     }
 
     @Test
-    void anOrderThatEnds_isNoLongerCounted_inAnyLayer() {
+    @DisplayName("an order that ends is no longer counted in any layer")
+    void anOrderThatEndsIsNoLongerCountedInAnyLayer() {
         RestingOrderCounts counts = new RestingOrderCounts(1, 1, 1);
         counts.tryAdd(1L, SESSION_A, FIRM_X);
 
@@ -84,7 +91,8 @@ class RestingOrderCountsTest {
     }
 
     @Test
-    void noLimitsSet_countsWithoutRefusing() {
+    @DisplayName("no limits set counts without refusing")
+    void noLimitsSetCountsWithoutRefusing() {
         RestingOrderCounts counts = new RestingOrderCounts(0, 0, 0);
         for (long id = 1; id <= 5000; id++) {
             assertThat(counts.tryAdd(id, SESSION_A, FIRM_X)).isNull();
@@ -96,7 +104,8 @@ class RestingOrderCountsTest {
     }
 
     @Test
-    void ordersCountedAndReleasedOnTwoThreads_leaveTheCountsExact() throws InterruptedException {
+    @DisplayName("orders counted and released on two threads leave the counts exact")
+    void ordersCountedAndReleasedOnTwoThreadsLeaveTheCountsExact() throws InterruptedException {
         RestingOrderCounts counts = new RestingOrderCounts(0, 0, 0);
         Thread adder = new Thread(() -> {
             for (long id = 1; id <= 20_000; id++) {

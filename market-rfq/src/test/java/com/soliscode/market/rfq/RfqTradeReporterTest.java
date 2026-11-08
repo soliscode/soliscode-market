@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -21,7 +22,8 @@ class RfqTradeReporterTest {
     }
 
     @Test
-    void aTrade_isOffered_withItsIdPriceSizeSideAndTime() {
+    @DisplayName("a trade is offered with its id price size side and time")
+    void aTradeIsOfferedWithItsIdPriceSizeSideAndTime() {
         List<Print> prints = new ArrayList<>();
         RfqTradePrintSink sink = (i, t, p, q, b, n) -> prints.add(new Print(i, t, p, q, b, n));
         RfqTradeReporter reporter = new RfqTradeReporter(sink, () -> true);
@@ -34,7 +36,8 @@ class RfqTradeReporterTest {
     }
 
     @Test
-    void aStandby_printsNothing() {
+    @DisplayName("a standby prints nothing")
+    void aStandbyPrintsNothing() {
         List<Print> prints = new ArrayList<>();
         AtomicBoolean held = new AtomicBoolean(false);
         RfqTradeReporter reporter = new RfqTradeReporter((i, t, p, q, b, n) -> prints.add(new Print(i, t, p, q, b, n)),
@@ -48,7 +51,8 @@ class RfqTradeReporterTest {
     }
 
     @Test
-    void aFullChannel_dropsThePrint_andCountsIt() {
+    @DisplayName("a full channel drops the print and counts it")
+    void aFullChannelDropsThePrintAndCountsIt() {
         RfqTradeReporter reporter = new RfqTradeReporter((i, t, p, q, b, n) -> false, () -> true);
 
         reporter.reportTrade(7, 99L, 1L, 1L, false, 0L);

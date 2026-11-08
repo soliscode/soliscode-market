@@ -4,6 +4,7 @@ import java.math.BigDecimal;
 import java.time.Duration;
 import java.util.UUID;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.test.TopologyASystemTest;
@@ -65,7 +66,8 @@ class MarketDataAfterFillSystemTest extends TopologyASystemTest {
 
     /// Sell 200@100, buyer takes 100. Snapshot should show 100 remaining at the ask.
     @Test
-    void partialFill_reducedQuantityInSnapshot() {
+    @DisplayName("partial fill reduced quantity in snapshot")
+    void partialFillReducedQuantityInSnapshot() {
         ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCLIENT2");
 
         String sellId = UUID.randomUUID().toString().substring(0, 8);

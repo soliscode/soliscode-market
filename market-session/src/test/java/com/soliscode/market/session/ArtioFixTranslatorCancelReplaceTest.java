@@ -6,6 +6,7 @@ import java.util.Objects;
 import java.util.Set;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -139,7 +140,8 @@ class ArtioFixTranslatorCancelReplaceTest {
     }
 
     @Test
-    void should_translateValidCancelReplace() throws Exception {
+    @DisplayName("should translate valid cancel replace")
+    void shouldTranslateValidCancelReplace() throws Exception {
         seedOrder(1L, "ORD-001", "AAPL", 100L);
         OrderCancelReplaceRequestEncoder ocrr = cancelReplaceMsg("ORD-001", "ORD-002", "AAPL", 200L, "1.5");
 
@@ -153,7 +155,8 @@ class ArtioFixTranslatorCancelReplaceTest {
     }
 
     @Test
-    void should_setPendingReplaceFlag_on_originalOrder() throws Exception {
+    @DisplayName("should set pending replace flag on original order")
+    void shouldSetPendingReplaceFlagOnOriginalOrder() throws Exception {
         seedOrder(1L, "ORD-001", "AAPL", 100L);
         OrderCancelReplaceRequestEncoder ocrr = cancelReplaceMsg("ORD-001", "ORD-002", "AAPL", 200L, "1.5");
 
@@ -164,7 +167,8 @@ class ArtioFixTranslatorCancelReplaceTest {
     }
 
     @Test
-    void should_updateClOrdIdIndex() throws Exception {
+    @DisplayName("should update cl ord id index")
+    void shouldUpdateClOrdIdIndex() throws Exception {
         seedOrder(1L, "ORD-001", "AAPL", 100L);
         OrderCancelReplaceRequestEncoder ocrr = cancelReplaceMsg("ORD-001", "ORD-002", "AAPL", 200L, "1.5");
 
@@ -174,7 +178,8 @@ class ArtioFixTranslatorCancelReplaceTest {
     }
 
     @Test
-    void should_reject_when_symbolMismatch() throws Exception {
+    @DisplayName("should reject when symbol mismatch")
+    void shouldRejectWhenSymbolMismatch() throws Exception {
         seedOrder(1L, "ORD-001", "AAPL", 100L);
         OrderCancelReplaceRequestEncoder ocrr = cancelReplaceMsg("ORD-001", "ORD-002", "GOOG", 200L, "1.5");
 
@@ -186,7 +191,8 @@ class ArtioFixTranslatorCancelReplaceTest {
     }
 
     @Test
-    void should_reject_when_orderAlreadyTerminal() throws Exception {
+    @DisplayName("should reject when order already terminal")
+    void shouldRejectWhenOrderAlreadyTerminal() throws Exception {
         seedOrder(1L, "ORD-001", "AAPL", 100L);
         MutableOrderContext ctx = Objects.requireNonNull(orderContextStore.get(1L));
         ctx.addFill(100L, 10_000L);
@@ -201,7 +207,8 @@ class ArtioFixTranslatorCancelReplaceTest {
     }
 
     @Test
-    void should_reject_when_orderPendingReplace() throws Exception {
+    @DisplayName("should reject when order pending replace")
+    void shouldRejectWhenOrderPendingReplace() throws Exception {
         seedOrder(1L, "ORD-001", "AAPL", 100L);
         Objects.requireNonNull(orderContextStore.get(1L)).setPendingReplace(true);
 
@@ -215,7 +222,8 @@ class ArtioFixTranslatorCancelReplaceTest {
     }
 
     @Test
-    void should_reject_when_origClOrdIdUnknown() throws Exception {
+    @DisplayName("should reject when orig cl ord id unknown")
+    void shouldRejectWhenOrigClOrdIdUnknown() throws Exception {
         OrderCancelReplaceRequestEncoder ocrr = cancelReplaceMsg("UNKNOWN", "ORD-002", "AAPL", 200L, "1.5");
 
         MatchingCommand cmd = call(ocrr);
@@ -226,7 +234,8 @@ class ArtioFixTranslatorCancelReplaceTest {
     }
 
     @Test
-    void should_reject_when_sideChanged() throws Exception {
+    @DisplayName("should reject when side changed")
+    void shouldRejectWhenSideChanged() throws Exception {
         seedOrder(1L, "ORD-001", "AAPL", 100L);
         OrderCancelReplaceRequestEncoder ocrr = cancelReplaceMsg("ORD-001", "ORD-002", "AAPL", 200L, "1.5");
         ocrr.side('2');
@@ -239,7 +248,8 @@ class ArtioFixTranslatorCancelReplaceTest {
     }
 
     @Test
-    void should_reject_when_newClOrdIdIsDuplicate() throws Exception {
+    @DisplayName("should reject when new cl ord id is duplicate")
+    void shouldRejectWhenNewClOrdIdIsDuplicate() throws Exception {
         seedOrder(1L, "ORD-001", "AAPL", 100L);
         seedOrder(2L, "ORD-002", "AAPL", 100L);
 

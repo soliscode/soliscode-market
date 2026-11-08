@@ -7,6 +7,7 @@ import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
@@ -108,7 +109,8 @@ class FatFingerSystemTest extends TopologyASystemTest {
 
     /// When `lastTradePx` is unavailable, the collar falls back to BEST_OPPOSITE.
     @Test
-    void collarFallback_lastTradeUnavailable_usesBestOpposite() {
+    @DisplayName("collar fallback last trade unavailable uses best opposite")
+    void collarFallbackLastTradeUnavailableUsesBestOpposite() {
         ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCLIENT2");
 
         String ask1 = uniqueId();
@@ -133,7 +135,8 @@ class FatFingerSystemTest extends TopologyASystemTest {
     /// No prior trade, opposite book empty — order has no reference price and no
     /// liquidity; cancelled by the no-liquidity handler.
     @Test
-    void collarReject_whenNoReferencePriceAvailable() {
+    @DisplayName("collar reject when no reference price available")
+    void collarRejectWhenNoReferencePriceAvailable() {
         String mktId = uniqueId();
         artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(mktId).symbol("AAPL").side('1').orderType('1')

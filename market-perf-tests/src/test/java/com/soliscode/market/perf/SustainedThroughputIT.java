@@ -7,6 +7,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.LockSupport;
 
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -80,7 +81,8 @@ class SustainedThroughputIT extends IncrementalTopologyASystemTest {
     /// Sends `TOTAL_ORDERS` orders at `ORDERS_PER_SECOND`, measures
     /// round-trip latency per order, and asserts p99 < `P99_THRESHOLD_MS`.
     @Test
-    void sustainedOrderFlow_p99LatencyBelowThreshold() throws Exception {
+    @DisplayName("sustained order flow p99 latency below threshold")
+    void sustainedOrderFlowP99LatencyBelowThreshold() throws Exception {
         scheduler.transition(1, TradingState.CONTINUOUS, AuctionSubPhase.NONE);
 
         // Subscribe incremental feed so the matching-to-market-data path is
@@ -280,7 +282,7 @@ class SustainedThroughputIT extends IncrementalTopologyASystemTest {
     // =========================================================================
     // T-0071 — additional §4.3 scenarios for the dev-hardware SLO sweep.
     //
-    // Each scenario mirrors the structure of `sustainedOrderFlow_p99LatencyBelowThreshold`
+    // Each scenario mirrors the structure of `sustainedOrderFlowP99LatencyBelowThreshold`
     // (warmup → send at rate → await per-order arrival → aggregate → assert)
     // but exercises a different SLI from `performance-targets.md §4.3`:
     //
@@ -298,7 +300,8 @@ class SustainedThroughputIT extends IncrementalTopologyASystemTest {
     /// crossing buys at $100 at `ORDERS_PER_SECOND` rate. Measures
     /// `t0 send → first FILL ER arrival` for each aggressor.
     @Test
-    void newOrderCrossingToFirstFill_p99LatencyBelowThreshold() throws Exception {
+    @DisplayName("new order crossing to first fill p99 latency below threshold")
+    void newOrderCrossingToFirstFillP99LatencyBelowThreshold() throws Exception {
         scheduler.transition(1, TradingState.CONTINUOUS, AuctionSubPhase.NONE);
         marketDataClient.subscribeIncremental("AAPL");
         marketDataClient.awaitSnapshot("AAPL", Duration.ofSeconds(5));
@@ -366,7 +369,8 @@ class SustainedThroughputIT extends IncrementalTopologyASystemTest {
     /// order at `ORDERS_PER_SECOND` rate. Measures `cancel send → ER
     /// ExecType=4 arrival`.
     @Test
-    void cancelToAck_p99LatencyBelowThreshold() throws Exception {
+    @DisplayName("cancel to ack p99 latency below threshold")
+    void cancelToAckP99LatencyBelowThreshold() throws Exception {
         scheduler.transition(1, TradingState.CONTINUOUS, AuctionSubPhase.NONE);
         marketDataClient.subscribeIncremental("AAPL");
         marketDataClient.awaitSnapshot("AAPL", Duration.ofSeconds(5));
@@ -432,7 +436,8 @@ class SustainedThroughputIT extends IncrementalTopologyASystemTest {
     /// fast path handles in place). Measures `replace send → ER
     /// ExecType=5 arrival`.
     @Test
-    void cancelReplaceToAck_p99LatencyBelowThreshold() throws Exception {
+    @DisplayName("cancel replace to ack p99 latency below threshold")
+    void cancelReplaceToAckP99LatencyBelowThreshold() throws Exception {
         scheduler.transition(1, TradingState.CONTINUOUS, AuctionSubPhase.NONE);
         marketDataClient.subscribeIncremental("AAPL");
         marketDataClient.awaitSnapshot("AAPL", Duration.ofSeconds(5));

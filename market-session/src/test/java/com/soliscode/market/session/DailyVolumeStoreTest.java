@@ -1,6 +1,7 @@
 package com.soliscode.market.session;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -19,14 +20,16 @@ class DailyVolumeStoreTest {
     }
 
     @Test
-    void should_createNewRecord_when_firstAccess() {
+    @DisplayName("should create new record when first access")
+    void shouldCreateNewRecordWhenFirstAccess() {
         DailyVolumeRecord record = store.getOrCreate(1, 100);
         assertThat(record).isNotNull();
         assertThat(record.dailyCumQty()).isZero();
     }
 
     @Test
-    void should_returnSameRecord_when_accessedTwice() {
+    @DisplayName("should return same record when accessed twice")
+    void shouldReturnSameRecordWhenAccessedTwice() {
         DailyVolumeRecord first = store.getOrCreate(1, 100);
         DailyVolumeRecord second = store.getOrCreate(1, 100);
         assertThat(second).isSameAs(first);
@@ -34,7 +37,8 @@ class DailyVolumeStoreTest {
 
     // AC-PT-59: fill tracking
     @Test
-    void should_trackFills() {
+    @DisplayName("should track fills")
+    void shouldTrackFills() {
         store.onFill(1, 100, 50L, 250_000L);
         store.onFill(1, 100, 30L, 150_000L);
         DailyVolumeRecord record = store.getOrCreate(1, 100);
@@ -44,7 +48,8 @@ class DailyVolumeStoreTest {
 
     // AC-PT-60: different accounts isolated
     @Test
-    void should_isolateByAccountAndInstrument() {
+    @DisplayName("should isolate by account and instrument")
+    void shouldIsolateByAccountAndInstrument() {
         store.onFill(1, 100, 50L, 250_000L);
         store.onFill(2, 100, 30L, 150_000L);
         assertThat(store.getOrCreate(1, 100).dailyCumQty()).isEqualTo(50L);
@@ -53,28 +58,32 @@ class DailyVolumeStoreTest {
 
     // AC-PT-61: checkLimits passes
     @Test
-    void should_acceptOrder_when_withinDailyLimits() {
+    @DisplayName("should accept order when within daily limits")
+    void shouldAcceptOrderWhenWithinDailyLimits() {
         store.onFill(1, 100, 50L, 250_000L);
         assertThat(store.checkLimits(1, 100, 10L, 50_000L, 100L, 1_000_000L)).isTrue();
     }
 
     // AC-PT-62: checkLimits rejects on qty
     @Test
-    void should_rejectOrder_when_dailyQtyBreached() {
+    @DisplayName("should reject order when daily qty breached")
+    void shouldRejectOrderWhenDailyQtyBreached() {
         store.onFill(1, 100, 90L, 450_000L);
         assertThat(store.checkLimits(1, 100, 20L, 100_000L, 100L, -1)).isFalse();
     }
 
     // AC-PT-63: checkLimits rejects on notional
     @Test
-    void should_rejectOrder_when_dailyNotionalBreached() {
+    @DisplayName("should reject order when daily notional breached")
+    void shouldRejectOrderWhenDailyNotionalBreached() {
         store.onFill(1, 100, 10L, 900_000L);
         assertThat(store.checkLimits(1, 100, 5L, 200_000L, -1, 1_000_000L)).isFalse();
     }
 
     // AC-PT-64: resetAll
     @Test
-    void should_resetAllRecords_on_marketOpen() {
+    @DisplayName("should reset all records on market open")
+    void shouldResetAllRecordsOnMarketOpen() {
         store.onFill(1, 100, 50L, 250_000L);
         store.onFill(2, 200, 30L, 150_000L);
         store.resetAll();
@@ -84,7 +93,8 @@ class DailyVolumeStoreTest {
 
     // AC-PT-65: single reset
     @Test
-    void should_resetSingleRecord() {
+    @DisplayName("should reset single record")
+    void shouldResetSingleRecord() {
         store.onFill(1, 100, 50L, 250_000L);
         store.onFill(2, 200, 30L, 150_000L);
         store.reset(1, 100);
@@ -93,14 +103,16 @@ class DailyVolumeStoreTest {
     }
 
     @Test
-    void should_notThrow_when_resetNonexistentRecord() {
+    @DisplayName("should not throw when reset nonexistent record")
+    void shouldNotThrowWhenResetNonexistentRecord() {
         // no-op
         store.reset(999, 999);
     }
 
     // AC-PT-66: size tracking
     @Test
-    void should_trackSize() {
+    @DisplayName("should track size")
+    void shouldTrackSize() {
         assertThat(store.size()).isZero();
         store.getOrCreate(1, 100);
         store.getOrCreate(2, 200);
@@ -108,7 +120,8 @@ class DailyVolumeStoreTest {
     }
 
     @Test
-    void should_iterateAllRecords() {
+    @DisplayName("should iterate all records")
+    void shouldIterateAllRecords() {
         store.onFill(1, 100, 10L, 50_000L);
         store.onFill(2, 200, 20L, 100_000L);
         int[] count = {0};

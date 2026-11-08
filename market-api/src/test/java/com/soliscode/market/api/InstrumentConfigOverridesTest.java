@@ -3,6 +3,7 @@ package com.soliscode.market.api;
 import java.time.Duration;
 import java.util.Set;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -12,7 +13,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 class InstrumentConfigOverridesTest {
 
     @Test
-    void none_isAllNull_andEmpty() {
+    @DisplayName("none is all null and empty")
+    void noneIsAllNullAndEmpty() {
         InstrumentConfigOverrides none = InstrumentConfigOverrides.NONE;
         assertThat(none.tradingScheduleJson()).isNull();
         assertThat(none.rfqQuoteWindow()).isNull();
@@ -26,7 +28,8 @@ class InstrumentConfigOverridesTest {
     }
 
     @Test
-    void isEmpty_eachField_flipsToFalse() {
+    @DisplayName("is empty each field flips to false")
+    void isEmptyEachFieldFlipsToFalse() {
         assertThat(field(0).isEmpty()).isFalse(); // tradingScheduleJson
         assertThat(field(1).isEmpty()).isFalse(); // rfqQuoteWindow
         assertThat(field(2).isEmpty()).isFalse(); // rfqDealers

@@ -283,7 +283,7 @@ When a shard contains instruments with different settlement lag values (or diffe
 - For continuous mode instruments: fills are grouped by their computed `settlementDate`; only fills maturing today are included in today's settlement file; future-dated fills are deferred to their settlement date.
 - A single settlement file may contain rows for multiple instruments with different settlement value dates (when mixed modes are in use); the `settlementDate` column distinguishes them.
 
-As implemented (T-0253): so it is. Tested at system level by `PersistenceRestartSystemTest.mixedSettlementModes_eachFillIsSettledOnce_inItsModesFile` (AC-EOD-19).
+As implemented (T-0253): so it is. Tested at system level by `PersistenceRestartSystemTest.mixedSettlementModesEachFillIsSettledOnceInItsModesFile` (AC-EOD-19).
 
 ### Rule EOD-14 — Recovery During System Restart
 
@@ -375,7 +375,7 @@ The EOD processor exposes the following metrics and log events:
 | AC-EOD-24b | On I/O error during settlement file write, `eod.run.failed` is emitted and no partial file is observable at the final settlement path (the temp-then-rename pattern ensures partial writes remain at the temp location and are discarded on the next attempt) | Integration |
 | AC-EOD-25 | System restart during EOD run: `CancelAll(Day)` already applied; re-injection on restart is a no-op for the matching layer (no duplicate cancellations) | Integration |
 
-[^eod11]: System: `EndOfDaySystemTest.settlementFileWritten_atomicRename` —
+[^eod11]: System: `EndOfDaySystemTest.settlementFileWrittenAtomicRename` —
     drives the live `EodController` bean from a fully wired Topology A Spring
     context, asserts the settlement file appears at the configured output
     directory and the temp file is gone after the atomic rename. The
@@ -388,7 +388,7 @@ The EOD processor exposes the following metrics and log events:
 The following Phase 6.2 system tests from the test-coverage plan are
 **deferred** because the production wiring they would exercise is missing:
 
-- `eodCut_dayOrdersCancelled_gtcSurvive` — `EodController.runAdminCut` does not
+- `eodCutDayOrdersCancelledGtcSurvive` — `EodController.runAdminCut` does not
   call any matching-layer `CancelAll(Day)` path.
   [`EodController.runNextDayInit`](../../../../market-eod/src/main/java/com/soliscode/market/eod/EodController.java)
   is documented as "implemented by market-app's EodResetScheduler", and no
@@ -399,11 +399,11 @@ The following Phase 6.2 system tests from the test-coverage plan are
   via `InstrumentProcessor.handleStateTransition` (see the Feature 016
   Phase 6.1 deferral note for details). The EOD pipeline does not write
   closing prices.
-- `dailyVolumeStoreReset_atResetTime` — `DailyVolumeStore` lives in
+- `dailyVolumeStoreResetAtResetTime` — `DailyVolumeStore` lives in
   `market-session` but is not wired into any EOD-driven path. There is no
   Spring bean / scheduler in `market-app` that calls `DailyVolumeStore.reset`
   on a schedule keyed off `market.eod.reset-time`.
-- `correctionRecord_postSnapshotBust` — depends on Phase 7.2
+- `correctionRecordPostSnapshotBust` — depends on Phase 7.2
   (post-snapshot bust/correction record file generation) which has not yet
   shipped.
 
@@ -484,9 +484,9 @@ fan-out land, the deferred tests should be added.
 | 2026-05-04 | Flipped `market.sessions.gtc-carry-over` default from `false` to `true`; updated Rule EOD-3 scope table and Configuration table accordingly; added FIX-spec / industry-convention rationale and ADR-019 cross-reference; added test-profile note flagging that pre-existing system tests need an explicit `gtc-carry-over: false` override. | T-0025 (F-035 design review T1-4) |
 | 2026-10-12 | Settlement dates use the venue's trading calendar; `market.eod.business-calendar` (never implemented) removed from the configuration table. Before, weekends were skipped and no holiday could be configured. Unit: `BusinessCalendarTest`, `ContinuousSettlementJobTest.should_deferFill_pastAHolidayOfTheTradingCalendar` (AC-EOD-18) | T-0240 (ADR-040) |
 | 2026-10-12 | Rule EOD-1a (new): the end-of-day run and its triggers as implemented. One run per business date (Day-order cancel, settlement cut, volume reset, `PRE_OPEN`), started by the schedule, by an operator (`POST /admin/end-of-day`, admin command `END_OF_DAY`) or at start-up for a missed day; a durable record of the last completed date. Before, nothing started end of day in a running venue. States what of Rules EOD-1/2/4–6/11/14/16 is not implemented. Configuration: `market.eod.trigger`, `market.eod.state-dir`. Unit: `EndOfDayRunTest`, `EndOfDayLedgerTest`, `EndOfDayAdminTransportTest`, `CancelAllDayScopeTest`, `AdminCommandRouterTest`, `AdminRestControllerTest`. System: `EndOfDayTriggerSystemTest`, `PersistenceRestartSystemTest.endOfDay_runsOncePerBusinessDate_…` | T-0238 (ADR-040) |
-| 2026-10-13 | T-0246: the settlement file has content. Rule EOD-1a: the settlement cut as implemented (fills, busts and corrections read from the matching event log with persistence, from the matching event stream without; each joined with its order's account, instrument and side; a date's events delimited by recorded cuts, so that a run started again writes the same file; settlement date by instrument lag in trading days). The "not implemented" note on the file's content is removed. `market.instruments[*].eod.settlement-lag-days` is read; continuous settlement runs only where enabled and includes a fill on the day it matures only. System: `SettlementSystemTest`, `PersistenceRestartSystemTest.settlement_readsTheEventLog_andARunStartedAgainAfterARestartWritesTheSameFile`, `PersistenceRestartSystemTest.continuousSettlement_maturesAFillOnItsSettlementDate_pastADayTheVenueIsClosed`. |
-| 2026-10-14 | T-0254: Rule EOD-1a, catching up. Start-up and the schedule's trigger run every missed trading day, oldest first, each with its own cut and file; a failing day stops the catch-up; the timed task says whether the venue is behind. Unit: `EndOfDayRunTest`. System: `PersistenceRestartSystemTest.aVenueStartedDaysLater_catchesUpEachMissedDay_inOrder_eachWithItsOwnFile` |
-| 2026-10-14 | T-0253: settlement modes. `market.eod.settlement-mode` and `market.instruments[*].eod.settlement-mode` are read; an `EOD_BATCH` instrument's fills are in the file of the date they traded, a `CONTINUOUS` instrument's in the file of the date they mature (user decision: one file per date, Rule EOD-13); no fill is in two files or none. The continuous settlement scan and its file and keys are retired. Unit: `EodProcessorSettlementModeTest`, `PropertiesBindingTest`, `MarketConfigValidatorTest`. System: `PersistenceRestartSystemTest.mixedSettlementModes_eachFillIsSettledOnce_inItsModesFile` |
+| 2026-10-13 | T-0246: the settlement file has content. Rule EOD-1a: the settlement cut as implemented (fills, busts and corrections read from the matching event log with persistence, from the matching event stream without; each joined with its order's account, instrument and side; a date's events delimited by recorded cuts, so that a run started again writes the same file; settlement date by instrument lag in trading days). The "not implemented" note on the file's content is removed. `market.instruments[*].eod.settlement-lag-days` is read; continuous settlement runs only where enabled and includes a fill on the day it matures only. System: `SettlementSystemTest`, `PersistenceRestartSystemTest.settlementReadsTheEventLogAndARunStartedAgainAfterARestartWritesTheSameFile`, `PersistenceRestartSystemTest.continuousSettlement_maturesAFillOnItsSettlementDate_pastADayTheVenueIsClosed`. |
+| 2026-10-14 | T-0254: Rule EOD-1a, catching up. Start-up and the schedule's trigger run every missed trading day, oldest first, each with its own cut and file; a failing day stops the catch-up; the timed task says whether the venue is behind. Unit: `EndOfDayRunTest`. System: `PersistenceRestartSystemTest.aVenueStartedDaysLaterCatchesUpEachMissedDayInOrderEachWithItsOwnFile` |
+| 2026-10-14 | T-0253: settlement modes. `market.eod.settlement-mode` and `market.instruments[*].eod.settlement-mode` are read; an `EOD_BATCH` instrument's fills are in the file of the date they traded, a `CONTINUOUS` instrument's in the file of the date they mature (user decision: one file per date, Rule EOD-13); no fill is in two files or none. The continuous settlement scan and its file and keys are retired. Unit: `EodProcessorSettlementModeTest`, `PropertiesBindingTest`, `MarketConfigValidatorTest`. System: `PersistenceRestartSystemTest.mixedSettlementModesEachFillIsSettledOnceInItsModesFile` |
 | 2026-10-16 | T-0250: Rule EOD-1a. An instrument held halted or suspended at its post-close end counts as closed for the schedule's trigger (its Day orders are cancelled, its day has ended) and stays halted; the run's move to `PRE_OPEN` leaves it halted, and so does the end-of-day reset. Before, a halted instrument never reported `CLOSED`, so the venue's end of day did not run by the schedule, and the reset lifted the halt. Unit: `EndOfDayRunTest`, `TradingSchedulerCalendarTest`, `ArtioOutboundEventPollerGtdExpiryTest`. System: `HaltAcrossTheScheduleSystemTest`. |
 | 2026-10-14 | T-0256: Rule EOD-1a, continuous trading. A continuous instrument has no trading day that ends: the schedule's and the start-up triggers wait on the daily instruments only, and a venue that is all continuous has an end of day by operator only, for the venue-zone calendar date by default. A run moves no continuous instrument. Unit: `ContinuousTradingModeTest`. System: `ContinuousTradingModeSystemTest`. |
 | 2026-10-13 | T-0252: the settlement file is named `settlement_{businessDate}_{shardId}.csv` and ends with the trailer of Rule EOD-6 (`TRAILER,RecordCount=N,ControlSum=S`); the continuous settlement file has the trailer too. Files under the earlier name `settlement-{businessDate}.csv` are ignored (user decision). Rule EOD-1a no longer lists the trailer and the name as differences. Unit: `CsvSettlementFormatTest`, `EodProcessorCutTest`; system: `SettlementSystemTest`, `EndOfDayTriggerSystemTest`, `PersistenceRestartSystemTest`. |

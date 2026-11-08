@@ -3,6 +3,7 @@ package com.soliscode.market.orchestrator.coordinator;
 import java.util.List;
 import java.util.Optional;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.orchestrator.deploy.DeployDriver.ProcessRef;
@@ -44,7 +45,8 @@ class ManifestHostResolverTest {
     }
 
     @Test
-    void matching_primary_role_gets_chronicle_path_in_command() {
+    @DisplayName("matching primary role gets chronicle path in command")
+    void matchingPrimaryRoleGetsChroniclePathInCommand() {
         ManifestHostResolver resolver = resolverFor(RoleSpec.MATCHING_PRIMARY);
 
         ProcessRef ref = resolver.resolve("host-1:matching-primary");
@@ -61,7 +63,8 @@ class ManifestHostResolverTest {
     }
 
     @Test
-    void matching_standby_role_gets_chronicle_path_in_command() {
+    @DisplayName("matching standby role gets chronicle path in command")
+    void matchingStandbyRoleGetsChroniclePathInCommand() {
         ManifestHostResolver resolver = resolverFor(RoleSpec.MATCHING_STANDBY);
 
         ProcessRef ref = resolver.resolve("host-1:matching-standby");
@@ -73,7 +76,8 @@ class ManifestHostResolverTest {
     }
 
     @Test
-    void session_active_role_gets_chronicle_path_in_command() {
+    @DisplayName("session active role gets chronicle path in command")
+    void sessionActiveRoleGetsChroniclePathInCommand() {
         ManifestHostResolver resolver = resolverFor(RoleSpec.SESSION_ACTIVE);
 
         ProcessRef ref = resolver.resolve("host-1:session-active");
@@ -85,7 +89,8 @@ class ManifestHostResolverTest {
     }
 
     @Test
-    void matching_and_session_roles_share_the_same_chronicle_path() {
+    @DisplayName("matching and session roles share the same chronicle path")
+    void matchingAndSessionRolesShareTheSameChroniclePath() {
         ManifestHostResolver resolver = resolverFor(
             RoleSpec.MATCHING_PRIMARY, RoleSpec.SESSION_ACTIVE);
 
@@ -99,7 +104,8 @@ class ManifestHostResolverTest {
     }
 
     @Test
-    void non_matching_channel_roles_get_role_driven_but_no_matching_chronicle_path() {
+    @DisplayName("non matching channel roles get role driven but no matching chronicle path")
+    void nonMatchingChannelRolesGetRoleDrivenButNoMatchingChroniclePath() {
         ManifestHostResolver resolver = resolverFor(RoleSpec.RFQ_ACTIVE);
 
         ProcessRef ref = resolver.resolve("host-1:rfq-active");
@@ -112,7 +118,8 @@ class ManifestHostResolverTest {
     /// T-0307 (ADR 049 §4): on one host, the audit role records audit trade records from matching's
     /// Chronicle events queue, and the session process does not.
     @Test
-    void onOneHost_theAuditRoleRecords_fromMatchingsQueue_andTheSessionProcessDoesNot() {
+    @DisplayName("on one host the audit role records from matchings queue and the session process does not")
+    void onOneHostTheAuditRoleRecordsFromMatchingsQueueAndTheSessionProcessDoesNot() {
         ManifestHostResolver resolver = resolverFor(RoleSpec.AUDIT, RoleSpec.SESSION_ACTIVE);
 
         assertThat(resolver.resolve("host-1:audit").command())
@@ -124,14 +131,16 @@ class ManifestHostResolverTest {
 
     /// T-0307: with no audit role, the session process records (fed by its pollers).
     @Test
-    void withNoAuditRole_theSessionProcessRecords() {
+    @DisplayName("with no audit role the session process records")
+    void withNoAuditRoleTheSessionProcessRecords() {
         ManifestHostResolver resolver = resolverFor(RoleSpec.SESSION_ACTIVE);
 
         assertThat(resolver.resolve("host-1:session-active").command()).contains("--market.audit.record=true");
     }
 
     @Test
-    void every_role_gets_admin_broadcast_chronicle_args() {
+    @DisplayName("every role gets admin broadcast chronicle args")
+    void everyRoleGetsAdminBroadcastChronicleArgs() {
         // Admin-active publishes; every other market-app role subscribes.
         // ManifestHostResolver passes the same args to all so the role-gated
         // AdminBroadcastRoleConfiguration can derive PRIMARY/TAILER from
@@ -158,7 +167,8 @@ class ManifestHostResolverTest {
     }
 
     @Test
-    void matching_and_admin_chronicle_paths_are_distinct_subdirs() {
+    @DisplayName("matching and admin chronicle paths are distinct subdirs")
+    void matchingAndAdminChroniclePathsAreDistinctSubdirs() {
         ManifestHostResolver resolver = resolverFor(
             RoleSpec.MATCHING_PRIMARY, RoleSpec.ADMIN_ACTIVE);
 
@@ -190,7 +200,8 @@ class ManifestHostResolverTest {
     }
 
     @Test
-    void command_starts_with_java_and_required_jvm_flags() {
+    @DisplayName("command starts with java and required jvm flags")
+    void commandStartsWithJavaAndRequiredJvmFlags() {
         ManifestHostResolver resolver = resolverFor(RoleSpec.MATCHING_PRIMARY);
 
         List<String> cmd = resolver.resolve("host-1:matching-primary").command();
@@ -206,14 +217,16 @@ class ManifestHostResolverTest {
     }
 
     @Test
-    void resolve_rejects_processId_missing_role() {
+    @DisplayName("resolve rejects process id missing role")
+    void resolveRejectsProcessIdMissingRole() {
         ManifestHostResolver resolver = resolverFor(RoleSpec.MATCHING_PRIMARY);
         assertThatThrownBy(() -> resolver.resolve("host-1"))
             .isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test
-    void resolve_rejects_unknown_host() {
+    @DisplayName("resolve rejects unknown host")
+    void resolveRejectsUnknownHost() {
         ManifestHostResolver resolver = resolverFor(RoleSpec.MATCHING_PRIMARY);
         assertThatThrownBy(() -> resolver.resolve("ghost-host:matching-primary"))
             .isInstanceOf(IllegalArgumentException.class)
@@ -221,7 +234,8 @@ class ManifestHostResolverTest {
     }
 
     @Test
-    void resolve_rejects_role_not_declared_on_host() {
+    @DisplayName("resolve rejects role not declared on host")
+    void resolveRejectsRoleNotDeclaredOnHost() {
         ManifestHostResolver resolver = resolverFor(RoleSpec.MATCHING_PRIMARY);
         assertThatThrownBy(() -> resolver.resolve("host-1:audit"))
             .isInstanceOf(IllegalArgumentException.class)
@@ -229,7 +243,8 @@ class ManifestHostResolverTest {
     }
 
     @Test
-    void resolve_fails_when_manifest_missing() {
+    @DisplayName("resolve fails when manifest missing")
+    void resolveFailsWhenManifestMissing() {
         ManifestHostResolver resolver = new ManifestHostResolver(
             Optional::empty, TRANSPORT_ROOT);
 
@@ -239,7 +254,8 @@ class ManifestHostResolverTest {
     }
 
     @Test
-    void event_feed_role_launches_the_feed_jar_with_its_kafka_settings() {
+    @DisplayName("event feed role launches the feed jar with its kafka settings")
+    void eventFeedRoleLaunchesTheFeedJarWithItsKafkaSettings() {
         DeploymentManifest base = manifestForRoles(RoleSpec.SEQUENCER_ACTIVE, RoleSpec.EVENT_FEED);
         DeploymentManifest manifest = new DeploymentManifest(base.version(), base.topology(), base.region(),
             base.artifact(), base.hosts(), base.secrets(), base.observability(),
@@ -267,7 +283,8 @@ class ManifestHostResolverTest {
     }
 
     @Test
-    void event_feed_role_without_an_event_feed_section_is_rejected() {
+    @DisplayName("event feed role without an event feed section is rejected")
+    void eventFeedRoleWithoutAnEventFeedSectionIsRejected() {
         ManifestHostResolver resolver = resolverFor(RoleSpec.EVENT_FEED);
 
         assertThatThrownBy(() -> resolver.resolve("host-1:event-feed"))
@@ -313,7 +330,8 @@ class ManifestHostResolverTest {
     }
 
     @Test
-    void inTopologyC_theMatchingChannelAndTheAdminBroadcast_runOverAeron_notChronicle() {
+    @DisplayName("in topology c the matching channel and the admin broadcast run over aeron not chronicle")
+    void inTopologyCTheMatchingChannelAndTheAdminBroadcastRunOverAeronNotChronicle() {
         ManifestHostResolver resolver = new ManifestHostResolver(() -> Optional.of(topologyC()), TRANSPORT_ROOT, 41000);
 
         for (String process : List.of("host-1:session-active", "host-1:admin-active", "host-1:matching-primary",
@@ -331,7 +349,8 @@ class ManifestHostResolverTest {
     }
 
     @Test
-    void inTopologyC_everyPublisherSendsToEverySubscribersOwnEndpoint() {
+    @DisplayName("in topology c every publisher sends to every subscribers own endpoint")
+    void inTopologyCEveryPublisherSendsToEverySubscribersOwnEndpoint() {
         ManifestHostResolver resolver = new ManifestHostResolver(() -> Optional.of(topologyC()), TRANSPORT_ROOT, 41000);
         String m = "market.transport.matching-channel.aeron.";
         String b = "market.admin.broadcast-channel.aeron.";
@@ -365,7 +384,8 @@ class ManifestHostResolverTest {
     }
 
     @Test
-    void inTopologyC_noTwoChannelsOfOneHostShareAPort() {
+    @DisplayName("in topology c no two channels of one host share a port")
+    void inTopologyCNoTwoChannelsOfOneHostShareAPort() {
         ManifestHostResolver resolver = new ManifestHostResolver(() -> Optional.of(topologyC()), TRANSPORT_ROOT, 41000);
         java.util.Set<String> subscribed = new java.util.HashSet<>();
         for (String process : List.of("host-1:session-active", "host-1:admin-active", "host-1:matching-primary",
@@ -381,7 +401,8 @@ class ManifestHostResolverTest {
     }
 
     @Test
-    void inTopologyB_theChannelsStayOnChronicle() {
+    @DisplayName("in topology b the channels stay on chronicle")
+    void inTopologyBTheChannelsStayOnChronicle() {
         ManifestHostResolver resolver = resolverFor(RoleSpec.SESSION_ACTIVE, RoleSpec.MATCHING_PRIMARY);
 
         assertThat(args(resolver, "host-1:session-active"))
@@ -390,7 +411,8 @@ class ManifestHostResolverTest {
     }
 
     @Test
-    void aColdSpareSession_isASessionProcess_inColdSpareMode_watchingTheRegionsBinding() {
+    @DisplayName("a cold spare session is a session process in cold spare mode watching the regions binding")
+    void aColdSpareSessionIsASessionProcessInColdSpareModeWatchingTheRegionsBinding() {
         DeploymentManifest d = new DeploymentManifest(1, TopologyKind.D, "us-test", new ArtifactSpec(JAR, OVERLAY),
             List.of(new HostSpec("host-1", "10.0.0.1", List.of(RoleSpec.SESSION_ACTIVE, RoleSpec.MATCHING_PRIMARY)),
                 new HostSpec("host-2", "10.0.0.2", List.of(RoleSpec.SESSION_COLD_SPARE))),
@@ -434,7 +456,8 @@ class ManifestHostResolverTest {
     }
 
     @Test
-    void eachMember_getsItsIdEveryMembersHost_theClustersPorts_andItsOwnDirectory() {
+    @DisplayName("each member gets its id every members host the clusters ports and its own directory")
+    void eachMemberGetsItsIdEveryMembersHostTheClustersPortsAndItsOwnDirectory() {
         ManifestHostResolver resolver = new ManifestHostResolver(() -> Optional.of(clusterTopology()),
             TRANSPORT_ROOT, 41000);
         String c = "market.cluster.";
@@ -453,7 +476,8 @@ class ManifestHostResolverTest {
     }
 
     @Test
-    void theSessionSide_sendsToTheClustersIngress_andEveryMemberPublishesItsOutputToThem() {
+    @DisplayName("the session side sends to the clusters ingress and every member publishes its output to them")
+    void theSessionSideSendsToTheClustersIngressAndEveryMemberPublishesItsOutputToThem() {
         ManifestHostResolver resolver = new ManifestHostResolver(() -> Optional.of(clusterTopology()),
             TRANSPORT_ROOT, 41000);
         String m = "market.transport.matching-channel.cluster.";
@@ -488,7 +512,8 @@ class ManifestHostResolverTest {
     }
 
     @Test
-    void withTwoShards_eachMember_isAMemberOfBoth_onItsOwnPortsAndDirectories() {
+    @DisplayName("with two shards each member is a member of both on its own ports and directories")
+    void withTwoShardsEachMemberIsAMemberOfBothOnItsOwnPortsAndDirectories() {
         ManifestHostResolver resolver = new ManifestHostResolver(() -> Optional.of(twoShards()), TRANSPORT_ROOT,
             41000);
         String c = "market.cluster.";
@@ -504,7 +529,8 @@ class ManifestHostResolverTest {
     }
 
     @Test
-    void withTwoShards_theSessionSide_reachesEachShard_andEachShardsOutputReachesItsOwnEndpoint() {
+    @DisplayName("with two shards the session side reaches each shard and each shards output reaches its own endpoint")
+    void withTwoShardsTheSessionSideReachesEachShardAndEachShardsOutputReachesItsOwnEndpoint() {
         ManifestHostResolver resolver = new ManifestHostResolver(() -> Optional.of(twoShards()), TRANSPORT_ROOT,
             41000, "http://etcd:2379", "/market/orchestrator/session/", "/market/orchestrator/migrations/");
         String m = "market.transport.matching-channel.cluster.";
@@ -532,7 +558,8 @@ class ManifestHostResolverTest {
     }
 
     @Test
-    void withOneShard_nothingNamesASecondShard() {
+    @DisplayName("with one shard nothing names a second shard")
+    void withOneShardNothingNamesASecondShard() {
         ManifestHostResolver resolver = new ManifestHostResolver(() -> Optional.of(clusterTopology()),
             TRANSPORT_ROOT, 41000, "http://etcd:2379", "/market/orchestrator/session/",
             "/market/orchestrator/migrations/");

@@ -3,6 +3,7 @@ package com.soliscode.market.session;
 import java.util.List;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -22,7 +23,8 @@ class PendingMassCancelRegistryTest {
     }
 
     @Test
-    void register_storesSinglePendingEntry_forThreeOrderIds() {
+    @DisplayName("register stores single pending entry for three order ids")
+    void registerStoresSinglePendingEntryForThreeOrderIds() {
         registry.register("Q-1", '7', "AAPL", List.of(1L, 2L, 3L), 3);
 
         assertThat(registry.size()).isEqualTo(1);
@@ -35,7 +37,8 @@ class PendingMassCancelRegistryTest {
     }
 
     @Test
-    void recordConfirmation_threeTimes_reachesConfirmedCountThree_sameEntry() {
+    @DisplayName("record confirmation three times reaches confirmed count three same entry")
+    void recordConfirmationThreeTimesReachesConfirmedCountThreeSameEntry() {
         registry.register("Q-1", '7', "AAPL", List.of(1L, 2L, 3L), 3);
 
         PendingMassCancelRegistry.PendingEntry e1 = registry.recordConfirmation(1L);
@@ -48,14 +51,16 @@ class PendingMassCancelRegistryTest {
     }
 
     @Test
-    void recordConfirmation_unknownOrderId_returnsNull() {
+    @DisplayName("record confirmation unknown order id returns null")
+    void recordConfirmationUnknownOrderIdReturnsNull() {
         registry.register("Q-1", '7', "AAPL", List.of(1L, 2L), 2);
 
         assertThat(registry.recordConfirmation(999L)).isNull();
     }
 
     @Test
-    void recordConfirmation_sameOrderIdTwice_secondReturnsNull() {
+    @DisplayName("record confirmation same order id twice second returns null")
+    void recordConfirmationSameOrderIdTwiceSecondReturnsNull() {
         registry.register("Q-1", '7', "AAPL", List.of(1L), 1);
 
         assertThat(registry.recordConfirmation(1L)).isNotNull();
@@ -64,7 +69,8 @@ class PendingMassCancelRegistryTest {
     }
 
     @Test
-    void clear_removesEntryAndReverseMappings() {
+    @DisplayName("clear removes entry and reverse mappings")
+    void clearRemovesEntryAndReverseMappings() {
         registry.register("Q-1", '7', "AAPL", List.of(1L, 2L, 3L), 3);
         // Confirm one; two reverse-mappings remain.
         registry.recordConfirmation(1L);
@@ -80,14 +86,16 @@ class PendingMassCancelRegistryTest {
     }
 
     @Test
-    void clear_unknownClOrdId_isNoOp() {
+    @DisplayName("clear unknown cl ord id is no op")
+    void clearUnknownClOrdIdIsNoOp() {
         registry.register("Q-1", '7', "AAPL", List.of(1L), 1);
         registry.clear("Q-NOPE");
         assertThat(registry.size()).isEqualTo(1);
     }
 
     @Test
-    void confirmationAfterClear_returnsNull() {
+    @DisplayName("confirmation after clear returns null")
+    void confirmationAfterClearReturnsNull() {
         registry.register("Q-1", '7', "AAPL", List.of(1L, 2L), 2);
         registry.clear("Q-1");
 
@@ -95,7 +103,8 @@ class PendingMassCancelRegistryTest {
     }
 
     @Test
-    void register_withNullSymbol_isAccepted() {
+    @DisplayName("register with null symbol is accepted")
+    void registerWithNullSymbolIsAccepted() {
         registry.register("Q-2", '8', null, List.of(5L), 1);
         PendingMassCancelRegistry.PendingEntry entry = registry.get("Q-2");
         assertThat(entry).isNotNull();

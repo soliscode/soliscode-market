@@ -2,6 +2,7 @@ package com.soliscode.market.session;
 
 import java.nio.charset.StandardCharsets;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -23,7 +24,8 @@ class QuoteRequestPartiesReaderTest {
     }
 
     @Test
-    void aPartyIdSourceBeforeAnyPartyId_isRefused() {
+    @DisplayName("a party id source before any party id is refused")
+    void aPartyIdSourceBeforeAnyPartyIdIsRefused() {
         field(ArtioFixDecoders.TAG_PARTY_ID_SOURCE, "D");
         field(ArtioFixDecoders.TAG_PARTY_ID, "2");
         field(ArtioFixDecoders.TAG_PARTY_ROLE, "35");
@@ -33,7 +35,8 @@ class QuoteRequestPartiesReaderTest {
     }
 
     @Test
-    void aPartyRoleBeforeAnyPartyId_isRefused() {
+    @DisplayName("a party role before any party id is refused")
+    void aPartyRoleBeforeAnyPartyIdIsRefused() {
         field(ArtioFixDecoders.TAG_PARTY_ROLE, "35");
         reader.end();
 
@@ -41,7 +44,8 @@ class QuoteRequestPartiesReaderTest {
     }
 
     @Test
-    void leadingZeros_nameTheSameFirm_onceAndInOrder() {
+    @DisplayName("leading zeros name the same firm once and in order")
+    void leadingZerosNameTheSameFirmOnceAndInOrder() {
         field(ArtioFixDecoders.TAG_PARTY_ID, "0005");
         field(ArtioFixDecoders.TAG_PARTY_ID_SOURCE, "D");
         field(ArtioFixDecoders.TAG_PARTY_ROLE, "35");
@@ -59,7 +63,8 @@ class QuoteRequestPartiesReaderTest {
     }
 
     @Test
-    void firmZero_isNoFirm_andIsRefused() {
+    @DisplayName("firm zero is no firm and is refused")
+    void firmZeroIsNoFirmAndIsRefused() {
         field(ArtioFixDecoders.TAG_PARTY_ID, "0");
         field(ArtioFixDecoders.TAG_PARTY_ID_SOURCE, "D");
         field(ArtioFixDecoders.TAG_PARTY_ROLE, "35");
@@ -69,7 +74,8 @@ class QuoteRequestPartiesReaderTest {
     }
 
     @Test
-    void anotherRole_isIgnored_whateverItsSource() {
+    @DisplayName("another role is ignored whatever its source")
+    void anotherRoleIsIgnoredWhateverItsSource() {
         field(ArtioFixDecoders.TAG_PARTY_ID, "TRADER-1");
         field(ArtioFixDecoders.TAG_PARTY_ID_SOURCE, "C");
         field(ArtioFixDecoders.TAG_PARTY_ROLE, "11");
@@ -80,7 +86,8 @@ class QuoteRequestPartiesReaderTest {
     }
 
     @Test
-    void reset_forgetsTheLastMessage() {
+    @DisplayName("reset forgets the last message")
+    void resetForgetsTheLastMessage() {
         field(ArtioFixDecoders.TAG_PARTY_ROLE, "35");
         reader.reset();
         reader.end();

@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -19,7 +20,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 class InMemoryEventJournalTest {
 
     @Test
-    void appendedEvents_areCopied_andReadInOrder_eachOnce() {
+    @DisplayName("appended events are copied and read in order each once")
+    void appendedEventsAreCopiedAndReadInOrderEachOnce() {
         InMemoryEventJournal journal = new InMemoryEventJournal(8);
         EventLogTailer reader = journal.reader(0L);
         MutableMatchingEvent reused = new MutableMatchingEvent();
@@ -36,7 +38,8 @@ class InMemoryEventJournalTest {
     }
 
     @Test
-    void eachReader_readsFromItsOwnPosition() {
+    @DisplayName("each reader reads from its own position")
+    void eachReaderReadsFromItsOwnPosition() {
         InMemoryEventJournal journal = new InMemoryEventJournal(8);
         EventLogTailer first = journal.reader(0L);
         MutableMatchingEvent event = new MutableMatchingEvent();
@@ -51,7 +54,8 @@ class InMemoryEventJournalTest {
     }
 
     @Test
-    void aSlotAReaderHolds_isNotOverwritten_theWriterWaitsForIt() throws Exception {
+    @DisplayName("a slot a reader holds is not overwritten the writer waits for it")
+    void aSlotAReaderHoldsIsNotOverwrittenTheWriterWaitsForIt() throws Exception {
         InMemoryEventJournal journal = new InMemoryEventJournal(4);
         EventLogTailer reader = journal.reader(0L);
         MutableMatchingEvent event = new MutableMatchingEvent();
@@ -78,7 +82,8 @@ class InMemoryEventJournalTest {
     }
 
     @Test
-    void withNoReader_theWriterNeverWaits() {
+    @DisplayName("with no reader the writer never waits")
+    void withNoReaderTheWriterNeverWaits() {
         InMemoryEventJournal journal = new InMemoryEventJournal(2);
         for (long orderId = 1; orderId <= 100; orderId++) {
             journal.append(new MutableMatchingEvent().orderId(orderId));
@@ -88,7 +93,8 @@ class InMemoryEventJournalTest {
     }
 
     @Test
-    void aClosedReader_holdsTheWriterBackNoLonger() {
+    @DisplayName("a closed reader holds the writer back no longer")
+    void aClosedReaderHoldsTheWriterBackNoLonger() {
         InMemoryEventJournal journal = new InMemoryEventJournal(2);
         EventLogTailer reader = journal.reader(0L);
         reader.close();
@@ -99,7 +105,8 @@ class InMemoryEventJournalTest {
     }
 
     @Test
-    void manyMoreEventsThanSlots_eachArrivesOnce_inOrder() throws Exception {
+    @DisplayName("many more events than slots each arrives once in order")
+    void manyMoreEventsThanSlotsEachArrivesOnceInOrder() throws Exception {
         InMemoryEventJournal journal = new InMemoryEventJournal(16);
         EventLogTailer reader = journal.reader(0L);
         int total = 20_000;

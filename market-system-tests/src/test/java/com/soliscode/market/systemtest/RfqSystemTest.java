@@ -2,6 +2,7 @@ package com.soliscode.market.systemtest;
 
 import java.time.Duration;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.test.TopologyASystemTest;
@@ -18,26 +19,30 @@ class RfqSystemTest extends TopologyASystemTest {
     private static final Duration TIMEOUT = Duration.ofSeconds(10);
 
     @Test
-    void rfq_createRespondSelectExecute_happyPath() {
+    @DisplayName("rfq create respond select execute happy path")
+    void rfqCreateRespondSelectExecuteHappyPath() {
         RfqScenarios.happyPath(artioOrderEntryClient, additionalArtioOrderEntryClient("ARTIOCLIENT2"), "MSFT",
                 TIMEOUT);
     }
 
     @Test
-    void rfq_cancellationByInitiator() {
+    @DisplayName("rfq cancellation by initiator")
+    void rfqCancellationByInitiator() {
         RfqScenarios.cancellationByInitiator(artioOrderEntryClient, additionalArtioOrderEntryClient("ARTIOCLIENT2"),
                 "MSFT", TIMEOUT);
     }
 
     @Test
-    void rfq_timeoutWithNoResponses_expired() {
+    @DisplayName("rfq timeout with no responses expired")
+    void rfqTimeoutWithNoResponsesExpired() {
         RfqScenarios.timeoutWithNoResponses(artioOrderEntryClient, additionalArtioOrderEntryClient("ARTIOCLIENT2"),
                 "MSFT", TIMEOUT);
     }
 
     /// AC-RFQ-31: under ANONYMOUS neither side is named to the other.
     @Test
-    void rfq_quoteAnonymization() {
+    @DisplayName("rfq quote anonymization")
+    void rfqQuoteAnonymization() {
         RfqScenarios.anonymization(artioOrderEntryClient, artioOrderEntryClient.senderCompId(),
                 additionalArtioOrderEntryClient("ARTIOCLIENT2"), "ARTIOCLIENT2", "MSFT", TIMEOUT);
     }
@@ -46,7 +51,8 @@ class RfqSystemTest extends TopologyASystemTest {
     /// requester accepts 13 s after it is shown the quote, past the 10 s the setting was once
     /// documented to default to.
     @Test
-    void rfq_withNoSelectionTimeout_theRequesterMayHoldTheQuotes() {
+    @DisplayName("rfq with no selection timeout the requester may hold the quotes")
+    void rfqWithNoSelectionTimeoutTheRequesterMayHoldTheQuotes() {
         RfqScenarios.noSelectionTimeout(artioOrderEntryClient, additionalArtioOrderEntryClient("ARTIOCLIENT2"),
                 "MSFT", Duration.ofSeconds(13), TIMEOUT);
     }
@@ -54,7 +60,8 @@ class RfqSystemTest extends TopologyASystemTest {
     /// AC-RFQ-36, AC-RFQ-38: with `done-away-notification=true` the other dealer is told it was done
     /// away (QuoteResponse 694=5, ADR 047); the winner only gets its fill.
     @Test
-    void rfq_doneAwayResponse_handled() {
+    @DisplayName("rfq done away response handled")
+    void rfqDoneAwayResponseHandled() {
         RfqScenarios.doneAway(artioOrderEntryClient, additionalArtioOrderEntryClient("ARTIOCLIENT2"),
                 additionalArtioOrderEntryClient("ARTIOCLIENT3"), "MSFT", TIMEOUT);
     }

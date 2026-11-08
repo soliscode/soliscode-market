@@ -12,6 +12,7 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -97,7 +98,8 @@ class AdminKillSwitchRestTargetSystemTest extends AdminRestTopologyASystemTest {
     }
 
     @Test
-    void killSwitchSession_blocksOnlyThatSession_andUnblockRestoresIt() throws Exception {
+    @DisplayName("kill switch session blocks only that session and unblock restores it")
+    void killSwitchSessionBlocksOnlyThatSessionAndUnblockRestoresIt() throws Exception {
         assertThat(post("/admin/kill-switch/session/" + CLIENT1).statusCode()).isEqualTo(200);
 
         assertThat(submit(client1)).as("killed session").isEqualTo('8');
@@ -108,7 +110,8 @@ class AdminKillSwitchRestTargetSystemTest extends AdminRestTopologyASystemTest {
     }
 
     @Test
-    void killSwitchFirm_blocksOnlyThatFirm_andUnblockRestoresIt() throws Exception {
+    @DisplayName("kill switch firm blocks only that firm and unblock restores it")
+    void killSwitchFirmBlocksOnlyThatFirmAndUnblockRestoresIt() throws Exception {
         assertThat(post("/admin/kill-switch/firm/" + FIRM1).statusCode()).isEqualTo(200);
 
         assertThat(submit(client1)).as("killed firm's session").isEqualTo('8');
@@ -119,7 +122,8 @@ class AdminKillSwitchRestTargetSystemTest extends AdminRestTopologyASystemTest {
     }
 
     @Test
-    void unblockingOneSession_leavesAnotherBlockedSessionBlocked() throws Exception {
+    @DisplayName("unblocking one session leaves another blocked session blocked")
+    void unblockingOneSessionLeavesAnotherBlockedSessionBlocked() throws Exception {
         post("/admin/kill-switch/session/" + CLIENT1);
         post("/admin/kill-switch/session/" + CLIENT2);
 
@@ -130,7 +134,8 @@ class AdminKillSwitchRestTargetSystemTest extends AdminRestTopologyASystemTest {
     }
 
     @Test
-    void suspendParticipant_suspendsOnlyThatParticipant_andUnsuspendRestoresIt() throws Exception {
+    @DisplayName("suspend participant suspends only that participant and unsuspend restores it")
+    void suspendParticipantSuspendsOnlyThatParticipantAndUnsuspendRestoresIt() throws Exception {
         assertThat(post("/admin/participants/" + CLIENT1 + "/suspend").statusCode()).isEqualTo(200);
 
         assertThat(submit(client1)).as("suspended participant").isEqualTo('8');
@@ -141,7 +146,8 @@ class AdminKillSwitchRestTargetSystemTest extends AdminRestTopologyASystemTest {
     }
 
     @Test
-    void compIdQueries_resolveLiveSessions_and404UnknownCompIds() throws Exception {
+    @DisplayName("comp id queries resolve live sessions and 404 unknown comp ids")
+    void compIdQueriesResolveLiveSessionsAnd404UnknownCompIds() throws Exception {
         assertThat(get("/admin/participants/" + CLIENT1).statusCode()).isEqualTo(200);
         assertThat(get("/admin/sessions/" + CLIENT2).statusCode()).isEqualTo(200);
 

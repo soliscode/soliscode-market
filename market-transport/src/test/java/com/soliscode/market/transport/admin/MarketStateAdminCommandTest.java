@@ -2,6 +2,7 @@ package com.soliscode.market.transport.admin;
 
 import java.util.List;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -28,7 +29,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 class MarketStateAdminCommandTest {
 
     @Test
-    void marketStateOpen_hasStableWireValueAndFlags() {
+    @DisplayName("market state open has stable wire value and flags")
+    void marketStateOpenHasStableWireValueAndFlags() {
         AdminCommandType t = AdminCommandType.MARKET_STATE_OPEN;
 
         assertThat(t.wireValue()).isEqualTo(15);
@@ -38,7 +40,8 @@ class MarketStateAdminCommandTest {
     }
 
     @Test
-    void marketStateClose_hasStableWireValueAndFlags() {
+    @DisplayName("market state close has stable wire value and flags")
+    void marketStateCloseHasStableWireValueAndFlags() {
         AdminCommandType t = AdminCommandType.MARKET_STATE_CLOSE;
 
         assertThat(t.wireValue()).isEqualTo(16);
@@ -48,7 +51,8 @@ class MarketStateAdminCommandTest {
     }
 
     @Test
-    void marketStateOpen_roundTripsThroughAdminBroadcastFrame() {
+    @DisplayName("market state open round trips through admin broadcast frame")
+    void marketStateOpenRoundTripsThroughAdminBroadcastFrame() {
         byte[] scratch = new byte[AdminBroadcastFrame.MAX_RECORD_BYTES];
         int len = AdminBroadcastFrame.encode(
             scratch,
@@ -80,7 +84,8 @@ class MarketStateAdminCommandTest {
     }
 
     @Test
-    void marketStateClose_roundTripsThroughAdminBroadcastFrame() {
+    @DisplayName("market state close round trips through admin broadcast frame")
+    void marketStateCloseRoundTripsThroughAdminBroadcastFrame() {
         byte[] scratch = new byte[AdminBroadcastFrame.MAX_RECORD_BYTES];
         int len = AdminBroadcastFrame.encode(
             scratch,
@@ -104,7 +109,8 @@ class MarketStateAdminCommandTest {
     }
 
     @Test
-    void wireValues_15_and_16_are_distinct_and_unused_elsewhere() {
+    @DisplayName("wire values 15 and 16 are distinct and unused elsewhere")
+    void wireValues15And16AreDistinctAndUnusedElsewhere() {
         // Belt-and-suspenders: if a future contributor assigns 15 or 16 to
         // a different command, this test fails fast.
         for (AdminCommandType t : AdminCommandType.values()) {

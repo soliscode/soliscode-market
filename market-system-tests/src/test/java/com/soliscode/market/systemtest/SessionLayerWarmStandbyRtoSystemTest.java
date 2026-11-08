@@ -5,6 +5,7 @@ import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.slf4j.Logger;
@@ -75,7 +76,8 @@ class SessionLayerWarmStandbyRtoSystemTest extends TopologyBSystemTest {
 
     /// Clean state: a single resting order, then promote and measure RTO.
     @Test
-    void plannedFailover_promotionRto_cleanState() {
+    @DisplayName("planned failover promotion rto clean state")
+    void plannedFailoverPromotionRtoCleanState() {
         placeResting(uid(), "50");
         long rtoNanos = promoteAndMeasureRto();
         logAndAssert("clean-state", rtoNanos);
@@ -85,7 +87,8 @@ class SessionLayerWarmStandbyRtoSystemTest extends TopologyBSystemTest {
     /// Approximates the "kill mid-batch" container scenario — promotion with
     /// non-trivial in-memory order state to carry across.
     @Test
-    void plannedFailover_promotionRto_underLoad() {
+    @DisplayName("planned failover promotion rto under load")
+    void plannedFailoverPromotionRtoUnderLoad() {
         for (int i = 0; i < 25; i++) {
             placeResting(uid(), Integer.toString(40 + i));
         }
@@ -96,7 +99,8 @@ class SessionLayerWarmStandbyRtoSystemTest extends TopologyBSystemTest {
     /// After high volume: push a larger order count to grow matching state
     /// (the "kill during snapshot" analogue — promotion with substantial state).
     @Test
-    void plannedFailover_promotionRto_afterHighVolume() {
+    @DisplayName("planned failover promotion rto after high volume")
+    void plannedFailoverPromotionRtoAfterHighVolume() {
         for (int i = 0; i < 100; i++) {
             // Spread across prices so they rest rather than cross.
             placeResting(uid(), Integer.toString(10 + (i % 30)));

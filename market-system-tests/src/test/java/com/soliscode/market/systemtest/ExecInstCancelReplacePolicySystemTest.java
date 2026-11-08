@@ -8,6 +8,7 @@ import java.util.UUID;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
@@ -174,7 +175,8 @@ class ExecInstCancelReplacePolicySystemTest {
     }
 
     @Test
-    void allowChange_replacementWithDifferentExecInst_accepted() throws Exception {
+    @DisplayName("allow change replacement with different exec inst accepted")
+    void allowChangeReplacementWithDifferentExecInstAccepted() throws Exception {
         // Seed a resting buy with DNI ('E') so the venue knows the order's flag set.
         String origId = uniqueId();
         orderEntryClient.send(ArtioNewOrderSingleBuilder.create()
@@ -204,7 +206,8 @@ class ExecInstCancelReplacePolicySystemTest {
     }
 
     @Test
-    void allowChange_replacementWithDisabledFlag_rejectedByCatalog() throws Exception {
+    @DisplayName("allow change replacement with disabled flag rejected by catalog")
+    void allowChangeReplacementWithDisabledFlagRejectedByCatalog() throws Exception {
         // Seed a resting buy with PDI ('6') — enabled by the YAML.
         String origId = uniqueId();
         orderEntryClient.send(ArtioNewOrderSingleBuilder.create()

@@ -18,6 +18,7 @@ import java.util.concurrent.locks.LockSupport;
 import java.util.function.Supplier;
 
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -89,7 +90,8 @@ class TopologyBVenueStateFeedSystemTest {
     }
 
     @Test
-    void instrumentStatusAndKillSwitchTables_followTheAdminRestViews() throws Exception {
+    @DisplayName("instrument status and kill switch tables follow the admin rest views")
+    void instrumentStatusAndKillSwitchTablesFollowTheAdminRestViews() throws Exception {
         Path root = work.resolve("venue");
         venue = startVenue(root);
         useVenue();
@@ -124,7 +126,8 @@ class TopologyBVenueStateFeedSystemTest {
     /// halted before the restart is reported — and gated by the session layer — as HALTED after it,
     /// and the feed's row agrees.
     @Test
-    void haltedInstrument_staysHaltedAcrossARestart_inTheSessionCacheAndTheFeed() throws Exception {
+    @DisplayName("halted instrument stays halted across a restart in the session cache and the feed")
+    void haltedInstrumentStaysHaltedAcrossARestartInTheSessionCacheAndTheFeed() throws Exception {
         Path root = work.resolve("venue");
         venue = startVenue(root);
         useVenue();

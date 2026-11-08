@@ -17,6 +17,7 @@ import java.util.function.Consumer;
 
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -76,7 +77,8 @@ class TradingSchedulerCalendarTest {
     // ---- days that do not trade ----
 
     @Test
-    void afterFridaysClose_everyBoundaryIsNextDueOnMonday() {
+    @DisplayName("after fridays close every boundary is next due on monday")
+    void afterFridaysCloseEveryBoundaryIsNextDueOnMonday() {
         TradingScheduler s = scheduler(at(FRIDAY, 17, 0), TradingCalendar.WEEKDAYS);
 
         assertThat(s.nextFiring(EQUITY, Boundary.OPEN, null)).isEqualTo(instant(MONDAY, 9, 30));
@@ -90,7 +92,8 @@ class TradingSchedulerCalendarTest {
     }
 
     @Test
-    void onATradingDay_aBoundaryStillAhead_isDueToday_andOnePassed_onTheNextTradingDay() {
+    @DisplayName("on a trading day a boundary still ahead is due today and one passed on the next trading day")
+    void onATradingDayABoundaryStillAheadIsDueTodayAndOnePassedOnTheNextTradingDay() {
         TradingScheduler s = scheduler(at(FRIDAY, 12, 0), TradingCalendar.WEEKDAYS);
 
         assertThat(s.nextFiring(EQUITY, Boundary.PRE_CLOSE, null)).isEqualTo(instant(FRIDAY, 15, 55));
@@ -99,7 +102,8 @@ class TradingSchedulerCalendarTest {
     }
 
     @Test
-    void aClosedDate_isSkippedLikeAWeekend() {
+    @DisplayName("a closed date is skipped like a weekend")
+    void aClosedDateIsSkippedLikeAWeekend() {
         TradingCalendar mondayClosed = new InMemoryTradingCalendar(WEEK, Set.of(MONDAY), Map.of());
         TradingScheduler s = scheduler(at(FRIDAY, 17, 0), mondayClosed);
 
@@ -108,7 +112,8 @@ class TradingSchedulerCalendarTest {
     }
 
     @Test
-    void onADayThatDoesNotTrade_theScheduleFiresNothing() {
+    @DisplayName("on a day that does not trade the schedule fires nothing")
+    void onADayThatDoesNotTradeTheScheduleFiresNothing() {
         // Saturday, a second before the usual open, on a running clock.
         ScaledVenueClock clock = new ScaledVenueClock(
                 LocalDate.of(2026, 1, 10).atTime(9, 29, 59, 700_000_000).atZone(NY).toInstant(),
@@ -132,7 +137,8 @@ class TradingSchedulerCalendarTest {
     // ---- special closes ----
 
     @Test
-    void onADayWithAnEarlyClose_eachInstrumentsClosingBoundaries_moveWithItsOwnLeadAndTail() {
+    @DisplayName("on a day with an early close each instruments closing boundaries move with its own lead and tail")
+    void onADayWithAnEarlyCloseEachInstrumentsClosingBoundariesMoveWithItsOwnLeadAndTail() {
         TradingCalendar earlyClose = new InMemoryTradingCalendar(WEEK, Set.of(),
                 Map.of(MONDAY, new SpecialSession(null, LocalTime.of(13, 0))));
         TradingScheduler s = scheduler(at(MONDAY, 7, 0), earlyClose);
@@ -153,7 +159,8 @@ class TradingSchedulerCalendarTest {
     }
 
     @Test
-    void onADayWithALateClose_theClosingBoundariesMoveLater_andTheNextDayIsUsualAgain() {
+    @DisplayName("on a day with a late close the closing boundaries move later and the next day is usual again")
+    void onADayWithALateCloseTheClosingBoundariesMoveLaterAndTheNextDayIsUsualAgain() {
         TradingCalendar lateClose = new InMemoryTradingCalendar(WEEK, Set.of(),
                 Map.of(MONDAY, new SpecialSession(null, LocalTime.of(18, 30))));
         TradingScheduler s = scheduler(at(MONDAY, 16, 10), lateClose);
@@ -168,7 +175,8 @@ class TradingSchedulerCalendarTest {
     }
 
     @Test
-    void anEarlyClose_firesTheClosingAuctionAtItsMovedTime() {
+    @DisplayName("an early close fires the closing auction at its moved time")
+    void anEarlyCloseFiresTheClosingAuctionAtItsMovedTime() {
         TradingCalendar earlyClose = new InMemoryTradingCalendar(WEEK, Set.of(),
                 Map.of(MONDAY, new SpecialSession(null, LocalTime.of(13, 0))));
         // Monday 12:54:59.8: the moved pre-close is at 12:55.
@@ -188,7 +196,8 @@ class TradingSchedulerCalendarTest {
     // ---- special opens ----
 
     @Test
-    void onADayWithALateOpen_theOpeningBoundariesMove_keepingTheOpeningAuctionsLength() {
+    @DisplayName("on a day with a late open the opening boundaries move keeping the opening auctions length")
+    void onADayWithALateOpenTheOpeningBoundariesMoveKeepingTheOpeningAuctionsLength() {
         TradingCalendar lateOpen = new InMemoryTradingCalendar(WEEK, Set.of(),
                 Map.of(MONDAY, new SpecialSession(LocalTime.of(11, 0), null)));
         TradingScheduler s = scheduler(at(MONDAY, 9, 45), lateOpen);
@@ -207,7 +216,8 @@ class TradingSchedulerCalendarTest {
     }
 
     @Test
-    void onADayWithAnEarlyOpen_theOpenIsEarlier() {
+    @DisplayName("on a day with an early open the open is earlier")
+    void onADayWithAnEarlyOpenTheOpenIsEarlier() {
         TradingCalendar earlyOpen = new InMemoryTradingCalendar(WEEK, Set.of(),
                 Map.of(MONDAY, new SpecialSession(LocalTime.of(7, 0), null)));
         TradingScheduler s = scheduler(at(FRIDAY, 17, 0), earlyOpen);
@@ -217,7 +227,8 @@ class TradingSchedulerCalendarTest {
     }
 
     @Test
-    void aSpecialSession_thatDoesNotFitAnInstrument_isRefusedWhenTheCalendarIsSet() {
+    @DisplayName("a special session that does not fit an instrument is refused when the calendar is set")
+    void aSpecialSessionThatDoesNotFitAnInstrumentIsRefusedWhenTheCalendarIsSet() {
         // A 08:30 close: the equity instrument has not opened by then.
         TradingCalendar tooEarly = new InMemoryTradingCalendar(WEEK, Set.of(),
                 Map.of(MONDAY, new SpecialSession(null, LocalTime.of(8, 30))));
@@ -233,7 +244,8 @@ class TradingSchedulerCalendarTest {
     // ---- the next open, and good-till-date orders at the close ----
 
     @Test
-    void atFridaysClose_anOrderGoodTillTheWeekend_expires_andOneGoodTillMonday_stays() {
+    @DisplayName("at fridays close an order good till the weekend expires and one good till monday stays")
+    void atFridaysCloseAnOrderGoodTillTheWeekendExpiresAndOneGoodTillMondayStays() {
         GtdExpiryMonitor monitor = monitor(at(FRIDAY, 16, 30), TradingCalendar.WEEKDAYS);
         monitor.register(endOf(FRIDAY), 501L, 3, EQUITY);                    // good till Friday
         monitor.register(endOf(LocalDate.of(2026, 1, 10)), 502L, 3, EQUITY); // good till Saturday
@@ -249,7 +261,8 @@ class TradingSchedulerCalendarTest {
     }
 
     @Test
-    void theNextOpen_isTheSpecialOpen_onADayThatHasOne() {
+    @DisplayName("the next open is the special open on a day that has one")
+    void theNextOpenIsTheSpecialOpenOnADayThatHasOne() {
         TradingCalendar lateOpen = new InMemoryTradingCalendar(WEEK, Set.of(),
                 Map.of(MONDAY, new SpecialSession(LocalTime.of(11, 0), null)));
         TradingScheduler s = scheduler(at(FRIDAY, 16, 30), lateOpen);
@@ -266,7 +279,8 @@ class TradingSchedulerCalendarTest {
     }
 
     @Test
-    void theSchedulerItself_expiresNoOrder_theSessionLayerDoes() {
+    @DisplayName("the scheduler itself expires no order the session layer does")
+    void theSchedulerItselfExpiresNoOrderTheSessionLayerDoes() {
         // T-0242: the scheduler may run in a process that has no session layer. It sends the
         // transition to CLOSED and nothing else; no cancel comes from it.
         TradingScheduler s = scheduler(at(FRIDAY, 16, 30), TradingCalendar.WEEKDAYS);
@@ -279,7 +293,8 @@ class TradingSchedulerCalendarTest {
     // ---- the state the schedule gives (T-0242) ----
 
     @Test
-    void theScheduledState_followsEachPhaseOfTheDay() {
+    @DisplayName("the scheduled state follows each phase of the day")
+    void theScheduledStateFollowsEachPhaseOfTheDay() {
         TradingCalendar usual = TradingCalendar.WEEKDAYS;
 
         assertThat(scheduledAt(MONDAY, 0, 0, usual)).isEqualTo(TradingState.CLOSED);
@@ -296,7 +311,8 @@ class TradingSchedulerCalendarTest {
     }
 
     @Test
-    void theScheduledState_isClosed_allDayOnADayThatDoesNotTrade() {
+    @DisplayName("the scheduled state is closed all day on a day that does not trade")
+    void theScheduledStateIsClosedAllDayOnADayThatDoesNotTrade() {
         TradingCalendar mondayClosed = new InMemoryTradingCalendar(WEEK, Set.of(MONDAY), Map.of());
 
         assertThat(scheduledAt(LocalDate.of(2026, 1, 10), 12, 0, TradingCalendar.WEEKDAYS)).as("a Saturday")
@@ -306,7 +322,8 @@ class TradingSchedulerCalendarTest {
     }
 
     @Test
-    void theScheduledState_followsASpecialSession() {
+    @DisplayName("the scheduled state follows a special session")
+    void theScheduledStateFollowsASpecialSession() {
         TradingCalendar special = new InMemoryTradingCalendar(WEEK, Set.of(),
                 Map.of(MONDAY, new SpecialSession(LocalTime.of(11, 0), LocalTime.of(13, 0))));
 
@@ -319,7 +336,8 @@ class TradingSchedulerCalendarTest {
     }
 
     @Test
-    void atStart_eachInstrumentIsReconciledToItsScheduledState_withAMarkedTransition() {
+    @DisplayName("at start each instrument is reconciled to its scheduled state with a marked transition")
+    void atStartEachInstrumentIsReconciledToItsScheduledStateWithAMarkedTransition() {
         // 16:50 on Monday: the equity instrument has closed (16:00); the futures instrument is in
         // its closing auction call (16:45 to 17:00).
         TradingScheduler s = scheduler(at(MONDAY, 16, 50), TradingCalendar.WEEKDAYS);
@@ -340,7 +358,8 @@ class TradingSchedulerCalendarTest {
     }
 
     @Test
-    void atStart_nothingIsReconciled_unlessItIsSwitchedOn() {
+    @DisplayName("at start nothing is reconciled unless it is switched on")
+    void atStartNothingIsReconciledUnlessItIsSwitchedOn() {
         TradingScheduler s = scheduler(at(MONDAY, 16, 50), TradingCalendar.WEEKDAYS);
         scheduler = s;
 
@@ -350,7 +369,8 @@ class TradingSchedulerCalendarTest {
     }
 
     @Test
-    void movingTheClock_reconcilesNothing_boundariesMovedPastAreSkipped() {
+    @DisplayName("moving the clock reconciles nothing boundaries moved past are skipped")
+    void movingTheClockReconcilesNothingBoundariesMovedPastAreSkipped() {
         ScaledVenueClock clock = new ScaledVenueClock(MONDAY.atTime(12, 0).atZone(NY).toInstant(),
                 Instant.ofEpochMilli(System.currentTimeMillis()), 0.0);
         TradingScheduler s = new TradingScheduler(transport, new SessionTradingStateCache(), List.of(EQUITY),
@@ -371,7 +391,8 @@ class TradingSchedulerCalendarTest {
     // ---- the open is a marked transition (T-0244) ----
 
     @Test
-    void theOpen_isSentMarked_soThatAClosedInstrumentGoesThroughPreOpen_theCloseAsTheSchedules() {
+    @DisplayName("the open is sent marked so that a closed instrument goes through pre open the close as the schedules")
+    void theOpenIsSentMarkedSoThatAClosedInstrumentGoesThroughPreOpenTheCloseAsTheSchedules() {
         // Monday 09:29:59.8 on a running clock.
         ScaledVenueClock clock = new ScaledVenueClock(
                 MONDAY.atTime(9, 29, 59, 800_000_000).atZone(NY).toInstant(),
@@ -399,7 +420,8 @@ class TradingSchedulerCalendarTest {
     // ---- the schedule does not move a halted instrument (T-0250) ----
 
     @Test
-    void everyBoundaryOfTheDay_isMarkedAsTheSchedules_andLeavesAHaltInTheSessionCache() {
+    @DisplayName("every boundary of the day is marked as the schedules and leaves a halt in the session cache")
+    void everyBoundaryOfTheDayIsMarkedAsTheSchedulesAndLeavesAHaltInTheSessionCache() {
         // Monday 15:54:59.8 on a running clock; the instrument is halted.
         ScaledVenueClock clock = new ScaledVenueClock(
                 MONDAY.atTime(15, 54, 59, 800_000_000).atZone(NY).toInstant(),
@@ -426,7 +448,8 @@ class TradingSchedulerCalendarTest {
     }
 
     @Test
-    void theEndOfDayReset_leavesAHaltedOrSuspendedInstrumentAsItIs() {
+    @DisplayName("the end of day reset leaves a halted or suspended instrument as it is")
+    void theEndOfDayResetLeavesAHaltedOrSuspendedInstrumentAsItIs() {
         SessionTradingStateCache cache = new SessionTradingStateCache();
         cache.setState(EQUITY, TradingState.HALTED);
         cache.setState(FUTURES, TradingState.CLOSED);
@@ -444,7 +467,8 @@ class TradingSchedulerCalendarTest {
     // ---- what is armed and what fired (ADR-040 rule 2.7) ----
 
     @Test
-    void eachBoundary_reportsWhenItNextFires_andWhatItLastDid() {
+    @DisplayName("each boundary reports when it next fires and what it last did")
+    void eachBoundaryReportsWhenItNextFiresAndWhatItLastDid() {
         // Monday 12:54:59.8 on a running clock, on a day that closes at 13:00.
         TradingCalendar earlyClose = new InMemoryTradingCalendar(WEEK, Set.of(),
                 Map.of(MONDAY, new SpecialSession(null, LocalTime.of(13, 0))));

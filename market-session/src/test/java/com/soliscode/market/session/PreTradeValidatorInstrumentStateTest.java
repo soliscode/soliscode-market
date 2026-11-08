@@ -4,6 +4,7 @@ import java.util.Set;
 
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -73,7 +74,8 @@ class PreTradeValidatorInstrumentStateTest {
 
     // AC-PT-29
     @Test
-    void should_rejectNewOrder_when_instrumentHalted() {
+    @DisplayName("should reject new order when instrument halted")
+    void shouldRejectNewOrderWhenInstrumentHalted() {
         registerInstrument(null);
         tradingStateCache.setState(1, TradingState.HALTED);
         String result = validate("D");
@@ -82,7 +84,8 @@ class PreTradeValidatorInstrumentStateTest {
 
     // AC-PT-30
     @Test
-    void should_rejectNewOrder_when_instrumentSuspended() {
+    @DisplayName("should reject new order when instrument suspended")
+    void shouldRejectNewOrderWhenInstrumentSuspended() {
         registerInstrument(null);
         tradingStateCache.setState(1, TradingState.SUSPENDED);
         String result = validate("D");
@@ -90,7 +93,8 @@ class PreTradeValidatorInstrumentStateTest {
     }
 
     @Test
-    void should_rejectNewOrder_when_instrumentClosed() {
+    @DisplayName("should reject new order when instrument closed")
+    void shouldRejectNewOrderWhenInstrumentClosed() {
         registerInstrument(null);
         tradingStateCache.setState(1, TradingState.CLOSED);
         String result = validate("D");
@@ -99,7 +103,8 @@ class PreTradeValidatorInstrumentStateTest {
 
     // AC-PT-31
     @Test
-    void should_acceptNewOrder_when_instrumentContinuous() {
+    @DisplayName("should accept new order when instrument continuous")
+    void shouldAcceptNewOrderWhenInstrumentContinuous() {
         registerInstrument(null);
         tradingStateCache.setState(1, TradingState.CONTINUOUS);
         assertThat(validate("D")).isNull();
@@ -107,14 +112,16 @@ class PreTradeValidatorInstrumentStateTest {
 
     // AC-PT-32
     @Test
-    void should_acceptCancel_when_instrumentHalted() {
+    @DisplayName("should accept cancel when instrument halted")
+    void shouldAcceptCancelWhenInstrumentHalted() {
         registerInstrument(null);
         tradingStateCache.setState(1, TradingState.HALTED);
         assertThat(validate("F")).isNull();
     }
 
     @Test
-    void should_defaultToClosed_when_stateNotInCache() {
+    @DisplayName("should default to closed when state not in cache")
+    void shouldDefaultToClosedWhenStateNotInCache() {
         registerInstrument(null);
         // No state set for instrument 1 => defaults to CLOSED
         String result = validate("D");
@@ -125,7 +132,8 @@ class PreTradeValidatorInstrumentStateTest {
 
     // AC-PT-99
     @Test
-    void should_rejectNewOrder_when_instrumentTradingModeIsRfq() {
+    @DisplayName("should reject new order when instrument trading mode is rfq")
+    void shouldRejectNewOrderWhenInstrumentTradingModeIsRfq() {
         registerInstrument(TradingMode.RFQ);
         tradingStateCache.setState(1, TradingState.CONTINUOUS);
         String result = validate("D");
@@ -134,7 +142,8 @@ class PreTradeValidatorInstrumentStateTest {
 
     // AC-PT-100
     @Test
-    void should_rejectCancelReplace_when_instrumentTradingModeIsRfq() {
+    @DisplayName("should reject cancel replace when instrument trading mode is rfq")
+    void shouldRejectCancelReplaceWhenInstrumentTradingModeIsRfq() {
         registerInstrument(TradingMode.RFQ);
         tradingStateCache.setState(1, TradingState.CONTINUOUS);
         String result = validate("G");
@@ -143,7 +152,8 @@ class PreTradeValidatorInstrumentStateTest {
 
     // AC-PT-101
     @Test
-    void should_acceptCancel_when_instrumentTradingModeIsRfq() {
+    @DisplayName("should accept cancel when instrument trading mode is rfq")
+    void shouldAcceptCancelWhenInstrumentTradingModeIsRfq() {
         registerInstrument(TradingMode.RFQ);
         tradingStateCache.setState(1, TradingState.CONTINUOUS);
         assertThat(validate("F")).isNull();
@@ -151,7 +161,8 @@ class PreTradeValidatorInstrumentStateTest {
 
     // AC-PT-102
     @Test
-    void should_acceptNewOrder_when_instrumentTradingModeIsOrder() {
+    @DisplayName("should accept new order when instrument trading mode is order")
+    void shouldAcceptNewOrderWhenInstrumentTradingModeIsOrder() {
         registerInstrument(TradingMode.ORDER);
         tradingStateCache.setState(1, TradingState.CONTINUOUS);
         assertThat(validate("D")).isNull();
@@ -159,7 +170,8 @@ class PreTradeValidatorInstrumentStateTest {
 
     // AC-PT-103
     @Test
-    void should_acceptNewOrder_when_instrumentTradingModeIsBoth() {
+    @DisplayName("should accept new order when instrument trading mode is both")
+    void shouldAcceptNewOrderWhenInstrumentTradingModeIsBoth() {
         registerInstrument(TradingMode.BOTH);
         tradingStateCache.setState(1, TradingState.CONTINUOUS);
         assertThat(validate("D")).isNull();

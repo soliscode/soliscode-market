@@ -13,6 +13,7 @@ import java.util.Map;
 import org.agrona.concurrent.UnsafeBuffer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -52,7 +53,8 @@ class RetransmissionServiceTest {
     }
 
     @Test
-    void validRange_streamsDataFramesThenEnd() throws IOException {
+    @DisplayName("valid range streams data frames then end")
+    void validRangeStreamsDataFramesThenEnd() throws IOException {
         for (long seq = 1; seq <= 5; seq++) {
             appendPayload(store, seq, "data-" + seq);
         }
@@ -70,7 +72,8 @@ class RetransmissionServiceTest {
     }
 
     @Test
-    void fromSeqBeyondWriteHead_repliesWithFutureError() throws IOException {
+    @DisplayName("from seq beyond write head replies with future error")
+    void fromSeqBeyondWriteHeadRepliesWithFutureError() throws IOException {
         appendPayload(store, 1L, "p1");
         appendPayload(store, 2L, "p2");
 
@@ -83,7 +86,8 @@ class RetransmissionServiceTest {
     }
 
     @Test
-    void agedOutSeq_repliesWithSingleGapTooOldNoPartialData() throws IOException {
+    @DisplayName("aged out seq replies with single gap too old no partial data")
+    void agedOutSeqRepliesWithSingleGapTooOldNoPartialData() throws IOException {
         // Fill 8 events into a 4-slot ring; seqNums 1..4 are aged out.
         store = new RingBufferRetransmissionStore(4, 1024);
         service.stop();
@@ -108,7 +112,8 @@ class RetransmissionServiceTest {
     }
 
     @Test
-    void rangeExceedingMax_repliesWithInvalidRange() throws IOException {
+    @DisplayName("range exceeding max replies with invalid range")
+    void rangeExceedingMaxRepliesWithInvalidRange() throws IOException {
         appendPayload(store, 1L, "p1");
 
         final long toSeq = 1L + RetransmissionService.MAX_REQUEST_RANGE; // range = MAX+1
@@ -121,7 +126,8 @@ class RetransmissionServiceTest {
     }
 
     @Test
-    void fromSeqBelowOne_repliesWithInvalidRange() throws IOException {
+    @DisplayName("from seq below one replies with invalid range")
+    void fromSeqBelowOneRepliesWithInvalidRange() throws IOException {
         appendPayload(store, 1L, "p1");
 
         final ClientReply reply = sendRequest(port, FORMAT_ID, CHANNEL, 0L, 1L);
@@ -132,7 +138,8 @@ class RetransmissionServiceTest {
     }
 
     @Test
-    void toSeqLessThanFromSeq_repliesWithInvalidRange() throws IOException {
+    @DisplayName("to seq less than from seq replies with invalid range")
+    void toSeqLessThanFromSeqRepliesWithInvalidRange() throws IOException {
         appendPayload(store, 1L, "p1");
 
         final ClientReply reply = sendRequest(port, FORMAT_ID, CHANNEL, 5L, 1L);
@@ -143,7 +150,8 @@ class RetransmissionServiceTest {
     }
 
     @Test
-    void unknownFormat_repliesWithUnknownFormatError() throws IOException {
+    @DisplayName("unknown format replies with unknown format error")
+    void unknownFormatRepliesWithUnknownFormatError() throws IOException {
         appendPayload(store, 1L, "p1");
 
         final ClientReply reply = sendRequest(port, "acme.itch", CHANNEL, 1L, 1L);
@@ -153,7 +161,8 @@ class RetransmissionServiceTest {
     }
 
     @Test
-    void knownFormatUnknownChannel_repliesWithUnknownChannelError() throws IOException {
+    @DisplayName("known format unknown channel replies with unknown channel error")
+    void knownFormatUnknownChannelRepliesWithUnknownChannelError() throws IOException {
         appendPayload(store, 1L, "p1");
 
         final ClientReply reply = sendRequest(port, FORMAT_ID, "snapshot", 1L, 1L);

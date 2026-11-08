@@ -2,6 +2,7 @@ package com.soliscode.market.session;
 
 import java.util.Objects;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -22,7 +23,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 class LimitResolverTest {
 
     @Test
-    void should_resolveFromSystemConfigService() {
+    @DisplayName("should resolve from system config service")
+    void shouldResolveFromSystemConfigService() {
         InMemorySystemConfigService svc = new InMemorySystemConfigService();
         RiskConfig config = new RiskConfig(100L, 200L, 300L, 400L, 500L, 600L, 700L, 800L);
         seed(svc, config);
@@ -35,7 +37,8 @@ class LimitResolverTest {
     }
 
     @Test
-    void should_returnMinusOne_when_overlaySeededWithMinusOne() {
+    @DisplayName("should return minus one when overlay seeded with minus one")
+    void shouldReturnMinusOneWhenOverlaySeededWithMinusOne() {
         InMemorySystemConfigService svc = new InMemorySystemConfigService();
         for (LimitType type : LimitType.values()) {
             svc.applyReplayed(Objects.requireNonNull(RiskKeys.BY_LIMIT_TYPE.get(type)), -1L);
@@ -46,7 +49,8 @@ class LimitResolverTest {
     }
 
     @Test
-    void should_returnKeyDefault_when_overlayEmpty() {
+    @DisplayName("should return key default when overlay empty")
+    void shouldReturnKeyDefaultWhenOverlayEmpty() {
         InMemorySystemConfigService svc = new InMemorySystemConfigService();
         LimitResolver resolver = new LimitResolver(svc);
         // Overlay empty → fall through to the typed key's default
@@ -59,7 +63,8 @@ class LimitResolverTest {
     }
 
     @Test
-    void should_returnConfiguredLimit_regardless_of_identityContext() {
+    @DisplayName("should return configured limit regardless of identity context")
+    void shouldReturnConfiguredLimitRegardlessOfIdentityContext() {
         InMemorySystemConfigService svc = new InMemorySystemConfigService();
         svc.applyReplayed(RiskKeys.MAX_ORDER_NOTIONAL, 5_000_000L);
         LimitResolver resolver = new LimitResolver(svc);
@@ -71,7 +76,8 @@ class LimitResolverTest {
     }
 
     @Test
-    void should_seeUpdatedValue_after_overlaySet() {
+    @DisplayName("should see updated value after overlay set")
+    void shouldSeeUpdatedValueAfterOverlaySet() {
         InMemorySystemConfigService svc = new InMemorySystemConfigService();
         svc.applyReplayed(RiskKeys.MAX_ORDER_NOTIONAL, 1_000L);
         LimitResolver resolver = new LimitResolver(svc);
@@ -85,7 +91,8 @@ class LimitResolverTest {
     }
 
     @Test
-    void should_returnAccountOverride_when_accountFieldIsPositive() {
+    @DisplayName("should return account override when account field is positive")
+    void shouldReturnAccountOverrideWhenAccountFieldIsPositive() {
         InMemorySystemConfigService svc = new InMemorySystemConfigService();
         svc.applyReplayed(RiskKeys.MAX_ORDER_NOTIONAL, 10_000_000L);
 
@@ -105,7 +112,8 @@ class LimitResolverTest {
     }
 
     @Test
-    void should_fallThroughToVenueKey_when_accountOverrideZero() {
+    @DisplayName("should fall through to venue key when account override zero")
+    void shouldFallThroughToVenueKeyWhenAccountOverrideZero() {
         InMemorySystemConfigService svc = new InMemorySystemConfigService();
         svc.applyReplayed(RiskKeys.MAX_ORDER_NOTIONAL, 10_000_000L);
 
@@ -124,7 +132,8 @@ class LimitResolverTest {
     }
 
     @Test
-    void should_fallThroughToVenueKey_when_accountClosed() {
+    @DisplayName("should fall through to venue key when account closed")
+    void shouldFallThroughToVenueKeyWhenAccountClosed() {
         InMemorySystemConfigService svc = new InMemorySystemConfigService();
         svc.applyReplayed(RiskKeys.MAX_ORDER_NOTIONAL, 10_000_000L);
 
@@ -145,7 +154,8 @@ class LimitResolverTest {
     }
 
     @Test
-    void should_fallThroughForFirmScopedLimit_even_withAccountOverride() {
+    @DisplayName("should fall through for firm scoped limit even with account override")
+    void shouldFallThroughForFirmScopedLimitEvenWithAccountOverride() {
         InMemorySystemConfigService svc = new InMemorySystemConfigService();
         svc.applyReplayed(RiskKeys.MAX_FIRM_OPEN_EXPOSURE, 50_000_000L);
 

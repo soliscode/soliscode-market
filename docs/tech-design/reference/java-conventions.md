@@ -15,6 +15,10 @@
 | Enums | PascalCase class, UPPER_SNAKE values | `Side.BUY`, `ExecType.PARTIAL_FILL` |
 | Constants | UPPER_SNAKE_CASE | `METADATA_LENGTH`, `VALUES_LENGTH` |
 | SBE field IDs | Numeric, sequential per message | `commandType=1`, `sessionId=2`, `instrumentId=3` |
+| Methods, main and test code | camelCase, `^[a-z][a-zA-Z0-9]*$`, no underscores (Checkstyle `MethodName`) | `matchIncoming`, `shouldRejectOrderWhenPriceIsZero` |
+| Test methods | camelCase name, with the readable sentence in `@DisplayName` | `@DisplayName("should reject order when price is zero")` on `shouldRejectOrderWhenPriceIsZero()` |
+
+**Test method names (T-0370):** Checkstyle's `MethodName` holds in test code as well as main code, as soliscode-parent requires. A test method has a plain camelCase name, and the sentence it reads as goes in `@DisplayName`. A method marked `@Override` keeps the name of the method it overrides. Name a test by what it shows (`aCancelOfAFilledOrderIsTooLate`) or as `shouldXWhenY`; never `should_x_when_y`.
 
 **orderId assignment:** upper 16 bits = `sessionId` (assigned at Logon); lower 48 bits = per-session monotonic counter.
 

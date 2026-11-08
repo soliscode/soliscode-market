@@ -1,5 +1,6 @@
 package com.soliscode.market.eod;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -9,7 +10,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 class PositionAccumulatorTest {
 
     @Test
-    void should_startWithZero() {
+    @DisplayName("should start with zero")
+    void shouldStartWithZero() {
         PositionAccumulator acc = new PositionAccumulator();
         assertThat(acc.longQty).isEqualTo(0L);
         assertThat(acc.shortQty).isEqualTo(0L);
@@ -17,7 +19,8 @@ class PositionAccumulatorTest {
     }
 
     @Test
-    void should_computeNetQty() {
+    @DisplayName("should compute net qty")
+    void shouldComputeNetQty() {
         PositionAccumulator acc = new PositionAccumulator();
         acc.longQty = 100;
         acc.shortQty = 40;
@@ -25,7 +28,8 @@ class PositionAccumulatorTest {
     }
 
     @Test
-    void should_computeGrossTraded() {
+    @DisplayName("should compute gross traded")
+    void shouldComputeGrossTraded() {
         PositionAccumulator acc = new PositionAccumulator();
         acc.longQty = 100;
         acc.shortQty = 40;
@@ -33,7 +37,8 @@ class PositionAccumulatorTest {
     }
 
     @Test
-    void should_resetAllFields() {
+    @DisplayName("should reset all fields")
+    void shouldResetAllFields() {
         PositionAccumulator acc = new PositionAccumulator();
         acc.longQty = 100;
         acc.shortQty = 40;
@@ -45,7 +50,8 @@ class PositionAccumulatorTest {
     }
 
     @Test
-    void should_handleNegativeNetQty() {
+    @DisplayName("should handle negative net qty")
+    void shouldHandleNegativeNetQty() {
         PositionAccumulator acc = new PositionAccumulator();
         acc.longQty = 30;
         acc.shortQty = 100;

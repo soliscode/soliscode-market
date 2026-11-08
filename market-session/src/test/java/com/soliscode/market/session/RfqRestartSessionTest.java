@@ -6,6 +6,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -64,7 +65,8 @@ class RfqRestartSessionTest {
     }
 
     @Test
-    void theContextLog_bringsBackTheClientsIds_andTheVenuesIdsContinue() {
+    @DisplayName("the context log brings back the clients ids and the venues ids continue")
+    void theContextLogBringsBackTheClientsIdsAndTheVenuesIdsContinue() {
         RfqIds before = new RfqIds(16);
         try (RfqContextLog log = new RfqContextLog(dir.resolve("context"))) {
             before.setContextLog(log);
@@ -98,7 +100,8 @@ class RfqRestartSessionTest {
     }
 
     @Test
-    void theReportedPosition_neverPassesAReportStillPending_andMovesOnOnceItIsSent() {
+    @DisplayName("the reported position never passes a report still pending and moves on once it is sent")
+    void theReportedPositionNeverPassesAReportStillPendingAndMovesOnOnceItIsSent() {
         QueueRfqEventReader journal = new QueueRfqEventReader();
         RfqIds ids = new RfqIds(16);
         long rfqId = ids.openRfq(42, "MY-QR", 1, 0, "REQ1");
@@ -141,7 +144,8 @@ class RfqRestartSessionTest {
     /// A Chronicle index jumps at each daily roll (`cycle << 32 | n`): the position kept while a report
     /// waits is the event read before it, never a computed one that no event has.
     @Test
-    void whileAReportAtADailyRollWaits_theReportedPosition_isTheEventReadBeforeIt() {
+    @DisplayName("while a report at a daily roll waits the reported position is the event read before it")
+    void whileAReportAtADailyRollWaitsTheReportedPositionIsTheEventReadBeforeIt() {
         QueueRfqEventReader journal = new QueueRfqEventReader();
         RfqIds ids = new RfqIds(16);
         long rfqId = ids.openRfq(42, "MY-QR", 1, 0, "REQ1");
@@ -162,7 +166,8 @@ class RfqRestartSessionTest {
     }
 
     @Test
-    void anExecutionReportsExecId_isItsJournalPosition_andTheTradeIdIsSecondaryExecId() {
+    @DisplayName("an execution reports exec id is its journal position and the trade id is secondary exec id")
+    void anExecutionReportsExecIdIsItsJournalPositionAndTheTradeIdIsSecondaryExecId() {
         QueueRfqEventReader journal = new QueueRfqEventReader();
         RfqIds ids = new RfqIds(16);
         long rfqId = ids.openRfq(42, "MY-QR", 1, 0, "REQ1");
@@ -182,7 +187,8 @@ class RfqRestartSessionTest {
     }
 
     @Test
-    void atStartUp_whatTheLastRunJournaled_isSentToEachParticipantsSession_byParticipantId() {
+    @DisplayName("at start up what the last run journaled is sent to each participants session by participant id")
+    void atStartUpWhatTheLastRunJournaledIsSentToEachParticipantsSessionByParticipantId() {
         QueueRfqEventReader journal = new QueueRfqEventReader();
         RfqIds ids = new RfqIds(16);
         ids.setParticipantIds(compId -> compId.equals("REQ1") ? REQUESTER_PARTICIPANT : DEALER_PARTICIPANT,
@@ -213,7 +219,8 @@ class RfqRestartSessionTest {
     }
 
     @Test
-    void theJournalsRecords_areNeverSent_whileTheVenueRuns() {
+    @DisplayName("the journals records are never sent while the venue runs")
+    void theJournalsRecordsAreNeverSentWhileTheVenueRuns() {
         QueueRfqEventReader journal = new QueueRfqEventReader();
         Session s = session("REQ1");
         Map<Integer, Session> sessions = new HashMap<>();

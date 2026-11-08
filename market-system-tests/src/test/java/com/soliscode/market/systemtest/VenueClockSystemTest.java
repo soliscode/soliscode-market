@@ -9,6 +9,7 @@ import java.util.UUID;
 import java.util.concurrent.locks.LockSupport;
 
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ConfigurableApplicationContext;
@@ -69,7 +70,8 @@ class VenueClockSystemTest extends TopologyASystemTest {
     }
 
     @Test
-    void theVenueRunsOnTheFixedTestClock_notTheSystemClock() {
+    @DisplayName("the venue runs on the fixed test clock not the system clock")
+    void theVenueRunsOnTheFixedTestClockNotTheSystemClock() {
         assertThat(venueClock).isInstanceOf(ScaledVenueClock.class);
         Instant now = venueClock.instant();
 
@@ -79,7 +81,8 @@ class VenueClockSystemTest extends TopologyASystemTest {
     }
 
     @Test
-    void orderFlowCarriesOnAcrossAScheduleBoundary_whenTheClockReachesIt() {
+    @DisplayName("order flow carries on across a schedule boundary when the clock reaches it")
+    void orderFlowCarriesOnAcrossAScheduleBoundaryWhenTheClockReachesIt() {
         String resting = id();
         artioOrderEntryClient.send(limit(resting, '1', "10", "90"), resting);
         assertThat(artioOrderEntryClient.awaitExecReport(resting, TIMEOUT).getChar(FixTags.EXEC_TYPE))

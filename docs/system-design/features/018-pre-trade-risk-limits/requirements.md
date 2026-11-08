@@ -369,7 +369,7 @@ Metrics are updated on the session thread after each fill notification or order 
 | AC-018-EXPREL-1 | OpenOrderTracker exposure released and reusable after FILL, CANCEL, or REJECT terminal event | Unit[^018-lifecycle] |
 | AC-018-EXPREL-2 | FirmOpenOrderTracker running sum recomputed correctly on cancel/replace (delta up, delta down, breach rollback) | Unit[^018-firm-cr] |
 
-[^018-lifecycle]: `OpenOrderTrackerLifecycleTest` (Phase 5.1) — `should_releaseExposure_when_orderFullyFilled`, `should_releaseExposure_when_orderCancelled`, `should_releaseExposure_when_orderRejectedAfterAdd`, `should_trackExposureCorrectly_acrossMixedLifecycle`, `should_notChangeExposure_when_addRejectedDueToLimit`. Existing parameter-edge coverage in `OpenOrderTrackerTest`.
+[^018-lifecycle]: `OpenOrderTrackerLifecycleTest` (Phase 5.1) — `shouldReleaseExposureWhenOrderFullyFilled`, `shouldReleaseExposureWhenOrderCancelled`, `shouldReleaseExposureWhenOrderRejectedAfterAdd`, `shouldTrackExposureCorrectlyAcrossMixedLifecycle`, `shouldNotChangeExposureWhenAddRejectedDueToLimit`. Existing parameter-edge coverage in `OpenOrderTrackerTest`.
 [^018-firm-cr]: `FirmOpenOrderTrackerCancelReplaceTest` (Phase 5.1) — `should_recomputeRunningSum_when_replaceLowersNotional`, `should_recomputeRunningSum_when_replaceRaisesNotionalWithinLimit`, `should_leaveRunningSumUnchanged_when_replaceBreachesLimit`, `should_releaseFullExposure_when_replacedOrderIsCancelled`, `should_handleInterleavedReplaceAndCancel_acrossOrders`.
 | AC-018-16 | Per-instrument limit overrides global default; order accepted at global level but rejected at per-instrument level | Unit |
 | AC-018-17 | Per-instrument limit of zero: check skipped for that instrument regardless of global default | Unit |

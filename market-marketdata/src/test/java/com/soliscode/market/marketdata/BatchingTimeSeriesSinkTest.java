@@ -3,6 +3,7 @@ package com.soliscode.market.marketdata;
 import java.util.ArrayList;
 import java.util.List;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -32,7 +33,8 @@ class BatchingTimeSeriesSinkTest {
     // --- AC-MD-39: Batch flush ---
 
     @Test
-    void should_flushBatch_whenBatchSizeReached() {
+    @DisplayName("should flush batch when batch size reached")
+    void shouldFlushBatchWhenBatchSizeReached() {
         RecordingTimeSeriesSink delegate = new RecordingTimeSeriesSink();
         BatchingTimeSeriesSink sink = new BatchingTimeSeriesSink(delegate, 3, 60_000);
         sink.accept(point(1));
@@ -43,7 +45,8 @@ class BatchingTimeSeriesSinkTest {
     }
 
     @Test
-    void should_notFlush_whenBelowThreshold() {
+    @DisplayName("should not flush when below threshold")
+    void shouldNotFlushWhenBelowThreshold() {
         RecordingTimeSeriesSink delegate = new RecordingTimeSeriesSink();
         BatchingTimeSeriesSink sink = new BatchingTimeSeriesSink(delegate, 10, 60_000);
         for (int i = 0; i < 5; i++) {
@@ -55,7 +58,8 @@ class BatchingTimeSeriesSinkTest {
     // --- AC-MD-40: Time-based flush ---
 
     @Test
-    void should_flushOnTimeThreshold_whenIntervalElapsed() {
+    @DisplayName("should flush on time threshold when interval elapsed")
+    void shouldFlushOnTimeThresholdWhenIntervalElapsed() {
         RecordingTimeSeriesSink delegate = new RecordingTimeSeriesSink();
         // Use 1ms flush interval - accept triggers time check internally
         BatchingTimeSeriesSink sink = new BatchingTimeSeriesSink(delegate, 1000, 1);
@@ -67,7 +71,8 @@ class BatchingTimeSeriesSinkTest {
     }
 
     @Test
-    void should_notFlushViaClose_whenBufferIsEmpty() {
+    @DisplayName("should not flush via close when buffer is empty")
+    void shouldNotFlushViaCloseWhenBufferIsEmpty() {
         RecordingTimeSeriesSink delegate = new RecordingTimeSeriesSink();
         BatchingTimeSeriesSink sink = new BatchingTimeSeriesSink(delegate, 1000, 1);
         sink.close();
@@ -76,7 +81,8 @@ class BatchingTimeSeriesSinkTest {
     }
 
     @Test
-    void should_flushAndClose_whenCloseCalledWithPendingPoints() {
+    @DisplayName("should flush and close when close called with pending points")
+    void shouldFlushAndCloseWhenCloseCalledWithPendingPoints() {
         RecordingTimeSeriesSink delegate = new RecordingTimeSeriesSink();
         BatchingTimeSeriesSink sink = new BatchingTimeSeriesSink(delegate, 100, 60_000);
         sink.accept(point(1));
@@ -87,7 +93,8 @@ class BatchingTimeSeriesSinkTest {
     }
 
     @Test
-    void should_clearBuffer_whenBatchFlushed() {
+    @DisplayName("should clear buffer when batch flushed")
+    void shouldClearBufferWhenBatchFlushed() {
         RecordingTimeSeriesSink delegate = new RecordingTimeSeriesSink();
         BatchingTimeSeriesSink sink = new BatchingTimeSeriesSink(delegate, 2, 60_000);
         sink.accept(point(1));
@@ -99,7 +106,8 @@ class BatchingTimeSeriesSinkTest {
     }
 
     @Test
-    void should_notCallDelegateTwice_whenCloseCalledOnEmptyBuffer() {
+    @DisplayName("should not call delegate twice when close called on empty buffer")
+    void shouldNotCallDelegateTwiceWhenCloseCalledOnEmptyBuffer() {
         RecordingTimeSeriesSink delegate = new RecordingTimeSeriesSink();
         BatchingTimeSeriesSink sink = new BatchingTimeSeriesSink(delegate, 10, 60_000);
         sink.close();
@@ -108,7 +116,8 @@ class BatchingTimeSeriesSinkTest {
     }
 
     @Test
-    void should_callDelegateFlush_whenBatchFlushed() {
+    @DisplayName("should call delegate flush when batch flushed")
+    void shouldCallDelegateFlushWhenBatchFlushed() {
         RecordingTimeSeriesSink delegate = new RecordingTimeSeriesSink();
         BatchingTimeSeriesSink sink = new BatchingTimeSeriesSink(delegate, 2, 60_000);
         sink.accept(point(1));
@@ -117,7 +126,8 @@ class BatchingTimeSeriesSinkTest {
     }
 
     @Test
-    void should_supportMultipleBatchFlushes() {
+    @DisplayName("should support multiple batch flushes")
+    void shouldSupportMultipleBatchFlushes() {
         RecordingTimeSeriesSink delegate = new RecordingTimeSeriesSink();
         BatchingTimeSeriesSink sink = new BatchingTimeSeriesSink(delegate, 2, 60_000);
         sink.accept(point(1));

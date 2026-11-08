@@ -11,6 +11,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.LockSupport;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -104,7 +105,8 @@ class CommandLogSystemConfigServiceTest {
     /// market event feed re-reading the reset key from the admin API — must not see the value from
     /// before it. `readCommitted` waits for the in-flight write; `get` stays lock-free.
     @Test
-    void readCommitted_waitsForAnInFlightReset_soItIsNeverAheadOfTheBroadcast(final @TempDir Path dir)
+    @DisplayName("read committed waits for an in flight reset so it is never ahead of the broadcast")
+    void readCommittedWaitsForAnInFlightResetSoItIsNeverAheadOfTheBroadcast(final @TempDir Path dir)
             throws Exception {
         try (AdminBroadcastChannel channel = new AdminBroadcastChannel(dir.toString(), true)) {
             InMemorySystemConfigService local = new InMemorySystemConfigService(null, catalog(RISK_KEY));
@@ -132,7 +134,8 @@ class CommandLogSystemConfigServiceTest {
     }
 
     @Test
-    void set_appliesLocally_andBroadcasts(final @TempDir Path dir) throws Exception {
+    @DisplayName("set applies locally and broadcasts")
+    void setAppliesLocallyAndBroadcasts(final @TempDir Path dir) throws Exception {
         try (AdminBroadcastChannel channel =
                      new AdminBroadcastChannel(dir.toString(), true)) {
             InMemorySystemConfigService local = new InMemorySystemConfigService(
@@ -162,7 +165,8 @@ class CommandLogSystemConfigServiceTest {
     /// `ConfigBroadcastTailer` uses — i.e. the cross-process propagation
     /// contract for a fractional config value.
     @Test
-    void set_doubleKey_broadcasts_andDecodesViaCatalog(final @TempDir Path dir) throws Exception {
+    @DisplayName("set double key broadcasts and decodes via catalog")
+    void setDoubleKeyBroadcastsAndDecodesViaCatalog(final @TempDir Path dir) throws Exception {
         try (AdminBroadcastChannel channel =
                      new AdminBroadcastChannel(dir.toString(), true)) {
             ConfigKeyCatalog catalog = catalog(RATIO_KEY);
@@ -191,7 +195,8 @@ class CommandLogSystemConfigServiceTest {
     }
 
     @Test
-    void set_rejects_whenValidatorFails(final @TempDir Path dir) {
+    @DisplayName("set rejects when validator fails")
+    void setRejectsWhenValidatorFails(final @TempDir Path dir) {
         try (AdminBroadcastChannel channel =
                      new AdminBroadcastChannel(dir.toString(), false)) {
             InMemorySystemConfigService local = new InMemorySystemConfigService(
@@ -210,7 +215,8 @@ class CommandLogSystemConfigServiceTest {
     }
 
     @Test
-    void set_rejects_whenPrincipalLacksRole(final @TempDir Path dir) {
+    @DisplayName("set rejects when principal lacks role")
+    void setRejectsWhenPrincipalLacksRole(final @TempDir Path dir) {
         try (AdminBroadcastChannel channel =
                      new AdminBroadcastChannel(dir.toString(), false)) {
             InMemorySystemConfigService local = new InMemorySystemConfigService(
@@ -233,7 +239,8 @@ class CommandLogSystemConfigServiceTest {
     }
 
     @Test
-    void set_rejects_whenKeyIsImmutable(final @TempDir Path dir) {
+    @DisplayName("set rejects when key is immutable")
+    void setRejectsWhenKeyIsImmutable(final @TempDir Path dir) {
         try (AdminBroadcastChannel channel =
                      new AdminBroadcastChannel(dir.toString(), false)) {
             InMemorySystemConfigService local = new InMemorySystemConfigService(
@@ -256,7 +263,8 @@ class CommandLogSystemConfigServiceTest {
     }
 
     @Test
-    void applyAll_atomic_rejectsBatchOnAnyFailure(final @TempDir Path dir) {
+    @DisplayName("apply all atomic rejects batch on any failure")
+    void applyAllAtomicRejectsBatchOnAnyFailure(final @TempDir Path dir) {
         try (AdminBroadcastChannel channel =
                      new AdminBroadcastChannel(dir.toString(), false)) {
             InMemorySystemConfigService local = new InMemorySystemConfigService(
@@ -278,7 +286,8 @@ class CommandLogSystemConfigServiceTest {
     }
 
     @Test
-    void applyAll_atomic_succeeds_acrossCrossKeyInvariant(final @TempDir Path dir) throws Exception {
+    @DisplayName("apply all atomic succeeds across cross key invariant")
+    void applyAllAtomicSucceedsAcrossCrossKeyInvariant(final @TempDir Path dir) throws Exception {
         try (AdminBroadcastChannel channel =
                      new AdminBroadcastChannel(dir.toString(), true)) {
             InMemorySystemConfigService local = new InMemorySystemConfigService(
@@ -304,7 +313,8 @@ class CommandLogSystemConfigServiceTest {
     }
 
     @Test
-    void reset_appliesLocally_andBroadcasts(final @TempDir Path dir) throws Exception {
+    @DisplayName("reset applies locally and broadcasts")
+    void resetAppliesLocallyAndBroadcasts(final @TempDir Path dir) throws Exception {
         try (AdminBroadcastChannel channel =
                      new AdminBroadcastChannel(dir.toString(), true)) {
             InMemorySystemConfigService local = new InMemorySystemConfigService(
@@ -326,7 +336,8 @@ class CommandLogSystemConfigServiceTest {
     }
 
     @Test
-    void set_rejects_whenReasonMissing(final @TempDir Path dir) {
+    @DisplayName("set rejects when reason missing")
+    void setRejectsWhenReasonMissing(final @TempDir Path dir) {
         try (AdminBroadcastChannel channel =
                      new AdminBroadcastChannel(dir.toString(), false)) {
             InMemorySystemConfigService local = new InMemorySystemConfigService(

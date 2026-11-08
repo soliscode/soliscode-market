@@ -11,6 +11,7 @@ import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.LockSupport;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.Banner;
@@ -58,7 +59,8 @@ class BurstOfAggressiveOrdersSystemTest {
     private static final int BURST = 150;
 
     @Test
-    void everyOrderOfABurst_isAnsweredOnce_andTheRestingCountReturnsToTheRestingOrders() throws Exception {
+    @DisplayName("every order of a burst is answered once and the resting count returns to the resting orders")
+    void everyOrderOfABurstIsAnsweredOnceAndTheRestingCountReturnsToTheRestingOrders() throws Exception {
         int port = SharedPortAllocator.allocate();
         ConfigurableApplicationContext venue = startVenue(port);
         ArtioFixTestClient buyer = null;

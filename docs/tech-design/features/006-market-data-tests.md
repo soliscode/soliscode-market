@@ -43,7 +43,7 @@
 |-----------|------|------------------------------|
 | `MarketDataDepthSystemTest` | System | End-to-end depth snapshot updates after order entry and cancel (existing) |
 | `MarketDataAfterFillSystemTest` | System | End-to-end snapshot after a fill removes a level (existing) |
-| `MarketDataLifecycleSystemTest` | System | Subscribe / unsubscribe / unknown-symbol-reject / empty-book / multi-symbol routing / same-level aggregation. Methods: `subscribe_receivesInitialSnapshotImmediately` (AC-MD-01), `unsubscribe_stopsFurtherSnapshots` (AC-MD-06), `multipleSymbolsSimultaneous_isolatedStreams` (AC-MD-58), `subscribeUnknownSymbol_marketDataRequestReject` (AC-MD-03), `emptyBookSnapshotPublished` (AC-MD-59), `aggregationAcrossOrdersAtSamePriceLevel` (AC-MD-60). Drives the full Topology A pipeline through `MarketDataFIXAcceptor` and `OrderBook.depthSnapshot`. |
+| `MarketDataLifecycleSystemTest` | System | Subscribe / unsubscribe / unknown-symbol-reject / empty-book / multi-symbol routing / same-level aggregation. Methods: `subscribeReceivesInitialSnapshotImmediately` (AC-MD-01), `unsubscribeStopsFurtherSnapshots` (AC-MD-06), `multipleSymbolsSimultaneousIsolatedStreams` (AC-MD-58), `subscribeUnknownSymbolMarketDataRequestReject` (AC-MD-03), `emptyBookSnapshotPublished` (AC-MD-59), `aggregationAcrossOrdersAtSamePriceLevel` (AC-MD-60). Drives the full Topology A pipeline through `MarketDataFIXAcceptor` and `OrderBook.depthSnapshot`. |
 
 ### market-sink-questdb module
 

@@ -3,6 +3,7 @@ package com.soliscode.market.systemtest;
 import java.time.Duration;
 import java.util.UUID;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -35,7 +36,8 @@ class TopologyCRateLimitSystemTest extends TopologyCRelaySystemTest {
     /// AC-RL-01: burst of orders with bucket capacity=10 produces at
     /// least 1 acknowledged and 1 rate-limit rejection.
     @Test
-    void messageRateLimit_rejectsWhenExceeded() {
+    @DisplayName("message rate limit rejects when exceeded")
+    void messageRateLimitRejectsWhenExceeded() {
         int burst = 20;
         java.util.List<String> ids = new java.util.ArrayList<>(burst);
         for (int i = 0; i < burst; i++) {
@@ -66,7 +68,8 @@ class TopologyCRateLimitSystemTest extends TopologyCRelaySystemTest {
     /// AC-RL-02: OTR monitor is wired and recording orders (action=MONITOR
     /// in the ratelimit profile — does not block orders, just tracks).
     @Test
-    void orderToTradeRatio_monitorIsWired() {
+    @DisplayName("order to trade ratio monitor is wired")
+    void orderToTradeRatioMonitorIsWired() {
         String id = uniqueId();
         artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(id).symbol("AAPL").side('1').orderType('2')
@@ -123,7 +126,8 @@ class TopologyCRateLimitSystemTest extends TopologyCRelaySystemTest {
     /// Firm Beta) share the firm bucket (capacity=20). Send a burst from
     /// each that exceeds the combined firm bucket and produces rejections.
     @Test
-    void firmRateLimit_independentOfSession() {
+    @DisplayName("firm rate limit independent of session")
+    void firmRateLimitIndependentOfSession() {
         ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCCLIENT2");
         ArtioFixTestClient client3 = additionalArtioOrderEntryClient("ARTIOCCLIENT3");
 

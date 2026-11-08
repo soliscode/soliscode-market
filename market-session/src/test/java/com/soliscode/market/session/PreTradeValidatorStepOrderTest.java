@@ -5,6 +5,7 @@ import java.util.Set;
 
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -82,12 +83,14 @@ class PreTradeValidatorStepOrderTest {
     }
 
     @Test
-    void should_passAllSteps_when_allConditionsMet() {
+    @DisplayName("should pass all steps when all conditions met")
+    void shouldPassAllStepsWhenAllConditionsMet() {
         assertThat(validate("D")).isNull();
     }
 
     @Test
-    void should_evaluateStep0BeforeStep3_when_killSwitchActive() {
+    @DisplayName("should evaluate step 0 before step 3 when kill switch active")
+    void shouldEvaluateStep0BeforeStep3WhenKillSwitchActive() {
         killSwitchRegistry.blockSession(1);
         tradingStateCache.setState(1, TradingState.HALTED);
         String result = validate("D");
@@ -95,7 +98,8 @@ class PreTradeValidatorStepOrderTest {
     }
 
     @Test
-    void should_stopAtStep3_not_reach_step4_when_instrumentHalted() {
+    @DisplayName("should stop at step 3 not reach step 4 when instrument halted")
+    void shouldStopAtStep3NotReachStep4WhenInstrumentHalted() {
         tradingStateCache.setState(1, TradingState.HALTED);
         suspendFirm();
         String result = validate("D");
@@ -103,7 +107,8 @@ class PreTradeValidatorStepOrderTest {
     }
 
     @Test
-    void should_exemptCancel_from_allSteps() {
+    @DisplayName("should exempt cancel from all steps")
+    void shouldExemptCancelFromAllSteps() {
         killSwitchRegistry.blockSession(1);
         tradingStateCache.setState(1, TradingState.HALTED);
         suspendFirm();
@@ -112,7 +117,8 @@ class PreTradeValidatorStepOrderTest {
     }
 
     @Test
-    void should_returnNullForCancelRequest_when_allChecksWouldFail() {
+    @DisplayName("should return null for cancel request when all checks would fail")
+    void shouldReturnNullForCancelRequestWhenAllChecksWouldFail() {
         killSwitchRegistry.blockSession(1);
         tradingStateCache.setState(1, TradingState.HALTED);
         suspendFirm();
@@ -121,7 +127,8 @@ class PreTradeValidatorStepOrderTest {
     }
 
     @Test
-    void should_evaluateInstrumentState_before_firmSuspension() {
+    @DisplayName("should evaluate instrument state before firm suspension")
+    void shouldEvaluateInstrumentStateBeforeFirmSuspension() {
         tradingStateCache.setState(1, TradingState.HALTED);
         suspendFirm();
         String result = validate("D");
@@ -129,7 +136,8 @@ class PreTradeValidatorStepOrderTest {
     }
 
     @Test
-    void should_evaluateSuspension_before_tradingHours() {
+    @DisplayName("should evaluate suspension before trading hours")
+    void shouldEvaluateSuspensionBeforeTradingHours() {
         suspendFirm();
         marketStateManager.close();
         String result = validate("D");
@@ -137,7 +145,8 @@ class PreTradeValidatorStepOrderTest {
     }
 
     @Test
-    void should_evaluateRateLimit_before_priceChecks() {
+    @DisplayName("should evaluate rate limit before price checks")
+    void shouldEvaluateRateLimitBeforePriceChecks() {
         WeightedTokenBucket bucket = new WeightedTokenBucket(1.0, 0.0);
         bucket.tryConsume(1.0);
         SessionRateLimitContext rlCtx = new SessionRateLimitContext(bucket, null);

@@ -7,6 +7,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -17,20 +18,23 @@ import static org.assertj.core.api.Assertions.assertThat;
 class FirmTokenBucketTest {
 
     @Test
-    void should_consumeTokens_whenSufficientTokensAvailable() {
+    @DisplayName("should consume tokens when sufficient tokens available")
+    void shouldConsumeTokensWhenSufficientTokensAvailable() {
         FirmTokenBucket bucket = new FirmTokenBucket(100.0, 0.0);
         assertThat(bucket.tryConsume(10.0)).isTrue();
     }
 
     @Test
-    void should_rejectConsume_whenExhausted() {
+    @DisplayName("should reject consume when exhausted")
+    void shouldRejectConsumeWhenExhausted() {
         FirmTokenBucket bucket = new FirmTokenBucket(10.0, 0.0);
         bucket.tryConsume(10.0);
         assertThat(bucket.tryConsume(1.0)).isFalse();
     }
 
     @Test
-    void should_refundTokens_whenRefundCalled() {
+    @DisplayName("should refund tokens when refund called")
+    void shouldRefundTokensWhenRefundCalled() {
         FirmTokenBucket bucket = new FirmTokenBucket(100.0, 0.0);
         bucket.tryConsume(50.0);
         bucket.refund(50.0);
@@ -39,7 +43,8 @@ class FirmTokenBucketTest {
     }
 
     @Test
-    void should_allowConcurrentConsumptions_safely() throws Exception {
+    @DisplayName("should allow concurrent consumptions safely")
+    void shouldAllowConcurrentConsumptionsSafely() throws Exception {
         // Capacity = 3; 4 threads each try to consume 1
         FirmTokenBucket bucket = new FirmTokenBucket(3.0, 0.0);
         int threadCount = 4;
@@ -69,7 +74,8 @@ class FirmTokenBucketTest {
     }
 
     @Test
-    void should_consumeShared_acrossMultipleSessions() {
+    @DisplayName("should consume shared across multiple sessions")
+    void shouldConsumeSharedAcrossMultipleSessions() {
         FirmTokenBucket bucket = new FirmTokenBucket(8.0, 0.0);
         // Session 1 consumes 5
         for (int i = 0; i < 5; i++) {
@@ -84,7 +90,8 @@ class FirmTokenBucketTest {
     }
 
     @Test
-    void should_notLeakTokens_onRefundAboveCapacity() {
+    @DisplayName("should not leak tokens on refund above capacity")
+    void shouldNotLeakTokensOnRefundAboveCapacity() {
         FirmTokenBucket bucket = new FirmTokenBucket(100.0, 0.0);
         bucket.refund(1000.0);
         // Should still only consume up to 100
@@ -93,7 +100,8 @@ class FirmTokenBucketTest {
     }
 
     @Test
-    void should_maintainCorrectTokenCount_underConcurrentLoad() throws Exception {
+    @DisplayName("should maintain correct token count under concurrent load")
+    void shouldMaintainCorrectTokenCountUnderConcurrentLoad() throws Exception {
         // 10 threads each consume and then refund 1 token
         FirmTokenBucket bucket = new FirmTokenBucket(100.0, 0.0);
         int threadCount = 10;
@@ -125,7 +133,8 @@ class FirmTokenBucketTest {
     }
 
     @Test
-    void should_startFull_afterConstruction() {
+    @DisplayName("should start full after construction")
+    void shouldStartFullAfterConstruction() {
         FirmTokenBucket bucket = new FirmTokenBucket(50.0, 0.0);
         assertThat(bucket.tryConsume(50.0)).isTrue();
         assertThat(bucket.tryConsume(1.0)).isFalse();

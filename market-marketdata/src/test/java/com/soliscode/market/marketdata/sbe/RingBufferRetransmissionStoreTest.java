@@ -6,6 +6,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 
 import org.agrona.concurrent.UnsafeBuffer;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -21,7 +22,8 @@ class RingBufferRetransmissionStoreTest {
     }
 
     @Test
-    void appendThenRead_roundTripsBytesAndLength() {
+    @DisplayName("append then read round trips bytes and length")
+    void appendThenReadRoundTripsBytesAndLength() {
         RingBufferRetransmissionStore store = new RingBufferRetransmissionStore(16, 1024);
         UnsafeBuffer src = payload("hello-seq-1");
         store.append(1L, src, 0, src.capacity());
@@ -39,7 +41,8 @@ class RingBufferRetransmissionStoreTest {
     }
 
     @Test
-    void readFutureSeq_returnsFuture() {
+    @DisplayName("read future seq returns future")
+    void readFutureSeqReturnsFuture() {
         RingBufferRetransmissionStore store = new RingBufferRetransmissionStore(16, 1024);
         store.append(1L, payload("a"), 0, 1);
 
@@ -50,7 +53,8 @@ class RingBufferRetransmissionStoreTest {
     }
 
     @Test
-    void readAgedOutSeq_returnsAgedOut() {
+    @DisplayName("read aged out seq returns aged out")
+    void readAgedOutSeqReturnsAgedOut() {
         RingBufferRetransmissionStore store = new RingBufferRetransmissionStore(4, 256);
         // Fill more than slotCount; seqNum 1 must be aged out by the wrap.
         for (long seq = 1; seq <= 6; seq++) {
@@ -64,7 +68,8 @@ class RingBufferRetransmissionStoreTest {
     }
 
     @Test
-    void readRecentSeqAfterWrap_succeeds() {
+    @DisplayName("read recent seq after wrap succeeds")
+    void readRecentSeqAfterWrapSucceeds() {
         RingBufferRetransmissionStore store = new RingBufferRetransmissionStore(4, 256);
         for (long seq = 1; seq <= 6; seq++) {
             store.append(seq, payload("data-" + seq), 0, ("data-" + seq).length());
@@ -81,7 +86,8 @@ class RingBufferRetransmissionStoreTest {
     }
 
     @Test
-    void writeHead_advancesWithAppends() {
+    @DisplayName("write head advances with appends")
+    void writeHeadAdvancesWithAppends() {
         RingBufferRetransmissionStore store = new RingBufferRetransmissionStore(16, 1024);
         assertThat(store.writeHead()).isZero();
         store.append(1L, payload("a"), 0, 1);
@@ -92,7 +98,8 @@ class RingBufferRetransmissionStoreTest {
     }
 
     @Test
-    void arenaWrap_doesNotCorruptRecentMessage() {
+    @DisplayName("arena wrap does not corrupt recent message")
+    void arenaWrapDoesNotCorruptRecentMessage() {
         // Arena small enough to force wrap mid-test. Slot count large
         // so seqNum slot occupancy isn't the constraint — only the
         // byte arena wraps.
@@ -114,7 +121,8 @@ class RingBufferRetransmissionStoreTest {
     }
 
     @Test
-    void invalidLength_throws() {
+    @DisplayName("invalid length throws")
+    void invalidLengthThrows() {
         RingBufferRetransmissionStore store = new RingBufferRetransmissionStore(16, 1024);
         UnsafeBuffer src = payload("x");
         assertThatExceptionOfType(IllegalArgumentException.class)
@@ -122,7 +130,8 @@ class RingBufferRetransmissionStoreTest {
     }
 
     @Test
-    void messageTooLargeForArena_throws() {
+    @DisplayName("message too large for arena throws")
+    void messageTooLargeForArenaThrows() {
         RingBufferRetransmissionStore store = new RingBufferRetransmissionStore(16, 100);
         // Arena = 100; max accepted msg = 50.
         UnsafeBuffer src = new UnsafeBuffer(new byte[60]);
@@ -132,7 +141,8 @@ class RingBufferRetransmissionStoreTest {
     }
 
     @Test
-    void singleProducerSingleConsumer_concurrentReadsObserveConsistentMessages()
+    @DisplayName("single producer single consumer concurrent reads observe consistent messages")
+    void singleProducerSingleConsumerConcurrentReadsObserveConsistentMessages()
             throws InterruptedException {
         // Stress test: writer appends N seqNums on one thread; reader
         // on another thread reads them back as fast as it can. We
@@ -199,7 +209,8 @@ class RingBufferRetransmissionStoreTest {
     }
 
     @Test
-    void readSucceedsOnAllRecentSeqs_afterManyAppends() {
+    @DisplayName("read succeeds on all recent seqs after many appends")
+    void readSucceedsOnAllRecentSeqsAfterManyAppends() {
         int slotCount = 256;
         int arenaSize = 256 * 32;
         RingBufferRetransmissionStore store =

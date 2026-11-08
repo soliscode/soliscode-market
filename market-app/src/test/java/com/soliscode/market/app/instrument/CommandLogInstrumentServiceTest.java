@@ -9,6 +9,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -75,7 +76,8 @@ class CommandLogInstrumentServiceTest {
     // ------------------------------------------------------------------
 
     @Test
-    void createInstrument_publishesOneFrame_relayResolvesByIdAndSymbol(
+    @DisplayName("create instrument publishes one frame relay resolves by id and symbol")
+    void createInstrumentPublishesOneFrameRelayResolvesByIdAndSymbol(
             final @TempDir Path dir) throws Exception {
         ObjectMapper mapper = mapper();
         try (AdminBroadcastChannel writer = new AdminBroadcastChannel(dir.toString(), false);
@@ -103,7 +105,8 @@ class CommandLogInstrumentServiceTest {
     /// T-0311: an instrument's dealers-per-request bounds go in its broadcast form (and so in
     /// `instrument_json`), and the primary checks them before it publishes.
     @Test
-    void dealersPerRequestBounds_propagateToRelay_andAreCheckedBeforePublishing(
+    @DisplayName("dealers per request bounds propagate to relay and are checked before publishing")
+    void dealersPerRequestBoundsPropagateToRelayAndAreCheckedBeforePublishing(
             final @TempDir Path dir) throws Exception {
         ObjectMapper mapper = mapper();
         try (AdminBroadcastChannel writer = new AdminBroadcastChannel(dir.toString(), false);
@@ -145,7 +148,8 @@ class CommandLogInstrumentServiceTest {
     }
 
     @Test
-    void createInstrument_firesRelayListener(final @TempDir Path dir) throws Exception {
+    @DisplayName("create instrument fires relay listener")
+    void createInstrumentFiresRelayListener(final @TempDir Path dir) throws Exception {
         ObjectMapper mapper = mapper();
         try (AdminBroadcastChannel writer = new AdminBroadcastChannel(dir.toString(), false);
              AdminBroadcastChannel reader = new AdminBroadcastChannel(dir.toString(), true)) {
@@ -170,7 +174,8 @@ class CommandLogInstrumentServiceTest {
     // ------------------------------------------------------------------
 
     @Test
-    void haltThenResume_propagatesToRelay(final @TempDir Path dir) throws Exception {
+    @DisplayName("halt then resume propagates to relay")
+    void haltThenResumePropagatesToRelay(final @TempDir Path dir) throws Exception {
         ObjectMapper mapper = mapper();
         try (AdminBroadcastChannel writer = new AdminBroadcastChannel(dir.toString(), false);
              AdminBroadcastChannel reader = new AdminBroadcastChannel(dir.toString(), true)) {
@@ -192,7 +197,8 @@ class CommandLogInstrumentServiceTest {
     }
 
     @Test
-    void suspendThenUnsuspend_propagatesToRelay(final @TempDir Path dir) throws Exception {
+    @DisplayName("suspend then unsuspend propagates to relay")
+    void suspendThenUnsuspendPropagatesToRelay(final @TempDir Path dir) throws Exception {
         ObjectMapper mapper = mapper();
         try (AdminBroadcastChannel writer = new AdminBroadcastChannel(dir.toString(), false);
              AdminBroadcastChannel reader = new AdminBroadcastChannel(dir.toString(), true)) {
@@ -218,7 +224,8 @@ class CommandLogInstrumentServiceTest {
     // ------------------------------------------------------------------
 
     @Test
-    void haltWhenAlreadyHalted_isNoOpAndPublishesNothing(final @TempDir Path dir) throws Exception {
+    @DisplayName("halt when already halted is no op and publishes nothing")
+    void haltWhenAlreadyHaltedIsNoOpAndPublishesNothing(final @TempDir Path dir) throws Exception {
         ObjectMapper mapper = mapper();
         try (AdminBroadcastChannel writer = new AdminBroadcastChannel(dir.toString(), false);
              AdminBroadcastChannel reader = new AdminBroadcastChannel(dir.toString(), true)) {
@@ -240,7 +247,8 @@ class CommandLogInstrumentServiceTest {
     }
 
     @Test
-    void resumeWhenNotHalted_isNoOpAndPublishesNothing(final @TempDir Path dir) throws Exception {
+    @DisplayName("resume when not halted is no op and publishes nothing")
+    void resumeWhenNotHaltedIsNoOpAndPublishesNothing(final @TempDir Path dir) throws Exception {
         ObjectMapper mapper = mapper();
         try (AdminBroadcastChannel writer = new AdminBroadcastChannel(dir.toString(), false);
              AdminBroadcastChannel reader = new AdminBroadcastChannel(dir.toString(), true)) {
@@ -259,7 +267,8 @@ class CommandLogInstrumentServiceTest {
     }
 
     @Test
-    void suspendWhenAlreadySuspended_isNoOpAndPublishesNothing(final @TempDir Path dir) throws Exception {
+    @DisplayName("suspend when already suspended is no op and publishes nothing")
+    void suspendWhenAlreadySuspendedIsNoOpAndPublishesNothing(final @TempDir Path dir) throws Exception {
         ObjectMapper mapper = mapper();
         try (AdminBroadcastChannel writer = new AdminBroadcastChannel(dir.toString(), false);
              AdminBroadcastChannel reader = new AdminBroadcastChannel(dir.toString(), true)) {
@@ -279,7 +288,8 @@ class CommandLogInstrumentServiceTest {
     }
 
     @Test
-    void unsuspendWhenNotSuspended_isNoOpAndPublishesNothing(final @TempDir Path dir) throws Exception {
+    @DisplayName("unsuspend when not suspended is no op and publishes nothing")
+    void unsuspendWhenNotSuspendedIsNoOpAndPublishesNothing(final @TempDir Path dir) throws Exception {
         ObjectMapper mapper = mapper();
         try (AdminBroadcastChannel writer = new AdminBroadcastChannel(dir.toString(), false);
              AdminBroadcastChannel reader = new AdminBroadcastChannel(dir.toString(), true)) {
@@ -302,7 +312,8 @@ class CommandLogInstrumentServiceTest {
     // ------------------------------------------------------------------
 
     @Test
-    void createInstrument_duplicateId_rejectsAndPublishesNothing(final @TempDir Path dir) throws Exception {
+    @DisplayName("create instrument duplicate id rejects and publishes nothing")
+    void createInstrumentDuplicateIdRejectsAndPublishesNothing(final @TempDir Path dir) throws Exception {
         ObjectMapper mapper = mapper();
         try (AdminBroadcastChannel writer = new AdminBroadcastChannel(dir.toString(), false);
              AdminBroadcastChannel reader = new AdminBroadcastChannel(dir.toString(), true)) {
@@ -324,7 +335,8 @@ class CommandLogInstrumentServiceTest {
     }
 
     @Test
-    void haltUnknownInstrument_rejectsAndPublishesNothing(final @TempDir Path dir) throws Exception {
+    @DisplayName("halt unknown instrument rejects and publishes nothing")
+    void haltUnknownInstrumentRejectsAndPublishesNothing(final @TempDir Path dir) throws Exception {
         ObjectMapper mapper = mapper();
         try (AdminBroadcastChannel writer = new AdminBroadcastChannel(dir.toString(), false);
              AdminBroadcastChannel reader = new AdminBroadcastChannel(dir.toString(), true)) {
@@ -347,7 +359,8 @@ class CommandLogInstrumentServiceTest {
     // ------------------------------------------------------------------
 
     @Test
-    void constructor_nullArgs_throwIllegalArgument(final @TempDir Path dir) {
+    @DisplayName("constructor null args throw illegal argument")
+    void constructorNullArgsThrowIllegalArgument(final @TempDir Path dir) {
         ObjectMapper mapper = mapper();
         try (AdminBroadcastChannel writer = new AdminBroadcastChannel(dir.toString(), false)) {
             InMemoryInstrumentService inner = new InMemoryInstrumentService();
@@ -362,7 +375,8 @@ class CommandLogInstrumentServiceTest {
     }
 
     @Test
-    void tailerConstructor_nullArgs_throwIllegalArgument() {
+    @DisplayName("tailer constructor null args throw illegal argument")
+    void tailerConstructorNullArgsThrowIllegalArgument() {
         ObjectMapper mapper = mapper();
         InMemoryInstrumentService overlay = new InMemoryInstrumentService();
 
@@ -377,7 +391,8 @@ class CommandLogInstrumentServiceTest {
     // ------------------------------------------------------------------
 
     @Test
-    void tailer_unrelatedCommandType_isNoOp(final @TempDir Path dir) {
+    @DisplayName("tailer unrelated command type is no op")
+    void tailerUnrelatedCommandTypeIsNoOp(final @TempDir Path dir) {
         ObjectMapper mapper = mapper();
         try (AdminBroadcastChannel writer = new AdminBroadcastChannel(dir.toString(), false);
              AdminBroadcastChannel reader = new AdminBroadcastChannel(dir.toString(), true)) {
@@ -399,7 +414,8 @@ class CommandLogInstrumentServiceTest {
     }
 
     @Test
-    void tailer_wrongEntryCount_isSkipped(final @TempDir Path dir) {
+    @DisplayName("tailer wrong entry count is skipped")
+    void tailerWrongEntryCountIsSkipped(final @TempDir Path dir) {
         ObjectMapper mapper = mapper();
         try (AdminBroadcastChannel writer = new AdminBroadcastChannel(dir.toString(), false);
              AdminBroadcastChannel reader = new AdminBroadcastChannel(dir.toString(), true)) {
@@ -426,7 +442,8 @@ class CommandLogInstrumentServiceTest {
     }
 
     @Test
-    void tailer_wrongTypeTag_isSkipped(final @TempDir Path dir) {
+    @DisplayName("tailer wrong type tag is skipped")
+    void tailerWrongTypeTagIsSkipped(final @TempDir Path dir) {
         ObjectMapper mapper = mapper();
         try (AdminBroadcastChannel writer = new AdminBroadcastChannel(dir.toString(), false);
              AdminBroadcastChannel reader = new AdminBroadcastChannel(dir.toString(), true)) {
@@ -449,7 +466,8 @@ class CommandLogInstrumentServiceTest {
     }
 
     @Test
-    void tailer_acceptDelegatesToDispatch(final @TempDir Path dir) throws Exception {
+    @DisplayName("tailer accept delegates to dispatch")
+    void tailerAcceptDelegatesToDispatch(final @TempDir Path dir) throws Exception {
         ObjectMapper mapper = mapper();
         try (AdminBroadcastChannel writer = new AdminBroadcastChannel(dir.toString(), false);
              AdminBroadcastChannel reader = new AdminBroadcastChannel(dir.toString(), true)) {
@@ -475,7 +493,8 @@ class CommandLogInstrumentServiceTest {
     // ------------------------------------------------------------------
 
     @Test
-    void rejectFuture_unwrapsViaJoin(final @TempDir Path dir) throws Exception {
+    @DisplayName("reject future unwraps via join")
+    void rejectFutureUnwrapsViaJoin(final @TempDir Path dir) throws Exception {
         ObjectMapper mapper = mapper();
         try (AdminBroadcastChannel writer = new AdminBroadcastChannel(dir.toString(), false)) {
             CommandLogInstrumentService primary = new CommandLogInstrumentService(

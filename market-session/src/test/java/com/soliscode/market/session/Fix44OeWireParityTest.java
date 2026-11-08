@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Supplier;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -66,7 +67,8 @@ class Fix44OeWireParityTest {
     // ---------------------------------------------------------------- matching-event reports
 
     @Test
-    void matchingEventReports_areByteIdentical_forEveryExecTypeAndOrderShape() {
+    @DisplayName("matching event reports are byte identical for every exec type and order shape")
+    void matchingEventReportsAreByteIdenticalForEveryExecTypeAndOrderShape() {
         List<Supplier<MutableOrderContext>> orders = orderShapes();
         int compared = 0;
         for (Supplier<MutableOrderContext> order : orders) {
@@ -91,7 +93,8 @@ class Fix44OeWireParityTest {
     }
 
     @Test
-    void replaceReport_carriesOrigClOrdId_identically() {
+    @DisplayName("replace report carries orig cl ord id identically")
+    void replaceReportCarriesOrigClOrdIdIdentically() {
         Supplier<MutableOrderContext> replaced = () -> {
             MutableOrderContext ctx = limitOrder();
             ctx.updateClOrdId("ORD-002");
@@ -104,7 +107,8 @@ class Fix44OeWireParityTest {
     }
 
     @Test
-    void cancelReport_carriesTheCancelText_identically() {
+    @DisplayName("cancel report carries the cancel text identically")
+    void cancelReportCarriesTheCancelTextIdentically() {
         Supplier<MutableOrderContext> withText = () -> {
             MutableOrderContext ctx = limitOrder();
             ctx.setCancelText("CINB: no longer at best");
@@ -117,7 +121,8 @@ class Fix44OeWireParityTest {
     }
 
     @Test
-    void confirmationOfARequestedCancel_carriesOrigClOrdId_identically() {
+    @DisplayName("confirmation of a requested cancel carries orig cl ord id identically")
+    void confirmationOfARequestedCancelCarriesOrigClOrdIdIdentically() {
         // T-0214: an intentional wire change, made on both paths. Before, the report was
         // ...|37=<id>|11=CXL-1|17=...; now it is ...|37=<id>|11=CXL-1|41=ORD-001|17=...
         Supplier<MutableOrderContext> cancelRequested = () -> {
@@ -133,7 +138,8 @@ class Fix44OeWireParityTest {
     }
 
     @Test
-    void unsolicitedCancelOfARenamedOrder_carriesNoOrigClOrdId_identically() {
+    @DisplayName("unsolicited cancel of a renamed order carries no orig cl ord id identically")
+    void unsolicitedCancelOfARenamedOrderCarriesNoOrigClOrdIdIdentically() {
         Supplier<MutableOrderContext> replacedEarlier = () -> {
             MutableOrderContext ctx = limitOrder();
             ctx.updateClOrdId("ORD-002");
@@ -146,7 +152,8 @@ class Fix44OeWireParityTest {
     }
 
     @Test
-    void fillAfterEarlierFills_reportsTheSameAveragePrice() {
+    @DisplayName("fill after earlier fills reports the same average price")
+    void fillAfterEarlierFillsReportsTheSameAveragePrice() {
         Supplier<MutableOrderContext> partlyFilled = () -> {
             MutableOrderContext ctx = limitOrder();
             ctx.addFill(30, 1_000_100L);
@@ -159,7 +166,8 @@ class Fix44OeWireParityTest {
     // ---------------------------------------------------------------- status and suspend reports
 
     @Test
-    void orderStatusReports_areByteIdentical() {
+    @DisplayName("order status reports are byte identical")
+    void orderStatusReportsAreByteIdentical() {
         for (Supplier<MutableOrderContext> order : orderShapes()) {
             ArtioExecutionReportBuilder legacy = builder();
             ArtioExecutionReportBuilder viaPlugin = builder();
@@ -171,7 +179,8 @@ class Fix44OeWireParityTest {
     }
 
     @Test
-    void orderStatusReport_ofASuspendedPartlyFilledOrder_isByteIdentical() {
+    @DisplayName("order status report of a suspended partly filled order is byte identical")
+    void orderStatusReportOfASuspendedPartlyFilledOrderIsByteIdentical() {
         Supplier<MutableOrderContext> order = () -> {
             MutableOrderContext ctx = limitOrder();
             ctx.addFill(25, 999_900L);
@@ -185,7 +194,8 @@ class Fix44OeWireParityTest {
     }
 
     @Test
-    void suspendedReports_areByteIdentical() {
+    @DisplayName("suspended reports are byte identical")
+    void suspendedReportsAreByteIdentical() {
         for (Supplier<MutableOrderContext> order : orderShapes()) {
             MutableOeExecReportView view = new MutableOeExecReportView();
             builder().fillSuspended(order.get(), view);
@@ -200,7 +210,8 @@ class Fix44OeWireParityTest {
     // ---------------------------------------------------------------- rejects
 
     @Test
-    void orderRejectReports_areByteIdentical() {
+    @DisplayName("order reject reports are byte identical")
+    void orderRejectReportsAreByteIdentical() {
         String[][] requests = {
             {"ORD-9", "AAPL", "2", "Unknown symbol: AAPL"},
             {"ORD-9", null, "1", "Symbol required"},
@@ -258,7 +269,8 @@ class Fix44OeWireParityTest {
     }
 
     @Test
-    void orderCancelRejects_areByteIdentical() {
+    @DisplayName("order cancel rejects are byte identical")
+    void orderCancelRejectsAreByteIdentical() {
         // T-0214 changed what the venue puts in a cancel reject (the request type, a reason
         // code, the real order id and status); the encoding of each field is unchanged, so the
         // plugin still matches the generated encoder for every combination.
@@ -300,7 +312,8 @@ class Fix44OeWireParityTest {
     }
 
     @Test
-    void businessMessageRejects_areByteIdentical() {
+    @DisplayName("business message rejects are byte identical")
+    void businessMessageRejectsAreByteIdentical() {
         for (String refMsgType : new String[] {"D", "AF", "R"}) {
             // The pre-plugin ArtioMarketAcceptor.sendBusinessMessageReject, call for call.
             BusinessMessageRejectEncoder enc = new BusinessMessageRejectEncoder();

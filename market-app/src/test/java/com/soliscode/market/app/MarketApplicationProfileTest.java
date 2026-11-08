@@ -1,6 +1,7 @@
 package com.soliscode.market.app;
 
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -18,7 +19,8 @@ class MarketApplicationProfileTest {
     }
 
     @Test
-    void should_throw_for_unknown_topology() {
+    @DisplayName("should throw for unknown topology")
+    void shouldThrowForUnknownTopology() {
         System.setProperty("market.topology", "UNKNOWN");
         // MarketApplication.main() will throw IllegalArgumentException for unknown topology
         // before SpringApplication.run() is called
@@ -28,7 +30,8 @@ class MarketApplicationProfileTest {
     }
 
     @Test
-    void should_throw_for_empty_topology_string() {
+    @DisplayName("should throw for empty topology string")
+    void shouldThrowForEmptyTopologyString() {
         System.setProperty("market.topology", "");
         assertThatThrownBy(() -> MarketApplication.main(new String[0]))
                 .isInstanceOf(IllegalArgumentException.class)
@@ -36,7 +39,8 @@ class MarketApplicationProfileTest {
     }
 
     @Test
-    void should_mapSingleProcess_to_topologyA_profile() {
+    @DisplayName("should map single process to topology a profile")
+    void shouldMapSingleProcessToTopologyAProfile() {
         // Verify that SINGLE_PROCESS does not throw IllegalArgumentException
         // (it maps to "topology-a" and proceeds to SpringApplication.run which may fail
         // for other reasons in a test environment, but the profile mapping itself is correct)
@@ -58,7 +62,8 @@ class MarketApplicationProfileTest {
     }
 
     @Test
-    void should_mapMultiProcessLocal_to_topologyB_profile() {
+    @DisplayName("should map multi process local to topology b profile")
+    void shouldMapMultiProcessLocalToTopologyBProfile() {
         System.setProperty("market.topology", "MULTI_PROCESS_LOCAL");
         try {
             MarketApplication.main(new String[]{"--spring.main.web-application-type=none",
@@ -73,7 +78,8 @@ class MarketApplicationProfileTest {
     }
 
     @Test
-    void should_mapMultiMachine_to_topologyC_profile() {
+    @DisplayName("should map multi machine to topology c profile")
+    void shouldMapMultiMachineToTopologyCProfile() {
         System.setProperty("market.topology", "MULTI_MACHINE");
         try {
             MarketApplication.main(new String[]{"--spring.main.web-application-type=none",
@@ -88,7 +94,8 @@ class MarketApplicationProfileTest {
     }
 
     @Test
-    void should_default_to_SINGLE_PROCESS_when_no_property() {
+    @DisplayName("should default to SINGLE PROCESS when no property")
+    void shouldDefaultToSingleProcessWhenNoProperty() {
         // No system property set, and env var MARKET_TOPOLOGY should default to SINGLE_PROCESS
         System.clearProperty("market.topology");
         try {

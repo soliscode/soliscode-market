@@ -174,8 +174,8 @@ After the auction, any remaining resting orders with MinQty resume normal MinQty
 | AC-MQ-25 | Aggressor with MinQty sweeps multiple resting orders at the same price level when each individual cross fillQty satisfies the aggressor's MinQty (per-fill rule MQ-4 evaluated for each resting candidate) | Unit + System[^mq-25] |
 | AC-MQ-26 | Resting order carries MinQty (rule MQ-3): an aggressor whose order quantity is below the resting MinQty is skipped at that resting order; the aggressor's residual rests on the book without partial-filling against the MinQty resting order | System[^mq-26] |
 
-[^mq-25]: Verified by `MinQtyMultiLevelTest` (matching unit, multiple existing methods) and `MinQtyOrderSystemTest.minQty_satisfiedByCumulativeMultipleRestingOrders` (system).
-[^mq-26]: Verified by `MinQtyOrderSystemTest.restingMinQty_skippedByAggressorBelowThreshold`.
+[^mq-25]: Verified by `MinQtyMultiLevelTest` (matching unit, multiple existing methods) and `MinQtyOrderSystemTest.minQtySatisfiedByCumulativeMultipleRestingOrders` (system).
+[^mq-26]: Verified by `MinQtyOrderSystemTest.restingMinQtySkippedByAggressorBelowThreshold`.
 
 ## Configuration
 

@@ -5,6 +5,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.function.Consumer;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.slf4j.Logger;
@@ -51,7 +52,8 @@ class MatchingClusterLatencyBenchmark {
     }
 
     @Test
-    void newOrderAckLatency_baselineAndCluster() {
+    @DisplayName("new order ack latency baseline and cluster")
+    void newOrderAckLatencyBaselineAndCluster() {
         Result baseline;
         try (SpikeProcesses processes = new SpikeProcesses(SpikeCluster.workDir("latency-baseline"), 1, IDLE, 2_000)) {
             processes.startBaseline();

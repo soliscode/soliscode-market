@@ -14,6 +14,7 @@ import java.util.concurrent.locks.LockSupport;
 import java.util.function.BooleanSupplier;
 
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -76,7 +77,8 @@ class TopologyBVenuePluginDevModeSystemTest extends TopologyBSystemTest {
     }
 
     @Test
-    void devModePlugin_servesLiveVenueTables_withNoKafka() throws Exception {
+    @DisplayName("dev mode plugin serves live venue tables with no kafka")
+    void devModePluginServesLiveVenueTablesWithNoKafka() throws Exception {
         assertThatThrownBy(() -> Class.forName("org.apache.kafka.clients.consumer.KafkaConsumer"))
                 .as("dev mode runs with no Kafka on the classpath")
                 .isInstanceOf(ClassNotFoundException.class);

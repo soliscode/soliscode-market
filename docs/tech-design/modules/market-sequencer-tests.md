@@ -146,18 +146,18 @@
 
 | Method | Scenario | Validates |
 |--------|----------|-----------|
-| `should_returnZero_when_metadataFileDoesNotExist` | Fresh directory, no file | `read()` returns 0 |
+| `shouldReturnZeroWhenMetadataFileDoesNotExist` | Fresh directory, no file | `read()` returns 0 |
 | `should_returnWrittenValue_when_fileExistsAndIsValid` | `write(500)` then `read()` | Returns 500 |
-| `should_persistValueAcrossInstances_when_newStoreOpensExistingFile` | Two separate `SequenceNumberStore` instances on the same path | Second instance reads value written by first |
+| `shouldPersistValueAcrossInstancesWhenNewStoreOpensExistingFile` | Two separate `SequenceNumberStore` instances on the same path | Second instance reads value written by first |
 | `should_overwritePreviousValue_when_writeCalledTwice` | `write(100)` then `write(200)` then `read()` | Returns 200 |
 | `should_useAtomicRename_when_writing` | Verify temp file used during write | `.tmp` file does not exist after `write()` completes; target file exists |
 | `should_handleCorruptFile_when_fileIsTooShort` | File exists but contains 3 bytes (< 8) | Falls back without throwing (returns 0 or recovered value) |
-| `should_handleCorruptFile_when_fileIsEmpty` | Empty file | Does not throw; returns 0 |
-| `should_throwUncheckedIOException_when_parentDirectoryNotWritable` | Read-only parent directory | `write()` throws `UncheckedIOException` |
-| `should_writeExactly8Bytes_when_storing` | `write(Long.MAX_VALUE)` | File on disk is exactly 8 bytes |
+| `shouldHandleCorruptFileWhenFileIsEmpty` | Empty file | Does not throw; returns 0 |
+| `shouldThrowUncheckedIOExceptionWhenParentDirectoryNotWritable` | Read-only parent directory | `write()` throws `UncheckedIOException` |
+| `shouldWriteExactly8BytesWhenStoring` | `write(Long.MAX_VALUE)` | File on disk is exactly 8 bytes |
 | `should_preserveMaxLongValue_when_storedAndRetrieved` | `write(Long.MAX_VALUE)`, `read()` | Returns `Long.MAX_VALUE` |
 | `should_preserveZeroValue_when_storedAndRetrieved` | `write(0L)`, `read()` | Returns 0 |
-| `should_preserveNegativeValue_when_storedAndRetrieved` | `write(-1L)`, `read()` | Returns -1 (edge case for boundary checking) |
+| `shouldPreserveNegativeValueWhenStoredAndRetrieved` | `write(-1L)`, `read()` | Returns -1 (edge case for boundary checking) |
 
 ---
 
@@ -170,11 +170,11 @@
 |--------|----------|-----------|
 | `should_returnOne_when_firstSequenceCalled` | Fresh `EmbeddedSequencer`, first `sequence()` call | Returns 1 |
 | `should_incrementByOne_when_sequenceCalledRepeatedly` | 5 sequential calls | Returns 1, 2, 3, 4, 5 in order |
-| `should_returnNoGaps_when_calledConcurrently` | 100 threads each call `sequence()` once | Set of returned values = {1, 2, …, 100}; no duplicates, no gaps |
+| `shouldReturnNoGapsWhenCalledConcurrently` | 100 threads each call `sequence()` once | Set of returned values = {1, 2, …, 100}; no duplicates, no gaps |
 | `should_notReturnDuplicates_when_calledConcurrentlyUnderHighContention` | 10 threads × 1000 calls = 10,000 total | `HashSet` of all returned values has size 10,000 |
-| `should_reflectLastAssignedAfterSequenceCalls` | 3 calls to `sequence()` | `lastAssigned()` returns 3 |
+| `shouldReflectLastAssignedAfterSequenceCalls` | 3 calls to `sequence()` | `lastAssigned()` returns 3 |
 | `should_startFromZero_when_freshlyCreated` | `lastAssigned()` before any `sequence()` call | Returns 0 |
-| `should_beThreadSafe_when_multipleThreadsCallSequenceConcurrently` | 4 threads × 500 calls | All returned values are unique and in range [1, 2000] |
+| `shouldBeThreadSafeWhenMultipleThreadsCallSequenceConcurrently` | 4 threads × 500 calls | All returned values are unique and in range [1, 2000] |
 | `should_notAllocateHeapObjects_when_sequenceCalled` | 1000 sequential `sequence()` calls | No allocation beyond initial construction (verified by reflection on `AtomicLong` — trivial non-allocating increment) |
 
 ---
@@ -298,8 +298,8 @@ The `market-sequencer` module design document defines implicit acceptance criter
 | SEQ-AC-10 | `leaseCheckOnWrite=true` causes process termination when lease is lost before append | `SequencerProcessorTest`, `SequencerLeaseGuardTest` | `should_terminateProcess_when_leaseRevokedBeforeWrite`, `should_exitProcess_when_leaseRevokedDuringAppend` | ADR 010 fencing-on-write invariant; Feature 012 |
 | SEQ-AC-11 | `leaseCheckOnWrite=false` bypasses fencing guard | `SequencerProcessorTest`, `SequencerLeaseGuardTest` | `should_proceedNormally_when_leaseCheckOnWriteFalse`, `should_appendNormally_when_leaseCheckOnWriteDisabled` | ADR 010 config escape hatch |
 | SEQ-AC-12 | `SequenceNumberStore.write()` uses atomic rename for crash safety | `SequenceNumberStoreTest` | `should_useAtomicRename_when_writing`, `should_writeToTempFileThenRename_when_persistingSequenceNumber` | §5.4 |
-| SEQ-AC-13 | `SequenceNumberStore.read()` returns 0 when no metadata file exists | `SequenceNumberStoreTest` | `should_returnZero_when_metadataFileDoesNotExist` | Fresh-start behavior §6.1 |
-| SEQ-AC-14 | `EmbeddedSequencer.sequence()` is thread-safe and returns distinct values under concurrent access | `EmbeddedSequencerTest` | `should_notReturnDuplicates_when_calledConcurrentlyUnderHighContention`, `should_returnNoGaps_when_calledConcurrently` | §5.5 AtomicLong contract |
+| SEQ-AC-13 | `SequenceNumberStore.read()` returns 0 when no metadata file exists | `SequenceNumberStoreTest` | `shouldReturnZeroWhenMetadataFileDoesNotExist` | Fresh-start behavior §6.1 |
+| SEQ-AC-14 | `EmbeddedSequencer.sequence()` is thread-safe and returns distinct values under concurrent access | `EmbeddedSequencerTest` | `should_notReturnDuplicates_when_calledConcurrentlyUnderHighContention`, `shouldReturnNoGapsWhenCalledConcurrently` | §5.5 AtomicLong contract |
 | SEQ-AC-15 | Sequencer hot path is allocation-free per frame | `SequencerProcessorBenchmark` | `benchmarkSingleFrameThroughput` with `-prof gc` | NFR N-03; §12.5 |
 | SEQ-AC-16 | Batch drain limit is respected (no more than `DRAIN_LIMIT` per iteration) | `SequencerProcessorTest` | `should_drainUpToDrainLimitPerIteration_when_queueHasMoreThanLimit` | §5.1 |
 | SEQ-AC-17 | Graceful shutdown drains remaining frames and persists final sequence number | `SequencerProcessorTest`, `SequencerProcessorIntegrationTest` | `should_callFlushAndPersistSequenceNumber_when_stopCalledAndQueueDrained`, `should_drainRemainingFramesAfterStop_when_shutdownRequested`, `should_persistSequenceNumberOnShutdown_when_gracefulStopRequested` | §7 |

@@ -9,6 +9,7 @@ import java.time.ZoneId;
 import java.util.List;
 import java.util.Set;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -52,7 +53,8 @@ class TreasuryWeekSessionsTest {
     }
 
     @Test
-    void theWeek_tradesFromSundaysOpen_toFridaysClose() {
+    @DisplayName("the week trades from sundays open to fridays close")
+    void theWeekTradesFromSundaysOpenToFridaysClose() {
         assertThat(week.stateAt(UST, at(SUNDAY, 18, 29)).state()).as("Sunday before the open")
                 .isEqualTo(TradingState.CLOSED);
         assertThat(week.stateAt(UST, at(SUNDAY, 18, 30)).state()).as("Sunday's open, Monday's session")
@@ -74,7 +76,8 @@ class TreasuryWeekSessionsTest {
     }
 
     @Test
-    void theNextOpen_isTheEveningBefore_andSkipsTheWeekend() {
+    @DisplayName("the next open is the evening before and skips the weekend")
+    void theNextOpenIsTheEveningBeforeAndSkipsTheWeekend() {
         assertThat(Instant.ofEpochMilli(week.nextOpenMillis(UST, at(SUNDAY, 9, 0)))).isEqualTo(at(SUNDAY, 18, 30));
         assertThat(Instant.ofEpochMilli(week.nextOpenMillis(UST, at(MONDAY, 17, 45)))).isEqualTo(at(MONDAY, 18, 30));
         assertThat(Instant.ofEpochMilli(week.nextOpenMillis(UST, at(FRIDAY, 17, 45))))
@@ -82,7 +85,8 @@ class TreasuryWeekSessionsTest {
     }
 
     @Test
-    void theTradingDate_rollsAtTheBreak() {
+    @DisplayName("the trading date rolls at the break")
+    void theTradingDateRollsAtTheBreak() {
         assertThat(week.tradingDateAt(UST, at(SUNDAY, 19, 0))).as("Sunday evening trades for Monday")
                 .isEqualTo(MONDAY);
         assertThat(week.tradingDateAt(UST, at(MONDAY, 17, 29))).isEqualTo(MONDAY);
@@ -96,7 +100,8 @@ class TreasuryWeekSessionsTest {
     }
 
     @Test
-    void sessionEnds_andTheLastEndedSession_areOnTheTradingDate() {
+    @DisplayName("session ends and the last ended session are on the trading date")
+    void sessionEndsAndTheLastEndedSessionAreOnTheTradingDate() {
         assertThat(week.sessionEnd(UST, MONDAY)).isEqualTo(at(MONDAY, 17, 30));
         assertThat(week.sessionEnd(UST, SUNDAY.minusDays(1))).as("Saturday is no trading day").isNull();
         assertThat(week.lastSessionEnded(UST, at(MONDAY, 20, 0))).isEqualTo(MONDAY);
@@ -107,7 +112,8 @@ class TreasuryWeekSessionsTest {
     }
 
     @Test
-    void aClosedMonday_hasNoSundayEveningOpen() {
+    @DisplayName("a closed monday has no sunday evening open")
+    void aClosedMondayHasNoSundayEveningOpen() {
         TradingCalendar monday = date -> TradingCalendar.WEEKDAYS.isTradingDay(date) && !date.equals(MONDAY);
         TradingSessions holiday = sessions(monday);
         assertThat(holiday.stateAt(UST, at(SUNDAY, 19, 0)).state()).isEqualTo(TradingState.CLOSED);
@@ -117,7 +123,8 @@ class TreasuryWeekSessionsTest {
     }
 
     @Test
-    void aSpecialEarlyClose_endsThatSessionEarly() {
+    @DisplayName("a special early close ends that session early")
+    void aSpecialEarlyCloseEndsThatSessionEarly() {
         TradingCalendar early = new TradingCalendar() {
             @Override
             public boolean isTradingDay(final LocalDate date) {
@@ -142,13 +149,15 @@ class TreasuryWeekSessionsTest {
     }
 
     @Test
-    void theBreakState_comesFromTheSchedule() {
+    @DisplayName("the break state comes from the schedule")
+    void theBreakStateComesFromTheSchedule() {
         assertThat(week.breakState(UST)).isEqualTo(BreakState.CLOSED);
         assertThat(week.breakState(AAPL)).isEqualTo(BreakState.PRE_OPEN);
     }
 
     @Test
-    void aScheduleOutOfSessionOrder_isRefused() {
+    @DisplayName("a schedule out of session order is refused")
+    void aScheduleOutOfSessionOrderIsRefused() {
         assertThat(TREASURY.problems()).isEmpty();
         assertThat(Schedule.equityDefaults().problems()).isEmpty();
         Schedule tooLong = new Schedule(LocalTime.of(17, 0), null, null, null, LocalTime.of(17, 30), null, true,
@@ -163,7 +172,8 @@ class TreasuryWeekSessionsTest {
     }
 
     @Test
-    void aSessionWithAuctionsThatOpensThePreviousDay_hasItsCallsOnTheTradingDate() {
+    @DisplayName("a session with auctions that opens the previous day has its calls on the trading date")
+    void aSessionWithAuctionsThatOpensThePreviousDayHasItsCallsOnTheTradingDate() {
         Schedule evening = new Schedule(LocalTime.of(18, 0), LocalTime.of(18, 0), LocalTime.of(16, 0),
                 LocalTime.of(16, 5), LocalTime.of(16, 30), null, true, Auctions.ALL, null);
         assertThat(evening.problems()).isEmpty();

@@ -15,6 +15,7 @@ import java.util.function.Consumer;
 
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -70,7 +71,8 @@ class EndOfDayRunTest {
     // ---- what a run does ----
 
     @Test
-    void aRun_cancelsDayOrders_settles_resetsVolumes_andPreparesTheNextDay() {
+    @DisplayName("a run cancels day orders settles resets volumes and prepares the next day")
+    void aRunCancelsDayOrdersSettlesResetsVolumesAndPreparesTheNextDay() {
         volumes.onFill(7, EQUITY, 100L, 1_000_000L);
         EndOfDayRun run = endOfDay(Trigger.SCHEDULE);
 
@@ -97,7 +99,8 @@ class EndOfDayRunTest {
     }
 
     @Test
-    void aRunForADateAlreadyCompleted_doesNothing_andSaysSo() {
+    @DisplayName("a run for a date already completed does nothing and says so")
+    void aRunForADateAlreadyCompletedDoesNothingAndSaysSo() {
         EndOfDayRun run = endOfDay(Trigger.SCHEDULE);
         run.run(MONDAY, "operator", "first");
         transport.commands.clear();
@@ -116,7 +119,8 @@ class EndOfDayRunTest {
     }
 
     @Test
-    void anInstrumentStillInItsSession_isNotMovedToPreOpen() {
+    @DisplayName("an instrument still in its session is not moved to pre open")
+    void anInstrumentStillInItsSessionIsNotMovedToPreOpen() {
         // 16:40 on Monday: the equity instrument's day has ended, the futures one still trades.
         now.set(instant(MONDAY, 16, 40));
         EndOfDayRun run = endOfDay(Trigger.SCHEDULE);
@@ -127,7 +131,8 @@ class EndOfDayRunTest {
     }
 
     @Test
-    void withoutSettlementConfigured_theRunStillCancelsAndResets() {
+    @DisplayName("without settlement configured the run still cancels and resets")
+    void withoutSettlementConfiguredTheRunStillCancelsAndResets() {
         volumes.onFill(7, EQUITY, 100L, 1_000_000L);
         EndOfDayRun run = new EndOfDayRun(transport, volumes, List.of(EQUITY, FUTURES), sessions(),
                 clock(), ledger, null, Trigger.SCHEDULE);
@@ -142,7 +147,8 @@ class EndOfDayRunTest {
     }
 
     @Test
-    void aRunWhoseCancelIsNotTaken_fails_andCanBeStartedAgain() {
+    @DisplayName("a run whose cancel is not taken fails and can be started again")
+    void aRunWhoseCancelIsNotTakenFailsAndCanBeStartedAgain() {
         EndOfDayRun run = endOfDay(Trigger.SCHEDULE);
         transport.accept = false;
 
@@ -157,7 +163,8 @@ class EndOfDayRunTest {
     }
 
     @Test
-    void aRunWhoseSettlementFails_fails_andIsNotRecorded() {
+    @DisplayName("a run whose settlement fails fails and is not recorded")
+    void aRunWhoseSettlementFailsFailsAndIsNotRecorded() {
         EndOfDayRun run = new EndOfDayRun(transport, volumes, List.of(EQUITY), sessions(), clock(), ledger,
                 date -> {
                     throw new IllegalStateException("disk full");
@@ -174,7 +181,8 @@ class EndOfDayRunTest {
     // ---- the schedule's trigger ----
 
     @Test
-    void whenAnInstrumentsDayEnds_itsDayOrdersAreCancelled_andTheRunWaitsForTheLastInstrument() {
+    @DisplayName("when an instruments day ends its day orders are cancelled and the run waits for the last instrument")
+    void whenAnInstrumentsDayEndsItsDayOrdersAreCancelledAndTheRunWaitsForTheLastInstrument() {
         ledger.markCompleted(FRIDAY);
         EndOfDayRun run = endOfDay(Trigger.SCHEDULE);
 
@@ -201,7 +209,8 @@ class EndOfDayRunTest {
     }
 
     @Test
-    void anInstrumentClosedBeforeItsDayHasEnded_isNotAtItsEndOfDay() {
+    @DisplayName("an instrument closed before its day has ended is not at its end of day")
+    void anInstrumentClosedBeforeItsDayHasEndedIsNotAtItsEndOfDay() {
         ledger.markCompleted(FRIDAY);
         EndOfDayRun run = new EndOfDayRun(transport, volumes, List.of(EQUITY), sessions(), clock(), ledger,
                 settled::add, Trigger.SCHEDULE);
@@ -219,7 +228,8 @@ class EndOfDayRunTest {
     }
 
     @Test
-    void aCloseInsideALaterSession_isNotTheEndOfAnEarlierDay() {
+    @DisplayName("a close inside a later session is not the end of an earlier day")
+    void aCloseInsideALaterSessionIsNotTheEndOfAnEarlierDay() {
         // No end of day on record at all, and it is Tuesday 16:00: the closing uncross has left
         // the instrument CLOSED, half an hour before its day ends. The last day that ended is
         // Monday, but Tuesday's session has opened since: this close is Tuesday's.
@@ -242,7 +252,8 @@ class EndOfDayRunTest {
     }
 
     @Test
-    void theSameCloseReportedTwice_startsOneRun() {
+    @DisplayName("the same close reported twice starts one run")
+    void theSameCloseReportedTwiceStartsOneRun() {
         ledger.markCompleted(FRIDAY);
         EndOfDayRun run = new EndOfDayRun(transport, volumes, List.of(EQUITY), sessions(), clock(), ledger,
                 settled::add, Trigger.SCHEDULE);
@@ -258,7 +269,8 @@ class EndOfDayRunTest {
     }
 
     @Test
-    void withTheManualTrigger_aCloseStartsNothing() {
+    @DisplayName("with the manual trigger a close starts nothing")
+    void withTheManualTriggerACloseStartsNothing() {
         ledger.markCompleted(FRIDAY);
         EndOfDayRun run = endOfDay(Trigger.MANUAL);
         now.set(instant(MONDAY, 17, 10));
@@ -275,7 +287,8 @@ class EndOfDayRunTest {
     // ---- start-up ----
 
     @Test
-    void atStartUp_aMissedEndOfDay_isRun() {
+    @DisplayName("at start up a missed end of day is run")
+    void atStartUpAMissedEndOfDayIsRun() {
         ledger.markCompleted(FRIDAY);
         // Tuesday 10:00: Monday's end of day was missed.
         now.set(instant(TUESDAY, 10, 0));
@@ -293,7 +306,8 @@ class EndOfDayRunTest {
 
     /// T-0254: every trading day the ledger is behind on is run, oldest first, each on its own.
     @Test
-    void atStartUp_severalMissedDays_areRunInOrder_eachOnItsOwn() {
+    @DisplayName("at start up several missed days are run in order each on its own")
+    void atStartUpSeveralMissedDaysAreRunInOrderEachOnItsOwn() {
         ledger.markCompleted(FRIDAY);
         // Thursday 10:00: Monday's, Tuesday's and Wednesday's ends of day were missed.
         now.set(instant(THURSDAY, 10, 0));
@@ -314,7 +328,8 @@ class EndOfDayRunTest {
 
     /// T-0254: a day that fails stops the catch-up; the days after it wait for the next trigger.
     @Test
-    void aFailingDay_stopsTheCatchUp_andTheNextTriggerResumesThere() {
+    @DisplayName("a failing day stops the catch up and the next trigger resumes there")
+    void aFailingDayStopsTheCatchUpAndTheNextTriggerResumesThere() {
         ledger.markCompleted(FRIDAY);
         now.set(instant(THURSDAY, 10, 0));
         boolean[] failTuesday = {true};
@@ -340,7 +355,8 @@ class EndOfDayRunTest {
     /// T-0254: the schedule's trigger runs a day missed while the venue ran before the day that
     /// just ended.
     @Test
-    void theSchedulesTrigger_catchesUpADayMissedWhileTheVenueRan() {
+    @DisplayName("the schedules trigger catches up a day missed while the venue ran")
+    void theSchedulesTriggerCatchesUpADayMissedWhileTheVenueRan() {
         ledger.markCompleted(FRIDAY);
         // Tuesday 18:00: Monday's end of day did not run; Tuesday's day has just ended.
         now.set(instant(TUESDAY, 18, 0));
@@ -354,7 +370,8 @@ class EndOfDayRunTest {
     }
 
     @Test
-    void atStartUp_withTheLastDayCompleted_nothingIsRun() {
+    @DisplayName("at start up with the last day completed nothing is run")
+    void atStartUpWithTheLastDayCompletedNothingIsRun() {
         ledger.markCompleted(MONDAY);
         now.set(instant(TUESDAY, 10, 0));
         EndOfDayRun run = endOfDay(Trigger.SCHEDULE);
@@ -364,7 +381,8 @@ class EndOfDayRunTest {
     }
 
     @Test
-    void atStartUp_aVenueWithNoRecord_startsFromTheLastDayThatEnded_andRunsNothing() {
+    @DisplayName("at start up a venue with no record starts from the last day that ended and runs nothing")
+    void atStartUpAVenueWithNoRecordStartsFromTheLastDayThatEndedAndRunsNothing() {
         now.set(instant(TUESDAY, 10, 0));
         EndOfDayRun run = endOfDay(Trigger.SCHEDULE);
 
@@ -375,7 +393,8 @@ class EndOfDayRunTest {
     }
 
     @Test
-    void atStartUp_aVenueWithNoRecord_startedAfterTheClose_runsTheDayThatJustEnded() {
+    @DisplayName("at start up a venue with no record started after the close runs the day that just ended")
+    void atStartUpAVenueWithNoRecordStartedAfterTheCloseRunsTheDayThatJustEnded() {
         // Monday 18:00: both instruments' days have ended.
         now.set(instant(MONDAY, 18, 0));
         EndOfDayRun run = endOfDay(Trigger.SCHEDULE);
@@ -390,7 +409,8 @@ class EndOfDayRunTest {
     }
 
     @Test
-    void theLastDayThatEnded_isTheOneEveryInstrumentHasFinished() {
+    @DisplayName("the last day that ended is the one every instrument has finished")
+    void theLastDayThatEndedIsTheOneEveryInstrumentHasFinished() {
         EndOfDayRun run = endOfDay(Trigger.SCHEDULE);
 
         // 16:40 on Monday: the futures instrument has not finished Monday.
@@ -405,7 +425,8 @@ class EndOfDayRunTest {
     // ---- what it says about itself ----
 
     @Test
-    void theRun_isATimedTask_thatSaysWhatItLastDid() {
+    @DisplayName("the run is a timed task that says what it last did")
+    void theRunIsATimedTaskThatSaysWhatItLastDid() {
         EndOfDayRun run = endOfDay(Trigger.SCHEDULE);
         assertThat(run.timedTask().name()).isEqualTo("end-of-day/run/SCHEDULE/last-completed-none");
         assertThat(run.timedTask().lastOutcome()).isEqualTo(TimedTaskStatus.NOT_YET);

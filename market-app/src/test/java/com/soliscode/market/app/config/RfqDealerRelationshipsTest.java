@@ -5,6 +5,7 @@ import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.sql.Statement;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -28,7 +29,8 @@ class RfqDealerRelationshipsTest {
     }
 
     @Test
-    void theTablesRows_areEachFirmsRelationships() throws SQLException {
+    @DisplayName("the tables rows are each firms relationships")
+    void theTablesRowsAreEachFirmsRelationships() throws SQLException {
         try (Connection c = database("rel-ok"); Statement s = c.createStatement()) {
             s.execute("INSERT INTO market_firm_rfq_dealer_firms VALUES (1, 2), (1, 3)");
 
@@ -43,7 +45,8 @@ class RfqDealerRelationshipsTest {
     }
 
     @Test
-    void aRowNamingNoFirm_orTheFirmItself_isRefused() throws SQLException {
+    @DisplayName("a row naming no firm or the firm itself is refused")
+    void aRowNamingNoFirmOrTheFirmItselfIsRefused() throws SQLException {
         try (Connection c = database("rel-bad"); Statement s = c.createStatement()) {
             s.execute("INSERT INTO market_firm_rfq_dealer_firms VALUES (1, 9), (2, 2)");
 

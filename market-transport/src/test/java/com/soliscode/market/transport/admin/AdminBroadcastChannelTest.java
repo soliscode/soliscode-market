@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.locks.LockSupport;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -18,7 +19,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 class AdminBroadcastChannelTest {
 
     @Test
-    void writerAndReader_shareRecordsOverSharedDirectory(final @TempDir Path dir) {
+    @DisplayName("writer and reader share records over shared directory")
+    void writerAndReaderShareRecordsOverSharedDirectory(final @TempDir Path dir) {
         try (AdminBroadcastChannel writer =
                      new AdminBroadcastChannel(dir.toString(), false);
              AdminBroadcastChannel reader =
@@ -44,7 +46,8 @@ class AdminBroadcastChannelTest {
     }
 
     @Test
-    void reader_tailFromStart_replaysPriorWrites(final @TempDir Path dir) {
+    @DisplayName("reader tail from start replays prior writes")
+    void readerTailFromStartReplaysPriorWrites(final @TempDir Path dir) {
         try (AdminBroadcastChannel writer =
                      new AdminBroadcastChannel(dir.toString(), false)) {
             byte[] p1 = encode("k1", 1L);
@@ -66,7 +69,8 @@ class AdminBroadcastChannelTest {
     }
 
     @Test
-    void reader_tailFromEnd_skipsPriorWrites(final @TempDir Path dir) {
+    @DisplayName("reader tail from end skips prior writes")
+    void readerTailFromEndSkipsPriorWrites(final @TempDir Path dir) {
         try (AdminBroadcastChannel writer =
                      new AdminBroadcastChannel(dir.toString(), false)) {
             byte[] p1 = encode("k1", 1L);
@@ -84,7 +88,8 @@ class AdminBroadcastChannelTest {
     }
 
     @Test
-    void emptyPoll_returnsFalse(final @TempDir Path dir) {
+    @DisplayName("empty poll returns false")
+    void emptyPollReturnsFalse(final @TempDir Path dir) {
         try (AdminBroadcastChannel reader =
                      new AdminBroadcastChannel(dir.toString(), true)) {
             assertThat(reader.poll(d -> { })).isFalse();

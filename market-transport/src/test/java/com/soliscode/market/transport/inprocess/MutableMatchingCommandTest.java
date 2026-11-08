@@ -1,5 +1,6 @@
 package com.soliscode.market.transport.inprocess;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -11,7 +12,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 class MutableMatchingCommandTest {
 
     @Test
-    void should_buildWithFluentSetters_when_allFieldsSet() {
+    @DisplayName("should build with fluent setters when all fields set")
+    void shouldBuildWithFluentSettersWhenAllFieldsSet() {
         MutableMatchingCommand cmd = new MutableMatchingCommand()
                 .commandType(1)
                 .sessionId(5)
@@ -47,7 +49,8 @@ class MutableMatchingCommandTest {
     }
 
     @Test
-    void should_resetAllFields_when_resetCalled() {
+    @DisplayName("should reset all fields when reset called")
+    void shouldResetAllFieldsWhenResetCalled() {
         MutableMatchingCommand cmd = new MutableMatchingCommand()
                 .commandType(1)
                 .orderId(999L)
@@ -62,27 +65,31 @@ class MutableMatchingCommandTest {
     }
 
     @Test
-    void should_defaultClOrdId_to_empty() {
+    @DisplayName("should default cl ord id to empty")
+    void shouldDefaultClOrdIdToEmpty() {
         MutableMatchingCommand cmd = new MutableMatchingCommand();
         assertThat(cmd.clOrdId()).isEmpty();
     }
 
     @Test
     @SuppressWarnings("NullAway")
-    void should_handleNullClOrdId_gracefully() {
+    @DisplayName("should handle null cl ord id gracefully")
+    void shouldHandleNullClOrdIdGracefully() {
         MutableMatchingCommand cmd = new MutableMatchingCommand().clOrdId(null);
         assertThat(cmd.clOrdId()).isEmpty();
     }
 
     @Test
-    void should_returnSameInstance_when_fluent_chaining() {
+    @DisplayName("should return same instance when fluent chaining")
+    void shouldReturnSameInstanceWhenFluentChaining() {
         MutableMatchingCommand cmd = new MutableMatchingCommand();
         MutableMatchingCommand result = cmd.commandType(1).orderId(2L).price(3L);
         assertThat(result).isSameAs(cmd);
     }
 
     @Test
-    void should_allowZeroValues_when_allZero() {
+    @DisplayName("should allow zero values when all zero")
+    void shouldAllowZeroValuesWhenAllZero() {
         MutableMatchingCommand cmd = new MutableMatchingCommand()
                 .commandType(0).orderId(0L).price(0L).quantity(0L);
         assertThat(cmd.commandType()).isEqualTo(0);
@@ -90,7 +97,8 @@ class MutableMatchingCommandTest {
     }
 
     @Test
-    void should_allowMaxLongValues_when_boundary() {
+    @DisplayName("should allow max long values when boundary")
+    void shouldAllowMaxLongValuesWhenBoundary() {
         MutableMatchingCommand cmd = new MutableMatchingCommand()
                 .orderId(Long.MAX_VALUE)
                 .price(Long.MAX_VALUE)
@@ -101,7 +109,8 @@ class MutableMatchingCommandTest {
     }
 
     @Test
-    void should_implementMatchingCommandInterface() {
+    @DisplayName("should implement matching command interface")
+    void shouldImplementMatchingCommandInterface() {
         MatchingCommand cmd = new MutableMatchingCommand()
                 .commandType(1).orderId(42L).price(10000L);
         assertThat(cmd.commandType()).isEqualTo(1);
@@ -110,7 +119,8 @@ class MutableMatchingCommandTest {
     }
 
     @Test
-    void should_setAndReadNegativeLongFields() {
+    @DisplayName("should set and read negative long fields")
+    void shouldSetAndReadNegativeLongFields() {
         MutableMatchingCommand cmd = new MutableMatchingCommand()
                 .price(Long.MIN_VALUE)
                 .stopPrice(-1L)
@@ -121,7 +131,8 @@ class MutableMatchingCommandTest {
     }
 
     @Test
-    void should_initialiseAllFieldsToZero_when_constructed() {
+    @DisplayName("should initialise all fields to zero when constructed")
+    void shouldInitialiseAllFieldsToZeroWhenConstructed() {
         MutableMatchingCommand cmd = new MutableMatchingCommand();
         assertThat(cmd.commandType()).isEqualTo(0);
         assertThat(cmd.sessionId()).isEqualTo(0);

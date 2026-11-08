@@ -9,6 +9,7 @@ import java.util.Set;
 import jakarta.servlet.http.HttpServletRequest;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
@@ -57,7 +58,8 @@ class AdminConfigRestControllerErrorTest {
     // ------------------------------------------------------------------
 
     @Test
-    void updateConfig_missingReason_returns400() {
+    @DisplayName("update config missing reason returns 400")
+    void updateConfigMissingReasonReturns400() {
         ObjectNode body = JsonNodeFactory.instance.objectNode();
         body.put("value", 99);
 
@@ -70,7 +72,8 @@ class AdminConfigRestControllerErrorTest {
     }
 
     @Test
-    void updateConfig_blankReason_returns400() {
+    @DisplayName("update config blank reason returns 400")
+    void updateConfigBlankReasonReturns400() {
         ObjectNode body = JsonNodeFactory.instance.objectNode();
         body.put("value", 99);
         body.put("reason", "   ");
@@ -84,7 +87,8 @@ class AdminConfigRestControllerErrorTest {
     }
 
     @Test
-    void updateConfig_unknownKey_returns400() {
+    @DisplayName("update config unknown key returns 400")
+    void updateConfigUnknownKeyReturns400() {
         ObjectNode body = JsonNodeFactory.instance.objectNode();
         body.put("value", 99);
         body.put("reason", "test");
@@ -98,7 +102,8 @@ class AdminConfigRestControllerErrorTest {
     }
 
     @Test
-    void updateConfig_typeMismatch_returns400() {
+    @DisplayName("update config type mismatch returns 400")
+    void updateConfigTypeMismatchReturns400() {
         ObjectNode body = JsonNodeFactory.instance.objectNode();
         body.put("value", "not-a-number");
         body.put("reason", "test");
@@ -116,7 +121,8 @@ class AdminConfigRestControllerErrorTest {
     // ------------------------------------------------------------------
 
     @Test
-    void updateConfig_timeout_returns504() {
+    @DisplayName("update config timeout returns 504")
+    void updateConfigTimeoutReturns504() {
         SystemConfigService mockSvc = Mockito.mock(SystemConfigService.class);
         ConfigKeyCatalog catalog = catalogOf(LIVE_KEY);
         Mockito.when(mockSvc.catalog()).thenReturn(catalog);
@@ -138,7 +144,8 @@ class AdminConfigRestControllerErrorTest {
     // ------------------------------------------------------------------
 
     @Test
-    void updateConfig_validationForbidden_returns403() {
+    @DisplayName("update config validation forbidden returns 403")
+    void updateConfigValidationForbiddenReturns403() {
         SystemConfigService mockSvc = Mockito.mock(SystemConfigService.class);
         ConfigKeyCatalog catalog = catalogOf(LIVE_KEY);
         Mockito.when(mockSvc.catalog()).thenReturn(catalog);
@@ -159,7 +166,8 @@ class AdminConfigRestControllerErrorTest {
     }
 
     @Test
-    void updateConfig_validationImmutable_returns422() {
+    @DisplayName("update config validation immutable returns 422")
+    void updateConfigValidationImmutableReturns422() {
         SystemConfigService mockSvc = Mockito.mock(SystemConfigService.class);
         ConfigKeyCatalog catalog = catalogOf(LIVE_KEY);
         Mockito.when(mockSvc.catalog()).thenReturn(catalog);
@@ -180,7 +188,8 @@ class AdminConfigRestControllerErrorTest {
     }
 
     @Test
-    void updateConfig_illegalArgument_returns400() {
+    @DisplayName("update config illegal argument returns 400")
+    void updateConfigIllegalArgumentReturns400() {
         SystemConfigService mockSvc = Mockito.mock(SystemConfigService.class);
         ConfigKeyCatalog catalog = catalogOf(LIVE_KEY);
         Mockito.when(mockSvc.catalog()).thenReturn(catalog);
@@ -200,7 +209,8 @@ class AdminConfigRestControllerErrorTest {
     }
 
     @Test
-    void updateConfig_runtimeException_returns500() {
+    @DisplayName("update config runtime exception returns 500")
+    void updateConfigRuntimeExceptionReturns500() {
         SystemConfigService mockSvc = Mockito.mock(SystemConfigService.class);
         ConfigKeyCatalog catalog = catalogOf(LIVE_KEY);
         Mockito.when(mockSvc.catalog()).thenReturn(catalog);
@@ -224,7 +234,8 @@ class AdminConfigRestControllerErrorTest {
     // ------------------------------------------------------------------
 
     @Test
-    void resetConfig_unknownKey_returns400() {
+    @DisplayName("reset config unknown key returns 400")
+    void resetConfigUnknownKeyReturns400() {
         ObjectNode body = JsonNodeFactory.instance.objectNode();
         body.put("reason", "test");
 
@@ -237,7 +248,8 @@ class AdminConfigRestControllerErrorTest {
     }
 
     @Test
-    void resetConfig_missingReason_returns400() {
+    @DisplayName("reset config missing reason returns 400")
+    void resetConfigMissingReasonReturns400() {
         ObjectNode body = JsonNodeFactory.instance.objectNode();
 
         ResponseEntity<?> response = controller.resetConfigTyped("test.live.key", body, mockRequest());
@@ -249,7 +261,8 @@ class AdminConfigRestControllerErrorTest {
     }
 
     @Test
-    void resetConfig_timeout_returns504() {
+    @DisplayName("reset config timeout returns 504")
+    void resetConfigTimeoutReturns504() {
         SystemConfigService mockSvc = Mockito.mock(SystemConfigService.class);
         ConfigKeyCatalog catalog = catalogOf(LIVE_KEY);
         Mockito.when(mockSvc.catalog()).thenReturn(catalog);
@@ -270,7 +283,8 @@ class AdminConfigRestControllerErrorTest {
     // ------------------------------------------------------------------
 
     @Test
-    void updateConfig_noAuthAttribute_usesAnonymousPrincipal() {
+    @DisplayName("update config no auth attribute uses anonymous principal")
+    void updateConfigNoAuthAttributeUsesAnonymousPrincipal() {
         HttpServletRequest noAuthRequest = Mockito.mock(HttpServletRequest.class);
         Mockito.when(noAuthRequest.getAttribute(AdminApiKeyFilter.REQUEST_ATTRIBUTE))
                .thenReturn(null);

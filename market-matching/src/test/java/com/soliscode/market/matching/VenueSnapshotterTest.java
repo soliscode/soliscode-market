@@ -4,6 +4,7 @@ import java.nio.file.Path;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.LockSupport;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -18,7 +19,8 @@ class VenueSnapshotterTest {
     Path dir;
 
     @Test
-    void aSnapshotIsTakenOnlyWhenDue_andOnlyWhenCommandsWereApplied() {
+    @DisplayName("a snapshot is taken only when due and only when commands were applied")
+    void aSnapshotIsTakenOnlyWhenDueAndOnlyWhenCommandsWereApplied() {
         MatchingInstruments instruments = MatchingInstruments.of();
         VenueSnapshotStore store = new VenueSnapshotStore(dir, 2);
         try (VenueSnapshotter snapshotter = new VenueSnapshotter(instruments, null, store, 3600)) {
@@ -32,7 +34,8 @@ class VenueSnapshotterTest {
     }
 
     @Test
-    void theWrittenSnapshot_restoresTheSequenceNumber() {
+    @DisplayName("the written snapshot restores the sequence number")
+    void theWrittenSnapshotRestoresTheSequenceNumber() {
         MatchingInstruments instruments = MatchingInstruments.of();
         instruments.restoredTo(42L);
         VenueSnapshotStore store = new VenueSnapshotStore(dir, 2);

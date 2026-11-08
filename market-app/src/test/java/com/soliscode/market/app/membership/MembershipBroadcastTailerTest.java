@@ -4,6 +4,7 @@ import java.nio.file.Path;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -45,7 +46,8 @@ class MembershipBroadcastTailerTest {
     }
 
     @Test
-    void dispatch_appliesFirmCreatedRecord(final @TempDir Path dir) throws Exception {
+    @DisplayName("dispatch applies firm created record")
+    void dispatchAppliesFirmCreatedRecord(final @TempDir Path dir) throws Exception {
         ObjectMapper mapper = new ObjectMapper();
         try (AdminBroadcastChannel writer =
                      new AdminBroadcastChannel(dir.toString(), false);
@@ -73,7 +75,8 @@ class MembershipBroadcastTailerTest {
     }
 
     @Test
-    void dispatch_appliesSuspendFirmRecord(final @TempDir Path dir) throws Exception {
+    @DisplayName("dispatch applies suspend firm record")
+    void dispatchAppliesSuspendFirmRecord(final @TempDir Path dir) throws Exception {
         ObjectMapper mapper = new ObjectMapper();
         try (AdminBroadcastChannel writer =
                      new AdminBroadcastChannel(dir.toString(), false);
@@ -101,7 +104,8 @@ class MembershipBroadcastTailerTest {
     }
 
     @Test
-    void dispatch_appliesCreateAccountRecord_andNameIndex(final @TempDir Path dir) throws Exception {
+    @DisplayName("dispatch applies create account record and name index")
+    void dispatchAppliesCreateAccountRecordAndNameIndex(final @TempDir Path dir) throws Exception {
         ObjectMapper mapper = new ObjectMapper();
         try (AdminBroadcastChannel writer =
                      new AdminBroadcastChannel(dir.toString(), false);
@@ -132,7 +136,8 @@ class MembershipBroadcastTailerTest {
     }
 
     @Test
-    void dispatch_appliesAddSession_andSoftRemove(final @TempDir Path dir) throws Exception {
+    @DisplayName("dispatch applies add session and soft remove")
+    void dispatchAppliesAddSessionAndSoftRemove(final @TempDir Path dir) throws Exception {
         ObjectMapper mapper = new ObjectMapper();
         try (AdminBroadcastChannel writer =
                      new AdminBroadcastChannel(dir.toString(), false);
@@ -164,7 +169,8 @@ class MembershipBroadcastTailerTest {
     }
 
     @Test
-    void dispatch_skipsUnrelatedCommandTypes(final @TempDir Path dir) {
+    @DisplayName("dispatch skips unrelated command types")
+    void dispatchSkipsUnrelatedCommandTypes(final @TempDir Path dir) {
         ObjectMapper mapper = new ObjectMapper();
         try (AdminBroadcastChannel writer =
                      new AdminBroadcastChannel(dir.toString(), false);

@@ -1,5 +1,6 @@
 package com.soliscode.market.matching;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -11,7 +12,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 class ClosingPriceStoreTest {
 
     @Test
-    void anInstrumentIdPastTheInitialSize_growsTheStore_andKeepsTheOthers() {
+    @DisplayName("an instrument id past the initial size grows the store and keeps the others")
+    void anInstrumentIdPastTheInitialSizeGrowsTheStoreAndKeepsTheOthers() {
         ClosingPriceStore store = new ClosingPriceStore(4);
         store.set(1, 100L);
 
@@ -22,7 +24,8 @@ class ClosingPriceStoreTest {
     }
 
     @Test
-    void anInstrumentWithNoClosingPrice_readsZero_whateverItsId() {
+    @DisplayName("an instrument with no closing price reads zero whatever its id")
+    void anInstrumentWithNoClosingPriceReadsZeroWhateverItsId() {
         ClosingPriceStore store = new ClosingPriceStore(4);
 
         assertThat(store.get(3)).isZero();
@@ -30,7 +33,8 @@ class ClosingPriceStoreTest {
     }
 
     @Test
-    void reset_clearsEveryPrice() {
+    @DisplayName("reset clears every price")
+    void resetClearsEveryPrice() {
         ClosingPriceStore store = new ClosingPriceStore(4);
         store.set(2_000, 7L);
 

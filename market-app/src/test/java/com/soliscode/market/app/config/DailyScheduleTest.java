@@ -3,6 +3,7 @@ package com.soliscode.market.app.config;
 import java.time.LocalTime;
 import java.util.List;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -24,12 +25,14 @@ class DailyScheduleTest {
             LocalTime.of(17, 10), List.of(LocalTime.of(10, 0), LocalTime.of(12, 0), LocalTime.of(14, 0)));
 
     @Test
-    void aDayWithNoSpecialSession_isTheUsualSchedule() {
+    @DisplayName("a day with no special session is the usual schedule")
+    void aDayWithNoSpecialSessionIsTheUsualSchedule() {
         assertThat(DailySchedule.of(EQUITY, null, null)).isSameAs(EQUITY);
     }
 
     @Test
-    void anEarlyClose_movesThePreCloseAndThePostCloseEnd_keepingTheirDistance() {
+    @DisplayName("an early close moves the pre close and the post close end keeping their distance")
+    void anEarlyCloseMovesThePreCloseAndThePostCloseEndKeepingTheirDistance() {
         Schedule day = DailySchedule.of(EQUITY, null, LocalTime.of(13, 0));
 
         assertThat(day.preCloseTime()).isEqualTo(LocalTime.of(12, 55));
@@ -40,7 +43,8 @@ class DailyScheduleTest {
     }
 
     @Test
-    void aLateClose_movesThemLater() {
+    @DisplayName("a late close moves them later")
+    void aLateCloseMovesThemLater() {
         Schedule day = DailySchedule.of(EQUITY, null, LocalTime.of(18, 30));
 
         assertThat(day.preCloseTime()).isEqualTo(LocalTime.of(18, 25));
@@ -49,7 +53,8 @@ class DailyScheduleTest {
     }
 
     @Test
-    void oneSpecialClose_movesEachInstrument_withItsOwnLeadAndTail() {
+    @DisplayName("one special close moves each instrument with its own lead and tail")
+    void oneSpecialCloseMovesEachInstrumentWithItsOwnLeadAndTail() {
         LocalTime close = LocalTime.of(13, 0);
 
         Schedule equity = DailySchedule.of(EQUITY, null, close);
@@ -64,7 +69,8 @@ class DailyScheduleTest {
     }
 
     @Test
-    void aLateOpen_movesTheOpeningUncrossByTheSameAmount() {
+    @DisplayName("a late open moves the opening uncross by the same amount")
+    void aLateOpenMovesTheOpeningUncrossByTheSameAmount() {
         Schedule equity = DailySchedule.of(EQUITY, LocalTime.of(11, 0), null);
         Schedule futures = DailySchedule.of(FUTURES, LocalTime.of(11, 0), null);
 
@@ -76,7 +82,8 @@ class DailyScheduleTest {
     }
 
     @Test
-    void anEarlyOpen_movesItEarlier() {
+    @DisplayName("an early open moves it earlier")
+    void anEarlyOpenMovesItEarlier() {
         Schedule day = DailySchedule.of(EQUITY, LocalTime.of(7, 0), null);
 
         assertThat(day.openTime()).isEqualTo(LocalTime.of(7, 0));
@@ -93,7 +100,8 @@ class DailyScheduleTest {
     }
 
     @Test
-    void intradayAuctions_outsideTheDaysHours_areNotHeld() {
+    @DisplayName("intraday auctions outside the days hours are not held")
+    void intradayAuctionsOutsideTheDaysHoursAreNotHeld() {
         // Opens at 11:00, pre-close at 13:45: of 10:00, 12:00 and 14:00 only 12:00 is held.
         Schedule day = DailySchedule.of(FUTURES, LocalTime.of(11, 0), LocalTime.of(14, 0));
         assertThat(day.intradayAuctionTimesOrEmpty()).containsExactly(LocalTime.of(12, 0));
@@ -105,7 +113,8 @@ class DailyScheduleTest {
     }
 
     @Test
-    void aSpecialSession_thatLeavesTheOpenNotBeforeThePreClose_isRefused() {
+    @DisplayName("a special session that leaves the open not before the pre close is refused")
+    void aSpecialSessionThatLeavesTheOpenNotBeforeThePreCloseIsRefused() {
         // The equity pre-close would be 09:25, before the 09:30 open.
         assertThatThrownBy(() -> DailySchedule.of(EQUITY, null, LocalTime.of(9, 30)))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("not earlier than the pre-close");
@@ -120,7 +129,8 @@ class DailyScheduleTest {
     }
 
     @Test
-    void aTimeMovedPastMidnight_isRefused() {
+    @DisplayName("a time moved past midnight is refused")
+    void aTimeMovedPastMidnightIsRefused() {
         assertThatThrownBy(() -> DailySchedule.of(EQUITY, null, LocalTime.of(23, 45)))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("post-close end")
                 .hasMessageContaining("past midnight");

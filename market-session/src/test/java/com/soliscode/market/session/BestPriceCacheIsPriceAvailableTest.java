@@ -1,6 +1,7 @@
 package com.soliscode.market.session;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -26,45 +27,53 @@ class BestPriceCacheIsPriceAvailableTest {
     // --- Absent instrument ---
 
     @Test
-    void should_returnFalse_forBidPeg_whenInstrumentAbsent() {
+    @DisplayName("should return false for bid peg when instrument absent")
+    void shouldReturnFalseForBidPegWhenInstrumentAbsent() {
         assertThat(cache.isPriceAvailable(PegType.BID_PEG.wireValue(), BUY, INSTRUMENT_ID)).isFalse();
     }
 
     @Test
-    void should_returnFalse_forAskPeg_whenInstrumentAbsent() {
+    @DisplayName("should return false for ask peg when instrument absent")
+    void shouldReturnFalseForAskPegWhenInstrumentAbsent() {
         assertThat(cache.isPriceAvailable(PegType.ASK_PEG.wireValue(), BUY, INSTRUMENT_ID)).isFalse();
     }
 
     @Test
-    void should_returnFalse_forMidPeg_whenInstrumentAbsent() {
+    @DisplayName("should return false for mid peg when instrument absent")
+    void shouldReturnFalseForMidPegWhenInstrumentAbsent() {
         assertThat(cache.isPriceAvailable(PegType.MID_PEG.wireValue(), BUY, INSTRUMENT_ID)).isFalse();
     }
 
     @Test
-    void should_returnFalse_forMarketPeg_buy_whenInstrumentAbsent() {
+    @DisplayName("should return false for market peg buy when instrument absent")
+    void shouldReturnFalseForMarketPegBuyWhenInstrumentAbsent() {
         assertThat(cache.isPriceAvailable(PegType.MARKET_PEG.wireValue(), BUY, INSTRUMENT_ID)).isFalse();
     }
 
     @Test
-    void should_returnFalse_forMarketPeg_sell_whenInstrumentAbsent() {
+    @DisplayName("should return false for market peg sell when instrument absent")
+    void shouldReturnFalseForMarketPegSellWhenInstrumentAbsent() {
         assertThat(cache.isPriceAvailable(PegType.MARKET_PEG.wireValue(), SELL, INSTRUMENT_ID)).isFalse();
     }
 
     @Test
-    void should_returnFalse_forNone_whenInstrumentAbsent() {
+    @DisplayName("should return false for none when instrument absent")
+    void shouldReturnFalseForNoneWhenInstrumentAbsent() {
         assertThat(cache.isPriceAvailable(PegType.NONE.wireValue(), BUY, INSTRUMENT_ID)).isFalse();
     }
 
     // --- BID_PEG ---
 
     @Test
-    void should_returnTrue_forBidPeg_whenBestBidPositive() {
+    @DisplayName("should return true for bid peg when best bid positive")
+    void shouldReturnTrueForBidPegWhenBestBidPositive() {
         cache.update(INSTRUMENT_ID, 10000L, 10100L);
         assertThat(cache.isPriceAvailable(PegType.BID_PEG.wireValue(), BUY, INSTRUMENT_ID)).isTrue();
     }
 
     @Test
-    void should_returnFalse_forBidPeg_whenBestBidZero() {
+    @DisplayName("should return false for bid peg when best bid zero")
+    void shouldReturnFalseForBidPegWhenBestBidZero() {
         cache.update(INSTRUMENT_ID, 0L, 10100L);
         assertThat(cache.isPriceAvailable(PegType.BID_PEG.wireValue(), BUY, INSTRUMENT_ID)).isFalse();
     }
@@ -72,13 +81,15 @@ class BestPriceCacheIsPriceAvailableTest {
     // --- ASK_PEG ---
 
     @Test
-    void should_returnTrue_forAskPeg_whenBestAskPositive() {
+    @DisplayName("should return true for ask peg when best ask positive")
+    void shouldReturnTrueForAskPegWhenBestAskPositive() {
         cache.update(INSTRUMENT_ID, 10000L, 10100L);
         assertThat(cache.isPriceAvailable(PegType.ASK_PEG.wireValue(), BUY, INSTRUMENT_ID)).isTrue();
     }
 
     @Test
-    void should_returnFalse_forAskPeg_whenBestAskZero() {
+    @DisplayName("should return false for ask peg when best ask zero")
+    void shouldReturnFalseForAskPegWhenBestAskZero() {
         cache.update(INSTRUMENT_ID, 10000L, 0L);
         assertThat(cache.isPriceAvailable(PegType.ASK_PEG.wireValue(), BUY, INSTRUMENT_ID)).isFalse();
     }
@@ -86,25 +97,29 @@ class BestPriceCacheIsPriceAvailableTest {
     // --- MID_PEG ---
 
     @Test
-    void should_returnTrue_forMidPeg_whenBothBestBidAndBestAskPositive() {
+    @DisplayName("should return true for mid peg when both best bid and best ask positive")
+    void shouldReturnTrueForMidPegWhenBothBestBidAndBestAskPositive() {
         cache.update(INSTRUMENT_ID, 10000L, 10100L);
         assertThat(cache.isPriceAvailable(PegType.MID_PEG.wireValue(), BUY, INSTRUMENT_ID)).isTrue();
     }
 
     @Test
-    void should_returnFalse_forMidPeg_whenBestBidZero() {
+    @DisplayName("should return false for mid peg when best bid zero")
+    void shouldReturnFalseForMidPegWhenBestBidZero() {
         cache.update(INSTRUMENT_ID, 0L, 10100L);
         assertThat(cache.isPriceAvailable(PegType.MID_PEG.wireValue(), BUY, INSTRUMENT_ID)).isFalse();
     }
 
     @Test
-    void should_returnFalse_forMidPeg_whenBestAskZero() {
+    @DisplayName("should return false for mid peg when best ask zero")
+    void shouldReturnFalseForMidPegWhenBestAskZero() {
         cache.update(INSTRUMENT_ID, 10000L, 0L);
         assertThat(cache.isPriceAvailable(PegType.MID_PEG.wireValue(), BUY, INSTRUMENT_ID)).isFalse();
     }
 
     @Test
-    void should_returnFalse_forMidPeg_whenBothZero() {
+    @DisplayName("should return false for mid peg when both zero")
+    void shouldReturnFalseForMidPegWhenBothZero() {
         cache.update(INSTRUMENT_ID, 0L, 0L);
         assertThat(cache.isPriceAvailable(PegType.MID_PEG.wireValue(), BUY, INSTRUMENT_ID)).isFalse();
     }
@@ -112,25 +127,29 @@ class BestPriceCacheIsPriceAvailableTest {
     // --- MARKET_PEG ---
 
     @Test
-    void should_returnTrue_forMarketPeg_buy_whenBestAskPositive() {
+    @DisplayName("should return true for market peg buy when best ask positive")
+    void shouldReturnTrueForMarketPegBuyWhenBestAskPositive() {
         cache.update(INSTRUMENT_ID, 10000L, 10100L);
         assertThat(cache.isPriceAvailable(PegType.MARKET_PEG.wireValue(), BUY, INSTRUMENT_ID)).isTrue();
     }
 
     @Test
-    void should_returnFalse_forMarketPeg_buy_whenBestAskZero() {
+    @DisplayName("should return false for market peg buy when best ask zero")
+    void shouldReturnFalseForMarketPegBuyWhenBestAskZero() {
         cache.update(INSTRUMENT_ID, 10000L, 0L);
         assertThat(cache.isPriceAvailable(PegType.MARKET_PEG.wireValue(), BUY, INSTRUMENT_ID)).isFalse();
     }
 
     @Test
-    void should_returnTrue_forMarketPeg_sell_whenBestBidPositive() {
+    @DisplayName("should return true for market peg sell when best bid positive")
+    void shouldReturnTrueForMarketPegSellWhenBestBidPositive() {
         cache.update(INSTRUMENT_ID, 10000L, 10100L);
         assertThat(cache.isPriceAvailable(PegType.MARKET_PEG.wireValue(), SELL, INSTRUMENT_ID)).isTrue();
     }
 
     @Test
-    void should_returnFalse_forMarketPeg_sell_whenBestBidZero() {
+    @DisplayName("should return false for market peg sell when best bid zero")
+    void shouldReturnFalseForMarketPegSellWhenBestBidZero() {
         cache.update(INSTRUMENT_ID, 0L, 10100L);
         assertThat(cache.isPriceAvailable(PegType.MARKET_PEG.wireValue(), SELL, INSTRUMENT_ID)).isFalse();
     }
@@ -138,7 +157,8 @@ class BestPriceCacheIsPriceAvailableTest {
     // --- NONE ---
 
     @Test
-    void should_returnFalse_forNone_evenWhenPricesAvailable() {
+    @DisplayName("should return false for none even when prices available")
+    void shouldReturnFalseForNoneEvenWhenPricesAvailable() {
         cache.update(INSTRUMENT_ID, 10000L, 10100L);
         assertThat(cache.isPriceAvailable(PegType.NONE.wireValue(), BUY, INSTRUMENT_ID)).isFalse();
         assertThat(cache.isPriceAvailable(PegType.NONE.wireValue(), SELL, INSTRUMENT_ID)).isFalse();
@@ -147,13 +167,15 @@ class BestPriceCacheIsPriceAvailableTest {
     // --- Zero bid and zero ask ---
 
     @Test
-    void should_returnFalse_forBidPeg_whenBothZero() {
+    @DisplayName("should return false for bid peg when both zero")
+    void shouldReturnFalseForBidPegWhenBothZero() {
         cache.update(INSTRUMENT_ID, 0L, 0L);
         assertThat(cache.isPriceAvailable(PegType.BID_PEG.wireValue(), BUY, INSTRUMENT_ID)).isFalse();
     }
 
     @Test
-    void should_returnFalse_forAskPeg_whenBothZero() {
+    @DisplayName("should return false for ask peg when both zero")
+    void shouldReturnFalseForAskPegWhenBothZero() {
         cache.update(INSTRUMENT_ID, 0L, 0L);
         assertThat(cache.isPriceAvailable(PegType.ASK_PEG.wireValue(), BUY, INSTRUMENT_ID)).isFalse();
     }

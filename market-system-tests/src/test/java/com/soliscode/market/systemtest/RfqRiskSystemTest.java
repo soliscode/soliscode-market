@@ -7,6 +7,7 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -79,7 +80,9 @@ class RfqRiskSystemTest extends RfqVenueSupport {
     // ------------------------------------------------------------------ limits (RK-1, RK-3, RK-4)
 
     @Test
-    void anAcceptanceOverTheRequestersNotional_isRefused3_nothingTrades_andACheaperQuoteIsThenAccepted() {
+    @DisplayName("an acceptance over the requesters notional is refused 3 nothing trades and a cheaper quote is then "
+            + "accepted")
+    void anAcceptanceOverTheRequestersNotionalIsRefused3NothingTradesAndACheaperQuoteIsThenAccepted() {
         String quoteReqId = id("REQ");
         String rfq = openRfq(quoteReqId, RISK, "RISKREQ");
         String dear = id("Q");
@@ -98,7 +101,8 @@ class RfqRiskSystemTest extends RfqVenueSupport {
     }
 
     @Test
-    void anAcceptanceOverTheDealersPosition_isRefused3_withTheDealersText_andItsQuoteStaysLive() {
+    @DisplayName("an acceptance over the dealers position is refused 3 with the dealers text and its quote stays live")
+    void anAcceptanceOverTheDealersPositionIsRefused3WithTheDealersTextAndItsQuoteStaysLive() {
         String quoteReqId = id("REQ");
         String rfq = openRfq(quoteReqId, RISK, null);
         String limited = id("Q");
@@ -122,7 +126,8 @@ class RfqRiskSystemTest extends RfqVenueSupport {
     }
 
     @Test
-    void theNotional_followsTheInstrumentsBasisAndMultiplier() {
+    @DisplayName("the notional follows the instruments basis and multiplier")
+    void theNotionalFollowsTheInstrumentsBasisAndMultiplier() {
         // 100 at 50 as a percent of par, × 10: a tenth of 100 at 50 per unit, within RISKREQ's limit.
         assertThat(new NotionalBasis(PriceBasis.PERCENT_OF_PAR, 10L).notional(QTY, PriceScale.parse("50")))
                 .isLessThan(NotionalBasis.DEFAULT.notional(QTY, PriceScale.parse("45")));
@@ -144,7 +149,8 @@ class RfqRiskSystemTest extends RfqVenueSupport {
     // ------------------------------------------------------------------ kill switch and suspension (RK-2)
 
     @Test
-    void aKilledFirm_canNeitherRequest_quote_norAccept() throws Exception {
+    @DisplayName("a killed firm can neither request quote nor accept")
+    void aKilledFirmCanNeitherRequestQuoteNorAccept() throws Exception {
         KillSwitchRegistry killSwitch = venue.getBean(KillSwitchRegistry.class);
 
         // Request: Firm Alpha killed.
@@ -178,7 +184,8 @@ class RfqRiskSystemTest extends RfqVenueSupport {
     }
 
     @Test
-    void aSuspendedFirm_canNeitherRequest_quote_norAccept() throws Exception {
+    @DisplayName("a suspended firm can neither request quote nor accept")
+    void aSuspendedFirmCanNeitherRequestQuoteNorAccept() throws Exception {
         InMemoryMembershipService membership = venue.getBean(InMemoryMembershipService.class);
 
         membership.suspendFirm(ALPHA, Principal.SYSTEM, "T-0308").get();
@@ -208,7 +215,8 @@ class RfqRiskSystemTest extends RfqVenueSupport {
     // ------------------------------------------------------------------ a dealer killed after quoting (RK-5, RK-6)
 
     @Test
-    void aDealerFirmKilledAfterQuoting_isRefused0_andItsQuotesOnBothRfqsAreWithdrawn() {
+    @DisplayName("a dealer firm killed after quoting is refused 0 and its quotes on both rfqs are withdrawn")
+    void aDealerFirmKilledAfterQuotingIsRefused0AndItsQuotesOnBothRfqsAreWithdrawn() {
         String first = id("REQ");
         String rfq1 = openRfq(first, RISK, null);
         String second = id("REQ");

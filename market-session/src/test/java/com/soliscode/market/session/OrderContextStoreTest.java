@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -29,43 +30,50 @@ class OrderContextStoreTest {
     }
 
     @Test
-    void should_returnNull_when_orderIdNotFound() {
+    @DisplayName("should return null when order id not found")
+    void shouldReturnNullWhenOrderIdNotFound() {
         assertThat(store.get(999L)).isNull();
     }
 
     @Test
-    void should_storeAndRetrieve_when_putAndGetCalled() {
+    @DisplayName("should store and retrieve when put and get called")
+    void shouldStoreAndRetrieveWhenPutAndGetCalled() {
         MutableOrderContext ctx = makeCtx(1L, "CL-001", 1);
         store.put(ctx);
         assertThat(store.get(1L)).isSameAs(ctx);
     }
 
     @Test
-    void should_lookupByClOrdId_when_stored() {
+    @DisplayName("should lookup by cl ord id when stored")
+    void shouldLookupByClOrdIdWhenStored() {
         MutableOrderContext ctx = makeCtx(42L, "ORD-042", 1);
         store.put(ctx);
         assertThat(store.lookupByClOrdId("ORD-042")).isEqualTo(42L);
     }
 
     @Test
-    void should_returnNegativeOne_when_clOrdIdNotFound() {
+    @DisplayName("should return negative one when cl ord id not found")
+    void shouldReturnNegativeOneWhenClOrdIdNotFound() {
         assertThat(store.getOrderIdByClOrdId("UNKNOWN")).isEqualTo(-1L);
     }
 
     @Test
-    void should_indicateClOrdIdUsed_when_orderStored() {
+    @DisplayName("should indicate cl ord id used when order stored")
+    void shouldIndicateClOrdIdUsedWhenOrderStored() {
         MutableOrderContext ctx = makeCtx(1L, "CLORD-1", 1);
         store.put(ctx);
         assertThat(store.isClOrdIdUsed("CLORD-1")).isTrue();
     }
 
     @Test
-    void should_indicateClOrdIdNotUsed_when_neverStored() {
+    @DisplayName("should indicate cl ord id not used when never stored")
+    void shouldIndicateClOrdIdNotUsedWhenNeverStored() {
         assertThat(store.isClOrdIdUsed("NEVER-USED")).isFalse();
     }
 
     @Test
-    void should_removeOrder_when_removeCalled() {
+    @DisplayName("should remove order when remove called")
+    void shouldRemoveOrderWhenRemoveCalled() {
         MutableOrderContext ctx = makeCtx(5L, "ORD-5", 1);
         store.put(ctx);
         store.remove(5L);
@@ -73,7 +81,8 @@ class OrderContextStoreTest {
     }
 
     @Test
-    void should_countNonTerminal_correctly() {
+    @DisplayName("should count non terminal correctly")
+    void shouldCountNonTerminalCorrectly() {
         // Session 1 has 2 open orders
         MutableOrderContext ctx1 = makeCtx(1L, "A", 1);
         MutableOrderContext ctx2 = makeCtx(2L, "B", 1);
@@ -89,7 +98,8 @@ class OrderContextStoreTest {
     }
 
     @Test
-    void should_updateClOrdIdIndex_when_updateClOrdIdCalled() {
+    @DisplayName("should update cl ord id index when update cl ord id called")
+    void shouldUpdateClOrdIdIndexWhenUpdateClOrdIdCalled() {
         MutableOrderContext ctx = makeCtx(10L, "OLD-ID", 1);
         store.put(ctx);
 
@@ -102,7 +112,8 @@ class OrderContextStoreTest {
     }
 
     @Test
-    void should_overwriteExistingEntry_when_putCalledTwice() {
+    @DisplayName("should overwrite existing entry when put called twice")
+    void shouldOverwriteExistingEntryWhenPutCalledTwice() {
         MutableOrderContext ctx1 = makeCtx(7L, "ORIG", 1);
         MutableOrderContext ctx2 = makeCtx(7L, "ORIG", 1);
         store.put(ctx1);
@@ -111,7 +122,8 @@ class OrderContextStoreTest {
     }
 
     @Test
-    void should_returnZero_countNonTerminal_when_orderCancelled() {
+    @DisplayName("should return zero count non terminal when order cancelled")
+    void shouldReturnZeroCountNonTerminalWhenOrderCancelled() {
         MutableOrderContext ctx = makeCtx(1L, "ORD-1", 1);
         store.put(ctx);
         // Simulate cancellation by draining leavesQty
@@ -121,7 +133,8 @@ class OrderContextStoreTest {
     }
 
     @Test
-    void enumerateOpenOrders_visitsOnlyMatchingSessionsActiveOrders() {
+    @DisplayName("enumerate open orders visits only matching sessions active orders")
+    void enumerateOpenOrdersVisitsOnlyMatchingSessionsActiveOrders() {
         // Session 1 has 2 open + 1 filled; session 2 has 1 open. The
         // accessor must visit only session 1's two open orders.
         MutableOrderContext open1  = makeCtx(101L, "S1-A", 1);
@@ -142,7 +155,8 @@ class OrderContextStoreTest {
     }
 
     @Test
-    void enumerateOpenOrders_invokesConsumerZeroTimes_when_sessionHasNoOrders() {
+    @DisplayName("enumerate open orders invokes consumer zero times when session has no orders")
+    void enumerateOpenOrdersInvokesConsumerZeroTimesWhenSessionHasNoOrders() {
         store.put(makeCtx(1L, "X", 1));
 
         List<Long> visited = new ArrayList<>();
@@ -152,7 +166,8 @@ class OrderContextStoreTest {
     }
 
     @Test
-    void enumerateOpenOrders_returnsLiveContextReferences_notCopies() {
+    @DisplayName("enumerate open orders returns live context references not copies")
+    void enumerateOpenOrdersReturnsLiveContextReferencesNotCopies() {
         // The consumer receives the live MutableOrderContext, so callers
         // can read fields directly without dereferencing through the store.
         MutableOrderContext ctx = makeCtx(1L, "ORD-1", 1);
@@ -163,18 +178,21 @@ class OrderContextStoreTest {
     }
 
     @Test
-    void contains_returnsTrue_whenPresent() {
+    @DisplayName("contains returns true when present")
+    void containsReturnsTrueWhenPresent() {
         store.put(makeCtx(5L, "X", 1));
         assertThat(store.contains(5L)).isTrue();
     }
 
     @Test
-    void contains_returnsFalse_whenAbsent() {
+    @DisplayName("contains returns false when absent")
+    void containsReturnsFalseWhenAbsent() {
         assertThat(store.contains(999L)).isFalse();
     }
 
     @Test
-    void size_reflectsStoredCount() {
+    @DisplayName("size reflects stored count")
+    void sizeReflectsStoredCount() {
         assertThat(store.size()).isEqualTo(0);
         store.put(makeCtx(1L, "A", 1));
         store.put(makeCtx(2L, "B", 1));
@@ -182,7 +200,8 @@ class OrderContextStoreTest {
     }
 
     @Test
-    void reset_clearsAllEntries() {
+    @DisplayName("reset clears all entries")
+    void resetClearsAllEntries() {
         store.put(makeCtx(1L, "A", 1));
         store.put(makeCtx(2L, "B", 1));
         store.reset();
@@ -192,7 +211,8 @@ class OrderContextStoreTest {
     }
 
     @Test
-    void orderIdsByTimeInForce_returnsMatchingActiveOrders() {
+    @DisplayName("order ids by time in force returns matching active orders")
+    void orderIdsByTimeInForceReturnsMatchingActiveOrders() {
         // TimeInForce=0 (DAY) — leavesQty > 0
         store.put(makeCtx(1L, "A", 1));
         // TimeInForce=0, but filled
@@ -210,27 +230,31 @@ class OrderContextStoreTest {
     }
 
     @Test
-    void snapshotOpenOrderCount_matchesCountNonTerminal() {
+    @DisplayName("snapshot open order count matches count non terminal")
+    void snapshotOpenOrderCountMatchesCountNonTerminal() {
         store.put(makeCtx(1L, "A", 1));
         store.put(makeCtx(2L, "B", 1));
         assertThat(store.snapshotOpenOrderCount(1)).isEqualTo(2);
     }
 
     @Test
-    void updateClOrdId_withUnknownOrderId_isNoOp() {
+    @DisplayName("update cl ord id with unknown order id is no op")
+    void updateClOrdIdWithUnknownOrderIdIsNoOp() {
         store.updateClOrdId(999L, "NEW-ID");
         assertThat(store.lookupByClOrdId("NEW-ID")).isNull();
     }
 
     @Test
-    void replay_isNoOp_whenNoLogWriterSet() {
+    @DisplayName("replay is no op when no log writer set")
+    void replayIsNoOpWhenNoLogWriterSet() {
         store.put(makeCtx(1L, "A", 1));
         store.replay(); // must not throw
         assertThat(store.size()).isEqualTo(1);
     }
 
     @Test
-    void remove_isNoOp_whenOrderIdAbsent() {
+    @DisplayName("remove is no op when order id absent")
+    void removeIsNoOpWhenOrderIdAbsent() {
         store.remove(999L); // must not throw
         assertThat(store.size()).isEqualTo(0);
     }

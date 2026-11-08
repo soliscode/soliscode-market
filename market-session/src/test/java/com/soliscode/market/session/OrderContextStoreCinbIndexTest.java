@@ -3,6 +3,7 @@ package com.soliscode.market.session;
 import java.util.ArrayList;
 import java.util.List;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -20,7 +21,8 @@ class OrderContextStoreCinbIndexTest {
     private final OrderContextStore store = new OrderContextStore();
 
     @Test
-    void onlyTheInstrumentsOpenCinbOrders_areGiven() {
+    @DisplayName("only the instruments open cinb orders are given")
+    void onlyTheInstrumentsOpenCinbOrdersAreGiven() {
         MutableOrderContext cinb = put(1L, 1, ExecInstFlags.CINB);
         put(2L, 1, ExecInstFlags.NONE);
         put(3L, 2, ExecInstFlags.CINB);
@@ -33,7 +35,8 @@ class OrderContextStoreCinbIndexTest {
     }
 
     @Test
-    void aRemovedOrExpiredOrder_isNotGiven() {
+    @DisplayName("a removed or expired order is not given")
+    void aRemovedOrExpiredOrderIsNotGiven() {
         put(1L, 1, ExecInstFlags.CINB);
         MutableOrderContext closed = put(2L, 1, ExecInstFlags.CINB);
         MutableOrderContext replica = new MutableOrderContext(context(3L, 1, ExecInstFlags.CINB), "S", null);
@@ -50,7 +53,8 @@ class OrderContextStoreCinbIndexTest {
     }
 
     @Test
-    void anOrderPutAgain_isGivenOnce_asItsNewContext() {
+    @DisplayName("an order put again is given once as its new context")
+    void anOrderPutAgainIsGivenOnceAsItsNewContext() {
         put(1L, 1, ExecInstFlags.CINB);
         MutableOrderContext again = put(1L, 1, ExecInstFlags.CINB);
 
@@ -61,7 +65,8 @@ class OrderContextStoreCinbIndexTest {
     }
 
     @Test
-    void aReplaceThatAddsCinb_putsTheOrderInTheIndex() {
+    @DisplayName("a replace that adds cinb puts the order in the index")
+    void aReplaceThatAddsCinbPutsTheOrderInTheIndex() {
         MutableOrderContext ctx = put(1L, 1, ExecInstFlags.NONE);
         assertThat(cinbOf(1)).isEmpty();
 
@@ -72,7 +77,8 @@ class OrderContextStoreCinbIndexTest {
     }
 
     @Test
-    void aReplaceThatDropsCinb_isNotGiven_untilARefusalGivesItBack() {
+    @DisplayName("a replace that drops cinb is not given until a refusal gives it back")
+    void aReplaceThatDropsCinbIsNotGivenUntilARefusalGivesItBack() {
         MutableOrderContext ctx = put(1L, 1, ExecInstFlags.CINB);
 
         ctx.updateExecInst(ExecInstFlags.NONE);
@@ -85,7 +91,8 @@ class OrderContextStoreCinbIndexTest {
     }
 
     @Test
-    void anExecInstChange_ofAContextNoLongerStored_isNotIndexed() {
+    @DisplayName("an exec inst change of a context no longer stored is not indexed")
+    void anExecInstChangeOfAContextNoLongerStoredIsNotIndexed() {
         MutableOrderContext ctx = put(1L, 1, ExecInstFlags.NONE);
         store.remove(1L);
 
@@ -96,7 +103,8 @@ class OrderContextStoreCinbIndexTest {
     }
 
     @Test
-    void reset_emptiesTheIndex() {
+    @DisplayName("reset empties the index")
+    void resetEmptiesTheIndex() {
         put(1L, 1, ExecInstFlags.CINB);
 
         store.reset();

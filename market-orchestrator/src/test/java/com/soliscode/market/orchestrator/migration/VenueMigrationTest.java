@@ -5,6 +5,7 @@ import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.LockSupport;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.api.BookSnapshotProvider;
@@ -23,7 +24,8 @@ class VenueMigrationTest {
         Duration.ofMillis(200));
 
     @Test
-    void theSnapshot_isTheSourcesCopy_onceTheTargetHoldsIt() {
+    @DisplayName("the snapshot is the sources copy once the target holds it")
+    void theSnapshotIsTheSourcesCopyOnceTheTargetHoldsIt() {
         reported.set(progress("COPYING", 201, 201, -1));
         Thread arrives = new Thread(() -> {
             sleep(20);
@@ -38,7 +40,8 @@ class VenueMigrationTest {
     }
 
     @Test
-    void theSubscription_reportsTheTargetsAppliedCommand_andItsLag() {
+    @DisplayName("the subscription reports the targets applied command and its lag")
+    void theSubscriptionReportsTheTargetsAppliedCommandAndItsLag() {
         InstrumentEventStream.Subscription sub = venue.subscribe(1, (id, seq, body) -> { });
         assertThat(sub.appliedSeqNum()).isEqualTo(-1);
 
@@ -49,7 +52,8 @@ class VenueMigrationTest {
     }
 
     @Test
-    void theCutOver_endsOnceTheTargetTradesTheInstrument() {
+    @DisplayName("the cut over ends once the target trades the instrument")
+    void theCutOverEndsOnceTheTargetTradesTheInstrument() {
         reported.set(progress("CUTTING_OVER", 201, 230, 230));
         new Thread(() -> {
             sleep(20);
@@ -62,7 +66,8 @@ class VenueMigrationTest {
     }
 
     @Test
-    void aFailedMove_fails_andAStalledOne_timesOut() {
+    @DisplayName("a failed move fails and a stalled one times out")
+    void aFailedMoveFailsAndAStalledOneTimesOut() {
         reported.set(new MigrationProgress(1, "FAILED", -1, -1, -1, -1, "the target shard refused a step", 0));
         assertThatThrownBy(() -> venue.snapshot(1)).hasMessageContaining("MIGRATION_FAILED")
             .hasMessageContaining("refused");
@@ -72,7 +77,8 @@ class VenueMigrationTest {
     }
 
     @Test
-    void progressRecords_liveBesideTheMigrationRecords_notUnderThem() {
+    @DisplayName("progress records live beside the migration records not under them")
+    void progressRecordsLiveBesideTheMigrationRecordsNotUnderThem() {
         assertThat(MigrationProgress.prefixFor("/market/orchestrator/migrations/"))
             .isEqualTo("/market/orchestrator/migrations-progress/");
     }

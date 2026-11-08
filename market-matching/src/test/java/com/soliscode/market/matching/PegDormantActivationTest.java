@@ -6,6 +6,7 @@ import java.util.function.Consumer;
 
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -127,7 +128,8 @@ class PegDormantActivationTest {
     // → PRICE_ABSENT → order goes dormant.
 
     @Test
-    void askPegBuy_goesDormant_whenNoAskPresent_thenActivates_whenAskAppears() {
+    @DisplayName("ask peg buy goes dormant when no ask present then activates when ask appears")
+    void askPegBuyGoesDormantWhenNoAskPresentThenActivatesWhenAskAppears() {
         assertThat(engine.asks().bestPrice()).isEqualTo(Long.MIN_VALUE);
 
         // ASK_PEG BUY at price=50 — references best ask, which is absent → dormant
@@ -155,7 +157,8 @@ class PegDormantActivationTest {
     // → PRICE_ABSENT → order goes dormant.
 
     @Test
-    void bidPegSell_goesDormant_whenNoBidPresent_thenActivates_whenBidAppears() {
+    @DisplayName("bid peg sell goes dormant when no bid present then activates when bid appears")
+    void bidPegSellGoesDormantWhenNoBidPresentThenActivatesWhenBidAppears() {
         assertThat(engine.bids().bestPrice()).isEqualTo(Long.MIN_VALUE);
 
         // BID_PEG SELL at price=300 — references best bid, which is absent → dormant
@@ -193,7 +196,8 @@ class PegDormantActivationTest {
     // matches the bid reference price at activation time.
 
     @Test
-    void bidPegSell_afterActivation_hasCorrectEffectivePrice() {
+    @DisplayName("bid peg sell after activation has correct effective price")
+    void bidPegSellAfterActivationHasCorrectEffectivePrice() {
         // No bid initially
         assertThat(engine.bids().bestPrice()).isEqualTo(Long.MIN_VALUE);
 
@@ -221,7 +225,8 @@ class PegDormantActivationTest {
     /// When an ask is submitted, both bid and ask are present and the order
     /// activates. The mid-peg may cascade as activating changes bestBid.
     @Test
-    void midPegBuy_goesDormant_whenAskMissing_thenActivates_whenAskAppears() {
+    @DisplayName("mid peg buy goes dormant when ask missing then activates when ask appears")
+    void midPegBuyGoesDormantWhenAskMissingThenActivatesWhenAskAppears() {
         // Establish bid only — no ask
         processor.processCommand(nextSeqNo++, limitBuy(1L, 100L, 20L));
         assertThat(engine.asks().bestPrice()).isEqualTo(Long.MIN_VALUE);
@@ -252,7 +257,8 @@ class PegDormantActivationTest {
     /// Dormancy for MID_PEG BUY requires the ask to be absent (covered by
     /// midPegBuy_goesDormant_whenAskMissing above).
     @Test
-    void midPegBuy_notDormant_whenAskPresentAndPegItself_providesBid() {
+    @DisplayName("mid peg buy not dormant when ask present and peg itself provides bid")
+    void midPegBuyNotDormantWhenAskPresentAndPegItselfProvidesBid() {
         // Establish ask only — no external bid anchor
         processor.processCommand(nextSeqNo++, limitSell(1L, 200L, 20L));
         assertThat(engine.bids().bestPrice()).isEqualTo(Long.MIN_VALUE);
@@ -278,7 +284,8 @@ class PegDormantActivationTest {
     /// it activates at the ceiling midpoint price and may cascade as the
     /// activation shifts bestAsk, which feeds back into the mid calculation.
     @Test
-    void midPegSell_goesDormant_whenBidMissing_thenActivates_whenBidAppears() {
+    @DisplayName("mid peg sell goes dormant when bid missing then activates when bid appears")
+    void midPegSellGoesDormantWhenBidMissingThenActivatesWhenBidAppears() {
         // Establish ask only — no bid
         processor.processCommand(nextSeqNo++, limitSell(1L, 200L, 20L));
         assertThat(engine.bids().bestPrice()).isEqualTo(Long.MIN_VALUE);
@@ -312,7 +319,8 @@ class PegDormantActivationTest {
     /// Two BID_PEG SELL orders submitted with no bid reference. Both are dormant.
     /// When a bid appears, both activate at the same effective price.
     @Test
-    void multipleDormantBidPegSells_allActivate_whenReferenceAppears() {
+    @DisplayName("multiple dormant bid peg sells all activate when reference appears")
+    void multipleDormantBidPegSellsAllActivateWhenReferenceAppears() {
         // No bid initially
         processor.processCommand(nextSeqNo++, pegSell(1L, PegType.BID_PEG, 500L, 0, 10L));
         processor.processCommand(nextSeqNo++, pegSell(2L, PegType.BID_PEG, 600L, 0, 8L));
@@ -339,7 +347,8 @@ class PegDormantActivationTest {
     /// Two MID_PEG BUY orders both dormant (no ask). When ask arrives, both
     /// activate at the same midpoint price (cascade applies to both).
     @Test
-    void multipleDormantMidPegBuys_allActivate_whenAskAppears() {
+    @DisplayName("multiple dormant mid peg buys all activate when ask appears")
+    void multipleDormantMidPegBuysAllActivateWhenAskAppears() {
         // Establish bid at 100 — no ask yet
         processor.processCommand(nextSeqNo++, limitBuy(1L, 100L, 20L));
 
@@ -371,7 +380,8 @@ class PegDormantActivationTest {
     /// Verify the dormant flag and activation for ASK_PEG BUY when no ask
     /// is present (matching the existing PegRepricePassTest scenario).
     @Test
-    void askPegBuy_dormantFlag_clearedOnActivation() {
+    @DisplayName("ask peg buy dormant flag cleared on activation")
+    void askPegBuyDormantFlagClearedOnActivation() {
         // No asks initially
         processor.processCommand(nextSeqNo++, pegBuy(1L, PegType.ASK_PEG, 50L, 0, 5L));
 
@@ -400,7 +410,8 @@ class PegDormantActivationTest {
     ///   - `computeEffectivePrice` returns the correct ceiling mid directly
     ///     (without book side-effects) — see PegRepricePassTest for the unit test.
     @Test
-    void midPegSell_activatesImmediately_andCascadesToStablePrice() {
+    @DisplayName("mid peg sell activates immediately and cascades to stable price")
+    void midPegSellActivatesImmediatelyAndCascadesToStablePrice() {
         // Establish bid at 100 and ask at 200
         processor.processCommand(nextSeqNo++, limitBuy(1L, 100L, 20L));
         processor.processCommand(nextSeqNo++, limitSell(2L, 200L, 20L));

@@ -3,6 +3,7 @@ package com.soliscode.market.systemtest;
 import java.time.Duration;
 import java.util.UUID;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
@@ -49,7 +50,8 @@ class TradeBustSystemTest extends TopologyASystemTest {
     /// position is reversed: cumQty drops back to 0 and leavesQty is restored to the
     /// original order quantity.
     @Test
-    void bustTrade_emitsBustCancelOnBothSides() {
+    @DisplayName("bust trade emits bust cancel on both sides")
+    void bustTradeEmitsBustCancelOnBothSides() {
         ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCLIENT2");
 
         String buyId  = uniqueId();
@@ -111,7 +113,8 @@ class TradeBustSystemTest extends TopologyASystemTest {
     /// T-0234: a trade made by an auction uncross has a fill id like any other trade and can be
     /// busted. (Auction fills used to carry no fill id and were not in the bustable-fill index.)
     @Test
-    void bustOfAnAuctionTrade_emitsBustCancelOnBothSides() {
+    @DisplayName("bust of an auction trade emits bust cancel on both sides")
+    void bustOfAnAuctionTradeEmitsBustCancelOnBothSides() {
         ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCLIENT2");
         int aapl = 1;
         tradingScheduler.transition(aapl, TradingState.INTRADAY_AUCTION, AuctionSubPhase.COLLECTING);
@@ -146,7 +149,8 @@ class TradeBustSystemTest extends TopologyASystemTest {
     /// AC-BC-02: correcting a fill produces BustCorrect (ExecType='G') on both sides
     /// with the adjusted price reflected in the report.
     @Test
-    void correctTrade_emitsBustCorrectOnBothSides() {
+    @DisplayName("correct trade emits bust correct on both sides")
+    void correctTradeEmitsBustCorrectOnBothSides() {
         ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCLIENT2");
 
         String buyId  = uniqueId();
@@ -208,7 +212,8 @@ class TradeBustSystemTest extends TopologyASystemTest {
     /// busting one could reach the other. Busting the MSFT fill must bust only the MSFT orders,
     /// and the AAPL fill must still be bustable afterwards.
     @Test
-    void bustOnTheSecondInstrument_leavesTheFirstInstrumentsFillIntact() {
+    @DisplayName("bust on the second instrument leaves the first instruments fill intact")
+    void bustOnTheSecondInstrumentLeavesTheFirstInstrumentsFillIntact() {
         ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCLIENT2");
         String[] aapl = cross(client2, "AAPL");
         String[] msft = cross(client2, "MSFT");

@@ -8,6 +8,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -67,13 +68,15 @@ class InMemorySystemConfigServiceTest {
     }
 
     @Test
-    void get_returnsDefault_whenKeyUnset() {
+    @DisplayName("get returns default when key unset")
+    void getReturnsDefaultWhenKeyUnset() {
         SystemConfigService svc = new InMemorySystemConfigService();
         assertThat(svc.get(LIMIT_KEY)).isEqualTo(1_000_000L);
     }
 
     @Test
-    void set_overridesDefault_andFiresListener() throws Exception {
+    @DisplayName("set overrides default and fires listener")
+    void setOverridesDefaultAndFiresListener() throws Exception {
         SystemConfigService svc = new InMemorySystemConfigService();
         List<Long> seenValues = new ArrayList<>();
         svc.onChange(LIMIT_KEY, (k, oldV, newV, src) -> seenValues.add(newV));
@@ -85,7 +88,8 @@ class InMemorySystemConfigServiceTest {
     }
 
     @Test
-    void set_rejects_whenValidatorFails() {
+    @DisplayName("set rejects when validator fails")
+    void setRejectsWhenValidatorFails() {
         SystemConfigService svc = new InMemorySystemConfigService();
         CompletableFuture<Void> future =
                 svc.set(LIMIT_KEY, -1L, admin, "attempt negative");
@@ -99,7 +103,8 @@ class InMemorySystemConfigServiceTest {
     }
 
     @Test
-    void set_rejects_whenReasonMissing() {
+    @DisplayName("set rejects when reason missing")
+    void setRejectsWhenReasonMissing() {
         SystemConfigService svc = new InMemorySystemConfigService();
         CompletableFuture<Void> future =
                 svc.set(LIMIT_KEY, 2_000_000L, admin, "");
@@ -111,7 +116,8 @@ class InMemorySystemConfigServiceTest {
     }
 
     @Test
-    void set_rejects_whenKeyIsImmutable() {
+    @DisplayName("set rejects when key is immutable")
+    void setRejectsWhenKeyIsImmutable() {
         SystemConfigService svc = new InMemorySystemConfigService();
         CompletableFuture<Void> future =
                 svc.set(IMMUTABLE_KEY, 8, admin, "tuning");
@@ -123,7 +129,8 @@ class InMemorySystemConfigServiceTest {
     }
 
     @Test
-    void reset_revertsToDefault_andFiresListener() throws Exception {
+    @DisplayName("reset reverts to default and fires listener")
+    void resetRevertsToDefaultAndFiresListener() throws Exception {
         SystemConfigService svc = new InMemorySystemConfigService();
         svc.set(LIMIT_KEY, 5_000_000L, admin, "raise").get();
 
@@ -140,7 +147,8 @@ class InMemorySystemConfigServiceTest {
     /// mirrored into it and get() falls back to it — a reset must revert the mirror too, or the key
     /// keeps reporting the overridden value (found by the admin UI's config panel).
     @Test
-    void reset_withALegacyMirror_revertsToDefault() throws Exception {
+    @DisplayName("reset with a legacy mirror reverts to default")
+    void resetWithALegacyMirrorRevertsToDefault() throws Exception {
         InMemorySystemConfigService svc = new InMemorySystemConfigService(new InMemoryConfigProvider());
         svc.set(LIMIT_KEY, 5_000_000L, admin, "raise").get();
 
@@ -150,7 +158,8 @@ class InMemorySystemConfigServiceTest {
     }
 
     @Test
-    void aReplayedReset_withALegacyMirror_revertsToDefault() {
+    @DisplayName("a replayed reset with a legacy mirror reverts to default")
+    void aReplayedResetWithALegacyMirrorRevertsToDefault() {
         InMemorySystemConfigService svc = new InMemorySystemConfigService(new InMemoryConfigProvider());
         svc.applyReplayed(LIMIT_KEY, 5_000_000L);
 
@@ -160,7 +169,8 @@ class InMemorySystemConfigServiceTest {
     }
 
     @Test
-    void listener_receivesOldAndNewValues() throws Exception {
+    @DisplayName("listener receives old and new values")
+    void listenerReceivesOldAndNewValues() throws Exception {
         SystemConfigService svc = new InMemorySystemConfigService();
         List<long[]> transitions = new ArrayList<>();
         svc.onChange(LIMIT_KEY,
@@ -175,7 +185,8 @@ class InMemorySystemConfigServiceTest {
     }
 
     @Test
-    void listener_exception_doesNotBlockOtherListeners() throws Exception {
+    @DisplayName("listener exception does not block other listeners")
+    void listenerExceptionDoesNotBlockOtherListeners() throws Exception {
         SystemConfigService svc = new InMemorySystemConfigService();
         List<Long> captured = new ArrayList<>();
         svc.onChange(LIMIT_KEY, (k, oldV, newV, src) -> {
@@ -189,7 +200,8 @@ class InMemorySystemConfigServiceTest {
     }
 
     @Test
-    void booleanKey_roundtrips() throws Exception {
+    @DisplayName("boolean key roundtrips")
+    void booleanKeyRoundtrips() throws Exception {
         SystemConfigService svc = new InMemorySystemConfigService();
         assertThat(svc.get(FLAG_KEY)).isFalse();
 
@@ -199,7 +211,8 @@ class InMemorySystemConfigServiceTest {
     }
 
     @Test
-    void snapshot_readsCurrentValues() throws Exception {
+    @DisplayName("snapshot reads current values")
+    void snapshotReadsCurrentValues() throws Exception {
         SystemConfigService svc = new InMemorySystemConfigService();
         svc.set(LIMIT_KEY, 7_000_000L, admin, "test").get();
 
@@ -209,7 +222,8 @@ class InMemorySystemConfigServiceTest {
     }
 
     @Test
-    void validator_seesConsistentSnapshot() throws Exception {
+    @DisplayName("validator sees consistent snapshot")
+    void validatorSeesConsistentSnapshot() throws Exception {
         // Cross-key invariant: LIMIT_KEY cannot exceed 10x FLAG_KEY-style
         // reference. For simplicity use two keys and assert the validator
         // reads the current snapshot value of a cross-reference.
@@ -249,7 +263,8 @@ class InMemorySystemConfigServiceTest {
     // ------------------------------------------------------------------
 
     @Test
-    void legacyBridge_mirrorsLongSets() throws Exception {
+    @DisplayName("legacy bridge mirrors long sets")
+    void legacyBridgeMirrorsLongSets() throws Exception {
         ConfigProvider legacy = new InMemoryConfigProvider();
         SystemConfigService svc = new InMemorySystemConfigService(legacy);
 
@@ -259,7 +274,8 @@ class InMemorySystemConfigServiceTest {
     }
 
     @Test
-    void legacyBridge_surfacesLegacyValues_onGet() {
+    @DisplayName("legacy bridge surfaces legacy values on get")
+    void legacyBridgeSurfacesLegacyValuesOnGet() {
         ConfigProvider legacy = new InMemoryConfigProvider();
         legacy.set(LIMIT_KEY.name(), 12_345L);
 
@@ -269,7 +285,8 @@ class InMemorySystemConfigServiceTest {
     }
 
     @Test
-    void legacyBridge_booleanKeyMirrorsAsLongFlag() throws Exception {
+    @DisplayName("legacy bridge boolean key mirrors as long flag")
+    void legacyBridgeBooleanKeyMirrorsAsLongFlag() throws Exception {
         ConfigProvider legacy = new InMemoryConfigProvider();
         SystemConfigService svc = new InMemorySystemConfigService(legacy);
 
@@ -295,7 +312,8 @@ class InMemorySystemConfigServiceTest {
     }
 
     @Test
-    void validationException_exposesResult() {
+    @DisplayName("validation exception exposes result")
+    void validationExceptionExposesResult() {
         SystemConfigService svc = new InMemorySystemConfigService();
         CompletableFuture<Void> future =
                 svc.set(LIMIT_KEY, 0L, admin, "zero");

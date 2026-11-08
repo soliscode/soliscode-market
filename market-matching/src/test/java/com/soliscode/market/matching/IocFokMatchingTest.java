@@ -3,6 +3,7 @@ package com.soliscode.market.matching;
 import java.util.List;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -26,7 +27,8 @@ class IocFokMatchingTest {
 
     // ---- AC-IOC-01: IOC limit buy fully crosses sufficient resting ----
     @Test
-    void should_fullyFill_when_iocLimitBuyCrossesEntireBook() {
+    @DisplayName("should fully fill when ioc limit buy crosses entire book")
+    void shouldFullyFillWhenIocLimitBuyCrossesEntireBook() {
         EngineFixtures.restLimitAsk(engine, 1L, 10000L, 100L);
 
         List<MatchingEvent> events = engine.submit(MatchingCommandFixtures.iocBuy(2L, 10000L, 100L));
@@ -38,7 +40,8 @@ class IocFokMatchingTest {
 
     // AC-IOC-02: IOC limit buy partially fills then remainder cancelled (by OrderManager)
     @Test
-    void should_partialFillOnly_when_iocLimitBuyBookRunsOut() {
+    @DisplayName("should partial fill only when ioc limit buy book runs out")
+    void shouldPartialFillOnlyWhenIocLimitBuyBookRunsOut() {
         EngineFixtures.restLimitAsk(engine, 1L, 10000L, 50L);
 
         List<MatchingEvent> events = engine.submit(MatchingCommandFixtures.iocBuy(2L, 10000L, 100L));
@@ -55,7 +58,8 @@ class IocFokMatchingTest {
 
     // AC-IOC-03: IOC limit buy non-marketable — no fills
     @Test
-    void should_noFills_when_iocLimitBuyNonMarketable() {
+    @DisplayName("should no fills when ioc limit buy non marketable")
+    void shouldNoFillsWhenIocLimitBuyNonMarketable() {
         EngineFixtures.restLimitAsk(engine, 1L, 10000L, 100L);
 
         List<MatchingEvent> events = engine.submit(MatchingCommandFixtures.iocBuy(2L, 9900L, 100L));
@@ -71,7 +75,8 @@ class IocFokMatchingTest {
 
     // AC-IOC-05: IOC market buy, empty book, CANCEL mode
     @Test
-    void should_noFillAndNotRest_when_iocMarketBuyEmptyBook() {
+    @DisplayName("should no fill and not rest when ioc market buy empty book")
+    void shouldNoFillAndNotRestWhenIocMarketBuyEmptyBook() {
         // IOC market buy with no resting asks
         MutableMatchingCommand cmd = new MutableMatchingCommand()
                 .commandType(1).sessionId(1).instrumentId(1).orderId(1L)
@@ -89,7 +94,8 @@ class IocFokMatchingTest {
 
     // AC-IOC-09: IOC + SMP=CANCEL_AGGRESSIVE — same account resting, IOC blocked
     @Test
-    void should_noFills_when_iocHitsSmpCancelAggressive() {
+    @DisplayName("should no fills when ioc hits smp cancel aggressive")
+    void shouldNoFillsWhenIocHitsSmpCancelAggressive() {
         ClobMatchingEngine smpEngine = EngineFixtures.engineWithSmp(
                 SelfMatchPrevention.CANCEL_AGGRESSIVE, SelfMatchPreventionKey.ACCOUNT);
 
@@ -113,7 +119,8 @@ class IocFokMatchingTest {
 
     // AC-IOC-10: IOC + SMP=CANCEL_RESTING — resting cancelled, IOC continues
     @Test
-    void should_cancelRestingAndContinue_when_iocSmpCancelResting() {
+    @DisplayName("should cancel resting and continue when ioc smp cancel resting")
+    void shouldCancelRestingAndContinueWhenIocSmpCancelResting() {
         ClobMatchingEngine smpEngine = EngineFixtures.engineWithSmp(
                 SelfMatchPrevention.CANCEL_RESTING, SelfMatchPreventionKey.ACCOUNT);
 
@@ -150,7 +157,8 @@ class IocFokMatchingTest {
 
     // AC-FOK-01: FOK limit buy with exact liquidity — full fill
     @Test
-    void should_fullyFill_when_fokLimitBuyExactLiquidity() {
+    @DisplayName("should fully fill when fok limit buy exact liquidity")
+    void shouldFullyFillWhenFokLimitBuyExactLiquidity() {
         EngineFixtures.restLimitAsk(engine, 1L, 10000L, 100L);
 
         List<MatchingEvent> events = engine.submit(MatchingCommandFixtures.fokBuy(2L, 10000L, 100L));
@@ -162,7 +170,8 @@ class IocFokMatchingTest {
 
     // AC-FOK-02: FOK insufficient liquidity — no fills
     @Test
-    void should_noFills_when_fokInsufficientLiquidity() {
+    @DisplayName("should no fills when fok insufficient liquidity")
+    void shouldNoFillsWhenFokInsufficientLiquidity() {
         EngineFixtures.restLimitAsk(engine, 1L, 10000L, 50L);
 
         List<MatchingEvent> events = engine.submit(MatchingCommandFixtures.fokBuy(2L, 10000L, 100L));
@@ -175,7 +184,8 @@ class IocFokMatchingTest {
 
     // AC-FOK-03: FOK limit buy — liquidity exists but beyond limit price
     @Test
-    void should_noFills_when_fokLiquidityBeyondLimitPrice() {
+    @DisplayName("should no fills when fok liquidity beyond limit price")
+    void shouldNoFillsWhenFokLiquidityBeyondLimitPrice() {
         EngineFixtures.restLimitAsk(engine, 1L, 10000L, 50L);
         EngineFixtures.restLimitAsk(engine, 2L, 10200L, 100L);
 
@@ -192,7 +202,8 @@ class IocFokMatchingTest {
     /// Note: computeFillableQty currently only inspects the first resting order,
     /// so FOK market must have sufficient qty at the best level.
     @Test
-    void should_fullyFill_when_fokMarketBuySufficientLiquidityAtBestLevel() {
+    @DisplayName("should fully fill when fok market buy sufficient liquidity at best level")
+    void shouldFullyFillWhenFokMarketBuySufficientLiquidityAtBestLevel() {
         // Single resting ask with qty >= FOK qty at best level
         EngineFixtures.restLimitAsk(engine, 1L, 10000L, 100L);
 
@@ -212,7 +223,8 @@ class IocFokMatchingTest {
 
     // AC-FOK-05: FOK market buy, insufficient liquidity
     @Test
-    void should_noFills_when_fokMarketBuyInsufficientLiquidity() {
+    @DisplayName("should no fills when fok market buy insufficient liquidity")
+    void shouldNoFillsWhenFokMarketBuyInsufficientLiquidity() {
         EngineFixtures.restLimitAsk(engine, 1L, 10000L, 50L);
 
         MutableMatchingCommand cmd = new MutableMatchingCommand()
@@ -230,7 +242,8 @@ class IocFokMatchingTest {
 
     // AC-FOK-06: FOK market, empty book (no fills produced; rejection by OrderManager)
     @Test
-    void should_noFills_when_fokMarketEmptyBook() {
+    @DisplayName("should no fills when fok market empty book")
+    void shouldNoFillsWhenFokMarketEmptyBook() {
         MutableMatchingCommand cmd = new MutableMatchingCommand()
                 .commandType(1).sessionId(1).instrumentId(1).orderId(1L)
                 .side(0).orderType(3).price(0L).quantity(100L)
@@ -246,7 +259,8 @@ class IocFokMatchingTest {
 
     // AC-FOK-09: FOK + SMP=CANCEL_AGGRESSIVE — dry run fails
     @Test
-    void should_noFills_when_fokSmpCancelAggressiveDetected() {
+    @DisplayName("should no fills when fok smp cancel aggressive detected")
+    void shouldNoFillsWhenFokSmpCancelAggressiveDetected() {
         ClobMatchingEngine smpEngine = EngineFixtures.engineWithSmp(
                 SelfMatchPrevention.CANCEL_AGGRESSIVE, SelfMatchPreventionKey.ACCOUNT);
 
@@ -268,7 +282,8 @@ class IocFokMatchingTest {
 
     // IOC sell-side test
     @Test
-    void should_partialFill_when_iocSellPartialLiquidity() {
+    @DisplayName("should partial fill when ioc sell partial liquidity")
+    void shouldPartialFillWhenIocSellPartialLiquidity() {
         EngineFixtures.restLimitBid(engine, 1L, 10000L, 50L);
 
         List<MatchingEvent> events = engine.submit(MatchingCommandFixtures.iocSell(2L, 10000L, 100L));
@@ -283,7 +298,8 @@ class IocFokMatchingTest {
 
     // FOK sell-side test
     @Test
-    void should_fullyFill_when_fokSellExactLiquidity() {
+    @DisplayName("should fully fill when fok sell exact liquidity")
+    void shouldFullyFillWhenFokSellExactLiquidity() {
         EngineFixtures.restLimitBid(engine, 1L, 10000L, 100L);
 
         List<MatchingEvent> events = engine.submit(MatchingCommandFixtures.fokSell(2L, 10000L, 100L));
@@ -295,7 +311,8 @@ class IocFokMatchingTest {
 
     // IOC fully fills — no cancel needed
     @Test
-    void should_fullyFillWithNoCancel_when_iocFullyCrosses() {
+    @DisplayName("should fully fill with no cancel when ioc fully crosses")
+    void shouldFullyFillWithNoCancelWhenIocFullyCrosses() {
         EngineFixtures.restLimitAsk(engine, 1L, 10000L, 100L);
 
         List<MatchingEvent> events = engine.submit(MatchingCommandFixtures.iocBuy(2L, 10000L, 100L));
@@ -309,7 +326,8 @@ class IocFokMatchingTest {
 
     // IOC multi-level sweep
     @Test
-    void should_sweepMultipleLevels_when_iocBuySufficientQty() {
+    @DisplayName("should sweep multiple levels when ioc buy sufficient qty")
+    void shouldSweepMultipleLevelsWhenIocBuySufficientQty() {
         EngineFixtures.restLimitAsk(engine, 1L, 10000L, 50L);
         EngineFixtures.restLimitAsk(engine, 2L, 10100L, 50L);
 

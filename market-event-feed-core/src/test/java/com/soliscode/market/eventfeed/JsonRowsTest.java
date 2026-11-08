@@ -2,6 +2,7 @@ package com.soliscode.market.eventfeed;
 
 import java.util.List;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.eventfeed.reference.JsonRows;
@@ -17,7 +18,8 @@ class JsonRowsTest {
     private static final JsonMapper JSON = JsonMapper.builder().build();
 
     @Test
-    void flattensScalarsNestedObjectsAndArrays_omittingNulls() {
+    @DisplayName("flattens scalars nested objects and arrays omitting nulls")
+    void flattensScalarsNestedObjectsAndArraysOmittingNulls() {
         JsonNode entity = JSON.readTree("""
                 {"id": 7, "symbol": "AAPL", "halted": false, "ratio": 1.5, "groupId": null,
                  "configOverrides": {"priceBandJson": "{}",
@@ -39,14 +41,16 @@ class JsonRowsTest {
     }
 
     @Test
-    void theSameSetInADifferentOrder_flattensToTheSameRow() {
+    @DisplayName("the same set in a different order flattens to the same row")
+    void theSameSetInADifferentOrderFlattensToTheSameRow() {
         FeedRow a = JsonRows.addFields(JSON.readTree("{\"s\": [\"x\", \"y\"]}"), FeedRow.builder(1, 0L, 0L)).build();
         FeedRow b = JsonRows.addFields(JSON.readTree("{\"s\": [\"y\", \"x\"]}"), FeedRow.builder(1, 0L, 0L)).build();
         assertThat(a).isEqualTo(b);
     }
 
     @Test
-    void nonObjects_areRejected() {
+    @DisplayName("non objects are rejected")
+    void nonObjectsAreRejected() {
         assertThatThrownBy(() -> JsonRows.addFields(JSON.readTree("[1, 2]"), FeedRow.builder(1, 0L, 0L)))
                 .isInstanceOf(IllegalArgumentException.class);
     }

@@ -4,6 +4,7 @@ import java.time.Duration;
 import java.util.UUID;
 
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -60,7 +61,8 @@ class TopologyCAuctionLifecycleSystemTest extends TopologyCRelaySystemTest {
     /// fills at the max-volume price; instrument auto-transitions to
     /// CONTINUOUS.
     @Test
-    void openingAuction_collectsOrders_uncrossesAtOpeningPrice() {
+    @DisplayName("opening auction collects orders uncrosses at opening price")
+    void openingAuctionCollectsOrdersUncrossesAtOpeningPrice() {
         ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCCLIENT2");
 
         scheduler().triggerOpeningAuctionCollecting(INSTRUMENT_ID);
@@ -101,7 +103,8 @@ class TopologyCAuctionLifecycleSystemTest extends TopologyCRelaySystemTest {
     /// AC-MP-10: After UNCROSSING with empty book, engine auto-transitions
     /// to CONTINUOUS — verify a fresh order is accepted.
     @Test
-    void openingAuction_rejectsOrdersDuringUncrossing() {
+    @DisplayName("opening auction rejects orders during uncrossing")
+    void openingAuctionRejectsOrdersDuringUncrossing() {
         scheduler().triggerOpeningAuctionUncrossing(INSTRUMENT_ID);
         pause(200);
 
@@ -117,7 +120,8 @@ class TopologyCAuctionLifecycleSystemTest extends TopologyCRelaySystemTest {
 
     /// AC-MP-25: closing auction with imbalance fills the matchable quantity.
     @Test
-    void closingAuction_withImbalance_producesPartialFills() {
+    @DisplayName("closing auction with imbalance produces partial fills")
+    void closingAuctionWithImbalanceProducesPartialFills() {
         ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCCLIENT2");
 
         String buyId = uniqueId();
@@ -146,7 +150,8 @@ class TopologyCAuctionLifecycleSystemTest extends TopologyCRelaySystemTest {
 
     /// POST_CLOSE with NO_ENTRY mode rejects new orders.
     @Test
-    void postClose_rejectsNewOrders() {
+    @DisplayName("post close rejects new orders")
+    void postCloseRejectsNewOrders() {
         scheduler().triggerClosingAuctionCollecting(INSTRUMENT_ID);
         pause(50);
         scheduler().triggerClosingAuctionUncrossing(INSTRUMENT_ID);
@@ -168,7 +173,8 @@ class TopologyCAuctionLifecycleSystemTest extends TopologyCRelaySystemTest {
     /// → CLOSING → POST_CLOSE. Asserts the expected accept/reject pattern
     /// at each phase.
     @Test
-    void fullDailyCycle_preOpenThroughPostClose() {
+    @DisplayName("full daily cycle pre open through post close")
+    void fullDailyCyclePreOpenThroughPostClose() {
         scheduler().triggerPreOpen(INSTRUMENT_ID);
         pause(100);
 

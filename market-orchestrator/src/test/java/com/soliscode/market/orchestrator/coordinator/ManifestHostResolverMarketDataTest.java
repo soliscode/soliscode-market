@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.orchestrator.manifest.ArtifactSpec;
@@ -57,7 +58,8 @@ class ManifestHostResolverMarketDataTest {
     }
 
     @Test
-    void theProcesses_areNumberedAcrossTheMarketDataHosts_inTurn() {
+    @DisplayName("the processes are numbered across the market data hosts in turn")
+    void theProcessesAreNumberedAcrossTheMarketDataHostsInTurn() {
         List<MarketDataSpec.Process> processes = MarketDataSpec.processes(layer(3, 1));
         assertThat(processes).extracting(MarketDataSpec.Process::processId)
             .containsExactly("host-1:market-data-0", "host-2:market-data-1", "host-3:market-data-2",
@@ -65,7 +67,8 @@ class ManifestHostResolverMarketDataTest {
     }
 
     @Test
-    void aProcess_isAMarketDataProcess_onTheClustersOutput_withItsSlotSettingsAndPort() {
+    @DisplayName("a process is a market data process on the clusters output with its slot settings and port")
+    void aProcessIsAMarketDataProcessOnTheClustersOutputWithItsSlotSettingsAndPort() {
         ManifestHostResolver resolver = resolver(layer(3, 1));
         String cluster = "market.transport.matching-channel.cluster.";
         Map<String, String> p3 = args(resolver, "host-1:market-data-3");
@@ -94,7 +97,9 @@ class ManifestHostResolverMarketDataTest {
     }
 
     @Test
-    void everyShardsMembers_publishTheirOutputToEveryMarketDataProcess_andTheAdminBroadcastReachesThem() {
+    @DisplayName("every shards members publish their output to every market data process and the admin broadcast "
+            + "reaches them")
+    void everyShardsMembersPublishTheirOutputToEveryMarketDataProcessAndTheAdminBroadcastReachesThem() {
         ManifestHostResolver resolver = resolver(layer(3, 1));
         Map<String, String> member = args(resolver, "host-2:matching-member");
         assertThat(member.get("market.cluster.output-destinations"))
@@ -108,7 +113,8 @@ class ManifestHostResolverMarketDataTest {
     }
 
     @Test
-    void aProcessTheManifestDoesNotPlaceOnTheHost_isRejected() {
+    @DisplayName("a process the manifest does not place on the host is rejected")
+    void aProcessTheManifestDoesNotPlaceOnTheHostIsRejected() {
         ManifestHostResolver resolver = resolver(layer(3, 1));
         assertThatThrownBy(() -> resolver.resolve("host-2:market-data-3"))
             .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("market-data-3");

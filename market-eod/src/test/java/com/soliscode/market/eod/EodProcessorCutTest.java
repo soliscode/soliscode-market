@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Map;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -56,7 +57,8 @@ class EodProcessorCutTest {
     }
 
     @Test
-    void aDate_holdsTheEventsAfterTheCutOfTheDateBeforeIt() throws IOException {
+    @DisplayName("a date holds the events after the cut of the date before it")
+    void aDateHoldsTheEventsAfterTheCutOfTheDateBeforeIt() throws IOException {
         source.add(fill(1, 7, AAPL, 0, 100));
         processor.run(0L, FRIDAY);
         source.add(fill(2, 7, AAPL, 0, 30));
@@ -72,7 +74,8 @@ class EodProcessorCutTest {
     }
 
     @Test
-    void theSettlementDate_isTheInstrumentsLagInBusinessDays_pastDaysThatDoNotTrade() throws IOException {
+    @DisplayName("the settlement date is the instruments lag in business days past days that do not trade")
+    void theSettlementDateIsTheInstrumentsLagInBusinessDaysPastDaysThatDoNotTrade() throws IOException {
         source.add(fill(1, 7, AAPL, 0, 10));
         source.add(fill(2, 7, MSFT, 0, 20));
         processor.run(0L, MONDAY);
@@ -84,7 +87,8 @@ class EodProcessorCutTest {
     }
 
     @Test
-    void aRunInterruptedAfterItsCut_writesTheSameFile_whenItIsStartedAgain() throws IOException {
+    @DisplayName("a run interrupted after its cut writes the same file when it is started again")
+    void aRunInterruptedAfterItsCutWritesTheSameFileWhenItIsStartedAgain() throws IOException {
         source.add(fill(1, 7, AAPL, 0, 100));
         format.failNext = true;
 
@@ -107,7 +111,8 @@ class EodProcessorCutTest {
     }
 
     @Test
-    void aRunForADateAlreadySettled_leavesItsFileAlone() throws IOException {
+    @DisplayName("a run for a date already settled leaves its file alone")
+    void aRunForADateAlreadySettledLeavesItsFileAlone() throws IOException {
         source.add(fill(1, 7, AAPL, 0, 100));
         processor.run(0L, FRIDAY);
         source.add(fill(2, 7, AAPL, 0, 5));
@@ -118,7 +123,8 @@ class EodProcessorCutTest {
     }
 
     @Test
-    void aBustOrCorrection_ofAFillSettledOnAnEarlierDate_isNotTakenOutOfThisDate() throws IOException {
+    @DisplayName("a bust or correction of a fill settled on an earlier date is not taken out of this date")
+    void aBustOrCorrectionOfAFillSettledOnAnEarlierDateIsNotTakenOutOfThisDate() throws IOException {
         source.add(fill(1, 7, AAPL, 0, 100));
         processor.run(0L, FRIDAY);
         source.add(fill(2, 7, AAPL, 0, 40));
@@ -130,7 +136,8 @@ class EodProcessorCutTest {
     }
 
     @Test
-    void aBustAndACorrection_ofFillsOfTheDate_areApplied() throws IOException {
+    @DisplayName("a bust and a correction of fills of the date are applied")
+    void aBustAndACorrectionOfFillsOfTheDateAreApplied() throws IOException {
         source.add(fill(1, 7, AAPL, 0, 100));
         source.add(fill(2, 7, AAPL, 0, 40));
         source.add(fill(3, 8, AAPL, 1, 50));
@@ -146,7 +153,8 @@ class EodProcessorCutTest {
     /// T-0252: only `settlement_{date}_{shard}.csv` marks a date as settled. A file under the name
     /// used before is left as it is and not looked for.
     @Test
-    void aFileUnderTheNameUsedBeforeT0252_isIgnored() throws IOException {
+    @DisplayName("a file under the name used before T0252 is ignored")
+    void aFileUnderTheNameUsedBeforeT0252IsIgnored() throws IOException {
         Path oldName = Files.writeString(dir.resolve("settlement-" + FRIDAY + ".csv"), "written before the upgrade");
         source.add(fill(1, 7, AAPL, 0, 100));
 
@@ -157,7 +165,8 @@ class EodProcessorCutTest {
     }
 
     @Test
-    void aDateWithNoEvents_cutsWhereTheDateBeforeItDid() {
+    @DisplayName("a date with no events cuts where the date before it did")
+    void aDateWithNoEventsCutsWhereTheDateBeforeItDid() {
         source.add(fill(1, 7, AAPL, 0, 100));
         processor.run(0L, FRIDAY);
         processor.run(0L, MONDAY);

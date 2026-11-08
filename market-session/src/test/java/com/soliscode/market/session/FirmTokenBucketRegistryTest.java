@@ -1,6 +1,7 @@
 package com.soliscode.market.session;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -18,19 +19,22 @@ class FirmTokenBucketRegistryTest {
     }
 
     @Test
-    void should_returnNull_forUnregisteredFirm() {
+    @DisplayName("should return null for unregistered firm")
+    void shouldReturnNullForUnregisteredFirm() {
         assertThat(registry.bucketFor(999)).isNull();
     }
 
     @Test
-    void should_returnBucket_afterRegister() {
+    @DisplayName("should return bucket after register")
+    void shouldReturnBucketAfterRegister() {
         FirmTokenBucket bucket = new FirmTokenBucket(100.0, 10.0);
         registry.register(1, bucket);
         assertThat(registry.bucketFor(1)).isSameAs(bucket);
     }
 
     @Test
-    void should_isolatePerFirm() {
+    @DisplayName("should isolate per firm")
+    void shouldIsolatePerFirm() {
         FirmTokenBucket bucket1 = new FirmTokenBucket(100.0, 10.0);
         FirmTokenBucket bucket2 = new FirmTokenBucket(200.0, 20.0);
         registry.register(1, bucket1);
@@ -40,7 +44,8 @@ class FirmTokenBucketRegistryTest {
     }
 
     @Test
-    void should_overwriteOnReRegister() {
+    @DisplayName("should overwrite on re register")
+    void shouldOverwriteOnReRegister() {
         FirmTokenBucket bucket1 = new FirmTokenBucket(100.0, 10.0);
         FirmTokenBucket bucket2 = new FirmTokenBucket(200.0, 20.0);
         registry.register(1, bucket1);

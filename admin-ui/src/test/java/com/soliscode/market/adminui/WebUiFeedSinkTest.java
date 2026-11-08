@@ -2,6 +2,7 @@ package com.soliscode.market.adminui;
 
 import java.util.List;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.eventfeed.FeedRow;
@@ -18,7 +19,8 @@ class WebUiFeedSinkTest {
     private final WebUiFeedSink sink = new WebUiFeedSink(System.getLogger("test"));
 
     @Test
-    void upsertDeleteClear_mapToRecordDeleteClear_forLiveSubscribers() {
+    @DisplayName("upsert delete clear map to record delete clear for live subscribers")
+    void upsertDeleteClearMapToRecordDeleteClearForLiveSubscribers() {
         TestSupport.ViewListener listener = new TestSupport.ViewListener();
         sink.subscribe("orders", listener);
 
@@ -34,7 +36,8 @@ class WebUiFeedSinkTest {
     }
 
     @Test
-    void aNewSubscriber_getsCurrentRowsFirst_thenLiveChanges() {
+    @DisplayName("a new subscriber gets current rows first then live changes")
+    void aNewSubscriberGetsCurrentRowsFirstThenLiveChanges() {
         sink.upsert("orders", "1", row(10L, 5L));
         sink.upsert("orders", "2", row(11L, 7L));
         sink.delete("orders", "1");
@@ -49,7 +52,8 @@ class WebUiFeedSinkTest {
     }
 
     @Test
-    void closedSubscriptions_andClosedSinks_receiveNothingMore() {
+    @DisplayName("closed subscriptions and closed sinks receive nothing more")
+    void closedSubscriptionsAndClosedSinksReceiveNothingMore() {
         TestSupport.ViewListener listener = new TestSupport.ViewListener();
         Subscription subscription = sink.subscribe("orders", listener);
         subscription.close();
@@ -68,7 +72,8 @@ class WebUiFeedSinkTest {
     }
 
     @Test
-    void aThrowingListener_doesNotStopDeliveryToOthers() {
+    @DisplayName("a throwing listener does not stop delivery to others")
+    void aThrowingListenerDoesNotStopDeliveryToOthers() {
         SubscriptionListener throwing = new SubscriptionListener() {
             @Override
             public void onRecord(final RecordKey key, final FieldMap fields) {
@@ -98,7 +103,8 @@ class WebUiFeedSinkTest {
     }
 
     @Test
-    void rowsKeepEveryScalarType_eventStreamsAreDropped_andTheSinkNeverBackPressures() {
+    @DisplayName("rows keep every scalar type event streams are dropped and the sink never back pressures")
+    void rowsKeepEveryScalarTypeEventStreamsAreDroppedAndTheSinkNeverBackPressures() {
         FeedRow row = FeedRow.builder(1, 3L, 4L)
                 .string("s", "x").int64("l", 5L).float64("d", 1.25).bool("b", true).build();
         FieldMap fields = WebUiFeedSink.toFieldMap(row);

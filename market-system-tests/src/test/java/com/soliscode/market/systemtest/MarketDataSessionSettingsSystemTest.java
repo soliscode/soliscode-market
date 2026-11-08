@@ -7,6 +7,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.locks.LockSupport;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.Banner;
@@ -44,7 +45,8 @@ class MarketDataSessionSettingsSystemTest {
     private static final int BOOK_CHANGES = 40;
 
     @Test
-    void aConflatedAndAnUnconflatedSession_eachGetWhatItsSettingSays_andTheVenuesLimitsHold() throws Exception {
+    @DisplayName("a conflated and an unconflated session each get what its setting says and the venues limits hold")
+    void aConflatedAndAnUnconflatedSessionEachGetWhatItsSettingSaysAndTheVenuesLimitsHold() throws Exception {
         Path dir = Files.createTempDirectory("md-session-settings-");
         int oePort = SharedPortAllocator.allocate();
         int mdPort = SharedPortAllocator.allocate();

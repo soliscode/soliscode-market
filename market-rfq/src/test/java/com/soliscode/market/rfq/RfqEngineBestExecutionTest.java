@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.function.Predicate;
 
 import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -49,7 +50,8 @@ class RfqEngineBestExecutionTest {
     }
 
     @Test
-    void oneRecordPerReleasedRfq_journalOnly_withTheRfqsIdsAndItsEnd() {
+    @DisplayName("one record per released rfq journal only with the rfqs ids and its end")
+    void oneRecordPerReleasedRfqJournalOnlyWithTheRfqsIdsAndItsEnd() {
         CountingJournal raw = new CountingJournal();
         RfqEventPublisher publisher = new RfqEventPublisher(raw, f.lease);
 
@@ -78,7 +80,8 @@ class RfqEngineBestExecutionTest {
     }
 
     @Test
-    void theRequestAccepted_carriesTheOpenTime() {
+    @DisplayName("the request accepted carries the open time")
+    void theRequestAcceptedCarriesTheOpenTime() {
         f.engine();
         f.request(1, 0, START + 42L);
 
@@ -88,7 +91,8 @@ class RfqEngineBestExecutionTest {
     }
 
     @Test
-    void aRefusedRequest_hasNoRecord() {
+    @DisplayName("a refused request has no record")
+    void aRefusedRequestHasNoRecord() {
         f.engine();
         f.now.set(START);
         // No dealer may answer an instrument without dealers: refused by the processor, then released.
@@ -105,7 +109,8 @@ class RfqEngineBestExecutionTest {
     }
 
     @Test
-    void withoutTheLease_nothingIsJournaled() {
+    @DisplayName("without the lease nothing is journaled")
+    void withoutTheLeaseNothingIsJournaled() {
         f.leaseHeld = false;
 
         lastRun(f);
@@ -115,7 +120,8 @@ class RfqEngineBestExecutionTest {
     }
 
     @Test
-    void aRestart_journalsAPartialRecord_forEachRfqItEnds() {
+    @DisplayName("a restart journals a partial record for each rfq it ends")
+    void aRestartJournalsAPartialRecordForEachRfqItEnds() {
         lastRun(f);
         int lastRunRecords = f.records().size();
         BestExecutionFixture next = new BestExecutionFixture(f.journal);
@@ -146,7 +152,8 @@ class RfqEngineBestExecutionTest {
     }
 
     @Test
-    void aRestartedRfqOpenedBeforeThisRelease_hasNoOpenTime_andNoTimeInCompetition() {
+    @DisplayName("a restarted rfq opened before this release has no open time and no time in competition")
+    void aRestartedRfqOpenedBeforeThisReleaseHasNoOpenTimeAndNoTimeInCompetition() {
         lastRun(f);
         ListRfqEventJournal old = rewritten(f.journal, 0, e -> false, true);
         BestExecutionFixture next = new BestExecutionFixture(old);
@@ -163,7 +170,8 @@ class RfqEngineBestExecutionTest {
     }
 
     @Test
-    void theCrashRule_journalsAPartialRecord_forEachEndWithNoRecordAfterIt_beforeAnyCommand() {
+    @DisplayName("the crash rule journals a partial record for each end with no record after it before any command")
+    void theCrashRuleJournalsAPartialRecordForEachEndWithNoRecordAfterItBeforeAnyCommand() {
         lastRun(f);
         // A crash after RFQ 1's and RFQ 2's ends lost their records: the journal holds neither.
         ListRfqEventJournal crashed = rewritten(f.journal, RfqEngine.BEST_EXECUTION_SCHEMA_VERSION,
@@ -202,7 +210,8 @@ class RfqEngineBestExecutionTest {
     }
 
     @Test
-    void theCrashRule_countsNoEndWrittenBeforeVersion11_norAnEndWhoseRecordFollows() {
+    @DisplayName("the crash rule counts no end written before version 11 nor an end whose record follows")
+    void theCrashRuleCountsNoEndWrittenBeforeVersion11NorAnEndWhoseRecordFollows() {
         lastRun(f);
         ListRfqEventJournal older = rewritten(f.journal, RfqEngine.BEST_EXECUTION_SCHEMA_VERSION - 1,
                 e -> e.eventType() == RfqEvent.BEST_EXECUTION, false);
@@ -221,7 +230,8 @@ class RfqEngineBestExecutionTest {
     }
 
     @Test
-    void aStandby_journalsNoPartialRecord() {
+    @DisplayName("a standby journals no partial record")
+    void aStandbyJournalsNoPartialRecord() {
         lastRun(f);
         ListRfqEventJournal crashed = rewritten(f.journal, RfqEngine.BEST_EXECUTION_SCHEMA_VERSION,
                 e -> e.eventType() == RfqEvent.BEST_EXECUTION, false);

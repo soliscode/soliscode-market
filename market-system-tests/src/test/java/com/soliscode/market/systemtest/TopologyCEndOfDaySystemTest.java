@@ -10,6 +10,7 @@ import java.util.UUID;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -66,7 +67,8 @@ class TopologyCEndOfDaySystemTest extends TopologyCRelaySystemTest {
     }
 
     @Test
-    void settlementFileWritten_atomicRename() throws IOException {
+    @DisplayName("settlement file written atomic rename")
+    void settlementFileWrittenAtomicRename() throws IOException {
         LocalDate businessDate = LocalDate.of(2026, 4, 9);
         Path expectedFile = outputDir.resolve("settlement_" + businessDate + "_0.csv");
         Path tempFile = outputDir.resolve("settlement_" + businessDate + "_0.csv.tmp");
@@ -84,7 +86,8 @@ class TopologyCEndOfDaySystemTest extends TopologyCRelaySystemTest {
     }
 
     @Test
-    void correctionRecord_postSnapshotBust() throws IOException {
+    @DisplayName("correction record post snapshot bust")
+    void correctionRecordPostSnapshotBust() throws IOException {
         LocalDate businessDate = LocalDate.of(2026, 4, 10);
         Path settlementFile  = outputDir.resolve("settlement_"  + businessDate + "_0.csv");
         Path correctionsFile = outputDir.resolve("corrections-" + businessDate + ".csv");

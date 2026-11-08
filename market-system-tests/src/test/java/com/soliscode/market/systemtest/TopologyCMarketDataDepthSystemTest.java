@@ -4,6 +4,7 @@ import java.math.BigDecimal;
 import java.time.Duration;
 import java.util.UUID;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -39,7 +40,8 @@ class TopologyCMarketDataDepthSystemTest extends TopologyCRelaySystemTest {
 
     /// Subscribe, rest a buy 100@99 — incremental refresh shows ADD bid 99/100.
     @Test
-    void buyOrder_producesAddBidIncrementalRefresh() throws Exception {
+    @DisplayName("buy order produces add bid incremental refresh")
+    void buyOrderProducesAddBidIncrementalRefresh() throws Exception {
         artioMarketDataClient.subscribeIncremental("MSFT");
         artioMarketDataClient.awaitSnapshot("MSFT", TIMEOUT);  // initial empty baseline
 
@@ -56,7 +58,8 @@ class TopologyCMarketDataDepthSystemTest extends TopologyCRelaySystemTest {
     /// Three buy orders at distinct prices — each produces its own ADD bid
     /// incremental refresh.
     @Test
-    void multipleBuyOrders_eachProducesAddBidRefresh() throws Exception {
+    @DisplayName("multiple buy orders each produces add bid refresh")
+    void multipleBuyOrdersEachProducesAddBidRefresh() throws Exception {
         artioMarketDataClient.subscribeIncremental("MSFT");
         artioMarketDataClient.awaitSnapshot("MSFT", TIMEOUT);
 
@@ -85,7 +88,8 @@ class TopologyCMarketDataDepthSystemTest extends TopologyCRelaySystemTest {
 
     /// Rest then cancel — first an ADD then a DELETE incremental refresh.
     @Test
-    void cancelledOrder_producesDeleteIncrementalRefresh() throws Exception {
+    @DisplayName("cancelled order produces delete incremental refresh")
+    void cancelledOrderProducesDeleteIncrementalRefresh() throws Exception {
         artioMarketDataClient.subscribeIncremental("MSFT");
         artioMarketDataClient.awaitSnapshot("MSFT", TIMEOUT);
 
@@ -113,7 +117,8 @@ class TopologyCMarketDataDepthSystemTest extends TopologyCRelaySystemTest {
     /// Resting bid and ask from two sessions — each produces an ADD on its
     /// respective side.
     @Test
-    void bidAndAskFromTwoSessions_eachProducesAddRefresh() throws Exception {
+    @DisplayName("bid and ask from two sessions each produces add refresh")
+    void bidAndAskFromTwoSessionsEachProducesAddRefresh() throws Exception {
         ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCCLIENT2");
         artioMarketDataClient.subscribeIncremental("MSFT");
         artioMarketDataClient.awaitSnapshot("MSFT", TIMEOUT);

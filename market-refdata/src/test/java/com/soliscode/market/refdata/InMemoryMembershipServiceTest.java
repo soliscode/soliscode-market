@@ -7,6 +7,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -39,7 +40,8 @@ class InMemoryMembershipServiceTest {
             "bystander", Set.of(), "test:nobody");
 
     @Test
-    void createFirm_appliesAndFiresListener() throws Exception {
+    @DisplayName("create firm applies and fires listener")
+    void createFirmAppliesAndFiresListener() throws Exception {
         InMemoryMembershipService svc = new InMemoryMembershipService();
         AtomicReference<Firm> heard = new AtomicReference<>();
         svc.onFirmCreated((firm, by) -> heard.set(firm));
@@ -55,7 +57,8 @@ class InMemoryMembershipServiceTest {
     }
 
     @Test
-    void createFirm_rejectsDuplicateId() {
+    @DisplayName("create firm rejects duplicate id")
+    void createFirmRejectsDuplicateId() {
         InMemoryMembershipService svc = new InMemoryMembershipService();
         svc.applyFirmCreated(
                 new Firm(1, "original", false, false, 0L, 0L), Principal.SYSTEM);
@@ -65,7 +68,8 @@ class InMemoryMembershipServiceTest {
     }
 
     @Test
-    void createFirm_rejectsMissingReason() {
+    @DisplayName("create firm rejects missing reason")
+    void createFirmRejectsMissingReason() {
         InMemoryMembershipService svc = new InMemoryMembershipService();
         assertThat(svc.createFirm(
                 new NewFirmRequest(1, "alpha", false), operator, "  ")
@@ -73,7 +77,8 @@ class InMemoryMembershipServiceTest {
     }
 
     @Test
-    void createFirm_rejectsUnauthorizedPrincipal() {
+    @DisplayName("create firm rejects unauthorized principal")
+    void createFirmRejectsUnauthorizedPrincipal() {
         InMemoryMembershipService svc = new InMemoryMembershipService();
         assertThat(svc.createFirm(
                 new NewFirmRequest(1, "alpha", false), bystander, "test")
@@ -81,7 +86,8 @@ class InMemoryMembershipServiceTest {
     }
 
     @Test
-    void suspendFirm_requiresRiskAdmin() throws Exception {
+    @DisplayName("suspend firm requires risk admin")
+    void suspendFirmRequiresRiskAdmin() throws Exception {
         InMemoryMembershipService svc = new InMemoryMembershipService();
         svc.createFirm(new NewFirmRequest(1, "alpha", false), operator, "setup").get();
 
@@ -95,7 +101,8 @@ class InMemoryMembershipServiceTest {
     }
 
     @Test
-    void suspendFirm_isIdempotent() throws Exception {
+    @DisplayName("suspend firm is idempotent")
+    void suspendFirmIsIdempotent() throws Exception {
         InMemoryMembershipService svc = new InMemoryMembershipService();
         svc.createFirm(new NewFirmRequest(1, "alpha", false), operator, "setup").get();
         svc.suspendFirm(1, riskAdmin, "first").get();
@@ -109,7 +116,8 @@ class InMemoryMembershipServiceTest {
     }
 
     @Test
-    void resumeFirm_clearsSuspensionFlag() throws Exception {
+    @DisplayName("resume firm clears suspension flag")
+    void resumeFirmClearsSuspensionFlag() throws Exception {
         InMemoryMembershipService svc = new InMemoryMembershipService();
         svc.createFirm(new NewFirmRequest(1, "alpha", false), operator, "setup").get();
         svc.suspendFirm(1, riskAdmin, "suspend").get();
@@ -120,7 +128,8 @@ class InMemoryMembershipServiceTest {
     }
 
     @Test
-    void updateFirm_partialUpdateKeepsUnspecifiedFields() throws Exception {
+    @DisplayName("update firm partial update keeps unspecified fields")
+    void updateFirmPartialUpdateKeepsUnspecifiedFields() throws Exception {
         InMemoryMembershipService svc = new InMemoryMembershipService();
         svc.createFirm(new NewFirmRequest(1, "alpha", true), operator, "setup").get();
 
@@ -133,7 +142,8 @@ class InMemoryMembershipServiceTest {
     }
 
     @Test
-    void updateFirm_rejectsEmptyUpdate() throws Exception {
+    @DisplayName("update firm rejects empty update")
+    void updateFirmRejectsEmptyUpdate() throws Exception {
         InMemoryMembershipService svc = new InMemoryMembershipService();
         svc.createFirm(new NewFirmRequest(1, "alpha", false), operator, "setup").get();
         assertThat(svc.updateFirm(1,
@@ -143,7 +153,8 @@ class InMemoryMembershipServiceTest {
 
     @Test
     @SuppressWarnings("NullAway")
-    void createAccount_updatesBothIdAndNameIndex() throws Exception {
+    @DisplayName("create account updates both id and name index")
+    void createAccountUpdatesBothIdAndNameIndex() throws Exception {
         InMemoryMembershipService svc = new InMemoryMembershipService();
         svc.createFirm(new NewFirmRequest(1, "alpha", false), operator, "setup").get();
 
@@ -159,7 +170,8 @@ class InMemoryMembershipServiceTest {
     }
 
     @Test
-    void createAccount_rejectsDuplicateName() throws Exception {
+    @DisplayName("create account rejects duplicate name")
+    void createAccountRejectsDuplicateName() throws Exception {
         InMemoryMembershipService svc = new InMemoryMembershipService();
         svc.createFirm(new NewFirmRequest(1, "alpha", false), operator, "setup").get();
         svc.createAccount(NewAccountRequest.of(10, 1, "BOOK"), operator, "first").get();
@@ -170,7 +182,8 @@ class InMemoryMembershipServiceTest {
     }
 
     @Test
-    void createAccount_rejectsUnknownFirm() {
+    @DisplayName("create account rejects unknown firm")
+    void createAccountRejectsUnknownFirm() {
         InMemoryMembershipService svc = new InMemoryMembershipService();
         assertThat(svc.createAccount(
                 NewAccountRequest.of(10, 999, "orphan"), operator, "no firm")
@@ -178,7 +191,8 @@ class InMemoryMembershipServiceTest {
     }
 
     @Test
-    void updateAccount_riskFieldsRequireRiskAdmin() throws Exception {
+    @DisplayName("update account risk fields require risk admin")
+    void updateAccountRiskFieldsRequireRiskAdmin() throws Exception {
         InMemoryMembershipService svc = new InMemoryMembershipService();
         svc.createFirm(new NewFirmRequest(1, "alpha", false), operator, "setup").get();
         svc.createAccount(NewAccountRequest.of(10, 1, "BOOK"), operator, "setup").get();
@@ -196,7 +210,8 @@ class InMemoryMembershipServiceTest {
     }
 
     @Test
-    void closeAccount_leavesNameIndex_forHistoricalLookup() throws Exception {
+    @DisplayName("close account leaves name index for historical lookup")
+    void closeAccountLeavesNameIndexForHistoricalLookup() throws Exception {
         InMemoryMembershipService svc = new InMemoryMembershipService();
         svc.createFirm(new NewFirmRequest(1, "alpha", false), operator, "setup").get();
         svc.createAccount(NewAccountRequest.of(10, 1, "BOOK"), operator, "setup").get();
@@ -209,7 +224,8 @@ class InMemoryMembershipServiceTest {
     }
 
     @Test
-    void listeners_fireForEachEvent() throws Exception {
+    @DisplayName("listeners fire for each event")
+    void listenersFireForEachEvent() throws Exception {
         InMemoryMembershipService svc = new InMemoryMembershipService();
         List<String> log = new CopyOnWriteArrayList<>();
         svc.onFirmCreated((f, by) -> log.add("firmCreated:" + f.id()));
@@ -239,7 +255,8 @@ class InMemoryMembershipServiceTest {
     }
 
     @Test
-    void applyReplayed_hooks_skipValidation() {
+    @DisplayName("apply replayed hooks skip validation")
+    void applyReplayedHooksSkipValidation() {
         // Direct apply hooks bypass role + reason checks (replay trust contract).
         InMemoryMembershipService svc = new InMemoryMembershipService();
         svc.applyFirmCreated(new Firm(1, "alpha", false, false, 0L, 0L), bystander);
@@ -251,7 +268,8 @@ class InMemoryMembershipServiceTest {
     // ------------------------------------------------------------------
 
     @Test
-    void addSession_appliesAndFiresListener() throws Exception {
+    @DisplayName("add session applies and fires listener")
+    void addSessionAppliesAndFiresListener() throws Exception {
         InMemoryMembershipService svc = new InMemoryMembershipService();
         svc.createFirm(new NewFirmRequest(1, "alpha", false), operator, "setup").get();
         AtomicReference<Session> heard = new AtomicReference<>();
@@ -269,7 +287,8 @@ class InMemoryMembershipServiceTest {
     }
 
     @Test
-    void addSession_rejectsUnknownFirm() {
+    @DisplayName("add session rejects unknown firm")
+    void addSessionRejectsUnknownFirm() {
         InMemoryMembershipService svc = new InMemoryMembershipService();
         assertThat(svc.addSession(
                 new NewSessionRequest("CLIENT1", "MARKET", 999,
@@ -279,7 +298,8 @@ class InMemoryMembershipServiceTest {
     }
 
     @Test
-    void addSession_rejectsDuplicateTargetCompId() throws Exception {
+    @DisplayName("add session rejects duplicate target comp id")
+    void addSessionRejectsDuplicateTargetCompId() throws Exception {
         InMemoryMembershipService svc = new InMemoryMembershipService();
         svc.createFirm(new NewFirmRequest(1, "alpha", false), operator, "setup").get();
         svc.addSession(new NewSessionRequest("CLIENT1", "MARKET", 1,
@@ -292,7 +312,8 @@ class InMemoryMembershipServiceTest {
     }
 
     @Test
-    void addSession_rejectsUnauthorized() throws Exception {
+    @DisplayName("add session rejects unauthorized")
+    void addSessionRejectsUnauthorized() throws Exception {
         InMemoryMembershipService svc = new InMemoryMembershipService();
         svc.createFirm(new NewFirmRequest(1, "alpha", false), operator, "setup").get();
         assertThat(svc.addSession(
@@ -310,7 +331,8 @@ class InMemoryMembershipServiceTest {
     }
 
     @Test
-    void updateSession_partialUpdatePreservesUnchangedFields() throws Exception {
+    @DisplayName("update session partial update preserves unchanged fields")
+    void updateSessionPartialUpdatePreservesUnchangedFields() throws Exception {
         InMemoryMembershipService svc = new InMemoryMembershipService();
         svc.createFirm(new NewFirmRequest(1, "alpha", false), operator, "setup").get();
         svc.addSession(new NewSessionRequest("CLIENT1", "MARKET", 1,
@@ -326,7 +348,8 @@ class InMemoryMembershipServiceTest {
     }
 
     @Test
-    void updateSession_rejectsRemovedSession() throws Exception {
+    @DisplayName("update session rejects removed session")
+    void updateSessionRejectsRemovedSession() throws Exception {
         InMemoryMembershipService svc = new InMemoryMembershipService();
         svc.createFirm(new NewFirmRequest(1, "alpha", false), operator, "setup").get();
         svc.addSession(new NewSessionRequest("CLIENT1", "MARKET", 1,
@@ -341,7 +364,8 @@ class InMemoryMembershipServiceTest {
     }
 
     @Test
-    void removeSession_softDeletesAndFiresListener() throws Exception {
+    @DisplayName("remove session soft deletes and fires listener")
+    void removeSessionSoftDeletesAndFiresListener() throws Exception {
         InMemoryMembershipService svc = new InMemoryMembershipService();
         svc.createFirm(new NewFirmRequest(1, "alpha", false), operator, "setup").get();
         svc.addSession(new NewSessionRequest("CLIENT1", "MARKET", 1,
@@ -355,7 +379,8 @@ class InMemoryMembershipServiceTest {
     }
 
     @Test
-    void removeSession_isIdempotent() throws Exception {
+    @DisplayName("remove session is idempotent")
+    void removeSessionIsIdempotent() throws Exception {
         InMemoryMembershipService svc = new InMemoryMembershipService();
         svc.createFirm(new NewFirmRequest(1, "alpha", false), operator, "setup").get();
         svc.addSession(new NewSessionRequest("CLIENT1", "MARKET", 1,
@@ -371,7 +396,8 @@ class InMemoryMembershipServiceTest {
     }
 
     @Test
-    void allSessions_returnsRemovedSessionsForAudit() throws Exception {
+    @DisplayName("all sessions returns removed sessions for audit")
+    void allSessionsReturnsRemovedSessionsForAudit() throws Exception {
         InMemoryMembershipService svc = new InMemoryMembershipService();
         svc.createFirm(new NewFirmRequest(1, "alpha", false), operator, "setup").get();
         svc.addSession(new NewSessionRequest("CLIENT1", "MARKET", 1,

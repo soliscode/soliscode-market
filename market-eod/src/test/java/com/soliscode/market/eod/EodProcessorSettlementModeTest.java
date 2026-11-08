@@ -10,6 +10,7 @@ import java.util.Map;
 import java.util.Set;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -54,7 +55,8 @@ class EodProcessorSettlementModeTest {
     }
 
     @Test
-    void eachFill_isInTheFileOfItsInstrumentsMode_once() throws IOException {
+    @DisplayName("each fill is in the file of its instruments mode once")
+    void eachFillIsInTheFileOfItsInstrumentsModeOnce() throws IOException {
         // Monday: one of each.
         source.add(fill(1, 7, AAPL, 100));
         source.add(fill(2, 7, MSFT, 10));
@@ -77,7 +79,8 @@ class EodProcessorSettlementModeTest {
     }
 
     @Test
-    void aContinuousFillBustedBeforeItMatures_isNotSettled() throws IOException {
+    @DisplayName("a continuous fill busted before it matures is not settled")
+    void aContinuousFillBustedBeforeItMaturesIsNotSettled() throws IOException {
         source.add(fill(1, 7, MSFT, 10));
         source.add(fill(2, 7, MSFT, 5));
         processor.run(0L, MONDAY);
@@ -89,7 +92,8 @@ class EodProcessorSettlementModeTest {
     }
 
     @Test
-    void aContinuousFillMaturingOnADateWithNoRun_isInTheNextFile() throws IOException {
+    @DisplayName("a continuous fill maturing on a date with no run is in the next file")
+    void aContinuousFillMaturingOnADateWithNoRunIsInTheNextFile() throws IOException {
         source.add(fill(1, 7, MSFT, 10));
         processor.run(0L, MONDAY);
         // No run on Tuesday, when it matures; Wednesday's is the next.
@@ -103,7 +107,8 @@ class EodProcessorSettlementModeTest {
     /// T-0271: after each run the source is told what it can let go of: the cut of the latest
     /// date whose continuous fills have all matured (MSFT settles T+1). The files are unchanged.
     @Test
-    void afterEachRun_theSourceIsToldWhatNoRunReadsAgain() throws IOException {
+    @DisplayName("after each run the source is told what no run reads again")
+    void afterEachRunTheSourceIsToldWhatNoRunReadsAgain() throws IOException {
         List<Long> released = new ArrayList<>();
         processor.onRelease(released::add, 1);
         source.add(fill(1, 7, AAPL, 100));

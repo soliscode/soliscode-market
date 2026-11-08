@@ -10,6 +10,7 @@ import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.LockSupport;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.Banner;
@@ -59,7 +60,8 @@ class OfflineExecutionReportSystemTest {
     /// A fill made while the buyer is logged off reaches it when it logs on again, through its
     /// resend request, once.
     @Test
-    void aFillWhileTheOwnerIsLoggedOff_isDeliveredByResend_once() throws Exception {
+    @DisplayName("a fill while the owner is logged off is delivered by resend once")
+    void aFillWhileTheOwnerIsLoggedOffIsDeliveredByResendOnce() throws Exception {
         int port = SharedPortAllocator.allocate();
         ConfigurableApplicationContext venue = startVenue(port);
         ResumingOrderEntryClient buyer = new ResumingOrderEntryClient(BUYER, ACCEPTOR_COMP_ID);
@@ -112,7 +114,8 @@ class OfflineExecutionReportSystemTest {
     /// Twenty thousand fills for a logged-off buyer: the venue's live heap stays flat, and every
     /// one reaches the buyer when it logs on again.
     @Test
-    void reportsKeptForALoggedOffParticipant_doNotGrowTheHeap_andAllArrive() throws Exception {
+    @DisplayName("reports kept for a logged off participant do not grow the heap and all arrive")
+    void reportsKeptForALoggedOffParticipantDoNotGrowTheHeapAndAllArrive() throws Exception {
         int port = SharedPortAllocator.allocate();
         ConfigurableApplicationContext venue = startVenue(port,
                 // Closed orders' contexts and ClOrdIDs are released at once (T-0271), so what is left

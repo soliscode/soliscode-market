@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.locks.LockSupport;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.Banner;
@@ -60,7 +61,8 @@ class TopologyCRecoveryMixedQueueAndBookSystemTest {
     /// ClOrdIDs. Each cancel must succeed end-to-end
     /// (`ExecType=Canceled`).
     @Test
-    void recoversBookAndApqOrders_acrossRestart() throws Exception {
+    @DisplayName("recovers book and apq orders across restart")
+    void recoversBookAndApqOrdersAcrossRestart() throws Exception {
         Path dir = Files.createTempDirectory("rc-mixed-");
         String commandLogPath = dir + "/commands";
         String eventLogPath = dir + "/events";

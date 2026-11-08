@@ -4,6 +4,7 @@ import java.nio.ByteBuffer;
 
 import org.agrona.concurrent.UnsafeBuffer;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -62,7 +63,8 @@ class BookDeltaCodecTest {
     }
 
     @Test
-    void should_roundTripSingleEntry() {
+    @DisplayName("should round trip single entry")
+    void shouldRoundTripSingleEntry() {
         TestBookDelta in = new TestBookDelta(8);
         in.instrumentId = 42;
         in.sequenceNumber = 1L;
@@ -88,7 +90,8 @@ class BookDeltaCodecTest {
     }
 
     @Test
-    void should_roundTripMultipleEntries_mixedSidesAndActions() {
+    @DisplayName("should round trip multiple entries mixed sides and actions")
+    void shouldRoundTripMultipleEntriesMixedSidesAndActions() {
         TestBookDelta in = new TestBookDelta(8);
         in.instrumentId = 7;
         in.sequenceNumber = 123L;
@@ -117,7 +120,8 @@ class BookDeltaCodecTest {
     }
 
     @Test
-    void should_roundTripEmptyDelta_zeroEntries() {
+    @DisplayName("should round trip empty delta zero entries")
+    void shouldRoundTripEmptyDeltaZeroEntries() {
         TestBookDelta in = new TestBookDelta(8);
         in.instrumentId = 99;
         in.sequenceNumber = 0L;
@@ -132,7 +136,8 @@ class BookDeltaCodecTest {
     }
 
     @Test
-    void should_reuseFlyweight_decodeReturnsSameReference() {
+    @DisplayName("should reuse flyweight decode returns same reference")
+    void shouldReuseFlyweightDecodeReturnsSameReference() {
         // Zero-allocation contract: repeated decodes reuse the flyweight;
         // callers that need to retain data must copy it before the next
         // decode (documented on BookDeltaCodec.decode).
@@ -148,7 +153,8 @@ class BookDeltaCodecTest {
     }
 
     @Test
-    void should_decodeAtNonZeroOffset() {
+    @DisplayName("should decode at non zero offset")
+    void shouldDecodeAtNonZeroOffset() {
         TestBookDelta in = new TestBookDelta(8);
         in.instrumentId = 55;
         in.sequenceNumber = 77L;
@@ -170,7 +176,8 @@ class BookDeltaCodecTest {
     }
 
     @Test
-    void should_rejectDecodeOfWrongTemplateId() {
+    @DisplayName("should reject decode of wrong template id")
+    void shouldRejectDecodeOfWrongTemplateId() {
         // Write a BustCorrectionEvent (template 9) header then try to
         // decode it as a BookDelta (template 10). Codec must reject it
         // rather than returning garbage from a misaligned read.
@@ -189,7 +196,8 @@ class BookDeltaCodecTest {
     }
 
     @Test
-    void flyweight_shouldTruncateEntriesAboveMaxEntries() {
+    @DisplayName("flyweight should truncate entries above max entries")
+    void flyweightShouldTruncateEntriesAboveMaxEntries() {
         BookDeltaCodec small = new BookDeltaCodec(/*maxEntries=*/2);
         ByteBuffer buf = ByteBuffer.allocate(1024);
 

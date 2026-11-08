@@ -1,5 +1,6 @@
 package com.soliscode.market.orchestrator.deploy;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -10,7 +11,8 @@ class DeployStateMachineTest {
     private final DeployStateMachine sm = new DeployStateMachine();
 
     @Test
-    void happyPath_traverses_full_chain() {
+    @DisplayName("happy path traverses full chain")
+    void happyPathTraversesFullChain() {
         assertThat(sm.successorOnSuccess(DeployState.PLANNED)).isEqualTo(DeployState.STOPPED);
         assertThat(sm.successorOnSuccess(DeployState.STOPPED)).isEqualTo(DeployState.UPGRADED);
         assertThat(sm.successorOnSuccess(DeployState.UPGRADED)).isEqualTo(DeployState.STARTED);
@@ -21,7 +23,8 @@ class DeployStateMachineTest {
     }
 
     @Test
-    void terminal_states_have_no_action() {
+    @DisplayName("terminal states have no action")
+    void terminalStatesHaveNoAction() {
         assertThat(sm.actionFor(DeployState.ADVANCED))
             .isEqualTo(DeployStateMachine.StepAction.NONE);
         assertThat(sm.actionFor(DeployState.ABORTED))
@@ -31,35 +34,41 @@ class DeployStateMachineTest {
     }
 
     @Test
-    void valid_transition_planned_to_stopped() {
+    @DisplayName("valid transition planned to stopped")
+    void validTransitionPlannedToStopped() {
         assertThat(sm.isValidTransition(DeployState.PLANNED, DeployState.STOPPED)).isTrue();
     }
 
     @Test
-    void invalid_transition_planned_to_advanced_rejected() {
+    @DisplayName("invalid transition planned to advanced rejected")
+    void invalidTransitionPlannedToAdvancedRejected() {
         assertThat(sm.isValidTransition(DeployState.PLANNED, DeployState.ADVANCED)).isFalse();
     }
 
     @Test
-    void started_can_fail() {
+    @DisplayName("started can fail")
+    void startedCanFail() {
         assertThat(sm.isValidTransition(DeployState.STARTED, DeployState.STARTUP_FAILED)).isTrue();
     }
 
     @Test
-    void aborted_is_terminal_no_further_transitions() {
+    @DisplayName("aborted is terminal no further transitions")
+    void abortedIsTerminalNoFurtherTransitions() {
         assertThat(sm.isValidTransition(DeployState.ABORTED, DeployState.PLANNED)).isFalse();
         assertThat(sm.isTerminal(DeployState.ABORTED)).isTrue();
     }
 
     @Test
-    void startup_failed_can_retry_or_rollback() {
+    @DisplayName("startup failed can retry or rollback")
+    void startupFailedCanRetryOrRollback() {
         assertThat(sm.isValidTransition(DeployState.STARTUP_FAILED, DeployState.PLANNED)).isTrue();
         assertThat(sm.isValidTransition(DeployState.STARTUP_FAILED, DeployState.ROLLED_BACK))
             .isTrue();
     }
 
     @Test
-    void action_for_each_state_is_imperative() {
+    @DisplayName("action for each state is imperative")
+    void actionForEachStateIsImperative() {
         assertThat(sm.actionFor(DeployState.PLANNED))
             .isEqualTo(DeployStateMachine.StepAction.STOP_OLD_PROCESS);
         assertThat(sm.actionFor(DeployState.STARTED))

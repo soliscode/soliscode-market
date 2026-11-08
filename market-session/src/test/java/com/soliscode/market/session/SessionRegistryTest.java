@@ -4,6 +4,7 @@ import java.util.Objects;
 import java.util.Set;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -27,7 +28,8 @@ class SessionRegistryTest {
     }
 
     @Test
-    void register_andGet_returnsSameInfo() {
+    @DisplayName("register and get returns same info")
+    void registerAndGetReturnsSameInfo() {
         SessionRegistry.SessionInfo si = info("MARKET", "CLIENT1", 1);
         registry.register(si);
         assertThat(registry.get("MARKET", "CLIENT1")).isSameAs(si);
@@ -35,7 +37,8 @@ class SessionRegistryTest {
 
     /// T-0353: a participant is the same on each of its logons; a session not bound is its own.
     @Test
-    void participantOf_isTheCompId_onEachLogon() {
+    @DisplayName("participant of is the comp id on each logon")
+    void participantOfIsTheCompIdOnEachLogon() {
         SessionRegistry.SessionInfo si = info("MARKET", "DEALER1", 1);
         registry.register(si);
         registry.bindSessionId(3, si);
@@ -48,41 +51,48 @@ class SessionRegistryTest {
     }
 
     @Test
-    void get_returnsNull_whenNotRegistered() {
+    @DisplayName("get returns null when not registered")
+    void getReturnsNullWhenNotRegistered() {
         assertThat(registry.get("MARKET", "UNKNOWN")).isNull();
     }
 
     @Test
-    void unregister_removesEntry() {
+    @DisplayName("unregister removes entry")
+    void unregisterRemovesEntry() {
         registry.register(info("MARKET", "CLIENT1", 1));
         registry.unregister("MARKET", "CLIENT1");
         assertThat(registry.get("MARKET", "CLIENT1")).isNull();
     }
 
     @Test
-    void firmId_returnsFirmId_whenRegistered() {
+    @DisplayName("firm id returns firm id when registered")
+    void firmIdReturnsFirmIdWhenRegistered() {
         registry.register(info("MARKET", "CLIENT1", 7));
         assertThat(registry.firmId("MARKET", "CLIENT1")).isEqualTo(7);
     }
 
     @Test
-    void firmId_returnsZero_whenNotRegistered() {
+    @DisplayName("firm id returns zero when not registered")
+    void firmIdReturnsZeroWhenNotRegistered() {
         assertThat(registry.firmId("MARKET", "UNKNOWN")).isEqualTo(0);
     }
 
     @Test
-    void contains_returnsTrue_whenRegistered() {
+    @DisplayName("contains returns true when registered")
+    void containsReturnsTrueWhenRegistered() {
         registry.register(info("MARKET", "CLIENT1", 1));
         assertThat(registry.contains("MARKET", "CLIENT1")).isTrue();
     }
 
     @Test
-    void contains_returnsFalse_whenNotRegistered() {
+    @DisplayName("contains returns false when not registered")
+    void containsReturnsFalseWhenNotRegistered() {
         assertThat(registry.contains("MARKET", "UNKNOWN")).isFalse();
     }
 
     @Test
-    void bindSessionId_andGetBySessionId_returnsInfo() {
+    @DisplayName("bind session id and get by session id returns info")
+    void bindSessionIdAndGetBySessionIdReturnsInfo() {
         SessionRegistry.SessionInfo si = info("MARKET", "CLIENT1", 1);
         registry.register(si);
         registry.bindSessionId(42, si);
@@ -90,7 +100,8 @@ class SessionRegistryTest {
     }
 
     @Test
-    void unbindSessionId_removesBinding() {
+    @DisplayName("unbind session id removes binding")
+    void unbindSessionIdRemovesBinding() {
         SessionRegistry.SessionInfo si = info("MARKET", "CLIENT1", 1);
         registry.register(si);
         registry.bindSessionId(42, si);
@@ -99,7 +110,8 @@ class SessionRegistryTest {
     }
 
     @Test
-    void firmIdForSession_returnsFirmId_whenBound() {
+    @DisplayName("firm id for session returns firm id when bound")
+    void firmIdForSessionReturnsFirmIdWhenBound() {
         SessionRegistry.SessionInfo si = info("MARKET", "CLIENT1", 5);
         registry.register(si);
         registry.bindSessionId(3, si);
@@ -107,12 +119,14 @@ class SessionRegistryTest {
     }
 
     @Test
-    void firmIdForSession_returnsZero_whenNotBound() {
+    @DisplayName("firm id for session returns zero when not bound")
+    void firmIdForSessionReturnsZeroWhenNotBound() {
         assertThat(registry.firmIdForSession(99)).isEqualTo(0);
     }
 
     @Test
-    void size_reflectsRegisteredCount() {
+    @DisplayName("size reflects registered count")
+    void sizeReflectsRegisteredCount() {
         assertThat(registry.size()).isEqualTo(0);
         registry.register(info("MARKET", "CLIENT1", 1));
         assertThat(registry.size()).isEqualTo(1);
@@ -121,7 +135,8 @@ class SessionRegistryTest {
     }
 
     @Test
-    void isAuthorizedForInstrument_returnsTrue_whenAllowedSetEmpty() {
+    @DisplayName("is authorized for instrument returns true when allowed set empty")
+    void isAuthorizedForInstrumentReturnsTrueWhenAllowedSetEmpty() {
         SessionRegistry.SessionInfo si = info("MARKET", "CLIENT1", 1);
         registry.register(si);
         registry.bindSessionId(1, si);
@@ -129,12 +144,14 @@ class SessionRegistryTest {
     }
 
     @Test
-    void isAuthorizedForInstrument_returnsFalse_whenSessionNotBound() {
+    @DisplayName("is authorized for instrument returns false when session not bound")
+    void isAuthorizedForInstrumentReturnsFalseWhenSessionNotBound() {
         assertThat(registry.isAuthorizedForInstrument(99, 1)).isFalse();
     }
 
     @Test
-    void isAuthorizedForInstrument_withRestrictedSet_allowsMatchingOnly() {
+    @DisplayName("is authorized for instrument with restricted set allows matching only")
+    void isAuthorizedForInstrumentWithRestrictedSetAllowsMatchingOnly() {
         SessionRegistry.SessionInfo si = new SessionRegistry.SessionInfo(
                 "MARKET", "CLIENT1", 1, SessionRegistry.SessionType.ORDER_ENTRY,
                 Set.of(10, 20), true);
@@ -145,7 +162,8 @@ class SessionRegistryTest {
     }
 
     @Test
-    void findByTargetCompId_returnsFirstMatch() {
+    @DisplayName("find by target comp id returns first match")
+    void findByTargetCompIdReturnsFirstMatch() {
         registry.register(info("MARKET", "CLIENT1", 1));
         registry.register(info("MARKET", "CLIENT2", 2));
         SessionRegistry.SessionInfo found = Objects.requireNonNull(
@@ -154,7 +172,8 @@ class SessionRegistryTest {
     }
 
     @Test
-    void findByTargetCompId_returnsNull_whenNoMatch() {
+    @DisplayName("find by target comp id returns null when no match")
+    void findByTargetCompIdReturnsNullWhenNoMatch() {
         registry.register(info("MARKET", "CLIENT1", 1));
         assertThat(registry.findByTargetCompId("UNKNOWN")).isNull();
     }

@@ -6,6 +6,7 @@ import java.util.function.Consumer;
 
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -40,56 +41,64 @@ class SessionDispatcherTest {
     }
 
     @Test
-    void should_routeToCorrectShard_when_instrumentMapped_toShard0() {
+    @DisplayName("should route to correct shard when instrument mapped to shard 0")
+    void shouldRouteToCorrectShardWhenInstrumentMappedToShard0() {
         dispatcher.dispatch(command(CommandType.NEW_ORDER.wireValue(), 1));
         assertThat(shard0.sent).hasSize(1);
         assertThat(shard1.sent).isEmpty();
     }
 
     @Test
-    void should_routeToDifferentShard_when_instrumentOnShard1() {
+    @DisplayName("should route to different shard when instrument on shard 1")
+    void shouldRouteToDifferentShardWhenInstrumentOnShard1() {
         dispatcher.dispatch(command(CommandType.NEW_ORDER.wireValue(), 2));
         assertThat(shard0.sent).isEmpty();
         assertThat(shard1.sent).hasSize(1);
     }
 
     @Test
-    void should_broadcastCancelAll_to_all_shards() {
+    @DisplayName("should broadcast cancel all to all shards")
+    void shouldBroadcastCancelAllToAllShards() {
         dispatcher.dispatch(command(CommandType.CANCEL_ALL.wireValue(), 0));
         assertThat(shard0.sent).hasSize(1);
         assertThat(shard1.sent).hasSize(1);
     }
 
     @Test
-    void should_broadcastKillSwitchSession_to_all_shards() {
+    @DisplayName("should broadcast kill switch session to all shards")
+    void shouldBroadcastKillSwitchSessionToAllShards() {
         dispatcher.dispatch(command(CommandType.KILL_SWITCH_SESSION.wireValue(), 0));
         assertThat(shard0.sent).hasSize(1);
         assertThat(shard1.sent).hasSize(1);
     }
 
     @Test
-    void should_broadcastKillSwitchFirm_to_all_shards() {
+    @DisplayName("should broadcast kill switch firm to all shards")
+    void shouldBroadcastKillSwitchFirmToAllShards() {
         dispatcher.dispatch(command(CommandType.KILL_SWITCH_FIRM.wireValue(), 0));
         assertThat(shard0.sent).hasSize(1);
         assertThat(shard1.sent).hasSize(1);
     }
 
     @Test
-    void should_broadcastKillSwitchAccount_to_all_shards() {
+    @DisplayName("should broadcast kill switch account to all shards")
+    void shouldBroadcastKillSwitchAccountToAllShards() {
         dispatcher.dispatch(command(CommandType.KILL_SWITCH_ACCOUNT.wireValue(), 0));
         assertThat(shard0.sent).hasSize(1);
         assertThat(shard1.sent).hasSize(1);
     }
 
     @Test
-    void should_rejectOrder_when_inboundQueueFull() {
+    @DisplayName("should reject order when inbound queue full")
+    void shouldRejectOrderWhenInboundQueueFull() {
         shard0.shouldReturnFull = true;
         boolean result = dispatcher.dispatch(command(CommandType.NEW_ORDER.wireValue(), 1));
         assertThat(result).isFalse();
     }
 
     @Test
-    void should_returnTrue_when_commandSentSuccessfully() {
+    @DisplayName("should return true when command sent successfully")
+    void shouldReturnTrueWhenCommandSentSuccessfully() {
         boolean result = dispatcher.dispatch(command(CommandType.NEW_ORDER.wireValue(), 1));
         assertThat(result).isTrue();
     }
@@ -152,7 +161,8 @@ class SessionDispatcherTest {
     /// dispatch must return false so the caller can handle the failure
     /// (never a silent partial broadcast).
     @Test
-    void should_returnFalse_when_broadcastPartiallyFails() {
+    @DisplayName("should return false when broadcast partially fails")
+    void shouldReturnFalseWhenBroadcastPartiallyFails() {
         FakeTransport healthyShard = new FakeTransport();
         FakeTransport fullShard = new FakeTransport();
         fullShard.setShouldReturnFull(true);

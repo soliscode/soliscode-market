@@ -3,6 +3,7 @@ package com.soliscode.market.session;
 import java.util.HashSet;
 import java.util.Set;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -12,7 +13,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 class TradeReportIdGeneratorTest {
 
     @Test
-    void should_produceMonotonicIds() {
+    @DisplayName("should produce monotonic ids")
+    void shouldProduceMonotonicIds() {
         TradeReportIdGenerator gen = new TradeReportIdGenerator(0);
         String first = gen.next();
         String second = gen.next();
@@ -20,7 +22,8 @@ class TradeReportIdGeneratorTest {
     }
 
     @Test
-    void should_neverRepeat() {
+    @DisplayName("should never repeat")
+    void shouldNeverRepeat() {
         TradeReportIdGenerator gen = new TradeReportIdGenerator(0);
         Set<String> ids = new HashSet<>();
         for (int i = 0; i < 1000; i++) {
@@ -29,14 +32,16 @@ class TradeReportIdGeneratorTest {
     }
 
     @Test
-    void should_returnDecimalStringFormat() {
+    @DisplayName("should return decimal string format")
+    void shouldReturnDecimalStringFormat() {
         TradeReportIdGenerator gen = new TradeReportIdGenerator(0);
         String id = gen.next();
         assertThat(id).matches("\\d+");
     }
 
     @Test
-    void should_startFromInitialValue() {
+    @DisplayName("should start from initial value")
+    void shouldStartFromInitialValue() {
         TradeReportIdGenerator gen = new TradeReportIdGenerator(100);
         assertThat(gen.next()).isEqualTo("101");
         assertThat(gen.current()).isEqualTo(101);

@@ -4,6 +4,7 @@ import java.time.Duration;
 import java.util.UUID;
 
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -47,7 +48,8 @@ class TopologyCAdminHaltResumeSystemTest extends TopologyCRelaySystemTest {
     }
 
     @Test
-    void admin_haltInstrument_blocksFurtherOrders() {
+    @DisplayName("admin halt instrument blocks further orders")
+    void adminHaltInstrumentBlocksFurtherOrders() {
         String restingId = uniqueId();
         artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(restingId).symbol("AAPL").side('1').orderType('2')
@@ -90,7 +92,8 @@ class TopologyCAdminHaltResumeSystemTest extends TopologyCRelaySystemTest {
     }
 
     @Test
-    void admin_resumeInstrument_restoresOrderEntry() {
+    @DisplayName("admin resume instrument restores order entry")
+    void adminResumeInstrumentRestoresOrderEntry() {
         adminCommandRouter().route(
                 new SimpleAdminCommand()
                         .withCommandType(AdminCommandType.HALT_INSTRUMENT.wireValue())

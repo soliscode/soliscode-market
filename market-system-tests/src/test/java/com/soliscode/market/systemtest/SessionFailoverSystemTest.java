@@ -14,6 +14,7 @@ import java.util.regex.Pattern;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.slf4j.Logger;
@@ -89,7 +90,8 @@ class SessionFailoverSystemTest {
     }
 
     @Test
-    void whenTheSessionsHostIsLost_theSpareResumesTheSessions_andEveryReportArrives() throws Exception {
+    @DisplayName("when the sessions host is lost the spare resumes the sessions and every report arrives")
+    void whenTheSessionsHostIsLostTheSpareResumesTheSessionsAndEveryReportArrives() throws Exception {
         int orderEntryPort = SharedPortAllocator.allocate();
         OrchestratorProcessFixture fixture = deploy(workDir, orderEntryPort, drivers);
         orchestrator = fixture;

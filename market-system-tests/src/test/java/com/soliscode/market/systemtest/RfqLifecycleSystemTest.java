@@ -8,6 +8,7 @@ import java.util.concurrent.locks.LockSupport;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -66,7 +67,8 @@ class RfqLifecycleSystemTest extends RfqVenueSupport {
     // --- dealer pass and eager expiry ---
 
     @Test
-    void whenEveryDealerPasses_theRfqEndsAtOnce() {
+    @DisplayName("when every dealer passes the rfq ends at once")
+    void whenEveryDealerPassesTheRfqEndsAtOnce() {
         String quoteReqId = id("PASS");
         String venueRfq = open(quoteReqId, "RFQPASS", null);
         venueRfq(otherDealer(), "RFQPASS");
@@ -81,7 +83,8 @@ class RfqLifecycleSystemTest extends RfqVenueSupport {
     // --- revision and withdrawal ---
 
     @Test
-    void aRevision_replacesTheQuoteTheRequesterWasShown() {
+    @DisplayName("a revision replaces the quote the requester was shown")
+    void aRevisionReplacesTheQuoteTheRequesterWasShown() {
         String quoteReqId = id("REV");
         String venueRfq = open(quoteReqId, "RFQLIVE", null);
         dealer.send(quote(venueRfq, "RFQLIVE", id("A"), "12", null));
@@ -96,7 +99,8 @@ class RfqLifecycleSystemTest extends RfqVenueSupport {
     }
 
     @Test
-    void aDealerWithdrawsOneQuote_andBothSidesAreTold() {
+    @DisplayName("a dealer withdraws one quote and both sides are told")
+    void aDealerWithdrawsOneQuoteAndBothSidesAreTold() {
         String quoteReqId = id("WD");
         String venueRfq = open(quoteReqId, "RFQLIVE", null);
         String own = id("W");
@@ -112,7 +116,8 @@ class RfqLifecycleSystemTest extends RfqVenueSupport {
     // --- ValidUntilTime and ExpireTime ---
 
     @Test
-    void aQuotePastItsValidUntilTime_expires_andCannotBeAccepted() {
+    @DisplayName("a quote past its valid until time expires and cannot be accepted")
+    void aQuotePastItsValidUntilTimeExpiresAndCannotBeAccepted() {
         String quoteReqId = id("VUT");
         String venueRfq = open(quoteReqId, "RFQLIVE", null);
         String own = id("V");
@@ -133,7 +138,8 @@ class RfqLifecycleSystemTest extends RfqVenueSupport {
     }
 
     @Test
-    void theRequestsExpireTime_closesQuoting_andIsCappedAtFourSeconds() {
+    @DisplayName("the requests expire time closes quoting and is capped at four seconds")
+    void theRequestsExpireTimeClosesQuotingAndIsCappedAtFourSeconds() {
         String early = id("EXP");
         String expireTime = utc(venueNow() + 800);
         requester.send(request(early, "RFQPASS", expireTime));
@@ -151,7 +157,8 @@ class RfqLifecycleSystemTest extends RfqVenueSupport {
     }
 
     @Test
-    void anExpireTimeAlreadyPast_isRefused() {
+    @DisplayName("an expire time already past is refused")
+    void anExpireTimeAlreadyPastIsRefused() {
         String quoteReqId = id("PAST");
         requester.send(request(quoteReqId, "RFQPASS", utc(venueNow() - 1_000)));
 
@@ -162,7 +169,8 @@ class RfqLifecycleSystemTest extends RfqVenueSupport {
     // --- selection timeout, SEALED, W-3 ---
 
     @Test
-    void theSelectionTimeout_endsAnRfqTheRequesterLeftAlone() {
+    @DisplayName("the selection timeout ends an rfq the requester left alone")
+    void theSelectionTimeoutEndsAnRfqTheRequesterLeftAlone() {
         String quoteReqId = id("SEL");
         String venueRfq = open(quoteReqId, "RFQLIVE", null);
         String own = id("S");
@@ -176,7 +184,8 @@ class RfqLifecycleSystemTest extends RfqVenueSupport {
     }
 
     @Test
-    void underSealed_quotesAreShownWhenQuotingCloses() {
+    @DisplayName("under sealed quotes are shown when quoting closes")
+    void underSealedQuotesAreShownWhenQuotingCloses() {
         String quoteReqId = id("SEAL");
         String venueRfq = open(quoteReqId, "RFQSEAL", null);
         long sent = System.nanoTime();
@@ -193,7 +202,8 @@ class RfqLifecycleSystemTest extends RfqVenueSupport {
     }
 
     @Test
-    void underW3_quotingStaysOpenPastTheTimer_untilTheRequesterAccepts() {
+    @DisplayName("under W3 quoting stays open past the timer until the requester accepts")
+    void underW3QuotingStaysOpenPastTheTimerUntilTheRequesterAccepts() {
         String quoteReqId = id("W3");
         String venueRfq = open(quoteReqId, "RFQW3", null);
         venueRfq(otherDealer(), "RFQW3");
@@ -210,7 +220,8 @@ class RfqLifecycleSystemTest extends RfqVenueSupport {
     // --- disconnects and the instrument's halt ---
 
     @Test
-    void theRequestersDisconnect_endsItsRfq_andTheDealersAreTold() {
+    @DisplayName("the requesters disconnect ends its rfq and the dealers are told")
+    void theRequestersDisconnectEndsItsRfqAndTheDealersAreTold() {
         ArtioFixTestClient leaving = client("CODCLIENT1");
         try {
             String quoteReqId = id("DC1");
@@ -230,7 +241,8 @@ class RfqLifecycleSystemTest extends RfqVenueSupport {
     }
 
     @Test
-    void aDealersDisconnect_withdrawsItsQuote_andItLogsOnAgain() {
+    @DisplayName("a dealers disconnect withdraws its quote and it logs on again")
+    void aDealersDisconnectWithdrawsItsQuoteAndItLogsOnAgain() {
         String quoteReqId = id("DC2");
         String venueRfq = open(quoteReqId, "RFQLIVE", null);
         otherDealer().send(quote(venueRfq, "RFQLIVE", id("D"), "12", null));
@@ -249,7 +261,8 @@ class RfqLifecycleSystemTest extends RfqVenueSupport {
     /// stays live while it is away and can be hit; its fill waits in its session held offline and
     /// reaches it when it logs on again (api-contracts, 10).
     @Test
-    void aDealerAwayWithCancelOnDisconnectOff_keepsItsQuote_andGetsItsFillOnReturn() throws Exception {
+    @DisplayName("a dealer away with cancel on disconnect off keeps its quote and gets its fill on return")
+    void aDealerAwayWithCancelOnDisconnectOffKeepsItsQuoteAndGetsItsFillOnReturn() throws Exception {
         MembershipService membership = venue.getBean(MembershipService.class);
         membership.updateSession(VENUE, "ARTIOCLIENT3", new SessionUpdate(null, null, null, false),
                 Principal.SYSTEM, "T-0303 rfq-cancel-on-disconnect off").get();
@@ -289,7 +302,8 @@ class RfqLifecycleSystemTest extends RfqVenueSupport {
     /// and the fill of one reaches the dealer's new session under its QuoteID. RFQW3's quoting stays
     /// open until the requester accepts (4 s at most), so the quotes are live throughout.
     @Test
-    void aDealersQuoteIds_staysItsOwn_acrossAReconnect() throws Exception {
+    @DisplayName("a dealers quote ids stays its own across a reconnect")
+    void aDealersQuoteIdsStaysItsOwnAcrossAReconnect() throws Exception {
         MembershipService membership = venue.getBean(MembershipService.class);
         membership.updateSession(VENUE, "ARTIOCLIENT3", new SessionUpdate(null, null, null, false),
                 Principal.SYSTEM, "T-0353 rfq-cancel-on-disconnect off").get();
@@ -345,7 +359,8 @@ class RfqLifecycleSystemTest extends RfqVenueSupport {
     }
 
     @Test
-    void aHalt_endsTheInstrumentsRfqs_andNoneOpensWhileHalted() {
+    @DisplayName("a halt ends the instruments rfqs and none opens while halted")
+    void aHaltEndsTheInstrumentsRfqsAndNoneOpensWhileHalted() {
         String quoteReqId = id("HALT");
         String venueRfq = open(quoteReqId, "RFQHALT", null);
         AdminCommandRouter admin = venue.getBean(AdminCommandRouter.class);
@@ -382,7 +397,8 @@ class RfqLifecycleSystemTest extends RfqVenueSupport {
     /// Rule DC-3: while a dealer's quotes are being withdrawn its logon is refused; once they are, it
     /// logs on.
     @Test
-    void aDealersLogon_isRefusedWhileTheLogonGateIsShut() {
+    @DisplayName("a dealers logon is refused while the logon gate is shut")
+    void aDealersLogonIsRefusedWhileTheLogonGateIsShut() {
         RfqLogonGate gate = venue.getBean(RfqLogonGate.class);
         ArtioMarketAcceptor acceptor = venue.getBean("artioMarketAcceptor", ArtioMarketAcceptor.class);
         int dealerId = dealerIdOf("ARTIOCLIENT3");
@@ -408,7 +424,8 @@ class RfqLifecycleSystemTest extends RfqVenueSupport {
     }
 
     @Test
-    void aStatusRequest_reportsTheLiveQuotes_asEachSessionKnowsThem() {
+    @DisplayName("a status request reports the live quotes as each session knows them")
+    void aStatusRequestReportsTheLiveQuotesAsEachSessionKnowsThem() {
         String quoteReqId = id("QSR");
         String venueRfq = open(quoteReqId, "RFQLIVE", null);
         String own = id("Q");

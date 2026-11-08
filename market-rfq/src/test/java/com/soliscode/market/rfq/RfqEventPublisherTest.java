@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -39,7 +40,8 @@ class RfqEventPublisherTest {
     }
 
     @Test
-    void aDealerThatIsAway_isSentOnlyItsExecutionReports() {
+    @DisplayName("a dealer that is away is sent only its execution reports")
+    void aDealerThatIsAwayIsSentOnlyItsExecutionReports() {
         int away = 0x10000001;
         publisher.setAwayDealer(target -> target == away);
 
@@ -56,7 +58,8 @@ class RfqEventPublisherTest {
     }
 
     @Test
-    void should_enqueueTheInvitation_withItsExpiry() {
+    @DisplayName("should enqueue the invitation with its expiry")
+    void shouldEnqueueTheInvitationWithItsExpiry() {
         publisher.publishInvitation(SESSION_ID, RFQ_ID, INSTRUMENT_ID, 0, 1000L, 123_456L, 1);
 
         List<RfqEvent> events = drain();
@@ -73,7 +76,8 @@ class RfqEventPublisherTest {
     }
 
     @Test
-    void should_enqueueQuoteStatusUpdate_withCorrectFields() {
+    @DisplayName("should enqueue quote status update with correct fields")
+    void shouldEnqueueQuoteStatusUpdateWithCorrectFields() {
         long quoteId = 200L;
         publisher.publishQuoteStatusUpdate(SESSION_ID, RFQ_ID, quoteId, 5, "Rejected");
 
@@ -89,7 +93,8 @@ class RfqEventPublisherTest {
     }
 
     @Test
-    void should_enqueueTradeExecuted_withCorrectFields() {
+    @DisplayName("should enqueue trade executed with correct fields")
+    void shouldEnqueueTradeExecutedWithCorrectFields() {
         publisher.publishTradeExecuted(SESSION_ID, RFQ_ID, 9L, INSTRUMENT_ID, 1, 10050L, 500L);
 
         List<RfqEvent> events = drain();
@@ -105,7 +110,8 @@ class RfqEventPublisherTest {
     }
 
     @Test
-    void should_enqueueTheRfqsEnd_withAFixQuoteStatus() {
+    @DisplayName("should enqueue the rfqs end with a fix quote status")
+    void shouldEnqueueTheRfqsEndWithAFixQuoteStatus() {
         publisher.publishRfqEnded(SESSION_ID, RFQ_ID, 7, "Selection timeout");
 
         List<RfqEvent> events = drain();
@@ -117,7 +123,8 @@ class RfqEventPublisherTest {
     }
 
     @Test
-    void should_enqueueAPresentedQuote_withBothSides() {
+    @DisplayName("should enqueue a presented quote with both sides")
+    void shouldEnqueueAPresentedQuoteWithBothSides() {
         publisher.publishQuotePresented(SESSION_ID, RFQ_ID, 11L, INSTRUMENT_ID, 99L, 101L, 50L, 1, 777L);
 
         RfqEvent event = drain().get(0);
@@ -131,7 +138,8 @@ class RfqEventPublisherTest {
     }
 
     @Test
-    void should_enqueueADealerNotice_andARequestReject() {
+    @DisplayName("should enqueue a dealer notice and a request reject")
+    void shouldEnqueueADealerNoticeAndARequestReject() {
         publisher.publishDealerNotice(SESSION_ID, RFQ_ID, 11L, INSTRUMENT_ID, 2, 99L, 101L, "");
         publisher.publishRequestRejected(SESSION_ID, RFQ_ID, INSTRUMENT_ID, 8, "No eligible dealers");
 
@@ -144,7 +152,8 @@ class RfqEventPublisherTest {
     }
 
     @Test
-    void should_enqueueQuoteExpired_withCorrectFields() {
+    @DisplayName("should enqueue quote expired with correct fields")
+    void shouldEnqueueQuoteExpiredWithCorrectFields() {
         long quoteId = 300L;
         publisher.publishQuoteExpired(SESSION_ID, RFQ_ID, quoteId);
 
@@ -158,7 +167,8 @@ class RfqEventPublisherTest {
     }
 
     @Test
-    void should_suppressPublish_whenLeaseNotHeld() {
+    @DisplayName("should suppress publish when lease not held")
+    void shouldSuppressPublishWhenLeaseNotHeld() {
         LeaseManager neverHeld = new NeverHeldLeaseManager();
         RfqEventPublisher standbyPublisher = new RfqEventPublisher(queue, neverHeld);
 
@@ -168,7 +178,8 @@ class RfqEventPublisherTest {
     }
 
     @Test
-    void should_neverDrop_whenManyEventsArePublished() {
+    @DisplayName("should never drop when many events are published")
+    void shouldNeverDropWhenManyEventsArePublished() {
         // ADR 048: the journal has no capacity to run out of (the outbound queue dropped on full).
         for (int i = 0; i < 10_000; i++) {
             publisher.publishInvitation(SESSION_ID, RFQ_ID + i, INSTRUMENT_ID, 0, 100L, 0L, 1);
@@ -178,7 +189,8 @@ class RfqEventPublisherTest {
     }
 
     @Test
-    void bothLegsOfATrade_shareOneTradeId_numberedUnderItsCommand() {
+    @DisplayName("both legs of a trade share one trade id numbered under its command")
+    void bothLegsOfATradeShareOneTradeIdNumberedUnderItsCommand() {
         publisher.beginCommand(3L);
         long first = publisher.nextTradeId();
         publisher.publishTradeExecuted(SESSION_ID, RFQ_ID, 9L, INSTRUMENT_ID, 0, 100L, 10L, 0L, first, 0);
@@ -196,7 +208,8 @@ class RfqEventPublisherTest {
     }
 
     @Test
-    void everyEvent_namesItsTargetsParticipant() {
+    @DisplayName("every event names its targets participant")
+    void everyEventNamesItsTargetsParticipant() {
         publisher.setParticipantOf(target -> target == SESSION_ID ? 31 : 0);
 
         publisher.publishRequestAccepted(SESSION_ID, RFQ_ID, INSTRUMENT_ID, 0L);
@@ -217,7 +230,8 @@ class RfqEventPublisherTest {
     /// T-0307 (ADR 049): each leg carries its own account and the venue time of the command that
     /// executed.
     @Test
-    void aFillsLegs_carryTheirAccounts_andTheCommandsTime() {
+    @DisplayName("a fills legs carry their accounts and the commands time")
+    void aFillsLegsCarryTheirAccountsAndTheCommandsTime() {
         publisher.beginCommand(3L, 1_700_000_000_123L);
         long trade = publisher.nextTradeId();
         publisher.publishTradeExecuted(SESSION_ID, RFQ_ID, 9L, INSTRUMENT_ID, 0, 100L, 10L, 0L, trade, 21);
@@ -232,7 +246,8 @@ class RfqEventPublisherTest {
 
     /// T-0307 (ADR 049): the end of a business date is journaled, its date in the price, for no one.
     @Test
-    void theEndOfDay_isJournaled_withItsDate() {
+    @DisplayName("the end of day is journaled with its date")
+    void theEndOfDayIsJournaledWithItsDate() {
         publisher.publishEodCut(20_261_104L);
 
         List<RfqEvent> events = drain();

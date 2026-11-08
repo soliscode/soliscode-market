@@ -5,6 +5,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.jctools.queues.MpscArrayQueue;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -104,7 +105,8 @@ class RfqSettingsBehaviourTest {
     // --- quantity-matching (Rule TE-4) ---
 
     @Test
-    void exact_refusesAQuoteOfAnotherSize_andTradesTheRequestedQuantity() {
+    @DisplayName("exact refuses a quote of another size and trades the requested quantity")
+    void exactRefusesAQuoteOfAnotherSizeAndTradesTheRequestedQuantity() {
         engine = engine(EXACT, false, false, new BestPriceStrategy(), twoDealers());
         open(1);
         quote(1, DEALER_A, 11, OFFER, 60L);
@@ -117,7 +119,8 @@ class RfqSettingsBehaviourTest {
     }
 
     @Test
-    void dealerQuantity_tradesTheQuotesSize_onBothSides() {
+    @DisplayName("dealer quantity trades the quotes size on both sides")
+    void dealerQuantityTradesTheQuotesSizeOnBothSides() {
         engine = engine(DEALER_QUANTITY, false, false, new BestPriceStrategy(), twoDealers());
         open(1);
         quote(1, DEALER_A, 11, OFFER, 60L);
@@ -128,7 +131,8 @@ class RfqSettingsBehaviourTest {
     }
 
     @Test
-    void dealerQuantity_tradesAnOverQuote_atItsSize() {
+    @DisplayName("dealer quantity trades an over quote at its size")
+    void dealerQuantityTradesAnOverQuoteAtItsSize() {
         engine = engine(DEALER_QUANTITY, false, false, new BestPriceStrategy(), twoDealers());
         open(1);
         quote(1, DEALER_A, 11, OFFER, 150L);
@@ -138,7 +142,8 @@ class RfqSettingsBehaviourTest {
     }
 
     @Test
-    void minimum_capsAnOverQuote_atTheRequestedQuantity() {
+    @DisplayName("minimum caps an over quote at the requested quantity")
+    void minimumCapsAnOverQuoteAtTheRequestedQuantity() {
         engine = engine(MINIMUM, false, false, new BestPriceStrategy(), twoDealers());
         open(1);
         quote(1, DEALER_A, 11, OFFER, 150L);
@@ -149,7 +154,8 @@ class RfqSettingsBehaviourTest {
     }
 
     @Test
-    void minimum_tradesAnUnderQuote_atItsSize() {
+    @DisplayName("minimum trades an under quote at its size")
+    void minimumTradesAnUnderQuoteAtItsSize() {
         engine = engine(MINIMUM, false, false, new BestPriceStrategy(), twoDealers());
         open(1);
         quote(1, DEALER_A, 11, OFFER, 40L);
@@ -159,7 +165,8 @@ class RfqSettingsBehaviourTest {
     }
 
     @Test
-    void aPolicyOtherThanExact_stillRefusesASizeOfZero() {
+    @DisplayName("a policy other than exact still refuses a size of zero")
+    void aPolicyOtherThanExactStillRefusesASizeOfZero() {
         engine = engine(DEALER_QUANTITY, false, false, new BestPriceStrategy(), twoDealers());
         open(1);
         quote(1, DEALER_A, 11, OFFER, 0L);
@@ -172,7 +179,8 @@ class RfqSettingsBehaviourTest {
     }
 
     @Test
-    void underMinimum_autoBestRanksSizesCappedAtTheRequest() {
+    @DisplayName("under minimum auto best ranks sizes capped at the request")
+    void underMinimumAutoBestRanksSizesCappedAtTheRequest() {
         // Same price; uncapped, B's 150 beats A's 120. Under MINIMUM both count as 100, so the
         // earlier quote, A's, wins.
         engine = engine(MINIMUM, true, false, new BestPriceAndSizeStrategy(), twoDealers());
@@ -187,7 +195,8 @@ class RfqSettingsBehaviourTest {
     }
 
     @Test
-    void underDealerQuantity_autoBestRanksTheFullSizes() {
+    @DisplayName("under dealer quantity auto best ranks the full sizes")
+    void underDealerQuantityAutoBestRanksTheFullSizes() {
         engine = engine(DEALER_QUANTITY, true, false, new BestPriceAndSizeStrategy(), twoDealers());
         open(1);
         quote(1, DEALER_A, 11, OFFER, 120L);
@@ -200,7 +209,8 @@ class RfqSettingsBehaviourTest {
     // --- allow-negotiation (Rule NEG-0) ---
 
     @Test
-    void aCounter_isRefused_whenNegotiationIsNotAllowed() {
+    @DisplayName("a counter is refused when negotiation is not allowed")
+    void aCounterIsRefusedWhenNegotiationIsNotAllowed() {
         engine = engine(EXACT, false, false, new BestPriceStrategy(), twoDealers());
         open(1);
         quote(1, DEALER_A, 11, OFFER, REQUESTED);
@@ -215,7 +225,8 @@ class RfqSettingsBehaviourTest {
     }
 
     @Test
-    void aCounter_reachesTheDealer_whenNegotiationIsAllowed() {
+    @DisplayName("a counter reaches the dealer when negotiation is allowed")
+    void aCounterReachesTheDealerWhenNegotiationIsAllowed() {
         engine = engine(EXACT, false, true, new BestPriceStrategy(), twoDealers());
         open(1);
         quote(1, DEALER_A, 11, OFFER, REQUESTED);
@@ -231,7 +242,8 @@ class RfqSettingsBehaviourTest {
     // --- the dealer list, resolved when each RFQ opens ---
 
     @Test
-    void aChangedDealerList_takesEffectForTheNextRfq() {
+    @DisplayName("a changed dealer list takes effect for the next rfq")
+    void aChangedDealerListTakesEffectForTheNextRfq() {
         AtomicReference<int[]> list = new AtomicReference<>(new int[] {DEALER_A});
         engine = engine(EXACT, false, false, new BestPriceStrategy(), new DealerRouter(id -> list.get()));
         open(1);
@@ -244,7 +256,8 @@ class RfqSettingsBehaviourTest {
     }
 
     @Test
-    void everyDealer_isEveryDealerLoggedOn() {
+    @DisplayName("every dealer is every dealer logged on")
+    void everyDealerIsEveryDealerLoggedOn() {
         engine = engine(EXACT, false, false, new BestPriceStrategy(),
                 new DealerRouter(id -> DealerRouter.EVERY_DEALER));
         engine.setTrackDealerSessions(true);
@@ -259,7 +272,8 @@ class RfqSettingsBehaviourTest {
     }
 
     @Test
-    void everyDealer_withNoneLoggedOn_isRefusedAsNoMarket() {
+    @DisplayName("every dealer with none logged on is refused as no market")
+    void everyDealerWithNoneLoggedOnIsRefusedAsNoMarket() {
         engine = engine(EXACT, false, false, new BestPriceStrategy(),
                 new DealerRouter(id -> DealerRouter.EVERY_DEALER));
         engine.setTrackDealerSessions(true);
@@ -270,7 +284,8 @@ class RfqSettingsBehaviourTest {
     }
 
     @Test
-    void noDealerList_setToReject_isRefusedAsNoMarket_whileDealersAreLoggedOn() {
+    @DisplayName("no dealer list set to reject is refused as no market while dealers are logged on")
+    void noDealerListSetToRejectIsRefusedAsNoMarketWhileDealersAreLoggedOn() {
         engine = engine(EXACT, false, false, new BestPriceStrategy(),
                 new DealerRouter(id -> DealerRouter.NO_DEALER_LIST));
         engine.setTrackDealerSessions(true);
@@ -285,7 +300,8 @@ class RfqSettingsBehaviourTest {
     }
 
     @Test
-    void aRequesterThatMayAlsoQuote_isNotInvitedToItsOwnRfq() {
+    @DisplayName("a requester that may also quote is not invited to its own rfq")
+    void aRequesterThatMayAlsoQuoteIsNotInvitedToItsOwnRfq() {
         engine = engine(EXACT, false, false, new BestPriceStrategy(),
                 new DealerRouter(Map.of(INSTRUMENT, new int[] {DEALER_A, DEALER_B}), new int[0]));
         TestRfqCommand request = TestRfqCommand.quoteRequest(1, REQUESTER, INSTRUMENT, 0, REQUESTED);
@@ -296,7 +312,8 @@ class RfqSettingsBehaviourTest {
     }
 
     @Test
-    void moreDealersThanAnRfqMayInvite_areAskedInTurn() {
+    @DisplayName("more dealers than an rfq may invite are asked in turn")
+    void moreDealersThanAnRfqMayInviteAreAskedInTurn() {
         // The pool's processors invite at most 8 (market.rfq.max-dealers); 10 are eligible.
         int[] ten = new int[10];
         for (int i = 0; i < ten.length; i++) {

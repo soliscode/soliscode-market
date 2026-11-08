@@ -8,6 +8,7 @@ import java.util.concurrent.locks.LockSupport;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -79,7 +80,8 @@ class RfqDealerSelectionSystemTest extends RfqVenueSupport {
     /// An SEF-style "RFQ to 3": the request names three dealer firms, and only their sessions are
     /// invited, both of Beta's.
     @Test
-    void anRfqToThree_namingThreeFirms_invitesTheirDealersOnly() {
+    @DisplayName("an rfq to three naming three firms invites their dealers only")
+    void anRfqToThreeNamingThreeFirmsInvitesTheirDealersOnly() {
         String quoteReqId = id("SEF3");
         requester.send(named(quoteReqId, "SDSEF", 2, 5, 3));
         String venueRfq = accepted(requester, quoteReqId);
@@ -89,7 +91,8 @@ class RfqDealerSelectionSystemTest extends RfqVenueSupport {
 
     /// Naming two firms invites those two, not the third dealer firm logged on.
     @Test
-    void aRequestNamingFirms_invitesThoseFirmsOnly() {
+    @DisplayName("a request naming firms invites those firms only")
+    void aRequestNamingFirmsInvitesThoseFirmsOnly() {
         String quoteReqId = id("N2");
         requester.send(named(quoteReqId, "SDALL", 2, 5));
         String venueRfq = accepted(requester, quoteReqId);
@@ -101,7 +104,8 @@ class RfqDealerSelectionSystemTest extends RfqVenueSupport {
     /// Asking all invites every dealer logged on but the requester's own firm: Beta's ARTIOCLIENT2
     /// asks, and its other session, ARTIOCLIENT2B, is not invited.
     @Test
-    void askingAll_invitesEveryDealer_butTheRequestersOwnFirm() {
+    @DisplayName("asking all invites every dealer but the requesters own firm")
+    void askingAllInvitesEveryDealerButTheRequestersOwnFirm() {
         String quoteReqId = id("ALL");
         dealer.send(request(quoteReqId, "SDALL", null));
         String venueRfq = accepted(dealer, quoteReqId);
@@ -112,7 +116,8 @@ class RfqDealerSelectionSystemTest extends RfqVenueSupport {
 
     /// Zeta may ask Beta only: asking all invites Beta's dealers alone.
     @Test
-    void askingAll_underRelationships_invitesOnlyTheRelatedFirms() {
+    @DisplayName("asking all under relationships invites only the related firms")
+    void askingAllUnderRelationshipsInvitesOnlyTheRelatedFirms() {
         String quoteReqId = id("REL");
         zeta.send(request(quoteReqId, "SDALL", null));
         String venueRfq = accepted(zeta, quoteReqId);
@@ -124,7 +129,8 @@ class RfqDealerSelectionSystemTest extends RfqVenueSupport {
     // --- refusals ---
 
     @Test
-    void namingMoreFirmsThanTheMaximum_isRefused8() {
+    @DisplayName("naming more firms than the maximum is refused 8")
+    void namingMoreFirmsThanTheMaximumIsRefused8() {
         String quoteReqId = id("MAX");
         requester.send(named(quoteReqId, "SDALL", 2, 3, 5, 6));
 
@@ -132,7 +138,8 @@ class RfqDealerSelectionSystemTest extends RfqVenueSupport {
     }
 
     @Test
-    void anRfqToThree_namingTwoFirms_isRefused8() {
+    @DisplayName("an rfq to three naming two firms is refused 8")
+    void anRfqToThreeNamingTwoFirmsIsRefused8() {
         String quoteReqId = id("SEF2");
         requester.send(named(quoteReqId, "SDSEF", 2, 5));
 
@@ -141,7 +148,8 @@ class RfqDealerSelectionSystemTest extends RfqVenueSupport {
 
     /// Gamma logged off: three firms named, two can be asked.
     @Test
-    void anRfqToThree_withANamedFirmLoggedOff_isRefused8() {
+    @DisplayName("an rfq to three with a named firm logged off is refused 8")
+    void anRfqToThreeWithANamedFirmLoggedOffIsRefused8() {
         gamma.stop();
         gamma = null;
         awaitHeld("CODCLIENT1");
@@ -152,7 +160,8 @@ class RfqDealerSelectionSystemTest extends RfqVenueSupport {
     }
 
     @Test
-    void namingTheRequestersOwnFirm_isRefused6() {
+    @DisplayName("naming the requesters own firm is refused 6")
+    void namingTheRequestersOwnFirmIsRefused6() {
         String quoteReqId = id("OWN");
         dealer.send(named(quoteReqId, "SDALL", 2, 5));
 
@@ -160,7 +169,8 @@ class RfqDealerSelectionSystemTest extends RfqVenueSupport {
     }
 
     @Test
-    void namingAFirmNotOnTheInstrumentsList_isRefused6() {
+    @DisplayName("naming a firm not on the instruments list is refused 6")
+    void namingAFirmNotOnTheInstrumentsListIsRefused6() {
         String quoteReqId = id("LIST");
         requester.send(named(quoteReqId, "SDLIST", 2, 3));
 
@@ -168,7 +178,8 @@ class RfqDealerSelectionSystemTest extends RfqVenueSupport {
     }
 
     @Test
-    void namingAFirmOutsideTheRelationships_isRefused6() {
+    @DisplayName("naming a firm outside the relationships is refused 6")
+    void namingAFirmOutsideTheRelationshipsIsRefused6() {
         String quoteReqId = id("NREL");
         zeta.send(named(quoteReqId, "SDALL", 2, 5));
 
@@ -176,7 +187,8 @@ class RfqDealerSelectionSystemTest extends RfqVenueSupport {
     }
 
     @Test
-    void aNamedDealerWithAnotherPartyIdSource_isRefused99() {
+    @DisplayName("a named dealer with another party id source is refused 99")
+    void aNamedDealerWithAnotherPartyIdSourceIsRefused99() {
         String quoteReqId = id("SRC");
         QuoteRequestEncoder enc = request(quoteReqId, "SDALL", null);
         PartiesEncoder.PartyIDsGroupEncoder party = enc.relatedSymGroup(1).parties().partyIDsGroup(1);
@@ -192,7 +204,8 @@ class RfqDealerSelectionSystemTest extends RfqVenueSupport {
     /// The group's minimum changed at runtime (Feature 033) applies to the next RFQ; one that would
     /// leave an instrument's minimum above its maximum is refused.
     @Test
-    void aRuntimeChangeOfTheGroupsMinimum_appliesToTheNextRfq() throws Exception {
+    @DisplayName("a runtime change of the groups minimum applies to the next rfq")
+    void aRuntimeChangeOfTheGroupsMinimumAppliesToTheNextRfq() throws Exception {
         InstrumentGroupService groups = venue.getBean(InstrumentGroupService.class);
         groups.updateGroup("SDSEFGRP", minimum(2), Principal.SYSTEM, "T-0311").get();
         try {
@@ -216,7 +229,8 @@ class RfqDealerSelectionSystemTest extends RfqVenueSupport {
 
     /// An instrument's own maximum (`rfq.dealers-per-request-max`) wins over the venue's.
     @Test
-    void anInstrumentsOwnMaximum_isKept() {
+    @DisplayName("an instruments own maximum is kept")
+    void anInstrumentsOwnMaximumIsKept() {
         String quoteReqId = id("MAX2");
         requester.send(named(quoteReqId, "SDMAX2", 2, 3, 5));
 
@@ -226,7 +240,8 @@ class RfqDealerSelectionSystemTest extends RfqVenueSupport {
     /// The instrument's maximum changed at runtime, through the instrument service the admin API's
     /// PATCH calls, applies to the next RFQ.
     @Test
-    void aRuntimeChangeOfAnInstrumentsMaximum_appliesToTheNextRfq() throws Exception {
+    @DisplayName("a runtime change of an instruments maximum applies to the next rfq")
+    void aRuntimeChangeOfAnInstrumentsMaximumAppliesToTheNextRfq() throws Exception {
         InstrumentService instruments = venue.getBean(InstrumentService.class);
         Principal operator = new Principal("op", Set.of("VENUE_OPERATOR"), "T-0311");
         instruments.updateInstrument(55, maximum(3), operator, "T-0311").get();
@@ -258,7 +273,8 @@ class RfqDealerSelectionSystemTest extends RfqVenueSupport {
     // --- Rule W-4 ---
 
     @Test
-    void underFirstResponse_oneNamedFirm_isTaken_andAskingAll_isRefused99() {
+    @DisplayName("under first response one named firm is taken and asking all is refused 99")
+    void underFirstResponseOneNamedFirmIsTakenAndAskingAllIsRefused99() {
         String one = id("W4ONE");
         requester.send(named(one, "SDW4", 5));
         String venueRfq = accepted(requester, one);

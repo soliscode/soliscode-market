@@ -1,5 +1,6 @@
 package com.soliscode.market.session;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -20,7 +21,8 @@ class RfqTradesInFlightTest {
     private final RfqTradesInFlight.Sums sums = new RfqTradesInFlight.Sums();
 
     @Test
-    void aTradeAdded_countsOnBothSides_untilSettled() {
+    @DisplayName("a trade added counts on both sides until settled")
+    void aTradeAddedCountsOnBothSidesUntilSettled() {
         tally.add(1L, INSTRUMENT, REQUESTER_ACCOUNT, 0 /* buy */, DEALER_ACCOUNT, 50L, 5_000L);
 
         tally.read(REQUESTER_ACCOUNT, INSTRUMENT, sums);
@@ -39,7 +41,8 @@ class RfqTradesInFlightTest {
     }
 
     @Test
-    void tradesAccumulate_perAccountAndInstrument() {
+    @DisplayName("trades accumulate per account and instrument")
+    void tradesAccumulatePerAccountAndInstrument() {
         tally.add(1L, INSTRUMENT, REQUESTER_ACCOUNT, 0, DEALER_ACCOUNT, 50L, 5_000L);
         tally.add(2L, INSTRUMENT, REQUESTER_ACCOUNT, 1 /* sell */, DEALER_ACCOUNT, 20L, 2_000L);
         tally.add(3L, INSTRUMENT + 1, REQUESTER_ACCOUNT, 0, DEALER_ACCOUNT, 99L, 9_900L);
@@ -56,7 +59,8 @@ class RfqTradesInFlightTest {
     }
 
     @Test
-    void aSettleOfAnUnknownTrade_isIgnored_andATradeAddedTwiceCountsOnce() {
+    @DisplayName("a settle of an unknown trade is ignored and a trade added twice counts once")
+    void aSettleOfAnUnknownTradeIsIgnoredAndATradeAddedTwiceCountsOnce() {
         tally.settle(42L);
         tally.add(1L, INSTRUMENT, REQUESTER_ACCOUNT, 0, DEALER_ACCOUNT, 50L, 5_000L);
         tally.add(1L, INSTRUMENT, REQUESTER_ACCOUNT, 0, DEALER_ACCOUNT, 50L, 5_000L);
@@ -70,7 +74,8 @@ class RfqTradesInFlightTest {
     }
 
     @Test
-    void bothSidesOnOneAccount_countEachLeg() {
+    @DisplayName("both sides on one account count each leg")
+    void bothSidesOnOneAccountCountEachLeg() {
         tally.add(1L, INSTRUMENT, 0, 0, 0, 50L, 5_000L);
 
         tally.read(0, INSTRUMENT, sums);
@@ -83,7 +88,8 @@ class RfqTradesInFlightTest {
     }
 
     @Test
-    void aTooLargeSum_staysTooLarge_untilTheTradeThatMadeItIsSettled() {
+    @DisplayName("a too large sum stays too large until the trade that made it is settled")
+    void aTooLargeSumStaysTooLargeUntilTheTradeThatMadeItIsSettled() {
         tally.add(1L, INSTRUMENT, REQUESTER_ACCOUNT, 0, DEALER_ACCOUNT, 1L, Notional.TOO_LARGE);
         tally.add(2L, INSTRUMENT, REQUESTER_ACCOUNT, 0, DEALER_ACCOUNT, 1L, 300L);
 

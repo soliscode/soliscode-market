@@ -4,6 +4,7 @@ import java.util.List;
 import java.util.Map;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -99,7 +100,8 @@ class RfqEngineEndToEndTest {
     /// ---------------------------------------------------------------------
 
     @Test
-    void should_completeFullLifecycle_quoteRequestQuoteHitLift_endsWithTradeExecuted() {
+    @DisplayName("should complete full lifecycle quote request quote hit lift ends with trade executed")
+    void shouldCompleteFullLifecycleQuoteRequestQuoteHitLiftEndsWithTradeExecuted() {
         long rfqId = 42L;
         long quoteId = 7001L;
         long quantity = 100L;
@@ -163,7 +165,8 @@ class RfqEngineEndToEndTest {
     /// ---------------------------------------------------------------------
 
     @Test
-    void should_rejectQuoteRequest_whenProcessorPoolExhausted() {
+    @DisplayName("should reject quote request when processor pool exhausted")
+    void shouldRejectQuoteRequestWhenProcessorPoolExhausted() {
         // Drain the pool by opening four RFQs (each one keeps a processor in OPEN
         // until terminal). Use distinct rfqIds so the registry stays consistent.
         for (long rfqId = 1; rfqId <= 4; rfqId++) {
@@ -192,7 +195,8 @@ class RfqEngineEndToEndTest {
     /// ---------------------------------------------------------------------
 
     @Test
-    void should_cancelRfq_whenRequesterSendsPass() {
+    @DisplayName("should cancel rfq when requester sends pass")
+    void shouldCancelRfqWhenRequesterSendsPass() {
         long rfqId = 99L;
         engine.onCommand(TestRfqCommand.quoteRequest(
                 rfqId, REQUESTER_SESSION, INSTRUMENT, /* BUY */ 0, 100L));
@@ -217,7 +221,8 @@ class RfqEngineEndToEndTest {
     /// ---------------------------------------------------------------------
 
     @Test
-    void should_notCancelTheRfq_whenTheRequesterSendsQuoteCancel() {
+    @DisplayName("should not cancel the rfq when the requester sends quote cancel")
+    void shouldNotCancelTheRfqWhenTheRequesterSendsQuoteCancel() {
         long rfqId = 1234L;
         engine.onCommand(TestRfqCommand.quoteRequest(
                 rfqId, REQUESTER_SESSION, INSTRUMENT, /* BUY */ 0, 100L));
@@ -237,7 +242,8 @@ class RfqEngineEndToEndTest {
     /// ---------------------------------------------------------------------
 
     @Test
-    void should_ignoreUnknownCommandType_withoutException() {
+    @DisplayName("should ignore unknown command type without exception")
+    void shouldIgnoreUnknownCommandTypeWithoutException() {
         TestRfqCommand unknown = new TestRfqCommand();
         unknown.commandType = 99;
 
@@ -251,7 +257,8 @@ class RfqEngineEndToEndTest {
     /// ---------------------------------------------------------------------
 
     @Test
-    void should_rejectQuote_whenRfqNotFound() {
+    @DisplayName("should reject quote when rfq not found")
+    void shouldRejectQuoteWhenRfqNotFound() {
         TestRfqCommand quote = TestRfqCommand.quote(
                 999L, DEALER_SESSION, 1L, 10_0000L, 10_0500L, 100L, 1);
 
@@ -273,7 +280,8 @@ class RfqEngineEndToEndTest {
     /// ---------------------------------------------------------------------
 
     @Test
-    void should_reportQuoteNotFound_whenAQuoteCancelNamesNoRfq() {
+    @DisplayName("should report quote not found when a quote cancel names no rfq")
+    void shouldReportQuoteNotFoundWhenAQuoteCancelNamesNoRfq() {
         engine.onCommand(TestRfqCommand.requesterCancel(777L, REQUESTER_SESSION));
 
         // T-0301: the sender is told (QuoteStatus 9), not left guessing.
@@ -286,7 +294,8 @@ class RfqEngineEndToEndTest {
     /// ---------------------------------------------------------------------
 
     @Test
-    void should_rejectQuoteResponse_whenRfqNotFound() {
+    @DisplayName("should reject quote response when rfq not found")
+    void shouldRejectQuoteResponseWhenRfqNotFound() {
         TestRfqCommand hitLift = TestRfqCommand.hitLift(888L, REQUESTER_SESSION, 1L);
 
         engine.onCommand(hitLift);
@@ -302,7 +311,8 @@ class RfqEngineEndToEndTest {
     /// ---------------------------------------------------------------------
 
     @Test
-    void should_cancelRfq_whenRequesterSendsDoneAway() {
+    @DisplayName("should cancel rfq when requester sends done away")
+    void shouldCancelRfqWhenRequesterSendsDoneAway() {
         long rfqId = 55L;
         engine.onCommand(TestRfqCommand.quoteRequest(
                 rfqId, REQUESTER_SESSION, INSTRUMENT, 0, 100L));
@@ -325,7 +335,8 @@ class RfqEngineEndToEndTest {
     /// ---------------------------------------------------------------------
 
     @Test
-    void should_expireRfq_onWindowExpiredTimer() {
+    @DisplayName("should expire rfq on window expired timer")
+    void shouldExpireRfqOnWindowExpiredTimer() {
         long rfqId = 66L;
         engine.onCommand(TestRfqCommand.quoteRequest(
                 rfqId, REQUESTER_SESSION, INSTRUMENT, 0, 100L));
@@ -345,7 +356,8 @@ class RfqEngineEndToEndTest {
     /// ---------------------------------------------------------------------
 
     @Test
-    void should_expireRfq_onSelectionTimeoutTimer() {
+    @DisplayName("should expire rfq on selection timeout timer")
+    void shouldExpireRfqOnSelectionTimeoutTimer() {
         RfqProcessorPool pool2 = new RfqProcessorPool(4, 8,
                 new QuoteTypeEnforcer(false, 1));
         RfqEngine engineWithTimeout = new RfqEngine(
@@ -386,7 +398,8 @@ class RfqEngineEndToEndTest {
     /// ---------------------------------------------------------------------
 
     @Test
-    void should_ignoreTimerExpiry_whenRfqNotFound() {
+    @DisplayName("should ignore timer expiry when rfq not found")
+    void shouldIgnoreTimerExpiryWhenRfqNotFound() {
         TestRfqCommand timerCmd = new TestRfqCommand();
         timerCmd.commandType = 5;
         timerCmd.rfqId = 9999L;
@@ -402,7 +415,8 @@ class RfqEngineEndToEndTest {
     /// ---------------------------------------------------------------------
 
     @Test
-    void should_ignoreUnknownTimerType_withoutException() {
+    @DisplayName("should ignore unknown timer type without exception")
+    void shouldIgnoreUnknownTimerTypeWithoutException() {
         long rfqId = 101L;
         engine.onCommand(TestRfqCommand.quoteRequest(
                 rfqId, REQUESTER_SESSION, INSTRUMENT, 0, 100L));
@@ -420,7 +434,8 @@ class RfqEngineEndToEndTest {
     /// ---------------------------------------------------------------------
 
     @Test
-    void should_autoExecute_whenExecutionModeIsAutoBest() {
+    @DisplayName("should auto execute when execution mode is auto best")
+    void shouldAutoExecuteWhenExecutionModeIsAutoBest() {
         RfqProcessorPool autoBestPool = new RfqProcessorPool(4, 8,
                 new QuoteTypeEnforcer(false, 1));
         CapturingRfqEventPublisher autoBestPublisher = new CapturingRfqEventPublisher();
@@ -457,7 +472,8 @@ class RfqEngineEndToEndTest {
     /// ---------------------------------------------------------------------
 
     @Test
-    void should_ignoreUnknownQuoteRespType_withoutException() {
+    @DisplayName("should ignore unknown quote resp type without exception")
+    void shouldIgnoreUnknownQuoteRespTypeWithoutException() {
         long rfqId = 300L;
         engine.onCommand(TestRfqCommand.quoteRequest(
                 rfqId, REQUESTER_SESSION, INSTRUMENT, 0, 100L));

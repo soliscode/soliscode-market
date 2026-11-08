@@ -1,5 +1,6 @@
 package com.soliscode.market.matching;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -15,14 +16,16 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class MutableBookDeltaTest {
 
     @Test
-    void should_encodeTypeByte_when_constructed() {
+    @DisplayName("should encode type byte when constructed")
+    void shouldEncodeTypeByteWhenConstructed() {
         MutableBookDelta delta = new MutableBookDelta(4, false);
         assertThat(delta.buffer().getByte(0)).isEqualTo(MutableBookDelta.TYPE_BYTE);
         assertThat(MutableBookDelta.TYPE_BYTE).isEqualTo((byte) 0x06);
     }
 
     @Test
-    void should_rejectNonPositiveMaxEntries() {
+    @DisplayName("should reject non positive max entries")
+    void shouldRejectNonPositiveMaxEntries() {
         assertThatThrownBy(() -> new MutableBookDelta(0, false))
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new MutableBookDelta(-1, true))
@@ -30,7 +33,8 @@ class MutableBookDeltaTest {
     }
 
     @Test
-    void should_readBackFields_when_populated() {
+    @DisplayName("should read back fields when populated")
+    void shouldReadBackFieldsWhenPopulated() {
         MutableBookDelta delta = new MutableBookDelta(4, false);
         delta.setInstrumentId(42);
         delta.setSequenceNumber(100L);
@@ -47,7 +51,8 @@ class MutableBookDeltaTest {
     }
 
     @Test
-    void should_encodeAddAction_withFixWireValue0() {
+    @DisplayName("should encode add action with fix wire value 0")
+    void shouldEncodeAddActionWithFixWireValue0() {
         // AC-IMD-03: ADD → MDUpdateAction=0 (New)
         MutableBookDelta delta = new MutableBookDelta(2, false);
         delta.appendEntry(0, UpdateAction.ADD, 100L, 50L, 0);
@@ -56,7 +61,8 @@ class MutableBookDeltaTest {
     }
 
     @Test
-    void should_encodeModifyAction_withFixWireValue1() {
+    @DisplayName("should encode modify action with fix wire value 1")
+    void shouldEncodeModifyActionWithFixWireValue1() {
         // AC-IMD-04: MODIFY → MDUpdateAction=1 (Change)
         MutableBookDelta delta = new MutableBookDelta(2, false);
         delta.appendEntry(1, UpdateAction.MODIFY, 200L, 75L, 0);
@@ -64,7 +70,8 @@ class MutableBookDeltaTest {
     }
 
     @Test
-    void should_encodeDeleteAction_withFixWireValue2_andZeroQuantity() {
+    @DisplayName("should encode delete action with fix wire value 2 and zero quantity")
+    void shouldEncodeDeleteActionWithFixWireValue2AndZeroQuantity() {
         // AC-IMD-05: DELETE → MDUpdateAction=2 (Delete), MDEntrySize=0
         MutableBookDelta delta = new MutableBookDelta(2, false);
         delta.appendEntry(0, UpdateAction.DELETE, 300L, 0L, 0);
@@ -73,7 +80,8 @@ class MutableBookDeltaTest {
     }
 
     @Test
-    void should_holdMultipleEntries_when_appendedInOrder() {
+    @DisplayName("should hold multiple entries when appended in order")
+    void shouldHoldMultipleEntriesWhenAppendedInOrder() {
         // AC-IMD-06: multi-level delta carries one entry per affected level
         MutableBookDelta delta = new MutableBookDelta(4, false);
         delta.appendEntry(0, UpdateAction.ADD,    10_500L, 10L, 0);
@@ -94,7 +102,8 @@ class MutableBookDeltaTest {
     }
 
     @Test
-    void should_readOrderCount_when_orderCountEnabled() {
+    @DisplayName("should read order count when order count enabled")
+    void shouldReadOrderCountWhenOrderCountEnabled() {
         // AC-IMD-29: ORDER_COUNT enabled → NumberOfOrders present
         MutableBookDelta delta = new MutableBookDelta(2, true);
         assertThat(delta.orderCountEnabled()).isTrue();
@@ -103,7 +112,8 @@ class MutableBookDeltaTest {
     }
 
     @Test
-    void should_ignoreOrderCount_when_orderCountDisabled() {
+    @DisplayName("should ignore order count when order count disabled")
+    void shouldIgnoreOrderCountWhenOrderCountDisabled() {
         // AC-IMD-29: ORDER_COUNT disabled → field absent (returns 0)
         MutableBookDelta delta = new MutableBookDelta(2, false);
         assertThat(delta.orderCountEnabled()).isFalse();
@@ -112,7 +122,8 @@ class MutableBookDeltaTest {
     }
 
     @Test
-    void should_throwOnBounds_when_accessingEmptyOrOverflow() {
+    @DisplayName("should throw on bounds when accessing empty or overflow")
+    void shouldThrowOnBoundsWhenAccessingEmptyOrOverflow() {
         MutableBookDelta delta = new MutableBookDelta(2, false);
         assertThatThrownBy(() -> delta.side(0))
                 .isInstanceOf(IndexOutOfBoundsException.class);
@@ -123,7 +134,8 @@ class MutableBookDeltaTest {
     }
 
     @Test
-    void should_throwOnAppend_when_bufferFull() {
+    @DisplayName("should throw on append when buffer full")
+    void shouldThrowOnAppendWhenBufferFull() {
         MutableBookDelta delta = new MutableBookDelta(1, false);
         delta.appendEntry(0, UpdateAction.ADD, 1L, 1L, 0);
         assertThatThrownBy(() -> delta.appendEntry(0, UpdateAction.ADD, 2L, 2L, 0))
@@ -132,7 +144,8 @@ class MutableBookDeltaTest {
     }
 
     @Test
-    void should_resetEntryCount_preservingHeaderFields() {
+    @DisplayName("should reset entry count preserving header fields")
+    void shouldResetEntryCountPreservingHeaderFields() {
         MutableBookDelta delta = new MutableBookDelta(2, false);
         delta.setInstrumentId(5);
         delta.setSequenceNumber(99L);

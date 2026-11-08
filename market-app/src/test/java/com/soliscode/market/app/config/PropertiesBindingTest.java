@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.WebApplicationType;
@@ -61,7 +62,8 @@ class PropertiesBindingTest {
     /// record with several constructors, beside a command-line value on the same root; an
     /// instrument that sets none settles T+2.
     @Test
-    void instrumentSettlementLag_bindsFromYaml_andDefaultsToTwoDays() {
+    @DisplayName("instrument settlement lag binds from yaml and defaults to two days")
+    void instrumentSettlementLagBindsFromYamlAndDefaultsToTwoDays() {
         try (ConfigurableApplicationContext ctx = boot("--market.matching.thread-count=7")) {
             List<InstrumentsProperties.InstrumentConfig> instruments =
                     ctx.getBean(InstrumentsProperties.class).instruments();
@@ -77,7 +79,8 @@ class PropertiesBindingTest {
     /// RFQ record, and `market.instrument-groups.groups[*].rfq-dealers-per-request-min` and `-max` on the
     /// group, beside a command-line value; an instrument that sets none has none.
     @Test
-    void rfqDealersPerRequestBounds_bindPerInstrumentAndPerGroup() {
+    @DisplayName("rfq dealers per request bounds bind per instrument and per group")
+    void rfqDealersPerRequestBoundsBindPerInstrumentAndPerGroup() {
         try (ConfigurableApplicationContext ctx = boot("--market.matching.thread-count=7")) {
             List<InstrumentsProperties.InstrumentConfig> instruments =
                     ctx.getBean(InstrumentsProperties.class).instruments();
@@ -98,7 +101,8 @@ class PropertiesBindingTest {
     /// T-0256: the venue's schedule mode binds from the command line and an instrument's from YAML;
     /// the instrument's overrides the venue's, and an instrument that sets none takes the venue's.
     @Test
-    void scheduleMode_bindsForTheVenueAndPerInstrument() {
+    @DisplayName("schedule mode binds for the venue and per instrument")
+    void scheduleModeBindsForTheVenueAndPerInstrument() {
         try (ConfigurableApplicationContext ctx = boot("--market.trading-schedule.mode=CONTINUOUS")) {
             TradingScheduleProperties schedule = ctx.getBean(TradingScheduleProperties.class);
             InstrumentsProperties instruments = ctx.getBean(InstrumentsProperties.class);
@@ -113,7 +117,8 @@ class PropertiesBindingTest {
     /// T-0253: `market.instruments[*].eod.settlement-mode` binds beside the lag, and an instrument
     /// that sets none takes the venue's mode.
     @Test
-    void instrumentSettlementMode_bindsFromYaml() {
+    @DisplayName("instrument settlement mode binds from yaml")
+    void instrumentSettlementModeBindsFromYaml() {
         try (ConfigurableApplicationContext ctx = boot("--market.matching.thread-count=7")) {
             InstrumentsProperties instruments = ctx.getBean(InstrumentsProperties.class);
 
@@ -128,7 +133,8 @@ class PropertiesBindingTest {
     /// T-0240: `market.trading-calendar.*` binds from YAML (lists and a list of nested records),
     /// with a command-line list on the same root (which replaces the YAML list whole).
     @Test
-    void tradingCalendarRoot_bindsItsListsAndSpecialSessions() {
+    @DisplayName("trading calendar root binds its lists and special sessions")
+    void tradingCalendarRootBindsItsListsAndSpecialSessions() {
         try (ConfigurableApplicationContext ctx = boot(
                 "--market.trading-calendar.closed-dates=2026-01-13,2026-12-25")) {
             TradingCalendarProperties calendar = ctx.getBean(TradingCalendarProperties.class);
@@ -144,7 +150,8 @@ class PropertiesBindingTest {
 
     /// T-0236: `market.pre-trade.max-gtd-days` binds, and is absent (no limit) by default.
     @Test
-    void preTradeRoot_bindsMaxGtdDays_andLeavesItUnsetByDefault() {
+    @DisplayName("pre trade root binds max gtd days and leaves it unset by default")
+    void preTradeRootBindsMaxGtdDaysAndLeavesItUnsetByDefault() {
         try (ConfigurableApplicationContext ctx = boot()) {
             assertThat(ctx.getBean(PreTradeProperties.class).maxGtdDays()).isNull();
         }
@@ -154,7 +161,8 @@ class PropertiesBindingTest {
     }
 
     @Test
-    void matchingRoot_bindsNonNull_underMixedCliAndYaml() {
+    @DisplayName("matching root binds non null under mixed cli and yaml")
+    void matchingRootBindsNonNullUnderMixedCliAndYaml() {
         try (ConfigurableApplicationContext ctx = boot(
                 "--market.matching.thread-count=7")) {
             MatchingProperties matching = ctx.getBean(MatchingProperties.class);
@@ -177,7 +185,8 @@ class PropertiesBindingTest {
     }
 
     @Test
-    void sessionRoots_bindNonNull_underMixedCliAndYaml() {
+    @DisplayName("session roots bind non null under mixed cli and yaml")
+    void sessionRootsBindNonNullUnderMixedCliAndYaml() {
         try (ConfigurableApplicationContext ctx = boot(
                 "--market.sessions.max-auth-failures=9",
                 "--market.session.mass-cancel.total-affected-semantics=CONFIRMED")) {
@@ -203,7 +212,8 @@ class PropertiesBindingTest {
     }
 
     @Test
-    void artioMarketDataLibraryStreams_defaultToArtio_andBindFromCli() {
+    @DisplayName("artio market data library streams default to artio and bind from cli")
+    void artioMarketDataLibraryStreamsDefaultToArtioAndBindFromCli() {
         try (ConfigurableApplicationContext ctx = boot()) {
             ArtioProperties.MarketData md = ctx.getBean(ArtioProperties.class).marketData();
             assertThat(md.inboundLibraryStream()).isEqualTo(1);
@@ -226,7 +236,8 @@ class PropertiesBindingTest {
     /// `@ConstructorBinding`, otherwise Spring's binder silently produces
     /// null under mixed CLI+YAML sources.
     @Test
-    void everyMultiConstructorPropertiesRecord_carriesConstructorBinding() {
+    @DisplayName("every multi constructor properties record carries constructor binding")
+    void everyMultiConstructorPropertiesRecordCarriesConstructorBinding() {
         List<Class<?>> roots = List.of(
                 TopologyProperties.class, ConfigSourceProperties.class,
                 MatchingProperties.class, OrderEntryProperties.class,

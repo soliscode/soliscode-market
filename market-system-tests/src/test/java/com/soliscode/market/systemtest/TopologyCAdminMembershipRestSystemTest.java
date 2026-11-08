@@ -6,6 +6,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -35,7 +36,8 @@ class TopologyCAdminMembershipRestSystemTest extends TopologyCAdminRelaySystemTe
     }
 
     @Test
-    void createFirm_withValidKey_returns200_andFirmVisible() throws Exception {
+    @DisplayName("create firm with valid key returns 200 and firm visible")
+    void createFirmWithValidKeyReturns200AndFirmVisible() throws Exception {
         int firmId = 151;
         String body = """
                 {"id": 151, "name": "RestFirmC", "smpEnabled": true,
@@ -55,7 +57,8 @@ class TopologyCAdminMembershipRestSystemTest extends TopologyCAdminRelaySystemTe
     }
 
     @Test
-    void createFirm_missingReason_returns400() throws Exception {
+    @DisplayName("create firm missing reason returns 400")
+    void createFirmMissingReasonReturns400() throws Exception {
         String body = """
                 {"id": 152, "name": "NoReason", "smpEnabled": false}
                 """;
@@ -66,7 +69,8 @@ class TopologyCAdminMembershipRestSystemTest extends TopologyCAdminRelaySystemTe
     }
 
     @Test
-    void createFirm_withoutAuthHeader_returns401() throws Exception {
+    @DisplayName("create firm without auth header returns 401")
+    void createFirmWithoutAuthHeaderReturns401() throws Exception {
         String body = """
                 {"id": 153, "name": "Unauth", "smpEnabled": false,
                  "reason": "should be rejected"}
@@ -84,7 +88,8 @@ class TopologyCAdminMembershipRestSystemTest extends TopologyCAdminRelaySystemTe
     }
 
     @Test
-    void suspendAndResumeFirm_propagateToMembershipService() throws Exception {
+    @DisplayName("suspend and resume firm propagate to membership service")
+    void suspendAndResumeFirmPropagateToMembershipService() throws Exception {
         assertThat(post("/admin/firms",
                 """
                 {"id": 154, "name": "SuspendableC", "smpEnabled": false,
@@ -100,7 +105,8 @@ class TopologyCAdminMembershipRestSystemTest extends TopologyCAdminRelaySystemTe
     }
 
     @Test
-    void createAccount_withValidKey_andCloseAccount() throws Exception {
+    @DisplayName("create account with valid key and close account")
+    void createAccountWithValidKeyAndCloseAccount() throws Exception {
         int accountId = 15501;
 
         assertThat(post("/admin/firms",
@@ -129,7 +135,8 @@ class TopologyCAdminMembershipRestSystemTest extends TopologyCAdminRelaySystemTe
     }
 
     @Test
-    void updateFirm_partialUpdate_preservesOtherFields() throws Exception {
+    @DisplayName("update firm partial update preserves other fields")
+    void updateFirmPartialUpdatePreservesOtherFields() throws Exception {
         int firmId = 156;
         assertThat(post("/admin/firms",
                 """
@@ -146,7 +153,8 @@ class TopologyCAdminMembershipRestSystemTest extends TopologyCAdminRelaySystemTe
     }
 
     @Test
-    void suspendUnknownFirm_returns404() throws Exception {
+    @DisplayName("suspend unknown firm returns 404")
+    void suspendUnknownFirmReturns404() throws Exception {
         HttpResponse<String> response = post("/admin/firms/9999/suspend",
                 "{\"reason\":\"no such firm\"}", VALID_KEY);
         assertThat(response.statusCode()).isEqualTo(404);
@@ -158,7 +166,8 @@ class TopologyCAdminMembershipRestSystemTest extends TopologyCAdminRelaySystemTe
     // ------------------------------------------------------------------
 
     @Test
-    void addSession_andRemoveSession_propagateToMembershipService() throws Exception {
+    @DisplayName("add session and remove session propagate to membership service")
+    void addSessionAndRemoveSessionPropagateToMembershipService() throws Exception {
         int firmId = 251;
         assertThat(post("/admin/firms",
                 """
@@ -188,7 +197,8 @@ class TopologyCAdminMembershipRestSystemTest extends TopologyCAdminRelaySystemTe
     }
 
     @Test
-    void addSession_missingTargetCompId_returns400() throws Exception {
+    @DisplayName("add session missing target comp id returns 400")
+    void addSessionMissingTargetCompIdReturns400() throws Exception {
         assertThat(post("/admin/firms",
                 """
                 {"id": 252, "name": "XC", "smpEnabled": false,
@@ -204,7 +214,8 @@ class TopologyCAdminMembershipRestSystemTest extends TopologyCAdminRelaySystemTe
     }
 
     @Test
-    void updateSession_togglesCancelOnDisconnect() throws Exception {
+    @DisplayName("update session toggles cancel on disconnect")
+    void updateSessionTogglesCancelOnDisconnect() throws Exception {
         assertThat(post("/admin/firms",
                 """
                 {"id": 253, "name": "YC", "smpEnabled": false,

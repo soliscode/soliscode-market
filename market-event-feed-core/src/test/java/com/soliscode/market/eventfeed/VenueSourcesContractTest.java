@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import org.agrona.concurrent.UnsafeBuffer;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -40,7 +41,8 @@ class VenueSourcesContractTest {
     Path tmp;
 
     @Test
-    void eventLog_decodesEventLogWriterEntries_includingPhaseChange() {
+    @DisplayName("event log decodes event log writer entries including phase change")
+    void eventLogDecodesEventLogWriterEntriesIncludingPhaseChange() {
         Path eventLog = tmp.resolve("events");
         try (EventLogWriter writer = new EventLogWriter(eventLog.toString())) {
             writer.append(new MutableMatchingEvent()
@@ -70,7 +72,8 @@ class VenueSourcesContractTest {
     }
 
     @Test
-    void rfqEvents_decodesChronicleRfqEventJournalEntries_withTheJournalsIndexes() {
+    @DisplayName("rfq events decodes chronicle rfq event journal entries with the journals indexes")
+    void rfqEventsDecodesChronicleRfqEventJournalEntriesWithTheJournalsIndexes() {
         Path journalDir = VenuePaths.defaultRfqEventLogDir(tmp.resolve("events"));
         List<Long> written = new ArrayList<>();
         try (ChronicleRfqEventJournal journal = new ChronicleRfqEventJournal(journalDir)) {
@@ -102,7 +105,8 @@ class VenueSourcesContractTest {
     }
 
     @Test
-    void rfqEvents_withoutTheJournal_isNotPresent_andCreatesNothing() {
+    @DisplayName("rfq events without the journal is not present and creates nothing")
+    void rfqEventsWithoutTheJournalIsNotPresentAndCreatesNothing() {
         Path journalDir = VenuePaths.defaultRfqEventLogDir(tmp.resolve("events"));
         try (ChronicleFeedSource<RfqEvent> source = VenueSources.rfqEvents(journalDir)) {
             assertThat(source.tryOpen(FeedSource.NO_POSITION)).isEqualTo(OpenResult.NOT_PRESENT);
@@ -118,7 +122,8 @@ class VenueSourcesContractTest {
     }
 
     @Test
-    void bookChanged_decodesBookChangedLogWriterEntries_underTheEventLogSubdirectory() {
+    @DisplayName("book changed decodes book changed log writer entries under the event log subdirectory")
+    void bookChangedDecodesBookChangedLogWriterEntriesUnderTheEventLogSubdirectory() {
         Path eventLog = tmp.resolve("events");
         MutableBookChanged book = new MutableBookChanged(5);
         book.instrumentId(17);
@@ -143,7 +148,8 @@ class VenueSourcesContractTest {
     }
 
     @Test
-    void commandLog_decodesSequencerLogWriterFrames() {
+    @DisplayName("command log decodes sequencer log writer frames")
+    void commandLogDecodesSequencerLogWriterFrames() {
         Path commandLog = tmp.resolve("commands");
         byte[] payload = "sbe-command-bytes".getBytes(StandardCharsets.US_ASCII);
         try (SequencerLogWriter writer = new SequencerLogWriter(commandLog.toString())) {
@@ -164,7 +170,8 @@ class VenueSourcesContractTest {
     }
 
     @Test
-    void adminBroadcast_decodesAdminBroadcastChannelRecords() {
+    @DisplayName("admin broadcast decodes admin broadcast channel records")
+    void adminBroadcastDecodesAdminBroadcastChannelRecords() {
         Path broadcast = tmp.resolve("admin-broadcast");
         byte[] scratch = new byte[AdminBroadcastFrame.MAX_RECORD_BYTES];
         int length = AdminBroadcastFrame.encode(scratch, (byte) AdminCommandType.UPDATE_CONFIG_TYPED.wireValue(),

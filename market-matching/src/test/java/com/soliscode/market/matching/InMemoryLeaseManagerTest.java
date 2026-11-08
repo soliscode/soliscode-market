@@ -1,5 +1,6 @@
 package com.soliscode.market.matching;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -14,20 +15,23 @@ import static org.assertj.core.api.Assertions.assertThatNoException;
 class InMemoryLeaseManagerTest {
 
     @Test
-    void should_alwaysBeHeld_after_construction() {
+    @DisplayName("should always be held after construction")
+    void shouldAlwaysBeHeldAfterConstruction() {
         InMemoryLeaseManager manager = new InMemoryLeaseManager();
         assertThat(manager.isHeld()).isTrue();
     }
 
     @Test
-    void should_returnPositiveToken_on_acquire() {
+    @DisplayName("should return positive token on acquire")
+    void shouldReturnPositiveTokenOnAcquire() {
         InMemoryLeaseManager manager = new InMemoryLeaseManager();
         long token = manager.tryAcquire();
         assertThat(token).isGreaterThan(0L);
     }
 
     @Test
-    void should_returnPositiveToken_on_secondAcquire() {
+    @DisplayName("should return positive token on second acquire")
+    void shouldReturnPositiveTokenOnSecondAcquire() {
         // InMemoryLeaseManager always returns the same token — no -1 because there is no contention
         InMemoryLeaseManager manager = new InMemoryLeaseManager();
         long token1 = manager.tryAcquire();
@@ -37,7 +41,8 @@ class InMemoryLeaseManagerTest {
     }
 
     @Test
-    void should_notBecomeUnheld_after_heartbeat() {
+    @DisplayName("should not become unheld after heartbeat")
+    void shouldNotBecomeUnheldAfterHeartbeat() {
         InMemoryLeaseManager manager = new InMemoryLeaseManager();
         long token = manager.tryAcquire();
         manager.heartbeat(token);
@@ -45,7 +50,8 @@ class InMemoryLeaseManagerTest {
     }
 
     @Test
-    void should_becomeUnheld_after_release() {
+    @DisplayName("should become unheld after release")
+    void shouldBecomeUnheldAfterRelease() {
         InMemoryLeaseManager manager = new InMemoryLeaseManager();
         long token = manager.tryAcquire();
         manager.release(token);
@@ -53,28 +59,32 @@ class InMemoryLeaseManagerTest {
     }
 
     @Test
-    void should_returnCurrentFencingToken() {
+    @DisplayName("should return current fencing token")
+    void shouldReturnCurrentFencingToken() {
         InMemoryLeaseManager manager = new InMemoryLeaseManager();
         long token = manager.tryAcquire();
         assertThat(manager.currentFencingToken()).isEqualTo(token);
     }
 
     @Test
-    void should_notThrow_on_heartbeat_with_staleToken() {
+    @DisplayName("should not throw on heartbeat with stale token")
+    void shouldNotThrowOnHeartbeatWithStaleToken() {
         InMemoryLeaseManager manager = new InMemoryLeaseManager();
         long token = manager.tryAcquire();
         assertThatNoException().isThrownBy(() -> manager.heartbeat(token - 1));
     }
 
     @Test
-    void should_notThrow_on_release_with_staleToken() {
+    @DisplayName("should not throw on release with stale token")
+    void shouldNotThrowOnReleaseWithStaleToken() {
         InMemoryLeaseManager manager = new InMemoryLeaseManager();
         manager.tryAcquire();
         assertThatNoException().isThrownBy(() -> manager.release(0L));
     }
 
     @Test
-    void should_beThreadSafe_for_isHeld() throws InterruptedException {
+    @DisplayName("should be thread safe for is held")
+    void shouldBeThreadSafeForIsHeld() throws InterruptedException {
         InMemoryLeaseManager manager = new InMemoryLeaseManager();
         manager.tryAcquire();
         int[] errors = {0};

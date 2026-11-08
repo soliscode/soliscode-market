@@ -1,5 +1,6 @@
 package com.soliscode.market.admin;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -17,7 +18,8 @@ class AdminIdempotencyEnforcerTest {
     }
 
     @Test
-    void should_alwaysForward_killSwitchCommands() {
+    @DisplayName("should always forward kill switch commands")
+    void shouldAlwaysForwardKillSwitchCommands() {
         assertThat(enforcer.shouldForward(
             commandWithType(AdminCommandType.KILL_SWITCH_SESSION.wireValue()))).isTrue();
         assertThat(enforcer.shouldForward(
@@ -27,13 +29,15 @@ class AdminIdempotencyEnforcerTest {
     }
 
     @Test
-    void should_alwaysForward_unblockCommand() {
+    @DisplayName("should always forward unblock command")
+    void shouldAlwaysForwardUnblockCommand() {
         assertThat(enforcer.shouldForward(
             commandWithType(AdminCommandType.UNBLOCK_TARGET.wireValue()))).isTrue();
     }
 
     @Test
-    void should_forward_instrumentStateCommands() {
+    @DisplayName("should forward instrument state commands")
+    void shouldForwardInstrumentStateCommands() {
         assertThat(enforcer.shouldForward(
             commandWithType(AdminCommandType.HALT_INSTRUMENT.wireValue()))).isTrue();
         assertThat(enforcer.shouldForward(
@@ -43,7 +47,8 @@ class AdminIdempotencyEnforcerTest {
     }
 
     @Test
-    void should_forward_queryCommands() {
+    @DisplayName("should forward query commands")
+    void shouldForwardQueryCommands() {
         assertThat(enforcer.shouldForward(
             commandWithType(AdminCommandType.QUERY_INSTRUMENT_STATE.wireValue()))).isTrue();
         assertThat(enforcer.shouldForward(

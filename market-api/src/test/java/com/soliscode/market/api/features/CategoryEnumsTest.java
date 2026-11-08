@@ -3,6 +3,7 @@ package com.soliscode.market.api.features;
 import java.util.Arrays;
 import java.util.List;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -145,7 +146,8 @@ class CategoryEnumsTest {
     }
 
     @Test
-    void crossAndMultilegAreUnimplementedT0031_andInstrumentDiscoveryIsImplemented() {
+    @DisplayName("cross and multileg are unimplemented T0031 and instrument discovery is implemented")
+    void crossAndMultilegAreUnimplementedT0031AndInstrumentDiscoveryIsImplemented() {
         assertUnimplemented("T-0031", CrossMultilegFeature.CROSS, CrossMultilegFeature.MULTILEG);
         // Feature 041 (T-0294): single-instrument definitions and lists.
         assertImplemented(CrossMultilegFeature.SECURITY_DEFINITION_REQUEST);

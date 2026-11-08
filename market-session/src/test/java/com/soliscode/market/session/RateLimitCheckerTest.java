@@ -2,6 +2,7 @@ package com.soliscode.market.session;
 
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -36,7 +37,8 @@ class RateLimitCheckerTest {
 
     // --- AC-RL-01: session bucket pass ---
     @Test
-    void should_passCheck_whenSessionBucketHasSufficientTokens() {
+    @DisplayName("should pass check when session bucket has sufficient tokens")
+    void shouldPassCheckWhenSessionBucketHasSufficientTokens() {
         RateLimitChecker checker = checker(false, null, null, null);
         WeightedTokenBucket bucket = new WeightedTokenBucket(100.0, 0.0);
         SessionRateLimitContext ctx = new SessionRateLimitContext(bucket, null);
@@ -45,7 +47,8 @@ class RateLimitCheckerTest {
 
     // --- AC-RL-02: session bucket reject ---
     @Test
-    void should_rejectWithSessionText_whenSessionBucketExhausted() {
+    @DisplayName("should reject with session text when session bucket exhausted")
+    void shouldRejectWithSessionTextWhenSessionBucketExhausted() {
         RateLimitChecker checker = checker(false, null, null, null);
         WeightedTokenBucket bucket = new WeightedTokenBucket(1.0, 0.0);
         // exhaust
@@ -57,7 +60,8 @@ class RateLimitCheckerTest {
 
     // --- AC-RL-10: firm bucket pass ---
     @Test
-    void should_passCheck_whenFirmBucketEnabled_and_bothHaveTokens() {
+    @DisplayName("should pass check when firm bucket enabled and both have tokens")
+    void shouldPassCheckWhenFirmBucketEnabledAndBothHaveTokens() {
         FirmTokenBucket firmBucket = new FirmTokenBucket(100.0, 0.0);
         firmBucketRegistry.register(1, firmBucket);
         RateLimitChecker checker = checker(true, null, null, null);
@@ -68,7 +72,8 @@ class RateLimitCheckerTest {
 
     // --- AC-RL-11: firm bucket reject ---
     @Test
-    void should_rejectWithFirmText_whenFirmBucketExhausted() {
+    @DisplayName("should reject with firm text when firm bucket exhausted")
+    void shouldRejectWithFirmTextWhenFirmBucketExhausted() {
         FirmTokenBucket firmBucket = new FirmTokenBucket(1.0, 0.0);
         // exhaust
         firmBucket.tryConsume(1.0);
@@ -82,7 +87,8 @@ class RateLimitCheckerTest {
 
     // --- AC-RL-12: refund session on firm rejection ---
     @Test
-    void should_refundSessionTokens_whenFirmBucketRejects() {
+    @DisplayName("should refund session tokens when firm bucket rejects")
+    void shouldRefundSessionTokensWhenFirmBucketRejects() {
         FirmTokenBucket firmBucket = new FirmTokenBucket(1.0, 0.0);
         // exhaust firm
         firmBucket.tryConsume(1.0);
@@ -99,14 +105,16 @@ class RateLimitCheckerTest {
 
     // --- Rate limiting disabled ---
     @Test
-    void should_returnNull_whenRateLimitingDisabled() {
+    @DisplayName("should return null when rate limiting disabled")
+    void shouldReturnNullWhenRateLimitingDisabled() {
         RateLimitChecker checker = checker(false, null, null, null);
         assertThat(checker.check("D", null, 0)).isNull();
     }
 
     // --- OTR REJECT mode ---
     @Test
-    void should_rejectInOtrRejectMode_whenRatioExceeded() {
+    @DisplayName("should reject in otr reject mode when ratio exceeded")
+    void shouldRejectInOtrRejectModeWhenRatioExceeded() {
         RateLimitChecker checker = checker(false, null, 5.0, RateLimitChecker.OtrAction.REJECT);
         OrderToTradeMonitor otr = new OrderToTradeMonitor(300);
         for (int i = 0; i < 10; i++) {
@@ -121,7 +129,8 @@ class RateLimitCheckerTest {
 
     // --- OTR MONITOR mode ---
     @Test
-    void should_returnNull_inOtrMonitorMode_whenRatioExceeded() {
+    @DisplayName("should return null in otr monitor mode when ratio exceeded")
+    void shouldReturnNullInOtrMonitorModeWhenRatioExceeded() {
         RateLimitChecker checker = checker(false, null, 5.0, RateLimitChecker.OtrAction.MONITOR);
         OrderToTradeMonitor otr = new OrderToTradeMonitor(300);
         for (int i = 0; i < 10; i++) {
@@ -135,7 +144,8 @@ class RateLimitCheckerTest {
 
     // --- Zero-weight messages are effectively exempt ---
     @Test
-    void should_notConsumeTokens_whenWeightIsZero() {
+    @DisplayName("should not consume tokens when weight is zero")
+    void shouldNotConsumeTokensWhenWeightIsZero() {
         MessageWeightTable table = MessageWeightTable.of(1.0, 0.0, 1.0, 1.0, 1.0, 1.0, 1.0);
         RateLimitChecker checker = new RateLimitChecker(
                 table, firmBucketRegistry, false, noOtrSettings());
@@ -150,7 +160,8 @@ class RateLimitCheckerTest {
 
     // --- Weighted token consumption ---
     @Test
-    void should_consumeWeightedTokens_perMessageType() {
+    @DisplayName("should consume weighted tokens per message type")
+    void shouldConsumeWeightedTokensPerMessageType() {
         MessageWeightTable table = MessageWeightTable.of(2.0, 0.5, 1.0, 1.0, 1.0, 1.0, 1.0);
         RateLimitChecker checker = new RateLimitChecker(
                 table, firmBucketRegistry, false, noOtrSettings());
@@ -164,7 +175,8 @@ class RateLimitCheckerTest {
 
     // --- Firm bucket not checked when no firm ---
     @Test
-    void should_handleNullFirmId_whenFirmBucketNotApplicable() {
+    @DisplayName("should handle null firm id when firm bucket not applicable")
+    void shouldHandleNullFirmIdWhenFirmBucketNotApplicable() {
         RateLimitChecker checker = checker(true, null, null, null);
         WeightedTokenBucket bucket = new WeightedTokenBucket(100.0, 0.0);
         SessionRateLimitContext ctx = new SessionRateLimitContext(bucket, null);
@@ -174,7 +186,8 @@ class RateLimitCheckerTest {
 
     // --- Both buckets disabled ---
     @Test
-    void should_returnNull_whenBothBucketsDisabled() {
+    @DisplayName("should return null when both buckets disabled")
+    void shouldReturnNullWhenBothBucketsDisabled() {
         RateLimitChecker checker = checker(false, null, null, null);
         SessionRateLimitContext ctx = new SessionRateLimitContext(null, null);
         assertThat(checker.check("D", ctx, 0)).isNull();
@@ -182,7 +195,8 @@ class RateLimitCheckerTest {
 
     // --- Session rejects before firm ---
     @Test
-    void should_notRefundSession_whenSessionBucketRejects() {
+    @DisplayName("should not refund session when session bucket rejects")
+    void shouldNotRefundSessionWhenSessionBucketRejects() {
         FirmTokenBucket firmBucket = new FirmTokenBucket(100.0, 0.0);
         firmBucketRegistry.register(1, firmBucket);
         RateLimitChecker checker = checker(true, null, null, null);
@@ -198,7 +212,8 @@ class RateLimitCheckerTest {
 
     // --- Firm bucket not checked when firmId unknown ---
     @Test
-    void should_checkFirmBucketOnly_whenFirmIdPresent() {
+    @DisplayName("should check firm bucket only when firm id present")
+    void shouldCheckFirmBucketOnlyWhenFirmIdPresent() {
         RateLimitChecker checker = checker(true, null, null, null);
         WeightedTokenBucket bucket = new WeightedTokenBucket(100.0, 0.0);
         SessionRateLimitContext ctx = new SessionRateLimitContext(bucket, null);

@@ -7,6 +7,7 @@ import java.util.Deque;
 import java.util.List;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -100,7 +101,8 @@ class EventLogCatchUpReaderTest {
     }
 
     @Test
-    void catchUp_replaysAllEvents_advancesWatermark_primesFilter() {
+    @DisplayName("catch up replays all events advances watermark primes filter")
+    void catchUpReplaysAllEventsAdvancesWatermarkPrimesFilter() {
         orderContextStore.put(makeCtx(1L, "ORD-1"));
         orderContextStore.put(makeCtx(2L, "ORD-2"));
 
@@ -127,7 +129,8 @@ class EventLogCatchUpReaderTest {
     }
 
     @Test
-    void catchUp_skipsVenueStateEvents_evenWhenTheirIdCollidesWithAnOrder() {
+    @DisplayName("catch up skips venue state events even when their id collides with an order")
+    void catchUpSkipsVenueStateEventsEvenWhenTheirIdCollidesWithAnOrder() {
         // T-0190: PHASE_CHANGE / KILL_SWITCH_ACK / PRICE_REFERENCE carry an instrument or target id
         // in orderId; order 1 exists, and none of them may be replayed as its execution report.
         orderContextStore.put(makeCtx(1L, "ORD-1"));
@@ -148,7 +151,8 @@ class EventLogCatchUpReaderTest {
     }
 
     @Test
-    void catchUp_eventWithoutContext_isCounted_butSkipsBuild() {
+    @DisplayName("catch up event without context is counted but skips build")
+    void catchUpEventWithoutContextIsCountedButSkipsBuild() {
         // Only orderId 1 has a context; orderId 99 does not.
         orderContextStore.put(makeCtx(1L, "ORD-1"));
 
@@ -169,7 +173,8 @@ class EventLogCatchUpReaderTest {
     }
 
     @Test
-    void catchUp_emptyLog_countsZero_stillPrimesFilter() {
+    @DisplayName("catch up empty log counts zero still primes filter")
+    void catchUpEmptyLogCountsZeroStillPrimesFilter() {
         var reader = new EventLogCatchUpReader(
                 positions, orderContextStore, execReportBuilder, duplicateEventFilter,
                 1, position -> new FakeTailer(new ArrayDeque<>(), 0L));
@@ -184,7 +189,8 @@ class EventLogCatchUpReaderTest {
     }
 
     @Test
-    void catchUp_pollThrows_wrappedAsRuntimeException() {
+    @DisplayName("catch up poll throws wrapped as runtime exception")
+    void catchUpPollThrowsWrappedAsRuntimeException() {
         EventLogTailer throwingTailer = new EventLogTailer() {
             @Override public MatchingEvent poll() {
                 throw new IllegalStateException("queue corrupt");
@@ -207,7 +213,8 @@ class EventLogCatchUpReaderTest {
 
     /// ADR 045: events after the reported position are left for the poller, which reports them.
     @Test
-    void catchUp_appliesOnlyUpToTheReportedPosition() {
+    @DisplayName("catch up applies only up to the reported position")
+    void catchUpAppliesOnlyUpToTheReportedPosition() {
         orderContextStore.put(makeCtx(1L, "ORD-1"));
         positions.initialise(0L, 2L);
         Deque<MatchingEvent> events = new ArrayDeque<>(List.of(
@@ -225,7 +232,8 @@ class EventLogCatchUpReaderTest {
 
     /// ADR 045: the rebuild reads after rebuild-from.
     @Test
-    void catchUp_readsAfterRebuildFrom() {
+    @DisplayName("catch up reads after rebuild from")
+    void catchUpReadsAfterRebuildFrom() {
         positions.initialise(7L, 9L);
         long[] openedAt = new long[1];
         var reader = new EventLogCatchUpReader(

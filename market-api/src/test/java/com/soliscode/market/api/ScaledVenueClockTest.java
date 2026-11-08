@@ -6,6 +6,7 @@ import java.time.ZoneOffset;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -22,7 +23,8 @@ class ScaledVenueClockTest {
     private final AtomicLong real = new AtomicLong(ANCHOR.toEpochMilli());
 
     @Test
-    void readsTheStartAtTheAnchor_andRunsAtRealSpeedAtRateOne() {
+    @DisplayName("reads the start at the anchor and runs at real speed at rate one")
+    void readsTheStartAtTheAnchorAndRunsAtRealSpeedAtRateOne() {
         ScaledVenueClock clock = new ScaledVenueClock(START, ANCHOR, 1.0, real::get);
         assertThat(clock.instant()).isEqualTo(START);
 
@@ -33,7 +35,8 @@ class ScaledVenueClockTest {
     }
 
     @Test
-    void aSpeedFactor_scalesElapsedTime() {
+    @DisplayName("a speed factor scales elapsed time")
+    void aSpeedFactorScalesElapsedTime() {
         ScaledVenueClock fast = new ScaledVenueClock(START, ANCHOR, 60.0, real::get);
         ScaledVenueClock slow = new ScaledVenueClock(START, ANCHOR, 0.5, real::get);
         ScaledVenueClock stopped = new ScaledVenueClock(START, ANCHOR, 0.0, real::get);
@@ -46,7 +49,8 @@ class ScaledVenueClockTest {
     }
 
     @Test
-    void twoClocksWithTheSameValues_readTheSameTime_whenStartedAtDifferentMoments() {
+    @DisplayName("two clocks with the same values read the same time when started at different moments")
+    void twoClocksWithTheSameValuesReadTheSameTimeWhenStartedAtDifferentMoments() {
         ScaledVenueClock first = new ScaledVenueClock(START, ANCHOR, 4.0, real::get);
         real.addAndGet(7_000); // the second process starts seven seconds later
         ScaledVenueClock second = new ScaledVenueClock(START, ANCHOR, 4.0, real::get);
@@ -58,7 +62,8 @@ class ScaledVenueClockTest {
     }
 
     @Test
-    void realWaits_areShorterOnAFastClock_andEndlessOnAStoppedOne() {
+    @DisplayName("real waits are shorter on a fast clock and endless on a stopped one")
+    void realWaitsAreShorterOnAFastClockAndEndlessOnAStoppedOne() {
         ScaledVenueClock fast = new ScaledVenueClock(START, ANCHOR, 10.0, real::get);
         ScaledVenueClock stopped = new ScaledVenueClock(START, ANCHOR, 0.0, real::get);
         long inOneMinute = START.plusSeconds(60).toEpochMilli();
@@ -71,7 +76,8 @@ class ScaledVenueClockTest {
     }
 
     @Test
-    void advance_setTime_andSetRate_moveTheClock_andTellTheListeners() {
+    @DisplayName("advance set time and set rate move the clock and tell the listeners")
+    void advanceSetTimeAndSetRateMoveTheClockAndTellTheListeners() {
         ScaledVenueClock clock = new ScaledVenueClock(START, ANCHOR, 1.0, real::get);
         AtomicInteger adjusted = new AtomicInteger();
         clock.onAdjust(adjusted::incrementAndGet);
@@ -94,7 +100,8 @@ class ScaledVenueClockTest {
     }
 
     @Test
-    void reset_undoesEveryAdjustment() {
+    @DisplayName("reset undoes every adjustment")
+    void resetUndoesEveryAdjustment() {
         ScaledVenueClock clock = new ScaledVenueClock(START, ANCHOR, 2.0, real::get);
         AtomicInteger adjusted = new AtomicInteger();
         clock.onAdjust(adjusted::incrementAndGet);
@@ -110,7 +117,8 @@ class ScaledVenueClockTest {
     }
 
     @Test
-    void theJavaTimeView_readsTheVenueClock() {
+    @DisplayName("the java time view reads the venue clock")
+    void theJavaTimeViewReadsTheVenueClock() {
         ScaledVenueClock clock = new ScaledVenueClock(START, ANCHOR, 1.0, real::get);
 
         java.time.Clock view = clock.asClock(ZoneOffset.UTC);
@@ -121,7 +129,8 @@ class ScaledVenueClockTest {
     }
 
     @Test
-    void aNegativeOrNonFiniteRate_isRefused() {
+    @DisplayName("a negative or non finite rate is refused")
+    void aNegativeOrNonFiniteRateIsRefused() {
         assertThatThrownBy(() -> new ScaledVenueClock(START, ANCHOR, -1.0, real::get))
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new ScaledVenueClock(START, ANCHOR, Double.NaN, real::get))
@@ -129,7 +138,8 @@ class ScaledVenueClockTest {
     }
 
     @Test
-    void offsetFromNow_startsThatFarFromTheSystemClock() {
+    @DisplayName("offset from now starts that far from the system clock")
+    void offsetFromNowStartsThatFarFromTheSystemClock() {
         ScaledVenueClock clock = ScaledVenueClock.offsetFromNow(Duration.ofDays(-3), 1.0);
 
         long expected = System.currentTimeMillis() - Duration.ofDays(3).toMillis();

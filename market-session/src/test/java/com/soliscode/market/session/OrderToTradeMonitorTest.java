@@ -1,5 +1,6 @@
 package com.soliscode.market.session;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -11,14 +12,16 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class OrderToTradeMonitorTest {
 
     @Test
-    void should_returnZero_whenBothZero() {
+    @DisplayName("should return zero when both zero")
+    void shouldReturnZeroWhenBothZero() {
         // Fresh monitor with no activity returns 0.0 (zero orders, zero trades)
         OrderToTradeMonitor monitor = new OrderToTradeMonitor(5);
         assertThat(monitor.currentRatio()).isEqualTo(0.0);
     }
 
     @Test
-    void should_returnInfinity_whenOrdersButNoTrades() {
+    @DisplayName("should return infinity when orders but no trades")
+    void shouldReturnInfinityWhenOrdersButNoTrades() {
         OrderToTradeMonitor monitor = new OrderToTradeMonitor(5);
         monitor.recordOrder();
         monitor.recordOrder();
@@ -26,7 +29,8 @@ class OrderToTradeMonitorTest {
     }
 
     @Test
-    void should_computeCorrectRatio() {
+    @DisplayName("should compute correct ratio")
+    void shouldComputeCorrectRatio() {
         OrderToTradeMonitor monitor = new OrderToTradeMonitor(300);
         for (int i = 0; i < 10; i++) {
             monitor.recordOrder();
@@ -38,7 +42,8 @@ class OrderToTradeMonitorTest {
     }
 
     @Test
-    void should_accumulateInSameSlot() {
+    @DisplayName("should accumulate in same slot")
+    void shouldAccumulateInSameSlot() {
         OrderToTradeMonitor monitor = new OrderToTradeMonitor(300);
         monitor.recordOrder();
         monitor.recordOrder();
@@ -49,7 +54,8 @@ class OrderToTradeMonitorTest {
     }
 
     @Test
-    void should_incrementOrdersAndTrades() {
+    @DisplayName("should increment orders and trades")
+    void shouldIncrementOrdersAndTrades() {
         OrderToTradeMonitor monitor = new OrderToTradeMonitor(300);
         monitor.recordOrder();
         monitor.recordTrade();
@@ -57,13 +63,15 @@ class OrderToTradeMonitorTest {
     }
 
     @Test
-    void should_rejectWindowLessThanOne() {
+    @DisplayName("should reject window less than one")
+    void shouldRejectWindowLessThanOne() {
         assertThatThrownBy(() -> new OrderToTradeMonitor(0))
                 .isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test
-    void should_handleSingleSlotWindow() {
+    @DisplayName("should handle single slot window")
+    void shouldHandleSingleSlotWindow() {
         OrderToTradeMonitor monitor = new OrderToTradeMonitor(1);
         monitor.recordOrder();
         monitor.recordTrade();
@@ -71,7 +79,8 @@ class OrderToTradeMonitorTest {
     }
 
     @Test
-    void should_returnCorrectRatio_afterMultipleInteractions() {
+    @DisplayName("should return correct ratio after multiple interactions")
+    void shouldReturnCorrectRatioAfterMultipleInteractions() {
         OrderToTradeMonitor monitor = new OrderToTradeMonitor(300);
         for (int i = 0; i < 100; i++) {
             monitor.recordOrder();

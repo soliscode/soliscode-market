@@ -5,6 +5,7 @@ import java.time.LocalDate;
 import java.util.Set;
 import java.util.concurrent.ExecutionException;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -47,7 +48,8 @@ class InMemoryInstrumentServiceReferenceTest {
     }
 
     @Test
-    void anInstrumentCreatedWithACusip_isFoundByIt() throws Exception {
+    @DisplayName("an instrument created with a cusip is found by it")
+    void anInstrumentCreatedWithACusipIsFoundByIt() throws Exception {
         svc.createInstrument(request(10, "UST10Y", cusip("91282CJL6")), ADMIN, "list").get();
 
         assertThat(svc.findInstrumentBySecurityId(SecurityIdSource.CUSIP, "91282CJL6"))
@@ -58,7 +60,8 @@ class InMemoryInstrumentServiceReferenceTest {
     }
 
     @Test
-    void changingOrClearingTheCusip_moves_orDropsTheIndexEntry() throws Exception {
+    @DisplayName("changing or clearing the cusip moves or drops the index entry")
+    void changingOrClearingTheCusipMovesOrDropsTheIndexEntry() throws Exception {
         svc.createInstrument(request(10, "UST10Y", cusip("91282CJL6")), ADMIN, "list").get();
 
         svc.updateInstrument(10, referenceUpdate(FieldOverride.set(cusip("912810TM0"))), ADMIN, "reissue").get();
@@ -71,7 +74,8 @@ class InMemoryInstrumentServiceReferenceTest {
     }
 
     @Test
-    void anUpdateWithoutAReference_keepsIt() throws Exception {
+    @DisplayName("an update without a reference keeps it")
+    void anUpdateWithoutAReferenceKeepsIt() throws Exception {
         svc.createInstrument(request(10, "UST10Y", cusip("91282CJL6")), ADMIN, "list").get();
         svc.updateInstrument(10, new InstrumentUpdate(PriceScale.parse("0.0078125"), null, null, null, null, null,
                 null, null, null, null, null, null, null), ADMIN, "tick").get();
@@ -79,7 +83,8 @@ class InMemoryInstrumentServiceReferenceTest {
     }
 
     @Test
-    void anInvalidReference_orACusipAnotherInstrumentHas_isRefused() throws Exception {
+    @DisplayName("an invalid reference or a cusip another instrument has is refused")
+    void anInvalidReferenceOrACusipAnotherInstrumentHasIsRefused() throws Exception {
         assertThatThrownBy(() -> svc.createInstrument(request(10, "UST10Y", cusip("91282CJL7")), ADMIN, "x").get())
                 .isInstanceOf(ExecutionException.class)
                 .hasMessageContaining("reference: security-id 91282CJL7 has the wrong check digit");

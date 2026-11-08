@@ -1,6 +1,7 @@
 package com.soliscode.market.api.contract;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.api.LeaseManager;
@@ -22,39 +23,45 @@ public abstract class LeaseManagerContractTest {
     }
 
     @Test
-    void should_returnPositiveToken_when_leaseAcquired() {
+    @DisplayName("should return positive token when lease acquired")
+    void shouldReturnPositiveTokenWhenLeaseAcquired() {
         long token = leaseManager.tryAcquire();
         assertThat(token).isGreaterThan(0);
     }
 
     @Test
-    void should_indicateHeld_when_acquired() {
+    @DisplayName("should indicate held when acquired")
+    void shouldIndicateHeldWhenAcquired() {
         leaseManager.tryAcquire();
         assertThat(leaseManager.isHeld()).isTrue();
     }
 
     @Test
-    void should_returnCurrentToken_when_leaseHeld() {
+    @DisplayName("should return current token when lease held")
+    void shouldReturnCurrentTokenWhenLeaseHeld() {
         long token = leaseManager.tryAcquire();
         assertThat(leaseManager.currentFencingToken()).isEqualTo(token);
     }
 
     @Test
-    void should_returnNegativeOne_when_alreadyHeld() {
+    @DisplayName("should return negative one when already held")
+    void shouldReturnNegativeOneWhenAlreadyHeld() {
         leaseManager.tryAcquire();
         long second = leaseManager.tryAcquire();
         assertThat(second).isEqualTo(-1L);
     }
 
     @Test
-    void should_indicateNotHeld_after_release() {
+    @DisplayName("should indicate not held after release")
+    void shouldIndicateNotHeldAfterRelease() {
         long token = leaseManager.tryAcquire();
         leaseManager.release(token);
         assertThat(leaseManager.isHeld()).isFalse();
     }
 
     @Test
-    void should_permitReacquisition_after_release() {
+    @DisplayName("should permit reacquisition after release")
+    void shouldPermitReacquisitionAfterRelease() {
         long token = leaseManager.tryAcquire();
         leaseManager.release(token);
         long token2 = leaseManager.tryAcquire();
@@ -62,7 +69,8 @@ public abstract class LeaseManagerContractTest {
     }
 
     @Test
-    void should_incrementToken_on_reacquisition() {
+    @DisplayName("should increment token on reacquisition")
+    void shouldIncrementTokenOnReacquisition() {
         long token1 = leaseManager.tryAcquire();
         leaseManager.release(token1);
         long token2 = leaseManager.tryAcquire();
@@ -70,21 +78,24 @@ public abstract class LeaseManagerContractTest {
     }
 
     @Test
-    void should_noOp_on_heartbeat_with_staleToken() {
+    @DisplayName("should no op on heartbeat with stale token")
+    void shouldNoOpOnHeartbeatWithStaleToken() {
         long token = leaseManager.tryAcquire();
         assertThatNoException().isThrownBy(() -> leaseManager.heartbeat(token - 1));
         assertThat(leaseManager.isHeld()).isTrue();
     }
 
     @Test
-    void should_noOp_on_release_with_staleToken() {
+    @DisplayName("should no op on release with stale token")
+    void shouldNoOpOnReleaseWithStaleToken() {
         long token = leaseManager.tryAcquire();
         // Release with wrong token - should not throw
         assertThatNoException().isThrownBy(() -> leaseManager.release(token - 1));
     }
 
     @Test
-    void should_beThreadSafe_for_isHeld_and_currentFencingToken() throws InterruptedException {
+    @DisplayName("should be thread safe for is held and current fencing token")
+    void shouldBeThreadSafeForIsHeldAndCurrentFencingToken() throws InterruptedException {
         leaseManager.tryAcquire();
 
         int threadCount = 10;

@@ -3,6 +3,7 @@ package com.soliscode.market.rfq.strategy;
 import java.util.ArrayList;
 import java.util.List;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -27,7 +28,8 @@ class BestPriceStrategyTest {
     // --- AC-RFQ-30: BUY ranking by ascending ask ---
 
     @Test
-    void should_rankBuyRfq_byAscendingAskPrice() {
+    @DisplayName("should rank buy rfq by ascending ask price")
+    void shouldRankBuyRfqByAscendingAskPrice() {
         List<Quote> quotes = new ArrayList<>(List.of(
                 makeQuote(1, 100L, 10000L, 10300L, 50L),
                 makeQuote(2, 200L, 10000L, 10100L, 50L),
@@ -39,7 +41,8 @@ class BestPriceStrategyTest {
     }
 
     @Test
-    void should_rankSellRfq_byDescendingBidPrice() {
+    @DisplayName("should rank sell rfq by descending bid price")
+    void shouldRankSellRfqByDescendingBidPrice() {
         List<Quote> quotes = new ArrayList<>(List.of(
                 makeQuote(1, 100L, 10100L, 10200L, 50L),
                 makeQuote(2, 200L, 10300L, 10400L, 50L),
@@ -51,7 +54,8 @@ class BestPriceStrategyTest {
     }
 
     @Test
-    void should_breakTie_bySubmissionOrder_forBuy() {
+    @DisplayName("should break tie by submission order for buy")
+    void shouldBreakTieBySubmissionOrderForBuy() {
         List<Quote> quotes = new ArrayList<>(List.of(
                 makeQuote(1, 100L, 10000L, 10100L, 50L),
                 makeQuote(2, 200L, 10000L, 10100L, 50L)));
@@ -62,7 +66,8 @@ class BestPriceStrategyTest {
     }
 
     @Test
-    void should_breakTie_bySubmissionOrder_forSell() {
+    @DisplayName("should break tie by submission order for sell")
+    void shouldBreakTieBySubmissionOrderForSell() {
         List<Quote> quotes = new ArrayList<>(List.of(
                 makeQuote(1, 100L, 10100L, 10200L, 50L),
                 makeQuote(2, 200L, 10100L, 10200L, 50L)));
@@ -71,7 +76,8 @@ class BestPriceStrategyTest {
     }
 
     @Test
-    void should_handleSingleQuoteList() {
+    @DisplayName("should handle single quote list")
+    void shouldHandleSingleQuoteList() {
         List<Quote> quotes = new ArrayList<>(List.of(
                 makeQuote(1, 100L, 10000L, 10100L, 50L)));
         List<Quote> ranked = strategy.rank(quotes, Side.BUY);
@@ -79,7 +85,8 @@ class BestPriceStrategyTest {
     }
 
     @Test
-    void should_handleEmptyList() {
+    @DisplayName("should handle empty list")
+    void shouldHandleEmptyList() {
         List<Quote> quotes = new ArrayList<>();
         List<Quote> ranked = strategy.rank(quotes, Side.BUY);
         assertThat(ranked).isEmpty();

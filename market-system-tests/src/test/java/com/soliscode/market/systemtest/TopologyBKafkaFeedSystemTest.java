@@ -11,6 +11,7 @@ import java.util.concurrent.TimeUnit;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -103,7 +104,8 @@ class TopologyBKafkaFeedSystemTest {
     }
 
     @Test
-    void theFeedPausesThroughABrokerOutage_andResumesWithoutLoss() throws Exception {
+    @DisplayName("the feed pauses through a broker outage and resumes without loss")
+    void theFeedPausesThroughABrokerOutageAndResumesWithoutLoss() throws Exception {
         VenuePaths paths = startVenueAndBroker("TBKAFKAO");
         FeedTopics topics = new FeedTopics("market", "OUTAGE");
         EventFeedService feed = startFeed(props("OUTAGE", paths, work.resolve("outage.checkpoint"), 2));
@@ -149,7 +151,8 @@ class TopologyBKafkaFeedSystemTest {
     }
 
     @Test
-    void aRestartedFeed_resumesFromItsCheckpoint_andEqualsAnUninterruptedRun() throws Exception {
+    @DisplayName("a restarted feed resumes from its checkpoint and equals an uninterrupted run")
+    void aRestartedFeedResumesFromItsCheckpointAndEqualsAnUninterruptedRun() throws Exception {
         VenuePaths paths = startVenueAndBroker("TBKAFKAR");
         FeedTopics uninterrupted = new FeedTopics("market", "UNINT");
         FeedTopics restarted = new FeedTopics("market", "RESTART");

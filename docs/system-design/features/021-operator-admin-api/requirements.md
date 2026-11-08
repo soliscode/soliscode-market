@@ -311,9 +311,9 @@ TRIGGER_INTRADAY_AUCTION (see `AdminCommandProcessorHaltResumeTest`), but
 - There is no runtime config reload mechanism in `market-app` — `MarketProperties`
   is bound once at startup and never refreshed.
 
-The Phase 7.1 system tests `admin_haltInstrument_blocksFurtherOrders`,
-`admin_resumeInstrument_restoresOrderEntry`, `admin_unauthorizedCaller_rejected`,
-and `admin_runtimeConfigReload_appliesNewLimits` are therefore **deferred** until
+The Phase 7.1 system tests `adminHaltInstrumentBlocksFurtherOrders`,
+`adminResumeInstrumentRestoresOrderEntry`, `adminUnauthorizedCallerRejected`,
+and `adminRuntimeConfigReloadAppliesNewLimits` are therefore **deferred** until
 either (a) `sequencerAdminTransport` is wired to inject sequenced admin commands
 into the live `MdSbeInstrumentRouter` queue (so `AdminCommandProcessor.onCommand` is
 actually called), (b) the embedded web server is enabled in test profiles
@@ -401,26 +401,26 @@ acceptor's CompID is **never** suspended.
 | AC-AD-44 | Kill switch command is exempt from admin rate limit | Unit |
 | AC-AD-45 | Read-only queries are exempt from admin rate limit | Unit |
 
-[^ad03]: Unit: `AdminCommandProcessorHaltResumeTest.should_haltSingleInstrument_when_haltInstrumentReceived`.
+[^ad03]: Unit: `AdminCommandProcessorHaltResumeTest.shouldHaltSingleInstrumentWhenHaltInstrumentReceived`.
     The matching-layer processor is wired and unit-tested; the REST →
     sequencer admin transport bridge is the deferred piece (see Phase 7.1
     deferral note above).
-[^ad04]: Unit: `AdminCommandProcessorHaltResumeTest.should_resumeHaltedInstrument_when_resumeInstrumentReceived`.
-[^ad05]: Unit: `AdminCommandProcessorHaltResumeTest.should_resumeViaAuction_when_resumeInstrumentAuctionReceived`.
-[^ad06]: Unit: `AdminCommandProcessorHaltResumeTest.should_suspendInstrument_when_suspendInstrumentReceived`.
-[^ad07]: Unit: `AdminCommandProcessorHaltResumeTest.should_unsuspendInstrument_when_unsuspendInstrumentReceived`.
-[^ad08]: Unit: `AdminCommandProcessorHaltResumeTest.should_triggerIntradayAuction_when_triggerIntradayAuctionReceived`.
+[^ad04]: Unit: `AdminCommandProcessorHaltResumeTest.shouldResumeHaltedInstrumentWhenResumeInstrumentReceived`.
+[^ad05]: Unit: `AdminCommandProcessorHaltResumeTest.shouldResumeViaAuctionWhenResumeInstrumentAuctionReceived`.
+[^ad06]: Unit: `AdminCommandProcessorHaltResumeTest.shouldSuspendInstrumentWhenSuspendInstrumentReceived`.
+[^ad07]: Unit: `AdminCommandProcessorHaltResumeTest.shouldUnsuspendInstrumentWhenUnsuspendInstrumentReceived`.
+[^ad08]: Unit: `AdminCommandProcessorHaltResumeTest.shouldTriggerIntradayAuctionWhenTriggerIntradayAuctionReceived`.
 [^ad12]: Unit: `SessionAdminCommandHandlerSuspendParticipantTest.should_suspendParticipant_when_sessionIdMatchesRegisteredCompId`,
     `should_returnNotFound_when_suspendingUnknownSession`,
     `should_returnOk_when_suspendingAlreadySuspendedParticipant`.
-    System: `AdminApiSystemTest.suspendParticipant_blocksFurtherOrders` —
+    System: `AdminApiSystemTest.suspendParticipantBlocksFurtherOrders` —
     drives `ParticipantSuspensionRegistry` directly and asserts
     `PreTradeValidator` step A-1 rejects new orders end-to-end over the FIX
     wire while still permitting cancels (see the Phase 7.1 production-bug
     note above for the senderCompId issue the test exposes).
 [^ad13]: Unit: `SessionAdminCommandHandlerSuspendParticipantTest.should_unsuspendParticipant_when_sessionIdMatchesRegisteredCompId`,
     `should_returnNotFound_when_unsuspendingUnknownSession`.
-    System: `AdminApiSystemTest.unsuspendParticipant_restoresOrderEntry`.
+    System: `AdminApiSystemTest.unsuspendParticipantRestoresOrderEntry`.
 
 ## Configuration
 

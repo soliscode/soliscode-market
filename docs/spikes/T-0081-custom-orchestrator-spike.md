@@ -34,7 +34,7 @@ One Maven module (`market-orchestrator`, top-level), `1,195` lines of Java total
 
 ## What was measured
 
-`SeqNumFencedHandoffIT.fiftyHandoffs_propertiesHold` on dev hardware (same env as T-0071 / T-0072: Darwin 24.6.0, Intel i9-8950HK, OpenJDK 25.0.1, ZGC):
+`SeqNumFencedHandoffIT.fiftyHandoffsPropertiesHold` on dev hardware (same env as T-0071 / T-0072: Darwin 24.6.0, Intel i9-8950HK, OpenJDK 25.0.1, ZGC):
 
 | Property | Threshold | Measured | Verdict |
 |---|---|---|---|

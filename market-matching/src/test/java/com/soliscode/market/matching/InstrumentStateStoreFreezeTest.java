@@ -1,5 +1,6 @@
 package com.soliscode.market.matching;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -15,7 +16,8 @@ class InstrumentStateStoreFreezeTest {
     private static final long ONE_MILLI_NANOS = 1_000_000L;
 
     @Test
-    void should_returnFalse_when_freezeMillisIsZero() {
+    @DisplayName("should return false when freeze millis is zero")
+    void shouldReturnFalseWhenFreezeMillisIsZero() {
         InstrumentStateStore store =
                 new InstrumentStateStore(1, TradingState.OPENING_AUCTION, 0L, 0L);
         store.transition(TradingState.OPENING_AUCTION, AuctionSubPhase.COLLECTING);
@@ -25,7 +27,8 @@ class InstrumentStateStoreFreezeTest {
     }
 
     @Test
-    void should_returnTrue_when_subPhaseIsUncrossing() {
+    @DisplayName("should return true when sub phase is uncrossing")
+    void shouldReturnTrueWhenSubPhaseIsUncrossing() {
         InstrumentStateStore store =
                 new InstrumentStateStore(1, TradingState.OPENING_AUCTION, 0L, 0L);
         store.transition(TradingState.OPENING_AUCTION, AuctionSubPhase.UNCROSSING);
@@ -34,7 +37,8 @@ class InstrumentStateStoreFreezeTest {
     }
 
     @Test
-    void should_returnTrue_when_collectingAndWithinFreezeWindow() {
+    @DisplayName("should return true when collecting and within freeze window")
+    void shouldReturnTrueWhenCollectingAndWithinFreezeWindow() {
         long now = 1_000_000_000L;
         long freezeWindow = 5 * ONE_MILLI_NANOS;
         InstrumentStateStore store =
@@ -48,7 +52,8 @@ class InstrumentStateStoreFreezeTest {
     }
 
     @Test
-    void should_returnFalse_when_collectingAndOutsideFreezeWindow() {
+    @DisplayName("should return false when collecting and outside freeze window")
+    void shouldReturnFalseWhenCollectingAndOutsideFreezeWindow() {
         long now = 1_000_000_000L;
         long freezeWindow = 5 * ONE_MILLI_NANOS;
         InstrumentStateStore store =
@@ -63,7 +68,8 @@ class InstrumentStateStoreFreezeTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"CONTINUOUS", "PRE_OPEN", "PRE_CLOSE", "POST_CLOSE"})
-    void should_returnFalse_when_nonAuctionState(final String stateName) {
+    @DisplayName("should return false when non auction state")
+    void shouldReturnFalseWhenNonAuctionState(final String stateName) {
         TradingState state = TradingState.valueOf(stateName);
         long freezeWindow = 5 * ONE_MILLI_NANOS;
         InstrumentStateStore store =
@@ -75,7 +81,8 @@ class InstrumentStateStoreFreezeTest {
     }
 
     @Test
-    void should_returnTrueOnEdgeAtExactDeadline() {
+    @DisplayName("should return true on edge at exact deadline")
+    void shouldReturnTrueOnEdgeAtExactDeadline() {
         // Boundary test: when (deadline - now) == freezeWindow, gate fires
         // (the predicate is `<=`).
         long now = 1_000_000_000L;
@@ -90,7 +97,8 @@ class InstrumentStateStoreFreezeTest {
     }
 
     @Test
-    void should_independentlyConfigureNewOrderAndCancelGates() {
+    @DisplayName("should independently configure new order and cancel gates")
+    void shouldIndependentlyConfigureNewOrderAndCancelGates() {
         long now = 1_000_000_000L;
         InstrumentStateStore store =
                 new InstrumentStateStore(1, TradingState.OPENING_AUCTION,

@@ -4,6 +4,7 @@ import java.lang.management.ManagementFactory;
 import java.nio.file.Path;
 
 import org.agrona.concurrent.UnsafeBuffer;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -30,7 +31,8 @@ class RfqBestExecutionAllocationTest {
     Path dir;
 
     @Test
-    void encodingARecord_allocatesNothing() {
+    @DisplayName("encoding a record allocates nothing")
+    void encodingARecordAllocatesNothing() {
         RfqEventCodec codec = new RfqEventCodec();
         UnsafeBuffer buffer = new UnsafeBuffer(new byte[RfqEventCodec.MAX_LENGTH]);
         BestExecutionFixtures.ReusedEvent event = new BestExecutionFixtures.ReusedEvent(
@@ -55,7 +57,8 @@ class RfqBestExecutionAllocationTest {
     /// few tens of megabytes written), whatever is appended; nothing per append. So the bound is fewer
     /// bytes than appends: any object allocated per append would take 16 bytes or more each time.
     @Test
-    void appendingARecordToTheChronicleJournal_allocatesNothingPerAppend() {
+    @DisplayName("appending a record to the chronicle journal allocates nothing per append")
+    void appendingARecordToTheChronicleJournalAllocatesNothingPerAppend() {
         BestExecutionFixtures.ReusedEvent event = new BestExecutionFixtures.ReusedEvent(
                 new BestExecutionFixtures.MutableView(BestExecutionFixtures.record(1L, 8, 16, "Traded")));
         try (ChronicleRfqEventJournal journal = new ChronicleRfqEventJournal(dir.resolve("events"))) {

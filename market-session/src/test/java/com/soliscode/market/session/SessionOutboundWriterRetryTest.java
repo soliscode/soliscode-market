@@ -1,5 +1,6 @@
 package com.soliscode.market.session;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -21,7 +22,8 @@ import static org.mockito.Mockito.when;
 class SessionOutboundWriterRetryTest {
 
     @Test
-    void aBackPressuredSend_isSentAgain_untilItGoesThrough() {
+    @DisplayName("a back pressured send is sent again until it goes through")
+    void aBackPressuredSendIsSentAgainUntilItGoesThrough() {
         Session session = mock(Session.class);
         Encoder encoder = mock(Encoder.class);
         when(session.trySend(any(Encoder.class)))
@@ -34,7 +36,8 @@ class SessionOutboundWriterRetryTest {
     }
 
     @Test
-    void aSendRefusedForGood_isReturnedAtOnce() {
+    @DisplayName("a send refused for good is returned at once")
+    void aSendRefusedForGoodIsReturnedAtOnce() {
         Session session = mock(Session.class);
         Encoder encoder = mock(Encoder.class);
         when(session.trySend(any(Encoder.class))).thenReturn(Publication.NOT_CONNECTED);
@@ -46,7 +49,8 @@ class SessionOutboundWriterRetryTest {
     /// T-0343: Artio throws from the encode when a message is larger than the session's buffer.
     /// The send is refused and logged, not thrown to the poller that made it, and not retried.
     @Test
-    void aMessageTooLargeForTheSessionBuffer_isRefused_notThrown() {
+    @DisplayName("a message too large for the session buffer is refused not thrown")
+    void aMessageTooLargeForTheSessionBufferIsRefusedNotThrown() {
         Session session = mock(Session.class);
         Encoder encoder = mock(Encoder.class);
         when(encoder.messageType()).thenReturn((long) 'y');
@@ -58,7 +62,8 @@ class SessionOutboundWriterRetryTest {
     }
 
     @Test
-    void onlyAPassingRefusal_isRetryable() {
+    @DisplayName("only a passing refusal is retryable")
+    void onlyAPassingRefusalIsRetryable() {
         assertThat(SessionOutboundWriter.retryable(Publication.BACK_PRESSURED)).isTrue();
         assertThat(SessionOutboundWriter.retryable(Publication.ADMIN_ACTION)).isTrue();
         assertThat(SessionOutboundWriter.retryable(Publication.NOT_CONNECTED)).isFalse();

@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Optional;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.api.fixmd.spi.PluginManifest;
@@ -71,7 +72,8 @@ final class MdFixAcceptorBridgeArtioTest {
     /// T-0259 — a session's own conflation interval applies to it, the venue's to the others; a
     /// conflated session is subscribed for full refreshes, its subscription carries the interval.
     @Test
-    void aSessionsOwnConflation_appliesToItsSubscriptions_theVenuesToTheRest() {
+    @DisplayName("a sessions own conflation applies to its subscriptions the venues to the rest")
+    void aSessionsOwnConflationAppliesToItsSubscriptionsTheVenuesToTheRest() {
         bridge.configureProfile(new MarketDataProfile(MarketDataProfile.DeliveryModel.EVENTUALLY_CONSISTENT,
                 500_000_000L, /*conflation=*/ 0L, 0L, 0, MarketDataProfile.SubscribeConsistency.CONSISTENT_CAPTURE,
                 MarketDataProfile.RecoveryMode.RESUBSCRIBE, 0, MarketDataProfile.ReplayRequestCarrier.AUTO));

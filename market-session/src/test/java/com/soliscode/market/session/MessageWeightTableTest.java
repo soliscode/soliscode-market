@@ -1,5 +1,6 @@
 package com.soliscode.market.session;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -10,31 +11,36 @@ import static org.assertj.core.api.Assertions.assertThat;
 class MessageWeightTableTest {
 
     @Test
-    void should_returnConfiguredWeight_forNewOrderSingle() {
+    @DisplayName("should return configured weight for new order single")
+    void shouldReturnConfiguredWeightForNewOrderSingle() {
         MessageWeightTable table = MessageWeightTable.of(2.0, 0.5, 1.5, 1.0, 1.0, 1.0, 1.0);
         assertThat(table.weightFor("D")).isEqualTo(2.0);
     }
 
     @Test
-    void should_returnConfiguredWeight_forCancel() {
+    @DisplayName("should return configured weight for cancel")
+    void shouldReturnConfiguredWeightForCancel() {
         MessageWeightTable table = MessageWeightTable.of(1.0, 0.5, 1.0, 1.0, 1.0, 1.0, 1.0);
         assertThat(table.weightFor("F")).isEqualTo(0.5);
     }
 
     @Test
-    void should_returnConfiguredWeight_forCancelReplace() {
+    @DisplayName("should return configured weight for cancel replace")
+    void shouldReturnConfiguredWeightForCancelReplace() {
         MessageWeightTable table = MessageWeightTable.of(1.0, 1.0, 1.5, 1.0, 1.0, 1.0, 1.0);
         assertThat(table.weightFor("G")).isEqualTo(1.5);
     }
 
     @Test
-    void should_returnZero_forUnknownMsgType() {
+    @DisplayName("should return zero for unknown msg type")
+    void shouldReturnZeroForUnknownMsgType() {
         MessageWeightTable table = MessageWeightTable.allOnes();
         assertThat(table.weightFor("X")).isEqualTo(0.0);
     }
 
     @Test
-    void should_returnOne_forAllTypes_whenAllOnes() {
+    @DisplayName("should return one for all types when all ones")
+    void shouldReturnOneForAllTypesWhenAllOnes() {
         MessageWeightTable table = MessageWeightTable.allOnes();
         assertThat(table.weightFor("D")).isEqualTo(1.0);
         assertThat(table.weightFor("F")).isEqualTo(1.0);
@@ -46,7 +52,8 @@ class MessageWeightTableTest {
     }
 
     @Test
-    void should_returnCorrectWeightsFromConfig() {
+    @DisplayName("should return correct weights from config")
+    void shouldReturnCorrectWeightsFromConfig() {
         MessageWeightTable table = MessageWeightTable.of(1.0, 0.0, 1.0, 0.5, 0.5, 0.5, 0.0);
         assertThat(table.weightFor("F")).isEqualTo(0.0);
         assertThat(table.weightFor("Z")).isEqualTo(0.0);

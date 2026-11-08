@@ -5,6 +5,7 @@ import java.util.Set;
 import jakarta.servlet.http.HttpServletRequest;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
@@ -59,7 +60,8 @@ class AdminRestControllerTest {
     // ------------------------------------------------------------------
 
     @Test
-    void endOfDay_routesTheCommand_withTheBusinessDateAsItsParameter() {
+    @DisplayName("end of day routes the command with the business date as its parameter")
+    void endOfDayRoutesTheCommandWithTheBusinessDateAsItsParameter() {
         Mockito.doReturn(OK_ENTITY).when(converter).toQueryResponseEntity(Mockito.any(), Mockito.anyString());
         org.mockito.ArgumentCaptor<com.soliscode.market.api.AdminCommand> sent =
                 org.mockito.ArgumentCaptor.forClass(com.soliscode.market.api.AdminCommand.class);
@@ -75,7 +77,8 @@ class AdminRestControllerTest {
     }
 
     @Test
-    void endOfDay_withADateThatCannotBeRead_isRefused_andNothingIsRouted() {
+    @DisplayName("end of day with a date that cannot be read is refused and nothing is routed")
+    void endOfDayWithADateThatCannotBeReadIsRefusedAndNothingIsRouted() {
         org.mockito.ArgumentCaptor<com.soliscode.market.api.AdminResponse> refused =
                 org.mockito.ArgumentCaptor.forClass(com.soliscode.market.api.AdminResponse.class);
 
@@ -93,7 +96,8 @@ class AdminRestControllerTest {
     // ------------------------------------------------------------------
 
     @Test
-    void aRoutedCommand_carriesTheRequestPrincipal_andReasonParameter() {
+    @DisplayName("a routed command carries the request principal and reason parameter")
+    void aRoutedCommandCarriesTheRequestPrincipalAndReasonParameter() {
         HttpServletRequest request = Mockito.mock(HttpServletRequest.class);
         Principal alice = new Principal("alice", Set.of("VENUE_OPERATOR"), "rest:10.0.0.1");
         Mockito.when(request.getAttribute(AdminApiKeyFilter.REQUEST_ATTRIBUTE)).thenReturn(alice);
@@ -111,7 +115,8 @@ class AdminRestControllerTest {
     }
 
     @Test
-    void aRequestWithoutAKey_isAuditedAsAnonymous_withAnEmptyReason() {
+    @DisplayName("a request without a key is audited as anonymous with an empty reason")
+    void aRequestWithoutAKeyIsAuditedAsAnonymousWithAnEmptyReason() {
         HttpServletRequest request = Mockito.mock(HttpServletRequest.class);
         RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
         try {
@@ -125,7 +130,8 @@ class AdminRestControllerTest {
     }
 
     @Test
-    void haltInstrument_knownSymbol_routes() {
+    @DisplayName("halt instrument known symbol routes")
+    void haltInstrumentKnownSymbolRoutes() {
         Mockito.when(instrumentResolver.resolveSymbol("AAPL")).thenReturn(1);
 
         ResponseEntity<?> response = controller.haltInstrument("AAPL");
@@ -137,7 +143,8 @@ class AdminRestControllerTest {
     }
 
     @Test
-    void haltInstrument_unknownSymbol_returns404() {
+    @DisplayName("halt instrument unknown symbol returns 404")
+    void haltInstrumentUnknownSymbolReturns404() {
         Mockito.when(instrumentResolver.resolveSymbol("UNKNOWN"))
                .thenThrow(new InstrumentNotFoundException("unknown UNKNOWN"));
         Mockito.doReturn(NOT_FOUND_ENTITY).when(converter)
@@ -150,7 +157,8 @@ class AdminRestControllerTest {
     }
 
     @Test
-    void resumeInstrument_routes() {
+    @DisplayName("resume instrument routes")
+    void resumeInstrumentRoutes() {
         Mockito.when(instrumentResolver.resolveSymbol("AAPL")).thenReturn(1);
 
         controller.resumeInstrument("AAPL");
@@ -161,7 +169,8 @@ class AdminRestControllerTest {
     }
 
     @Test
-    void resumeInstrumentViaAuction_routes() {
+    @DisplayName("resume instrument via auction routes")
+    void resumeInstrumentViaAuctionRoutes() {
         Mockito.when(instrumentResolver.resolveSymbol("AAPL")).thenReturn(1);
 
         controller.resumeInstrumentViaAuction("AAPL");
@@ -172,7 +181,8 @@ class AdminRestControllerTest {
     }
 
     @Test
-    void suspendInstrument_routes() {
+    @DisplayName("suspend instrument routes")
+    void suspendInstrumentRoutes() {
         Mockito.when(instrumentResolver.resolveSymbol("AAPL")).thenReturn(1);
 
         controller.suspendInstrument("AAPL");
@@ -183,7 +193,8 @@ class AdminRestControllerTest {
     }
 
     @Test
-    void unsuspendInstrument_routes() {
+    @DisplayName("unsuspend instrument routes")
+    void unsuspendInstrumentRoutes() {
         Mockito.when(instrumentResolver.resolveSymbol("AAPL")).thenReturn(1);
 
         controller.unsuspendInstrument("AAPL");
@@ -194,7 +205,8 @@ class AdminRestControllerTest {
     }
 
     @Test
-    void triggerIntradayAuction_routes() {
+    @DisplayName("trigger intraday auction routes")
+    void triggerIntradayAuctionRoutes() {
         Mockito.when(instrumentResolver.resolveSymbol("AAPL")).thenReturn(1);
 
         controller.triggerIntradayAuction("AAPL");
@@ -209,7 +221,8 @@ class AdminRestControllerTest {
     // ------------------------------------------------------------------
 
     @Test
-    void killSwitchSession_routes() {
+    @DisplayName("kill switch session routes")
+    void killSwitchSessionRoutes() {
         controller.killSwitchSession("CLIENT1");
 
         Mockito.verify(router).route(
@@ -219,7 +232,8 @@ class AdminRestControllerTest {
     }
 
     @Test
-    void killSwitchFirm_routes() {
+    @DisplayName("kill switch firm routes")
+    void killSwitchFirmRoutes() {
         controller.killSwitchFirm(1);
 
         Mockito.verify(router).route(
@@ -229,7 +243,8 @@ class AdminRestControllerTest {
     }
 
     @Test
-    void killSwitchAccount_routes() {
+    @DisplayName("kill switch account routes")
+    void killSwitchAccountRoutes() {
         controller.killSwitchAccount(1);
 
         Mockito.verify(router).route(
@@ -239,7 +254,8 @@ class AdminRestControllerTest {
     }
 
     @Test
-    void unblockSession_routes() {
+    @DisplayName("unblock session routes")
+    void unblockSessionRoutes() {
         controller.unblockSession("CLIENT1");
 
         Mockito.verify(router).route(
@@ -250,7 +266,8 @@ class AdminRestControllerTest {
     }
 
     @Test
-    void unblockFirm_routes() {
+    @DisplayName("unblock firm routes")
+    void unblockFirmRoutes() {
         controller.unblockFirm(42);
 
         Mockito.verify(router).route(
@@ -260,7 +277,8 @@ class AdminRestControllerTest {
     }
 
     @Test
-    void unblockAccount_routes() {
+    @DisplayName("unblock account routes")
+    void unblockAccountRoutes() {
         controller.unblockAccount(43);
 
         Mockito.verify(router).route(
@@ -270,7 +288,8 @@ class AdminRestControllerTest {
     }
 
     @Test
-    void compIdEndpoints_unknownCompId_return404_withoutRouting() {
+    @DisplayName("comp id endpoints unknown comp id return 404 without routing")
+    void compIdEndpointsUnknownCompIdReturn404WithoutRouting() {
         Mockito.doReturn(NOT_FOUND_ENTITY).when(converter)
                .toResponseEntity(Mockito.argThat(r -> r.status() != 0), Mockito.anyString(), Mockito.any());
 
@@ -284,7 +303,8 @@ class AdminRestControllerTest {
     }
 
     @Test
-    void queryBlocked_routes() {
+    @DisplayName("query blocked routes")
+    void queryBlockedRoutes() {
         controller.queryBlocked();
 
         Mockito.verify(router).route(
@@ -297,7 +317,8 @@ class AdminRestControllerTest {
     // ------------------------------------------------------------------
 
     @Test
-    void suspendParticipant_routes() {
+    @DisplayName("suspend participant routes")
+    void suspendParticipantRoutes() {
         controller.suspendParticipant("CLIENT1");
 
         Mockito.verify(router).route(
@@ -307,7 +328,8 @@ class AdminRestControllerTest {
     }
 
     @Test
-    void unsuspendParticipant_routes() {
+    @DisplayName("unsuspend participant routes")
+    void unsuspendParticipantRoutes() {
         controller.unsuspendParticipant("CLIENT1");
 
         Mockito.verify(router).route(
@@ -321,7 +343,8 @@ class AdminRestControllerTest {
     // ------------------------------------------------------------------
 
     @Test
-    void queryInstrumentState_routes() {
+    @DisplayName("query instrument state routes")
+    void queryInstrumentStateRoutes() {
         Mockito.when(instrumentResolver.resolveSymbol("AAPL")).thenReturn(1);
 
         controller.queryInstrumentState("AAPL");
@@ -332,7 +355,8 @@ class AdminRestControllerTest {
     }
 
     @Test
-    void queryInstrumentBook_routes() {
+    @DisplayName("query instrument book routes")
+    void queryInstrumentBookRoutes() {
         Mockito.when(instrumentResolver.resolveSymbol("AAPL")).thenReturn(1);
 
         controller.queryInstrumentBook("AAPL");
@@ -343,7 +367,8 @@ class AdminRestControllerTest {
     }
 
     @Test
-    void queryAllInstruments_routes() {
+    @DisplayName("query all instruments routes")
+    void queryAllInstrumentsRoutes() {
         controller.queryAllInstruments();
 
         Mockito.verify(router).route(
@@ -352,7 +377,8 @@ class AdminRestControllerTest {
     }
 
     @Test
-    void queryAllSessions_routes() {
+    @DisplayName("query all sessions routes")
+    void queryAllSessionsRoutes() {
         controller.queryAllSessions();
 
         Mockito.verify(router).route(
@@ -361,7 +387,8 @@ class AdminRestControllerTest {
     }
 
     @Test
-    void querySessionDetail_routes() {
+    @DisplayName("query session detail routes")
+    void querySessionDetailRoutes() {
         controller.querySessionDetail("CLIENT1");
 
         Mockito.verify(router).route(
@@ -371,7 +398,8 @@ class AdminRestControllerTest {
     }
 
     @Test
-    void queryParticipant_routes() {
+    @DisplayName("query participant routes")
+    void queryParticipantRoutes() {
         controller.queryParticipant("CLIENT1");
 
         Mockito.verify(router).route(
@@ -381,7 +409,8 @@ class AdminRestControllerTest {
     }
 
     @Test
-    void querySystemHealth_routes() {
+    @DisplayName("query system health routes")
+    void querySystemHealthRoutes() {
         controller.querySystemHealth();
 
         Mockito.verify(router).route(
@@ -394,7 +423,8 @@ class AdminRestControllerTest {
     // ------------------------------------------------------------------
 
     @Test
-    void updateConfig_routes() {
+    @DisplayName("update config routes")
+    void updateConfigRoutes() {
         controller.updateConfig("risk.max-order-notional", 500_000L);
 
         Mockito.verify(router).route(

@@ -4,6 +4,7 @@ import java.math.BigDecimal;
 import java.time.Duration;
 import java.util.UUID;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -40,7 +41,8 @@ class TopologyCSmokeTest extends TopologyCRelaySystemTest {
 
     /// New limit order is acknowledged with ExecType=New.
     @Test
-    void newOrder_acknowledged() {
+    @DisplayName("new order acknowledged")
+    void newOrderAcknowledged() {
         String clOrdId = uid();
         // Price 21 — low enough to not be hit by any other test's aggressors.
         artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
@@ -52,7 +54,8 @@ class TopologyCSmokeTest extends TopologyCRelaySystemTest {
 
     /// Resting order can be cancelled.
     @Test
-    void cancelOrder_cancelled() throws Exception {
+    @DisplayName("cancel order cancelled")
+    void cancelOrderCancelled() throws Exception {
         String clOrdId = uid();
         // Price 22 — order cancels itself; chosen to not interact with other tests.
         artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
@@ -74,7 +77,8 @@ class TopologyCSmokeTest extends TopologyCRelaySystemTest {
 
     /// Two opposing limit orders cross and produce fills.
     @Test
-    void fullMatch_producesFills() {
+    @DisplayName("full match produces fills")
+    void fullMatchProducesFills() {
         ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCCLIENT2");
 
         String buyId = uid();
@@ -108,7 +112,8 @@ class TopologyCSmokeTest extends TopologyCRelaySystemTest {
 
     /// Partial fill leaves residual quantity resting.
     @Test
-    void partialMatch_leavesResidue() {
+    @DisplayName("partial match leaves residue")
+    void partialMatchLeavesResidue() {
         ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCCLIENT2");
 
         String buyId = uid();
@@ -140,7 +145,8 @@ class TopologyCSmokeTest extends TopologyCRelaySystemTest {
 
     /// IOC order that finds no liquidity is cancelled.
     @Test
-    void iocNoLiquidity_cancelled() {
+    @DisplayName("ioc no liquidity cancelled")
+    void iocNoLiquidityCancelled() {
         String clOrdId = uid();
         // Price 999 — high buy but no asks at any price ≤ 999 from other
         // tests (all other tests have buy-only resting state at low prices).

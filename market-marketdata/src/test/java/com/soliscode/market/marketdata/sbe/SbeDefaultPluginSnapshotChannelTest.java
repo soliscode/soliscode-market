@@ -3,6 +3,7 @@ package com.soliscode.market.marketdata.sbe;
 import java.util.List;
 
 import org.agrona.concurrent.UnsafeBuffer;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.api.BookChanged;
@@ -17,7 +18,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 class SbeDefaultPluginSnapshotChannelTest {
 
     @Test
-    void onSnapshotRefresh_publishesToSnapshotChannel_notLive() {
+    @DisplayName("on snapshot refresh publishes to snapshot channel not live")
+    void onSnapshotRefreshPublishesToSnapshotChannelNotLive() {
         InMemoryChannelBinding live = new InMemoryChannelBinding("live",
                 MdSbeTransportKind.AERON_MULTICAST);
         InMemoryChannelBinding snapshot = new InMemoryChannelBinding("snapshot",
@@ -36,7 +38,8 @@ class SbeDefaultPluginSnapshotChannelTest {
     }
 
     @Test
-    void onSnapshotRefresh_isNoop_whenSnapshotChannelAbsent() {
+    @DisplayName("on snapshot refresh is noop when snapshot channel absent")
+    void onSnapshotRefreshIsNoopWhenSnapshotChannelAbsent() {
         InMemoryChannelBinding live = new InMemoryChannelBinding("live",
                 MdSbeTransportKind.AERON_MULTICAST);
         SbeDefaultPlugin plugin = new SbeDefaultPlugin(live,
@@ -49,7 +52,8 @@ class SbeDefaultPluginSnapshotChannelTest {
     }
 
     @Test
-    void channels_includesSnapshotBinding_whenConfigured() {
+    @DisplayName("channels includes snapshot binding when configured")
+    void channelsIncludesSnapshotBindingWhenConfigured() {
         InMemoryChannelBinding live = new InMemoryChannelBinding("live",
                 MdSbeTransportKind.AERON_MULTICAST);
         InMemoryChannelBinding snapshot = new InMemoryChannelBinding("snapshot",
@@ -63,7 +67,8 @@ class SbeDefaultPluginSnapshotChannelTest {
     }
 
     @Test
-    void snapshotChannel_capturesIndependentlyFromLiveChannel() {
+    @DisplayName("snapshot channel captures independently from live channel")
+    void snapshotChannelCapturesIndependentlyFromLiveChannel() {
         InMemoryChannelBinding live = new InMemoryChannelBinding("live",
                 MdSbeTransportKind.AERON_MULTICAST);
         InMemoryChannelBinding snapshot = new InMemoryChannelBinding("snapshot",
@@ -85,7 +90,8 @@ class SbeDefaultPluginSnapshotChannelTest {
     }
 
     @Test
-    void onSnapshotRefresh_appendsToSnapshotRetransmissionStore() {
+    @DisplayName("on snapshot refresh appends to snapshot retransmission store")
+    void onSnapshotRefreshAppendsToSnapshotRetransmissionStore() {
         InMemoryChannelBinding live = new InMemoryChannelBinding("live",
                 MdSbeTransportKind.AERON_MULTICAST);
         InMemoryChannelBinding snapshot = new InMemoryChannelBinding("snapshot",

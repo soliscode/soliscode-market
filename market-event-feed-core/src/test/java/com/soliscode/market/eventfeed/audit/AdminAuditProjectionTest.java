@@ -4,6 +4,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.api.AdminCommandType;
@@ -24,7 +25,8 @@ class AdminAuditProjectionTest {
     private final AdminAuditProjection projection = new AdminAuditProjection();
 
     @Test
-    void anAdminAuditFrame_isRecordedWithItsCommandFields_keyedByItsTarget() {
+    @DisplayName("an admin audit frame is recorded with its command fields keyed by its target")
+    void anAdminAuditFrameIsRecordedWithItsCommandFieldsKeyedByItsTarget() {
         projection.onRecord(frame(AdminCommandType.ADMIN_AUDIT, "alice", "halted for news", List.of(
                 string("command", "KILL_SWITCH_FIRM"), number("commandType", 8), number("instrumentId", 0),
                 number("sessionId", 0), number("firmId", 42), number("accountId", 0), number("fillId", 0),
@@ -42,7 +44,8 @@ class AdminAuditProjectionTest {
     }
 
     @Test
-    void theMostSpecificTarget_isTheKey() {
+    @DisplayName("the most specific target is the key")
+    void theMostSpecificTargetIsTheKey() {
         projection.onRecord(frame(AdminCommandType.ADMIN_AUDIT, "bob", "bad print", List.of(
                 string("command", "BUST_TRADE"), number("instrumentId", 1), number("fillId", 5L << 20 | 1))),
                 1L, sink);
@@ -56,7 +59,8 @@ class AdminAuditProjectionTest {
     }
 
     @Test
-    void entityAndConfigChanges_areRecordedWithTheirDetail() {
+    @DisplayName("entity and config changes are recorded with their detail")
+    void entityAndConfigChangesAreRecordedWithTheirDetail() {
         projection.onRecord(frame(AdminCommandType.UPDATE_CONFIG_TYPED, "carol", "tighten", List.of(
                 number("risk.max-order-qty", 500))), 5L, sink);
         projection.onRecord(frame(AdminCommandType.SUSPEND_FIRM, "carol", "margin call", List.of(

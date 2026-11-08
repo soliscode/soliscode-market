@@ -1,5 +1,6 @@
 package com.soliscode.market.matching;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -10,14 +11,16 @@ import static org.assertj.core.api.Assertions.assertThat;
 class BookChangedBufferPoolTest {
 
     @Test
-    void should_returnPreAllocatedBuffer_when_claimed() {
+    @DisplayName("should return pre allocated buffer when claimed")
+    void shouldReturnPreAllocatedBufferWhenClaimed() {
         BookChangedBufferPool pool = new BookChangedBufferPool(4, 5);
         BookChangedBuffer buf = pool.claim();
         assertThat(buf).isNotNull();
     }
 
     @Test
-    void should_returnBufferToPool_when_released() {
+    @DisplayName("should return buffer to pool when released")
+    void shouldReturnBufferToPoolWhenReleased() {
         BookChangedBufferPool pool = new BookChangedBufferPool(1, 5);
         BookChangedBuffer first = pool.claim();
         assertThat(first).isNotNull();
@@ -32,7 +35,8 @@ class BookChangedBufferPoolTest {
     }
 
     @Test
-    void should_readCorrectPricesAndQtys_when_populated() {
+    @DisplayName("should read correct prices and qtys when populated")
+    void shouldReadCorrectPricesAndQtysWhenPopulated() {
         BookChangedBuffer buf = new BookChangedBuffer(3);
 
         long[] bidPrices = {10200L, 10100L, 10000L};
@@ -55,7 +59,8 @@ class BookChangedBufferPoolTest {
     }
 
     @Test
-    void should_returnNull_when_poolExhausted() {
+    @DisplayName("should return null when pool exhausted")
+    void shouldReturnNullWhenPoolExhausted() {
         BookChangedBufferPool pool = new BookChangedBufferPool(2, 5);
         pool.claim();
         pool.claim();
@@ -63,7 +68,8 @@ class BookChangedBufferPoolTest {
     }
 
     @Test
-    void should_handlePartialDepth_when_fewerLevelsThanMax() {
+    @DisplayName("should handle partial depth when fewer levels than max")
+    void shouldHandlePartialDepthWhenFewerLevelsThanMax() {
         BookChangedBuffer buf = new BookChangedBuffer(5);
         long[] prices = {10000L};
         long[] qtys   = {100L};

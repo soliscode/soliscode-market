@@ -2,6 +2,7 @@ package com.soliscode.market.session;
 
 import java.util.concurrent.atomic.AtomicLong;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -15,7 +16,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 class OrderToTradeMonitorGenerationTest {
 
     @Test
-    void advancingGeneration_clearsWindow_ratioResetsToZero() {
+    @DisplayName("advancing generation clears window ratio resets to zero")
+    void advancingGenerationClearsWindowRatioResetsToZero() {
         AtomicLong generation = new AtomicLong(0L);
         OrderToTradeMonitor monitor =
                 new OrderToTradeMonitor(300, generation::get);
@@ -37,7 +39,8 @@ class OrderToTradeMonitorGenerationTest {
     }
 
     @Test
-    void generationReset_thenNewActivity_measuredFromCleanSlate() {
+    @DisplayName("generation reset then new activity measured from clean slate")
+    void generationResetThenNewActivityMeasuredFromCleanSlate() {
         AtomicLong generation = new AtomicLong(5L);
         OrderToTradeMonitor monitor =
                 new OrderToTradeMonitor(300, generation::get);
@@ -57,7 +60,8 @@ class OrderToTradeMonitorGenerationTest {
     }
 
     @Test
-    void noGenerationChange_windowPersists() {
+    @DisplayName("no generation change window persists")
+    void noGenerationChangeWindowPersists() {
         AtomicLong generation = new AtomicLong(3L);
         OrderToTradeMonitor monitor =
                 new OrderToTradeMonitor(300, generation::get);

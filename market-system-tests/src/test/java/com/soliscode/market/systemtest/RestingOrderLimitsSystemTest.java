@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.locks.LockSupport;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.Banner;
@@ -48,7 +49,8 @@ class RestingOrderLimitsSystemTest {
     /// Three orders per session and five per firm. Before T-0260 the count was the venue's: the
     /// second session's first order would have been refused once the first held three.
     @Test
-    void eachSessionHasItsOwnCount_andTheFirmsCountCoversBoth() throws Exception {
+    @DisplayName("each session has its own count and the firms count covers both")
+    void eachSessionHasItsOwnCountAndTheFirmsCountCoversBoth() throws Exception {
         ConfigurableApplicationContext venue = start("--market.pre-trade.max-resting-orders=3",
                 "--market.pre-trade.max-firm-resting-orders=5");
         List<ArtioFixTestClient> clients = new ArrayList<>();
@@ -105,7 +107,8 @@ class RestingOrderLimitsSystemTest {
     /// net long limit of 5 are refused with `OrdRejReason=3`, as the open-order limits are; before,
     /// with `0`.
     @Test
-    void aPriceBoundAndAPositionLimit_areRefusedAsExceedingALimit() throws Exception {
+    @DisplayName("a price bound and a position limit are refused as exceeding a limit")
+    void aPriceBoundAndAPositionLimitAreRefusedAsExceedingALimit() throws Exception {
         ConfigurableApplicationContext venue = start("--market.risk.max-net-long-position=5");
         List<ArtioFixTestClient> clients = new ArrayList<>();
         try {

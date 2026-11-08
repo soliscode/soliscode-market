@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -44,7 +45,8 @@ class CinbBestPriceMonitorTest {
     /// bid is cancelled: text "CINB: no longer at best" is stamped on
     /// the context for the eventual ER, and a Cancel is dispatched.
     @Test
-    void cinbBuy_belowNewBest_cancelDispatched() {
+    @DisplayName("cinb buy below new best cancel dispatched")
+    void cinbBuyBelowNewBestCancelDispatched() {
         MutableOrderContext ctx = putBuyCinb(1L, 10000L);
 
         cache.update(INSTRUMENT, /*bestBid=*/10050L, /*bestAsk=*/10100L);
@@ -59,7 +61,8 @@ class CinbBestPriceMonitorTest {
 
     /// AC-CINB-02 — A CINB BUY still at the best bid is not cancelled.
     @Test
-    void cinbBuy_stillAtBest_noCancel() {
+    @DisplayName("cinb buy still at best no cancel")
+    void cinbBuyStillAtBestNoCancel() {
         MutableOrderContext ctx = putBuyCinb(1L, 10000L);
 
         // Update has bestBid==order price — order is still the best.
@@ -72,7 +75,8 @@ class CinbBestPriceMonitorTest {
     /// AC-CINB-03 — A redundant `BestPriceCache.update` (same prices)
     /// does not fire the listener, so no cancel is dispatched.
     @Test
-    void redundantUpdate_doesNotRefire() {
+    @DisplayName("redundant update does not refire")
+    void redundantUpdateDoesNotRefire() {
         putBuyCinb(1L, 10000L);
         cache.update(INSTRUMENT, 10050L, 10100L); // triggers cancel
         assertThat(dispatcher.dispatched).hasSize(1);
@@ -86,7 +90,8 @@ class CinbBestPriceMonitorTest {
     /// order whose `cancelText` is already set is skipped, so a second
     /// triggering update only dispatches one Cancel total.
     @Test
-    void repeatedTriggers_dispatchOnlyOnce() {
+    @DisplayName("repeated triggers dispatch only once")
+    void repeatedTriggersDispatchOnlyOnce() {
         putBuyCinb(1L, 10000L);
         cache.update(INSTRUMENT, 10050L, 10100L);
         // Second triggering change (higher bid) — but the order is
@@ -99,7 +104,8 @@ class CinbBestPriceMonitorTest {
     /// AC-CINB-05 — Sell-side symmetry. A CINB SELL whose price is
     /// above the new best ask is cancelled.
     @Test
-    void cinbSell_aboveNewBest_cancelDispatched() {
+    @DisplayName("cinb sell above new best cancel dispatched")
+    void cinbSellAboveNewBestCancelDispatched() {
         MutableOrderContext ctx = putSellCinb(2L, 10100L);
 
         cache.update(INSTRUMENT, /*bestBid=*/9900L, /*bestAsk=*/10000L);
@@ -114,7 +120,8 @@ class CinbBestPriceMonitorTest {
     /// the best — a plain LIMIT order at the same price as the CINB
     /// buy stays put.
     @Test
-    void nonCinbOrder_ignored() {
+    @DisplayName("non cinb order ignored")
+    void nonCinbOrderIgnored() {
         MutableOrderContext plainCtx = putBuy(1L, 10000L, /*execInst=*/ExecInstFlags.NONE);
         MutableOrderContext cinbCtx  = putBuy(2L, 10000L, ExecInstFlags.CINB);
 
@@ -131,7 +138,8 @@ class CinbBestPriceMonitorTest {
     /// A CINB order with `pendingReplace=true` is left alone — the
     /// replace path resolves the order's lifecycle on its own.
     @Test
-    void pendingReplaceOrder_skipped() {
+    @DisplayName("pending replace order skipped")
+    void pendingReplaceOrderSkipped() {
         MutableOrderContext ctx = putBuyCinb(1L, 10000L);
         ctx.setPendingReplace(true);
 
@@ -143,7 +151,8 @@ class CinbBestPriceMonitorTest {
 
     /// Orders for a *different* instrument are not considered.
     @Test
-    void otherInstrument_ignored() {
+    @DisplayName("other instrument ignored")
+    void otherInstrumentIgnored() {
         // CINB BUY on INSTRUMENT (=1).
         putBuyCinb(1L, 10000L);
         // Update is for OTHER_INSTRUMENT (=2) — must not touch order 1.
@@ -156,7 +165,8 @@ class CinbBestPriceMonitorTest {
     /// `cancelText` marker is rolled back so a subsequent best-price
     /// change can retry the cancel.
     @Test
-    void dispatchBackpressure_clearsMarkerForRetry() {
+    @DisplayName("dispatch backpressure clears marker for retry")
+    void dispatchBackpressureClearsMarkerForRetry() {
         dispatcher.alwaysFail = true;
         MutableOrderContext ctx = putBuyCinb(1L, 10000L);
 

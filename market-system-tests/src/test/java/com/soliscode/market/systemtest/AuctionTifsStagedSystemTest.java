@@ -7,6 +7,7 @@ import java.util.UUID;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
@@ -185,7 +186,8 @@ class AuctionTifsStagedSystemTest {
     /// with `ExecType=New` (Rule POL-2 / QUE-1). The order is held in
     /// `AuctionPendingQueue` rather than the visible book.
     @Test
-    void should_acceptMocDuringContinuous_andQueueIt() {
+    @DisplayName("should accept moc during continuous and queue it")
+    void shouldAcceptMocDuringContinuousAndQueueIt() {
         // resetAll() leaves AAPL at CONTINUOUS / NONE.
         String mocId = uniqueId();
         orderEntryClient.send(ArtioNewOrderSingleBuilder.create()
@@ -204,7 +206,8 @@ class AuctionTifsStagedSystemTest {
     /// at the CONTINUOUS → CLOSING_AUCTION COLLECTING transition and
     /// fills at the closing uncross.
     @Test
-    void should_drainStagedMoc_atPreCloseTransition_andFillAtClosingUncross() {
+    @DisplayName("should drain staged moc at pre close transition and fill at closing uncross")
+    void shouldDrainStagedMocAtPreCloseTransitionAndFillAtClosingUncross() {
         ArtioFixTestClient client2 = additionalOrderEntryClient("ARTIOSTCLIENT2");
         try {
             // Counter-side liquidity in CONTINUOUS.
@@ -247,7 +250,8 @@ class AuctionTifsStagedSystemTest {
     /// runs with NO counter-side liquidity. The unfilled MOO is
     /// expired with `ExecType=Expired` (Rule POL-3).
     @Test
-    void should_expireStagedMoo_when_unfilled() {
+    @DisplayName("should expire staged moo when unfilled")
+    void shouldExpireStagedMooWhenUnfilled() {
         // Submit STAGED MOO during CONTINUOUS.
         String mooId = uniqueId();
         orderEntryClient.send(ArtioNewOrderSingleBuilder.create()
@@ -284,7 +288,8 @@ class AuctionTifsStagedSystemTest {
     /// Cancel of a STAGED MOC while it is still in the
     /// `AuctionPendingQueue` succeeds (Rule QUE-3).
     @Test
-    void should_cancelStagedMoc_inAuctionPendingQueue() {
+    @DisplayName("should cancel staged moc in auction pending queue")
+    void shouldCancelStagedMocInAuctionPendingQueue() {
         String mocId = uniqueId();
         orderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(mocId).symbol("AAPL").side('2').orderType('1')

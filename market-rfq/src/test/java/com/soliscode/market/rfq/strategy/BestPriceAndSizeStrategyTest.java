@@ -3,6 +3,7 @@ package com.soliscode.market.rfq.strategy;
 import java.util.ArrayList;
 import java.util.List;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -25,7 +26,8 @@ class BestPriceAndSizeStrategyTest {
     }
 
     @Test
-    void should_rankBuyRfq_priceFirst_thenSize() {
+    @DisplayName("should rank buy rfq price first then size")
+    void shouldRankBuyRfqPriceFirstThenSize() {
         List<Quote> quotes = new ArrayList<>(List.of(
                 makeQuote(1, 100L, 10000L, 10100L, 100L),
                 makeQuote(2, 200L, 10000L, 10100L, 200L))); // same ask, larger qty
@@ -34,7 +36,8 @@ class BestPriceAndSizeStrategyTest {
     }
 
     @Test
-    void should_preferBetterPrice_overLargerSize() {
+    @DisplayName("should prefer better price over larger size")
+    void shouldPreferBetterPriceOverLargerSize() {
         List<Quote> quotes = new ArrayList<>(List.of(
                 makeQuote(1, 100L, 10000L, 10050L, 50L),   // lower ask, smaller qty
                 makeQuote(2, 200L, 10000L, 10100L, 200L))); // higher ask, larger qty
@@ -43,7 +46,8 @@ class BestPriceAndSizeStrategyTest {
     }
 
     @Test
-    void should_rankSellRfq_byBidDescending_thenSize() {
+    @DisplayName("should rank sell rfq by bid descending then size")
+    void shouldRankSellRfqByBidDescendingThenSize() {
         List<Quote> quotes = new ArrayList<>(List.of(
                 makeQuote(1, 100L, 10100L, 10200L, 100L),
                 makeQuote(2, 200L, 10100L, 10200L, 200L))); // same bid, larger qty
@@ -52,7 +56,8 @@ class BestPriceAndSizeStrategyTest {
     }
 
     @Test
-    void should_rankSellRfq_priceOverSize() {
+    @DisplayName("should rank sell rfq price over size")
+    void shouldRankSellRfqPriceOverSize() {
         List<Quote> quotes = new ArrayList<>(List.of(
                 makeQuote(1, 100L, 10050L, 10200L, 200L),  // lower bid, larger qty
                 makeQuote(2, 200L, 10100L, 10200L, 50L))); // higher bid, smaller qty

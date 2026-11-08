@@ -1,5 +1,6 @@
 package com.soliscode.market.api;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -13,7 +14,8 @@ class PollIdleTest {
     private static final long THRESHOLD = 256L;
 
     @Test
-    void newIdler_returns_distinct_instances() {
+    @DisplayName("new idler returns distinct instances")
+    void newIdlerReturnsDistinctInstances() {
         PollIdle.Idler a = PollIdle.newIdler();
         PollIdle.Idler b = PollIdle.newIdler();
         assertThat(a).isNotNull();
@@ -22,7 +24,8 @@ class PollIdleTest {
     }
 
     @Test
-    void idle_does_not_throw_on_default_path() {
+    @DisplayName("idle does not throw on default path")
+    void idleDoesNotThrowOnDefaultPath() {
         // Production defaults (PARK=false → busy-spin): exercises both branches.
         PollIdle.Idler idler = PollIdle.newIdler();
         idler.idle(3);   // work → reset
@@ -31,13 +34,15 @@ class PollIdleTest {
     }
 
     @Test
-    void parkNanos_holds_base_until_threshold() {
+    @DisplayName("park nanos holds base until threshold")
+    void parkNanosHoldsBaseUntilThreshold() {
         assertThat(PollIdle.parkNanos(1L, PARK, MAX, THRESHOLD)).isEqualTo(PARK);
         assertThat(PollIdle.parkNanos(THRESHOLD, PARK, MAX, THRESHOLD)).isEqualTo(PARK);
     }
 
     @Test
-    void parkNanos_ramps_linearly_past_threshold() {
+    @DisplayName("park nanos ramps linearly past threshold")
+    void parkNanosRampsLinearlyPastThreshold() {
         // mult = idleCount - threshold + 1, so the first step past the
         // threshold is already 2× base and grows linearly from there.
         assertThat(PollIdle.parkNanos(THRESHOLD + 1L, PARK, MAX, THRESHOLD))
@@ -49,7 +54,8 @@ class PollIdleTest {
     }
 
     @Test
-    void parkNanos_caps_at_max() {
+    @DisplayName("park nanos caps at max")
+    void parkNanosCapsAtMax() {
         // Far past the ramp the park is pinned at the cap, never above.
         assertThat(PollIdle.parkNanos(THRESHOLD + 100_000L, PARK, MAX, THRESHOLD))
                 .isEqualTo(MAX);
@@ -58,7 +64,8 @@ class PollIdleTest {
     }
 
     @Test
-    void parkNanos_disabled_when_max_not_above_base() {
+    @DisplayName("park nanos disabled when max not above base")
+    void parkNanosDisabledWhenMaxNotAboveBase() {
         // max.nanos == 0 (default / production): no escalation ever.
         assertThat(PollIdle.parkNanos(1_000_000L, PARK, 0L, THRESHOLD))
                 .isEqualTo(PARK);

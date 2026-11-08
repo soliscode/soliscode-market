@@ -15,6 +15,7 @@ import java.util.function.Consumer;
 
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -75,7 +76,8 @@ class ContinuousTradingModeTest {
     // ---- the setting ----
 
     @Test
-    void theVenuesMode_appliesToEveryInstrument_thatSetsNoneOfItsOwn() {
+    @DisplayName("the venues mode applies to every instrument that sets none of its own")
+    void theVenuesModeAppliesToEveryInstrumentThatSetsNoneOfItsOwn() {
         assertThat(ScheduleMode.continuousInstruments(schedule("CONTINUOUS"),
                 instruments(instrument(EQUITY, "DAILY"), instrument(CONTINUOUS, null))))
                 .containsExactly(CONTINUOUS);
@@ -87,7 +89,8 @@ class ContinuousTradingModeTest {
     }
 
     @Test
-    void anUnknownMode_isRefused_namingItsKey() {
+    @DisplayName("an unknown mode is refused naming its key")
+    void anUnknownModeIsRefusedNamingItsKey() {
         assertThatThrownBy(() -> ScheduleMode.continuousInstruments(schedule("ALWAYS"), instruments()))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("market.trading-schedule.mode")
@@ -102,7 +105,8 @@ class ContinuousTradingModeTest {
     // ---- the sessions view ----
 
     @Test
-    void aContinuousInstrument_isContinuousAtEveryMoment_neverOpens_andNoDayOfItEnds() {
+    @DisplayName("a continuous instrument is continuous at every moment never opens and no day of it ends")
+    void aContinuousInstrumentIsContinuousAtEveryMomentNeverOpensAndNoDayOfItEnds() {
         TradingSessions sessions = sessions();
         for (Instant at : List.of(instant(SATURDAY, 3, 0), instant(MONDAY, 0, 0), instant(MONDAY, 15, 57),
                 instant(MONDAY, 16, 0), instant(MONDAY, 23, 59))) {
@@ -117,7 +121,8 @@ class ContinuousTradingModeTest {
     // ---- the trading scheduler ----
 
     @Test
-    void noBoundaryOfAContinuousInstrument_isArmed_orReported() {
+    @DisplayName("no boundary of a continuous instrument is armed or reported")
+    void noBoundaryOfAContinuousInstrumentIsArmedOrReported() {
         TradingScheduler s = scheduler(at(MONDAY, 12, 0));
         s.setContinuousInstruments(Set.of(CONTINUOUS));
 
@@ -131,7 +136,8 @@ class ContinuousTradingModeTest {
     }
 
     @Test
-    void atStart_aContinuousInstrument_isPutInContinuous_evenOnASaturdayNight_withReconcileOff() {
+    @DisplayName("at start a continuous instrument is put in continuous even on a saturday night with reconcile off")
+    void atStartAContinuousInstrumentIsPutInContinuousEvenOnASaturdayNightWithReconcileOff() {
         TradingScheduler s = scheduler(at(SATURDAY, 23, 0));
         s.setContinuousInstruments(Set.of(CONTINUOUS));
 
@@ -147,7 +153,8 @@ class ContinuousTradingModeTest {
     }
 
     @Test
-    void atStart_withReconcileOn_eachInstrumentGoesToItsOwnState() {
+    @DisplayName("at start with reconcile on each instrument goes to its own state")
+    void atStartWithReconcileOnEachInstrumentGoesToItsOwnState() {
         TradingScheduler s = scheduler(at(SATURDAY, 23, 0));
         s.setContinuousInstruments(Set.of(CONTINUOUS));
         s.setReconcileOnStart(true);
@@ -161,7 +168,8 @@ class ContinuousTradingModeTest {
     }
 
     @Test
-    void aVenueWithAContinuousInstrument_opensTheMarketAtStart_oneWithoutDoesNot() {
+    @DisplayName("a venue with a continuous instrument opens the market at start one without does not")
+    void aVenueWithAContinuousInstrumentOpensTheMarketAtStartOneWithoutDoesNot() {
         MarketStateManager market = new MarketStateManager();
         TradingScheduler daily = scheduler(at(SATURDAY, 23, 0));
         daily.setLocalMarketState(market);
@@ -180,7 +188,8 @@ class ContinuousTradingModeTest {
     // ---- the end of day ----
 
     @Test
-    void aVenueAllContinuous_hasNoEndOfDay_atStartUp_orByTheSchedule() {
+    @DisplayName("a venue all continuous has no end of day at start up or by the schedule")
+    void aVenueAllContinuousHasNoEndOfDayAtStartUpOrByTheSchedule() {
         EndOfDayLedger ledger = new EndOfDayLedger(null);
         ledger.markCompleted(LocalDate.of(2026, 1, 2));
         EndOfDayRun run = endOfDay(List.of(CONTINUOUS), instant(MONDAY, 23, 0), ledger);
@@ -193,7 +202,9 @@ class ContinuousTradingModeTest {
     }
 
     @Test
-    void anOperatorsEndOfDay_inAVenueAllContinuous_isForTheCalendarDate_andLeavesTheInstrumentsTrading() {
+    @DisplayName("an operators end of day in a venue all continuous is for the calendar date and leaves the "
+            + "instruments trading")
+    void anOperatorsEndOfDayInAVenueAllContinuousIsForTheCalendarDateAndLeavesTheInstrumentsTrading() {
         EndOfDayRun run = endOfDay(List.of(CONTINUOUS), instant(SATURDAY, 2, 30), new EndOfDayLedger(null));
 
         assertThat(run.defaultBusinessDate()).isEqualTo(SATURDAY);
@@ -206,7 +217,8 @@ class ContinuousTradingModeTest {
     }
 
     @Test
-    void inAMixedVenue_theScheduledEndOfDay_waitsOnTheDailyInstrumentsOnly() {
+    @DisplayName("in a mixed venue the scheduled end of day waits on the daily instruments only")
+    void inAMixedVenueTheScheduledEndOfDayWaitsOnTheDailyInstrumentsOnly() {
         EndOfDayRun run = endOfDay(List.of(EQUITY, CONTINUOUS), instant(MONDAY, 17, 0), new EndOfDayLedger(null));
 
         run.onInstrumentClosed(EQUITY);
@@ -222,7 +234,8 @@ class ContinuousTradingModeTest {
     }
 
     @Test
-    void inAMixedVenue_startedAfterTheClose_theDayThatEndedIsClosedOut() {
+    @DisplayName("in a mixed venue started after the close the day that ended is closed out")
+    void inAMixedVenueStartedAfterTheCloseTheDayThatEndedIsClosedOut() {
         EndOfDayRun run = endOfDay(List.of(EQUITY, CONTINUOUS), instant(MONDAY, 17, 0), new EndOfDayLedger(null));
 
         Result result = run.catchUp();
@@ -234,7 +247,8 @@ class ContinuousTradingModeTest {
     // ---- good-till-date orders ----
 
     @Test
-    void aContinuousInstrumentClosedByAnOperator_expiresNoOrderAtTheClose() {
+    @DisplayName("a continuous instrument closed by an operator expires no order at the close")
+    void aContinuousInstrumentClosedByAnOperatorExpiresNoOrderAtTheClose() {
         TradingSessions sessions = sessions();
         Clock clock = at(MONDAY, 17, 0);
         @SuppressWarnings("unchecked")

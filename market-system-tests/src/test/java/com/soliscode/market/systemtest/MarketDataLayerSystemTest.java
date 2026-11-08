@@ -17,6 +17,7 @@ import java.util.regex.Pattern;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.slf4j.Logger;
@@ -121,7 +122,8 @@ class MarketDataLayerSystemTest {
     }
 
     @Test
-    void theLayerServesItsSlots_survivesAHoldersLoss_andScales() throws Exception {
+    @DisplayName("the layer serves its slots survives a holders loss and scales")
+    void theLayerServesItsSlotsSurvivesAHoldersLossAndScales() throws Exception {
         MediaDriver driver = driver();
         int orderEntryPort = SharedPortAllocator.allocate();
         processBasePort = freeBlock(110);

@@ -8,6 +8,7 @@ import java.util.UUID;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
@@ -172,7 +173,8 @@ class MassCancelDispatchedSystemTest {
     }
 
     @Test
-    void dispatched_perSecurity_35rEmittedBeforeEr4Reports() throws Exception {
+    @DisplayName("dispatched per security 35r emitted before er 4 reports")
+    void dispatchedPerSecurity35rEmittedBeforeEr4Reports() throws Exception {
         // Seed two resting buy orders for AAPL.
         String orderA = uniqueId();
         orderEntryClient.send(ArtioNewOrderSingleBuilder.create()

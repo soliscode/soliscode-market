@@ -3,6 +3,7 @@ package com.soliscode.market.test;
 import java.util.HashSet;
 import java.util.Set;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.test.MemberIdLeasePool.Lease;
@@ -16,7 +17,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 class MemberIdLeasePoolTest {
 
     @Test
-    void acquire_handsOutDistinctMonotonicSlots() {
+    @DisplayName("acquire hands out distinct monotonic slots")
+    void acquireHandsOutDistinctMonotonicSlots() {
         MemberIdLeasePool pool = new MemberIdLeasePool(Role.ORDER_ENTRY, /*base=*/ 100);
         Set<Integer> slots = new HashSet<>();
         for (int i = 0; i < 5; i++) {
@@ -26,7 +28,8 @@ class MemberIdLeasePoolTest {
     }
 
     @Test
-    void acquire_neverReusesEvenAfterRelease() {
+    @DisplayName("acquire never reuses even after release")
+    void acquireNeverReusesEvenAfterRelease() {
         MemberIdLeasePool pool = new MemberIdLeasePool(Role.MARKET_DATA, /*base=*/ 1);
         Lease first = pool.acquire();
         pool.release(first);                 // no-op
@@ -38,7 +41,8 @@ class MemberIdLeasePoolTest {
     }
 
     @Test
-    void forRole_returnsDisjointSlotStreamsPerRole() {
+    @DisplayName("for role returns disjoint slot streams per role")
+    void forRoleReturnsDisjointSlotStreamsPerRole() {
         // Production singletons: OE / MD / DC must never collide on a slot.
         int oe = MemberIdLeasePool.forRole(Role.ORDER_ENTRY).acquire().slot();
         int md = MemberIdLeasePool.forRole(Role.MARKET_DATA).acquire().slot();
@@ -50,7 +54,8 @@ class MemberIdLeasePoolTest {
     }
 
     @Test
-    void lease_formatsTopologySpecificCompId() {
+    @DisplayName("lease formats topology specific comp id")
+    void leaseFormatsTopologySpecificCompId() {
         Lease lease = new Lease(Role.ORDER_ENTRY, 7);
         assertThat(lease.compId("CPOOLOE")).isEqualTo("CPOOLOE-7");
         assertThat(lease.compId("ARTIOCMDPOOL")).isEqualTo("ARTIOCMDPOOL-7");

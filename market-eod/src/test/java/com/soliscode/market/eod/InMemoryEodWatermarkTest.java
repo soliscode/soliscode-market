@@ -2,6 +2,7 @@ package com.soliscode.market.eod;
 
 import java.time.LocalDate;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -13,20 +14,23 @@ class InMemoryEodWatermarkTest {
     private static final LocalDate DATE = LocalDate.of(2025, 1, 15);
 
     @Test
-    void should_returnNegativeOne_when_noPositionWritten() {
+    @DisplayName("should return negative one when no position written")
+    void shouldReturnNegativeOneWhenNoPositionWritten() {
         InMemoryEodWatermark wm = new InMemoryEodWatermark();
         assertThat(wm.lastCommittedPosition(DATE)).isEqualTo(-1L);
     }
 
     @Test
-    void should_returnWrittenPosition_when_positionWritten() {
+    @DisplayName("should return written position when position written")
+    void shouldReturnWrittenPositionWhenPositionWritten() {
         InMemoryEodWatermark wm = new InMemoryEodWatermark();
         wm.writeAtomic(DATE, 42L);
         assertThat(wm.lastCommittedPosition(DATE)).isEqualTo(42L);
     }
 
     @Test
-    void should_overwritePreviousPosition_when_writtenTwice() {
+    @DisplayName("should overwrite previous position when written twice")
+    void shouldOverwritePreviousPositionWhenWrittenTwice() {
         InMemoryEodWatermark wm = new InMemoryEodWatermark();
         wm.writeAtomic(DATE, 10L);
         wm.writeAtomic(DATE, 99L);
@@ -34,7 +38,8 @@ class InMemoryEodWatermarkTest {
     }
 
     @Test
-    void should_trackSeparatePositions_when_multipleDates() {
+    @DisplayName("should track separate positions when multiple dates")
+    void shouldTrackSeparatePositionsWhenMultipleDates() {
         InMemoryEodWatermark wm = new InMemoryEodWatermark();
         LocalDate date1 = LocalDate.of(2025, 1, 15);
         LocalDate date2 = LocalDate.of(2025, 1, 16);
@@ -45,7 +50,8 @@ class InMemoryEodWatermarkTest {
     }
 
     @Test
-    void should_returnNegativeOne_for_unknownDate_when_otherDatesPresent() {
+    @DisplayName("should return negative one for unknown date when other dates present")
+    void shouldReturnNegativeOneForUnknownDateWhenOtherDatesPresent() {
         InMemoryEodWatermark wm = new InMemoryEodWatermark();
         wm.writeAtomic(DATE, 50L);
         assertThat(wm.lastCommittedPosition(DATE.plusDays(1))).isEqualTo(-1L);

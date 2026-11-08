@@ -7,6 +7,7 @@ import java.util.Objects;
 import java.util.Set;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -89,7 +90,8 @@ class ArtioFixTranslatorAuctionTifTest {
     }
 
     @Test
-    void should_decodeMoo_when_legacyOrdTypeM_andTifOpg() {
+    @DisplayName("should decode moo when legacy ord type m and tif opg")
+    void shouldDecodeMooWhenLegacyOrdTypeMAndTifOpg() {
         NewOrderSingleEncoder nos = buildAuctionNos("M-001", "AAPL", '1', 'M', '2', 100L, 0L);
 
         MatchingCommand cmd = Objects.requireNonNull(call(nos, 1L));
@@ -99,7 +101,8 @@ class ArtioFixTranslatorAuctionTifTest {
     }
 
     @Test
-    void should_decodeMoo_when_modernOrdType1_andTifOpg() {
+    @DisplayName("should decode moo when modern ord type 1 and tif opg")
+    void shouldDecodeMooWhenModernOrdType1AndTifOpg() {
         NewOrderSingleEncoder nos = buildAuctionNos("M-002", "AAPL", '1', '1', '2', 100L, 0L);
 
         MatchingCommand cmd = Objects.requireNonNull(call(nos, 2L));
@@ -109,7 +112,8 @@ class ArtioFixTranslatorAuctionTifTest {
     }
 
     @Test
-    void should_decodeLoo_when_modernOrdType2_andTifOpg() {
+    @DisplayName("should decode loo when modern ord type 2 and tif opg")
+    void shouldDecodeLooWhenModernOrdType2AndTifOpg() {
         NewOrderSingleEncoder nos = buildAuctionNos("M-003", "AAPL", '1', '2', '2', 100L, 50L);
 
         MatchingCommand cmd = Objects.requireNonNull(call(nos, 3L));
@@ -119,7 +123,8 @@ class ArtioFixTranslatorAuctionTifTest {
     }
 
     @Test
-    void should_decodeMoc_when_legacyOrdTypeC_andTifClo() {
+    @DisplayName("should decode moc when legacy ord type c and tif clo")
+    void shouldDecodeMocWhenLegacyOrdTypeCAndTifClo() {
         tradingStateCache.setState(1, TradingState.PRE_CLOSE);
         NewOrderSingleEncoder nos = buildAuctionNos("M-004", "AAPL", '1', 'C', '5', 100L, 0L);
 
@@ -130,7 +135,8 @@ class ArtioFixTranslatorAuctionTifTest {
     }
 
     @Test
-    void should_decodeMoc_when_modernOrdType1_andTifClo() {
+    @DisplayName("should decode moc when modern ord type 1 and tif clo")
+    void shouldDecodeMocWhenModernOrdType1AndTifClo() {
         tradingStateCache.setState(1, TradingState.PRE_CLOSE);
         NewOrderSingleEncoder nos = buildAuctionNos("M-005", "AAPL", '1', '1', '5', 100L, 0L);
 
@@ -141,7 +147,8 @@ class ArtioFixTranslatorAuctionTifTest {
     }
 
     @Test
-    void should_decodeLoc_when_modernOrdType2_andTifClo() {
+    @DisplayName("should decode loc when modern ord type 2 and tif clo")
+    void shouldDecodeLocWhenModernOrdType2AndTifClo() {
         tradingStateCache.setState(1, TradingState.PRE_CLOSE);
         NewOrderSingleEncoder nos = buildAuctionNos("M-006", "AAPL", '1', '2', '5', 100L, 50L);
 
@@ -152,7 +159,8 @@ class ArtioFixTranslatorAuctionTifTest {
     }
 
     @Test
-    void should_rejectAtTranslator_when_legacyOrdTypeMWithoutTif() {
+    @DisplayName("should reject at translator when legacy ord type m without tif")
+    void shouldRejectAtTranslatorWhenLegacyOrdTypeMWithoutTif() {
         NewOrderSingleEncoder nos = buildAuctionNos("M-007", "AAPL", '1', 'M', '\0', 100L, 0L);
 
         MatchingCommand cmd = call(nos, 7L);
@@ -164,7 +172,8 @@ class ArtioFixTranslatorAuctionTifTest {
     }
 
     @Test
-    void should_passGtcThrough_when_modernTif1() {
+    @DisplayName("should pass gtc through when modern tif 1")
+    void shouldPassGtcThroughWhenModernTif1() {
         tradingStateCache.setState(1, TradingState.CONTINUOUS);
         NewOrderSingleEncoder nos = buildAuctionNos("M-008", "AAPL", '1', '2', '1', 100L, 50L);
 

@@ -11,6 +11,7 @@ import org.agrona.concurrent.status.CountersManager;
 import org.jctools.queues.MpscArrayQueue;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -80,7 +81,8 @@ class SequencerProcessorTest {
     }
 
     @Test
-    void constructor_startsNextSeqNoAtOne_whenStoreIsEmpty() {
+    @DisplayName("constructor starts next seq no at one when store is empty")
+    void constructorStartsNextSeqNoAtOneWhenStoreIsEmpty() {
         MpscArrayQueue<FrameEnvelope> queue = new MpscArrayQueue<>(16);
         SequencerAdminCommandHandler adminHandler =
                 new SequencerAdminCommandHandler(new AlwaysHeldLeaseManager());
@@ -97,7 +99,8 @@ class SequencerProcessorTest {
     }
 
     @Test
-    void run_sequencesMultipleFrames_monotonically() {
+    @DisplayName("run sequences multiple frames monotonically")
+    void runSequencesMultipleFramesMonotonically() {
         MpscArrayQueue<FrameEnvelope> queue = new MpscArrayQueue<>(16);
         SequencerAdminCommandHandler adminHandler =
                 new SequencerAdminCommandHandler(new AlwaysHeldLeaseManager());
@@ -114,7 +117,8 @@ class SequencerProcessorTest {
     }
 
     @Test
-    void run_recoversStartingSequenceNumber_fromStore() {
+    @DisplayName("run recovers starting sequence number from store")
+    void runRecoversStartingSequenceNumberFromStore() {
         // Pre-seed the store to simulate a restart scenario.
         seqStore.write(50L);
         MpscArrayQueue<FrameEnvelope> queue = new MpscArrayQueue<>(16);
@@ -130,7 +134,8 @@ class SequencerProcessorTest {
     }
 
     @Test
-    void run_invokesAdminHandler_onAdminCommandFrame() {
+    @DisplayName("run invokes admin handler on admin command frame")
+    void runInvokesAdminHandlerOnAdminCommandFrame() {
         MpscArrayQueue<FrameEnvelope> queue = new MpscArrayQueue<>(16);
         List<AdminResponse> responses = new ArrayList<>();
         AtomicLong sequencedAt = new AtomicLong();
@@ -153,7 +158,8 @@ class SequencerProcessorTest {
     }
 
     @Test
-    void stop_causesRunToTerminate() throws InterruptedException {
+    @DisplayName("stop causes run to terminate")
+    void stopCausesRunToTerminate() throws InterruptedException {
         MpscArrayQueue<FrameEnvelope> queue = new MpscArrayQueue<>(16);
         SequencerAdminCommandHandler adminHandler =
                 new SequencerAdminCommandHandler(new AlwaysHeldLeaseManager());

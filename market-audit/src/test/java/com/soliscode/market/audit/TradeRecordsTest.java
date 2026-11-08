@@ -1,5 +1,6 @@
 package com.soliscode.market.audit;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -12,7 +13,8 @@ class TradeRecordsTest {
     private static final TradeDateFunction DATES = (instrument, ms) -> 20_251_103;
 
     @Test
-    void aFill_isRecorded_withItsInstrumentSideAccountAndTradeId() {
+    @DisplayName("a fill is recorded with its instrument side account and trade id")
+    void aFillIsRecordedWithItsInstrumentSideAccountAndTradeId() {
         TradeRecord r = TradeRecords.ofMatching(AuditFixtures.fill(2, 55L, 100L, 4, 1, 101_000_000_000L, 10L), 0, 9L,
                 DATES);
 
@@ -29,7 +31,8 @@ class TradeRecordsTest {
     }
 
     @Test
-    void aBustAndACorrection_nameTheFillTheyApplyTo() {
+    @DisplayName("a bust and a correction name the fill they apply to")
+    void aBustAndACorrectionNameTheFillTheyApplyTo() {
         TradeRecord bust = TradeRecords.ofMatching(AuditFixtures.fill(7, 55L, 100L, 4, 1, 1L, 10L), 0, 1L, DATES);
         TradeRecord correction = TradeRecords.ofMatching(AuditFixtures.fill(8, 55L, 100L, 4, 1, 1L, 10L), 0, 2L,
                 DATES);
@@ -41,12 +44,14 @@ class TradeRecordsTest {
     }
 
     @Test
-    void anOrdersAcknowledgement_isNotRecorded() {
+    @DisplayName("an orders acknowledgement is not recorded")
+    void anOrdersAcknowledgementIsNotRecorded() {
         assertThat(TradeRecords.ofMatching(AuditFixtures.fill(0, 0L, 100L, 4, 1, 0L, 0L), 0, 1L, DATES)).isNull();
     }
 
     @Test
-    void anRfqLeg_isRecorded_asRfq_withItsTradeIdAccountAndTime() {
+    @DisplayName("an rfq leg is recorded as rfq with its trade id account and time")
+    void anRfqLegIsRecordedAsRfqWithItsTradeIdAccountAndTime() {
         TradeRecord r = TradeRecords.ofRfq(AuditFixtures.leg(77L, 3L, 5, 0, 99_000_000_000L, 1_000L), 15, 4L, DATES);
 
         assertThat(r).isNotNull();

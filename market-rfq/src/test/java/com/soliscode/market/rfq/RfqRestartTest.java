@@ -6,6 +6,7 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
 
 import org.jctools.queues.MpscArrayQueue;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -99,7 +100,9 @@ class RfqRestartTest {
     }
 
     @Test
-    void everyCommand_isNumberedAndLoggedWithTheVenueTime_beforeItIsApplied_continuingFromTheLog() {
+    @DisplayName("every command is numbered and logged with the venue time before it is applied continuing from the "
+            + "log")
+    void everyCommandIsNumberedAndLoggedWithTheVenueTimeBeforeItIsAppliedContinuingFromTheLog() {
         commandLog.last = 41L;
         RfqEngine e = engine();
 
@@ -114,7 +117,8 @@ class RfqRestartTest {
     }
 
     @Test
-    void bothLegsOfATrade_carryOneTradeId_fromTheExecutingCommandsNumber() {
+    @DisplayName("both legs of a trade carry one trade id from the executing commands number")
+    void bothLegsOfATradeCarryOneTradeIdFromTheExecutingCommandsNumber() {
         RfqEngine e = engine();
         lastRun(e);
 
@@ -128,7 +132,9 @@ class RfqRestartTest {
     }
 
     @Test
-    void aRestart_endsEachRfqThatWasOpen_toItsRequesterAndEveryDealerItInvited_andNotOneThatTraded() {
+    @DisplayName("a restart ends each rfq that was open to its requester and every dealer it invited and not one that "
+            + "traded")
+    void aRestartEndsEachRfqThatWasOpenToItsRequesterAndEveryDealerItInvitedAndNotOneThatTraded() {
         lastRun(engine());
         int lastRunEvents = journal.all().size();
 
@@ -154,7 +160,9 @@ class RfqRestartTest {
     }
 
     @Test
-    void whatTheRestartEnded_isReportedToAQuoteStatusRequest_onANewSession_andAfterASecondRestart() {
+    @DisplayName("what the restart ended is reported to a quote status request on a new session and after a second "
+            + "restart")
+    void whatTheRestartEndedIsReportedToAQuoteStatusRequestOnANewSessionAndAfterASecondRestart() {
         lastRun(engine());
         RfqEngine restarted = engine();
         restarted.recover(journal.readerAfter(0));
@@ -183,7 +191,8 @@ class RfqRestartTest {
     }
 
     @Test
-    void aSecondRestart_endsNothingMore() {
+    @DisplayName("a second restart ends nothing more")
+    void aSecondRestartEndsNothingMore() {
         lastRun(engine());
         RfqEngine restarted = engine();
         restarted.recover(journal.readerAfter(0));
@@ -198,7 +207,8 @@ class RfqRestartTest {
     }
 
     @Test
-    void whatADisconnectEnded_beforeTheRestart_isStillReportedAfterIt() {
+    @DisplayName("what a disconnect ended before the restart is still reported after it")
+    void whatADisconnectEndedBeforeTheRestartIsStillReportedAfterIt() {
         RfqEngine e = engine();
         e.onCommand(request(1));
         TestRfqCommand down = new TestRfqCommand();
@@ -252,7 +262,8 @@ class RfqRestartTest {
     /// T-0307 (ADR 049): each leg names its own account (the requester's from its QuoteRequest, the
     /// dealer's from its Quote) and the venue time of the command that executed.
     @Test
-    void aTradesLegs_carryEachSidesAccount_andTheExecutingCommandsTime() {
+    @DisplayName("a trades legs carry each sides account and the executing commands time")
+    void aTradesLegsCarryEachSidesAccountAndTheExecutingCommandsTime() {
         RfqEngine e = engine();
         e.onCommand(dealerUp(DEALER, DEALER_PARTICIPANT));
         TestRfqCommand req = request(2);
@@ -275,7 +286,8 @@ class RfqRestartTest {
     /// T-0307 (ADR 049): the end-of-day cut is logged like every command and journaled, its date in
     /// the price; no RFQ changes.
     @Test
-    void theEndOfDayCut_isLoggedAndJournaled_andEndsNoRfq() {
+    @DisplayName("the end of day cut is logged and journaled and ends no rfq")
+    void theEndOfDayCutIsLoggedAndJournaledAndEndsNoRfq() {
         RfqEngine e = engine();
         e.onCommand(dealerUp(DEALER, DEALER_PARTICIPANT));
         e.onCommand(request(1));
@@ -297,7 +309,8 @@ class RfqRestartTest {
     /// between the two appends) gets the dealer's leg at the restart, from the logged Quote: its
     /// session, participant and account, the leg's trade id, price, size and time, the other side.
     @Test
-    void aJournalEndingInALoneLeg_getsTheDealersLeg_atTheRestart() {
+    @DisplayName("a journal ending in a lone leg gets the dealers leg at the restart")
+    void aJournalEndingInALoneLegGetsTheDealersLegAtTheRestart() {
         RfqEngine e = engine();
         e.onCommand(dealerUp(DEALER, DEALER_PARTICIPANT));
         TestRfqCommand req = request(2);

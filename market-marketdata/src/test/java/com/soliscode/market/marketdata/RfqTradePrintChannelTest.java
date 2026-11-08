@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicLong;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -21,7 +22,8 @@ final class RfqTradePrintChannelTest {
                             + aggressorIsBuy + ":" + executionTimeNanos);
 
     @Test
-    void offeredPrints_areDrainedInOrder_withEveryField() {
+    @DisplayName("offered prints are drained in order with every field")
+    void offeredPrintsAreDrainedInOrderWithEveryField() {
         RfqTradePrintChannel channel = new RfqTradePrintChannel(4);
 
         assertThat(channel.offer(1, 10L, 100L, 5L, true, 1000L)).isTrue();
@@ -35,7 +37,8 @@ final class RfqTradePrintChannelTest {
     }
 
     @Test
-    void fullRing_dropsAndCounts_thenAcceptsAgainAfterADrain() {
+    @DisplayName("full ring drops and counts then accepts again after a drain")
+    void fullRingDropsAndCountsThenAcceptsAgainAfterADrain() {
         RfqTradePrintChannel channel = new RfqTradePrintChannel(2);
 
         assertThat(channel.offer(1, 1L, 1L, 1L, true, 1L)).isTrue();
@@ -52,7 +55,8 @@ final class RfqTradePrintChannelTest {
     }
 
     @Test
-    void wrapsAroundTheRing_manyTimes() {
+    @DisplayName("wraps around the ring many times")
+    void wrapsAroundTheRingManyTimes() {
         RfqTradePrintChannel channel = new RfqTradePrintChannel(4);
         long next = 0;
         for (int round = 0; round < 50; round++) {
@@ -71,7 +75,8 @@ final class RfqTradePrintChannelTest {
     }
 
     @Test
-    void aThrowingHandler_losesOnlyThatPrint() {
+    @DisplayName("a throwing handler loses only that print")
+    void aThrowingHandlerLosesOnlyThatPrint() {
         RfqTradePrintChannel channel = new RfqTradePrintChannel(4);
         channel.offer(1, 1L, 1L, 1L, true, 1L);
         channel.offer(1, 2L, 1L, 1L, true, 1L);
@@ -85,7 +90,8 @@ final class RfqTradePrintChannelTest {
     }
 
     @Test
-    void capacity_mustBeAPowerOfTwo() {
+    @DisplayName("capacity must be a power of two")
+    void capacityMustBeAPowerOfTwo() {
         assertThat(new RfqTradePrintChannel(8).capacity()).isEqualTo(8);
         assertThatThrownBy(() -> new RfqTradePrintChannel(6)).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new RfqTradePrintChannel(1)).isInstanceOf(IllegalArgumentException.class);
@@ -93,7 +99,8 @@ final class RfqTradePrintChannelTest {
     }
 
     @Test
-    void oneProducerThread_andOneConsumerThread_seeEveryPrintInOrder() throws InterruptedException {
+    @DisplayName("one producer thread and one consumer thread see every print in order")
+    void oneProducerThreadAndOneConsumerThreadSeeEveryPrintInOrder() throws InterruptedException {
         RfqTradePrintChannel channel = new RfqTradePrintChannel(64);
         int total = 200_000;
         AtomicLong expected = new AtomicLong();

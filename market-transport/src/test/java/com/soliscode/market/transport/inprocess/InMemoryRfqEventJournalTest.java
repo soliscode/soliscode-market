@@ -1,5 +1,6 @@
 package com.soliscode.market.transport.inprocess;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -18,7 +19,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 class InMemoryRfqEventJournalTest {
 
     @Test
-    void aBestExecutionEvent_isKeptAsACopy_unchangedByTheEnginesNextRecord() {
+    @DisplayName("a best execution event is kept as a copy unchanged by the engines next record")
+    void aBestExecutionEventIsKeptAsACopyUnchangedByTheEnginesNextRecord() {
         InMemoryRfqEventJournal journal = new InMemoryRfqEventJournal(8);
         RfqBestExecution original = BestExecutionFixtures.record(3L, 2, 4, "Expired");
         BestExecutionFixtures.MutableView view = new BestExecutionFixtures.MutableView(original);
@@ -43,7 +45,8 @@ class InMemoryRfqEventJournalTest {
     }
 
     @Test
-    void anImmutableBestExecutionEvent_andOtherEvents_areKeptAsTheyAre() {
+    @DisplayName("an immutable best execution event and other events are kept as they are")
+    void anImmutableBestExecutionEventAndOtherEventsAreKeptAsTheyAre() {
         InMemoryRfqEventJournal journal = new InMemoryRfqEventJournal(8);
         RfqBestExecutionEvent immutable = new RfqBestExecutionEvent(BestExecutionFixtures.record(3L, 1, 1, ""));
         RfqEventCodec.Journaled ended = new RfqEventCodec.Journaled(RfqEvent.RFQ_ENDED, 5, 4, 1L, 0L, 3, 0, 0L, 0L,

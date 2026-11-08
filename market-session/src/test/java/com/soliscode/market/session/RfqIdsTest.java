@@ -1,5 +1,6 @@
 package com.soliscode.market.session;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -14,7 +15,8 @@ class RfqIdsTest {
     private final RfqIds ids = new RfqIds(2);
 
     @Test
-    void aQuoteReqId_isPerSession() {
+    @DisplayName("a quote req id is per session")
+    void aQuoteReqIdIsPerSession() {
         long first = ids.openRfq(1, "QR-1", 7);
         assertThat(first).isPositive();
         assertThat(ids.openRfq(1, "QR-1", 7)).as("the same session again").isEqualTo(-1L);
@@ -24,7 +26,8 @@ class RfqIdsTest {
     }
 
     @Test
-    void dealersName_theRfqByTheVenuesId() {
+    @DisplayName("dealers name the rfq by the venues id")
+    void dealersNameTheRfqByTheVenuesId() {
         long rfqId = ids.openRfq(1, "QR-1", 7);
         assertThat(RfqIds.venueRfqId(rfqId)).isEqualTo("R" + rfqId);
         assertThat(ids.dealerRfq("R" + rfqId)).isNotNull();
@@ -34,7 +37,8 @@ class RfqIdsTest {
     }
 
     @Test
-    void aDealersQuoteIds_andQuoteRespIds_shareOneSpacePerSession() {
+    @DisplayName("a dealers quote ids and quote resp ids share one space per session")
+    void aDealersQuoteIdsAndQuoteRespIdsShareOneSpacePerSession() {
         long rfqId = ids.openRfq(1, "QR-1", 7);
         assertThat(ids.newQuote("D2", 2, "ABC", rfqId)).isPositive();
         assertThat(ids.newQuote("D2", 2, "ABC", rfqId)).isEqualTo(-1L);
@@ -51,7 +55,8 @@ class RfqIdsTest {
     /// T-0353: a dealer's QuoteIDs are the dealer's, not its logon's: on a new session (a new session
     /// id) a QuoteID it used before is still taken, still names its quote, and is no ClOrdID for it.
     @Test
-    void aDealersQuoteIds_outliveItsLogon() {
+    @DisplayName("a dealers quote ids outlive its logon")
+    void aDealersQuoteIdsOutliveItsLogon() {
         long rfqId = ids.openRfq(1, "QR-1", 7);
         long quote = ids.newQuote("D2", 2, "ABC", rfqId);
 
@@ -64,7 +69,8 @@ class RfqIdsTest {
     }
 
     @Test
-    void theRequester_namesAQuoteByTheVenuesId_only() {
+    @DisplayName("the requester names a quote by the venues id only")
+    void theRequesterNamesAQuoteByTheVenuesIdOnly() {
         long rfqId = ids.openRfq(1, "QR-1", 7);
         long q1 = ids.newQuote("D2", 2, "SAME", rfqId);
         assertThat(ids.requesterQuote(rfqId, RfqIds.venueQuoteId(q1))).isNotNull()
@@ -74,7 +80,8 @@ class RfqIdsTest {
     }
 
     @Test
-    void theOldestRfq_isForgotten_withItsQuotesAndIds() {
+    @DisplayName("the oldest rfq is forgotten with its quotes and ids")
+    void theOldestRfqIsForgottenWithItsQuotesAndIds() {
         long first = ids.openRfq(1, "QR-1", 7);
         long quote = ids.newQuote("D2", 2, "Q-A", first);
         ids.claimQuoteRespId(1, "REQ", "RESP-1", first);

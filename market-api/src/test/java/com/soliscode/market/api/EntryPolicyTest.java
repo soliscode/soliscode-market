@@ -1,5 +1,6 @@
 package com.soliscode.market.api;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -9,17 +10,20 @@ import static org.assertj.core.api.Assertions.assertThat;
 class EntryPolicyTest {
 
     @Test
-    void should_defineStrictAndStaged() {
+    @DisplayName("should define strict and staged")
+    void shouldDefineStrictAndStaged() {
         assertThat(EntryPolicy.values()).containsExactly(EntryPolicy.STRICT, EntryPolicy.STAGED);
     }
 
     @Test
-    void should_haveDistinctConstants() {
+    @DisplayName("should have distinct constants")
+    void shouldHaveDistinctConstants() {
         assertThat(EntryPolicy.STRICT).isNotEqualTo(EntryPolicy.STAGED);
     }
 
     @Test
-    void should_resolveByName() {
+    @DisplayName("should resolve by name")
+    void shouldResolveByName() {
         assertThat(EntryPolicy.valueOf("STRICT")).isSameAs(EntryPolicy.STRICT);
         assertThat(EntryPolicy.valueOf("STAGED")).isSameAs(EntryPolicy.STAGED);
     }

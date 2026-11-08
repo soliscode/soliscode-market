@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -36,7 +37,8 @@ class MarketDataLayerTest {
     private final List<String> stopped = new ArrayList<>();
 
     @Test
-    void theParticipants_areReadFromTheOverlaysSessions() throws IOException {
+    @DisplayName("the participants are read from the overlays sessions")
+    void theParticipantsAreReadFromTheOverlaysSessions() throws IOException {
         Path overlay = overlay();
         assertThat(MarketDataParticipants.of(overlay)).containsOnly(Map.entry("MD1", 0), Map.entry("MD4", 3),
             Map.entry("INFRA", 1));
@@ -44,7 +46,8 @@ class MarketDataLayerTest {
     }
 
     @Test
-    void aScaleDown_thatRemovesAnAssignedParticipantsSlot_isRefused_naming() throws IOException {
+    @DisplayName("a scale down that removes an assigned participants slot is refused naming")
+    void aScaleDownThatRemovesAnAssignedParticipantsSlotIsRefusedNaming() throws IOException {
         MarketDataLayer layer = new MarketDataLayer(agent(), MarketDataParticipants::of);
         Path overlay = overlay();
         assertThat(layer.refusals(manifest(overlay, 4, 1), manifest(overlay, 3, 1)))
@@ -54,7 +57,8 @@ class MarketDataLayerTest {
     }
 
     @Test
-    void aScaleUp_addsOnlyTheNewProcesses_andAScaleDown_stopsTheDropped() throws IOException {
+    @DisplayName("a scale up adds only the new processes and a scale down stops the dropped")
+    void aScaleUpAddsOnlyTheNewProcessesAndAScaleDownStopsTheDropped() throws IOException {
         MarketDataLayer layer = new MarketDataLayer(agent(), MarketDataParticipants::of);
         Path overlay = overlay();
         assertThat(layer.added(manifest(overlay, 3, 1), manifest(overlay, 4, 1)))

@@ -6,6 +6,7 @@ import java.util.function.Consumer;
 
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -118,7 +119,8 @@ class PegCancelReplaceTest {
     /// CANCEL_REPLACE with a quantity decrease at the same price should preserve
     /// queue position (PRESERVE_ON_DECREASE policy) and keep the peg registration.
     @Test
-    void quantityDecrease_preservesPegTypeAndPrice() {
+    @DisplayName("quantity decrease preserves peg type and price")
+    void quantityDecreasePreservesPegTypeAndPrice() {
         // Establish best bid at 100
         processor.processCommand(nextSeqNo++, limitBuy(1L, 100L, 20L));
         assertThat(engine.bids().bestPrice()).isEqualTo(100L);
@@ -154,7 +156,8 @@ class PegCancelReplaceTest {
     /// When a BID_PEG buy has a pegLimitPrice cap, the effective price must not
     /// exceed the cap — even if bestBid itself exceeds it.
     @Test
-    void pegLimitPrice_capsBuyEffectivePrice_whenBidExceedsCap() {
+    @DisplayName("peg limit price caps buy effective price when bid exceeds cap")
+    void pegLimitPriceCapsBuyEffectivePriceWhenBidExceedsCap() {
         // Direct unit-test of computeEffectivePrice with a cap set
         OrderState state = new OrderState();
         // BID_PEG buy side with a cap of 105 and no offset
@@ -170,7 +173,8 @@ class PegCancelReplaceTest {
 
     /// When the bid is below the cap, no clamping occurs.
     @Test
-    void pegLimitPrice_doesNotClamp_whenBidBelowCap() {
+    @DisplayName("peg limit price does not clamp when bid below cap")
+    void pegLimitPriceDoesNotClampWhenBidBelowCap() {
         OrderState state = new OrderState();
         state.side(0)
              .pegType(PegType.BID_PEG.wireValue())
@@ -184,7 +188,8 @@ class PegCancelReplaceTest {
 
     /// For a sell-side ASK_PEG, the pegLimitPrice acts as a floor (Math.max).
     @Test
-    void pegLimitPrice_floorsSellEffectivePrice_whenAskBelowFloor() {
+    @DisplayName("peg limit price floors sell effective price when ask below floor")
+    void pegLimitPriceFloorsSellEffectivePriceWhenAskBelowFloor() {
         OrderState state = new OrderState();
         // ASK_PEG sell side with a floor of 195 and no offset
         state.side(1)
@@ -201,7 +206,8 @@ class PegCancelReplaceTest {
 
     /// Without a pegLimitPrice cap (0 means no cap), effective price equals reference.
     @Test
-    void noPegLimitPrice_returnsReferenceDirectly() {
+    @DisplayName("no peg limit price returns reference directly")
+    void noPegLimitPriceReturnsReferenceDirectly() {
         OrderState state = new OrderState();
         state.side(0)
              .pegType(PegType.BID_PEG.wireValue())
@@ -215,7 +221,8 @@ class PegCancelReplaceTest {
     // ---- Positive offset: effective price = ref + offset * tickSize ----
 
     @Test
-    void positiveOffset_addsToReference() {
+    @DisplayName("positive offset adds to reference")
+    void positiveOffsetAddsToReference() {
         OrderState state = new OrderState();
         state.side(0)
              .pegType(PegType.BID_PEG.wireValue())
@@ -232,7 +239,8 @@ class PegCancelReplaceTest {
     /// Cancelling a dormant peg order must cleanly remove it from the dormant list
     /// so that no stale reference lingers. After cancel the OrderState should be null.
     @Test
-    void cancelDormantPegOrder_removesFromDormantList() {
+    @DisplayName("cancel dormant peg order removes from dormant list")
+    void cancelDormantPegOrderRemovesFromDormantList() {
         // MID_PEG requires both bid and ask. Submit with only bid present → goes dormant.
         processor.processCommand(nextSeqNo++, limitBuy(1L, 100L, 10L));
         assertThat(engine.asks().bestPrice()).isEqualTo(Long.MIN_VALUE);
@@ -265,7 +273,8 @@ class PegCancelReplaceTest {
     /// (not the peg order itself, but the order it tracks) triggers a peg reprice.
     /// This verifies that peg orders track the new best bid after the book changes.
     @Test
-    void cancelReplace_anchorPriceChange_triggersPegReprice() {
+    @DisplayName("cancel replace anchor price change triggers peg reprice")
+    void cancelReplaceAnchorPriceChangeTriggersPegReprice() {
         // Anchor bid at 100
         processor.processCommand(nextSeqNo++, limitBuy(1L, 100L, 20L));
         assertThat(engine.bids().bestPrice()).isEqualTo(100L);
@@ -292,7 +301,8 @@ class PegCancelReplaceTest {
     /// Uses a negative offset so the peg order prices BELOW the non-peg anchor bid,
     /// keeping the anchor as best bid and avoiding a self-referential cascade.
     @Test
-    void cancelReplace_changesOffset_repricesImmediately() {
+    @DisplayName("cancel replace changes offset reprices immediately")
+    void cancelReplaceChangesOffsetRepricesImmediately() {
         // Establish best bid at 100
         processor.processCommand(nextSeqNo++, limitBuy(1L, 100L, 20L));
 
@@ -318,7 +328,8 @@ class PegCancelReplaceTest {
 
     /// When a CANCEL_REPLACE adds a price cap, the resting price is immediately clamped.
     @Test
-    void cancelReplace_changesPegLimitPrice_appliesCap() {
+    @DisplayName("cancel replace changes peg limit price applies cap")
+    void cancelReplaceChangesPegLimitPriceAppliesCap() {
         // Establish best bid at 110
         processor.processCommand(nextSeqNo++, limitBuy(1L, 110L, 20L));
 
@@ -343,7 +354,8 @@ class PegCancelReplaceTest {
     /// When a CANCEL_REPLACE changes the peg type from BID_PEG to MID_PEG, the order
     /// moves to the mid-point sub-array and reprices to the midpoint.
     @Test
-    void cancelReplace_changesPegType_from_BID_to_MID() {
+    @DisplayName("cancel replace changes peg type from BID to MID")
+    void cancelReplaceChangesPegTypeFromBIDToMID() {
         // Establish bid at 100, ask at 110
         processor.processCommand(nextSeqNo++, limitBuy(1L, 100L, 20L));
         processor.processCommand(nextSeqNo++, limitSell(3L, 110L, 20L));
@@ -372,7 +384,8 @@ class PegCancelReplaceTest {
     /// If a peg order is dormant when a CANCEL_REPLACE arrives (reference still absent),
     /// it must remain dormant after the replace with updated quantity.
     @Test
-    void cancelReplace_dormantOrder_staysDormant_when_referenceStillAbsent() {
+    @DisplayName("cancel replace dormant order stays dormant when reference still absent")
+    void cancelReplaceDormantOrderStaysDormantWhenReferenceStillAbsent() {
         // Only bid side exists; MID_PEG requires both → order goes dormant
         processor.processCommand(nextSeqNo++, limitBuy(1L, 100L, 10L));
         assertThat(engine.asks().bestPrice()).isEqualTo(Long.MIN_VALUE);
@@ -403,7 +416,8 @@ class PegCancelReplaceTest {
     /// After CANCEL_REPLACE moves the peg order to a new explicit price, the
     /// order stays in the peg index and is repriced on the next bid shift.
     @Test
-    void cancelReplace_pegOrder_priceChange_stillTracked() {
+    @DisplayName("cancel replace peg order price change still tracked")
+    void cancelReplacePegOrderPriceChangeStillTracked() {
         // Best bid at 100
         processor.processCommand(nextSeqNo++, limitBuy(1L, 100L, 20L));
 

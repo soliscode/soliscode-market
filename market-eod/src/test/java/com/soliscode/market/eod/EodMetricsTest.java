@@ -1,5 +1,6 @@
 package com.soliscode.market.eod;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -9,7 +10,8 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 class EodMetricsTest {
 
     @Test
-    void should_notThrow_whenDisabled() {
+    @DisplayName("should not throw when disabled")
+    void shouldNotThrowWhenDisabled() {
         EodMetrics metrics = new EodMetrics();
         assertThatCode(() -> {
             metrics.incrementFillsAccumulated();
@@ -21,7 +23,8 @@ class EodMetricsTest {
     }
 
     @Test
-    void should_notThrow_whenEnabled() {
+    @DisplayName("should not throw when enabled")
+    void shouldNotThrowWhenEnabled() {
         EodMetrics metrics = new EodMetrics(true);
         assertThatCode(() -> {
             metrics.incrementFillsAccumulated();

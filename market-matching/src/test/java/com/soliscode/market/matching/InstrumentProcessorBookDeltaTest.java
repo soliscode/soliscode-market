@@ -6,6 +6,7 @@ import java.util.function.Consumer;
 import org.jctools.queues.SpscArrayQueue;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -101,7 +102,8 @@ class InstrumentProcessorBookDeltaTest {
     }
 
     @Test
-    void should_emitBookDeltaWithAddAction_when_firstLimitOrderRests() {
+    @DisplayName("should emit book delta with add action when first limit order rests")
+    void shouldEmitBookDeltaWithAddActionWhenFirstLimitOrderRests() {
         // AC-IMD-02, AC-IMD-03: first limit order on an empty book → single
         // ADD delta at the new level.
         processor.processCommand(nextSeqNo++,
@@ -121,7 +123,8 @@ class InstrumentProcessorBookDeltaTest {
     }
 
     @Test
-    void should_emitDelete_when_restingOrderCancelled() {
+    @DisplayName("should emit delete when resting order cancelled")
+    void shouldEmitDeleteWhenRestingOrderCancelled() {
         processor.processCommand(nextSeqNo++,
                 MatchingCommandFixtures.limitBuy(101L, 100_0000L, 10));
         drainQueues();
@@ -139,7 +142,8 @@ class InstrumentProcessorBookDeltaTest {
     }
 
     @Test
-    void should_shareSequenceCounter_acrossBookDeltaAndBookChanged() {
+    @DisplayName("should share sequence counter across book delta and book changed")
+    void shouldShareSequenceCounterAcrossBookDeltaAndBookChanged() {
         // AC-IMD-30: shared monotonic counter, no gaps between event types.
         processor.processCommand(nextSeqNo++,
                 MatchingCommandFixtures.limitBuy(101L, 100_0000L, 10));
@@ -155,7 +159,8 @@ class InstrumentProcessorBookDeltaTest {
     }
 
     @Test
-    void should_fallBackToBookChanged_when_deltaExceedsMaxEntries() {
+    @DisplayName("should fall back to book changed when delta exceeds max entries")
+    void shouldFallBackToBookChangedWhenDeltaExceedsMaxEntries() {
         // Force fallback by constraining maxDeltaEntries=1, then emit a book
         // change that touches 2 levels (one ADD on bid, one ADD on ask).
         BookDeltaEmission tight = new BookDeltaEmission(

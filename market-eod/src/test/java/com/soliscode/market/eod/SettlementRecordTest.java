@@ -2,6 +2,7 @@ package com.soliscode.market.eod;
 
 import java.time.LocalDate;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -14,7 +15,8 @@ class SettlementRecordTest {
     private static final LocalDate SDATE = LocalDate.of(2025, 1, 17);
 
     @Test
-    void should_storeAllFields() {
+    @DisplayName("should store all fields")
+    void shouldStoreAllFields() {
         SettlementRecord r = new SettlementRecord(BDATE, 1, 2, "AAPL", 100L, 40L, 60L, 140L, 3, SDATE);
         assertThat(r.businessDate()).isEqualTo(BDATE);
         assertThat(r.accountId()).isEqualTo(1);
@@ -29,7 +31,8 @@ class SettlementRecordTest {
     }
 
     @Test
-    void should_supportValueEquality_as_record() {
+    @DisplayName("should support value equality as record")
+    void shouldSupportValueEqualityAsRecord() {
         SettlementRecord r1 = new SettlementRecord(BDATE, 1, 2, "AAPL", 100L, 40L, 60L, 140L, 3, SDATE);
         SettlementRecord r2 = new SettlementRecord(BDATE, 1, 2, "AAPL", 100L, 40L, 60L, 140L, 3, SDATE);
         assertThat(r1).isEqualTo(r2);

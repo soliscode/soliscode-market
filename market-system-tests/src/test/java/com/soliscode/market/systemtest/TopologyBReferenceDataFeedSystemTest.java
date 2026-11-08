@@ -11,6 +11,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.LockSupport;
 
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -86,7 +87,8 @@ class TopologyBReferenceDataFeedSystemTest {
     }
 
     @Test
-    void referenceTables_convergeOnTheAdminRestView_acrossSnapshotAndLiveBroadcast() throws Exception {
+    @DisplayName("reference tables converge on the admin rest view across snapshot and live broadcast")
+    void referenceTablesConvergeOnTheAdminRestViewAcrossSnapshotAndLiveBroadcast() throws Exception {
         Path root = work.resolve("venue");
         Path adminBroadcast = root.resolve("admin-broadcast");
         venue = startVenue(root, adminBroadcast);

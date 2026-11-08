@@ -560,42 +560,42 @@ description.
 | AC-MP-47 | No scheduled boundary moves a HALTED or SUSPENDED instrument; the post-close end closes out its day and it stays halted across the next open (PH-9) | Unit + System[^mp47] |
 | AC-MP-48 | A resume or unsuspend goes to the state the schedule gives for the moment: CONTINUOUS in the session, the closing auction call in the closing window, CLOSED outside trading hours (PH-9, PH-10) | Unit + System[^mp48] |
 
-[^mp08]: Unit: `AuctionManagerOpeningAuctionTest.should_uncrossAtMaxVolumePrice_when_singleCrossingPriceLevel`,
-    `should_pickPriceMaximisingExecutableVolume_when_multipleCrossingLevels`,
-    `should_returnNoCrossing_when_bestBidBelowBestAsk` (these exercise
+[^mp08]: Unit: `AuctionManagerOpeningAuctionTest.shouldUncrossAtMaxVolumePriceWhenSingleCrossingPriceLevel`,
+    `shouldPickPriceMaximisingExecutableVolumeWhenMultipleCrossingLevels`,
+    `shouldReturnNoCrossingWhenBestBidBelowBestAsk` (these exercise
     `AuctionManager.runAuction` against the production
     `MaxVolumeAuctionStrategy` with real `OrderBook` instances).
-[^mp09]: Unit: `AuctionManagerOpeningAuctionTest.should_useReferencePriceTieBreak_when_volumeIsEqual`
+[^mp09]: Unit: `AuctionManagerOpeningAuctionTest.shouldUseReferencePriceTieBreakWhenVolumeIsEqual`
     (validates the reference-price tie-break in `MaxVolumeAuctionStrategy.bestVolumePrice`).
-[^mp25]: Unit: `AuctionManagerClosingAuctionTest.should_writeExecutionPriceToClosingPriceStore_when_crossing`,
-    `should_uncrossAtMatchableQuantity_when_buyImbalance`,
-    `should_uncrossAtMatchableQuantity_when_sellImbalance`,
-    `should_leaveClosingPriceStoreUnchanged_when_noCrossing` (closing-auction
+[^mp25]: Unit: `AuctionManagerClosingAuctionTest.shouldWriteExecutionPriceToClosingPriceStoreWhenCrossing`,
+    `shouldUncrossAtMatchableQuantityWhenBuyImbalance`,
+    `shouldUncrossAtMatchableQuantityWhenSellImbalance`,
+    `shouldLeaveClosingPriceStoreUnchangedWhenNoCrossing` (closing-auction
     side-effect on `ClosingPriceStore.set`, including the imbalance cases that
     document AC-MP-25's "closing-auction with surplus on one side" scenario).
-[^mp33]: System: `TradingStateSystemTest.haltedToContinuous_resumesOrderEntry`,
-    `TradingStateSystemTest.continuousToHalted_rejectsNewOrders_allowsCancels`.
-[^mp35]: System: `TradingStateSystemTest.suspendedState_rejectsNewOrders` (covers
+[^mp33]: System: `TradingStateSystemTest.haltedToContinuousResumesOrderEntry`,
+    `TradingStateSystemTest.continuousToHaltedRejectsNewOrdersAllowsCancels`.
+[^mp35]: System: `TradingStateSystemTest.suspendedStateRejectsNewOrders` (covers
     the SUSPENDED → CONTINUOUS leg of the resume path; full SUSPENDED → HALTED →
     CONTINUOUS chain still verified at integration level).
-[^mp43]: System: `TradingStateSystemTest.singleInstrumentHalted_doesNotAffectOther`.
-[^mp44]: System: `TradingStateSystemTest.closedState_rejectsAllOrderEntry`.
-[^mp45]: Unit: `InstrumentProcessorStateTransitionTest.should_transitionState_when_stateTransitionCommandReceived`,
-    `should_rejectNewOrder_when_stateIsHalted`,
-    `should_acceptCancel_when_stateIsHalted`.
-[^mp46]: Unit: `InstrumentProcessorStateTransitionTest.should_resumeOrderEntry_when_haltedThenContinuous`,
-    `should_deferStateTransition_when_inAuctionUncrossing`,
-    `should_applyHaltImmediately_when_inAuctionUncrossing`.
+[^mp43]: System: `TradingStateSystemTest.singleInstrumentHaltedDoesNotAffectOther`.
+[^mp44]: System: `TradingStateSystemTest.closedStateRejectsAllOrderEntry`.
+[^mp45]: Unit: `InstrumentProcessorStateTransitionTest.shouldTransitionStateWhenStateTransitionCommandReceived`,
+    `shouldRejectNewOrderWhenStateIsHalted`,
+    `shouldAcceptCancelWhenStateIsHalted`.
+[^mp46]: Unit: `InstrumentProcessorStateTransitionTest.shouldResumeOrderEntryWhenHaltedThenContinuous`,
+    `shouldDeferStateTransitionWhenInAuctionUncrossing`,
+    `shouldApplyHaltImmediatelyWhenInAuctionUncrossing`.
 
-[^mp47]: Unit: `ScheduleHoldsAHaltTest.aBoundary_doesNotMoveAStoppedInstrument` (every boundary, from `HALTED`
+[^mp47]: Unit: `ScheduleHoldsAHaltTest.aBoundaryDoesNotMoveAStoppedInstrument` (every boundary, from `HALTED`
     and from `SUSPENDED`), `TradingSchedulerCalendarTest.everyBoundaryOfTheDay_isMarkedAsTheSchedules_…`,
-    `TradingSchedulerCalendarTest.theEndOfDayReset_leavesAHaltedOrSuspendedInstrumentAsItIs`,
+    `TradingSchedulerCalendarTest.theEndOfDayResetLeavesAHaltedOrSuspendedInstrumentAsItIs`,
     `ArtioOutboundEventPollerGtdExpiryTest.anInstrumentHeldHaltedAtTheEndOfItsDay_…`. System:
-    `HaltAcrossTheScheduleSystemTest.aHaltedInstrument_staysHaltedAcrossTheCloseAndTheNextOpen_andItsDayIsClosedOut`.
+    `HaltAcrossTheScheduleSystemTest.aHaltedInstrumentStaysHaltedAcrossTheCloseAndTheNextOpenAndItsDayIsClosedOut`.
 [^mp48]: Unit: `ScheduleHoldsAHaltTest.aResume…`, `SequencerAdminCommandHandlerTest.aResume…`. System:
-    `HaltAcrossTheScheduleSystemTest.aResumeInsideTradingHours_tradesAgain`,
-    `aResumeOutsideTradingHours_closesTheInstrument_andTheNextOpenOpensIt`,
-    `anUnsuspendInTheClosingWindow_goesIntoTheClosingAuctionCall`.
+    `HaltAcrossTheScheduleSystemTest.aResumeInsideTradingHoursTradesAgain`,
+    `aResumeOutsideTradingHoursClosesTheInstrumentAndTheNextOpenOpensIt`,
+    `anUnsuspendInTheClosingWindowGoesIntoTheClosingAuctionCall`.
 
 ## Configuration
 
@@ -683,9 +683,9 @@ market:
 | Date | Change | Driver |
 |------|--------|--------|
 | 2026-05-04 | Added Rule AU-7 (MOO/MOC unlimited price aggressiveness in auction uncrossing). Split OPENING_AUCTION and CLOSING_AUCTION into COLLECTING and UNCROSSING sub-rows in the PH-11 phase-compatibility table. Added MOO/LOO/MOC/LOC admission tables to PH-11 covering both STRICT and STAGED policies. Added Rule PH-11a defining cancel-rejection precedence between the F-035 cancel-freeze gate and the F-016 frozen-book rule. Added F-035 to Dependencies. Reconciled Rule PH-3 wording so the book-frozen statement is scoped to UNCROSSING only. | T-0025 (F-035 design review T1-3a, T1-7) |
-| 2026-10-08 | Added Rule PH-13: a transition into a matching state uncrosses a crossed book first and is refused if the book cannot be uncrossed; an auction that cannot uncross ends in `HALTED`. Before this, any order that crossed the book during an auction call threw on the matching thread (the crossed-book check ran in every state), and the command stopped the venue from booting. Unit: `CrossedBookGuardTest` (one case per route). System: `PersistenceRestartSystemTest.restartAfterACrossedAuctionBook_replaysLog_andTrades`, `MarketPhasesAuctionsSystemTest.auctionCollection_acceptsOrdersThatCross_andUncrossesThem` | T-0213 |
-| 2026-10-09 | Rule AU-4: an auction fill updates the order's state in the matching engine and is reported with its true open and cumulative quantity; a partly filled order keeps its queue position. Before, an uncross changed only the book: a filled order stayed open and could be cancelled, every auction fill was reported as a complete fill, a partly filled order went to the back of its level, and filled entries were not returned to the pool. Unit: `AuctionFillBookkeepingTest`. System: `MarketPhasesAuctionsSystemTest.auctionFill_reportsOpenAndCumulativeQuantity_andTheRemainderCanBeCancelled` | T-0229 |
-| 2026-10-09 | Rule AU-4: auction fill pairs have fill ids, are bustable and are printed to market data; the auction price becomes the last trade price; stops it crosses are triggered after an uncross that ends in continuous trading; an uncross is no longer limited to 512 fill pairs. Unit: `AuctionTradeTest`. System: `TradeBustSystemTest.bustOfAnAuctionTrade_emitsBustCancelOnBothSides`, `MarketDataDeliveryContractSystemTest.auctionTrade_reachesSubscribersThatAskedForTrades` (FIX feed) | T-0234 |
+| 2026-10-08 | Added Rule PH-13: a transition into a matching state uncrosses a crossed book first and is refused if the book cannot be uncrossed; an auction that cannot uncross ends in `HALTED`. Before this, any order that crossed the book during an auction call threw on the matching thread (the crossed-book check ran in every state), and the command stopped the venue from booting. Unit: `CrossedBookGuardTest` (one case per route). System: `PersistenceRestartSystemTest.restartAfterACrossedAuctionBookReplaysLogAndTrades`, `MarketPhasesAuctionsSystemTest.auctionCollectionAcceptsOrdersThatCrossAndUncrossesThem` | T-0213 |
+| 2026-10-09 | Rule AU-4: an auction fill updates the order's state in the matching engine and is reported with its true open and cumulative quantity; a partly filled order keeps its queue position. Before, an uncross changed only the book: a filled order stayed open and could be cancelled, every auction fill was reported as a complete fill, a partly filled order went to the back of its level, and filled entries were not returned to the pool. Unit: `AuctionFillBookkeepingTest`. System: `MarketPhasesAuctionsSystemTest.auctionFillReportsOpenAndCumulativeQuantityAndTheRemainderCanBeCancelled` | T-0229 |
+| 2026-10-09 | Rule AU-4: auction fill pairs have fill ids, are bustable and are printed to market data; the auction price becomes the last trade price; stops it crosses are triggered after an uncross that ends in continuous trading; an uncross is no longer limited to 512 fill pairs. Unit: `AuctionTradeTest`. System: `TradeBustSystemTest.bustOfAnAuctionTradeEmitsBustCancelOnBothSides`, `MarketDataDeliveryContractSystemTest.auctionTradeReachesSubscribersThatAskedForTrades` (FIX feed) | T-0234 |
 | 2026-10-12 | Rule PH-14 (new): the trading calendar. The schedule fires on trading days only (weekly pattern, closed dates); a special session moves a day's open or close, each instrument keeping its own auction lengths. Before, boundaries fired every day at their local time. Configuration: `market.trading-calendar.*`. Unit: `InMemoryTradingCalendarTest`, `DailyScheduleTest`, `TradingCalendarConfigurationTest`, `TradingSchedulerCalendarTest`. System: `TradingCalendarSystemTest` | T-0240 (ADR-040) |
 | 2026-10-12 | Rule PH-14: start-up. The scheduler reconciles each instrument to its scheduled state when it starts; the matching layer does not override a halt or a suspension. Before, every instrument started in `CONTINUOUS` whatever the time. Configuration: `market.trading-scheduler.reconcile-on-start`. Unit: `ScheduleReconcileTest`, `TradingSchedulerCalendarTest`. System: `PersistenceRestartSystemTest.aVenueRestartedAfterTheClose_…` | T-0242 (ADR-040) |
 | 2026-10-14 | Rule PH-15 (new): continuous trading mode, for the venue (`market.trading-schedule.mode`) or one instrument (`market.instruments[*].schedule-mode`). A continuous instrument is `CONTINUOUS` from start whatever the clock and the calendar, has no boundary armed, takes no part in the scheduled or start-up end of day, and expires good-till-date orders at their own time only; a venue with one opens the market at start. Before, a venue could only approximate it (no start-up reconciliation, `market.eod.trigger=MANUAL`), and still closed at the default close. Unit: `ContinuousTradingModeTest`, `PropertiesBindingTest`. System: `ContinuousTradingModeSystemTest` | T-0256 |

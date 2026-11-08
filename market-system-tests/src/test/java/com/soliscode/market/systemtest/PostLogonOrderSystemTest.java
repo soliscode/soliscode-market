@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.locks.LockSupport;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.Banner;
@@ -40,7 +41,8 @@ class PostLogonOrderSystemTest {
     private static final Duration ANSWER_TIMEOUT = Duration.ofSeconds(5);
 
     @Test
-    void anOrderSentAtOnceAfterTheLogon_isAlwaysAnswered() throws Exception {
+    @DisplayName("an order sent at once after the logon is always answered")
+    void anOrderSentAtOnceAfterTheLogonIsAlwaysAnswered() throws Exception {
         int port = SharedPortAllocator.allocate();
         ConfigurableApplicationContext venue = startVenue(port);
         List<String> unanswered = new ArrayList<>();

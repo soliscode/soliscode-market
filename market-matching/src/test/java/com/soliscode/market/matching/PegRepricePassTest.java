@@ -7,6 +7,7 @@ import java.util.function.Consumer;
 
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -116,7 +117,8 @@ class PegRepricePassTest {
     // ---- BID_PEG: repriced to new best bid when bid shifts up ----
 
     @Test
-    void bidPeg_shouldReprice_toNewBestBid() {
+    @DisplayName("bid peg should reprice to new best bid")
+    void bidPegShouldRepriceToNewBestBid() {
         // Establish initial best bid at 100
         processor.processCommand(nextSeqNo++, limitBuy(1L, 100L, 10L));
         assertThat(engine.bids().bestPrice()).isEqualTo(100L);
@@ -149,7 +151,8 @@ class PegRepricePassTest {
     // ---- ASK_PEG: repriced to new best ask when ask shifts ----
 
     @Test
-    void askPeg_shouldReprice_toNewBestAsk() {
+    @DisplayName("ask peg should reprice to new best ask")
+    void askPegShouldRepriceToNewBestAsk() {
         // Establish initial best ask at 200
         processor.processCommand(nextSeqNo++, limitSell(1L, 200L, 10L));
         assertThat(engine.asks().bestPrice()).isEqualTo(200L);
@@ -176,7 +179,8 @@ class PegRepricePassTest {
     // ---- MID_PEG: computeEffectivePrice returns correct midpoint ----
 
     @Test
-    void midPeg_computeEffectivePrice_returnsFlooredMidpointForBuy() {
+    @DisplayName("mid peg compute effective price returns floored midpoint for buy")
+    void midPegComputeEffectivePriceReturnsFlooredMidpointForBuy() {
         // Verify the midpoint calculation directly via the package-private helper.
         // bid=100, ask=201 → raw mid = 301/2 = 150 (integer floor). tickSize=1.
         // For a sell-side MID_PEG, ceiling: (301 + 2 - 1) / 2 = 302/2 = 151.
@@ -187,7 +191,8 @@ class PegRepricePassTest {
     }
 
     @Test
-    void midPeg_computeEffectivePrice_returnsAbsent_whenBidOrAskMissing() {
+    @DisplayName("mid peg compute effective price returns absent when bid or ask missing")
+    void midPegComputeEffectivePriceReturnsAbsentWhenBidOrAskMissing() {
         OrderState state = new OrderState();
         state.side(0).pegType(PegType.MID_PEG.wireValue()).pegOffset(0).pegLimitPrice(0);
         // No ask
@@ -199,7 +204,8 @@ class PegRepricePassTest {
     }
 
     @Test
-    void midPeg_sell_computeEffectivePrice_returnsCeilingMidpointForSell() {
+    @DisplayName("mid peg sell compute effective price returns ceiling midpoint for sell")
+    void midPegSellComputeEffectivePriceReturnsCeilingMidpointForSell() {
         // Sell-side MID_PEG ceiling: (bid+ask+2t-1)/2/t * t with t=1.
         // bid=100, ask=201 → (100+201+1)/2 = 302/2 = 151.
         OrderState state = new OrderState();
@@ -211,7 +217,8 @@ class PegRepricePassTest {
     // ---- MARKET_PEG buy: repriced to best ask when ask shifts ----
 
     @Test
-    void marketPegBuy_shouldReprice_toBestAsk() {
+    @DisplayName("market peg buy should reprice to best ask")
+    void marketPegBuyShouldRepriceToBestAsk() {
         // Establish best ask = 200. Also establish a best bid at 100 so the
         // MARKET_PEG buy can rest without crossing (buy side pegs to ask;
         // submitted at price=100 which is below ask=200, so it rests).
@@ -252,7 +259,8 @@ class PegRepricePassTest {
     // ---- Reference unavailable: MID_PEG goes dormant when ask is missing ----
 
     @Test
-    void midPeg_shouldBecomeDormant_whenAskMissing() {
+    @DisplayName("mid peg should become dormant when ask missing")
+    void midPegShouldBecomeDormantWhenAskMissing() {
         // MID_PEG requires both bid AND ask. Submit a MID_PEG buy with only a bid
         // present (no ask). computeEffectivePrice → PRICE_ABSENT → dormant.
         processor.processCommand(nextSeqNo++, limitBuy(1L, 100L, 10L));
@@ -281,7 +289,8 @@ class PegRepricePassTest {
     // ---- No-op when reference price did not change ----
 
     @Test
-    void bidPeg_shouldNotMove_whenBestBidUnchanged() {
+    @DisplayName("bid peg should not move when best bid unchanged")
+    void bidPegShouldNotMoveWhenBestBidUnchanged() {
         // Establish best bid at 100
         processor.processCommand(nextSeqNo++, limitBuy(1L, 100L, 10L));
 
@@ -303,7 +312,8 @@ class PegRepricePassTest {
     // ---- After reprice, order is at tail of book at new price ----
 
     @Test
-    void bidPeg_shouldBeAtTailOfNewPriceLevel_afterReprice() {
+    @DisplayName("bid peg should be at tail of new price level after reprice")
+    void bidPegShouldBeAtTailOfNewPriceLevelAfterReprice() {
         // Establish initial best bid at 100
         processor.processCommand(nextSeqNo++, limitBuy(1L, 100L, 20L));
 
@@ -332,7 +342,8 @@ class PegRepricePassTest {
     // ---- Dormant order activates when reference becomes available ----
 
     @Test
-    void askPeg_shouldActivate_whenReferenceBecomesAvailable() {
+    @DisplayName("ask peg should activate when reference becomes available")
+    void askPegShouldActivateWhenReferenceBecomesAvailable() {
         // No asks initially — submit ASK_PEG buy with no best ask present.
         // The buy side order pegs to best ask. bestAsk=MIN_VALUE → PRICE_ABSENT → dormant.
         // Submit at price=50 (won't cross anything since no asks exist).

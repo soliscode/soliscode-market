@@ -1,5 +1,6 @@
 package com.soliscode.market.rfq;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -16,20 +17,23 @@ class AnonymizationFilterTest {
     // --- AC-RFQ-31: Anonymous strategy ---
 
     @Test
-    void should_returnRealDealerId_withFullDisclosureStrategy() {
+    @DisplayName("should return real dealer id with full disclosure strategy")
+    void shouldReturnRealDealerIdWithFullDisclosureStrategy() {
         AnonymizationFilter filter = new AnonymizationFilter(new FullDisclosureStrategy());
         assertThat(filter.anonymize(42, 100L)).isEqualTo(42);
     }
 
     @Test
-    void should_discloseAtAllStages_withFullDisclosure() {
+    @DisplayName("should disclose at all stages with full disclosure")
+    void shouldDiscloseAtAllStagesWithFullDisclosure() {
         FullDisclosureStrategy strategy = new FullDisclosureStrategy();
         assertThat(strategy.shouldDisclose(RfqStage.QUOTE_PRESENTATION)).isTrue();
         assertThat(strategy.shouldDisclose(RfqStage.TRADE_EXECUTION)).isTrue();
     }
 
     @Test
-    void should_returnOpaqueId_withAnonymousStrategy() {
+    @DisplayName("should return opaque id with anonymous strategy")
+    void shouldReturnOpaqueIdWithAnonymousStrategy() {
         AnonymizationFilter filter = new AnonymizationFilter(new AnonymousStrategy());
         int opaque = filter.anonymize(42, 100L);
         assertThat(opaque).isNotEqualTo(42);
@@ -37,7 +41,8 @@ class AnonymizationFilterTest {
     }
 
     @Test
-    void should_neverDisclose_withAnonymousStrategy() {
+    @DisplayName("should never disclose with anonymous strategy")
+    void shouldNeverDiscloseWithAnonymousStrategy() {
         AnonymousStrategy strategy = new AnonymousStrategy();
         assertThat(strategy.shouldDisclose(RfqStage.QUOTE_PRESENTATION)).isFalse();
         assertThat(strategy.shouldDisclose(RfqStage.TRADE_EXECUTION)).isFalse();
@@ -46,7 +51,8 @@ class AnonymizationFilterTest {
     // --- AC-RFQ-32: Post-trade disclosure ---
 
     @Test
-    void should_returnOpaqueId_duringPresentation_withPostTradeStrategy() {
+    @DisplayName("should return opaque id during presentation with post trade strategy")
+    void shouldReturnOpaqueIdDuringPresentationWithPostTradeStrategy() {
         AnonymizationFilter filter = new AnonymizationFilter(new PostTradeDisclosureStrategy());
         filter.register(100L, 42);
         int id = filter.anonymize(42, 100L);
@@ -54,7 +60,8 @@ class AnonymizationFilterTest {
     }
 
     @Test
-    void should_discloseRealId_atTradeExecution_withPostTrade() {
+    @DisplayName("should disclose real id at trade execution with post trade")
+    void shouldDiscloseRealIdAtTradeExecutionWithPostTrade() {
         AnonymizationFilter filter = new AnonymizationFilter(new PostTradeDisclosureStrategy());
         filter.register(100L, 42);
         int revealed = filter.revealIfAllowed(100L, 42, RfqStage.TRADE_EXECUTION);
@@ -62,7 +69,8 @@ class AnonymizationFilterTest {
     }
 
     @Test
-    void should_notDisclose_atQuotePresentation_withPostTrade() {
+    @DisplayName("should not disclose at quote presentation with post trade")
+    void shouldNotDiscloseAtQuotePresentationWithPostTrade() {
         AnonymizationFilter filter = new AnonymizationFilter(new PostTradeDisclosureStrategy());
         filter.register(100L, 42);
         int id = filter.revealIfAllowed(100L, 42, RfqStage.QUOTE_PRESENTATION);
@@ -70,7 +78,8 @@ class AnonymizationFilterTest {
     }
 
     @Test
-    void should_registerAndRevealMultipleQuotes() {
+    @DisplayName("should register and reveal multiple quotes")
+    void shouldRegisterAndRevealMultipleQuotes() {
         AnonymizationFilter filter = new AnonymizationFilter(new PostTradeDisclosureStrategy());
         filter.register(100L, 10);
         filter.register(200L, 20);
@@ -79,7 +88,8 @@ class AnonymizationFilterTest {
     }
 
     @Test
-    void should_clearMappings_onRemoveAll() {
+    @DisplayName("should clear mappings on remove all")
+    void shouldClearMappingsOnRemoveAll() {
         AnonymizationFilter filter = new AnonymizationFilter(new PostTradeDisclosureStrategy());
         filter.register(100L, 42);
         QuoteCollector collector = new QuoteCollector(8);

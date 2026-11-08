@@ -4,6 +4,7 @@ import java.util.List;
 import java.util.Optional;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.orchestrator.manifest.ArtifactSpec;
@@ -54,7 +55,8 @@ class DeployDriverTest {
     }
 
     @Test
-    void happyPath_advances_to_completed() {
+    @DisplayName("happy path advances to completed")
+    void happyPathAdvancesToCompleted() {
         DeploymentManifest m = singleProcessManifest();
         DeployHandle handle = driver.startDeploy(m, "alice");
 
@@ -78,7 +80,8 @@ class DeployDriverTest {
     }
 
     @Test
-    void preconditionFailure_blocks_deploy() {
+    @DisplayName("precondition failure blocks deploy")
+    void preconditionFailureBlocksDeploy() {
         DeploymentManifest m = singleProcessManifest();
         DeployPreconditionGate failGate = new DeployPreconditionGate(
             List.of(ctx -> Optional.of("simulated blocker")));
@@ -105,7 +108,8 @@ class DeployDriverTest {
     }
 
     @Test
-    void agentFailure_rolls_back_step() {
+    @DisplayName("agent failure rolls back step")
+    void agentFailureRollsBackStep() {
         // Rule ROLL-5: STARTUP_FAILED → ROLLED_BACK in one transition;
         // deploy stops advancing past the failed step.
         DeploymentManifest m = singleProcessManifest();
@@ -125,7 +129,8 @@ class DeployDriverTest {
     }
 
     @Test
-    void resume_picks_up_non_terminal_deploys() {
+    @DisplayName("resume picks up non terminal deploys")
+    void resumePicksUpNonTerminalDeploys() {
         DeploymentManifest m = singleProcessManifest();
         DeployHandle handle = driver.startDeploy(m, "alice");
         driver.advance(handle.deployId()); // PLANNED → STOPPED — non-terminal
@@ -156,7 +161,8 @@ class DeployDriverTest {
     }
 
     @Test
-    void resume_skips_already_complete_deploys() {
+    @DisplayName("resume skips already complete deploys")
+    void resumeSkipsAlreadyCompleteDeploys() {
         DeploymentManifest m = singleProcessManifest();
         DeployHandle handle = driver.startDeploy(m, "alice");
         for (int i = 0; i < 10; i++) {
@@ -172,7 +178,8 @@ class DeployDriverTest {
     }
 
     @Test
-    void abort_moves_non_terminal_steps_to_aborted() {
+    @DisplayName("abort moves non terminal steps to aborted")
+    void abortMovesNonTerminalStepsToAborted() {
         DeploymentManifest m = singleProcessManifest();
         DeployHandle handle = driver.startDeploy(m, "alice");
         driver.advance(handle.deployId()); // PLANNED → STOPPED
@@ -188,7 +195,8 @@ class DeployDriverTest {
     /// T-0092: a process still starting holds its step (the next advance looks again); it used to
     /// fail the step and roll the deploy back.
     @Test
-    void aProcessStillStarting_holdsTheStep_untilItRuns() {
+    @DisplayName("a process still starting holds the step until it runs")
+    void aProcessStillStartingHoldsTheStepUntilItRuns() {
         agent.probesBeforeRunning = 2;
         DeployHandle handle = driver.startDeploy(singleProcessManifest(), "alice");
 
@@ -206,7 +214,8 @@ class DeployDriverTest {
     }
 
     @Test
-    void aProcessTheAgentGaveUpOn_failsItsStep() {
+    @DisplayName("a process the agent gave up on fails its step")
+    void aProcessTheAgentGaveUpOnFailsItsStep() {
         agent.breakerOpens = true;
         DeployHandle handle = driver.startDeploy(singleProcessManifest(), "alice");
 
@@ -222,7 +231,8 @@ class DeployDriverTest {
 
     /// T-0092: the coordinator runs the deploy; it is not one of its processes.
     @Test
-    void theCoordinatorRoles_areNotDeployed() {
+    @DisplayName("the coordinator roles are not deployed")
+    void theCoordinatorRolesAreNotDeployed() {
         DeploymentManifest m = new DeploymentManifest(
             1, TopologyKind.A, "test-region",
             new ArtifactSpec("/tmp/test.jar", "/tmp/overlay.yml"),
@@ -240,7 +250,8 @@ class DeployDriverTest {
 
     /// T-0092: a rolling deploy of some roles only.
     @Test
-    void aDeployOfSomeRoles_plansThoseOnly() {
+    @DisplayName("a deploy of some roles plans those only")
+    void aDeployOfSomeRolesPlansThoseOnly() {
         DeploymentManifest m = new DeploymentManifest(
             1, TopologyKind.A, "test-region",
             new ArtifactSpec("/tmp/test.jar", "/tmp/overlay.yml"),
@@ -259,7 +270,8 @@ class DeployDriverTest {
     /// T-0092: a running process that is not ready yet (a cluster member still catching up) holds
     /// its step at AWAIT_ROLE_READY; the deploy moves on once it is ready.
     @Test
-    void aProcessNotReadyYet_holdsTheStep_untilItIsReady() {
+    @DisplayName("a process not ready yet holds the step until it is ready")
+    void aProcessNotReadyYetHoldsTheStepUntilItIsReady() {
         agent.probesBeforeReady = 3;
         DeployHandle handle = driver.startDeploy(singleProcessManifest(), "alice");
 
@@ -279,7 +291,8 @@ class DeployDriverTest {
     /// ADR 041: the matching cluster's members deploy first; a session-side process connects to the
     /// cluster at start and needs its leader.
     @Test
-    void theClusterMembers_deployBeforeEveryOtherProcess() {
+    @DisplayName("the cluster members deploy before every other process")
+    void theClusterMembersDeployBeforeEveryOtherProcess() {
         DeploymentManifest m = new DeploymentManifest(
             1, TopologyKind.A, "test-region",
             new ArtifactSpec("/tmp/test.jar", "/tmp/overlay.yml"),
@@ -301,7 +314,8 @@ class DeployDriverTest {
     /// ADR 041: while the cluster forms, a member that cannot join yet (no other member is ready)
     /// does not hold the deploy; once another member is ready, a member's step waits for its own.
     @Test
-    void aMembersStep_waitsForItsReadiness_onlyOnceAnotherMemberIsReady() {
+    @DisplayName("a members step waits for its readiness only once another member is ready")
+    void aMembersStepWaitsForItsReadinessOnlyOnceAnotherMemberIsReady() {
         DeploymentManifest m = new DeploymentManifest(
             1, TopologyKind.A, "test-region",
             new ArtifactSpec("/tmp/test.jar", "/tmp/overlay.yml"),

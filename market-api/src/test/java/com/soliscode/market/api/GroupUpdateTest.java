@@ -3,6 +3,7 @@ package com.soliscode.market.api;
 import java.time.Duration;
 import java.util.Set;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -19,12 +20,14 @@ class GroupUpdateTest {
     }
 
     @Test
-    void isEmpty_allUnset_isTrue() {
+    @DisplayName("is empty all unset is true")
+    void isEmptyAllUnsetIsTrue() {
         assertThat(empty().isEmpty()).isTrue();
     }
 
     @Test
-    void isEmpty_name_flipsToFalse() {
+    @DisplayName("is empty name flips to false")
+    void isEmptyNameFlipsToFalse() {
         GroupUpdate u = new GroupUpdate("new name",
                 FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(),
                 FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(),
@@ -33,7 +36,8 @@ class GroupUpdateTest {
     }
 
     @Test
-    void isEmpty_eachOverrideField_flipsToFalse() {
+    @DisplayName("is empty each override field flips to false")
+    void isEmptyEachOverrideFieldFlipsToFalse() {
         for (int i = 0; i < 8; i++) {
             assertThat(withOverride(i).isEmpty())
                     .as("override index %d should flip isEmpty to false", i)
@@ -67,7 +71,8 @@ class GroupUpdateTest {
     }
 
     @Test
-    void backCompat7ArgCtor_leavesT0161FieldsKeep() {
+    @DisplayName("back compat 7 arg ctor leaves T0161 fields keep")
+    void backCompat7ArgCtorLeavesT0161FieldsKeep() {
         GroupUpdate u = new GroupUpdate("name",
                 FieldOverride.set("sched"), FieldOverride.set(Duration.ofSeconds(5)),
                 FieldOverride.set(Set.of("D1")), FieldOverride.set("band"),

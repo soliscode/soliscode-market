@@ -11,6 +11,7 @@ import org.h2.jdbcx.JdbcDataSource;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -92,7 +93,8 @@ class MembershipJdbcDualWriterTest {
     }
 
     @Test
-    void createFirm_propagatesToJdbc() throws Exception {
+    @DisplayName("create firm propagates to jdbc")
+    void createFirmPropagatesToJdbc() throws Exception {
         InMemoryMembershipService svc = new InMemoryMembershipService();
         writer = new MembershipJdbcDualWriter(ds, Runnable::run, false);
         writer.register(svc);
@@ -113,7 +115,8 @@ class MembershipJdbcDualWriterTest {
     }
 
     @Test
-    void suspendAndResumeFirm_updateJdbcRow() throws Exception {
+    @DisplayName("suspend and resume firm update jdbc row")
+    void suspendAndResumeFirmUpdateJdbcRow() throws Exception {
         InMemoryMembershipService svc = new InMemoryMembershipService();
         writer = new MembershipJdbcDualWriter(ds, Runnable::run, false);
         writer.register(svc);
@@ -132,7 +135,8 @@ class MembershipJdbcDualWriterTest {
     }
 
     @Test
-    void createAccount_propagatesWithRiskFields() throws Exception {
+    @DisplayName("create account propagates with risk fields")
+    void createAccountPropagatesWithRiskFields() throws Exception {
         InMemoryMembershipService svc = new InMemoryMembershipService();
         writer = new MembershipJdbcDualWriter(ds, Runnable::run, false);
         writer.register(svc);
@@ -158,7 +162,8 @@ class MembershipJdbcDualWriterTest {
     }
 
     @Test
-    void replayOriginatedApply_isSkipped() throws Exception {
+    @DisplayName("replay originated apply is skipped")
+    void replayOriginatedApplyIsSkipped() throws Exception {
         InMemoryMembershipService svc = new InMemoryMembershipService();
         AtomicInteger executorCalls = new AtomicInteger();
         Executor counting = r -> { executorCalls.incrementAndGet(); r.run(); };
@@ -177,7 +182,8 @@ class MembershipJdbcDualWriterTest {
     }
 
     @Test
-    void addSession_propagatesToJdbc() throws Exception {
+    @DisplayName("add session propagates to jdbc")
+    void addSessionPropagatesToJdbc() throws Exception {
         InMemoryMembershipService svc = new InMemoryMembershipService();
         writer = new MembershipJdbcDualWriter(ds, Runnable::run, false);
         writer.register(svc);
@@ -205,7 +211,8 @@ class MembershipJdbcDualWriterTest {
     }
 
     @Test
-    void removeSession_setsRemovedFlag() throws Exception {
+    @DisplayName("remove session sets removed flag")
+    void removeSessionSetsRemovedFlag() throws Exception {
         InMemoryMembershipService svc = new InMemoryMembershipService();
         writer = new MembershipJdbcDualWriter(ds, Runnable::run, false);
         writer.register(svc);
@@ -228,7 +235,8 @@ class MembershipJdbcDualWriterTest {
     }
 
     @Test
-    void addSession_withInstrumentIds_serializesCommaSeparated() throws Exception {
+    @DisplayName("add session with instrument ids serializes comma separated")
+    void addSessionWithInstrumentIdsSerializesCommaSeparated() throws Exception {
         InMemoryMembershipService svc = new InMemoryMembershipService();
         writer = new MembershipJdbcDualWriter(ds, Runnable::run, false);
         writer.register(svc);

@@ -5,6 +5,7 @@ import java.util.Map;
 import org.assertj.core.groups.Tuple;
 import org.jctools.queues.MpscArrayQueue;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -66,7 +67,8 @@ class RfqMessagesTest {
     }
 
     @Test
-    void anRfqNoDealerCanAnswer_isRefused_withReason8() {
+    @DisplayName("an rfq no dealer can answer is refused with reason 8")
+    void anRfqNoDealerCanAnswerIsRefusedWithReason8() {
         engine.onCommand(TestRfqCommand.quoteRequest(1, REQUESTER, NO_DEALERS, 0, 100L));
 
         assertThat(publisher.eventsByMethod("RequestRejected")).singleElement().satisfies(e -> {
@@ -78,7 +80,8 @@ class RfqMessagesTest {
     }
 
     @Test
-    void theRequesterIsAcknowledged_andEachDealerInvited() {
+    @DisplayName("the requester is acknowledged and each dealer invited")
+    void theRequesterIsAcknowledgedAndEachDealerInvited() {
         open(1, 0);
 
         assertThat(publisher.eventsByMethod("RequestAccepted")).singleElement()
@@ -89,7 +92,8 @@ class RfqMessagesTest {
     }
 
     @Test
-    void aQuoteWithoutTheSideTheRequesterTrades_isRefused() {
+    @DisplayName("a quote without the side the requester trades is refused")
+    void aQuoteWithoutTheSideTheRequesterTradesIsRefused() {
         open(1, 0);
         publisher.events().clear();
 
@@ -102,7 +106,8 @@ class RfqMessagesTest {
     }
 
     @Test
-    void underLive_theRequesterIsShownEachQuoteAsItArrives() {
+    @DisplayName("under live the requester is shown each quote as it arrives")
+    void underLiveTheRequesterIsShownEachQuoteAsItArrives() {
         open(1, 0);
         publisher.events().clear();
 
@@ -119,7 +124,8 @@ class RfqMessagesTest {
     }
 
     @Test
-    void underSealed_theRequesterIsShownEveryLiveQuoteWhenQuotingCloses() {
+    @DisplayName("under sealed the requester is shown every live quote when quoting closes")
+    void underSealedTheRequesterIsShownEveryLiveQuoteWhenQuotingCloses() {
         engine.setSealedPresentation(instrumentId -> true);
         open(1, 0);
         quote(1, DEALER, 11, 99_000L, 100_000L);
@@ -136,7 +142,8 @@ class RfqMessagesTest {
     }
 
     @Test
-    void theRfqTrades_andTheOtherDealerIsToldItWasDoneAway() {
+    @DisplayName("the rfq trades and the other dealer is told it was done away")
+    void theRfqTradesAndTheOtherDealerIsToldItWasDoneAway() {
         open(1, 0);
         quote(1, DEALER, 11, 99_000L, 100_000L);
         quote(1, OTHER_DEALER, 12, 98_000L, 101_000L);
@@ -172,7 +179,8 @@ class RfqMessagesTest {
     }
 
     @Test
-    void noQuoteInTime_endsTheRfq_forTheRequesterAndEveryDealer() {
+    @DisplayName("no quote in time ends the rfq for the requester and every dealer")
+    void noQuoteInTimeEndsTheRfqForTheRequesterAndEveryDealer() {
         open(1, 0);
         publisher.events().clear();
 
@@ -192,7 +200,8 @@ class RfqMessagesTest {
     /// T-0351: when the RFQ trades, a dealer that never quoted is told by QuoteStatusReport 6,
     /// "Done away"; one with a quote by QuoteResponse 5.
     @Test
-    void theRfqTrades_andADealerWithoutAQuoteIsToldByStatus() {
+    @DisplayName("the rfq trades and a dealer without a quote is told by status")
+    void theRfqTradesAndADealerWithoutAQuoteIsToldByStatus() {
         open(1, 0);
         quote(1, DEALER, 11, 99_000L, 100_000L);
         windowCloses(1);

@@ -7,6 +7,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -40,7 +41,8 @@ class EodControllerTest {
     }
 
     @Test
-    void aDate_isSettledUpToItsMarker_andWhatTradedAfterItIsNotInItsFile() throws Exception {
+    @DisplayName("a date is settled up to its marker and what traded after it is not in its file")
+    void aDateIsSettledUpToItsMarkerAndWhatTradedAfterItIsNotInItsFile() throws Exception {
         events.events.add(new FillEvent(1L, 100L, 7, 1, 0, 10_000L, 10L, 20250115L));
         events.events.add(new EodCutEvent(2L, 20250115L, 0L));
         events.events.add(new FillEvent(3L, 101L, 7, 1, 0, 10_000L, 99L, 20250116L));
@@ -56,7 +58,8 @@ class EodControllerTest {
     }
 
     @Test
-    void aDateWhoseCutIsRecorded_isSettledUpToThatCut_withoutLookingForItsMarker() {
+    @DisplayName("a date whose cut is recorded is settled up to that cut without looking for its marker")
+    void aDateWhoseCutIsRecordedIsSettledUpToThatCutWithoutLookingForItsMarker() {
         watermark.writeAtomic(DAY, 1L);
         events.events.add(new FillEvent(1L, 100L, 7, 1, 0, 10_000L, 10L, 20250115L));
 
@@ -67,7 +70,8 @@ class EodControllerTest {
     }
 
     @Test
-    void aMarkerThatDoesNotCome_failsTheRun_andRecordsNoCut() {
+    @DisplayName("a marker that does not come fails the run and records no cut")
+    void aMarkerThatDoesNotComeFailsTheRunAndRecordsNoCut() {
         assertThatThrownBy(() -> new EodController(locator(-1L), processor).settle(DAY))
                 .isInstanceOf(IllegalStateException.class).hasMessageContaining("no EOD_CUT marker for 2025-01-15");
         assertThat(watermark.lastCommittedPosition(DAY)).isEqualTo(-1L);
@@ -76,7 +80,8 @@ class EodControllerTest {
 
     /// T-0307 (ADR 049): the RFQ source's marker is awaited too, and its trades go in the same file.
     @Test
-    void aSecondSourcesMarker_isAwaited_andItsTradesAreInTheFile() throws Exception {
+    @DisplayName("a second sources marker is awaited and its trades are in the file")
+    void aSecondSourcesMarkerIsAwaitedAndItsTradesAreInTheFile() throws Exception {
         events.events.add(new FillEvent(1L, 100L, 7, 1, 0, 10_000L, 10L, 20250115L));
         events.events.add(new EodCutEvent(2L, 20250115L, 0L));
         EodProcessorTest.ListEventSource rfq = new EodProcessorTest.ListEventSource();
@@ -97,7 +102,8 @@ class EodControllerTest {
 
     /// T-0307: a second source whose marker does not come fails the run, before any file.
     @Test
-    void aSecondSourcesMissingMarker_failsTheRun() {
+    @DisplayName("a second sources missing marker fails the run")
+    void aSecondSourcesMissingMarkerFailsTheRun() {
         events.events.add(new EodCutEvent(2L, 20250115L, 0L));
         int source = processor.addSource(new EodProcessorTest.ListEventSource(), new InMemoryEodWatermark());
         EodController controller = new EodController(locator(0L), processor);

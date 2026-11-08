@@ -1,5 +1,6 @@
 package com.soliscode.market.session;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -19,19 +20,22 @@ class VenueReasonTextTest {
     private static final int FILL = 2;
 
     @Test
-    void rejectedOrder_namesThePriceLevelLimit() {
+    @DisplayName("rejected order names the price level limit")
+    void rejectedOrderNamesThePriceLevelLimit() {
         assertThat(ArtioExecutionReportBuilder.venueReasonText(event(REJECTED, RefusalReason.PRICE_LEVEL_LIMIT, 0)))
                 .isEqualTo("Price level limit reached for this instrument");
     }
 
     @Test
-    void rejectedOrder_namesTheOrderCapacity() {
+    @DisplayName("rejected order names the order capacity")
+    void rejectedOrderNamesTheOrderCapacity() {
         assertThat(ArtioExecutionReportBuilder.venueReasonText(event(REJECTED, RefusalReason.ORDER_CAPACITY, 0)))
                 .isEqualTo("Order capacity reached for this instrument");
     }
 
     @Test
-    void cancelledRemainder_saysSo() {
+    @DisplayName("cancelled remainder says so")
+    void cancelledRemainderSaysSo() {
         assertThat(ArtioExecutionReportBuilder.venueReasonText(event(CANCELLED, RefusalReason.PRICE_LEVEL_LIMIT, 0)))
                 .isEqualTo("Remainder cancelled: price level limit reached for this instrument");
         assertThat(ArtioExecutionReportBuilder.venueReasonText(event(CANCELLED, RefusalReason.ORDER_CAPACITY, 0)))
@@ -39,7 +43,8 @@ class VenueReasonTextTest {
     }
 
     @Test
-    void noText_whenThereIsNoReason_orTheEventIsNotARejectOrCancel() {
+    @DisplayName("no text when there is no reason or the event is not a reject or cancel")
+    void noTextWhenThereIsNoReasonOrTheEventIsNotARejectOrCancel() {
         assertThat(ArtioExecutionReportBuilder.venueReasonText(event(REJECTED, RefusalReason.NONE, 0))).isNull();
         assertThat(ArtioExecutionReportBuilder.venueReasonText(event(CANCELLED, RefusalReason.NONE, 0))).isNull();
         assertThat(ArtioExecutionReportBuilder.venueReasonText(event(FILL, RefusalReason.PRICE_LEVEL_LIMIT, 0)))
@@ -47,7 +52,8 @@ class VenueReasonTextTest {
     }
 
     @Test
-    void noText_forARefusedCancelOrReplace_whichIsAnsweredWithACancelReject() {
+    @DisplayName("no text for a refused cancel or replace which is answered with a cancel reject")
+    void noTextForARefusedCancelOrReplaceWhichIsAnsweredWithACancelReject() {
         assertThat(ArtioExecutionReportBuilder.venueReasonText(
                 event(REJECTED, RefusalReason.PRICE_LEVEL_LIMIT, CommandType.CANCEL_REPLACE.wireValue()))).isNull();
     }
@@ -55,7 +61,8 @@ class VenueReasonTextTest {
     /// T-0227: a report for an order that ended unfilled says nothing is left open, whatever
     /// the event carries; other reports pass the event's value through.
     @Test
-    void leavesQty_isZeroForCancelledRejectedAndExpired_andTheEventsOtherwise() {
+    @DisplayName("leaves qty is zero for cancelled rejected and expired and the events otherwise")
+    void leavesQtyIsZeroForCancelledRejectedAndExpiredAndTheEventsOtherwise() {
         final int expired = 6;
         final int newOrder = 0;
         final int partialFill = 1;

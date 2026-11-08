@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.locks.LockSupport;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -33,7 +34,8 @@ class ProcessSupervisorIT {
     }
 
     @Test
-    void startAndStop_sigterm_exitsCleanly() {
+    @DisplayName("start and stop sigterm exits cleanly")
+    void startAndStopSigtermExitsCleanly() {
         ProcessSupervisor s = freshSupervisor();
         SupervisedProcess sp = s.start("sleeper",
             List.of("sh", "-c", "sleep 60"));
@@ -51,7 +53,8 @@ class ProcessSupervisorIT {
     }
 
     @Test
-    void aChattyChild_isNotBlockedByItsOutput_andLogsToItsRoleFile(@TempDir final Path logs) throws Exception {
+    @DisplayName("a chatty child is not blocked by its output and logs to its role file")
+    void aChattyChildIsNotBlockedByItsOutputAndLogsToItsRoleFile(@TempDir final Path logs) throws Exception {
         ProcessSupervisor s = new ProcessSupervisor(Duration.ofSeconds(2),
             () -> new CircuitBreaker(3, Duration.ofMinutes(5)), (role, event) -> { }, logs);
         // ~1 MB of output: far past a pipe buffer, which nobody would read.
@@ -76,7 +79,8 @@ class ProcessSupervisorIT {
     // graceful-exit, auto-restart, and circuit-breaker tests below.
 
     @Test
-    void unexpectedExit_triggersAutoRestart() {
+    @DisplayName("unexpected exit triggers auto restart")
+    void unexpectedExitTriggersAutoRestart() {
         ProcessSupervisor s = freshSupervisor();
         // Child that exits with code 1 after ~50 ms — looks like a crash
         SupervisedProcess sp = s.start("crasher",
@@ -98,7 +102,8 @@ class ProcessSupervisorIT {
     }
 
     @Test
-    void repeatedCrashes_opensCircuitBreaker() throws InterruptedException {
+    @DisplayName("repeated crashes opens circuit breaker")
+    void repeatedCrashesOpensCircuitBreaker() throws InterruptedException {
         ProcessSupervisor s = new ProcessSupervisor(
             Duration.ofSeconds(2),
             () -> new CircuitBreaker(3, Duration.ofMinutes(5)),

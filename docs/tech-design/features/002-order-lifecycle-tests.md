@@ -25,7 +25,7 @@
 | `GtdExpiryMonitorTest` | `com.soliscode.market.session` | Unit | 5 | `GtdExpiryMonitor` register/unregister lifecycle, expiry-time ordering, per-order Cancel dispatch (commandType=2), past-expiry immediate dispatch, injectable clock for determinism (covers AC-OL-22..26) |
 | `OrderManagerCancelReplacePriceCrossTest` | `com.soliscode.market.matching` | Unit | 2 | Cancel/replace whose new price crosses the opposite book; aggressor fully filled and partial-fill-with-residual cases. Drove the Phase 3 fix to `ClobMatchingEngine.processCancelReplace` `emitReplaceEvent` cumQty (AC-OL-28) |
 | `OrderManagerCancelReplaceStopOrderTest` | `com.soliscode.market.matching` | Unit | 1 | Cancel of a stop order that is still resting on the `StopList` pre-trigger; verifies stop list removal and `ExecType=Cancelled` emission (AC-OL-30) |
-| `OrderCancelReplaceSystemTest` (extended) | `com.soliscode.market.systemtest` | System | +2 | Phase 3 additions: `cancelReplacePriceUp_crossesBookAndFills` (AC-OL-28), `cancelReplaceSideChange_rejected` (AC-OL-29). Built on `TopologyASystemTest` |
+| `OrderCancelReplaceSystemTest` (extended) | `com.soliscode.market.systemtest` | System | +2 | Phase 3 additions: `cancelReplacePriceUpCrossesBookAndFills` (AC-OL-28), `cancelReplaceSideChangeRejected` (AC-OL-29). Built on `TopologyASystemTest` |
 
 ---
 

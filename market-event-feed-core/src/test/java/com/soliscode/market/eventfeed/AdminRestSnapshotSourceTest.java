@@ -11,6 +11,7 @@ import java.util.concurrent.ConcurrentHashMap;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.eventfeed.reference.AdminRestSnapshotSource;
@@ -46,7 +47,8 @@ class AdminRestSnapshotSourceTest {
     }
 
     @Test
-    void getsTypedJson_withTheApiKey() {
+    @DisplayName("gets typed json with the api key")
+    void getsTypedJsonWithTheApiKey() {
         AdminRestSnapshotSource source = new AdminRestSnapshotSource(baseUrl, "secret", Duration.ofSeconds(5));
 
         assertThat(source.get("/admin/firms").path("firms").get(0).path("id").asLong()).isEqualTo(10L);
@@ -54,13 +56,15 @@ class AdminRestSnapshotSourceTest {
     }
 
     @Test
-    void sendsNoKey_whenNoneIsConfigured() {
+    @DisplayName("sends no key when none is configured")
+    void sendsNoKeyWhenNoneIsConfigured() {
         new AdminRestSnapshotSource(baseUrl, " ", Duration.ofSeconds(5)).get("/admin/firms");
         assertThat(headers).containsEntry("key", "null");
     }
 
     @Test
-    void failures_areSnapshotUnavailable() throws IOException {
+    @DisplayName("failures are snapshot unavailable")
+    void failuresAreSnapshotUnavailable() throws IOException {
         AdminRestSnapshotSource source = new AdminRestSnapshotSource(baseUrl, null, Duration.ofSeconds(5));
         assertThatThrownBy(() -> source.get("/admin/forbidden"))
                 .isInstanceOf(SnapshotUnavailableException.class).hasMessageContaining("401");

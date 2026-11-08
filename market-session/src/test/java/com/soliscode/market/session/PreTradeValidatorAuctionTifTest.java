@@ -4,6 +4,7 @@ import java.util.Objects;
 import java.util.Set;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -52,7 +53,8 @@ class PreTradeValidatorAuctionTifTest {
     }
 
     @Test
-    void should_rejectIncoherentMooWithDay_with_OrdRejReason11() {
+    @DisplayName("should reject incoherent moo with day with ord rej reason 11")
+    void shouldRejectIncoherentMooWithDayWithOrdRejReason11() {
         PreTradeValidator validator = newValidator(EntryPolicy.STRICT);
         stateCache.setState(1, TradingState.PRE_OPEN);
         OrderContext ctx = ctx(OrderType.MOO.wireValue(), TimeInForce.DAY.wireValue(), 0L);
@@ -64,7 +66,8 @@ class PreTradeValidatorAuctionTifTest {
     }
 
     @Test
-    void should_rejectIncoherentMocWithIoc_with_OrdRejReason11() {
+    @DisplayName("should reject incoherent moc with ioc with ord rej reason 11")
+    void shouldRejectIncoherentMocWithIocWithOrdRejReason11() {
         PreTradeValidator validator = newValidator(EntryPolicy.STRICT);
         stateCache.setState(1, TradingState.PRE_CLOSE);
         OrderContext ctx = ctx(OrderType.MOC.wireValue(), TimeInForce.IOC.wireValue(), 0L);
@@ -76,7 +79,8 @@ class PreTradeValidatorAuctionTifTest {
     }
 
     @Test
-    void should_rejectMooWithPrice_with_OrdRejReason11() {
+    @DisplayName("should reject moo with price with ord rej reason 11")
+    void shouldRejectMooWithPriceWithOrdRejReason11() {
         PreTradeValidator validator = newValidator(EntryPolicy.STRICT);
         stateCache.setState(1, TradingState.PRE_OPEN);
         OrderContext ctx = ctx(OrderType.MOO.wireValue(), TimeInForce.OPG.wireValue(), 50_0000L);
@@ -88,7 +92,8 @@ class PreTradeValidatorAuctionTifTest {
     }
 
     @Test
-    void should_rejectLooWithoutPrice_with_OrdRejReason11() {
+    @DisplayName("should reject loo without price with ord rej reason 11")
+    void shouldRejectLooWithoutPriceWithOrdRejReason11() {
         PreTradeValidator validator = newValidator(EntryPolicy.STRICT);
         stateCache.setState(1, TradingState.PRE_OPEN);
         OrderContext ctx = ctx(OrderType.LOO.wireValue(), TimeInForce.OPG.wireValue(), 0L);
@@ -100,7 +105,8 @@ class PreTradeValidatorAuctionTifTest {
     }
 
     @Test
-    void should_rejectMocWithPrice_with_OrdRejReason11() {
+    @DisplayName("should reject moc with price with ord rej reason 11")
+    void shouldRejectMocWithPriceWithOrdRejReason11() {
         PreTradeValidator validator = newValidator(EntryPolicy.STRICT);
         stateCache.setState(1, TradingState.PRE_CLOSE);
         OrderContext ctx = ctx(OrderType.MOC.wireValue(), TimeInForce.CLO.wireValue(), 50_0000L);
@@ -112,7 +118,8 @@ class PreTradeValidatorAuctionTifTest {
     }
 
     @Test
-    void should_rejectLocWithoutPrice_with_OrdRejReason11() {
+    @DisplayName("should reject loc without price with ord rej reason 11")
+    void shouldRejectLocWithoutPriceWithOrdRejReason11() {
         PreTradeValidator validator = newValidator(EntryPolicy.STRICT);
         stateCache.setState(1, TradingState.PRE_CLOSE);
         OrderContext ctx = ctx(OrderType.LOC.wireValue(), TimeInForce.CLO.wireValue(), 0L);
@@ -124,7 +131,8 @@ class PreTradeValidatorAuctionTifTest {
     }
 
     @Test
-    void should_rejectMooOutsidePreOpen_under_STRICT_with_OrdRejReason4() {
+    @DisplayName("should reject moo outside pre open under STRICT with ord rej reason 4")
+    void shouldRejectMooOutsidePreOpenUnderSTRICTWithOrdRejReason4() {
         PreTradeValidator validator = newValidator(EntryPolicy.STRICT);
         stateCache.setState(1, TradingState.CONTINUOUS);
         OrderContext ctx = ctx(OrderType.MOO.wireValue(), TimeInForce.OPG.wireValue(), 0L);
@@ -136,7 +144,8 @@ class PreTradeValidatorAuctionTifTest {
     }
 
     @Test
-    void should_acceptMooDuringPreOpen_under_STRICT() {
+    @DisplayName("should accept moo during pre open under STRICT")
+    void shouldAcceptMooDuringPreOpenUnderSTRICT() {
         PreTradeValidator validator = newValidator(EntryPolicy.STRICT);
         stateCache.setState(1, TradingState.PRE_OPEN);
         OrderContext ctx = ctx(OrderType.MOO.wireValue(), TimeInForce.OPG.wireValue(), 0L);
@@ -148,7 +157,8 @@ class PreTradeValidatorAuctionTifTest {
     }
 
     @Test
-    void should_acceptMooDuringContinuous_under_STAGED() {
+    @DisplayName("should accept moo during continuous under STAGED")
+    void shouldAcceptMooDuringContinuousUnderSTAGED() {
         PreTradeValidator validator = newValidator(EntryPolicy.STAGED);
         // CONTINUOUS would normally reject MOO under STRICT, but STAGED
         // delegates routing to the matching layer so the phase gate is
@@ -163,7 +173,8 @@ class PreTradeValidatorAuctionTifTest {
     }
 
     @Test
-    void should_acceptMooDuringOpeningAuctionCollecting_under_STRICT() {
+    @DisplayName("should accept moo during opening auction collecting under STRICT")
+    void shouldAcceptMooDuringOpeningAuctionCollectingUnderSTRICT() {
         PreTradeValidator validator = newValidator(EntryPolicy.STRICT);
         stateCache.updateFromPhaseChange(1, TradingState.OPENING_AUCTION,
                 AuctionSubPhase.COLLECTING, 0L, System.nanoTime());
@@ -176,7 +187,8 @@ class PreTradeValidatorAuctionTifTest {
     }
 
     @Test
-    void should_rejectMooDuringOpeningAuctionUncrossing_under_STRICT() {
+    @DisplayName("should reject moo during opening auction uncrossing under STRICT")
+    void shouldRejectMooDuringOpeningAuctionUncrossingUnderSTRICT() {
         PreTradeValidator validator = newValidator(EntryPolicy.STRICT);
         stateCache.updateFromPhaseChange(1, TradingState.OPENING_AUCTION,
                 AuctionSubPhase.UNCROSSING, 0L, System.nanoTime());

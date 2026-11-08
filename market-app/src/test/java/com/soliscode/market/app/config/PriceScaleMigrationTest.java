@@ -6,6 +6,7 @@ import java.sql.Statement;
 
 import org.flywaydb.core.Flyway;
 import org.h2.jdbcx.JdbcDataSource;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -17,7 +18,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 class PriceScaleMigrationTest {
 
     @Test
-    void referencePricesWrittenAtFourDecimals_areConvertedToNine() throws Exception {
+    @DisplayName("reference prices written at four decimals are converted to nine")
+    void referencePricesWrittenAtFourDecimalsAreConvertedToNine() throws Exception {
         JdbcDataSource ds = new JdbcDataSource();
         ds.setUrl("jdbc:h2:mem:price-scale-" + System.nanoTime()
                 + ";MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1;NON_KEYWORDS=KEY,VALUE");

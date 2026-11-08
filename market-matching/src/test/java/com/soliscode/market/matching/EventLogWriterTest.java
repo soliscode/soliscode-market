@@ -7,6 +7,7 @@ import net.openhft.chronicle.wire.DocumentContext;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -38,14 +39,16 @@ class EventLogWriterTest {
     }
 
     @Test
-    void should_returnPositiveIndex_when_eventAppended() {
+    @DisplayName("should return positive index when event appended")
+    void shouldReturnPositiveIndexWhenEventAppended() {
         MatchingEvent event = buildEvent(1, 100L, 1);
         long index = writer.append(event);
         assertThat(index).isPositive();
     }
 
     @Test
-    void should_returnDistinctPositiveIndexes_when_multipleAppended() {
+    @DisplayName("should return distinct positive indexes when multiple appended")
+    void shouldReturnDistinctPositiveIndexesWhenMultipleAppended() {
         long idx1 = writer.append(buildEvent(1, 100L, 0));
         long idx2 = writer.append(buildEvent(1, 101L, 0));
         long idx3 = writer.append(buildEvent(1, 102L, 0));
@@ -59,7 +62,8 @@ class EventLogWriterTest {
     }
 
     @Test
-    void should_roundTripAllFields_when_readBackViaTailer() {
+    @DisplayName("should round trip all fields when read back via tailer")
+    void shouldRoundTripAllFieldsWhenReadBackViaTailer() {
         MatchingEvent event = new StubMatchingEvent(
                 1, 0x0001_000000000001L, 2,
                 15000L, 50L, 50L, 50L,
@@ -87,13 +91,15 @@ class EventLogWriterTest {
     }
 
     @Test
-    void should_returnMinusOne_when_noEventsWritten() {
+    @DisplayName("should return minus one when no events written")
+    void shouldReturnMinusOneWhenNoEventsWritten() {
         assertThat(writer.lastIndexAppended()).isEqualTo(-1L);
     }
 
     @Test
     @SuppressWarnings("NullAway")
-    void should_notThrow_when_closeCalled() {
+    @DisplayName("should not throw when close called")
+    void shouldNotThrowWhenCloseCalled() {
         writer.close();
         writer = null;
     }

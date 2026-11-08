@@ -1,5 +1,6 @@
 package com.soliscode.market.admin;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -9,7 +10,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 class SimpleAdminCommandTest {
 
     @Test
-    void should_defaultAllFieldsToZero() {
+    @DisplayName("should default all fields to zero")
+    void shouldDefaultAllFieldsToZero() {
         SimpleAdminCommand cmd = new SimpleAdminCommand();
         assertThat(cmd.commandType()).isEqualTo(0);
         assertThat(cmd.sessionId()).isEqualTo(0);
@@ -21,7 +23,8 @@ class SimpleAdminCommandTest {
     }
 
     @Test
-    void should_setFieldsViaBuilder() {
+    @DisplayName("should set fields via builder")
+    void shouldSetFieldsViaBuilder() {
         SimpleAdminCommand cmd = new SimpleAdminCommand()
             .withCommandType(7)
             .withSessionId(42)
@@ -41,7 +44,8 @@ class SimpleAdminCommandTest {
     }
 
     @Test
-    void should_supportThreeArgConstructor() {
+    @DisplayName("should support three arg constructor")
+    void shouldSupportThreeArgConstructor() {
         SimpleAdminCommand cmd = new SimpleAdminCommand(1, 5, 42L);
         assertThat(cmd.commandType()).isEqualTo(1);
         assertThat(cmd.instrumentId()).isEqualTo(5);
@@ -49,7 +53,8 @@ class SimpleAdminCommandTest {
     }
 
     @Test
-    void should_returnSelfFromBuilderMethods() {
+    @DisplayName("should return self from builder methods")
+    void shouldReturnSelfFromBuilderMethods() {
         SimpleAdminCommand cmd = new SimpleAdminCommand();
         assertThat(cmd.withCommandType(1)).isSameAs(cmd);
         assertThat(cmd.withSessionId(2)).isSameAs(cmd);

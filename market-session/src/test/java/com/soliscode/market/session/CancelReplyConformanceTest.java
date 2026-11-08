@@ -9,6 +9,7 @@ import java.util.Set;
 import org.agrona.concurrent.UnsafeBuffer;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -91,7 +92,8 @@ class CancelReplyConformanceTest {
     // ---------------------------------------------------------------- cancel request causes
 
     @Test
-    void cancelOfAnUnknownOrder_isRejectedAsUnknownOrder_withNoOrder() {
+    @DisplayName("cancel of an unknown order is rejected as unknown order with no order")
+    void cancelOfAnUnknownOrderIsRejectedAsUnknownOrderWithNoOrder() {
         translator.translateCancel(cancel("CXL-1", "NOPE", "AAPL"), 0, lastLength, 1, callback());
 
         assertThat(cancelRejects).singleElement().satisfies(r -> {
@@ -102,7 +104,8 @@ class CancelReplyConformanceTest {
     }
 
     @Test
-    void cancelOfAFilledOrder_isRejectedAsTooLate_withTheOrder() {
+    @DisplayName("cancel of a filled order is rejected as too late with the order")
+    void cancelOfAFilledOrderIsRejectedAsTooLateWithTheOrder() {
         MutableOrderContext order = seedOrder("ORD-1", 100);
         order.addFill(100, 10_000L);
 
@@ -116,7 +119,8 @@ class CancelReplyConformanceTest {
     }
 
     @Test
-    void cancelOfAnOrderPendingReplace_isRejectedAsAlreadyPending() {
+    @DisplayName("cancel of an order pending replace is rejected as already pending")
+    void cancelOfAnOrderPendingReplaceIsRejectedAsAlreadyPending() {
         MutableOrderContext order = seedOrder("ORD-1", 100);
         order.setPendingReplace(true);
 
@@ -129,7 +133,8 @@ class CancelReplyConformanceTest {
     }
 
     @Test
-    void cancelWithTheWrongSymbol_isRejectedAsOther_withTheOrder() {
+    @DisplayName("cancel with the wrong symbol is rejected as other with the order")
+    void cancelWithTheWrongSymbolIsRejectedAsOtherWithTheOrder() {
         MutableOrderContext order = seedOrder("ORD-1", 100);
 
         translator.translateCancel(cancel("CXL-1", "ORD-1", "MSFT"), 0, lastLength, 1, callback());
@@ -142,7 +147,8 @@ class CancelReplyConformanceTest {
     }
 
     @Test
-    void acceptedCancel_renamesTheOrder_andMarksTheCancelAsRequested() {
+    @DisplayName("accepted cancel renames the order and marks the cancel as requested")
+    void acceptedCancelRenamesTheOrderAndMarksTheCancelAsRequested() {
         MutableOrderContext order = seedOrder("ORD-1", 100);
 
         translator.translateCancel(cancel("CXL-1", "ORD-1", "AAPL"), 0, lastLength, 1, callback());
@@ -156,7 +162,8 @@ class CancelReplyConformanceTest {
     // ---------------------------------------------------------------- cancel/replace request causes
 
     @Test
-    void replaceOfAnUnknownOrder_isRejectedAsUnknownOrder() {
+    @DisplayName("replace of an unknown order is rejected as unknown order")
+    void replaceOfAnUnknownOrderIsRejectedAsUnknownOrder() {
         translator.translateCancelReplace(replace("ORD-2", "NOPE", "AAPL", '1', 100, "100"),
                 0, lastLength, 1, 1, "SENDER", 0, null, callback());
 
@@ -167,7 +174,8 @@ class CancelReplyConformanceTest {
     }
 
     @Test
-    void replaceOfAFilledOrder_isRejectedAsTooLate() {
+    @DisplayName("replace of a filled order is rejected as too late")
+    void replaceOfAFilledOrderIsRejectedAsTooLate() {
         MutableOrderContext order = seedOrder("ORD-1", 100);
         order.addFill(100, 10_000L);
 
@@ -181,7 +189,8 @@ class CancelReplyConformanceTest {
     }
 
     @Test
-    void replaceOfAnOrderPendingReplace_isRejectedAsAlreadyPending() {
+    @DisplayName("replace of an order pending replace is rejected as already pending")
+    void replaceOfAnOrderPendingReplaceIsRejectedAsAlreadyPending() {
         MutableOrderContext order = seedOrder("ORD-1", 100);
         order.setPendingReplace(true);
 
@@ -193,7 +202,8 @@ class CancelReplyConformanceTest {
     }
 
     @Test
-    void replaceReusingAClOrdId_isRejectedAsDuplicateClOrdId() {
+    @DisplayName("replace reusing a cl ord id is rejected as duplicate cl ord id")
+    void replaceReusingAClOrdIdIsRejectedAsDuplicateClOrdId() {
         MutableOrderContext order = seedOrder("ORD-1", 100);
 
         translator.translateCancelReplace(replace("ORD-1", "ORD-1", "AAPL", '1', 100, "100"),
@@ -206,7 +216,8 @@ class CancelReplyConformanceTest {
     }
 
     @Test
-    void replaceChangingTheSide_isRejectedAsOther_withTheOrder() {
+    @DisplayName("replace changing the side is rejected as other with the order")
+    void replaceChangingTheSideIsRejectedAsOtherWithTheOrder() {
         MutableOrderContext order = seedOrder("ORD-1", 100);
 
         translator.translateCancelReplace(replace("ORD-2", "ORD-1", "AAPL", '2', 100, "100"),
@@ -219,7 +230,8 @@ class CancelReplyConformanceTest {
     }
 
     @Test
-    void replaceOfASuspendedOrder_isRejectedAsOther_withTheOrder() {
+    @DisplayName("replace of a suspended order is rejected as other with the order")
+    void replaceOfASuspendedOrderIsRejectedAsOtherWithTheOrder() {
         MutableOrderContext order = seedOrder("ORD-1", 100);
         order.markSuspended();
 
@@ -234,7 +246,8 @@ class CancelReplyConformanceTest {
     }
 
     @Test
-    void replaceIncreasingADoNotIncreaseOrder_isRejectedAsOther() {
+    @DisplayName("replace increasing a do not increase order is rejected as other")
+    void replaceIncreasingADoNotIncreaseOrderIsRejectedAsOther() {
         MutableOrderContext order = seedOrder("ORD-1", 100, ExecInstFlags.DNI);
 
         translator.translateCancelReplace(replace("ORD-2", "ORD-1", "AAPL", '1', 150, "100"),
@@ -248,7 +261,8 @@ class CancelReplyConformanceTest {
     }
 
     @Test
-    void replaceReducingADoNotReduceOrder_isRejectedAsOther() {
+    @DisplayName("replace reducing a do not reduce order is rejected as other")
+    void replaceReducingADoNotReduceOrderIsRejectedAsOther() {
         MutableOrderContext order = seedOrder("ORD-1", 100, ExecInstFlags.DNR);
 
         translator.translateCancelReplace(replace("ORD-2", "ORD-1", "AAPL", '1', 50, "100"),
@@ -262,7 +276,8 @@ class CancelReplyConformanceTest {
     }
 
     @Test
-    void replaceFailingAPreTradeCheck_isRejectedAsOther_withTheOrder() {
+    @DisplayName("replace failing a pre trade check is rejected as other with the order")
+    void replaceFailingAPreTradeCheckIsRejectedAsOtherWithTheOrder() {
         MutableOrderContext order = seedOrder("ORD-1", 100);
 
         // With the market closed, the replacement fails the pre-trade market-state check.
@@ -280,7 +295,8 @@ class CancelReplyConformanceTest {
     // ---------------------------------------------------------------- T-0219 session-side checks
 
     @Test
-    void replaceChangingTheOrderType_isRejected_andTheOrderIsUnchanged() {
+    @DisplayName("replace changing the order type is rejected and the order is unchanged")
+    void replaceChangingTheOrderTypeIsRejectedAndTheOrderIsUnchanged() {
         MutableOrderContext order = seedOrder("ORD-1", 100);
 
         // 40=1: the limit order would become a market order.
@@ -299,7 +315,8 @@ class CancelReplyConformanceTest {
     }
 
     @Test
-    void replaceWithQuantityAtOrBelowTheFilledQuantity_isRejected() {
+    @DisplayName("replace with quantity at or below the filled quantity is rejected")
+    void replaceWithQuantityAtOrBelowTheFilledQuantityIsRejected() {
         MutableOrderContext order = seedOrder("ORD-1", 100);
         order.addFill(40, 1_000_000L);
 
@@ -325,7 +342,8 @@ class CancelReplyConformanceTest {
     }
 
     @Test
-    void cancelOrReplaceOfACancelledOrExpiredOrder_isTooLate() {
+    @DisplayName("cancel or replace of a cancelled or expired order is too late")
+    void cancelOrReplaceOfACancelledOrExpiredOrderIsTooLate() {
         for (ExecType ending : new ExecType[] {ExecType.CANCELLED, ExecType.EXPIRED, ExecType.REJECTED}) {
             orderContextStore.reset();
             cancelRejects.clear();
@@ -345,7 +363,8 @@ class CancelReplyConformanceTest {
     }
 
     @Test
-    void secondRequestWhileACancelIsOutstanding_isRejectedAsAlreadyPending() {
+    @DisplayName("second request while a cancel is outstanding is rejected as already pending")
+    void secondRequestWhileACancelIsOutstandingIsRejectedAsAlreadyPending() {
         MutableOrderContext order = seedOrder("ORD-1", 100);
         translator.translateCancel(cancel("CXL-1", "ORD-1", "AAPL"), 0, lastLength, 1, callback());
         assertThat(order.pendingRequest()).isNotNull();
@@ -363,7 +382,8 @@ class CancelReplyConformanceTest {
     }
 
     @Test
-    void rejectedReplace_leavesNoPegOrExecInstChangeBehind() {
+    @DisplayName("rejected replace leaves no peg or exec inst change behind")
+    void rejectedReplaceLeavesNoPegOrExecInstChangeBehind() {
         MutableOrderContext order = seedOrder("ORD-1", 100);
 
         // Peg tags are present, then the replacement fails the pre-trade market-state check.
@@ -378,7 +398,8 @@ class CancelReplyConformanceTest {
     }
 
     @Test
-    void acceptedReplace_recordsWhatItChanged_soARefusalCanUndoIt() {
+    @DisplayName("accepted replace records what it changed so a refusal can undo it")
+    void acceptedReplaceRecordsWhatItChangedSoARefusalCanUndoIt() {
         MutableOrderContext order = seedOrder("ORD-1", 100);
 
         translator.translateCancelReplace(replace("ORD-2", "ORD-1", "AAPL", '1', 80, "101"),
@@ -408,7 +429,8 @@ class CancelReplyConformanceTest {
     /// the fill or the refusal, cancels by its replace's `ClOrdID`. The cancel is answered too
     /// late, with the order, not unknown order.
     @Test
-    void cancelOfAReplaceRefusedBecauseTheOrderFilled_isTooLate_notUnknownOrder() {
+    @DisplayName("cancel of a replace refused because the order filled is too late not unknown order")
+    void cancelOfAReplaceRefusedBecauseTheOrderFilledIsTooLateNotUnknownOrder() {
         MutableOrderContext order = seedOrder("ORD-1", 100);
         translator.translateCancelReplace(replace("ORD-2", "ORD-1", "AAPL", '1', 80, "101"),
                 0, lastLength, 1, 1, "SENDER", 0, null, callback());
@@ -427,7 +449,8 @@ class CancelReplyConformanceTest {
     /// T-0274: a replace refused while the order is still working; a cancel by the replace's
     /// `ClOrdID`, sent before the refusal reached the participant, cancels the order.
     @Test
-    void cancelOfAReplaceRefusedWhileTheOrderWorks_cancelsTheOrder() {
+    @DisplayName("cancel of a replace refused while the order works cancels the order")
+    void cancelOfAReplaceRefusedWhileTheOrderWorksCancelsTheOrder() {
         MutableOrderContext order = seedOrder("ORD-1", 100);
         translator.translateCancelReplace(replace("ORD-2", "ORD-1", "AAPL", '1', 80, "101"),
                 0, lastLength, 1, 1, "SENDER", 0, null, callback());
@@ -444,7 +467,8 @@ class CancelReplyConformanceTest {
     /// T-0274: a refused replace's `ClOrdID` has been used: a later replace naming it is a
     /// duplicate.
     @Test
-    void replaceReusingARefusedReplacesClOrdId_isRejectedAsDuplicateClOrdId() {
+    @DisplayName("replace reusing a refused replaces cl ord id is rejected as duplicate cl ord id")
+    void replaceReusingARefusedReplacesClOrdIdIsRejectedAsDuplicateClOrdId() {
         MutableOrderContext order = seedOrder("ORD-1", 100);
         translator.translateCancelReplace(replace("ORD-2", "ORD-1", "AAPL", '1', 80, "101"),
                 0, lastLength, 1, 1, "SENDER", 0, null, callback());
@@ -460,7 +484,8 @@ class CancelReplyConformanceTest {
     // ---------------------------------------------------------------- dispatch failure
 
     @Test
-    void cancelThatCannotBeForwarded_withdrawsTheRequest_andRejectsAsOther() {
+    @DisplayName("cancel that cannot be forwarded withdraws the request and rejects as other")
+    void cancelThatCannotBeForwardedWithdrawsTheRequestAndRejectsAsOther() {
         MutableOrderContext order = seedOrder("ORD-1", 100);
         translator.translateCancel(cancel("CXL-1", "ORD-1", "AAPL"), 0, lastLength, 1, callback());
         assertThat(order.isCancelRequested()).isTrue();
@@ -481,7 +506,8 @@ class CancelReplyConformanceTest {
     // ---------------------------------------------------------------- reject content
 
     @Test
-    void rejectForAKnownOrder_carriesItsIdStatusReasonAndRequestType() {
+    @DisplayName("reject for a known order carries its id status reason and request type")
+    void rejectForAKnownOrderCarriesItsIdStatusReasonAndRequestType() {
         MutableOrderContext order = seedOrder("ORD-1", 100);
         order.addFill(40, 10_000L);
         MutableOeCancelRejectView view = new MutableOeCancelRejectView();
@@ -494,7 +520,8 @@ class CancelReplyConformanceTest {
     }
 
     @Test
-    void rejectForAnUnknownOrder_carriesNoneAndRejected() {
+    @DisplayName("reject for an unknown order carries none and rejected")
+    void rejectForAnUnknownOrderCarriesNoneAndRejected() {
         MutableOeCancelRejectView view = new MutableOeCancelRejectView();
 
         CancelRejects.fill(view, false, OeCodes.CXL_REJ_UNKNOWN_ORDER, null, "CXL-1", "NOPE",
@@ -505,7 +532,8 @@ class CancelReplyConformanceTest {
     }
 
     @Test
-    void reportedStatus_followsTheOrdersState() {
+    @DisplayName("reported status follows the orders state")
+    void reportedStatusFollowsTheOrdersState() {
         assertThat(CancelRejects.statusOf(null)).isEqualTo(OeOrdStatus.REJECTED);
 
         MutableOrderContext open = seedOrder("ORD-1", 100);
@@ -531,7 +559,8 @@ class CancelReplyConformanceTest {
     }
 
     @Test
-    void requestWithoutBothIds_cannotBeAnsweredWithACancelReject() {
+    @DisplayName("request without both ids cannot be answered with a cancel reject")
+    void requestWithoutBothIdsCannotBeAnsweredWithACancelReject() {
         assertThat(CancelRejects.missingId("CXL-1", "ORD-1")).isNull();
         assertThat(CancelRejects.missingId(null, "ORD-1")).isEqualTo("ClOrdID (11)");
         assertThat(CancelRejects.missingId("", "ORD-1")).isEqualTo("ClOrdID (11)");
@@ -542,7 +571,8 @@ class CancelReplyConformanceTest {
     // ---------------------------------------------------------------- OrigClOrdID on cancel reports
 
     @Test
-    void confirmationOfARequestedCancel_carriesTheOrdersPreviousClOrdId() {
+    @DisplayName("confirmation of a requested cancel carries the orders previous cl ord id")
+    void confirmationOfARequestedCancelCarriesTheOrdersPreviousClOrdId() {
         MutableOrderContext order = seedOrder("ORD-1", 100);
         translator.translateCancel(cancel("CXL-1", "ORD-1", "AAPL"), 0, lastLength, 1, callback());
 
@@ -555,7 +585,8 @@ class CancelReplyConformanceTest {
     }
 
     @Test
-    void unsolicitedCancel_carriesNoOrigClOrdId() {
+    @DisplayName("unsolicited cancel carries no orig cl ord id")
+    void unsolicitedCancelCarriesNoOrigClOrdId() {
         MutableOrderContext order = seedOrder("ORD-1", 100);
 
         MutableOeExecReportView view = new MutableOeExecReportView();
@@ -566,7 +597,8 @@ class CancelReplyConformanceTest {
     }
 
     @Test
-    void unsolicitedCancelOfAReplacedOrder_carriesNoOrigClOrdId() {
+    @DisplayName("unsolicited cancel of a replaced order carries no orig cl ord id")
+    void unsolicitedCancelOfAReplacedOrderCarriesNoOrigClOrdId() {
         // The order was renamed by an earlier replace, so it has a previous ClOrdID, but this
         // cancel answers no request.
         MutableOrderContext order = seedOrder("ORD-1", 100);
@@ -580,7 +612,8 @@ class CancelReplyConformanceTest {
     }
 
     @Test
-    void expiryOfAnOrderWithARequestedCancelOutstanding_carriesNoOrigClOrdId() {
+    @DisplayName("expiry of an order with a requested cancel outstanding carries no orig cl ord id")
+    void expiryOfAnOrderWithARequestedCancelOutstandingCarriesNoOrigClOrdId() {
         MutableOrderContext order = seedOrder("ORD-1", 100);
         translator.translateCancel(cancel("CXL-1", "ORD-1", "AAPL"), 0, lastLength, 1, callback());
 
@@ -591,7 +624,8 @@ class CancelReplyConformanceTest {
     }
 
     @Test
-    void replaceConfirmation_stillCarriesOrigClOrdId() {
+    @DisplayName("replace confirmation still carries orig cl ord id")
+    void replaceConfirmationStillCarriesOrigClOrdId() {
         MutableOrderContext order = seedOrder("ORD-1", 100);
         orderContextStore.updateClOrdId(ORDER_ID, "ORD-2");
 
@@ -602,7 +636,8 @@ class CancelReplyConformanceTest {
     }
 
     @Test
-    void cancelOfASuspendedOrder_carriesThePreviousClOrdId() {
+    @DisplayName("cancel of a suspended order carries the previous cl ord id")
+    void cancelOfASuspendedOrderCarriesThePreviousClOrdId() {
         MutableOrderContext order = seedOrder("ORD-1", 100);
         order.markSuspended();
         translator.translateCancel(cancel("CXL-1", "ORD-1", "AAPL"), 0, lastLength, 1, callback());

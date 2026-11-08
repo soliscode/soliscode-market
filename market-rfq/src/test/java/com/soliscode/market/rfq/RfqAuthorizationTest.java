@@ -5,6 +5,7 @@ import java.util.Map;
 import org.assertj.core.groups.Tuple;
 import org.jctools.queues.MpscArrayQueue;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -74,7 +75,8 @@ class RfqAuthorizationTest {
     }
 
     @Test
-    void anUninvitedDealer_cannotQuote() {
+    @DisplayName("an uninvited dealer cannot quote")
+    void anUninvitedDealerCannotQuote() {
         open(1);
         publisher.events().clear();
 
@@ -88,7 +90,8 @@ class RfqAuthorizationTest {
     }
 
     @Test
-    void theRequesterIsNeverInvited_toItsOwnRfq() {
+    @DisplayName("the requester is never invited to its own rfq")
+    void theRequesterIsNeverInvitedToItsOwnRfq() {
         DealerRouter both = new DealerRouter(Map.of(), new int[] {REQUESTER, DEALER});
         RfqProcessor processor = new RfqProcessor(8, new QuoteTypeEnforcer(false, 1));
         processor.open(TestRfqCommand.quoteRequest(9, REQUESTER, INSTRUMENT, 0, 100L), both,
@@ -101,7 +104,8 @@ class RfqAuthorizationTest {
     }
 
     @Test
-    void onlyTheRequester_mayHit() {
+    @DisplayName("only the requester may hit")
+    void onlyTheRequesterMayHit() {
         open(1);
         quote(1, DEALER, 11);
         windowCloses(1);
@@ -117,7 +121,8 @@ class RfqAuthorizationTest {
     }
 
     @Test
-    void theWinningDealersFill_goesToThatDealer() {
+    @DisplayName("the winning dealers fill goes to that dealer")
+    void theWinningDealersFillGoesToThatDealer() {
         open(1);
         quote(1, DEALER, 11);
         windowCloses(1);
@@ -130,7 +135,8 @@ class RfqAuthorizationTest {
     }
 
     @Test
-    void aDealerWithdrawsItsQuote_andTheRequesterIsTold() {
+    @DisplayName("a dealer withdraws its quote and the requester is told")
+    void aDealerWithdrawsItsQuoteAndTheRequesterIsTold() {
         open(1);
         quote(1, DEALER, 11);
         publisher.events().clear();
@@ -164,7 +170,8 @@ class RfqAuthorizationTest {
     }
 
     @Test
-    void cancelAll_withdrawsTheDealersQuotesOnEveryRfq() {
+    @DisplayName("cancel all withdraws the dealers quotes on every rfq")
+    void cancelAllWithdrawsTheDealersQuotesOnEveryRfq() {
         open(1);
         engine.onCommand(TestRfqCommand.quoteRequest(2, REQUESTER, OTHER_INSTRUMENT, 0, 100L));
         quote(1, DEALER, 11);
@@ -184,7 +191,8 @@ class RfqAuthorizationTest {
     }
 
     @Test
-    void liveRfqsPerRequesterAndInstrument_areCapped() {
+    @DisplayName("live rfqs per requester and instrument are capped")
+    void liveRfqsPerRequesterAndInstrumentAreCapped() {
         engine.setMaxConcurrentRfqsPerRequesterInstrument(1);
         open(1);
         publisher.events().clear();

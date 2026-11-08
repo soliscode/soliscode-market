@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -39,7 +40,8 @@ class OrderManagerKillSwitchCancelTest {
     }
 
     @Test
-    void should_cancelAllForSession_andEmptyIndexes() {
+    @DisplayName("should cancel all for session and empty indexes")
+    void shouldCancelAllForSessionAndEmptyIndexes() {
         // Three orders on session 1 plus one on session 2.
         submitLimit(orderId(1, 1), 1, 100_0000L, 10, 1, 100);
         submitLimit(orderId(1, 2), 1, 99_0000L,  20, 1, 100);
@@ -68,7 +70,8 @@ class OrderManagerKillSwitchCancelTest {
     }
 
     @Test
-    void should_cancelAllForFirm_acrossSessions() {
+    @DisplayName("should cancel all for firm across sessions")
+    void shouldCancelAllForFirmAcrossSessions() {
         // Firm 100: orders on session 1 AND session 2. Firm 200: orders on session 3.
         submitLimit(orderId(1, 1), 1, 100_0000L, 10, 1, 100);
         submitLimit(orderId(2, 1), 2, 99_0000L, 10, 1, 100);
@@ -87,7 +90,8 @@ class OrderManagerKillSwitchCancelTest {
     }
 
     @Test
-    void should_cancelAllForAccount_acrossSessionsAndFirms() {
+    @DisplayName("should cancel all for account across sessions and firms")
+    void shouldCancelAllForAccountAcrossSessionsAndFirms() {
         // Account 7: split across sessions 1 and 2 (different firms).
         // Account 8: only on session 3.
         submitLimit(orderId(1, 1), 1, 100_0000L, 10, 1, 100);
@@ -119,7 +123,8 @@ class OrderManagerKillSwitchCancelTest {
     }
 
     @Test
-    void should_releasePoolEntries_when_cancelAllForSession() {
+    @DisplayName("should release pool entries when cancel all for session")
+    void shouldReleasePoolEntriesWhenCancelAllForSession() {
         // Fill the pool to verify entries are released after cancelAll.
         for (int i = 1; i <= 10; i++) {
             submitLimit(orderId(1, i), 1, (100_0000L - i * 1_0000L), 5, 1, 100);
@@ -139,7 +144,8 @@ class OrderManagerKillSwitchCancelTest {
     }
 
     @Test
-    void should_handleEmptyIndex_when_cancelAllForUnknownSession() {
+    @DisplayName("should handle empty index when cancel all for unknown session")
+    void shouldHandleEmptyIndexWhenCancelAllForUnknownSession() {
         submitLimit(orderId(1, 1), 1, 100_0000L, 10, 1, 100);
         orderManager.cancelAllForSession(99, capturedEvents::add, engine);
         assertThat(capturedEvents).isEmpty();

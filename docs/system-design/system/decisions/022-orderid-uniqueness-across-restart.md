@@ -50,7 +50,7 @@ A previous draft of this decision considered widening `sessionId` to 32 bits in 
 
 - `OrderIdAllocatorTest`: open/allocate/close lifecycle, fdatasync semantics, persisted-bound resume across simulated restart, forward-buffer exhaustion, missing-file first-boot, corrupt-tail recovery.
 - `SessionHandlerTest`: `nextOrderId()` delegates to the allocator when wired; falls back to local counter when not.
-- `TopologyCStagedAuctionRecoverySystemTest.should_drainStagedMoc_atPreCloseTransition_afterRecovery` is strengthened: assert that the MOC owner's own fill `ExecutionReport` (`ExecType=Trade`, `ClOrdID=mocClOrdId`) reaches the reconnected client. The current pinning shape (asserting only the contra-side print) was T-0056's compromise pending T-0057; this ADR removes the compromise.
+- `TopologyCStagedAuctionRecoverySystemTest.shouldDrainStagedMocAtPreCloseTransitionAfterRecovery` is strengthened: assert that the MOC owner's own fill `ExecutionReport` (`ExecType=Trade`, `ClOrdID=mocClOrdId`) reaches the reconnected client. The current pinning shape (asserting only the contra-side print) was T-0056's compromise pending T-0057; this ADR removes the compromise.
 - New edge-case system test: submit N orders → restart → submit M orders → assert no two `orderId`s collide across the (N+M) set. Topology B and Topology C variants.
 
 ## Rationale
@@ -188,7 +188,7 @@ The allocator is constructor-injected (or setter-injected) into `MarketAcceptor`
 This ADR is delivered under [BOARD T-0057](https://gitlab.com/soliscode/soliscode-market/-/issues/57). The implementation is small enough to land as one chunk:
 
 - **Chunk 1 — `OrderIdAllocator` + `SessionHandler` wiring + tests.** New `OrderIdAllocator` class. `SessionHandler.Builder` gains the optional setter; `nextOrderId()` delegates when wired. Spring `@Bean` in `SessionConfiguration`. `MarketAcceptor` threads the allocator into the builder. Unit tests for the allocator (open/allocate/close, restart resumption, forward-buffer extension, fdatasync, corrupt-tail). Topology A continues to work via the existing per-handler counter fallback.
-- **Chunk 2 — system-test strengthening.** Re-strengthen `TopologyCStagedAuctionRecoverySystemTest.should_drainStagedMoc_atPreCloseTransition_afterRecovery`. Add the new collision-prevention edge-case system test (submit N → restart → submit M → assert no orderId collisions). Topology B equivalent.
+- **Chunk 2 — system-test strengthening.** Re-strengthen `TopologyCStagedAuctionRecoverySystemTest.shouldDrainStagedMocAtPreCloseTransitionAfterRecovery`. Add the new collision-prevention edge-case system test (submit N → restart → submit M → assert no orderId collisions). Topology B equivalent.
 
 The scope reduction (no encoding change, no documentation-wide bit-layout edits, no SBE schema impact) makes the original three-chunk plan unnecessary.
 

@@ -12,6 +12,7 @@ import java.util.function.UnaryOperator;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -101,7 +102,8 @@ class TopologyBKafkaEventTopicsSystemTest {
     }
 
     @Test
-    void tradesAndAdminAudit_areCompleteAndExactlyOncePerKey_acrossAFeedRestart() throws Exception {
+    @DisplayName("trades and admin audit are complete and exactly once per key across a feed restart")
+    void tradesAndAdminAuditAreCompleteAndExactlyOncePerKeyAcrossAFeedRestart() throws Exception {
         broker = EmbeddedKafkaBroker.start(work.resolve("broker"));
         Path root = work.resolve("venue");
         Path adminBroadcast = root.resolve("admin-broadcast");

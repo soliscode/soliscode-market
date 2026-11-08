@@ -11,6 +11,7 @@ import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.Banner;
@@ -39,7 +40,8 @@ class VenueWorkDirSystemTest {
     private static final String CLIENT_COMP_ID = "ARTIORCCLIENT1";
 
     @Test
-    void aVenueStartedAndStopped_leavesNothingInItsWorkDir_orInTheTemporaryFolder() throws Exception {
+    @DisplayName("a venue started and stopped leaves nothing in its work dir or in the temporary folder")
+    void aVenueStartedAndStoppedLeavesNothingInItsWorkDirOrInTheTemporaryFolder() throws Exception {
         Path tmp = Path.of(System.getProperty("java.io.tmpdir"));
         Set<String> before = artioAndAeronIn(tmp);
         Path data = Files.createTempDirectory("work-dir-data-");

@@ -3,6 +3,7 @@ package com.soliscode.market.session;
 import java.util.Objects;
 import java.util.Set;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -22,7 +23,8 @@ class PreTradeValidatorUnconfiguredTest {
 
     // AC-PT-28
     @Test
-    void should_accept_all_orders_when_noPreTradeLimitsConfigured() {
+    @DisplayName("should accept all orders when no pre trade limits configured")
+    void shouldAcceptAllOrdersWhenNoPreTradeLimitsConfigured() {
         InMemoryInstrumentService instrumentService = new InMemoryInstrumentService();
         instrumentService.applyInstrumentCreated(
                 new Instrument(1, "AAPL", 1, 0, 0, 1, 0, TradingMode.ORDER,

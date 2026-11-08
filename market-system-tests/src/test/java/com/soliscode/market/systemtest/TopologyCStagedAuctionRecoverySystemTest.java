@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.locks.LockSupport;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.Banner;
@@ -79,7 +80,8 @@ class TopologyCStagedAuctionRecoverySystemTest {
     /// reply to the participant's fresh sessionId via
     /// `SessionRegistry.sessionIdForCompId`.
     @Test
-    void should_recoverStagedMoc_inAuctionPendingQueue_acrossProcessRestart() throws Exception {
+    @DisplayName("should recover staged moc in auction pending queue across process restart")
+    void shouldRecoverStagedMocInAuctionPendingQueueAcrossProcessRestart() throws Exception {
         Path dir = Files.createTempDirectory("sa-staged-cancel-");
         String commandLogPath = dir + "/commands";
         String eventLogPath = dir + "/events";
@@ -160,7 +162,8 @@ class TopologyCStagedAuctionRecoverySystemTest {
     /// PRE_CLOSE transition (matching-layer rail) and crosses with
     /// the LIMIT buy at uncross.
     @Test
-    void should_drainStagedMoc_atPreCloseTransition_afterRecovery() throws Exception {
+    @DisplayName("should drain staged moc at pre close transition after recovery")
+    void shouldDrainStagedMocAtPreCloseTransitionAfterRecovery() throws Exception {
         Path dir = Files.createTempDirectory("sa-staged-fill-");
         String commandLogPath = dir + "/commands";
         String eventLogPath = dir + "/events";

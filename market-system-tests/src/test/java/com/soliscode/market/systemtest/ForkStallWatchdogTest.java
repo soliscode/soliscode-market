@@ -5,6 +5,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.LockSupport;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.platform.launcher.LauncherSessionListener;
 
@@ -17,32 +18,37 @@ class ForkStallWatchdogTest {
     private static final long MINUTE = TimeUnit.MINUTES.toNanos(1);
 
     @Test
-    void progressWithinTheLimit_isNotAStall() {
+    @DisplayName("progress within the limit is not a stall")
+    void progressWithinTheLimitIsNotAStall() {
         assertThat(ForkStallWatchdog.stalled(9 * MINUTE, 0L, 10 * MINUTE)).isFalse();
     }
 
     @Test
-    void noProgressForTheLimit_isAStall() {
+    @DisplayName("no progress for the limit is a stall")
+    void noProgressForTheLimitIsAStall() {
         assertThat(ForkStallWatchdog.stalled(10 * MINUTE, 0L, 10 * MINUTE)).isTrue();
         // 2026-10-27: 80 minutes without a test starting or finishing.
         assertThat(ForkStallWatchdog.stalled(80 * MINUTE, 0L, 10 * MINUTE)).isTrue();
     }
 
     @Test
-    void theStallDecision_survivesTheMonotonicClockWrapping() {
+    @DisplayName("the stall decision survives the monotonic clock wrapping")
+    void theStallDecisionSurvivesTheMonotonicClockWrapping() {
         long last = Long.MAX_VALUE - MINUTE;
         assertThat(ForkStallWatchdog.stalled(last + 2 * MINUTE, last, 10 * MINUTE)).isFalse();
         assertThat(ForkStallWatchdog.stalled(last + 11 * MINUTE, last, 10 * MINUTE)).isTrue();
     }
 
     @Test
-    void theLimit_isTheProperty_whenItIsAPositiveNumber() {
+    @DisplayName("the limit is the property when it is a positive number")
+    void theLimitIsThePropertyWhenItIsAPositiveNumber() {
         assertThat(ForkStallWatchdog.stallLimitSeconds("120")).isEqualTo(120L);
         assertThat(ForkStallWatchdog.stallLimitSeconds(" 30 ")).isEqualTo(30L);
     }
 
     @Test
-    void theLimit_isTheDefault_otherwise() {
+    @DisplayName("the limit is the default otherwise")
+    void theLimitIsTheDefaultOtherwise() {
         assertThat(ForkStallWatchdog.stallLimitSeconds(null)).isEqualTo(ForkStallWatchdog.DEFAULT_STALL_LIMIT_SECONDS);
         assertThat(ForkStallWatchdog.stallLimitSeconds("")).isEqualTo(ForkStallWatchdog.DEFAULT_STALL_LIMIT_SECONDS);
         assertThat(ForkStallWatchdog.stallLimitSeconds("0")).isEqualTo(ForkStallWatchdog.DEFAULT_STALL_LIMIT_SECONDS);
@@ -50,7 +56,8 @@ class ForkStallWatchdogTest {
     }
 
     @Test
-    void theThreadDump_showsAFullStack_andTheLockAThreadWaitsOn() throws Exception {
+    @DisplayName("the thread dump shows a full stack and the lock a thread waits on")
+    void theThreadDumpShowsAFullStackAndTheLockAThreadWaitsOn() throws Exception {
         Object lock = new Object();
         CountDownLatch holding = new CountDownLatch(1);
         Thread holder = new Thread(() -> {
@@ -77,7 +84,7 @@ class ForkStallWatchdogTest {
 
         assertThat(dump).contains("\"stall-test-holder\"", "\"stall-test-waiter\" ", "BLOCKED on ",
                 "owned by \"stall-test-holder\"", "- locked ");
-        assertThat(dump).contains("ForkStallWatchdogTest.theThreadDump_showsAFullStack_andTheLockAThreadWaitsOn");
+        assertThat(dump).contains("ForkStallWatchdogTest.theThreadDumpShowsAFullStackAndTheLockAThreadWaitsOn");
         LockSupport.unpark(holder);
     }
 

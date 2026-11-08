@@ -3,6 +3,7 @@ package com.soliscode.market.app.config;
 import java.time.Duration;
 import java.time.Instant;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.Banner;
@@ -27,13 +28,15 @@ class VenueClockConfigurationTest {
     private static final Instant NOW = Instant.parse("2026-10-08T12:00:00Z");
 
     @Test
-    void withNothingSet_theVenueRunsOnTheSystemClock() {
+    @DisplayName("with nothing set the venue runs on the system clock")
+    void withNothingSetTheVenueRunsOnTheSystemClock() {
         assertThat(VenueClockConfiguration.create(new ClockProperties(null, null, null, null), NOW))
                 .isSameAs(VenueClock.SYSTEM);
     }
 
     @Test
-    void anOffset_startsThatFarFromTheAnchor() {
+    @DisplayName("an offset starts that far from the anchor")
+    void anOffsetStartsThatFarFromTheAnchor() {
         VenueClock clock = VenueClockConfiguration.create(
                 new ClockProperties(null, Duration.ofHours(-6), null, real(-10)), NOW);
 
@@ -44,7 +47,8 @@ class VenueClockConfigurationTest {
     }
 
     @Test
-    void aStartAndARate_runFromTheStartAtThatSpeed() {
+    @DisplayName("a start and a rate run from the start at that speed")
+    void aStartAndARateRunFromTheStartAtThatSpeed() {
         Instant start = Instant.parse("2026-01-05T09:00:00Z");
         VenueClock clock = VenueClockConfiguration.create(new ClockProperties(start, null, 60.0, real(-10)), NOW);
 
@@ -54,7 +58,8 @@ class VenueClockConfigurationTest {
     }
 
     @Test
-    void aRateAlone_runsFromNowAtThatSpeed() {
+    @DisplayName("a rate alone runs from now at that speed")
+    void aRateAloneRunsFromNowAtThatSpeed() {
         VenueClock clock = VenueClockConfiguration.create(new ClockProperties(null, null, 0.0, null), NOW);
 
         assertThat(clock).isInstanceOf(ScaledVenueClock.class);
@@ -62,14 +67,16 @@ class VenueClockConfigurationTest {
     }
 
     @Test
-    void startAndOffsetTogether_areRefused() {
+    @DisplayName("start and offset together are refused")
+    void startAndOffsetTogetherAreRefused() {
         assertThatThrownBy(() -> VenueClockConfiguration.create(
                 new ClockProperties(NOW, Duration.ofHours(1), null, null), NOW))
                 .isInstanceOf(IllegalStateException.class).hasMessageContaining("market.clock.start");
     }
 
     @Test
-    void twoProcessesGivenTheSameValues_readTheSameTime() {
+    @DisplayName("two processes given the same values read the same time")
+    void twoProcessesGivenTheSameValuesReadTheSameTime() {
         ClockProperties shared = new ClockProperties(Instant.parse("2026-01-05T09:00:00Z"), null, 4.0, real(-30));
 
         VenueClock first = VenueClockConfiguration.create(shared, real(-20));
@@ -79,7 +86,8 @@ class VenueClockConfigurationTest {
     }
 
     @Test
-    void theClockIsBoundFromStartUpProperties_andGivenToEveryClockAwareBean() {
+    @DisplayName("the clock is bound from start up properties and given to every clock aware bean")
+    void theClockIsBoundFromStartUpPropertiesAndGivenToEveryClockAwareBean() {
         try (ConfigurableApplicationContext context = start("--market.clock.offset=-6h",
                 "--market.clock.rate=2.5", "--market.clock.anchor=2026-10-08T12:00:00Z")) {
             VenueClock clock = context.getBean(VenueClock.class);

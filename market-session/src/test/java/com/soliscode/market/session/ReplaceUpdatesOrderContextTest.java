@@ -10,6 +10,7 @@ import java.util.Set;
 import org.agrona.ExpandableArrayBuffer;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -62,7 +63,8 @@ class ReplaceUpdatesOrderContextTest {
     }
 
     @Test
-    void replaceUp_fillsPastTheOriginalQuantity_theCancelIsForwarded() {
+    @DisplayName("replace up fills past the original quantity the cancel is forwarded")
+    void replaceUpFillsPastTheOriginalQuantityTheCancelIsForwarded() {
         MutableOrderContext ctx = seed(100L);
         apply(ctx, ExecType.PARTIAL_FILL, 40, 60);
         apply(ctx, ExecType.PARTIAL_FILL, 40, 20);
@@ -83,7 +85,8 @@ class ReplaceUpdatesOrderContextTest {
     }
 
     @Test
-    void replaceDown_fillToZero_theOrderIsTerminal() {
+    @DisplayName("replace down fill to zero the order is terminal")
+    void replaceDownFillToZeroTheOrderIsTerminal() {
         MutableOrderContext ctx = seed(100L);
         assertThat(replace("ORD-1", "RPL-1", 50L)).isNotNull();
         apply(ctx, ExecType.REPLACE, 0, 50);
@@ -98,7 +101,8 @@ class ReplaceUpdatesOrderContextTest {
     }
 
     @Test
-    void aBustAfterAReplace_restoresLeavesUpToTheReplacedQuantity() {
+    @DisplayName("a bust after a replace restores leaves up to the replaced quantity")
+    void aBustAfterAReplaceRestoresLeavesUpToTheReplacedQuantity() {
         MutableOrderContext ctx = seed(100L);
         apply(ctx, ExecType.PARTIAL_FILL, 40, 60);
         assertThat(replace("ORD-1", "RPL-1", 180L)).isNotNull();
@@ -111,7 +115,8 @@ class ReplaceUpdatesOrderContextTest {
     }
 
     @Test
-    void aReplaceNotYetConfirmed_changesNeitherQuantityNorLeaves() {
+    @DisplayName("a replace not yet confirmed changes neither quantity nor leaves")
+    void aReplaceNotYetConfirmedChangesNeitherQuantityNorLeaves() {
         MutableOrderContext ctx = seed(100L);
         apply(ctx, ExecType.PARTIAL_FILL, 40, 60);
         assertThat(replace("ORD-1", "RPL-1", 180L)).isNotNull();
@@ -125,7 +130,8 @@ class ReplaceUpdatesOrderContextTest {
     }
 
     @Test
-    void theStartUpRebuild_takesLeavesFromTheReplaceEvent() {
+    @DisplayName("the start up rebuild takes leaves from the replace event")
+    void theStartUpRebuildTakesLeavesFromTheReplaceEvent() {
         // No request: as at start-up, where the terms come from the context log.
         MutableOrderContext ctx = seed(100L);
         apply(ctx, ExecType.PARTIAL_FILL, 80, 20);
@@ -134,7 +140,8 @@ class ReplaceUpdatesOrderContextTest {
     }
 
     @Test
-    void theContextLog_carriesTheReplacedTerms_acrossARestart() {
+    @DisplayName("the context log carries the replaced terms across a restart")
+    void theContextLogCarriesTheReplacedTermsAcrossARestart() {
         String dir = tempDir.resolve("ocl").toString();
         OrderContextLogWriter writer = new OrderContextLogWriter(dir);
         store.setLogWriter(writer);
@@ -164,7 +171,8 @@ class ReplaceUpdatesOrderContextTest {
     }
 
     @Test
-    void theSpare_takesTheReplacedTerms_andKeepsItsFillState() {
+    @DisplayName("the spare takes the replaced terms and keeps its fill state")
+    void theSpareTakesTheReplacedTermsAndKeepsItsFillState() {
         MutableOrderContext ctx = seed(100L);
         apply(ctx, ExecType.PARTIAL_FILL, 80, 20);
         assertThat(replace("ORD-1", "RPL-1", 180L)).isNotNull();

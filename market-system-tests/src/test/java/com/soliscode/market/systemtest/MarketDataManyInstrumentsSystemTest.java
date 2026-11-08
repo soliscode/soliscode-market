@@ -6,6 +6,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.Banner;
@@ -31,7 +32,8 @@ class MarketDataManyInstrumentsSystemTest {
     private static final Duration TIMEOUT = Duration.ofSeconds(20);
 
     @Test
-    void anInstrumentWithAnIdAbove1000_isServed() throws Exception {
+    @DisplayName("an instrument with an id above 1000 is served")
+    void anInstrumentWithAnIdAbove1000IsServed() throws Exception {
         Path dir = Files.createTempDirectory("md-many-");
         int mdPort = SharedPortAllocator.allocate();
         ConfigurableApplicationContext venue = startVenue(SharedPortAllocator.allocate(), mdPort, dir);

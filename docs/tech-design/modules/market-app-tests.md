@@ -120,8 +120,8 @@
 | `should_fail_when_duplicateSession` | Two sessions with same `(senderCompId, targetCompId)` | Exception contains `"Duplicate session"` |
 | `should_fail_when_marketDataDepthLessThanOne` | `depth=0` | Exception contains `"market-data.depth must be >= 1"` |
 | `should_fail_when_matchingThreadCountZero` | `thread-count=0` | Exception contains `"matching.thread-count must be >= 1"` |
-| `should_fail_when_leaseTtlTooShort` | `ttl-seconds=1` | Exception contains lease TTL range message |
-| `should_fail_when_heartbeatIntervalTooLarge` | `heartbeat >= ttl/2` | Exception contains `"lease heartbeat-interval must be < ttl / 2"` |
+| `shouldFailWhenLeaseTtlTooShort` | `ttl-seconds=1` | Exception contains lease TTL range message |
+| `shouldFailWhenHeartbeatIntervalTooLarge` | `heartbeat >= ttl/2` | Exception contains `"lease heartbeat-interval must be < ttl / 2"` |
 | `should_fail_when_rfqEnabled_and_maxConcurrentRfqsZero` | `rfq.enabled=true`, `max-concurrent-rfqs=0` | Exception contains `"rfq.max-concurrent-rfqs must be >= 1"` |
 | `should_report_all_violations_in_single_exception` | Multiple rule violations at once | Single exception message contains all error strings |
 
@@ -158,8 +158,8 @@
 | `should_set_topologyA_profile_for_SINGLE_PROCESS` | `market.topology=SINGLE_PROCESS` system property | Active profile is `topology-a` |
 | `should_set_topologyB_profile_for_MULTI_PROCESS_LOCAL` | `market.topology=MULTI_PROCESS_LOCAL` | Active profile is `topology-b` |
 | `should_set_topologyC_profile_for_MULTI_MACHINE` | `market.topology=MULTI_MACHINE` | Active profile is `topology-c` |
-| `should_default_to_SINGLE_PROCESS_when_no_property` | No `market.topology` property or env var | Active profile is `topology-a` |
-| `should_throw_for_unknown_topology` | `market.topology=UNKNOWN` | `IllegalArgumentException` with message containing `"Unknown topology"` |
+| `shouldDefaultToSingleProcessWhenNoProperty` | No `market.topology` property or env var | Active profile is `topology-a` |
+| `shouldThrowForUnknownTopology` | `market.topology=UNKNOWN` | `IllegalArgumentException` with message containing `"Unknown topology"` |
 | `should_prefer_system_property_over_env_var` | Both set to different values | Profile uses system property value |
 
 ### `RecoveryHealthIndicatorTest`

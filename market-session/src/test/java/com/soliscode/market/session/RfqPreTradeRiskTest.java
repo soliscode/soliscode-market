@@ -1,6 +1,7 @@
 package com.soliscode.market.session;
 
 import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -91,7 +92,8 @@ class RfqPreTradeRiskTest {
     }
 
     @Test
-    void aTradeWithinEveryLimit_passes() {
+    @DisplayName("a trade within every limit passes")
+    void aTradeWithinEveryLimitPasses() {
         config.applyReplayed(RiskKeys.MAX_ORDER_NOTIONAL, notional(QTY) * 2);
         RfqPreTradeRisk r = risk();
 
@@ -100,7 +102,8 @@ class RfqPreTradeRiskTest {
     }
 
     @Test
-    void aTradeOverTheRequestersNotional_isTheRequestersLimit_withTheOrdersText() {
+    @DisplayName("a trade over the requesters notional is the requesters limit with the orders text")
+    void aTradeOverTheRequestersNotionalIsTheRequestersLimitWithTheOrdersText() {
         account(REQUESTER_ACCOUNT, REQUESTER_FIRM, notional(QTY) - 1, 0L, 0L, 0L);
         RfqPreTradeRisk r = risk();
 
@@ -109,7 +112,8 @@ class RfqPreTradeRiskTest {
     }
 
     @Test
-    void aTradeOverTheDealersNotional_isTheDealersLimit_withTheDealersText() {
+    @DisplayName("a trade over the dealers notional is the dealers limit with the dealers text")
+    void aTradeOverTheDealersNotionalIsTheDealersLimitWithTheDealersText() {
         account(DEALER_ACCOUNT, DEALER_FIRM, notional(QTY) - 1, 0L, 0L, 0L);
         RfqPreTradeRisk r = risk();
 
@@ -118,7 +122,8 @@ class RfqPreTradeRiskTest {
     }
 
     @Test
-    void positions_areCheckedOnTheSideEachTakes() {
+    @DisplayName("positions are checked on the side each takes")
+    void positionsAreCheckedOnTheSideEachTakes() {
         account(REQUESTER_ACCOUNT, REQUESTER_FIRM, 0L, 0L, QTY - 1, 0L);
         account(DEALER_ACCOUNT, DEALER_FIRM, 0L, QTY - 1, 0L, 0L);
         RfqPreTradeRisk r = risk();
@@ -135,7 +140,8 @@ class RfqPreTradeRiskTest {
     }
 
     @Test
-    void theDealersPosition_overItsLimit_isTheDealersLimit() {
+    @DisplayName("the dealers position over its limit is the dealers limit")
+    void theDealersPositionOverItsLimitIsTheDealersLimit() {
         account(DEALER_ACCOUNT, DEALER_FIRM, 0L, 0L, QTY - 1, 0L);
         RfqPreTradeRisk r = risk();
 
@@ -143,7 +149,8 @@ class RfqPreTradeRiskTest {
     }
 
     @Test
-    void dailyVolume_overTheRequestersLimit_isRefused() {
+    @DisplayName("daily volume over the requesters limit is refused")
+    void dailyVolumeOverTheRequestersLimitIsRefused() {
         account(REQUESTER_ACCOUNT, REQUESTER_FIRM, 0L, 0L, 0L, QTY + 10);
         dailyVolume.onFill(REQUESTER_ACCOUNT, INSTRUMENT, 20L, notional(20L));
         RfqPreTradeRisk r = risk();
@@ -153,7 +160,8 @@ class RfqPreTradeRiskTest {
     }
 
     @Test
-    void aTradeInFlight_countsBeforeItIsInTheStores_andOnceAfter() {
+    @DisplayName("a trade in flight counts before it is in the stores and once after")
+    void aTradeInFlightCountsBeforeItIsInTheStoresAndOnceAfter() {
         account(REQUESTER_ACCOUNT, REQUESTER_FIRM, 0L, QTY + QTY / 2, 0L, 0L);
         RfqPreTradeRisk r = risk();
         assertThat(check(r, INSTRUMENT, QTY)).isEqualTo(RfqRiskCheck.PASS);
@@ -174,7 +182,8 @@ class RfqPreTradeRiskTest {
     }
 
     @Test
-    void aTradeSettledBetweenTheTwoReads_stillCounts_becauseTheTallyIsReadFirst() {
+    @DisplayName("a trade settled between the two reads still counts because the tally is read first")
+    void aTradeSettledBetweenTheTwoReadsStillCountsBecauseTheTallyIsReadFirst() {
         account(REQUESTER_ACCOUNT, REQUESTER_FIRM, 0L, QTY + QTY / 2, 0L, 0L);
         RfqPreTradeRisk r = risk();
         r.executing(1L, INSTRUMENT, REQUESTER_ACCOUNT, BUY, DEALER_ACCOUNT, PRICE, QTY);
@@ -191,7 +200,8 @@ class RfqPreTradeRiskTest {
     }
 
     @Test
-    void theNotional_followsTheInstrumentsBasisAndMultiplier() {
+    @DisplayName("the notional follows the instruments basis and multiplier")
+    void theNotionalFollowsTheInstrumentsBasisAndMultiplier() {
         long bondNotional = new NotionalBasis(PriceBasis.PERCENT_OF_PAR, 1_000L).notional(QTY, PRICE);
         assertThat(bondNotional).isNotEqualTo(notional(QTY));
         account(REQUESTER_ACCOUNT, REQUESTER_FIRM, bondNotional, 0L, 0L, 0L);
@@ -205,7 +215,8 @@ class RfqPreTradeRiskTest {
     }
 
     @Test
-    void aKillSwitchOnTheRequester_atEachLevel_blocksIt_beforeAnyLimit() {
+    @DisplayName("a kill switch on the requester at each level blocks it before any limit")
+    void aKillSwitchOnTheRequesterAtEachLevelBlocksItBeforeAnyLimit() {
         account(REQUESTER_ACCOUNT, REQUESTER_FIRM, 1L, 0L, 0L, 0L);
         RfqPreTradeRisk r = risk();
 
@@ -223,7 +234,8 @@ class RfqPreTradeRiskTest {
     }
 
     @Test
-    void aSuspendedRequesterFirm_isBlocked() {
+    @DisplayName("a suspended requester firm is blocked")
+    void aSuspendedRequesterFirmIsBlocked() {
         suspend(REQUESTER_FIRM, "alpha");
         RfqPreTradeRisk r = risk();
 
@@ -232,7 +244,8 @@ class RfqPreTradeRiskTest {
     }
 
     @Test
-    void aDealerKilledOrSuspended_isTheDealerBlocked_atEachLevel() {
+    @DisplayName("a dealer killed or suspended is the dealer blocked at each level")
+    void aDealerKilledOrSuspendedIsTheDealerBlockedAtEachLevel() {
         RfqPreTradeRisk r = risk();
 
         killSwitch.blockSession(DEALER_SESSION);
@@ -251,7 +264,8 @@ class RfqPreTradeRiskTest {
     }
 
     @Test
-    void theRequestersLimit_isToldBeforeABlockedDealer() {
+    @DisplayName("the requesters limit is told before a blocked dealer")
+    void theRequestersLimitIsToldBeforeABlockedDealer() {
         account(REQUESTER_ACCOUNT, REQUESTER_FIRM, notional(QTY) - 1, 0L, 0L, 0L);
         killSwitch.blockFirm(DEALER_FIRM);
         RfqPreTradeRisk r = risk();
@@ -261,7 +275,8 @@ class RfqPreTradeRiskTest {
     }
 
     @Test
-    void theDealersPosition_isCheckedOnTheSideItTakes() {
+    @DisplayName("the dealers position is checked on the side it takes")
+    void theDealersPositionIsCheckedOnTheSideItTakes() {
         // The requester sells; the dealer buys, so its net-long limit applies.
         account(DEALER_ACCOUNT, DEALER_FIRM, 0L, QTY - 1, 0L, 0L);
         RfqPreTradeRisk r = risk();
@@ -272,7 +287,8 @@ class RfqPreTradeRiskTest {
     }
 
     @Test
-    void withoutLimits_onlyTheKillSwitchAndSuspensionApply() {
+    @DisplayName("without limits only the kill switch and suspension apply")
+    void withoutLimitsOnlyTheKillSwitchAndSuspensionApply() {
         account(REQUESTER_ACCOUNT, REQUESTER_FIRM, 1L, 0L, 0L, 0L);
         RfqPreTradeRisk r = risk(null);
 

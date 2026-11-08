@@ -960,7 +960,7 @@ Limit order at non-closing price arrives (state=POST_CLOSE, mode=TRADE_AT_LAST)
 | AC-MP-06 | `TradingScheduler`, `InstrumentStateStore` | `auction-open=false`: `StateTransition(CONTINUOUS)` at `open-time` |
 | AC-MP-07 | `InstrumentProcessor` state guard, `InstrumentStateStore.bookFrozen()` | Book frozen during uncrossing; all commands rejected |
 | AC-MP-08 | `AuctionManager.runAuction`, `MaxVolumeAuctionStrategy.uncross` | Selects price maximizing executable volume; covered by `AuctionManagerOpeningAuctionTest` |
-| AC-MP-09 | `MaxVolumeAuctionStrategy.bestVolumePrice` (tie-break helper) | Reference-price proximity → higher-price tie-break; covered by `AuctionManagerOpeningAuctionTest.should_useReferencePriceTieBreak_when_volumeIsEqual` |
+| AC-MP-09 | `MaxVolumeAuctionStrategy.bestVolumePrice` (tie-break helper) | Reference-price proximity → higher-price tie-break; covered by `AuctionManagerOpeningAuctionTest.shouldUseReferencePriceTieBreakWhenVolumeIsEqual` |
 | AC-MP-10 | `AuctionManager.runAuction`, `InstrumentProcessor.applyAuctionFills` | Single auction price; one synthetic fill event per matched pair |
 | AC-MP-11 | `ClobMatchingEngine` | Unmatched orders remain after uncross (not inserted, not cancelled) |
 | AC-MP-12 | `AuctionManager.runAuction()`, `ClobMatchingEngine.setLastTradePx()`, `PhaseChange` event | Auction price → `LastTradePriceCache` via `PhaseChange` event path |

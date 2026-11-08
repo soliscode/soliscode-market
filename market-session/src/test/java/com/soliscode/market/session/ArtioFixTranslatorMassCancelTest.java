@@ -8,6 +8,7 @@ import java.util.Objects;
 
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
@@ -58,7 +59,8 @@ class ArtioFixTranslatorMassCancelTest {
     }
 
     @Test
-    void parses_perSecurityScope_resolvesInstrumentId() {
+    @DisplayName("parses per security scope resolves instrument id")
+    void parsesPerSecurityScopeResolvesInstrumentId() {
         OrderMassCancelRequestEncoder enc = mass("CL-1", '1', "AAPL");
         ArtioFixTranslator.MassCancelRequestDescriptor desc = Objects.requireNonNull(
                 call(enc, captureCallback()));
@@ -69,7 +71,8 @@ class ArtioFixTranslatorMassCancelTest {
     }
 
     @Test
-    void parses_perSecurityScope_unknownSymbol_yieldsNullInstrumentId() {
+    @DisplayName("parses per security scope unknown symbol yields null instrument id")
+    void parsesPerSecurityScopeUnknownSymbolYieldsNullInstrumentId() {
         OrderMassCancelRequestEncoder enc = mass("CL-2", '1', "ZZZZ");
         ArtioFixTranslator.MassCancelRequestDescriptor desc = Objects.requireNonNull(
                 call(enc, captureCallback()));
@@ -78,7 +81,8 @@ class ArtioFixTranslatorMassCancelTest {
     }
 
     @Test
-    void parses_cancelAllScope_yieldsNullSymbolAndInstrumentId() {
+    @DisplayName("parses cancel all scope yields null symbol and instrument id")
+    void parsesCancelAllScopeYieldsNullSymbolAndInstrumentId() {
         OrderMassCancelRequestEncoder enc = mass("CL-3", '7', null);
         ArtioFixTranslator.MassCancelRequestDescriptor desc = Objects.requireNonNull(
                 call(enc, captureCallback()));
@@ -88,7 +92,8 @@ class ArtioFixTranslatorMassCancelTest {
     }
 
     @Test
-    void perSecurityScope_missingSymbol_invokesRejectCallback() {
+    @DisplayName("per security scope missing symbol invokes reject callback")
+    void perSecurityScopeMissingSymbolInvokesRejectCallback() {
         OrderMassCancelRequestEncoder enc = mass("CL-4", '1', null);
         CaptureCallback cb = new CaptureCallback();
         ArtioFixTranslator.MassCancelRequestDescriptor desc = call(enc, cb);
@@ -98,7 +103,8 @@ class ArtioFixTranslatorMassCancelTest {
     }
 
     @Test
-    void unsupportedScope_isReportedAsDescriptor_forSessionLayerToReject() {
+    @DisplayName("unsupported scope is reported as descriptor for session layer to reject")
+    void unsupportedScopeIsReportedAsDescriptorForSessionLayerToReject() {
         OrderMassCancelRequestEncoder enc = mass("CL-5", '5', "AAPL");
         ArtioFixTranslator.MassCancelRequestDescriptor desc = Objects.requireNonNull(
                 call(enc, captureCallback()));

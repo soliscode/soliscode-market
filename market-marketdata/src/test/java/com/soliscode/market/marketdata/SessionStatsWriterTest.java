@@ -2,6 +2,7 @@ package com.soliscode.market.marketdata;
 
 import java.util.EnumSet;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -26,14 +27,16 @@ class SessionStatsWriterTest {
     }
 
     @Test
-    void write_returnsUnchangedOffset_whenAllStatsAreZero() {
+    @DisplayName("write returns unchanged offset when all stats are zero")
+    void writeReturnsUnchangedOffsetWhenAllStatsAreZero() {
         DepthCacheEntry e = new DepthCacheEntry(5, "AAPL", EnumSet.of(FieldGroup.DEPTH));
         int endOffset = writer.write(buffer, 0, e);
         assertThat(endOffset).isEqualTo(0);
     }
 
     @Test
-    void write_emitsHighPxEntry_whenHighPxNonZero() {
+    @DisplayName("write emits high px entry when high px non zero")
+    void writeEmitsHighPxEntryWhenHighPxNonZero() {
         DepthCacheEntry e = entryWithStats();
         int end = writer.write(buffer, 0, e);
         String result = toAscii(buffer, end);
@@ -42,7 +45,8 @@ class SessionStatsWriterTest {
     }
 
     @Test
-    void write_emitsLowPxEntry_whenLowPxNonZero() {
+    @DisplayName("write emits low px entry when low px non zero")
+    void writeEmitsLowPxEntryWhenLowPxNonZero() {
         DepthCacheEntry e = entryWithStats();
         int end = writer.write(buffer, 0, e);
         String result = toAscii(buffer, end);
@@ -51,7 +55,8 @@ class SessionStatsWriterTest {
     }
 
     @Test
-    void write_emitsOpenPxEntry_whenOpenPxNonZero() {
+    @DisplayName("write emits open px entry when open px non zero")
+    void writeEmitsOpenPxEntryWhenOpenPxNonZero() {
         DepthCacheEntry e = entryWithStats();
         int end = writer.write(buffer, 0, e);
         String result = toAscii(buffer, end);
@@ -60,7 +65,8 @@ class SessionStatsWriterTest {
     }
 
     @Test
-    void write_emitsClosePxEntry_whenClosePxNonZero() {
+    @DisplayName("write emits close px entry when close px non zero")
+    void writeEmitsClosePxEntryWhenClosePxNonZero() {
         DepthCacheEntry e = entryWithStats();
         int end = writer.write(buffer, 0, e);
         String result = toAscii(buffer, end);
@@ -69,7 +75,8 @@ class SessionStatsWriterTest {
     }
 
     @Test
-    void write_emitsTotalVolumeEntry_whenTotalVolumeNonZero() {
+    @DisplayName("write emits total volume entry when total volume non zero")
+    void writeEmitsTotalVolumeEntryWhenTotalVolumeNonZero() {
         DepthCacheEntry e = entryWithStats();
         int end = writer.write(buffer, 0, e);
         String result = toAscii(buffer, end);
@@ -79,7 +86,8 @@ class SessionStatsWriterTest {
     }
 
     @Test
-    void write_respectsStartOffset() {
+    @DisplayName("write respects start offset")
+    void writeRespectsStartOffset() {
         DepthCacheEntry e = entryWithStats();
         int startOffset = 50;
         int end = writer.write(buffer, startOffset, e);

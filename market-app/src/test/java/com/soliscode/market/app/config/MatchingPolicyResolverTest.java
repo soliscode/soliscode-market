@@ -2,6 +2,7 @@ package com.soliscode.market.app.config;
 
 import java.util.List;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -74,14 +75,16 @@ class MatchingPolicyResolverTest {
     // ------------------------------------------------------------------
 
     @Test
-    void resolveCancelReplacePriority_resetMapsToAlwaysReset() {
+    @DisplayName("resolve cancel replace priority reset maps to always reset")
+    void resolveCancelReplacePriorityResetMapsToAlwaysReset() {
         assertThat(MatchingPolicyResolver.resolveCancelReplacePriority(
                 withCancelReplace(MatchingProperties.CancelReplacePriority.RESET_ON_ANY_CHANGE)))
                 .isEqualTo(CancelReplacePriority.ALWAYS_RESET);
     }
 
     @Test
-    void resolveCancelReplacePriority_preserveMapsToPreserveOnDecrease() {
+    @DisplayName("resolve cancel replace priority preserve maps to preserve on decrease")
+    void resolveCancelReplacePriorityPreserveMapsToPreserveOnDecrease() {
         assertThat(MatchingPolicyResolver.resolveCancelReplacePriority(
                 withCancelReplace(MatchingProperties.CancelReplacePriority.PRESERVE_ON_DECREASE_ONLY)))
                 .isEqualTo(CancelReplacePriority.PRESERVE_ON_DECREASE);
@@ -92,7 +95,8 @@ class MatchingPolicyResolverTest {
     // ------------------------------------------------------------------
 
     @Test
-    void resolveSelfMatchPrevention_mapsAllArms() {
+    @DisplayName("resolve self match prevention maps all arms")
+    void resolveSelfMatchPreventionMapsAllArms() {
         assertThat(MatchingPolicyResolver.resolveSelfMatchPrevention(
                 withSmp(MatchingProperties.SelfMatchPrevention.NONE)))
                 .isEqualTo(SelfMatchPrevention.NONE);
@@ -112,21 +116,24 @@ class MatchingPolicyResolverTest {
     // ------------------------------------------------------------------
 
     @Test
-    void resolveMarketOrderNoLiquidity_cancelMapsToCancel() {
+    @DisplayName("resolve market order no liquidity cancel maps to cancel")
+    void resolveMarketOrderNoLiquidityCancelMapsToCancel() {
         assertThat(MatchingPolicyResolver.resolveMarketOrderNoLiquidity(
                 withNoLiquidity(MatchingProperties.MarketOrderNoLiquidity.CANCEL)))
                 .isEqualTo(MarketOrderNoLiquidity.CANCEL);
     }
 
     @Test
-    void resolveMarketOrderNoLiquidity_holdMapsToReject() {
+    @DisplayName("resolve market order no liquidity hold maps to reject")
+    void resolveMarketOrderNoLiquidityHoldMapsToReject() {
         assertThat(MatchingPolicyResolver.resolveMarketOrderNoLiquidity(
                 withNoLiquidity(MatchingProperties.MarketOrderNoLiquidity.HOLD)))
                 .isEqualTo(MarketOrderNoLiquidity.REJECT);
     }
 
     @Test
-    void resolveMarketOrderNoLiquidity_rejectIfEmptyMapsToReject() {
+    @DisplayName("resolve market order no liquidity reject if empty maps to reject")
+    void resolveMarketOrderNoLiquidityRejectIfEmptyMapsToReject() {
         assertThat(MatchingPolicyResolver.resolveMarketOrderNoLiquidity(
                 withNoLiquidity(MatchingProperties.MarketOrderNoLiquidity.REJECT_IF_EMPTY)))
                 .isEqualTo(MarketOrderNoLiquidity.REJECT);
@@ -137,7 +144,8 @@ class MatchingPolicyResolverTest {
     // ------------------------------------------------------------------
 
     @Test
-    void buildPegConfig_nullSubFields_useDefaults() {
+    @DisplayName("build peg config null sub fields use defaults")
+    void buildPegConfigNullSubFieldsUseDefaults() {
         // enabledTypes/offsetMode/refAction/phaseAction null, cascade <= 0.
         MatchingProperties.Peg peg = new MatchingProperties.Peg(
                 true, null, null, null, null, 0, 0L);
@@ -155,7 +163,8 @@ class MatchingPolicyResolverTest {
     }
 
     @Test
-    void buildPegConfig_explicitSubFields_areMapped() {
+    @DisplayName("build peg config explicit sub fields are mapped")
+    void buildPegConfigExplicitSubFieldsAreMapped() {
         MatchingProperties.Peg peg = new MatchingProperties.Peg(
                 false,
                 List.of("bid_peg", "MID_PEG", "unknown-ignored"),
@@ -187,7 +196,8 @@ class MatchingPolicyResolverTest {
     }
 
     @Test
-    void resolveTickSize_firstPositiveOnShardWins() {
+    @DisplayName("resolve tick size first positive on shard wins")
+    void resolveTickSizeFirstPositiveOnShardWins() {
         MatchingProperties.Peg peg = new MatchingProperties.Peg(
                 true, null, null, null, null, 8, 5L);
         List<InstrumentsProperties.InstrumentConfig> instruments = List.of(
@@ -199,7 +209,8 @@ class MatchingPolicyResolverTest {
     }
 
     @Test
-    void resolveTickSize_noMatch_fallsBackToOne_thePegDefaultTickBeingRetired() {
+    @DisplayName("resolve tick size no match falls back to one the peg default tick being retired")
+    void resolveTickSizeNoMatchFallsBackToOneThePegDefaultTickBeingRetired() {
         // T-0290: peg.default-tick-size is retired (the validator refuses it), so it is not read.
         MatchingProperties.Peg peg = new MatchingProperties.Peg(
                 true, null, null, null, null, 8, 7L);
@@ -210,7 +221,8 @@ class MatchingPolicyResolverTest {
     }
 
     @Test
-    void resolveTickSize_nullInstrumentsAndZeroPegDefault_fallsBackToOne() {
+    @DisplayName("resolve tick size null instruments and zero peg default falls back to one")
+    void resolveTickSizeNullInstrumentsAndZeroPegDefaultFallsBackToOne() {
         MatchingProperties.Peg peg = new MatchingProperties.Peg(
                 true, null, null, null, null, 8, 0L);
         assertThat(MatchingPolicyResolver.resolveTickSize(null, 0, peg)).isEqualTo(1L);

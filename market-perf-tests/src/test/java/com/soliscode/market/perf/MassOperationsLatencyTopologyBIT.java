@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.UUID;
 
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.slf4j.Logger;
@@ -107,7 +108,8 @@ class MassOperationsLatencyTopologyBIT extends com.soliscode.market.test.Increme
     }
 
     @Test
-    void massCancel_p99LatencyBelowThreshold() throws Exception {
+    @DisplayName("mass cancel p99 latency below threshold")
+    void massCancelP99LatencyBelowThreshold() throws Exception {
         scheduler.transition(1, TradingState.CONTINUOUS, AuctionSubPhase.NONE);
         marketDataClient.subscribeIncremental("AAPL");
         marketDataClient.awaitSnapshot("AAPL", Duration.ofSeconds(5));
@@ -224,7 +226,8 @@ class MassOperationsLatencyTopologyBIT extends com.soliscode.market.test.Increme
     }
 
     @Test
-    void massStatus_p99LatencyBelowThreshold() throws Exception {
+    @DisplayName("mass status p99 latency below threshold")
+    void massStatusP99LatencyBelowThreshold() throws Exception {
         scheduler.transition(1, TradingState.CONTINUOUS, AuctionSubPhase.NONE);
         marketDataClient.subscribeIncremental("AAPL");
         marketDataClient.awaitSnapshot("AAPL", Duration.ofSeconds(5));

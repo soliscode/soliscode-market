@@ -2,6 +2,7 @@ package com.soliscode.market.matching;
 
 import java.util.Objects;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -12,7 +13,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 class OrderStatePoolTest {
 
     @Test
-    void should_returnNotNull_when_poolNonEmpty() {
+    @DisplayName("should return not null when pool non empty")
+    void shouldReturnNotNullWhenPoolNonEmpty() {
         OrderStatePool pool = new OrderStatePool(10);
         for (int i = 0; i < 5; i++) {
             assertThat(pool.claim()).isNotNull();
@@ -20,7 +22,8 @@ class OrderStatePoolTest {
     }
 
     @Test
-    void should_returnNull_when_poolExhausted() {
+    @DisplayName("should return null when pool exhausted")
+    void shouldReturnNullWhenPoolExhausted() {
         OrderStatePool pool = new OrderStatePool(2);
         pool.claim();
         pool.claim();
@@ -28,7 +31,8 @@ class OrderStatePoolTest {
     }
 
     @Test
-    void should_reuseSlot_when_releasedThenClaimed() {
+    @DisplayName("should reuse slot when released then claimed")
+    void shouldReuseSlotWhenReleasedThenClaimed() {
         OrderStatePool pool = new OrderStatePool(1);
         OrderState first = Objects.requireNonNull(pool.claim());
         assertThat(pool.available()).isEqualTo(0);
@@ -39,7 +43,8 @@ class OrderStatePoolTest {
     }
 
     @Test
-    void should_resetFields_when_claimed() {
+    @DisplayName("should reset fields when claimed")
+    void shouldResetFieldsWhenClaimed() {
         OrderStatePool pool = new OrderStatePool(1);
         OrderState state = Objects.requireNonNull(pool.claim());
         state.orderId(42L).price(10000L).leavesQty(100L).cumQty(50L).firmId(7);
@@ -55,7 +60,8 @@ class OrderStatePoolTest {
     }
 
     @Test
-    void should_supportFullCapacityCycling_when_claimAndRelease() {
+    @DisplayName("should support full capacity cycling when claim and release")
+    void shouldSupportFullCapacityCyclingWhenClaimAndRelease() {
         int capacity = 50;
         OrderStatePool pool = new OrderStatePool(capacity);
         OrderState[] states = new OrderState[capacity];
@@ -75,7 +81,8 @@ class OrderStatePoolTest {
     }
 
     @Test
-    void should_reportCorrectCapacity() {
+    @DisplayName("should report correct capacity")
+    void shouldReportCorrectCapacity() {
         OrderStatePool pool = new OrderStatePool(100);
         assertThat(pool.capacity()).isEqualTo(100);
         assertThat(pool.available()).isEqualTo(100);

@@ -5,6 +5,7 @@ import java.util.Set;
 
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -84,7 +85,8 @@ class PreTradeValidatorPriceTest {
 
     // AC-PT-01
     @Test
-    void should_reject_when_priceNotMultipleOfTickSize() {
+    @DisplayName("should reject when price not multiple of tick size")
+    void shouldRejectWhenPriceNotMultipleOfTickSize() {
         registerInstrument(500, 0, 0, false, null, 0);
         String result = validate(limitOrder(10001L));
         assertThat(result).contains("tick size");
@@ -92,14 +94,16 @@ class PreTradeValidatorPriceTest {
 
     // AC-PT-02
     @Test
-    void should_accept_when_priceIsMultipleOfTickSize() {
+    @DisplayName("should accept when price is multiple of tick size")
+    void shouldAcceptWhenPriceIsMultipleOfTickSize() {
         registerInstrument(500, 0, 0, false, null, 0);
         assertThat(validate(limitOrder(10000L))).isNull();
     }
 
     // AC-PT-03
     @Test
-    void should_reject_when_priceNotMultipleOfTickSize_stopLimit() {
+    @DisplayName("should reject when price not multiple of tick size stop limit")
+    void shouldRejectWhenPriceNotMultipleOfTickSizeStopLimit() {
         registerInstrument(500, 0, 0, false, null, 0);
         String result = validate(limitOrder(10001L));
         assertThat(result).contains("tick size");
@@ -109,7 +113,8 @@ class PreTradeValidatorPriceTest {
 
     // AC-PT-04
     @Test
-    void should_reject_when_priceBelowMinPrice() {
+    @DisplayName("should reject when price below min price")
+    void shouldRejectWhenPriceBelowMinPrice() {
         registerInstrument(100, 5000L, 200000L, false, null, 0);
         String result = validate(limitOrder(4000L));
         assertThat(result).contains("below minimum");
@@ -117,14 +122,16 @@ class PreTradeValidatorPriceTest {
 
     // AC-PT-05
     @Test
-    void should_reject_when_priceAboveMaxPrice() {
+    @DisplayName("should reject when price above max price")
+    void shouldRejectWhenPriceAboveMaxPrice() {
         registerInstrument(100, 5000L, 200000L, false, null, 0);
         String result = validate(limitOrder(300000L));
         assertThat(result).contains("above maximum");
     }
 
     @Test
-    void should_accept_when_priceAtBoundary() {
+    @DisplayName("should accept when price at boundary")
+    void shouldAcceptWhenPriceAtBoundary() {
         registerInstrument(100, 5000L, 200000L, false, null, 0);
         assertThat(validate(limitOrder(5000L))).isNull();
         assertThat(validate(limitOrder(200000L))).isNull();
@@ -134,7 +141,8 @@ class PreTradeValidatorPriceTest {
 
     // AC-PT-06
     @Test
-    void should_accept_when_priceWithinPriceBand_lastTradeReference() {
+    @DisplayName("should accept when price within price band last trade reference")
+    void shouldAcceptWhenPriceWithinPriceBandLastTradeReference() {
         registerInstrument(100, 0, 0, true, "LAST_TRADE", 500);
         lastTradePriceCache.updateClob(1, 100000L);
         assertThat(validate(limitOrder(100000L))).isNull();
@@ -142,7 +150,8 @@ class PreTradeValidatorPriceTest {
 
     // AC-PT-07
     @Test
-    void should_reject_when_priceOutsidePriceBand_lastTradeReference() {
+    @DisplayName("should reject when price outside price band last trade reference")
+    void shouldRejectWhenPriceOutsidePriceBandLastTradeReference() {
         registerInstrument(100, 0, 0, true, "LAST_TRADE", 500);
         lastTradePriceCache.updateClob(1, 100000L);
         String result = validate(limitOrder(120000L));
@@ -151,14 +160,16 @@ class PreTradeValidatorPriceTest {
 
     // AC-PT-08
     @Test
-    void should_skip_priceBandCheck_when_noLastTradeAvailable() {
+    @DisplayName("should skip price band check when no last trade available")
+    void shouldSkipPriceBandCheckWhenNoLastTradeAvailable() {
         registerInstrument(100, 0, 0, true, "LAST_TRADE", 500);
         assertThat(validate(limitOrder(100000L))).isNull();
     }
 
     // AC-PT-09
     @Test
-    void should_skip_priceBandCheck_for_marketOrder() {
+    @DisplayName("should skip price band check for market order")
+    void shouldSkipPriceBandCheckForMarketOrder() {
         registerInstrument(100, 0, 0, true, "LAST_TRADE", 500);
         lastTradePriceCache.updateClob(1, 100000L);
         OrderContext marketOrder = new OrderContext(
@@ -170,7 +181,8 @@ class PreTradeValidatorPriceTest {
 
     // AC-PT-10: BEST_OPPOSITE reference for buy
     @Test
-    void should_use_bestAsk_asPriceBandReference_for_buyOrder_when_configuredBestOpposite() {
+    @DisplayName("should use best ask as price band reference for buy order when configured best opposite")
+    void shouldUseBestAskAsPriceBandReferenceForBuyOrderWhenConfiguredBestOpposite() {
         registerInstrument(100, 0, 0, true, "BEST_OPPOSITE", 500);
         bestPriceCache.update(1, 95000L, 105000L);
         assertThat(validate(limitOrder(105000L))).isNull();
@@ -180,7 +192,8 @@ class PreTradeValidatorPriceTest {
 
     // AC-PT-10: BEST_OPPOSITE reference for sell
     @Test
-    void should_use_bestBid_asPriceBandReference_for_sellOrder_when_configuredBestOpposite() {
+    @DisplayName("should use best bid as price band reference for sell order when configured best opposite")
+    void shouldUseBestBidAsPriceBandReferenceForSellOrderWhenConfiguredBestOpposite() {
         registerInstrument(100, 0, 0, true, "BEST_OPPOSITE", 500);
         bestPriceCache.update(1, 95000L, 105000L);
         assertThat(validate(limitOrderSell(95000L))).isNull();
@@ -190,7 +203,8 @@ class PreTradeValidatorPriceTest {
 
     // AC-PT-104: persisted reference
     @Test
-    void should_use_persistedReference_when_noLiveReferenceAvailable() {
+    @DisplayName("should use persisted reference when no live reference available")
+    void shouldUsePersistedReferenceWhenNoLiveReferenceAvailable() {
         registerInstrument(100, 0, 0, true, "LAST_TRADE", 500);
         lastTradePriceCache.seed(1, 100000L, 0L);
         assertThat(validate(limitOrder(100000L))).isNull();
@@ -200,21 +214,24 @@ class PreTradeValidatorPriceTest {
 
     // AC-PT-105: no reference at all
     @Test
-    void should_skip_priceBand_when_noPersistedOrLiveReference() {
+    @DisplayName("should skip price band when no persisted or live reference")
+    void shouldSkipPriceBandWhenNoPersistedOrLiveReference() {
         registerInstrument(100, 0, 0, true, "LAST_TRADE", 500);
         assertThat(validate(limitOrder(999900L))).isNull();
     }
 
     // --- P-4: Positive price guard ---
     @Test
-    void should_reject_when_priceIsNegative() {
+    @DisplayName("should reject when price is negative")
+    void shouldRejectWhenPriceIsNegative() {
         registerInstrument(100, 0, 0, false, null, 0);
         String result = validate(limitOrder(-100L));
         assertThat(result).contains("negative");
     }
 
     @Test
-    void should_notApplyTickSizeToMarketOrder() {
+    @DisplayName("should not apply tick size to market order")
+    void shouldNotApplyTickSizeToMarketOrder() {
         registerInstrument(500, 0, 0, false, null, 0);
         OrderContext marketOrder = new OrderContext(
                 (1L << 48) | 1L, "ORD-001", 1, 1,
@@ -224,7 +241,8 @@ class PreTradeValidatorPriceTest {
     }
 
     @Test
-    void should_accept_when_tickSizeIsZero() {
+    @DisplayName("should accept when tick size is zero")
+    void shouldAcceptWhenTickSizeIsZero() {
         registerInstrument(0, 0, 0, false, null, 0);
         assertThat(validate(limitOrder(12345L))).isNull();
     }

@@ -1,6 +1,7 @@
 package com.soliscode.market.session;
 
 import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -25,7 +26,8 @@ class PositionFillHandlerNotionalTest {
     private static final long DOLLAR = 10_000L;
 
     @Test
-    void aTreasuryFillOfOneMillionFaceAt99Point5_adds995ThousandToTheDay() {
+    @DisplayName("a treasury fill of one million face at 99 point 5 adds 995 thousand to the day")
+    void aTreasuryFillOfOneMillionFaceAt99Point5Adds995ThousandToTheDay() {
         DailyVolumeStore day = new DailyVolumeStore();
         OrderContextStore orders = new OrderContextStore();
         OrderContext ctx = new OrderContext(7L, "T-1", 2, 1, Side.BUY.wireValue(), OrderType.LIMIT.wireValue(), 0,

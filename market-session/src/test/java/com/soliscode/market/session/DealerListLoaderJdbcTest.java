@@ -11,6 +11,7 @@ import java.util.Map;
 import java.util.Set;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -66,7 +67,8 @@ class DealerListLoaderJdbcTest {
     }
 
     @Test
-    void loadFromJdbc_resolvesKnownDealers_groupsByInstrument() throws SQLException {
+    @DisplayName("load from jdbc resolves known dealers groups by instrument")
+    void loadFromJdbcResolvesKnownDealersGroupsByInstrument() throws SQLException {
         stub(java.util.List.of(
                 new DealerRow(10, "DEALER_A"),
                 new DealerRow(10, "DEALER_B"),
@@ -85,7 +87,8 @@ class DealerListLoaderJdbcTest {
     }
 
     @Test
-    void loadFromJdbc_skipsUnknownCompId() throws SQLException {
+    @DisplayName("load from jdbc skips unknown comp id")
+    void loadFromJdbcSkipsUnknownCompId() throws SQLException {
         stub(java.util.List.of(
                 new DealerRow(10, "DEALER_A"),
                 new DealerRow(10, "GHOST")));
@@ -98,14 +101,16 @@ class DealerListLoaderJdbcTest {
     }
 
     @Test
-    void compIdToDealerId_isUnmodifiable() {
+    @DisplayName("comp id to dealer id is unmodifiable")
+    void compIdToDealerIdIsUnmodifiable() {
         org.assertj.core.api.Assertions.assertThatThrownBy(() ->
                 loader.compIdToDealerId().put("X", 1))
                 .isInstanceOf(UnsupportedOperationException.class);
     }
 
     @Test
-    void addDealer_sameCompIdAcrossInstruments_reusesDealerId() {
+    @DisplayName("add dealer same comp id across instruments reuses dealer id")
+    void addDealerSameCompIdAcrossInstrumentsReusesDealerId() {
         loader.addDealer(1, "DEALER_A");
         loader.addDealer(2, "DEALER_A");
 

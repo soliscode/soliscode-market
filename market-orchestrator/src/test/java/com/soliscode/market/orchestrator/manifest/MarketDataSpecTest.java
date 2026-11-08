@@ -1,5 +1,6 @@
 package com.soliscode.market.orchestrator.manifest;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -8,7 +9,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 class MarketDataSpecTest {
 
     @Test
-    void aProcessRole_namesItsNumber_andParsesBack() {
+    @DisplayName("a process role names its number and parses back")
+    void aProcessRoleNamesItsNumberAndParsesBack() {
         assertThat(MarketDataSpec.processRole(7)).isEqualTo("market-data-7");
         assertThat(MarketDataSpec.processOf("market-data-7")).isEqualTo(7);
         assertThat(MarketDataSpec.processOf("market-data-primary")).isEqualTo(-1);
@@ -17,7 +19,8 @@ class MarketDataSpecTest {
     }
 
     @Test
-    void thePorts_haveDefaults() {
+    @DisplayName("the ports have defaults")
+    void thePortsHaveDefaults() {
         MarketDataSpec spec = new MarketDataSpec(3, 1);
         assertThat(spec.processBasePort()).isEqualTo(MarketDataSpec.DEFAULT_PROCESS_BASE_PORT);
         assertThat(spec.slotBasePort()).isEqualTo(MarketDataSpec.DEFAULT_SLOT_BASE_PORT);

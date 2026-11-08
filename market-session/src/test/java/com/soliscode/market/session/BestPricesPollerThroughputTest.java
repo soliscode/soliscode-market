@@ -2,6 +2,7 @@ package com.soliscode.market.session;
 
 import java.util.HashMap;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -42,7 +43,8 @@ class BestPricesPollerThroughputTest {
     private static final double REQUIRED_EVENTS_PER_SECOND = 5_000.0;
 
     @Test
-    void bestPriceChanges_onABusyStore_areRoutedFarFasterThanMatchingSendsThem() {
+    @DisplayName("best price changes on a busy store are routed far faster than matching sends them")
+    void bestPriceChangesOnABusyStoreAreRoutedFarFasterThanMatchingSendsThem() {
         OrderContextStore store = new OrderContextStore();
         long orderId = 1L;
         for (int i = 0; i < OPEN_ORDERS; i++, orderId++) {

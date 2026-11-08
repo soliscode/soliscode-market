@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.UUID;
 
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
@@ -64,7 +65,8 @@ class KillSwitchSystemTest extends TopologyASystemTest {
     }
 
     @Test
-    void killSwitchFirm_blocksNewOrders_allowsCancels() {
+    @DisplayName("kill switch firm blocks new orders allows cancels")
+    void killSwitchFirmBlocksNewOrdersAllowsCancels() {
         /// Place a resting buy.
         String restingId = uniqueId();
         artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
@@ -102,7 +104,8 @@ class KillSwitchSystemTest extends TopologyASystemTest {
     }
 
     @Test
-    void killSwitchFirm_cancelsAllOpenFirmOrders() {
+    @DisplayName("kill switch firm cancels all open firm orders")
+    void killSwitchFirmCancelsAllOpenFirmOrders() {
         // Two clients in distinct firms — only ARTIOCLIENT1's orders should be cancelled.
         ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCLIENT2");
 
@@ -151,7 +154,8 @@ class KillSwitchSystemTest extends TopologyASystemTest {
     }
 
     @Test
-    void killSwitchLift_restoresOrderEntry() {
+    @DisplayName("kill switch lift restores order entry")
+    void killSwitchLiftRestoresOrderEntry() {
         int firmId = firmIdFor("ARTIOCLIENT1");
         killSwitchRegistry.blockFirm(firmId);
 
@@ -176,7 +180,8 @@ class KillSwitchSystemTest extends TopologyASystemTest {
     }
 
     @Test
-    void killSwitch_doesNotAffectOtherFirms() {
+    @DisplayName("kill switch does not affect other firms")
+    void killSwitchDoesNotAffectOtherFirms() {
         ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCLIENT2");
 
         /// Block ARTIOCLIENT1's firm only — ARTIOCLIENT2 has a different firm.

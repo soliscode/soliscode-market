@@ -18,6 +18,7 @@ import javax.sql.DataSource;
 
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.api.ConfigKey;
@@ -96,7 +97,8 @@ abstract class JdbcSchemaContract {
     }
 
     @Test
-    void theMigrations_buildTheSchemaFromAnEmptyDatabase() throws Exception {
+    @DisplayName("the migrations build the schema from an empty database")
+    void theMigrationsBuildTheSchemaFromAnEmptyDatabase() throws Exception {
         assertThat(Flyway.configure().dataSource(ds).locations("classpath:db/migration").load().info().current()
                 .getVersion().getVersion()).isEqualTo("16");
         assertThat(count("SELECT COUNT(*) FROM market_price_scale WHERE decimals = 9")).isEqualTo(1);
@@ -111,7 +113,8 @@ abstract class JdbcSchemaContract {
     /// A database migrated before T-0296 stopped at V5: V6 failed on it. It now migrates to the
     /// latest, with V1's unused session tables replaced.
     @Test
-    void aDatabaseThatStoppedAtV5_migratesToTheLatest() throws Exception {
+    @DisplayName("a database that stopped at V5 migrates to the latest")
+    void aDatabaseThatStoppedAtV5MigratesToTheLatest() throws Exception {
         DataSource stopped = emptyDatabase();
         Flyway.configure().dataSource(stopped).locations("classpath:db/migration").target("5").load().migrate();
         Flyway latest = Flyway.configure().dataSource(stopped).locations("classpath:db/migration").load();
@@ -122,7 +125,8 @@ abstract class JdbcSchemaContract {
     }
 
     @Test
-    void theMembershipWriter_writesAndRewritesFirmsAccountsAndSessions() throws Exception {
+    @DisplayName("the membership writer writes and rewrites firms accounts and sessions")
+    void theMembershipWriterWritesAndRewritesFirmsAccountsAndSessions() throws Exception {
         InMemoryMembershipService svc = new InMemoryMembershipService();
         try (MembershipJdbcDualWriter writer = new MembershipJdbcDualWriter(ds, Runnable::run, false)) {
             writer.register(svc);
@@ -146,7 +150,8 @@ abstract class JdbcSchemaContract {
     /// The firms and sessions written to the database are what a venue on the JDBC source loads
     /// at its next start (`FirmConfigLoader`); a removed session is not loaded.
     @Test
-    void firmsAndSessionsWritten_areLoadedAtTheNextStart() throws Exception {
+    @DisplayName("firms and sessions written are loaded at the next start")
+    void firmsAndSessionsWrittenAreLoadedAtTheNextStart() throws Exception {
         InMemoryMembershipService before = new InMemoryMembershipService();
         try (MembershipJdbcDualWriter writer = new MembershipJdbcDualWriter(ds, Runnable::run, false)) {
             writer.register(before);
@@ -174,7 +179,8 @@ abstract class JdbcSchemaContract {
 
     /// The RFQ dealer allowlist an operator fills is what a venue on the JDBC source loads.
     @Test
-    void theDealerAllowlist_isLoadedAtStart() throws Exception {
+    @DisplayName("the dealer allowlist is loaded at start")
+    void theDealerAllowlistIsLoadedAtStart() throws Exception {
         SessionRegistry registry = new SessionRegistry();
         registry.register(new SessionRegistry.SessionInfo("MARKET", "DEALER1", 3,
                 SessionRegistry.SessionType.ORDER_ENTRY, Set.of(), false));
@@ -191,7 +197,8 @@ abstract class JdbcSchemaContract {
     /// Feature 041 RD-8: an instrument edited at runtime has its edit after a restart; its halted
     /// state does not survive.
     @Test
-    void anInstrumentEditedAtRuntime_keepsItsEdit_afterARestart() throws Exception {
+    @DisplayName("an instrument edited at runtime keeps its edit after a restart")
+    void anInstrumentEditedAtRuntimeKeepsItsEditAfterARestart() throws Exception {
         ObjectMapper mapper = JsonMapper.builder().build();
         InMemoryInstrumentService before = seededFromSettings();
         try (InstrumentJdbcStore store = new InstrumentJdbcStore(ds, mapper, Runnable::run, false)) {
@@ -230,7 +237,8 @@ abstract class JdbcSchemaContract {
     }
 
     @Test
-    void theGroupWriter_writesAndRewritesAGroup_withNulls() throws Exception {
+    @DisplayName("the group writer writes and rewrites a group with nulls")
+    void theGroupWriterWritesAndRewritesAGroupWithNulls() throws Exception {
         InMemoryInstrumentGroupService svc = new InMemoryInstrumentGroupService();
         try (InstrumentGroupJdbcDualWriter writer = new InstrumentGroupJdbcDualWriter(ds, Runnable::run, false)) {
             writer.register(svc);
@@ -252,7 +260,8 @@ abstract class JdbcSchemaContract {
     }
 
     @Test
-    void theConfigWriter_writesAndRewritesAKey() throws Exception {
+    @DisplayName("the config writer writes and rewrites a key")
+    void theConfigWriterWritesAndRewritesAKey() throws Exception {
         InMemorySystemConfigService svc = new InMemorySystemConfigService();
         try (ConfigJdbcDualWriter writer = new ConfigJdbcDualWriter(ds, Runnable::run, false)) {
             writer.register(svc, new OneKey(KEY));
@@ -264,7 +273,8 @@ abstract class JdbcSchemaContract {
     }
 
     @Test
-    void theReferencePriceStore_writesRewritesAndReadsPrices_ofInstrumentsNotInTheTable() throws Exception {
+    @DisplayName("the reference price store writes rewrites and reads prices of instruments not in the table")
+    void theReferencePriceStoreWritesRewritesAndReadsPricesOfInstrumentsNotInTheTable() throws Exception {
         JdbcReferencePriceStore store = new JdbcReferencePriceStore(ds);
         store.persistEntry(7, 99_515_625_000L, 0L, 0);
         store.persistEntry(7, 99_503_906_250L, 100_000_000_000L, 1);
@@ -278,7 +288,8 @@ abstract class JdbcSchemaContract {
     /// T-0307 (ADR 049): the audit store writes the records of the migrated table (V15's columns) and
     /// the source's position in one transaction; a replay of the same position writes nothing.
     @Test
-    void theAuditStore_writesTradeRecordsAndThePosition() throws Exception {
+    @DisplayName("the audit store writes trade records and the position")
+    void theAuditStoreWritesTradeRecordsAndThePosition() throws Exception {
         JdbcAuditStore store = new JdbcAuditStore(ds);
         TradeRecord rfq = new TradeRecord(TradeRecord.RFQ, 2, 77L, 0L, 3L, 5, 42, 0, 99_515_625_000L, 100L, 100L, 0L,
                 1_762_200_000_000L, 20_251_103, TradeRecord.SOURCE_RFQ, 1L);
@@ -296,7 +307,8 @@ abstract class JdbcSchemaContract {
     /// T-0309 (RQ-9): V16's table takes the best-execution records, once across a replay, and the reader
     /// finds one by its RFQ and a date's a page at a time, on each database.
     @Test
-    void theAuditStore_writesBestExecutionRecords_andTheReaderReadsThemBack() throws Exception {
+    @DisplayName("the audit store writes best execution records and the reader reads them back")
+    void theAuditStoreWritesBestExecutionRecordsAndTheReaderReadsThemBack() throws Exception {
         JdbcAuditStore store = new JdbcAuditStore(ds);
         List<BestExecutionRecord> batch = new ArrayList<>();
         for (int i = 1; i <= 3; i++) {

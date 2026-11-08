@@ -3,6 +3,7 @@ package com.soliscode.market.session;
 import java.time.Duration;
 import java.util.HashMap;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -28,7 +29,8 @@ class ArtioOutboundEventPollerPhaseChangeTest {
 
     @Test
     @SuppressWarnings("unchecked")
-    void phaseChange_updatesTheCache_andRecordsItsTransitionToken() {
+    @DisplayName("phase change updates the cache and records its transition token")
+    void phaseChangeUpdatesTheCacheAndRecordsItsTransitionToken() {
         ArtioOutboundEventPoller poller = new ArtioOutboundEventPoller(
                 (Transport<MatchingCommand, MatchingEvent>) mock(Transport.class),
                 mock(OrderContextStore.class), mock(ArtioExecutionReportBuilder.class), new HashMap<>(),

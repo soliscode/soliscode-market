@@ -1,6 +1,7 @@
 package com.soliscode.market.session;
 
 import org.jctools.queues.MpscArrayQueue;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -19,7 +20,8 @@ class DropCopySessionStateTest {
     }
 
     @Test
-    void newState_isConnected_boundToGivenSession() {
+    @DisplayName("new state is connected bound to given session")
+    void newStateIsConnectedBoundToGivenSession() {
         Session session = mock(Session.class);
         MpscArrayQueue<DropCopyTradeRecord> q = queue();
         var state = new DropCopySessionState(session, 7, q);
@@ -31,7 +33,8 @@ class DropCopySessionStateTest {
     }
 
     @Test
-    void unbind_marksDisconnected_keepsSessionReferenceAndQueue() {
+    @DisplayName("unbind marks disconnected keeps session reference and queue")
+    void unbindMarksDisconnectedKeepsSessionReferenceAndQueue() {
         Session session = mock(Session.class);
         MpscArrayQueue<DropCopyTradeRecord> q = queue();
         var state = new DropCopySessionState(session, 7, q);
@@ -43,7 +46,8 @@ class DropCopySessionStateTest {
     }
 
     @Test
-    void bind_swapsSession_reconnects_keepsQueue() {
+    @DisplayName("bind swaps session reconnects keeps queue")
+    void bindSwapsSessionReconnectsKeepsQueue() {
         Session original = mock(Session.class);
         Session fresh = mock(Session.class);
         MpscArrayQueue<DropCopyTradeRecord> q = queue();

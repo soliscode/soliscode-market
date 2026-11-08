@@ -9,6 +9,7 @@ import java.util.List;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -54,7 +55,8 @@ class AeronAdminBroadcastTest {
     }
 
     @Test
-    void aReaderThatStartsAfterTheWriterPublished_getsTheWholeHistory_inOrder() {
+    @DisplayName("a reader that starts after the writer published gets the whole history in order")
+    void aReaderThatStartsAfterTheWriterPublishedGetsTheWholeHistoryInOrder() {
         try (AdminBroadcastChannel writer = writer()) {
             writer.publish(record("k1", 1L), 0, record("k1", 1L).length);
             writer.publish(record("k2", 2L), 0, record("k2", 2L).length);
@@ -72,7 +74,8 @@ class AeronAdminBroadcastTest {
     }
 
     @Test
-    void twoReaders_eachApplyEveryRecordOnce() {
+    @DisplayName("two readers each apply every record once")
+    void twoReadersEachApplyEveryRecordOnce() {
         try (AdminBroadcastChannel writer = writer();
              AdminBroadcastChannel first = reader(0);
              AdminBroadcastChannel second = reader(1)) {
@@ -107,7 +110,8 @@ class AeronAdminBroadcastTest {
     /// T-0266: a reader the writer was not started with (a process added by a scale-up) registers
     /// its endpoint, and gets the history and what follows.
     @Test
-    void aReaderTheWriterDoesNotKnow_registers_andGetsTheHistory() {
+    @DisplayName("a reader the writer does not know registers and gets the history")
+    void aReaderTheWriterDoesNotKnowRegistersAndGetsTheHistory() {
         try (AdminBroadcastChannel writer = AdminBroadcastChannel.aeronWriter(aeron(), "aeron:udp?control-mode=manual",
                 BROADCAST_STREAM, List.of(readerEndpoints.get(0)), requests, REQUEST_STREAM, 2_000)) {
             writer.publish(record("k1", 1L), 0, record("k1", 1L).length);
@@ -120,7 +124,8 @@ class AeronAdminBroadcastTest {
     }
 
     @Test
-    void aReaderDoesNotPublish_andAWriterReadsNothing() {
+    @DisplayName("a reader does not publish and a writer reads nothing")
+    void aReaderDoesNotPublishAndAWriterReadsNothing() {
         try (AdminBroadcastChannel writer = writer(); AdminBroadcastChannel reader = reader(0)) {
             assertThat(writer.poll(d -> { })).isFalse();
             byte[] r = record("k", 1L);

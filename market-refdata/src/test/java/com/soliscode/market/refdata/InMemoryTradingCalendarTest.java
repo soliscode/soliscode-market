@@ -9,6 +9,7 @@ import java.util.EnumSet;
 import java.util.Map;
 import java.util.Set;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -30,7 +31,8 @@ class InMemoryTradingCalendarTest {
     private static final Set<DayOfWeek> WEEK = EnumSet.range(DayOfWeek.MONDAY, DayOfWeek.FRIDAY);
 
     @Test
-    void theDefaultCalendar_tradesMondayToFriday() {
+    @DisplayName("the default calendar trades monday to friday")
+    void theDefaultCalendarTradesMondayToFriday() {
         for (TradingCalendar calendar : new TradingCalendar[] {
             InMemoryTradingCalendar.weekdays(), TradingCalendar.WEEKDAYS}) {
             assertThat(calendar.isTradingDay(FRIDAY)).isTrue();
@@ -44,7 +46,8 @@ class InMemoryTradingCalendarTest {
     }
 
     @Test
-    void theWeeklyPattern_decidesWhichDaysTrade() {
+    @DisplayName("the weekly pattern decides which days trade")
+    void theWeeklyPatternDecidesWhichDaysTrade() {
         TradingCalendar sundayToThursday = new InMemoryTradingCalendar(
                 EnumSet.of(DayOfWeek.SUNDAY, DayOfWeek.MONDAY, DayOfWeek.TUESDAY, DayOfWeek.WEDNESDAY,
                         DayOfWeek.THURSDAY), Set.of(), Map.of());
@@ -56,7 +59,8 @@ class InMemoryTradingCalendarTest {
     }
 
     @Test
-    void aClosedDate_isNotATradingDay() {
+    @DisplayName("a closed date is not a trading day")
+    void aClosedDateIsNotATradingDay() {
         TradingCalendar calendar = new InMemoryTradingCalendar(WEEK, Set.of(MONDAY), Map.of());
 
         assertThat(calendar.isTradingDay(MONDAY)).isFalse();
@@ -64,7 +68,8 @@ class InMemoryTradingCalendarTest {
     }
 
     @Test
-    void theNextAndPreviousTradingDay_skipWeekendsAndClosedDates() {
+    @DisplayName("the next and previous trading day skip weekends and closed dates")
+    void theNextAndPreviousTradingDaySkipWeekendsAndClosedDates() {
         TradingCalendar calendar = new InMemoryTradingCalendar(WEEK, Set.of(MONDAY), Map.of());
 
         assertThat(calendar.nextTradingDay(FRIDAY)).as("over the weekend and the closed Monday").isEqualTo(TUESDAY);
@@ -78,7 +83,8 @@ class InMemoryTradingCalendarTest {
     }
 
     @Test
-    void aTradingDay_isJudgedOnTheDateInTheVenueZone() {
+    @DisplayName("a trading day is judged on the date in the venue zone")
+    void aTradingDayIsJudgedOnTheDateInTheVenueZone() {
         TradingCalendar calendar = InMemoryTradingCalendar.weekdays();
         ZoneId newYork = ZoneId.of("America/New_York");
         ZoneId utc = ZoneId.of("UTC");
@@ -99,7 +105,8 @@ class InMemoryTradingCalendarTest {
     }
 
     @Test
-    void aSpecialSession_givesTheDaysOpenOrClose_orBoth() {
+    @DisplayName("a special session gives the days open or close or both")
+    void aSpecialSessionGivesTheDaysOpenOrCloseOrBoth() {
         TradingCalendar calendar = new InMemoryTradingCalendar(WEEK, Set.of(), Map.of(
                 MONDAY, new SpecialSession(LocalTime.of(11, 0), null),
                 TUESDAY, new SpecialSession(null, LocalTime.of(13, 0)),
@@ -116,13 +123,15 @@ class InMemoryTradingCalendarTest {
     }
 
     @Test
-    void aCalendarWithNoTradingDayInTheWeek_isRefused() {
+    @DisplayName("a calendar with no trading day in the week is refused")
+    void aCalendarWithNoTradingDayInTheWeekIsRefused() {
         assertThatThrownBy(() -> new InMemoryTradingCalendar(Set.of(), Set.of(), Map.of()))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("at least one trading day");
     }
 
     @Test
-    void aSpecialSession_onADateThatDoesNotTrade_isRefused() {
+    @DisplayName("a special session on a date that does not trade is refused")
+    void aSpecialSessionOnADateThatDoesNotTradeIsRefused() {
         assertThatThrownBy(() -> new InMemoryTradingCalendar(WEEK, Set.of(),
                 Map.of(SATURDAY, new SpecialSession(null, LocalTime.of(13, 0)))))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("not a trading day");
@@ -132,14 +141,16 @@ class InMemoryTradingCalendarTest {
     }
 
     @Test
-    void aSpecialSession_withNoTimes_orAnOpenNotBeforeItsClose_isRefused() {
+    @DisplayName("a special session with no times or an open not before its close is refused")
+    void aSpecialSessionWithNoTimesOrAnOpenNotBeforeItsCloseIsRefused() {
         assertThatThrownBy(() -> new SpecialSession(null, null)).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new SpecialSession(LocalTime.of(13, 0), LocalTime.of(13, 0)))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("earlier than its close");
     }
 
     @Test
-    void aCalendarWithNoTradingDayInReach_saysSo() {
+    @DisplayName("a calendar with no trading day in reach says so")
+    void aCalendarWithNoTradingDayInReachSaysSo() {
         TradingCalendar never = date -> false;
 
         assertThatThrownBy(() -> never.nextTradingDay(MONDAY)).isInstanceOf(IllegalStateException.class);

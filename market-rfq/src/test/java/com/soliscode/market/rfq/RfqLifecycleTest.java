@@ -5,6 +5,7 @@ import java.util.concurrent.atomic.AtomicLong;
 
 import org.assertj.core.groups.Tuple;
 import org.jctools.queues.MpscArrayQueue;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -117,7 +118,8 @@ class RfqLifecycleTest {
     // --- ExpireTime ---
 
     @Test
-    void theRequestsExpireTime_setsWhenQuotingCloses() {
+    @DisplayName("the requests expire time sets when quoting closes")
+    void theRequestsExpireTimeSetsWhenQuotingCloses() {
         open(1, START + 5_000L);
         quote(1, DEALER, 11, 100_000L, 0);
 
@@ -132,7 +134,8 @@ class RfqLifecycleTest {
     }
 
     @Test
-    void anExpireTimeBeyondTheCap_isCappedAtMaxTimerSeconds() {
+    @DisplayName("an expire time beyond the cap is capped at max timer seconds")
+    void anExpireTimeBeyondTheCapIsCappedAtMaxTimerSeconds() {
         open(1, START + 3_600_000L);
 
         timersFireAt(START + MAX_TIMER_SECONDS * 1000L - 1);
@@ -146,7 +149,8 @@ class RfqLifecycleTest {
     // --- LIVE and SEALED ---
 
     @Test
-    void underLive_aQuoteCanBeAcceptedWhileQuotingIsOpen() {
+    @DisplayName("under live a quote can be accepted while quoting is open")
+    void underLiveAQuoteCanBeAcceptedWhileQuotingIsOpen() {
         open(1, 0);
         quote(1, DEALER, 11, 100_000L, 0);
 
@@ -158,7 +162,8 @@ class RfqLifecycleTest {
     }
 
     @Test
-    void underSealed_noQuoteCanBeAcceptedBeforeQuotingCloses() {
+    @DisplayName("under sealed no quote can be accepted before quoting closes")
+    void underSealedNoQuoteCanBeAcceptedBeforeQuotingCloses() {
         engine.setSealedPresentation(instrumentId -> true);
         open(1, 0);
         quote(1, DEALER, 11, 100_000L, 0);
@@ -175,7 +180,8 @@ class RfqLifecycleTest {
     // --- quote revision ---
 
     @Test
-    void aRevision_replacesTheQuoteTheRequesterWasShown() {
+    @DisplayName("a revision replaces the quote the requester was shown")
+    void aRevisionReplacesTheQuoteTheRequesterWasShown() {
         open(1, 0);
         quote(1, DEALER, 11, 100_000L, 0);
         publisher.events().clear();
@@ -195,7 +201,8 @@ class RfqLifecycleTest {
     // --- dealer pass and eager expiry ---
 
     @Test
-    void whenEveryDealerPasses_theRfqEndsAtOnce() {
+    @DisplayName("when every dealer passes the rfq ends at once")
+    void whenEveryDealerPassesTheRfqEndsAtOnce() {
         open(1, 0);
         dealerPass(1, DEALER);
         assertThat(publisher.eventsByMethod("RfqEnded")).isEmpty();
@@ -211,7 +218,8 @@ class RfqLifecycleTest {
     }
 
     @Test
-    void aPass_withdrawsTheDealersQuote_andIsFinal() {
+    @DisplayName("a pass withdraws the dealers quote and is final")
+    void aPassWithdrawsTheDealersQuoteAndIsFinal() {
         open(1, 0);
         quote(1, DEALER, 11, 100_000L, 0);
         publisher.events().clear();
@@ -231,7 +239,8 @@ class RfqLifecycleTest {
     // --- ValidUntilTime ---
 
     @Test
-    void aValidUntilTime_inThePast_orAfterTheRfqsExpireTime_isRefused() {
+    @DisplayName("a valid until time in the past or after the rfqs expire time is refused")
+    void aValidUntilTimeInThePastOrAfterTheRfqsExpireTimeIsRefused() {
         open(1, 0);
 
         quote(1, DEALER, 11, 100_000L, START);
@@ -244,7 +253,8 @@ class RfqLifecycleTest {
     }
 
     @Test
-    void aQuotePastItsValidUntilTime_expires_andCannotBeAccepted() {
+    @DisplayName("a quote past its valid until time expires and cannot be accepted")
+    void aQuotePastItsValidUntilTimeExpiresAndCannotBeAccepted() {
         open(1, 0);
         quote(1, DEALER, 11, 100_000L, START + 2_000L);
         quote(1, OTHER_DEALER, 12, 101_000L, 0);
@@ -262,7 +272,8 @@ class RfqLifecycleTest {
     }
 
     @Test
-    void theTimer_expiresAQuote_andTheRfqEndsWhenNoDealerIsLeft() {
+    @DisplayName("the timer expires a quote and the rfq ends when no dealer is left")
+    void theTimerExpiresAQuoteAndTheRfqEndsWhenNoDealerIsLeft() {
         open(1, 0);
         quote(1, DEALER, 11, 100_000L, START + 2_000L);
         dealerPass(1, OTHER_DEALER);
@@ -278,7 +289,8 @@ class RfqLifecycleTest {
     // --- selection timeout ---
 
     @Test
-    void theSelectionTimeout_endsAnRfqTheRequesterDidNotAccept() {
+    @DisplayName("the selection timeout ends an rfq the requester did not accept")
+    void theSelectionTimeoutEndsAnRfqTheRequesterDidNotAccept() {
         engine = engine(false, 5, new TimerWindowStrategy(WINDOW_SECONDS, null, clock));
         open(1, 0);
         quote(1, DEALER, 11, 100_000L, 0);
@@ -300,7 +312,8 @@ class RfqLifecycleTest {
     // --- W-3 ---
 
     @Test
-    void underW3_quotingStaysOpenUntilTheRequesterAccepts() {
+    @DisplayName("under W3 quoting stays open until the requester accepts")
+    void underW3QuotingStaysOpenUntilTheRequesterAccepts() {
         engine = engine(false, 0, new RequesterControlledStrategy(MAX_TIMER_SECONDS, clock));
         open(1, 0);
         quote(1, DEALER, 11, 100_000L, 0);
@@ -317,7 +330,8 @@ class RfqLifecycleTest {
     // --- AUTO_BEST ---
 
     @Test
-    void autoBest_executesAgainstTheBestQuote_whenTheTimerClosesQuoting() {
+    @DisplayName("auto best executes against the best quote when the timer closes quoting")
+    void autoBestExecutesAgainstTheBestQuoteWhenTheTimerClosesQuoting() {
         engine = engine(true, 0, new TimerWindowStrategy(WINDOW_SECONDS, null, clock));
         open(1, 0);
         quote(1, DEALER, 11, 100_000L, 0);
@@ -340,7 +354,8 @@ class RfqLifecycleTest {
     }
 
     @Test
-    void autoBest_underMinDealer_executesWhenTheThresholdIsReached() {
+    @DisplayName("auto best under min dealer executes when the threshold is reached")
+    void autoBestUnderMinDealerExecutesWhenTheThresholdIsReached() {
         engine = engine(true, 0, new MinDealerWindowStrategy(2, WINDOW_SECONDS, clock));
         open(1, 0);
         quote(1, DEALER, 11, 100_000L, 0);
@@ -353,7 +368,8 @@ class RfqLifecycleTest {
     }
 
     @Test
-    void autoBest_underW3_executesAtTheSafetyBound() {
+    @DisplayName("auto best under W3 executes at the safety bound")
+    void autoBestUnderW3ExecutesAtTheSafetyBound() {
         engine = engine(true, 0, new RequesterControlledStrategy(MAX_TIMER_SECONDS, clock));
         open(1, 0);
         quote(1, DEALER, 11, 100_000L, 0);
@@ -364,7 +380,8 @@ class RfqLifecycleTest {
     }
 
     @Test
-    void autoBest_neverExecutesAQuotePastItsValidUntilTime() {
+    @DisplayName("auto best never executes a quote past its valid until time")
+    void autoBestNeverExecutesAQuotePastItsValidUntilTime() {
         engine = engine(true, 0, new TimerWindowStrategy(WINDOW_SECONDS, null, clock));
         open(1, 0);
         quote(1, DEALER, 11, 99_000L, windowClose());
@@ -385,7 +402,8 @@ class RfqLifecycleTest {
     // --- acceptances after the end ---
 
     @Test
-    void anAcceptanceAfterTheRfqHasEnded_isRefusedWithItsReference() {
+    @DisplayName("an acceptance after the rfq has ended is refused with its reference")
+    void anAcceptanceAfterTheRfqHasEndedIsRefusedWithItsReference() {
         open(1, 0);
         quote(1, DEALER, 11, 100_000L, 0);
         hit(1, 11);
@@ -407,7 +425,8 @@ class RfqLifecycleTest {
     }
 
     @Test
-    void aRequestOnAClosedInstrument_isRefused_untilItOpensAgain() {
+    @DisplayName("a request on a closed instrument is refused until it opens again")
+    void aRequestOnAClosedInstrumentIsRefusedUntilItOpensAgain() {
         command(9, 0, 0, 0, INSTRUMENT);
         open(1, 0);
         assertThat(publisher.eventsByMethod("RequestRejected")).singleElement()
@@ -421,7 +440,8 @@ class RfqLifecycleTest {
     // --- disconnects, logons, the instrument's close ---
 
     @Test
-    void theRequestersDisconnect_endsItsRfqs_andEveryDealerIsTold() {
+    @DisplayName("the requesters disconnect ends its rfqs and every dealer is told")
+    void theRequestersDisconnectEndsItsRfqsAndEveryDealerIsTold() {
         open(1, 0);
         quote(1, DEALER, 11, 100_000L, 0);
         publisher.events().clear();
@@ -442,7 +462,8 @@ class RfqLifecycleTest {
     }
 
     @Test
-    void aDealersDisconnect_withdrawsItsQuotes_thenOpensItsLogonGate() {
+    @DisplayName("a dealers disconnect withdraws its quotes then opens its logon gate")
+    void aDealersDisconnectWithdrawsItsQuotesThenOpensItsLogonGate() {
         open(1, 0);
         quote(1, DEALER, 11, 100_000L, 0);
         publisher.events().clear();
@@ -457,7 +478,8 @@ class RfqLifecycleTest {
     }
 
     @Test
-    void aDealersDisconnect_withCancelOnDisconnectOff_leavesItsQuotes() {
+    @DisplayName("a dealers disconnect with cancel on disconnect off leaves its quotes")
+    void aDealersDisconnectWithCancelOnDisconnectOffLeavesItsQuotes() {
         open(1, 0);
         quote(1, DEALER, 11, 100_000L, 0);
         publisher.events().clear();
@@ -470,7 +492,8 @@ class RfqLifecycleTest {
     }
 
     @Test
-    void aDealerIsAway_fromItsDisconnectUntilItsNextLogon() {
+    @DisplayName("a dealer is away from its disconnect until its next logon")
+    void aDealerIsAwayFromItsDisconnectUntilItsNextLogon() {
         engine.setTrackDealerSessions(true);
         command(8, 55, DEALER, 0, 0);
         assertThat(publisher.isAwayDealer(DEALER)).as("logged on").isFalse();
@@ -484,7 +507,8 @@ class RfqLifecycleTest {
     }
 
     @Test
-    void onlyDealersLoggedOn_areInvited() {
+    @DisplayName("only dealers logged on are invited")
+    void onlyDealersLoggedOnAreInvited() {
         engine.setTrackDealerSessions(true);
         command(8, 55, OTHER_DEALER, 0, 0);
 
@@ -499,7 +523,8 @@ class RfqLifecycleTest {
     }
 
     @Test
-    void anInstrumentHalt_endsItsRfqs() {
+    @DisplayName("an instrument halt ends its rfqs")
+    void anInstrumentHaltEndsItsRfqs() {
         open(1, 0);
 
         command(9, 0, 0, 1, INSTRUMENT);
@@ -512,7 +537,8 @@ class RfqLifecycleTest {
     // --- QuoteStatusRequest ---
 
     @Test
-    void aStatusRequest_reportsTheLiveQuotesTheSessionMaySee() {
+    @DisplayName("a status request reports the live quotes the session may see")
+    void aStatusRequestReportsTheLiveQuotesTheSessionMaySee() {
         open(1, 0);
         quote(1, DEALER, 11, 100_000L, 0);
         quote(1, OTHER_DEALER, 12, 99_000L, 0);
@@ -568,7 +594,8 @@ class RfqLifecycleTest {
     }
 
     @Test
-    void aStatusRequest_isNarrowedToOneRfq_oneQuote_orOneInstrument() {
+    @DisplayName("a status request is narrowed to one rfq one quote or one instrument")
+    void aStatusRequestIsNarrowedToOneRfqOneQuoteOrOneInstrument() {
         open(1, 0);
         engine.onCommand(TestRfqCommand.quoteRequest(2, REQUESTER, 200, 0, 100L));
         quote(1, DEALER, 11, 100_000L, 0);
@@ -598,7 +625,8 @@ class RfqLifecycleTest {
     }
 
     @Test
-    void aDealersInvitation_isReportedOpen_orPassedOn() {
+    @DisplayName("a dealers invitation is reported open or passed on")
+    void aDealersInvitationIsReportedOpenOrPassedOn() {
         open(1, 0);
         dealerPass(1, OTHER_DEALER);
         publisher.events().clear();
@@ -613,7 +641,8 @@ class RfqLifecycleTest {
     }
 
     @Test
-    void afterAReconnect_theRequesterIsToldWhatItsDisconnectEnded() {
+    @DisplayName("after a reconnect the requester is told what its disconnect ended")
+    void afterAReconnectTheRequesterIsToldWhatItsDisconnectEnded() {
         open(1, 0);
         sessionDown(REQUESTER, 0, false, 500);
         publisher.events().clear();
@@ -629,7 +658,8 @@ class RfqLifecycleTest {
     }
 
     @Test
-    void afterAReconnect_aDealerIsToldItsQuoteWasWithdrawn_andWhatIsStillOpen() {
+    @DisplayName("after a reconnect a dealer is told its quote was withdrawn and what is still open")
+    void afterAReconnectADealerIsToldItsQuoteWasWithdrawnAndWhatIsStillOpen() {
         open(1, 0);
         quote(1, DEALER, 11, 100_000L, 0);
         sessionDown(70, DEALER, true, 600);
@@ -644,7 +674,8 @@ class RfqLifecycleTest {
     }
 
     @Test
-    void withCancelOnDisconnectOff_aDealersQuoteIsReportedLive_afterAReconnect() {
+    @DisplayName("with cancel on disconnect off a dealers quote is reported live after a reconnect")
+    void withCancelOnDisconnectOffADealersQuoteIsReportedLiveAfterAReconnect() {
         open(1, 0);
         quote(1, DEALER, 11, 100_000L, 0);
         sessionDown(70, DEALER, false, 600);
@@ -657,7 +688,8 @@ class RfqLifecycleTest {
     }
 
     @Test
-    void whatADisconnectEnded_isReportedWhileTheVenueRemembersItsRfq() {
+    @DisplayName("what a disconnect ended is reported while the venue remembers its rfq")
+    void whatADisconnectEndedIsReportedWhileTheVenueRemembersItsRfq() {
         engine.setRememberedRfqs(2);
         open(1, 0);
         sessionDown(REQUESTER, 0, false, 500);

@@ -7,6 +7,7 @@ import java.util.Map;
 import java.util.Set;
 
 import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.env.MapPropertySource;
@@ -75,7 +76,8 @@ class RfqSettingsValidatorTest {
     // --- keys that are retired or not built ---
 
     @Test
-    void eachRetiredOrUnbuiltKey_isRefused_namingIt() {
+    @DisplayName("each retired or unbuilt key is refused naming it")
+    void eachRetiredOrUnbuiltKeyIsRefusedNamingIt() {
         for (String key : List.of("market.rfq.fix-port", "market.artio.session.rfq-port",
                 "market.rfq.quote-window.min-dealer-count", "market.rfq.id-retention",
                 "market.rfq.recovery-timeout-seconds", "market.rfq.dealer-feedback",
@@ -97,7 +99,8 @@ class RfqSettingsValidatorTest {
     }
 
     @Test
-    void aNegotiationTimeout_isRefused_untilTheTimerIsBuilt() {
+    @DisplayName("a negotiation timeout is refused until the timer is built")
+    void aNegotiationTimeoutIsRefusedUntilTheTimerIsBuilt() {
         negotiationTimeout = 5;
         run();
 
@@ -106,7 +109,8 @@ class RfqSettingsValidatorTest {
     }
 
     @Test
-    void rejectingUnlistedInstruments_warnsOfEachRfqInstrumentNamingNoList() {
+    @DisplayName("rejecting unlisted instruments warns of each rfq instrument naming no list")
+    void rejectingUnlistedInstrumentsWarnsOfEachRfqInstrumentNamingNoList() {
         noDealerList = RfqProperties.NoDealerList.REJECT;
         rfqInstrument("UNLISTED", null, null, null);
         rfqInstrument("LISTED", List.of("D1"), null, null);
@@ -120,7 +124,8 @@ class RfqSettingsValidatorTest {
     }
 
     @Test
-    void theDefaults_startWithNoRefusal() {
+    @DisplayName("the defaults start with no refusal")
+    void theDefaultsStartWithNoRefusal() {
         rfqInstrument("UST10Y", null, null, null);
         run();
 
@@ -131,7 +136,8 @@ class RfqSettingsValidatorTest {
 
     /// T-0342: `quote-type.request-default` is TRADEABLE or INDICATIVE; any other value is refused.
     @Test
-    void aRequestDefaultThatIsNotAQuoteType_isRefused_andEitherQuoteTypeStarts() {
+    @DisplayName("a request default that is not a quote type is refused and either quote type starts")
+    void aRequestDefaultThatIsNotAQuoteTypeIsRefusedAndEitherQuoteTypeStarts() {
         keys.put("market.rfq.quote-type.request-default", "FIRM");
         run();
         assertThat(errors).singleElement().asString()
@@ -148,7 +154,8 @@ class RfqSettingsValidatorTest {
     /// ADR 048 (T-0306): `restart.open-rfqs` END (the default) starts; REBUILD is refused until #310, and
     /// any other value is refused.
     @Test
-    void restartOpenRfqs_endStarts_rebuildAndOthersAreRefused() {
+    @DisplayName("restart open rfqs end starts rebuild and others are refused")
+    void restartOpenRfqsEndStartsRebuildAndOthersAreRefused() {
         run();
         keys.put("market.rfq.restart.open-rfqs", "END");
         run();
@@ -169,7 +176,8 @@ class RfqSettingsValidatorTest {
     /// T-0342: an indicative default for quotes with a tradeable default for requests refuses every
     /// quote without QuoteType on a request that names none: warned.
     @Test
-    void anIndicativeQuoteDefault_withATradeableRequestDefault_warns() {
+    @DisplayName("an indicative quote default with a tradeable request default warns")
+    void anIndicativeQuoteDefaultWithATradeableRequestDefaultWarns() {
         quoteType = new RfqProperties.QuoteType(RfqProperties.QuoteType.QuoteTypeDefault.INDICATIVE);
         run();
         assertThat(errors).isEmpty();
@@ -183,7 +191,8 @@ class RfqSettingsValidatorTest {
     }
 
     @Test
-    void autoBest_withAnIndicativeDefault_isRefused() {
+    @DisplayName("auto best with an indicative default is refused")
+    void autoBestWithAnIndicativeDefaultIsRefused() {
         mode = RfqProperties.ExecutionMode.AUTO_BEST;
         quoteType = new RfqProperties.QuoteType(RfqProperties.QuoteType.QuoteTypeDefault.INDICATIVE);
         run();
@@ -193,7 +202,8 @@ class RfqSettingsValidatorTest {
     }
 
     @Test
-    void autoBest_withNegotiation_isRefused() {
+    @DisplayName("auto best with negotiation is refused")
+    void autoBestWithNegotiationIsRefused() {
         mode = RfqProperties.ExecutionMode.AUTO_BEST;
         negotiation = true;
         run();
@@ -203,7 +213,8 @@ class RfqSettingsValidatorTest {
     }
 
     @Test
-    void autoBest_withARequesterCloseWindow_isRefused_namingWhereItIsSet() {
+    @DisplayName("auto best with a requester close window is refused naming where it is set")
+    void autoBestWithARequesterCloseWindowIsRefusedNamingWhereItIsSet() {
         mode = RfqProperties.ExecutionMode.AUTO_BEST;
         window = new RfqProperties.QuoteWindow(RfqProperties.QuoteWindow.WindowType.REQUESTER_CLOSE, 0, 0);
         rfqInstrument("UST10Y", null, RfqWindowType.REQUESTER_CLOSE, null);
@@ -218,7 +229,8 @@ class RfqSettingsValidatorTest {
     }
 
     @Test
-    void explicit_withARequesterCloseWindow_starts() {
+    @DisplayName("explicit with a requester close window starts")
+    void explicitWithARequesterCloseWindowStarts() {
         rfqInstrument("UST10Y", null, RfqWindowType.REQUESTER_CLOSE, null);
         run();
 
@@ -226,7 +238,8 @@ class RfqSettingsValidatorTest {
     }
 
     @Test
-    void weighted_withoutItsWeights_isRefused() {
+    @DisplayName("weighted without its weights is refused")
+    void weightedWithoutItsWeightsIsRefused() {
         selection = new RfqProperties.QuoteSelection(RfqProperties.QuoteSelection.SelectionStrategy.WEIGHTED);
         keys.put("market.rfq.quote-selection.weighted.price-weight", "0.7");
         run();
@@ -236,7 +249,8 @@ class RfqSettingsValidatorTest {
     }
 
     @Test
-    void weighted_withAWeightOutsideZeroToOne_isRefused_andWithBoth_starts() {
+    @DisplayName("weighted with a weight outside zero to one is refused and with both starts")
+    void weightedWithAWeightOutsideZeroToOneIsRefusedAndWithBothStarts() {
         selection = new RfqProperties.QuoteSelection(RfqProperties.QuoteSelection.SelectionStrategy.WEIGHTED);
         keys.put("market.rfq.quote-selection.weighted.price-weight", "0.7");
         keys.put("market.rfq.quote-selection.weighted.size-weight", "1.5");
@@ -250,7 +264,8 @@ class RfqSettingsValidatorTest {
     }
 
     @Test
-    void theFatalRules_applyOnlyWhenRfqIsEnabled() {
+    @DisplayName("the fatal rules apply only when rfq is enabled")
+    void theFatalRulesApplyOnlyWhenRfqIsEnabled() {
         enabled = false;
         mode = RfqProperties.ExecutionMode.AUTO_BEST;
         negotiation = true;
@@ -262,7 +277,8 @@ class RfqSettingsValidatorTest {
     // --- WARN rules ---
 
     @Test
-    void noDoneAwayNotices_onAMultiDealerInstrument_warns_naming_it() {
+    @DisplayName("no done away notices on a multi dealer instrument warns naming it")
+    void noDoneAwayNoticesOnAMultiDealerInstrumentWarnsNamingIt() {
         doneAway = false;
         rfqInstrument("UST10Y", List.of("D1", "D2"), null, null);
         rfqInstrument("UST2Y", List.of("D1"), null, null);
@@ -274,7 +290,8 @@ class RfqSettingsValidatorTest {
     }
 
     @Test
-    void noDoneAwayNotices_withPostTradeOrFullDisclosure_warnsOfThatToo() {
+    @DisplayName("no done away notices with post trade or full disclosure warns of that too")
+    void noDoneAwayNoticesWithPostTradeOrFullDisclosureWarnsOfThatToo() {
         doneAway = false;
         anonymization = new RfqProperties.Anonymization(
                 RfqProperties.Anonymization.AnonymizationStrategy.POST_TRADE);
@@ -293,7 +310,8 @@ class RfqSettingsValidatorTest {
     }
 
     @Test
-    void autoBest_withDealerQuantity_warns() {
+    @DisplayName("auto best with dealer quantity warns")
+    void autoBestWithDealerQuantityWarns() {
         mode = RfqProperties.ExecutionMode.AUTO_BEST;
         quantity = RfqProperties.QuantityMatching.DEALER_QUANTITY;
         rfqInstrument("UST10Y", List.of("D1"), null, null);
@@ -305,7 +323,8 @@ class RfqSettingsValidatorTest {
     }
 
     @Test
-    void aMinDealerThreshold_aboveTheEligibleDealers_warns_countingTheGroupsList() {
+    @DisplayName("a min dealer threshold above the eligible dealers warns counting the groups list")
+    void aMinDealerThresholdAboveTheEligibleDealersWarnsCountingTheGroupsList() {
         groups.add(new InstrumentGroupsProperties.GroupConfig("G1", "G1", null, null, Set.of("D1", "D2"),
                 null, null, null, null, null));
         window = new RfqProperties.QuoteWindow(RfqProperties.QuoteWindow.WindowType.MIN_DEALER, 0, 3);
@@ -317,7 +336,8 @@ class RfqSettingsValidatorTest {
     }
 
     @Test
-    void aMinDealerThresholdOfOne_withSeveralDealers_warns_countingEveryDealerWhenNoListIsGiven() {
+    @DisplayName("a min dealer threshold of one with several dealers warns counting every dealer when no list is given")
+    void aMinDealerThresholdOfOneWithSeveralDealersWarnsCountingEveryDealerWhenNoListIsGiven() {
         window = new RfqProperties.QuoteWindow(RfqProperties.QuoteWindow.WindowType.MIN_DEALER, 0, 1);
         dealerSession("D1");
         dealerSession("D2");
@@ -331,7 +351,8 @@ class RfqSettingsValidatorTest {
     }
 
     @Test
-    void anInstrumentThatDoesNotTradeByRfq_isNotWarnedOf() {
+    @DisplayName("an instrument that does not trade by rfq is not warned of")
+    void anInstrumentThatDoesNotTradeByRfqIsNotWarnedOf() {
         doneAway = false;
         instruments.add(new InstrumentsProperties.InstrumentConfig(1, "AAPL", 1, null, null, null, null, null,
                 null, null, 0, "ORDER", new InstrumentsProperties.InstrumentConfig.RfqInstrumentConfig(
@@ -359,7 +380,8 @@ class RfqSettingsValidatorTest {
     }
 
     @Test
-    void dealersPerRequest_setAtTheVenue_isNoLongerRefused_andStarts() {
+    @DisplayName("dealers per request set at the venue is no longer refused and starts")
+    void dealersPerRequestSetAtTheVenueIsNoLongerRefusedAndStarts() {
         keys.put("market.rfq.dealers-per-request.min", "2");
         keys.put("market.rfq.dealers-per-request.max", "5");
         run();
@@ -370,7 +392,8 @@ class RfqSettingsValidatorTest {
     /// T-0309 (Rule BX-4): the best-execution record lists at most 1,024 dealers and quotes, and never
     /// fewer quotes than dealers; unset, the cap follows max-dealers.
     @Test
-    void theBestExecutionCaps_areRefusedOutsideTheirRange_andUnsetTheQuotesFollowMaxDealers() {
+    @DisplayName("the best execution caps are refused outside their range and unset the quotes follow max dealers")
+    void theBestExecutionCapsAreRefusedOutsideTheirRangeAndUnsetTheQuotesFollowMaxDealers() {
         maxDealers = 2_000;
         keys.put("market.rfq.best-execution.max-quotes", "32");
         run();
@@ -397,7 +420,8 @@ class RfqSettingsValidatorTest {
     }
 
     @Test
-    void aBoundBelowOne_orAMaximumAboveMaxDealers_isRefused_atEachLevel() {
+    @DisplayName("a bound below one or a maximum above max dealers is refused at each level")
+    void aBoundBelowOneOrAMaximumAboveMaxDealersIsRefusedAtEachLevel() {
         keys.put("market.rfq.dealers-per-request.min", "0");
         keys.put("market.rfq.dealers-per-request.max", "65");
         groups.add(boundedGroup("G", 0, null));
@@ -414,7 +438,8 @@ class RfqSettingsValidatorTest {
     /// The bounds as they resolve (instrument, group, venue), on every instrument whatever its
     /// trading mode, so that a later change of mode can't expose a bad pair.
     @Test
-    void anInstrumentWhoseResolvedMinimumIsAboveItsMaximum_isRefused_evenInOrderMode() {
+    @DisplayName("an instrument whose resolved minimum is above its maximum is refused even in order mode")
+    void anInstrumentWhoseResolvedMinimumIsAboveItsMaximumIsRefusedEvenInOrderMode() {
         groups.add(boundedGroup("G", 3, null));
         boundedInstrument("ORD", "ORDER", null, 2, null, "G");
         run();
@@ -423,7 +448,8 @@ class RfqSettingsValidatorTest {
     }
 
     @Test
-    void aMinimumAboveOne_underFirstResponse_isRefused() {
+    @DisplayName("a minimum above one under first response is refused")
+    void aMinimumAboveOneUnderFirstResponseIsRefused() {
         keys.put("market.rfq.dealers-per-request.min", "2");
         boundedInstrument("W4", "RFQ", null, null, RfqWindowType.FIRST_RESPONSE, null);
         run();
@@ -433,7 +459,8 @@ class RfqSettingsValidatorTest {
     }
 
     @Test
-    void aRelationshipNamingNoFirm_orTheFirmItself_isRefused() {
+    @DisplayName("a relationship naming no firm or the firm itself is refused")
+    void aRelationshipNamingNoFirmOrTheFirmItselfIsRefused() {
         firms = new FirmsProperties(List.of(
                 new FirmsProperties.Firm("A", 1, false, null, List.of(2, 9)),
                 new FirmsProperties.Firm("B", 2, false, null, List.of(2))));
@@ -445,7 +472,8 @@ class RfqSettingsValidatorTest {
     }
 
     @Test
-    void aMinimumNoRequestCouldReach_andAMultiFirmFirstResponseList_areWarnedOf() {
+    @DisplayName("a minimum no request could reach and a multi firm first response list are warned of")
+    void aMinimumNoRequestCouldReachAndAMultiFirmFirstResponseListAreWarnedOf() {
         firms = new FirmsProperties(List.of(
                 new FirmsProperties.Firm("A", 1, false, List.of(session("A1"), session("A2")), null),
                 new FirmsProperties.Firm("B", 2, false, List.of(session("B1")), null)));

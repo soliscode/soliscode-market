@@ -6,6 +6,7 @@ import java.util.function.Consumer;
 
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -128,7 +129,8 @@ class PegMarketPhaseTest {
     /// INTRADAY_AUCTION triggers applyPhaseToDormant(INTRADAY_AUCTION), which
     /// moves all resting peg orders to dormant and removes them from the book.
     @Test
-    void holdDormant_restingBidPeg_movesDormant_onPhaseChangeFromContinuous() {
+    @DisplayName("hold dormant resting bid peg moves dormant on phase change from continuous")
+    void holdDormantRestingBidPegMovesDormantOnPhaseChangeFromContinuous() {
         // Establish best bid at 100 so BID_PEG has a reference
         processor.processCommand(nextSeqNo++, limitBuy(1L, 100L, 20L));
 
@@ -150,7 +152,8 @@ class PegMarketPhaseTest {
     /// Resting ASK_PEG sell is active during CONTINUOUS. Transitioning to
     /// HALTED triggers applyPhaseToDormant(HALTED).
     @Test
-    void holdDormant_restingAskPeg_movesDormant_onPhaseChangeToHalted() {
+    @DisplayName("hold dormant resting ask peg moves dormant on phase change to halted")
+    void holdDormantRestingAskPegMovesDormantOnPhaseChangeToHalted() {
         // Establish best ask at 200
         processor.processCommand(nextSeqNo++, limitSell(1L, 200L, 20L));
 
@@ -171,7 +174,8 @@ class PegMarketPhaseTest {
     /// Multiple resting peg orders (BID_PEG and ASK_PEG) should all be moved to
     /// dormant when the phase changes away from CONTINUOUS.
     @Test
-    void holdDormant_multiplePegTypes_allMoveDormant_onPhaseChange() {
+    @DisplayName("hold dormant multiple peg types all move dormant on phase change")
+    void holdDormantMultiplePegTypesAllMoveDormantOnPhaseChange() {
         // Establish bid and ask
         processor.processCommand(nextSeqNo++, limitBuy(1L, 100L, 20L));
         processor.processCommand(nextSeqNo++, limitSell(2L, 200L, 20L));
@@ -202,7 +206,8 @@ class PegMarketPhaseTest {
     /// when the phase returns to CONTINUOUS (applyPhaseToDormant → runDormantActivation).
     /// The order re-enters the book at the effective price using the then-current bestBid.
     @Test
-    void holdDormant_bidPeg_reactivates_onReturnToContinuous() {
+    @DisplayName("hold dormant bid peg reactivates on return to continuous")
+    void holdDormantBidPegReactivatesOnReturnToContinuous() {
         // Establish best bid at 100
         processor.processCommand(nextSeqNo++, limitBuy(1L, 100L, 20L));
 
@@ -229,7 +234,8 @@ class PegMarketPhaseTest {
     /// An ASK_PEG sell that went dormant on phase change re-activates on return
     /// to CONTINUOUS. The re-activation uses the current bestAsk.
     @Test
-    void holdDormant_askPeg_reactivates_onReturnToContinuous() {
+    @DisplayName("hold dormant ask peg reactivates on return to continuous")
+    void holdDormantAskPegReactivatesOnReturnToContinuous() {
         // Establish best ask at 200
         processor.processCommand(nextSeqNo++, limitSell(1L, 200L, 20L));
 
@@ -254,7 +260,8 @@ class PegMarketPhaseTest {
     /// Both BID_PEG and ASK_PEG orders that went dormant on a phase change both
     /// re-activate when the phase returns to CONTINUOUS.
     @Test
-    void holdDormant_multiplePegOrders_allReactivate_onReturnToContinuous() {
+    @DisplayName("hold dormant multiple peg orders all reactivate on return to continuous")
+    void holdDormantMultiplePegOrdersAllReactivateOnReturnToContinuous() {
         // Establish bid and ask
         processor.processCommand(nextSeqNo++, limitBuy(1L, 100L, 20L));
         processor.processCommand(nextSeqNo++, limitSell(2L, 200L, 20L));
@@ -290,7 +297,8 @@ class PegMarketPhaseTest {
     /// A MID_PEG buy that was dormant (phase change) stays dormant on return to
     /// CONTINUOUS if the ask has been cancelled (reference absent again).
     @Test
-    void holdDormant_midPeg_remainsDormant_onReturnToContinuous_ifAskGone() {
+    @DisplayName("hold dormant mid peg remains dormant on return to continuous if ask gone")
+    void holdDormantMidPegRemainsDormantOnReturnToContinuousIfAskGone() {
         // Establish bid=100, ask=200
         processor.processCommand(nextSeqNo++, limitBuy(1L, 100L, 20L));
         processor.processCommand(nextSeqNo++, limitSell(2L, 200L, 20L));
@@ -326,7 +334,8 @@ class PegMarketPhaseTest {
     /// transition should NOT be moved to dormant. applyPhaseToDormant only
     /// iterates the pegIndex, not the full book.
     @Test
-    void phaseChange_doesNotAffect_plainLimitOrders() {
+    @DisplayName("phase change does not affect plain limit orders")
+    void phaseChangeDoesNotAffectPlainLimitOrders() {
         // Submit a plain limit buy
         processor.processCommand(nextSeqNo++, limitBuy(1L, 100L, 10L));
         assertThat(orderManager.liveOrderCount()).isEqualTo(1);
@@ -352,7 +361,8 @@ class PegMarketPhaseTest {
     /// The peg order is rejected outright; it does not enter dormant.
     /// This test documents the interaction between the book-frozen guard and peg logic.
     @Test
-    void pegOrder_rejectedByBookFrozenGuard_whenInstrumentIsHalted() {
+    @DisplayName("peg order rejected by book frozen guard when instrument is halted")
+    void pegOrderRejectedByBookFrozenGuardWhenInstrumentIsHalted() {
         // Halt the instrument
         processor.processCommand(nextSeqNo++, stateTransitionTo(TradingState.HALTED));
         assertThat(stateStore.isBookFrozen()).isTrue();

@@ -4,6 +4,7 @@ import java.math.BigDecimal;
 import java.time.Duration;
 import java.util.UUID;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
@@ -55,7 +56,8 @@ class MarketDataRelayTopologyCSystemTest extends TopologyCRelaySystemTest {
 
     @Test
     @Order(1)
-    void incrementalSubscribe_receivesInitialSnapshot_thenDelta_acrossAeronRelaySplit()
+    @DisplayName("incremental subscribe receives initial snapshot then delta across aeron relay split")
+    void incrementalSubscribeReceivesInitialSnapshotThenDeltaAcrossAeronRelaySplit()
             throws Exception {
         artioMarketDataClient.subscribeIncremental("AAPL");
 
@@ -95,7 +97,8 @@ class MarketDataRelayTopologyCSystemTest extends TopologyCRelaySystemTest {
     /// (Rule IMD-09). The FIX client receives a `35=W` with `NoMDEntries=0`.
     @Test
     @Order(2)
-    void halt_broadcastsEmptySnapshot_throughAeronRelay() throws Exception {
+    @DisplayName("halt broadcasts empty snapshot through aeron relay")
+    void haltBroadcastsEmptySnapshotThroughAeronRelay() throws Exception {
         // Subscribe full-refresh: initial baseline arrives via IMD-04 snapshot.
         artioMarketDataClient.subscribe("AAPL");
         artioMarketDataClient.awaitSnapshot("AAPL", TIMEOUT);
@@ -132,7 +135,8 @@ class MarketDataRelayTopologyCSystemTest extends TopologyCRelaySystemTest {
     /// with `NoMDEntries=0`, not a `35=X`.
     @Test
     @Order(3)
-    void halt_broadcastsEmptySnapshot_toIncrementalSubscriber_throughAeronRelay()
+    @DisplayName("halt broadcasts empty snapshot to incremental subscriber through aeron relay")
+    void haltBroadcastsEmptySnapshotToIncrementalSubscriberThroughAeronRelay()
             throws Exception {
         // Subscribe only as incremental — this client will normally receive 35=X
         // incremental refreshes, never 35=W snapshots for book updates.

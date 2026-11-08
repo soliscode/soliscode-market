@@ -4,6 +4,7 @@ import java.util.List;
 import java.util.Objects;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -35,26 +36,30 @@ class StopListTest {
     }
 
     @Test
-    void should_beEmpty_afterConstruction() {
+    @DisplayName("should be empty after construction")
+    void shouldBeEmptyAfterConstruction() {
         assertThat(stopList.isEmpty()).isTrue();
         assertThat(stopList.size()).isEqualTo(0);
     }
 
     @Test
-    void should_addBuyStop() {
+    @DisplayName("should add buy stop")
+    void shouldAddBuyStop() {
         stopList.add(buyStop(1L, 10000L));
         assertThat(stopList.size()).isEqualTo(1);
         assertThat(stopList.isEmpty()).isFalse();
     }
 
     @Test
-    void should_addSellStop() {
+    @DisplayName("should add sell stop")
+    void shouldAddSellStop() {
         stopList.add(sellStop(1L, 10000L));
         assertThat(stopList.size()).isEqualTo(1);
     }
 
     @Test
-    void should_removeByOrderId() {
+    @DisplayName("should remove by order id")
+    void shouldRemoveByOrderId() {
         stopList.add(buyStop(1L, 10000L));
         StopEntry removed = Objects.requireNonNull(stopList.remove(1L));
         assertThat(removed.orderId()).isEqualTo(1L);
@@ -62,12 +67,14 @@ class StopListTest {
     }
 
     @Test
-    void should_returnNull_whenRemovingUnknown() {
+    @DisplayName("should return null when removing unknown")
+    void shouldReturnNullWhenRemovingUnknown() {
         assertThat(stopList.remove(999L)).isNull();
     }
 
     @Test
-    void should_triggerBuyStop_whenHighPxReachesStopPrice() {
+    @DisplayName("should trigger buy stop when high px reaches stop price")
+    void shouldTriggerBuyStopWhenHighPxReachesStopPrice() {
         stopList.add(buyStop(1L, 10000L));
         List<StopEntry> triggered = stopList.checkTriggers(10000L, 9500L);
         assertThat(triggered).hasSize(1);
@@ -75,14 +82,16 @@ class StopListTest {
     }
 
     @Test
-    void should_notTriggerBuyStop_whenHighPxBelowStopPrice() {
+    @DisplayName("should not trigger buy stop when high px below stop price")
+    void shouldNotTriggerBuyStopWhenHighPxBelowStopPrice() {
         stopList.add(buyStop(1L, 10000L));
         List<StopEntry> triggered = stopList.checkTriggers(9999L, 9000L);
         assertThat(triggered).isEmpty();
     }
 
     @Test
-    void should_triggerSellStop_whenLowPxReachesStopPrice() {
+    @DisplayName("should trigger sell stop when low px reaches stop price")
+    void shouldTriggerSellStopWhenLowPxReachesStopPrice() {
         stopList.add(sellStop(1L, 10000L));
         List<StopEntry> triggered = stopList.checkTriggers(10500L, 10000L);
         assertThat(triggered).hasSize(1);
@@ -90,14 +99,16 @@ class StopListTest {
     }
 
     @Test
-    void should_notTriggerSellStop_whenLowPxAboveStopPrice() {
+    @DisplayName("should not trigger sell stop when low px above stop price")
+    void shouldNotTriggerSellStopWhenLowPxAboveStopPrice() {
         stopList.add(sellStop(1L, 10000L));
         List<StopEntry> triggered = stopList.checkTriggers(10500L, 10001L);
         assertThat(triggered).isEmpty();
     }
 
     @Test
-    void should_triggerMultipleBuyStops_atDifferentPrices() {
+    @DisplayName("should trigger multiple buy stops at different prices")
+    void shouldTriggerMultipleBuyStopsAtDifferentPrices() {
         stopList.add(buyStop(1L, 9800L));
         stopList.add(buyStop(2L, 9900L));
         stopList.add(buyStop(3L, 10100L));  // above high px
@@ -107,7 +118,8 @@ class StopListTest {
     }
 
     @Test
-    void should_triggerMultipleSellStops_atDifferentPrices() {
+    @DisplayName("should trigger multiple sell stops at different prices")
+    void shouldTriggerMultipleSellStopsAtDifferentPrices() {
         stopList.add(sellStop(1L, 10200L));
         stopList.add(sellStop(2L, 10100L));
         stopList.add(sellStop(3L, 9800L));  // below low px
@@ -117,7 +129,8 @@ class StopListTest {
     }
 
     @Test
-    void should_removeTriggeredEntries() {
+    @DisplayName("should remove triggered entries")
+    void shouldRemoveTriggeredEntries() {
         stopList.add(buyStop(1L, 9800L));
         stopList.add(buyStop(2L, 9900L));
         List<StopEntry> triggered = stopList.checkTriggers(10000L, 9000L);
@@ -126,7 +139,8 @@ class StopListTest {
     }
 
     @Test
-    void should_removeOnlyTriggeredEntries() {
+    @DisplayName("should remove only triggered entries")
+    void shouldRemoveOnlyTriggeredEntries() {
         stopList.add(buyStop(1L, 9800L));
         stopList.add(buyStop(2L, 10200L));  // not triggered
         List<StopEntry> triggered = stopList.checkTriggers(10000L, 9000L);
@@ -135,7 +149,8 @@ class StopListTest {
     }
 
     @Test
-    void should_triggerBothBuyAndSellStops_inSameSweep() {
+    @DisplayName("should trigger both buy and sell stops in same sweep")
+    void shouldTriggerBothBuyAndSellStopsInSameSweep() {
         stopList.add(buyStop(1L, 9500L));
         stopList.add(sellStop(2L, 10500L));
         List<StopEntry> triggered = stopList.checkTriggers(10500L, 9500L);
@@ -143,7 +158,8 @@ class StopListTest {
     }
 
     @Test
-    void should_handleMultipleStopsAtSamePrice() {
+    @DisplayName("should handle multiple stops at same price")
+    void shouldHandleMultipleStopsAtSamePrice() {
         stopList.add(buyStop(1L, 10000L));
         stopList.add(buyStop(2L, 10000L));
         stopList.add(buyStop(3L, 10000L));
@@ -152,13 +168,15 @@ class StopListTest {
     }
 
     @Test
-    void should_returnEmptyList_whenNoStopsExist() {
+    @DisplayName("should return empty list when no stops exist")
+    void shouldReturnEmptyListWhenNoStopsExist() {
         List<StopEntry> triggered = stopList.checkTriggers(10000L, 9000L);
         assertThat(triggered).isEmpty();
     }
 
     @Test
-    void should_reuseTriggeredList_betweenCalls() {
+    @DisplayName("should reuse triggered list between calls")
+    void shouldReuseTriggeredListBetweenCalls() {
         stopList.add(buyStop(1L, 10000L));
         List<StopEntry> first = stopList.checkTriggers(10000L, 9000L);
         stopList.removeTriggered(first);
@@ -170,7 +188,8 @@ class StopListTest {
 
     // ---- AC-ST-01: buy stop triggers when highPx >= stopPx ----
     @Test
-    void should_triggerBuyStop_when_highPxEqualsStopPx() {
+    @DisplayName("should trigger buy stop when high px equals stop px")
+    void shouldTriggerBuyStopWhenHighPxEqualsStopPx() {
         // AC-ST-01: exact boundary
         stopList.add(buyStop(1L, 10200L));
         List<StopEntry> triggered = stopList.checkTriggers(10200L, 10100L);
@@ -180,7 +199,8 @@ class StopListTest {
 
     // AC-ST-02: sell stop triggers when lowPx <= stopPx
     @Test
-    void should_triggerSellStop_when_lowPxEqualsStopPx() {
+    @DisplayName("should trigger sell stop when low px equals stop px")
+    void shouldTriggerSellStopWhenLowPxEqualsStopPx() {
         stopList.add(sellStop(1L, 9800L));
         List<StopEntry> triggered = stopList.checkTriggers(10000L, 9800L);
         assertThat(triggered).hasSize(1);
@@ -189,7 +209,8 @@ class StopListTest {
 
     // AC-ST-08: buy stops returned in ascending stop price order
     @Test
-    void should_returnBuyStopsInAscendingOrder() {
+    @DisplayName("should return buy stops in ascending order")
+    void shouldReturnBuyStopsInAscendingOrder() {
         stopList.add(buyStop(3L, 10100L));
         stopList.add(buyStop(1L, 9800L));
         stopList.add(buyStop(2L, 10000L));
@@ -204,7 +225,8 @@ class StopListTest {
 
     // AC-ST-09: sell stops returned in descending stop price order
     @Test
-    void should_returnSellStopsInDescendingOrder() {
+    @DisplayName("should return sell stops in descending order")
+    void shouldReturnSellStopsInDescendingOrder() {
         stopList.add(sellStop(1L, 9800L));
         stopList.add(sellStop(2L, 10000L));
         stopList.add(sellStop(3L, 10200L));
@@ -219,7 +241,8 @@ class StopListTest {
 
     // AC-ST-08: FIFO within price level
     @Test
-    void should_returnFifoWithinPriceLevel_when_twoStopsAtSamePrice() {
+    @DisplayName("should return fifo within price level when two stops at same price")
+    void shouldReturnFifoWithinPriceLevelWhenTwoStopsAtSamePrice() {
         StopEntry first = buyStop(1L, 10000L);
         first.entryNanos(100L);
         stopList.add(first);
@@ -237,7 +260,8 @@ class StopListTest {
 
     // AC-ST-16: Topology A — triggered pending immediately advances to removed
     @Test
-    void should_advanceToRemoved_when_syntheticCommandApplied() {
+    @DisplayName("should advance to removed when synthetic command applied")
+    void shouldAdvanceToRemovedWhenSyntheticCommandApplied() {
         stopList.add(buyStop(1L, 10000L));
         List<StopEntry> triggered = stopList.checkTriggers(10000L, 9000L);
         stopList.removeTriggered(triggered);
@@ -248,7 +272,8 @@ class StopListTest {
 
     // Stop-limit entry
     @Test
-    void should_addStopLimit_and_trigger() {
+    @DisplayName("should add stop limit and trigger")
+    void shouldAddStopLimitAndTrigger() {
         StopEntry entry = Objects.requireNonNull(entryPool.claim());
         entry.orderId(1L).side(0).stopPrice(10000L).limitPrice(10050L)
                 .quantity(100L).orderType(5); // STOP_LIMIT
@@ -263,13 +288,15 @@ class StopListTest {
 
     // Index lookup
     @Test
-    void should_containOrderIdInStopIndex_when_added() {
+    @DisplayName("should contain order id in stop index when added")
+    void shouldContainOrderIdInStopIndexWhenAdded() {
         stopList.add(buyStop(42L, 10000L));
         assertThat(stopList.containsOrder(42L)).isTrue();
     }
 
     @Test
-    void should_removeFromStopIndex_when_removed() {
+    @DisplayName("should remove from stop index when removed")
+    void shouldRemoveFromStopIndexWhenRemoved() {
         stopList.add(buyStop(42L, 10000L));
         stopList.remove(42L);
         assertThat(stopList.containsOrder(42L)).isFalse();
@@ -277,7 +304,8 @@ class StopListTest {
 
     // Partial trigger: only stops at or below highPx triggered
     @Test
-    void should_triggerOnlyEligibleBuyStops_when_highPxPartial() {
+    @DisplayName("should trigger only eligible buy stops when high px partial")
+    void shouldTriggerOnlyEligibleBuyStopsWhenHighPxPartial() {
         stopList.add(buyStop(1L, 10000L));
         stopList.add(buyStop(2L, 10200L));
         stopList.add(buyStop(3L, 10500L));

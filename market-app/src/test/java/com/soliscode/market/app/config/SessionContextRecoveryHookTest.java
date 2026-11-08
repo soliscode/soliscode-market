@@ -2,6 +2,7 @@ package com.soliscode.market.app.config;
 
 import java.nio.file.Path;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -32,7 +33,8 @@ class SessionContextRecoveryHookTest {
     Path tempDir;
 
     @Test
-    void persistenceDisabled_isNoOp_andLeavesStoreUntouched() {
+    @DisplayName("persistence disabled is no op and leaves store untouched")
+    void persistenceDisabledIsNoOpAndLeavesStoreUntouched() {
         OrderContextStore store = new OrderContextStore();
 
         SessionContextRecoveryHook hook = new SessionContextRecoveryHook(store, null, null, null, null);
@@ -42,7 +44,8 @@ class SessionContextRecoveryHookTest {
     }
 
     @Test
-    void persistenceDisabled_marksAcceptorRecoveryComplete() {
+    @DisplayName("persistence disabled marks acceptor recovery complete")
+    void persistenceDisabledMarksAcceptorRecoveryComplete() {
         OrderContextStore store = new OrderContextStore();
         com.soliscode.market.session.ArtioMarketAcceptor acceptor =
                 mock(com.soliscode.market.session.ArtioMarketAcceptor.class);
@@ -55,7 +58,8 @@ class SessionContextRecoveryHookTest {
     /// T-0236 (F-009 Rule P-20): recovered good-till-date orders are registered for expiry, the
     /// overdue ones are expired, and the logon hold is in place before the recovery gate opens.
     @Test
-    void recoveredGoodTillDateOrders_areRegistered_andOverdueOnesHoldLogons_beforeTheGateOpens() {
+    @DisplayName("recovered good till date orders are registered and overdue ones hold logons before the gate opens")
+    void recoveredGoodTillDateOrdersAreRegisteredAndOverdueOnesHoldLogonsBeforeTheGateOpens() {
         OrderContextStore store = new OrderContextStore();
         store.put(gtdOrder(1L, 4_000L));    // overdue at recovery
         store.put(gtdOrder(2L, 90_000L));   // not yet due
@@ -90,7 +94,8 @@ class SessionContextRecoveryHookTest {
     /// orders, and the overdue order holds logons. (That the monitor's thread cannot take the
     /// order first is `GtdExpiryMonitorTest`'s subject; this checks the hook uses the one step.)
     @Test
-    void anOverdueOrder_holdsLogons_alsoWhenTheMonitorsThreadIsAlreadyRunning() {
+    @DisplayName("an overdue order holds logons also when the monitors thread is already running")
+    void anOverdueOrderHoldsLogonsAlsoWhenTheMonitorsThreadIsAlreadyRunning() {
         for (int attempt = 0; attempt < 20; attempt++) {
             OrderContextStore store = new OrderContextStore();
             store.put(gtdOrder(1L, 4_000L));
@@ -124,7 +129,8 @@ class SessionContextRecoveryHookTest {
     /// T-0242 (ADR-040, "Catch up"): a venue restarted after an instrument's close expires, before
     /// logons, the good-till-date orders that close would have expired.
     @Test
-    void restartedAfterTheClose_ordersDueBeforeTheNextOpen_areExpiredBeforeLogons() {
+    @DisplayName("restarted after the close orders due before the next open are expired before logons")
+    void restartedAfterTheCloseOrdersDueBeforeTheNextOpenAreExpiredBeforeLogons() {
         java.time.ZoneId utc = java.time.ZoneId.of("UTC");
         // Monday 2026-01-05 at 18:00 UTC: the default schedule closed at 16:00.
         java.time.Instant now = java.time.Instant.parse("2026-01-05T18:00:00Z");
@@ -164,7 +170,8 @@ class SessionContextRecoveryHookTest {
 
     /// The same orders in a venue restarted mid-session: nothing is due, nothing is expired.
     @Test
-    void restartedMidSession_noOrderIsExpiredForAClose() {
+    @DisplayName("restarted mid session no order is expired for a close")
+    void restartedMidSessionNoOrderIsExpiredForAClose() {
         java.time.ZoneId utc = java.time.ZoneId.of("UTC");
         java.time.Instant now = java.time.Instant.parse("2026-01-05T12:00:00Z");
         OrderContextStore store = new OrderContextStore();
@@ -200,7 +207,8 @@ class SessionContextRecoveryHookTest {
 
     @Test
     @SuppressWarnings("NullAway")
-    void persistenceEnabled_replaysContextLog_andRunsCatchUp() {
+    @DisplayName("persistence enabled replays context log and runs catch up")
+    void persistenceEnabledReplaysContextLogAndRunsCatchUp() {
         // Pre-populate a real OrderContextLogWriter — simulates a
         // prior process having written context records to disk before
         // the restart.

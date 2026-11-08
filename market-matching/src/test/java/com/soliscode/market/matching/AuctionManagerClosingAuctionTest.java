@@ -3,6 +3,7 @@ package com.soliscode.market.matching;
 import java.util.Objects;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -48,7 +49,8 @@ class AuctionManagerClosingAuctionTest {
     // ----- AC-MP-9: closing uncrossing publishes the execution price -----
 
     @Test
-    void should_writeExecutionPriceToClosingPriceStore_when_crossing() {
+    @DisplayName("should write execution price to closing price store when crossing")
+    void shouldWriteExecutionPriceToClosingPriceStoreWhenCrossing() {
         placeBid(10_500L, 200L);
         placeAsk(10_500L, 200L);
 
@@ -61,7 +63,8 @@ class AuctionManagerClosingAuctionTest {
     }
 
     @Test
-    void should_leaveClosingPriceStoreUnchanged_when_noCrossing() {
+    @DisplayName("should leave closing price store unchanged when no crossing")
+    void shouldLeaveClosingPriceStoreUnchangedWhenNoCrossing() {
         // Pre-load store with a stale price; no-crossing must not overwrite it.
         closingPriceStore.set(INSTRUMENT_ID, 9_000L);
         placeBid(9_900L, 50L);
@@ -76,7 +79,8 @@ class AuctionManagerClosingAuctionTest {
     // ----- Imbalance handling: surplus on one side does not block uncrossing -----
 
     @Test
-    void should_uncrossAtMatchableQuantity_when_buyImbalance() {
+    @DisplayName("should uncross at matchable quantity when buy imbalance")
+    void shouldUncrossAtMatchableQuantityWhenBuyImbalance() {
         // 300 buy interest vs 100 ask interest at the same price.
         placeBid(10_000L, 300L);
         placeAsk(10_000L, 100L);
@@ -92,7 +96,8 @@ class AuctionManagerClosingAuctionTest {
     }
 
     @Test
-    void should_uncrossAtMatchableQuantity_when_sellImbalance() {
+    @DisplayName("should uncross at matchable quantity when sell imbalance")
+    void shouldUncrossAtMatchableQuantityWhenSellImbalance() {
         placeBid(10_000L, 75L);
         placeAsk(10_000L, 250L);
 

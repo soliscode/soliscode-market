@@ -3,6 +3,7 @@ package com.soliscode.market.session;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -28,7 +29,8 @@ class RiskConfigReloaderErrorBranchTest {
     }
 
     @Test
-    void reload_swallowsExecutionException_fromFailedFuture() {
+    @DisplayName("reload swallows execution exception from failed future")
+    void reloadSwallowsExecutionExceptionFromFailedFuture() {
         var svc = new StubConfigService(StubMode.FAIL);
         var reloader = new RiskConfigReloader(svc, 1_000L);
 
@@ -38,7 +40,8 @@ class RiskConfigReloaderErrorBranchTest {
     }
 
     @Test
-    void reload_swallowsTimeout_fromNeverCompletingFuture() {
+    @DisplayName("reload swallows timeout from never completing future")
+    void reloadSwallowsTimeoutFromNeverCompletingFuture() {
         var svc = new StubConfigService(StubMode.HANG);
         var reloader = new RiskConfigReloader(svc, 1L);
 
@@ -47,7 +50,8 @@ class RiskConfigReloaderErrorBranchTest {
     }
 
     @Test
-    void reload_ofNoLimits_setsEveryKey() {
+    @DisplayName("reload of no limits sets every key")
+    void reloadOfNoLimitsSetsEveryKey() {
         var svc = new StubConfigService(StubMode.OK);
         var reloader = new RiskConfigReloader(svc, 1_000L);
 

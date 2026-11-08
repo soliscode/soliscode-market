@@ -520,7 +520,7 @@ Requires two simultaneous `FixTestClient` sessions (CLIENT1 as aggressor, CLIENT
 | Method | Scenario |
 |--------|----------|
 | `opposingLimitOrders_bothSidesReceiveFill` | CLIENT2 rests sell at 100; CLIENT1 buys at 100; both receive ExecType=Fill |
-| `aggressorPriceHigher_fillsAtRestingPrice` | CLIENT1 buys at 105 against CLIENT2 sell at 100; fill price = 100 |
+| `aggressorPriceHigherFillsAtRestingPrice` | CLIENT1 buys at 105 against CLIENT2 sell at 100; fill price = 100 |
 | `fillRemovesLevelFromBook_marketDataUpdated` | After full fill, `MarketDataTestClient` receives snapshot with zero levels |
 
 #### `PartialMatchSystemTest`
@@ -547,7 +547,7 @@ Requires two simultaneous `FixTestClient` sessions (CLIENT1 as aggressor, CLIENT
 | Method | Scenario |
 |--------|----------|
 | `restingLimitBuy_appearsInBidSnapshot` | Submit limit buy; subscribe to market data; snapshot has one bid level at correct price and size |
-| `cancelledOrder_removedFromSnapshot` | Submit and cancel; subsequent snapshot shows zero bid levels |
+| `cancelledOrderRemovedFromSnapshot` | Submit and cancel; subsequent snapshot shows zero bid levels |
 | `multipleRestingOrders_correctDepth` | Submit three bids at different prices; snapshot has three bid levels in price order |
 
 #### `MarketDataAfterFillSystemTest`
@@ -555,7 +555,7 @@ Requires two simultaneous `FixTestClient` sessions (CLIENT1 as aggressor, CLIENT
 | Method | Scenario |
 |--------|----------|
 | `fullFill_emptyBookSnapshot` | After full fill, snapshot shows empty book |
-| `partialFill_reducedQuantityInSnapshot` | After partial fill, snapshot shows reduced quantity at the resting price level |
+| `partialFillReducedQuantityInSnapshot` | After partial fill, snapshot shows reduced quantity at the resting price level |
 
 ---
 
@@ -566,7 +566,7 @@ Requires two simultaneous `FixTestClient` sessions (CLIENT1 as aggressor, CLIENT
 | Method | Scenario |
 |--------|----------|
 | `logon_succeeds_and_heartbeatsExchanged` | Client connects; Logon accepted; Heartbeat received within configured interval |
-| `logout_graceful` | Client sends Logout; acceptor responds with Logout; no pending orders remain |
+| `logoutGraceful` | Client sends Logout; acceptor responds with Logout; no pending orders remain |
 | `duplicateLogon_firstSessionLoggedOut` | Second Logon from different initiator for same session ID triggers FORCE_LOGOUT_OLD |
 
 #### `CancelOnDisconnectSystemTest`

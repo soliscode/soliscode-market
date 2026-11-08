@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -48,7 +49,8 @@ class SequencerAdminCommandHandlerTest {
     }
 
     @Test
-    void stateMutatingCommand_whenLeaseHeld_returnsOkWithSeqNo() {
+    @DisplayName("state mutating command when lease held returns ok with seq no")
+    void stateMutatingCommandWhenLeaseHeldReturnsOkWithSeqNo() {
         List<AdminResponse> responses = new ArrayList<>();
         // commandType=1 (HALT_INSTRUMENT) is state-mutating (range 1..13)
         handler.onSequenced(100L, command(1, 42L), responses::add);
@@ -62,7 +64,8 @@ class SequencerAdminCommandHandlerTest {
     }
 
     @Test
-    void stateMutatingCommand_whenLeaseNotHeld_returnsNotLeader() {
+    @DisplayName("state mutating command when lease not held returns not leader")
+    void stateMutatingCommandWhenLeaseNotHeldReturnsNotLeader() {
         lease.held = false;
         List<AdminResponse> responses = new ArrayList<>();
         handler.onSequenced(50L, command(5, 99L), responses::add);
@@ -76,7 +79,8 @@ class SequencerAdminCommandHandlerTest {
     }
 
     @Test
-    void readOnlyCommand_returnsOk_regardlessOfLeaseState() {
+    @DisplayName("read only command returns ok regardless of lease state")
+    void readOnlyCommandReturnsOkRegardlessOfLeaseState() {
         lease.held = false;
         List<AdminResponse> responses = new ArrayList<>();
         // commandType=20 (QUERY_INSTRUMENT_STATE) is outside 1..13 range → not state-mutating
@@ -88,7 +92,8 @@ class SequencerAdminCommandHandlerTest {
     }
 
     @Test
-    void commandTypeAtBoundary_13_isStateMutating() {
+    @DisplayName("command type at boundary 13 is state mutating")
+    void commandTypeAtBoundary13IsStateMutating() {
         lease.held = false;
         List<AdminResponse> responses = new ArrayList<>();
         handler.onSequenced(1L, command(13, 1L), responses::add);
@@ -96,7 +101,8 @@ class SequencerAdminCommandHandlerTest {
     }
 
     @Test
-    void commandTypeAtBoundary_14_isNotStateMutating() {
+    @DisplayName("command type at boundary 14 is not state mutating")
+    void commandTypeAtBoundary14IsNotStateMutating() {
         lease.held = false;
         List<AdminResponse> responses = new ArrayList<>();
         handler.onSequenced(1L, command(14, 1L), responses::add);
@@ -104,7 +110,8 @@ class SequencerAdminCommandHandlerTest {
     }
 
     @Test
-    void nullResponseCallback_isIgnored_withoutException() {
+    @DisplayName("null response callback is ignored without exception")
+    void nullResponseCallbackIsIgnoredWithoutException() {
         // Must not throw
         handler.onSequenced(1L, command(1, 1L), null);
     }

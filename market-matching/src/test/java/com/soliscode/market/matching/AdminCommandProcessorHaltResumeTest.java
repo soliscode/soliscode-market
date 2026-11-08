@@ -1,6 +1,7 @@
 package com.soliscode.market.matching;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -46,7 +47,8 @@ class AdminCommandProcessorHaltResumeTest {
     // ----- AC-AD-01: HALT_INSTRUMENT transitions a single instrument to HALTED -----
 
     @Test
-    void should_haltSingleInstrument_when_haltInstrumentReceived() {
+    @DisplayName("should halt single instrument when halt instrument received")
+    void shouldHaltSingleInstrumentWhenHaltInstrumentReceived() {
         processor.onCommand(1L, instrumentCommand(AdminCommandType.HALT_INSTRUMENT, 0));
 
         assertThat(aapl.getState()).isEqualTo(TradingState.HALTED);
@@ -57,7 +59,8 @@ class AdminCommandProcessorHaltResumeTest {
     // ----- AC-AD-02: RESUME_INSTRUMENT returns HALTED instrument to CONTINUOUS -----
 
     @Test
-    void should_resumeHaltedInstrument_when_resumeInstrumentReceived() {
+    @DisplayName("should resume halted instrument when resume instrument received")
+    void shouldResumeHaltedInstrumentWhenResumeInstrumentReceived() {
         processor.onCommand(1L, instrumentCommand(AdminCommandType.HALT_INSTRUMENT, 0));
         assertThat(aapl.getState()).isEqualTo(TradingState.HALTED);
 
@@ -69,7 +72,8 @@ class AdminCommandProcessorHaltResumeTest {
     // ----- AC-AD-03: RESUME_INSTRUMENT_AUCTION takes HALTED → OPENING_AUCTION -----
 
     @Test
-    void should_resumeViaAuction_when_resumeInstrumentAuctionReceived() {
+    @DisplayName("should resume via auction when resume instrument auction received")
+    void shouldResumeViaAuctionWhenResumeInstrumentAuctionReceived() {
         processor.onCommand(1L, instrumentCommand(AdminCommandType.HALT_INSTRUMENT, 0));
 
         processor.onCommand(2L, instrumentCommand(AdminCommandType.RESUME_INSTRUMENT_AUCTION, 0));
@@ -80,7 +84,8 @@ class AdminCommandProcessorHaltResumeTest {
     // ----- AC-AD-04: SUSPEND_INSTRUMENT moves CONTINUOUS → SUSPENDED -----
 
     @Test
-    void should_suspendInstrument_when_suspendInstrumentReceived() {
+    @DisplayName("should suspend instrument when suspend instrument received")
+    void shouldSuspendInstrumentWhenSuspendInstrumentReceived() {
         processor.onCommand(1L, instrumentCommand(AdminCommandType.SUSPEND_INSTRUMENT, 1));
 
         assertThat(msft.getState()).isEqualTo(TradingState.SUSPENDED);
@@ -89,7 +94,8 @@ class AdminCommandProcessorHaltResumeTest {
     // ----- AC-AD-05: UNSUSPEND_INSTRUMENT moves SUSPENDED → CONTINUOUS -----
 
     @Test
-    void should_unsuspendInstrument_when_unsuspendInstrumentReceived() {
+    @DisplayName("should unsuspend instrument when unsuspend instrument received")
+    void shouldUnsuspendInstrumentWhenUnsuspendInstrumentReceived() {
         processor.onCommand(1L, instrumentCommand(AdminCommandType.SUSPEND_INSTRUMENT, 2));
         assertThat(goog.getState()).isEqualTo(TradingState.SUSPENDED);
 
@@ -101,7 +107,8 @@ class AdminCommandProcessorHaltResumeTest {
     // ----- AC-AD-06: TRIGGER_INTRADAY_AUCTION moves CONTINUOUS → INTRADAY_AUCTION ----
 
     @Test
-    void should_triggerIntradayAuction_when_triggerIntradayAuctionReceived() {
+    @DisplayName("should trigger intraday auction when trigger intraday auction received")
+    void shouldTriggerIntradayAuctionWhenTriggerIntradayAuctionReceived() {
         processor.onCommand(1L, instrumentCommand(AdminCommandType.TRIGGER_INTRADAY_AUCTION, 0));
 
         assertThat(aapl.getState()).isEqualTo(TradingState.INTRADAY_AUCTION);
@@ -113,7 +120,8 @@ class AdminCommandProcessorHaltResumeTest {
     // ----- AC-AD-07: instrumentId = -1 broadcasts to every state store -----
 
     @Test
-    void should_haltAllInstruments_when_broadcastInstrumentIdMinusOne() {
+    @DisplayName("should halt all instruments when broadcast instrument id minus one")
+    void shouldHaltAllInstrumentsWhenBroadcastInstrumentIdMinusOne() {
         processor.onCommand(1L, instrumentCommand(AdminCommandType.HALT_INSTRUMENT, -1));
 
         assertThat(aapl.getState()).isEqualTo(TradingState.HALTED);
@@ -124,7 +132,8 @@ class AdminCommandProcessorHaltResumeTest {
     // ----- AC-AD-08: out-of-range instrumentId is a no-op (warning logged) -----
 
     @Test
-    void should_ignoreCommand_when_instrumentIdOutOfRange() {
+    @DisplayName("should ignore command when instrument id out of range")
+    void shouldIgnoreCommandWhenInstrumentIdOutOfRange() {
         processor.onCommand(1L, instrumentCommand(AdminCommandType.HALT_INSTRUMENT, 99));
 
         assertThat(aapl.getState()).isEqualTo(TradingState.CONTINUOUS);
@@ -135,7 +144,8 @@ class AdminCommandProcessorHaltResumeTest {
     // ----- AC-AD-13: state stores apply transitions independently per instrument -----
 
     @Test
-    void should_applyTransitionsIndependently_perInstrument() {
+    @DisplayName("should apply transitions independently per instrument")
+    void shouldApplyTransitionsIndependentlyPerInstrument() {
         processor.onCommand(1L, instrumentCommand(AdminCommandType.HALT_INSTRUMENT, 0));
         processor.onCommand(2L, instrumentCommand(AdminCommandType.SUSPEND_INSTRUMENT, 1));
         processor.onCommand(3L, instrumentCommand(AdminCommandType.TRIGGER_INTRADAY_AUCTION, 2));

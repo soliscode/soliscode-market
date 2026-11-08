@@ -1,5 +1,6 @@
 package com.soliscode.market.api.features;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -10,13 +11,15 @@ import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException
 class FeatureStatusTest {
 
     @Test
-    void implemented_returnsCanonicalSingleton() {
+    @DisplayName("implemented returns canonical singleton")
+    void implementedReturnsCanonicalSingleton() {
         assertThat(FeatureStatus.implemented()).isSameAs(FeatureStatus.implemented());
         assertThat(FeatureStatus.implemented().isImplemented()).isTrue();
     }
 
     @Test
-    void unimplemented_carriesTaskId() {
+    @DisplayName("unimplemented carries task id")
+    void unimplementedCarriesTaskId() {
         FeatureStatus s = FeatureStatus.unimplemented("T-0029");
         assertThat(s).isInstanceOf(FeatureStatus.Unimplemented.class);
         assertThat(((FeatureStatus.Unimplemented) s).taskId()).isEqualTo("T-0029");
@@ -24,7 +27,8 @@ class FeatureStatusTest {
     }
 
     @Test
-    void unimplemented_rejectsBlankTaskId() {
+    @DisplayName("unimplemented rejects blank task id")
+    void unimplementedRejectsBlankTaskId() {
         assertThatIllegalArgumentException()
                 .isThrownBy(() -> FeatureStatus.unimplemented(""));
         assertThatIllegalArgumentException()
@@ -32,13 +36,15 @@ class FeatureStatusTest {
     }
 
     @Test
-    void unimplementedRecord_directConstructorAlsoValidates() {
+    @DisplayName("unimplemented record direct constructor also validates")
+    void unimplementedRecordDirectConstructorAlsoValidates() {
         assertThatIllegalArgumentException()
                 .isThrownBy(() -> new FeatureStatus.Unimplemented(""));
     }
 
     @Test
-    void implementedSingleton_isShared() {
+    @DisplayName("implemented singleton is shared")
+    void implementedSingletonIsShared() {
         // Two calls return identical instance — confirms IMPLEMENTED is reused.
         assertThat(FeatureStatus.implemented()).isSameAs(FeatureStatus.implemented());
     }

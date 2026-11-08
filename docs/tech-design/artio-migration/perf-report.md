@@ -16,7 +16,7 @@ Topology A in-process; Aeron MediaDriver `threadingMode=DEDICATED`; library `lib
 
 #### Latency — `MarketDataLatencyIT.md.snapshot-rtt`
 
-Three back-to-back runs of the existing `MarketDataLatencyIT.snapshotRtt_p99BelowDevSlo`. 30 subscribe→snapshot RTTs per run. The middle run hit a JIT-induced p99 outlier (203 ms) characteristic of short measurement windows; the other two are representative.
+Three back-to-back runs of the existing `MarketDataLatencyIT.snapshotRttP99BelowDevSlo`. 30 subscribe→snapshot RTTs per run. The middle run hit a JIT-induced p99 outlier (203 ms) characteristic of short measurement windows; the other two are representative.
 
 | Run | p50 | p95 | p99 | max |
 |---|---|---|---|---|

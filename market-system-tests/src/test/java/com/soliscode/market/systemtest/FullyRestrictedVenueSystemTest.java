@@ -9,6 +9,7 @@ import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Disabled;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -80,7 +81,8 @@ class FullyRestrictedVenueSystemTest extends TopologyASystemTest {
     }
 
     @Test
-    void limitDayBuy_isAccepted() {
+    @DisplayName("limit day buy is accepted")
+    void limitDayBuyIsAccepted() {
         String clOrdId = uniqueId();
         artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(clOrdId).symbol("AAPL")
@@ -92,7 +94,8 @@ class FullyRestrictedVenueSystemTest extends TopologyASystemTest {
     }
 
     @Test
-    void marketOrder_isRejected_withCatalogVocab() {
+    @DisplayName("market order is rejected with catalog vocab")
+    void marketOrderIsRejectedWithCatalogVocab() {
         String clOrdId = uniqueId();
         artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(clOrdId).symbol("AAPL")
@@ -106,7 +109,8 @@ class FullyRestrictedVenueSystemTest extends TopologyASystemTest {
     }
 
     @Test
-    void stopOrder_isRejected_withCatalogVocab() {
+    @DisplayName("stop order is rejected with catalog vocab")
+    void stopOrderIsRejectedWithCatalogVocab() {
         String clOrdId = uniqueId();
         artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(clOrdId).symbol("AAPL")
@@ -120,7 +124,8 @@ class FullyRestrictedVenueSystemTest extends TopologyASystemTest {
     }
 
     @Test
-    void stopLimitOrder_isRejected_withCatalogVocab() {
+    @DisplayName("stop limit order is rejected with catalog vocab")
+    void stopLimitOrderIsRejectedWithCatalogVocab() {
         String clOrdId = uniqueId();
         artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(clOrdId).symbol("AAPL")
@@ -135,7 +140,8 @@ class FullyRestrictedVenueSystemTest extends TopologyASystemTest {
     }
 
     @Test
-    void gtcOrder_isRejected_withCatalogVocab() {
+    @DisplayName("gtc order is rejected with catalog vocab")
+    void gtcOrderIsRejectedWithCatalogVocab() {
         String clOrdId = uniqueId();
         artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(clOrdId).symbol("AAPL")
@@ -149,7 +155,8 @@ class FullyRestrictedVenueSystemTest extends TopologyASystemTest {
     }
 
     @Test
-    void iocOrder_isRejected_withCatalogVocab() {
+    @DisplayName("ioc order is rejected with catalog vocab")
+    void iocOrderIsRejectedWithCatalogVocab() {
         String clOrdId = uniqueId();
         artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(clOrdId).symbol("AAPL")
@@ -163,7 +170,8 @@ class FullyRestrictedVenueSystemTest extends TopologyASystemTest {
     }
 
     @Test
-    void fokOrder_isRejected_withCatalogVocab() {
+    @DisplayName("fok order is rejected with catalog vocab")
+    void fokOrderIsRejectedWithCatalogVocab() {
         String clOrdId = uniqueId();
         artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(clOrdId).symbol("AAPL")
@@ -177,7 +185,8 @@ class FullyRestrictedVenueSystemTest extends TopologyASystemTest {
     }
 
     @Test
-    void sellShortOrder_isRejected_withCatalogVocab() {
+    @DisplayName("sell short order is rejected with catalog vocab")
+    void sellShortOrderIsRejectedWithCatalogVocab() {
         String clOrdId = uniqueId();
         artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(clOrdId).symbol("AAPL")
@@ -192,7 +201,8 @@ class FullyRestrictedVenueSystemTest extends TopologyASystemTest {
     }
 
     @Test
-    void quoteRequestOnOrderEntryPort_isRejected_withCatalogVocab() {
+    @DisplayName("quote request on order entry port is rejected with catalog vocab")
+    void quoteRequestOnOrderEntryPortIsRejectedWithCatalogVocab() {
         artioOrderEntryClient.send(ArtioQuoteRequestBuilder.create()
                 .quoteReqId(uniqueId())
                 .symbol("AAPL")
@@ -210,7 +220,8 @@ class FullyRestrictedVenueSystemTest extends TopologyASystemTest {
 
     @Test
     @Disabled("Awaits T-0035 — explicit MarketDataRequest catalog gate")
-    void marketDataIncrementalRequest_isRejected_withCatalogVocab() {
+    @DisplayName("market data incremental request is rejected with catalog vocab")
+    void marketDataIncrementalRequestIsRejectedWithCatalogVocab() {
         // Once T-0035 lands, send a MarketDataRequest (35=V) with
         // MDUpdateType=1 (Incremental) and assert MarketDataRequestReject
         // (35=Y) MDReqRejReason=6 (unsupported MDUpdateType; T-0217).

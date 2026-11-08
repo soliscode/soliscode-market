@@ -5,6 +5,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
@@ -22,7 +23,8 @@ class AdminInstrumentGroupRestControllerTest {
     private final AdminInstrumentGroupRestController controller = new AdminInstrumentGroupRestController(service);
 
     @Test
-    void listGroups_returnsAllGroupsOrderedById() {
+    @DisplayName("list groups returns all groups ordered by id")
+    void listGroupsReturnsAllGroupsOrderedById() {
         InstrumentGroup beta = group("beta");
         InstrumentGroup alpha = group("alpha");
         Mockito.when(service.allGroups()).thenReturn(List.of(beta, alpha));
@@ -34,7 +36,8 @@ class AdminInstrumentGroupRestControllerTest {
     }
 
     @Test
-    void getGroup_returnsTheGroup_or404() {
+    @DisplayName("get group returns the group or 404")
+    void getGroupReturnsTheGroupOr404() {
         InstrumentGroup alpha = group("alpha");
         Mockito.when(service.findGroup("alpha")).thenReturn(Optional.of(alpha));
         Mockito.when(service.findGroup("missing")).thenReturn(Optional.empty());

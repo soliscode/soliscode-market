@@ -11,6 +11,7 @@ import java.util.Deque;
 import javax.sql.DataSource;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -60,7 +61,8 @@ class JdbcReferencePriceStoreTest {
     }
 
     @Test
-    void loadInto_seedsCacheFromRows() throws SQLException {
+    @DisplayName("load into seeds cache from rows")
+    void loadIntoSeedsCacheFromRows() throws SQLException {
         Statement stmt = mock(Statement.class);
         ResultSet rs = priceResultSet(java.util.List.of(
                 new PriceRow(1, 10_000L, 0L),
@@ -80,7 +82,8 @@ class JdbcReferencePriceStoreTest {
     }
 
     @Test
-    void loadInto_swallowsSqlException_noThrow() throws SQLException {
+    @DisplayName("load into swallows sql exception no throw")
+    void loadIntoSwallowsSqlExceptionNoThrow() throws SQLException {
         when(dataSource.getConnection()).thenThrow(new SQLException("connection refused"));
 
         var store = new JdbcReferencePriceStore(dataSource);
@@ -93,7 +96,8 @@ class JdbcReferencePriceStoreTest {
     /// T-0296: an update by instrument, then an insert when no row was updated; the source is
     /// written as 'CLOB' or 'RFQ' and the time as a TIMESTAMP, the columns' types.
     @Test
-    void persistEntry_updatesThenInserts_withTheColumnsTypes() throws SQLException {
+    @DisplayName("persist entry updates then inserts with the columns types")
+    void persistEntryUpdatesThenInsertsWithTheColumnsTypes() throws SQLException {
         PreparedStatement update = mock(PreparedStatement.class);
         PreparedStatement insert = mock(PreparedStatement.class);
         when(dataSource.getConnection()).thenReturn(connection);
@@ -120,7 +124,8 @@ class JdbcReferencePriceStoreTest {
     }
 
     @Test
-    void persistEntry_whenTheRowExists_onlyUpdates() throws SQLException {
+    @DisplayName("persist entry when the row exists only updates")
+    void persistEntryWhenTheRowExistsOnlyUpdates() throws SQLException {
         PreparedStatement update = mock(PreparedStatement.class);
         when(dataSource.getConnection()).thenReturn(connection);
         when(connection.prepareStatement(org.mockito.ArgumentMatchers.startsWith("UPDATE"))).thenReturn(update);
@@ -134,7 +139,8 @@ class JdbcReferencePriceStoreTest {
     }
 
     @Test
-    void persistEntry_swallowsSqlException_noThrow() throws SQLException {
+    @DisplayName("persist entry swallows sql exception no throw")
+    void persistEntrySwallowsSqlExceptionNoThrow() throws SQLException {
         // Closed/garbage data source: getConnection throws.
         when(dataSource.getConnection()).thenThrow(new SQLException("db down"));
 
@@ -144,7 +150,8 @@ class JdbcReferencePriceStoreTest {
     }
 
     @Test
-    void persist_isLoggedNoOp_doesNotTouchDataSource() throws SQLException {
+    @DisplayName("persist is logged no op does not touch data source")
+    void persistIsLoggedNoOpDoesNotTouchDataSource() throws SQLException {
         var store = new JdbcReferencePriceStore(dataSource);
         var cache = new LastTradePriceCache(16);
 

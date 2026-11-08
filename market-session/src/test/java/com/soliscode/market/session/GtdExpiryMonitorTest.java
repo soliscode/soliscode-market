@@ -9,6 +9,7 @@ import java.util.function.Consumer;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -73,7 +74,8 @@ class GtdExpiryMonitorTest {
     /// expire while the clock stands still, and expires at once when the clock is moved past it.
     @Test
     @Timeout(10)
-    void expiryFollowsTheVenueClock_whenItIsMoved() throws InterruptedException {
+    @DisplayName("expiry follows the venue clock when it is moved")
+    void expiryFollowsTheVenueClockWhenItIsMoved() throws InterruptedException {
         @SuppressWarnings("unchecked")
         Transport<MatchingCommand, MatchingEvent>[] shards = new Transport[] {new InertTransport()};
         List<RecordedCommand> expired = new CopyOnWriteArrayList<>();
@@ -109,7 +111,8 @@ class GtdExpiryMonitorTest {
     // ---- T-0230: the monitor follows each order's events ----
 
     @Test
-    void aNewGoodTillDateOrder_isRegistered_andATerminalEventDropsIt() {
+    @DisplayName("a new good till date order is registered and a terminal event drops it")
+    void aNewGoodTillDateOrderIsRegisteredAndATerminalEventDropsIt() {
         MutableOrderContext gtd = order(1L, 6, FAR_FUTURE);
         monitor.onEvent(event(1L, 0, 100), gtd);
         assertThat(monitor.pendingCount()).isEqualTo(1);
@@ -122,7 +125,8 @@ class GtdExpiryMonitorTest {
     }
 
     @Test
-    void anOrderThatIsNotGoodTillDate_isNotRegistered() {
+    @DisplayName("an order that is not good till date is not registered")
+    void anOrderThatIsNotGoodTillDateIsNotRegistered() {
         monitor.onEvent(event(2L, 0, 100), order(2L, 0, 0L));
         monitor.onEvent(event(3L, 0, 100), order(3L, 1, 0L));
 
@@ -130,7 +134,8 @@ class GtdExpiryMonitorTest {
     }
 
     @Test
-    void aCancelledRejectedOrExpiredOrder_isDropped() {
+    @DisplayName("a cancelled rejected or expired order is dropped")
+    void aCancelledRejectedOrExpiredOrderIsDropped() {
         for (int terminal : new int[] {3, 4, 6}) {
             MutableOrderContext gtd = order(10L + terminal, 6, FAR_FUTURE);
             monitor.onEvent(event(gtd.orderId(), 0, 100), gtd);
@@ -141,7 +146,8 @@ class GtdExpiryMonitorTest {
     }
 
     @Test
-    void aReplace_registersTheOrderAfresh_orDropsItWhenNoLongerGoodTillDate() {
+    @DisplayName("a replace registers the order afresh or drops it when no longer good till date")
+    void aReplaceRegistersTheOrderAfreshOrDropsItWhenNoLongerGoodTillDate() {
         monitor.onEvent(event(20L, 0, 100), order(20L, 6, FAR_FUTURE));
         monitor.onEvent(event(20L, 5, 100), order(20L, 6, FAR_FUTURE + 1_000));
         assertThat(monitor.pendingCount()).as("still one registration").isEqualTo(1);
@@ -152,7 +158,8 @@ class GtdExpiryMonitorTest {
 
     @Test
     @Timeout(5)
-    void anExpiryCancel_marksTheOrderExpiring_untilItsTerminalEvent() throws InterruptedException {
+    @DisplayName("an expiry cancel marks the order expiring until its terminal event")
+    void anExpiryCancelMarksTheOrderExpiringUntilItsTerminalEvent() throws InterruptedException {
         MutableOrderContext gtd = order(30L, 6, System.currentTimeMillis() + 30);
         monitor.onEvent(event(30L, 0, 100), gtd);
         assertThat(monitor.isExpiring(30L)).isFalse();
@@ -166,7 +173,8 @@ class GtdExpiryMonitorTest {
 
     @Test
     @Timeout(5)
-    void aRefusedExpiryCancel_isTriedAgain_whileTheOrderIsStillOpen() throws InterruptedException {
+    @DisplayName("a refused expiry cancel is tried again while the order is still open")
+    void aRefusedExpiryCancelIsTriedAgainWhileTheOrderIsStillOpen() throws InterruptedException {
         MutableOrderContext gtd = order(40L, 6, System.currentTimeMillis() + 30);
         monitor.onEvent(event(40L, 0, 100), gtd);
         assertThat(dispatchLatch.await(2, TimeUnit.SECONDS)).isTrue();
@@ -179,7 +187,8 @@ class GtdExpiryMonitorTest {
 
     @Test
     @Timeout(5)
-    void aRefusedExpiryCancel_forAnOrderThatIsGone_isNotTriedAgain() throws InterruptedException {
+    @DisplayName("a refused expiry cancel for an order that is gone is not tried again")
+    void aRefusedExpiryCancelForAnOrderThatIsGoneIsNotTriedAgain() throws InterruptedException {
         MutableOrderContext gtd = order(41L, 6, System.currentTimeMillis() + 30);
         monitor.onEvent(event(41L, 0, 100), gtd);
         assertThat(dispatchLatch.await(2, TimeUnit.SECONDS)).isTrue();
@@ -193,7 +202,8 @@ class GtdExpiryMonitorTest {
     // ---- T-0236: the close, and orders overdue at recovery ----
 
     @Test
-    void atTheClose_ordersDueBeforeTheNextOpen_areExpired_andLaterOnesStay() {
+    @DisplayName("at the close orders due before the next open are expired and later ones stay")
+    void atTheCloseOrdersDueBeforeTheNextOpenAreExpiredAndLaterOnesStay() {
         GtdExpiryMonitor closing = onAClockAt(1_000L);
         closing.register(5_000L, 50L, 3, 1);   // due before the next open
         closing.register(9_000L, 51L, 3, 1);   // due after it
@@ -208,7 +218,8 @@ class GtdExpiryMonitorTest {
     }
 
     @Test
-    void atTheClose_anOrderDueExactlyAtTheNextOpen_stays() {
+    @DisplayName("at the close an order due exactly at the next open stays")
+    void atTheCloseAnOrderDueExactlyAtTheNextOpenStays() {
         GtdExpiryMonitor closing = onAClockAt(1_000L);
         closing.register(8_000L, 53L, 3, 1);
 
@@ -217,7 +228,8 @@ class GtdExpiryMonitorTest {
     }
 
     @Test
-    void atTheEndOfDayReset_everyInstrumentsDueOrders_areExpired() {
+    @DisplayName("at the end of day reset every instruments due orders are expired")
+    void atTheEndOfDayResetEveryInstrumentsDueOrdersAreExpired() {
         GtdExpiryMonitor closing = onAClockAt(1_000L);
         closing.register(5_000L, 54L, 3, 1);
         closing.register(6_000L, 55L, 3, 2);
@@ -234,7 +246,8 @@ class GtdExpiryMonitorTest {
     /// recovered orders takes a quarter of a second to say it has no more, far longer than the
     /// monitor's thread needs to wake and take a due order. It must not get it.
     @Test
-    void anOrderOverdueAtRecovery_isExpiredByRecovery_notByTheMonitorsOwnThread() {
+    @DisplayName("an order overdue at recovery is expired by recovery not by the monitors own thread")
+    void anOrderOverdueAtRecoveryIsExpiredByRecoveryNotByTheMonitorsOwnThread() {
         List<String> dispatchedOn = new CopyOnWriteArrayList<>();
         @SuppressWarnings("unchecked")
         Transport<MatchingCommand, MatchingEvent>[] shards = new Transport[] {new InertTransport()};
@@ -276,7 +289,8 @@ class GtdExpiryMonitorTest {
     }
 
     @Test
-    void ordersOverdueAtRecovery_areExpiredAtOnce_andHoldLogonsUntilConfirmed() {
+    @DisplayName("orders overdue at recovery are expired at once and hold logons until confirmed")
+    void ordersOverdueAtRecoveryAreExpiredAtOnceAndHoldLogonsUntilConfirmed() {
         GtdExpiryMonitor recovering = onAClockAt(10_000L);
         MutableOrderContext overdue = order(60L, 6, 4_000L);
         recovering.track(overdue);
@@ -295,7 +309,8 @@ class GtdExpiryMonitorTest {
     }
 
     @Test
-    void aRefusedRecoveryExpiry_releasesTheLogonHold() {
+    @DisplayName("a refused recovery expiry releases the logon hold")
+    void aRefusedRecoveryExpiryReleasesTheLogonHold() {
         GtdExpiryMonitor recovering = onAClockAt(10_000L);
         MutableOrderContext gone = order(62L, 6, 4_000L);
         MutableOrderContext frozen = order(63L, 6, 4_000L);
@@ -312,7 +327,8 @@ class GtdExpiryMonitorTest {
     }
 
     @Test
-    void withNothingOverdueAtRecovery_logonsAreNotHeld() {
+    @DisplayName("with nothing overdue at recovery logons are not held")
+    void withNothingOverdueAtRecoveryLogonsAreNotHeld() {
         GtdExpiryMonitor recovering = onAClockAt(10_000L);
         recovering.track(order(64L, 6, 20_000L));
 
@@ -324,7 +340,8 @@ class GtdExpiryMonitorTest {
     // ---- T-0242: the close is the session layer's to act on; catch-up at recovery ----
 
     @Test
-    void whenAnInstrumentCloses_itsOrdersDueBeforeItsNextOpen_areExpired() {
+    @DisplayName("when an instrument closes its orders due before its next open are expired")
+    void whenAnInstrumentClosesItsOrdersDueBeforeItsNextOpenAreExpired() {
         GtdExpiryMonitor closing = onAClockAt(1_000L);
         closing.setNextOpen(instrumentId -> instrumentId == 1 ? 8_000L : 3_000L);
         closing.register(5_000L, 70L, 3, 1);   // due before instrument 1's next open
@@ -339,7 +356,8 @@ class GtdExpiryMonitorTest {
     }
 
     @Test
-    void withoutAScheduleToAsk_aCloseExpiresNothing() {
+    @DisplayName("without a schedule to ask a close expires nothing")
+    void withoutAScheduleToAskACloseExpiresNothing() {
         GtdExpiryMonitor closing = onAClockAt(1_000L);
         closing.register(5_000L, 73L, 3, 1);
 
@@ -348,7 +366,8 @@ class GtdExpiryMonitorTest {
     }
 
     @Test
-    void atRecovery_anOrderWhoseLastCloseWasMissed_isExpiredToo_andHoldsLogons() {
+    @DisplayName("at recovery an order whose last close was missed is expired too and holds logons")
+    void atRecoveryAnOrderWhoseLastCloseWasMissedIsExpiredTooAndHoldsLogons() {
         GtdExpiryMonitor recovering = onAClockAt(10_000L);
         recovering.setNextOpen(instrumentId -> 50_000L);
         MutableOrderContext missedClose = order(80L, 6, 30_000L);   // not overdue, but due before the next open
@@ -367,7 +386,8 @@ class GtdExpiryMonitorTest {
     }
 
     @Test
-    void atRecovery_inAnInstrumentThatIsOpen_onlyOverdueOrdersAreExpired() {
+    @DisplayName("at recovery in an instrument that is open only overdue orders are expired")
+    void atRecoveryInAnInstrumentThatIsOpenOnlyOverdueOrdersAreExpired() {
         GtdExpiryMonitor recovering = onAClockAt(10_000L);
         recovering.setNextOpen(instrumentId -> 50_000L);
         recovering.track(order(83L, 6, 30_000L));
@@ -379,7 +399,8 @@ class GtdExpiryMonitorTest {
     }
 
     @Test
-    void theMonitorReports_whenItNextExpiresAnOrder_andWhatItLastDid() {
+    @DisplayName("the monitor reports when it next expires an order and what it last did")
+    void theMonitorReportsWhenItNextExpiresAnOrderAndWhatItLastDid() {
         GtdExpiryMonitor reporting = onAClockAt(10_000L);
         assertThat(reporting.nextExpiryMillis()).isEqualTo(-1L);
         assertThat(reporting.lastDispatchMillis()).isEqualTo(-1L);
@@ -429,7 +450,8 @@ class GtdExpiryMonitorTest {
 
     @Test
     @Timeout(5)
-    void register_thenExpiry_dispatchesPerOrderCancel() throws InterruptedException {
+    @DisplayName("register then expiry dispatches per order cancel")
+    void registerThenExpiryDispatchesPerOrderCancel() throws InterruptedException {
         long expireAt = System.currentTimeMillis() + 50;
         monitor.register(expireAt, 12345L, 7, 1);
 
@@ -445,7 +467,8 @@ class GtdExpiryMonitorTest {
 
     @Test
     @Timeout(5)
-    void multipleExpiries_dispatchedInExpireTimeOrder() throws InterruptedException {
+    @DisplayName("multiple expiries dispatched in expire time order")
+    void multipleExpiriesDispatchedInExpireTimeOrder() throws InterruptedException {
         // Use a 3-count latch — replace shared latch
         CountDownLatch threeFires = new CountDownLatch(3);
         monitor.stop();
@@ -488,7 +511,8 @@ class GtdExpiryMonitorTest {
 
     @Test
     @Timeout(5)
-    void unregister_removesPendingEntry() {
+    @DisplayName("unregister removes pending entry")
+    void unregisterRemovesPendingEntry() {
         // far in the future
         long expireAt = System.currentTimeMillis() + 60_000;
         monitor.register(expireAt, 555L, 7, 1);
@@ -501,14 +525,16 @@ class GtdExpiryMonitorTest {
 
     @Test
     @Timeout(5)
-    void unregister_unknownOrderId_returnsFalse() {
+    @DisplayName("unregister unknown order id returns false")
+    void unregisterUnknownOrderIdReturnsFalse() {
         boolean removed = monitor.unregister(99999L);
         assertThat(removed).isFalse();
     }
 
     @Test
     @Timeout(5)
-    void registerPastExpiry_dispatchesImmediately() throws InterruptedException {
+    @DisplayName("register past expiry dispatches immediately")
+    void registerPastExpiryDispatchesImmediately() throws InterruptedException {
         long pastExpire = System.currentTimeMillis() - 1_000;
         monitor.register(pastExpire, 42L, 7, 1);
 

@@ -5,6 +5,7 @@ import java.time.LocalDate;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicLong;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -23,7 +24,8 @@ import static org.mockito.Mockito.when;
 class OrderEntryAuthenticationStrategyTest {
 
     @Test
-    void accepts_whenAuthenticatorReturnsTrue() {
+    @DisplayName("accepts when authenticator returns true")
+    void acceptsWhenAuthenticatorReturnsTrue() {
         PasswordAuthenticator auth = new PasswordAuthenticator();
         auth.register("CLIENT1", "secret");
         OrderEntryAuthenticationStrategy strategy = new OrderEntryAuthenticationStrategy(auth, throttler());
@@ -32,7 +34,8 @@ class OrderEntryAuthenticationStrategyTest {
     }
 
     @Test
-    void rejects_whenPasswordWrong() {
+    @DisplayName("rejects when password wrong")
+    void rejectsWhenPasswordWrong() {
         PasswordAuthenticator auth = new PasswordAuthenticator();
         auth.register("CLIENT1", "secret");
         OrderEntryAuthenticationStrategy strategy = new OrderEntryAuthenticationStrategy(auth, throttler());
@@ -41,7 +44,8 @@ class OrderEntryAuthenticationStrategyTest {
     }
 
     @Test
-    void accepts_unregisteredCompId() {
+    @DisplayName("accepts unregistered comp id")
+    void acceptsUnregisteredCompId() {
         // PasswordAuthenticator's contract: no hash registered ⇒ allow without
         // password check (existing semantics from the QFJ-side ForceLogoutIoFilter).
         PasswordAuthenticator auth = new PasswordAuthenticator();
@@ -51,7 +55,8 @@ class OrderEntryAuthenticationStrategyTest {
     }
 
     @Test
-    void rejects_whenPasswordMissingButRegistered() {
+    @DisplayName("rejects when password missing but registered")
+    void rejectsWhenPasswordMissingButRegistered() {
         PasswordAuthenticator auth = new PasswordAuthenticator();
         auth.register("CLIENT1", "secret");
         OrderEntryAuthenticationStrategy strategy = new OrderEntryAuthenticationStrategy(auth, throttler());
@@ -62,7 +67,8 @@ class OrderEntryAuthenticationStrategyTest {
     /// T-0237 (the exchange model): a Logon continues its session unless it resets the numbers or
     /// starts them at 1.
     @Test
-    void aLogon_continuesItsSession_unlessItResetsOrStartsAtOne() {
+    @DisplayName("a logon continues its session unless it resets or starts at one")
+    void aLogonContinuesItsSessionUnlessItResetsOrStartsAtOne() {
         OrderEntryAuthenticationStrategy strategy =
                 new OrderEntryAuthenticationStrategy(new PasswordAuthenticator(), throttler());
 
@@ -75,7 +81,8 @@ class OrderEntryAuthenticationStrategyTest {
     /// first Logon, at 1, continues the session (the reports made since are numbered from 1); its
     /// next Logon at 1 starts afresh again.
     @Test
-    void theFirstLogonAtOne_afterTheVenueResetTheNumbersWhileLoggedOff_continues() {
+    @DisplayName("the first logon at one after the venue reset the numbers while logged off continues")
+    void theFirstLogonAtOneAfterTheVenueResetTheNumbersWhileLoggedOffContinues() {
         OrderEntryAuthenticationStrategy strategy =
                 new OrderEntryAuthenticationStrategy(new PasswordAuthenticator(), throttler());
         SequenceResets resets = new SequenceResets();
@@ -92,7 +99,8 @@ class OrderEntryAuthenticationStrategyTest {
     /// T-0280: after `max-auth-failures` failed Logons a SenderCompID is refused, even with the right
     /// password, until its lockout ends; then it logs on, and its count starts again.
     @Test
-    void repeatedFailures_lockTheSenderCompIdOut_untilTheLockoutEnds() {
+    @DisplayName("repeated failures lock the sender comp id out until the lockout ends")
+    void repeatedFailuresLockTheSenderCompIdOutUntilTheLockoutEnds() {
         PasswordAuthenticator auth = new PasswordAuthenticator();
         auth.register("CLIENT1", "secret");
         AtomicLong now = new AtomicLong();
@@ -113,7 +121,8 @@ class OrderEntryAuthenticationStrategyTest {
 
     /// T-0280: a successful Logon clears the count, so failures either side of it don't add up.
     @Test
-    void aSuccessfulLogon_clearsTheCount() {
+    @DisplayName("a successful logon clears the count")
+    void aSuccessfulLogonClearsTheCount() {
         PasswordAuthenticator auth = new PasswordAuthenticator();
         auth.register("CLIENT1", "secret");
         OrderEntryAuthenticationStrategy strategy = new OrderEntryAuthenticationStrategy(auth, throttler());

@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Map;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -79,7 +80,8 @@ class ArtioOutboundEventPollerGtdExpiryTest {
     }
 
     @Test
-    void theConfirmationOfTheMonitorsCancel_isReportedAsExpired_withTheOrdersCumQty() {
+    @DisplayName("the confirmation of the monitors cancel is reported as expired with the orders cum qty")
+    void theConfirmationOfTheMonitorsCancelIsReportedAsExpiredWithTheOrdersCumQty() {
         monitor.track(order);
         assertThat(monitor.expireOverdue()).isEqualTo(1);
         assertThat(cancels).containsExactly(new RecordedCancel(1, 1, ORDER_ID));
@@ -93,7 +95,8 @@ class ArtioOutboundEventPollerGtdExpiryTest {
     }
 
     @Test
-    void aCancellationTheMonitorDidNotSend_isReportedAsCancelled() {
+    @DisplayName("a cancellation the monitor did not send is reported as cancelled")
+    void aCancellationTheMonitorDidNotSendIsReportedAsCancelled() {
         monitor.track(order);
 
         poller.route(event(ExecType.CANCELLED.wireValue(), 0L, 0L));
@@ -103,7 +106,8 @@ class ArtioOutboundEventPollerGtdExpiryTest {
     }
 
     @Test
-    void theParticipantsOwnPendingCancel_isAnsweredAsACancel_evenWhileTheOrderIsExpiring() {
+    @DisplayName("the participants own pending cancel is answered as a cancel even while the order is expiring")
+    void theParticipantsOwnPendingCancelIsAnsweredAsACancelEvenWhileTheOrderIsExpiring() {
         monitor.track(order);
         monitor.expireOverdue();
         order.beginRequest(false, "CXL-9");
@@ -114,7 +118,8 @@ class ArtioOutboundEventPollerGtdExpiryTest {
     }
 
     @Test
-    void aNewGoodTillDateOrder_isRegisteredWithTheMonitor_byItsAcknowledgement() {
+    @DisplayName("a new good till date order is registered with the monitor by its acknowledgement")
+    void aNewGoodTillDateOrderIsRegisteredWithTheMonitorByItsAcknowledgement() {
         MutableOrderContext later = new MutableOrderContext(new OrderContext(
                 ORDER_ID + 1, "ORD-10", 1, 1, 0, 0, 6, 10_000L, 100L, 0L, 0L, 1, 7, 50_000L, 0L,
                 null, 0L, (byte) 0, 0, 0L, 0), "AAPL", "ACCT1");
@@ -130,7 +135,8 @@ class ArtioOutboundEventPollerGtdExpiryTest {
     /// the event is reported to the order's session; T-0271: and an event of an order this session
     /// layer has no context for (a late bust of an order whose context it released) as well.
     @Test
-    void theExecutionListener_isGivenAnOrdersEvent_beforeItIsReported() {
+    @DisplayName("the execution listener is given an orders event before it is reported")
+    void theExecutionListenerIsGivenAnOrdersEventBeforeItIsReported() {
         List<String> seen = new ArrayList<>();
         poller.setExecutionListener(event -> seen.add(event.execType() + " before " + reportedExecTypes.size()));
 
@@ -145,7 +151,8 @@ class ArtioOutboundEventPollerGtdExpiryTest {
     /// T-0247: an `EOD_CUT` marker carries no order. The execution listener (the settlement
     /// capture) is given it, to know where the day ends, and nothing is reported.
     @Test
-    void anEodCutMarker_goesToTheExecutionListenerOnly() {
+    @DisplayName("an eod cut marker goes to the execution listener only")
+    void anEodCutMarkerGoesToTheExecutionListenerOnly() {
         List<Integer> seen = new ArrayList<>();
         poller.setExecutionListener(event -> seen.add(event.eventType()));
 
@@ -161,7 +168,8 @@ class ArtioOutboundEventPollerGtdExpiryTest {
     /// T-0242 (F-004 Rule TIF-2): the instrument's `PHASE_CHANGE` to `CLOSED` is what expires its
     /// orders due before the next open, here in the session layer.
     @Test
-    void whenTheInstrumentBecomesClosed_itsOrdersDueBeforeTheNextOpen_areExpired() {
+    @DisplayName("when the instrument becomes closed its orders due before the next open are expired")
+    void whenTheInstrumentBecomesClosedItsOrdersDueBeforeTheNextOpenAreExpired() {
         MutableOrderContext dueLater = new MutableOrderContext(new OrderContext(
                 ORDER_ID + 2, "ORD-11", 1, 1, 0, 0, 6, 10_000L, 100L, 0L, 0L, 1, 7, 90_000L, 0L,
                 null, 0L, (byte) 0, 0, 0L, 0), "AAPL", "ACCT1");
@@ -188,7 +196,8 @@ class ArtioOutboundEventPollerGtdExpiryTest {
     /// closed out as at a close: its orders due before the next open expire, and the end of day is
     /// told; an ordinary announcement of the halt does neither.
     @Test
-    void anInstrumentHeldHaltedAtTheEndOfItsDay_hasItsDayClosedOut_asAtAClose() {
+    @DisplayName("an instrument held halted at the end of its day has its day closed out as at a close")
+    void anInstrumentHeldHaltedAtTheEndOfItsDayHasItsDayClosedOutAsAtAClose() {
         MutableOrderContext dueSooner = new MutableOrderContext(new OrderContext(
                 ORDER_ID + 3, "ORD-12", 1, 1, 0, 0, 6, 10_000L, 100L, 0L, 0L, 1, 7, 30_000L, 0L,
                 null, 0L, (byte) 0, 0, 0L, 0), "AAPL", "ACCT1");
@@ -221,7 +230,8 @@ class ArtioOutboundEventPollerGtdExpiryTest {
     /// T-0271: an event that ends an order marks its context closed, for the retention to
     /// release; one that does not, does not.
     @Test
-    void anOrdersClosingEvent_marksItsContextClosed() {
+    @DisplayName("an orders closing event marks its context closed")
+    void anOrdersClosingEventMarksItsContextClosed() {
         poller.route(event(ExecType.NEW.wireValue(), 100L, 0L));
         assertThat(store.closedContexts()).isZero();
         poller.route(event(ExecType.FILL.wireValue(), 0L, 100L));

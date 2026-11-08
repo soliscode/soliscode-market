@@ -1,6 +1,7 @@
 package com.soliscode.market.rfq;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentMatchers;
@@ -22,19 +23,22 @@ class NegotiationTimeoutMonitorTest {
     }
 
     @Test
-    void should_beEnabled_whenTimeoutPositive() {
+    @DisplayName("should be enabled when timeout positive")
+    void shouldBeEnabledWhenTimeoutPositive() {
         NegotiationTimeoutMonitor monitor = new NegotiationTimeoutMonitor(timerPublisher, 30);
         assertThat(monitor.isEnabled()).isTrue();
     }
 
     @Test
-    void should_beDisabled_whenTimeoutZero() {
+    @DisplayName("should be disabled when timeout zero")
+    void shouldBeDisabledWhenTimeoutZero() {
         NegotiationTimeoutMonitor monitor = new NegotiationTimeoutMonitor(timerPublisher, 0);
         assertThat(monitor.isEnabled()).isFalse();
     }
 
     @Test
-    void should_arm_andNotifyPublisher_whenEnabled() {
+    @DisplayName("should arm and notify publisher when enabled")
+    void shouldArmAndNotifyPublisherWhenEnabled() {
         NegotiationTimeoutMonitor monitor = new NegotiationTimeoutMonitor(timerPublisher, 30);
         long rfqId = 10L;
 
@@ -45,7 +49,8 @@ class NegotiationTimeoutMonitorTest {
     }
 
     @Test
-    void should_notArm_whenDisabled() {
+    @DisplayName("should not arm when disabled")
+    void shouldNotArmWhenDisabled() {
         NegotiationTimeoutMonitor monitor = new NegotiationTimeoutMonitor(timerPublisher, 0);
         long rfqId = 10L;
 
@@ -56,7 +61,8 @@ class NegotiationTimeoutMonitorTest {
     }
 
     @Test
-    void should_cancel_removesEntryFromQueue() {
+    @DisplayName("should cancel removes entry from queue")
+    void shouldCancelRemovesEntryFromQueue() {
         NegotiationTimeoutMonitor monitor = new NegotiationTimeoutMonitor(timerPublisher, 30);
         long rfqId1 = 1L;
         long rfqId2 = 2L;

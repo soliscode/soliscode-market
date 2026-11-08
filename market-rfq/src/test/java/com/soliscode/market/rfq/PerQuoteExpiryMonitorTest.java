@@ -1,6 +1,7 @@
 package com.soliscode.market.rfq;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -24,7 +25,8 @@ class PerQuoteExpiryMonitorTest {
     }
 
     @Test
-    void should_scheduleExpiry_whenValidDeadlineProvided() {
+    @DisplayName("should schedule expiry when valid deadline provided")
+    void shouldScheduleExpiryWhenValidDeadlineProvided() {
         long futureTime = System.currentTimeMillis() + 30_000L;
 
         monitor.schedule(RFQ_ID, QUOTE_ID, futureTime);
@@ -33,21 +35,24 @@ class PerQuoteExpiryMonitorTest {
     }
 
     @Test
-    void should_notSchedule_whenDeadlineIsZero() {
+    @DisplayName("should not schedule when deadline is zero")
+    void shouldNotScheduleWhenDeadlineIsZero() {
         monitor.schedule(RFQ_ID, QUOTE_ID, 0L);
 
         verify(timerPublisher, never()).scheduleQuoteExpiry(RFQ_ID, QUOTE_ID, 0L);
     }
 
     @Test
-    void should_notSchedule_whenDeadlineIsMaxValue() {
+    @DisplayName("should not schedule when deadline is max value")
+    void shouldNotScheduleWhenDeadlineIsMaxValue() {
         monitor.schedule(RFQ_ID, QUOTE_ID, Long.MAX_VALUE);
 
         verify(timerPublisher, never()).scheduleQuoteExpiry(RFQ_ID, QUOTE_ID, Long.MAX_VALUE);
     }
 
     @Test
-    void should_drainExpiredEntries_onCheckExpiry() {
+    @DisplayName("should drain expired entries on check expiry")
+    void shouldDrainExpiredEntriesOnCheckExpiry() {
         long pastDeadline = System.currentTimeMillis() - 1_000L;
         long futureDeadline = System.currentTimeMillis() + 60_000L;
         long secondQuoteId = QUOTE_ID + 1;
@@ -64,7 +69,8 @@ class PerQuoteExpiryMonitorTest {
     }
 
     @Test
-    void should_notDrain_whenDeadlineNotReached() {
+    @DisplayName("should not drain when deadline not reached")
+    void shouldNotDrainWhenDeadlineNotReached() {
         long futureDeadline = System.currentTimeMillis() + 60_000L;
 
         monitor.schedule(RFQ_ID, QUOTE_ID, futureDeadline);

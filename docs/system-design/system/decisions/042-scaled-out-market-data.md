@@ -168,5 +168,5 @@ media driver, so each gets its own Artio library streams (`6000 + 4n` …) and S
   cluster-fed process
 - [Feature 013](../../features/013-marketdata-ha/design.md), [Feature 037](../../features/037-sbe-market-data-feed/design.md)
 - T-0266 (#266); `MarketDataLayerSystemTest`,
-  `ChaosScenariosNightlyTest#aMarketDataProcessCrashes_theSpareTakesItsSlot_andItsSessionsResume`,
+  `ChaosScenariosNightlyTest#aMarketDataProcessCrashesTheSpareTakesItsSlotAndItsSessionsResume`,
   `MatchingClusterMarketDataTest`; T-0269 (#269)

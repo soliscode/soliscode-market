@@ -14,6 +14,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.LockSupport;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.io.TempDir;
@@ -67,7 +68,8 @@ class SeqNumFencedHandoffIT {
     private @TempDir Path tempDir;
 
     @Test
-    void fiftyHandoffs_propertiesHold() throws Exception {
+    @DisplayName("fifty handoffs properties hold")
+    void fiftyHandoffsPropertiesHold() throws Exception {
         InMemoryHandoffStore handoffStore = new InMemoryHandoffStore();
         InMemoryWorkerReportStore reportStore = new InMemoryWorkerReportStore();
 

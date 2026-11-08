@@ -1,6 +1,7 @@
 package com.soliscode.market.session;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -17,31 +18,36 @@ class PendingCancelAllRegistryTest {
     }
 
     @Test
-    void should_beEmpty_atInit() {
+    @DisplayName("should be empty at init")
+    void shouldBeEmptyAtInit() {
         assertThat(registry.isEmpty()).isTrue();
         assertThat(registry.size()).isEqualTo(0);
     }
 
     @Test
-    void should_containAfterRegister() {
+    @DisplayName("should contain after register")
+    void shouldContainAfterRegister() {
         registry.register(1, "CLIENT1", "MARKET", 2);
         assertThat(registry.contains("CLIENT1", "MARKET")).isTrue();
     }
 
     @Test
-    void should_containSessionIdAfterRegister() {
+    @DisplayName("should contain session id after register")
+    void shouldContainSessionIdAfterRegister() {
         registry.register(1, "CLIENT1", "MARKET", 2);
         assertThat(registry.containsSessionId(1)).isTrue();
     }
 
     @Test
-    void should_hasPendingAfterRegister() {
+    @DisplayName("should has pending after register")
+    void shouldHasPendingAfterRegister() {
         registry.register(1, "CLIENT1", "MARKET", 2);
         assertThat(registry.hasPending(1)).isTrue();
     }
 
     @Test
-    void should_decrementAndRemove_whenCountReachesZero() {
+    @DisplayName("should decrement and remove when count reaches zero")
+    void shouldDecrementAndRemoveWhenCountReachesZero() {
         registry.register(1, "CLIENT1", "MARKET", 2);
         registry.decrementAndClearIfZero("CLIENT1", "MARKET");
         assertThat(registry.contains("CLIENT1", "MARKET")).isTrue();
@@ -50,30 +56,35 @@ class PendingCancelAllRegistryTest {
     }
 
     @Test
-    void should_removeSessionIdIndex_whenCleared() {
+    @DisplayName("should remove session id index when cleared")
+    void shouldRemoveSessionIdIndexWhenCleared() {
         registry.register(1, "CLIENT1", "MARKET", 1);
         registry.decrementAndClearIfZero("CLIENT1", "MARKET");
         assertThat(registry.containsSessionId(1)).isFalse();
     }
 
     @Test
-    void should_noOp_whenDecrementUnknown() {
+    @DisplayName("should no op when decrement unknown")
+    void shouldNoOpWhenDecrementUnknown() {
         registry.decrementAndClearIfZero("UNKNOWN", "MARKET");
         assertThat(registry.isEmpty()).isTrue();
     }
 
     @Test
-    void should_notContain_whenNotRegistered() {
+    @DisplayName("should not contain when not registered")
+    void shouldNotContainWhenNotRegistered() {
         assertThat(registry.contains("CLIENT1", "MARKET")).isFalse();
     }
 
     @Test
-    void should_notContainSessionId_whenNotRegistered() {
+    @DisplayName("should not contain session id when not registered")
+    void shouldNotContainSessionIdWhenNotRegistered() {
         assertThat(registry.containsSessionId(99)).isFalse();
     }
 
     @Test
-    void should_reportCorrectSize() {
+    @DisplayName("should report correct size")
+    void shouldReportCorrectSize() {
         registry.register(1, "A", "M", 1);
         registry.register(2, "B", "M", 1);
         assertThat(registry.size()).isEqualTo(2);
@@ -81,7 +92,8 @@ class PendingCancelAllRegistryTest {
 
     /// Phase 2.3: reconnection blocked until decrementAndClearIfZero reaches zero.
     @Test
-    void should_blockReconnect_untilDecrementReachesZero() {
+    @DisplayName("should block reconnect until decrement reaches zero")
+    void shouldBlockReconnectUntilDecrementReachesZero() {
         // Initial state: 3 shards in flight, registry blocks reconnect.
         registry.register(1, "CLIENT1", "MARKET", 3);
         assertThat(registry.contains("CLIENT1", "MARKET")).isTrue();
@@ -107,7 +119,8 @@ class PendingCancelAllRegistryTest {
 
     /// Phase 2.3: decrementBySessionId variant follows the same blocking semantics.
     @Test
-    void should_blockReconnect_untilDecrementBySessionIdReachesZero() {
+    @DisplayName("should block reconnect until decrement by session id reaches zero")
+    void shouldBlockReconnectUntilDecrementBySessionIdReachesZero() {
         registry.register(2, "CLIENT2", "MARKET", 2);
         assertThat(registry.containsSessionId(2)).isTrue();
 
@@ -121,7 +134,8 @@ class PendingCancelAllRegistryTest {
 
     /// Phase 2.3: independent CompID pairs do not share blocking state.
     @Test
-    void should_isolateBlocking_acrossCompIdPairs() {
+    @DisplayName("should isolate blocking across comp id pairs")
+    void shouldIsolateBlockingAcrossCompIdPairs() {
         registry.register(10, "CLIENT_A", "MARKET", 1);
         registry.register(11, "CLIENT_B", "MARKET", 1);
 

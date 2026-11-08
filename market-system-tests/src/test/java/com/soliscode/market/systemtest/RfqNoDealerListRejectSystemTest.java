@@ -5,6 +5,7 @@ import java.util.concurrent.locks.LockSupport;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -39,7 +40,8 @@ class RfqNoDealerListRejectSystemTest extends RfqVenueSupport {
     }
 
     @Test
-    void anInstrumentNamingNoList_isRefused_whileDealersAreLoggedOn() {
+    @DisplayName("an instrument naming no list is refused while dealers are logged on")
+    void anInstrumentNamingNoListIsRefusedWhileDealersAreLoggedOn() {
         String quoteReqId = id("REJ");
         requester.send(request(quoteReqId, "RFQEVERY", null));
 
@@ -52,7 +54,8 @@ class RfqNoDealerListRejectSystemTest extends RfqVenueSupport {
     }
 
     @Test
-    void anInstrumentWhoseGroupNamesItsDealers_isQuotedAsBefore() {
+    @DisplayName("an instrument whose group names its dealers is quoted as before")
+    void anInstrumentWhoseGroupNamesItsDealersIsQuotedAsBefore() {
         String quoteReqId = id("LST");
         requester.send(request(quoteReqId, "RFQSET", null));
 

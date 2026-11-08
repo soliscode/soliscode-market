@@ -4,6 +4,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -34,7 +35,8 @@ class RfqDealerPolicyTest {
     }
 
     @Test
-    void aDealersFirm_isFound_evenWhenItsIdIsGivenAfterThePolicyHasAnswered() {
+    @DisplayName("a dealers firm is found even when its id is given after the policy has answered")
+    void aDealersFirmIsFoundEvenWhenItsIdIsGivenAfterThePolicyHasAnswered() {
         register("D2", 2, RfqRole.DEALER);
         register("D5", 5, RfqRole.BOTH);
         RfqDealerPolicy policy = policy(RfqDealerRelationships.NONE);
@@ -49,7 +51,8 @@ class RfqDealerPolicyTest {
     }
 
     @Test
-    void aSessionWithNoFirm_isNoFirm_andARequesterOnlyFirm_isNoDealerFirm() {
+    @DisplayName("a session with no firm is no firm and a requester only firm is no dealer firm")
+    void aSessionWithNoFirmIsNoFirmAndARequesterOnlyFirmIsNoDealerFirm() {
         register("LONE", 0, RfqRole.BOTH);
         register("R7", 7, RfqRole.REQUESTER);
         RfqDealerPolicy policy = policy(RfqDealerRelationships.NONE);
@@ -60,7 +63,8 @@ class RfqDealerPolicyTest {
     }
 
     @Test
-    void theDealerFirms_areDrawnAgain_afterTheRegistryChanges() {
+    @DisplayName("the dealer firms are drawn again after the registry changes")
+    void theDealerFirmsAreDrawnAgainAfterTheRegistryChanges() {
         RfqDealerPolicy policy = policy(RfqDealerRelationships.NONE);
         assertThat(policy.isDealerFirm(3)).isFalse();
 
@@ -72,7 +76,8 @@ class RfqDealerPolicyTest {
     }
 
     @Test
-    void withoutTheResolver_theVenuesBoundsAndWindowApply() {
+    @DisplayName("without the resolver the venues bounds and window apply")
+    void withoutTheResolverTheVenuesBoundsAndWindowApply() {
         RfqDealerPolicy policy = policy(RfqDealerRelationships.NONE);
 
         assertThat(policy.minDealers(1)).isEqualTo(2);
@@ -83,7 +88,8 @@ class RfqDealerPolicyTest {
     }
 
     @Test
-    void relationships_limitWhomAFirmMayAsk_andNeverASessionWithNoFirm() {
+    @DisplayName("relationships limit whom a firm may ask and never a session with no firm")
+    void relationshipsLimitWhomAFirmMayAskAndNeverASessionWithNoFirm() {
         RfqDealerRelationships relationships = RfqDealerRelationships.fromSettings(new FirmsProperties(List.of(
                 new FirmsProperties.Firm("A", 1, false, null, List.of(2, 3)),
                 new FirmsProperties.Firm("B", 2, false, null, List.of()),

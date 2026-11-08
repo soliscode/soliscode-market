@@ -1,6 +1,7 @@
 package com.soliscode.market.session;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -52,7 +53,8 @@ class ArtioTradeCaptureReportBuilderDropCopyTest {
     }
 
     @Test
-    void build_fromRecord_emitsMsgTypeAE_requiredFields_andTwoSides() {
+    @DisplayName("build from record emits msg type AE required fields and two sides")
+    void buildFromRecordEmitsMsgTypeAERequiredFieldsAndTwoSides() {
         DropCopyTradeRecord rec = record(
                 side(0, 1001L, "AGG-1", "ACC-A", ExecInstFlags.NONE),
                 side(1, 2002L, "PAS-1", "ACC-B", ExecInstFlags.NONE));
@@ -78,7 +80,8 @@ class ArtioTradeCaptureReportBuilderDropCopyTest {
     }
 
     @Test
-    void build_fromRecord_emptyAccount_andNullClOrdId_areHandled() {
+    @DisplayName("build from record empty account and null cl ord id are handled")
+    void buildFromRecordEmptyAccountAndNullClOrdIdAreHandled() {
         DropCopyTradeRecord rec = record(
                 side(0, 1L, null, "", ExecInstFlags.NONE),
                 side(1, 2L, null, "", ExecInstFlags.NONE));
@@ -93,7 +96,8 @@ class ArtioTradeCaptureReportBuilderDropCopyTest {
     }
 
     @Test
-    void build_fromRecord_withExecInstFlags_emitsExecInst() {
+    @DisplayName("build from record with exec inst flags emits exec inst")
+    void buildFromRecordWithExecInstFlagsEmitsExecInst() {
         DropCopyTradeRecord rec = record(
                 side(0, 1L, "A", "ACC", ExecInstFlags.AON),
                 side(1, 2L, "B", "ACC", ExecInstFlags.NONE));
@@ -106,7 +110,8 @@ class ArtioTradeCaptureReportBuilderDropCopyTest {
     }
 
     @Test
-    void build_fromRecord_assignsMonotonicTradeReportIds() {
+    @DisplayName("build from record assigns monotonic trade report ids")
+    void buildFromRecordAssignsMonotonicTradeReportIds() {
         DropCopyTradeRecord rec = record(
                 side(0, 1L, "A", "ACC", ExecInstFlags.NONE),
                 side(1, 2L, "B", "ACC", ExecInstFlags.NONE));
@@ -123,7 +128,8 @@ class ArtioTradeCaptureReportBuilderDropCopyTest {
     /// and the id both sides share (TrdMatchID); an RFQ report also carries the trade id in
     /// SecondaryExecID and its sides' text OrderIDs; TradeReportID stays the one counter.
     @Test
-    void build_marksTheMechanism_andTheSharedIds() {
+    @DisplayName("build marks the mechanism and the shared ids")
+    void buildMarksTheMechanismAndTheSharedIds() {
         DropCopyTradeRecord.DropCopySideSnapshot requester = new DropCopyTradeRecord.DropCopySideSnapshot(
                 0, 0L, "HIT-1", 50L, 0L, "ACC-A", ExecInstFlags.NONE, '2', "R4-1");
         DropCopyTradeRecord.DropCopySideSnapshot dealer = new DropCopyTradeRecord.DropCopySideSnapshot(
@@ -146,7 +152,8 @@ class ArtioTradeCaptureReportBuilderDropCopyTest {
 
     /// T-0307: an auction fill (fill id 0) carries no TrdMatchID; -1 leaves TrdSubType off.
     @Test
-    void build_leavesOff880ForAnAuctionFill_and829WhenSetTo_minus1() {
+    @DisplayName("build leaves off 880 for an auction fill and 829 when set to minus 1")
+    void buildLeavesOff880ForAnAuctionFillAnd829WhenSetToMinus1() {
         builder.setTrdSubTypes(-1, -1);
         DropCopyTradeRecord auction = new DropCopyTradeRecord(0, 12_345_000_000L, 50L, 1_700_000_000_000L, 1, 2,
                 "AAPL", side(0, 1001L, "A", null, ExecInstFlags.NONE), side(1, 2002L, "B", null, ExecInstFlags.NONE),

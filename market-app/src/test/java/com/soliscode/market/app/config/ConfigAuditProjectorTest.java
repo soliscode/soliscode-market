@@ -7,6 +7,7 @@ import java.sql.Statement;
 import java.util.List;
 
 import org.h2.jdbcx.JdbcDataSource;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -23,7 +24,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 class ConfigAuditProjectorTest {
 
     @Test
-    void drain_insertsOneRowPerEntry(final @TempDir Path dir) throws Exception {
+    @DisplayName("drain inserts one row per entry")
+    void drainInsertsOneRowPerEntry(final @TempDir Path dir) throws Exception {
         JdbcDataSource ds = newDataSource();
         try (AdminBroadcastChannel writer =
                      new AdminBroadcastChannel(dir.toString(), false);
@@ -50,7 +52,8 @@ class ConfigAuditProjectorTest {
     }
 
     @Test
-    void drain_emptyChannel_writesNothing(final @TempDir Path dir) throws Exception {
+    @DisplayName("drain empty channel writes nothing")
+    void drainEmptyChannelWritesNothing(final @TempDir Path dir) throws Exception {
         JdbcDataSource ds = newDataSource();
         try (AdminBroadcastChannel reader =
                      new AdminBroadcastChannel(dir.toString(), true)) {
@@ -62,7 +65,8 @@ class ConfigAuditProjectorTest {
     }
 
     @Test
-    void drain_absentEntry_insertsNullValue(final @TempDir Path dir) throws Exception {
+    @DisplayName("drain absent entry inserts null value")
+    void drainAbsentEntryInsertsNullValue(final @TempDir Path dir) throws Exception {
         JdbcDataSource ds = newDataSource();
         try (AdminBroadcastChannel writer =
                      new AdminBroadcastChannel(dir.toString(), false);

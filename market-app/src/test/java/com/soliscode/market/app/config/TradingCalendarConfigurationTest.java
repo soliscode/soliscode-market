@@ -5,6 +5,7 @@ import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.List;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -19,7 +20,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class TradingCalendarConfigurationTest {
 
     @Test
-    void withNothingConfigured_theMarketTradesMondayToFriday() {
+    @DisplayName("with nothing configured the market trades monday to friday")
+    void withNothingConfiguredTheMarketTradesMondayToFriday() {
         InMemoryTradingCalendar calendar = TradingCalendarConfiguration.fromProperties(
                 new TradingCalendarProperties(null, null, null));
 
@@ -30,7 +32,8 @@ class TradingCalendarConfigurationTest {
     }
 
     @Test
-    void theConfiguredCalendar_isRead() {
+    @DisplayName("the configured calendar is read")
+    void theConfiguredCalendarIsRead() {
         InMemoryTradingCalendar calendar = TradingCalendarConfiguration.fromProperties(new TradingCalendarProperties(
                 List.of("sunday", "MONDAY", " Tuesday "),
                 List.of("2026-01-13", "2026-12-25"),
@@ -45,7 +48,8 @@ class TradingCalendarConfigurationTest {
     }
 
     @Test
-    void anUnreadableValue_isReportedWithItsKey() {
+    @DisplayName("an unreadable value is reported with its key")
+    void anUnreadableValueIsReportedWithItsKey() {
         assertThatThrownBy(() -> read(List.of("FUNDAY"), null, null))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("market.trading-calendar.trading-days").hasMessageContaining("FUNDAY");
@@ -60,7 +64,8 @@ class TradingCalendarConfigurationTest {
     }
 
     @Test
-    void aCalendarThatIsNotValid_isRefused() {
+    @DisplayName("a calendar that is not valid is refused")
+    void aCalendarThatIsNotValidIsRefused() {
         assertThatThrownBy(() -> read(List.of(), null, null))
                 .isInstanceOf(IllegalStateException.class).hasMessageContaining("at least one trading day");
         assertThatThrownBy(() -> read(null, null, List.of(new SpecialSession("2026-01-12", null, null))))

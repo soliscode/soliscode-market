@@ -2,6 +2,7 @@ package com.soliscode.market.eventfeed.state;
 
 import java.util.Map;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.api.AuctionSubPhase;
@@ -21,7 +22,8 @@ class InstrumentStatusProjectionTest {
     private final InstrumentStatusProjection projection = new InstrumentStatusProjection(() -> 42L);
 
     @Test
-    void phaseChanges_upsertTheInstrumentRow_withTheRestStateColumns() {
+    @DisplayName("phase changes upsert the instrument row with the rest state columns")
+    void phaseChangesUpsertTheInstrumentRowWithTheRestStateColumns() {
         projection.onRecord(phase(1, TradingState.HALTED, AuctionSubPhase.NONE), 5L, sink);
         projection.onRecord(phase(2, TradingState.INTRADAY_AUCTION, AuctionSubPhase.COLLECTING), 6L, sink);
 
@@ -40,7 +42,8 @@ class InstrumentStatusProjectionTest {
     }
 
     @Test
-    void priceReference_addsTheReferenceColumns_toTheKnownRow() {
+    @DisplayName("price reference adds the reference columns to the known row")
+    void priceReferenceAddsTheReferenceColumnsToTheKnownRow() {
         projection.onRecord(reference(1, 150_0000L, InstrumentStatusProjection.SOURCE_PHASE_CHANGE), 3L, sink);
         assertThat(sink.rows(InstrumentStatusProjection.ENTITY)).as("no row before a phase is known").isEmpty();
 
@@ -54,7 +57,8 @@ class InstrumentStatusProjectionTest {
     }
 
     @Test
-    void otherEvents_andTheRecoveryFence_areIgnored() {
+    @DisplayName("other events and the recovery fence are ignored")
+    void otherEventsAndTheRecoveryFenceAreIgnored() {
         projection.onRecord(new MutableMatchingEvent().eventType(EventType.EXEC_REPORT.wireValue())
                 .orderId(1L).execType(TradingState.HALTED.wireValue()), 1L, sink);
         projection.onRecord(new MutableMatchingEvent().eventType(-1), 2L, sink);
@@ -65,7 +69,8 @@ class InstrumentStatusProjectionTest {
     }
 
     @Test
-    void sourceReset_clearsTheTableAndState() {
+    @DisplayName("source reset clears the table and state")
+    void sourceResetClearsTheTableAndState() {
         projection.onRecord(phase(1, TradingState.HALTED, AuctionSubPhase.NONE), 1L, sink);
         projection.onRecord(reference(1, 150_0000L, InstrumentStatusProjection.SOURCE_PHASE_CHANGE), 2L, sink);
 
@@ -77,7 +82,8 @@ class InstrumentStatusProjectionTest {
     }
 
     @Test
-    void aPriceReferenceAfterRestoringTheState_updatesTheKnownRow() {
+    @DisplayName("a price reference after restoring the state updates the known row")
+    void aPriceReferenceAfterRestoringTheStateUpdatesTheKnownRow() {
         projection.onRecord(phase(1, TradingState.HALTED, AuctionSubPhase.NONE), 1L, sink);
         InstrumentStatusProjection restored = new InstrumentStatusProjection(() -> 42L);
         restored.restoreState(projection.saveState());

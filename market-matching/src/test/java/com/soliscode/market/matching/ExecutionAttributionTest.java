@@ -2,6 +2,7 @@ package com.soliscode.market.matching;
 
 import java.util.List;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.api.AdminCommand;
@@ -23,7 +24,8 @@ class ExecutionAttributionTest {
     private static final long SELLER = 22L;
 
     @Test
-    void eachSidesFillAndBust_carryThatOrdersInstrumentSideAndAccount() {
+    @DisplayName("each sides fill and bust carry that orders instrument side and account")
+    void eachSidesFillAndBustCarryThatOrdersInstrumentSideAndAccount() {
         TestVenue venue = new TestVenue(TradingState.CONTINUOUS, MaxVolumeAuctionStrategy.INSTANCE);
         venue.apply(order(BUYER, Side.BUY, 100L, 10L));
         venue.apply(order(SELLER, Side.SELL, 100L, 10L));

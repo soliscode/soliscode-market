@@ -1,6 +1,7 @@
 package com.soliscode.market.session;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -64,7 +65,8 @@ class ArtioTradeCaptureReportBuilderTest {
     }
 
     @Test
-    void should_buildTradeCaptureReportWithMsgTypeAE_andRequiredFields() {
+    @DisplayName("should build trade capture report with msg type AE and required fields")
+    void shouldBuildTradeCaptureReportWithMsgTypeAEAndRequiredFields() {
         MutableOrderContext aggressor = ctx(1001L, "AGG-1", /* BUY  */ 0, /* firm */ 1);
         MutableOrderContext resting   = ctx(2002L, "PAS-1", /* SELL */ 1, /* firm */ 2);
         aggressor.addFill(50L, 12_345_000_000L);
@@ -88,7 +90,8 @@ class ArtioTradeCaptureReportBuilderTest {
     }
 
     @Test
-    void should_buildTwoNoSidesGroups_oneForAggressorAndOneForResting() {
+    @DisplayName("should build two no sides groups one for aggressor and one for resting")
+    void shouldBuildTwoNoSidesGroupsOneForAggressorAndOneForResting() {
         MutableOrderContext aggressor = ctx(1001L, "AGG-1", /* BUY  */ 0, /* firm */ 1);
         MutableOrderContext resting   = ctx(2002L, "PAS-1", /* SELL */ 1, /* firm */ 2);
         aggressor.addFill(50L, 10_0000L);
@@ -110,7 +113,8 @@ class ArtioTradeCaptureReportBuilderTest {
     }
 
     @Test
-    void should_assignMonotonicTradeReportIds_acrossSuccessiveBuilds() {
+    @DisplayName("should assign monotonic trade report ids across successive builds")
+    void shouldAssignMonotonicTradeReportIdsAcrossSuccessiveBuilds() {
         MutableOrderContext aggressor = ctx(1001L, "AGG-1", 0, 1);
         MutableOrderContext resting   = ctx(2002L, "PAS-1", 1, 2);
         aggressor.addFill(10L, 10_0000L);
@@ -133,7 +137,8 @@ class ArtioTradeCaptureReportBuilderTest {
     // T-0134: per-side group emits FIX 4.4 Side wire value
     // ('1'=Buy, '2'=Sell) from 0-based domain side.
     @Test
-    void should_emitFix54BuyAndSell_inSidesGroups_perDomainSide() {
+    @DisplayName("should emit fix 54 buy and sell in sides groups per domain side")
+    void shouldEmitFix54BuyAndSellInSidesGroupsPerDomainSide() {
         MutableOrderContext aggressor = ctx(1001L, "AGG-1", /* BUY  */ 0, /* firm */ 1);
         MutableOrderContext resting   = ctx(2002L, "PAS-1", /* SELL */ 1, /* firm */ 2);
         aggressor.addFill(10L, 10_0000L);

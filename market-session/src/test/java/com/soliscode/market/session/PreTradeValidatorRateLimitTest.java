@@ -4,6 +4,7 @@ import java.util.Objects;
 import java.util.Set;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -58,7 +59,8 @@ class PreTradeValidatorRateLimitTest {
 
     // AC-PT-48: within rate limit
     @Test
-    void should_accept_orders_within_rateLimit() {
+    @DisplayName("should accept orders within rate limit")
+    void shouldAcceptOrdersWithinRateLimit() {
         WeightedTokenBucket bucket = new WeightedTokenBucket(100.0, 0.0);
         SessionRateLimitContext rlCtx = new SessionRateLimitContext(bucket, null);
         String result = validator.validate(ctx(), 1, rlCtx, "D", 0, "SENDER", 0, System.currentTimeMillis());
@@ -67,7 +69,8 @@ class PreTradeValidatorRateLimitTest {
 
     // AC-PT-49: rate limit exceeded
     @Test
-    void should_reject_when_rateLimitExceeded() {
+    @DisplayName("should reject when rate limit exceeded")
+    void shouldRejectWhenRateLimitExceeded() {
         WeightedTokenBucket bucket = new WeightedTokenBucket(1.0, 0.0);
         bucket.tryConsume(1.0);
         SessionRateLimitContext rlCtx = new SessionRateLimitContext(bucket, null);
@@ -77,7 +80,8 @@ class PreTradeValidatorRateLimitTest {
 
     // AC-PT-50: cancel does not consume rate limit
     @Test
-    void should_not_consume_rateLimit_token_for_cancelRequest() {
+    @DisplayName("should not consume rate limit token for cancel request")
+    void shouldNotConsumeRateLimitTokenForCancelRequest() {
         WeightedTokenBucket bucket = new WeightedTokenBucket(1.0, 0.0);
         bucket.tryConsume(1.0);
         SessionRateLimitContext rlCtx = new SessionRateLimitContext(bucket, null);
@@ -86,7 +90,8 @@ class PreTradeValidatorRateLimitTest {
     }
 
     @Test
-    void should_skip_rateLimitCheck_when_notConfigured() {
+    @DisplayName("should skip rate limit check when not configured")
+    void shouldSkipRateLimitCheckWhenNotConfigured() {
         String result = validator.validate(ctx(), 1, null, "D", 0, "SENDER", 0, System.currentTimeMillis());
         assertThat(result).isNull();
     }
@@ -94,7 +99,8 @@ class PreTradeValidatorRateLimitTest {
     // AC-PT-51: max resting orders. T-0260: counted by RestingOrderCounts, per session (the
     // validator's restingOrderCount argument is no longer read).
     @Test
-    void should_reject_when_maxRestingOrdersReached() {
+    @DisplayName("should reject when max resting orders reached")
+    void shouldRejectWhenMaxRestingOrdersReached() {
         RestingOrderCounts counts = new RestingOrderCounts(1, 0, 0);
         counts.tryAdd(99L, 1, 0);
         validator.setRestingOrderCounts(counts);
@@ -106,7 +112,8 @@ class PreTradeValidatorRateLimitTest {
 
     // AC-PT-52: below max resting
     @Test
-    void should_accept_when_belowMaxRestingOrders() {
+    @DisplayName("should accept when below max resting orders")
+    void shouldAcceptWhenBelowMaxRestingOrders() {
         RestingOrderCounts counts = new RestingOrderCounts(2, 0, 0);
         counts.tryAdd(99L, 1, 0);
         validator.setRestingOrderCounts(counts);

@@ -2,6 +2,7 @@ package com.soliscode.market.app.config;
 
 import java.util.Map;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -26,7 +27,8 @@ class OeFixConfigurationTest {
     // ---------------------------------------------------------------- properties
 
     @Test
-    void properties_defaultToTheInTreeFix44Dialect() {
+    @DisplayName("properties default to the in tree fix 44 dialect")
+    void propertiesDefaultToTheInTreeFix44Dialect() {
         OeFixProperties properties = bind(Map.of());
 
         assertThat(properties.enabled()).isTrue();
@@ -38,7 +40,8 @@ class OeFixConfigurationTest {
     }
 
     @Test
-    void properties_bindDialectsPluginsAndTheirConfiguration() {
+    @DisplayName("properties bind dialects plugins and their configuration")
+    void propertiesBindDialectsPluginsAndTheirConfiguration() {
         OeFixProperties properties = bind(Map.of(
                 "market.oe-fix.default-dialect", "fix.4.4.acme",
                 "market.oe-fix.dialects.ACMECLIENT", "fix.4.4.acme",
@@ -53,7 +56,8 @@ class OeFixConfigurationTest {
     }
 
     @Test
-    void properties_acceptTheMarketDataSpellingOfPluginEnablement() {
+    @DisplayName("properties accept the market data spelling of plugin enablement")
+    void propertiesAcceptTheMarketDataSpellingOfPluginEnablement() {
         OeFixProperties properties = bind(Map.of(
                 "market.oe-fix.plugins.[fix.4.4.acme].config.enabled", "false"));
 
@@ -61,7 +65,8 @@ class OeFixConfigurationTest {
     }
 
     @Test
-    void properties_explicitEnabledWinsOverTheConfigEntry() {
+    @DisplayName("properties explicit enabled wins over the config entry")
+    void propertiesExplicitEnabledWinsOverTheConfigEntry() {
         OeFixProperties properties = bind(Map.of(
                 "market.oe-fix.plugins.[fix.4.4.acme].enabled", "true",
                 "market.oe-fix.plugins.[fix.4.4.acme].config.enabled", "false"));
@@ -72,7 +77,8 @@ class OeFixConfigurationTest {
     // ---------------------------------------------------------------- wiring
 
     @Test
-    void registry_withNoSettings_loadsTheFix44DialectAsTheDefault() {
+    @DisplayName("registry with no settings loads the fix 44 dialect as the default")
+    void registryWithNoSettingsLoadsTheFix44DialectAsTheDefault() {
         OeFixProperties properties = bind(Map.of());
         OeFixPluginRegistry registry = configuration.oeFixPluginRegistry(properties);
 
@@ -84,7 +90,8 @@ class OeFixConfigurationTest {
     }
 
     @Test
-    void configuration_isOnUnlessTheSubsystemIsDisabled() {
+    @DisplayName("configuration is on unless the subsystem is disabled")
+    void configurationIsOnUnlessTheSubsystemIsDisabled() {
         ConditionalOnProperty condition = OeFixConfiguration.class.getAnnotation(ConditionalOnProperty.class);
 
         assertThat(condition.name()).containsExactly("market.oe-fix.enabled");
@@ -93,7 +100,8 @@ class OeFixConfigurationTest {
     }
 
     @Test
-    void boot_fails_whenTheDefaultDialectIsNotLoaded() {
+    @DisplayName("boot fails when the default dialect is not loaded")
+    void bootFailsWhenTheDefaultDialectIsNotLoaded() {
         OeFixProperties properties = bind(Map.of("market.oe-fix.default-dialect", "fix.9.9.missing"));
 
         assertThatThrownBy(() -> configuration.oeFixPluginRegistry(properties))
@@ -103,7 +111,8 @@ class OeFixConfigurationTest {
     }
 
     @Test
-    void boot_fails_whenTheDefaultDialectPluginIsDisabled() {
+    @DisplayName("boot fails when the default dialect plugin is disabled")
+    void bootFailsWhenTheDefaultDialectPluginIsDisabled() {
         OeFixProperties properties = bind(Map.of(
                 "market.oe-fix.plugins.[fix.4.4.oe.standard].enabled", "false"));
 
@@ -114,7 +123,8 @@ class OeFixConfigurationTest {
     }
 
     @Test
-    void boot_fails_whenASessionIsBoundToAnUnknownDialect() {
+    @DisplayName("boot fails when a session is bound to an unknown dialect")
+    void bootFailsWhenASessionIsBoundToAnUnknownDialect() {
         OeFixProperties properties = bind(Map.of("market.oe-fix.dialects.ACMECLIENT", "fix.4.4.acme"));
 
         assertThatThrownBy(() -> configuration.oeFixPluginRegistry(properties))
@@ -124,7 +134,8 @@ class OeFixConfigurationTest {
     }
 
     @Test
-    void boot_accepts_aSessionBoundToALoadedDialect() {
+    @DisplayName("boot accepts a session bound to a loaded dialect")
+    void bootAcceptsASessionBoundToALoadedDialect() {
         OeFixProperties properties = bind(Map.of("market.oe-fix.dialects.ACMECLIENT", "fix.4.4.oe.standard"));
 
         assertThat(configuration.oeFixPluginRegistry(properties).knownFormatIds())

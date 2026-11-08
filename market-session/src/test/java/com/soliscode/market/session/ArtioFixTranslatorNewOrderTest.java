@@ -7,6 +7,7 @@ import java.util.Set;
 
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -98,7 +99,8 @@ class ArtioFixTranslatorNewOrderTest {
     }
 
     @Test
-    void translateNewOrder_happyPath_returnsMatchingCommand() {
+    @DisplayName("translate new order happy path returns matching command")
+    void translateNewOrderHappyPathReturnsMatchingCommand() {
         NewOrderSingleEncoder nos = buildNos("C-001", "AAPL", '1', '2', 100L, "10");
 
         ArtioOutboundTestSupport.EncodedFrame f = encode(nos);
@@ -113,7 +115,8 @@ class ArtioFixTranslatorNewOrderTest {
     }
 
     @Test
-    void translateNewOrder_unknownSymbol_rejectsOrder() {
+    @DisplayName("translate new order unknown symbol rejects order")
+    void translateNewOrderUnknownSymbolRejectsOrder() {
         NewOrderSingleEncoder nos = buildNos("C-002", "ZZZZ", '1', '2', 100L, "10");
 
         ArtioOutboundTestSupport.EncodedFrame f = encode(nos);
@@ -162,7 +165,8 @@ class ArtioFixTranslatorNewOrderTest {
     }
 
     @Test
-    void anOrderNamingTheInstrumentBySecurityIdAlone_isAccepted_andItsContextHasTheSymbol() {
+    @DisplayName("an order naming the instrument by security id alone is accepted and its context has the symbol")
+    void anOrderNamingTheInstrumentBySecurityIdAloneIsAcceptedAndItsContextHasTheSymbol() {
         treasury();
         MatchingCommand cmd = Objects.requireNonNull(order(30L, null, "91282CJL6", "1"));
         assertThat(rejections).isEmpty();
@@ -171,14 +175,16 @@ class ArtioFixTranslatorNewOrderTest {
     }
 
     @Test
-    void anOrderNamingBoth_isAccepted_whenTheyAgree() {
+    @DisplayName("an order naming both is accepted when they agree")
+    void anOrderNamingBothIsAcceptedWhenTheyAgree() {
         treasury();
         assertThat(order(31L, "UST10Y", "91282CJL6", "1")).isNotNull();
         assertThat(rejections).isEmpty();
     }
 
     @Test
-    void anUnknownMismatchedOrHalfGivenSecurityId_isRejectedWithTheReason() {
+    @DisplayName("an unknown mismatched or half given security id is rejected with the reason")
+    void anUnknownMismatchedOrHalfGivenSecurityIdIsRejectedWithTheReason() {
         treasury();
         assertThat(order(32L, null, "912810TM0", "1")).isNull();
         assertThat(order(33L, "AAPL", "91282CJL6", "1")).isNull();
@@ -196,7 +202,9 @@ class ArtioFixTranslatorNewOrderTest {
     }
 
     @Test
-    void aCancelNamingTheOrdersInstrumentBySecurityId_isAccepted_andAnotherInstrumentsIsAMismatch() {
+    @DisplayName("a cancel naming the orders instrument by security id is accepted and another instruments is a "
+            + "mismatch")
+    void aCancelNamingTheOrdersInstrumentBySecurityIdIsAcceptedAndAnotherInstrumentsIsAMismatch() {
         treasury();
         seedOrder(40L, "C-040", "UST10Y", 100L);
         OrderCancelRequestEncoder ocr = new OrderCancelRequestEncoder();
@@ -219,7 +227,8 @@ class ArtioFixTranslatorNewOrderTest {
     }
 
     @Test
-    void translateNewOrder_handlInstNotOne_rejectsOrder() {
+    @DisplayName("translate new order handl inst not one rejects order")
+    void translateNewOrderHandlInstNotOneRejectsOrder() {
         NewOrderSingleEncoder nos = buildNos("C-003", "AAPL", '1', '2', 100L, "10");
         nos.handlInst('2');
 
@@ -234,7 +243,8 @@ class ArtioFixTranslatorNewOrderTest {
     }
 
     @Test
-    void translateNewOrder_stopIoc_rejectsOrder() {
+    @DisplayName("translate new order stop ioc rejects order")
+    void translateNewOrderStopIocRejectsOrder() {
         NewOrderSingleEncoder nos = buildNosWithTif("C-004", "AAPL", '1', '3', '3', 0L, "10");
         nos.stopPx(95L, 1);
 
@@ -249,7 +259,8 @@ class ArtioFixTranslatorNewOrderTest {
     }
 
     @Test
-    void translateNewOrder_stopFok_rejectsOrder() {
+    @DisplayName("translate new order stop fok rejects order")
+    void translateNewOrderStopFokRejectsOrder() {
         NewOrderSingleEncoder nos = buildNosWithTif("C-005", "AAPL", '1', '3', '4', 0L, "10");
         nos.stopPx(95L, 1);
 
@@ -263,7 +274,8 @@ class ArtioFixTranslatorNewOrderTest {
     }
 
     @Test
-    void translateNewOrder_duplicateClOrdId_rejectsOrder() {
+    @DisplayName("translate new order duplicate cl ord id rejects order")
+    void translateNewOrderDuplicateClOrdIdRejectsOrder() {
         NewOrderSingleEncoder nos1 = buildNos("C-006", "AAPL", '1', '2', 100L, "10");
         ArtioOutboundTestSupport.EncodedFrame f1 = encode(nos1);
         translator.translateNewOrder(f1.buffer(), f1.offset(), f1.length(),
@@ -282,7 +294,8 @@ class ArtioFixTranslatorNewOrderTest {
     }
 
     @Test
-    void translateNewOrder_sellSide_setsDomainSideToOne() {
+    @DisplayName("translate new order sell side sets domain side to one")
+    void translateNewOrderSellSideSetsDomainSideToOne() {
         NewOrderSingleEncoder nos = buildNos("C-007", "AAPL", '2', '2', 100L, "10");
 
         ArtioOutboundTestSupport.EncodedFrame f = encode(nos);
@@ -294,7 +307,8 @@ class ArtioFixTranslatorNewOrderTest {
     }
 
     @Test
-    void translateNewOrder_marketOrder_returnsCommand() {
+    @DisplayName("translate new order market order returns command")
+    void translateNewOrderMarketOrderReturnsCommand() {
         NewOrderSingleEncoder nos = buildNos("C-008", "AAPL", '1', '1', 100L, null);
 
         ArtioOutboundTestSupport.EncodedFrame f = encode(nos);
@@ -306,7 +320,8 @@ class ArtioFixTranslatorNewOrderTest {
     }
 
     @Test
-    void translateCancel_unknownOrigClOrdId_rejectsCancel() {
+    @DisplayName("translate cancel unknown orig cl ord id rejects cancel")
+    void translateCancelUnknownOrigClOrdIdRejectsCancel() {
         OrderCancelRequestEncoder ocr = buildCancel("C-001", "C-UNKNOWN", "AAPL");
 
         ArtioOutboundTestSupport.EncodedFrame f = encode(ocr);
@@ -319,7 +334,8 @@ class ArtioFixTranslatorNewOrderTest {
     }
 
     @Test
-    void translateCancel_symbolMismatch_rejectsCancel() {
+    @DisplayName("translate cancel symbol mismatch rejects cancel")
+    void translateCancelSymbolMismatchRejectsCancel() {
         seedOrder(10L, "C-010", "AAPL", 100L);
 
         OrderCancelRequestEncoder ocr = buildCancel("C-010-CANCEL", "C-010", "MSFT");
@@ -332,7 +348,8 @@ class ArtioFixTranslatorNewOrderTest {
     }
 
     @Test
-    void translateCancel_validCancel_returnsCommand() {
+    @DisplayName("translate cancel valid cancel returns command")
+    void translateCancelValidCancelReturnsCommand() {
         seedOrder(11L, "C-011", "AAPL", 100L);
 
         OrderCancelRequestEncoder ocr = buildCancel("C-011-CANCEL", "C-011", "AAPL");
@@ -366,7 +383,8 @@ class ArtioFixTranslatorNewOrderTest {
     }
 
     @Test
-    void aGoodTillDateOrder_expiresAtTheEndOfItsExpireDate_inTheVenueZone() {
+    @DisplayName("a good till date order expires at the end of its expire date in the venue zone")
+    void aGoodTillDateOrderExpiresAtTheEndOfItsExpireDateInTheVenueZone() {
         assertThat(translateGtd(101L, "20990105", null)).isNotNull();
 
         assertThat(Objects.requireNonNull(orderContextStore.get(101L)).gtdExpireAt())
@@ -374,7 +392,8 @@ class ArtioFixTranslatorNewOrderTest {
     }
 
     @Test
-    void aGoodTillDateOrder_expiresAtItsExpireTime_whichWinsOverTheDate() {
+    @DisplayName("a good till date order expires at its expire time which wins over the date")
+    void aGoodTillDateOrderExpiresAtItsExpireTimeWhichWinsOverTheDate() {
         assertThat(translateGtd(102L, "20990105", "20990103-14:30:00")).isNotNull();
         assertThat(translateGtd(103L, null, "20990103-14:30:00.250")).isNotNull();
 
@@ -384,7 +403,8 @@ class ArtioFixTranslatorNewOrderTest {
     }
 
     @Test
-    void aGoodTillDateOrder_withNoExpiry_aPastOne_orAnUnreadableOne_isRejected() {
+    @DisplayName("a good till date order with no expiry a past one or an unreadable one is rejected")
+    void aGoodTillDateOrderWithNoExpiryAPastOneOrAnUnreadableOneIsRejected() {
         assertThat(translateGtd(104L, null, null)).isNull();
         assertThat(translateGtd(105L, "20000105", null)).isNull();
         assertThat(translateGtd(106L, "2099-1-5", null)).isNull();
@@ -395,7 +415,8 @@ class ArtioFixTranslatorNewOrderTest {
     }
 
     @Test
-    void aGoodTillDateOrder_beyondMaxGtdDays_isRejectedAsAnUnsupportedOrderCharacteristic() {
+    @DisplayName("a good till date order beyond max gtd days is rejected as an unsupported order characteristic")
+    void aGoodTillDateOrderBeyondMaxGtdDaysIsRejectedAsAnUnsupportedOrderCharacteristic() {
         preTradeValidator.setMaxGtdDays(30, NEW_YORK);
         List<Integer> codes = new ArrayList<>();
         NewOrderSingleEncoder nos = buildNosWithTif("G-108", "AAPL", '1', '2', '6', 100L, "10");

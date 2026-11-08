@@ -1,5 +1,6 @@
 package com.soliscode.market.api.features;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -9,14 +10,16 @@ import static org.assertj.core.api.Assertions.assertThat;
 class ExecInstFlagsTest {
 
     @Test
-    void parse_nullOrEmpty_isNoneMask() {
+    @DisplayName("parse null or empty is none mask")
+    void parseNullOrEmptyIsNoneMask() {
         assertThat(ExecInstFlags.parse(null)).isEqualTo(ExecInstFlags.NONE);
         assertThat(ExecInstFlags.parse("")).isEqualTo(ExecInstFlags.NONE);
         assertThat(ExecInstFlags.parse("   ")).isEqualTo(ExecInstFlags.NONE);
     }
 
     @Test
-    void parse_singleFlag_matchesBitConstant() {
+    @DisplayName("parse single flag matches bit constant")
+    void parseSingleFlagMatchesBitConstant() {
         assertThat(ExecInstFlags.parse("G")).isEqualTo(ExecInstFlags.AON);
         assertThat(ExecInstFlags.parse("6")).isEqualTo(ExecInstFlags.PDI);
         assertThat(ExecInstFlags.parse("E")).isEqualTo(ExecInstFlags.DNI);
@@ -26,14 +29,16 @@ class ExecInstFlagsTest {
     }
 
     @Test
-    void parse_multipleFlags_orsBitsTogether() {
+    @DisplayName("parse multiple flags ors bits together")
+    void parseMultipleFlagsOrsBitsTogether() {
         Integer mask = ExecInstFlags.parse("G E F");
         assertThat(mask).isEqualTo(
                 ExecInstFlags.AON | ExecInstFlags.DNI | ExecInstFlags.DNR);
     }
 
     @Test
-    void parse_unrecognisedFlag_returnsNull() {
+    @DisplayName("parse unrecognised flag returns null")
+    void parseUnrecognisedFlagReturnsNull() {
         assertThat(ExecInstFlags.parse("Z")).isNull();
         assertThat(ExecInstFlags.parse("G Z")).isNull();
         // multi-character token is rejected
@@ -41,7 +46,8 @@ class ExecInstFlagsTest {
     }
 
     @Test
-    void has_returnsCorrectBit() {
+    @DisplayName("has returns correct bit")
+    void hasReturnsCorrectBit() {
         int mask = ExecInstFlags.AON | ExecInstFlags.PDI;
         assertThat(ExecInstFlags.has(mask, ExecInstFeature.AON)).isTrue();
         assertThat(ExecInstFlags.has(mask, ExecInstFeature.PDI)).isTrue();
@@ -50,7 +56,8 @@ class ExecInstFlagsTest {
     }
 
     @Test
-    void bit_returnsSingleBitForEachFeature() {
+    @DisplayName("bit returns single bit for each feature")
+    void bitReturnsSingleBitForEachFeature() {
         assertThat(ExecInstFlags.bit(ExecInstFeature.AON)).isEqualTo(ExecInstFlags.AON);
         assertThat(ExecInstFlags.bit(ExecInstFeature.PDI)).isEqualTo(ExecInstFlags.PDI);
         assertThat(ExecInstFlags.bit(ExecInstFeature.DNI)).isEqualTo(ExecInstFlags.DNI);
@@ -60,7 +67,8 @@ class ExecInstFlagsTest {
     }
 
     @Test
-    void toFixString_roundTripsParse() {
+    @DisplayName("to fix string round trips parse")
+    void toFixStringRoundTripsParse() {
         assertThat(ExecInstFlags.toFixString(ExecInstFlags.NONE)).isEmpty();
         assertThat(ExecInstFlags.toFixString(ExecInstFlags.AON)).isEqualTo("G");
         assertThat(ExecInstFlags.toFixString(

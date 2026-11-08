@@ -1,6 +1,7 @@
 package com.soliscode.market.session;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -21,7 +22,8 @@ class PositionStoreTest {
     // --- compositeKey ---
 
     @Test
-    void should_encodeCompositeKey_correctly() {
+    @DisplayName("should encode composite key correctly")
+    void shouldEncodeCompositeKeyCorrectly() {
         long key = PositionStore.compositeKey(1, 2);
         // Upper 32 bits = 1, lower 32 bits = 2
         assertThat((int) (key >> 32)).isEqualTo(1);
@@ -29,14 +31,16 @@ class PositionStoreTest {
     }
 
     @Test
-    void should_encodeCompositeKey_withLargeValues() {
+    @DisplayName("should encode composite key with large values")
+    void shouldEncodeCompositeKeyWithLargeValues() {
         long key = PositionStore.compositeKey(Integer.MAX_VALUE, Integer.MAX_VALUE);
         assertThat((int) (key >> 32)).isEqualTo(Integer.MAX_VALUE);
         assertThat((int) key).isEqualTo(Integer.MAX_VALUE);
     }
 
     @Test
-    void should_encodeDistinctKeys_for_differentPairs() {
+    @DisplayName("should encode distinct keys for different pairs")
+    void shouldEncodeDistinctKeysForDifferentPairs() {
         long key1 = PositionStore.compositeKey(1, 2);
         long key2 = PositionStore.compositeKey(2, 1);
         assertThat(key1).isNotEqualTo(key2);
@@ -45,7 +49,8 @@ class PositionStoreTest {
     // --- getOrCreate ---
 
     @Test
-    void should_createNewRecord_when_firstAccess() {
+    @DisplayName("should create new record when first access")
+    void shouldCreateNewRecordWhenFirstAccess() {
         PositionRecord record = store.getOrCreate(1, 100);
         assertThat(record).isNotNull();
         assertThat(record.longQty()).isZero();
@@ -53,21 +58,24 @@ class PositionStoreTest {
     }
 
     @Test
-    void should_returnSameRecord_when_accessedTwice() {
+    @DisplayName("should return same record when accessed twice")
+    void shouldReturnSameRecordWhenAccessedTwice() {
         PositionRecord first = store.getOrCreate(1, 100);
         PositionRecord second = store.getOrCreate(1, 100);
         assertThat(second).isSameAs(first);
     }
 
     @Test
-    void should_returnDifferentRecords_for_differentAccounts() {
+    @DisplayName("should return different records for different accounts")
+    void shouldReturnDifferentRecordsForDifferentAccounts() {
         PositionRecord r1 = store.getOrCreate(1, 100);
         PositionRecord r2 = store.getOrCreate(2, 100);
         assertThat(r1).isNotSameAs(r2);
     }
 
     @Test
-    void should_returnDifferentRecords_for_differentInstruments() {
+    @DisplayName("should return different records for different instruments")
+    void shouldReturnDifferentRecordsForDifferentInstruments() {
         PositionRecord r1 = store.getOrCreate(1, 100);
         PositionRecord r2 = store.getOrCreate(1, 200);
         assertThat(r1).isNotSameAs(r2);
@@ -77,7 +85,8 @@ class PositionStoreTest {
 
     // AC-PT-54: buy fill increments longQty
     @Test
-    void should_incrementLongQty_when_buyFill() {
+    @DisplayName("should increment long qty when buy fill")
+    void shouldIncrementLongQtyWhenBuyFill() {
         store.onFill(1, 100, 0, 50L);
         PositionRecord record = store.getOrCreate(1, 100);
         assertThat(record.longQty()).isEqualTo(50L);
@@ -85,7 +94,8 @@ class PositionStoreTest {
 
     // AC-PT-55: sell fill increments shortQty
     @Test
-    void should_incrementShortQty_when_sellFill() {
+    @DisplayName("should increment short qty when sell fill")
+    void shouldIncrementShortQtyWhenSellFill() {
         store.onFill(1, 100, 1, 30L);
         PositionRecord record = store.getOrCreate(1, 100);
         assertThat(record.shortQty()).isEqualTo(30L);
@@ -93,7 +103,8 @@ class PositionStoreTest {
 
     // AC-PT-56: multiple fills accumulate
     @Test
-    void should_accumulateFills() {
+    @DisplayName("should accumulate fills")
+    void shouldAccumulateFills() {
         store.onFill(1, 100, 0, 50L);
         store.onFill(1, 100, 0, 25L);
         store.onFill(1, 100, 1, 10L);
@@ -106,7 +117,8 @@ class PositionStoreTest {
 
     // AC-PT-67: position limit breach
     @Test
-    void should_rejectOrder_when_positionLimitBreached() {
+    @DisplayName("should reject order when position limit breached")
+    void shouldRejectOrderWhenPositionLimitBreached() {
         // long=90
         store.onFill(1, 100, 0, 90L);
         assertThat(store.checkLimits(1, 100, 0, 20L, 100L, -1, -1)).isFalse();
@@ -114,7 +126,8 @@ class PositionStoreTest {
 
     // AC-PT-70: position limit within bounds
     @Test
-    void should_acceptOrder_when_withinPositionLimits() {
+    @DisplayName("should accept order when within position limits")
+    void shouldAcceptOrderWhenWithinPositionLimits() {
         // long=50
         store.onFill(1, 100, 0, 50L);
         assertThat(store.checkLimits(1, 100, 0, 10L, 100L, -1, -1)).isTrue();
@@ -123,7 +136,8 @@ class PositionStoreTest {
     // --- reset ---
 
     @Test
-    void should_resetPosition_when_adminResetCalled() {
+    @DisplayName("should reset position when admin reset called")
+    void shouldResetPositionWhenAdminResetCalled() {
         store.onFill(1, 100, 0, 500L);
         store.reset(1, 100, 10L, 5L);
         PositionRecord record = store.getOrCreate(1, 100);
@@ -134,7 +148,8 @@ class PositionStoreTest {
     // --- size ---
 
     @Test
-    void should_trackSize() {
+    @DisplayName("should track size")
+    void shouldTrackSize() {
         assertThat(store.size()).isZero();
         store.getOrCreate(1, 100);
         assertThat(store.size()).isEqualTo(1);
@@ -145,7 +160,8 @@ class PositionStoreTest {
     // --- forEach ---
 
     @Test
-    void should_iterateAllRecords() {
+    @DisplayName("should iterate all records")
+    void shouldIterateAllRecords() {
         store.onFill(1, 100, 0, 10L);
         store.onFill(2, 200, 1, 20L);
         int[] count = {0};

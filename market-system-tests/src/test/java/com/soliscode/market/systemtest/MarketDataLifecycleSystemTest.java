@@ -5,6 +5,7 @@ import java.time.Duration;
 import java.util.UUID;
 import java.util.concurrent.locks.LockSupport;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.test.TopologyASystemTest;
@@ -31,7 +32,8 @@ class MarketDataLifecycleSystemTest extends TopologyASystemTest {
     /// `MarketDataSnapshotFullRefresh` reflecting the current
     /// `DepthCache` state for that symbol.
     @Test
-    void subscribe_receivesInitialSnapshotImmediately() {
+    @DisplayName("subscribe receives initial snapshot immediately")
+    void subscribeReceivesInitialSnapshotImmediately() {
         String orderId = UUID.randomUUID().toString().substring(0, 8);
 
         // Pre-populate the book before subscribing.
@@ -55,7 +57,8 @@ class MarketDataLifecycleSystemTest extends TopologyASystemTest {
     /// further snapshots are delivered for the subscriber/symbol pair even
     /// when the book changes.
     @Test
-    void unsubscribe_stopsFurtherSnapshots() {
+    @DisplayName("unsubscribe stops further snapshots")
+    void unsubscribeStopsFurtherSnapshots() {
         String firstOrder = UUID.randomUUID().toString().substring(0, 8);
         String secondOrder = UUID.randomUUID().toString().substring(0, 8);
 
@@ -94,7 +97,8 @@ class MarketDataLifecycleSystemTest extends TopologyASystemTest {
     /// `activeSubscriptions` map and produces its own initial
     /// snapshot stream tagged with the correct `Symbol` (tag 55).
     @Test
-    void multipleSymbolsSimultaneous_isolatedStreams() {
+    @DisplayName("multiple symbols simultaneous isolated streams")
+    void multipleSymbolsSimultaneousIsolatedStreams() {
         artioMarketDataClient.subscribe("AAPL");
         artioMarketDataClient.subscribe("MSFT");
 
@@ -112,7 +116,8 @@ class MarketDataLifecycleSystemTest extends TopologyASystemTest {
     /// gets its initial snapshot, and a book change in either reaches the client. (Only the last
     /// symbol of the request used to be subscribed, with no reject.)
     @Test
-    void oneRequestNamingTwoSymbols_subscribesBoth() {
+    @DisplayName("one request naming two symbols subscribes both")
+    void oneRequestNamingTwoSymbolsSubscribesBoth() {
         artioMarketDataClient.subscribeAll("AAPL", "MSFT");
 
         assertThatSnapshot(artioMarketDataClient.awaitSnapshot("AAPL", TIMEOUT)).hasSymbol("AAPL");
@@ -146,7 +151,8 @@ class MarketDataLifecycleSystemTest extends TopologyASystemTest {
     /// T-0231: a request is all or nothing. One unknown symbol among known ones rejects the
     /// request, and the known ones are not subscribed.
     @Test
-    void oneRequestWithAnUnknownSymbol_isRejectedWhole() {
+    @DisplayName("one request with an unknown symbol is rejected whole")
+    void oneRequestWithAnUnknownSymbolIsRejectedWhole() {
         String reqId = artioMarketDataClient.subscribeAll("AAPL", "ZZZZ", "MSFT");
 
         FixView rej = artioMarketDataClient.awaitMarketDataRequestReject(TIMEOUT);
@@ -162,7 +168,8 @@ class MarketDataLifecycleSystemTest extends TopologyASystemTest {
     /// (`MDUpdateType=1`) is rejected with `MDReqRejReason=6` (unsupported MDUpdateType), a
     /// single FIX 4.4 character. It used to be `99`, which FIX 4.4 does not define.
     @Test
-    void subscribeIncremental_whenTheFeedIsOff_isRejectedWithReason6() {
+    @DisplayName("subscribe incremental when the feed is off is rejected with reason 6")
+    void subscribeIncrementalWhenTheFeedIsOffIsRejectedWithReason6() {
         artioMarketDataClient.subscribeIncremental("AAPL");
 
         FixView rej = artioMarketDataClient.awaitMarketDataRequestReject(TIMEOUT);
@@ -177,7 +184,8 @@ class MarketDataLifecycleSystemTest extends TopologyASystemTest {
     /// `MarketDataRequestReject` (35=Y) with
     /// `MDReqRejReason=0` (Unknown symbol).
     @Test
-    void subscribeUnknownSymbol_marketDataRequestReject() {
+    @DisplayName("subscribe unknown symbol market data request reject")
+    void subscribeUnknownSymbolMarketDataRequestReject() {
         artioMarketDataClient.subscribe("ZZZZ");
 
         FixView rej = artioMarketDataClient.awaitMarketDataRequestReject(TIMEOUT);

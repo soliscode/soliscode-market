@@ -12,6 +12,7 @@ import net.openhft.chronicle.wire.DocumentContext;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -66,7 +67,8 @@ class VenueEventEmissionTest {
     }
 
     @Test
-    void killSwitch_cancelsTheTargetOnEveryInstrument_andIsAcknowledgedOnce() {
+    @DisplayName("kill switch cancels the target on every instrument and is acknowledged once")
+    void killSwitchCancelsTheTargetOnEveryInstrumentAndIsAcknowledgedOnce() {
         dispatch(buy(101, AAPL, PRICE));
         dispatch(buy(102, MSFT, PRICE));
 
@@ -86,7 +88,8 @@ class VenueEventEmissionTest {
     }
 
     @Test
-    void release_isAcknowledgedWithItsScopeAndTarget() {
+    @DisplayName("release is acknowledged with its scope and target")
+    void releaseIsAcknowledgedWithItsScopeAndTarget() {
         dispatch(new MutableMatchingCommand()
                 .commandType(CommandType.KILL_SWITCH_RELEASE.wireValue()).instrumentId(-1)
                 .quantity(KillSwitchScope.ACCOUNT.wireValue()).accountId(9));
@@ -99,7 +102,8 @@ class VenueEventEmissionTest {
     }
 
     @Test
-    void phaseChange_carriesTheLastTradePriceAsReference_forItsInstrumentOnly() {
+    @DisplayName("phase change carries the last trade price as reference for its instrument only")
+    void phaseChangeCarriesTheLastTradePriceAsReferenceForItsInstrumentOnly() {
         dispatch(buy(101, MSFT, PRICE));
         dispatch(sell(102, MSFT, PRICE));
 
@@ -113,14 +117,16 @@ class VenueEventEmissionTest {
     }
 
     @Test
-    void noReference_isEmittedBeforeTheFirstTrade() {
+    @DisplayName("no reference is emitted before the first trade")
+    void noReferenceIsEmittedBeforeTheFirstTrade() {
         dispatch(transition(AAPL, TradingState.HALTED, AuctionSubPhase.NONE));
         assertThat(logged(EventType.PRICE_REFERENCE)).isEmpty();
         assertThat(logged(EventType.PHASE_CHANGE)).hasSize(1);
     }
 
     @Test
-    void auctionUncross_reportsUncrossingBeforeTheAutoTransition_andItsPrice() {
+    @DisplayName("auction uncross reports uncrossing before the auto transition and its price")
+    void auctionUncrossReportsUncrossingBeforeTheAutoTransitionAndItsPrice() {
         dispatch(transition(AAPL, TradingState.INTRADAY_AUCTION, AuctionSubPhase.COLLECTING));
         dispatch(buy(101, AAPL, PRICE));
         dispatch(sell(102, AAPL, PRICE));
@@ -140,7 +146,8 @@ class VenueEventEmissionTest {
     }
 
     @Test
-    void adminTransitionToken_isEchoedOnItsPhaseChange_andUntaggedTransitionsCarryNone() {
+    @DisplayName("admin transition token is echoed on its phase change and untagged transitions carry none")
+    void adminTransitionTokenIsEchoedOnItsPhaseChangeAndUntaggedTransitionsCarryNone() {
         dispatch(transition(AAPL, TradingState.HALTED, AuctionSubPhase.NONE).stopPrice(77L));
         dispatch(transition(AAPL, TradingState.CONTINUOUS, AuctionSubPhase.NONE));
 
@@ -149,7 +156,8 @@ class VenueEventEmissionTest {
     }
 
     @Test
-    void start_announcesEveryInstrumentsState_once_withAReferenceOnlyForTradedInstruments() {
+    @DisplayName("start announces every instruments state once with a reference only for traded instruments")
+    void startAnnouncesEveryInstrumentsStateOnceWithAReferenceOnlyForTradedInstruments() {
         dispatch(buy(101, MSFT, PRICE));
         dispatch(sell(102, MSFT, PRICE));
         dispatch(transition(AAPL, TradingState.HALTED, AuctionSubPhase.NONE));
@@ -172,7 +180,8 @@ class VenueEventEmissionTest {
     }
 
     @Test
-    void instrumentFirstSeenAfterStart_isAnnouncedBeforeItsFirstCommandIsApplied() {
+    @DisplayName("instrument first seen after start is announced before its first command is applied")
+    void instrumentFirstSeenAfterStartIsAnnouncedBeforeItsFirstCommandIsApplied() {
         instruments.start();
         int before = logged(EventType.PHASE_CHANGE).size();
 
@@ -187,7 +196,8 @@ class VenueEventEmissionTest {
     }
 
     @Test
-    void bestPrices_areSent_whenACommandChangesThem_andNotOtherwise() {
+    @DisplayName("best prices are sent when a command changes them and not otherwise")
+    void bestPricesAreSentWhenACommandChangesThemAndNotOtherwise() {
         dispatch(buy(101, AAPL, PRICE));
         dispatch(buy(102, AAPL, PRICE - 100));
         dispatch(sell(103, AAPL, PRICE + 500));
@@ -202,7 +212,8 @@ class VenueEventEmissionTest {
     }
 
     @Test
-    void aTradeThatEmptiesASide_sendsZeroForIt() {
+    @DisplayName("a trade that empties a side sends zero for it")
+    void aTradeThatEmptiesASideSendsZeroForIt() {
         dispatch(buy(101, MSFT, PRICE));
         dispatch(sell(102, MSFT, PRICE));
 
@@ -214,7 +225,8 @@ class VenueEventEmissionTest {
     }
 
     @Test
-    void start_sendsEveryInstrumentsBestPrices_asTheBookStands() {
+    @DisplayName("start sends every instruments best prices as the book stands")
+    void startSendsEveryInstrumentsBestPricesAsTheBookStands() {
         dispatch(buy(101, AAPL, PRICE));
         int before = logged(EventType.BEST_PRICES).size();
 
@@ -227,21 +239,24 @@ class VenueEventEmissionTest {
     }
 
     @Test
-    void noBestPrices_inRecoveryMode() {
+    @DisplayName("no best prices in recovery mode")
+    void noBestPricesInRecoveryMode() {
         instruments.setRecoveryMode(true);
         dispatch(buy(101, AAPL, PRICE));
         assertThat(logged(EventType.BEST_PRICES)).isEmpty();
     }
 
     @Test
-    void nothingIsAnnounced_inRecoveryMode() {
+    @DisplayName("nothing is announced in recovery mode")
+    void nothingIsAnnouncedInRecoveryMode() {
         instruments.setRecoveryMode(true);
         instruments.start();
         assertThat(logged(EventType.PHASE_CHANGE)).isEmpty();
     }
 
     @Test
-    void standby_announcesNothing_untilPromoted_thenOnce() {
+    @DisplayName("standby announces nothing until promoted then once")
+    void standbyAnnouncesNothingUntilPromotedThenOnce() {
         lease = new FakeLease();
         instruments = new MatchingInstruments(this::processor);
         instruments.getOrCreate(AAPL);
@@ -262,7 +277,8 @@ class VenueEventEmissionTest {
     }
 
     @Test
-    void fillsOfDifferentInstruments_getDistinctIds_carriedInTheEventLog() {
+    @DisplayName("fills of different instruments get distinct ids carried in the event log")
+    void fillsOfDifferentInstrumentsGetDistinctIdsCarriedInTheEventLog() {
         dispatch(buy(101, AAPL, PRICE));
         long aaplTrade = dispatch(sell(102, AAPL, PRICE));
         dispatch(buy(103, MSFT, PRICE));
@@ -276,7 +292,9 @@ class VenueEventEmissionTest {
     }
 
     @Test
-    void bustingAFillOfOneInstrument_leavesAnotherInstrumentsFill_evenWithEqualPerInstrumentCounts() {
+    @DisplayName("busting a fill of one instrument leaves another instruments fill even with equal per instrument "
+            + "counts")
+    void bustingAFillOfOneInstrumentLeavesAnotherInstrumentsFillEvenWithEqualPerInstrumentCounts() {
         AdminCommandProcessor admin = new AdminCommandProcessor(instruments, new FillEntryPool(16), 64, null);
         instruments.setInitializer(processor -> processor.setAdminCommandProcessor(admin));
         dispatch(buy(101, AAPL, PRICE));
@@ -295,7 +313,8 @@ class VenueEventEmissionTest {
     }
 
     @Test
-    void replayingTheCommandLog_regeneratesTheSameFillIds_andNewCommandsContinuePastThem() {
+    @DisplayName("replaying the command log regenerates the same fill ids and new commands continue past them")
+    void replayingTheCommandLogRegeneratesTheSameFillIdsAndNewCommandsContinuePastThem() {
         AdminCommandProcessor admin = new AdminCommandProcessor(instruments, new FillEntryPool(16), 64, null);
         instruments.setInitializer(processor -> processor.setAdminCommandProcessor(admin));
         List<MatchingCommand> commands = List.of(buy(101, AAPL, PRICE), sell(102, AAPL, PRICE),
@@ -322,7 +341,8 @@ class VenueEventEmissionTest {
     }
 
     @Test
-    void aStopWhoseFillTriggersAnotherStop_cascades_withoutFailingTheCommand() {
+    @DisplayName("a stop whose fill triggers another stop cascades without failing the command")
+    void aStopWhoseFillTriggersAnotherStopCascadesWithoutFailingTheCommand() {
         // T-0210: the cascade re-entered StopList.checkTriggers, which reuses one list — the outer
         // loop over it then threw ConcurrentModificationException and aborted the command.
         dispatch(sell(201, AAPL, 101));

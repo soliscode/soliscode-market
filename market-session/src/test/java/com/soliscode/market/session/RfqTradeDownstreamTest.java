@@ -5,6 +5,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -77,7 +78,8 @@ class RfqTradeDownstreamTest {
     }
 
     @Test
-    void aTradesTwoLegs_arePaired_requesterFirst_andACut_isPassedOn_notSent() {
+    @DisplayName("a trades two legs are paired requester first and a cut is passed on not sent")
+    void aTradesTwoLegsArePairedRequesterFirstAndACutIsPassedOnNotSent() {
         QueueRfqEventReader queue = new QueueRfqEventReader();
         ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(queue, new HashMap<>(), new SessionRegistry());
         Recording listener = new Recording();
@@ -113,7 +115,8 @@ class RfqTradeDownstreamTest {
     }
 
     @Test
-    void theReportedPosition_staysBeforeALegWhosePartnerIsUnread() {
+    @DisplayName("the reported position stays before a leg whose partner is unread")
+    void theReportedPositionStaysBeforeALegWhosePartnerIsUnread() {
         QueueRfqEventReader queue = new QueueRfqEventReader();
         ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(queue, sessions(), new SessionRegistry());
         poller.addTradeListener(new Recording());
@@ -129,7 +132,8 @@ class RfqTradeDownstreamTest {
     }
 
     @Test
-    void aLegWithoutItsPartner_isNotCopied() {
+    @DisplayName("a leg without its partner is not copied")
+    void aLegWithoutItsPartnerIsNotCopied() {
         QueueRfqEventReader queue = new QueueRfqEventReader();
         ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(queue, sessions(), new SessionRegistry());
         Recording listener = new Recording();
@@ -144,7 +148,8 @@ class RfqTradeDownstreamTest {
     }
 
     @Test
-    void aTradesReport_statesItsOwnTimeAndAccount() {
+    @DisplayName("a trades report states its own time and account")
+    void aTradesReportStatesItsOwnTimeAndAccount() {
         ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(new QueueRfqEventReader(), new HashMap<>(),
                 new SessionRegistry());
         poller.setAccountNames(id -> id == 5 ? "ACC5" : null);
@@ -156,7 +161,8 @@ class RfqTradeDownstreamTest {
     }
 
     @Test
-    void theDownstream_copiesTheTrade_toDropCopyVolumePositionsAndTheRfqLastPrice() {
+    @DisplayName("the downstream copies the trade to drop copy volume positions and the rfq last price")
+    void theDownstreamCopiesTheTradeToDropCopyVolumePositionsAndTheRfqLastPrice() {
         PositionStore positions = new PositionStore();
         DailyVolumeStore volumes = new DailyVolumeStore();
         PositionFillHandler fills = new PositionFillHandler(positions, volumes, new OrderContextStore());

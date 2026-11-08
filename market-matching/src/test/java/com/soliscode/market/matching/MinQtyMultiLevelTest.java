@@ -3,6 +3,7 @@ package com.soliscode.market.matching;
 import java.util.List;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -30,7 +31,8 @@ class MinQtyMultiLevelTest {
     // ---- AC-MQ-01: resting order with minQty skipped when remaining < minQty ----
 
     @Test
-    void should_skipRestingOrder_when_remainingLessThanMinQty() {
+    @DisplayName("should skip resting order when remaining less than min qty")
+    void shouldSkipRestingOrderWhenRemainingLessThanMinQty() {
         // Resting ask: qty=100, minQty=80
         MutableMatchingCommand askCmd = MatchingCommandFixtures.limitSell(1L, 10000L, 100L);
         askCmd.minQuantity(80L);
@@ -51,7 +53,8 @@ class MinQtyMultiLevelTest {
     // ---- AC-MQ-02: sweep continues to next resting order after skip ----
 
     @Test
-    void should_continueSweep_afterSkippingMinQtyOrder() {
+    @DisplayName("should continue sweep after skipping min qty order")
+    void shouldContinueSweepAfterSkippingMinQtyOrder() {
         // Resting ask 1: qty=100, minQty=80 at 10000
         MutableMatchingCommand ask1 = MatchingCommandFixtures.limitSell(1L, 10000L, 100L);
         ask1.minQuantity(80L);
@@ -80,7 +83,8 @@ class MinQtyMultiLevelTest {
     // ---- AC-MQ-03: sweep continues across price levels after skip ----
 
     @Test
-    void should_continueSweepAcrossLevels_afterSkippingMinQtyOrder() {
+    @DisplayName("should continue sweep across levels after skipping min qty order")
+    void shouldContinueSweepAcrossLevelsAfterSkippingMinQtyOrder() {
         // Resting ask 1: qty=100, minQty=80 at 10000
         MutableMatchingCommand ask1 = MatchingCommandFixtures.limitSell(1L, 10000L, 100L);
         ask1.minQuantity(80L);
@@ -107,7 +111,8 @@ class MinQtyMultiLevelTest {
     // ---- AC-MQ-04: aggressive minQty check — skip when fill < aggressive minQty ----
 
     @Test
-    void should_skipRestingOrder_when_fillLessThanAggressiveMinQty() {
+    @DisplayName("should skip resting order when fill less than aggressive min qty")
+    void shouldSkipRestingOrderWhenFillLessThanAggressiveMinQty() {
         // Resting ask: qty=30, no minQty at 10000
         engine.submit(MatchingCommandFixtures.limitSell(1L, 10000L, 30L));
 
@@ -127,7 +132,8 @@ class MinQtyMultiLevelTest {
     // ---- AC-MQ-05: aggressive minQty satisfied — fill proceeds ----
 
     @Test
-    void should_fill_when_aggressiveMinQtyIsMet() {
+    @DisplayName("should fill when aggressive min qty is met")
+    void shouldFillWhenAggressiveMinQtyIsMet() {
         // Resting ask: qty=100, no minQty at 10000
         engine.submit(MatchingCommandFixtures.limitSell(1L, 10000L, 100L));
 
@@ -145,7 +151,8 @@ class MinQtyMultiLevelTest {
     // ---- AC-MQ-06: aggressive minQty continues to next resting ----
 
     @Test
-    void should_continueToNextResting_when_aggressiveMinQtyNotMetOnFirst() {
+    @DisplayName("should continue to next resting when aggressive min qty not met on first")
+    void shouldContinueToNextRestingWhenAggressiveMinQtyNotMetOnFirst() {
         // Resting ask 1: qty=30 at 10000
         engine.submit(MatchingCommandFixtures.limitSell(1L, 10000L, 30L));
 
@@ -174,7 +181,8 @@ class MinQtyMultiLevelTest {
     // ---- AC-MQ-07: both resting and aggressive minQty ----
 
     @Test
-    void should_applyBothMinQtyChecks() {
+    @DisplayName("should apply both min qty checks")
+    void shouldApplyBothMinQtyChecks() {
         // Resting ask: qty=100, minQty=60 at 10000
         MutableMatchingCommand askCmd = MatchingCommandFixtures.limitSell(1L, 10000L, 100L);
         askCmd.minQuantity(60L);
@@ -195,7 +203,8 @@ class MinQtyMultiLevelTest {
     // ---- AC-MQ-08: FOK dry-run mirrors live sweep with minQty ----
 
     @Test
-    void should_fokDryRunMirrorMinQty_restingSideSkip() {
+    @DisplayName("should fok dry run mirror min qty resting side skip")
+    void shouldFokDryRunMirrorMinQtyRestingSideSkip() {
         // Resting ask: qty=100, minQty=80 at 10000
         MutableMatchingCommand askCmd = MatchingCommandFixtures.limitSell(1L, 10000L, 100L);
         askCmd.minQuantity(80L);
@@ -207,7 +216,8 @@ class MinQtyMultiLevelTest {
     }
 
     @Test
-    void should_fokDryRunSkipMinQtyAndFindNext() {
+    @DisplayName("should fok dry run skip min qty and find next")
+    void shouldFokDryRunSkipMinQtyAndFindNext() {
         // Resting ask 1: qty=100, minQty=80 at 10000
         MutableMatchingCommand ask1 = MatchingCommandFixtures.limitSell(1L, 10000L, 100L);
         ask1.minQuantity(80L);
@@ -224,7 +234,8 @@ class MinQtyMultiLevelTest {
     // ---- AC-MQ-10: resting minQty on market order sweep ----
 
     @Test
-    void should_skipRestingMinQty_onMarketOrderSweep() {
+    @DisplayName("should skip resting min qty on market order sweep")
+    void shouldSkipRestingMinQtyOnMarketOrderSweep() {
         // Resting ask: qty=100, minQty=80 at 10000
         MutableMatchingCommand askCmd = MatchingCommandFixtures.limitSell(1L, 10000L, 100L);
         askCmd.minQuantity(80L);
@@ -250,7 +261,8 @@ class MinQtyMultiLevelTest {
     // ---- AC-MQ-11: zero minQty treated as no constraint ----
 
     @Test
-    void should_fill_when_minQtyIsZero() {
+    @DisplayName("should fill when min qty is zero")
+    void shouldFillWhenMinQtyIsZero() {
         MutableMatchingCommand askCmd = MatchingCommandFixtures.limitSell(1L, 10000L, 100L);
         askCmd.minQuantity(0L);
         engine.submit(askCmd);
@@ -266,7 +278,8 @@ class MinQtyMultiLevelTest {
     // ---- AC-MQ-12: resting minQty skip on sell side ----
 
     @Test
-    void should_skipRestingBid_when_minQtyNotMet_sellSweep() {
+    @DisplayName("should skip resting bid when min qty not met sell sweep")
+    void shouldSkipRestingBidWhenMinQtyNotMetSellSweep() {
         // Resting bid: qty=100, minQty=80 at 10000
         MutableMatchingCommand bidCmd = MatchingCommandFixtures.limitBuy(1L, 10000L, 100L);
         bidCmd.minQuantity(80L);
@@ -292,7 +305,8 @@ class MinQtyMultiLevelTest {
     // ---- AC-MQ-15: all orders at a level have unsatisfied minQty — sweep crosses to next level ----
 
     @Test
-    void should_crossToNextLevel_when_allOrdersAtLevelHaveUnsatisfiedMinQty() {
+    @DisplayName("should cross to next level when all orders at level have unsatisfied min qty")
+    void shouldCrossToNextLevelWhenAllOrdersAtLevelHaveUnsatisfiedMinQty() {
         // Level 10000: two orders both with minQty=80
         MutableMatchingCommand ask1 = MatchingCommandFixtures.limitSell(1L, 10000L, 100L);
         ask1.minQuantity(80L);
@@ -317,7 +331,8 @@ class MinQtyMultiLevelTest {
     // ---- AC-MQ-20: resting minQty satisfied after partial fill reduces remaining ----
 
     @Test
-    void should_fillRestingMinQtyOrder_when_remainingStillAboveMinQty() {
+    @DisplayName("should fill resting min qty order when remaining still above min qty")
+    void shouldFillRestingMinQtyOrderWhenRemainingStillAboveMinQty() {
         // Resting ask 1: qty=50, no minQty
         engine.submit(MatchingCommandFixtures.limitSell(1L, 10000L, 50L));
 

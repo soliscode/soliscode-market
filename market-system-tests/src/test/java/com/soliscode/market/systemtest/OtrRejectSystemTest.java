@@ -6,6 +6,7 @@ import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -54,7 +55,8 @@ class OtrRejectSystemTest extends TopologyASystemTest {
     /// AC-RL-20: OTR monitor in REJECT mode blocks new orders once
     /// ratio > 1.5.
     @Test
-    void orderToTradeRatio_rejectsAfterBreach() {
+    @DisplayName("order to trade ratio rejects after breach")
+    void orderToTradeRatioRejectsAfterBreach() {
         // First order passes: ratio=0.0.
         String firstId = uniqueId();
         artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
@@ -83,7 +85,8 @@ class OtrRejectSystemTest extends TopologyASystemTest {
     /// different session (ARTIOCLIENT2) can still place orders normally — OTR
     /// monitors are per-session.
     @Test
-    void orderToTradeRatio_doesNotAffectOtherSessions() {
+    @DisplayName("order to trade ratio does not affect other sessions")
+    void orderToTradeRatioDoesNotAffectOtherSessions() {
         ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCLIENT2");
 
         String id1 = uniqueId();

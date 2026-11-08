@@ -4,6 +4,7 @@ import java.math.BigDecimal;
 import java.time.Duration;
 import java.util.UUID;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
@@ -47,7 +48,8 @@ class PreTradeRiskLimitSystemTest extends TopologyASystemTest {
     /// -----------------------------------------------------------------
 
     @Test
-    void maxOrderNotionalCap_rejectsOverLimit() {
+    @DisplayName("max order notional cap rejects over limit")
+    void maxOrderNotionalCapRejectsOverLimit() {
         /// topology-a.yml sets max-order-notional to 10_000_000_000_000 (10 trillion
         /// notional units, currency x 10^4). An order with qty=1, price=1_000_000_000.00 would have
         /// notional = 1 * 10_000_000_000_000 which equals the limit exactly.
@@ -133,7 +135,8 @@ class PreTradeRiskLimitSystemTest extends TopologyASystemTest {
     /// -----------------------------------------------------------------
 
     @Test
-    void maxOpenExposureCap_rejectsWhenSumExceeds() {
+    @DisplayName("max open exposure cap rejects when sum exceeds")
+    void maxOpenExposureCapRejectsWhenSumExceeds() {
         /// The topology-a profile sets max-open-exposure very high (10 trillion).
         /// We confirm the tracker is live by asserting exposure grows with each
         /// resting order.
@@ -161,7 +164,8 @@ class PreTradeRiskLimitSystemTest extends TopologyASystemTest {
     /// -----------------------------------------------------------------
 
     @Test
-    void maxFirmOpenExposureCap_acrossSessions() {
+    @DisplayName("max firm open exposure cap across sessions")
+    void maxFirmOpenExposureCapAcrossSessions() {
         /// Submit orders from two sessions in the same firm. Exposure is tracked
         /// at the firm level. We confirm both contribute to the same counter.
         String id1 = uniqueId();
@@ -202,7 +206,8 @@ class PreTradeRiskLimitSystemTest extends TopologyASystemTest {
     /// third was rejected with "Open exposure limit exceeded" and the cancel left exposure
     /// behind.
     @Test
-    void repeatedAmendsOfOneOrder_areNotRejectedForExposure_andLeaveNothingBehind() {
+    @DisplayName("repeated amends of one order are not rejected for exposure and leave nothing behind")
+    void repeatedAmendsOfOneOrderAreNotRejectedForExposureAndLeaveNothingBehind() {
         long baseline = openOrderTracker.totalExposure();
         // At the instrument's highest price, 1,000.00, 400,000 is $4 * 10^8: 4 * 10^12 in notional units
         // (currency x 10^4, whatever the price scale).

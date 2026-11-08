@@ -11,6 +11,7 @@ import java.util.List;
 
 import org.h2.jdbcx.JdbcDataSource;
 import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -83,7 +84,8 @@ class BestExecutionAuditTest {
     }
 
     @Test
-    void aJournaledRecord_isRecordedWithItsPositionClientIdsAndDate() {
+    @DisplayName("a journaled record is recorded with its position client ids and date")
+    void aJournaledRecordIsRecordedWithItsPositionClientIdsAndDate() {
         RfqBestExecution r = record(1L, 12L, false, 3_000L);
         RfqEvent[] events = {new RfqBestExecutionEvent(r, 11)};
         RfqJournalSource source = new RfqJournalSource(journalOf(events), DATE, IDS);
@@ -104,7 +106,8 @@ class BestExecutionAuditTest {
     }
 
     @Test
-    void theFeed_dropsAndCountsWhenFull_andItsRecordsHavePosition0() {
+    @DisplayName("the feed drops and counts when full and its records have position 0")
+    void theFeedDropsAndCountsWhenFullAndItsRecordsHavePosition0() {
         BestExecutionFeed feed = new BestExecutionFeed(256, DATE, IDS);
         for (int i = 0; i < 256; i++) {
             assertThat(feed.offer(record(1L, i, false, 3_000L))).isTrue();
@@ -119,7 +122,8 @@ class BestExecutionAuditTest {
     }
 
     @Test
-    void theFileStore_writesJsonLines_andTheReaderReadsThemBack_byRfqAndByDate() {
+    @DisplayName("the file store writes json lines and the reader reads them back by rfq and by date")
+    void theFileStoreWritesJsonLinesAndTheReaderReadsThemBackByRfqAndByDate() {
         FileAuditStore store = new FileAuditStore(dir, TradeRecordFormatter.Format.CSV);
         store.write(List.of(stored(record(1L, 1L, false, 3_000L).withClientIds(IDS), 4L),
                 stored(record(1L, 2L, false, 4_000L), 5L)), TradeRecord.SOURCE_RFQ, 5L);
@@ -142,7 +146,9 @@ class BestExecutionAuditTest {
     }
 
     @Test
-    void feedLines_withPosition0_areNeverDroppedAsRepeats_andRfqIdsReusedAcrossRunsAreAllListed() {
+    @DisplayName("feed lines with position 0 are never dropped as repeats and rfq ids reused across runs are all "
+            + "listed")
+    void feedLinesWithPosition0AreNeverDroppedAsRepeatsAndRfqIdsReusedAcrossRunsAreAllListed() {
         FileAuditStore store = new FileAuditStore(dir, TradeRecordFormatter.Format.CSV);
         // Topology A: two runs, RFQ ids starting again; no positions.
         store.write(List.of(stored(record(1L, 1L, false, 3_000L), 0L), stored(record(1L, 2L, false, 3_500L), 0L)),
@@ -157,7 +163,8 @@ class BestExecutionAuditTest {
     }
 
     @Test
-    void anIncompleteRecord_isHiddenBehindItsCompleteOne_inEveryExportPath() {
+    @DisplayName("an incomplete record is hidden behind its complete one in every export path")
+    void anIncompleteRecordIsHiddenBehindItsCompleteOneInEveryExportPath() {
         FileAuditStore store = new FileAuditStore(dir, TradeRecordFormatter.Format.CSV);
         store.write(List.of(stored(record(1L, 5L, false, 3_000L), 4L)), TradeRecord.SOURCE_RFQ, 4L);
         // A machine crash lost the record's journal entry; the restart journaled a partial one.
@@ -172,7 +179,8 @@ class BestExecutionAuditTest {
     }
 
     @Test
-    void aDatesPages_coverEachRecordOnce() {
+    @DisplayName("a dates pages cover each record once")
+    void aDatesPagesCoverEachRecordOnce() {
         FileAuditStore store = new FileAuditStore(dir, TradeRecordFormatter.Format.CSV);
         List<BestExecutionRecord> batch = new ArrayList<>();
         for (int i = 1; i <= 5; i++) {
@@ -191,7 +199,8 @@ class BestExecutionAuditTest {
     }
 
     @Test
-    void theJdbcStore_writesOnce_keepsTheCompleteRecord_andTheReaderPages() throws Exception {
+    @DisplayName("the jdbc store writes once keeps the complete record and the reader pages")
+    void theJdbcStoreWritesOnceKeepsTheCompleteRecordAndTheReaderPages() throws Exception {
         JdbcDataSource ds = new JdbcDataSource();
         ds.setURL("jdbc:h2:mem:bx-" + System.nanoTime() + ";DB_CLOSE_DELAY=-1");
         try (Connection c = ds.getConnection(); Statement s = c.createStatement()) {
@@ -235,7 +244,8 @@ class BestExecutionAuditTest {
     }
 
     @Test
-    void aCompleteRecord_replacesAnIncompleteOne_inTheTable() throws Exception {
+    @DisplayName("a complete record replaces an incomplete one in the table")
+    void aCompleteRecordReplacesAnIncompleteOneInTheTable() throws Exception {
         JdbcDataSource ds = new JdbcDataSource();
         ds.setURL("jdbc:h2:mem:bx2-" + System.nanoTime() + ";DB_CLOSE_DELAY=-1");
         try (Connection c = ds.getConnection(); Statement s = c.createStatement()) {
@@ -262,7 +272,8 @@ class BestExecutionAuditTest {
     /// A record too long for the table's column is kept without its quotes, counted as not listed,
     /// rather than failing its batch for ever.
     @Test
-    void aRecordTooLongForTheTable_isKeptWithoutItsQuotes() {
+    @DisplayName("a record too long for the table is kept without its quotes")
+    void aRecordTooLongForTheTableIsKeptWithoutItsQuotes() {
         RfqBestExecution base = record(1L, 1L, false, 3_000L);
         String longId = "x".repeat(1_000);
         List<RfqBestExecution.QuoteLine> quotes = new ArrayList<>();

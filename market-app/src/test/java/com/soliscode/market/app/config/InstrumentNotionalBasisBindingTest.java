@@ -1,5 +1,6 @@
 package com.soliscode.market.app.config;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.WebApplicationType;
@@ -22,7 +23,8 @@ class InstrumentNotionalBasisBindingTest {
     static class TestConfig { }
 
     @Test
-    void theNotionalBasis_bindsOnAnInstrumentAndAGroup_andIsAbsentOtherwise() {
+    @DisplayName("the notional basis binds on an instrument and a group and is absent otherwise")
+    void theNotionalBasisBindsOnAnInstrumentAndAGroupAndIsAbsentOtherwise() {
         try (ConfigurableApplicationContext ctx = new SpringApplicationBuilder(TestConfig.class)
                 .web(WebApplicationType.NONE)
                 .run("--spring.main.banner-mode=off",
@@ -48,7 +50,8 @@ class InstrumentNotionalBasisBindingTest {
     }
 
     @Test
-    void theNoReferenceRule_isRejectByDefault_andBindsWhenGiven() {
+    @DisplayName("the no reference rule is reject by default and binds when given")
+    void theNoReferenceRuleIsRejectByDefaultAndBindsWhenGiven() {
         try (ConfigurableApplicationContext ctx = new SpringApplicationBuilder(TestConfig.class)
                 .web(WebApplicationType.NONE).run("--spring.main.banner-mode=off")) {
             assertThat(ctx.getBean(PreTradeProperties.class).marketOrderNoReference())

@@ -1,6 +1,7 @@
 package com.soliscode.market.session;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
@@ -44,7 +45,8 @@ class TradePairingCoordinatorTest {
     }
 
     @Test
-    void should_pairCrossSessionFill_andFanOutToBothFirms() {
+    @DisplayName("should pair cross session fill and fan out to both firms")
+    void shouldPairCrossSessionFillAndFanOutToBothFirms() {
         seedOrder(orderId(SESSION_A, 100), FIRM_A, "AGG-1");
         seedOrder(orderId(SESSION_B, 200), FIRM_B, "PAS-1");
 
@@ -66,7 +68,8 @@ class TradePairingCoordinatorTest {
     }
 
     @Test
-    void should_pairSelfTradeWithinSingleSession_andFanOutOnce() {
+    @DisplayName("should pair self trade within single session and fan out once")
+    void shouldPairSelfTradeWithinSingleSessionAndFanOutOnce() {
         seedOrder(orderId(SESSION_A, 100), FIRM_A, "AGG-1");
         seedOrder(orderId(SESSION_A, 101), FIRM_A, "PAS-1");
 
@@ -80,7 +83,8 @@ class TradePairingCoordinatorTest {
     }
 
     @Test
-    void should_ignoreNonFillEvents() {
+    @DisplayName("should ignore non fill events")
+    void shouldIgnoreNonFillEvents() {
         seedOrder(orderId(SESSION_A, 100), FIRM_A, "AGG-1");
         for (int execType : new int[]{0, 3, 4, 5, 6, 7, 8}) {
             coordinator.onEvent(typedEvent(orderId(SESSION_A, 100), execType));
@@ -91,7 +95,8 @@ class TradePairingCoordinatorTest {
     }
 
     @Test
-    void should_skipFillEvents_whenOrderHasNoFirm() {
+    @DisplayName("should skip fill events when order has no firm")
+    void shouldSkipFillEventsWhenOrderHasNoFirm() {
         long orderId = orderId(SESSION_A, 100);
         OrderContext immutable = new OrderContext(
                 orderId, "CL", INSTRUMENT, SESSION_A,
@@ -103,7 +108,8 @@ class TradePairingCoordinatorTest {
     }
 
     @Test
-    void should_useSnapshottedAggressorFields_whenSourceEventMutatedBetweenLegs() {
+    @DisplayName("should use snapshotted aggressor fields when source event mutated between legs")
+    void shouldUseSnapshottedAggressorFieldsWhenSourceEventMutatedBetweenLegs() {
         seedOrder(orderId(SESSION_A, 100), FIRM_A, "AGG-1");
         seedOrder(orderId(SESSION_B, 200), FIRM_B, "PAS-1");
 
@@ -129,7 +135,8 @@ class TradePairingCoordinatorTest {
     }
 
     @Test
-    void should_clearPendingState_onReset() {
+    @DisplayName("should clear pending state on reset")
+    void shouldClearPendingStateOnReset() {
         seedOrder(orderId(SESSION_A, 100), FIRM_A, "AGG-1");
         coordinator.onEvent(fillEvent(orderId(SESSION_A, 100), 10_0000L, 50L, 0L));
         assertThat(coordinator.hasPendingPair()).isTrue();
@@ -139,7 +146,8 @@ class TradePairingCoordinatorTest {
     }
 
     @Test
-    void should_beNoOp_whenDispatcherIsNull() {
+    @DisplayName("should be no op when dispatcher is null")
+    void shouldBeNoOpWhenDispatcherIsNull() {
         TradePairingCoordinator disabled = new TradePairingCoordinator(store, null);
         seedOrder(orderId(SESSION_A, 100), FIRM_A, "AGG-1");
         assertThat(disabled.isEnabled()).isFalse();

@@ -1,5 +1,6 @@
 package com.soliscode.market.api;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -17,7 +18,8 @@ class InstrumentTest {
     }
 
     @Test
-    void constructor_rejects_nonPositiveId() {
+    @DisplayName("constructor rejects non positive id")
+    void constructorRejectsNonPositiveId() {
         assertThatThrownBy(() -> new Instrument(
                 0, "SYM", 100L, 0L, 0L, 1L, 0L,
                 TradingMode.ORDER, 1L, 0L, false, null, 0, 0L,
@@ -27,7 +29,8 @@ class InstrumentTest {
     }
 
     @Test
-    void constructor_rejects_blankSymbol() {
+    @DisplayName("constructor rejects blank symbol")
+    void constructorRejectsBlankSymbol() {
         assertThatThrownBy(() -> new Instrument(
                 1, "  ", 100L, 0L, 0L, 1L, 0L,
                 TradingMode.ORDER, 1L, 0L, false, null, 0, 0L,
@@ -37,7 +40,8 @@ class InstrumentTest {
     }
 
     @Test
-    void constructor_rejects_nonPositiveTickSize() {
+    @DisplayName("constructor rejects non positive tick size")
+    void constructorRejectsNonPositiveTickSize() {
         assertThatThrownBy(() -> new Instrument(
                 1, "SYM", 0L, 0L, 0L, 1L, 0L,
                 TradingMode.ORDER, 1L, 0L, false, null, 0, 0L,
@@ -47,7 +51,8 @@ class InstrumentTest {
     }
 
     @Test
-    void constructor_rejects_nonPositiveLotSize() {
+    @DisplayName("constructor rejects non positive lot size")
+    void constructorRejectsNonPositiveLotSize() {
         assertThatThrownBy(() -> new Instrument(
                 1, "SYM", 100L, 0L, 0L, 0L, 0L,
                 TradingMode.ORDER, 1L, 0L, false, null, 0, 0L,
@@ -57,7 +62,8 @@ class InstrumentTest {
     }
 
     @Test
-    void withHalted_setsHaltedTrue_andUpdatesTimestamp() {
+    @DisplayName("with halted sets halted true and updates timestamp")
+    void withHaltedSetsHaltedTrueAndUpdatesTimestamp() {
         Instrument halted = base().withHalted(2_000_000L);
         assertThat(halted.halted()).isTrue();
         assertThat(halted.suspended()).isFalse();
@@ -66,7 +72,8 @@ class InstrumentTest {
     }
 
     @Test
-    void withResumed_setsHaltedFalse_andUpdatesTimestamp() {
+    @DisplayName("with resumed sets halted false and updates timestamp")
+    void withResumedSetsHaltedFalseAndUpdatesTimestamp() {
         Instrument halted = base().withHalted(2_000_000L);
         Instrument resumed = halted.withResumed(3_000_000L);
         assertThat(resumed.halted()).isFalse();
@@ -74,7 +81,8 @@ class InstrumentTest {
     }
 
     @Test
-    void withSuspended_setsSuspendedTrue_andUpdatesTimestamp() {
+    @DisplayName("with suspended sets suspended true and updates timestamp")
+    void withSuspendedSetsSuspendedTrueAndUpdatesTimestamp() {
         Instrument suspended = base().withSuspended(5_000_000L);
         assertThat(suspended.suspended()).isTrue();
         assertThat(suspended.halted()).isFalse();
@@ -82,7 +90,8 @@ class InstrumentTest {
     }
 
     @Test
-    void withUnsuspended_setsSuspendedFalse_andUpdatesTimestamp() {
+    @DisplayName("with unsuspended sets suspended false and updates timestamp")
+    void withUnsuspendedSetsSuspendedFalseAndUpdatesTimestamp() {
         Instrument suspended = base().withSuspended(5_000_000L);
         Instrument unsuspended = suspended.withUnsuspended(6_000_000L);
         assertThat(unsuspended.suspended()).isFalse();
@@ -90,7 +99,8 @@ class InstrumentTest {
     }
 
     @Test
-    void withHalted_preservesOtherFields() {
+    @DisplayName("with halted preserves other fields")
+    void withHaltedPreservesOtherFields() {
         Instrument inst = base();
         Instrument halted = inst.withHalted(99L);
         assertThat(halted.symbol()).isEqualTo(inst.symbol());
@@ -100,7 +110,8 @@ class InstrumentTest {
     }
 
     @Test
-    void constructor_rejects_blankGroupId() {
+    @DisplayName("constructor rejects blank group id")
+    void constructorRejectsBlankGroupId() {
         assertThatThrownBy(() -> new Instrument(
                 1, "SYM", 100L, 0L, 0L, 1L, 0L,
                 TradingMode.ORDER, 1L, 0L, false, null, 0, 0L,
@@ -110,7 +121,8 @@ class InstrumentTest {
     }
 
     @Test
-    void constructor_normalizes_nullConfigOverrides_toNone() {
+    @DisplayName("constructor normalizes null config overrides to none")
+    void constructorNormalizesNullConfigOverridesToNone() {
         Instrument inst = new Instrument(
                 1, "SYM", 100L, 0L, 0L, 1L, 0L,
                 TradingMode.ORDER, 1L, 0L, false, null, 0, 0L,
@@ -119,12 +131,14 @@ class InstrumentTest {
     }
 
     @Test
-    void backCompat20ArgCtor_defaultsConfigOverridesToNone() {
+    @DisplayName("back compat 20 arg ctor defaults config overrides to none")
+    void backCompat20ArgCtorDefaultsConfigOverridesToNone() {
         assertThat(base().configOverrides()).isEqualTo(InstrumentConfigOverrides.NONE);
     }
 
     @Test
-    void withGroupId_changesGroup_stampsTimestamp_preservesSiblings() {
+    @DisplayName("with group id changes group stamps timestamp preserves siblings")
+    void withGroupIdChangesGroupStampsTimestampPreservesSiblings() {
         Instrument inst = base().withGroupId("G2", 7_000_000L);
         assertThat(inst.groupId()).isEqualTo("G2");
         assertThat(inst.updatedAtNanos()).isEqualTo(7_000_000L);
@@ -133,14 +147,16 @@ class InstrumentTest {
     }
 
     @Test
-    void withGroupId_blank_throws() {
+    @DisplayName("with group id blank throws")
+    void withGroupIdBlankThrows() {
         assertThatThrownBy(() -> base().withGroupId("  ", 1L))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("groupId must not be blank");
     }
 
     @Test
-    void withConfigOverrides_setsOverrides_stampsTimestamp_preservesSiblings() {
+    @DisplayName("with config overrides sets overrides stamps timestamp preserves siblings")
+    void withConfigOverridesSetsOverridesStampsTimestampPreservesSiblings() {
         InstrumentConfigOverrides ovr = new InstrumentConfigOverrides(
                 "sched", null, null, null, null, null, null, null);
         Instrument inst = base().withConfigOverrides(ovr, 8_000_000L);
@@ -152,7 +168,8 @@ class InstrumentTest {
     }
 
     @Test
-    void withConfigOverrides_none_clearsOverrides() {
+    @DisplayName("with config overrides none clears overrides")
+    void withConfigOverridesNoneClearsOverrides() {
         Instrument withOvr = base().withConfigOverrides(
                 new InstrumentConfigOverrides("sched", null, null, null, null, null, null, null), 1L);
         Instrument cleared = withOvr.withConfigOverrides(InstrumentConfigOverrides.NONE, 2L);

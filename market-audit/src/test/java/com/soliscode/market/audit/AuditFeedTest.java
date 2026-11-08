@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -18,7 +19,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class AuditFeedTest {
 
     @Test
-    void executionsAndRfqLegs_areRead_inOrder_andOtherEventsAreNotKept() {
+    @DisplayName("executions and rfq legs are read in order and other events are not kept")
+    void executionsAndRfqLegsAreReadInOrderAndOtherEventsAreNotKept() {
         AuditFeed feed = new AuditFeed(1024, TradeDateFunction.UTC);
         feed.offerMatching(AuditFixtures.fill(2, 55L, 100L, 4, 1, 1L, 10L));
         feed.offerMatching(AuditFixtures.fill(0, 0L, 100L, 4, 1, 0L, 0L));
@@ -35,7 +37,8 @@ class AuditFeedTest {
     }
 
     @Test
-    void aFullFeed_dropsAndCounts_andTakesMoreOnceRead() {
+    @DisplayName("a full feed drops and counts and takes more once read")
+    void aFullFeedDropsAndCountsAndTakesMoreOnceRead() {
         AuditFeed feed = new AuditFeed(1024, TradeDateFunction.UTC);
         for (int i = 0; i < 1024; i++) {
             assertThat(feed.offerRfq(AuditFixtures.leg(i, 1L, 0, 0, 1L, 1L))).isTrue();
@@ -49,7 +52,8 @@ class AuditFeedTest {
     }
 
     @Test
-    void severalProducers_loseNothingThatFits() throws InterruptedException {
+    @DisplayName("several producers lose nothing that fits")
+    void severalProducersLoseNothingThatFits() throws InterruptedException {
         AuditFeed feed = new AuditFeed(1 << 16, TradeDateFunction.UTC);
         int producers = 4;
         int each = 10_000;
@@ -88,7 +92,8 @@ class AuditFeedTest {
     }
 
     @Test
-    void aCapacityThatIsNotAPowerOfTwo_isRefused() {
+    @DisplayName("a capacity that is not a power of two is refused")
+    void aCapacityThatIsNotAPowerOfTwoIsRefused() {
         assertThatThrownBy(() -> new AuditFeed(1000, TradeDateFunction.UTC))
                 .isInstanceOf(IllegalArgumentException.class);
     }

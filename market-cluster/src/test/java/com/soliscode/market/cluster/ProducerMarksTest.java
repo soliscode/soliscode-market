@@ -1,5 +1,6 @@
 package com.soliscode.market.cluster;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.matching.SnapshotBuffer;
@@ -12,7 +13,8 @@ class ProducerMarksTest {
     private final ProducerMarks marks = new ProducerMarks();
 
     @Test
-    void requestsInOrder_areNew_andAResendIsADuplicate() {
+    @DisplayName("requests in order are new and a resend is a duplicate")
+    void requestsInOrderAreNewAndAResendIsADuplicate() {
         assertThat(marks.admit(1, 1, 1)).isEqualTo(ProducerMarks.Verdict.NEW);
         assertThat(marks.admit(1, 1, 2)).isEqualTo(ProducerMarks.Verdict.NEW);
         assertThat(marks.admit(1, 1, 2)).isEqualTo(ProducerMarks.Verdict.DUPLICATE);
@@ -21,7 +23,8 @@ class ProducerMarksTest {
     }
 
     @Test
-    void aRequestThatSkipsAhead_isAGap_andChangesNothing() {
+    @DisplayName("a request that skips ahead is a gap and changes nothing")
+    void aRequestThatSkipsAheadIsAGapAndChangesNothing() {
         marks.admit(1, 1, 1);
         assertThat(marks.admit(1, 1, 3)).isEqualTo(ProducerMarks.Verdict.GAP);
         assertThat(marks.mark(1)).isEqualTo(1);
@@ -30,13 +33,15 @@ class ProducerMarksTest {
     }
 
     @Test
-    void aNewProducer_startsAtOne() {
+    @DisplayName("a new producer starts at one")
+    void aNewProducerStartsAtOne() {
         assertThat(marks.admit(7, 1, 5)).isEqualTo(ProducerMarks.Verdict.GAP);
         assertThat(marks.admit(7, 1, 1)).isEqualTo(ProducerMarks.Verdict.NEW);
     }
 
     @Test
-    void aNewEpoch_startsAgainAtOne_andTheOldEpochIsStale() {
+    @DisplayName("a new epoch starts again at one and the old epoch is stale")
+    void aNewEpochStartsAgainAtOneAndTheOldEpochIsStale() {
         marks.admit(1, 1, 1);
         marks.admit(1, 1, 2);
         assertThat(marks.admit(1, 2, 2)).isEqualTo(ProducerMarks.Verdict.GAP);
@@ -55,7 +60,8 @@ class ProducerMarksTest {
     }
 
     @Test
-    void theMarks_surviveASnapshot() {
+    @DisplayName("the marks survive a snapshot")
+    void theMarksSurviveASnapshot() {
         marks.admit(3, 1, 1);
         marks.admit(1, 2, 1);
         marks.admit(1, 2, 2);

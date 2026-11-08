@@ -5,6 +5,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -18,7 +19,8 @@ class SupervisedProcessReadinessTest {
     Path dir;
 
     @Test
-    void aProcessWithoutAReadinessFile_isReadyWhileItRuns() {
+    @DisplayName("a process without a readiness file is ready while it runs")
+    void aProcessWithoutAReadinessFileIsReadyWhileItRuns() {
         SupervisedProcess process = new SupervisedProcess("session-active", List.of("java", "-jar", "app.jar"));
 
         assertThat(process.readinessFile()).isEmpty();
@@ -27,7 +29,8 @@ class SupervisedProcessReadinessTest {
     }
 
     @Test
-    void aProcessWithAReadinessFile_isReadyOnceTheFileExists() throws IOException {
+    @DisplayName("a process with a readiness file is ready once the file exists")
+    void aProcessWithAReadinessFileIsReadyOnceTheFileExists() throws IOException {
         Path file = dir.resolve("ready").resolve("host-1-matching-member");
         SupervisedProcess process = new SupervisedProcess("matching-member", List.of("java", "-jar", "app.jar",
                 SupervisedProcess.READINESS_FILE_OPTION + file)).withHandle(ProcessHandle.current(), System.nanoTime());

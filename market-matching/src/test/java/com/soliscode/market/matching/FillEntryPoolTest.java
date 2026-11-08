@@ -2,6 +2,7 @@ package com.soliscode.market.matching;
 
 import java.util.Objects;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -13,7 +14,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class FillEntryPoolTest {
 
     @Test
-    void should_claimEntry_when_poolHasCapacity() {
+    @DisplayName("should claim entry when pool has capacity")
+    void shouldClaimEntryWhenPoolHasCapacity() {
         FillEntryPool pool = new FillEntryPool(10);
         FillEntry entry = pool.claim();
         assertThat(entry).isNotNull();
@@ -21,7 +23,8 @@ class FillEntryPoolTest {
     }
 
     @Test
-    void should_returnNull_when_poolExhausted() {
+    @DisplayName("should return null when pool exhausted")
+    void shouldReturnNullWhenPoolExhausted() {
         FillEntryPool pool = new FillEntryPool(2);
         pool.claim();
         pool.claim();
@@ -29,7 +32,8 @@ class FillEntryPoolTest {
     }
 
     @Test
-    void should_resetFields_when_claimed() {
+    @DisplayName("should reset fields when claimed")
+    void shouldResetFieldsWhenClaimed() {
         FillEntryPool pool = new FillEntryPool(1);
         FillEntry entry = Objects.requireNonNull(pool.claim());
         entry.fillId(42L);
@@ -50,7 +54,8 @@ class FillEntryPoolTest {
     }
 
     @Test
-    void should_releaseAndReclaim() {
+    @DisplayName("should release and reclaim")
+    void shouldReleaseAndReclaim() {
         FillEntryPool pool = new FillEntryPool(1);
         FillEntry entry = Objects.requireNonNull(pool.claim());
         assertThat(pool.available()).isEqualTo(0);
@@ -60,20 +65,23 @@ class FillEntryPoolTest {
     }
 
     @Test
-    void should_rejectNonPositiveCapacity() {
+    @DisplayName("should reject non positive capacity")
+    void shouldRejectNonPositiveCapacity() {
         assertThatThrownBy(() -> new FillEntryPool(0))
                 .isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test
-    void should_reportCorrectCapacity() {
+    @DisplayName("should report correct capacity")
+    void shouldReportCorrectCapacity() {
         FillEntryPool pool = new FillEntryPool(64);
         assertThat(pool.capacity()).isEqualTo(64);
         assertThat(pool.available()).isEqualTo(64);
     }
 
     @Test
-    void should_supportFullCapacityCycling() {
+    @DisplayName("should support full capacity cycling")
+    void shouldSupportFullCapacityCycling() {
         int capacity = 20;
         FillEntryPool pool = new FillEntryPool(capacity);
         FillEntry[] entries = new FillEntry[capacity];

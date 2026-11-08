@@ -5,6 +5,7 @@ import java.util.UUID;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.api.TradingState;
@@ -56,7 +57,8 @@ class TopologyCTradingStateSystemTest extends TopologyCRelaySystemTest {
     }
 
     @Test
-    void continuousToHalted_rejectsNewOrders_allowsCancels() {
+    @DisplayName("continuous to halted rejects new orders allows cancels")
+    void continuousToHaltedRejectsNewOrdersAllowsCancels() {
         /// Submit a resting buy in CONTINUOUS.
         String restingId = uniqueId();
         artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
@@ -96,7 +98,8 @@ class TopologyCTradingStateSystemTest extends TopologyCRelaySystemTest {
     }
 
     @Test
-    void haltedToContinuous_resumesOrderEntry() {
+    @DisplayName("halted to continuous resumes order entry")
+    void haltedToContinuousResumesOrderEntry() {
         sessionTradingStateCache().setState(INSTRUMENT_DOW, TradingState.HALTED);
 
         /// While halted: rejected.
@@ -124,7 +127,8 @@ class TopologyCTradingStateSystemTest extends TopologyCRelaySystemTest {
     }
 
     @Test
-    void singleInstrumentHalted_doesNotAffectOther() {
+    @DisplayName("single instrument halted does not affect other")
+    void singleInstrumentHaltedDoesNotAffectOther() {
         // Halt MSFT only — DOW must continue accepting orders. The session-layer
         // state cache is per-instrument, so this isolation is genuine end-to-end.
         sessionTradingStateCache().setState(INSTRUMENT_MSFT, TradingState.HALTED);
@@ -149,7 +153,8 @@ class TopologyCTradingStateSystemTest extends TopologyCRelaySystemTest {
     }
 
     @Test
-    void suspendedState_rejectsNewOrders() {
+    @DisplayName("suspended state rejects new orders")
+    void suspendedStateRejectsNewOrders() {
         sessionTradingStateCache().setState(INSTRUMENT_DOW, TradingState.SUSPENDED);
 
         String rejectedId = uniqueId();
@@ -166,7 +171,8 @@ class TopologyCTradingStateSystemTest extends TopologyCRelaySystemTest {
     }
 
     @Test
-    void closedState_rejectsAllOrderEntry() {
+    @DisplayName("closed state rejects all order entry")
+    void closedStateRejectsAllOrderEntry() {
         sessionTradingStateCache().setState(INSTRUMENT_DOW, TradingState.CLOSED);
 
         String rejectedId = uniqueId();

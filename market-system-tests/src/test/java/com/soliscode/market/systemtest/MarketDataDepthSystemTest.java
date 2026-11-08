@@ -4,6 +4,7 @@ import java.math.BigDecimal;
 import java.time.Duration;
 import java.util.UUID;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.test.TopologyASystemTest;
@@ -92,7 +93,8 @@ class MarketDataDepthSystemTest extends TopologyASystemTest {
 
     /// Submit a resting order then cancel it. Snapshot should show zero levels.
     @Test
-    void cancelledOrder_removedFromSnapshot() {
+    @DisplayName("cancelled order removed from snapshot")
+    void cancelledOrderRemovedFromSnapshot() {
         String clOrdId = UUID.randomUUID().toString().substring(0, 8);
         String cancelId = UUID.randomUUID().toString().substring(0, 8);
 

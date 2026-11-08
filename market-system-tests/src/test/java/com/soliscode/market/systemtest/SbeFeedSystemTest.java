@@ -9,6 +9,7 @@ import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.Banner;
@@ -126,7 +127,8 @@ class SbeFeedSystemTest {
     /// said multicast whatever the channel was.) The trade tests below receive the feed on the
     /// channel this reply names.
     @Test
-    void theAcceptReply_namesTheLiveChannelASubscriberListensOn() {
+    @DisplayName("the accept reply names the live channel a subscriber listens on")
+    void theAcceptReplyNamesTheLiveChannelASubscriberListensOn() {
         assertThat(subscribed.isReject()).isFalse();
         assertThat(subscribed.fields()).containsEntry(10000, "AERON_IPC")
                 .containsEntry(10001, LIVE_CHANNEL + ";stream=" + LIVE_STREAM_ID)
@@ -137,7 +139,8 @@ class SbeFeedSystemTest {
     /// T-0232: one control-plane request naming two symbols is answered for both, each with its
     /// own accept reply naming its symbol. (Only the last symbol used to be served.)
     @Test
-    void aControlPlaneRequestNamingTwoSymbols_isAnsweredForBoth() {
+    @DisplayName("a control plane request naming two symbols is answered for both")
+    void aControlPlaneRequestNamingTwoSymbolsIsAnsweredForBoth() {
         String mdReqId = feed.request('1', "AAPL", "MSFT");
 
         List<SbeFeedTestClient.Reply> replies = feed.awaitReplies(mdReqId, 2, TIMEOUT);
@@ -149,7 +152,8 @@ class SbeFeedSystemTest {
 
     /// T-0232: a request is all or nothing. One unknown symbol rejects it whole, once.
     @Test
-    void aControlPlaneRequestWithAnUnknownSymbol_isRejectedWhole() {
+    @DisplayName("a control plane request with an unknown symbol is rejected whole")
+    void aControlPlaneRequestWithAnUnknownSymbolIsRejectedWhole() {
         String mdReqId = feed.request('1', "AAPL", "ZZZZ");
 
         List<SbeFeedTestClient.Reply> replies = feed.awaitReplies(mdReqId, 1, TIMEOUT);
@@ -165,7 +169,8 @@ class SbeFeedSystemTest {
     /// A trade in continuous trading is published on the SBE feed with its trade id, price and
     /// quantity.
     @Test
-    void aContinuousTrade_isPublishedOnTheSbeFeed() {
+    @DisplayName("a continuous trade is published on the sbe feed")
+    void aContinuousTradeIsPublishedOnTheSbeFeed() {
         String buyId = id();
         String sellId = id();
         buyer.send(limit(buyId, "MSFT", '1', "7", "50"), buyId);
@@ -184,7 +189,8 @@ class SbeFeedSystemTest {
     /// T-0290 (ADR 046): a price in 256ths is published exactly, at 9 decimals (schema version 2's
     /// `Price` composite). MSFT's tick is set to 1/256 for the test and put back after.
     @Test
-    void aTradeAtABinaryFraction_isPublishedExactly() throws Exception {
+    @DisplayName("a trade at a binary fraction is published exactly")
+    void aTradeAtABinaryFractionIsPublishedExactly() throws Exception {
         long tick = PriceScale.parse("0.00390625");
         tick(MSFT, tick);
         try {
@@ -215,7 +221,8 @@ class SbeFeedSystemTest {
     /// T-0234 (wire test moved here): a trade made by an auction uncross is published on the SBE
     /// feed like any other, at the auction price.
     @Test
-    void anAuctionTrade_isPublishedOnTheSbeFeed() {
+    @DisplayName("an auction trade is published on the sbe feed")
+    void anAuctionTradeIsPublishedOnTheSbeFeed() {
         TradingScheduler scheduler = venue.getBean(TradingScheduler.class);
         scheduler.transition(AAPL, TradingState.INTRADAY_AUCTION, AuctionSubPhase.COLLECTING);
         String buyId = id();

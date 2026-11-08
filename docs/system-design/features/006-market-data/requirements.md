@@ -206,10 +206,10 @@ If a market data I/O thread terminates abnormally (uncaught exception), the mark
 | AC-MD-59 | A `MarketDataRequest` for a symbol whose `DepthCache` entry is empty (no resting orders) still produces an immediate initial `MarketDataSnapshotFullRefresh` with `NoMDEntries=0` | Unit + System[^md59] |
 | AC-MD-60 | Multiple resting orders at the same price level on the same side are aggregated into a single depth entry whose `MDEntrySize` is the sum of the per-order display quantities (`OrderBook.depthSnapshot` aggregation) | System[^md60] |
 
-[^md01]: Verified by `MarketDataFIXAcceptorRequestTest.shouldSendInitialSnapshot_whenSubscribingToKnownSymbol` and `MarketDataLifecycleSystemTest.subscribe_receivesInitialSnapshotImmediately`.
-[^md03]: Verified by `MarketDataFIXAcceptorRequestTest.shouldRejectMarketDataRequest_whenSymbolIsUnknown` and `MarketDataLifecycleSystemTest.subscribeUnknownSymbol_marketDataRequestReject`.
-[^md06]: Verified by `MarketDataFIXAcceptorRequestTest.shouldNotSendAnything_whenUnsubscribingFromKnownSymbol` and `MarketDataLifecycleSystemTest.unsubscribe_stopsFurtherSnapshots`.
-[^md58]: Verified by `MarketDataFIXAcceptorRequestTest.shouldTrackSubscriptionsIndependently_acrossSymbols` and `MarketDataLifecycleSystemTest.multipleSymbolsSimultaneous_isolatedStreams`. The system test verifies per-subscription routing in `MarketDataFIXAcceptor`; per-instrument book isolation is not exercised because Topology A places both AAPL and MSFT on shard 0, sharing one `InstrumentProcessor` / `OrderBook`.
+[^md01]: Verified by `MarketDataFIXAcceptorRequestTest.shouldSendInitialSnapshot_whenSubscribingToKnownSymbol` and `MarketDataLifecycleSystemTest.subscribeReceivesInitialSnapshotImmediately`.
+[^md03]: Verified by `MarketDataFIXAcceptorRequestTest.shouldRejectMarketDataRequest_whenSymbolIsUnknown` and `MarketDataLifecycleSystemTest.subscribeUnknownSymbolMarketDataRequestReject`.
+[^md06]: Verified by `MarketDataFIXAcceptorRequestTest.shouldNotSendAnything_whenUnsubscribingFromKnownSymbol` and `MarketDataLifecycleSystemTest.unsubscribeStopsFurtherSnapshots`.
+[^md58]: Verified by `MarketDataFIXAcceptorRequestTest.shouldTrackSubscriptionsIndependently_acrossSymbols` and `MarketDataLifecycleSystemTest.multipleSymbolsSimultaneousIsolatedStreams`. The system test verifies per-subscription routing in `MarketDataFIXAcceptor`; per-instrument book isolation is not exercised because Topology A places both AAPL and MSFT on shard 0, sharing one `InstrumentProcessor` / `OrderBook`.
 [^md59]: Verified by `MarketDataFIXAcceptorRequestTest.shouldSendEmptyBookSnapshot_whenSubscribingBeforeAnyOrders` and `MarketDataLifecycleSystemTest.emptyBookSnapshotPublished`.
 [^md60]: Verified by `MarketDataLifecycleSystemTest.aggregationAcrossOrdersAtSamePriceLevel`. Aggregation is performed in `OrderBook.depthSnapshot` by summing per-order display quantities into a single per-price-level entry.
 

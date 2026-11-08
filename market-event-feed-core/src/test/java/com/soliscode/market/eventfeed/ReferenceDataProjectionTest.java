@@ -7,6 +7,7 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.api.AdminCommandType;
@@ -33,7 +34,8 @@ class ReferenceDataProjectionTest {
     private final ReferenceDataProjection projection = new ReferenceDataProjection(admin, clock::get);
 
     @Test
-    void coldStart_rebuildsEveryTableFromTheAdminSnapshot_withKeyColumns() {
+    @DisplayName("cold start rebuilds every table from the admin snapshot with key columns")
+    void coldStartRebuildsEveryTableFromTheAdminSnapshotWithKeyColumns() {
         admin.defaults();
         projection.onSourceReset(OpenResult.COLD_START, sink);
 
@@ -53,7 +55,8 @@ class ReferenceDataProjectionTest {
     }
 
     @Test
-    void entityMutations_replaceRows_softDeletesStay_andGroupDeleteRemoves() {
+    @DisplayName("entity mutations replace rows soft deletes stay and group delete removes")
+    void entityMutationsReplaceRowsSoftDeletesStayAndGroupDeleteRemoves() {
         admin.defaults();
         projection.onSourceReset(OpenResult.COLD_START, sink);
 
@@ -77,7 +80,8 @@ class ReferenceDataProjectionTest {
     /// Feature 041: an instrument's reference data is in its row as admin REST shows it, without
     /// the record's derived FIX forms; an empty block adds nothing.
     @Test
-    void anInstrumentsReferenceData_isInItsRow_withoutTheDerivedFixForms() {
+    @DisplayName("an instruments reference data is in its row without the derived fix forms")
+    void anInstrumentsReferenceDataIsInItsRowWithoutTheDerivedFixForms() {
         admin.defaults();
         projection.onSourceReset(OpenResult.COLD_START, sink);
         apply(AdminCommandType.UPDATE_INSTRUMENT, "3", "{\"id\":3,\"symbol\":\"UST10Y\","
@@ -99,7 +103,8 @@ class ReferenceDataProjectionTest {
     }
 
     @Test
-    void configSet_keepsSnapshotMetadata_andReset_rereadsTheKey() {
+    @DisplayName("config set keeps snapshot metadata and reset rereads the key")
+    void configSetKeepsSnapshotMetadataAndResetRereadsTheKey() {
         admin.defaults();
         projection.onSourceReset(OpenResult.COLD_START, sink);
 
@@ -122,7 +127,8 @@ class ReferenceDataProjectionTest {
     }
 
     @Test
-    void aConfigSetAfterRestoringTheState_keepsTheSnapshotMetadata() {
+    @DisplayName("a config set after restoring the state keeps the snapshot metadata")
+    void aConfigSetAfterRestoringTheStateKeepsTheSnapshotMetadata() {
         admin.defaults();
         projection.onSourceReset(OpenResult.COLD_START, sink);
         ReferenceDataProjection restored = new ReferenceDataProjection(admin, clock::get);
@@ -137,7 +143,8 @@ class ReferenceDataProjectionTest {
     }
 
     @Test
-    void anUnreachableAdminApi_isRetriedWithBackoff_withoutTouchingTheTables() {
+    @DisplayName("an unreachable admin api is retried with backoff without touching the tables")
+    void anUnreachableAdminApiIsRetriedWithBackoffWithoutTouchingTheTables() {
         admin.unavailable = true;
         projection.onSourceReset(OpenResult.COLD_START, sink);
         assertThat(sink.rows(ReferenceEntities.INSTRUMENTS)).isEmpty();
@@ -155,7 +162,8 @@ class ReferenceDataProjectionTest {
     }
 
     @Test
-    void aVenueReset_resynchronisesEveryTable() {
+    @DisplayName("a venue reset resynchronises every table")
+    void aVenueResetResynchronisesEveryTable() {
         admin.defaults();
         projection.onSourceReset(OpenResult.COLD_START, sink);
         apply(AdminCommandType.CREATE_FIRM, "11", "{\"id\":11,\"name\":\"G\"}", 5L);
@@ -167,7 +175,8 @@ class ReferenceDataProjectionTest {
     }
 
     @Test
-    void snapshotThenReplayingTheRetainedBroadcast_convergesOnTheSnapshotState() {
+    @DisplayName("snapshot then replaying the retained broadcast converges on the snapshot state")
+    void snapshotThenReplayingTheRetainedBroadcastConvergesOnTheSnapshotState() {
         admin.defaults();
         admin.put("/admin/firms", "{\"firms\":[{\"id\":10,\"name\":\"F-v2\",\"suspended\":false}]}");
         projection.onSourceReset(OpenResult.COLD_START, sink);
@@ -180,7 +189,8 @@ class ReferenceDataProjectionTest {
     }
 
     @Test
-    void withoutAnAdminApi_tablesComeFromTheBroadcastAlone() {
+    @DisplayName("without an admin api tables come from the broadcast alone")
+    void withoutAnAdminApiTablesComeFromTheBroadcastAlone() {
         ReferenceDataProjection broadcastOnly = new ReferenceDataProjection(null, clock::get);
         broadcastOnly.onSourceReset(OpenResult.COLD_START, sink);
         broadcastOnly.onRecord(frame(AdminCommandType.CREATE_FIRM,

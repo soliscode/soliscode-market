@@ -5,6 +5,7 @@ import java.time.Duration;
 import java.util.List;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -44,19 +45,22 @@ class ArtioFixTestClientTest {
     }
 
     @Test
-    void should_constructWithoutError() {
+    @DisplayName("should construct without error")
+    void shouldConstructWithoutError() {
         assertThat(client).isNotNull();
         assertThat(client.senderCompId()).isEqualTo("TEST_SENDER");
         assertThat(client.sessionId()).isEqualTo("FIX.4.4:TEST_SENDER->TEST_TARGET");
     }
 
     @Test
-    void should_stopWithoutStart_withoutError() {
+    @DisplayName("should stop without start without error")
+    void shouldStopWithoutStartWithoutError() {
         client.stop();
     }
 
     @Test
-    void should_routeInboundExecReport_toQueueByClOrdId() {
+    @DisplayName("should route inbound exec report to queue by cl ord id")
+    void shouldRouteInboundExecReportToQueueByClOrdId() {
         client.deliverInboundForTest(fix(
                 "8=FIX.4.4|9=40|35=8|11=ORD-001|150=0|39=0|10=000|"));
 
@@ -67,7 +71,8 @@ class ArtioFixTestClientTest {
     }
 
     @Test
-    void should_captureAllInboundMessages() {
+    @DisplayName("should capture all inbound messages")
+    void shouldCaptureAllInboundMessages() {
         client.deliverInboundForTest(fix("8=FIX.4.4|9=20|35=8|11=ORD-1|150=0|10=000|"));
         client.deliverInboundForTest(fix("8=FIX.4.4|9=20|35=9|11=ORD-2|434=1|10=000|"));
         client.deliverInboundForTest(fix("8=FIX.4.4|9=14|35=0|112=PING|10=000|"));
@@ -80,7 +85,8 @@ class ArtioFixTestClientTest {
     }
 
     @Test
-    void clearCaptured_emptiesTheList() {
+    @DisplayName("clear captured empties the list")
+    void clearCapturedEmptiesTheList() {
         client.deliverInboundForTest(fix("8=FIX.4.4|9=20|35=8|11=ORD-1|150=0|10=000|"));
         assertThat(client.capturedMessages()).hasSize(1);
 
@@ -89,7 +95,8 @@ class ArtioFixTestClientTest {
     }
 
     @Test
-    void should_filterExecType_inAwaitExecReportWithType() {
+    @DisplayName("should filter exec type in await exec report with type")
+    void shouldFilterExecTypeInAwaitExecReportWithType() {
         client.deliverInboundForTest(fix("8=FIX.4.4|9=40|35=8|11=ORD-001|150=0|39=0|10=000|"));
         client.deliverInboundForTest(fix("8=FIX.4.4|9=40|35=8|11=ORD-001|150=F|39=1|10=000|"));
 
@@ -100,7 +107,8 @@ class ArtioFixTestClientTest {
     }
 
     @Test
-    void awaitOrderCancelReject_returnsFromSameQueue() {
+    @DisplayName("await order cancel reject returns from same queue")
+    void awaitOrderCancelRejectReturnsFromSameQueue() {
         client.deliverInboundForTest(fix("8=FIX.4.4|9=40|35=9|11=ORD-001|434=99|10=000|"));
 
         FixView reject = client.awaitOrderCancelReject("ORD-001", Duration.ofMillis(100));
@@ -109,7 +117,8 @@ class ArtioFixTestClientTest {
     }
 
     @Test
-    void awaitReports_collectsExactCount() {
+    @DisplayName("await reports collects exact count")
+    void awaitReportsCollectsExactCount() {
         client.deliverInboundForTest(fix("8=FIX.4.4|9=40|35=8|11=ORD-001|150=0|39=0|10=000|"));
         client.deliverInboundForTest(fix("8=FIX.4.4|9=40|35=8|11=ORD-001|150=F|39=1|10=000|"));
         client.deliverInboundForTest(fix("8=FIX.4.4|9=40|35=8|11=ORD-001|150=F|39=2|10=000|"));
@@ -122,7 +131,8 @@ class ArtioFixTestClientTest {
     }
 
     @Test
-    void should_recordArrivalTimeNs_onFirstExecReport() {
+    @DisplayName("should record arrival time ns on first exec report")
+    void shouldRecordArrivalTimeNsOnFirstExecReport() {
         client.deliverInboundForTest(fix("8=FIX.4.4|9=40|35=8|11=ORD-001|150=0|39=0|10=000|"));
 
         Long firstNs = client.arrivalTimeNs("ORD-001");
@@ -135,7 +145,8 @@ class ArtioFixTestClientTest {
     }
 
     @Test
-    void should_recordFirstFillArrivalNs_onlyOnExecTypeF() {
+    @DisplayName("should record first fill arrival ns only on exec type f")
+    void shouldRecordFirstFillArrivalNsOnlyOnExecTypeF() {
         client.deliverInboundForTest(fix("8=FIX.4.4|9=40|35=8|11=ORD-001|150=0|39=0|10=000|"));
         assertThat(client.firstFillArrivalNs("ORD-001")).isNull();
 
@@ -145,7 +156,8 @@ class ArtioFixTestClientTest {
     }
 
     @Test
-    void should_recordTestRequestArrival_onHeartbeatWithTestReqId() {
+    @DisplayName("should record test request arrival on heartbeat with test req id")
+    void shouldRecordTestRequestArrivalOnHeartbeatWithTestReqId() {
         client.deliverInboundForTest(fix("8=FIX.4.4|9=14|35=0|112=PING-1|10=000|"));
 
         assertThat(client.testRequestArrivalTimeNs("PING-1")).isNotNull();
@@ -154,7 +166,8 @@ class ArtioFixTestClientTest {
     }
 
     @Test
-    void heartbeatRing_caps_at32() {
+    @DisplayName("heartbeat ring caps at 32")
+    void heartbeatRingCapsAt32() {
         for (int i = 0; i < 40; i++) {
             client.deliverInboundForTest(fix("8=FIX.4.4|9=14|35=0|112=PING-" + i + "|10=000|"));
         }
@@ -162,7 +175,8 @@ class ArtioFixTestClientTest {
     }
 
     @Test
-    void clearArrivalTimes_resetsBothMaps() {
+    @DisplayName("clear arrival times resets both maps")
+    void clearArrivalTimesResetsBothMaps() {
         client.deliverInboundForTest(fix("8=FIX.4.4|9=40|35=8|11=ORD-001|150=F|39=1|10=000|"));
         assertThat(client.arrivalTimeNs("ORD-001")).isNotNull();
         assertThat(client.firstFillArrivalNs("ORD-001")).isNotNull();
@@ -174,7 +188,8 @@ class ArtioFixTestClientTest {
     }
 
     @Test
-    void clearLifecycleTaps_resetsHeartbeatAndTestRequestState() {
+    @DisplayName("clear lifecycle taps resets heartbeat and test request state")
+    void clearLifecycleTapsResetsHeartbeatAndTestRequestState() {
         client.deliverInboundForTest(fix("8=FIX.4.4|9=14|35=0|112=PING-1|10=000|"));
         assertThat(client.heartbeatArrivalCount()).isEqualTo(1);
 
@@ -184,20 +199,23 @@ class ArtioFixTestClientTest {
     }
 
     @Test
-    void awaitExecReport_timesOut_whenNoMessageArrives() {
+    @DisplayName("await exec report times out when no message arrives")
+    void awaitExecReportTimesOutWhenNoMessageArrives() {
         assertThatThrownBy(() -> client.awaitExecReport("NO-SUCH", Duration.ofMillis(50)))
                 .isInstanceOf(RuntimeException.class)
                 .hasMessageContaining("Timed out");
     }
 
     @Test
-    void awaitMessageOrNull_returnsNullOnTimeout() {
+    @DisplayName("await message or null returns null on timeout")
+    void awaitMessageOrNullReturnsNullOnTimeout() {
         FixView msg = client.awaitMessageOrNull("AE", Duration.ofMillis(50));
         assertThat(msg).isNull();
     }
 
     @Test
-    void awaitMessage_findsCapturedMessageByMsgType() {
+    @DisplayName("await message finds captured message by msg type")
+    void awaitMessageFindsCapturedMessageByMsgType() {
         client.deliverInboundForTest(fix("8=FIX.4.4|9=20|35=h|336=SESSION|340=3|10=000|"));
         FixView msg = client.awaitMessage("h", Duration.ofMillis(100));
         assertThat(msg.msgType()).isEqualTo("h");
@@ -205,7 +223,8 @@ class ArtioFixTestClientTest {
     }
 
     @Test
-    void send_encoder_writesToSession_andRegistersCorrelationQueue() {
+    @DisplayName("send encoder writes to session and registers correlation queue")
+    void sendEncoderWritesToSessionAndRegistersCorrelationQueue() {
         Session mockSession = mock(Session.class);
         when(mockSession.trySend(any(Encoder.class))).thenReturn(1L);
         client.setSessionForTest(mockSession);
@@ -222,7 +241,8 @@ class ArtioFixTestClientTest {
     }
 
     @Test
-    void sendTestRequest_capturesSendTimeNs() {
+    @DisplayName("send test request captures send time ns")
+    void sendTestRequestCapturesSendTimeNs() {
         Session mockSession = mock(Session.class);
         when(mockSession.trySend(any(Encoder.class))).thenReturn(1L);
         client.setSessionForTest(mockSession);

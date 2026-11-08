@@ -13,6 +13,7 @@ import java.util.concurrent.locks.LockSupport;
 import java.util.function.BooleanSupplier;
 
 import org.agrona.ErrorHandler;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -43,7 +44,8 @@ class AeronClientTerminationGuardTest {
             DRIVER_TIMEOUT_MS, SHUTDOWN_TIMEOUT_MS, exits::add, halts::add);
 
     @Test
-    void fatalErrors_areTheDriverAndConductorTimeouts_andAeronFatalCategory() {
+    @DisplayName("fatal errors are the driver and conductor timeouts and aeron fatal category")
+    void fatalErrorsAreTheDriverAndConductorTimeoutsAndAeronFatalCategory() {
         assertThat(AeronClientTerminationGuard.isFatal(new DriverTimeoutException("driver gone"))).isTrue();
         assertThat(AeronClientTerminationGuard.isFatal(new ConductorServiceTimeoutException("late"))).isTrue();
         assertThat(AeronClientTerminationGuard.isFatal(
@@ -53,7 +55,8 @@ class AeronClientTerminationGuardTest {
     }
 
     @Test
-    void anOrdinaryError_goesToTheDelegateOnly() {
+    @DisplayName("an ordinary error goes to the delegate only")
+    void anOrdinaryErrorGoesToTheDelegateOnly() {
         List<Throwable> seen = new ArrayList<>();
         ErrorHandler handler = guard.wrap("oe-engine", seen::add);
 
@@ -65,7 +68,8 @@ class AeronClientTerminationGuardTest {
     }
 
     @Test
-    void aFatalError_startsTheShutdownOnce_andHoldsTheCallingThreadUntilInterrupted() throws Exception {
+    @DisplayName("a fatal error starts the shutdown once and holds the calling thread until interrupted")
+    void aFatalErrorStartsTheShutdownOnceAndHoldsTheCallingThreadUntilInterrupted() throws Exception {
         List<Throwable> seen = new CopyOnWriteArrayList<>();
         ErrorHandler handler = guard.wrap("oe-engine", seen::add);
         CountDownLatch returned = new CountDownLatch(1);
@@ -91,7 +95,8 @@ class AeronClientTerminationGuardTest {
     }
 
     @Test
-    void ifTheShutdownDoesNotFinish_theWatchdogHalts_andReleasesTheHeldThread() throws Exception {
+    @DisplayName("if the shutdown does not finish the watchdog halts and releases the held thread")
+    void ifTheShutdownDoesNotFinishTheWatchdogHaltsAndReleasesTheHeldThread() throws Exception {
         ErrorHandler handler = guard.wrap("md-relay", error -> { });
         CountDownLatch returned = new CountDownLatch(1);
         Thread conductor = new Thread(() -> {
@@ -106,7 +111,8 @@ class AeronClientTerminationGuardTest {
     }
 
     @Test
-    void duringANormalShutdown_aDyingClientIsLeftAlone() {
+    @DisplayName("during a normal shutdown a dying client is left alone")
+    void duringANormalShutdownADyingClientIsLeftAlone() {
         guard.shuttingDown();
         List<Throwable> seen = new ArrayList<>();
 
@@ -120,7 +126,8 @@ class AeronClientTerminationGuardTest {
     }
 
     @Test
-    void aPollFailure_stopsTheProcessOnlyWhenFatal() {
+    @DisplayName("a poll failure stops the process only when fatal")
+    void aPollFailureStopsTheProcessOnlyWhenFatal() {
         assertThat(guard.onPollFailure("oe-library", new IllegalStateException("a bug"))).isFalse();
         assertThat(exits).isEmpty();
 
@@ -129,7 +136,8 @@ class AeronClientTerminationGuardTest {
     }
 
     @Test
-    void engineAndLibraryAreClosedNormally_butLeftAloneOnceAClientHasTerminated() {
+    @DisplayName("engine and library are closed normally but left alone once a client has terminated")
+    void engineAndLibraryAreClosedNormallyButLeftAloneOnceAClientHasTerminated() {
         List<String> closed = new ArrayList<>();
         guard.closeUnlessTerminating("artioOeEngine", () -> closed.add("engine"));
         assertThat(closed).containsExactly("engine");
@@ -154,7 +162,8 @@ class AeronClientTerminationGuardTest {
     /// called on the client's conductor thread and holds it, so the client stays open (its
     /// buffers mapped) while a thread that uses it carries on; closing the client releases it.
     @Test
-    void realClient_whoseDriverDies_isHeldOpenUntilItIsClosedDeliberately(@TempDir final Path tmp) throws Exception {
+    @DisplayName("real client whose driver dies is held open until it is closed deliberately")
+    void realClientWhoseDriverDiesIsHeldOpenUntilItIsClosedDeliberately(@TempDir final Path tmp) throws Exception {
         Path aeronDir = Files.createDirectory(tmp.resolve("aeron"));
         MediaDriver driver = MediaDriver.launch(new MediaDriver.Context()
                 .aeronDirectoryName(aeronDir.toString())

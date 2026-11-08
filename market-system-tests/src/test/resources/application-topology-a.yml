@@ -223,7 +223,7 @@ market:
           cancel-on-disconnect: true
           allowed-instruments: "*"
         # T-0159: a second Firm Beta order-entry session so
-        # RateLimitSystemTest.firmRateLimit_independentOfSession can drive
+        # RateLimitSystemTest.firmRateLimitIndependentOfSession can drive
         # two sessions through the shared firm-level token bucket without a
         # dedicated rate-limit profile.
         - target-comp-id: ARTIOCLIENT2B

@@ -5,6 +5,7 @@ import java.util.List;
 
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -46,7 +47,8 @@ class InstrumentGroupRfqWindowEndToEndTest {
     }
 
     @Test
-    void venueDefault_appliesWhenNoOverride() {
+    @DisplayName("venue default applies when no override")
+    void venueDefaultAppliesWhenNoOverride() {
         Cfg props = propsWithRfqWindow(15);
 
         InstrumentEffectiveConfigResolver resolver = wireResolver(props);
@@ -62,7 +64,8 @@ class InstrumentGroupRfqWindowEndToEndTest {
     }
 
     @Test
-    void groupTier_winsOverVenue() {
+    @DisplayName("group tier wins over venue")
+    void groupTierWinsOverVenue() {
         Cfg props = propsWithGroups(15,
                 groupConfig("FAST", Duration.ofSeconds(7)));
 
@@ -81,7 +84,8 @@ class InstrumentGroupRfqWindowEndToEndTest {
     }
 
     @Test
-    void instrumentTier_winsOverGroupAndVenue() {
+    @DisplayName("instrument tier wins over group and venue")
+    void instrumentTierWinsOverGroupAndVenue() {
         Cfg props = propsWithGroups(15,
                 groupConfig("FAST", Duration.ofSeconds(7)));
 
@@ -100,7 +104,8 @@ class InstrumentGroupRfqWindowEndToEndTest {
     }
 
     @Test
-    void twoInstrumentsInDifferentGroups_resolveDifferentWindows() {
+    @DisplayName("two instruments in different groups resolve different windows")
+    void twoInstrumentsInDifferentGroupsResolveDifferentWindows() {
         Cfg props = propsWithGroups(15,
                 groupConfig("FAST", Duration.ofSeconds(5)),
                 groupConfig("SLOW", Duration.ofSeconds(60)));
@@ -125,7 +130,8 @@ class InstrumentGroupRfqWindowEndToEndTest {
     }
 
     @Test
-    void instrumentOverride_winsEvenWhenInstrumentHasNoGroup() {
+    @DisplayName("instrument override wins even when instrument has no group")
+    void instrumentOverrideWinsEvenWhenInstrumentHasNoGroup() {
         // Instrument is in DEFAULT group (no group override) but has an
         // explicit per-instrument override. Tier-1 (instrument) > tier-3 (venue).
         Cfg props = propsWithRfqWindow(15);

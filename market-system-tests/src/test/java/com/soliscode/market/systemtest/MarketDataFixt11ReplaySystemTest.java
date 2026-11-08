@@ -3,6 +3,7 @@ package com.soliscode.market.systemtest;
 import java.time.Duration;
 import java.util.UUID;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.test.IncrementalTopologyASystemTest;
@@ -30,7 +31,8 @@ class MarketDataFixt11ReplaySystemTest extends IncrementalTopologyASystemTest {
     private static final Duration TIMEOUT = Duration.ofSeconds(20);
 
     @Test
-    void fixt11ApplicationMessageRequest_reStreamsRetainedRange_inOrder() {
+    @DisplayName("fixt 11 application message request re streams retained range in order")
+    void fixt11ApplicationMessageRequestReStreamsRetainedRangeInOrder() {
         final ArtioMarketDataTestClient fixtClient =
                 additionalFixtMarketDataClient("ARTIOFIXTMD", "9");
         assertThat(fixtClient.sessionId()).startsWith("FIXT.1.1:");

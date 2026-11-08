@@ -3,6 +3,7 @@ package com.soliscode.market.admin;
 import java.util.HashSet;
 import java.util.Set;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -12,13 +13,15 @@ import static org.assertj.core.api.Assertions.assertThat;
 class AdminCorrelationIdGeneratorTest {
 
     @Test
-    void should_startAtOne() {
+    @DisplayName("should start at one")
+    void shouldStartAtOne() {
         AdminCorrelationIdGenerator gen = new AdminCorrelationIdGenerator();
         assertThat(gen.next()).isEqualTo(1L);
     }
 
     @Test
-    void should_incrementMonotonically() {
+    @DisplayName("should increment monotonically")
+    void shouldIncrementMonotonically() {
         AdminCorrelationIdGenerator gen = new AdminCorrelationIdGenerator();
         long prev = gen.next();
         for (int i = 0; i < 100; i++) {
@@ -29,7 +32,8 @@ class AdminCorrelationIdGeneratorTest {
     }
 
     @Test
-    void should_neverRepeat_inSequence() {
+    @DisplayName("should never repeat in sequence")
+    void shouldNeverRepeatInSequence() {
         AdminCorrelationIdGenerator gen = new AdminCorrelationIdGenerator();
         Set<Long> seen = new HashSet<>();
         for (int i = 0; i < 1000; i++) {

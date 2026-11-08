@@ -3,6 +3,7 @@ package com.soliscode.market.matching;
 import java.util.Objects;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -49,7 +50,8 @@ class AuctionManagerOpeningAuctionTest {
     // ----- AC-MP-7: opening uncrossing produces fills at the max-volume price -----
 
     @Test
-    void should_uncrossAtMaxVolumePrice_when_singleCrossingPriceLevel() {
+    @DisplayName("should uncross at max volume price when single crossing price level")
+    void shouldUncrossAtMaxVolumePriceWhenSingleCrossingPriceLevel() {
         placeBid(10_000L, 100L);
         placeAsk(10_000L, 100L);
 
@@ -63,7 +65,8 @@ class AuctionManagerOpeningAuctionTest {
     }
 
     @Test
-    void should_returnNoCrossing_when_bestBidBelowBestAsk() {
+    @DisplayName("should return no crossing when best bid below best ask")
+    void shouldReturnNoCrossingWhenBestBidBelowBestAsk() {
         placeBid(9_900L, 50L);
         placeAsk(10_100L, 50L);
 
@@ -75,7 +78,8 @@ class AuctionManagerOpeningAuctionTest {
     }
 
     @Test
-    void should_pickPriceMaximisingExecutableVolume_when_multipleCrossingLevels() {
+    @DisplayName("should pick price maximising executable volume when multiple crossing levels")
+    void shouldPickPriceMaximisingExecutableVolumeWhenMultipleCrossingLevels() {
         // Bid ladder
         placeBid(10_200L, 30L);
         placeBid(10_100L, 40L);
@@ -98,7 +102,8 @@ class AuctionManagerOpeningAuctionTest {
     }
 
     @Test
-    void should_useReferencePriceTieBreak_when_volumeIsEqual() {
+    @DisplayName("should use reference price tie break when volume is equal")
+    void shouldUseReferencePriceTieBreakWhenVolumeIsEqual() {
         // Build a scenario where two prices both yield the same executable volume.
         placeBid(10_100L, 50L);
         placeBid(10_000L, 50L);
@@ -114,7 +119,8 @@ class AuctionManagerOpeningAuctionTest {
     }
 
     @Test
-    void should_notUpdateClosingPriceStore_when_isClosingAuctionFalse() {
+    @DisplayName("should not update closing price store when is closing auction false")
+    void shouldNotUpdateClosingPriceStoreWhenIsClosingAuctionFalse() {
         placeBid(10_000L, 100L);
         placeAsk(10_000L, 100L);
 
@@ -127,7 +133,8 @@ class AuctionManagerOpeningAuctionTest {
     }
 
     @Test
-    void should_returnNoCrossing_when_bothSidesEmpty() {
+    @DisplayName("should return no crossing when both sides empty")
+    void shouldReturnNoCrossingWhenBothSidesEmpty() {
         AuctionResult result = auctionManager.runAuction(bids, asks, 0L, false);
 
         assertThat(result.hasCrossing()).isFalse();

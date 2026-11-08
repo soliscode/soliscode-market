@@ -5,6 +5,7 @@ import java.util.UUID;
 import java.util.concurrent.locks.LockSupport;
 
 import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -30,7 +31,8 @@ class InexactValueRejectSystemTest extends TopologyASystemTest {
     private static final Duration TIMEOUT = Duration.ofSeconds(10);
 
     @Test
-    void anOrderAtAPriceWithMoreDecimalsThanTheVenueHolds_isRejectedWithTheReason() {
+    @DisplayName("an order at a price with more decimals than the venue holds is rejected with the reason")
+    void anOrderAtAPriceWithMoreDecimalsThanTheVenueHoldsIsRejectedWithTheReason() {
         String clOrdId = UUID.randomUUID().toString().substring(0, 12);
         artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(clOrdId).symbol("AAPL").side('1').orderType('2')
@@ -45,7 +47,8 @@ class InexactValueRejectSystemTest extends TopologyASystemTest {
     }
 
     @Test
-    void aFractionalQuantity_isRejectedWithTheReason() {
+    @DisplayName("a fractional quantity is rejected with the reason")
+    void aFractionalQuantityIsRejectedWithTheReason() {
         String clOrdId = UUID.randomUUID().toString().substring(0, 12);
         artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(clOrdId).symbol("AAPL").side('1').orderType('2')
@@ -58,7 +61,8 @@ class InexactValueRejectSystemTest extends TopologyASystemTest {
     }
 
     @Test
-    void aQuoteAtAPriceWithMoreDecimalsThanTheVenueHolds_isRefusedWithARejectingStatusReport() {
+    @DisplayName("a quote at a price with more decimals than the venue holds is refused with a rejecting status report")
+    void aQuoteAtAPriceWithMoreDecimalsThanTheVenueHoldsIsRefusedWithARejectingStatusReport() {
         ArtioFixTestClient dealer = additionalArtioOrderEntryClient("ARTIOCLIENT2");
         dealer.clearCaptured();
         String requestId = UUID.randomUUID().toString().substring(0, 8);

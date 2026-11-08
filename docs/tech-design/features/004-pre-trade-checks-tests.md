@@ -126,12 +126,12 @@ Tests Rule TIF validation (step 1) and peg TIF restriction (step 1a).
 
 | Method | Validates | AC |
 |--------|-----------|----|
-| `should_reject_when_timeInForce_isSessions` | Unsupported TIF value → `OrdRejReason=0` | AC-PT-25 |
-| `should_accept_when_timeInForce_isDay` | TIF=Day → passes step 1 | — |
-| `should_accept_when_timeInForce_isGtc` | TIF=GTC → passes step 1 | — |
-| `should_accept_when_timeInForce_isGtd` | TIF=GTD → passes step 1 | — |
-| `should_accept_when_timeInForce_isIoc` | TIF=IOC → passes step 1 | — |
-| `should_accept_when_timeInForce_isFok` | TIF=FOK → passes step 1 | — |
+| `shouldRejectWhenTimeInForceIsSessions` | Unsupported TIF value → `OrdRejReason=0` | AC-PT-25 |
+| `shouldAcceptWhenTimeInForceIsDay` | TIF=Day → passes step 1 | — |
+| `shouldAcceptWhenTimeInForceIsGtc` | TIF=GTC → passes step 1 | — |
+| `shouldAcceptWhenTimeInForceIsGtd` | TIF=GTD → passes step 1 | — |
+| `shouldAcceptWhenTimeInForceIsIoc` | TIF=IOC → passes step 1 | — |
+| `shouldAcceptWhenTimeInForceIsFok` | TIF=FOK → passes step 1 | — |
 | `should_reject_when_pegOrder_hasIocTif` | Peg + TIF=IOC → `OrdRejReason=0`, Text contains "TimeInForce not compatible with peg orders" | AC-PT-120 |
 | `should_reject_when_pegOrder_hasFokTif` | Peg + TIF=FOK → same rejection | AC-PT-121 |
 | `should_accept_when_pegOrder_hasDayTif` | Peg + TIF=Day → passes step 1a | AC-PT-123 |
@@ -186,9 +186,9 @@ Tests Rule T-1 (staleness) and T-2 (future skew). Uses `FixedClock`.
 
 | Method | Validates | AC |
 |--------|-----------|----|
-| `should_reject_when_transactTimeIsTooStale` | `serverClock - transactTime > maxAgeSeconds` → `OrdRejReason=4` | AC-PT-15 |
-| `should_accept_when_transactTimeIsWithinStalenessThreshold` | Within threshold → passes | AC-PT-16 |
-| `should_reject_when_transactTimeIsTooFarInFuture` | Future skew > maxAgeSeconds → `OrdRejReason=4` | AC-PT-46 |
+| `shouldRejectWhenTransactTimeIsTooStale` | `serverClock - transactTime > maxAgeSeconds` → `OrdRejReason=4` | AC-PT-15 |
+| `shouldAcceptWhenTransactTimeIsWithinStalenessThreshold` | Within threshold → passes | AC-PT-16 |
+| `shouldRejectWhenTransactTimeIsTooFarInFuture` | Future skew > maxAgeSeconds → `OrdRejReason=4` | AC-PT-46 |
 | `should_accept_when_transactTimeIsSlightlyInFuture_withinTolerance` | Small positive future offset → passes | AC-PT-47 |
 | `should_skip_transactTimeCheck_when_notConfigured` | `transactTimeMaxAgeSeconds` absent → check skipped | — |
 
@@ -214,7 +214,7 @@ Tests Rule T-4. Uses `FixedClock`.
 | `should_reject_gtdOrder_when_expireDateIsInPast` | Past `ExpireDate` → `OrdRejReason=4`, Text contains "GTD expiry" | AC-PT-19 |
 | `should_accept_gtdOrder_when_expireDateIsInFuture` | Future `ExpireDate` → passes | AC-PT-20 |
 | `should_reject_gtdOrder_when_expireTimeIsInPast_onSameDay` | `ExpireDate` today + past `ExpireTime` → rejected | — |
-| `should_reject_gtdOrder_when_expireDateExceedsMaxGtdDays` | `ExpireDate` more than `max-gtd-days` forward → `OrdRejReason=11` (implemented in T-0236 as `PreTradeValidatorTimeTest.should_reject_gtdOrder_when_expiryIsPastTheLastAllowedDay`) | — |
+| `should_reject_gtdOrder_when_expireDateExceedsMaxGtdDays` | `ExpireDate` more than `max-gtd-days` forward → `OrdRejReason=11` (implemented in T-0236 as `PreTradeValidatorTimeTest.shouldRejectGtdOrderWhenExpiryIsPastTheLastAllowedDay`) | — |
 | `should_accept_gtdOrder_when_expireDateWithinMaxGtdDays` | Within max-gtd-days → accepted | — |
 | `should_skip_maxGtdDays_when_notConfigured` | `max-gtd-days` absent → no maximum enforced | — |
 
@@ -264,12 +264,12 @@ Tests Rule R-1 (step 11). Uses `FixedClock` to control second boundaries.
 
 | Method | Validates | AC |
 |--------|-----------|----|
-| `should_accept_orders_within_rateLimit` | Orders below per-second cap → accepted | AC-PT-48 |
-| `should_reject_when_rateLimitExceeded` | Token exhaustion → `OrdRejReason=0`, Text contains "rate limit" | AC-PT-49 |
-| `should_not_consume_rateLimit_token_for_cancelRequest` | `OrderCancelRequest` → does not decrement token | AC-PT-50 |
+| `shouldAcceptOrdersWithinRateLimit` | Orders below per-second cap → accepted | AC-PT-48 |
+| `shouldRejectWhenRateLimitExceeded` | Token exhaustion → `OrdRejReason=0`, Text contains "rate limit" | AC-PT-49 |
+| `shouldNotConsumeRateLimitTokenForCancelRequest` | `OrderCancelRequest` → does not decrement token | AC-PT-50 |
 | `should_refill_tokens_at_secondBoundary` | Clock advances to next second → tokens refill | — |
 | `should_allow_burst_above_perSecondLimit` | Burst tokens consumed first, then per-second cap applies | — |
-| `should_skip_rateLimitCheck_when_notConfigured` | `orders-per-second` absent → check skipped | — |
+| `shouldSkipRateLimitCheckWhenNotConfigured` | `orders-per-second` absent → check skipped | — |
 
 ### `PreTradeValidatorFirmRateLimitTest`
 
@@ -289,8 +289,8 @@ Tests Rule R-2 (step 12).
 
 | Method | Validates | AC |
 |--------|-----------|----|
-| `should_reject_when_maxRestingOrdersReached` | Resting count == limit → `OrdRejReason=3`, Text contains "Maximum resting orders" | AC-PT-51 |
-| `should_accept_when_belowMaxRestingOrders` | Count < limit → not rejected | AC-PT-52 |
+| `shouldRejectWhenMaxRestingOrdersReached` | Resting count == limit → `OrdRejReason=3`, Text contains "Maximum resting orders" | AC-PT-51 |
+| `shouldAcceptWhenBelowMaxRestingOrders` | Count < limit → not rejected | AC-PT-52 |
 | `should_notApplyR2_toCancelReplace` | C/R → R-2 check skipped (order already counted) | — |
 | `should_skip_restingOrderCheck_when_notConfigured` | `max-resting-orders` absent → check skipped | — |
 
@@ -303,20 +303,20 @@ Tests Rules P-4 (step 13), P-1 (step 14), P-2 (step 15), P-3 (step 16), P-AGG-1 
 | `should_reject_when_limitOrderPriceIsZero` | price=0 → P-4: `OrdRejReason=0`, Text="Price must be positive" | — |
 | `should_reject_when_limitOrderPriceIsNegative` | price < 0 → P-4 rejected | — |
 | `should_not_apply_positiveGuard_to_marketOrder` | Market order → P-4 skipped | — |
-| `should_reject_when_priceNotMultipleOfTickSize` | price % tickSize != 0 → `OrdRejReason=0`, Text="Price not a multiple of tick size" | AC-PT-01 |
-| `should_accept_when_priceIsMultipleOfTickSize` | price % tickSize == 0 → accepted | AC-PT-02 |
+| `shouldRejectWhenPriceNotMultipleOfTickSize` | price % tickSize != 0 → `OrdRejReason=0`, Text="Price not a multiple of tick size" | AC-PT-01 |
+| `shouldAcceptWhenPriceIsMultipleOfTickSize` | price % tickSize == 0 → accepted | AC-PT-02 |
 | `should_reject_stopLimit_when_stopPriceNotMultipleOfTickSize` | Stop-limit: stop price fails P-1 | AC-PT-03 |
 | `should_reject_stopLimit_when_limitPriceNotMultipleOfTickSize` | Stop-limit: limit price fails P-1 | AC-PT-03 |
-| `should_reject_when_priceBelowMinPrice` | price < lowest-price → `OrdRejReason=3`, Text="Price below minimum" | AC-PT-04 |
-| `should_reject_when_priceAboveMaxPrice` | price > highest-price → `OrdRejReason=3`, Text="Price above maximum" | AC-PT-05 |
-| `should_accept_when_priceWithinPriceBand_lastTradeReference` | Price within band, LAST_TRADE ref → accepted | AC-PT-06 |
-| `should_reject_when_priceOutsidePriceBand_lastTradeReference` | Price outside band → `OrdRejReason=3`, Text="Price outside permitted band" | AC-PT-07 |
-| `should_skip_priceBandCheck_when_noLastTradeAvailable` | No last trade (cold start) → check skipped, order accepted | AC-PT-08 |
-| `should_skip_priceBandCheck_for_marketOrder` | Market order → P-3 not applied | AC-PT-09 |
-| `should_use_bestAsk_asPriceBandReference_for_buyOrder_when_configuredBestOpposite` | Buy + BEST_OPPOSITE → uses best ask | AC-PT-10 |
-| `should_use_bestBid_asPriceBandReference_for_sellOrder_when_configuredBestOpposite` | Sell + BEST_OPPOSITE → uses best bid | AC-PT-10 |
-| `should_use_persistedReference_when_noLiveReferenceAvailable` | Persisted reference loaded at startup → used for P-3 | AC-PT-104 |
-| `should_skip_priceBand_when_noPersistedOrLiveReference` | No reference at all → check skipped | AC-PT-105 |
+| `shouldRejectWhenPriceBelowMinPrice` | price < lowest-price → `OrdRejReason=3`, Text="Price below minimum" | AC-PT-04 |
+| `shouldRejectWhenPriceAboveMaxPrice` | price > highest-price → `OrdRejReason=3`, Text="Price above maximum" | AC-PT-05 |
+| `shouldAcceptWhenPriceWithinPriceBandLastTradeReference` | Price within band, LAST_TRADE ref → accepted | AC-PT-06 |
+| `shouldRejectWhenPriceOutsidePriceBandLastTradeReference` | Price outside band → `OrdRejReason=3`, Text="Price outside permitted band" | AC-PT-07 |
+| `shouldSkipPriceBandCheckWhenNoLastTradeAvailable` | No last trade (cold start) → check skipped, order accepted | AC-PT-08 |
+| `shouldSkipPriceBandCheckForMarketOrder` | Market order → P-3 not applied | AC-PT-09 |
+| `shouldUseBestAskAsPriceBandReferenceForBuyOrderWhenConfiguredBestOpposite` | Buy + BEST_OPPOSITE → uses best ask | AC-PT-10 |
+| `shouldUseBestBidAsPriceBandReferenceForSellOrderWhenConfiguredBestOpposite` | Sell + BEST_OPPOSITE → uses best bid | AC-PT-10 |
+| `shouldUsePersistedReferenceWhenNoLiveReferenceAvailable` | Persisted reference loaded at startup → used for P-3 | AC-PT-104 |
+| `shouldSkipPriceBandWhenNoPersistedOrLiveReference` | No reference at all → check skipped | AC-PT-105 |
 | `should_reject_when_aggressiveBuyPricedTooFarAboveBestAsk` | Buy limit > bestAsk + threshold → `OrdRejReason=3`, Text="Order price too aggressive" | — |
 | `should_accept_when_aggressiveBuyPricedWithinThreshold` | Buy limit within max-ticks → accepted | — |
 | `should_skip_aggressivenessCheck_when_oppositeSideIsEmpty` | No resting asks → P-AGG-1 skipped | — |
@@ -345,17 +345,17 @@ Tests Rules Q-1 through Q-5 (steps 18–22).
 
 | Method | Validates | AC |
 |--------|-----------|----|
-| `should_reject_when_quantityBelowMinQty` | qty < min-qty → `OrdRejReason=3` | AC-PT-11 |
-| `should_reject_when_quantityAboveMaxQty` | qty > max-qty → `OrdRejReason=3` | AC-PT-12 |
-| `should_reject_when_quantityNotMultipleOfLotSize` | qty % lotSize != 0 → `OrdRejReason=0` | AC-PT-13 |
-| `should_accept_when_quantityEqualsMinQty` | qty == min-qty → at boundary, accepted | AC-PT-14 |
+| `shouldRejectWhenQuantityBelowMinQty` | qty < min-qty → `OrdRejReason=3` | AC-PT-11 |
+| `shouldRejectWhenQuantityAboveMaxQty` | qty > max-qty → `OrdRejReason=3` | AC-PT-12 |
+| `shouldRejectWhenQuantityNotMultipleOfLotSize` | qty % lotSize != 0 → `OrdRejReason=0` | AC-PT-13 |
+| `shouldAcceptWhenQuantityEqualsMinQty` | qty == min-qty → at boundary, accepted | AC-PT-14 |
 | `should_reject_when_minQtyIsNotPositive` | MinQty <= 0 → `OrdRejReason=0`, Text="MinQty must be positive" | — |
-| `should_reject_when_minQtyExceedsOrderQty` | MinQty > OrderQty → `OrdRejReason=0` | — |
+| `shouldRejectWhenMinQtyExceedsOrderQty` | MinQty > OrderQty → `OrdRejReason=0` | — |
 | `should_reject_when_minQtyNotMultipleOfLotSize` | MinQty % lotSize != 0 → `OrdRejReason=0` | — |
 | `should_skip_minQtyValidation_when_minQtyAbsentOrZero` | MinQty=0 → Q-4 skipped | — |
 | `should_reject_when_displayQtyIsNotPositive` | DisplayQty <= 0 → `OrdRejReason=0` | — |
 | `should_reject_when_displayQtyExceedsOrderQty` | DisplayQty > OrderQty → `OrdRejReason=0` | — |
-| `should_reject_when_displayQtyBelowInstrumentMinimum` | DisplayQty < instrument.minDisplayQty → `OrdRejReason=0` | — |
+| `shouldRejectWhenDisplayQtyBelowInstrumentMinimum` | DisplayQty < instrument.minDisplayQty → `OrdRejReason=0` | — |
 | `should_skip_displayQtyValidation_when_displayQtyAbsentOrZero` | DisplayQty=0 → Q-5 skipped (non-iceberg order) | — |
 
 ### `PreTradeValidatorNotionalTest`
@@ -492,7 +492,7 @@ Tests that validation steps fire in the correct order (earlier step rejects befo
 
 | Method | Validates | AC |
 |--------|-----------|----|
-| `should_accept_all_orders_when_noPreTradeLimitsConfigured` | All optional checks absent → all orders pass | AC-PT-28 |
+| `shouldAcceptAllOrdersWhenNoPreTradeLimitsConfigured` | All optional checks absent → all orders pass | AC-PT-28 |
 
 ### `RateLimiterTest`
 
@@ -641,22 +641,22 @@ Measures hot-path throughput and latency of the full 29-step validation pipeline
 
 | AC-ID | Rule | Test Class | Test Method |
 |-------|------|-----------|-------------|
-| AC-PT-01 | P-1 | `PreTradeValidatorPriceTest` | `should_reject_when_priceNotMultipleOfTickSize` |
-| AC-PT-02 | P-1 | `PreTradeValidatorPriceTest` | `should_accept_when_priceIsMultipleOfTickSize` |
+| AC-PT-01 | P-1 | `PreTradeValidatorPriceTest` | `shouldRejectWhenPriceNotMultipleOfTickSize` |
+| AC-PT-02 | P-1 | `PreTradeValidatorPriceTest` | `shouldAcceptWhenPriceIsMultipleOfTickSize` |
 | AC-PT-03 | P-1 | `PreTradeValidatorPriceTest` | `should_reject_stopLimit_when_stopPriceNotMultipleOfTickSize`, `should_reject_stopLimit_when_limitPriceNotMultipleOfTickSize` |
-| AC-PT-04 | P-2 | `PreTradeValidatorPriceTest` | `should_reject_when_priceBelowMinPrice` |
-| AC-PT-05 | P-2 | `PreTradeValidatorPriceTest` | `should_reject_when_priceAboveMaxPrice` |
-| AC-PT-06 | P-3 | `PreTradeValidatorPriceTest` | `should_accept_when_priceWithinPriceBand_lastTradeReference` |
-| AC-PT-07 | P-3 | `PreTradeValidatorPriceTest` | `should_reject_when_priceOutsidePriceBand_lastTradeReference` |
-| AC-PT-08 | P-3 | `PreTradeValidatorPriceTest` | `should_skip_priceBandCheck_when_noLastTradeAvailable` |
-| AC-PT-09 | P-3 | `PreTradeValidatorPriceTest` | `should_skip_priceBandCheck_for_marketOrder` |
-| AC-PT-10 | P-3 | `PreTradeValidatorPriceTest` | `should_use_bestAsk_asPriceBandReference_for_buyOrder_when_configuredBestOpposite`, `should_use_bestBid_asPriceBandReference_for_sellOrder_when_configuredBestOpposite` |
-| AC-PT-11 | Q-1 | `PreTradeValidatorQuantityTest` | `should_reject_when_quantityBelowMinQty` |
-| AC-PT-12 | Q-2 | `PreTradeValidatorQuantityTest` | `should_reject_when_quantityAboveMaxQty` |
-| AC-PT-13 | Q-3 | `PreTradeValidatorQuantityTest` | `should_reject_when_quantityNotMultipleOfLotSize` |
-| AC-PT-14 | Q-1 | `PreTradeValidatorQuantityTest` | `should_accept_when_quantityEqualsMinQty` |
-| AC-PT-15 | T-1 | `PreTradeValidatorTransactTimeTest` | `should_reject_when_transactTimeIsTooStale` |
-| AC-PT-16 | T-1 | `PreTradeValidatorTransactTimeTest` | `should_accept_when_transactTimeIsWithinStalenessThreshold` |
+| AC-PT-04 | P-2 | `PreTradeValidatorPriceTest` | `shouldRejectWhenPriceBelowMinPrice` |
+| AC-PT-05 | P-2 | `PreTradeValidatorPriceTest` | `shouldRejectWhenPriceAboveMaxPrice` |
+| AC-PT-06 | P-3 | `PreTradeValidatorPriceTest` | `shouldAcceptWhenPriceWithinPriceBandLastTradeReference` |
+| AC-PT-07 | P-3 | `PreTradeValidatorPriceTest` | `shouldRejectWhenPriceOutsidePriceBandLastTradeReference` |
+| AC-PT-08 | P-3 | `PreTradeValidatorPriceTest` | `shouldSkipPriceBandCheckWhenNoLastTradeAvailable` |
+| AC-PT-09 | P-3 | `PreTradeValidatorPriceTest` | `shouldSkipPriceBandCheckForMarketOrder` |
+| AC-PT-10 | P-3 | `PreTradeValidatorPriceTest` | `shouldUseBestAskAsPriceBandReferenceForBuyOrderWhenConfiguredBestOpposite`, `shouldUseBestBidAsPriceBandReferenceForSellOrderWhenConfiguredBestOpposite` |
+| AC-PT-11 | Q-1 | `PreTradeValidatorQuantityTest` | `shouldRejectWhenQuantityBelowMinQty` |
+| AC-PT-12 | Q-2 | `PreTradeValidatorQuantityTest` | `shouldRejectWhenQuantityAboveMaxQty` |
+| AC-PT-13 | Q-3 | `PreTradeValidatorQuantityTest` | `shouldRejectWhenQuantityNotMultipleOfLotSize` |
+| AC-PT-14 | Q-1 | `PreTradeValidatorQuantityTest` | `shouldAcceptWhenQuantityEqualsMinQty` |
+| AC-PT-15 | T-1 | `PreTradeValidatorTransactTimeTest` | `shouldRejectWhenTransactTimeIsTooStale` |
+| AC-PT-16 | T-1 | `PreTradeValidatorTransactTimeTest` | `shouldAcceptWhenTransactTimeIsWithinStalenessThreshold` |
 | AC-PT-17 | T-3 | `PreTradeValidatorTradingHoursTest` | `should_reject_newOrder_when_outsideTradingHours` |
 | AC-PT-18 | T-3 | `PreTradeValidatorTradingHoursTest` | `should_accept_cancel_when_outsideTradingHours` |
 | AC-PT-19 | T-4 | `PreTradeValidatorGtdExpiryTest` | `should_reject_gtdOrder_when_expireDateIsInPast` |
@@ -665,10 +665,10 @@ Measures hot-path throughput and latency of the full 29-step validation pipeline
 | AC-PT-22 | TIF-1 | `PreTradeChecksIntegrationTest` | `should_cancelGtcOrder_at_marketClose` |
 | AC-PT-23 | TIF-2 | `GtdLifecycleIntegrationTest` | `should_expireGtdOrder_at_expireTime_delivering_expiryReport` |
 | AC-PT-24 | TIF-2/TIF-1 | `GtdLifecycleIntegrationTest` | `should_cancelGtdOrder_at_marketClose_when_expireTimeIsAfterClose` |
-| AC-PT-25 | TIF | `PreTradeValidatorTifTest` | `should_reject_when_timeInForce_isSessions` |
+| AC-PT-25 | TIF | `PreTradeValidatorTifTest` | `shouldRejectWhenTimeInForceIsSessions` |
 | AC-PT-26 | P-1/CR-1 | `PreTradeValidatorCancelReplaceTest` | `should_reject_cancelReplace_when_newPriceNotMultipleOfTickSize` |
 | AC-PT-27 | Q-1/CR-1 | `PreTradeValidatorCancelReplaceTest` | `should_reject_cancelReplace_when_newQtyBelowMinQty` |
-| AC-PT-28 | — | `PreTradeValidatorUnconfiguredTest` | `should_accept_all_orders_when_noPreTradeLimitsConfigured` |
+| AC-PT-28 | — | `PreTradeValidatorUnconfiguredTest` | `shouldAcceptAllOrdersWhenNoPreTradeLimitsConfigured` |
 | AC-PT-29 | I-1 | `PreTradeValidatorInstrumentStateTest` | `should_reject_newOrder_when_instrumentIsHalted` |
 | AC-PT-30 | I-1 | `PreTradeValidatorInstrumentStateTest` | `should_reject_newOrder_when_instrumentIsSuspended` |
 | AC-PT-31 | I-1 | `PreTradeValidatorInstrumentStateTest` | `should_accept_newOrder_when_instrumentIsContinuous` |
@@ -686,13 +686,13 @@ Measures hot-path throughput and latency of the full 29-step validation pipeline
 | AC-PT-43 | D-1 | `PreTradeValidatorDuplicateClOrdIdTest` | `should_accept_sameClOrdId_inDifferentSession` |
 | AC-PT-44 | D-1 | `PreTradeValidatorDuplicateClOrdIdTest` | `should_reject_when_clOrdIdOfCancelledOrderReused` |
 | AC-PT-45 | D-1 | `PreTradeValidatorDuplicateClOrdIdTest` | `should_reject_cancelReplace_when_newClOrdIdPreviouslyUsed` |
-| AC-PT-46 | T-2 | `PreTradeValidatorTransactTimeTest` | `should_reject_when_transactTimeIsTooFarInFuture` |
+| AC-PT-46 | T-2 | `PreTradeValidatorTransactTimeTest` | `shouldRejectWhenTransactTimeIsTooFarInFuture` |
 | AC-PT-47 | T-2 | `PreTradeValidatorTransactTimeTest` | `should_accept_when_transactTimeIsSlightlyInFuture_withinTolerance` |
-| AC-PT-48 | R-1 | `PreTradeValidatorRateLimitTest` | `should_accept_orders_within_rateLimit` |
-| AC-PT-49 | R-1 | `PreTradeValidatorRateLimitTest` | `should_reject_when_rateLimitExceeded` |
-| AC-PT-50 | R-1 | `PreTradeValidatorRateLimitTest` | `should_not_consume_rateLimit_token_for_cancelRequest` |
-| AC-PT-51 | R-2 | `PreTradeValidatorRestingOrdersTest` | `should_reject_when_maxRestingOrdersReached` |
-| AC-PT-52 | R-2 | `PreTradeValidatorRestingOrdersTest` | `should_accept_when_belowMaxRestingOrders` |
+| AC-PT-48 | R-1 | `PreTradeValidatorRateLimitTest` | `shouldAcceptOrdersWithinRateLimit` |
+| AC-PT-49 | R-1 | `PreTradeValidatorRateLimitTest` | `shouldRejectWhenRateLimitExceeded` |
+| AC-PT-50 | R-1 | `PreTradeValidatorRateLimitTest` | `shouldNotConsumeRateLimitTokenForCancelRequest` |
+| AC-PT-51 | R-2 | `PreTradeValidatorRestingOrdersTest` | `shouldRejectWhenMaxRestingOrdersReached` |
+| AC-PT-52 | R-2 | `PreTradeValidatorRestingOrdersTest` | `shouldAcceptWhenBelowMaxRestingOrders` |
 | AC-PT-53 | R-2 | `PreTradeChecksIntegrationTest` | `should_freeRestingCount_after_fill_allowingNewOrder` |
 | AC-PT-54 | N-1 | `PreTradeValidatorNotionalTest` | `should_reject_when_limitOrderNotionalExceedsCap` |
 | AC-PT-55 | N-1 | `PreTradeValidatorNotionalTest` | `should_accept_when_limitOrderNotionalWithinCap` |
@@ -749,8 +749,8 @@ Measures hot-path throughput and latency of the full 29-step validation pipeline
 | AC-PT-101 | TM-1 | `PreTradeValidatorTradingModeTest` | `should_accept_cancel_when_instrumentTradingModeIsRfq` |
 | AC-PT-102 | TM-1 | `PreTradeValidatorTradingModeTest` | `should_accept_newOrder_when_instrumentTradingModeIsOrder` |
 | AC-PT-103 | TM-1 | `PreTradeValidatorTradingModeTest` | `should_accept_newOrder_when_instrumentTradingModeIsBoth` |
-| AC-PT-104 | P-3 | `PreTradeValidatorPriceTest` | `should_use_persistedReference_when_noLiveReferenceAvailable` |
-| AC-PT-105 | P-3 | `PreTradeValidatorPriceTest` | `should_skip_priceBand_when_noPersistedOrLiveReference` |
+| AC-PT-104 | P-3 | `PreTradeValidatorPriceTest` | `shouldUsePersistedReferenceWhenNoLiveReferenceAvailable` |
+| AC-PT-105 | P-3 | `PreTradeValidatorPriceTest` | `shouldSkipPriceBandWhenNoPersistedOrLiveReference` |
 | AC-PT-106 | N-1 | `PreTradeChecksIntegrationTest` | `should_skipN1_marketOrder_no_referencePrice_matching_rejects` |
 | AC-PT-107 | N-1 | `PreTradeValidatorNotionalTest` | `should_use_persistedReference_for_marketOrderNotional` |
 | AC-PT-108 | C-1 | `PreTradeValidatorStopPriceTest` | `should_use_persistedReference_for_stopSanity` |
@@ -808,7 +808,7 @@ class PreTradeValidatorPriceTest {
     }
 
     @Test
-    void should_reject_when_priceNotMultipleOfTickSize() {
+    void shouldRejectWhenPriceNotMultipleOfTickSize() {
         OrderContext ctx = OrderContextBuilder.defaults()
             .orderType(OrderType.LIMIT)
             .price(10050L)   // not a multiple of 100

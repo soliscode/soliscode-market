@@ -9,6 +9,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -75,7 +76,8 @@ class InstrumentGroupBroadcastTailerTest {
     }
 
     @Test
-    void createGroup_propagatesToRelay() throws Exception {
+    @DisplayName("create group propagates to relay")
+    void createGroupPropagatesToRelay() throws Exception {
         primary.createGroup(new NewGroupRequest(
                 "G1", "Group 1", null, Duration.ofSeconds(30),
                 Set.of("D1"), null, null, null), OPERATOR, "create").get();
@@ -94,7 +96,8 @@ class InstrumentGroupBroadcastTailerTest {
 
     /// T-0311: a group's dealers-per-request bounds are part of its broadcast form.
     @Test
-    void dealersPerRequestBounds_propagateToRelay() throws Exception {
+    @DisplayName("dealers per request bounds propagate to relay")
+    void dealersPerRequestBoundsPropagateToRelay() throws Exception {
         primary.createGroup(new NewGroupRequest("G1", "G1", null, null, null, null, null, null, null, null, null,
                 null, null, 2, 6), OPERATOR, "create").get();
         primary.updateGroup("G1", new GroupUpdate(null, FieldOverride.keep(), FieldOverride.keep(),
@@ -117,7 +120,8 @@ class InstrumentGroupBroadcastTailerTest {
     }
 
     @Test
-    void updateGroup_propagatesToRelay() throws Exception {
+    @DisplayName("update group propagates to relay")
+    void updateGroupPropagatesToRelay() throws Exception {
         primary.createGroup(new NewGroupRequest(
                 "G1", "G1", null, Duration.ofSeconds(30), null, null, null, null),
                 OPERATOR, "create").get();
@@ -137,7 +141,8 @@ class InstrumentGroupBroadcastTailerTest {
     }
 
     @Test
-    void deleteGroup_propagatesToRelay() throws Exception {
+    @DisplayName("delete group propagates to relay")
+    void deleteGroupPropagatesToRelay() throws Exception {
         primary.createGroup(new NewGroupRequest(
                 "G1", "G1", null, null, null, null, null, null), OPERATOR, "create").get();
         primary.deleteGroup("G1", OPERATOR, "remove").get();
@@ -148,7 +153,8 @@ class InstrumentGroupBroadcastTailerTest {
     }
 
     @Test
-    void replayFromStart_convergesWithRunningPeer() throws Exception {
+    @DisplayName("replay from start converges with running peer")
+    void replayFromStartConvergesWithRunningPeer() throws Exception {
         primary.createGroup(new NewGroupRequest(
                 "G1", "G1", null, Duration.ofSeconds(30), null, null, null, null),
                 OPERATOR, "create").get();
@@ -195,7 +201,8 @@ class InstrumentGroupBroadcastTailerTest {
     }
 
     @Test
-    void replayedRecord_firesListenerWithReplaySource() throws Exception {
+    @DisplayName("replayed record fires listener with replay source")
+    void replayedRecordFiresListenerWithReplaySource() throws Exception {
         AtomicReference<ChangeSource> source = new AtomicReference<>();
         relayInner.onGroupCreated((g, by, src) -> source.set(src));
 

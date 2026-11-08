@@ -5,6 +5,7 @@ import java.time.Duration;
 import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -84,7 +85,8 @@ class TopologyBMarketDataDepthSystemTest extends TopologyBSystemTest {
 
     /// Rest then cancel an order — snapshot shows empty book afterwards.
     @Test
-    void cancelledOrder_removedFromSnapshot() {
+    @DisplayName("cancelled order removed from snapshot")
+    void cancelledOrderRemovedFromSnapshot() {
         String orderId = uid();
         String cancelId = uid();
         artioMarketDataClient.subscribe("AAPL");

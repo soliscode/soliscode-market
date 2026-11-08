@@ -4,6 +4,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -12,7 +13,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 class MdSessionStatesTest {
 
     @Test
-    void aState_roundTrips_requestsInOrder() {
+    @DisplayName("a state round trips requests in order")
+    void aStateRoundTripsRequestsInOrder() {
         Map<String, byte[]> requests = new LinkedHashMap<>();
         requests.put("req-1", "8=FIX.4.4\u00019=10\u000135=V\u0001262=req-1\u0001".getBytes(StandardCharsets.US_ASCII));
         requests.put("req=2", new byte[] {1, 2, 3});
@@ -26,7 +28,8 @@ class MdSessionStatesTest {
     }
 
     @Test
-    void anEmptyRecord_readsAsNoState() {
+    @DisplayName("an empty record reads as no state")
+    void anEmptyRecordReadsAsNoState() {
         MdSessionStates.State read = MdSessionStates.decode("");
         assertThat(read.inbound()).isZero();
         assertThat(read.requests()).isEmpty();

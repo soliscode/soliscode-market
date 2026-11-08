@@ -10,6 +10,7 @@ import java.util.concurrent.locks.LockSupport;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
@@ -70,7 +71,8 @@ class PercentOfParNotionalSystemTest extends TopologyASystemTest {
     }
 
     @Test
-    void oneMillionFaceAt99_is990Thousand_withinAOneMillionOrderCap_andAFaceAboveItIsRefused() throws Exception {
+    @DisplayName("one million face at 99 is 990 thousand within a one million order cap and a face above it is refused")
+    void oneMillionFaceAt99Is990ThousandWithinAOneMillionOrderCapAndAFaceAboveItIsRefused() throws Exception {
         config.set(RiskKeys.MAX_ORDER_NOTIONAL, 1_000_000 * DOLLAR, ADMIN, "cap").get(5, TimeUnit.SECONDS);
 
         FixView accepted = order("1000000", "99");
@@ -83,7 +85,8 @@ class PercentOfParNotionalSystemTest extends TopologyASystemTest {
     }
 
     @Test
-    void theDaysFills_countAtPercentOfPar_againstTheDailyNotional() throws Exception {
+    @DisplayName("the days fills count at percent of par against the daily notional")
+    void theDaysFillsCountAtPercentOfParAgainstTheDailyNotional() throws Exception {
         ArtioFixTestClient seller = additionalArtioOrderEntryClient("ARTIOCLIENT2");
         String sellId = uniqueId();
         seller.send(ArtioNewOrderSingleBuilder.create()

@@ -2,6 +2,7 @@ package com.soliscode.market.session;
 
 import org.jctools.queues.MpscArrayQueue;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -35,7 +36,8 @@ class DropCopyDispatcherTest {
     }
 
     @Test
-    void register_addsToAllSessions_connected() {
+    @DisplayName("register adds to all sessions connected")
+    void registerAddsToAllSessionsConnected() {
         dispatcher.register("FIX.4.4:DC->CLIENT1", sessionA, 7);
 
         assertThat(dispatcher.allSessions()).hasSize(1);
@@ -46,7 +48,8 @@ class DropCopyDispatcherTest {
     }
 
     @Test
-    void markDisconnected_retainsStateAndQueue_butNotConnected() {
+    @DisplayName("mark disconnected retains state and queue but not connected")
+    void markDisconnectedRetainsStateAndQueueButNotConnected() {
         dispatcher.register("FIX.4.4:DC->CLIENT1", sessionA, 7);
         DropCopySessionState state = dispatcher.allSessions().get(0);
         MpscArrayQueue<DropCopyTradeRecord> queue = state.queue();
@@ -60,7 +63,8 @@ class DropCopyDispatcherTest {
     }
 
     @Test
-    void reregister_rebindsSession_keepsQueue_reconnects() {
+    @DisplayName("reregister rebinds session keeps queue reconnects")
+    void reregisterRebindsSessionKeepsQueueReconnects() {
         dispatcher.register("FIX.4.4:DC->CLIENT1", sessionA, 7);
         DropCopySessionState state = dispatcher.allSessions().get(0);
         MpscArrayQueue<DropCopyTradeRecord> originalQueue = state.queue();
@@ -78,7 +82,8 @@ class DropCopyDispatcherTest {
     }
 
     @Test
-    void unhold_dropsSubscription() {
+    @DisplayName("unhold drops subscription")
+    void unholdDropsSubscription() {
         dispatcher.register("FIX.4.4:DC->CLIENT1", sessionA, 7);
         dispatcher.unhold("FIX.4.4:DC->CLIENT1");
 
@@ -90,7 +95,8 @@ class DropCopyDispatcherTest {
     /// T-0307 (Feature 017 Rule DC-7): a configured session that has not logged on yet has a
     /// subscription from start-up; reports queue for it, and its logon binds the subscription.
     @Test
-    void aHeldSession_queuesReportsBeforeItsFirstLogon_andItsLogonBindsThem() {
+    @DisplayName("a held session queues reports before its first logon and its logon binds them")
+    void aHeldSessionQueuesReportsBeforeItsFirstLogonAndItsLogonBindsThem() {
         dispatcher.hold("FIX.4.4:DC->CLIENT1", 7);
         dispatcher.fanOut(record(7, 9));
         DropCopySessionState held = dispatcher.allSessions().get(0);
@@ -107,7 +113,8 @@ class DropCopyDispatcherTest {
     /// T-0307: a clean logout of a configured session keeps its queue; the trades in between reach
     /// it at its next logon.
     @Test
-    void aCleanLogout_keepsTheQueue_forTheNextLogon() {
+    @DisplayName("a clean logout keeps the queue for the next logon")
+    void aCleanLogoutKeepsTheQueueForTheNextLogon() {
         dispatcher.register("FIX.4.4:DC->CLIENT1", sessionA, 7);
         dispatcher.remove("FIX.4.4:DC->CLIENT1");
         dispatcher.fanOut(record(7, 7));
@@ -120,7 +127,8 @@ class DropCopyDispatcherTest {
 
     /// T-0307: the test reset holds the configured sessions again.
     @Test
-    void theReset_holdsTheConfiguredSessionsAgain() {
+    @DisplayName("the reset holds the configured sessions again")
+    void theResetHoldsTheConfiguredSessionsAgain() {
         dispatcher.hold("FIX.4.4:DC->CLIENT1", 7);
         dispatcher.register("FIX.4.4:DC->CLIENT1", sessionA, 7);
 
@@ -133,7 +141,8 @@ class DropCopyDispatcherTest {
     }
 
     @Test
-    void firmReassignment_replacesStaleState() {
+    @DisplayName("firm reassignment replaces stale state")
+    void firmReassignmentReplacesStaleState() {
         dispatcher.register("FIX.4.4:DC->CLIENT1", sessionA, 7);
         DropCopySessionState first = dispatcher.allSessions().get(0);
 
@@ -148,7 +157,8 @@ class DropCopyDispatcherTest {
     }
 
     @Test
-    void reset_clearsAllSubscriptions_andHoldsTheConfiguredOnesAgain() {
+    @DisplayName("reset clears all subscriptions and holds the configured ones again")
+    void resetClearsAllSubscriptionsAndHoldsTheConfiguredOnesAgain() {
         dispatcher.register("FIX.4.4:DC->CLIENT1", sessionA, 7);
         dispatcher.register("FIX.4.4:DC->CLIENT2", sessionB, 8);
         dispatcher.fanOut(record(7, 8));
@@ -163,7 +173,8 @@ class DropCopyDispatcherTest {
     }
 
     @Test
-    void fanOut_deliversToBothFirms_whenDistinct() {
+    @DisplayName("fan out delivers to both firms when distinct")
+    void fanOutDeliversToBothFirmsWhenDistinct() {
         dispatcher.register("FIX.4.4:DC->A", sessionA, 7);
         dispatcher.register("FIX.4.4:DC->B", sessionB, 8);
 
@@ -174,7 +185,8 @@ class DropCopyDispatcherTest {
     }
 
     @Test
-    void fanOut_deduplicates_whenSelfTrade() {
+    @DisplayName("fan out deduplicates when self trade")
+    void fanOutDeduplicatesWhenSelfTrade() {
         dispatcher.register("FIX.4.4:DC->A", sessionA, 7);
 
         dispatcher.fanOut(record(7, 7));
@@ -196,7 +208,8 @@ class DropCopyDispatcherTest {
     /// held (a poller's catch-up after a restart), waits, and reaches the sessions held once they are
     /// known.
     @Test
-    void aReportMadeBeforeTheConfiguredSessionsAreHeld_reachesThemOnceHeld() {
+    @DisplayName("a report made before the configured sessions are held reaches them once held")
+    void aReportMadeBeforeTheConfiguredSessionsAreHeldReachesThemOnceHeld() {
         dispatcher.awaitConfiguredSessions();
         dispatcher.fanOut(record(7, 9));
         assertThat(dispatcher.allSessions()).isEmpty();

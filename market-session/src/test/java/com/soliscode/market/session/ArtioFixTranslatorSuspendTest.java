@@ -8,6 +8,7 @@ import java.util.Objects;
 import java.util.Set;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -138,7 +139,8 @@ class ArtioFixTranslatorSuspendTest {
     }
 
     @Test
-    void newOrder_withSuspend_parksAndFiresCallback() {
+    @DisplayName("new order with suspend parks and fires callback")
+    void newOrderWithSuspendParksAndFiresCallback() {
         NewOrderSingleEncoder nos = buildLimitNos("S-001", '1', 100L, "100");
         nos.execInst("S");
 
@@ -154,7 +156,8 @@ class ArtioFixTranslatorSuspendTest {
     }
 
     @Test
-    void cancel_onSuspendedOrder_firesSuspendedCancelCallback() {
+    @DisplayName("cancel on suspended order fires suspended cancel callback")
+    void cancelOnSuspendedOrderFiresSuspendedCancelCallback() {
         NewOrderSingleEncoder nos = buildLimitNos("S-002", '1', 100L, "100");
         nos.execInst("S");
         callNewOrder(nos, 2L);
@@ -169,7 +172,8 @@ class ArtioFixTranslatorSuspendTest {
     }
 
     @Test
-    void cancelReplace_onSuspendedOrder_rejected() {
+    @DisplayName("cancel replace on suspended order rejected")
+    void cancelReplaceOnSuspendedOrderRejected() {
         NewOrderSingleEncoder nos = buildLimitNos("S-003", '1', 100L, "100");
         nos.execInst("S");
         callNewOrder(nos, 3L);
@@ -184,7 +188,8 @@ class ArtioFixTranslatorSuspendTest {
     }
 
     @Test
-    void newOrder_withoutSuspend_doesNotFireCallback() {
+    @DisplayName("new order without suspend does not fire callback")
+    void newOrderWithoutSuspendDoesNotFireCallback() {
         NewOrderSingleEncoder nos = buildLimitNos("N-001", '1', 100L, "100");
 
         MatchingCommand cmd = callNewOrder(nos, 4L);

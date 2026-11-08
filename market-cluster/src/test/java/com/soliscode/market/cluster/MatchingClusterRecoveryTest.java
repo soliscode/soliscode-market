@@ -3,6 +3,7 @@ package com.soliscode.market.cluster;
 import java.time.Duration;
 import java.util.SplittableRandom;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.slf4j.Logger;
@@ -30,7 +31,8 @@ class MatchingClusterRecoveryTest {
     private static final int AFTER_SNAPSHOT = 20_000;
 
     @Test
-    void aRestartedMemberCatchesUp_fromTheLog_andFromASnapshot() {
+    @DisplayName("a restarted member catches up from the log and from a snapshot")
+    void aRestartedMemberCatchesUpFromTheLogAndFromASnapshot() {
         try (SpikeCluster cluster = new SpikeCluster(SpikeCluster.workDir("recovery"), 3,
                 new SpikeVenue(4, 1 << 15), "backoff", 2_000, 1 << 16)) {
             int leader = cluster.awaitLeader(TIMEOUT);

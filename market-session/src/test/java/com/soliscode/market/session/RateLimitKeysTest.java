@@ -3,6 +3,7 @@ package com.soliscode.market.session;
 import java.util.List;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -34,7 +35,8 @@ class RateLimitKeysTest {
     }
 
     @Test
-    void integerKeys_seedDefaultsFromBootConfig() {
+    @DisplayName("integer keys seed defaults from boot config")
+    void integerKeysSeedDefaultsFromBootConfig() {
         assertThat(keys.sessionCapacity().defaultValue()).isEqualTo(100);
         assertThat(keys.sessionRefillPerSecond().defaultValue()).isEqualTo(50);
         assertThat(keys.firmCapacity().defaultValue()).isEqualTo(200);
@@ -42,14 +44,16 @@ class RateLimitKeysTest {
     }
 
     @Test
-    void doubleAndEnumKeys_seedDefaultsFromBootConfig() {
+    @DisplayName("double and enum keys seed defaults from boot config")
+    void doubleAndEnumKeysSeedDefaultsFromBootConfig() {
         assertThat(keys.otrMaxRatio().defaultValue()).isEqualTo(4.0);
         assertThat(keys.otrAction().defaultValue()).isEqualTo(RateLimitChecker.OtrAction.MONITOR);
         assertThat(keys.warningThresholdPct().defaultValue()).isEqualTo(90.0);
     }
 
     @Test
-    void allKeys_areLiveImmediateVenueOperator() {
+    @DisplayName("all keys are live immediate venue operator")
+    void allKeysAreLiveImmediateVenueOperator() {
         for (ConfigKey<?> key : keys.all()) {
             assertThat(key.mutability())
                     .as("mutability of %s", key.name()).isEqualTo(Mutability.LIVE);
@@ -61,7 +65,8 @@ class RateLimitKeysTest {
     }
 
     @Test
-    void all_returnsSevenKeysInStableOrder() {
+    @DisplayName("all returns seven keys in stable order")
+    void allReturnsSevenKeysInStableOrder() {
         List<ConfigKey<?>> all = keys.all();
         assertThat(all).hasSize(7);
         assertThat(all.stream().map(ConfigKey::name).toList()).containsExactly(
@@ -77,7 +82,8 @@ class RateLimitKeysTest {
     }
 
     @Test
-    void integerValidators_acceptPositive_rejectZeroAndNegative() {
+    @DisplayName("integer validators accept positive reject zero and negative")
+    void integerValidatorsAcceptPositiveRejectZeroAndNegative() {
         for (ConfigKey<Integer> key : List.of(
                 keys.sessionCapacity(), keys.sessionRefillPerSecond(),
                 keys.firmCapacity(), keys.firmRefillPerSecond())) {
@@ -99,7 +105,8 @@ class RateLimitKeysTest {
     }
 
     @Test
-    void otrMaxRatioValidator_acceptsPositive_rejectsZeroAndNegative() {
+    @DisplayName("otr max ratio validator accepts positive rejects zero and negative")
+    void otrMaxRatioValidatorAcceptsPositiveRejectsZeroAndNegative() {
         assertThat(keys.otrMaxRatio().validator().validate(0.5, null).valid()).isTrue();
 
         ValidationResult zero = keys.otrMaxRatio().validator().validate(0.0, null);
@@ -111,7 +118,8 @@ class RateLimitKeysTest {
     }
 
     @Test
-    void warningThresholdValidator_acceptsZero_rejectsNegative() {
+    @DisplayName("warning threshold validator accepts zero rejects negative")
+    void warningThresholdValidatorAcceptsZeroRejectsNegative() {
         assertThat(keys.warningThresholdPct().validator().validate(0.0, null).valid()).isTrue();
         assertThat(keys.warningThresholdPct().validator().validate(75.0, null).valid()).isTrue();
 
@@ -123,7 +131,8 @@ class RateLimitKeysTest {
     }
 
     @Test
-    void otrActionValidator_isAlwaysValid() {
+    @DisplayName("otr action validator is always valid")
+    void otrActionValidatorIsAlwaysValid() {
         assertThat(keys.otrAction().validator()
                 .validate(RateLimitChecker.OtrAction.REJECT, null).valid()).isTrue();
     }

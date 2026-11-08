@@ -10,6 +10,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -96,7 +97,8 @@ class InstrumentDiscoveryTest {
     }
 
     @Test
-    void aListOfAllSecurities_hasEveryInstrument_withItsTickAndReferenceData() {
+    @DisplayName("a list of all securities has every instrument with its tick and reference data")
+    void aListOfAllSecuritiesHasEveryInstrumentWithItsTickAndReferenceData() {
         String y = list(4, "", "", "");
         assertThat(y).contains("|35=y|").contains("|320=REQ-1|").contains("|560=0|").contains("|393=2|")
                 .contains("|893=Y|").contains("|146=2|");
@@ -107,20 +109,23 @@ class InstrumentDiscoveryTest {
     }
 
     @Test
-    void aListForOneInstrument_byCusip_hasOnlyIt() {
+    @DisplayName("a list for one instrument by cusip has only it")
+    void aListForOneInstrumentByCusipHasOnlyIt() {
         String y = list(0, "", "91282CJL6", "1");
         assertThat(y).contains("|560=0|").contains("|146=1|").contains("|55=UST10Y|").doesNotContain("AAPL");
     }
 
     @Test
-    void aListThatMatchesNothing_saysSo_andAnUnsupportedTypeIsRefused() {
+    @DisplayName("a list that matches nothing says so and an unsupported type is refused")
+    void aListThatMatchesNothingSaysSoAndAnUnsupportedTypeIsRefused() {
         assertThat(list(0, "ZZZZ", "", "")).contains("|560=2|").doesNotContain("|146=");
         assertThat(list(0, "AAPL", "91282CJL6", "1")).as("a mismatch matches nothing").contains("|560=2|");
         assertThat(list(1, "", "", "")).as("by security type: not supported").contains("|560=1|");
     }
 
     @Test
-    void aDefinition_describesTheInstrument_orSaysItCannotMatch() {
+    @DisplayName("a definition describes the instrument or says it cannot match")
+    void aDefinitionDescribesTheInstrumentOrSaysItCannotMatch() {
         String d = definition("", "91282CJL6");
         assertThat(d).contains("|35=d|").contains("|320=DEF-1|").contains("|323=1|")
                 .contains("|55=UST10Y|48=91282CJL6|22=1|").contains("|969=0.00390625|").contains("|561=1000|");
@@ -132,7 +137,8 @@ class InstrumentDiscoveryTest {
     /// T-0343: a list too large for one message is split into fragments that each fit, carrying
     /// TotNoRelatedSym and LastFragment as FIX 4.4 gives them, with every instrument once, in order.
     @Test
-    void aLargeList_isSplitIntoFragmentsThatFit_withEveryInstrumentOnce() {
+    @DisplayName("a large list is split into fragments that fit with every instrument once")
+    void aLargeListIsSplitIntoFragmentsThatFitWithEveryInstrumentOnce() {
         InMemoryInstrumentService many = venueOf(250);
         int budget = 2_000;
         List<SecurityListEncoder> answer = fragments(new InstrumentDiscovery(many, budget), 4, "", "", "");
@@ -163,7 +169,8 @@ class InstrumentDiscoveryTest {
     /// T-0343: at the venue's default size, a list of thousands of instruments with full reference
     /// data is split into messages that fit Artio's session buffer with the session's header added.
     @Test
-    void atTheDefaultSize_everyFragmentFitsTheSessionBuffer() {
+    @DisplayName("at the default size every fragment fits the session buffer")
+    void atTheDefaultSizeEveryFragmentFitsTheSessionBuffer() {
         List<SecurityListEncoder> answer = fragments(new InstrumentDiscovery(venueOf(3_500)), 4, "", "", "");
         int total = 0;
         for (SecurityListEncoder fragment : answer) {

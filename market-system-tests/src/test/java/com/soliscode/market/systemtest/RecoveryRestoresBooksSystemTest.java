@@ -9,6 +9,7 @@ import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.LockSupport;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.Banner;
@@ -54,7 +55,8 @@ class RecoveryRestoresBooksSystemTest {
     private static final int OE_OUTBOUND_STREAM_ID = 14;
 
     @Test
-    void afterAFullReplay_everyRestingOrderIsBack() throws Exception {
+    @DisplayName("after a full replay every resting order is back")
+    void afterAFullReplayEveryRestingOrderIsBack() throws Exception {
         Path dir = Files.createTempDirectory("rc-books-");
         Books books = new Books();
 
@@ -77,7 +79,8 @@ class RecoveryRestoresBooksSystemTest {
     }
 
     @Test
-    void afterRestoringASnapshot_andReplayingTheTail_everyRestingOrderIsBack() throws Exception {
+    @DisplayName("after restoring a snapshot and replaying the tail every resting order is back")
+    void afterRestoringASnapshotAndReplayingTheTailEveryRestingOrderIsBack() throws Exception {
         Path dir = Files.createTempDirectory("rc-books-snap-");
         Books books = new Books();
 

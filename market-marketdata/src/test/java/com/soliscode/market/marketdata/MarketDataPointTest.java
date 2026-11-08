@@ -1,5 +1,6 @@
 package com.soliscode.market.marketdata;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -9,7 +10,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 class MarketDataPointTest {
 
     @Test
-    void should_storeAllFields() {
+    @DisplayName("should store all fields")
+    void shouldStoreAllFields() {
         long[] bidPrices = {10000L, 9900L};
         long[] bidQtys = {100L, 200L};
         long[] askPrices = {10100L, 10200L};
@@ -37,7 +39,8 @@ class MarketDataPointTest {
     }
 
     @Test
-    void should_supportValueEquality_asRecord() {
+    @DisplayName("should support value equality as record")
+    void shouldSupportValueEqualityAsRecord() {
         long[] bp = {10000L};
         long[] bq = {100L};
         long[] ap = {10100L};

@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -20,7 +21,8 @@ class PriceScaleMarkerTest {
     Path dir;
 
     @Test
-    void anEmptyStore_isMarked_andOpensAgain() throws IOException {
+    @DisplayName("an empty store is marked and opens again")
+    void anEmptyStoreIsMarkedAndOpensAgain() throws IOException {
         Path root = dir.resolve("events");
         PriceScaleMarker.require(root, "event log");
         assertThat(Files.readString(root.resolve(PriceScaleMarker.FILE_NAME)).trim()).isEqualTo("9");
@@ -29,14 +31,16 @@ class PriceScaleMarkerTest {
     }
 
     @Test
-    void aStoreHoldingOnlyQueueMetadata_holdsNoData() throws IOException {
+    @DisplayName("a store holding only queue metadata holds no data")
+    void aStoreHoldingOnlyQueueMetadataHoldsNoData() throws IOException {
         Files.writeString(dir.resolve("metadata.cq4t"), "meta");
         PriceScaleMarker.require(dir, "command log");
         assertThat(dir.resolve(PriceScaleMarker.FILE_NAME)).exists();
     }
 
     @Test
-    void dataWithNoMarker_wasWrittenAtTheOldScale_andIsRefused() throws IOException {
+    @DisplayName("data with no marker was written at the old scale and is refused")
+    void dataWithNoMarkerWasWrittenAtTheOldScaleAndIsRefused() throws IOException {
         Path segments = Files.createDirectories(dir.resolve("archive"));
         Files.writeString(segments.resolve("0-0.rec"), "data");
         assertThatThrownBy(() -> PriceScaleMarker.require(dir, "archive"))
@@ -47,7 +51,8 @@ class PriceScaleMarkerTest {
     }
 
     @Test
-    void anotherScalesMarker_isRefused() throws IOException {
+    @DisplayName("another scales marker is refused")
+    void anotherScalesMarkerIsRefused() throws IOException {
         Files.writeString(dir.resolve(PriceScaleMarker.FILE_NAME), "4\n");
         assertThatThrownBy(() -> PriceScaleMarker.require(dir, "book-change log"))
                 .isInstanceOf(IllegalStateException.class)

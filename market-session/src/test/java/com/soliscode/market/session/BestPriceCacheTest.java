@@ -4,6 +4,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -20,29 +21,34 @@ class BestPriceCacheTest {
     }
 
     @Test
-    void should_returnNull_whenInstrumentNotCached() {
+    @DisplayName("should return null when instrument not cached")
+    void shouldReturnNullWhenInstrumentNotCached() {
         assertThat(cache.get(1)).isNull();
     }
 
     @Test
-    void should_returnZeroBestBid_whenInstrumentNotCached() {
+    @DisplayName("should return zero best bid when instrument not cached")
+    void shouldReturnZeroBestBidWhenInstrumentNotCached() {
         assertThat(cache.getBestBid(1)).isEqualTo(0L);
     }
 
     @Test
-    void should_returnZeroBestAsk_whenInstrumentNotCached() {
+    @DisplayName("should return zero best ask when instrument not cached")
+    void shouldReturnZeroBestAskWhenInstrumentNotCached() {
         assertThat(cache.getBestAsk(1)).isEqualTo(0L);
     }
 
     @Test
-    void should_updateAndGetBestPrices() {
+    @DisplayName("should update and get best prices")
+    void shouldUpdateAndGetBestPrices() {
         cache.update(1, 10000L, 10100L);
         assertThat(cache.getBestBid(1)).isEqualTo(10000L);
         assertThat(cache.getBestAsk(1)).isEqualTo(10100L);
     }
 
     @Test
-    void should_isolatePerInstrument() {
+    @DisplayName("should isolate per instrument")
+    void shouldIsolatePerInstrument() {
         cache.update(1, 10000L, 10100L);
         cache.update(2, 20000L, 20100L);
         assertThat(cache.getBestBid(1)).isEqualTo(10000L);
@@ -50,7 +56,8 @@ class BestPriceCacheTest {
     }
 
     @Test
-    void should_overwriteOnSubsequentUpdate() {
+    @DisplayName("should overwrite on subsequent update")
+    void shouldOverwriteOnSubsequentUpdate() {
         cache.update(1, 10000L, 10100L);
         cache.update(1, 10050L, 10150L);
         assertThat(cache.getBestBid(1)).isEqualTo(10050L);
@@ -58,7 +65,8 @@ class BestPriceCacheTest {
     }
 
     @Test
-    void should_reportCorrectSize() {
+    @DisplayName("should report correct size")
+    void shouldReportCorrectSize() {
         assertThat(cache.size()).isEqualTo(0);
         cache.update(1, 10000L, 10100L);
         assertThat(cache.size()).isEqualTo(1);
@@ -67,7 +75,8 @@ class BestPriceCacheTest {
     }
 
     @Test
-    void should_returnBestPricesObject() {
+    @DisplayName("should return best prices object")
+    void shouldReturnBestPricesObject() {
         cache.update(1, 10000L, 10100L);
         BestPriceCache.BestPrices prices = cache.get(1);
         assertThat(prices).isNotNull();
@@ -78,7 +87,8 @@ class BestPriceCacheTest {
     /// T-0323: the poller's thread writes while the order-entry thread reads. New instruments
     /// arriving while a reader reads never break the read, and every written price is then seen.
     @Test
-    void aReaderOnAnotherThread_neverFails_whileInstrumentsAreAdded() throws InterruptedException {
+    @DisplayName("a reader on another thread never fails while instruments are added")
+    void aReaderOnAnotherThreadNeverFailsWhileInstrumentsAreAdded() throws InterruptedException {
         AtomicBoolean done = new AtomicBoolean();
         AtomicReference<Throwable> failure = new AtomicReference<>();
         Thread reader = new Thread(() -> {

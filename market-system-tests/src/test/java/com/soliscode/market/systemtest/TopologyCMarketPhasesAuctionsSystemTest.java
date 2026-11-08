@@ -4,6 +4,7 @@ import java.time.Duration;
 import java.util.UUID;
 
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -50,7 +51,8 @@ class TopologyCMarketPhasesAuctionsSystemTest extends TopologyCRelaySystemTest {
     /// fill immediately. Both sides receive ExecType='0'; fills only emit
     /// after `triggerOpeningAuctionUncrossing`.
     @Test
-    void auctionCollection_holdsOrders_noImmediateFill() {
+    @DisplayName("auction collection holds orders no immediate fill")
+    void auctionCollectionHoldsOrdersNoImmediateFill() {
         scheduler().triggerOpeningAuctionCollecting(INSTRUMENT_ID);
         pause(100);
 
@@ -89,7 +91,8 @@ class TopologyCMarketPhasesAuctionsSystemTest extends TopologyCRelaySystemTest {
     /// AC-IMD-18: after auction uncrossing, the market-data layer must emit
     /// a 35=X delta reflecting the post-auction state (book went empty).
     @Test
-    void auctionUncrossing_emitsMarketDataUpdate_afterFills_AC_IMD_18() throws Exception {
+    @DisplayName("auction uncrossing emits market data update after fills AC IMD 18")
+    void auctionUncrossingEmitsMarketDataUpdateAfterFillsAcImd18() throws Exception {
         artioMarketDataClient.subscribeIncremental(SYMBOL);
         FixView baseline = artioMarketDataClient.awaitSnapshot(SYMBOL, TIMEOUT);
         assertThat(baseline.msgType())
@@ -144,7 +147,8 @@ class TopologyCMarketPhasesAuctionsSystemTest extends TopologyCRelaySystemTest {
     /// Market orders submitted during PRE_OPEN must be rejected at the
     /// session layer (PreTradeValidator step 9).
     @Test
-    void nonMatchingPhase_rejectsMarketOrder() {
+    @DisplayName("non matching phase rejects market order")
+    void nonMatchingPhaseRejectsMarketOrder() {
         scheduler().triggerPreOpen(INSTRUMENT_ID);
         pause(100);
 
@@ -160,7 +164,8 @@ class TopologyCMarketPhasesAuctionsSystemTest extends TopologyCRelaySystemTest {
 
     /// IOC orders submitted during auction COLLECTING must be rejected.
     @Test
-    void auctionCollection_rejectsIocOrder() {
+    @DisplayName("auction collection rejects ioc order")
+    void auctionCollectionRejectsIocOrder() {
         scheduler().triggerOpeningAuctionCollecting(INSTRUMENT_ID);
         pause(100);
 

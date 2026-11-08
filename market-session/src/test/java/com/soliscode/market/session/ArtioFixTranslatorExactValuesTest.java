@@ -8,6 +8,7 @@ import java.util.Set;
 
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -86,14 +87,16 @@ class ArtioFixTranslatorExactValuesTest {
     // ---------------------------------------------------------------- orders
 
     @Test
-    void aPriceWithMoreDecimalsThanTheVenueHolds_isRejectedWithTheReason() {
+    @DisplayName("a price with more decimals than the venue holds is rejected with the reason")
+    void aPriceWithMoreDecimalsThanTheVenueHoldsIsRejectedWithTheReason() {
         assertThat(newOrder(order("C-1", 100).price(995156250001L, 10), 1L)).isNull();
         assertThat(rejections).containsExactly("ORDER:Price 99.5156250001 has more decimals than the venue's 9");
         assertThat(codes).as("the code of a tick failure: OrdRejReason 0").containsExactly(0);
     }
 
     @Test
-    void aBinaryTickPrice_isHeldExactly_andJudgedOnlyAgainstTheTick() {
+    @DisplayName("a binary tick price is held exactly and judged only against the tick")
+    void aBinaryTickPriceIsHeldExactlyAndJudgedOnlyAgainstTheTick() {
         // 99.515625 (1/64ths) had more decimals than the old scale's 4; now it is exact, and the
         // only objection is the instrument's 0.01 tick.
         assertThat(newOrder(order("C-1B", 100).price(99515625L, 6), 1L)).isNull();
@@ -101,21 +104,24 @@ class ArtioFixTranslatorExactValuesTest {
     }
 
     @Test
-    void aPriceThatTruncatedOntoATick_isNowRejected() {
+    @DisplayName("a price that truncated onto a tick is now rejected")
+    void aPriceThatTruncatedOntoATickIsNowRejected() {
         // 100.0100000001 truncated would be 100.01, on the 0.01 tick; it is refused instead.
         assertThat(newOrder(order("C-2", 100).price(1000100000001L, 10), 2L)).isNull();
         assertThat(rejections).containsExactly("ORDER:Price 100.0100000001 has more decimals than the venue's 9");
     }
 
     @Test
-    void trailingZeros_areNotExtraDecimals() {
+    @DisplayName("trailing zeros are not extra decimals")
+    void trailingZerosAreNotExtraDecimals() {
         assertThat(newOrder(order("C-3", 100).price(1005000000000L, 10), 3L)).isNotNull();
         assertThat(rejections).isEmpty();
         assertThat(acceptedPrice).as("100.5000000000").isEqualTo(PriceScale.parse("100.5"));
     }
 
     @Test
-    void aPriceTooLargeToHold_isRejectedAsExceedingALimit_notAnInternalError() {
+    @DisplayName("a price too large to hold is rejected as exceeding a limit not an internal error")
+    void aPriceTooLargeToHoldIsRejectedAsExceedingALimitNotAnInternalError() {
         assertThat(newOrder(order("C-4", 100).price(Long.MAX_VALUE / 10, 0), 4L)).isNull();
         assertThat(rejections).singleElement().asString()
                 .isEqualTo("ORDER:Price 922337203685477580 is too large for the venue to hold");
@@ -123,7 +129,8 @@ class ArtioFixTranslatorExactValuesTest {
     }
 
     @Test
-    void aFractionalOrderQty_isRejected_neverTruncated() {
+    @DisplayName("a fractional order qty is rejected never truncated")
+    void aFractionalOrderQtyIsRejectedNeverTruncated() {
         NewOrderSingleEncoder enc = order("C-5", 0).price(100L, 0);
         enc.orderQtyData().orderQty(1005L, 1);
         assertThat(newOrder(enc, 5L)).isNull();
@@ -131,7 +138,8 @@ class ArtioFixTranslatorExactValuesTest {
     }
 
     @Test
-    void aFractionalMinQtyOrMaxFloor_isRejected() {
+    @DisplayName("a fractional min qty or max floor is rejected")
+    void aFractionalMinQtyOrMaxFloorIsRejected() {
         assertThat(newOrder(order("C-6", 100).price(100L, 0).minQty(105L, 1), 6L)).isNull();
         assertThat(newOrder(order("C-7", 100).price(100L, 0).maxFloor(255L, 1), 7L)).isNull();
         assertThat(rejections).containsExactly(
@@ -139,7 +147,8 @@ class ArtioFixTranslatorExactValuesTest {
     }
 
     @Test
-    void aPegOffsetThatIsNotWholeTicks_isRejectedAsFeature025Says() {
+    @DisplayName("a peg offset that is not whole ticks is rejected as feature 025 says")
+    void aPegOffsetThatIsNotWholeTicksIsRejectedAsFeature025Says() {
         NewOrderSingleEncoder enc = order("C-8", 100);
         enc.ordType('P');
         enc.pegInstructions().pegOffsetValue(15L, 1);
@@ -149,7 +158,8 @@ class ArtioFixTranslatorExactValuesTest {
     }
 
     @Test
-    void aReplaceWithAnInexactPrice_isRejectedWithTheReason() {
+    @DisplayName("a replace with an inexact price is rejected with the reason")
+    void aReplaceWithAnInexactPriceIsRejectedWithTheReason() {
         assertThat(newOrder(order("C-9", 100).price(100L, 0), 9L)).isNotNull();
         OrderCancelReplaceRequestEncoder enc = new OrderCancelReplaceRequestEncoder();
         enc.origClOrdID("C-9");
@@ -174,7 +184,8 @@ class ArtioFixTranslatorExactValuesTest {
     // ------------------------------------------------------------------- RFQ
 
     @Test
-    void aQuoteRequestWithAFractionalQuantity_isRejected() {
+    @DisplayName("a quote request with a fractional quantity is rejected")
+    void aQuoteRequestWithAFractionalQuantityIsRejected() {
         QuoteRequestEncoder enc = new QuoteRequestEncoder();
         enc.quoteReqID(QUOTE_REQ_ID);
         QuoteRequestEncoder.RelatedSymGroupEncoder group = enc.relatedSymGroup(1);
@@ -189,7 +200,8 @@ class ArtioFixTranslatorExactValuesTest {
     }
 
     @Test
-    void aQuoteWithAnInexactPrice_isRefusedWithARejectingStatusReport() {
+    @DisplayName("a quote with an inexact price is refused with a rejecting status report")
+    void aQuoteWithAnInexactPriceIsRefusedWithARejectingStatusReport() {
         openRfq();
         assertThat(quote(quoteMsg("7").bidPx(1001234567891L, 10).offerPx(101L, 0))).isNull();
         assertThat(rejections).containsExactly("QUOTE:" + VENUE_RFQ + ":7:BidPx 100.1234567891 has more "
@@ -197,7 +209,8 @@ class ArtioFixTranslatorExactValuesTest {
     }
 
     @Test
-    void aQuoteWithAFractionalSize_isRefused() {
+    @DisplayName("a quote with a fractional size is refused")
+    void aQuoteWithAFractionalSizeIsRefused() {
         openRfq();
         QuoteEncoder enc = quoteMsg("8").bidPx(100L, 0).offerPx(101L, 0);
         enc.bidSize(105L, 1);
@@ -206,7 +219,8 @@ class ArtioFixTranslatorExactValuesTest {
     }
 
     @Test
-    void aQuotePrice_isCheckedForTickSignAndLimits_likeAnOrderPrice() {
+    @DisplayName("a quote price is checked for tick sign and limits like an order price")
+    void aQuotePriceIsCheckedForTickSignAndLimitsLikeAnOrderPrice() {
         openRfq();
         assertThat(quote(quoteMsg("1").bidPx(100005L, 3).offerPx(101L, 0))).as("100.005, off the 0.01 tick")
                 .isNull();
@@ -221,7 +235,8 @@ class ArtioFixTranslatorExactValuesTest {
     }
 
     @Test
-    void aGoodQuote_stillPasses() {
+    @DisplayName("a good quote still passes")
+    void aGoodQuoteStillPasses() {
         openRfq();
         RfqCommand cmd = quote(quoteMsg("5").bidPx(10001L, 2).offerPx(10101L, 2));
         assertThat(rejections).isEmpty();
@@ -229,7 +244,8 @@ class ArtioFixTranslatorExactValuesTest {
     }
 
     @Test
-    void aQuoteResponseWithABadPrice_isRejectedAsAnOrder() {
+    @DisplayName("a quote response with a bad price is rejected as an order")
+    void aQuoteResponseWithABadPriceIsRejectedAsAnOrder() {
         openRfq();
         QuoteResponseEncoder enc = quoteResponse("6");
         enc.offerPx(1000001L, 4);

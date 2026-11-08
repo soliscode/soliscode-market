@@ -4,6 +4,7 @@ import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.Set;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -14,7 +15,8 @@ import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 class MarketFeatureSetTest {
 
     @Test
-    void empty_returnsAllEmptyCategories() {
+    @DisplayName("empty returns all empty categories")
+    void emptyReturnsAllEmptyCategories() {
         MarketFeatureSet set = MarketFeatureSet.empty();
         assertThat(set.orderTypes()).isEmpty();
         assertThat(set.timeInForce()).isEmpty();
@@ -32,7 +34,8 @@ class MarketFeatureSetTest {
     }
 
     @Test
-    void supports_returnsTrueForEnabledValueOnEachCategory() {
+    @DisplayName("supports returns true for enabled value on each category")
+    void supportsReturnsTrueForEnabledValueOnEachCategory() {
         MarketFeatureSet set = new MarketFeatureSet(
                 EnumSet.of(OrderTypeFeature.LIMIT),
                 EnumSet.of(TifFeature.DAY),
@@ -63,7 +66,8 @@ class MarketFeatureSetTest {
     }
 
     @Test
-    void supports_returnsFalseForDisabledValue() {
+    @DisplayName("supports returns false for disabled value")
+    void supportsReturnsFalseForDisabledValue() {
         MarketFeatureSet set = MarketFeatureSet.empty();
         assertThat(set.supports(OrderTypeFeature.LIMIT)).isFalse();
         assertThat(set.supports(TifFeature.DAY)).isFalse();
@@ -95,7 +99,8 @@ class MarketFeatureSetTest {
     }
 
     @Test
-    void canonicalConstructor_acceptsNonEnumSetSourceAndCopies() {
+    @DisplayName("canonical constructor accepts non enum set source and copies")
+    void canonicalConstructorAcceptsNonEnumSetSourceAndCopies() {
         // HashSet<E> for any E ⊆ enum → freeze() must EnumSet.copyOf and
         // wrap unmodifiable.
         HashSet<OrderTypeFeature> input = new HashSet<>();

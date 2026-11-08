@@ -1,5 +1,6 @@
 package com.soliscode.market.api;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -9,7 +10,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 class KillSwitchScopeTest {
 
     @Test
-    void should_roundTripEveryScope_throughItsWireValue() {
+    @DisplayName("should round trip every scope through its wire value")
+    void shouldRoundTripEveryScopeThroughItsWireValue() {
         for (KillSwitchScope scope : KillSwitchScope.values()) {
             assertThat(KillSwitchScope.fromWireValue(scope.wireValue())).isEqualTo(scope);
         }
@@ -19,13 +21,15 @@ class KillSwitchScopeTest {
     }
 
     @Test
-    void should_returnNull_forUnsetOrUnknownWireValue() {
+    @DisplayName("should return null for unset or unknown wire value")
+    void shouldReturnNullForUnsetOrUnknownWireValue() {
         assertThat(KillSwitchScope.fromWireValue(0)).isNull();
         assertThat(KillSwitchScope.fromWireValue(4)).isNull();
     }
 
     @Test
-    void should_readTheIdFieldMatchingTheScope() {
+    @DisplayName("should read the id field matching the scope")
+    void shouldReadTheIdFieldMatchingTheScope() {
         AdminCommand command = command(AdminCommandType.BLOCK_TARGET.wireValue());
         assertThat(KillSwitchScope.SESSION.targetId(command)).isEqualTo(11);
         assertThat(KillSwitchScope.FIRM.targetId(command)).isEqualTo(22);
@@ -33,7 +37,8 @@ class KillSwitchScopeTest {
     }
 
     @Test
-    void should_mapKillSwitchCommandTypes_toTheirScope() {
+    @DisplayName("should map kill switch command types to their scope")
+    void shouldMapKillSwitchCommandTypesToTheirScope() {
         assertThat(KillSwitchScope.ofKillSwitch(AdminCommandType.KILL_SWITCH_SESSION.wireValue()))
                 .isEqualTo(KillSwitchScope.SESSION);
         assertThat(KillSwitchScope.ofKillSwitch(AdminCommandType.KILL_SWITCH_FIRM.wireValue()))

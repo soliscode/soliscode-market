@@ -1,5 +1,6 @@
 package com.soliscode.market.matching;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -10,7 +11,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 class FillEntryTest {
 
     @Test
-    void should_exposeAllFields_when_set() {
+    @DisplayName("should expose all fields when set")
+    void shouldExposeAllFieldsWhenSet() {
         FillEntry e = new FillEntry();
         e.fillId(100L);
         e.buyOrderId(200L);
@@ -28,7 +30,8 @@ class FillEntryTest {
     }
 
     @Test
-    void should_resetAllFields_when_resetCalled() {
+    @DisplayName("should reset all fields when reset called")
+    void shouldResetAllFieldsWhenResetCalled() {
         FillEntry e = new FillEntry();
         e.fillId(100L);
         e.buyOrderId(200L);

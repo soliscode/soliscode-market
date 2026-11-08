@@ -7,6 +7,7 @@ import java.util.List;
 
 import org.agrona.concurrent.UnsafeBuffer;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -69,7 +70,8 @@ class ArtioSecurityStatusRequestHandlerTest {
     }
 
     @Test
-    void snapshotRequest_sendsOneStatus_andDoesNotChangeOptOut() {
+    @DisplayName("snapshot request sends one status and does not change opt out")
+    void snapshotRequestSendsOneStatusAndDoesNotChangeOptOut() {
         cache.setState(7, TradingState.HALTED);
         captured.clear();
 
@@ -80,7 +82,8 @@ class ArtioSecurityStatusRequestHandlerTest {
     }
 
     @Test
-    void snapshotPlusUpdates_clearsOptOut_andSendsSnapshot() {
+    @DisplayName("snapshot plus updates clears opt out and sends snapshot")
+    void snapshotPlusUpdatesClearsOptOutAndSendsSnapshot() {
         broadcaster.setOptOut(SESSION, true);
         assertThat(broadcaster.isOptedOut(SESSION)).isTrue();
 
@@ -91,7 +94,8 @@ class ArtioSecurityStatusRequestHandlerTest {
     }
 
     @Test
-    void disableSubscription_setsOptOut_andSendsNothing() {
+    @DisplayName("disable subscription sets opt out and sends nothing")
+    void disableSubscriptionSetsOptOutAndSendsNothing() {
         handler.onSecurityStatusRequest(buildRequest("INST-7", '2'), SESSION);
 
         assertThat(broadcaster.isOptedOut(SESSION)).isTrue();
@@ -99,7 +103,8 @@ class ArtioSecurityStatusRequestHandlerTest {
     }
 
     @Test
-    void unknownSymbol_isIgnored() {
+    @DisplayName("unknown symbol is ignored")
+    void unknownSymbolIsIgnored() {
         handler.onSecurityStatusRequest(buildRequest("MISSING", '0'), SESSION);
 
         assertThat(captured).isEmpty();

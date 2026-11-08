@@ -2,6 +2,7 @@ package com.soliscode.market.systemtest;
 
 import java.util.Set;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -47,7 +48,8 @@ class TopologyCDynamicSessionAcceptanceSystemTest extends TopologyCRelaySystemTe
     }
 
     @Test
-    void runtimeAddedSession_canLogIn_withoutRestart() throws Exception {
+    @DisplayName("runtime added session can log in without restart")
+    void runtimeAddedSessionCanLogInWithoutRestart() throws Exception {
         String targetCompId = "DYN-CCLIENT-1";
         String senderCompId = "CMARKET";
 
@@ -75,7 +77,8 @@ class TopologyCDynamicSessionAcceptanceSystemTest extends TopologyCRelaySystemTe
     }
 
     @Test
-    void removeSession_marksSessionRemovedInMembership() throws Exception {
+    @DisplayName("remove session marks session removed in membership")
+    void removeSessionMarksSessionRemovedInMembership() throws Exception {
         // T-0131: this test originally asserted that
         // `removeSession` force-logged-out the active FIX client via
         // `marketAcceptor.disconnectSession` → `Session.logoutAndDisconnect`,
@@ -122,7 +125,8 @@ class TopologyCDynamicSessionAcceptanceSystemTest extends TopologyCRelaySystemTe
     }
 
     @Test
-    void twoFirmsEachWithSession_eachLogsIn() throws Exception {
+    @DisplayName("two firms each with session each logs in")
+    void twoFirmsEachWithSessionEachLogsIn() throws Exception {
         int firmId2 = 88;
         membershipService().createFirm(
                 new NewFirmRequest(firmId2, "Second Firm C", false),

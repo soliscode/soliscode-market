@@ -4,6 +4,7 @@ import java.math.BigDecimal;
 import java.time.Duration;
 import java.util.UUID;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
@@ -56,7 +57,8 @@ class MarketDataIncrementalSystemTest extends IncrementalTopologyASystemTest {
     /// an initial 35=W baseline, and a subsequent book-changing operation
     /// produces a 35=X with `RptSeq` strictly greater than the baseline.
     @Test
-    void incrementalSubscribe_receivesInitialSnapshot_thenIncrementalRefresh()
+    @DisplayName("incremental subscribe receives initial snapshot then incremental refresh")
+    void incrementalSubscribeReceivesInitialSnapshotThenIncrementalRefresh()
             throws Exception {
         artioMarketDataClient.subscribeIncremental("AAPL");
 
@@ -85,7 +87,8 @@ class MarketDataIncrementalSystemTest extends IncrementalTopologyASystemTest {
     /// current by every delta, so re-subscribing receives a snapshot
     /// reflecting the latest book state.
     @Test
-    void resubscribe_receivesFreshSnapshotReflectingCurrentBook()
+    @DisplayName("resubscribe receives fresh snapshot reflecting current book")
+    void resubscribeReceivesFreshSnapshotReflectingCurrentBook()
             throws Exception {
         artioMarketDataClient.subscribeIncremental("MSFT");
         artioMarketDataClient.awaitSnapshot("MSFT", TIMEOUT);  // initial baseline
@@ -120,7 +123,8 @@ class MarketDataIncrementalSystemTest extends IncrementalTopologyASystemTest {
     /// for the same `(session, symbol)` pair replaces the first and the
     /// new `MDReqID` flows through to subsequent 35=X messages.
     @Test
-    void resubscribe_subsequentDeltaCarriesNewMDReqId() throws Exception {
+    @DisplayName("resubscribe subsequent delta carries new MD req id")
+    void resubscribeSubsequentDeltaCarriesNewMDReqId() throws Exception {
         artioMarketDataClient.subscribeIncremental("AAPL");
         artioMarketDataClient.awaitSnapshot("AAPL", TIMEOUT);
 
@@ -165,7 +169,8 @@ class MarketDataIncrementalSystemTest extends IncrementalTopologyASystemTest {
     /// - the first post-recovery 35=X has `RptSeq` exactly `snapshotSeq + 1`;
     /// - no extra 35=X for the missed seq values arrives (no replay).
     @Test
-    void gapDetected_resubscribeDeliversFreshSnapshot_thenContiguousDeltaStream()
+    @DisplayName("gap detected resubscribe delivers fresh snapshot then contiguous delta stream")
+    void gapDetectedResubscribeDeliversFreshSnapshotThenContiguousDeltaStream()
             throws Exception {
         artioMarketDataClient.subscribeIncremental("AAPL");
         FixView baseline = artioMarketDataClient.awaitSnapshot("AAPL", TIMEOUT);
@@ -233,7 +238,8 @@ class MarketDataIncrementalSystemTest extends IncrementalTopologyASystemTest {
     /// This test drives AAPL into PRE_OPEN via `TradingScheduler`, subscribes
     /// incremental, submits a limit order, and asserts the delta semantics.
     @Test
-    void preOpenLimitOrder_producesIncrementalRefreshWithAddAction()
+    @DisplayName("pre open limit order produces incremental refresh with add action")
+    void preOpenLimitOrderProducesIncrementalRefreshWithAddAction()
             throws Exception {
         // Transition AAPL into PRE_OPEN. `TradingScheduler.triggerPreOpen`
         // is the same direct-invocation hook AuctionLifecycleSystemTest uses
@@ -288,7 +294,8 @@ class MarketDataIncrementalSystemTest extends IncrementalTopologyASystemTest {
     /// 5. Assert the 35=W carries the resting bid (the book is non-empty).
     /// 6. Assert no 35=X arrives afterwards (no further deltas while halted).
     @Test
-    void haltedTransition_broadcastsSingleSnapshot_toIncrementalSubscriber()
+    @DisplayName("halted transition broadcasts single snapshot to incremental subscriber")
+    void haltedTransitionBroadcastsSingleSnapshotToIncrementalSubscriber()
             throws Exception {
         artioMarketDataClient.subscribeIncremental("AAPL");
         artioMarketDataClient.awaitSnapshot("AAPL", TIMEOUT); // initial baseline
@@ -336,7 +343,8 @@ class MarketDataIncrementalSystemTest extends IncrementalTopologyASystemTest {
     /// 4. Awaits a 35=W reflecting the post-cancel book (zero bid / zero ask).
     /// 5. Asserts `RptSeq = lastSeenSeq + 1` (no double-emit from PRE_OPEN).
     @Test
-    void endOfDayCancellation_broadcastsEmptySnapshot_toIncrementalSubscriber()
+    @DisplayName("end of day cancellation broadcasts empty snapshot to incremental subscriber")
+    void endOfDayCancellationBroadcastsEmptySnapshotToIncrementalSubscriber()
             throws Exception {
         artioMarketDataClient.subscribeIncremental("AAPL");
         artioMarketDataClient.awaitSnapshot("AAPL", TIMEOUT); // initial baseline

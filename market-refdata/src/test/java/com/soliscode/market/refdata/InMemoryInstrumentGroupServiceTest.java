@@ -8,6 +8,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -42,14 +43,16 @@ class InMemoryInstrumentGroupServiceTest {
     }
 
     @Test
-    void newService_hasDefaultGroupMaterialized() {
+    @DisplayName("new service has default group materialized")
+    void newServiceHasDefaultGroupMaterialized() {
         assertThat(service.findGroup("DEFAULT")).isPresent();
         assertThat(service.allGroups()).hasSize(1);
         assertThat(service.instrumentsInGroup("DEFAULT")).isEmpty();
     }
 
     @Test
-    void createGroup_happyPath() throws Exception {
+    @DisplayName("create group happy path")
+    void createGroupHappyPath() throws Exception {
         AtomicInteger fired = new AtomicInteger();
         service.onGroupCreated((g, by, src) -> fired.incrementAndGet());
 
@@ -64,7 +67,8 @@ class InMemoryInstrumentGroupServiceTest {
     }
 
     @Test
-    void createGroup_duplicate_returnsDuplicateGroupIdError() {
+    @DisplayName("create group duplicate returns duplicate group id error")
+    void createGroupDuplicateReturnsDuplicateGroupIdError() {
         service.createGroup(new NewGroupRequest(
                 "G1", "G1", null, null, null, null, null, null), OPERATOR, "first");
         CompletableFuture<InstrumentGroup> dup = service.createGroup(
@@ -76,7 +80,8 @@ class InMemoryInstrumentGroupServiceTest {
     }
 
     @Test
-    void createGroup_missingReason_returnsMissingReason() {
+    @DisplayName("create group missing reason returns missing reason")
+    void createGroupMissingReasonReturnsMissingReason() {
         CompletableFuture<InstrumentGroup> f = service.createGroup(
                 new NewGroupRequest("G1", "n", null, null, null, null, null, null),
                 OPERATOR, "");
@@ -84,7 +89,8 @@ class InMemoryInstrumentGroupServiceTest {
     }
 
     @Test
-    void createGroup_anonymousPrincipal_returnsForbidden() {
+    @DisplayName("create group anonymous principal returns forbidden")
+    void createGroupAnonymousPrincipalReturnsForbidden() {
         CompletableFuture<InstrumentGroup> f = service.createGroup(
                 new NewGroupRequest("G1", "n", null, null, null, null, null, null),
                 ANON, "create");
@@ -92,7 +98,8 @@ class InMemoryInstrumentGroupServiceTest {
     }
 
     @Test
-    void createGroup_firmAdmin_returnsForbidden() {
+    @DisplayName("create group firm admin returns forbidden")
+    void createGroupFirmAdminReturnsForbidden() {
         CompletableFuture<InstrumentGroup> f = service.createGroup(
                 new NewGroupRequest("G1", "n", null, null, null, null, null, null),
                 FIRM_ADMIN, "create");
@@ -100,7 +107,8 @@ class InMemoryInstrumentGroupServiceTest {
     }
 
     @Test
-    void updateGroup_happyPath_firesListener() throws Exception {
+    @DisplayName("update group happy path fires listener")
+    void updateGroupHappyPathFiresListener() throws Exception {
         service.createGroup(new NewGroupRequest(
                 "G1", "G1", null, Duration.ofSeconds(30), null, null, null, null),
                 OPERATOR, "create").get();
@@ -119,7 +127,8 @@ class InMemoryInstrumentGroupServiceTest {
     }
 
     @Test
-    void updateGroup_unknown_returnsUnknownGroupId() {
+    @DisplayName("update group unknown returns unknown group id")
+    void updateGroupUnknownReturnsUnknownGroupId() {
         CompletableFuture<InstrumentGroup> f = service.updateGroup("NOPE",
                 new GroupUpdate(null, FieldOverride.keep(),
                         FieldOverride.set(Duration.ofSeconds(1)),
@@ -130,7 +139,8 @@ class InMemoryInstrumentGroupServiceTest {
     }
 
     @Test
-    void updateGroup_default_returnsImmutableGroup() {
+    @DisplayName("update group default returns immutable group")
+    void updateGroupDefaultReturnsImmutableGroup() {
         CompletableFuture<InstrumentGroup> f = service.updateGroup("DEFAULT",
                 new GroupUpdate(null, FieldOverride.keep(),
                         FieldOverride.set(Duration.ofSeconds(1)),
@@ -141,7 +151,8 @@ class InMemoryInstrumentGroupServiceTest {
     }
 
     @Test
-    void updateGroup_emptyUpdate_returnsInvalidRequest() {
+    @DisplayName("update group empty update returns invalid request")
+    void updateGroupEmptyUpdateReturnsInvalidRequest() {
         service.createGroup(new NewGroupRequest(
                 "G1", "G1", null, null, null, null, null, null), OPERATOR, "create");
         CompletableFuture<InstrumentGroup> f = service.updateGroup("G1",
@@ -153,7 +164,8 @@ class InMemoryInstrumentGroupServiceTest {
     }
 
     @Test
-    void updateGroup_riskAdminOnRiskOnly_succeeds() throws Exception {
+    @DisplayName("update group risk admin on risk only succeeds")
+    void updateGroupRiskAdminOnRiskOnlySucceeds() throws Exception {
         service.createGroup(new NewGroupRequest(
                 "G1", "G1", null, null, null, null, null, null), OPERATOR, "create").get();
         InstrumentGroup updated = service.updateGroup("G1",
@@ -167,7 +179,8 @@ class InMemoryInstrumentGroupServiceTest {
     }
 
     @Test
-    void updateGroup_riskAdminOnNonRiskField_returnsForbidden() {
+    @DisplayName("update group risk admin on non risk field returns forbidden")
+    void updateGroupRiskAdminOnNonRiskFieldReturnsForbidden() {
         service.createGroup(new NewGroupRequest(
                 "G1", "G1", null, null, null, null, null, null), OPERATOR, "create");
         CompletableFuture<InstrumentGroup> f = service.updateGroup("G1",
@@ -180,7 +193,8 @@ class InMemoryInstrumentGroupServiceTest {
     }
 
     @Test
-    void deleteGroup_empty_succeeds() throws Exception {
+    @DisplayName("delete group empty succeeds")
+    void deleteGroupEmptySucceeds() throws Exception {
         service.createGroup(new NewGroupRequest(
                 "G1", "G1", null, null, null, null, null, null), OPERATOR, "create").get();
         AtomicInteger fired = new AtomicInteger();
@@ -192,7 +206,8 @@ class InMemoryInstrumentGroupServiceTest {
     }
 
     @Test
-    void deleteGroup_nonEmpty_returnsGroupNotEmpty() throws Exception {
+    @DisplayName("delete group non empty returns group not empty")
+    void deleteGroupNonEmptyReturnsGroupNotEmpty() throws Exception {
         service.createGroup(new NewGroupRequest(
                 "G1", "G1", null, null, null, null, null, null), OPERATOR, "create").get();
         service.applyAssignment(42, null, "G1");
@@ -201,19 +216,22 @@ class InMemoryInstrumentGroupServiceTest {
     }
 
     @Test
-    void deleteGroup_default_returnsImmutableGroup() {
+    @DisplayName("delete group default returns immutable group")
+    void deleteGroupDefaultReturnsImmutableGroup() {
         CompletableFuture<Void> f = service.deleteGroup("DEFAULT", OPERATOR, "x");
         assertThat(unwrap(f)).hasMessageContaining("IMMUTABLE_GROUP");
     }
 
     @Test
-    void deleteGroup_unknown_returnsUnknownGroupId() {
+    @DisplayName("delete group unknown returns unknown group id")
+    void deleteGroupUnknownReturnsUnknownGroupId() {
         CompletableFuture<Void> f = service.deleteGroup("NOPE", OPERATOR, "x");
         assertThat(unwrap(f)).hasMessageContaining("UNKNOWN_GROUP_ID");
     }
 
     @Test
-    void applyAssignment_movesInstrumentBetweenGroups() throws Exception {
+    @DisplayName("apply assignment moves instrument between groups")
+    void applyAssignmentMovesInstrumentBetweenGroups() throws Exception {
         service.createGroup(new NewGroupRequest(
                 "A", "A", null, null, null, null, null, null), OPERATOR, "x").get();
         service.createGroup(new NewGroupRequest(
@@ -228,7 +246,8 @@ class InMemoryInstrumentGroupServiceTest {
     }
 
     @Test
-    void applyUnassignment_removesFromIndex() throws Exception {
+    @DisplayName("apply unassignment removes from index")
+    void applyUnassignmentRemovesFromIndex() throws Exception {
         service.createGroup(new NewGroupRequest(
                 "A", "A", null, null, null, null, null, null), OPERATOR, "x").get();
         service.applyAssignment(1, null, "A");
@@ -237,7 +256,8 @@ class InMemoryInstrumentGroupServiceTest {
     }
 
     @Test
-    void listenerThrows_otherListenersStillFire() throws Exception {
+    @DisplayName("listener throws other listeners still fire")
+    void listenerThrowsOtherListenersStillFire() throws Exception {
         AtomicInteger goodFired = new AtomicInteger();
         service.onGroupCreated((g, by, src) -> { throw new RuntimeException("boom"); });
         service.onGroupCreated((g, by, src) -> goodFired.incrementAndGet());
@@ -247,7 +267,8 @@ class InMemoryInstrumentGroupServiceTest {
     }
 
     @Test
-    void catalog_findInstrumentsInGroup_reflectsAssignments() throws Exception {
+    @DisplayName("catalog find instruments in group reflects assignments")
+    void catalogFindInstrumentsInGroupReflectsAssignments() throws Exception {
         service.createGroup(new NewGroupRequest(
                 "A", "A", null, null, null, null, null, null), OPERATOR, "x").get();
         service.applyAssignment(1, null, "A");

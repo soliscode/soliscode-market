@@ -4,6 +4,7 @@ import java.math.BigDecimal;
 import java.time.Duration;
 import java.util.UUID;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -35,7 +36,8 @@ class TopologyCTradeBustSystemTest extends TopologyCRelaySystemTest {
     }
 
     @Test
-    void bustTrade_emitsBustCancelOnBothSides() {
+    @DisplayName("bust trade emits bust cancel on both sides")
+    void bustTradeEmitsBustCancelOnBothSides() {
         ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCCLIENT2");
 
         String buyId  = uniqueId();
@@ -88,7 +90,8 @@ class TopologyCTradeBustSystemTest extends TopologyCRelaySystemTest {
     }
 
     @Test
-    void correctTrade_emitsBustCorrectOnBothSides() {
+    @DisplayName("correct trade emits bust correct on both sides")
+    void correctTradeEmitsBustCorrectOnBothSides() {
         ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCCLIENT2");
 
         String buyId  = uniqueId();

@@ -1,5 +1,6 @@
 package com.soliscode.market.session.features;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -60,7 +61,8 @@ class SessionMsgTypeFeatureMapTest {
     }
 
     @Test
-    void baselineFixMsgTypeIsNotMapped_returnsNull() {
+    @DisplayName("baseline fix msg type is not mapped returns null")
+    void baselineFixMsgTypeIsNotMappedReturnsNull() {
         // D / F / G / H are FIX 4.4 baseline order-entry messages,
         // never catalog-gated.
         assertThat(SessionMsgTypeFeatureMap.lookup("D")).isNull();
@@ -75,7 +77,8 @@ class SessionMsgTypeFeatureMapTest {
     }
 
     @Test
-    void massActionIsInSessionMap_andFlaggedAdminOnly() {
+    @DisplayName("mass action is in session map and flagged admin only")
+    void massActionIsInSessionMapAndFlaggedAdminOnly() {
         // CA (OrderMassActionRequest) was admin-only-not-in-session
         // before T-0042. T-0042 added it to the session map AND to the
         // admin-only set so the catalog gate produces the right

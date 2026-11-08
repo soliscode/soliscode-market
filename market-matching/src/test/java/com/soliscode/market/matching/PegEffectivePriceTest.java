@@ -6,6 +6,7 @@ import java.util.function.Consumer;
 
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -107,7 +108,8 @@ class PegEffectivePriceTest {
     // -------------------------------------------------------------------------
 
     @Test
-    void should_returnBestBid_for_bidPeg_zeroOffset() {
+    @DisplayName("should return best bid for bid peg zero offset")
+    void shouldReturnBestBidForBidPegZeroOffset() {
         long bestBid = 1_000_000L; // 100.0000
         long bestAsk = 1_010_000L; // 101.0000
 
@@ -118,7 +120,8 @@ class PegEffectivePriceTest {
     }
 
     @Test
-    void should_returnBestBidPlusTick_for_bidPeg_positiveOffset() {
+    @DisplayName("should return best bid plus tick for bid peg positive offset")
+    void shouldReturnBestBidPlusTickForBidPegPositiveOffset() {
         long bestBid = 1_000_000L;
         long bestAsk = 1_010_000L;
 
@@ -129,7 +132,8 @@ class PegEffectivePriceTest {
     }
 
     @Test
-    void should_returnBestBidMinusTick_for_bidPeg_negativeOffset() {
+    @DisplayName("should return best bid minus tick for bid peg negative offset")
+    void shouldReturnBestBidMinusTickForBidPegNegativeOffset() {
         long bestBid = 1_000_000L;
         long bestAsk = 1_010_000L;
 
@@ -140,7 +144,8 @@ class PegEffectivePriceTest {
     }
 
     @Test
-    void should_returnPriceAbsent_for_bidPeg_whenBestBidUnavailable() {
+    @DisplayName("should return price absent for bid peg when best bid unavailable")
+    void shouldReturnPriceAbsentForBidPegWhenBestBidUnavailable() {
         long bestAsk = 1_010_000L;
 
         // bestBid = Long.MIN_VALUE signals no bids on the book
@@ -151,7 +156,8 @@ class PegEffectivePriceTest {
     }
 
     @Test
-    void should_returnPriceAbsent_for_bidPeg_whenBestBidIsZero() {
+    @DisplayName("should return price absent for bid peg when best bid is zero")
+    void shouldReturnPriceAbsentForBidPegWhenBestBidIsZero() {
         long bestAsk = 1_010_000L;
 
         OrderState state = newState(PegType.BID_PEG, Side.BUY, 0, 0L);
@@ -165,7 +171,8 @@ class PegEffectivePriceTest {
     // -------------------------------------------------------------------------
 
     @Test
-    void should_returnBestAsk_for_askPeg_zeroOffset() {
+    @DisplayName("should return best ask for ask peg zero offset")
+    void shouldReturnBestAskForAskPegZeroOffset() {
         long bestBid = 1_000_000L;
         long bestAsk = 1_010_000L;
 
@@ -176,7 +183,8 @@ class PegEffectivePriceTest {
     }
 
     @Test
-    void should_returnBestAskPlusTick_for_askPeg_positiveOffset() {
+    @DisplayName("should return best ask plus tick for ask peg positive offset")
+    void shouldReturnBestAskPlusTickForAskPegPositiveOffset() {
         long bestBid = 1_000_000L;
         long bestAsk = 1_010_000L;
 
@@ -187,7 +195,8 @@ class PegEffectivePriceTest {
     }
 
     @Test
-    void should_returnBestAskMinusTick_for_askPeg_negativeOffset() {
+    @DisplayName("should return best ask minus tick for ask peg negative offset")
+    void shouldReturnBestAskMinusTickForAskPegNegativeOffset() {
         long bestBid = 1_000_000L;
         long bestAsk = 1_010_000L;
 
@@ -198,7 +207,8 @@ class PegEffectivePriceTest {
     }
 
     @Test
-    void should_returnPriceAbsent_for_askPeg_whenBestAskUnavailable() {
+    @DisplayName("should return price absent for ask peg when best ask unavailable")
+    void shouldReturnPriceAbsentForAskPegWhenBestAskUnavailable() {
         long bestBid = 1_000_000L;
 
         OrderState state = newState(PegType.ASK_PEG, Side.SELL, 0, 0L);
@@ -212,7 +222,8 @@ class PegEffectivePriceTest {
     // -------------------------------------------------------------------------
 
     @Test
-    void should_returnExactMidpoint_for_midPeg_buy_whenEvenSpread() {
+    @DisplayName("should return exact midpoint for mid peg buy when even spread")
+    void shouldReturnExactMidpointForMidPegBuyWhenEvenSpread() {
         // bid=1_000_000 ask=1_020_000 → sum=2_020_000 → mid=1_010_000 (exact)
         long bestBid = 1_000_000L;
         long bestAsk = 1_020_000L;
@@ -224,7 +235,8 @@ class PegEffectivePriceTest {
     }
 
     @Test
-    void should_floorToTick_for_midPeg_buy_whenOddSpread() {
+    @DisplayName("should floor to tick for mid peg buy when odd spread")
+    void shouldFloorToTickForMidPegBuyWhenOddSpread() {
         // bid=1_000_000, ask=1_015_000 → sum=2_015_000 → half=1_007_500
         // floor to tick (10_000): 1_000_000
         long bestBid = 1_000_000L;
@@ -237,7 +249,8 @@ class PegEffectivePriceTest {
     }
 
     @Test
-    void should_ceilToTick_for_midPeg_sell_whenOddSpread() {
+    @DisplayName("should ceil to tick for mid peg sell when odd spread")
+    void shouldCeilToTickForMidPegSellWhenOddSpread() {
         // bid=1_000_000, ask=1_015_000 → sum=2_015_000 → half=1_007_500
         // ceil to tick (10_000): 1_010_000
         long bestBid = 1_000_000L;
@@ -250,7 +263,8 @@ class PegEffectivePriceTest {
     }
 
     @Test
-    void should_returnMidpointPlusTick_for_midPeg_positiveOffset() {
+    @DisplayName("should return midpoint plus tick for mid peg positive offset")
+    void shouldReturnMidpointPlusTickForMidPegPositiveOffset() {
         long bestBid = 1_000_000L;
         long bestAsk = 1_020_000L; // exact mid = 1_010_000
 
@@ -261,7 +275,8 @@ class PegEffectivePriceTest {
     }
 
     @Test
-    void should_returnPriceAbsent_for_midPeg_whenBidUnavailable() {
+    @DisplayName("should return price absent for mid peg when bid unavailable")
+    void shouldReturnPriceAbsentForMidPegWhenBidUnavailable() {
         OrderState state = newState(PegType.MID_PEG, Side.BUY, 0, 0L);
         long price = processor.computeEffectivePrice(state, Long.MIN_VALUE, 1_010_000L);
 
@@ -269,7 +284,8 @@ class PegEffectivePriceTest {
     }
 
     @Test
-    void should_returnPriceAbsent_for_midPeg_whenAskUnavailable() {
+    @DisplayName("should return price absent for mid peg when ask unavailable")
+    void shouldReturnPriceAbsentForMidPegWhenAskUnavailable() {
         OrderState state = newState(PegType.MID_PEG, Side.BUY, 0, 0L);
         long price = processor.computeEffectivePrice(state, 1_000_000L, Long.MIN_VALUE);
 
@@ -281,7 +297,8 @@ class PegEffectivePriceTest {
     // -------------------------------------------------------------------------
 
     @Test
-    void should_returnBestAsk_for_marketPeg_buy_zeroOffset() {
+    @DisplayName("should return best ask for market peg buy zero offset")
+    void shouldReturnBestAskForMarketPegBuyZeroOffset() {
         // Market-peg buy pegs to best ask
         long bestBid = 1_000_000L;
         long bestAsk = 1_010_000L;
@@ -293,7 +310,8 @@ class PegEffectivePriceTest {
     }
 
     @Test
-    void should_returnBestBid_for_marketPeg_sell_zeroOffset() {
+    @DisplayName("should return best bid for market peg sell zero offset")
+    void shouldReturnBestBidForMarketPegSellZeroOffset() {
         // Market-peg sell pegs to best bid
         long bestBid = 1_000_000L;
         long bestAsk = 1_010_000L;
@@ -305,7 +323,8 @@ class PegEffectivePriceTest {
     }
 
     @Test
-    void should_returnPriceAbsent_for_marketPeg_buy_whenAskUnavailable() {
+    @DisplayName("should return price absent for market peg buy when ask unavailable")
+    void shouldReturnPriceAbsentForMarketPegBuyWhenAskUnavailable() {
         OrderState state = newState(PegType.MARKET_PEG, Side.BUY, 0, 0L);
         long price = processor.computeEffectivePrice(state, 1_000_000L, Long.MIN_VALUE);
 
@@ -313,7 +332,8 @@ class PegEffectivePriceTest {
     }
 
     @Test
-    void should_returnPriceAbsent_for_marketPeg_sell_whenBidUnavailable() {
+    @DisplayName("should return price absent for market peg sell when bid unavailable")
+    void shouldReturnPriceAbsentForMarketPegSellWhenBidUnavailable() {
         OrderState state = newState(PegType.MARKET_PEG, Side.SELL, 0, 0L);
         long price = processor.computeEffectivePrice(state, Long.MIN_VALUE, 1_010_000L);
 
@@ -325,7 +345,8 @@ class PegEffectivePriceTest {
     // -------------------------------------------------------------------------
 
     @Test
-    void should_clampToCap_for_bidPeg_buy_whenRawPriceExceedsCap() {
+    @DisplayName("should clamp to cap for bid peg buy when raw price exceeds cap")
+    void shouldClampToCapForBidPegBuyWhenRawPriceExceedsCap() {
         // BID_PEG buy: raw = bestBid + 3 ticks; cap at bestBid + 2 ticks
         long bestBid = 1_000_000L;
         long cap = bestBid + 2 * TICK; // 1_020_000
@@ -337,7 +358,8 @@ class PegEffectivePriceTest {
     }
 
     @Test
-    void should_notClamp_for_bidPeg_buy_whenRawPriceBelowCap() {
+    @DisplayName("should not clamp for bid peg buy when raw price below cap")
+    void shouldNotClampForBidPegBuyWhenRawPriceBelowCap() {
         long bestBid = 1_000_000L;
         long cap = bestBid + 5 * TICK; // cap is generous
 
@@ -348,7 +370,8 @@ class PegEffectivePriceTest {
     }
 
     @Test
-    void should_clampToCap_for_askPeg_sell_whenRawPriceBelowFloor() {
+    @DisplayName("should clamp to cap for ask peg sell when raw price below floor")
+    void shouldClampToCapForAskPegSellWhenRawPriceBelowFloor() {
         // ASK_PEG sell: raw = bestAsk - 3 ticks; floor (cap) = bestAsk - 2 ticks
         long bestAsk = 1_010_000L;
         long floor = bestAsk - 2 * TICK; // 990_000
@@ -360,7 +383,8 @@ class PegEffectivePriceTest {
     }
 
     @Test
-    void should_returnPriceAbsent_when_rawPriceIsNonPositive() {
+    @DisplayName("should return price absent when raw price is non positive")
+    void shouldReturnPriceAbsentWhenRawPriceIsNonPositive() {
         // offset so large negative that raw becomes <= 0
         OrderState state = newState(PegType.BID_PEG, Side.BUY, -200, 0L);
         long price = processor.computeEffectivePrice(state, TICK, Long.MIN_VALUE);
@@ -370,7 +394,8 @@ class PegEffectivePriceTest {
     }
 
     @Test
-    void should_notApplyCap_when_pegLimitPriceIsZero() {
+    @DisplayName("should not apply cap when peg limit price is zero")
+    void shouldNotApplyCapWhenPegLimitPriceIsZero() {
         // zero cap means no clamping
         long bestBid = 1_000_000L;
 
@@ -385,7 +410,8 @@ class PegEffectivePriceTest {
     // -------------------------------------------------------------------------
 
     @Test
-    void should_scaleOffset_by_customTickSize() {
+    @DisplayName("should scale offset by custom tick size")
+    void shouldScaleOffsetByCustomTickSize() {
         // tick = 50_000 (5.0000 in fixed-point); BID_PEG buy, offset=+2 → raw = bid + 2*50_000
         InstrumentProcessor proc = processorWithTick(50_000L);
         long bestBid = 1_000_000L;
@@ -397,7 +423,8 @@ class PegEffectivePriceTest {
     }
 
     @Test
-    void should_roundMidpoint_to_customTick() {
+    @DisplayName("should round midpoint to custom tick")
+    void shouldRoundMidpointToCustomTick() {
         // tick = 50_000; bid=1_000_000, ask=1_075_000 → half=1_037_500
         // floor to 50_000: 1_000_000
         InstrumentProcessor proc = processorWithTick(50_000L);

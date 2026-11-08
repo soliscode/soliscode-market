@@ -3,6 +3,7 @@ package com.soliscode.market.session;
 import java.time.Duration;
 import java.util.concurrent.atomic.AtomicLong;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -15,19 +16,22 @@ class AuthFailureThrottlerTest {
     private static final Duration LOCKOUT = Duration.ofSeconds(300);
 
     @Test
-    void isLockedOut_returnsFalse_forUnknownCompId() {
+    @DisplayName("is locked out returns false for unknown comp id")
+    void isLockedOutReturnsFalseForUnknownCompId() {
         AuthFailureThrottler throttler = throttler(3);
         assertThat(throttler.isLockedOut("UNKNOWN")).isFalse();
     }
 
     @Test
-    void failureCount_returnsZero_forUnknownCompId() {
+    @DisplayName("failure count returns zero for unknown comp id")
+    void failureCountReturnsZeroForUnknownCompId() {
         AuthFailureThrottler throttler = throttler(3);
         assertThat(throttler.failureCount("NEW")).isEqualTo(0);
     }
 
     @Test
-    void recordFailure_incrementsCount() {
+    @DisplayName("record failure increments count")
+    void recordFailureIncrementsCount() {
         AuthFailureThrottler throttler = throttler(5);
         throttler.recordFailure("CLIENT1");
         throttler.recordFailure("CLIENT1");
@@ -35,7 +39,8 @@ class AuthFailureThrottlerTest {
     }
 
     @Test
-    void isLockedOut_returnsFalse_belowThreshold() {
+    @DisplayName("is locked out returns false below threshold")
+    void isLockedOutReturnsFalseBelowThreshold() {
         AuthFailureThrottler throttler = throttler(3);
         throttler.recordFailure("CLIENT1");
         throttler.recordFailure("CLIENT1");
@@ -43,7 +48,8 @@ class AuthFailureThrottlerTest {
     }
 
     @Test
-    void isLockedOut_returnsTrue_atThreshold() {
+    @DisplayName("is locked out returns true at threshold")
+    void isLockedOutReturnsTrueAtThreshold() {
         AuthFailureThrottler throttler = throttler(3);
         throttler.recordFailure("CLIENT1");
         throttler.recordFailure("CLIENT1");
@@ -52,7 +58,8 @@ class AuthFailureThrottlerTest {
     }
 
     @Test
-    void isLockedOut_staysTrue_andFailuresWhileLockedOutAreNotCounted() {
+    @DisplayName("is locked out stays true and failures while locked out are not counted")
+    void isLockedOutStaysTrueAndFailuresWhileLockedOutAreNotCounted() {
         AuthFailureThrottler throttler = throttler(2);
         throttler.recordFailure("CLIENT1");
         throttler.recordFailure("CLIENT1");
@@ -62,7 +69,8 @@ class AuthFailureThrottlerTest {
     }
 
     @Test
-    void recordSuccess_clearsfailures() {
+    @DisplayName("record success clearsfailures")
+    void recordSuccessClearsfailures() {
         AuthFailureThrottler throttler = throttler(3);
         throttler.recordFailure("CLIENT1");
         throttler.recordFailure("CLIENT1");
@@ -72,7 +80,8 @@ class AuthFailureThrottlerTest {
     }
 
     @Test
-    void unlock_clearsLockout() {
+    @DisplayName("unlock clears lockout")
+    void unlockClearsLockout() {
         AuthFailureThrottler throttler = throttler(3);
         throttler.recordFailure("CLIENT1");
         throttler.recordFailure("CLIENT1");
@@ -85,7 +94,8 @@ class AuthFailureThrottlerTest {
     }
 
     @Test
-    void multipleCompIds_areTrackedIndependently() {
+    @DisplayName("multiple comp ids are tracked independently")
+    void multipleCompIdsAreTrackedIndependently() {
         AuthFailureThrottler throttler = throttler(2);
         throttler.recordFailure("A");
         throttler.recordFailure("A");
@@ -97,7 +107,8 @@ class AuthFailureThrottlerTest {
 
     /// T-0280: failures more than the window apart don't add up.
     @Test
-    void failures_outsideTheWindow_startANewCount() {
+    @DisplayName("failures outside the window start a new count")
+    void failuresOutsideTheWindowStartANewCount() {
         AtomicLong now = new AtomicLong();
         AuthFailureThrottler throttler = new AuthFailureThrottler(3, WINDOW, LOCKOUT, now::get);
         throttler.recordFailure("CLIENT1");
@@ -110,7 +121,8 @@ class AuthFailureThrottlerTest {
 
     /// T-0280: a lockout ends after its duration, and failures while locked out don't extend it.
     @Test
-    void aLockout_endsAfterItsDuration() {
+    @DisplayName("a lockout ends after its duration")
+    void aLockoutEndsAfterItsDuration() {
         AtomicLong now = new AtomicLong();
         AuthFailureThrottler throttler = new AuthFailureThrottler(2, WINDOW, LOCKOUT, now::get);
         throttler.recordFailure("CLIENT1");

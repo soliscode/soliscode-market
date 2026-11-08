@@ -4,6 +4,7 @@ import java.math.BigDecimal;
 import java.time.Duration;
 import java.util.concurrent.locks.LockSupport;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -223,7 +224,8 @@ class MdLifecycleReproducerIT extends IncrementalTopologyASystemTest {
     /// Logs arrival counts at each phase so the missing-samples pattern
     /// is visible in the test output.
     @Test
-    void combinedSequence_diagnostic() throws Exception {
+    @DisplayName("combined sequence diagnostic")
+    void combinedSequenceDiagnostic() throws Exception {
         int mdPort = env.getRequiredProperty("market.market-data.port", Integer.class);
 
         // ---- Phase 1: simulate aaMultiInstrument ----

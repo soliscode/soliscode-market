@@ -3,6 +3,7 @@ package com.soliscode.market.matching;
 import java.util.List;
 import java.util.Objects;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -36,7 +37,8 @@ class IcebergRefillTest {
     // ---- AC-ICE-01: resting iceberg refills after full qty consumed (SAME_PRIORITY) ----
 
     @Test
-    void should_refillIceberg_when_fullQtyConsumed_samePriority() {
+    @DisplayName("should refill iceberg when full qty consumed same priority")
+    void shouldRefillIcebergWhenFullQtyConsumedSamePriority() {
         var env = buildIcebergEngine(IcebergPriorityMode.SAME_PRIORITY);
         ClobMatchingEngine engine = env.engine();
         OrderManager mgr = env.manager();
@@ -79,7 +81,8 @@ class IcebergRefillTest {
     // ---- AC-ICE-02: refill quantity = min(displayQty, hiddenQty) when hidden < display ----
 
     @Test
-    void should_refillMinOfDisplayAndHidden_when_hiddenLessThanDisplay() {
+    @DisplayName("should refill min of display and hidden when hidden less than display")
+    void shouldRefillMinOfDisplayAndHiddenWhenHiddenLessThanDisplay() {
         var env = buildIcebergEngine(IcebergPriorityMode.SAME_PRIORITY);
         ClobMatchingEngine engine = env.engine();
         OrderManager mgr = env.manager();
@@ -107,7 +110,8 @@ class IcebergRefillTest {
     // ---- AC-ICE-03: hidden quantity decremented correctly across multiple sweeps ----
 
     @Test
-    void should_decrementHiddenQty_acrossMultipleRefills() {
+    @DisplayName("should decrement hidden qty across multiple refills")
+    void shouldDecrementHiddenQtyAcrossMultipleRefills() {
         var env = buildIcebergEngine(IcebergPriorityMode.SAME_PRIORITY);
         ClobMatchingEngine engine = env.engine();
         OrderManager mgr = env.manager();
@@ -142,7 +146,8 @@ class IcebergRefillTest {
     // ---- AC-ICE-05: no refill when hidden qty is 0 ----
 
     @Test
-    void should_notRefill_when_hiddenQtyIsZero() {
+    @DisplayName("should not refill when hidden qty is zero")
+    void shouldNotRefillWhenHiddenQtyIsZero() {
         var env = buildIcebergEngine(IcebergPriorityMode.SAME_PRIORITY);
         ClobMatchingEngine engine = env.engine();
         OrderManager mgr = env.manager();
@@ -163,7 +168,8 @@ class IcebergRefillTest {
     // ---- AC-ICE-06: non-iceberg order is released back to pool ----
 
     @Test
-    void should_releaseToPool_when_nonIcebergFullyFilled() {
+    @DisplayName("should release to pool when non iceberg fully filled")
+    void shouldReleaseToPoolWhenNonIcebergFullyFilled() {
         var env = buildIcebergEngine(IcebergPriorityMode.SAME_PRIORITY);
         ClobMatchingEngine engine = env.engine();
         OrderManager mgr = env.manager();
@@ -181,7 +187,8 @@ class IcebergRefillTest {
     // ---- AC-ICE-10: refilled order goes to tail of price level with new timestamp ----
 
     @Test
-    void should_refillAtTailOfPriceLevel_withNewTimestamp() {
+    @DisplayName("should refill at tail of price level with new timestamp")
+    void shouldRefillAtTailOfPriceLevelWithNewTimestamp() {
         var env = buildIcebergEngine(IcebergPriorityMode.SAME_PRIORITY);
         ClobMatchingEngine engine = env.engine();
         OrderManager mgr = env.manager();
@@ -209,7 +216,8 @@ class IcebergRefillTest {
     // ---- AC-ICE-12: iceberg on bid side works similarly ----
 
     @Test
-    void should_refillIcebergBid_when_fullQtyConsumed() {
+    @DisplayName("should refill iceberg bid when full qty consumed")
+    void shouldRefillIcebergBidWhenFullQtyConsumed() {
         var env = buildIcebergEngine(IcebergPriorityMode.SAME_PRIORITY);
         ClobMatchingEngine engine = env.engine();
         OrderManager mgr = env.manager();

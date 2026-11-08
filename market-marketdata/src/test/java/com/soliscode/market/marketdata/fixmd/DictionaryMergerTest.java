@@ -4,6 +4,7 @@ import java.io.ByteArrayInputStream;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -41,7 +42,8 @@ final class DictionaryMergerTest {
     }
 
     @Test
-    void identity_countsBaseFieldsAndZeroOverlay() {
+    @DisplayName("identity counts base fields and zero overlay")
+    void identityCountsBaseFieldsAndZeroOverlay() {
         final MergedDictionaryXml result = merger.identity(xml(BASE), "venue.base");
         assertThat(result.formatId()).isEqualTo("venue.base");
         assertThat(result.baseTagCount()).isEqualTo(2);
@@ -52,7 +54,8 @@ final class DictionaryMergerTest {
     }
 
     @Test
-    void merge_appendsOverlayFieldsAndRecordsAddedCount() {
+    @DisplayName("merge appends overlay fields and records added count")
+    void mergeAppendsOverlayFieldsAndRecordsAddedCount() {
         final MergedDictionaryXml result =
                 merger.merge(xml(BASE), xml(OVERLAY), "venue.overlay", "venue.base");
         assertThat(result.formatId()).isEqualTo("venue.overlay");
@@ -64,7 +67,8 @@ final class DictionaryMergerTest {
     }
 
     @Test
-    void merge_overlayRedefiningBaseTagThrows() {
+    @DisplayName("merge overlay redefining base tag throws")
+    void mergeOverlayRedefiningBaseTagThrows() {
         final String conflicting =
                 "<fix major=\"4\" minor=\"4\"><fields>"
                 + "<field number=\"55\" name=\"SymbolDup\" type=\"STRING\"/>"
@@ -78,21 +82,24 @@ final class DictionaryMergerTest {
     }
 
     @Test
-    void identity_emptyStreamThrows() {
+    @DisplayName("identity empty stream throws")
+    void identityEmptyStreamThrows() {
         assertThatThrownBy(() -> merger.identity(xml(""), "venue.base"))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("empty");
     }
 
     @Test
-    void identity_malformedXmlThrows() {
+    @DisplayName("identity malformed xml throws")
+    void identityMalformedXmlThrows() {
         assertThatThrownBy(() -> merger.identity(xml("<fix><fields><not-closed"), "venue.base"))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("Malformed");
     }
 
     @Test
-    void merge_malformedOverlayThrows() {
+    @DisplayName("merge malformed overlay throws")
+    void mergeMalformedOverlayThrows() {
         assertThatThrownBy(() ->
                 merger.merge(xml(BASE), xml("<<<broken"), "venue.overlay", "venue.base"))
                 .isInstanceOf(IllegalArgumentException.class)
@@ -100,7 +107,8 @@ final class DictionaryMergerTest {
     }
 
     @Test
-    void identity_doctypeRejectedAsMalformed() {
+    @DisplayName("identity doctype rejected as malformed")
+    void identityDoctypeRejectedAsMalformed() {
         // disallow-doctype-decl=true → any DOCTYPE makes the parse fail.
         final String withDoctype =
                 "<?xml version=\"1.0\"?>"
@@ -112,7 +120,8 @@ final class DictionaryMergerTest {
     }
 
     @Test
-    void identity_externalEntityXxeRejected() {
+    @DisplayName("identity external entity xxe rejected")
+    void identityExternalEntityXxeRejected() {
         // An external general entity reference must not be expanded; the
         // hardened parser rejects the DOCTYPE that declares it.
         final String xxe =
@@ -124,7 +133,8 @@ final class DictionaryMergerTest {
     }
 
     @Test
-    void merge_baseMissingFieldsRootThrows() {
+    @DisplayName("merge base missing fields root throws")
+    void mergeBaseMissingFieldsRootThrows() {
         // Base parses fine but has no <fields> element; applyOverlay must
         // reject it. The overlay carries one field so the loop is entered.
         final String baseNoFields = "<fix major=\"4\" minor=\"4\"><header/></fix>";

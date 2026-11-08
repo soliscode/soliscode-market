@@ -1,5 +1,6 @@
 package com.soliscode.market.app.config;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.support.DefaultListableBeanFactory;
@@ -23,14 +24,16 @@ class DropCopySettingsTest {
     }
 
     @Test
-    void aTrdSubTypeBelowMinus1_isRefused() {
+    @DisplayName("a trd sub type below minus 1 is refused")
+    void aTrdSubTypeBelowMinus1IsRefused() {
         assertThatThrownBy(() -> build(-2, 2)).isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("market.drop-copy.trd-sub-type");
         assertThatThrownBy(() -> build(1, -5)).isInstanceOf(IllegalStateException.class);
     }
 
     @Test
-    void minus1AndZeroAndMore_areTaken() {
+    @DisplayName("minus 1 and zero and more are taken")
+    void minus1AndZeroAndMoreAreTaken() {
         assertThatCode(() -> build(-1, 0)).doesNotThrowAnyException();
         assertThatCode(() -> build(1, 2)).doesNotThrowAnyException();
     }

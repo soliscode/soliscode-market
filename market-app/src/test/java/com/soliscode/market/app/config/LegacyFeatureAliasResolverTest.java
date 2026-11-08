@@ -5,6 +5,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.SpringApplication;
@@ -20,7 +21,8 @@ class LegacyFeatureAliasResolverTest {
     private final SpringApplication app = new SpringApplication();
 
     @Test
-    void absentLegacyKeysAndAbsentCatalog_yieldNoProjection() {
+    @DisplayName("absent legacy keys and absent catalog yield no projection")
+    void absentLegacyKeysAndAbsentCatalogYieldNoProjection() {
         TestEnv env = new TestEnv();
         resolver.postProcessEnvironment(env, app);
         assertThat(env.getPropertySources().contains(LegacyFeatureAliasResolver.PROPERTY_SOURCE_NAME))
@@ -28,21 +30,24 @@ class LegacyFeatureAliasResolverTest {
     }
 
     @Test
-    void legacyRfqEnabled_addsRfqToQuoteManagement() {
+    @DisplayName("legacy rfq enabled adds rfq to quote management")
+    void legacyRfqEnabledAddsRfqToQuoteManagement() {
         TestEnv env = new TestEnv().withProperty("market.rfq.enabled", "true");
         resolver.postProcessEnvironment(env, app);
         assertThat(env.getProperty("market.features.quote-management[0]")).isEqualTo("RFQ");
     }
 
     @Test
-    void legacyDropCopyEnabled_addsDropCopyToAuxChannels() {
+    @DisplayName("legacy drop copy enabled adds drop copy to aux channels")
+    void legacyDropCopyEnabledAddsDropCopyToAuxChannels() {
         TestEnv env = new TestEnv().withProperty("market.drop-copy.enabled", "true");
         resolver.postProcessEnvironment(env, app);
         assertThat(env.getProperty("market.features.auxiliary-channels[0]")).isEqualTo("DROP_COPY");
     }
 
     @Test
-    void legacyIncrementalEnabled_addsBothSnapshotAndIncrementalToMarketData() {
+    @DisplayName("legacy incremental enabled adds both snapshot and incremental to market data")
+    void legacyIncrementalEnabledAddsBothSnapshotAndIncrementalToMarketData() {
         TestEnv env = new TestEnv().withProperty(
                 "market.market-data.incremental.enabled", "true");
         resolver.postProcessEnvironment(env, app);
@@ -51,7 +56,8 @@ class LegacyFeatureAliasResolverTest {
     }
 
     @Test
-    void catalogQmRfq_projectsToLegacyRfqEnabled() {
+    @DisplayName("catalog qm rfq projects to legacy rfq enabled")
+    void catalogQmRfqProjectsToLegacyRfqEnabled() {
         Map<String, Object> source = new LinkedHashMap<>();
         source.put("market.features.quote-management[0]", "RFQ");
         TestEnv env = new TestEnv();
@@ -61,7 +67,8 @@ class LegacyFeatureAliasResolverTest {
     }
 
     @Test
-    void catalogAuxDropCopy_projectsToLegacyDropCopyEnabled() {
+    @DisplayName("catalog aux drop copy projects to legacy drop copy enabled")
+    void catalogAuxDropCopyProjectsToLegacyDropCopyEnabled() {
         Map<String, Object> source = new LinkedHashMap<>();
         source.put("market.features.auxiliary-channels[0]", "DROP_COPY");
         TestEnv env = new TestEnv();
@@ -71,7 +78,8 @@ class LegacyFeatureAliasResolverTest {
     }
 
     @Test
-    void operatorExplicitFalseLegacy_isNotOverwrittenByCatalogProjection() {
+    @DisplayName("operator explicit false legacy is not overwritten by catalog projection")
+    void operatorExplicitFalseLegacyIsNotOverwrittenByCatalogProjection() {
         // If the operator wrote "market.rfq.enabled: false" AND
         // market.features.quote-management contains RFQ, the projection
         // must not overwrite the explicit false. Conflict detection
@@ -86,7 +94,8 @@ class LegacyFeatureAliasResolverTest {
     }
 
     @Test
-    void multipleLegacyKeys_collapseIntoCorrectCategoriesIndependently() {
+    @DisplayName("multiple legacy keys collapse into correct categories independently")
+    void multipleLegacyKeysCollapseIntoCorrectCategoriesIndependently() {
         TestEnv env = new TestEnv()
                 .withProperty("market.rfq.enabled", "true")
                 .withProperty("market.drop-copy.enabled", "true")
@@ -100,7 +109,8 @@ class LegacyFeatureAliasResolverTest {
     }
 
     @Test
-    void existingCatalogValue_isPreservedAndLegacyAdditionAppends() {
+    @DisplayName("existing catalog value is preserved and legacy addition appends")
+    void existingCatalogValueIsPreservedAndLegacyAdditionAppends() {
         // Operator wrote both: market.features.quote-management: [MASS_QUOTE]
         // (catalog only) AND market.rfq.enabled: true (legacy).
         // After projection, MASS_QUOTE remains AND RFQ is added.
@@ -114,7 +124,8 @@ class LegacyFeatureAliasResolverTest {
     }
 
     @Test
-    void projectionPropertySource_isAddedFirst() {
+    @DisplayName("projection property source is added first")
+    void projectionPropertySourceIsAddedFirst() {
         // The projection must come first in the property-source order so
         // its values win against later sources for the keys it sets.
         TestEnv env = new TestEnv().withProperty("market.rfq.enabled", "true");

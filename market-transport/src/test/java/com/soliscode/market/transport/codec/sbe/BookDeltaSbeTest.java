@@ -4,6 +4,7 @@ import java.nio.ByteBuffer;
 
 import org.agrona.concurrent.UnsafeBuffer;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -37,7 +38,8 @@ class BookDeltaSbeTest {
     }
 
     @Test
-    void should_assignTemplateId10_andSchemaId1() {
+    @DisplayName("should assign template id 10 and schema id 1")
+    void shouldAssignTemplateId10AndSchemaId1() {
         // Tech-design §3.1 listed ID 9 — actual is 10 due to Feature 022 conflict.
         assertThat(BookDeltaEncoder.TEMPLATE_ID).isEqualTo(10);
         assertThat(BookDeltaDecoder.TEMPLATE_ID).isEqualTo(10);
@@ -46,7 +48,8 @@ class BookDeltaSbeTest {
     }
 
     @Test
-    void should_roundTripSingleEntry_addBidLevel() {
+    @DisplayName("should round trip single entry add bid level")
+    void shouldRoundTripSingleEntryAddBidLevel() {
         encoder.wrapAndApplyHeader(buffer, 0, headerEncoder);
         encoder.instrumentId(42);
         encoder.sequenceNumber(1L);
@@ -79,7 +82,8 @@ class BookDeltaSbeTest {
     }
 
     @Test
-    void should_roundTripMultipleEntries_mixedSidesAndActions() {
+    @DisplayName("should round trip multiple entries mixed sides and actions")
+    void shouldRoundTripMultipleEntriesMixedSidesAndActions() {
         encoder.wrapAndApplyHeader(buffer, 0, headerEncoder);
         encoder.instrumentId(7);
         encoder.sequenceNumber(123L);
@@ -127,7 +131,8 @@ class BookDeltaSbeTest {
     }
 
     @Test
-    void should_roundTripEmptyDelta_zeroEntries() {
+    @DisplayName("should round trip empty delta zero entries")
+    void shouldRoundTripEmptyDeltaZeroEntries() {
         encoder.wrapAndApplyHeader(buffer, 0, headerEncoder);
         encoder.instrumentId(99);
         encoder.sequenceNumber(0L);
@@ -143,7 +148,8 @@ class BookDeltaSbeTest {
     }
 
     @Test
-    void should_disambiguateFromBustCorrectionEvent_template9() {
+    @DisplayName("should disambiguate from bust correction event template 9")
+    void shouldDisambiguateFromBustCorrectionEventTemplate9() {
         // Sanity: BookDelta is template ID 10; BustCorrectionEvent kept its
         // original ID 9 (Feature 022). A consumer dispatching on templateId
         // must distinguish the two.

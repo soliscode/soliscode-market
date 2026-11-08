@@ -20,6 +20,7 @@ import net.openhft.chronicle.queue.ChronicleQueue;
 import net.openhft.chronicle.queue.rollcycles.LegacyRollCycles;
 
 import org.assertj.core.api.Assertions;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.Banner;
@@ -98,7 +99,8 @@ class PersistenceRestartSystemTest {
     /// replayed the command log and restored the resting buy into the
     /// CLOB during context-2 startup.
     @Test
-    void restartMatchingEngine_replaysLog_restoresBook() throws Exception {
+    @DisplayName("restart matching engine replays log restores book")
+    void restartMatchingEngineReplaysLogRestoresBook() throws Exception {
         Path dir = Files.createTempDirectory("rc-persist-");
         String commandLogPath = dir + "/commands";
         String eventLogPath   = dir + "/events";
@@ -191,7 +193,8 @@ class PersistenceRestartSystemTest {
     /// the matching thread (no execution report), and the restart threw it again from
     /// `matchingRecoveryCoordinator`, so the context never started.
     @Test
-    void restartAfterACrossedAuctionBook_replaysLog_andTrades() throws Exception {
+    @DisplayName("restart after a crossed auction book replays log and trades")
+    void restartAfterACrossedAuctionBookReplaysLogAndTrades() throws Exception {
         Path dir = Files.createTempDirectory("rc-crossed-");
         String commandLogPath = dir + "/commands";
         String eventLogPath   = dir + "/events";
@@ -269,7 +272,8 @@ class PersistenceRestartSystemTest {
     /// participant, logged on again under the same CompID, is told `Expired`, and a sell that
     /// would have matched the order finds nothing to trade with.
     @Test
-    void aGoodTillDateOrder_stillExpires_afterARestart() throws Exception {
+    @DisplayName("a good till date order still expires after a restart")
+    void aGoodTillDateOrderStillExpiresAfterARestart() throws Exception {
         Path dir = Files.createTempDirectory("rc-gtd-");
         String commandLogPath = dir + "/commands";
         String eventLogPath   = dir + "/events";
@@ -331,7 +335,8 @@ class PersistenceRestartSystemTest {
     /// time. Once the restarted venue takes logons the order is gone: it is no longer among the
     /// session layer's open orders, and a sell that would have matched it rests.
     @Test
-    void aGoodTillDateOrder_overdueAtRestart_isExpiredBeforeLogons() throws Exception {
+    @DisplayName("a good till date order overdue at restart is expired before logons")
+    void aGoodTillDateOrderOverdueAtRestartIsExpiredBeforeLogons() throws Exception {
         Path dir = Files.createTempDirectory("rc-gtd-overdue-");
         String commandLogPath = dir + "/commands";
         String eventLogPath   = dir + "/events";
@@ -404,7 +409,8 @@ class PersistenceRestartSystemTest {
     /// in the session while the owner was logged off, and the owner's resend request fetches it,
     /// once.
     @Test
-    void theExpiryOfAGoodTillDateOrder_atRecovery_reachesItsOwner_whenItLogsOn() throws Exception {
+    @DisplayName("the expiry of a good till date order at recovery reaches its owner when it logs on")
+    void theExpiryOfAGoodTillDateOrderAtRecoveryReachesItsOwnerWhenItLogsOn() throws Exception {
         Path dir = Files.createTempDirectory("rc-gtd-expired-delivered-");
         String commandLogPath = dir + "/commands";
         String eventLogPath   = dir + "/events";
@@ -477,7 +483,8 @@ class PersistenceRestartSystemTest {
     /// good-till-date orders resting. It is started again with its clock at 18:00 the same day,
     /// two hours after the close, and then once more at noon on the Saturday.
     @Test
-    void aVenueRestartedAfterTheClose_comesUpClosed_andExpiresWhatTheCloseWouldHave() throws Exception {
+    @DisplayName("a venue restarted after the close comes up closed and expires what the close would have")
+    void aVenueRestartedAfterTheCloseComesUpClosedAndExpiresWhatTheCloseWouldHave() throws Exception {
         Path dir = Files.createTempDirectory("rc-after-close-");
         String commandLogPath = dir + "/commands";
         String eventLogPath   = dir + "/events";
@@ -572,7 +579,8 @@ class PersistenceRestartSystemTest {
     /// date does nothing: a Day order entered after the first run is still open. Restarted on
     /// Tuesday evening, it runs Tuesday's end of day at start-up by itself.
     @Test
-    void endOfDay_runsOncePerBusinessDate_acrossRestarts_andAMissedOneIsCaughtUp() throws Exception {
+    @DisplayName("end of day runs once per business date across restarts and a missed one is caught up")
+    void endOfDayRunsOncePerBusinessDateAcrossRestartsAndAMissedOneIsCaughtUp() throws Exception {
         Path dir = Files.createTempDirectory("rc-eod-");
         String commandLogPath = dir + "/commands";
         String eventLogPath   = dir + "/events";
@@ -658,7 +666,8 @@ class PersistenceRestartSystemTest {
     /// settlement cut for Monday writes the file it wrote before, without the later trade, which
     /// Tuesday's end of day settles.
     @Test
-    void settlement_readsTheEventLog_andARunStartedAgainAfterARestartWritesTheSameFile() throws Exception {
+    @DisplayName("settlement reads the event log and a run started again after a restart writes the same file")
+    void settlementReadsTheEventLogAndARunStartedAgainAfterARestartWritesTheSameFile() throws Exception {
         Path dir = Files.createTempDirectory("rc-settle-");
         String commandLogPath = dir + "/commands";
         String eventLogPath   = dir + "/events";
@@ -784,7 +793,8 @@ class PersistenceRestartSystemTest {
     /// 2026-01-07 is a closed date of this venue's calendar, so a fill maturing then matures on
     /// Thursday.
     @Test
-    void mixedSettlementModes_eachFillIsSettledOnce_inItsModesFile() throws Exception {
+    @DisplayName("mixed settlement modes each fill is settled once in its modes file")
+    void mixedSettlementModesEachFillIsSettledOnceInItsModesFile() throws Exception {
         Path dir = Files.createTempDirectory("rc-settlement-modes-");
         Path settlementDir = dir.resolve("settlement");
         LocalDate monday = LocalDate.of(2026, 1, 5);
@@ -851,7 +861,8 @@ class PersistenceRestartSystemTest {
     /// own settlement file: Monday's has Monday's AAPL trade (`EOD_BATCH`, T+2), Tuesday's the
     /// MSFT trade of Monday (`CONTINUOUS`, T+1, maturing on Tuesday), Wednesday's nothing.
     @Test
-    void aVenueStartedDaysLater_catchesUpEachMissedDay_inOrder_eachWithItsOwnFile() throws Exception {
+    @DisplayName("a venue started days later catches up each missed day in order each with its own file")
+    void aVenueStartedDaysLaterCatchesUpEachMissedDayInOrderEachWithItsOwnFile() throws Exception {
         Path dir = Files.createTempDirectory("rc-catch-up-");
         Path settlementDir = dir.resolve("settlement");
         LocalDate friday = LocalDate.of(2026, 1, 2);
@@ -933,7 +944,8 @@ class PersistenceRestartSystemTest {
     /// the venue's zone is UTC: with a limit of two days, an order good till 2026-01-07 is
     /// taken and one good till 2026-01-08 is rejected.
     @Test
-    void aGoodTillDateOrder_furtherAheadThanMaxGtdDays_isRejected() throws Exception {
+    @DisplayName("a good till date order further ahead than max gtd days is rejected")
+    void aGoodTillDateOrderFurtherAheadThanMaxGtdDaysIsRejected() throws Exception {
         Path dir = Files.createTempDirectory("rc-gtd-max-");
         int oePort = SharedPortAllocator.allocate();
         ConfigurableApplicationContext ctx = startContext(

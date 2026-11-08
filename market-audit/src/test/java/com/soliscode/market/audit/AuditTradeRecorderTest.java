@@ -7,6 +7,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.LockSupport;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -66,7 +67,8 @@ class AuditTradeRecorderTest {
     }
 
     @Test
-    void aBatch_isWrittenWithItsPosition() {
+    @DisplayName("a batch is written with its position")
+    void aBatchIsWrittenWithItsPosition() {
         ListSource source = new ListSource();
         source.records.add(leg(1));
         source.records.add(leg(2));
@@ -80,7 +82,8 @@ class AuditTradeRecorderTest {
     }
 
     @Test
-    void aFailedWrite_isWrittenAgain_andThePositionNeverPassesIt() {
+    @DisplayName("a failed write is written again and the position never passes it")
+    void aFailedWriteIsWrittenAgainAndThePositionNeverPassesIt() {
         ListSource source = new ListSource();
         source.records.add(leg(1));
         Store store = new Store();
@@ -102,7 +105,8 @@ class AuditTradeRecorderTest {
     }
 
     @Test
-    void theFeed_keepsNoPosition() {
+    @DisplayName("the feed keeps no position")
+    void theFeedKeepsNoPosition() {
         AuditFeed feed = new AuditFeed(1024, TradeDateFunction.UTC);
         feed.offerRfq(AuditFixtures.leg(5L, 1L, 0, 0, 1L, 1L));
         Store store = new Store();
@@ -117,7 +121,8 @@ class AuditTradeRecorderTest {
     /// A source that throws (its queue gone, a corrupt entry) does not stop the recorder: it is read
     /// again after the back-off, and the others go on.
     @Test
-    void aSourceThatThrows_doesNotStopTheRecorder() {
+    @DisplayName("a source that throws does not stop the recorder")
+    void aSourceThatThrowsDoesNotStopTheRecorder() {
         AuditSource broken = new AuditSource() {
             int calls;
             @Override public int id() { return 0; }
@@ -148,7 +153,8 @@ class AuditTradeRecorderTest {
     /// A stopped recorder runs again when resumed (a context stopped and started again): it begins its
     /// sources again on the new thread and writes what they read after the restart.
     @Test
-    void aStoppedRecorder_runsAgainWhenResumed() throws InterruptedException {
+    @DisplayName("a stopped recorder runs again when resumed")
+    void aStoppedRecorderRunsAgainWhenResumed() throws InterruptedException {
         ListSource rfq = new ListSource();
         rfq.records.add(leg(1));
         Store store = new Store();

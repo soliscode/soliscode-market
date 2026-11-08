@@ -2,6 +2,7 @@ package com.soliscode.market.marketdata;
 
 import java.util.EnumSet;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -11,12 +12,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 class FieldGroupTest {
 
     @Test
-    void should_haveFiveFieldGroups() {
+    @DisplayName("should have five field groups")
+    void shouldHaveFiveFieldGroups() {
         assertThat(FieldGroup.values()).hasSize(5);
     }
 
     @Test
-    void should_containExpectedValues() {
+    @DisplayName("should contain expected values")
+    void shouldContainExpectedValues() {
         assertThat(FieldGroup.valueOf("DEPTH")).isEqualTo(FieldGroup.DEPTH);
         assertThat(FieldGroup.valueOf("ORDER_COUNT")).isEqualTo(FieldGroup.ORDER_COUNT);
         assertThat(FieldGroup.valueOf("LAST_TRADE")).isEqualTo(FieldGroup.LAST_TRADE);
@@ -25,7 +28,8 @@ class FieldGroupTest {
     }
 
     @Test
-    void should_supportEnumSet() {
+    @DisplayName("should support enum set")
+    void shouldSupportEnumSet() {
         EnumSet<FieldGroup> all = EnumSet.allOf(FieldGroup.class);
         assertThat(all).hasSize(5);
         assertThat(all).contains(FieldGroup.DEPTH);

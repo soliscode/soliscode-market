@@ -5,6 +5,7 @@ import java.util.Map;
 import java.util.Set;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
@@ -36,7 +37,8 @@ class AdminInstrumentRestControllerGetTest {
     // ------------------------------------------------------------------
 
     @Test
-    void listInstruments_empty_returnsEmptyList() {
+    @DisplayName("list instruments empty returns empty list")
+    void listInstrumentsEmptyReturnsEmptyList() {
         ResponseEntity<?> response = controller.listInstruments();
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
@@ -46,7 +48,8 @@ class AdminInstrumentRestControllerGetTest {
     }
 
     @Test
-    void listInstruments_withInstruments_returnsAll() {
+    @DisplayName("list instruments with instruments returns all")
+    void listInstrumentsWithInstrumentsReturnsAll() {
         instrumentService.applyInstrumentCreated(instrument(1, "AAPL"), SYSTEM);
         instrumentService.applyInstrumentCreated(instrument(2, "MSFT"), SYSTEM);
 
@@ -62,7 +65,8 @@ class AdminInstrumentRestControllerGetTest {
     // ------------------------------------------------------------------
 
     @Test
-    void getInstrument_existingId_returns200() {
+    @DisplayName("get instrument existing id returns 200")
+    void getInstrumentExistingIdReturns200() {
         instrumentService.applyInstrumentCreated(instrument(1, "AAPL"), SYSTEM);
 
         ResponseEntity<?> response = controller.getInstrument(1);
@@ -74,7 +78,8 @@ class AdminInstrumentRestControllerGetTest {
     }
 
     @Test
-    void getInstrument_unknownId_returns404() {
+    @DisplayName("get instrument unknown id returns 404")
+    void getInstrumentUnknownIdReturns404() {
         ResponseEntity<?> response = controller.getInstrument(99);
 
         assertThat(response.getStatusCode().value()).isEqualTo(404);
@@ -85,7 +90,8 @@ class AdminInstrumentRestControllerGetTest {
 
     @Test
     @SuppressWarnings("NullAway")
-    void getInstrument_returnsCorrectSymbol() {
+    @DisplayName("get instrument returns correct symbol")
+    void getInstrumentReturnsCorrectSymbol() {
         instrumentService.applyInstrumentCreated(instrument(1, "AAPL"), SYSTEM);
 
         ResponseEntity<?> response = controller.getInstrument(1);
@@ -100,7 +106,8 @@ class AdminInstrumentRestControllerGetTest {
     /// T-0290 (ADR 046): prices are decimal strings, exact at 9 decimals; a limit of 0 is omitted.
     @Test
     @SuppressWarnings({"NullAway", "unchecked"})
-    void getInstrument_showsPricesAsDecimalStrings() {
+    @DisplayName("get instrument shows prices as decimal strings")
+    void getInstrumentShowsPricesAsDecimalStrings() {
         instrumentService.applyInstrumentCreated(new Instrument(3, "UST10Y",
                 3_906_250L, 90_000_000_000L, 0L, 1L, 0L,
                 TradingMode.ORDER,

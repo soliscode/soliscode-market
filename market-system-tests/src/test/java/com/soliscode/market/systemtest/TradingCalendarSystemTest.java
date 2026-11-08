@@ -8,6 +8,7 @@ import java.util.UUID;
 import java.util.concurrent.locks.LockSupport;
 
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ConfigurableApplicationContext;
@@ -73,7 +74,8 @@ class TradingCalendarSystemTest extends TopologyASystemTest {
     }
 
     @Test
-    void theVenuesCalendar_isTheConfiguredOne() {
+    @DisplayName("the venues calendar is the configured one")
+    void theVenuesCalendarIsTheConfiguredOne() {
         assertThat(calendar.isTradingDay(LocalDate.of(2026, 1, 12))).as("a Monday").isTrue();
         assertThat(calendar.isTradingDay(LocalDate.of(2026, 1, 10))).as("a Saturday").isFalse();
         assertThat(calendar.isTradingDay(LocalDate.of(2026, 1, 13))).as("the closed Tuesday").isFalse();
@@ -82,7 +84,8 @@ class TradingCalendarSystemTest extends TopologyASystemTest {
     }
 
     @Test
-    void theMarketDoesNotOpen_onAWeekend_andOpensOnMonday() {
+    @DisplayName("the market does not open on a weekend and opens on monday")
+    void theMarketDoesNotOpenOnAWeekendAndOpensOnMonday() {
         close(AAPL);
 
         // Saturday, half a second before the usual open.
@@ -104,7 +107,8 @@ class TradingCalendarSystemTest extends TopologyASystemTest {
     }
 
     @Test
-    void theMarketDoesNotOpen_onAConfiguredClosedDate() {
+    @DisplayName("the market does not open on a configured closed date")
+    void theMarketDoesNotOpenOnAConfiguredClosedDate() {
         close(AAPL);
 
         // Tuesday the 13th is closed.
@@ -120,7 +124,8 @@ class TradingCalendarSystemTest extends TopologyASystemTest {
     }
 
     @Test
-    void onADayWithALateOpen_theMarketIsClosedAtTheUsualOpen_andTradesAfterTheMovedOne() {
+    @DisplayName("on a day with a late open the market is closed at the usual open and trades after the moved one")
+    void onADayWithALateOpenTheMarketIsClosedAtTheUsualOpenAndTradesAfterTheMovedOne() {
         close(AAPL);
 
         // Thursday the 15th opens at 11:00. Half a second before the usual 09:30 open:
@@ -147,7 +152,9 @@ class TradingCalendarSystemTest extends TopologyASystemTest {
     }
 
     @Test
-    void onADayWithAnEarlyClose_theClosingAuctionAndTheCloseAreEarly_andAnOrderGoodTillThatDayExpiresAtIt() {
+    @DisplayName("on a day with an early close the closing auction and the close are early and an order good till that "
+            + "day expires at it")
+    void onADayWithAnEarlyCloseTheClosingAuctionAndTheCloseAreEarlyAndAnOrderGoodTillThatDayExpiresAtIt() {
         String thatDay = id();
         artioOrderEntryClient.send(gtd(thatDay, "80", "20260114"), thatDay);
         assertThat(artioOrderEntryClient.awaitExecReport(thatDay, TIMEOUT).getChar(FixTags.EXEC_TYPE))
@@ -183,7 +190,8 @@ class TradingCalendarSystemTest extends TopologyASystemTest {
     }
 
     @Test
-    void anOrderGoodTillADayThatDoesNotTrade_expiresAtTheCloseOfTheLastTradingDayBeforeIt() {
+    @DisplayName("an order good till a day that does not trade expires at the close of the last trading day before it")
+    void anOrderGoodTillADayThatDoesNotTradeExpiresAtTheCloseOfTheLastTradingDayBeforeIt() {
         String saturday = id();
         artioOrderEntryClient.send(gtd(saturday, "80", "20260110"), saturday);
         assertThat(artioOrderEntryClient.awaitExecReport(saturday, TIMEOUT).getChar(FixTags.EXEC_TYPE))

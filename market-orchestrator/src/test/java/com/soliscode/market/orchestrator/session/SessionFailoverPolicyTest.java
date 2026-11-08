@@ -9,6 +9,7 @@ import java.util.Optional;
 import java.util.concurrent.atomic.AtomicLong;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.orchestrator.audit.AuditMirror;
@@ -33,7 +34,8 @@ class SessionFailoverPolicyTest {
     }
 
     @Test
-    void initial_bind_writes_through() {
+    @DisplayName("initial bind writes through")
+    void initialBindWritesThrough() {
         SessionBinding bound = policy.requestBind("us-east-prod", "host-1", "alice");
         assertThat(bound.region()).isEqualTo("us-east-prod");
         assertThat(bound.activeHostId()).isEqualTo("host-1");
@@ -45,7 +47,8 @@ class SessionFailoverPolicyTest {
     }
 
     @Test
-    void rebind_overwrites_under_cas() {
+    @DisplayName("rebind overwrites under cas")
+    void rebindOverwritesUnderCas() {
         policy.requestBind("us-east-prod", "host-1", "alice");
         SessionBinding rebound = policy.requestBind("us-east-prod", "host-2", "bob");
         assertThat(rebound.activeHostId()).isEqualTo("host-2");
@@ -53,7 +56,8 @@ class SessionFailoverPolicyTest {
     }
 
     @Test
-    void concurrent_bind_attempts_resolved_by_cas() {
+    @DisplayName("concurrent bind attempts resolved by cas")
+    void concurrentBindAttemptsResolvedByCas() {
         policy.requestBind("us-east-prod", "host-1", "alice");
 
         // Simulate a stale CAS by mutating the store's revision between
@@ -75,7 +79,8 @@ class SessionFailoverPolicyTest {
     }
 
     @Test
-    void audit_emitted_on_each_bind() {
+    @DisplayName("audit emitted on each bind")
+    void auditEmittedOnEachBind() {
         policy.requestBind("us-east-prod", "host-1", "alice");
         policy.requestBind("us-east-prod", "host-2", "bob");
         policy.requestBind("us-west-prod", "host-w1", "carol");
@@ -92,12 +97,14 @@ class SessionFailoverPolicyTest {
     }
 
     @Test
-    void unknown_region_returns_empty_binding() {
+    @DisplayName("unknown region returns empty binding")
+    void unknownRegionReturnsEmptyBinding() {
         assertThat(policy.currentBinding("nope")).isEmpty();
     }
 
     @Test
-    void onHostLost_rebinds_to_cold_spare_when_configured() {
+    @DisplayName("on host lost rebinds to cold spare when configured")
+    void onHostLostRebindsToColdSpareWhenConfigured() {
         // Build a policy that knows the cold-spare for us-east-prod is host-2
         SessionFailoverPolicy auto = new SessionFailoverPolicy(store, audit,
             region -> region.equals("us-east-prod")
@@ -112,7 +119,8 @@ class SessionFailoverPolicyTest {
     }
 
     @Test
-    void onHostLost_no_op_when_lost_host_not_active() {
+    @DisplayName("on host lost no op when lost host not active")
+    void onHostLostNoOpWhenLostHostNotActive() {
         SessionFailoverPolicy auto = new SessionFailoverPolicy(store, audit,
             region -> Optional.of("host-2"));
         auto.requestBind("us-east-prod", "host-1", "alice");
@@ -122,7 +130,8 @@ class SessionFailoverPolicyTest {
     }
 
     @Test
-    void onHostLost_no_op_when_no_cold_spare_configured() {
+    @DisplayName("on host lost no op when no cold spare configured")
+    void onHostLostNoOpWhenNoColdSpareConfigured() {
         SessionFailoverPolicy auto = new SessionFailoverPolicy(store, audit,
             region -> Optional.empty());
         auto.requestBind("us-east-prod", "host-1", "alice");

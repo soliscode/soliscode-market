@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.function.Consumer;
 
 import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -63,7 +64,8 @@ class EndOfDayAdminTransportTest {
     private final EndOfDayAdminTransport transport = new EndOfDayAdminTransport(run);
 
     @Test
-    void theCommand_runsEndOfDayForTheDateItNames() {
+    @DisplayName("the command runs end of day for the date it names")
+    void theCommandRunsEndOfDayForTheDateItNames() {
         AdminResponse response = transport.send(endOfDay(20260102L));
 
         assertThat(response.status()).isEqualTo(AdminResponseStatus.OK.wireValue());
@@ -73,7 +75,8 @@ class EndOfDayAdminTransportTest {
     }
 
     @Test
-    void withNoDate_itIsForTheLastTradingDayThatHasEnded() {
+    @DisplayName("with no date it is for the last trading day that has ended")
+    void withNoDateItIsForTheLastTradingDayThatHasEnded() {
         AdminResponse response = transport.send(endOfDay(0L));
 
         assertThat(response.payload()).contains("\"businessDate\":\"2026-01-05\"");
@@ -81,7 +84,8 @@ class EndOfDayAdminTransportTest {
     }
 
     @Test
-    void sentAgainForTheSameDate_itChangesNothing_andSaysSo() {
+    @DisplayName("sent again for the same date it changes nothing and says so")
+    void sentAgainForTheSameDateItChangesNothingAndSaysSo() {
         transport.send(endOfDay(20260105L));
 
         AdminResponse again = transport.send(endOfDay(20260105L));
@@ -92,7 +96,8 @@ class EndOfDayAdminTransportTest {
     }
 
     @Test
-    void aRunThatDoesNotComplete_isAnsweredAsAnError() {
+    @DisplayName("a run that does not complete is answered as an error")
+    void aRunThatDoesNotCompleteIsAnsweredAsAnError() {
         accept = false;
 
         AdminResponse response = transport.send(endOfDay(20260105L));
@@ -102,7 +107,8 @@ class EndOfDayAdminTransportTest {
     }
 
     @Test
-    void aParameterThatIsNotADate_isRefused() {
+    @DisplayName("a parameter that is not a date is refused")
+    void aParameterThatIsNotADateIsRefused() {
         AdminResponse response = transport.send(endOfDay(20261345L));
 
         assertThat(response.status()).isNotEqualTo(AdminResponseStatus.OK.wireValue());
@@ -111,7 +117,8 @@ class EndOfDayAdminTransportTest {
     }
 
     @Test
-    void theStateDirectory_isTheConfiguredOne_orBesideTheSnapshots_orNone() {
+    @DisplayName("the state directory is the configured one or beside the snapshots or none")
+    void theStateDirectoryIsTheConfiguredOneOrBesideTheSnapshotsOrNone() {
         assertThat(EndOfDayConfiguration.stateDirectory(
                 new EodProperties("/out", "17:00", "UTC", null, null, "/var/venue/eod"),
                 new PersistenceProperties(true, 60, "/p/commands", "/p/events", "/p/snapshots")))
@@ -128,7 +135,8 @@ class EndOfDayAdminTransportTest {
     }
 
     @Test
-    void theTrigger_isScheduleUnlessManualIsConfigured() {
+    @DisplayName("the trigger is schedule unless manual is configured")
+    void theTriggerIsScheduleUnlessManualIsConfigured() {
         assertThat(EndOfDayConfiguration.trigger(null)).isEqualTo(EndOfDayRun.Trigger.SCHEDULE);
         assertThat(EndOfDayConfiguration.trigger(new EodProperties("/out", "17:00", "UTC", null, null, null)))
                 .isEqualTo(EndOfDayRun.Trigger.SCHEDULE);

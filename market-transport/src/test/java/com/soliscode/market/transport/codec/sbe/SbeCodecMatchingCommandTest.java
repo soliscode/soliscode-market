@@ -3,6 +3,7 @@ package com.soliscode.market.transport.codec.sbe;
 import java.nio.ByteBuffer;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -47,7 +48,8 @@ class SbeCodecMatchingCommandTest {
     }
 
     @Test
-    void should_encodeAndDecodeNewOrder_when_allFieldsPopulated() {
+    @DisplayName("should encode and decode new order when all fields populated")
+    void shouldEncodeAndDecodeNewOrderWhenAllFieldsPopulated() {
         MutableMatchingCommand cmd = newOrderCmd();
         codec.encode(cmd, buffer, 0);
 
@@ -72,7 +74,8 @@ class SbeCodecMatchingCommandTest {
     }
 
     @Test
-    void should_encodeAndDecodeCancel_when_commandType2() {
+    @DisplayName("should encode and decode cancel when command type 2")
+    void shouldEncodeAndDecodeCancelWhenCommandType2() {
         MutableMatchingCommand cmd = newOrderCmd()
                 .commandType(2)
                 .orderId(9999L);
@@ -84,7 +87,8 @@ class SbeCodecMatchingCommandTest {
     }
 
     @Test
-    void should_encodeAndDecodeMaxValues_when_longFieldsAtMaxLong() {
+    @DisplayName("should encode and decode max values when long fields at max long")
+    void shouldEncodeAndDecodeMaxValuesWhenLongFieldsAtMaxLong() {
         MutableMatchingCommand cmd = new MutableMatchingCommand()
                 .commandType(1)
                 .sessionId(Integer.MAX_VALUE)
@@ -110,7 +114,8 @@ class SbeCodecMatchingCommandTest {
     }
 
     @Test
-    void should_encodeAndDecodeZeroValues_when_allFieldsZero() {
+    @DisplayName("should encode and decode zero values when all fields zero")
+    void shouldEncodeAndDecodeZeroValuesWhenAllFieldsZero() {
         MutableMatchingCommand cmd = new MutableMatchingCommand()
                 .commandType(1).orderId(0L).price(0L).quantity(0L);
         codec.encode(cmd, buffer, 0);
@@ -122,7 +127,8 @@ class SbeCodecMatchingCommandTest {
     }
 
     @Test
-    void should_encodeAtOffset_when_nonZeroOffset() {
+    @DisplayName("should encode at offset when non zero offset")
+    void shouldEncodeAtOffsetWhenNonZeroOffset() {
         MutableMatchingCommand cmd = newOrderCmd();
         codec.encode(cmd, buffer, 8);
 
@@ -132,7 +138,8 @@ class SbeCodecMatchingCommandTest {
     }
 
     @Test
-    void should_returnFlyweightNotCopy_when_decoding() {
+    @DisplayName("should return flyweight not copy when decoding")
+    void shouldReturnFlyweightNotCopyWhenDecoding() {
         MutableMatchingCommand cmd = newOrderCmd();
         codec.encode(cmd, buffer, 0);
 
@@ -141,7 +148,8 @@ class SbeCodecMatchingCommandTest {
     }
 
     @Test
-    void should_invalidateFlyweight_when_subsequentDecodeIsCalled() {
+    @DisplayName("should invalidate flyweight when subsequent decode is called")
+    void shouldInvalidateFlyweightWhenSubsequentDecodeIsCalled() {
         MutableMatchingCommand cmd1 = newOrderCmd().orderId(111L);
         MutableMatchingCommand cmd2 = newOrderCmd().orderId(222L);
 
@@ -160,7 +168,8 @@ class SbeCodecMatchingCommandTest {
     }
 
     @Test
-    void should_encodeSide0And1_when_buyAndSell() {
+    @DisplayName("should encode side 0 and 1 when buy and sell")
+    void shouldEncodeSide0And1WhenBuyAndSell() {
         MutableMatchingCommand buyCmd = newOrderCmd().side(0);
         codec.encode(buyCmd, buffer, 0);
         assertThat(codec.decodeCommand(buffer, 0).side()).isEqualTo(0);
@@ -171,7 +180,8 @@ class SbeCodecMatchingCommandTest {
     }
 
     @Test
-    void should_encodeAllCommandTypes_when_1Through8() {
+    @DisplayName("should encode all command types when 1 through 8")
+    void shouldEncodeAllCommandTypesWhen1Through8() {
         for (int type = 1; type <= 8; type++) {
             buffer.clear();
             MutableMatchingCommand cmd = newOrderCmd().commandType(type);
@@ -181,7 +191,8 @@ class SbeCodecMatchingCommandTest {
     }
 
     @Test
-    void should_encodeAllOrderTypes_when_0Through5() {
+    @DisplayName("should encode all order types when 0 through 5")
+    void shouldEncodeAllOrderTypesWhen0Through5() {
         for (int type = 0; type <= 5; type++) {
             buffer.clear();
             MutableMatchingCommand cmd = newOrderCmd().orderType(type);
@@ -191,7 +202,8 @@ class SbeCodecMatchingCommandTest {
     }
 
     @Test
-    void should_encodeLargeOrderId_when_upperBitsSet() {
+    @DisplayName("should encode large order id when upper bits set")
+    void shouldEncodeLargeOrderIdWhenUpperBitsSet() {
         // orderId with upper 16 bits set (sessionId encoding)
         long orderId = (42L << 48) | 12345L;
         MutableMatchingCommand cmd = newOrderCmd().orderId(orderId);
@@ -200,7 +212,8 @@ class SbeCodecMatchingCommandTest {
     }
 
     @Test
-    void should_notThrow_when_encodingAndDecoding() {
+    @DisplayName("should not throw when encoding and decoding")
+    void shouldNotThrowWhenEncodingAndDecoding() {
         assertThatNoException().isThrownBy(() -> {
             for (int i = 0; i < 100; i++) {
                 buffer.clear();
@@ -211,7 +224,8 @@ class SbeCodecMatchingCommandTest {
     }
 
     @Test
-    void should_returnEncodedLength_when_encoding() {
+    @DisplayName("should return encoded length when encoding")
+    void shouldReturnEncodedLengthWhenEncoding() {
         MutableMatchingCommand cmd = newOrderCmd();
         int length = codec.encode(cmd, buffer, 0);
         // Encoded length must be positive and consistent
@@ -223,7 +237,8 @@ class SbeCodecMatchingCommandTest {
     }
 
     @Test
-    void should_encodeNegativePrice_when_priceIsNegativeLong() {
+    @DisplayName("should encode negative price when price is negative long")
+    void shouldEncodeNegativePriceWhenPriceIsNegativeLong() {
         MutableMatchingCommand cmd = newOrderCmd().price(-1L);
         codec.encode(cmd, buffer, 0);
         MatchingCommand decoded = codec.decodeCommand(buffer, 0);
@@ -231,7 +246,8 @@ class SbeCodecMatchingCommandTest {
     }
 
     @Test
-    void should_encodeAndDecodeReceiptTimestamp_when_set() {
+    @DisplayName("should encode and decode receipt timestamp when set")
+    void shouldEncodeAndDecodeReceiptTimestampWhenSet() {
         MutableMatchingCommand cmd = newOrderCmd().receiptTimestampNs(987654321L);
         codec.encode(cmd, buffer, 0);
         MatchingCommand decoded = codec.decodeCommand(buffer, 0);
@@ -239,7 +255,8 @@ class SbeCodecMatchingCommandTest {
     }
 
     @Test
-    void should_encodeAndDecodeClOrdId_when_set() {
+    @DisplayName("should encode and decode cl ord id when set")
+    void shouldEncodeAndDecodeClOrdIdWhenSet() {
         MutableMatchingCommand cmd = newOrderCmd().clOrdId("MY-ORDER-42");
         codec.encode(cmd, buffer, 0);
         MatchingCommand decoded = codec.decodeCommand(buffer, 0);
@@ -247,7 +264,8 @@ class SbeCodecMatchingCommandTest {
     }
 
     @Test
-    void should_encodeEmptyClOrdId_when_notSet() {
+    @DisplayName("should encode empty cl ord id when not set")
+    void shouldEncodeEmptyClOrdIdWhenNotSet() {
         MutableMatchingCommand cmd = newOrderCmd().clOrdId("");
         codec.encode(cmd, buffer, 0);
         MatchingCommand decoded = codec.decodeCommand(buffer, 0);

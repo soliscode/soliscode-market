@@ -8,6 +8,7 @@ import java.util.Objects;
 import java.util.Set;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -86,7 +87,8 @@ class PreTradeValidatorTimeTest {
 
     // AC-PT-15: T-1 stale TransactTime
     @Test
-    void should_reject_when_transactTimeIsTooStale() {
+    @DisplayName("should reject when transact time is too stale")
+    void shouldRejectWhenTransactTimeIsTooStale() {
         long staleTime = System.currentTimeMillis() - 10_000L;
         String result = validatorWithStaleness.validate(
                 ctx(), 1, null, "D", 0, "SENDER", 0, staleTime);
@@ -95,7 +97,8 @@ class PreTradeValidatorTimeTest {
 
     // AC-PT-16: T-1 within threshold
     @Test
-    void should_accept_when_transactTimeIsWithinStalenessThreshold() {
+    @DisplayName("should accept when transact time is within staleness threshold")
+    void shouldAcceptWhenTransactTimeIsWithinStalenessThreshold() {
         long recentTime = System.currentTimeMillis() - 1_000L;
         String result = validatorWithStaleness.validate(
                 ctx(), 1, null, "D", 0, "SENDER", 0, recentTime);
@@ -104,7 +107,8 @@ class PreTradeValidatorTimeTest {
 
     // AC-PT-46: T-2 future skew
     @Test
-    void should_reject_when_transactTimeIsTooFarInFuture() {
+    @DisplayName("should reject when transact time is too far in future")
+    void shouldRejectWhenTransactTimeIsTooFarInFuture() {
         long futureTime = System.currentTimeMillis() + 10_000L;
         String result = validatorWithStaleness.validate(
                 ctx(), 1, null, "D", 0, "SENDER", 0, futureTime);
@@ -113,7 +117,8 @@ class PreTradeValidatorTimeTest {
 
     // AC-PT-47: slight future within tolerance
     @Test
-    void should_accept_when_transactTimeIsSlightlyInFuture() {
+    @DisplayName("should accept when transact time is slightly in future")
+    void shouldAcceptWhenTransactTimeIsSlightlyInFuture() {
         long slightFuture = System.currentTimeMillis() + 1_000L;
         String result = validatorWithStaleness.validate(
                 ctx(), 1, null, "D", 0, "SENDER", 0, slightFuture);
@@ -122,7 +127,8 @@ class PreTradeValidatorTimeTest {
 
     // TransactTime not configured
     @Test
-    void should_skipTransactTimeCheck_when_notConfigured() {
+    @DisplayName("should skip transact time check when not configured")
+    void shouldSkipTransactTimeCheckWhenNotConfigured() {
         long staleTime = System.currentTimeMillis() - 100_000L;
         String result = validatorNoStaleness.validate(
                 ctx(), 1, null, "D", 0, "SENDER", 0, staleTime);
@@ -133,7 +139,8 @@ class PreTradeValidatorTimeTest {
 
     // AC-PT-17
     @Test
-    void should_reject_when_outsideTradingHours() {
+    @DisplayName("should reject when outside trading hours")
+    void shouldRejectWhenOutsideTradingHours() {
         marketStateManager.close();
         String result = validatorWithStaleness.validate(
                 ctx(), 1, null, "D", 0, "SENDER", 0, System.currentTimeMillis());
@@ -142,7 +149,8 @@ class PreTradeValidatorTimeTest {
 
     // AC-PT-18
     @Test
-    void should_acceptCancel_when_outsideTradingHours() {
+    @DisplayName("should accept cancel when outside trading hours")
+    void shouldAcceptCancelWhenOutsideTradingHours() {
         marketStateManager.close();
         String result = validatorWithStaleness.validate(
                 ctx(), 1, null, "F", 0, "SENDER", 0, System.currentTimeMillis());
@@ -150,7 +158,8 @@ class PreTradeValidatorTimeTest {
     }
 
     @Test
-    void should_acceptNewOrder_when_withinTradingHours() {
+    @DisplayName("should accept new order when within trading hours")
+    void shouldAcceptNewOrderWhenWithinTradingHours() {
         assertThat(validatorWithStaleness.validate(
                 ctx(), 1, null, "D", 0, "SENDER", 0, System.currentTimeMillis())).isNull();
     }
@@ -159,7 +168,8 @@ class PreTradeValidatorTimeTest {
 
     // AC-PT-19
     @Test
-    void should_reject_when_gtdExpireAtIsInPast() {
+    @DisplayName("should reject when gtd expire at is in past")
+    void shouldRejectWhenGtdExpireAtIsInPast() {
         long pastExpiry = System.currentTimeMillis() - 60_000L;
         String result = validatorWithStaleness.validate(
                 gtdCtx(pastExpiry), 1, null, "D", 0, "SENDER", 0, System.currentTimeMillis());
@@ -168,7 +178,8 @@ class PreTradeValidatorTimeTest {
 
     // AC-PT-20
     @Test
-    void should_accept_when_gtdExpireAtIsInFuture() {
+    @DisplayName("should accept when gtd expire at is in future")
+    void shouldAcceptWhenGtdExpireAtIsInFuture() {
         long futureExpiry = System.currentTimeMillis() + 86_400_000L;
         String result = validatorWithStaleness.validate(
                 gtdCtx(futureExpiry), 1, null, "D", 0, "SENDER", 0, System.currentTimeMillis());
@@ -184,21 +195,24 @@ class PreTradeValidatorTimeTest {
     }
 
     @Test
-    void should_accept_gtdOrder_when_expiryIsTheEndOfTheLastAllowedDay() {
+    @DisplayName("should accept gtd order when expiry is the end of the last allowed day")
+    void shouldAcceptGtdOrderWhenExpiryIsTheEndOfTheLastAllowedDay() {
         validatorNoStaleness.setMaxGtdDays(30, NEW_YORK);
         // The end of 2026-02-04 in New York: 30 calendar days after 2026-01-05.
         assertThat(validateGtdAt(Instant.parse("2026-02-05T05:00:00Z"))).isNull();
     }
 
     @Test
-    void should_reject_gtdOrder_when_expiryIsPastTheLastAllowedDay() {
+    @DisplayName("should reject gtd order when expiry is past the last allowed day")
+    void shouldRejectGtdOrderWhenExpiryIsPastTheLastAllowedDay() {
         validatorNoStaleness.setMaxGtdDays(30, NEW_YORK);
         assertThat(validateGtdAt(Instant.parse("2026-02-05T05:00:00.001Z")))
                 .isEqualTo("GTD expiry exceeds max-gtd-days limit");
     }
 
     @Test
-    void should_countCalendarDaysInTheVenueZone_notInUtc() {
+    @DisplayName("should count calendar days in the venue zone not in utc")
+    void shouldCountCalendarDaysInTheVenueZoneNotInUtc() {
         validatorNoStaleness.setMaxGtdDays(1, NEW_YORK);
         // 03:00 UTC on 2026-01-07 is still 2026-01-06 in New York: one day ahead.
         assertThat(validateGtdAt(Instant.parse("2026-01-07T03:00:00Z"))).isNull();
@@ -207,14 +221,16 @@ class PreTradeValidatorTimeTest {
     }
 
     @Test
-    void should_notLimitGtdExpiry_when_maxGtdDaysIsNotSet() {
+    @DisplayName("should not limit gtd expiry when max gtd days is not set")
+    void shouldNotLimitGtdExpiryWhenMaxGtdDaysIsNotSet() {
         assertThat(validateGtdAt(Instant.parse("2036-01-01T00:00:00Z"))).isNull();
         validatorNoStaleness.setMaxGtdDays(0, NEW_YORK);
         assertThat(validateGtdAt(Instant.parse("2036-01-01T00:00:00Z"))).isNull();
     }
 
     @Test
-    void should_followTheVenueClock_when_theDayChanges() {
+    @DisplayName("should follow the venue clock when the day changes")
+    void shouldFollowTheVenueClockWhenTheDayChanges() {
         validatorNoStaleness.setMaxGtdDays(1, NEW_YORK);
         Instant expiry = Instant.parse("2026-01-07T06:00:00Z");
         assertThat(validateGtdAt(expiry)).contains("max-gtd-days");
@@ -227,7 +243,8 @@ class PreTradeValidatorTimeTest {
     }
 
     @Test
-    void should_skip_gtdCheck_when_tifIsNotGtd() {
+    @DisplayName("should skip gtd check when tif is not gtd")
+    void shouldSkipGtdCheckWhenTifIsNotGtd() {
         assertThat(validatorWithStaleness.validate(
                 ctx(), 1, null, "D", 0, "SENDER", 0, System.currentTimeMillis())).isNull();
     }

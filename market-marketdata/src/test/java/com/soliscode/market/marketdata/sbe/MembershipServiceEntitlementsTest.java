@@ -2,6 +2,7 @@ package com.soliscode.market.marketdata.sbe;
 
 import java.util.Set;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.api.Firm;
@@ -35,7 +36,8 @@ class MembershipServiceEntitlementsTest {
     private static final Principal SYSTEM = Principal.SYSTEM;
 
     @Test
-    void isAuthorised_authorisedFirmAndInstrument_returnsTrue() {
+    @DisplayName("is authorised authorised firm and instrument returns true")
+    void isAuthorisedAuthorisedFirmAndInstrumentReturnsTrue() {
         InMemoryMembershipService membership = new InMemoryMembershipService();
         seedFirm(membership, FIRM_ID, false);
         seedSession(membership, SENDER, TARGET, FIRM_ID,
@@ -47,7 +49,8 @@ class MembershipServiceEntitlementsTest {
     }
 
     @Test
-    void isAuthorised_emptyAllowList_meansAllInstrumentsAllowed() {
+    @DisplayName("is authorised empty allow list means all instruments allowed")
+    void isAuthorisedEmptyAllowListMeansAllInstrumentsAllowed() {
         InMemoryMembershipService membership = new InMemoryMembershipService();
         seedFirm(membership, FIRM_ID, false);
         seedSession(membership, SENDER, TARGET, FIRM_ID, Set.of(), false);
@@ -59,7 +62,8 @@ class MembershipServiceEntitlementsTest {
     }
 
     @Test
-    void isAuthorised_instrumentOutsideAllowList_returnsFalse() {
+    @DisplayName("is authorised instrument outside allow list returns false")
+    void isAuthorisedInstrumentOutsideAllowListReturnsFalse() {
         InMemoryMembershipService membership = new InMemoryMembershipService();
         seedFirm(membership, FIRM_ID, false);
         seedSession(membership, SENDER, TARGET, FIRM_ID,
@@ -71,7 +75,8 @@ class MembershipServiceEntitlementsTest {
     }
 
     @Test
-    void isAuthorised_firmSuspended_returnsFalse() {
+    @DisplayName("is authorised firm suspended returns false")
+    void isAuthorisedFirmSuspendedReturnsFalse() {
         InMemoryMembershipService membership = new InMemoryMembershipService();
         seedFirm(membership, FIRM_ID, true);
         seedSession(membership, SENDER, TARGET, FIRM_ID,
@@ -83,7 +88,8 @@ class MembershipServiceEntitlementsTest {
     }
 
     @Test
-    void isAuthorised_sessionRemoved_returnsFalse() {
+    @DisplayName("is authorised session removed returns false")
+    void isAuthorisedSessionRemovedReturnsFalse() {
         InMemoryMembershipService membership = new InMemoryMembershipService();
         seedFirm(membership, FIRM_ID, false);
         seedSession(membership, SENDER, TARGET, FIRM_ID,
@@ -95,7 +101,8 @@ class MembershipServiceEntitlementsTest {
     }
 
     @Test
-    void isAuthorised_unknownCompId_returnsFalse() {
+    @DisplayName("is authorised unknown comp id returns false")
+    void isAuthorisedUnknownCompIdReturnsFalse() {
         InMemoryMembershipService membership = new InMemoryMembershipService();
         MembershipServiceEntitlements adapter =
                 new MembershipServiceEntitlements(membership);
@@ -104,7 +111,8 @@ class MembershipServiceEntitlementsTest {
     }
 
     @Test
-    void isAuthorised_firmRowMissing_returnsFalse() {
+    @DisplayName("is authorised firm row missing returns false")
+    void isAuthorisedFirmRowMissingReturnsFalse() {
         // Session is registered but the owning firm was never added — defensive
         // guard against partial membership state during boot or replay.
         InMemoryMembershipService membership = new InMemoryMembershipService();
@@ -117,7 +125,8 @@ class MembershipServiceEntitlementsTest {
     }
 
     @Test
-    void isAuthorised_malformedSessionId_returnsFalse() {
+    @DisplayName("is authorised malformed session id returns false")
+    void isAuthorisedMalformedSessionIdReturnsFalse() {
         InMemoryMembershipService membership = new InMemoryMembershipService();
         seedFirm(membership, FIRM_ID, false);
         seedSession(membership, SENDER, TARGET, FIRM_ID, Set.of(), false);
@@ -130,7 +139,8 @@ class MembershipServiceEntitlementsTest {
     }
 
     @Test
-    void parseSessionId_qfjFormat_extractsCompIds() {
+    @DisplayName("parse session id qfj format extracts comp ids")
+    void parseSessionIdQfjFormatExtractsCompIds() {
         MembershipServiceEntitlements.SessionKey key =
                 MembershipServiceEntitlements.parseSessionId("FIX.4.4:VENUE->FIRMA");
 
@@ -140,7 +150,8 @@ class MembershipServiceEntitlementsTest {
     }
 
     @Test
-    void parseSessionId_withSubIdAndLocationId_stripsQualifiers() {
+    @DisplayName("parse session id with sub id and location id strips qualifiers")
+    void parseSessionIdWithSubIdAndLocationIdStripsQualifiers() {
         MembershipServiceEntitlements.SessionKey key =
                 MembershipServiceEntitlements.parseSessionId(
                         "FIX.4.4:VENUE/ORDER/NY->FIRMA/DESK1/LDN");
@@ -151,7 +162,8 @@ class MembershipServiceEntitlementsTest {
     }
 
     @Test
-    void parseSessionId_withoutBeginString_extractsCompIds() {
+    @DisplayName("parse session id without begin string extracts comp ids")
+    void parseSessionIdWithoutBeginStringExtractsCompIds() {
         // Defensive — some test paths feed bare "Sender->Target" strings.
         MembershipServiceEntitlements.SessionKey key =
                 MembershipServiceEntitlements.parseSessionId("VENUE->FIRMA");
@@ -162,13 +174,15 @@ class MembershipServiceEntitlementsTest {
     }
 
     @Test
-    void parseSessionId_missingArrow_returnsNull() {
+    @DisplayName("parse session id missing arrow returns null")
+    void parseSessionIdMissingArrowReturnsNull() {
         assertThat(MembershipServiceEntitlements.parseSessionId("FIX.4.4:VENUE:FIRMA"))
                 .isNull();
     }
 
     @Test
-    void parseSessionId_emptyCompId_returnsNull() {
+    @DisplayName("parse session id empty comp id returns null")
+    void parseSessionIdEmptyCompIdReturnsNull() {
         assertThat(MembershipServiceEntitlements.parseSessionId("FIX.4.4:->FIRMA"))
                 .isNull();
         assertThat(MembershipServiceEntitlements.parseSessionId("FIX.4.4:VENUE->"))

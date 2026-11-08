@@ -4,6 +4,7 @@ import java.util.List;
 import java.util.Objects;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -89,7 +90,8 @@ class OrderManagerSmpTest {
     }
 
     @Test
-    void cancelBoth_releases_aggressor_and_resting_state() {
+    @DisplayName("cancel both releases aggressor and resting state")
+    void cancelBothReleasesAggressorAndRestingState() {
         // Resting sell from same account
         process(1L, 1, 10000L, 100L, ACCOUNT_A1, FIRM_A);
         assertThat(orderManager.getState(1L)).isNotNull();
@@ -115,7 +117,8 @@ class OrderManagerSmpTest {
     }
 
     @Test
-    void cancelBoth_third_party_resting_unaffected() {
+    @DisplayName("cancel both third party resting unaffected")
+    void cancelBothThirdPartyRestingUnaffected() {
         // Same-account resting (will be cancelled by SMP) and third-party resting (should survive)
         process(1L, 1, 10000L, 50L, ACCOUNT_A1, FIRM_A);
         process(2L, 1, 10000L, 50L, ACCOUNT_B1, FIRM_B);

@@ -3,6 +3,7 @@ package com.soliscode.market.transport.codec.sbe;
 import java.nio.ByteBuffer;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -40,7 +41,8 @@ class SbeCodecMatchingEventTest {
     }
 
     @Test
-    void should_encodeAndDecodePartialFill_when_allFieldsPopulated() {
+    @DisplayName("should encode and decode partial fill when all fields populated")
+    void shouldEncodeAndDecodePartialFillWhenAllFieldsPopulated() {
         MutableMatchingEvent evt = partialFillEvent(777L);
         codec.encodeEvent(evt, buffer, 0);
 
@@ -57,7 +59,8 @@ class SbeCodecMatchingEventTest {
     }
 
     @Test
-    void should_encodeAndDecodeFullFill_when_leavesQtyZero() {
+    @DisplayName("should encode and decode full fill when leaves qty zero")
+    void shouldEncodeAndDecodeFullFillWhenLeavesQtyZero() {
         MutableMatchingEvent evt = new MutableMatchingEvent()
                 .eventType(1)
                 .orderId(888L)
@@ -75,7 +78,8 @@ class SbeCodecMatchingEventTest {
     }
 
     @Test
-    void should_encodeAndDecodeMaxValues_when_longFieldsAtMaxLong() {
+    @DisplayName("should encode and decode max values when long fields at max long")
+    void shouldEncodeAndDecodeMaxValuesWhenLongFieldsAtMaxLong() {
         MutableMatchingEvent evt = new MutableMatchingEvent()
                 .eventType(1)
                 .orderId(Long.MAX_VALUE)
@@ -94,7 +98,8 @@ class SbeCodecMatchingEventTest {
     }
 
     @Test
-    void should_returnFlyweightNotCopy_when_decoding() {
+    @DisplayName("should return flyweight not copy when decoding")
+    void shouldReturnFlyweightNotCopyWhenDecoding() {
         MutableMatchingEvent evt = partialFillEvent(1L);
         codec.encodeEvent(evt, buffer, 0);
 
@@ -103,7 +108,8 @@ class SbeCodecMatchingEventTest {
     }
 
     @Test
-    void should_invalidateFlyweight_when_subsequentDecodeIsCalled() {
+    @DisplayName("should invalidate flyweight when subsequent decode is called")
+    void shouldInvalidateFlyweightWhenSubsequentDecodeIsCalled() {
         ByteBuffer buf1 = ByteBuffer.allocate(256);
         ByteBuffer buf2 = ByteBuffer.allocate(256);
 
@@ -121,7 +127,8 @@ class SbeCodecMatchingEventTest {
     }
 
     @Test
-    void should_encodeAllEventTypes_when_1Through5() {
+    @DisplayName("should encode all event types when 1 through 5")
+    void shouldEncodeAllEventTypesWhen1Through5() {
         for (int type = 1; type <= 5; type++) {
             buffer.clear();
             MutableMatchingEvent evt = partialFillEvent(1L).eventType(type);
@@ -131,7 +138,8 @@ class SbeCodecMatchingEventTest {
     }
 
     @Test
-    void should_encodeAllExecTypes_when_0Through6() {
+    @DisplayName("should encode all exec types when 0 through 6")
+    void shouldEncodeAllExecTypesWhen0Through6() {
         for (int type = 0; type <= 6; type++) {
             buffer.clear();
             MutableMatchingEvent evt = partialFillEvent(1L).execType(type);
@@ -141,7 +149,8 @@ class SbeCodecMatchingEventTest {
     }
 
     @Test
-    void should_encodeAtNonZeroOffset() {
+    @DisplayName("should encode at non zero offset")
+    void shouldEncodeAtNonZeroOffset() {
         MutableMatchingEvent evt = partialFillEvent(999L);
         codec.encodeEvent(evt, buffer, 4);
 
@@ -150,7 +159,8 @@ class SbeCodecMatchingEventTest {
     }
 
     @Test
-    void should_notThrow_when_encodingAndDecoding() {
+    @DisplayName("should not throw when encoding and decoding")
+    void shouldNotThrowWhenEncodingAndDecoding() {
         assertThatNoException().isThrownBy(() -> {
             for (int i = 0; i < 100; i++) {
                 buffer.clear();
@@ -161,7 +171,8 @@ class SbeCodecMatchingEventTest {
     }
 
     @Test
-    void should_returnConsistentEncodedLength_when_encoding() {
+    @DisplayName("should return consistent encoded length when encoding")
+    void shouldReturnConsistentEncodedLengthWhenEncoding() {
         MutableMatchingEvent evt = partialFillEvent(1L);
         int length = codec.encodeEvent(evt, buffer, 0);
         assertThat(length).isGreaterThan(0);
@@ -172,7 +183,8 @@ class SbeCodecMatchingEventTest {
     }
 
     @Test
-    void should_encodeAndDecodeReceiptTimestamp_when_set() {
+    @DisplayName("should encode and decode receipt timestamp when set")
+    void shouldEncodeAndDecodeReceiptTimestampWhenSet() {
         MutableMatchingEvent evt = partialFillEvent(1L).receiptTimestampNs(555L);
         codec.encodeEvent(evt, buffer, 0);
         MatchingEvent decoded = codec.decode(buffer, 0);
@@ -180,7 +192,8 @@ class SbeCodecMatchingEventTest {
     }
 
     @Test
-    void should_encodeAndDecodeExecutionTimestamp_when_set() {
+    @DisplayName("should encode and decode execution timestamp when set")
+    void shouldEncodeAndDecodeExecutionTimestampWhenSet() {
         MutableMatchingEvent evt = partialFillEvent(1L).executionTimestampNs(777L);
         codec.encodeEvent(evt, buffer, 0);
         MatchingEvent decoded = codec.decode(buffer, 0);
@@ -188,7 +201,8 @@ class SbeCodecMatchingEventTest {
     }
 
     @Test
-    void should_encodeAndDecodeClOrdId_when_set() {
+    @DisplayName("should encode and decode cl ord id when set")
+    void shouldEncodeAndDecodeClOrdIdWhenSet() {
         MutableMatchingEvent evt = partialFillEvent(1L).clOrdId("EVT-XYZ");
         codec.encodeEvent(evt, buffer, 0);
         MatchingEvent decoded = codec.decode(buffer, 0);
@@ -196,7 +210,8 @@ class SbeCodecMatchingEventTest {
     }
 
     @Test
-    void should_encodeAndDecodeZeroValues_when_allFieldsZero() {
+    @DisplayName("should encode and decode zero values when all fields zero")
+    void shouldEncodeAndDecodeZeroValuesWhenAllFieldsZero() {
         MutableMatchingEvent evt = new MutableMatchingEvent()
                 .eventType(0)
                 .orderId(0L)
@@ -214,14 +229,16 @@ class SbeCodecMatchingEventTest {
     }
 
     @Test
-    void fillId_roundTrips() {
+    @DisplayName("fill id round trips")
+    void fillIdRoundTrips() {
         codec.encodeEvent(partialFillEvent(777L).fillId(3L << 20 | 2L), buffer, 0);
 
         assertThat(codec.decode(buffer, 0).fillId()).isEqualTo(3L << 20 | 2L);
     }
 
     @Test
-    void refusalMarker_roundTrips_andIsZeroWhenNotSet() {
+    @DisplayName("refusal marker round trips and is zero when not set")
+    void refusalMarkerRoundTripsAndIsZeroWhenNotSet() {
         codec.encodeEvent(partialFillEvent(777L).refusal(3, 5), buffer, 0);
         MatchingEvent refusal = codec.decode(buffer, 0);
         assertThat(refusal.refusedCommandType()).isEqualTo(3);
@@ -237,7 +254,8 @@ class SbeCodecMatchingEventTest {
     }
 
     @Test
-    void refusalMarker_doesNotDisturbTheNeighbouringFields() {
+    @DisplayName("refusal marker does not disturb the neighbouring fields")
+    void refusalMarkerDoesNotDisturbTheNeighbouringFields() {
         // The marker occupies the two bytes between eventSeqNo and receiptTimestampNs.
         codec.encodeEvent(partialFillEvent(777L).eventSeqNo(Long.MAX_VALUE).receiptTimestampNs(-1L)
                 .refusal(255, 255), buffer, 0);

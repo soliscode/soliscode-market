@@ -3,6 +3,7 @@ package com.soliscode.market.matching;
 import java.util.Objects;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -24,34 +25,40 @@ class DormantPegListTest {
     // ---- resolveSubIndex ----
 
     @Test
-    void should_resolveBidPeg_forPegType1() {
+    @DisplayName("should resolve bid peg for peg type 1")
+    void shouldResolveBidPegForPegType1() {
         assertThat(DormantPegList.resolveSubIndex((byte) 1, (byte) 0)).isEqualTo(DormantPegList.IDX_BID_PEG);
     }
 
     @Test
-    void should_resolveAskPeg_forPegType2() {
+    @DisplayName("should resolve ask peg for peg type 2")
+    void shouldResolveAskPegForPegType2() {
         assertThat(DormantPegList.resolveSubIndex((byte) 2, (byte) 0)).isEqualTo(DormantPegList.IDX_ASK_PEG);
     }
 
     @Test
-    void should_resolveMidPeg_forPegType3() {
+    @DisplayName("should resolve mid peg for peg type 3")
+    void shouldResolveMidPegForPegType3() {
         assertThat(DormantPegList.resolveSubIndex((byte) 3, (byte) 0)).isEqualTo(DormantPegList.IDX_MID_PEG);
     }
 
     @Test
-    void should_resolveMarketBuy_forPegType4Side0() {
+    @DisplayName("should resolve market buy for peg type 4 side 0")
+    void shouldResolveMarketBuyForPegType4Side0() {
         assertThat(DormantPegList.resolveSubIndex((byte) 4, (byte) 0)).isEqualTo(DormantPegList.IDX_MARKET_BUY);
     }
 
     @Test
-    void should_resolveMarketSell_forPegType4Side1() {
+    @DisplayName("should resolve market sell for peg type 4 side 1")
+    void shouldResolveMarketSellForPegType4Side1() {
         assertThat(DormantPegList.resolveSubIndex((byte) 4, (byte) 1)).isEqualTo(DormantPegList.IDX_MARKET_SELL);
     }
 
     // ---- add and contains ----
 
     @Test
-    void should_addDormantOrder_and_findByContains() {
+    @DisplayName("should add dormant order and find by contains")
+    void shouldAddDormantOrderAndFindByContains() {
         boolean added = list.addDormant(100L, (byte) 1, (byte) 0, DormantEntry.REFERENCE_UNAVAILABLE);
         assertThat(added).isTrue();
         assertThat(list.contains(100L)).isTrue();
@@ -59,7 +66,8 @@ class DormantPegListTest {
     }
 
     @Test
-    void should_returnFalse_when_poolExhausted() {
+    @DisplayName("should return false when pool exhausted")
+    void shouldReturnFalseWhenPoolExhausted() {
         DormantEntryPool tinyPool = new DormantEntryPool(1);
         DormantPegList tinyList = new DormantPegList(32, tinyPool);
         assertThat(tinyList.addDormant(1L, (byte) 1, (byte) 0, (byte) 0)).isTrue();
@@ -67,7 +75,8 @@ class DormantPegListTest {
     }
 
     @Test
-    void should_trackSizePerSubArray() {
+    @DisplayName("should track size per sub array")
+    void shouldTrackSizePerSubArray() {
         list.addDormant(1L, (byte) 1, (byte) 0, (byte) 0); // BID_PEG
         list.addDormant(2L, (byte) 1, (byte) 0, (byte) 0); // BID_PEG
         list.addDormant(3L, (byte) 2, (byte) 0, (byte) 0); // ASK_PEG
@@ -81,7 +90,8 @@ class DormantPegListTest {
     // ---- remove ----
 
     @Test
-    void should_removeDormantOrder_and_returnEntry() {
+    @DisplayName("should remove dormant order and return entry")
+    void shouldRemoveDormantOrderAndReturnEntry() {
         list.addDormant(10L, (byte) 3, (byte) 0, DormantEntry.CROSSING_PREVENTION);
         DormantEntry removed = Objects.requireNonNull(list.remove(10L));
 
@@ -94,12 +104,14 @@ class DormantPegListTest {
     }
 
     @Test
-    void should_returnNull_when_removingNonExistentOrder() {
+    @DisplayName("should return null when removing non existent order")
+    void shouldReturnNullWhenRemovingNonExistentOrder() {
         assertThat(list.remove(999L)).isNull();
     }
 
     @Test
-    void should_swapRemove_middleElement_correctly() {
+    @DisplayName("should swap remove middle element correctly")
+    void shouldSwapRemoveMiddleElementCorrectly() {
         // Add 3 orders to the same sub-array (BID_PEG)
         list.addDormant(1L, (byte) 1, (byte) 0, (byte) 0);
         list.addDormant(2L, (byte) 1, (byte) 0, (byte) 0);
@@ -123,7 +135,8 @@ class DormantPegListTest {
     }
 
     @Test
-    void should_removeLastElement_withoutSwap() {
+    @DisplayName("should remove last element without swap")
+    void shouldRemoveLastElementWithoutSwap() {
         list.addDormant(1L, (byte) 1, (byte) 0, (byte) 0);
         list.addDormant(2L, (byte) 1, (byte) 0, (byte) 0);
 
@@ -137,7 +150,8 @@ class DormantPegListTest {
     // ---- get ----
 
     @Test
-    void should_getEntry_byOrderId() {
+    @DisplayName("should get entry by order id")
+    void shouldGetEntryByOrderId() {
         list.addDormant(50L, (byte) 2, (byte) 1, DormantEntry.NON_CONTINUOUS_PHASE);
         DormantEntry entry = list.get(50L);
         assertThat(entry).isNotNull();
@@ -147,14 +161,16 @@ class DormantPegListTest {
     }
 
     @Test
-    void should_returnNull_when_getForNonExistentOrder() {
+    @DisplayName("should return null when get for non existent order")
+    void shouldReturnNullWhenGetForNonExistentOrder() {
         assertThat(list.get(999L)).isNull();
     }
 
     // ---- releaseEntry ----
 
     @Test
-    void should_releaseEntry_backToPool() {
+    @DisplayName("should release entry back to pool")
+    void shouldReleaseEntryBackToPool() {
         int initialAvailable = pool.available();
         list.addDormant(1L, (byte) 1, (byte) 0, (byte) 0);
         assertThat(pool.available()).isEqualTo(initialAvailable - 1);
@@ -167,7 +183,8 @@ class DormantPegListTest {
     // ---- clear ----
 
     @Test
-    void should_clearAllOrders() {
+    @DisplayName("should clear all orders")
+    void shouldClearAllOrders() {
         list.addDormant(1L, (byte) 1, (byte) 0, (byte) 0);
         list.addDormant(2L, (byte) 2, (byte) 0, (byte) 0);
         list.addDormant(3L, (byte) 3, (byte) 0, (byte) 0);
@@ -184,12 +201,14 @@ class DormantPegListTest {
     // ---- isEmpty ----
 
     @Test
-    void should_beEmpty_whenNew() {
+    @DisplayName("should be empty when new")
+    void shouldBeEmptyWhenNew() {
         assertThat(list.isEmpty()).isTrue();
     }
 
     @Test
-    void should_notBeEmpty_afterAdd() {
+    @DisplayName("should not be empty after add")
+    void shouldNotBeEmptyAfterAdd() {
         list.addDormant(1L, (byte) 1, (byte) 0, (byte) 0);
         assertThat(list.isEmpty()).isFalse();
     }
@@ -197,7 +216,8 @@ class DormantPegListTest {
     // ---- iterate by sub-array ----
 
     @Test
-    void should_iterateSubArray_correctly() {
+    @DisplayName("should iterate sub array correctly")
+    void shouldIterateSubArrayCorrectly() {
         list.addDormant(10L, (byte) 4, (byte) 0, (byte) 0); // MARKET_BUY
         list.addDormant(20L, (byte) 4, (byte) 0, (byte) 0); // MARKET_BUY
         list.addDormant(30L, (byte) 4, (byte) 1, (byte) 0); // MARKET_SELL

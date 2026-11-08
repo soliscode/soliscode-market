@@ -7,6 +7,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -50,7 +51,8 @@ class MatchingClusterMigrationTest {
     private long nextOrderId = 1;
 
     @Test
-    void anInstrumentMovesToAnotherShard_whileItTrades() {
+    @DisplayName("an instrument moves to another shard while it trades")
+    void anInstrumentMovesToAnotherShardWhileItTrades() {
         try (SpikeCluster source = new SpikeCluster(SpikeCluster.workDir("migration-source"), 3,
                 new SpikeVenue(new int[] {MOVING, STAYING}, CAPACITY, 0), "backoff", 2_000, 1 << 14);
              SpikeCluster target = new SpikeCluster(SpikeCluster.workDir("migration-target"), 3,

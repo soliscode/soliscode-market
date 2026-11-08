@@ -7,6 +7,7 @@ import java.util.Comparator;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -40,7 +41,8 @@ class FileReferencePriceStoreTest {
     }
 
     @Test
-    void should_loadInto_from_csv() throws IOException {
+    @DisplayName("should load into from csv")
+    void shouldLoadIntoFromCsv() throws IOException {
         Files.writeString(Path.of(csvPath),
                 HEADER + "\n" + "1,100000,0,0,1000\n2,200000,50000,1,2000\n");
 
@@ -53,7 +55,8 @@ class FileReferencePriceStoreTest {
     }
 
     @Test
-    void should_skipCorruptLine() throws IOException {
+    @DisplayName("should skip corrupt line")
+    void shouldSkipCorruptLine() throws IOException {
         Files.writeString(Path.of(csvPath),
                 HEADER + "\n" + "1,100000,0,0,1000\nBADLINE\n2,200000,50000,1,2000\n");
 
@@ -66,7 +69,8 @@ class FileReferencePriceStoreTest {
     }
 
     @Test
-    void should_noOp_when_fileDoesNotExist() {
+    @DisplayName("should no op when file does not exist")
+    void shouldNoOpWhenFileDoesNotExist() {
         LastTradePriceCache cache = new LastTradePriceCache(16);
         FileReferencePriceStore store = new FileReferencePriceStore(
                 tempDir.resolve("nonexistent.csv").toString());
@@ -75,7 +79,8 @@ class FileReferencePriceStoreTest {
     }
 
     @Test
-    void should_skipCommentLines() throws IOException {
+    @DisplayName("should skip comment lines")
+    void shouldSkipCommentLines() throws IOException {
         Files.writeString(Path.of(csvPath),
                 HEADER + "\n" + "# Header comment\n1,100000,0,0,1000\n");
 
@@ -87,7 +92,8 @@ class FileReferencePriceStoreTest {
     }
 
     @Test
-    void should_skipEmptyLines() throws IOException {
+    @DisplayName("should skip empty lines")
+    void shouldSkipEmptyLines() throws IOException {
         Files.writeString(Path.of(csvPath),
                 HEADER + "\n" + "\n1,100000,0,0,1000\n\n");
 
@@ -99,7 +105,8 @@ class FileReferencePriceStoreTest {
     }
 
     @Test
-    void should_persistEntry_to_csv() throws IOException {
+    @DisplayName("should persist entry to csv")
+    void shouldPersistEntryToCsv() throws IOException {
         FileReferencePriceStore store = new FileReferencePriceStore(csvPath);
         store.persistEntry(1, 100000L, 0L, 0, System.currentTimeMillis());
 
@@ -110,7 +117,8 @@ class FileReferencePriceStoreTest {
     /// T-0290 (ADR 046): a file written before the header is at 4 decimals; its prices are
     /// multiplied by 10^5 and the file is rewritten at the new scale, once.
     @Test
-    void aFileWithoutTheHeader_isConvertedToNineDecimals_andRewritten() throws IOException {
+    @DisplayName("a file without the header is converted to nine decimals and rewritten")
+    void aFileWithoutTheHeaderIsConvertedToNineDecimalsAndRewritten() throws IOException {
         Files.writeString(Path.of(csvPath), "# written by 0.1.23\n1,995156,0,0,1000\n2,0,1000000,1,2000\n");
 
         LastTradePriceCache cache = new LastTradePriceCache(16);
@@ -126,7 +134,8 @@ class FileReferencePriceStoreTest {
     }
 
     @Test
-    void anOldPriceTooLargeForTheNewScale_isSkipped_notWrapped() throws IOException {
+    @DisplayName("an old price too large for the new scale is skipped not wrapped")
+    void anOldPriceTooLargeForTheNewScaleIsSkippedNotWrapped() throws IOException {
         Files.writeString(Path.of(csvPath), "1,9000000000000000,0,0,1000\n2,10000,0,0,1000\n");
 
         LastTradePriceCache cache = new LastTradePriceCache(16);
@@ -136,7 +145,8 @@ class FileReferencePriceStoreTest {
     }
 
     @Test
-    void should_loadSeedData_correctly() throws IOException {
+    @DisplayName("should load seed data correctly")
+    void shouldLoadSeedDataCorrectly() throws IOException {
         Files.writeString(Path.of(csvPath),
                 HEADER + "\n" + "1,0,80000,1,3000\n");
 

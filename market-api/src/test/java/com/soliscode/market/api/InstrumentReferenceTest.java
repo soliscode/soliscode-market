@@ -3,6 +3,7 @@ package com.soliscode.market.api;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -18,7 +19,8 @@ class InstrumentReferenceTest {
     }
 
     @Test
-    void aTreasuryNote_isValid_andItsFixFormsAreComputed() {
+    @DisplayName("a treasury note is valid and its fix forms are computed")
+    void aTreasuryNoteIsValidAndItsFixFormsAreComputed() {
         InstrumentReference r = treasury("91282CJL6");
         assertThat(r.problems()).isEmpty();
         assertThat(r.couponMantissa()).isEqualTo(4125);
@@ -30,7 +32,8 @@ class InstrumentReferenceTest {
     }
 
     @Test
-    void aWholeCoupon_isWrittenWithoutDecimals() {
+    @DisplayName("a whole coupon is written without decimals")
+    void aWholeCouponIsWrittenWithoutDecimals() {
         InstrumentReference r = new InstrumentReference(null, null, null, new BigDecimal("5.000"), null, null, null);
         assertThat(r.couponMantissa()).isEqualTo(5);
         assertThat(r.couponScale()).isZero();
@@ -41,7 +44,8 @@ class InstrumentReferenceTest {
     }
 
     @Test
-    void theDerivedComponents_areRecomputed_whateverIsPassed() {
+    @DisplayName("the derived components are recomputed whatever is passed")
+    void theDerivedComponentsAreRecomputedWhateverIsPassed() {
         InstrumentReference r = new InstrumentReference("TBOND", null, null, new BigDecimal("2.5"),
                 LocalDate.of(2050, 2, 15), null, null, 999L, 7, "garbage", "garbage");
         assertThat(r.couponMantissa()).isEqualTo(25);
@@ -51,7 +55,8 @@ class InstrumentReferenceTest {
     }
 
     @Test
-    void eachProblem_namesItsField() {
+    @DisplayName("each problem names its field")
+    void eachProblemNamesItsField() {
         assertThat(treasury("91282CJL7").problems())
                 .containsExactly("security-id 91282CJL7 has the wrong check digit (expected 6) for CUSIP");
         assertThat(new InstrumentReference(null, "91282CJL6", null, null, null, null, null).problems())
@@ -69,7 +74,8 @@ class InstrumentReferenceTest {
     }
 
     @Test
-    void cusipsAndIsins_areCheckedByTheirCheckDigits() {
+    @DisplayName("cusips and isins are checked by their check digits")
+    void cusipsAndIsinsAreCheckedByTheirCheckDigits() {
         assertThat(SecurityIdSource.CUSIP.invalidReason("037833100")).as("Apple").isNull();
         assertThat(SecurityIdSource.CUSIP.invalidReason("912810TM0")).isNull();
         assertThat(SecurityIdSource.CUSIP.invalidReason("91282CJL")).isEqualTo("is not 9 characters");
@@ -83,7 +89,8 @@ class InstrumentReferenceTest {
     }
 
     @Test
-    void securityIdSources_mapToTheirFixValues() {
+    @DisplayName("security id sources map to their fix values")
+    void securityIdSourcesMapToTheirFixValues() {
         assertThat(SecurityIdSource.CUSIP.fixValue()).isEqualTo("1");
         assertThat(SecurityIdSource.ISIN.fixValue()).isEqualTo("4");
         assertThat(SecurityIdSource.fromFix("4")).isEqualTo(SecurityIdSource.ISIN);
@@ -92,7 +99,8 @@ class InstrumentReferenceTest {
     }
 
     @Test
-    void anInstrument_normalizesAMissingReference() {
+    @DisplayName("an instrument normalizes a missing reference")
+    void anInstrumentNormalizesAMissingReference() {
         Instrument i = new Instrument(1, "UST10Y", PriceScale.UNIT, 0L, 0L, 1L, 0L, TradingMode.ORDER, 1L, 0L,
                 false, null, 0, 0L, false, false, "DEFAULT", 0L, 0L, InstrumentConfigOverrides.NONE, null);
         assertThat(i.reference()).isSameAs(InstrumentReference.NONE);

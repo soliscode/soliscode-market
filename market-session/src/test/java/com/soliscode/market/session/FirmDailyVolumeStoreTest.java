@@ -1,6 +1,7 @@
 package com.soliscode.market.session;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -18,14 +19,16 @@ class FirmDailyVolumeStoreTest {
     }
 
     @Test
-    void should_createNewRecord_when_firstAccess() {
+    @DisplayName("should create new record when first access")
+    void shouldCreateNewRecordWhenFirstAccess() {
         DailyVolumeRecord record = store.getOrCreate(10, 100);
         assertThat(record).isNotNull();
         assertThat(record.dailyCumQty()).isZero();
     }
 
     @Test
-    void should_trackFillsPerFirm() {
+    @DisplayName("should track fills per firm")
+    void shouldTrackFillsPerFirm() {
         store.onFill(10, 100, 50L, 250_000L);
         store.onFill(10, 100, 30L, 150_000L);
         DailyVolumeRecord record = store.getOrCreate(10, 100);
@@ -34,7 +37,8 @@ class FirmDailyVolumeStoreTest {
     }
 
     @Test
-    void should_isolateByFirmId() {
+    @DisplayName("should isolate by firm id")
+    void shouldIsolateByFirmId() {
         store.onFill(10, 100, 50L, 250_000L);
         store.onFill(20, 100, 30L, 150_000L);
         assertThat(store.getOrCreate(10, 100).dailyCumQty()).isEqualTo(50L);
@@ -42,7 +46,8 @@ class FirmDailyVolumeStoreTest {
     }
 
     @Test
-    void should_resetAllRecords() {
+    @DisplayName("should reset all records")
+    void shouldResetAllRecords() {
         store.onFill(10, 100, 50L, 250_000L);
         store.onFill(20, 200, 30L, 150_000L);
         store.resetAll();
@@ -51,7 +56,8 @@ class FirmDailyVolumeStoreTest {
     }
 
     @Test
-    void should_resetSingleRecord() {
+    @DisplayName("should reset single record")
+    void shouldResetSingleRecord() {
         store.onFill(10, 100, 50L, 250_000L);
         store.onFill(20, 200, 30L, 150_000L);
         store.reset(10, 100);
@@ -60,13 +66,15 @@ class FirmDailyVolumeStoreTest {
     }
 
     @Test
-    void should_notThrow_when_resetNonexistentRecord() {
+    @DisplayName("should not throw when reset nonexistent record")
+    void shouldNotThrowWhenResetNonexistentRecord() {
         // no-op
         store.reset(999, 999);
     }
 
     @Test
-    void should_trackSize() {
+    @DisplayName("should track size")
+    void shouldTrackSize() {
         assertThat(store.size()).isZero();
         store.getOrCreate(10, 100);
         store.getOrCreate(20, 200);

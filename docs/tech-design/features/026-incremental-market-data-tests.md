@@ -367,7 +367,7 @@ public class DeltaEncoderBenchmark {
 | AC-IMD-15 | `IncrementalEndToEndIT` | `gapDetectionAndReSubscribe` | 35=W received after coalesce drain; re-subscribe succeeds |
 | AC-IMD-16 | `InstrumentProcessorDeltaEmissionTest` | `haltEventAlwaysEmitsBookChanged`; `IncrementalEndToEndIT` (halt scenario within `haFailoverRecovery`) | HALTED: BookChanged emitted; RptSeq advances |
 | AC-IMD-17 | `InstrumentProcessorDeltaEmissionTest` | `haltEventAlwaysEmitsBookChanged` with empty depth | 35=W with zero levels dispatched to all subscribers |
-| AC-IMD-18 | `MarketPhasesAuctionsSystemTest` | `auctionUncrossing_emitsMarketDataUpdate_afterFills_AC_IMD_18` | Orders held during AUCTION, uncrossed, `35=X` delta delivered to incremental subscriber after fills |
+| AC-IMD-18 | `MarketPhasesAuctionsSystemTest` | `auctionUncrossingEmitsMarketDataUpdateAfterFillsAcImd18` | Orders held during AUCTION, uncrossed, `35=X` delta delivered to incremental subscriber after fills |
 | AC-IMD-19 | `InstrumentProcessorDeltaEmissionTest` | `bookChangingOperationEmitsDelta` (PRE_OPEN add) | ADD entry emitted during collection phase |
 | AC-IMD-20 | `MarketDataAcceptorIncrementalTest` | `subscriptionLimitExceededRejectsWithMdReqRejReason2` | Reject reason 2, subscription limit |
 | AC-IMD-21 | `MarketDataAcceptorIncrementalTest` | `unknownSymbolRejectsWithMdReqRejReason0` | Reject reason 0, unknown symbol |

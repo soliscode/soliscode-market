@@ -1,5 +1,6 @@
 package com.soliscode.market.api;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -12,7 +13,8 @@ class ConfigKeyTest {
     private static final Validator<Long> OK = Validator.alwaysValid();
 
     @Test
-    void compactCtor_rejectsBlankName() {
+    @DisplayName("compact ctor rejects blank name")
+    void compactCtorRejectsBlankName() {
         assertThatThrownBy(() -> new ConfigKey<>(
                 " ", Long.class, 1L, Mutability.IMMUTABLE, TakesEffect.IMMEDIATE,
                 ConfigRole.VENUE_OPERATOR, OK))
@@ -21,7 +23,8 @@ class ConfigKeyTest {
     }
 
     @Test
-    void compactCtor_rejectsNullType() {
+    @DisplayName("compact ctor rejects null type")
+    void compactCtorRejectsNullType() {
         assertThatThrownBy(() -> new ConfigKey<>(
                 "k", null, 1L, Mutability.IMMUTABLE, TakesEffect.IMMEDIATE,
                 ConfigRole.VENUE_OPERATOR, OK))
@@ -30,7 +33,8 @@ class ConfigKeyTest {
     }
 
     @Test
-    void compactCtor_rejectsNullMutability() {
+    @DisplayName("compact ctor rejects null mutability")
+    void compactCtorRejectsNullMutability() {
         assertThatThrownBy(() -> new ConfigKey<>(
                 "k", Long.class, 1L, null, TakesEffect.IMMEDIATE,
                 ConfigRole.VENUE_OPERATOR, OK))
@@ -39,7 +43,8 @@ class ConfigKeyTest {
     }
 
     @Test
-    void compactCtor_rejectsNullTakesEffect() {
+    @DisplayName("compact ctor rejects null takes effect")
+    void compactCtorRejectsNullTakesEffect() {
         assertThatThrownBy(() -> new ConfigKey<>(
                 "k", Long.class, 1L, Mutability.IMMUTABLE, null,
                 ConfigRole.VENUE_OPERATOR, OK))
@@ -48,7 +53,8 @@ class ConfigKeyTest {
     }
 
     @Test
-    void compactCtor_rejectsNullRequiredRole() {
+    @DisplayName("compact ctor rejects null required role")
+    void compactCtorRejectsNullRequiredRole() {
         assertThatThrownBy(() -> new ConfigKey<>(
                 "k", Long.class, 1L, Mutability.IMMUTABLE, TakesEffect.IMMEDIATE,
                 null, OK))
@@ -57,7 +63,8 @@ class ConfigKeyTest {
     }
 
     @Test
-    void compactCtor_rejectsNullValidator() {
+    @DisplayName("compact ctor rejects null validator")
+    void compactCtorRejectsNullValidator() {
         assertThatThrownBy(() -> new ConfigKey<>(
                 "k", Long.class, 1L, Mutability.IMMUTABLE, TakesEffect.IMMEDIATE,
                 ConfigRole.VENUE_OPERATOR, null))
@@ -66,7 +73,8 @@ class ConfigKeyTest {
     }
 
     @Test
-    void sixArgCtor_defaultsRequiredRoleToVenueOperator() {
+    @DisplayName("six arg ctor defaults required role to venue operator")
+    void sixArgCtorDefaultsRequiredRoleToVenueOperator() {
         ConfigKey<Long> key = new ConfigKey<>(
                 "k", Long.class, 1L, Mutability.IMMUTABLE, TakesEffect.IMMEDIATE, OK);
         assertThat(key.requiredRole()).isEqualTo(ConfigRole.VENUE_OPERATOR);

@@ -7,6 +7,7 @@ import java.time.LocalDate;
 import java.util.List;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -51,7 +52,8 @@ class EodCutSettlementTest {
     }
 
     @Test
-    void aDate_endsAtItsMarker_andTradingAfterItIsTheNextDates() throws Exception {
+    @DisplayName("a date ends at its marker and trading after it is the next dates")
+    void aDateEndsAtItsMarkerAndTradingAfterItIsTheNextDates() throws Exception {
         trade(10L);
         marker(MONDAY_YYYYMMDD);
         trade(99L);
@@ -62,7 +64,8 @@ class EodCutSettlementTest {
     }
 
     @Test
-    void aRunInterrupted_beforeItsMarker_settlesTheDate_whenStartedAgain() throws Exception {
+    @DisplayName("a run interrupted before its marker settles the date when started again")
+    void aRunInterruptedBeforeItsMarkerSettlesTheDateWhenStartedAgain() throws Exception {
         trade(10L);
         // The cancel was sent, the marker never came (the process stopped): the run fails, records
         // nothing and writes no file.
@@ -80,7 +83,8 @@ class EodCutSettlementTest {
     }
 
     @Test
-    void aRunInterrupted_afterItsMarker_settlesUpToThatMarker_whenStartedAgain() throws Exception {
+    @DisplayName("a run interrupted after its marker settles up to that marker when started again")
+    void aRunInterruptedAfterItsMarkerSettlesUpToThatMarkerWhenStartedAgain() throws Exception {
         trade(10L);
         marker(MONDAY_YYYYMMDD);
         // The process stopped before the cut was recorded. Trading went on after the restart, and
@@ -96,7 +100,8 @@ class EodCutSettlementTest {
     }
 
     @Test
-    void withSeveralShards_theDateEndsAtTheLastShardsMarker() throws Exception {
+    @DisplayName("with several shards the date ends at the last shards marker")
+    void withSeveralShardsTheDateEndsAtTheLastShardsMarker() throws Exception {
         trade(10L);
         marker(MONDAY_YYYYMMDD);
         trade(20L);
@@ -109,7 +114,8 @@ class EodCutSettlementTest {
     }
 
     @Test
-    void anEarlierDatesMarker_doesNotEndThisOne() {
+    @DisplayName("an earlier dates marker does not end this one")
+    void anEarlierDatesMarkerDoesNotEndThisOne() {
         marker(20260102L);
         trade(10L);
         SettlementCuts cuts = new SettlementCuts(capture, 1, Duration.ofMillis(100));

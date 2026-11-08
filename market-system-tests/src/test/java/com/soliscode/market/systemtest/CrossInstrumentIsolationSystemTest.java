@@ -4,6 +4,7 @@ import java.time.Duration;
 import java.util.UUID;
 
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
@@ -46,7 +47,8 @@ class CrossInstrumentIsolationSystemTest extends TopologyASystemTest {
     }
 
     @Test
-    void anMsftSell_doesNotFillAgainstAnAaplBuy() {
+    @DisplayName("an msft sell does not fill against an aapl buy")
+    void anMsftSellDoesNotFillAgainstAnAaplBuy() {
         ArtioFixTestClient seller = additionalArtioOrderEntryClient("ARTIOCLIENT2");
 
         String buyId = id();
@@ -66,7 +68,8 @@ class CrossInstrumentIsolationSystemTest extends TopologyASystemTest {
     }
 
     @Test
-    void anAuctionOnMsft_leavesAaplMatching() {
+    @DisplayName("an auction on msft leaves aapl matching")
+    void anAuctionOnMsftLeavesAaplMatching() {
         ArtioFixTestClient seller = additionalArtioOrderEntryClient("ARTIOCLIENT2");
         scheduler.transition(MSFT, TradingState.INTRADAY_AUCTION, AuctionSubPhase.COLLECTING);
 

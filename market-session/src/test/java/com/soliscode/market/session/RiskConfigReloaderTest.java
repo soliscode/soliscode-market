@@ -1,5 +1,6 @@
 package com.soliscode.market.session;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -18,7 +19,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 class RiskConfigReloaderTest {
 
     @Test
-    void reload_writesEveryLimitType_throughSystemConfigService() {
+    @DisplayName("reload writes every limit type through system config service")
+    void reloadWritesEveryLimitTypeThroughSystemConfigService() {
         var legacy = new InMemoryConfigProvider();
         var svc = new InMemorySystemConfigService(legacy);
         var reloader = new RiskConfigReloader(svc);
@@ -52,7 +54,8 @@ class RiskConfigReloaderTest {
     }
 
     @Test
-    void reload_withNullConfig_usesRiskConfigNone() {
+    @DisplayName("reload with null config uses risk config none")
+    void reloadWithNullConfigUsesRiskConfigNone() {
         var legacy = new InMemoryConfigProvider();
         var svc = new InMemorySystemConfigService(legacy);
         var reloader = new RiskConfigReloader(svc);
@@ -67,7 +70,8 @@ class RiskConfigReloaderTest {
 
     /// T-0280: every limit defaults to 0, no limit, the same as `market.risk.*` left out.
     @Test
-    void everyLimit_defaultsToNoLimit() {
+    @DisplayName("every limit defaults to no limit")
+    void everyLimitDefaultsToNoLimit() {
         for (var key : RiskKeys.BY_LIMIT_TYPE.values()) {
             assertThat(key.defaultValue()).as(key.name()).isEqualTo(RiskKeys.NO_LIMIT);
         }
@@ -76,7 +80,8 @@ class RiskConfigReloaderTest {
     /// T-0280: a limit can be turned off (0) and on again; a reset turns it off, even where the
     /// process was started with the limit set.
     @Test
-    void aLimit_canBeTurnedOffAndOnAgain_andAResetTurnsItOff() throws Exception {
+    @DisplayName("a limit can be turned off and on again and a reset turns it off")
+    void aLimitCanBeTurnedOffAndOnAgainAndAResetTurnsItOff() throws Exception {
         var legacy = new InMemoryConfigProvider();
         legacy.set(LimitType.MAX_ORDER_NOTIONAL.configKey(), 5_000L);
         var svc = new InMemorySystemConfigService(legacy);

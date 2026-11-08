@@ -11,6 +11,7 @@ import java.util.UUID;
 import java.util.concurrent.locks.LockSupport;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -83,7 +84,8 @@ class RfqDownstreamSystemTest extends TopologyASystemTest {
     }
 
     @Test
-    void anRfqTrade_reachesTheReportsDropCopyMarketDataVolumeAuditAndSettlement() throws Exception {
+    @DisplayName("an rfq trade reaches the reports drop copy market data volume audit and settlement")
+    void anRfqTradeReachesTheReportsDropCopyMarketDataVolumeAuditAndSettlement() throws Exception {
         ArtioFixTestClient dropCopy = additionalArtioDropCopyClient("ARTIODCCLIENT1");
         artioMarketDataClient.requestTrades(true);
         artioMarketDataClient.subscribe("MSFT");

@@ -6,6 +6,7 @@ import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.agrona.MutableDirectBuffer;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.api.BookChanged;
@@ -29,7 +30,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 class FixControlPlaneTest {
 
     @Test
-    void requestSubscribe_authorised_returnsAcceptanceAndRecordsSubscription() {
+    @DisplayName("request subscribe authorised returns acceptance and records subscription")
+    void requestSubscribeAuthorisedReturnsAcceptanceAndRecordsSubscription() {
         CountingPlugin plugin = new CountingPlugin("p", 1, "live");
         MdSbePluginRegistry registry = new MdSbePluginRegistry(List.of(plugin), List.of());
         FixControlPlane cp = new FixControlPlane(registry,
@@ -49,7 +51,8 @@ class FixControlPlaneTest {
     }
 
     @Test
-    void requestSubscribe_authorised_deliversInitialSnapshot() {
+    @DisplayName("request subscribe authorised delivers initial snapshot")
+    void requestSubscribeAuthorisedDeliversInitialSnapshot() {
         CountingPlugin plugin = new CountingPlugin("p", 1, "live");
         MdSbePluginRegistry registry = new MdSbePluginRegistry(List.of(plugin), List.of());
         FixControlPlane cp = new FixControlPlane(registry,
@@ -65,7 +68,8 @@ class FixControlPlaneTest {
     }
 
     @Test
-    void requestSubscribe_unauthorised_returnsRejectionWithFeature026ReasonCode() {
+    @DisplayName("request subscribe unauthorised returns rejection with feature 026 reason code")
+    void requestSubscribeUnauthorisedReturnsRejectionWithFeature026ReasonCode() {
         CountingPlugin plugin = new CountingPlugin("p", 1, "live");
         MdSbePluginRegistry registry = new MdSbePluginRegistry(List.of(plugin), List.of());
         Set<Integer> denied = new HashSet<>();
@@ -88,7 +92,8 @@ class FixControlPlaneTest {
     }
 
     @Test
-    void requestSubscribe_noPluginForInstrument_returnsRejection() {
+    @DisplayName("request subscribe no plugin for instrument returns rejection")
+    void requestSubscribeNoPluginForInstrumentReturnsRejection() {
         // Plugin's router returns null for instrument 99 → no channel.
         CountingPlugin plugin = new CountingPlugin("p", 1, "live");
         plugin.router = id -> id == 42 ? "live" : null;
@@ -108,7 +113,8 @@ class FixControlPlaneTest {
     }
 
     @Test
-    void requestUnsubscribe_removesSubscription_idempotent() {
+    @DisplayName("request unsubscribe removes subscription idempotent")
+    void requestUnsubscribeRemovesSubscriptionIdempotent() {
         CountingPlugin plugin = new CountingPlugin("p", 1, "live");
         MdSbePluginRegistry registry = new MdSbePluginRegistry(List.of(plugin), List.of());
         FixControlPlane cp = new FixControlPlane(registry,
@@ -125,7 +131,8 @@ class FixControlPlaneTest {
     }
 
     @Test
-    void channelsFor_returnsAllPluginChannels() {
+    @DisplayName("channels for returns all plugin channels")
+    void channelsForReturnsAllPluginChannels() {
         CountingPlugin a = new CountingPlugin("a", 1, "live");
         CountingPlugin b = new CountingPlugin("b", 1, "live");
         MdSbePluginRegistry registry = new MdSbePluginRegistry(List.of(a, b), List.of());
@@ -141,7 +148,8 @@ class FixControlPlaneTest {
     }
 
     @Test
-    void deliverSnapshot_noSnapshotAvailable_doesNotCallPlugin() {
+    @DisplayName("deliver snapshot no snapshot available does not call plugin")
+    void deliverSnapshotNoSnapshotAvailableDoesNotCallPlugin() {
         CountingPlugin plugin = new CountingPlugin("p", 1, "live");
         MdSbePluginRegistry registry = new MdSbePluginRegistry(List.of(plugin), List.of());
         // MdSbeSnapshotProvider that returns null for every instrument.
@@ -156,7 +164,8 @@ class FixControlPlaneTest {
     }
 
     @Test
-    void deliverSnapshot_pluginThrows_isCaughtAndLogged_perRulePLG6() {
+    @DisplayName("deliver snapshot plugin throws is caught and logged per rule PLG6")
+    void deliverSnapshotPluginThrowsIsCaughtAndLoggedPerRulePLG6() {
         ThrowingPlugin plugin = new ThrowingPlugin("p", 1, "live");
         MdSbePluginRegistry registry = new MdSbePluginRegistry(List.of(plugin), List.of());
         FixControlPlane cp = new FixControlPlane(registry,
@@ -169,7 +178,8 @@ class FixControlPlaneTest {
     }
 
     @Test
-    void startStop_isIdempotent() {
+    @DisplayName("start stop is idempotent")
+    void startStopIsIdempotent() {
         CountingPlugin plugin = new CountingPlugin("p", 1, "live");
         MdSbePluginRegistry registry = new MdSbePluginRegistry(List.of(plugin), List.of());
         FixControlPlane cp = new FixControlPlane(registry,

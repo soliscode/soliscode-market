@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -21,18 +22,21 @@ class SortedLongKeyMapTest {
     }
 
     @Test
-    void should_returnNull_when_keyNotPresent() {
+    @DisplayName("should return null when key not present")
+    void shouldReturnNullWhenKeyNotPresent() {
         assertThat(map.get(42L)).isNull();
     }
 
     @Test
-    void should_insertAndRetrieve_when_singleEntry() {
+    @DisplayName("should insert and retrieve when single entry")
+    void shouldInsertAndRetrieveWhenSingleEntry() {
         map.put(10L, "alpha");
         assertThat(map.get(10L)).isEqualTo("alpha");
     }
 
     @Test
-    void should_maintainAscendingKeyOrder_when_insertedOutOfOrder() {
+    @DisplayName("should maintain ascending key order when inserted out of order")
+    void shouldMaintainAscendingKeyOrderWhenInsertedOutOfOrder() {
         map.put(5L, "five");
         map.put(1L, "one");
         map.put(3L, "three");
@@ -44,7 +48,8 @@ class SortedLongKeyMapTest {
     }
 
     @Test
-    void should_returnPreviousValue_when_keyReplaced() {
+    @DisplayName("should return previous value when key replaced")
+    void shouldReturnPreviousValueWhenKeyReplaced() {
         map.put(7L, "first");
         String old = map.put(7L, "second");
 
@@ -54,7 +59,8 @@ class SortedLongKeyMapTest {
     }
 
     @Test
-    void should_returnNull_when_removingAbsentKey() {
+    @DisplayName("should return null when removing absent key")
+    void shouldReturnNullWhenRemovingAbsentKey() {
         String result = map.remove(99L);
 
         assertThat(result).isNull();
@@ -62,7 +68,8 @@ class SortedLongKeyMapTest {
     }
 
     @Test
-    void should_decrementSize_when_keyRemoved() {
+    @DisplayName("should decrement size when key removed")
+    void shouldDecrementSizeWhenKeyRemoved() {
         map.put(1L, "a");
         map.put(2L, "b");
 
@@ -73,7 +80,8 @@ class SortedLongKeyMapTest {
     }
 
     @Test
-    void should_provideFirstKey_when_mapNonEmpty() {
+    @DisplayName("should provide first key when map non empty")
+    void shouldProvideFirstKeyWhenMapNonEmpty() {
         map.put(3L, "c");
         map.put(1L, "a");
         map.put(2L, "b");
@@ -82,7 +90,8 @@ class SortedLongKeyMapTest {
     }
 
     @Test
-    void should_provideLastKey_when_mapNonEmpty() {
+    @DisplayName("should provide last key when map non empty")
+    void shouldProvideLastKeyWhenMapNonEmpty() {
         map.put(3L, "c");
         map.put(1L, "a");
         map.put(2L, "b");
@@ -91,19 +100,22 @@ class SortedLongKeyMapTest {
     }
 
     @Test
-    void should_throwOnFirstKey_when_mapEmpty() {
+    @DisplayName("should throw on first key when map empty")
+    void shouldThrowOnFirstKeyWhenMapEmpty() {
         assertThatThrownBy(() -> map.firstKey())
                 .isInstanceOf(IllegalStateException.class);
     }
 
     @Test
-    void should_throwOnLastKey_when_mapEmpty() {
+    @DisplayName("should throw on last key when map empty")
+    void shouldThrowOnLastKeyWhenMapEmpty() {
         assertThatThrownBy(() -> map.lastKey())
                 .isInstanceOf(IllegalStateException.class);
     }
 
     @Test
-    void should_rejectInsert_when_capacityExceeded() {
+    @DisplayName("should reject insert when capacity exceeded")
+    void shouldRejectInsertWhenCapacityExceeded() {
         SortedLongKeyMap<String> smallMap = new SortedLongKeyMap<>(3);
         smallMap.put(1L, "a");
         smallMap.put(2L, "b");
@@ -114,21 +126,24 @@ class SortedLongKeyMapTest {
     }
 
     @Test
-    void should_handleMaxLongKey() {
+    @DisplayName("should handle max long key")
+    void shouldHandleMaxLongKey() {
         map.put(Long.MAX_VALUE, "max");
         assertThat(map.get(Long.MAX_VALUE)).isEqualTo("max");
         assertThat(map.lastKey()).isEqualTo(Long.MAX_VALUE);
     }
 
     @Test
-    void should_handleMinLongKey() {
+    @DisplayName("should handle min long key")
+    void shouldHandleMinLongKey() {
         map.put(Long.MIN_VALUE, "min");
         assertThat(map.get(Long.MIN_VALUE)).isEqualTo("min");
         assertThat(map.firstKey()).isEqualTo(Long.MIN_VALUE);
     }
 
     @Test
-    void should_handleBidPriceKeyConvention() {
+    @DisplayName("should handle bid price key convention")
+    void shouldHandleBidPriceKeyConvention() {
         // Bids use Long.MAX_VALUE - price so highest price maps to smallest key
         long price100 = Long.MAX_VALUE - 100L;
         long price101 = Long.MAX_VALUE - 101L;
@@ -147,7 +162,8 @@ class SortedLongKeyMapTest {
     }
 
     @Test
-    void should_iterateInKeyOrderWithoutAllocation() {
+    @DisplayName("should iterate in key order without allocation")
+    void shouldIterateInKeyOrderWithoutAllocation() {
         for (int i = 0; i < 50; i++) {
             map.put((long) i, "v" + i);
         }
@@ -157,18 +173,21 @@ class SortedLongKeyMapTest {
     }
 
     @Test
-    void should_returnTrueForIsEmpty_when_noEntries() {
+    @DisplayName("should return true for is empty when no entries")
+    void shouldReturnTrueForIsEmptyWhenNoEntries() {
         assertThat(map.isEmpty()).isTrue();
     }
 
     @Test
-    void should_returnFalseForIsEmpty_when_hasEntries() {
+    @DisplayName("should return false for is empty when has entries")
+    void shouldReturnFalseForIsEmptyWhenHasEntries() {
         map.put(1L, "x");
         assertThat(map.isEmpty()).isFalse();
     }
 
     @Test
-    void should_reportCorrectSize_when_multipleOpsPerformed() {
+    @DisplayName("should report correct size when multiple ops performed")
+    void shouldReportCorrectSizeWhenMultipleOpsPerformed() {
         map.put(1L, "a");
         map.put(2L, "b");
         map.put(3L, "c");
@@ -180,7 +199,8 @@ class SortedLongKeyMapTest {
     }
 
     @Test
-    void should_supportDuplicateValueObjects() {
+    @DisplayName("should support duplicate value objects")
+    void shouldSupportDuplicateValueObjects() {
         String val = "shared";
         map.put(1L, val);
         map.put(2L, val);
@@ -189,7 +209,8 @@ class SortedLongKeyMapTest {
     }
 
     @Test
-    void should_preserveInsertOrder_within_forEachIteration() {
+    @DisplayName("should preserve insert order within for each iteration")
+    void shouldPreserveInsertOrderWithinForEachIteration() {
         map.put(30L, "c");
         map.put(10L, "a");
         map.put(20L, "b");
@@ -200,7 +221,8 @@ class SortedLongKeyMapTest {
     }
 
     @Test
-    void should_allowReinsertion_after_removal() {
+    @DisplayName("should allow reinsertion after removal")
+    void shouldAllowReinsertionAfterRemoval() {
         map.put(5L, "original");
         map.remove(5L);
         map.put(5L, "new");
@@ -208,12 +230,14 @@ class SortedLongKeyMapTest {
     }
 
     @Test
-    void should_returnZeroSize_when_empty() {
+    @DisplayName("should return zero size when empty")
+    void shouldReturnZeroSizeWhenEmpty() {
         assertThat(map.size()).isEqualTo(0);
     }
 
     @Test
-    void should_iterateAllEntries_when_fullCapacity() {
+    @DisplayName("should iterate all entries when full capacity")
+    void shouldIterateAllEntriesWhenFullCapacity() {
         SortedLongKeyMap<String> small = new SortedLongKeyMap<>(10);
         for (int i = 0; i < 10; i++) {
             small.put((long) i, "v" + i);
@@ -224,7 +248,8 @@ class SortedLongKeyMapTest {
     }
 
     @Test
-    void should_correctlyLocateSurroundingKeys_after_interleaved_operations() {
+    @DisplayName("should correctly locate surrounding keys after interleaved operations")
+    void shouldCorrectlyLocateSurroundingKeysAfterInterleavedOperations() {
         map.put(1L, "a");
         map.put(5L, "b");
         map.put(3L, "c");
@@ -237,14 +262,16 @@ class SortedLongKeyMapTest {
     }
 
     @Test
-    void containsKey_returnsTrueForPresent_andFalseForAbsent() {
+    @DisplayName("contains key returns true for present and false for absent")
+    void containsKeyReturnsTrueForPresentAndFalseForAbsent() {
         map.put(10L, "x");
         assertThat(map.containsKey(10L)).isTrue();
         assertThat(map.containsKey(99L)).isFalse();
     }
 
     @Test
-    void firstValue_returnsValueAtFirstKey() {
+    @DisplayName("first value returns value at first key")
+    void firstValueReturnsValueAtFirstKey() {
         map.put(3L, "c");
         map.put(1L, "a");
         map.put(2L, "b");
@@ -252,13 +279,15 @@ class SortedLongKeyMapTest {
     }
 
     @Test
-    void firstValue_throwsOnEmpty() {
+    @DisplayName("first value throws on empty")
+    void firstValueThrowsOnEmpty() {
         assertThatThrownBy(() -> map.firstValue())
                 .isInstanceOf(IllegalStateException.class);
     }
 
     @Test
-    void keyAt_returnsCorrectKey_byIndex() {
+    @DisplayName("key at returns correct key by index")
+    void keyAtReturnsCorrectKeyByIndex() {
         map.put(10L, "ten");
         map.put(20L, "twenty");
         map.put(30L, "thirty");
@@ -268,7 +297,8 @@ class SortedLongKeyMapTest {
     }
 
     @Test
-    void keyAt_throwsOnInvalidIndex() {
+    @DisplayName("key at throws on invalid index")
+    void keyAtThrowsOnInvalidIndex() {
         map.put(1L, "a");
         assertThatThrownBy(() -> map.keyAt(-1))
                 .isInstanceOf(IndexOutOfBoundsException.class);
@@ -277,7 +307,8 @@ class SortedLongKeyMapTest {
     }
 
     @Test
-    void valueAt_returnsCorrectValue_byIndex() {
+    @DisplayName("value at returns correct value by index")
+    void valueAtReturnsCorrectValueByIndex() {
         map.put(5L, "five");
         map.put(15L, "fifteen");
         assertThat(map.valueAt(0)).isEqualTo("five");
@@ -285,13 +316,15 @@ class SortedLongKeyMapTest {
     }
 
     @Test
-    void valueAt_throwsOnInvalidIndex() {
+    @DisplayName("value at throws on invalid index")
+    void valueAtThrowsOnInvalidIndex() {
         assertThatThrownBy(() -> map.valueAt(0))
                 .isInstanceOf(IndexOutOfBoundsException.class);
     }
 
     @Test
-    void clear_removesAllEntries_andAllowsGc() {
+    @DisplayName("clear removes all entries and allows gc")
+    void clearRemovesAllEntriesAndAllowsGc() {
         map.put(1L, "a");
         map.put(2L, "b");
         map.put(3L, "c");
@@ -301,7 +334,8 @@ class SortedLongKeyMapTest {
     }
 
     @Test
-    void isFull_isTrueWhenCapacityReached() {
+    @DisplayName("is full is true when capacity reached")
+    void isFullIsTrueWhenCapacityReached() {
         SortedLongKeyMap<String> small = new SortedLongKeyMap<>(2);
         assertThat(small.isFull()).isFalse();
         small.put(1L, "a");
@@ -310,14 +344,16 @@ class SortedLongKeyMapTest {
     }
 
     @Test
-    void constructor_rejects_zeroCapacity() {
+    @DisplayName("constructor rejects zero capacity")
+    void constructorRejectsZeroCapacity() {
         assertThatThrownBy(() -> new SortedLongKeyMap<String>(0))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("Capacity must be positive");
     }
 
     @Test
-    void remove_firstEntry_shiftsRemaining() {
+    @DisplayName("remove first entry shifts remaining")
+    void removeFirstEntryShiftsRemaining() {
         map.put(1L, "one");
         map.put(2L, "two");
         map.put(3L, "three");
@@ -329,7 +365,8 @@ class SortedLongKeyMapTest {
     }
 
     @Test
-    void remove_lastEntry_doesNotShift() {
+    @DisplayName("remove last entry does not shift")
+    void removeLastEntryDoesNotShift() {
         map.put(1L, "one");
         map.put(2L, "two");
         map.put(3L, "three");

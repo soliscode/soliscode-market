@@ -2,6 +2,7 @@ package com.soliscode.market.transport.frame;
 
 import java.nio.ByteBuffer;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -11,14 +12,16 @@ import static org.assertj.core.api.Assertions.assertThat;
 class FrameCodecTest {
 
     @Test
-    void should_writePayloadSize_when_writeHeaderCalled() {
+    @DisplayName("should write payload size when write header called")
+    void shouldWritePayloadSizeWhenWriteHeaderCalled() {
         ByteBuffer buf = ByteBuffer.allocate(64);
         FrameCodec.writeHeader(buf, 72);
         assertThat(buf.getInt(0)).isEqualTo(72);
     }
 
     @Test
-    void should_readPayloadSize_when_headerPresent() {
+    @DisplayName("should read payload size when header present")
+    void shouldReadPayloadSizeWhenHeaderPresent() {
         ByteBuffer buf = ByteBuffer.allocate(64);
         buf.putInt(72);
         buf.flip();
@@ -26,7 +29,8 @@ class FrameCodecTest {
     }
 
     @Test
-    void should_returnNegativeOne_when_bufferHasFewerThan4Bytes() {
+    @DisplayName("should return negative one when buffer has fewer than 4 bytes")
+    void shouldReturnNegativeOneWhenBufferHasFewerThan4Bytes() {
         ByteBuffer buf = ByteBuffer.allocate(3);
         buf.put((byte) 0);
         buf.put((byte) 0);
@@ -36,7 +40,8 @@ class FrameCodecTest {
     }
 
     @Test
-    void should_readZeroPayloadSize_when_headerIsZero() {
+    @DisplayName("should read zero payload size when header is zero")
+    void shouldReadZeroPayloadSizeWhenHeaderIsZero() {
         ByteBuffer buf = ByteBuffer.allocate(8);
         buf.putInt(0);
         buf.flip();
@@ -44,7 +49,8 @@ class FrameCodecTest {
     }
 
     @Test
-    void should_writeMaxInt_when_maxPayloadSize() {
+    @DisplayName("should write max int when max payload size")
+    void shouldWriteMaxIntWhenMaxPayloadSize() {
         ByteBuffer buf = ByteBuffer.allocate(8);
         FrameCodec.writeHeader(buf, Integer.MAX_VALUE);
         ByteBuffer readBuf = ByteBuffer.allocate(8);
@@ -54,14 +60,16 @@ class FrameCodecTest {
     }
 
     @Test
-    void should_writeMinimumPayload_when_size1() {
+    @DisplayName("should write minimum payload when size 1")
+    void shouldWriteMinimumPayloadWhenSize1() {
         ByteBuffer buf = ByteBuffer.allocate(8);
         FrameCodec.writeHeader(buf, 1);
         assertThat(buf.getInt(0)).isEqualTo(1);
     }
 
     @Test
-    void should_notAdvancePosition_when_writeHeader() {
+    @DisplayName("should not advance position when write header")
+    void shouldNotAdvancePositionWhenWriteHeader() {
         ByteBuffer buf = ByteBuffer.allocate(64);
         int posBefore = buf.position();
         FrameCodec.writeHeader(buf, 42);
@@ -69,7 +77,8 @@ class FrameCodecTest {
     }
 
     @Test
-    void should_advancePosition_when_readHeader() {
+    @DisplayName("should advance position when read header")
+    void shouldAdvancePositionWhenReadHeader() {
         // readHeader() uses buf.getInt() which DOES advance position (it reads 4 bytes)
         ByteBuffer buf = ByteBuffer.allocate(8);
         buf.putInt(55);

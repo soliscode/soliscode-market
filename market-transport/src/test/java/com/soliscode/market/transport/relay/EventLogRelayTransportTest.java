@@ -11,6 +11,7 @@ import java.util.concurrent.CountDownLatch;
 
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -40,7 +41,8 @@ class EventLogRelayTransportTest {
     }
 
     @Test
-    void should_connectAndReceiveEvents() throws Exception {
+    @DisplayName("should connect and receive events")
+    void shouldConnectAndReceiveEvents() throws Exception {
         startMockServer();
         int port = boundPort();
 
@@ -80,7 +82,8 @@ class EventLogRelayTransportTest {
     }
 
     @Test
-    void should_trackCurrentPosition() throws Exception {
+    @DisplayName("should track current position")
+    void shouldTrackCurrentPosition() throws Exception {
         startMockServer();
         int port = boundPort();
 
@@ -119,7 +122,8 @@ class EventLogRelayTransportTest {
     }
 
     @Test
-    void should_returnNull_whenNoMoreEvents() throws Exception {
+    @DisplayName("should return null when no more events")
+    void shouldReturnNullWhenNoMoreEvents() throws Exception {
         startMockServer();
         int port = boundPort();
 
@@ -159,7 +163,8 @@ class EventLogRelayTransportTest {
     }
 
     @Test
-    void should_reconnectOnDisconnect() throws Exception {
+    @DisplayName("should reconnect on disconnect")
+    void shouldReconnectOnDisconnect() throws Exception {
         startMockServer();
         int port = boundPort();
 

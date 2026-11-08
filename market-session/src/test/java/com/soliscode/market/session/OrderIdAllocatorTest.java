@@ -14,6 +14,7 @@ import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -48,7 +49,8 @@ class OrderIdAllocatorTest {
     }
 
     @Test
-    void should_allocate_strictlyMonotonic_withinSingleOpen() throws IOException {
+    @DisplayName("should allocate strictly monotonic within single open")
+    void shouldAllocateStrictlyMonotonicWithinSingleOpen() throws IOException {
         OrderIdAllocator a = new OrderIdAllocator(allocatorPath, /* buffer */ 4L);
         a.open();
         long v1 = a.allocateNext();
@@ -62,7 +64,8 @@ class OrderIdAllocatorTest {
     }
 
     @Test
-    void should_resumeStrictlyAboveAllPreviouslyIssued_acrossSimulatedRestart() throws IOException {
+    @DisplayName("should resume strictly above all previously issued across simulated restart")
+    void shouldResumeStrictlyAboveAllPreviouslyIssuedAcrossSimulatedRestart() throws IOException {
         OrderIdAllocator first = new OrderIdAllocator(allocatorPath, /* buffer */ 4L);
         first.open();
         long lastBeforeRestart = -1L;
@@ -82,7 +85,8 @@ class OrderIdAllocatorTest {
     }
 
     @Test
-    void should_neverIssueDuplicate_acrossManySimulatedRestarts() throws IOException {
+    @DisplayName("should never issue duplicate across many simulated restarts")
+    void shouldNeverIssueDuplicateAcrossManySimulatedRestarts() throws IOException {
         Set<Long> seen = new HashSet<>();
         for (int restart = 0; restart < 5; restart++) {
             OrderIdAllocator a = new OrderIdAllocator(allocatorPath, /* buffer */ 7L);
@@ -98,7 +102,8 @@ class OrderIdAllocatorTest {
     }
 
     @Test
-    void should_persistForwardBuffer_smallerThanInMemoryCounter_after_extension() throws IOException {
+    @DisplayName("should persist forward buffer smaller than in memory counter after extension")
+    void shouldPersistForwardBufferSmallerThanInMemoryCounterAfterExtension() throws IOException {
         OrderIdAllocator a = new OrderIdAllocator(allocatorPath, /* buffer */ 4L);
         a.open();
         // Allocate enough to trigger at least one extension. With a
@@ -116,7 +121,8 @@ class OrderIdAllocatorTest {
     }
 
     @Test
-    void should_startAtOne_when_fileAbsent() throws IOException {
+    @DisplayName("should start at one when file absent")
+    void shouldStartAtOneWhenFileAbsent() throws IOException {
         Path absent = tempDir.resolve("never-existed.dat");
         OrderIdAllocator a = new OrderIdAllocator(absent.toString(), /* buffer */ 4L);
         a.open();
@@ -127,7 +133,8 @@ class OrderIdAllocatorTest {
     }
 
     @Test
-    void should_recoverFromShortFile_byStartingFromZero() throws IOException {
+    @DisplayName("should recover from short file by starting from zero")
+    void shouldRecoverFromShortFileByStartingFromZero() throws IOException {
         Path file = Path.of(allocatorPath);
         Files.write(file, new byte[]{1, 2, 3});
 
@@ -142,7 +149,8 @@ class OrderIdAllocatorTest {
     }
 
     @Test
-    void should_serveDistinctValues_underConcurrentContention() throws Exception {
+    @DisplayName("should serve distinct values under concurrent contention")
+    void shouldServeDistinctValuesUnderConcurrentContention() throws Exception {
         OrderIdAllocator a = new OrderIdAllocator(allocatorPath, /* buffer */ 100L);
         a.open();
 
@@ -181,7 +189,8 @@ class OrderIdAllocatorTest {
     }
 
     @Test
-    void should_throwOnAllocate_when_notOpen() {
+    @DisplayName("should throw on allocate when not open")
+    void shouldThrowOnAllocateWhenNotOpen() {
         OrderIdAllocator a = new OrderIdAllocator(allocatorPath, /* buffer */ 4L);
         try {
             a.allocateNext();

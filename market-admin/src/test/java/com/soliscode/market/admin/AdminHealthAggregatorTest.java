@@ -1,5 +1,6 @@
 package com.soliscode.market.admin;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
@@ -45,7 +46,8 @@ class AdminHealthAggregatorTest {
     // ------------------------------------------------------------------
 
     @Test
-    void queryHealth_allSucceed_returnsOkWithAllTargets() {
+    @DisplayName("query health all succeed returns ok with all targets")
+    void queryHealthAllSucceedReturnsOkWithAllTargets() {
         AdminHealthAggregator agg = new AdminHealthAggregator(
                 okTransport("sequencer"),
                 okTransport("session"),
@@ -70,7 +72,8 @@ class AdminHealthAggregatorTest {
     // ------------------------------------------------------------------
 
     @Test
-    void queryHealth_oneTimeout_includesTimeoutInPayload() {
+    @DisplayName("query health one timeout includes timeout in payload")
+    void queryHealthOneTimeoutIncludesTimeoutInPayload() {
         AdminHealthAggregator agg = new AdminHealthAggregator(
                 timeoutTransport("sequencer"),
                 okTransport("session"),
@@ -91,7 +94,8 @@ class AdminHealthAggregatorTest {
     // ------------------------------------------------------------------
 
     @Test
-    void queryHealth_transportThrowsException_returnsOkWithErrorInPayload() {
+    @DisplayName("query health transport throws exception returns ok with error in payload")
+    void queryHealthTransportThrowsExceptionReturnsOkWithErrorInPayload() {
         AdminHealthAggregator agg = new AdminHealthAggregator(
                 errorTransport("sequencer"),
                 okTransport("session"),
@@ -111,7 +115,8 @@ class AdminHealthAggregatorTest {
     // ------------------------------------------------------------------
 
     @Test
-    void close_calledTwice_doesNotThrow() {
+    @DisplayName("close called twice does not throw")
+    void closeCalledTwiceDoesNotThrow() {
         AdminHealthAggregator agg = new AdminHealthAggregator(
                 okTransport("sequencer"),
                 okTransport("session"),
@@ -128,7 +133,8 @@ class AdminHealthAggregatorTest {
     // ------------------------------------------------------------------
 
     @Test
-    void queryHealth_payloadWithQuotes_isEscaped() {
+    @DisplayName("query health payload with quotes is escaped")
+    void queryHealthPayloadWithQuotesIsEscaped() {
         AdminTransport quoteTransport = Mockito.mock(AdminTransport.class);
         Mockito.when(quoteTransport.send(Mockito.any()))
                .thenReturn(new SimpleAdminResponse(AdminResponseStatus.ERROR.wireValue(),

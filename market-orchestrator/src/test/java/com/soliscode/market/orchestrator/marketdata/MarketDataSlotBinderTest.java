@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.orchestrator.audit.AuditMirror;
@@ -44,7 +45,8 @@ class MarketDataSlotBinderTest {
     }, () -> Optional.of(manifest), (host, role) -> Optional.ofNullable(states.get(MarketDataSpec.processOf(role))));
 
     @Test
-    void eachSlot_isBoundToTheProcessOfItsNumber_onceItIsReady() {
+    @DisplayName("each slot is bound to the process of its number once it is ready")
+    void eachSlotIsBoundToTheProcessOfItsNumberOnceItIsReady() {
         ready(0, 1, 2, 3);
         assertThat(binder.tick()).isEqualTo(3);
         assertThat(holders()).containsExactly(Map.entry(0, 0), Map.entry(1, 1), Map.entry(2, 2));
@@ -54,14 +56,16 @@ class MarketDataSlotBinderTest {
     }
 
     @Test
-    void aProcessNotYetReady_getsNoSlot_andTheSlotWaitsOrGoesToTheSpare() {
+    @DisplayName("a process not yet ready gets no slot and the slot waits or goes to the spare")
+    void aProcessNotYetReadyGetsNoSlotAndTheSlotWaitsOrGoesToTheSpare() {
         ready(0, 2, 3);
         binder.tick();
         assertThat(holders()).containsExactly(Map.entry(0, 0), Map.entry(1, 3), Map.entry(2, 2));
     }
 
     @Test
-    void aLostHolder_isReplacedByTheSpare() {
+    @DisplayName("a lost holder is replaced by the spare")
+    void aLostHolderIsReplacedByTheSpare() {
         ready(0, 1, 2, 3);
         binder.tick();
         states.put(1, new MarketDataSlotBinder.ProcessState(false, false, -1));
@@ -72,7 +76,8 @@ class MarketDataSlotBinderTest {
     }
 
     @Test
-    void aRestartedHolder_isLostToo_andComesBackAsTheSpare() {
+    @DisplayName("a restarted holder is lost too and comes back as the spare")
+    void aRestartedHolderIsLostTooAndComesBackAsTheSpare() {
         ready(0, 1, 2, 3);
         binder.tick();
         states.put(0, new MarketDataSlotBinder.ProcessState(true, true, 9_000)); // a new pid
@@ -84,7 +89,8 @@ class MarketDataSlotBinderTest {
     }
 
     @Test
-    void aHostLost_losesItsProcesses() {
+    @DisplayName("a host lost loses its processes")
+    void aHostLostLosesItsProcesses() {
         ready(0, 1, 2, 3);
         binder.tick();
         states.remove(2); // its agent cannot be reached
@@ -93,7 +99,8 @@ class MarketDataSlotBinderTest {
     }
 
     @Test
-    void withNoReadySpare_theSlotStaysUnbound() {
+    @DisplayName("with no ready spare the slot stays unbound")
+    void withNoReadySpareTheSlotStaysUnbound() {
         ready(0, 1, 2);
         binder.tick();
         states.put(2, new MarketDataSlotBinder.ProcessState(false, false, -1));
@@ -102,7 +109,8 @@ class MarketDataSlotBinderTest {
     }
 
     @Test
-    void aScaleUp_bindsTheNewSlot_andAScaleDown_removesItsBinding() {
+    @DisplayName("a scale up binds the new slot and a scale down removes its binding")
+    void aScaleUpBindsTheNewSlotAndAScaleDownRemovesItsBinding() {
         ready(0, 1, 2, 3, 4);
         binder.tick();
         manifest = manifest(4, 1);
@@ -114,7 +122,8 @@ class MarketDataSlotBinderTest {
     }
 
     @Test
-    void anOperator_bindsASlotByHand_butOnlyAnExistingOne() {
+    @DisplayName("an operator binds a slot by hand but only an existing one")
+    void anOperatorBindsASlotByHandButOnlyAnExistingOne() {
         ready(0, 1, 2, 3);
         binder.tick();
         assertThat(binder.bind(1, 3, "ops").process()).isEqualTo(3);

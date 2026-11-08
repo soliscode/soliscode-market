@@ -1,5 +1,6 @@
 package com.soliscode.market.matching;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -18,12 +19,14 @@ class MidpointOnTickTest {
     }
 
     @Test
-    void aMidpointOnTheTick_isUnchanged() {
+    @DisplayName("a midpoint on the tick is unchanged")
+    void aMidpointOnTheTickIsUnchanged() {
         assertThat(mid(100 * CENT, 104 * CENT, CENT)).isEqualTo(102 * CENT);
     }
 
     @Test
-    void aMidpointBetweenTicks_isTheNearest_andOnATieTheLower() {
+    @DisplayName("a midpoint between ticks is the nearest and on a tie the lower")
+    void aMidpointBetweenTicksIsTheNearestAndOnATieTheLower() {
         // 1.00 and 1.01: the midpoint 1.005 is half way, so 1.00.
         assertThat(mid(100 * CENT, 101 * CENT, CENT)).isEqualTo(100 * CENT);
         // 1.00 and 1.03 in either order: 1.015 is half way, so 1.01.
@@ -35,7 +38,8 @@ class MidpointOnTickTest {
     }
 
     @Test
-    void aMidpointHalfAUnitAboveTheTick_roundsToTheNearer() {
+    @DisplayName("a midpoint half a unit above the tick rounds to the nearer")
+    void aMidpointHalfAUnitAboveTheTickRoundsToTheNearer() {
         // Prices 1 unit apart around a tick of 4: 8 and 11 give 9.5, nearer 8 than 12.
         assertThat(mid(8, 11, 4)).isEqualTo(8);
         // 8 and 13 give 10.5, nearer 12.
@@ -45,7 +49,8 @@ class MidpointOnTickTest {
     }
 
     @Test
-    void aTickBelowOne_isTreatedAsOne() {
+    @DisplayName("a tick below one is treated as one")
+    void aTickBelowOneIsTreatedAsOne() {
         assertThat(mid(10, 13, 0)).isEqualTo(11);
     }
 }

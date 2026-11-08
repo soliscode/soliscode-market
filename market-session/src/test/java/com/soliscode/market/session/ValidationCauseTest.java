@@ -1,5 +1,6 @@
 package com.soliscode.market.session;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -31,7 +32,8 @@ class ValidationCauseTest {
         "Maximum resting order count exceeded: session",
         "Maximum resting order count exceeded: firm",
         "Maximum resting order count exceeded: venue"})
-    void aLimitRefusal_exceedsLimit(final String text) {
+    @DisplayName("a limit refusal exceeds limit")
+    void aLimitRefusalExceedsLimit(final String text) {
         assertThat(ValidationCauses.infer(text)).isEqualTo(RejectCause.EXCEEDS_LIMIT);
         assertThat(new FixSpecRejectCodeMapper().ordRejReason(ValidationCauses.infer(text)))
                 .isEqualTo(3);
@@ -47,7 +49,8 @@ class ValidationCauseTest {
         "MinQty exceeds order quantity",
         "Price must not be negative",
         "Participant not authorized for instrument"})
-    void otherRefusals_areNotLimitRefusals(final String text) {
+    @DisplayName("other refusals are not limit refusals")
+    void otherRefusalsAreNotLimitRefusals(final String text) {
         assertThat(ValidationCauses.infer(text)).isEqualTo(RejectCause.VALIDATION_FAILED);
     }
 }

@@ -5,6 +5,7 @@ import java.time.Duration;
 import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
@@ -109,7 +110,8 @@ class SelfMatchPreventionSystemTest extends TopologyASystemTest {
     /// ST-SMP-01: ARTIOCLIENT1 rests a sell, ARTIOCLIENT2 sends a crossing buy
     /// with the same Account tag. SMP CANCEL_BOTH cancels both orders.
     @Test
-    void cancelBoth_sameAccount_cancelsBothSides() {
+    @DisplayName("cancel both same account cancels both sides")
+    void cancelBothSameAccountCancelsBothSides() {
         String sellId = id();
         String buyId  = id();
 
@@ -137,7 +139,8 @@ class SelfMatchPreventionSystemTest extends TopologyASystemTest {
     /// ST-SMP-02: Different Account tags — SMP at ACCOUNT key must not block.
     /// Both sides fill normally.
     @Test
-    void cancelBoth_differentAccount_fillsNormally() {
+    @DisplayName("cancel both different account fills normally")
+    void cancelBothDifferentAccountFillsNormally() {
         String sellId = id();
         String buyId  = id();
 
@@ -163,7 +166,8 @@ class SelfMatchPreventionSystemTest extends TopologyASystemTest {
     /// the aggressor and the matching resting order; the third-party resting
     /// order is untouched.
     @Test
-    void cancelBoth_thirdPartyRestingLiquidity_untouched() {
+    @DisplayName("cancel both third party resting liquidity untouched")
+    void cancelBothThirdPartyRestingLiquidityUntouched() {
         String blockedSellId = id();
         String thirdPartySellId = id();
         String buyId = id();

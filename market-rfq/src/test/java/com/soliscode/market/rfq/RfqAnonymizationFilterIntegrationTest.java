@@ -3,6 +3,7 @@ package com.soliscode.market.rfq;
 import java.util.List;
 import java.util.Map;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -95,7 +96,8 @@ class RfqAnonymizationFilterIntegrationTest {
     /// ---------------------------------------------------------------------
 
     @Test
-    void should_routeDealerSideTradeExecutedToTheDealer_underAnonymousStrategy() {
+    @DisplayName("should route dealer side trade executed to the dealer under anonymous strategy")
+    void shouldRouteDealerSideTradeExecutedToTheDealerUnderAnonymousStrategy() {
         buildEngine(new AnonymousStrategy());
         driveToExecuted();
 
@@ -116,7 +118,8 @@ class RfqAnonymizationFilterIntegrationTest {
     /// ---------------------------------------------------------------------
 
     @Test
-    void should_revealRealDealerId_atTradeExecution_underPostTradeStrategy() {
+    @DisplayName("should reveal real dealer id at trade execution under post trade strategy")
+    void shouldRevealRealDealerIdAtTradeExecutionUnderPostTradeStrategy() {
         buildEngine(new PostTradeDisclosureStrategy());
         driveToExecuted();
 
@@ -134,7 +137,8 @@ class RfqAnonymizationFilterIntegrationTest {
     /// ---------------------------------------------------------------------
 
     @Test
-    void should_routeBothSidesToRealSessions_underFullDisclosureStrategy() {
+    @DisplayName("should route both sides to real sessions under full disclosure strategy")
+    void shouldRouteBothSidesToRealSessionsUnderFullDisclosureStrategy() {
         buildEngine(new FullDisclosureStrategy());
         driveToExecuted();
 

@@ -10,6 +10,7 @@ import java.util.Set;
 
 import org.agrona.concurrent.UnsafeBuffer;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -88,35 +89,40 @@ final class MdArtioSessionHandlerInstrumentReferenceTest {
     // ------------------------------------------------------------------
 
     @Test
-    void aRequestBySecurityId_isServedAsTheInstrumentsSymbol() {
+    @DisplayName("a request by security id is served as the instruments symbol")
+    void aRequestBySecurityIdIsServedAsTheInstrumentsSymbol() {
         send(handler(allEnabled()), 'V', request("REQ-1", '1', "48=" + CUSIP + "|22=1|"));
 
         assertThat(receiver.calls).containsExactly("subscribe REQ-1 UST10Y");
     }
 
     @Test
-    void aRequestByTheSymbolAndItsSecurityId_isServed() {
+    @DisplayName("a request by the symbol and its security id is served")
+    void aRequestByTheSymbolAndItsSecurityIdIsServed() {
         send(handler(allEnabled()), 'V', request("REQ-2", '1', "55=UST10Y|48=" + CUSIP + "|22=1|"));
 
         assertThat(receiver.calls).containsExactly("subscribe REQ-2 UST10Y");
     }
 
     @Test
-    void severalEntries_bySymbolAndBySecurityId_areServedTogether() {
+    @DisplayName("several entries by symbol and by security id are served together")
+    void severalEntriesBySymbolAndBySecurityIdAreServedTogether() {
         send(handler(allEnabled()), 'V', request("REQ-3", '1', "55=AAPL|55=UST10Y|48=" + CUSIP + "|22=1|"));
 
         assertThat(receiver.calls).containsExactly("subscribeAll REQ-3 [AAPL, UST10Y]");
     }
 
     @Test
-    void anUnsubscribeBySecurityId_isDispatchedWithTheSymbol() {
+    @DisplayName("an unsubscribe by security id is dispatched with the symbol")
+    void anUnsubscribeBySecurityIdIsDispatchedWithTheSymbol() {
         send(handler(allEnabled()), 'V', request("REQ-4", '2', "48=" + CUSIP + "|22=1|"));
 
         assertThat(receiver.calls).containsExactly("unsubscribe REQ-4 UST10Y");
     }
 
     @Test
-    void anUnknownSecurityId_isRefusedAsAnUnknownInstrument() {
+    @DisplayName("an unknown security id is refused as an unknown instrument")
+    void anUnknownSecurityIdIsRefusedAsAnUnknownInstrument() {
         send(handler(allEnabled()), 'V', request("REQ-5", '1', "48=000000000|22=1|"));
 
         assertThat(receiver.calls).containsExactly(
@@ -124,7 +130,8 @@ final class MdArtioSessionHandlerInstrumentReferenceTest {
     }
 
     @Test
-    void aSecurityIdOfAnotherInstrumentThanTheSymbol_isRefused() {
+    @DisplayName("a security id of another instrument than the symbol is refused")
+    void aSecurityIdOfAnotherInstrumentThanTheSymbolIsRefused() {
         send(handler(allEnabled()), 'V', request("REQ-6", '1', "55=AAPL|48=" + CUSIP + "|22=1|"));
 
         assertThat(receiver.calls).containsExactly(
@@ -132,7 +139,8 @@ final class MdArtioSessionHandlerInstrumentReferenceTest {
     }
 
     @Test
-    void aSecurityIdWithoutItsSource_isRefused() {
+    @DisplayName("a security id without its source is refused")
+    void aSecurityIdWithoutItsSourceIsRefused() {
         send(handler(allEnabled()), 'V', request("REQ-7", '1', "48=" + CUSIP + "|"));
 
         assertThat(receiver.calls).containsExactly(
@@ -140,7 +148,8 @@ final class MdArtioSessionHandlerInstrumentReferenceTest {
     }
 
     @Test
-    void aRequestBySymbolOnly_isUnchanged() {
+    @DisplayName("a request by symbol only is unchanged")
+    void aRequestBySymbolOnlyIsUnchanged() {
         send(handler(allEnabled()), 'V', request("REQ-8", '1', "55=AAPL|"));
 
         assertThat(receiver.calls).containsExactly("subscribe REQ-8 AAPL");
@@ -151,7 +160,8 @@ final class MdArtioSessionHandlerInstrumentReferenceTest {
     // ------------------------------------------------------------------
 
     @Test
-    void aSecurityListRequest_isAnsweredWithEveryInstrument() {
+    @DisplayName("a security list request is answered with every instrument")
+    void aSecurityListRequestIsAnsweredWithEveryInstrument() {
         send(handler(allEnabled()), 'x', message("x", "320=L-1|559=4|"));
 
         assertThat(sent).hasSize(1);
@@ -163,7 +173,8 @@ final class MdArtioSessionHandlerInstrumentReferenceTest {
     }
 
     @Test
-    void aSecurityDefinitionRequest_isAnsweredForTheInstrumentItNames() {
+    @DisplayName("a security definition request is answered for the instrument it names")
+    void aSecurityDefinitionRequestIsAnsweredForTheInstrumentItNames() {
         send(handler(allEnabled()), 'c', message("c", "320=D-1|321=0|48=" + CUSIP + "|22=1|"));
 
         String d = encoded(sent.get(0));
@@ -172,14 +183,16 @@ final class MdArtioSessionHandlerInstrumentReferenceTest {
     }
 
     @Test
-    void aSecurityDefinitionRequestForAnUnknownInstrument_isAnsweredCannotMatch() {
+    @DisplayName("a security definition request for an unknown instrument is answered cannot match")
+    void aSecurityDefinitionRequestForAnUnknownInstrumentIsAnsweredCannotMatch() {
         send(handler(allEnabled()), 'c', message("c", "320=D-2|321=0|55=NOPE|"));
 
         assertThat(encoded(sent.get(0))).contains("|35=d|").contains("|323=6|");
     }
 
     @Test
-    void aDisabledSecurityListRequest_isRefusedWithABusinessMessageReject() {
+    @DisplayName("a disabled security list request is refused with a business message reject")
+    void aDisabledSecurityListRequestIsRefusedWithABusinessMessageReject() {
         send(handler(MarketFeatureSet.empty()), 'x', message("x", "320=L-2|559=4|"));
 
         String j = encoded(sent.get(0));
@@ -188,7 +201,8 @@ final class MdArtioSessionHandlerInstrumentReferenceTest {
     }
 
     @Test
-    void aDisabledSecurityDefinitionRequest_isRefused_whileTheListIsAnswered() {
+    @DisplayName("a disabled security definition request is refused while the list is answered")
+    void aDisabledSecurityDefinitionRequestIsRefusedWhileTheListIsAnswered() {
         MarketFeatureSet listOnly = features(EnumSet.of(CrossMultilegFeature.SECURITY_LIST_REQUEST));
         MdArtioSessionHandler handler = handler(listOnly);
 
@@ -200,7 +214,8 @@ final class MdArtioSessionHandlerInstrumentReferenceTest {
     }
 
     @Test
-    void onAFixt11Session_theAnswerCarriesTheFixtBeginString() {
+    @DisplayName("on a fixt 11 session the answer carries the fixt begin string")
+    void onAFixt11SessionTheAnswerCarriesTheFixtBeginString() {
         when(session.beginString()).thenReturn("FIXT.1.1");
 
         send(handler(allEnabled()), 'x', message("x", "320=L-4|559=4|"));
@@ -211,7 +226,8 @@ final class MdArtioSessionHandlerInstrumentReferenceTest {
     /// T-0343: a list too large for one message is sent as fragments, every one of them, each
     /// with the session's BeginString; together they hold every instrument.
     @Test
-    void aLargeSecurityList_isSentAsFragments_holdingEveryInstrument() {
+    @DisplayName("a large security list is sent as fragments holding every instrument")
+    void aLargeSecurityListIsSentAsFragmentsHoldingEveryInstrument() {
         when(session.beginString()).thenReturn("FIXT.1.1");
         addInstruments(1_200);
 
@@ -230,7 +246,8 @@ final class MdArtioSessionHandlerInstrumentReferenceTest {
 
     /// T-0343: a fragment not sent ends the answer; the later ones are not sent out of turn.
     @Test
-    void aFragmentNotSent_endsTheAnswer() {
+    @DisplayName("a fragment not sent ends the answer")
+    void aFragmentNotSentEndsTheAnswer() {
         addInstruments(1_200);
         MdInstrumentDiscoveryResponder discovery = new MdInstrumentDiscoveryResponder(
                 new InstrumentDiscovery(instruments), allEnabled(), (s, encoder) -> {
@@ -247,7 +264,8 @@ final class MdArtioSessionHandlerInstrumentReferenceTest {
 
     /// T-0343: a request that fails is logged, never thrown to the market-data library's poller.
     @Test
-    void aSendThatThrows_isNotThrownToThePoller() {
+    @DisplayName("a send that throws is not thrown to the poller")
+    void aSendThatThrowsIsNotThrownToThePoller() {
         MdInstrumentDiscoveryResponder discovery = new MdInstrumentDiscoveryResponder(
                 new InstrumentDiscovery(instruments), allEnabled(), (s, encoder) -> {
                     throw new IndexOutOfBoundsException("index=16384");
@@ -270,7 +288,8 @@ final class MdArtioSessionHandlerInstrumentReferenceTest {
     }
 
     @Test
-    void withoutDiscovery_theRequestsAreIgnoredAsBefore() {
+    @DisplayName("without discovery the requests are ignored as before")
+    void withoutDiscoveryTheRequestsAreIgnoredAsBefore() {
         MdArtioSessionHandler plain = new MdArtioSessionHandler(receiver);
 
         send(plain, 'x', message("x", "320=L-5|559=4|"));

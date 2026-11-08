@@ -1,5 +1,6 @@
 package com.soliscode.market.marketdata.fixmd;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -16,7 +17,8 @@ class MdRequestedEntryTypesTest {
     private static final int TRADE_IN_SNAPSHOT = SubscriberSnapshot.CONTENT_TRADE_IN_SNAPSHOT;
 
     @Test
-    void bitFor_mapsThePublishedTypes_andFlagsTheRest() {
+    @DisplayName("bit for maps the published types and flags the rest")
+    void bitForMapsThePublishedTypesAndFlagsTheRest() {
         assertThat(MdRequestedEntryTypes.bitFor((byte) '0')).isEqualTo(MdRequestedEntryTypes.BID);
         assertThat(MdRequestedEntryTypes.bitFor((byte) '1')).isEqualTo(MdRequestedEntryTypes.OFFER);
         assertThat(MdRequestedEntryTypes.bitFor((byte) '2')).isEqualTo(MdRequestedEntryTypes.TRADE);
@@ -24,7 +26,8 @@ class MdRequestedEntryTypesTest {
     }
 
     @Test
-    void honourRequest_acceptsOnlyListsOfPublishedTypes() {
+    @DisplayName("honour request accepts only lists of published types")
+    void honourRequestAcceptsOnlyListsOfPublishedTypes() {
         assertThat(MdRequestedEntryTypes.acceptable(EntryTypePolicy.HONOUR_REQUEST,
                 MdRequestedEntryTypes.BID)).isTrue();
         assertThat(MdRequestedEntryTypes.acceptable(EntryTypePolicy.HONOUR_REQUEST,
@@ -35,7 +38,8 @@ class MdRequestedEntryTypesTest {
     }
 
     @Test
-    void ignoreRequest_acceptsAnything_andServesTheBookAndEveryPrint() {
+    @DisplayName("ignore request accepts anything and serves the book and every print")
+    void ignoreRequestAcceptsAnythingAndServesTheBookAndEveryPrint() {
         assertThat(MdRequestedEntryTypes.acceptable(EntryTypePolicy.IGNORE_REQUEST, 0)).isTrue();
         assertThat(MdRequestedEntryTypes.acceptable(EntryTypePolicy.IGNORE_REQUEST,
                 MdRequestedEntryTypes.UNSUPPORTED)).isTrue();
@@ -44,7 +48,8 @@ class MdRequestedEntryTypesTest {
     }
 
     @Test
-    void honourRequest_bookOnly() {
+    @DisplayName("honour request book only")
+    void honourRequestBookOnly() {
         assertThat(MdRequestedEntryTypes.contentFor(EntryTypePolicy.HONOUR_REQUEST, true, MdRequestedEntryTypes.BID))
                 .isEqualTo(BOOK);
         assertThat(MdRequestedEntryTypes.contentFor(EntryTypePolicy.HONOUR_REQUEST, false, MdRequestedEntryTypes.BOOK))
@@ -52,7 +57,8 @@ class MdRequestedEntryTypesTest {
     }
 
     @Test
-    void honourRequest_tradesGoAsPrintsToIncremental_andInsideSnapshotsToFullRefresh() {
+    @DisplayName("honour request trades go as prints to incremental and inside snapshots to full refresh")
+    void honourRequestTradesGoAsPrintsToIncrementalAndInsideSnapshotsToFullRefresh() {
         final int bookAndTrade = MdRequestedEntryTypes.BOOK | MdRequestedEntryTypes.TRADE;
         assertThat(MdRequestedEntryTypes.contentFor(EntryTypePolicy.HONOUR_REQUEST, true, bookAndTrade))
                 .isEqualTo(BOOK | PRINTS | TRADE_IN_SNAPSHOT);

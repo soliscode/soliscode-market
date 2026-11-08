@@ -6,6 +6,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -25,25 +26,29 @@ class SessionTradingStateCacheTest {
     }
 
     @Test
-    void should_returnClosed_whenStateNotSet() {
+    @DisplayName("should return closed when state not set")
+    void shouldReturnClosedWhenStateNotSet() {
         assertThat(cache.getState(1)).isEqualTo(TradingState.CLOSED);
     }
 
     @Test
-    void should_returnSetState_afterSetState() {
+    @DisplayName("should return set state after set state")
+    void shouldReturnSetStateAfterSetState() {
         cache.setState(1, TradingState.CONTINUOUS);
         assertThat(cache.getState(1)).isEqualTo(TradingState.CONTINUOUS);
     }
 
     @Test
-    void should_updateState_whenSetCalledTwice() {
+    @DisplayName("should update state when set called twice")
+    void shouldUpdateStateWhenSetCalledTwice() {
         cache.setState(1, TradingState.CONTINUOUS);
         cache.setState(1, TradingState.HALTED);
         assertThat(cache.getState(1)).isEqualTo(TradingState.HALTED);
     }
 
     @Test
-    void should_isolatePerInstrument() {
+    @DisplayName("should isolate per instrument")
+    void shouldIsolatePerInstrument() {
         cache.setState(1, TradingState.CONTINUOUS);
         cache.setState(2, TradingState.HALTED);
         assertThat(cache.getState(1)).isEqualTo(TradingState.CONTINUOUS);
@@ -51,7 +56,8 @@ class SessionTradingStateCacheTest {
     }
 
     @Test
-    void should_beVisibleFromDifferentThread() throws Exception {
+    @DisplayName("should be visible from different thread")
+    void shouldBeVisibleFromDifferentThread() throws Exception {
         CountDownLatch ready = new CountDownLatch(1);
         AtomicReference<TradingState> observed = new AtomicReference<>();
 
@@ -68,7 +74,8 @@ class SessionTradingStateCacheTest {
     }
 
     @Test
-    void should_setAndGetCircuitBreaker() {
+    @DisplayName("should set and get circuit breaker")
+    void shouldSetAndGetCircuitBreaker() {
         assertThat(cache.isCircuitBreakerTriggered(1)).isFalse();
         cache.setCircuitBreaker(1, true);
         assertThat(cache.isCircuitBreakerTriggered(1)).isTrue();
@@ -79,7 +86,8 @@ class SessionTradingStateCacheTest {
     // ----- Feature 035 (Chunk 3): PhaseSnapshot extensions -----
 
     @Test
-    void should_returnLatestSubPhase_when_phaseChangeReceived() {
+    @DisplayName("should return latest sub phase when phase change received")
+    void shouldReturnLatestSubPhaseWhenPhaseChangeReceived() {
         cache.updateFromPhaseChange(1, TradingState.OPENING_AUCTION,
                 AuctionSubPhase.COLLECTING, 0L, 100L);
         assertThat(cache.getSubPhase(1)).isEqualTo(AuctionSubPhase.COLLECTING);
@@ -90,7 +98,8 @@ class SessionTradingStateCacheTest {
     }
 
     @Test
-    void should_returnUncrossDeadline_when_phaseChangeReceived() {
+    @DisplayName("should return uncross deadline when phase change received")
+    void shouldReturnUncrossDeadlineWhenPhaseChangeReceived() {
         cache.updateFromPhaseChange(1, TradingState.OPENING_AUCTION,
                 AuctionSubPhase.COLLECTING, 1234L, 100L);
 
@@ -98,17 +107,20 @@ class SessionTradingStateCacheTest {
     }
 
     @Test
-    void should_returnNoneSubPhase_when_notYetSet() {
+    @DisplayName("should return none sub phase when not yet set")
+    void shouldReturnNoneSubPhaseWhenNotYetSet() {
         assertThat(cache.getSubPhase(99)).isEqualTo(AuctionSubPhase.NONE);
     }
 
     @Test
-    void should_returnZeroDeadline_when_notYetSet() {
+    @DisplayName("should return zero deadline when not yet set")
+    void shouldReturnZeroDeadlineWhenNotYetSet() {
         assertThat(cache.getAuctionUncrossDeadlineNanos(99)).isZero();
     }
 
     @Test
-    void should_returnSnapshot_with_state_subPhase_deadline() {
+    @DisplayName("should return snapshot with state sub phase deadline")
+    void shouldReturnSnapshotWithStateSubPhaseDeadline() {
         cache.updateFromPhaseChange(7, TradingState.CLOSING_AUCTION,
                 AuctionSubPhase.COLLECTING, 5_555L, 999L);
 
@@ -121,7 +133,8 @@ class SessionTradingStateCacheTest {
     }
 
     @Test
-    void should_preserveSubPhase_when_setStateCalledAfterPhaseChange() {
+    @DisplayName("should preserve sub phase when set state called after phase change")
+    void shouldPreserveSubPhaseWhenSetStateCalledAfterPhaseChange() {
         cache.updateFromPhaseChange(1, TradingState.OPENING_AUCTION,
                 AuctionSubPhase.COLLECTING, 1234L, 100L);
         // setState updates only the TradingState field — sub-phase and
@@ -134,7 +147,8 @@ class SessionTradingStateCacheTest {
     }
 
     @Test
-    void should_fireTransitionListener_onSetState() {
+    @DisplayName("should fire transition listener on set state")
+    void shouldFireTransitionListenerOnSetState() {
         final List<Object[]> events = new ArrayList<>();
         cache.addTransitionListener((id, state, reason, nanos) ->
                 events.add(new Object[] {id, state, reason, nanos}));
@@ -149,7 +163,8 @@ class SessionTradingStateCacheTest {
     }
 
     @Test
-    void should_fireTransitionListener_onUpdateFromPhaseChange() {
+    @DisplayName("should fire transition listener on update from phase change")
+    void shouldFireTransitionListenerOnUpdateFromPhaseChange() {
         final List<Object[]> events = new ArrayList<>();
         cache.addTransitionListener((id, state, reason, nanos) ->
                 events.add(new Object[] {id, state, reason, nanos}));
@@ -165,7 +180,8 @@ class SessionTradingStateCacheTest {
     }
 
     @Test
-    void should_fanOutTransitionToMultipleListeners() {
+    @DisplayName("should fan out transition to multiple listeners")
+    void shouldFanOutTransitionToMultipleListeners() {
         final List<TradingState> a = new ArrayList<>();
         final List<TradingState> b = new ArrayList<>();
         cache.addTransitionListener((id, state, r, n) -> a.add(state));
@@ -180,7 +196,8 @@ class SessionTradingStateCacheTest {
     }
 
     @Test
-    void phaseChangeThatChangesNothing_doesNotFireTheTransitionListeners() {
+    @DisplayName("phase change that changes nothing does not fire the transition listeners")
+    void phaseChangeThatChangesNothingDoesNotFireTheTransitionListeners() {
         SessionTradingStateCache fresh = new SessionTradingStateCache();
         List<TradingState> fired = new ArrayList<>();
         fresh.addTransitionListener((id, state, reason, nanos) -> fired.add(state));

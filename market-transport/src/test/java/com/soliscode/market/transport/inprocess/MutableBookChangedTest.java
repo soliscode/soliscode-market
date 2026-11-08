@@ -1,5 +1,6 @@
 package com.soliscode.market.transport.inprocess;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -10,14 +11,16 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class MutableBookChangedTest {
 
     @Test
-    void should_initializeWithZeroLevelCounts() {
+    @DisplayName("should initialize with zero level counts")
+    void shouldInitializeWithZeroLevelCounts() {
         MutableBookChanged bc = new MutableBookChanged(5);
         assertThat(bc.bidLevelCount()).isEqualTo(0);
         assertThat(bc.askLevelCount()).isEqualTo(0);
     }
 
     @Test
-    void should_setAndGetBidLevel() {
+    @DisplayName("should set and get bid level")
+    void shouldSetAndGetBidLevel() {
         MutableBookChanged bc = new MutableBookChanged(5);
         bc.bidLevelCount(1);
         bc.setBidLevel(0, 10000L, 100L);
@@ -27,7 +30,8 @@ class MutableBookChangedTest {
     }
 
     @Test
-    void should_setAndGetAskLevel() {
+    @DisplayName("should set and get ask level")
+    void shouldSetAndGetAskLevel() {
         MutableBookChanged bc = new MutableBookChanged(5);
         bc.askLevelCount(1);
         bc.setAskLevel(0, 10100L, 200L);
@@ -37,7 +41,8 @@ class MutableBookChangedTest {
     }
 
     @Test
-    void should_supportMultipleLevels() {
+    @DisplayName("should support multiple levels")
+    void shouldSupportMultipleLevels() {
         MutableBookChanged bc = new MutableBookChanged(5);
         bc.bidLevelCount(3);
         bc.setBidLevel(0, 10000L, 100L);
@@ -49,7 +54,8 @@ class MutableBookChangedTest {
     }
 
     @Test
-    void should_resetLevelCountsToZero() {
+    @DisplayName("should reset level counts to zero")
+    void shouldResetLevelCountsToZero() {
         MutableBookChanged bc = new MutableBookChanged(5);
         bc.bidLevelCount(3);
         bc.askLevelCount(2);
@@ -60,20 +66,23 @@ class MutableBookChangedTest {
     }
 
     @Test
-    void should_setAndGetInstrumentId() {
+    @DisplayName("should set and get instrument id")
+    void shouldSetAndGetInstrumentId() {
         MutableBookChanged bc = new MutableBookChanged(5);
         bc.instrumentId(42);
         assertThat(bc.instrumentId()).isEqualTo(42);
     }
 
     @Test
-    void should_reportMaxDepth() {
+    @DisplayName("should report max depth")
+    void shouldReportMaxDepth() {
         MutableBookChanged bc = new MutableBookChanged(10);
         assertThat(bc.maxDepth()).isEqualTo(10);
     }
 
     @Test
-    void should_rejectNonPositiveMaxDepth() {
+    @DisplayName("should reject non positive max depth")
+    void shouldRejectNonPositiveMaxDepth() {
         assertThatThrownBy(() -> new MutableBookChanged(0))
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new MutableBookChanged(-1))
@@ -81,7 +90,8 @@ class MutableBookChangedTest {
     }
 
     @Test
-    void should_throwException_when_levelIndexOutOfBounds() {
+    @DisplayName("should throw exception when level index out of bounds")
+    void shouldThrowExceptionWhenLevelIndexOutOfBounds() {
         MutableBookChanged bc = new MutableBookChanged(3);
         assertThatThrownBy(() -> bc.setBidLevel(3, 10000L, 100L))
                 .isInstanceOf(ArrayIndexOutOfBoundsException.class);
@@ -90,7 +100,8 @@ class MutableBookChangedTest {
     }
 
     @Test
-    void should_preserveArraysAfterReset_when_resetCalled() {
+    @DisplayName("should preserve arrays after reset when reset called")
+    void shouldPreserveArraysAfterResetWhenResetCalled() {
         MutableBookChanged bc = new MutableBookChanged(5);
         bc.bidLevelCount(2);
         bc.setBidLevel(0, 10000L, 100L);

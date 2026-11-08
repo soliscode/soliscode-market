@@ -5,6 +5,7 @@ import java.time.Duration;
 import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -52,7 +53,8 @@ class TopologyCSmpSystemTest extends TopologyCRelaySystemTest {
     /// CANCEL_BOTH with same account: crossing orders from different sessions
     /// carrying the same Account tag are both cancelled.
     @Test
-    void cancelBoth_sameAccount_cancelsBothSides() {
+    @DisplayName("cancel both same account cancels both sides")
+    void cancelBothSameAccountCancelsBothSides() {
         String sellId = uid();
         String buyId = uid();
 
@@ -70,7 +72,8 @@ class TopologyCSmpSystemTest extends TopologyCRelaySystemTest {
     /// CANCEL_BOTH with different accounts: orders with distinct Account tags
     /// are not blocked by SMP and fill normally.
     @Test
-    void cancelBoth_differentAccount_fillsNormally() {
+    @DisplayName("cancel both different account fills normally")
+    void cancelBothDifferentAccountFillsNormally() {
         String sellId = uid();
         String buyId = uid();
 
@@ -88,7 +91,8 @@ class TopologyCSmpSystemTest extends TopologyCRelaySystemTest {
     /// Third-party resting liquidity at the same price is unaffected when SMP
     /// cancels the aggressor and its matching resting counterpart.
     @Test
-    void cancelBoth_thirdPartyRestingLiquidity_untouched() {
+    @DisplayName("cancel both third party resting liquidity untouched")
+    void cancelBothThirdPartyRestingLiquidityUntouched() {
         String blockedSell = uid();
         String thirdPartySell = uid();
         String buyId = uid();

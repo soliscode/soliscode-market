@@ -9,6 +9,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
@@ -47,7 +48,8 @@ class AdminApiKeyFilterTest {
     // ------------------------------------------------------------------
 
     @Test
-    void validKey_setsPrincipalAndContinues() throws ServletException, IOException {
+    @DisplayName("valid key sets principal and continues")
+    void validKeySetsPrincipalAndContinues() throws ServletException, IOException {
         Mockito.when(request.getHeader("X-Admin-Key")).thenReturn(VALID_KEY);
         Mockito.when(request.getRequestURI()).thenReturn("/admin/health");
         Mockito.when(request.getRemoteAddr()).thenReturn("127.0.0.1");
@@ -66,7 +68,8 @@ class AdminApiKeyFilterTest {
     // ------------------------------------------------------------------
 
     @Test
-    void missingKey_returns401() throws ServletException, IOException {
+    @DisplayName("missing key returns 401")
+    void missingKeyReturns401() throws ServletException, IOException {
         Mockito.when(request.getHeader("X-Admin-Key")).thenReturn(null);
         Mockito.when(request.getRequestURI()).thenReturn("/admin/health");
         Mockito.when(request.getRemoteAddr()).thenReturn("127.0.0.1");
@@ -83,7 +86,8 @@ class AdminApiKeyFilterTest {
     // ------------------------------------------------------------------
 
     @Test
-    void wrongKey_returns401() throws ServletException, IOException {
+    @DisplayName("wrong key returns 401")
+    void wrongKeyReturns401() throws ServletException, IOException {
         Mockito.when(request.getHeader("X-Admin-Key")).thenReturn("bad-key");
         Mockito.when(request.getRequestURI()).thenReturn("/admin/health");
         Mockito.when(request.getRemoteAddr()).thenReturn("127.0.0.1");
@@ -100,19 +104,22 @@ class AdminApiKeyFilterTest {
     // ------------------------------------------------------------------
 
     @Test
-    void shouldNotFilter_adminPath_returnsFalse() {
+    @DisplayName("should not filter admin path returns false")
+    void shouldNotFilterAdminPathReturnsFalse() {
         Mockito.when(request.getRequestURI()).thenReturn("/admin/health");
         assertThat(filter.shouldNotFilter(request)).isFalse();
     }
 
     @Test
-    void shouldNotFilter_nonAdminPath_returnsTrue() {
+    @DisplayName("should not filter non admin path returns true")
+    void shouldNotFilterNonAdminPathReturnsTrue() {
         Mockito.when(request.getRequestURI()).thenReturn("/actuator/health");
         assertThat(filter.shouldNotFilter(request)).isTrue();
     }
 
     @Test
-    void shouldNotFilter_nullPath_returnsTrue() {
+    @DisplayName("should not filter null path returns true")
+    void shouldNotFilterNullPathReturnsTrue() {
         Mockito.when(request.getRequestURI()).thenReturn(null);
         assertThat(filter.shouldNotFilter(request)).isTrue();
     }
@@ -122,7 +129,8 @@ class AdminApiKeyFilterTest {
     // ------------------------------------------------------------------
 
     @Test
-    void legacyNamedConstructor_accepts() throws ServletException, IOException {
+    @DisplayName("legacy named constructor accepts")
+    void legacyNamedConstructorAccepts() throws ServletException, IOException {
         AdminApiKeyFilter legacyFilter = new AdminApiKeyFilter(
                 "named-key", "named-principal", List.of("VENUE_OPERATOR"));
         Mockito.when(request.getHeader("X-Admin-Key")).thenReturn("named-key");

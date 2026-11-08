@@ -3,6 +3,7 @@ package com.soliscode.market.session.fixoe.plugins.fix44standard;
 import java.nio.charset.StandardCharsets;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -30,7 +31,8 @@ class Fix44OeDecodersExactTest {
     }
 
     @Test
-    void exactValues_areRead_andNothingIsReported() {
+    @DisplayName("exact values are read and nothing is reported")
+    void exactValuesAreReadAndNothingIsReported() {
         field(44, "99.515625");
         field(99, "99.50000");
         field(38, "100");
@@ -50,7 +52,8 @@ class Fix44OeDecodersExactTest {
     }
 
     @Test
-    void aPriceWithMoreDecimals_isReported_neverTruncated() {
+    @DisplayName("a price with more decimals is reported never truncated")
+    void aPriceWithMoreDecimalsIsReportedNeverTruncated() {
         field(44, "99.5156250001");
         assertThat(decoder.inexactValue())
                 .isEqualTo("Price 99.5156250001 has more decimals than the venue's 9");
@@ -58,7 +61,8 @@ class Fix44OeDecodersExactTest {
     }
 
     @Test
-    void eachPriceField_isNamedInTheReport() {
+    @DisplayName("each price field is named in the report")
+    void eachPriceFieldIsNamedInTheReport() {
         field(99, "1.0000000001");
         assertThat(decoder.inexactValue()).startsWith("StopPx 1.0000000001 ");
         decoder.reset();
@@ -67,7 +71,8 @@ class Fix44OeDecodersExactTest {
     }
 
     @Test
-    void aFractionalQuantity_isReported_neverTruncated() {
+    @DisplayName("a fractional quantity is reported never truncated")
+    void aFractionalQuantityIsReportedNeverTruncated() {
         field(38, "100.5");
         assertThat(decoder.inexactValue()).isEqualTo("OrderQty 100.5 is not a whole number");
         decoder.reset();
@@ -79,14 +84,16 @@ class Fix44OeDecodersExactTest {
     }
 
     @Test
-    void aPegOffsetThatIsNotWholeTicks_isReported_neverRounded() {
+    @DisplayName("a peg offset that is not whole ticks is reported never rounded")
+    void aPegOffsetThatIsNotWholeTicksIsReportedNeverRounded() {
         field(211, "1.5");
         assertThat(decoder.inexactValue()).isEqualTo(OeDecimals.PEG_OFFSET_NOT_WHOLE_TICKS);
         assertThat(decoder.pegOffset()).isZero();
     }
 
     @Test
-    void aValueTooLargeToHold_isReportedAsTooLarge() {
+    @DisplayName("a value too large to hold is reported as too large")
+    void aValueTooLargeToHoldIsReportedAsTooLarge() {
         field(44, "922337203685477580");
         assertThat(decoder.inexactValue()).isEqualTo("Price 922337203685477580 is too large for the venue to hold");
         assertThat(decoder.inexactValueTooLarge()).isTrue();
@@ -100,7 +107,8 @@ class Fix44OeDecodersExactTest {
     }
 
     @Test
-    void theFirstProblem_isTheOneReported_andAResetClearsIt() {
+    @DisplayName("the first problem is the one reported and a reset clears it")
+    void theFirstProblemIsTheOneReportedAndAResetClearsIt() {
         field(38, "1.5");
         field(44, "1.123456");
         assertThat(decoder.inexactValue()).startsWith("OrderQty ");

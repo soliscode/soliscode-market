@@ -3,6 +3,7 @@ package com.soliscode.market.transport.codec.sbe;
 import java.util.List;
 
 import org.agrona.concurrent.UnsafeBuffer;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -18,7 +19,8 @@ class RfqCodecsTest {
     private final UnsafeBuffer buffer = new UnsafeBuffer(new byte[RfqEventCodec.MAX_LENGTH + 64]);
 
     @Test
-    void aCommand_roundTrips_withItsNumberAndTime_andADealerIdOver16Bits() {
+    @DisplayName("a command round trips with its number and time and a dealer id over 16 bits")
+    void aCommandRoundTripsWithItsNumberAndTimeAndADealerIdOver16Bits() {
         RfqCommandCodec codec = new RfqCommandCodec();
         RfqCommandCodec.Logged in = new RfqCommandCodec.Logged(2, 0x10000007, 1, 3, 0xFF, 42L, 77L, 9,
                 101_000_000_000L, 102_000_000_000L, 5_000L, 6_000L, 7_000L, 1_700_000_000_123L, 0x10000007,
@@ -51,7 +53,8 @@ class RfqCodecsTest {
     }
 
     @Test
-    void anEvent_roundTrips_withANegativeSide_itsParticipant_tradeId_andText() {
+    @DisplayName("an event round trips with a negative side its participant trade id and text")
+    void anEventRoundTripsWithANegativeSideItsParticipantTradeIdAndText() {
         RfqEventCodec codec = new RfqEventCodec();
         RfqEventCodec.Journaled in = new RfqEventCodec.Journaled(RfqEvent.RESPONSE_REJECTED, 0x10000003, 99, 42L,
                 77L, 9, -1, 101_000_000_000L, 5_000L, 102_000_000_000L, 5_000L, 4_000L, 1_700_000_000_123L, 0, 31L,
@@ -65,7 +68,8 @@ class RfqCodecsTest {
     }
 
     @Test
-    void anEvent_withoutQuoteType_keepsMinusOne() {
+    @DisplayName("an event without quote type keeps minus one")
+    void anEventWithoutQuoteTypeKeepsMinusOne() {
         RfqEventCodec codec = new RfqEventCodec();
         RfqEventCodec.Journaled in = new RfqEventCodec.Journaled(RfqEvent.RFQ_ENDED, 5, 6, 1L, 0L, 0, 0, 0L, 0L,
                 0L, 0L, 0L, 0L, -1, 0L, 0, 0L, "", 0, 0L);
@@ -76,7 +80,8 @@ class RfqCodecsTest {
     }
 
     @Test
-    void aLongText_isCut_toTheLimit() {
+    @DisplayName("a long text is cut to the limit")
+    void aLongTextIsCutToTheLimit() {
         RfqEventCodec codec = new RfqEventCodec();
         String text = "x".repeat(5_000);
         RfqEventCodec.Journaled in = new RfqEventCodec.Journaled(RfqEvent.RFQ_ENDED, 5, 6, 1L, 0L, 0, 0, 0L, 0L,
@@ -89,7 +94,8 @@ class RfqCodecsTest {
     }
 
     @Test
-    void aQuoteRequest_roundTrips_withItsFirm_andTheDealerFirmsItNames() {
+    @DisplayName("a quote request round trips with its firm and the dealer firms it names")
+    void aQuoteRequestRoundTripsWithItsFirmAndTheDealerFirmsItNames() {
         RfqCommandCodec codec = new RfqCommandCodec();
         RfqCommandCodec.Logged in = new RfqCommandCodec.Logged(1, 3, 0, 0, 1, 42L, 0L, 9, 0L, 0L, 0L, 0L,
                 1_000L, 0L, 0, 0L, 12, 0L, 0L, 7, List.of(2, 5, 11), 0);
@@ -106,7 +112,8 @@ class RfqCodecsTest {
     }
 
     @Test
-    void anEntryWrittenUnderVersion9_theBlockAlone_readsAsNamingNone_firm0() {
+    @DisplayName("an entry written under version 9 the block alone reads as naming none firm 0")
+    void anEntryWrittenUnderVersion9TheBlockAloneReadsAsNamingNoneFirm0() {
         RfqCommandCodec codec = new RfqCommandCodec();
         RfqCommandCodec.Logged in = new RfqCommandCodec.Logged(1, 3, 0, 0, 1, 42L, 0L, 9, 0L, 0L, 0L, 0L,
                 1_000L, 0L, 0, 0L, 12, 0L, 0L, 0, List.of(), 0);
@@ -128,7 +135,8 @@ class RfqCodecsTest {
     /// T-0307: an event written by release 0.1.28 (schema version 9): no marker, the 96-byte block,
     /// then its text. It reads whole, its account and time 0.
     @Test
-    void anEventWrittenUnderVersion9_withText_readsWhole_accountAndTime0() {
+    @DisplayName("an event written under version 9 with text reads whole account and time 0")
+    void anEventWrittenUnderVersion9WithTextReadsWholeAccountAndTime0() {
         RfqEventCodec codec = new RfqEventCodec();
         RfqEventCodec.Journaled in = new RfqEventCodec.Journaled(RfqEvent.ENDED_RECORD, 0, 0, 42L, 7L, 9, 1,
                 101_000_000_000L, 5_000L, 102_000_000_000L, 0L, 0L, 0L, -1, 0L, 12, 0L, "Venue restarted", 0, 0L);

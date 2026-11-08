@@ -9,6 +9,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicLong;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.orchestrator.audit.AuditMirror;
@@ -28,7 +29,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 class HostDrainerTest {
 
     @Test
-    void drain_stops_every_supervised_role() {
+    @DisplayName("drain stops every supervised role")
+    void drainStopsEverySupervisedRole() {
         FakeHostStore hosts = new FakeHostStore();
         hosts.put(reportFor("host-1", "session-active", "matching-primary"));
         FakeAgent agent = new FakeAgent();
@@ -47,7 +49,8 @@ class HostDrainerTest {
     }
 
     @Test
-    void drain_partial_failure_reports_each_failure() {
+    @DisplayName("drain partial failure reports each failure")
+    void drainPartialFailureReportsEachFailure() {
         FakeHostStore hosts = new FakeHostStore();
         hosts.put(reportFor("host-1", "session-active", "matching-primary"));
         FakeAgent agent = new FakeAgent();
@@ -64,7 +67,8 @@ class HostDrainerTest {
     }
 
     @Test
-    void drain_unknown_host_returns_no_op_with_warning() {
+    @DisplayName("drain unknown host returns no op with warning")
+    void drainUnknownHostReturnsNoOpWithWarning() {
         FakeHostStore hosts = new FakeHostStore();
         FakeAgent agent = new FakeAgent();
         InMemoryAuditMirror audit = new InMemoryAuditMirror();

@@ -4,6 +4,7 @@ import java.time.Duration;
 import java.util.UUID;
 
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
@@ -63,7 +64,8 @@ class AdminApiSystemTest extends TopologyASystemTest {
     /// Cancels of resting orders are still permitted (Rule PT-A1: cancel
     /// bypass of participant suspension).
     @Test
-    void suspendParticipant_blocksFurtherOrders() throws Exception {
+    @DisplayName("suspend participant blocks further orders")
+    void suspendParticipantBlocksFurtherOrders() throws Exception {
         /// Submit a resting buy before suspension so we have something to cancel.
         String restingId = uniqueId();
         artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
@@ -106,7 +108,8 @@ class AdminApiSystemTest extends TopologyASystemTest {
     /// AC-AD-10 (session-layer end-to-end): unsuspending a participant
     /// restores order entry.
     @Test
-    void unsuspendParticipant_restoresOrderEntry() throws Exception {
+    @DisplayName("unsuspend participant restores order entry")
+    void unsuspendParticipantRestoresOrderEntry() throws Exception {
         membershipService.suspendFirm(FIRM_ID, Principal.SYSTEM, "test")
                 .get(5, java.util.concurrent.TimeUnit.SECONDS);
 
@@ -152,7 +155,8 @@ class AdminApiSystemTest extends TopologyASystemTest {
     /// deferred REST→sequencer→router chain and drives the production
     /// end-state (`RiskConfigReloader`) directly.
     @Test
-    void admin_runtimeConfigReload_appliesNewLimits() {
+    @DisplayName("admin runtime config reload applies new limits")
+    void adminRuntimeConfigReloadAppliesNewLimits() {
         /// Snapshot the startup config so we can restore it exactly at the
         /// end — LimitResolver is a singleton shared with sibling tests.
         RiskConfig original = riskConfig;

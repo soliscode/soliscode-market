@@ -7,6 +7,7 @@ import java.util.concurrent.locks.LockSupport;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
@@ -57,7 +58,8 @@ class HaltLifecycleSystemTest extends TopologyASystemTest {
     /// with an OrderCancelReject, and leaves the order exactly as it was: after the resume it
     /// is cancelled by its original ClOrdID.
     @Test
-    void replaceWhileHalted_isRejected_andTheOrderIsUnchanged() {
+    @DisplayName("replace while halted is rejected and the order is unchanged")
+    void replaceWhileHaltedIsRejectedAndTheOrderIsUnchanged() {
         String orderId = uniqueId();
         artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(orderId).symbol("AAPL").side('1').orderType('2')
@@ -89,7 +91,8 @@ class HaltLifecycleSystemTest extends TopologyASystemTest {
 
     /// T-0219 (finding 7): the same for a suspended instrument.
     @Test
-    void replaceWhileSuspended_isRejected() {
+    @DisplayName("replace while suspended is rejected")
+    void replaceWhileSuspendedIsRejected() {
         String orderId = uniqueId();
         artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(orderId).symbol("AAPL").side('1').orderType('2')
@@ -110,7 +113,8 @@ class HaltLifecycleSystemTest extends TopologyASystemTest {
     }
 
     @Test
-    void haltLifecycle_broadcastsSecurityStatus_rejectsOrders_thenResumes() {
+    @DisplayName("halt lifecycle broadcasts security status rejects orders then resumes")
+    void haltLifecycleBroadcastsSecurityStatusRejectsOrdersThenResumes() {
         // 1. Halt AAPL — broadcaster fires 35=f with 326=2 (TradingHalt).
         sessionTradingStateCache.setState(INSTRUMENT_AAPL, TradingState.HALTED);
 
@@ -146,7 +150,8 @@ class HaltLifecycleSystemTest extends TopologyASystemTest {
     }
 
     @Test
-    void haltLifecycle_emitsFullFix326Vocabulary() {
+    @DisplayName("halt lifecycle emits full fix 326 vocabulary")
+    void haltLifecycleEmitsFullFix326Vocabulary() {
         // Lock in two of the multi-digit 326 codes T-0035's SPI widening unlocked. T-0291: closed is
         // 18 (Not available for trading) and pre-open 21 (Pre-open); they were 2 and 20.
         sessionTradingStateCache.setState(INSTRUMENT_AAPL, TradingState.CLOSED);

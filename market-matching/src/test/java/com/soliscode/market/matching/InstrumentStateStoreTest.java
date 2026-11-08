@@ -3,6 +3,7 @@ package com.soliscode.market.matching;
 import java.util.ArrayList;
 import java.util.List;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -18,14 +19,16 @@ class InstrumentStateStoreTest {
 
     // AC-MP-39 complement: initial state
     @Test
-    void should_initiallyBe_CLOSED_when_constructed() {
+    @DisplayName("should initially be CLOSED when constructed")
+    void shouldInitiallyBeCLOSEDWhenConstructed() {
         InstrumentStateStore store = new InstrumentStateStore(1, TradingState.CLOSED);
         assertThat(store.getState()).isEqualTo(TradingState.CLOSED);
     }
 
     // AC-MP-39: valid transition chain
     @Test
-    void should_transitionSuccessfully_when_validTransition() {
+    @DisplayName("should transition successfully when valid transition")
+    void shouldTransitionSuccessfullyWhenValidTransition() {
         InstrumentStateStore store = new InstrumentStateStore(1, TradingState.CLOSED);
         store.transition(TradingState.PRE_OPEN, AuctionSubPhase.NONE);
         assertThat(store.getState()).isEqualTo(TradingState.PRE_OPEN);
@@ -35,7 +38,8 @@ class InstrumentStateStoreTest {
     }
 
     @Test
-    void should_rejectInvalidTransition_when_fromClosedToContinuous() {
+    @DisplayName("should reject invalid transition when from closed to continuous")
+    void shouldRejectInvalidTransitionWhenFromClosedToContinuous() {
         InstrumentStateStore store = new InstrumentStateStore(1, TradingState.CLOSED);
         store.transition(TradingState.CONTINUOUS, AuctionSubPhase.NONE);
         // Invalid transition: state should remain CLOSED
@@ -44,7 +48,8 @@ class InstrumentStateStoreTest {
 
     // AC-MP-04 complement: limit order accepted in CONTINUOUS
     @Test
-    void should_acceptNewOrderInContinuous_when_limitOrder() {
+    @DisplayName("should accept new order in continuous when limit order")
+    void shouldAcceptNewOrderInContinuousWhenLimitOrder() {
         InstrumentStateStore store = new InstrumentStateStore(1, TradingState.CONTINUOUS);
         // In CONTINUOUS state, isBookFrozen() should be false
         assertThat(store.isBookFrozen()).isFalse();
@@ -52,14 +57,16 @@ class InstrumentStateStoreTest {
 
     // AC-MP-33 complement: HALTED rejects new orders
     @Test
-    void should_rejectNewOrder_when_stateIsHalted() {
+    @DisplayName("should reject new order when state is halted")
+    void shouldRejectNewOrderWhenStateIsHalted() {
         InstrumentStateStore store = new InstrumentStateStore(1, TradingState.HALTED);
         assertThat(store.isBookFrozen()).isTrue();
     }
 
     // Rule PH-9: cancels accepted in HALTED
     @Test
-    void should_acceptCancel_when_stateIsHalted() {
+    @DisplayName("should accept cancel when state is halted")
+    void shouldAcceptCancelWhenStateIsHalted() {
         /// HALTED freezes book for new orders but cancel is allowed.
         /// The guard in InstrumentProcessor checks isBookFrozen() only for NEW_ORDER.
         InstrumentStateStore store = new InstrumentStateStore(1, TradingState.HALTED);
@@ -69,7 +76,8 @@ class InstrumentStateStoreTest {
     }
 
     @Test
-    void should_storeAndReturn_tradingStatePerInstrument() {
+    @DisplayName("should store and return trading state per instrument")
+    void shouldStoreAndReturnTradingStatePerInstrument() {
         InstrumentStateStore store1 = new InstrumentStateStore(1, TradingState.CLOSED);
         InstrumentStateStore store2 = new InstrumentStateStore(2, TradingState.CONTINUOUS);
         assertThat(store1.getState()).isEqualTo(TradingState.CLOSED);
@@ -77,7 +85,8 @@ class InstrumentStateStoreTest {
     }
 
     @Test
-    void should_trackIntradayAuctionCount_when_transitioningToIntradayAuction() {
+    @DisplayName("should track intraday auction count when transitioning to intraday auction")
+    void shouldTrackIntradayAuctionCountWhenTransitioningToIntradayAuction() {
         InstrumentStateStore store = new InstrumentStateStore(1, TradingState.CONTINUOUS);
         assertThat(store.getIntradayAuctionCount()).isEqualTo(0);
 
@@ -86,7 +95,8 @@ class InstrumentStateStoreTest {
     }
 
     @Test
-    void should_resetDailyCounters_when_resetCalled() {
+    @DisplayName("should reset daily counters when reset called")
+    void shouldResetDailyCountersWhenResetCalled() {
         InstrumentStateStore store = new InstrumentStateStore(1, TradingState.CONTINUOUS);
         store.transition(TradingState.INTRADAY_AUCTION, AuctionSubPhase.COLLECTING);
         store.resetDailyCounters();
@@ -94,27 +104,31 @@ class InstrumentStateStoreTest {
     }
 
     @Test
-    void should_reportAuctionState_when_inOpeningAuction() {
+    @DisplayName("should report auction state when in opening auction")
+    void shouldReportAuctionStateWhenInOpeningAuction() {
         InstrumentStateStore store = new InstrumentStateStore(1, TradingState.OPENING_AUCTION);
         assertThat(store.isAuctionState()).isTrue();
     }
 
     @Test
-    void should_notBeAuctionState_when_inContinuous() {
+    @DisplayName("should not be auction state when in continuous")
+    void shouldNotBeAuctionStateWhenInContinuous() {
         InstrumentStateStore store = new InstrumentStateStore(1, TradingState.CONTINUOUS);
         assertThat(store.isAuctionState()).isFalse();
     }
 
     // AC-MP-07: book frozen during uncrossing
     @Test
-    void should_reportBookFrozen_when_auctionUncrossing() {
+    @DisplayName("should report book frozen when auction uncrossing")
+    void shouldReportBookFrozenWhenAuctionUncrossing() {
         InstrumentStateStore store = new InstrumentStateStore(1, TradingState.OPENING_AUCTION);
         store.transition(TradingState.OPENING_AUCTION, AuctionSubPhase.UNCROSSING);
         assertThat(store.isBookFrozen()).isTrue();
     }
 
     @Test
-    void should_notBeFrozen_when_auctionCollecting() {
+    @DisplayName("should not be frozen when auction collecting")
+    void shouldNotBeFrozenWhenAuctionCollecting() {
         InstrumentStateStore store = new InstrumentStateStore(1, TradingState.OPENING_AUCTION);
         assertThat(store.getSubPhase()).isEqualTo(AuctionSubPhase.NONE);
         // Transition to OPENING_AUCTION with COLLECTING sub-phase
@@ -125,7 +139,8 @@ class InstrumentStateStoreTest {
 
     /// Full daily lifecycle test: AC-MP-39
     @Test
-    void should_completeFullDailyLifecycle() {
+    @DisplayName("should complete full daily lifecycle")
+    void shouldCompleteFullDailyLifecycle() {
         InstrumentStateStore store = new InstrumentStateStore(1, TradingState.CLOSED);
         store.transition(TradingState.PRE_OPEN, AuctionSubPhase.NONE);
         assertThat(store.getState()).isEqualTo(TradingState.PRE_OPEN);
@@ -154,7 +169,8 @@ class InstrumentStateStoreTest {
     // ----------------------------------------------------------------------
 
     @Test
-    void transitionListener_firesOnce_perLegalTransition_withNewState() {
+    @DisplayName("transition listener fires once per legal transition with new state")
+    void transitionListenerFiresOncePerLegalTransitionWithNewState() {
         InstrumentStateStore store = new InstrumentStateStore(1, TradingState.CONTINUOUS);
         List<TradingState> seen = new ArrayList<>();
         store.setTransitionListener(seen::add);
@@ -169,7 +185,8 @@ class InstrumentStateStoreTest {
     }
 
     @Test
-    void transitionListener_doesNotFire_onIllegalTransition() {
+    @DisplayName("transition listener does not fire on illegal transition")
+    void transitionListenerDoesNotFireOnIllegalTransition() {
         InstrumentStateStore store = new InstrumentStateStore(1, TradingState.CLOSED);
         List<TradingState> seen = new ArrayList<>();
         store.setTransitionListener(seen::add);
@@ -182,7 +199,8 @@ class InstrumentStateStoreTest {
     }
 
     @Test
-    void transitionListener_firesForEachAuctionPhase_acrossDailyCycle() {
+    @DisplayName("transition listener fires for each auction phase across daily cycle")
+    void transitionListenerFiresForEachAuctionPhaseAcrossDailyCycle() {
         // Third T-0102 AC: auction-phase transitions each produce a
         // SecurityStatus event. This test covers the listener's emit side;
         // the wire-state mapping (PRE_OPEN → AUCTION_PREOPEN etc.) lives in
@@ -202,7 +220,8 @@ class InstrumentStateStoreTest {
     }
 
     @Test
-    void transitionListener_canBeClearedByPassingNull() {
+    @DisplayName("transition listener can be cleared by passing null")
+    void transitionListenerCanBeClearedByPassingNull() {
         InstrumentStateStore store = new InstrumentStateStore(1, TradingState.CONTINUOUS);
         List<TradingState> seen = new ArrayList<>();
         store.setTransitionListener(seen::add);
@@ -214,7 +233,8 @@ class InstrumentStateStoreTest {
     }
 
     @Test
-    void transitionListener_subPhaseOnlyChange_stillFires() {
+    @DisplayName("transition listener sub phase only change still fires")
+    void transitionListenerSubPhaseOnlyChangeStillFires() {
         // store.transition(SAME_STATE, newSubPhase) is treated as a legal
         // self-transition (isLegalTransition returns true for from==to).
         // Subscribers should see this since e.g. OPENING_AUCTION COLLECTING

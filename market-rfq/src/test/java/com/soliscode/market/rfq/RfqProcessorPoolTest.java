@@ -1,6 +1,7 @@
 package com.soliscode.market.rfq;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -20,24 +21,28 @@ class RfqProcessorPoolTest {
     }
 
     @Test
-    void should_haveFull_available_when_freshPool() {
+    @DisplayName("should have full available when fresh pool")
+    void shouldHaveFullAvailableWhenFreshPool() {
         assertThat(pool.available()).isEqualTo(MAX_RFQS);
     }
 
     @Test
-    void should_returnProcessor_when_claimCalled() {
+    @DisplayName("should return processor when claim called")
+    void shouldReturnProcessorWhenClaimCalled() {
         RfqProcessor processor = pool.claim();
         assertThat(processor).isNotNull();
     }
 
     @Test
-    void should_decrementAvailable_when_claimCalled() {
+    @DisplayName("should decrement available when claim called")
+    void shouldDecrementAvailableWhenClaimCalled() {
         pool.claim();
         assertThat(pool.available()).isEqualTo(MAX_RFQS - 1);
     }
 
     @Test
-    void should_returnNull_when_poolExhausted() {
+    @DisplayName("should return null when pool exhausted")
+    void shouldReturnNullWhenPoolExhausted() {
         for (int i = 0; i < MAX_RFQS; i++) {
             pool.claim();
         }
@@ -45,7 +50,8 @@ class RfqProcessorPoolTest {
     }
 
     @Test
-    void should_incrementAvailable_when_releaseCalled() {
+    @DisplayName("should increment available when release called")
+    void shouldIncrementAvailableWhenReleaseCalled() {
         RfqProcessor p = pool.claim();
         assertNotNull(p);
         int before = pool.available();
@@ -54,7 +60,8 @@ class RfqProcessorPoolTest {
     }
 
     @Test
-    void should_allowClaimAfterRelease_when_poolWasExhausted() {
+    @DisplayName("should allow claim after release when pool was exhausted")
+    void shouldAllowClaimAfterReleaseWhenPoolWasExhausted() {
         RfqProcessor p = pool.claim();
         assertNotNull(p);
 
@@ -68,7 +75,8 @@ class RfqProcessorPoolTest {
     }
 
     @Test
-    void should_returnAllProcessorsToPool_when_allReleased() {
+    @DisplayName("should return all processors to pool when all released")
+    void shouldReturnAllProcessorsToPoolWhenAllReleased() {
         RfqProcessor[] claimed = new RfqProcessor[MAX_RFQS];
         for (int i = 0; i < MAX_RFQS; i++) {
             claimed[i] = pool.claim();

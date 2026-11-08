@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.ServiceLoader;
 
 import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -39,7 +40,8 @@ class Fix44OeStandardPluginTest {
     private final Capture sink = new Capture();
 
     @Test
-    void manifest_identifiesTheFix44Dialect() {
+    @DisplayName("manifest identifies the fix 44 dialect")
+    void manifestIdentifiesTheFix44Dialect() {
         assertThat(plugin.manifest().formatId()).isEqualTo("fix.4.4.oe.standard");
         assertThat(plugin.manifest().beginString()).isEqualTo("FIX.4.4");
         assertThat(plugin.manifest().applVerId()).isEmpty();
@@ -47,13 +49,15 @@ class Fix44OeStandardPluginTest {
     }
 
     @Test
-    void capabilities_listTheOrderEntryMessages() {
+    @DisplayName("capabilities list the order entry messages")
+    void capabilitiesListTheOrderEntryMessages() {
         assertThat(plugin.capabilities().inboundMsgTypes()).containsExactlyInAnyOrder("D", "F", "G", "q");
         assertThat(plugin.capabilities().outboundMsgTypes()).containsExactlyInAnyOrder("8", "9", "j");
     }
 
     @Test
-    void serviceLoader_discoversThePlugin() {
+    @DisplayName("service loader discovers the plugin")
+    void serviceLoaderDiscoversThePlugin() {
         List<String> formatIds = new ArrayList<>();
         for (OeFixFormatPlugin discovered : ServiceLoader.load(OeFixFormatPlugin.class)) {
             formatIds.add(discovered.manifest().formatId());
@@ -62,7 +66,8 @@ class Fix44OeStandardPluginTest {
     }
 
     @Test
-    void dictionarySource_isTheSessionDictionary() throws Exception {
+    @DisplayName("dictionary source is the session dictionary")
+    void dictionarySourceIsTheSessionDictionary() throws Exception {
         try (var stream = plugin.dictionarySource()) {
             String head = new String(stream.readNBytes(400), StandardCharsets.UTF_8);
             assertThat(head).contains("<fix");
@@ -70,7 +75,8 @@ class Fix44OeStandardPluginTest {
     }
 
     @Test
-    void newOrder_decodesEveryMappedField() {
+    @DisplayName("new order decodes every mapped field")
+    void newOrderDecodesEveryMappedField() {
         assertThat(decode('D', "35=D|11=ORD-1|55=AAPL|54=2|40=2|21=1|59=6|44=100.5|99=99.25|38=250|111=50|110=10|"
                 + "1=ACC1|18=G 6|1094=5|211=-2|1096=101.125|432=20260331|60=20260101-00:00:00.000|")).isTrue();
         OeNewOrderView v = sink.newOrder();
@@ -108,7 +114,8 @@ class Fix44OeStandardPluginTest {
     }
 
     @Test
-    void newOrder_reportsAbsentOptionalFieldsAsAbsent() {
+    @DisplayName("new order reports absent optional fields as absent")
+    void newOrderReportsAbsentOptionalFieldsAsAbsent() {
         assertThat(decode('D', "35=D|11=ORD-2|54=1|40=1|38=100|")).isTrue();
         OeNewOrderView v = sink.newOrder();
         assertThat(v.hasSymbol()).isFalse();
@@ -128,7 +135,8 @@ class Fix44OeStandardPluginTest {
     }
 
     @Test
-    void newOrder_passesLetterOrderTypesAndUnknownValuesThrough() {
+    @DisplayName("new order passes letter order types and unknown values through")
+    void newOrderPassesLetterOrderTypesAndUnknownValuesThrough() {
         decode('D', "35=D|11=A|55=AAPL|54=1|40=M|59=2|38=1|");
         assertThat(sink.newOrder().orderType()).isEqualTo(OeCodes.ORD_TYPE_MARKET_ON_OPEN);
         decode('D', "35=D|11=B|55=AAPL|54=1|40=C|59=5|38=1|");
@@ -142,7 +150,8 @@ class Fix44OeStandardPluginTest {
     }
 
     @Test
-    void decode_doesNotLeakFieldsFromThePreviousMessage() {
+    @DisplayName("decode does not leak fields from the previous message")
+    void decodeDoesNotLeakFieldsFromThePreviousMessage() {
         decode('D', "35=D|11=ORD-1|55=AAPL|54=2|40=2|59=1|44=100|38=10|1=ACC1|18=G|");
         decode('D', "35=D|11=ORD-2|55=MSFT|54=1|40=1|38=5|");
         OeNewOrderView v = sink.newOrder();
@@ -156,7 +165,8 @@ class Fix44OeStandardPluginTest {
     }
 
     @Test
-    void cancelReplace_decodesTheOrderFieldsAndTheOriginalId() {
+    @DisplayName("cancel replace decodes the order fields and the original id")
+    void cancelReplaceDecodesTheOrderFieldsAndTheOriginalId() {
         assertThat(decode('G', "35=G|11=ORD-2|41=ORD-1|55=AAPL|54=1|38=80|44=99.75|")).isTrue();
         OeCancelReplaceView v = sink.cancelReplace();
         assertThat(v.clOrdId().toString()).isEqualTo("ORD-2");
@@ -169,7 +179,8 @@ class Fix44OeStandardPluginTest {
     }
 
     @Test
-    void cancel_decodesIdsAndSymbol() {
+    @DisplayName("cancel decodes ids and symbol")
+    void cancelDecodesIdsAndSymbol() {
         assertThat(decode('F', "35=F|11=CXL-1|41=ORD-1|55=AAPL|54=1|")).isTrue();
         OeCancelView v = sink.cancel();
         assertThat(v.clOrdId().toString()).isEqualTo("CXL-1");
@@ -178,7 +189,8 @@ class Fix44OeStandardPluginTest {
     }
 
     @Test
-    void massCancel_decodesTypeAndOptionalSymbol() {
+    @DisplayName("mass cancel decodes type and optional symbol")
+    void massCancelDecodesTypeAndOptionalSymbol() {
         assertThat(decode('q', "35=q|11=MC-1|530=1|55=AAPL|")).isTrue();
         OeMassCancelView bySymbol = sink.massCancel();
         assertThat(bySymbol.clOrdId().toString()).isEqualTo("MC-1");
@@ -192,7 +204,8 @@ class Fix44OeStandardPluginTest {
     }
 
     @Test
-    void decode_readsTheMessageAtAnOffsetInTheArray() {
+    @DisplayName("decode reads the message at an offset in the array")
+    void decodeReadsTheMessageAtAnOffsetInTheArray() {
         byte[] message = fix("35=F|11=CXL-9|41=ORD-9|55=AAPL|");
         byte[] padded = new byte[message.length + 20];
         System.arraycopy(message, 0, padded, 13, message.length);
@@ -201,14 +214,16 @@ class Fix44OeStandardPluginTest {
     }
 
     @Test
-    void decode_returnsFalseForAMessageTypeTheDialectDoesNotHandle() {
+    @DisplayName("decode returns false for a message type the dialect does not handle")
+    void decodeReturnsFalseForAMessageTypeTheDialectDoesNotHandle() {
         byte[] message = fix("35=R|131=QR-1|");
         assertThat(plugin.decodeApplicationMessage('R', message, 0, message.length, sink)).isFalse();
         assertThat(sink.calls).isZero();
     }
 
     @Test
-    void encodedBodies_startWithTheirMessageType() {
+    @DisplayName("encoded bodies start with their message type")
+    void encodedBodiesStartWithTheirMessageType() {
         byte[] out = new byte[2048];
 
         MutableOeExecReportView report = new MutableOeExecReportView();
@@ -235,7 +250,8 @@ class Fix44OeStandardPluginTest {
 
     /// Feature 041 RD-5: an instrument's reference data follows Symbol on the ExecutionReport.
     @Test
-    void anExecutionReport_carriesTheInstrumentsReferenceFields_afterSymbol() {
+    @DisplayName("an execution report carries the instruments reference fields after symbol")
+    void anExecutionReportCarriesTheInstrumentsReferenceFieldsAfterSymbol() {
         byte[] out = new byte[2048];
         MutableOeExecReportView report = new MutableOeExecReportView();
         report.orderId(42L);
@@ -257,7 +273,8 @@ class Fix44OeStandardPluginTest {
     }
 
     @Test
-    void encode_returnsMinusOneWhenTheBufferIsTooSmall() {
+    @DisplayName("encode returns minus one when the buffer is too small")
+    void encodeReturnsMinusOneWhenTheBufferIsTooSmall() {
         MutableOeExecReportView report = new MutableOeExecReportView();
         report.execId("7");
         byte[] tooSmall = new byte[64];

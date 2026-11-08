@@ -1,5 +1,6 @@
 package com.soliscode.market.rfq.strategy;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -9,19 +10,22 @@ import static org.assertj.core.api.Assertions.assertThat;
 class FirstResponseStrategyTest {
 
     @Test
-    void should_closeOnFirstQuote() {
+    @DisplayName("should close on first quote")
+    void shouldCloseOnFirstQuote() {
         FirstResponseStrategy strategy = new FirstResponseStrategy(30);
         assertThat(strategy.onQuoteReceived(1L, 1)).isTrue();
     }
 
     @Test
-    void should_closeOnAnyQuoteCount() {
+    @DisplayName("should close on any quote count")
+    void shouldCloseOnAnyQuoteCount() {
         FirstResponseStrategy strategy = new FirstResponseStrategy(30);
         assertThat(strategy.onQuoteReceived(1L, 5)).isTrue();
     }
 
     @Test
-    void should_setMaxTimerDeadline_onRfqOpened() {
+    @DisplayName("should set max timer deadline on rfq opened")
+    void shouldSetMaxTimerDeadlineOnRfqOpened() {
         FirstResponseStrategy strategy = new FirstResponseStrategy(60);
         long before = System.currentTimeMillis();
         long deadline = strategy.onRfqOpened(1L, 1, 0);

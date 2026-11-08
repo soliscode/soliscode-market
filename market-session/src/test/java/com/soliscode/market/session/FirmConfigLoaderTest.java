@@ -8,6 +8,7 @@ import java.util.ArrayDeque;
 import java.util.Deque;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -112,7 +113,8 @@ class FirmConfigLoaderTest {
     }
 
     @Test
-    void loadFirms_seedsMembershipStore() throws SQLException {
+    @DisplayName("load firms seeds membership store")
+    void loadFirmsSeedsMembershipStore() throws SQLException {
         stub(java.util.List.of(
                         new FirmRow(1, "Acme", true),
                         new FirmRow(2, "Globex", false)),
@@ -128,7 +130,8 @@ class FirmConfigLoaderTest {
     }
 
     @Test
-    void loadFirms_skipsExistingFirm_firstWriteWins() throws SQLException {
+    @DisplayName("load firms skips existing firm first write wins")
+    void loadFirmsSkipsExistingFirmFirstWriteWins() throws SQLException {
         // Pre-seed firm 1 with a different name; JDBC must not overwrite it.
         membership.applyFirmCreated(
                 new com.soliscode.market.api.Firm(1, "Original", false, false, 0L, 0L),
@@ -144,7 +147,8 @@ class FirmConfigLoaderTest {
     }
 
     @Test
-    void firmAffiliatedSession_routesThroughMembership() throws SQLException {
+    @DisplayName("firm affiliated session routes through membership")
+    void firmAffiliatedSessionRoutesThroughMembership() throws SQLException {
         stub(java.util.List.of(),
                 java.util.List.of(new ParticipantRow("MARKET", "CLIENT1", 7, "ORDER_ENTRY", true)));
 
@@ -159,7 +163,8 @@ class FirmConfigLoaderTest {
     }
 
     @Test
-    void infraSession_firmIdZero_registersDirectlyInSessionRegistry() throws SQLException {
+    @DisplayName("infra session firm id zero registers directly in session registry")
+    void infraSessionFirmIdZeroRegistersDirectlyInSessionRegistry() throws SQLException {
         stub(java.util.List.of(),
                 java.util.List.of(new ParticipantRow("MARKET", "FEED1", 0, "MARKET_DATA", false)));
 
@@ -174,7 +179,8 @@ class FirmConfigLoaderTest {
     }
 
     @Test
-    void unknownSessionType_throwsIllegalArgumentException() throws SQLException {
+    @DisplayName("unknown session type throws illegal argument exception")
+    void unknownSessionTypeThrowsIllegalArgumentException() throws SQLException {
         stub(java.util.List.of(),
                 java.util.List.of(new ParticipantRow("MARKET", "FEED1", 0, "BOGUS", false)));
 

@@ -3,6 +3,7 @@ package com.soliscode.market.app.config;
 import java.util.ArrayList;
 import java.util.List;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.WebApplicationType;
@@ -45,7 +46,8 @@ class PartialSettingsBlockDefaultsTest {
     /// system-test profiles) binds as absent, and its reader's default applies. The records also
     /// default a missing value themselves.
     @Test
-    void rfqOneSettingBlocks_givenWithoutTheirSetting_bindAsAbsent_andTheRecordsDefaultTheValue() {
+    @DisplayName("rfq one setting blocks given without their setting bind as absent and the records default the value")
+    void rfqOneSettingBlocksGivenWithoutTheirSettingBindAsAbsentAndTheRecordsDefaultTheValue() {
         try (ConfigurableApplicationContext ctx = boot(
                 "--market.rfq.anonymization.strategie=FULL_DISCLOSURE",
                 "--market.rfq.quote-selection.strategie=WEIGHTED",
@@ -64,7 +66,8 @@ class PartialSettingsBlockDefaultsTest {
     }
 
     @Test
-    void rfqQuoteWindowTimer_andPoolSizes_takeTheirDefaults_whenTheBlockIsGivenInPart() {
+    @DisplayName("rfq quote window timer and pool sizes take their defaults when the block is given in part")
+    void rfqQuoteWindowTimerAndPoolSizesTakeTheirDefaultsWhenTheBlockIsGivenInPart() {
         try (ConfigurableApplicationContext ctx = boot("--market.rfq.quote-window.min-dealers=2")) {
             RfqProperties rfq = ctx.getBean(RfqProperties.class);
             assertThat(rfq.quoteWindow()).isNotNull();
@@ -77,7 +80,8 @@ class PartialSettingsBlockDefaultsTest {
     }
 
     @Test
-    void referencePriceStoreType_isNone_whenOnlyTheFilePathIsGiven() {
+    @DisplayName("reference price store type is none when only the file path is given")
+    void referencePriceStoreTypeIsNoneWhenOnlyTheFilePathIsGiven() {
         try (ConfigurableApplicationContext ctx = boot("--market.session.reference-price.file-path=/tmp/ref")) {
             SessionStoreProperties.ReferencePrice rp = ctx.getBean(SessionStoreProperties.class).referencePrice();
             assertThat(rp).isNotNull();
@@ -86,7 +90,8 @@ class PartialSettingsBlockDefaultsTest {
     }
 
     @Test
-    void adminTransportTimeout_is5000_whenAnotherTransportSettingIsGiven() {
+    @DisplayName("admin transport timeout is 5000 when another transport setting is given")
+    void adminTransportTimeoutIs5000WhenAnotherTransportSettingIsGiven() {
         try (ConfigurableApplicationContext ctx = boot("--market.admin.transport.type=SOCKET")) {
             AdminProperties.AdminTransportConfig transport = ctx.getBean(AdminProperties.class).transport();
             assertThat(transport).isNotNull();
@@ -95,7 +100,8 @@ class PartialSettingsBlockDefaultsTest {
     }
 
     @Test
-    void otrWindow_is60s_whenOnlyTheMaxRatioIsGiven() {
+    @DisplayName("otr window is 60 s when only the max ratio is given")
+    void otrWindowIs60sWhenOnlyTheMaxRatioIsGiven() {
         try (ConfigurableApplicationContext ctx = boot("--market.rate-limit.otr.max-ratio=10")) {
             RateLimitProperties.Otr otr = ctx.getBean(RateLimitProperties.class).otr();
             assertThat(otr).isNotNull();
@@ -104,7 +110,8 @@ class PartialSettingsBlockDefaultsTest {
     }
 
     @Test
-    void weightsLeftOut_are1_whenOneWeightIsGiven() {
+    @DisplayName("weights left out are 1 when one weight is given")
+    void weightsLeftOutAre1WhenOneWeightIsGiven() {
         try (ConfigurableApplicationContext ctx = boot("--market.rate-limit.weights.cancel=2",
                 "--market.rate-limit.weights.quote=0")) {
             RateLimitProperties.Weights w = ctx.getBean(RateLimitProperties.class).weights();
@@ -117,7 +124,8 @@ class PartialSettingsBlockDefaultsTest {
     }
 
     @Test
-    void incrementalSizes_takeTheirDefaults_whenOnlyEnabledIsGiven() {
+    @DisplayName("incremental sizes take their defaults when only enabled is given")
+    void incrementalSizesTakeTheirDefaultsWhenOnlyEnabledIsGiven() {
         try (ConfigurableApplicationContext ctx = boot("--market.market-data.incremental.enabled=false")) {
             MarketDataProperties.Incremental inc = ctx.getBean(MarketDataProperties.class).incremental();
             assertThat(inc).isNotNull();
@@ -128,7 +136,8 @@ class PartialSettingsBlockDefaultsTest {
     }
 
     @Test
-    void pegTypesAndCascadeDepth_takeTheirDefaults_whenOnlyEnabledIsGiven() {
+    @DisplayName("peg types and cascade depth take their defaults when only enabled is given")
+    void pegTypesAndCascadeDepthTakeTheirDefaultsWhenOnlyEnabledIsGiven() {
         try (ConfigurableApplicationContext ctx = boot("--market.matching.peg.enabled=true")) {
             MatchingProperties.Peg peg = ctx.getBean(MatchingProperties.class).peg();
             assertThat(peg).isNotNull();
@@ -139,7 +148,8 @@ class PartialSettingsBlockDefaultsTest {
     }
 
     @Test
-    void authLockout_scheduleZone_andAdminRoles_takeTheirDefaults() {
+    @DisplayName("auth lockout schedule zone and admin roles take their defaults")
+    void authLockoutScheduleZoneAndAdminRolesTakeTheirDefaults() {
         try (ConfigurableApplicationContext ctx = boot("--market.admin.rest.api-key=k")) {
             SessionsProperties sessions = ctx.getBean(SessionsProperties.class);
             assertThat(sessions.maxAuthFailures()).isEqualTo(SessionsProperties.DEFAULT_MAX_AUTH_FAILURES);

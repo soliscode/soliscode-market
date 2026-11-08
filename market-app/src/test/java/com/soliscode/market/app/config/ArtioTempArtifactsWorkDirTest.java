@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -20,7 +21,8 @@ class ArtioTempArtifactsWorkDirTest {
     Path tmp;
 
     @Test
-    void aWorkDirTheVenueCreates_holdsItsFiles_andIsRemovedWithThem() throws IOException {
+    @DisplayName("a work dir the venue creates holds its files and is removed with them")
+    void aWorkDirTheVenueCreatesHoldsItsFilesAndIsRemovedWithThem() throws IOException {
         Path workDir = tmp.resolve("venue-work");
         ArtioTempArtifacts artifacts = ArtioTempArtifacts.in(workDir.toString());
 
@@ -37,7 +39,8 @@ class ArtioTempArtifactsWorkDirTest {
     }
 
     @Test
-    void aWorkDirThatExisted_isKept_withWhatTheVenueDidNotPutThere() throws IOException {
+    @DisplayName("a work dir that existed is kept with what the venue did not put there")
+    void aWorkDirThatExistedIsKeptWithWhatTheVenueDidNotPutThere() throws IOException {
         Path workDir = Files.createDirectories(tmp.resolve("existing"));
         Path other = Files.writeString(workDir.resolve("operator-notes.txt"), "keep");
         ArtioTempArtifacts artifacts = ArtioTempArtifacts.in(workDir.toString());
@@ -52,7 +55,8 @@ class ArtioTempArtifactsWorkDirTest {
     }
 
     @Test
-    void withoutAWorkDir_theFilesGoInTheTemporaryFolder() {
+    @DisplayName("without a work dir the files go in the temporary folder")
+    void withoutAWorkDirTheFilesGoInTheTemporaryFolder() {
         ArtioTempArtifacts artifacts = ArtioTempArtifacts.in(" ");
 
         assertThat(artifacts.baseDir()).isEqualTo(Path.of(System.getProperty("java.io.tmpdir")).toAbsolutePath());

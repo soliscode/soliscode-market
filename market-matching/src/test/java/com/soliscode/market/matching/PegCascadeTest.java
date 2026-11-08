@@ -7,6 +7,7 @@ import java.util.function.Consumer;
 
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -116,7 +117,8 @@ class PegCascadeTest {
     /// The peg reprices to 110. The new best bid is now 110 (same as peg).
     /// No further cascade: best bid did not change after the reprice pass.
     @Test
-    void cascade_depth1_stable_afterOneRepricePass() {
+    @DisplayName("cascade depth 1 stable after one reprice pass")
+    void cascadeDepth1StableAfterOneRepricePass() {
         InstrumentProcessor proc = buildProcessor(8);
 
         // Anchor: resting bid at 100
@@ -147,7 +149,8 @@ class PegCascadeTest {
     /// (depth=0). The second peg becoming the new best bid is the same price as
     /// both pegs land at, so no second cascade pass is triggered.
     @Test
-    void cascade_twoPegsAtSameReference_bothRepricedInOnePass() {
+    @DisplayName("cascade two pegs at same reference both repriced in one pass")
+    void cascadeTwoPegsAtSameReferenceBothRepricedInOnePass() {
         InstrumentProcessor proc = buildProcessor(8);
 
         proc.processCommand(nextSeqNo++, limitBuy(1L, 100L, 20L));
@@ -179,7 +182,8 @@ class PegCascadeTest {
     /// call to runRepricePasses in InstrumentProcessor is not triggered. Verifies
     /// there is no infinite loop even with cascadeDepthLimit=100.
     @Test
-    void cascade_haltsNaturally_whenBookStableAfterReprice() {
+    @DisplayName("cascade halts naturally when book stable after reprice")
+    void cascadeHaltsNaturallyWhenBookStableAfterReprice() {
         InstrumentProcessor proc = buildProcessor(100);
 
         proc.processCommand(nextSeqNo++, limitBuy(1L, 100L, 20L));
@@ -224,7 +228,8 @@ class PegCascadeTest {
     /// of how many stacked pegs exist. The assertion is that after the trigger,
     /// the first-level peg is repriced and the system remains stable.
     @Test
-    void cascadeDepthLimit1_haltsAfterFirstPass() {
+    @DisplayName("cascade depth limit 1 halts after first pass")
+    void cascadeDepthLimit1HaltsAfterFirstPass() {
         InstrumentProcessor proc = buildProcessor(1);
 
         // Resting anchor bid at 100
@@ -258,7 +263,8 @@ class PegCascadeTest {
     /// correctly by building a processor with limit=2 and confirming no
     /// StackOverflowError occurs regardless of the number of peg orders.
     @Test
-    void cascadeDepthLimit2_processorCompletesWithoutError() {
+    @DisplayName("cascade depth limit 2 processor completes without error")
+    void cascadeDepthLimit2ProcessorCompletesWithoutError() {
         InstrumentProcessor proc = buildProcessor(2);
 
         // Establish anchor
@@ -288,7 +294,8 @@ class PegCascadeTest {
     /// only BID_PEG orders are repriced (via runBidPegPass); ASK_PEG orders
     /// are untouched.
     @Test
-    void bidPassDoesNotReprice_askPegOrders() {
+    @DisplayName("bid pass does not reprice ask peg orders")
+    void bidPassDoesNotRepriceAskPegOrders() {
         InstrumentProcessor proc = buildProcessor(8);
 
         // Establish bid=100, ask=200

@@ -26,6 +26,7 @@ import org.apache.kafka.common.serialization.StringDeserializer;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -86,7 +87,8 @@ class KafkaFeedSinkTest {
     }
 
     @Test
-    void rowsGoToTheNamedTopics_asFlatJsonFullRows_withTombstoneDeletes() throws Exception {
+    @DisplayName("rows go to the named topics as flat json full rows with tombstone deletes")
+    void rowsGoToTheNamedTopicsAsFlatJsonFullRowsWithTombstoneDeletes() throws Exception {
         sink = new KafkaFeedSink(topics, KafkaFeedSettings.defaults(broker.bootstrapServers()));
 
         sink.upsert("instruments", "1", instrument(1, "AAPL", 10));
@@ -124,7 +126,8 @@ class KafkaFeedSinkTest {
     }
 
     @Test
-    void theWebUiKafkaConsumerPlugin_replaysTheStateTopicFromEarliest_toTheCurrentState() {
+    @DisplayName("the web ui kafka consumer plugin replays the state topic from earliest to the current state")
+    void theWebUiKafkaConsumerPluginReplaysTheStateTopicFromEarliestToTheCurrentState() {
         sink = new KafkaFeedSink(topics, KafkaFeedSettings.defaults(broker.bootstrapServers()));
         sink.upsert("instruments", "1", instrument(1, "AAPL", 10));
         sink.upsert("instruments", "2", instrument(2, "MSFT", 11));
@@ -153,7 +156,8 @@ class KafkaFeedSinkTest {
     }
 
     @Test
-    void clear_tombstonesEveryLiveKey_includingRowsFromAnEarlierSink() {
+    @DisplayName("clear tombstones every live key including rows from an earlier sink")
+    void clearTombstonesEveryLiveKeyIncludingRowsFromAnEarlierSink() {
         KafkaFeedSink earlier = new KafkaFeedSink(topics, KafkaFeedSettings.defaults(broker.bootstrapServers()));
         earlier.upsert("config", "a", config("a", 1));
         earlier.upsert("config", "b", config("b", 2));
@@ -174,7 +178,8 @@ class KafkaFeedSinkTest {
     }
 
     @Test
-    void feedStatus_isPublishedFromItsSlot_withoutHoldingUpTheCommit() {
+    @DisplayName("feed status is published from its slot without holding up the commit")
+    void feedStatusIsPublishedFromItsSlotWithoutHoldingUpTheCommit() {
         sink = new KafkaFeedSink(topics, KafkaFeedSettings.defaults(broker.bootstrapServers()));
         for (int i = 1; i <= 3; i++) {
             sink.upsert(FeedSink.FEED_STATUS_ENTITY, "feed", FeedRow.builder(1, i, i).string("feed", "feed").build());
@@ -187,7 +192,8 @@ class KafkaFeedSinkTest {
     }
 
     @Test
-    void aSendTurnedAwayForMissingMetadata_isRetried_notTakenAsAFailure() {
+    @DisplayName("a send turned away for missing metadata is retried not taken as a failure")
+    void aSendTurnedAwayForMissingMetadataIsRetriedNotTakenAsAFailure() {
         // max.block.ms = 1: sends to brand-new topics are rejected before buffering (the Kafka 4
         // producer reports that through the callback, not by throwing), until metadata arrives.
         KafkaFeedSettings defaults = KafkaFeedSettings.defaults(broker.bootstrapServers());
@@ -205,7 +211,8 @@ class KafkaFeedSinkTest {
     }
 
     @Test
-    void theFeedPauses_whenTooMuchIsPending() {
+    @DisplayName("the feed pauses when too much is pending")
+    void theFeedPausesWhenTooMuchIsPending() {
         broker.stop();
         try {
             sink = new KafkaFeedSink(topics, KafkaFeedSettings.defaults(broker.bootstrapServers()).withMaxPending(3));

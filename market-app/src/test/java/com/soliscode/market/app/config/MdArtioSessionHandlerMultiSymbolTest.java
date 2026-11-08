@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import org.agrona.concurrent.UnsafeBuffer;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -27,28 +28,32 @@ final class MdArtioSessionHandlerMultiSymbolTest {
     private final MdArtioSessionHandler handler = new MdArtioSessionHandler(receiver);
 
     @Test
-    void aSubscribeNamingSeveralSymbols_isDispatchedOnceWithAllOfThem() {
+    @DisplayName("a subscribe naming several symbols is dispatched once with all of them")
+    void aSubscribeNamingSeveralSymbolsIsDispatchedOnceWithAllOfThem() {
         send(request("REQ-1", '1', null, "AAPL", "MSFT", "GOOG"));
 
         assertThat(receiver.calls).containsExactly("subscribeAll REQ-1 [AAPL, MSFT, GOOG] noRelatedSym=3");
     }
 
     @Test
-    void aSingleSymbolRequest_takesTheSingleSymbolPathAsBefore() {
+    @DisplayName("a single symbol request takes the single symbol path as before")
+    void aSingleSymbolRequestTakesTheSingleSymbolPathAsBefore() {
         send(request("REQ-2", '1', null, "AAPL"));
 
         assertThat(receiver.calls).containsExactly("subscribe REQ-2 AAPL");
     }
 
     @Test
-    void anUnsubscribeNamingSeveralSymbols_isDispatchedWithAllOfThem() {
+    @DisplayName("an unsubscribe naming several symbols is dispatched with all of them")
+    void anUnsubscribeNamingSeveralSymbolsIsDispatchedWithAllOfThem() {
         send(request("REQ-3", '2', null, "AAPL", "MSFT"));
 
         assertThat(receiver.calls).containsExactly("unsubscribeAll REQ-3 [AAPL, MSFT]");
     }
 
     @Test
-    void aReplayRequestNamingSeveralSymbols_isUnservable() {
+    @DisplayName("a replay request naming several symbols is unservable")
+    void aReplayRequestNamingSeveralSymbolsIsUnservable() {
         send(request("REQ-4", '1', "1182=5" + SOH + "1183=9" + SOH, "AAPL", "MSFT"));
 
         assertThat(receiver.calls).containsExactly(
@@ -56,7 +61,8 @@ final class MdArtioSessionHandlerMultiSymbolTest {
     }
 
     @Test
-    void aRequestNamingMoreSymbolsThanAreRead_isUnservable_notTruncated() {
+    @DisplayName("a request naming more symbols than are read is unservable not truncated")
+    void aRequestNamingMoreSymbolsThanAreReadIsUnservableNotTruncated() {
         String[] symbols = new String[MdArtioSessionHandler.MdRequestOtfAcceptor.MAX_SYMBOLS + 1];
         for (int i = 0; i < symbols.length; i++) {
             symbols[i] = "S" + i;

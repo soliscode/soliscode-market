@@ -12,6 +12,7 @@ import net.openhft.chronicle.queue.rollcycles.LegacyRollCycles;
 import org.agrona.DirectBuffer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -168,7 +169,8 @@ final class ChronicleRelayTopologyIntegrationTest {
     }
 
     @Test
-    void endToEnd_primaryPublishesMatchingEvents_standbyEmitsFixWireBytes() {
+    @DisplayName("end to end primary publishes matching events standby emits fix wire bytes")
+    void endToEndPrimaryPublishesMatchingEventsStandbyEmitsFixWireBytes() {
         // 1. Subscribe a FIX client on the standby for INSTRUMENT.
         boolean subscribed = bridge.onSubscribeArtio(artioSession, INSTRUMENT,
                 "MD-A".getBytes(StandardCharsets.US_ASCII), /*incremental=*/ true);

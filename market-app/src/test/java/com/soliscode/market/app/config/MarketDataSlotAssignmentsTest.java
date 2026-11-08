@@ -2,6 +2,7 @@ package com.soliscode.market.app.config;
 
 import java.util.List;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -11,7 +12,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class MarketDataSlotAssignmentsTest {
 
     @Test
-    void aSessionsSlot_isItsMarketDataSlot_andOneWithoutHasNone() {
+    @DisplayName("a sessions slot is its market data slot and one without has none")
+    void aSessionsSlotIsItsMarketDataSlotAndOneWithoutHasNone() {
         SessionsProperties sessions = new SessionsProperties(null, null, null, 0, 0, 0, 0, "VENUE",
                 List.of(session("MD1", 2), session("MD2", null)));
         MarketDataSlotAssignments assignments = MarketDataSlotAssignments.from(null, sessions);
@@ -21,7 +23,8 @@ class MarketDataSlotAssignmentsTest {
     }
 
     @Test
-    void aNegativeSlot_isRefused() {
+    @DisplayName("a negative slot is refused")
+    void aNegativeSlotIsRefused() {
         SessionsProperties sessions = new SessionsProperties(null, null, null, 0, 0, 0, 0, "VENUE",
                 List.of(session("MD1", -1)));
         assertThatThrownBy(() -> MarketDataSlotAssignments.from(null, sessions))

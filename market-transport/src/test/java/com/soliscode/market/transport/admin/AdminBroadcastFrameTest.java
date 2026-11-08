@@ -2,6 +2,7 @@ package com.soliscode.market.transport.admin;
 
 import java.util.List;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -16,7 +17,8 @@ class AdminBroadcastFrameTest {
     private static final byte UPDATE = 0x41; // arbitrary command type
 
     @Test
-    void roundtrips_longEntry() {
+    @DisplayName("roundtrips long entry")
+    void roundtripsLongEntry() {
         byte[] buf = new byte[1024];
         int len = AdminBroadcastFrame.encode(
                 buf, UPDATE, 7L, 1_234_000_000_000L,
@@ -43,7 +45,8 @@ class AdminBroadcastFrameTest {
     }
 
     @Test
-    void roundtrips_doubleEntry() {
+    @DisplayName("roundtrips double entry")
+    void roundtripsDoubleEntry() {
         byte[] buf = new byte[1024];
         int len = AdminBroadcastFrame.encode(
                 buf, UPDATE, 9L, 1L,
@@ -62,7 +65,8 @@ class AdminBroadcastFrameTest {
     }
 
     @Test
-    void roundtrips_multipleTypedEntries() {
+    @DisplayName("roundtrips multiple typed entries")
+    void roundtripsMultipleTypedEntries() {
         byte[] buf = new byte[2048];
         int len = AdminBroadcastFrame.encode(
                 buf, UPDATE, 1L, 0L,
@@ -95,7 +99,8 @@ class AdminBroadcastFrameTest {
     }
 
     @Test
-    void absentEntry_reportsIsAbsent() {
+    @DisplayName("absent entry reports is absent")
+    void absentEntryReportsIsAbsent() {
         byte[] buf = new byte[256];
         int len = AdminBroadcastFrame.encode(
                 buf, (byte) 0x42, 2L, 0L,
@@ -109,7 +114,8 @@ class AdminBroadcastFrameTest {
     }
 
     @Test
-    void decode_rejectsBadMagic() {
+    @DisplayName("decode rejects bad magic")
+    void decodeRejectsBadMagic() {
         byte[] buf = new byte[26];
         buf[0] = 'X';
         buf[1] = 'Y';
@@ -122,7 +128,8 @@ class AdminBroadcastFrameTest {
 
     /// T-0290 (ADR 046): a version 1 record holds prices at 4 decimals and is refused, not misread.
     @Test
-    void decode_refusesAVersion1Record() {
+    @DisplayName("decode refuses a version 1 record")
+    void decodeRefusesAVersion1Record() {
         byte[] buf = new byte[1024];
         int len = AdminBroadcastFrame.encode(buf, UPDATE, 7L, 1L, "alice", List.of(), "",
                 List.of(new AdminBroadcastFrame.Entry("risk.max-order-notional", AdminBroadcastFrame.TypeTag.LONG,
@@ -135,7 +142,8 @@ class AdminBroadcastFrameTest {
     }
 
     @Test
-    void encode_rejectsEmptyEntries() {
+    @DisplayName("encode rejects empty entries")
+    void encodeRejectsEmptyEntries() {
         byte[] buf = new byte[256];
         assertThatThrownBy(() -> AdminBroadcastFrame.encode(
                 buf, UPDATE, 0L, 0L, "x", List.of(), "r", List.of()))
@@ -144,7 +152,8 @@ class AdminBroadcastFrameTest {
     }
 
     @Test
-    void entry_typeMismatchThrows() {
+    @DisplayName("entry type mismatch throws")
+    void entryTypeMismatchThrows() {
         AdminBroadcastFrame.Entry e = new AdminBroadcastFrame.Entry(
                 "k",
                 AdminBroadcastFrame.TypeTag.LONG,
@@ -155,7 +164,8 @@ class AdminBroadcastFrameTest {
     }
 
     @Test
-    void principalRoles_commaJoined() {
+    @DisplayName("principal roles comma joined")
+    void principalRolesCommaJoined() {
         byte[] buf = new byte[512];
         int len = AdminBroadcastFrame.encode(
                 buf, UPDATE, 0L, 0L,

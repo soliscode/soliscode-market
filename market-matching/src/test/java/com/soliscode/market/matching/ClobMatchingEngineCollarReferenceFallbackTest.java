@@ -2,6 +2,7 @@ package com.soliscode.market.matching;
 
 import java.util.List;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -30,7 +31,8 @@ class ClobMatchingEngineCollarReferenceFallbackTest {
     // --- LAST_TRADE present: uses last trade price ---
 
     @Test
-    void should_useLastTradePrice_when_lastTradeAvailable_andRefIsLastTrade() {
+    @DisplayName("should use last trade price when last trade available and ref is last trade")
+    void shouldUseLastTradePriceWhenLastTradeAvailableAndRefIsLastTrade() {
         ClobMatchingEngine engine = EngineFixtures.engineWithCollar(
                 MarketOrderPriceProtection.COLLAR, 100, CollarReference.LAST_TRADE);
         engine.setLastTradePx(10_000L);
@@ -52,7 +54,8 @@ class ClobMatchingEngineCollarReferenceFallbackTest {
     // --- LAST_TRADE missing: falls back to BEST_OPPOSITE ---
 
     @Test
-    void should_fallBackToBestOpposite_when_lastTradeMissing_andRefIsLastTrade() {
+    @DisplayName("should fall back to best opposite when last trade missing and ref is last trade")
+    void shouldFallBackToBestOppositeWhenLastTradeMissingAndRefIsLastTrade() {
         ClobMatchingEngine engine = EngineFixtures.engineWithCollar(
                 MarketOrderPriceProtection.COLLAR, 100, CollarReference.LAST_TRADE);
         // lastTradePx deliberately not set (==0). The fallback path picks asks.bestPrice()
@@ -73,7 +76,8 @@ class ClobMatchingEngineCollarReferenceFallbackTest {
     // --- LAST_TRADE missing AND BEST_OPPOSITE empty: no fill ---
 
     @Test
-    void should_notFill_when_lastTradeMissing_andOppositeBookEmpty_andRefIsLastTrade() {
+    @DisplayName("should not fill when last trade missing and opposite book empty and ref is last trade")
+    void shouldNotFillWhenLastTradeMissingAndOppositeBookEmptyAndRefIsLastTrade() {
         ClobMatchingEngine engine = EngineFixtures.engineWithCollar(
                 MarketOrderPriceProtection.COLLAR, 100, CollarReference.LAST_TRADE);
         /// No lastTradePx, no resting asks. Submit a market buy: there is no opposite liquidity
@@ -89,7 +93,8 @@ class ClobMatchingEngineCollarReferenceFallbackTest {
     // --- BEST_OPPOSITE explicit: uses opposite-side top of book ---
 
     @Test
-    void should_useBestOpposite_when_refIsBestOpposite_andOppositeBookPresent() {
+    @DisplayName("should use best opposite when ref is best opposite and opposite book present")
+    void shouldUseBestOppositeWhenRefIsBestOppositeAndOppositeBookPresent() {
         ClobMatchingEngine engine = EngineFixtures.engineWithCollar(
                 MarketOrderPriceProtection.COLLAR, 50, CollarReference.BEST_OPPOSITE);
         // Best ask sits at 10_000. band = 10_000 * 50 / 10_000 = 50, ceiling = 10_050.
@@ -102,7 +107,8 @@ class ClobMatchingEngineCollarReferenceFallbackTest {
     // --- REJECT explicit: never resolves a reference, market orders cannot fill ---
 
     @Test
-    void should_blockAllFills_when_refIsReject_evenWithLastTradeAndOppositeBook() {
+    @DisplayName("should block all fills when ref is reject even with last trade and opposite book")
+    void shouldBlockAllFillsWhenRefIsRejectEvenWithLastTradeAndOppositeBook() {
         ClobMatchingEngine engine = EngineFixtures.engineWithCollar(
                 MarketOrderPriceProtection.COLLAR, 100, CollarReference.REJECT);
         // Both potential reference sources are populated, but REJECT short-circuits the chain

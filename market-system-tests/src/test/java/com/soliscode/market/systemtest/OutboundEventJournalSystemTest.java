@@ -11,6 +11,7 @@ import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.LockSupport;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.Banner;
@@ -58,7 +59,8 @@ class OutboundEventJournalSystemTest {
     private static final String SENDER_SOCKET_BUFFER = "fix.core.sender_socket_buffer_size";
 
     @Test
-    void aStalledSessionLayer_doesNotStopMatching_andEveryEventReachesItsSessionOnce() throws Exception {
+    @DisplayName("a stalled session layer does not stop matching and every event reaches its session once")
+    void aStalledSessionLayerDoesNotStopMatchingAndEveryEventReachesItsSessionOnce() throws Exception {
         int sells = 1_000;
         int port = SharedPortAllocator.allocate();
         ConfigurableApplicationContext venue = startVenue(port);
@@ -120,7 +122,8 @@ class OutboundEventJournalSystemTest {
     }
 
     @Test
-    void aClientThatStopsReading_isDisconnectedAlone_andRecoversEveryReportByResend() throws Exception {
+    @DisplayName("a client that stops reading is disconnected alone and recovers every report by resend")
+    void aClientThatStopsReadingIsDisconnectedAloneAndRecoversEveryReportByResend() throws Exception {
         int sells = 1_000;
         int port = SharedPortAllocator.allocate();
         // The engine's socket buffer, small (Artio's default is 1 MB): a client that stops reading

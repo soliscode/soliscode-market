@@ -1,5 +1,6 @@
 package com.soliscode.market.session;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.api.OrderContext;
@@ -12,7 +13,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 final class OrderContextStoreRetentionTest {
 
     @Test
-    void aClosedOrdersContext_thenItsClOrdId_areReleased_afterTheirWindows() {
+    @DisplayName("a closed orders context then its cl ord id are released after their windows")
+    void aClosedOrdersContextThenItsClOrdIdAreReleasedAfterTheirWindows() {
         OrderContextStore store = new OrderContextStore();
         store.retention(1_000L, 100, 5_000L, 100);
         MutableOrderContext ctx = context(1L, "C-1");
@@ -39,7 +41,8 @@ final class OrderContextStoreRetentionTest {
     }
 
     @Test
-    void theCountsBoundWhatIsKept_whateverTheTime() {
+    @DisplayName("the counts bound what is kept whatever the time")
+    void theCountsBoundWhatIsKeptWhateverTheTime() {
         OrderContextStore store = new OrderContextStore();
         store.retention(60_000L, 10, 600_000L, 20);
         for (long id = 1; id <= 1_000; id++) {
@@ -57,7 +60,8 @@ final class OrderContextStoreRetentionTest {
     }
 
     @Test
-    void anOpenOrder_isNeverReleased() {
+    @DisplayName("an open order is never released")
+    void anOpenOrderIsNeverReleased() {
         OrderContextStore store = new OrderContextStore();
         store.retention(0L, 0, 0L, 0);
         store.put(context(1L, "C-1"));
@@ -67,7 +71,8 @@ final class OrderContextStoreRetentionTest {
     }
 
     @Test
-    void aClOrdIdReusedAfterItsRelease_isNotForgottenWithTheOldOrder() {
+    @DisplayName("a cl ord id reused after its release is not forgotten with the old order")
+    void aClOrdIdReusedAfterItsReleaseIsNotForgottenWithTheOldOrder() {
         OrderContextStore store = new OrderContextStore();
         store.retention(0L, 0, 1_000L, 100);
         MutableOrderContext first = context(1L, "C-1");
@@ -84,7 +89,8 @@ final class OrderContextStoreRetentionTest {
     /// T-0274: a refused request's `ClOrdID` stays the order's as long as the order's own does;
     /// only the latest is kept.
     @Test
-    void aRefusedRequestsClOrdId_isKeptAndReleasedWithTheOrders() {
+    @DisplayName("a refused requests cl ord id is kept and released with the orders")
+    void aRefusedRequestsClOrdIdIsKeptAndReleasedWithTheOrders() {
         OrderContextStore store = new OrderContextStore();
         store.retention(1_000L, 100, 5_000L, 100);
         MutableOrderContext ctx = context(1L, "C-1");
@@ -104,7 +110,8 @@ final class OrderContextStoreRetentionTest {
     }
 
     @Test
-    void aRefusedRequestsClOrdId_goesWithARemovedOrder() {
+    @DisplayName("a refused requests cl ord id goes with a removed order")
+    void aRefusedRequestsClOrdIdGoesWithARemovedOrder() {
         OrderContextStore store = new OrderContextStore();
         MutableOrderContext ctx = context(1L, "C-1");
         store.put(ctx);

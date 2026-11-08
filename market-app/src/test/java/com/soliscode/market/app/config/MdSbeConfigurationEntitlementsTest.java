@@ -4,6 +4,7 @@ import java.lang.reflect.Method;
 import java.util.Optional;
 import java.util.Set;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 
@@ -33,7 +34,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 final class MdSbeConfigurationEntitlementsTest {
 
     @Test
-    void membershipServiceEntitlementsBean_delegatesToMembershipService() {
+    @DisplayName("membership service entitlements bean delegates to membership service")
+    void membershipServiceEntitlementsBeanDelegatesToMembershipService() {
         final InMemoryMembershipService membership = new InMemoryMembershipService();
         membership.applyFirmCreated(
                 new Firm(1, "FirmA", false, false, 0L, 0L), Principal.SYSTEM);
@@ -52,7 +54,8 @@ final class MdSbeConfigurationEntitlementsTest {
     }
 
     @Test
-    void membershipServiceEntitlementsBean_carriesConditionalOnBeanAnnotation()
+    @DisplayName("membership service entitlements bean carries conditional on bean annotation")
+    void membershipServiceEntitlementsBeanCarriesConditionalOnBeanAnnotation()
             throws NoSuchMethodException {
         final Method beanMethod = MdSbeConfiguration.class.getDeclaredMethod(
                 "membershipServiceEntitlements", MembershipService.class);
@@ -66,7 +69,8 @@ final class MdSbeConfigurationEntitlementsTest {
     }
 
     @Test
-    void fixControlPlaneBean_autowireFallsBackToAllowAllWhenEntitlementsAbsent() {
+    @DisplayName("fix control plane bean autowire falls back to allow all when entitlements absent")
+    void fixControlPlaneBeanAutowireFallsBackToAllowAllWhenEntitlementsAbsent() {
         // When the entitlements bean isn't registered (because
         // MembershipService isn't in the context), fixControlPlane's
         // @Autowired(required = false) yields null and the body substitutes

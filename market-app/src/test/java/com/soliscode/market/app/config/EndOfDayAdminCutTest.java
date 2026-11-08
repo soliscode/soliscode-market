@@ -13,6 +13,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
 import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -55,7 +56,8 @@ class EndOfDayAdminCutTest {
     private final EndOfDayLedger ledger = new EndOfDayLedger(null);
 
     @Test
-    void atTheCut_theDaysEndOfDayRuns_whileTradingGoesOn_andOnlyOnce() {
+    @DisplayName("at the cut the days end of day runs while trading goes on and only once")
+    void atTheCutTheDaysEndOfDayRunsWhileTradingGoesOnAndOnlyOnce() {
         ledger.markCompleted(FRIDAY);
         EndOfDayRun run = run();
 
@@ -77,7 +79,8 @@ class EndOfDayAdminCutTest {
     }
 
     @Test
-    void cutsMissedWhileTheVenueWasDown_areCaughtUp_oldestFirst_onTradingDaysOnly() {
+    @DisplayName("cuts missed while the venue was down are caught up oldest first on trading days only")
+    void cutsMissedWhileTheVenueWasDownAreCaughtUpOldestFirstOnTradingDaysOnly() {
         ledger.markCompleted(FRIDAY);
         EndOfDayRun run = run();
         now.set(at(WEDNESDAY, 21, 0));
@@ -93,7 +96,8 @@ class EndOfDayAdminCutTest {
     }
 
     @Test
-    void onADayThatDoesNotTrade_thereIsNoCut() {
+    @DisplayName("on a day that does not trade there is no cut")
+    void onADayThatDoesNotTradeThereIsNoCut() {
         ledger.markCompleted(NEXT_FRIDAY);
         EndOfDayRun run = run();
         now.set(at(SATURDAY, 21, 0));
@@ -103,7 +107,8 @@ class EndOfDayAdminCutTest {
     }
 
     @Test
-    void aVenueWithNoEndOfDayOnRecord_startsFromTheLastCut() {
+    @DisplayName("a venue with no end of day on record starts from the last cut")
+    void aVenueWithNoEndOfDayOnRecordStartsFromTheLastCut() {
         EndOfDayRun run = run();
         now.set(at(MONDAY, 21, 0));
 
@@ -117,7 +122,8 @@ class EndOfDayAdminCutTest {
     }
 
     @Test
-    void theTimedTask_saysWhenTheNextCutIs() {
+    @DisplayName("the timed task says when the next cut is")
+    void theTimedTaskSaysWhenTheNextCutIs() {
         ledger.markCompleted(FRIDAY);
         EndOfDayRun run = run();
         now.set(at(FRIDAY, 21, 0));
@@ -128,7 +134,8 @@ class EndOfDayAdminCutTest {
     }
 
     @Test
-    void anotherTrigger_hasNoAdministrativeCut() {
+    @DisplayName("another trigger has no administrative cut")
+    void anotherTriggerHasNoAdministrativeCut() {
         EndOfDayRun run = new EndOfDayRun(transport, new DailyVolumeStore(), List.of(1), sessions(), clock(), ledger,
                 settled::add, Trigger.SCHEDULE, CUT);
         now.set(at(MONDAY, 21, 0));
@@ -137,7 +144,8 @@ class EndOfDayAdminCutTest {
     }
 
     @Test
-    void theConfiguration_needsACutTimeForTheAdministrativeCut_andRefusesABadOne() {
+    @DisplayName("the configuration needs a cut time for the administrative cut and refuses a bad one")
+    void theConfigurationNeedsACutTimeForTheAdministrativeCutAndRefusesABadOne() {
         assertThat(EndOfDayConfiguration.adminCutTime(eod("ADMIN_CUT", "17:30"), Trigger.ADMIN_CUT))
                 .isEqualTo(LocalTime.of(17, 30));
         assertThat(EndOfDayConfiguration.adminCutTime(eod("SCHEDULE", "17:30"), Trigger.SCHEDULE)).isNull();

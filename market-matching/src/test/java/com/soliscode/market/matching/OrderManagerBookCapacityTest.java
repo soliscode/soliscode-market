@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -69,7 +70,8 @@ class OrderManagerBookCapacityTest {
     // ---------------------------------------------------------------- the defect
 
     @Test
-    void newOrderAtANewLevel_whenTheBookIsAtItsLimit_isRejected_andNothingIsCreatedForIt() {
+    @DisplayName("new order at a new level when the book is at its limit is rejected and nothing is created for it")
+    void newOrderAtANewLevelWhenTheBookIsAtItsLimitIsRejectedAndNothingIsCreatedForIt() {
         fillTheBookToItsLevelLimit();
         int statesFree = statePool.available();
         int entriesFree = entryPool.available();
@@ -90,7 +92,8 @@ class OrderManagerBookCapacityTest {
     }
 
     @Test
-    void theSameIsTrueOnTheOtherSide_andTheVenueKeepsWorkingAfterwards() {
+    @DisplayName("the same is true on the other side and the venue keeps working afterwards")
+    void theSameIsTrueOnTheOtherSideAndTheVenueKeepsWorkingAfterwards() {
         fillTheBookToItsLevelLimit();
 
         assertThat(process(MatchingCommandFixtures.limitSell(4L, 10_300L, 100L)))
@@ -106,7 +109,8 @@ class OrderManagerBookCapacityTest {
     // ---------------------------------------------------------------- unaffected orders
 
     @Test
-    void orderAtAnExistingLevel_isAccepted_atTheLimit() {
+    @DisplayName("order at an existing level is accepted at the limit")
+    void orderAtAnExistingLevelIsAcceptedAtTheLimit() {
         fillTheBookToItsLevelLimit();
 
         List<MatchingEvent> events = process(MatchingCommandFixtures.limitBuy(4L, 9_900L, 50L));
@@ -116,7 +120,8 @@ class OrderManagerBookCapacityTest {
     }
 
     @Test
-    void orderThatFillsCompletelyOnEntry_isUnaffectedByTheLimit() {
+    @DisplayName("order that fills completely on entry is unaffected by the limit")
+    void orderThatFillsCompletelyOnEntryIsUnaffectedByTheLimit() {
         fillTheBookToItsLevelLimit();
 
         // Buys all of the ask at 10,200 from a price that has no level: it never rests.
@@ -129,7 +134,8 @@ class OrderManagerBookCapacityTest {
     }
 
     @Test
-    void ordersThatNeverRest_areNotCheckedAgainstTheLimit() {
+    @DisplayName("orders that never rest are not checked against the limit")
+    void ordersThatNeverRestAreNotCheckedAgainstTheLimit() {
         fillTheBookToItsLevelLimit();
 
         // IOC at a new price that does not cross: cancelled as an IOC is, not rejected.
@@ -142,7 +148,8 @@ class OrderManagerBookCapacityTest {
     }
 
     @Test
-    void orderWhoseFillsFreeALevel_restsItsRemainderThere() {
+    @DisplayName("order whose fills free a level rests its remainder there")
+    void orderWhoseFillsFreeALevelRestsItsRemainderThere() {
         fillTheBookToItsLevelLimit();
 
         // Takes the whole ask level (freeing it) and rests 50 at a new bid level.
@@ -156,7 +163,8 @@ class OrderManagerBookCapacityTest {
     }
 
     @Test
-    void orderThatTradesButFreesNoLevel_keepsItsFills_andItsRemainderIsCancelledWithTheReason() {
+    @DisplayName("order that trades but frees no level keeps its fills and its remainder is cancelled with the reason")
+    void orderThatTradesButFreesNoLevelKeepsItsFillsAndItsRemainderIsCancelledWithTheReason() {
         // One bid level holding an ordinary order and one that only trades 100 at a time, and
         // two ask levels: the book is at its limit.
         process(MatchingCommandFixtures.limitBuy(1L, 10_000L, 100L));
@@ -182,7 +190,8 @@ class OrderManagerBookCapacityTest {
     // ---------------------------------------------------------------- order capacity
 
     @Test
-    void newOrder_whenNoOrderSlotIsFree_isRejectedWithTheCapacityReason() {
+    @DisplayName("new order when no order slot is free is rejected with the capacity reason")
+    void newOrderWhenNoOrderSlotIsFreeIsRejectedWithTheCapacityReason() {
         build(2);
         process(MatchingCommandFixtures.limitBuy(1L, 10_000L, 100L));
         process(MatchingCommandFixtures.limitBuy(2L, 10_000L, 100L));
@@ -201,7 +210,8 @@ class OrderManagerBookCapacityTest {
     // ---------------------------------------------------------------- stop orders
 
     @Test
-    void stopOrderAtANewStopPrice_whenTheStopListIsFull_isRejected() {
+    @DisplayName("stop order at a new stop price when the stop list is full is rejected")
+    void stopOrderAtANewStopPriceWhenTheStopListIsFullIsRejected() {
         // The stop list here holds two stop-price levels.
         process(MatchingCommandFixtures.stopBuy(1L, 10_500L, 10L));
         process(MatchingCommandFixtures.stopBuy(2L, 10_600L, 10L));
@@ -225,7 +235,8 @@ class OrderManagerBookCapacityTest {
     // ---------------------------------------------------------------- replay
 
     @Test
-    void replayingTheSameCommands_reproducesTheRejection_withoutThrowing() {
+    @DisplayName("replaying the same commands reproduces the rejection without throwing")
+    void replayingTheSameCommandsReproducesTheRejectionWithoutThrowing() {
         List<String> first = runScript();
         build(64);
         List<String> replayed = runScript();

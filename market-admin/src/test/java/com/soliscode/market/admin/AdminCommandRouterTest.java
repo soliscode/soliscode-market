@@ -2,6 +2,7 @@ package com.soliscode.market.admin;
 
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -44,7 +45,8 @@ class AdminCommandRouterTest {
     /// T-0238: `END_OF_DAY` goes to the end-of-day target of this process and is audited like
     /// every other mutation; with no such target it is answered "not found".
     @Test
-    void endOfDay_goesToItsTarget_andIsAudited() {
+    @DisplayName("end of day goes to its target and is audited")
+    void endOfDayGoesToItsTargetAndIsAudited() {
         java.util.List<String> audited = new java.util.ArrayList<>();
         java.util.List<Long> received = new java.util.ArrayList<>();
         AdminCommandRouter auditing = new AdminCommandRouter(sequencerTransport, sessionTransport,
@@ -90,7 +92,8 @@ class AdminCommandRouterTest {
     }
 
     @Test
-    void everyMutation_isAudited_withItsOutcome_butNotAQuery() {
+    @DisplayName("every mutation is audited with its outcome but not a query")
+    void everyMutationIsAuditedWithItsOutcomeButNotAQuery() {
         java.util.List<String> audited = new java.util.ArrayList<>();
         AdminCommandRouter auditing = new AdminCommandRouter(sequencerTransport, sessionTransport,
             matchingTransport, marketDataTransport, new AdminCommandLogger(),
@@ -113,7 +116,8 @@ class AdminCommandRouterTest {
     }
 
     @Test
-    void should_routeHaltInstrument_toSequencer() {
+    @DisplayName("should route halt instrument to sequencer")
+    void shouldRouteHaltInstrumentToSequencer() {
         SimpleAdminCommand cmd = new SimpleAdminCommand()
             .withCommandType(AdminCommandType.HALT_INSTRUMENT.wireValue())
             .withCorrelationId(1L);
@@ -124,7 +128,8 @@ class AdminCommandRouterTest {
     }
 
     @Test
-    void should_routeSuspendParticipant_toSession() {
+    @DisplayName("should route suspend participant to session")
+    void shouldRouteSuspendParticipantToSession() {
         SimpleAdminCommand cmd = new SimpleAdminCommand()
             .withCommandType(AdminCommandType.SUSPEND_PARTICIPANT.wireValue())
             .withCorrelationId(1L);
@@ -133,7 +138,8 @@ class AdminCommandRouterTest {
     }
 
     @Test
-    void should_routeQueryInstrumentState_toMatching() {
+    @DisplayName("should route query instrument state to matching")
+    void shouldRouteQueryInstrumentStateToMatching() {
         SimpleAdminCommand cmd = new SimpleAdminCommand()
             .withCommandType(AdminCommandType.QUERY_INSTRUMENT_STATE.wireValue())
             .withCorrelationId(1L);
@@ -142,7 +148,8 @@ class AdminCommandRouterTest {
     }
 
     @Test
-    void should_routeKillSwitch_toSessionThenSequencer() {
+    @DisplayName("should route kill switch to session then sequencer")
+    void shouldRouteKillSwitchToSessionThenSequencer() {
         SimpleAdminCommand cmd = new SimpleAdminCommand()
             .withCommandType(AdminCommandType.KILL_SWITCH_SESSION.wireValue())
             .withSessionId(42)
@@ -159,7 +166,8 @@ class AdminCommandRouterTest {
     }
 
     @Test
-    void should_blockExactlyTheKilledTarget_withItsScope() {
+    @DisplayName("should block exactly the killed target with its scope")
+    void shouldBlockExactlyTheKilledTargetWithItsScope() {
         router.route(new SimpleAdminCommand()
             .withCommandType(AdminCommandType.KILL_SWITCH_SESSION.wireValue())
             .withSessionId(42).withCorrelationId(1L), "op");
@@ -183,7 +191,8 @@ class AdminCommandRouterTest {
     }
 
     @Test
-    void should_routeUnblock_toSessionThenSequencer() {
+    @DisplayName("should route unblock to session then sequencer")
+    void shouldRouteUnblockToSessionThenSequencer() {
         router.route(new SimpleAdminCommand()
             .withCommandType(AdminCommandType.UNBLOCK_TARGET.wireValue())
             .withParameter(KillSwitchScope.FIRM.wireValue())
@@ -196,7 +205,8 @@ class AdminCommandRouterTest {
     }
 
     @Test
-    void should_notSequenceUnblock_whenSessionLayerRejectsIt() {
+    @DisplayName("should not sequence unblock when session layer rejects it")
+    void shouldNotSequenceUnblockWhenSessionLayerRejectsIt() {
         sessionTransport.responseStatus = AdminResponseStatus.ERROR.wireValue();
         AdminResponse response = router.route(new SimpleAdminCommand()
             .withCommandType(AdminCommandType.UNBLOCK_TARGET.wireValue())
@@ -206,7 +216,8 @@ class AdminCommandRouterTest {
     }
 
     @Test
-    void should_returnTimeoutResponse_whenTransportTimesOut() {
+    @DisplayName("should return timeout response when transport times out")
+    void shouldReturnTimeoutResponseWhenTransportTimesOut() {
         sequencerTransport.shouldTimeout = true;
         SimpleAdminCommand cmd = new SimpleAdminCommand()
             .withCommandType(AdminCommandType.HALT_INSTRUMENT.wireValue())
@@ -216,7 +227,8 @@ class AdminCommandRouterTest {
     }
 
     @Test
-    void should_returnNotFoundResponse_forUnknownCommandType() {
+    @DisplayName("should return not found response for unknown command type")
+    void shouldReturnNotFoundResponseForUnknownCommandType() {
         SimpleAdminCommand cmd = new SimpleAdminCommand()
             .withCommandType(99)
             .withCorrelationId(1L);
@@ -225,7 +237,8 @@ class AdminCommandRouterTest {
     }
 
     @Test
-    void should_routeSessionQueries_toSession() {
+    @DisplayName("should route session queries to session")
+    void shouldRouteSessionQueriesToSession() {
         for (int type : new int[]{23, 24, 25}) {
             sessionTransport.lastCommand = null;
             SimpleAdminCommand cmd = new SimpleAdminCommand()
@@ -237,7 +250,8 @@ class AdminCommandRouterTest {
     }
 
     @Test
-    void should_proceedWithKillSwitch_evenIfBlockTargetFails() {
+    @DisplayName("should proceed with kill switch even if block target fails")
+    void shouldProceedWithKillSwitchEvenIfBlockTargetFails() {
         sessionTransport.responseStatus = AdminResponseStatus.ERROR.wireValue();
         SimpleAdminCommand cmd = new SimpleAdminCommand()
             .withCommandType(AdminCommandType.KILL_SWITCH_SESSION.wireValue())

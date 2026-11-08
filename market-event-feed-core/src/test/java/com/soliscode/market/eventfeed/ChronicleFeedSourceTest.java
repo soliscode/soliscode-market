@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -23,7 +24,8 @@ class ChronicleFeedSourceTest {
     Path tmp;
 
     @Test
-    void absentQueueDirectory_isNotPresent_andIsNotCreated() {
+    @DisplayName("absent queue directory is not present and is not created")
+    void absentQueueDirectoryIsNotPresentAndIsNotCreated() {
         Path venue = tmp.resolve("venue").resolve("event-log");
         try (ChronicleFeedSource<Long> source = TestQueues.longSource("event-log", venue)) {
             assertThat(source.tryOpen(FeedSource.NO_POSITION)).isEqualTo(OpenResult.NOT_PRESENT);
@@ -35,7 +37,8 @@ class ChronicleFeedSourceTest {
     }
 
     @Test
-    void emptyDirectoryWithoutQueueMetadata_isNotPresent_andStaysEmpty() throws Exception {
+    @DisplayName("empty directory without queue metadata is not present and stays empty")
+    void emptyDirectoryWithoutQueueMetadataIsNotPresentAndStaysEmpty() throws Exception {
         Path venue = Files.createDirectories(tmp.resolve("event-log"));
         try (ChronicleFeedSource<Long> source = TestQueues.longSource("event-log", venue)) {
             assertThat(source.tryOpen(FeedSource.NO_POSITION)).isEqualTo(OpenResult.NOT_PRESENT);
@@ -46,7 +49,8 @@ class ChronicleFeedSourceTest {
     }
 
     @Test
-    void openingAndReadingAnExistingQueue_writesNothingUnderTheVenueDirectory() {
+    @DisplayName("opening and reading an existing queue writes nothing under the venue directory")
+    void openingAndReadingAnExistingQueueWritesNothingUnderTheVenueDirectory() {
         Path venue = tmp.resolve("event-log");
         TestQueues.writeLongs(venue, 1, 2, 3, 4, 5);
         Map<String, String> before = TestQueues.snapshot(venue);
@@ -64,7 +68,8 @@ class ChronicleFeedSourceTest {
     }
 
     @Test
-    void coldStart_readsFromFirstRecord_andLagCountsUnreadRecords() {
+    @DisplayName("cold start reads from first record and lag counts unread records")
+    void coldStartReadsFromFirstRecordAndLagCountsUnreadRecords() {
         Path venue = tmp.resolve("q");
         List<Long> indexes = TestQueues.writeLongs(venue, 10, 20, 30, 40, 50);
         try (ChronicleFeedSource<Long> source = TestQueues.longSource("q", venue)) {
@@ -88,7 +93,8 @@ class ChronicleFeedSourceTest {
     }
 
     @Test
-    void resume_continuesJustAfterTheCheckpointedIndex() {
+    @DisplayName("resume continues just after the checkpointed index")
+    void resumeContinuesJustAfterTheCheckpointedIndex() {
         Path venue = tmp.resolve("q");
         List<Long> indexes = TestQueues.writeLongs(venue, 10, 20, 30, 40);
         try (ChronicleFeedSource<Long> source = TestQueues.longSource("q", venue)) {
@@ -103,7 +109,8 @@ class ChronicleFeedSourceTest {
     }
 
     @Test
-    void checkpointedIndexThatNoLongerExists_isAGap_andRestartsFromFirstRecord() {
+    @DisplayName("checkpointed index that no longer exists is a gap and restarts from first record")
+    void checkpointedIndexThatNoLongerExistsIsAGapAndRestartsFromFirstRecord() {
         Path venue = tmp.resolve("q");
         List<Long> old = TestQueues.writeLongs(venue, 1, 2, 3, 4, 5);
         TestQueues.deleteRecursively(venue);
@@ -121,7 +128,8 @@ class ChronicleFeedSourceTest {
     }
 
     @Test
-    void recordsAppendedAfterOpen_areSeen() {
+    @DisplayName("records appended after open are seen")
+    void recordsAppendedAfterOpenAreSeen() {
         Path venue = tmp.resolve("q");
         TestQueues.writeLongs(venue, 1);
         try (ChronicleFeedSource<Long> source = TestQueues.longSource("q", venue)) {
@@ -140,7 +148,8 @@ class ChronicleFeedSourceTest {
     }
 
     @Test
-    void openingTwice_isRejected() {
+    @DisplayName("opening twice is rejected")
+    void openingTwiceIsRejected() {
         Path venue = tmp.resolve("q");
         TestQueues.writeLongs(venue, 1);
         try (ChronicleFeedSource<Long> source = TestQueues.longSource("q", venue)) {

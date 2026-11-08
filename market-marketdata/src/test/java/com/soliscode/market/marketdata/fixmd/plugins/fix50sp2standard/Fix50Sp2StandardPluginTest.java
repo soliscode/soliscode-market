@@ -4,6 +4,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.OptionalInt;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.api.BookChanged;
@@ -61,7 +62,8 @@ final class Fix50Sp2StandardPluginTest {
     }
 
     @Test
-    void rfqTradePrintBody_carriesTheMark_likeFix44() {
+    @DisplayName("rfq trade print body carries the mark like fix 44")
+    void rfqTradePrintBodyCarriesTheMarkLikeFix44() {
         // T-0307: the mark is in the shared body encoding.
         for (final int tag : new int[] {275, 625, 277, 0}) {
             final TradePrintEvent trade = rfqTrade(tag, tag == 0 ? "" : "RFQ");
@@ -80,7 +82,8 @@ final class Fix50Sp2StandardPluginTest {
     }
 
     @Test
-    void snapshotBody_lastTradeEntry_carriesTheRfqMark() {
+    @DisplayName("snapshot body last trade entry carries the rfq mark")
+    void snapshotBodyLastTradeEntryCarriesTheRfqMark() {
         final SnapshotEvent base = snapshot();
         final SnapshotEvent snap = new SnapshotEvent() {
             @Override public int instrumentId() { return base.instrumentId(); }

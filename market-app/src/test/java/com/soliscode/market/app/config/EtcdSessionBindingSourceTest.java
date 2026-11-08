@@ -2,6 +2,7 @@ package com.soliscode.market.app.config;
 
 import java.nio.charset.StandardCharsets;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -14,7 +15,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 class EtcdSessionBindingSourceTest {
 
     @Test
-    void theActiveHost_isReadFromTheOrchestratorsBindingRecord() {
+    @DisplayName("the active host is read from the orchestrators binding record")
+    void theActiveHostIsReadFromTheOrchestratorsBindingRecord() {
         String record = "{\"region\":\"us-east-test\",\"activeHostId\":\"host-2\",\"boundAtEpochMillis\":1,"
                 + "\"boundByOperator\":\"ops\"}";
 
@@ -23,7 +25,8 @@ class EtcdSessionBindingSourceTest {
     }
 
     @Test
-    void aRecordWithoutAnActiveHost_namesNone() {
+    @DisplayName("a record without an active host names none")
+    void aRecordWithoutAnActiveHostNamesNone() {
         assertThat(EtcdSessionBindingSource.activeHost(ByteSequence.from("{}", StandardCharsets.UTF_8))).isNull();
     }
 }

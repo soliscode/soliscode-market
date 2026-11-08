@@ -7,6 +7,7 @@ import java.util.Map;
 import java.util.Set;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -90,21 +91,24 @@ class RfqDealerSelectionTest {
     }
 
     @Test
-    void aRequestNamingFirms_invitesTheirSessionsOnly_everySessionOfAFirm() {
+    @DisplayName("a request naming firms invites their sessions only every session of a firm")
+    void aRequestNamingFirmsInvitesTheirSessionsOnlyEverySessionOfAFirm() {
         open(new int[] {D2A, D2B, D3, D4}, 2, 4);
 
         assertThat(invited()).containsExactlyInAnyOrder(D2A, D2B, D4);
     }
 
     @Test
-    void askingAll_invitesEveryListedDealer_butTheRequestersOwnFirm() {
+    @DisplayName("asking all invites every listed dealer but the requesters own firm")
+    void askingAllInvitesEveryListedDealerButTheRequestersOwnFirm() {
         open(new int[] {OWN, D2A, D2B, D3, D4});
 
         assertThat(invited()).containsExactlyInAnyOrder(D2A, D2B, D3, D4);
     }
 
     @Test
-    void namingMoreFirmsThanTheMaximum_isRefused8() {
+    @DisplayName("naming more firms than the maximum is refused 8")
+    void namingMoreFirmsThanTheMaximumIsRefused8() {
         policy.max = 2;
 
         RfqProcessor processor = open(new int[] {D2A, D3, D4}, 2, 3, 4);
@@ -113,7 +117,8 @@ class RfqDealerSelectionTest {
     }
 
     @Test
-    void theMaximum_doesNotLimitAskingAll() {
+    @DisplayName("the maximum does not limit asking all")
+    void theMaximumDoesNotLimitAskingAll() {
         policy.max = 1;
 
         open(new int[] {D2A, D3, D4});
@@ -122,29 +127,34 @@ class RfqDealerSelectionTest {
     }
 
     @Test
-    void namingTheRequestersOwnFirm_isRefused6() {
+    @DisplayName("naming the requesters own firm is refused 6")
+    void namingTheRequestersOwnFirmIsRefused6() {
         assertRefused(open(new int[] {OWN, D3}, REQUESTER_FIRM), 6, "Dealer firm 1 may not be asked");
     }
 
     @Test
-    void namingAFirmThatIsNoDealer_isRefused6() {
+    @DisplayName("naming a firm that is no dealer is refused 6")
+    void namingAFirmThatIsNoDealerIsRefused6() {
         assertRefused(open(new int[] {D3}, 9), 6, "Dealer firm 9 may not be asked");
     }
 
     @Test
-    void namingAFirmWithNoDealerOnTheInstrumentsList_isRefused6() {
+    @DisplayName("naming a firm with no dealer on the instruments list is refused 6")
+    void namingAFirmWithNoDealerOnTheInstrumentsListIsRefused6() {
         assertRefused(open(new int[] {D2A, D3}, 4), 6, "Dealer firm 4 may not be asked");
     }
 
     @Test
-    void namingAFirmOutsideTheRequestersRelationships_isRefused6_withTheSameText() {
+    @DisplayName("naming a firm outside the requesters relationships is refused 6 with the same text")
+    void namingAFirmOutsideTheRequestersRelationshipsIsRefused6WithTheSameText() {
         policy.relationships.put(REQUESTER_FIRM, Set.of(2));
 
         assertRefused(open(new int[] {D2A, D3}, 2, 3), 6, "Dealer firm 3 may not be asked");
     }
 
     @Test
-    void askingAll_underRelationships_invitesOnlyTheRelatedFirms_andNoSessionWithoutAFirm() {
+    @DisplayName("asking all under relationships invites only the related firms and no session without a firm")
+    void askingAllUnderRelationshipsInvitesOnlyTheRelatedFirmsAndNoSessionWithoutAFirm() {
         policy.relationships.put(REQUESTER_FIRM, Set.of(2, 4));
 
         open(new int[] {D2A, D2B, D3, D4, LONE_1});
@@ -153,7 +163,8 @@ class RfqDealerSelectionTest {
     }
 
     @Test
-    void belowTheMinimum_byNamingTooFew_isRefused8() {
+    @DisplayName("below the minimum by naming too few is refused 8")
+    void belowTheMinimumByNamingTooFewIsRefused8() {
         policy.min = 3;
 
         assertRefused(open(new int[] {D2A, D2B, D3, D4}, 2, 3), 8,
@@ -161,7 +172,9 @@ class RfqDealerSelectionTest {
     }
 
     @Test
-    void belowTheMinimum_becauseNamedFirmsAreLoggedOff_isRefused8_aFirmOfTwoSessionsCountingOnce() {
+    @DisplayName("below the minimum because named firms are logged off is refused 8 a firm of two sessions counting "
+            + "once")
+    void belowTheMinimumBecauseNamedFirmsAreLoggedOffIsRefused8AFirmOfTwoSessionsCountingOnce() {
         policy.min = 3;
         offline.add(D4);
 
@@ -170,7 +183,8 @@ class RfqDealerSelectionTest {
     }
 
     @Test
-    void aNamedFirmLoggedOff_isLeftOut_whenTheOthersMeetTheMinimum() {
+    @DisplayName("a named firm logged off is left out when the others meet the minimum")
+    void aNamedFirmLoggedOffIsLeftOutWhenTheOthersMeetTheMinimum() {
         offline.add(D4);
 
         open(new int[] {D2A, D3, D4}, 2, 3, 4);
@@ -179,7 +193,8 @@ class RfqDealerSelectionTest {
     }
 
     @Test
-    void theCapacity_isFilledFirmByFirm_soEveryNamedFirmIsInvited() {
+    @DisplayName("the capacity is filled firm by firm so every named firm is invited")
+    void theCapacityIsFilledFirmByFirmSoEveryNamedFirmIsInvited() {
         policy.min = 2;
         int[] list = {60, 61, 62, 63, D3};
         for (int d = 60; d <= 63; d++) {
@@ -193,7 +208,8 @@ class RfqDealerSelectionTest {
     }
 
     @Test
-    void sessionsWithNoFirm_eachCountAsADealerOfTheirOwn() {
+    @DisplayName("sessions with no firm each count as a dealer of their own")
+    void sessionsWithNoFirmEachCountAsADealerOfTheirOwn() {
         policy.min = 2;
 
         open(new int[] {LONE_1, LONE_2});
@@ -202,7 +218,8 @@ class RfqDealerSelectionTest {
     }
 
     @Test
-    void underFirstResponse_oneFirmOfTwoSessions_isTaken() {
+    @DisplayName("under first response one firm of two sessions is taken")
+    void underFirstResponseOneFirmOfTwoSessionsIsTaken() {
         policy.singleDealer = true;
 
         open(new int[] {D2A, D2B});
@@ -211,14 +228,16 @@ class RfqDealerSelectionTest {
     }
 
     @Test
-    void underFirstResponse_twoFirms_areRefused99() {
+    @DisplayName("under first response two firms are refused 99")
+    void underFirstResponseTwoFirmsAreRefused99() {
         policy.singleDealer = true;
 
         assertRefused(open(new int[] {D2A, D3}), 99, "FIRST_RESPONSE window type requires a single-dealer RFQ");
     }
 
     @Test
-    void noDealerList_underReject_isRefused_evenWhenTheRequestNamesDealers() {
+    @DisplayName("no dealer list under reject is refused even when the request names dealers")
+    void noDealerListUnderRejectIsRefusedEvenWhenTheRequestNamesDealers() {
         RfqProcessor processor = new RfqProcessor(8, new QuoteTypeEnforcer(false, 1));
         RfqEngineTestSupport.TestRfqCommand request =
             RfqEngineTestSupport.TestRfqCommand.quoteRequest(RFQ_ID, REQUESTER, INSTRUMENT, 0, 1_000L);
@@ -230,7 +249,8 @@ class RfqDealerSelectionTest {
     }
 
     @Test
-    void underEveryDealer_aNamedFirmLoggedOn_isInvited() {
+    @DisplayName("under every dealer a named firm logged on is invited")
+    void underEveryDealerANamedFirmLoggedOnIsInvited() {
         RfqProcessor processor = new RfqProcessor(8, new QuoteTypeEnforcer(false, 1));
         RfqEngineTestSupport.TestRfqCommand request =
             RfqEngineTestSupport.TestRfqCommand.quoteRequest(RFQ_ID, REQUESTER, INSTRUMENT, 0, 1_000L);

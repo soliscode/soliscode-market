@@ -3,6 +3,7 @@ package com.soliscode.market.matching;
 import java.util.List;
 import java.util.stream.Stream;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -49,7 +50,8 @@ class ScheduleHoldsAHaltTest {
 
     @ParameterizedTest(name = "{0}: {1}")
     @MethodSource("everyBoundaryFromEveryStop")
-    void aBoundary_doesNotMoveAStoppedInstrument(final TradingState stop, final String boundary,
+    @DisplayName("a boundary does not move a stopped instrument")
+    void aBoundaryDoesNotMoveAStoppedInstrument(final TradingState stop, final String boundary,
             final TradingState target, final AuctionSubPhase subPhase, final long marker) {
         TestVenue venue = new TestVenue(TradingState.CONTINUOUS, MaxVolumeAuctionStrategy.INSTANCE);
         venue.apply(order(1L, 0, 100_0000L, 10L));
@@ -72,7 +74,8 @@ class ScheduleHoldsAHaltTest {
     }
 
     @Test
-    void aBoundary_stillMovesAnInstrumentThatIsNotStopped() {
+    @DisplayName("a boundary still moves an instrument that is not stopped")
+    void aBoundaryStillMovesAnInstrumentThatIsNotStopped() {
         TestVenue venue = new TestVenue(TradingState.CONTINUOUS, MaxVolumeAuctionStrategy.INSTANCE);
 
         venue.apply(transition(TradingState.PRE_CLOSE, AuctionSubPhase.NONE, ScheduleReconcile.SCHEDULED));
@@ -85,7 +88,8 @@ class ScheduleHoldsAHaltTest {
     }
 
     @Test
-    void anOrdinaryTransition_stillLiftsAHalt() {
+    @DisplayName("an ordinary transition still lifts a halt")
+    void anOrdinaryTransitionStillLiftsAHalt() {
         // An unmarked transition is an operator's (or a test's): the table decides, as before.
         TestVenue venue = new TestVenue(TradingState.HALTED, MaxVolumeAuctionStrategy.INSTANCE);
 
@@ -95,7 +99,8 @@ class ScheduleHoldsAHaltTest {
     }
 
     @Test
-    void aResumeInsideTradingHours_goesToContinuousTrading() {
+    @DisplayName("a resume inside trading hours goes to continuous trading")
+    void aResumeInsideTradingHoursGoesToContinuousTrading() {
         TestVenue venue = new TestVenue(TradingState.HALTED, MaxVolumeAuctionStrategy.INSTANCE);
 
         venue.apply(resume(TradingState.CONTINUOUS, AuctionSubPhase.NONE, 0L));
@@ -109,7 +114,8 @@ class ScheduleHoldsAHaltTest {
     }
 
     @Test
-    void aResumeInTheClosingWindow_goesIntoTheClosingAuctionCall_withItsDeadline() {
+    @DisplayName("a resume in the closing window goes into the closing auction call with its deadline")
+    void aResumeInTheClosingWindowGoesIntoTheClosingAuctionCallWithItsDeadline() {
         // HALTED -> CLOSING_AUCTION is not in the transition table: a resume reaches it even so.
         TestVenue venue = new TestVenue(TradingState.SUSPENDED, MaxVolumeAuctionStrategy.INSTANCE);
 
@@ -123,7 +129,8 @@ class ScheduleHoldsAHaltTest {
     }
 
     @Test
-    void aResumeOutsideTradingHours_closesTheInstrument() {
+    @DisplayName("a resume outside trading hours closes the instrument")
+    void aResumeOutsideTradingHoursClosesTheInstrument() {
         // HALTED -> CLOSED is not in the transition table either.
         TestVenue venue = new TestVenue(TradingState.HALTED, MaxVolumeAuctionStrategy.INSTANCE);
 
@@ -137,7 +144,8 @@ class ScheduleHoldsAHaltTest {
     }
 
     @Test
-    void aResumeOverACrossedBook_uncrossesItFirst() {
+    @DisplayName("a resume over a crossed book uncrosses it first")
+    void aResumeOverACrossedBookUncrossesItFirst() {
         // Orders that cross rest while the instrument is halted (a halt taken during a call).
         TestVenue venue = new TestVenue(TradingState.PRE_OPEN, MaxVolumeAuctionStrategy.INSTANCE);
         venue.apply(order(1L, 0, 105_0000L, 10L));
@@ -153,7 +161,8 @@ class ScheduleHoldsAHaltTest {
     }
 
     @Test
-    void aResumeOfAnInstrumentThatIsNotStopped_isAnOrdinaryTransition() {
+    @DisplayName("a resume of an instrument that is not stopped is an ordinary transition")
+    void aResumeOfAnInstrumentThatIsNotStoppedIsAnOrdinaryTransition() {
         TestVenue venue = new TestVenue(TradingState.PRE_OPEN, MaxVolumeAuctionStrategy.INSTANCE);
 
         // PRE_OPEN -> CLOSED is not in the table: refused, as an unmarked transition would be.
@@ -163,7 +172,8 @@ class ScheduleHoldsAHaltTest {
     }
 
     @Test
-    void aReplayOfTheSameCommands_reachesTheSameState() {
+    @DisplayName("a replay of the same commands reaches the same state")
+    void aReplayOfTheSameCommandsReachesTheSameState() {
         List<MutableMatchingCommand> commands = List.of(
                 order(1L, 0, 99_0000L, 10L),
                 transition(TradingState.HALTED, AuctionSubPhase.NONE, 0L),

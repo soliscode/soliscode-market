@@ -4,6 +4,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Optional;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -54,7 +55,8 @@ final class MdRequestInstrumentsTest {
     }
 
     @Test
-    void symbolsOnly_nameNoSecurityId() {
+    @DisplayName("symbols only name no security id")
+    void symbolsOnlyNameNoSecurityId() {
         fields("262=R|55=AAPL|55=MSFT");
 
         assertThat(entries.namesSecurityId()).isFalse();
@@ -62,7 +64,8 @@ final class MdRequestInstrumentsTest {
     }
 
     @Test
-    void aPair_resolvesToItsInstrumentsSymbol() {
+    @DisplayName("a pair resolves to its instruments symbol")
+    void aPairResolvesToItsInstrumentsSymbol() {
         fields("48=" + CUSIP + "|22=1");
 
         assertThat(entries.namesSecurityId()).isTrue();
@@ -71,7 +74,8 @@ final class MdRequestInstrumentsTest {
     }
 
     @Test
-    void entriesNamedEachWay_resolveInRequestOrder() {
+    @DisplayName("entries named each way resolve in request order")
+    void entriesNamedEachWayResolveInRequestOrder() {
         fields("55=MSFT|55=UST10Y|48=" + CUSIP + "|22=1|55=AAPL|48=" + ISIN + "|22=4");
 
         assertThat(entries.resolve(instruments)).isTrue();
@@ -79,7 +83,8 @@ final class MdRequestInstrumentsTest {
     }
 
     @Test
-    void aSymbolAndThePairOfTheSameInstrument_inOneEntry() {
+    @DisplayName("a symbol and the pair of the same instrument in one entry")
+    void aSymbolAndThePairOfTheSameInstrumentInOneEntry() {
         fields("55=UST10Y|48=" + CUSIP + "|22=1");
 
         assertThat(entries.count()).isEqualTo(1);
@@ -88,7 +93,8 @@ final class MdRequestInstrumentsTest {
     }
 
     @Test
-    void entriesDelimitedBySecurityId_areSplitThere() {
+    @DisplayName("entries delimited by security id are split there")
+    void entriesDelimitedBySecurityIdAreSplitThere() {
         fields("48=" + CUSIP + "|22=1|55=UST10Y|48=" + ISIN + "|22=4");
 
         assertThat(entries.count()).isEqualTo(2);
@@ -97,7 +103,8 @@ final class MdRequestInstrumentsTest {
     }
 
     @Test
-    void anUnknownPair_isRefusedAsAnUnknownInstrument() {
+    @DisplayName("an unknown pair is refused as an unknown instrument")
+    void anUnknownPairIsRefusedAsAnUnknownInstrument() {
         fields("48=000000000|22=1");
 
         assertThat(entries.resolve(instruments)).isFalse();
@@ -106,7 +113,8 @@ final class MdRequestInstrumentsTest {
     }
 
     @Test
-    void aPairAndASymbolOfDifferentInstruments_isRefused() {
+    @DisplayName("a pair and a symbol of different instruments is refused")
+    void aPairAndASymbolOfDifferentInstrumentsIsRefused() {
         fields("55=AAPL|48=" + CUSIP + "|22=1");
 
         assertThat(entries.resolve(instruments)).isFalse();
@@ -115,7 +123,8 @@ final class MdRequestInstrumentsTest {
     }
 
     @Test
-    void halfAPair_isRefused() {
+    @DisplayName("half a pair is refused")
+    void halfAPairIsRefused() {
         fields("48=" + CUSIP);
         assertThat(entries.resolve(instruments)).isFalse();
         assertThat(entries.refusalUnknownInstrument()).isFalse();
@@ -127,7 +136,8 @@ final class MdRequestInstrumentsTest {
     }
 
     @Test
-    void anUnsupportedSource_isRefused() {
+    @DisplayName("an unsupported source is refused")
+    void anUnsupportedSourceIsRefused() {
         fields("48=X|22=Z");
 
         assertThat(entries.resolve(instruments)).isFalse();
@@ -136,7 +146,8 @@ final class MdRequestInstrumentsTest {
     }
 
     @Test
-    void withoutAnInstrumentService_everyPairIsUnknown() {
+    @DisplayName("without an instrument service every pair is unknown")
+    void withoutAnInstrumentServiceEveryPairIsUnknown() {
         fields("48=" + CUSIP + "|22=1");
 
         assertThat(entries.resolve(null)).isFalse();
@@ -144,7 +155,8 @@ final class MdRequestInstrumentsTest {
     }
 
     @Test
-    void moreEntriesThanAreRead_overflow() {
+    @DisplayName("more entries than are read overflow")
+    void moreEntriesThanAreReadOverflow() {
         final StringBuilder many = new StringBuilder("262=R");
         for (int i = 0; i <= MdRequestInstruments.MAX_ENTRIES; i++) {
             many.append("|48=").append(i).append("|22=1");

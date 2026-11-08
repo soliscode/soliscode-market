@@ -1,5 +1,6 @@
 package com.soliscode.market.admin;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -15,13 +16,15 @@ class AdminCommandRateLimiterTest {
     }
 
     @Test
-    void should_allowFirstCommand_withinLimit() {
+    @DisplayName("should allow first command within limit")
+    void shouldAllowFirstCommandWithinLimit() {
         AdminCommandRateLimiter limiter = new AdminCommandRateLimiter(10);
         assertThat(limiter.isAllowed("conn1", commandWithType(1))).isTrue();
     }
 
     @Test
-    void should_allowMultipleCommands_withinLimit() {
+    @DisplayName("should allow multiple commands within limit")
+    void shouldAllowMultipleCommandsWithinLimit() {
         AdminCommandRateLimiter limiter = new AdminCommandRateLimiter(100);
         for (int i = 0; i < 50; i++) {
             assertThat(limiter.isAllowed("conn1", commandWithType(1))).isTrue();
@@ -29,7 +32,8 @@ class AdminCommandRateLimiterTest {
     }
 
     @Test
-    void should_rejectCommand_whenRateLimitExceeded() {
+    @DisplayName("should reject command when rate limit exceeded")
+    void shouldRejectCommandWhenRateLimitExceeded() {
         AdminCommandRateLimiter limiter = new AdminCommandRateLimiter(2);
         limiter.isAllowed("conn1", commandWithType(1));
         limiter.isAllowed("conn1", commandWithType(1));
@@ -38,7 +42,8 @@ class AdminCommandRateLimiterTest {
     }
 
     @Test
-    void should_exemptKillSwitchCommands_fromRateLimit() {
+    @DisplayName("should exempt kill switch commands from rate limit")
+    void shouldExemptKillSwitchCommandsFromRateLimit() {
         AdminCommandRateLimiter limiter = new AdminCommandRateLimiter(1);
         // Exhaust rate limit
         limiter.isAllowed("conn1", commandWithType(1));
@@ -53,7 +58,8 @@ class AdminCommandRateLimiterTest {
     }
 
     @Test
-    void should_exemptReadOnlyQueries_fromRateLimit() {
+    @DisplayName("should exempt read only queries from rate limit")
+    void shouldExemptReadOnlyQueriesFromRateLimit() {
         AdminCommandRateLimiter limiter = new AdminCommandRateLimiter(1);
         limiter.isAllowed("conn1", commandWithType(1));
         limiter.isAllowed("conn1", commandWithType(1));
@@ -67,7 +73,8 @@ class AdminCommandRateLimiterTest {
     }
 
     @Test
-    void should_trackRateLimits_perConnection() {
+    @DisplayName("should track rate limits per connection")
+    void shouldTrackRateLimitsPerConnection() {
         AdminCommandRateLimiter limiter = new AdminCommandRateLimiter(2);
         limiter.isAllowed("conn1", commandWithType(1));
         limiter.isAllowed("conn1", commandWithType(1));
@@ -77,7 +84,8 @@ class AdminCommandRateLimiterTest {
     }
 
     @Test
-    void should_rateLimitStateMutatingCommands_types1to6() {
+    @DisplayName("should rate limit state mutating commands types 1 to 6")
+    void shouldRateLimitStateMutatingCommandsTypes1to6() {
         AdminCommandRateLimiter limiter = new AdminCommandRateLimiter(1);
         for (int type = 1; type <= 6; type++) {
             AdminCommandRateLimiter perType = new AdminCommandRateLimiter(1);
@@ -88,7 +96,8 @@ class AdminCommandRateLimiterTest {
     }
 
     @Test
-    void should_rateLimitStateMutatingCommands_types10to13() {
+    @DisplayName("should rate limit state mutating commands types 10 to 13")
+    void shouldRateLimitStateMutatingCommandsTypes10to13() {
         for (int type = 10; type <= 13; type++) {
             AdminCommandRateLimiter perType = new AdminCommandRateLimiter(1);
             perType.isAllowed("c", commandWithType(type));

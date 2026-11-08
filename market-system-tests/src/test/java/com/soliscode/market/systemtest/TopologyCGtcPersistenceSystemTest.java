@@ -6,6 +6,7 @@ import java.time.Duration;
 import java.util.UUID;
 import java.util.concurrent.locks.LockSupport;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.Banner;
@@ -56,7 +57,8 @@ class TopologyCGtcPersistenceSystemTest {
     /// senderCompID (a brand-new sessionId is allocated), then issues
     /// an OrderCancelRequest with the original ClOrdID.
     @Test
-    void should_preserveGtcOwnership_acrossProcessRestart_byOriginalCompId() throws Exception {
+    @DisplayName("should preserve gtc ownership across process restart by original comp id")
+    void shouldPreserveGtcOwnershipAcrossProcessRestartByOriginalCompId() throws Exception {
         Path dir = Files.createTempDirectory("gc-gtc-");
         String commandLogPath = dir + "/commands";
         String eventLogPath = dir + "/events";
@@ -125,7 +127,7 @@ class TopologyCGtcPersistenceSystemTest {
     }
 
     /// T-0148 / ADR-020 regression — same flow as
-    /// [#should_preserveGtcOwnership_acrossProcessRestart_byOriginalCompId],
+    /// [#shouldPreserveGtcOwnershipAcrossProcessRestartByOriginalCompId],
     /// but the restarted venue logs on a DECOY participant first so the
     /// reconnecting owner receives a DIFFERENT intSessionId than the one
     /// encoded in the recovered order's orderId. The CANCELLED
@@ -133,7 +135,8 @@ class TopologyCGtcPersistenceSystemTest {
     /// poller's participant-CompID fallback (before T-0148 the event
     /// routed to the stale id and was dropped, or hit the decoy).
     @Test
-    void should_routeRecoveredOrderEvents_when_intSessionIdDiffersAfterRestart() throws Exception {
+    @DisplayName("should route recovered order events when int session id differs after restart")
+    void shouldRouteRecoveredOrderEventsWhenIntSessionIdDiffersAfterRestart() throws Exception {
         Path dir = Files.createTempDirectory("gc-gtc-adr020-");
         String commandLogPath = dir + "/commands";
         String eventLogPath = dir + "/events";
@@ -209,7 +212,8 @@ class TopologyCGtcPersistenceSystemTest {
     /// SenderCompID and observing a fill on the new sell. The fill
     /// proves the GTC buy was recovered into the book.
     @Test
-    void should_preserveGtcOnBook_acrossProcessRestart() throws Exception {
+    @DisplayName("should preserve gtc on book across process restart")
+    void shouldPreserveGtcOnBookAcrossProcessRestart() throws Exception {
         Path dir = Files.createTempDirectory("gc-gtc-rest-");
         String commandLogPath = dir + "/commands";
         String eventLogPath = dir + "/events";

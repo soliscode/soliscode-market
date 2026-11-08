@@ -422,7 +422,7 @@ market:
           cancel-on-disconnect: true
           allowed-instruments: "*"
         # T-0131 — Artio sibling of CCLIENT2 used by multi-session
-        # smoke tests (fullMatch_producesFills / partialMatch_leavesResidue).
+        # smoke tests (fullMatchProducesFills / partialMatchLeavesResidue).
         - target-comp-id: ARTIOCCLIENT2
           heartbeat-interval: 30
           cancel-on-disconnect: true

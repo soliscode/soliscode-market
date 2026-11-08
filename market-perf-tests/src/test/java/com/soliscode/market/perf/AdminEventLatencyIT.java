@@ -8,6 +8,7 @@ import java.util.UUID;
 import java.util.concurrent.locks.LockSupport;
 
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestMethodOrder;
@@ -97,7 +98,8 @@ class AdminEventLatencyIT extends IncrementalTopologyASystemTest {
     /// §4.8 HALT_INSTRUMENT propagation: admin command → first rejected
     /// order on the halted instrument.
     @Test
-    void haltInstrumentPropagation_p99BelowDevSlo() {
+    @DisplayName("halt instrument propagation p99 below dev slo")
+    void haltInstrumentPropagationP99BelowDevSlo() {
         long[] propagationNs = new long[ITERATIONS_HALT];
 
         for (int i = 0; i < ITERATIONS_HALT; i++) {
@@ -138,7 +140,8 @@ class AdminEventLatencyIT extends IncrementalTopologyASystemTest {
     /// §4.8 SUSPEND_INSTRUMENT propagation: admin command → first
     /// rejected order on the suspended instrument.
     @Test
-    void suspendInstrumentPropagation_p99BelowDevSlo() {
+    @DisplayName("suspend instrument propagation p99 below dev slo")
+    void suspendInstrumentPropagationP99BelowDevSlo() {
         long[] propagationNs = new long[ITERATIONS_SUSPEND];
 
         for (int i = 0; i < ITERATIONS_SUSPEND; i++) {
@@ -186,7 +189,8 @@ class AdminEventLatencyIT extends IncrementalTopologyASystemTest {
     /// per-order cancel cascade is exercised by `KillSwitchSystemTest`.
     /// Documented in §9.
     @Test
-    void killSwitchFirmBlock_p99BelowDevSlo() {
+    @DisplayName("kill switch firm block p99 below dev slo")
+    void killSwitchFirmBlockP99BelowDevSlo() {
         int firmId = sessionRegistry.firmId("IMARKET", "ICLIENT1");
         if (firmId == 0) {
             throw new IllegalStateException(
@@ -239,7 +243,8 @@ class AdminEventLatencyIT extends IncrementalTopologyASystemTest {
     /// first observable behaviour change (NewOrderSingle rejected with
     /// "market not open").
     @Test
-    void phaseChangeBroadcast_p99BelowDevSlo() {
+    @DisplayName("phase change broadcast p99 below dev slo")
+    void phaseChangeBroadcastP99BelowDevSlo() {
         long[] propagationNs = new long[ITERATIONS_PHASE];
 
         for (int i = 0; i < ITERATIONS_PHASE; i++) {

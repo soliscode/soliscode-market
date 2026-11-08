@@ -9,6 +9,7 @@ import java.util.concurrent.locks.LockSupport;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Disabled;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.slf4j.Logger;
@@ -90,7 +91,8 @@ class SessionLayerWarmStandbyRtoIT extends HaContainerTestBase {
 
     /// Clean kill: traffic settles to quiescence, then the primary is killed.
     @Test
-    void cleanKill_rtoBounded() {
+    @DisplayName("clean kill rto bounded")
+    void cleanKillRtoBounded() {
         // Drive a settled batch of crossing orders and await all acks.
         driveCrossingBatch(20);
 
@@ -104,7 +106,8 @@ class SessionLayerWarmStandbyRtoIT extends HaContainerTestBase {
     /// Kill mid-batch: the primary is killed while a sustained ~50/s order
     /// stream is in flight (acks not awaited).
     @Test
-    void killMidBatch_rtoBounded() throws InterruptedException {
+    @DisplayName("kill mid batch rto bounded")
+    void killMidBatchRtoBounded() throws InterruptedException {
         BackgroundTraffic traffic = new BackgroundTraffic();
         Thread t = new Thread(traffic, "rto-mid-batch-traffic");
         t.setDaemon(true);
@@ -126,7 +129,8 @@ class SessionLayerWarmStandbyRtoIT extends HaContainerTestBase {
     /// active. Container boundaries preclude a precise mid-snapshot hook, so
     /// this is a representative timing variant, not a deterministic mid-write.
     @Test
-    void killDuringSnapshot_rtoBounded() {
+    @DisplayName("kill during snapshot rto bounded")
+    void killDuringSnapshotRtoBounded() {
         // High-volume burst to grow state / drive a snapshot, then kill at once.
         driveCrossingBatch(200);
         long rtoNanos = killAndMeasureRto();
@@ -138,7 +142,8 @@ class SessionLayerWarmStandbyRtoIT extends HaContainerTestBase {
     /// poll without waiting out the TTL-expiry window. Faster than the kill
     /// path, but still second-scale (integer-second poll granularity).
     @Test
-    void plannedGracefulFailover_rtoFasterThanUnplannedBound() {
+    @DisplayName("planned graceful failover rto faster than unplanned bound")
+    void plannedGracefulFailoverRtoFasterThanUnplannedBound() {
         driveCrossingBatch(20);
         awaitStandbyLagBelow(0L, SYNC_TIMEOUT);
 

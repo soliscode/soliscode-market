@@ -7,6 +7,7 @@ import java.util.UUID;
 import java.util.concurrent.locks.LockSupport;
 
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ConfigurableApplicationContext;
@@ -68,7 +69,8 @@ class GtdExpirySystemTest extends TopologyASystemTest {
     /// post-close at 16:30 and opens at 09:30. Nothing here sends a transition or a cancel: the
     /// clock is moved to just before the close and runs across it.
     @Test
-    void atTheClose_anOrderGoodTillToday_expires_andOneGoodTillTomorrow_staysUntilTomorrowsClose() {
+    @DisplayName("at the close an order good till today expires and one good till tomorrow stays until tomorrows close")
+    void atTheCloseAnOrderGoodTillTodayExpiresAndOneGoodTillTomorrowStaysUntilTomorrowsClose() {
         String today = id();
         artioOrderEntryClient.send(gtd(today, '1', "10", "80").expireDate(TODAY).build(), today);
         assertThat(artioOrderEntryClient.awaitExecReport(today, TIMEOUT).getChar(FixTags.EXEC_TYPE)).isEqualTo('0');
@@ -104,7 +106,8 @@ class GtdExpirySystemTest extends TopologyASystemTest {
     }
 
     @Test
-    void anOrderWithAnExpireDate_expiresAtTheEndOfThatDay() {
+    @DisplayName("an order with an expire date expires at the end of that day")
+    void anOrderWithAnExpireDateExpiresAtTheEndOfThatDay() {
         String id = id();
         artioOrderEntryClient.send(gtd(id, '1', "10", "80").expireDate(TODAY).build(), id);
         assertThat(artioOrderEntryClient.awaitExecReport(id, TIMEOUT).getChar(FixTags.EXEC_TYPE)).isEqualTo('0');
@@ -119,7 +122,8 @@ class GtdExpirySystemTest extends TopologyASystemTest {
     }
 
     @Test
-    void anOrderWithAnExpireTime_expiresAtThatTime_keepingWhatItFilled() {
+    @DisplayName("an order with an expire time expires at that time keeping what it filled")
+    void anOrderWithAnExpireTimeExpiresAtThatTimeKeepingWhatItFilled() {
         ArtioFixTestClient seller = additionalArtioOrderEntryClient("ARTIOCLIENT2");
         String id = id();
         artioOrderEntryClient.send(gtd(id, '1', "100", "81").expireTime("20260105-18:00:00").build(), id);
@@ -139,7 +143,8 @@ class GtdExpirySystemTest extends TopologyASystemTest {
     }
 
     @Test
-    void anOrderWhoseExpiryIsNotInTheFuture_orThatNamesNone_isRejected() {
+    @DisplayName("an order whose expiry is not in the future or that names none is rejected")
+    void anOrderWhoseExpiryIsNotInTheFutureOrThatNamesNoneIsRejected() {
         String past = id();
         artioOrderEntryClient.send(gtd(past, '1', "10", "80").expireDate("20260104").build(), past);
         FixView rejected = artioOrderEntryClient.awaitExecReport(past, TIMEOUT);
@@ -153,7 +158,8 @@ class GtdExpirySystemTest extends TopologyASystemTest {
     }
 
     @Test
-    void anOrderCancelledBeforeItsExpiry_isNotExpiredLater() {
+    @DisplayName("an order cancelled before its expiry is not expired later")
+    void anOrderCancelledBeforeItsExpiryIsNotExpiredLater() {
         String id = id();
         artioOrderEntryClient.send(gtd(id, '1', "10", "80").expireDate(TODAY).build(), id);
         artioOrderEntryClient.awaitExecReport(id, TIMEOUT);

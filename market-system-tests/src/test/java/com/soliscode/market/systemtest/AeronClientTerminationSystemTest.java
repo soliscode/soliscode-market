@@ -17,6 +17,7 @@ import java.util.stream.Stream;
 
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -91,7 +92,8 @@ class AeronClientTerminationSystemTest {
     /// driver that the test owns and closes. The venue's Aeron clients time the driver out; the
     /// venue logs the cause and exits with the documented code through its normal shutdown.
     @Test
-    void whenTheMediaDriverDies_theVenueLogsTheCause_andExitsInAnOrderlyWay() throws Exception {
+    @DisplayName("when the media driver dies the venue logs the cause and exits in an orderly way")
+    void whenTheMediaDriverDiesTheVenueLogsTheCauseAndExitsInAnOrderlyWay() throws Exception {
         Path aeronDir = workDir.resolve("aeron-external");
         externalDriver = MediaDriver.launch(new MediaDriver.Context()
                 .aeronDirectoryName(aeronDir.toString())
@@ -122,7 +124,8 @@ class AeronClientTerminationSystemTest {
     /// stale keepalive first and the venue stops in an orderly way. Both are acceptable. A
     /// segmentation fault is not.
     @Test
-    void afterAPauseLongerThanTheDriverTimeout_theVenueCarriesOnOrExitsInAnOrderlyWay() throws Exception {
+    @DisplayName("after a pause longer than the driver timeout the venue carries on or exits in an orderly way")
+    void afterAPauseLongerThanTheDriverTimeoutTheVenueCarriesOnOrExitsInAnOrderlyWay() throws Exception {
         int orderEntryPort = freePort();
         Path log = workDir.resolve("venue-paused.log");
         Process process = spawnVenue(log, orderEntryPort);

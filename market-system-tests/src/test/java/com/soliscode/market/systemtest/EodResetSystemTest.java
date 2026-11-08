@@ -4,6 +4,7 @@ import java.time.Duration;
 import java.util.UUID;
 import java.util.concurrent.locks.LockSupport;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
@@ -47,7 +48,8 @@ class EodResetSystemTest extends TopologyASystemTest {
     /// GTC orders. The default `gtc-carry-over=true` (chunk 4) means a GTC
     /// posted before EOD survives the reset and remains lookupable after.
     @Test
-    void cancelAllDay_preservesGtcOrders() {
+    @DisplayName("cancel all day preserves gtc orders")
+    void cancelAllDayPreservesGtcOrders() {
         // Submit a GTC LIMIT.
         String gtcId = uniqueId();
         artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
@@ -104,7 +106,8 @@ class EodResetSystemTest extends TopologyASystemTest {
     /// requires careful timing coordination between the scheduler thread,
     /// matching thread, and session response poller.
     @Test
-    void eodCut_dayOrdersCancelled_gtcSurvive() {
+    @DisplayName("eod cut day orders cancelled gtc survive")
+    void eodCutDayOrdersCancelledGtcSurvive() {
         /// Submit a DAY order (TIF=0 is the default).
         String dayId = uniqueId();
         artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
@@ -161,7 +164,8 @@ class EodResetSystemTest extends TopologyASystemTest {
     /// directly accessible from the test). The fill itself is the observable
     /// proof that the closing auction executed.
     @Test
-    void closingAuction_producesClosingFills() {
+    @DisplayName("closing auction produces closing fills")
+    void closingAuctionProducesClosingFills() {
         ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCLIENT2");
 
         /// Submit a resting buy in CONTINUOUS.
@@ -205,7 +209,8 @@ class EodResetSystemTest extends TopologyASystemTest {
     /// After a fill occurs (accumulating daily volume) and the EOD reset
     /// runs, the DailyVolumeStore counters are zeroed.
     @Test
-    void dailyVolumeStoreReset_atResetTime() {
+    @DisplayName("daily volume store reset at reset time")
+    void dailyVolumeStoreResetAtResetTime() {
         ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCLIENT2");
 
         /// Generate a fill to accumulate volume.

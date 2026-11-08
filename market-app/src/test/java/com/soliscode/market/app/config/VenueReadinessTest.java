@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.LockSupport;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -19,7 +20,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 class VenueReadinessTest {
 
     @Test
-    void theFile_isWrittenOnceTheConditionsHold_andRemovedWhenTheVenueStops(@TempDir final Path dir)
+    @DisplayName("the file is written once the conditions hold and removed when the venue stops")
+    void theFileIsWrittenOnceTheConditionsHoldAndRemovedWhenTheVenueStops(@TempDir final Path dir)
             throws Exception {
         Path file = dir.resolve("run").resolve("market.ready");
         AtomicBoolean connected = new AtomicBoolean();
@@ -42,7 +44,8 @@ class VenueReadinessTest {
     }
 
     @Test
-    void aFileLeftByAnEarlierRun_isRemovedAtStartUp(@TempDir final Path dir) throws Exception {
+    @DisplayName("a file left by an earlier run is removed at start up")
+    void aFileLeftByAnEarlierRunIsRemovedAtStartUp(@TempDir final Path dir) throws Exception {
         Path file = Files.writeString(dir.resolve("market.ready"), "ready=true\n");
 
         new VenueReadiness(file, List.of(() -> false), Duration.ofSeconds(5), "order-entry-port=1");
@@ -51,7 +54,8 @@ class VenueReadinessTest {
     }
 
     @Test
-    void conditionsThatDoNotHoldInTime_leaveNoFile(@TempDir final Path dir) {
+    @DisplayName("conditions that do not hold in time leave no file")
+    void conditionsThatDoNotHoldInTimeLeaveNoFile(@TempDir final Path dir) {
         Path file = dir.resolve("market.ready");
         VenueReadiness readiness = new VenueReadiness(file, List.of(() -> false), Duration.ofMillis(200), "x=1");
 

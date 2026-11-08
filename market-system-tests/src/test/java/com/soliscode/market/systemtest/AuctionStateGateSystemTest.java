@@ -4,6 +4,7 @@ import java.time.Duration;
 import java.util.UUID;
 
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
@@ -64,7 +65,8 @@ class AuctionStateGateSystemTest extends TopologyASystemTest {
     /// allows limit orders to accumulate in the book. The book is not frozen
     /// during collecting — only during UNCROSSING.
     @Test
-    void openingAuction_collectingPhase_acceptsLimitOrders() {
+    @DisplayName("opening auction collecting phase accepts limit orders")
+    void openingAuctionCollectingPhaseAcceptsLimitOrders() {
         /// Transition to OPENING_AUCTION.
         // An auction call is entered from a halt ("resume via auction"): CONTINUOUS does not lead
         // to OPENING_AUCTION, and the matching layer refuses a transition its table does not have
@@ -103,7 +105,8 @@ class AuctionStateGateSystemTest extends TopologyASystemTest {
     /// the instrument to SUSPENDED; subsequent orders are rejected by
     /// PreTradeValidator step 3 ("Instrument not available for trading: SUSPENDED").
     @Test
-    void suspendInstrument_rejectsAllNewOrders() {
+    @DisplayName("suspend instrument rejects all new orders")
+    void suspendInstrumentRejectsAllNewOrders() {
         /// Suspend the instrument.
         AdminResponse response = adminCommandRouter.route(
                 new SimpleAdminCommand()

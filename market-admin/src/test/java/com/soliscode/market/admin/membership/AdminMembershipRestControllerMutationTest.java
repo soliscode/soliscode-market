@@ -7,6 +7,7 @@ import java.util.concurrent.CompletableFuture;
 import jakarta.servlet.http.HttpServletRequest;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
@@ -53,7 +54,8 @@ class AdminMembershipRestControllerMutationTest {
     // ------------------------------------------------------------------
 
     @Test
-    void getSession_found_returns200() {
+    @DisplayName("get session found returns 200")
+    void getSessionFoundReturns200() {
         membershipService.applyFirmCreated(firm(1), SYSTEM);
         membershipService.applySessionAdded(session("MKTC", "CLIENT1", 1), SYSTEM);
 
@@ -66,7 +68,8 @@ class AdminMembershipRestControllerMutationTest {
     }
 
     @Test
-    void getSession_notFound_returns404() {
+    @DisplayName("get session not found returns 404")
+    void getSessionNotFoundReturns404() {
         ResponseEntity<?> response = controller.getSession("MKTC", "NOBODY");
 
         assertThat(response.getStatusCode().value()).isEqualTo(404);
@@ -77,7 +80,8 @@ class AdminMembershipRestControllerMutationTest {
     // ------------------------------------------------------------------
 
     @Test
-    void createFirm_success_returns200() {
+    @DisplayName("create firm success returns 200")
+    void createFirmSuccessReturns200() {
         ObjectNode body = JsonNodeFactory.instance.objectNode();
         body.put("id", 1);
         body.put("name", "Alpha Corp");
@@ -94,7 +98,8 @@ class AdminMembershipRestControllerMutationTest {
     }
 
     @Test
-    void createFirm_missingReason_returns400() {
+    @DisplayName("create firm missing reason returns 400")
+    void createFirmMissingReasonReturns400() {
         ObjectNode body = JsonNodeFactory.instance.objectNode();
         body.put("id", 1);
         body.put("name", "Alpha Corp");
@@ -108,7 +113,8 @@ class AdminMembershipRestControllerMutationTest {
     }
 
     @Test
-    void createFirm_missingIdName_returns400() {
+    @DisplayName("create firm missing id name returns 400")
+    void createFirmMissingIdNameReturns400() {
         ObjectNode body = JsonNodeFactory.instance.objectNode();
         body.put("reason", "missing fields");
 
@@ -125,7 +131,8 @@ class AdminMembershipRestControllerMutationTest {
     // ------------------------------------------------------------------
 
     @Test
-    void updateFirm_success_returns200() {
+    @DisplayName("update firm success returns 200")
+    void updateFirmSuccessReturns200() {
         membershipService.applyFirmCreated(firm(1), SYSTEM);
 
         ObjectNode body = JsonNodeFactory.instance.objectNode();
@@ -138,7 +145,8 @@ class AdminMembershipRestControllerMutationTest {
     }
 
     @Test
-    void updateFirm_missingReason_returns400() {
+    @DisplayName("update firm missing reason returns 400")
+    void updateFirmMissingReasonReturns400() {
         membershipService.applyFirmCreated(firm(1), SYSTEM);
 
         ObjectNode body = JsonNodeFactory.instance.objectNode();
@@ -153,7 +161,8 @@ class AdminMembershipRestControllerMutationTest {
     }
 
     @Test
-    void updateFirm_emptyUpdate_returns400() {
+    @DisplayName("update firm empty update returns 400")
+    void updateFirmEmptyUpdateReturns400() {
         membershipService.applyFirmCreated(firm(1), SYSTEM);
 
         ObjectNode body = JsonNodeFactory.instance.objectNode();
@@ -172,7 +181,8 @@ class AdminMembershipRestControllerMutationTest {
     // ------------------------------------------------------------------
 
     @Test
-    void suspendFirm_success_returns200() {
+    @DisplayName("suspend firm success returns 200")
+    void suspendFirmSuccessReturns200() {
         membershipService.applyFirmCreated(firm(1), SYSTEM);
         ObjectNode body = reasonBody("compliance");
 
@@ -185,7 +195,8 @@ class AdminMembershipRestControllerMutationTest {
     }
 
     @Test
-    void suspendFirm_missingReason_returns400() {
+    @DisplayName("suspend firm missing reason returns 400")
+    void suspendFirmMissingReasonReturns400() {
         membershipService.applyFirmCreated(firm(1), SYSTEM);
         ResponseEntity<?> response = controller.suspendFirm(1,
                 JsonNodeFactory.instance.objectNode(), request);
@@ -198,7 +209,8 @@ class AdminMembershipRestControllerMutationTest {
     // ------------------------------------------------------------------
 
     @Test
-    void resumeFirm_success_returns200() {
+    @DisplayName("resume firm success returns 200")
+    void resumeFirmSuccessReturns200() {
         membershipService.applyFirmCreated(new Firm(1, "Alpha", true, false, 0L, 0L), SYSTEM);
         ObjectNode body = reasonBody("cleared");
 
@@ -208,7 +220,8 @@ class AdminMembershipRestControllerMutationTest {
     }
 
     @Test
-    void resumeFirm_missingReason_returns400() {
+    @DisplayName("resume firm missing reason returns 400")
+    void resumeFirmMissingReasonReturns400() {
         membershipService.applyFirmCreated(firm(1), SYSTEM);
         ResponseEntity<?> response = controller.resumeFirm(1,
                 JsonNodeFactory.instance.objectNode(), request);
@@ -221,7 +234,8 @@ class AdminMembershipRestControllerMutationTest {
     // ------------------------------------------------------------------
 
     @Test
-    void createAccount_success_returns200() {
+    @DisplayName("create account success returns 200")
+    void createAccountSuccessReturns200() {
         membershipService.applyFirmCreated(firm(1), SYSTEM);
         ObjectNode body = JsonNodeFactory.instance.objectNode();
         body.put("id", 101);
@@ -238,7 +252,8 @@ class AdminMembershipRestControllerMutationTest {
     }
 
     @Test
-    void createAccount_missingReason_returns400() {
+    @DisplayName("create account missing reason returns 400")
+    void createAccountMissingReasonReturns400() {
         ObjectNode body = JsonNodeFactory.instance.objectNode();
         body.put("id", 101);
         body.put("firmId", 1);
@@ -253,7 +268,8 @@ class AdminMembershipRestControllerMutationTest {
     }
 
     @Test
-    void createAccount_missingRequiredFields_returns400() {
+    @DisplayName("create account missing required fields returns 400")
+    void createAccountMissingRequiredFieldsReturns400() {
         ObjectNode body = JsonNodeFactory.instance.objectNode();
         body.put("reason", "missing fields");
 
@@ -270,7 +286,8 @@ class AdminMembershipRestControllerMutationTest {
     // ------------------------------------------------------------------
 
     @Test
-    void updateAccount_success_returns200() {
+    @DisplayName("update account success returns 200")
+    void updateAccountSuccessReturns200() {
         membershipService.applyFirmCreated(firm(1), SYSTEM);
         membershipService.applyAccountCreated(account(101, 1, "Acc"), SYSTEM);
 
@@ -284,7 +301,8 @@ class AdminMembershipRestControllerMutationTest {
     }
 
     @Test
-    void updateAccount_missingReason_returns400() {
+    @DisplayName("update account missing reason returns 400")
+    void updateAccountMissingReasonReturns400() {
         membershipService.applyFirmCreated(firm(1), SYSTEM);
         membershipService.applyAccountCreated(account(101, 1, "Acc"), SYSTEM);
 
@@ -300,7 +318,8 @@ class AdminMembershipRestControllerMutationTest {
     }
 
     @Test
-    void updateAccount_emptyUpdate_returns400() {
+    @DisplayName("update account empty update returns 400")
+    void updateAccountEmptyUpdateReturns400() {
         membershipService.applyFirmCreated(firm(1), SYSTEM);
         membershipService.applyAccountCreated(account(101, 1, "Acc"), SYSTEM);
 
@@ -320,7 +339,8 @@ class AdminMembershipRestControllerMutationTest {
     // ------------------------------------------------------------------
 
     @Test
-    void closeAccount_success_returns200() {
+    @DisplayName("close account success returns 200")
+    void closeAccountSuccessReturns200() {
         membershipService.applyFirmCreated(firm(1), SYSTEM);
         membershipService.applyAccountCreated(account(101, 1, "Acc"), SYSTEM);
 
@@ -330,7 +350,8 @@ class AdminMembershipRestControllerMutationTest {
     }
 
     @Test
-    void closeAccount_missingReason_returns400() {
+    @DisplayName("close account missing reason returns 400")
+    void closeAccountMissingReasonReturns400() {
         ResponseEntity<?> response = controller.closeAccount(101,
                 JsonNodeFactory.instance.objectNode(), request);
 
@@ -342,7 +363,8 @@ class AdminMembershipRestControllerMutationTest {
     // ------------------------------------------------------------------
 
     @Test
-    void addSession_success_returns200() {
+    @DisplayName("add session success returns 200")
+    void addSessionSuccessReturns200() {
         membershipService.applyFirmCreated(firm(1), SYSTEM);
         ObjectNode body = JsonNodeFactory.instance.objectNode();
         body.put("targetCompId", "CLIENT1");
@@ -357,7 +379,8 @@ class AdminMembershipRestControllerMutationTest {
     }
 
     @Test
-    void addSession_missingReason_returns400() {
+    @DisplayName("add session missing reason returns 400")
+    void addSessionMissingReasonReturns400() {
         ObjectNode body = JsonNodeFactory.instance.objectNode();
         body.put("targetCompId", "CLIENT1");
         body.put("senderCompId", "MKTC");
@@ -372,7 +395,8 @@ class AdminMembershipRestControllerMutationTest {
     }
 
     @Test
-    void addSession_missingTargetCompId_returns400() {
+    @DisplayName("add session missing target comp id returns 400")
+    void addSessionMissingTargetCompIdReturns400() {
         ObjectNode body = JsonNodeFactory.instance.objectNode();
         body.put("senderCompId", "MKTC");
         body.put("sessionType", "ORDER_ENTRY");
@@ -387,7 +411,8 @@ class AdminMembershipRestControllerMutationTest {
     }
 
     @Test
-    void addSession_missingSenderCompId_returns400() {
+    @DisplayName("add session missing sender comp id returns 400")
+    void addSessionMissingSenderCompIdReturns400() {
         ObjectNode body = JsonNodeFactory.instance.objectNode();
         body.put("targetCompId", "CLIENT1");
         body.put("sessionType", "ORDER_ENTRY");
@@ -402,7 +427,8 @@ class AdminMembershipRestControllerMutationTest {
     }
 
     @Test
-    void addSession_invalidSessionType_returns400() {
+    @DisplayName("add session invalid session type returns 400")
+    void addSessionInvalidSessionTypeReturns400() {
         ObjectNode body = JsonNodeFactory.instance.objectNode();
         body.put("targetCompId", "CLIENT1");
         body.put("senderCompId", "MKTC");
@@ -422,7 +448,8 @@ class AdminMembershipRestControllerMutationTest {
     // ------------------------------------------------------------------
 
     @Test
-    void updateSession_success_returns200() {
+    @DisplayName("update session success returns 200")
+    void updateSessionSuccessReturns200() {
         membershipService.applyFirmCreated(firm(1), SYSTEM);
         membershipService.applySessionAdded(session("MKTC", "CLIENT1", 1), SYSTEM);
 
@@ -436,7 +463,8 @@ class AdminMembershipRestControllerMutationTest {
     }
 
     @Test
-    void updateSession_missingReason_returns400() {
+    @DisplayName("update session missing reason returns 400")
+    void updateSessionMissingReasonReturns400() {
         ObjectNode body = JsonNodeFactory.instance.objectNode();
         body.put("cancelOnDisconnect", true);
 
@@ -449,7 +477,8 @@ class AdminMembershipRestControllerMutationTest {
     }
 
     @Test
-    void updateSession_emptyUpdate_returns400() {
+    @DisplayName("update session empty update returns 400")
+    void updateSessionEmptyUpdateReturns400() {
         ObjectNode body = JsonNodeFactory.instance.objectNode();
         body.put("reason", "nothing changed");
 
@@ -466,7 +495,8 @@ class AdminMembershipRestControllerMutationTest {
     // ------------------------------------------------------------------
 
     @Test
-    void removeSession_success_returns200() {
+    @DisplayName("remove session success returns 200")
+    void removeSessionSuccessReturns200() {
         membershipService.applyFirmCreated(firm(1), SYSTEM);
         membershipService.applySessionAdded(session("MKTC", "CLIENT1", 1), SYSTEM);
 
@@ -477,7 +507,8 @@ class AdminMembershipRestControllerMutationTest {
     }
 
     @Test
-    void removeSession_missingReason_returns400() {
+    @DisplayName("remove session missing reason returns 400")
+    void removeSessionMissingReasonReturns400() {
         ResponseEntity<?> response = controller.removeSession(
                 "MKTC", "CLIENT1", JsonNodeFactory.instance.objectNode(), request);
 
@@ -489,7 +520,8 @@ class AdminMembershipRestControllerMutationTest {
     // ------------------------------------------------------------------
 
     @Test
-    void createFirm_timeout_returns504() {
+    @DisplayName("create firm timeout returns 504")
+    void createFirmTimeoutReturns504() {
         MembershipService mockSvc = Mockito.mock(MembershipService.class);
         Mockito.when(mockSvc.createFirm(Mockito.any(), Mockito.any(), Mockito.anyString()))
                .thenReturn(new CompletableFuture<>()); // never completes
@@ -506,7 +538,8 @@ class AdminMembershipRestControllerMutationTest {
     }
 
     @Test
-    void createFirm_forbidden_returns403() {
+    @DisplayName("create firm forbidden returns 403")
+    void createFirmForbiddenReturns403() {
         MembershipService mockSvc = Mockito.mock(MembershipService.class);
         CompletableFuture<Firm> failed = new CompletableFuture<>();
         failed.completeExceptionally(new IllegalStateException("principal lacks required role"));
@@ -525,7 +558,8 @@ class AdminMembershipRestControllerMutationTest {
     }
 
     @Test
-    void createFirm_conflict_returns409() {
+    @DisplayName("create firm conflict returns 409")
+    void createFirmConflictReturns409() {
         MembershipService mockSvc = Mockito.mock(MembershipService.class);
         CompletableFuture<Firm> failed = new CompletableFuture<>();
         failed.completeExceptionally(new IllegalStateException("duplicate firm id"));
@@ -544,7 +578,8 @@ class AdminMembershipRestControllerMutationTest {
     }
 
     @Test
-    void suspendFirm_notFound_returns404() {
+    @DisplayName("suspend firm not found returns 404")
+    void suspendFirmNotFoundReturns404() {
         MembershipService mockSvc = Mockito.mock(MembershipService.class);
         CompletableFuture<Void> failed = new CompletableFuture<>();
         failed.completeExceptionally(new IllegalArgumentException("unknown firm 99"));
@@ -558,7 +593,8 @@ class AdminMembershipRestControllerMutationTest {
     }
 
     @Test
-    void suspendFirm_internalError_returns500() {
+    @DisplayName("suspend firm internal error returns 500")
+    void suspendFirmInternalErrorReturns500() {
         MembershipService mockSvc = Mockito.mock(MembershipService.class);
         CompletableFuture<Void> failed = new CompletableFuture<>();
         failed.completeExceptionally(new RuntimeException("unexpected"));
@@ -572,7 +608,8 @@ class AdminMembershipRestControllerMutationTest {
     }
 
     @Test
-    void updateAccount_invalidArg_returns400() {
+    @DisplayName("update account invalid arg returns 400")
+    void updateAccountInvalidArgReturns400() {
         MembershipService mockSvc = Mockito.mock(MembershipService.class);
         CompletableFuture<Account> failed = new CompletableFuture<>();
         failed.completeExceptionally(new IllegalArgumentException("unknown account 999"));

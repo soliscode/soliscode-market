@@ -5,6 +5,7 @@ import java.time.Duration;
 import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -44,7 +45,8 @@ class TopologyBSmokeTest extends TopologyBSystemTest {
 
     /// New limit order is acknowledged with ExecType=New.
     @Test
-    void newOrder_acknowledged() {
+    @DisplayName("new order acknowledged")
+    void newOrderAcknowledged() {
         String clOrdId = uid();
         artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(clOrdId).symbol("AAPL").side('1')
@@ -56,7 +58,8 @@ class TopologyBSmokeTest extends TopologyBSystemTest {
 
     /// Resting order can be cancelled.
     @Test
-    void cancelOrder_cancelled() throws Exception {
+    @DisplayName("cancel order cancelled")
+    void cancelOrderCancelled() throws Exception {
         String clOrdId = uid();
         artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(clOrdId).symbol("AAPL").side('1')
@@ -79,7 +82,8 @@ class TopologyBSmokeTest extends TopologyBSystemTest {
 
     /// Two opposing limit orders cross and produce fills.
     @Test
-    void fullMatch_producesFills() {
+    @DisplayName("full match produces fills")
+    void fullMatchProducesFills() {
         ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOTBCLIENT2");
 
         String buyId = uid();
@@ -112,7 +116,8 @@ class TopologyBSmokeTest extends TopologyBSystemTest {
 
     /// Partial fill leaves residual quantity resting.
     @Test
-    void partialMatch_leavesResidue() {
+    @DisplayName("partial match leaves residue")
+    void partialMatchLeavesResidue() {
         ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOTBCLIENT2");
 
         String buyId = uid();
@@ -144,7 +149,8 @@ class TopologyBSmokeTest extends TopologyBSystemTest {
 
     /// IOC order that finds no liquidity is cancelled.
     @Test
-    void iocNoLiquidity_cancelled() {
+    @DisplayName("ioc no liquidity cancelled")
+    void iocNoLiquidityCancelled() {
         String clOrdId = uid();
         artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(clOrdId).symbol("AAPL").side('1')

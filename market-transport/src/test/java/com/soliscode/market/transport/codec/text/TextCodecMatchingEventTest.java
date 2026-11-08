@@ -3,6 +3,7 @@ package com.soliscode.market.transport.codec.text;
 import java.nio.ByteBuffer;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -36,7 +37,8 @@ class TextCodecMatchingEventTest {
     }
 
     @Test
-    void should_roundTrip_allFields() {
+    @DisplayName("should round trip all fields")
+    void shouldRoundTripAllFields() {
         MutableMatchingEvent original = fillEvent();
         int len = codec.encodeEvent(original, buffer, 0);
         assertThat(len).isGreaterThan(0);
@@ -55,14 +57,16 @@ class TextCodecMatchingEventTest {
     }
 
     @Test
-    void should_encodeNonZeroBytes() {
+    @DisplayName("should encode non zero bytes")
+    void shouldEncodeNonZeroBytes() {
         MutableMatchingEvent event = fillEvent();
         int len = codec.encodeEvent(event, buffer, 0);
         assertThat(len).isGreaterThan(0);
     }
 
     @Test
-    void should_roundTrip_partialFill() {
+    @DisplayName("should round trip partial fill")
+    void shouldRoundTripPartialFill() {
         MutableMatchingEvent event = new MutableMatchingEvent()
                 .eventType(1)
                 .orderId(77L)
@@ -84,7 +88,8 @@ class TextCodecMatchingEventTest {
     }
 
     @Test
-    void should_roundTrip_cancelledEvent() {
+    @DisplayName("should round trip cancelled event")
+    void shouldRoundTripCancelledEvent() {
         MutableMatchingEvent event = new MutableMatchingEvent()
                 .eventType(1)
                 .orderId(99L)
@@ -106,7 +111,8 @@ class TextCodecMatchingEventTest {
     }
 
     @Test
-    void should_roundTrip_newAckEvent() {
+    @DisplayName("should round trip new ack event")
+    void shouldRoundTripNewAckEvent() {
         MutableMatchingEvent event = new MutableMatchingEvent()
                 .eventType(1)
                 .orderId(1L)
@@ -127,7 +133,8 @@ class TextCodecMatchingEventTest {
     }
 
     @Test
-    void should_roundTrip_maxValues() {
+    @DisplayName("should round trip max values")
+    void shouldRoundTripMaxValues() {
         MutableMatchingEvent event = new MutableMatchingEvent()
                 .eventType(Integer.MAX_VALUE)
                 .orderId(Long.MAX_VALUE)
@@ -149,7 +156,8 @@ class TextCodecMatchingEventTest {
     }
 
     @Test
-    void should_roundTrip_rejectedEvent() {
+    @DisplayName("should round trip rejected event")
+    void shouldRoundTripRejectedEvent() {
         MutableMatchingEvent event = new MutableMatchingEvent()
                 .eventType(1)
                 .orderId(55L)
@@ -170,7 +178,8 @@ class TextCodecMatchingEventTest {
     }
 
     @Test
-    void should_producePipeDelimitedFormat() {
+    @DisplayName("should produce pipe delimited format")
+    void shouldProducePipeDelimitedFormat() {
         MutableMatchingEvent event = fillEvent();
         int len = codec.encodeEvent(event, buffer, 0);
         buffer.flip();
@@ -183,7 +192,8 @@ class TextCodecMatchingEventTest {
     }
 
     @Test
-    void should_returnMutableMatchingEvent_when_decoding() {
+    @DisplayName("should return mutable matching event when decoding")
+    void shouldReturnMutableMatchingEventWhenDecoding() {
         MutableMatchingEvent event = fillEvent();
         codec.encodeEvent(event, buffer, 0);
         buffer.flip();
@@ -192,7 +202,8 @@ class TextCodecMatchingEventTest {
     }
 
     @Test
-    void should_reuseDecodeTarget_when_decodingTwice() {
+    @DisplayName("should reuse decode target when decoding twice")
+    void shouldReuseDecodeTargetWhenDecodingTwice() {
         MutableMatchingEvent evt1 = fillEvent().orderId(111L);
         MutableMatchingEvent evt2 = fillEvent().orderId(222L);
 
@@ -212,7 +223,8 @@ class TextCodecMatchingEventTest {
     }
 
     @Test
-    void should_roundTrip_zeroValues() {
+    @DisplayName("should round trip zero values")
+    void shouldRoundTripZeroValues() {
         MutableMatchingEvent event = new MutableMatchingEvent()
                 .eventType(0)
                 .orderId(0L)
@@ -233,7 +245,8 @@ class TextCodecMatchingEventTest {
     }
 
     @Test
-    void fillId_roundTrips() {
+    @DisplayName("fill id round trips")
+    void fillIdRoundTrips() {
         int length = codec.encodeEvent(new MutableMatchingEvent().eventType(1).orderId(5L).fillId(3L << 20 | 2L),
                 buffer, 0);
         buffer.limit(length);
@@ -242,7 +255,8 @@ class TextCodecMatchingEventTest {
     }
 
     @Test
-    void refusalMarker_roundTrips_andIsZeroWhenNotSet() {
+    @DisplayName("refusal marker round trips and is zero when not set")
+    void refusalMarkerRoundTripsAndIsZeroWhenNotSet() {
         int length = codec.encodeEvent(new MutableMatchingEvent().eventType(1).orderId(5L).refusal(2, 1),
                 buffer, 0);
         buffer.limit(length);

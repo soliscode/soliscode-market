@@ -125,9 +125,9 @@ The `MatchingCommand` size increased from 48 bytes (pre-Feature 023) to 56 bytes
 | AC-ICE-29 | Final stub: when `hiddenQty < displayQty` at refill time, the refilled clip is sized to the remaining `hiddenQty` (no `min-display-qty` violation) | Unit + System[^ice-29] |
 | AC-ICE-30 | Iceberg submitted into a crossing book partial-fills against the resting opposite side and the residual rests as an iceberg with `LeavesQty = totalQty - swept` reported to the iceberg client | System[^ice-30] |
 
-[^ice-28]: Verified by `IcebergPriorityModeSamePriorityTest.icebergEntryFullyConsumed_engineRefillsFromHidden` (matching unit) and `IcebergOrderSystemTest.icebergRefill_samePriority_multiClipSweep` (system).
-[^ice-29]: Verified by `IcebergFinalClipTest.refillClipSize_isMinOfDisplayAndHidden_when_hiddenLessThanDisplay` (matching unit) and `IcebergOrderSystemTest.icebergFinalClip_smallerThanDisplay` (system).
-[^ice-30]: Verified by `IcebergOrderSystemTest.icebergCrossingOnEntry_partialFillsResidualRestsAsIceberg`.
+[^ice-28]: Verified by `IcebergPriorityModeSamePriorityTest.icebergEntryFullyConsumedEngineRefillsFromHidden` (matching unit) and `IcebergOrderSystemTest.icebergRefillSamePriorityMultiClipSweep` (system).
+[^ice-29]: Verified by `IcebergFinalClipTest.refillClipSizeIsMinOfDisplayAndHiddenWhenHiddenLessThanDisplay` (matching unit) and `IcebergOrderSystemTest.icebergFinalClipSmallerThanDisplay` (system).
+[^ice-30]: Verified by `IcebergOrderSystemTest.icebergCrossingOnEntryPartialFillsResidualRestsAsIceberg`.
 
 ## Configuration
 

@@ -2,6 +2,7 @@ package com.soliscode.market.session;
 
 import java.util.Map;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -17,7 +18,8 @@ class FirmOpenOrderTrackerTest {
 
     // AC-PT-79: firm exposure within limit
     @Test
-    void should_acceptOrders_when_withinFirmExposureLimit() {
+    @DisplayName("should accept orders when within firm exposure limit")
+    void shouldAcceptOrdersWhenWithinFirmExposureLimit() {
         assertThat(tracker.tryAddOrder(FIRM, 1L, 500_000L)).isTrue();
         assertThat(tracker.tryAddOrder(FIRM, 2L, 400_000L)).isTrue();
         assertThat(tracker.exposureOf(FIRM)).isEqualTo(900_000L);
@@ -27,7 +29,8 @@ class FirmOpenOrderTrackerTest {
 
     // AC-PT-80: firm exposure limit breach
     @Test
-    void should_rejectOrder_andChangeNothing_when_firmExposureLimitBreached() {
+    @DisplayName("should reject order and change nothing when firm exposure limit breached")
+    void shouldRejectOrderAndChangeNothingWhenFirmExposureLimitBreached() {
         tracker.tryAddOrder(FIRM, 1L, 800_000L);
 
         assertThat(tracker.tryAddOrder(FIRM, 2L, 300_000L)).isFalse();
@@ -37,18 +40,21 @@ class FirmOpenOrderTrackerTest {
     }
 
     @Test
-    void should_allowUnlimited_when_noLimitConfiguredForFirm() {
+    @DisplayName("should allow unlimited when no limit configured for firm")
+    void shouldAllowUnlimitedWhenNoLimitConfiguredForFirm() {
         assertThat(tracker.tryAddOrder(20, 1L, 999_999_999L)).isTrue();
         assertThat(tracker.exposureOf(20)).isEqualTo(999_999_999L);
     }
 
     @Test
-    void should_handleNullLimitsMap() {
+    @DisplayName("should handle null limits map")
+    void shouldHandleNullLimitsMap() {
         assertThat(new FirmOpenOrderTracker(null).tryAddOrder(FIRM, 1L, 999_999_999L)).isTrue();
     }
 
     @Test
-    void firmZero_isNeverTracked_andAlwaysPasses() {
+    @DisplayName("firm zero is never tracked and always passes")
+    void firmZeroIsNeverTrackedAndAlwaysPasses() {
         assertThat(tracker.tryAddOrder(0, 1L, 999_999_999L)).isTrue();
         assertThat(tracker.tryReplaceOrder(0, 1L, 999_999_999L)).isTrue();
         tracker.restoreOrder(0, 1L, 5L);
@@ -57,7 +63,8 @@ class FirmOpenOrderTrackerTest {
     }
 
     @Test
-    void removeOrder_releasesExactlyWhatIsCountedForTheOrder() {
+    @DisplayName("remove order releases exactly what is counted for the order")
+    void removeOrderReleasesExactlyWhatIsCountedForTheOrder() {
         tracker.tryAddOrder(FIRM, 1L, 500_000L);
         tracker.tryAddOrder(FIRM, 2L, 300_000L);
 
@@ -71,7 +78,8 @@ class FirmOpenOrderTrackerTest {
     }
 
     @Test
-    void removeOrder_isANoOp_forAnOrderThatIsNotCounted_andIsIdempotent() {
+    @DisplayName("remove order is a no op for an order that is not counted and is idempotent")
+    void removeOrderIsANoOpForAnOrderThatIsNotCountedAndIsIdempotent() {
         tracker.tryAddOrder(FIRM, 1L, 500_000L);
 
         tracker.removeOrder(99L);
@@ -84,7 +92,8 @@ class FirmOpenOrderTrackerTest {
     // --- T-0221: a cancel/replace changes the sum by the difference ---
 
     @Test
-    void replace_changesTheSumByTheDifference_upAndDown() {
+    @DisplayName("replace changes the sum by the difference up and down")
+    void replaceChangesTheSumByTheDifferenceUpAndDown() {
         tracker.tryAddOrder(FIRM, 1L, 600_000L);
 
         assertThat(tracker.tryReplaceOrder(FIRM, 1L, 900_000L)).isTrue();
@@ -96,7 +105,8 @@ class FirmOpenOrderTrackerTest {
     }
 
     @Test
-    void manyReplaces_thenTheOrdersEnd_leaveTheFirmAtZero() {
+    @DisplayName("many replaces then the orders end leave the firm at zero")
+    void manyReplacesThenTheOrdersEndLeaveTheFirmAtZero() {
         tracker.tryAddOrder(FIRM, 1L, 100_000L);
         for (long notional = 110_000L; notional <= 200_000L; notional += 10_000L) {
             assertThat(tracker.tryReplaceOrder(FIRM, 1L, notional)).isTrue();
@@ -109,7 +119,8 @@ class FirmOpenOrderTrackerTest {
     }
 
     @Test
-    void replace_isRejected_andChangesNothing_whenTheDifferenceBreachesTheLimit() {
+    @DisplayName("replace is rejected and changes nothing when the difference breaches the limit")
+    void replaceIsRejectedAndChangesNothingWhenTheDifferenceBreachesTheLimit() {
         tracker.tryAddOrder(FIRM, 1L, 300_000L);
         tracker.tryAddOrder(FIRM, 2L, 600_000L);
 
@@ -121,7 +132,8 @@ class FirmOpenOrderTrackerTest {
     }
 
     @Test
-    void replace_thatLowersTheSum_isAccepted_evenWhenTheFirmIsOverItsLimit() {
+    @DisplayName("replace that lowers the sum is accepted even when the firm is over its limit")
+    void replaceThatLowersTheSumIsAcceptedEvenWhenTheFirmIsOverItsLimit() {
         // A firm can be over its limit when the limit was lowered after its orders were placed.
         FirmOpenOrderTracker tight = new FirmOpenOrderTracker(Map.of(FIRM, 100_000L));
         tight.restoreOrder(FIRM, 1L, 500_000L);
@@ -131,13 +143,15 @@ class FirmOpenOrderTrackerTest {
     }
 
     @Test
-    void replace_ofAnOrderThatIsNotCounted_countsItInFull() {
+    @DisplayName("replace of an order that is not counted counts it in full")
+    void replaceOfAnOrderThatIsNotCountedCountsItInFull() {
         assertThat(tracker.tryReplaceOrder(FIRM, 1L, 250_000L)).isTrue();
         assertThat(tracker.exposureOf(FIRM)).isEqualTo(250_000L);
     }
 
     @Test
-    void restoreOrder_putsBackWhatWasCountedBefore_orRemovesTheOrder() {
+    @DisplayName("restore order puts back what was counted before or removes the order")
+    void restoreOrderPutsBackWhatWasCountedBeforeOrRemovesTheOrder() {
         tracker.tryAddOrder(FIRM, 1L, 300_000L);
         tracker.tryReplaceOrder(FIRM, 1L, 700_000L);
 

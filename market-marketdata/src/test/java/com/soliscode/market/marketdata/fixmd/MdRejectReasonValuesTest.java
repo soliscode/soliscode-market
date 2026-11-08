@@ -1,5 +1,6 @@
 package com.soliscode.market.marketdata.fixmd;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.api.fixmd.spi.MdRejectReason;
@@ -33,7 +34,8 @@ final class MdRejectReasonValuesTest {
     }
 
     @Test
-    void isFix44Value_acceptsTheThirteenDefinedValuesOnly() {
+    @DisplayName("is fix 44 value accepts the thirteen defined values only")
+    void isFix44ValueAcceptsTheThirteenDefinedValuesOnly() {
         for (final char c : "0123456789ABC".toCharArray()) {
             assertThat(MdRejectReasonValues.isFix44Value(c)).as("value %s", c).isTrue();
         }

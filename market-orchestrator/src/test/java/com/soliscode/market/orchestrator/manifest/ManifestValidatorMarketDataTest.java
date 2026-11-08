@@ -2,6 +2,7 @@ package com.soliscode.market.orchestrator.manifest;
 
 import java.util.List;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -29,18 +30,21 @@ class ManifestValidatorMarketDataTest {
     }
 
     @Test
-    void aLayer_replacesTheMarketDataPrimaryAndStandby() {
+    @DisplayName("a layer replaces the market data primary and standby")
+    void aLayerReplacesTheMarketDataPrimaryAndStandby() {
         assertThat(validator.validate(topologyC(new MarketDataSpec(3, 1), List.of())).errors()).isEmpty();
     }
 
     @Test
-    void aLayer_withThePrimaryOrStandbyToo_isRefused() {
+    @DisplayName("a layer with the primary or standby too is refused")
+    void aLayerWithThePrimaryOrStandbyTooIsRefused() {
         assertThat(validator.validate(topologyC(new MarketDataSpec(3, 1), List.of(RoleSpec.MARKET_DATA_PRIMARY)))
             .errors()).anyMatch(e -> e.contains("replaces market-data-primary"));
     }
 
     @Test
-    void aLayer_needsASlot_andAtMostSixtyFourProcesses() {
+    @DisplayName("a layer needs a slot and at most sixty four processes")
+    void aLayerNeedsASlotAndAtMostSixtyFourProcesses() {
         assertThat(validator.validate(topologyC(new MarketDataSpec(0, 1), List.of())).errors())
             .anyMatch(e -> e.contains("marketData.actives must be at least 1"));
         assertThat(validator.validate(topologyC(new MarketDataSpec(60, 5), List.of())).errors())
@@ -48,7 +52,8 @@ class ManifestValidatorMarketDataTest {
     }
 
     @Test
-    void theMarketDataRole_withoutALayer_isRefused() {
+    @DisplayName("the market data role without a layer is refused")
+    void theMarketDataRoleWithoutALayerIsRefused() {
         DeploymentManifest withoutLayer = topologyC(new MarketDataSpec(3, 1), List.of(RoleSpec.MARKET_DATA_PRIMARY))
             .withMarketData(null);
         assertThat(validator.validate(withoutLayer).errors())

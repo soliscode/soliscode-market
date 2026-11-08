@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Set;
 
 import org.agrona.DirectBuffer;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -45,7 +46,8 @@ class MatchingClusterMarketDataTest {
     private boolean gapFree = true;
 
     @Test
-    void booksTradesAndStates_reachTheConsumer_numbered_andRefreshed() {
+    @DisplayName("books trades and states reach the consumer numbered and refreshed")
+    void booksTradesAndStatesReachTheConsumerNumberedAndRefreshed() {
         try (SpikeCluster cluster = new SpikeCluster(SpikeCluster.workDir("market-data"), 3,
                 new SpikeVenue(new int[] {TRADED, QUIET}, 1 << 14, 0).withMarketData(), "backoff", 2_000, 1 << 14)) {
             cluster.awaitLeader(TIMEOUT);

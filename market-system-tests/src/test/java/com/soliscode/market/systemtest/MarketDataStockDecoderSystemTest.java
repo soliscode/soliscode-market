@@ -5,6 +5,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
@@ -46,7 +47,8 @@ class MarketDataStockDecoderSystemTest extends IncrementalTopologyASystemTest {
     /// `35=W`: the snapshot names its instrument once, lists only book levels, and validates.
     /// `35=X`: every entry carries its action, its type and its instrument, and validates.
     @Test
-    void snapshotAndBookUpdate_decodeWithAStockFix44Decoder() {
+    @DisplayName("snapshot and book update decode with a stock fix 44 decoder")
+    void snapshotAndBookUpdateDecodeWithAStockFix44Decoder() {
         String resting = id();
         artioOrderEntryClient.send(limitOrder(resting, "MSFT", '1', "40", "100"));
         artioOrderEntryClient.awaitExecReport(resting, TIMEOUT);
@@ -90,7 +92,8 @@ class MarketDataStockDecoderSystemTest extends IncrementalTopologyASystemTest {
     /// A trade print is one `35=X` entry: `MDUpdateAction=New`, `MDEntryType=Trade`, the trade id
     /// in `MDEntryID (278)`, and no `RptSeq` (a print is not a step in the book's sequence).
     @Test
-    void tradePrint_decodesWithAStockFix44Decoder_withItsIdInMdEntryId() {
+    @DisplayName("trade print decodes with a stock fix 44 decoder with its id in md entry id")
+    void tradePrintDecodesWithAStockFix44DecoderWithItsIdInMdEntryId() {
         artioMarketDataClient.requestTrades(true);
         artioMarketDataClient.subscribeIncremental("MSFT");
         artioMarketDataClient.awaitSnapshot("MSFT", TIMEOUT);
@@ -124,7 +127,8 @@ class MarketDataStockDecoderSystemTest extends IncrementalTopologyASystemTest {
     /// followed by a `35=f` with the current status. A subscriber joining an instrument in
     /// continuous trading gets no such message.
     @Test
-    void joinerOfAHaltedInstrument_receivesItsStatusAfterTheSnapshot() {
+    @DisplayName("joiner of a halted instrument receives its status after the snapshot")
+    void joinerOfAHaltedInstrumentReceivesItsStatusAfterTheSnapshot() {
         // A first subscription sees the halt broadcast, which proves the feed has applied it.
         artioMarketDataClient.subscribeIncremental("AAPL");
         artioMarketDataClient.awaitSnapshot("AAPL", TIMEOUT);

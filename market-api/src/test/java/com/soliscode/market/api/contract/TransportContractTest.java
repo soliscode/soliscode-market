@@ -2,6 +2,7 @@ package com.soliscode.market.api.contract;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.api.MatchingCommand;
@@ -36,13 +37,15 @@ public abstract class TransportContractTest {
     }
 
     @Test
-    void should_returnTrue_when_commandSuccessfullySent() {
+    @DisplayName("should return true when command successfully sent")
+    void shouldReturnTrueWhenCommandSuccessfullySent() {
         MatchingCommand cmd = createCommand(1L);
         assertThat(transport.send(cmd)).isTrue();
     }
 
     @Test
-    void should_returnFalse_when_sendToFullTransport() {
+    @DisplayName("should return false when send to full transport")
+    void shouldReturnFalseWhenSendToFullTransport() {
         Transport<MatchingCommand, MatchingEvent> smallTransport = createTransport(1);
         try {
             MatchingCommand cmd1 = createCommand(1L);
@@ -60,12 +63,14 @@ public abstract class TransportContractTest {
     }
 
     @Test
-    void should_returnNull_when_pollOnEmptyQueue() {
+    @DisplayName("should return null when poll on empty queue")
+    void shouldReturnNullWhenPollOnEmptyQueue() {
         assertThat(transport.poll()).isNull();
     }
 
     @Test
-    void should_drainZero_when_empty() {
+    @DisplayName("should drain zero when empty")
+    void shouldDrainZeroWhenEmpty() {
         int[] callCount = {0};
         int drained = transport.drain(e -> callCount[0]++, 10);
         assertThat(drained).isEqualTo(0);
@@ -73,7 +78,8 @@ public abstract class TransportContractTest {
     }
 
     @Test
-    void should_returnFalseOnSend_after_close() {
+    @DisplayName("should return false on send after close")
+    void shouldReturnFalseOnSendAfterClose() {
         transport.close();
         MatchingCommand cmd = createCommand(1L);
         // After close, send should either return false or be a no-op
@@ -82,13 +88,15 @@ public abstract class TransportContractTest {
     }
 
     @Test
-    void should_returnNullOnPoll_after_close() {
+    @DisplayName("should return null on poll after close")
+    void shouldReturnNullOnPollAfterClose() {
         transport.close();
         assertThat(transport.poll()).isNull();
     }
 
     @Test
-    void should_beIdempotent_on_close() {
+    @DisplayName("should be idempotent on close")
+    void shouldBeIdempotentOnClose() {
         assertThatNoException().isThrownBy(() -> {
             transport.close();
             transport.close();
@@ -96,7 +104,8 @@ public abstract class TransportContractTest {
     }
 
     @Test
-    void should_processCommandsInFifoOrder() {
+    @DisplayName("should process commands in fifo order")
+    void shouldProcessCommandsInFifoOrder() {
         MatchingCommand cmd1 = createCommand(100L);
         MatchingCommand cmd2 = createCommand(200L);
         MatchingCommand cmd3 = createCommand(300L);

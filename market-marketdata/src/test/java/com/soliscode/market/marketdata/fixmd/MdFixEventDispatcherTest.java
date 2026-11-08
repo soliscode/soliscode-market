@@ -11,6 +11,7 @@ import java.util.Set;
 
 import org.agrona.DirectBuffer;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.api.BookChanged;
@@ -212,7 +213,8 @@ final class MdFixEventDispatcherTest {
     /// since the last one it was sent. An unconflated subscriber on the same instrument still
     /// gets every update.
     @Test
-    void aConflatedSubscriber_getsTheLatestBookAtItsInterval_anUnconflatedOneEveryUpdate() {
+    @DisplayName("a conflated subscriber gets the latest book at its interval an unconflated one every update")
+    void aConflatedSubscriberGetsTheLatestBookAtItsIntervalAnUnconflatedOneEveryUpdate() {
         addSubscription(42, "CLIENT-A", "MD-A", SessionState.ACTIVE);
         final SubscriberSnapshot conflated = addSubscription(42, "CLIENT-B", "MD-B", SessionState.ACTIVE, false);
         conflated.conflationIntervalNanos(1_000_000_000L);

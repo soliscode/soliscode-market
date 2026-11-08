@@ -8,6 +8,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -45,7 +46,8 @@ class EodProcessorTest {
     }
 
     @Test
-    void should_createSettlementFile_withFillEvents() {
+    @DisplayName("should create settlement file with fill events")
+    void shouldCreateSettlementFileWithFillEvents() {
         eventSource.events.add(new FillEvent(1L, 100L, 1, 1, 0, 10000L, 100L, 20250115L));
         eventSource.events.add(new EodCutEvent(2L, 20250115L, System.nanoTime()));
         processor.run(2L, BDATE);
@@ -54,7 +56,8 @@ class EodProcessorTest {
     }
 
     @Test
-    void should_accumulateFillsAndBusts() {
+    @DisplayName("should accumulate fills and busts")
+    void shouldAccumulateFillsAndBusts() {
         eventSource.events.add(new FillEvent(1L, 100L, 1, 1, 0, 10000L, 100L, 20250115L));
         eventSource.events.add(new FillEvent(2L, 101L, 1, 1, 0, 10000L, 50L, 20250115L));
         eventSource.events.add(new BustEvent(3L, 1L, 1, 1, 0, 10000L, 100L));
@@ -66,7 +69,8 @@ class EodProcessorTest {
     }
 
     @Test
-    void should_handleCorrections() {
+    @DisplayName("should handle corrections")
+    void shouldHandleCorrections() {
         eventSource.events.add(new FillEvent(1L, 100L, 1, 1, 0, 10000L, 100L, 20250115L));
         eventSource.events.add(new CorrectionEvent(2L, 1L, 1, 1, 0, 10000L, 100L, 10000L, 80L));
         eventSource.events.add(new EodCutEvent(3L, 20250115L, System.nanoTime()));
@@ -75,7 +79,8 @@ class EodProcessorTest {
     }
 
     @Test
-    void should_skipRun_whenSettlementFileAlreadyExists() throws IOException {
+    @DisplayName("should skip run when settlement file already exists")
+    void shouldSkipRunWhenSettlementFileAlreadyExists() throws IOException {
         // Create existing file
         Path existingFile = tempDir.resolve("settlement_" + BDATE + "_0.csv");
         Files.writeString(existingFile, "existing");
@@ -89,7 +94,8 @@ class EodProcessorTest {
     }
 
     @Test
-    void should_writeWatermark_afterSuccessfulRun() {
+    @DisplayName("should write watermark after successful run")
+    void shouldWriteWatermarkAfterSuccessfulRun() {
         eventSource.events.add(new FillEvent(1L, 100L, 1, 1, 0, 10000L, 100L, 20250115L));
         eventSource.events.add(new EodCutEvent(2L, 20250115L, System.nanoTime()));
         processor.run(2L, BDATE);
@@ -97,7 +103,8 @@ class EodProcessorTest {
     }
 
     @Test
-    void should_stopAtEodCutMarker() {
+    @DisplayName("should stop at eod cut marker")
+    void shouldStopAtEodCutMarker() {
         eventSource.events.add(new FillEvent(1L, 100L, 1, 1, 0, 10000L, 100L, 20250115L));
         eventSource.events.add(new EodCutEvent(2L, 20250115L, System.nanoTime()));
         // Events after EOD_CUT should be ignored
@@ -107,20 +114,23 @@ class EodProcessorTest {
     }
 
     @Test
-    void should_handleEmptyEventLog() {
+    @DisplayName("should handle empty event log")
+    void shouldHandleEmptyEventLog() {
         processor.run(0L, BDATE);
         assertThat(Files.exists(tempDir.resolve("settlement_" + BDATE + "_0.csv"))).isTrue();
     }
 
     @Test
-    void should_logPostSnapshotBust_withoutException() {
+    @DisplayName("should log post snapshot bust without exception")
+    void shouldLogPostSnapshotBustWithoutException() {
         BustEvent bust = new BustEvent(5L, 1L, 1, 1, 0, 99_515_625_000L, 100L);
         // Should not throw
         processor.handlePostSnapshotBust(bust, BDATE);
     }
 
     @Test
-    void should_resumeFromWatermark_whenPartialRunExists() throws IOException {
+    @DisplayName("should resume from watermark when partial run exists")
+    void shouldResumeFromWatermarkWhenPartialRunExists() throws IOException {
         // Event at index 0 is a non-fill irrelevant event; event at index 1 is a fill.
         // Seed the watermark so the processor resumes from position 1 (skips index 0).
         watermark.writeAtomic(BDATE.minusDays(1), 1);
@@ -142,7 +152,8 @@ class EodProcessorTest {
     }
 
     @Test
-    void should_setLastSettledDate_afterSuccessfulRun() {
+    @DisplayName("should set last settled date after successful run")
+    void shouldSetLastSettledDateAfterSuccessfulRun() {
         assertThat(processor.lastSettledDate()).isNull();
 
         eventSource.events.add(new FillEvent(1L, 100L, 1, 1, 0, 10000L, 100L, 20250115L));
@@ -153,7 +164,8 @@ class EodProcessorTest {
     }
 
     @Test
-    void should_writeCorrectionsFile_onPostSnapshotBust_whenSettlementFileExists() throws IOException {
+    @DisplayName("should write corrections file on post snapshot bust when settlement file exists")
+    void shouldWriteCorrectionsFileOnPostSnapshotBustWhenSettlementFileExists() throws IOException {
         Path settlementFile = tempDir.resolve("settlement_" + BDATE + "_0.csv");
         Files.writeString(settlementFile, "businessDate,accountId\n2025-01-15,1\n");
 
@@ -167,7 +179,8 @@ class EodProcessorTest {
     }
 
     @Test
-    void should_noOp_onPostSnapshotBust_whenSettlementFileAbsent() {
+    @DisplayName("should no op on post snapshot bust when settlement file absent")
+    void shouldNoOpOnPostSnapshotBustWhenSettlementFileAbsent() {
         BustEvent bust = new BustEvent(5L, 1L, 1, 1, 0, 99_515_625_000L, 100L);
         processor.handlePostSnapshotBust(bust, BDATE);
 
@@ -193,7 +206,8 @@ class EodProcessorTest {
     }
 
     @Test
-    void aSecondSource_isSettledInTheSameFile_toItsOwnCut() throws IOException {
+    @DisplayName("a second source is settled in the same file to its own cut")
+    void aSecondSourceIsSettledInTheSameFileToItsOwnCut() throws IOException {
         eventSource.events.add(new FillEvent(1L, 100L, 1, 1, 0, 10000L, 100L, 20250115L));
         eventSource.events.add(new EodCutEvent(2L, 20250115L, 0L));
         ListEventSource rfq = new ListEventSource();
@@ -213,7 +227,8 @@ class EodProcessorTest {
     }
 
     @Test
-    void aRerunAfterOneSourcesCut_readsThatCutAgain_andTheOtherToItsMarker() throws IOException {
+    @DisplayName("a rerun after one sources cut reads that cut again and the other to its marker")
+    void aRerunAfterOneSourcesCutReadsThatCutAgainAndTheOtherToItsMarker() throws IOException {
         eventSource.events.add(new FillEvent(1L, 100L, 1, 1, 0, 10000L, 100L, 20250115L));
         eventSource.events.add(new EodCutEvent(2L, 20250115L, 0L));
         eventSource.events.add(new FillEvent(3L, 101L, 5, 1, 0, 10000L, 100L, 20250116L));
@@ -233,7 +248,8 @@ class EodProcessorTest {
     }
 
     @Test
-    void aSourcesFloor_keepsItsEarlierEventsOut_evenForAMissedDate() throws IOException {
+    @DisplayName("a sources floor keeps its earlier events out even for a missed date")
+    void aSourcesFloorKeepsItsEarlierEventsOutEvenForAMissedDate() throws IOException {
         ListEventSource rfq = new ListEventSource();
         // Two legs journaled before the upgrade, then one after it.
         rfq.events.add(new FillEvent(7L, 9L, 0, 1, 0, 10000L, 50L, 20250114L));
@@ -253,7 +269,8 @@ class EodProcessorTest {
     }
 
     @Test
-    void aFloorOnceRecorded_isKept_andZeroForAnEmptyJournal() {
+    @DisplayName("a floor once recorded is kept and zero for an empty journal")
+    void aFloorOnceRecordedIsKeptAndZeroForAnEmptyJournal() {
         InMemoryEodWatermark rfqCuts = new InMemoryEodWatermark();
         assertThat(rfqCuts.hasFloor()).isFalse();
 
@@ -265,7 +282,8 @@ class EodProcessorTest {
     }
 
     @Test
-    void aFileWatermarksFloor_survivesAReopen_andTheTestReset() {
+    @DisplayName("a file watermarks floor survives a reopen and the test reset")
+    void aFileWatermarksFloorSurvivesAReopenAndTheTestReset() {
         FileEodWatermark cuts = new FileEodWatermark(tempDir, 15);
         assertThat(cuts.hasFloor()).isFalse();
         cuts.recordFloor(42L);

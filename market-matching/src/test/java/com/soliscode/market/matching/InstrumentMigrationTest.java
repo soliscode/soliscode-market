@@ -3,6 +3,7 @@ package com.soliscode.market.matching;
 import java.util.Arrays;
 import java.util.List;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -33,7 +34,8 @@ class InstrumentMigrationTest {
     private static final long TARGET_BASE = 10_000L;
 
     @Test
-    void anInstrumentCopiedAtAnyCommand_andCaughtUpOnTheSourcesCommands_hasTheSourcesState() {
+    @DisplayName("an instrument copied at any command and caught up on the sources commands has the sources state")
+    void anInstrumentCopiedAtAnyCommandAndCaughtUpOnTheSourcesCommandsHasTheSourcesState() {
         List<MatchingCommand> scenario = VenueSnapshotEquivalenceTest.scenario();
         for (int cut = 0; cut <= scenario.size(); cut++) {
             VenueSnapshotEquivalenceTest.Venue source = new VenueSnapshotEquivalenceTest.Venue();
@@ -61,7 +63,8 @@ class InstrumentMigrationTest {
     }
 
     @Test
-    void aShadow_isOutOfTheTargetsReach_untilActivated() {
+    @DisplayName("a shadow is out of the targets reach until activated")
+    void aShadowIsOutOfTheTargetsReachUntilActivated() {
         VenueSnapshotEquivalenceTest.Venue source = new VenueSnapshotEquivalenceTest.Venue();
         source.apply(1, order(11, I1, 0, 100));
         VenueSnapshotEquivalenceTest.Venue target = targetWithout(I1);
@@ -84,7 +87,8 @@ class InstrumentMigrationTest {
     }
 
     @Test
-    void aRetiredInstrument_leavesTheSource_andIsNotCreatedAgain() {
+    @DisplayName("a retired instrument leaves the source and is not created again")
+    void aRetiredInstrumentLeavesTheSourceAndIsNotCreatedAgain() {
         VenueSnapshotEquivalenceTest.Venue source = new VenueSnapshotEquivalenceTest.Venue();
         source.apply(1, order(11, I1, 0, 100));
         assertThat(source.instruments.retire(I1)).isTrue();
@@ -98,7 +102,8 @@ class InstrumentMigrationTest {
     }
 
     @Test
-    void theMigrationState_survivesTheShardsSnapshot() {
+    @DisplayName("the migration state survives the shards snapshot")
+    void theMigrationStateSurvivesTheShardsSnapshot() {
         VenueSnapshotEquivalenceTest.Venue target = targetWithout(I1);
         VenueSnapshotEquivalenceTest.Venue source = new VenueSnapshotEquivalenceTest.Venue();
         source.apply(1, order(11, I1, 0, 100));

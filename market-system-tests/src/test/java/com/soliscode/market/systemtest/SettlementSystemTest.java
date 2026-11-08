@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -75,7 +76,8 @@ class SettlementSystemTest extends TopologyASystemTest {
     }
 
     @Test
-    void afterADayWithTrades_theSettlementFileHoldsEachAccountsNetPosition() throws IOException {
+    @DisplayName("after a day with trades the settlement file holds each accounts net position")
+    void afterADayWithTradesTheSettlementFileHoldsEachAccountsNetPosition() throws IOException {
         // Alpha buys 10 from Beta, then sells 4 to Beta.
         trade("AAPL", "SETTLE_ALPHA", "SETTLE_BETA", "10", "100");
         trade("AAPL", "SETTLE_BETA", "SETTLE_ALPHA", "4", "101");
@@ -103,7 +105,8 @@ class SettlementSystemTest extends TopologyASystemTest {
     }
 
     @Test
-    void theSettlementDate_skipsADayTheVenueIsClosed_andADaysFileHoldsOnlyThatDaysTrades() throws IOException {
+    @DisplayName("the settlement date skips a day the venue is closed and a days file holds only that days trades")
+    void theSettlementDateSkipsADayTheVenueIsClosedAndADaysFileHoldsOnlyThatDaysTrades() throws IOException {
         trade("AAPL", "SETTLE_ALPHA", "SETTLE_BETA", "10", "100");
         assertThat(endOfDay.run(MONDAY, "test-operator", "settlement test").outcome())
                 .isEqualTo(EndOfDayRun.Outcome.COMPLETED);

@@ -4,6 +4,7 @@ import java.math.BigDecimal;
 import java.time.Duration;
 import java.util.UUID;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -51,7 +52,8 @@ class TopologyCMarketDataLifecycleSystemTest extends TopologyCRelaySystemTest {
     ///
     /// Uses NVDA (unique to this test method — clean relay cache guaranteed).
     @Test
-    void subscribe_receivesInitialSnapshotImmediately() {
+    @DisplayName("subscribe receives initial snapshot immediately")
+    void subscribeReceivesInitialSnapshotImmediately() {
         // Subscribe first; consume the empty-book baseline 35=W.
         artioMarketDataClient.subscribeIncremental("NVDA");
         artioMarketDataClient.awaitSnapshot("NVDA", TIMEOUT);
@@ -82,7 +84,8 @@ class TopologyCMarketDataLifecycleSystemTest extends TopologyCRelaySystemTest {
     ///
     /// Uses INTC (unique to this test method — clean relay cache guaranteed).
     @Test
-    void unsubscribe_stopsFurtherSnapshots() {
+    @DisplayName("unsubscribe stops further snapshots")
+    void unsubscribeStopsFurtherSnapshots() {
         artioMarketDataClient.subscribeIncremental("INTC");
         artioMarketDataClient.awaitSnapshot("INTC", TIMEOUT); // drain initial baseline
 
@@ -115,7 +118,8 @@ class TopologyCMarketDataLifecycleSystemTest extends TopologyCRelaySystemTest {
     ///
     /// Uses AMD and META (unique to this test method — clean relay cache guaranteed).
     @Test
-    void multipleSymbolsSimultaneous_isolatedStreams() {
+    @DisplayName("multiple symbols simultaneous isolated streams")
+    void multipleSymbolsSimultaneousIsolatedStreams() {
         artioMarketDataClient.subscribeIncremental("AMD");
         artioMarketDataClient.subscribeIncremental("META");
 
@@ -129,7 +133,8 @@ class TopologyCMarketDataLifecycleSystemTest extends TopologyCRelaySystemTest {
     /// AC-MD-03: a `MarketDataRequest` for an unknown symbol produces a
     /// `MarketDataRequestReject` (35=Y) with `MDReqRejReason=0`.
     @Test
-    void subscribeUnknownSymbol_marketDataRequestReject() throws Exception {
+    @DisplayName("subscribe unknown symbol market data request reject")
+    void subscribeUnknownSymbolMarketDataRequestReject() throws Exception {
         artioMarketDataClient.subscribeIncremental("ZZZZ");
 
         FixView rej = artioMarketDataClient.awaitMarketDataRequestReject(TIMEOUT);

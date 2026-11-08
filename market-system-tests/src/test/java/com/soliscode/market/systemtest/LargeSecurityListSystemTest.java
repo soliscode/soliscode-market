@@ -17,6 +17,7 @@ import java.util.regex.Pattern;
 
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.Banner;
@@ -107,7 +108,8 @@ class LargeSecurityListSystemTest {
     }
 
     @Test
-    void theOrderEntryPort_answersWithEveryInstrument_inFragments() {
+    @DisplayName("the order entry port answers with every instrument in fragments")
+    void theOrderEntryPortAnswersWithEveryInstrumentInFragments() {
         String reqId = "OELIST-" + uniqueId();
         orderEntry.send(listAll(reqId));
 
@@ -115,7 +117,8 @@ class LargeSecurityListSystemTest {
     }
 
     @Test
-    void theMarketDataPort_answersWithEveryInstrument_inFragments_andStillServesMarketData() {
+    @DisplayName("the market data port answers with every instrument in fragments and still serves market data")
+    void theMarketDataPortAnswersWithEveryInstrumentInFragmentsAndStillServesMarketData() {
         String reqId = "MDLIST-" + uniqueId();
         marketData.send(listAll(reqId));
 

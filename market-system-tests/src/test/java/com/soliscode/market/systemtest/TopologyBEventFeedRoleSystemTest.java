@@ -14,6 +14,7 @@ import java.util.Map;
 import java.util.Optional;
 
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -72,7 +73,8 @@ class TopologyBEventFeedRoleSystemTest {
     }
 
     @Test
-    void theEventFeedRole_launchesFromTheTopologyBManifest() throws Exception {
+    @DisplayName("the event feed role launches from the topology b manifest")
+    void theEventFeedRoleLaunchesFromTheTopologyBManifest() throws Exception {
         broker = EmbeddedKafkaBroker.start(work.resolve("broker"));
         Path root = work.resolve("venue");
         Path transportRoot = work.resolve("transport");

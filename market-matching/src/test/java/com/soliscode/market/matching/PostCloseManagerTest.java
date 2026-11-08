@@ -1,5 +1,6 @@
 package com.soliscode.market.matching;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -15,7 +16,8 @@ class PostCloseManagerTest {
 
     // AC-MP-28: reject in TRADE_AT_LAST when price does not match closing price
     @Test
-    void should_rejectOrder_when_tradeAtLastAndPriceDoesNotMatchClosing() {
+    @DisplayName("should reject order when trade at last and price does not match closing")
+    void shouldRejectOrderWhenTradeAtLastAndPriceDoesNotMatchClosing() {
         ClosingPriceStore store = new ClosingPriceStore(10);
         store.set(1, 10000L);
         PostCloseManager manager = new PostCloseManager(PostCloseMode.TRADE_AT_LAST, store);
@@ -28,7 +30,8 @@ class PostCloseManagerTest {
 
     // AC-MP-27: accept in TRADE_AT_LAST when price matches closing price
     @Test
-    void should_acceptOrder_when_tradeAtLastAndPriceMatchesClosing() {
+    @DisplayName("should accept order when trade at last and price matches closing")
+    void shouldAcceptOrderWhenTradeAtLastAndPriceMatchesClosing() {
         ClosingPriceStore store = new ClosingPriceStore(10);
         store.set(1, 10000L);
         PostCloseManager manager = new PostCloseManager(PostCloseMode.TRADE_AT_LAST, store);
@@ -40,7 +43,8 @@ class PostCloseManagerTest {
     }
 
     @Test
-    void should_rejectAll_when_noEntryMode() {
+    @DisplayName("should reject all when no entry mode")
+    void shouldRejectAllWhenNoEntryMode() {
         ClosingPriceStore store = new ClosingPriceStore(10);
         PostCloseManager manager = new PostCloseManager(PostCloseMode.NO_ENTRY, store);
 
@@ -51,7 +55,8 @@ class PostCloseManagerTest {
     }
 
     @Test
-    void should_rejectOrder_when_noClosingPriceRecorded() {
+    @DisplayName("should reject order when no closing price recorded")
+    void shouldRejectOrderWhenNoClosingPriceRecorded() {
         ClosingPriceStore store = new ClosingPriceStore(10);
         // No closing price set for instrument 1
         PostCloseManager manager = new PostCloseManager(PostCloseMode.TRADE_AT_LAST, store);
@@ -63,14 +68,16 @@ class PostCloseManagerTest {
     }
 
     @Test
-    void should_reportMode() {
+    @DisplayName("should report mode")
+    void shouldReportMode() {
         ClosingPriceStore store = new ClosingPriceStore(10);
         PostCloseManager manager = new PostCloseManager(PostCloseMode.TRADE_AT_LAST, store);
         assertThat(manager.mode()).isEqualTo(PostCloseMode.TRADE_AT_LAST);
     }
 
     @Test
-    void should_rejectOrder_when_noEntryModeRegardlessOfPrice() {
+    @DisplayName("should reject order when no entry mode regardless of price")
+    void shouldRejectOrderWhenNoEntryModeRegardlessOfPrice() {
         ClosingPriceStore store = new ClosingPriceStore(10);
         store.set(1, 10000L);
         PostCloseManager manager = new PostCloseManager(PostCloseMode.NO_ENTRY, store);

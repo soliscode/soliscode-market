@@ -5,6 +5,7 @@ import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -46,7 +47,8 @@ class InstrumentMBeanTest {
     // ------------------------------------------------------------------
 
     @Test
-    void getInstrumentCount_returnsSize() {
+    @DisplayName("get instrument count returns size")
+    void getInstrumentCountReturnsSize() {
         Mockito.when(service.allInstruments()).thenReturn(List.of(
                 instrument(1, "AAA", false, false),
                 instrument(2, "BBB", false, false)));
@@ -55,7 +57,8 @@ class InstrumentMBeanTest {
     }
 
     @Test
-    void getInstrumentCount_empty_returnsZero() {
+    @DisplayName("get instrument count empty returns zero")
+    void getInstrumentCountEmptyReturnsZero() {
         Mockito.when(service.allInstruments()).thenReturn(List.of());
 
         assertThat(mbean.getInstrumentCount()).isEqualTo(0);
@@ -66,7 +69,8 @@ class InstrumentMBeanTest {
     // ------------------------------------------------------------------
 
     @Test
-    void getInstrumentSummary_formatsAndSortsById() {
+    @DisplayName("get instrument summary formats and sorts by id")
+    void getInstrumentSummaryFormatsAndSortsById() {
         // Supplied out of order: 3, 1, 2 — must come back sorted 1, 2, 3.
         Mockito.when(service.allInstruments()).thenReturn(List.of(
                 instrument(3, "CCC", false, true),
@@ -84,7 +88,8 @@ class InstrumentMBeanTest {
     }
 
     @Test
-    void getInstrumentSummary_empty_returnsEmptyString() {
+    @DisplayName("get instrument summary empty returns empty string")
+    void getInstrumentSummaryEmptyReturnsEmptyString() {
         Mockito.when(service.allInstruments()).thenReturn(List.of());
 
         assertThat(mbean.getInstrumentSummary()).isEmpty();
@@ -95,7 +100,8 @@ class InstrumentMBeanTest {
     // ------------------------------------------------------------------
 
     @Test
-    void findInstrument_hit_returnsToString() {
+    @DisplayName("find instrument hit returns to string")
+    void findInstrumentHitReturnsToString() {
         Instrument inst = instrument(7, "ZZZ", false, false);
         Mockito.when(service.findInstrument(7)).thenReturn(Optional.of(inst));
 
@@ -103,7 +109,8 @@ class InstrumentMBeanTest {
     }
 
     @Test
-    void findInstrument_miss_returnsNotFound() {
+    @DisplayName("find instrument miss returns not found")
+    void findInstrumentMissReturnsNotFound() {
         Mockito.when(service.findInstrument(99)).thenReturn(Optional.empty());
 
         assertThat(mbean.findInstrument(99)).isEqualTo("NOT_FOUND: instrument 99");
@@ -114,7 +121,8 @@ class InstrumentMBeanTest {
     // ------------------------------------------------------------------
 
     @Test
-    void findInstrumentBySymbol_hit_returnsToString() {
+    @DisplayName("find instrument by symbol hit returns to string")
+    void findInstrumentBySymbolHitReturnsToString() {
         Instrument inst = instrument(5, "MSFT", false, false);
         Mockito.when(service.findInstrumentBySymbol("MSFT")).thenReturn(Optional.of(inst));
 
@@ -122,7 +130,8 @@ class InstrumentMBeanTest {
     }
 
     @Test
-    void findInstrumentBySymbol_miss_returnsNotFound() {
+    @DisplayName("find instrument by symbol miss returns not found")
+    void findInstrumentBySymbolMissReturnsNotFound() {
         Mockito.when(service.findInstrumentBySymbol("XXX")).thenReturn(Optional.empty());
 
         assertThat(mbean.findInstrumentBySymbol("XXX")).isEqualTo("NOT_FOUND: symbol XXX");
@@ -133,7 +142,8 @@ class InstrumentMBeanTest {
     // ------------------------------------------------------------------
 
     @Test
-    void haltInstrument_success_returnsOk() {
+    @DisplayName("halt instrument success returns ok")
+    void haltInstrumentSuccessReturnsOk() {
         Mockito.when(service.haltInstrument(anyInt(), Mockito.any(), anyString()))
                 .thenReturn(CompletableFuture.completedFuture(null));
 
@@ -141,7 +151,8 @@ class InstrumentMBeanTest {
     }
 
     @Test
-    void resumeInstrument_success_returnsOk() {
+    @DisplayName("resume instrument success returns ok")
+    void resumeInstrumentSuccessReturnsOk() {
         Mockito.when(service.resumeInstrument(anyInt(), Mockito.any(), anyString()))
                 .thenReturn(CompletableFuture.completedFuture(null));
 
@@ -149,7 +160,8 @@ class InstrumentMBeanTest {
     }
 
     @Test
-    void suspendInstrument_success_returnsOk() {
+    @DisplayName("suspend instrument success returns ok")
+    void suspendInstrumentSuccessReturnsOk() {
         Mockito.when(service.suspendInstrument(anyInt(), Mockito.any(), anyString()))
                 .thenReturn(CompletableFuture.completedFuture(null));
 
@@ -157,7 +169,8 @@ class InstrumentMBeanTest {
     }
 
     @Test
-    void unsuspendInstrument_success_returnsOk() {
+    @DisplayName("unsuspend instrument success returns ok")
+    void unsuspendInstrumentSuccessReturnsOk() {
         Mockito.when(service.unsuspendInstrument(anyInt(), Mockito.any(), anyString()))
                 .thenReturn(CompletableFuture.completedFuture(null));
 
@@ -169,7 +182,8 @@ class InstrumentMBeanTest {
     // ------------------------------------------------------------------
 
     @Test
-    void haltInstrument_serviceException_returnsError() {
+    @DisplayName("halt instrument service exception returns error")
+    void haltInstrumentServiceExceptionReturnsError() {
         CompletableFuture<Void> failed = new CompletableFuture<>();
         failed.completeExceptionally(new IllegalStateException("already halted"));
         Mockito.when(service.haltInstrument(anyInt(), Mockito.any(), anyString()))
@@ -181,7 +195,8 @@ class InstrumentMBeanTest {
     }
 
     @Test
-    void suspendInstrument_timeout_returnsTimedOut() {
+    @DisplayName("suspend instrument timeout returns timed out")
+    void suspendInstrumentTimeoutReturnsTimedOut() {
         // A future that never completes forces the 5s get() to time out.
         Mockito.when(service.suspendInstrument(anyInt(), Mockito.any(), anyString()))
                 .thenReturn(new CompletableFuture<>());
@@ -196,7 +211,8 @@ class InstrumentMBeanTest {
     // ------------------------------------------------------------------
 
     @Test
-    void haltInstrument_passesJmxPrincipalWithVenueOperatorRole() {
+    @DisplayName("halt instrument passes jmx principal with venue operator role")
+    void haltInstrumentPassesJmxPrincipalWithVenueOperatorRole() {
         Mockito.when(service.haltInstrument(anyInt(), Mockito.any(), anyString()))
                 .thenReturn(CompletableFuture.completedFuture(null));
         ArgumentCaptor<Principal> captor = ArgumentCaptor.forClass(Principal.class);

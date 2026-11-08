@@ -5,6 +5,7 @@ import java.util.Arrays;
 import java.util.List;
 
 import org.agrona.collections.Long2LongHashMap;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.slf4j.Logger;
@@ -45,7 +46,8 @@ class MatchingClusterFaultTest {
     }
 
     @Test
-    void theLeaderIsCutOff_andComesBack() {
+    @DisplayName("the leader is cut off and comes back")
+    void theLeaderIsCutOffAndComesBack() {
         run(Fault.PARTITIONED_LEADER);
     }
 

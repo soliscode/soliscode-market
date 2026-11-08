@@ -9,6 +9,7 @@ import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
 
 import org.jctools.queues.MpscArrayQueue;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -157,7 +158,8 @@ class RfqProcessorRiskTest {
     }
 
     @Test
-    void anAcceptanceOverTheRequestersLimit_isRefused_nothingTrades_andAnotherQuoteMayBeAccepted() {
+    @DisplayName("an acceptance over the requesters limit is refused nothing trades and another quote may be accepted")
+    void anAcceptanceOverTheRequestersLimitIsRefusedNothingTradesAndAnotherQuoteMayBeAccepted() {
         engine = engine(false, false);
         open(1, REQUESTER);
         quote(1, DEALER_A, 11, OFFER_A);
@@ -178,7 +180,8 @@ class RfqProcessorRiskTest {
     }
 
     @Test
-    void theDealersLimit_underKeepQuote_refusesWithTheDealersText_andLeavesTheQuoteLive() {
+    @DisplayName("the dealers limit under keep quote refuses with the dealers text and leaves the quote live")
+    void theDealersLimitUnderKeepQuoteRefusesWithTheDealersTextAndLeavesTheQuoteLive() {
         engine = engine(false, false);
         open(1, REQUESTER);
         quote(1, DEALER_A, 11, OFFER_A);
@@ -200,7 +203,8 @@ class RfqProcessorRiskTest {
     }
 
     @Test
-    void theDealersLimit_underWithdrawQuote_withdrawsTheQuote() {
+    @DisplayName("the dealers limit under withdraw quote withdraws the quote")
+    void theDealersLimitUnderWithdrawQuoteWithdrawsTheQuote() {
         engine = engine(false, true);
         open(1, REQUESTER);
         quote(1, DEALER_A, 11, OFFER_A);
@@ -217,7 +221,8 @@ class RfqProcessorRiskTest {
     }
 
     @Test
-    void aDealerThatCannotTrade_isRefused_andItsQuotesOnEveryOpenRfqAreWithdrawn() {
+    @DisplayName("a dealer that cannot trade is refused and its quotes on every open rfq are withdrawn")
+    void aDealerThatCannotTradeIsRefusedAndItsQuotesOnEveryOpenRfqAreWithdrawn() {
         engine = engine(false, false);
         open(1, REQUESTER);
         open(2, OTHER_REQUESTER);
@@ -240,7 +245,8 @@ class RfqProcessorRiskTest {
     }
 
     @Test
-    void aBlockedDealersOnlyQuote_withdrawn_endsTheRfq_afterTheRefusal() {
+    @DisplayName("a blocked dealers only quote withdrawn ends the rfq after the refusal")
+    void aBlockedDealersOnlyQuoteWithdrawnEndsTheRfqAfterTheRefusal() {
         engine = engine(false, false);
         open(1, REQUESTER);
         quote(1, DEALER_A, 11, OFFER_A);
@@ -256,7 +262,8 @@ class RfqProcessorRiskTest {
     }
 
     @Test
-    void aTrade_isCountedInFlight_withBothSidesAccounts_beforeItsFirstEvent() {
+    @DisplayName("a trade is counted in flight with both sides accounts before its first event")
+    void aTradeIsCountedInFlightWithBothSidesAccountsBeforeItsFirstEvent() {
         engine = engine(false, false);
         open(1, REQUESTER);
         quote(1, DEALER_A, 11, OFFER_A);
@@ -277,7 +284,8 @@ class RfqProcessorRiskTest {
     }
 
     @Test
-    void autoBest_passesOverTheBestQuote_whenItsDealerCannotTrade_andTradesTheNext() {
+    @DisplayName("auto best passes over the best quote when its dealer cannot trade and trades the next")
+    void autoBestPassesOverTheBestQuoteWhenItsDealerCannotTradeAndTradesTheNext() {
         engine = engine(true, false);
         open(1, REQUESTER);
         quote(1, DEALER_A, 11, OFFER_A);
@@ -292,7 +300,8 @@ class RfqProcessorRiskTest {
     }
 
     @Test
-    void autoBest_passesOverTheRequestersLimit_onTheBestQuote_forTheNext() {
+    @DisplayName("auto best passes over the requesters limit on the best quote for the next")
+    void autoBestPassesOverTheRequestersLimitOnTheBestQuoteForTheNext() {
         engine = engine(true, false);
         open(1, REQUESTER);
         quote(1, DEALER_A, 11, OFFER_A);
@@ -305,7 +314,8 @@ class RfqProcessorRiskTest {
     }
 
     @Test
-    void autoBest_withNoQuotePassing_endsTheRfq_tellingTheRequesterWhy_andTheDealersNoReason() {
+    @DisplayName("auto best with no quote passing ends the rfq telling the requester why and the dealers no reason")
+    void autoBestWithNoQuotePassingEndsTheRfqTellingTheRequesterWhyAndTheDealersNoReason() {
         engine = engine(true, false);
         open(1, REQUESTER);
         quote(1, DEALER_A, 11, OFFER_A);
@@ -328,7 +338,8 @@ class RfqProcessorRiskTest {
     }
 
     @Test
-    void autoBest_withOnlyTheDealersLimitsRefusing_tellsTheRequesterTheDealersText() {
+    @DisplayName("auto best with only the dealers limits refusing tells the requester the dealers text")
+    void autoBestWithOnlyTheDealersLimitsRefusingTellsTheRequesterTheDealersText() {
         engine = engine(true, false);
         open(1, REQUESTER);
         quote(1, DEALER_A, 11, OFFER_A);
@@ -342,7 +353,8 @@ class RfqProcessorRiskTest {
     }
 
     @Test
-    void autoBest_aRequesterThatCannotTrade_stopsTheSearch_andTheBlockTakesPrecedence() {
+    @DisplayName("auto best a requester that cannot trade stops the search and the block takes precedence")
+    void autoBestARequesterThatCannotTradeStopsTheSearchAndTheBlockTakesPrecedence() {
         engine = engine(true, false);
         open(1, REQUESTER);
         quote(1, DEALER_A, 11, OFFER_A);
@@ -359,7 +371,8 @@ class RfqProcessorRiskTest {
     }
 
     @Test
-    void aTwoWayRequest_isCheckedOnTheSideItTrades_aSell_andTheRequestersFirmFromItsRequest() {
+    @DisplayName("a two way request is checked on the side it trades a sell and the requesters firm from its request")
+    void aTwoWayRequestIsCheckedOnTheSideItTradesASellAndTheRequestersFirmFromItsRequest() {
         engine = engine(false, false);
         TestRfqCommand request = TestRfqCommand.quoteRequest(1, REQUESTER, INSTRUMENT, 2 /* two-way */, QTY);
         request.firmId = 9;
@@ -375,7 +388,8 @@ class RfqProcessorRiskTest {
     }
 
     @Test
-    void withoutARiskCheck_everyTradePasses() {
+    @DisplayName("without a risk check every trade passes")
+    void withoutARiskCheckEveryTradePasses() {
         RfqEngine e = new RfqEngine(pool, new RfqCommandConsumer(new MpscArrayQueue<>(16)),
                 publisher, new TimerWindowStrategy(WINDOW_SECONDS, null, clock), new BestPriceStrategy(),
                 new AnonymousStrategy(),

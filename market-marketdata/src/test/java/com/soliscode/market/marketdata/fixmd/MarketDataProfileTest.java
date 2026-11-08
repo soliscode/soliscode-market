@@ -1,5 +1,6 @@
 package com.soliscode.market.marketdata.fixmd;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -58,7 +59,8 @@ final class MarketDataProfileTest {
     // ---------------------------------------------------------------- T-0216
 
     @Test
-    void defaults_followRequestBasedVenues() {
+    @DisplayName("defaults follow request based venues")
+    void defaultsFollowRequestBasedVenues() {
         final MarketDataProfile p = MarketDataProfile.defaults();
         assertThat(p.updateTypeMismatch()).isEqualTo(MarketDataProfile.UpdateTypeMismatch.REJECT);
         assertThat(p.entryTypePolicy()).isEqualTo(MarketDataProfile.EntryTypePolicy.HONOUR_REQUEST);
@@ -68,7 +70,8 @@ final class MarketDataProfileTest {
     }
 
     @Test
-    void snapshotModels_andConflation_doNotOfferIncremental() {
+    @DisplayName("snapshot models and conflation do not offer incremental")
+    void snapshotModelsAndConflationDoNotOfferIncremental() {
         assertThat(t0216Profile(MarketDataProfile.DeliveryModel.SNAPSHOT_ONLY, 0L).offersIncremental()).isFalse();
         assertThat(t0216Profile(MarketDataProfile.DeliveryModel.PERIODIC_FULL, 0L).offersIncremental()).isFalse();
         assertThat(t0216Profile(MarketDataProfile.DeliveryModel.EVENTUALLY_CONSISTENT, 1_000_000L)
@@ -77,7 +80,8 @@ final class MarketDataProfileTest {
     }
 
     @Test
-    void incrementalOnly_doesNotOfferFullRefresh_andServesEveryoneIncrementally() {
+    @DisplayName("incremental only does not offer full refresh and serves everyone incrementally")
+    void incrementalOnlyDoesNotOfferFullRefreshAndServesEveryoneIncrementally() {
         final MarketDataProfile p = t0216Profile(MarketDataProfile.DeliveryModel.INCREMENTAL_ONLY, 0L);
         assertThat(p.offers(false)).isFalse();
         assertThat(p.effectiveIncremental(false)).isTrue();
@@ -85,7 +89,8 @@ final class MarketDataProfileTest {
     }
 
     @Test
-    void effectiveMode_isTheRequestWhenOffered_otherwiseTheVenues() {
+    @DisplayName("effective mode is the request when offered otherwise the venues")
+    void effectiveModeIsTheRequestWhenOfferedOtherwiseTheVenues() {
         assertThat(MarketDataProfile.defaults().effectiveIncremental(true)).isTrue();
         assertThat(MarketDataProfile.defaults().effectiveIncremental(false)).isFalse();
         assertThat(t0216Profile(MarketDataProfile.DeliveryModel.SNAPSHOT_ONLY, 0L).effectiveIncremental(true))
@@ -93,7 +98,8 @@ final class MarketDataProfileTest {
     }
 
     @Test
-    void withers_changeOnePolicyEach() {
+    @DisplayName("withers change one policy each")
+    void withersChangeOnePolicyEach() {
         final MarketDataProfile p = MarketDataProfile.defaults()
                 .withUpdateTypeMismatch(MarketDataProfile.UpdateTypeMismatch.VENUE_MODEL_WINS)
                 .withEntryTypePolicy(MarketDataProfile.EntryTypePolicy.IGNORE_REQUEST)
@@ -107,7 +113,8 @@ final class MarketDataProfileTest {
     /// T-0259 — a session's own conflation decides what it is offered: a conflated session is
     /// not offered incrementals, whatever the venue's setting, and an unconflated one is.
     @Test
-    void whatASessionIsOffered_followsItsOwnConflation() {
+    @DisplayName("what a session is offered follows its own conflation")
+    void whatASessionIsOfferedFollowsItsOwnConflation() {
         final MarketDataProfile conflating = t0216Profile(MarketDataProfile.DeliveryModel.EVENTUALLY_CONSISTENT,
                 250_000_000L);
         final MarketDataProfile notConflating = t0216Profile(MarketDataProfile.DeliveryModel.EVENTUALLY_CONSISTENT,

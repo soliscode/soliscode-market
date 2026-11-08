@@ -5,6 +5,7 @@ import java.util.UUID;
 import java.util.concurrent.locks.LockSupport;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.test.TopologyASystemTest;
@@ -50,7 +51,8 @@ class RfqMessagesSystemTest extends TopologyASystemTest {
     }
 
     @Test
-    void aDealerToClientRfq_endToEnd() {
+    @DisplayName("a dealer to client rfq end to end")
+    void aDealerToClientRfqEndToEnd() {
         String quoteReqId = "QR-" + id();
         artioOrderEntryClient.send(ArtioQuoteRequestBuilder.create().quoteReqId(quoteReqId).symbol("MSFT")
                 .side('1').orderQty(100).build());
@@ -120,7 +122,8 @@ class RfqMessagesSystemTest extends TopologyASystemTest {
     }
 
     @Test
-    void aQuoteWithoutTheSideTheRequesterTrades_isRefused() {
+    @DisplayName("a quote without the side the requester trades is refused")
+    void aQuoteWithoutTheSideTheRequesterTradesIsRefused() {
         String venueRfq = open("QR-" + id());
 
         dealer.send(ArtioQuoteBuilder.create().quoteReqId(venueRfq).quoteId("B-" + id()).symbol("MSFT")
@@ -132,7 +135,8 @@ class RfqMessagesSystemTest extends TopologyASystemTest {
     }
 
     @Test
-    void doneAway_fromTheRequester_isRefused_notTakenAsAPass() {
+    @DisplayName("done away from the requester is refused not taken as a pass")
+    void doneAwayFromTheRequesterIsRefusedNotTakenAsAPass() {
         String quoteReqId = "QR-" + id();
         open(quoteReqId);
         artioOrderEntryClient.clearCaptured();
@@ -144,7 +148,8 @@ class RfqMessagesSystemTest extends TopologyASystemTest {
     }
 
     @Test
-    void aRequestForAnInstrumentThatTakesNoRfqs_isAQuoteRequestReject() {
+    @DisplayName("a request for an instrument that takes no rfqs is a quote request reject")
+    void aRequestForAnInstrumentThatTakesNoRfqsIsAQuoteRequestReject() {
         String quoteReqId = "QR-" + id();
         artioOrderEntryClient.send(ArtioQuoteRequestBuilder.create().quoteReqId(quoteReqId).symbol("AAPL")
                 .side('1').orderQty(100).build());

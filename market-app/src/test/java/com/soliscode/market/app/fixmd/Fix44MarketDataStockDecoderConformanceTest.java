@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.OptionalInt;
 
 import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -58,7 +59,8 @@ class Fix44MarketDataStockDecoderConformanceTest {
     // ---------------------------------------------------------------- 35=X book update
 
     @Test
-    void incrementalRefresh_withoutASequence_validates_andEveryEntryNamesItsInstrument() {
+    @DisplayName("incremental refresh without a sequence validates and every entry names its instrument")
+    void incrementalRefreshWithoutASequenceValidatesAndEveryEntryNamesItsInstrument() {
         MarketDataIncrementalRefreshDecoder decoder = decodeIncremental(
                 plugin.encodeIncrementalRefreshBody(delta(0L), body, 0));
 
@@ -71,7 +73,8 @@ class Fix44MarketDataStockDecoderConformanceTest {
     }
 
     @Test
-    void incrementalRefresh_withASequence_isStillAcceptedAndReadInFull() {
+    @DisplayName("incremental refresh with a sequence is still accepted and read in full")
+    void incrementalRefreshWithASequenceIsStillAcceptedAndReadInFull() {
         int length = plugin.encodeIncrementalRefreshBody(delta(1234L), body, 0);
         assertThat(new String(body, 0, length, StandardCharsets.US_ASCII))
                 .contains("\u0001" + TAG_RPT_SEQ + "=1234\u0001");
@@ -87,7 +90,8 @@ class Fix44MarketDataStockDecoderConformanceTest {
     // ---------------------------------------------------------------- 35=X trade print
 
     @Test
-    void tradePrint_validates_asOneNewTradeEntryWithItsId() {
+    @DisplayName("trade print validates as one new trade entry with its id")
+    void tradePrintValidatesAsOneNewTradeEntryWithItsId() {
         MarketDataIncrementalRefreshDecoder decoder = decodeIncremental(
                 plugin.encodeTradePrintBody(trade(777L), body, 0));
 
@@ -104,7 +108,8 @@ class Fix44MarketDataStockDecoderConformanceTest {
     // ---------------------------------------------------------------- 35=W snapshot
 
     @Test
-    void snapshot_withoutASequence_validates() {
+    @DisplayName("snapshot without a sequence validates")
+    void snapshotWithoutASequenceValidates() {
         MarketDataSnapshotFullRefreshDecoder decoder = decodeSnapshot(
                 plugin.encodeSnapshotFullRefreshBody(snapshot(0L), body, 0));
 
@@ -120,7 +125,8 @@ class Fix44MarketDataStockDecoderConformanceTest {
     }
 
     @Test
-    void snapshot_withTheLastTrade_validates_andTheTradeIsItsFinalEntry() {
+    @DisplayName("snapshot with the last trade validates and the trade is its final entry")
+    void snapshotWithTheLastTradeValidatesAndTheTradeIsItsFinalEntry() {
         // T-0216: a subscriber that asked for trades gets the last one as an MDEntryType=2 entry.
         MarketDataSnapshotFullRefreshDecoder decoder = decodeSnapshot(
                 plugin.encodeSnapshotFullRefreshBody(snapshot(200L, 777L), body, 0));
@@ -135,7 +141,8 @@ class Fix44MarketDataStockDecoderConformanceTest {
     }
 
     @Test
-    void snapshot_withASequence_isStillAcceptedAndReadInFull() {
+    @DisplayName("snapshot with a sequence is still accepted and read in full")
+    void snapshotWithASequenceIsStillAcceptedAndReadInFull() {
         int length = plugin.encodeSnapshotFullRefreshBody(snapshot(200L), body, 0);
         assertThat(new String(body, 0, length, StandardCharsets.US_ASCII))
                 .contains("\u0001" + TAG_RPT_SEQ + "=200\u0001");
@@ -150,7 +157,8 @@ class Fix44MarketDataStockDecoderConformanceTest {
     // ---------------------------------------------------------------- 35=f and 35=h
 
     @Test
-    void securityStatus_withoutASequence_validates() {
+    @DisplayName("security status without a sequence validates")
+    void securityStatusWithoutASequenceValidates() {
         int length = plugin.encodeSecurityStatusBody(status(0L), body, 0);
         frame(length, false);
         SecurityStatusDecoder decoder = new SecurityStatusDecoder();
@@ -163,7 +171,8 @@ class Fix44MarketDataStockDecoderConformanceTest {
     }
 
     @Test
-    void tradingSessionStatus_validates_withItsRequiredSessionId() {
+    @DisplayName("trading session status validates with its required session id")
+    void tradingSessionStatusValidatesWithItsRequiredSessionId() {
         int length = plugin.encodeTradingSessionStatusBody(sessionStatus(), body, 0);
         frame(length, false);
         TradingSessionStatusDecoder decoder = new TradingSessionStatusDecoder();

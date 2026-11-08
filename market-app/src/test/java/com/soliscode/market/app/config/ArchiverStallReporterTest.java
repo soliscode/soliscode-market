@@ -3,6 +3,7 @@ package com.soliscode.market.app.config;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -19,7 +20,8 @@ class ArchiverStallReporterTest {
     private final ArchiverStallReporter reporter = new ArchiverStallReporter("oe-engine", () -> "", now::get);
 
     @Test
-    void aShortWait_isNotReported() {
+    @DisplayName("a short wait is not reported")
+    void aShortWaitIsNotReported() {
         reporter.idle();
         now.addAndGet(JUST_UNDER);
         reporter.idle();
@@ -27,7 +29,8 @@ class ArchiverStallReporterTest {
     }
 
     @Test
-    void aWaitOfTheReportLimit_isReported_once() {
+    @DisplayName("a wait of the report limit is reported once")
+    void aWaitOfTheReportLimitIsReportedOnce() {
         reporter.idle();
         now.addAndGet(ArchiverStallReporter.REPORT_AFTER_NANOS);
         reporter.idle();
@@ -38,7 +41,8 @@ class ArchiverStallReporterTest {
     }
 
     @Test
-    void aReset_endsTheWait() {
+    @DisplayName("a reset ends the wait")
+    void aResetEndsTheWait() {
         reporter.idle();
         now.addAndGet(JUST_UNDER);
         reporter.reset();
@@ -49,7 +53,8 @@ class ArchiverStallReporterTest {
     }
 
     @Test
-    void workDone_endsTheWait_andIdlingWithoutWorkDoesNotStartOne() {
+    @DisplayName("work done ends the wait and idling without work does not start one")
+    void workDoneEndsTheWaitAndIdlingWithoutWorkDoesNotStartOne() {
         reporter.idle();
         now.addAndGet(JUST_UNDER);
         reporter.idle(1);
@@ -68,7 +73,8 @@ class ArchiverStallReporterTest {
     }
 
     @Test
-    void eachThread_hasItsOwnWait() throws Exception {
+    @DisplayName("each thread has its own wait")
+    void eachThreadHasItsOwnWait() throws Exception {
         reporter.idle();
         now.addAndGet(ArchiverStallReporter.REPORT_AFTER_NANOS);
         boolean[] otherReported = new boolean[1];

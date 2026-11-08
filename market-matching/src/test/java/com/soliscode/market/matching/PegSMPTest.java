@@ -7,6 +7,7 @@ import java.util.Set;
 import java.util.function.Consumer;
 
 import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -187,7 +188,8 @@ class PegSMPTest {
     /// A sell from the same account at 100 crosses it.
     /// CANCEL_AGGRESSIVE: the sell (aggressor) is cancelled; the peg buy stays.
     @Test
-    void cancelAggressive_engine_incomingSellCrossesRestingPegBuy_aggressorCancelled() {
+    @DisplayName("cancel aggressive engine incoming sell crosses resting peg buy aggressor cancelled")
+    void cancelAggressiveEngineIncomingSellCrossesRestingPegBuyAggressorCancelled() {
         ClobMatchingEngine eng = buildSmpEngine(SelfMatchPrevention.CANCEL_AGGRESSIVE);
 
         // Rest a buy at 100 from ACCOUNT_SAME (simulates a resting peg buy at its current price)
@@ -221,7 +223,8 @@ class PegSMPTest {
     /// A sell from the same account at 100 crosses it.
     /// CANCEL_RESTING: the resting buy is cancelled; the sell aggressor rests.
     @Test
-    void cancelResting_engine_incomingSellCrossesRestingPegBuy_restingCancelled() {
+    @DisplayName("cancel resting engine incoming sell crosses resting peg buy resting cancelled")
+    void cancelRestingEngineIncomingSellCrossesRestingPegBuyRestingCancelled() {
         ClobMatchingEngine eng = buildSmpEngine(SelfMatchPrevention.CANCEL_RESTING);
 
         // Resting buy at 100 from ACCOUNT_SAME (simulates a resting peg order)
@@ -256,7 +259,8 @@ class PegSMPTest {
     /// A sell from ACCOUNT_OTHER at 100 crosses it — different accounts, SMP does not fire.
     /// Normal fill occurs.
     @Test
-    void noSmp_differentAccounts_incomingSellFillsRestingPegBuy() {
+    @DisplayName("no smp different accounts incoming sell fills resting peg buy")
+    void noSmpDifferentAccountsIncomingSellFillsRestingPegBuy() {
         ClobMatchingEngine eng = buildSmpEngine(SelfMatchPrevention.CANCEL_AGGRESSIVE);
 
         // Resting buy at 100 from ACCOUNT_SAME (simulates resting peg buy).
@@ -288,7 +292,8 @@ class PegSMPTest {
     // -------------------------------------------------------------------------
 
     @Test
-    void cancelAggressive_processor_incomingSellCrossesRestingPegBuy_aggressorCancelled() {
+    @DisplayName("cancel aggressive processor incoming sell crosses resting peg buy aggressor cancelled")
+    void cancelAggressiveProcessorIncomingSellCrossesRestingPegBuyAggressorCancelled() {
         ProcessorContext ctx = new ProcessorContext(SelfMatchPrevention.CANCEL_AGGRESSIVE);
 
         // Step 1: Establish best bid reference at 100 from ACCOUNT_OTHER so BID_PEG can reprice.
@@ -327,7 +332,8 @@ class PegSMPTest {
     // -------------------------------------------------------------------------
 
     @Test
-    void cancelResting_processor_incomingSellCrossesRestingBuyFromSameAccount_restingCancelled() {
+    @DisplayName("cancel resting processor incoming sell crosses resting buy from same account resting cancelled")
+    void cancelRestingProcessorIncomingSellCrossesRestingBuyFromSameAccountRestingCancelled() {
         // Note: SMP fires on engine.submit() regardless of whether the resting order is a peg
         // or a plain limit. The processor test verifies the end-to-end state management
         // (OrderState freed) when SMP CANCEL_RESTING fires. We use a plain resting buy from
@@ -360,7 +366,8 @@ class PegSMPTest {
     // -------------------------------------------------------------------------
 
     @Test
-    void noSmp_processor_differentAccounts_restingBuyFilledByIncomingSell() {
+    @DisplayName("no smp processor different accounts resting buy filled by incoming sell")
+    void noSmpProcessorDifferentAccountsRestingBuyFilledByIncomingSell() {
         // SMP mode CANCEL_AGGRESSIVE, but the resting order is from ACCOUNT_SAME while the
         // sell is from ACCOUNT_OTHER. Different accounts → SMP key (ACCOUNT) does not match →
         // normal fill occurs. We use a plain resting limit buy from ACCOUNT_SAME so the
@@ -398,7 +405,8 @@ class PegSMPTest {
     /// onNewPegOrder reprices it), SMP fires on the initial engine.submit() call.
     /// The aggressor peg order is cancelled before it can be repriced.
     @Test
-    void cancelAggressive_engine_pegOrderInitialCross_cancelledBeforeReprice() {
+    @DisplayName("cancel aggressive engine peg order initial cross cancelled before reprice")
+    void cancelAggressiveEnginePegOrderInitialCrossCancelledBeforeReprice() {
         ClobMatchingEngine eng = buildSmpEngine(SelfMatchPrevention.CANCEL_AGGRESSIVE);
 
         // Resting ask at 100 from ACCOUNT_SAME
@@ -456,7 +464,8 @@ class PegSMPTest {
     /// 4. Cancel ACCOUNT_OTHER's sell at 100 → bestAsk becomes 120 (ACCOUNT_SAME)
     /// 5. runMarketPegBuyPass fires: newPrice=120 from ACCOUNT_SAME → SMP conflict → cancel peg.
     @Test
-    void smpCancels_marketPeg_duringReprice_whenContraBecomessSameAccount() {
+    @DisplayName("smp cancels market peg during reprice when contra becomess same account")
+    void smpCancelsMarketPegDuringRepriceWhenContraBecomessSameAccount() {
         ProcessorContext ctx = new ProcessorContext(SelfMatchPrevention.CANCEL_AGGRESSIVE);
 
         // Step 1: ACCOUNT_OTHER sell at 100 — initial best ask
@@ -493,7 +502,8 @@ class PegSMPTest {
     /// 2. ACCOUNT_SAME sell at 100 → first ask → runDormantActivation fires:
     ///    newPrice=100 from ACCOUNT_SAME → SMP conflict → peg cancelled instead of activated.
     @Test
-    void smpCancels_marketPeg_duringDormantActivation_whenContraIsSameAccount() {
+    @DisplayName("smp cancels market peg during dormant activation when contra is same account")
+    void smpCancelsMarketPegDuringDormantActivationWhenContraIsSameAccount() {
         ProcessorContext ctx = new ProcessorContext(SelfMatchPrevention.CANCEL_AGGRESSIVE);
 
         // Step 1: ACCOUNT_SAME MARKET_PEG buy at 80 → no ask → dormant

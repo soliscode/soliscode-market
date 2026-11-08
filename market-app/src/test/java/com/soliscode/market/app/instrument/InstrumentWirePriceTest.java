@@ -1,5 +1,6 @@
 package com.soliscode.market.app.instrument;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -11,7 +12,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 class InstrumentWirePriceTest {
 
     @Test
-    void aConfiguredPrice_isShownAsTheWirePrice() {
+    @DisplayName("a configured price is shown as the wire price")
+    void aConfiguredPriceIsShownAsTheWirePrice() {
         assertThat(InstrumentConfiguration.InstrumentBootstrap.wirePrice(10_000_000L)).isEqualTo("0.01");
         assertThat(InstrumentConfiguration.InstrumentBootstrap.wirePrice(1_000_000_000L)).isEqualTo("1");
         assertThat(InstrumentConfiguration.InstrumentBootstrap.wirePrice(1_500_000_000_000L)).isEqualTo("1500");

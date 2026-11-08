@@ -199,20 +199,20 @@ If a target is blocked but no corresponding kill switch was sequenced, the kill 
 | AC-KS-29 | Kill switch isolation: blocking one firm does not block another firm — verified end-to-end with two FIX clients | System[^ks29] |
 | AC-KS-30 | `OrderManager.cancelAllForSession/Firm/Account` indexes are emptied and the `OrderStatePool` releases entries cleanly so `liveOrderCount` returns to zero | Unit[^ks30] |
 
-[^ks01]: Unit: `OrderManagerKillSwitchCancelTest.should_cancelAllForSession_andEmptyIndexes`.
-[^ks02]: System: `KillSwitchSystemTest.killSwitchFirm_blocksNewOrders_allowsCancels`
+[^ks01]: Unit: `OrderManagerKillSwitchCancelTest.shouldCancelAllForSessionAndEmptyIndexes`.
+[^ks02]: System: `KillSwitchSystemTest.killSwitchFirmBlocksNewOrdersAllowsCancels`
     (the firm-level block reaches PreTradeValidator step 0 the same way the
     session-level block does).
-[^ks03]: System: `KillSwitchSystemTest.killSwitchFirm_blocksNewOrders_allowsCancels`
+[^ks03]: System: `KillSwitchSystemTest.killSwitchFirmBlocksNewOrdersAllowsCancels`
     (the cancel half of the same scenario).
-[^ks04]: Unit: `OrderManagerKillSwitchCancelTest.should_cancelAllForFirm_acrossSessions`;
-    System: `KillSwitchSystemTest.killSwitchFirm_cancelsAllOpenFirmOrders`.
-[^ks05]: System: `KillSwitchSystemTest.killSwitchFirm_blocksNewOrders_allowsCancels`.
-[^ks06]: Unit: `OrderManagerKillSwitchCancelTest.should_cancelAllForAccount_acrossSessionsAndFirms`.
-[^ks10]: System: `KillSwitchSystemTest.killSwitchLift_restoresOrderEntry`.
-[^ks29]: System: `KillSwitchSystemTest.killSwitch_doesNotAffectOtherFirms`.
-[^ks30]: Unit: `OrderManagerKillSwitchCancelTest.should_releasePoolEntries_when_cancelAllForSession`,
-    `should_handleEmptyIndex_when_cancelAllForUnknownSession`.
+[^ks04]: Unit: `OrderManagerKillSwitchCancelTest.shouldCancelAllForFirmAcrossSessions`;
+    System: `KillSwitchSystemTest.killSwitchFirmCancelsAllOpenFirmOrders`.
+[^ks05]: System: `KillSwitchSystemTest.killSwitchFirmBlocksNewOrdersAllowsCancels`.
+[^ks06]: Unit: `OrderManagerKillSwitchCancelTest.shouldCancelAllForAccountAcrossSessionsAndFirms`.
+[^ks10]: System: `KillSwitchSystemTest.killSwitchLiftRestoresOrderEntry`.
+[^ks29]: System: `KillSwitchSystemTest.killSwitchDoesNotAffectOtherFirms`.
+[^ks30]: Unit: `OrderManagerKillSwitchCancelTest.shouldReleasePoolEntriesWhenCancelAllForSession`,
+    `shouldHandleEmptyIndexWhenCancelAllForUnknownSession`.
 
 ## Configuration
 

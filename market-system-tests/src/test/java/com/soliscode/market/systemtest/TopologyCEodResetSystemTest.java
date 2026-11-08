@@ -4,6 +4,7 @@ import java.time.Duration;
 import java.util.UUID;
 
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -63,7 +64,8 @@ class TopologyCEodResetSystemTest extends TopologyCRelaySystemTest {
     /// F-035 / TT-11 — Topology C port: `runEndOfDayReset()` preserves GTC,
     /// cancels DAY (default `gtc-carry-over=true` from chunk 4).
     @Test
-    void cancelAllDay_preservesGtcOrders() {
+    @DisplayName("cancel all day preserves gtc orders")
+    void cancelAllDayPreservesGtcOrders() {
         String gtcId = uniqueId();
         Encoder gtcNos = ArtioNewOrderSingleBuilder.create()
                 .clOrdId(gtcId).symbol(SYMBOL).side('1').orderType('2')
@@ -108,7 +110,8 @@ class TopologyCEodResetSystemTest extends TopologyCRelaySystemTest {
     /// AC-EOD-01: GTC orders survive EOD reset; DAY orders are cancelled.
     /// Verified via post-reset crossing fill of the original GTC.
     @Test
-    void eodCut_dayOrdersCancelled_gtcSurvive() {
+    @DisplayName("eod cut day orders cancelled gtc survive")
+    void eodCutDayOrdersCancelledGtcSurvive() {
         String dayId = uniqueId();
         artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(dayId).symbol(SYMBOL).side('1').orderType('2')
@@ -158,7 +161,8 @@ class TopologyCEodResetSystemTest extends TopologyCRelaySystemTest {
     /// AC-EOD-05: closing auction with crossing orders produces fills,
     /// confirming AuctionManager ran and wrote the closing price.
     @Test
-    void closingAuction_producesClosingFills() {
+    @DisplayName("closing auction produces closing fills")
+    void closingAuctionProducesClosingFills() {
         ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCCLIENT2");
 
         String buyId = uniqueId();
@@ -192,7 +196,8 @@ class TopologyCEodResetSystemTest extends TopologyCRelaySystemTest {
 
     /// AC-EOD-09: DailyVolumeStore counters are zeroed by EOD reset.
     @Test
-    void dailyVolumeStoreReset_atResetTime() {
+    @DisplayName("daily volume store reset at reset time")
+    void dailyVolumeStoreResetAtResetTime() {
         ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCCLIENT2");
 
         String sellId = uniqueId();

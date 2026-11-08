@@ -4,6 +4,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.stream.Stream;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -18,13 +19,15 @@ class VenueSnapshotStoreTest {
     Path dir;
 
     @Test
-    void anEmptyOrMissingDirectory_hasNoSnapshot() {
+    @DisplayName("an empty or missing directory has no snapshot")
+    void anEmptyOrMissingDirectoryHasNoSnapshot() {
         assertThat(new VenueSnapshotStore(dir.resolve("none"), 2).latest()).isNull();
         assertThat(new VenueSnapshotStore(dir, 2).latest()).isNull();
     }
 
     @Test
-    void theNewestSnapshotIsReturned_andOnlyTheRetainedOnesAreKept() throws Exception {
+    @DisplayName("the newest snapshot is returned and only the retained ones are kept")
+    void theNewestSnapshotIsReturnedAndOnlyTheRetainedOnesAreKept() throws Exception {
         VenueSnapshotStore store = new VenueSnapshotStore(dir, 2);
         store.write(9L, new byte[] {9});
         store.write(10L, new byte[] {10});
@@ -38,7 +41,8 @@ class VenueSnapshotStoreTest {
     }
 
     @Test
-    void aSnapshotFailingItsCrc_isSkipped() throws Exception {
+    @DisplayName("a snapshot failing its crc is skipped")
+    void aSnapshotFailingItsCrcIsSkipped() throws Exception {
         VenueSnapshotStore store = new VenueSnapshotStore(dir, 3);
         store.write(1L, new byte[] {1, 1});
         store.write(2L, new byte[] {2, 2});
@@ -51,7 +55,8 @@ class VenueSnapshotStoreTest {
     }
 
     @Test
-    void aTruncatedSnapshot_isSkipped() throws Exception {
+    @DisplayName("a truncated snapshot is skipped")
+    void aTruncatedSnapshotIsSkipped() throws Exception {
         VenueSnapshotStore store = new VenueSnapshotStore(dir, 3);
         store.write(1L, new byte[] {1});
         Files.write(dir.resolve("venue-00000000000000000002.snap"), new byte[] {2});

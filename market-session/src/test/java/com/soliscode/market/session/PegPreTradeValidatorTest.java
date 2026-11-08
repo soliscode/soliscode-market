@@ -5,6 +5,7 @@ import java.util.Set;
 
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -118,7 +119,8 @@ class PegPreTradeValidatorTest {
 
     // AC-PEG-01
     @Test
-    void step1a_should_reject_pegOrder_when_pegGloballyDisabled() {
+    @DisplayName("step 1 a should reject peg order when peg globally disabled")
+    void step1aShouldRejectPegOrderWhenPegGloballyDisabled() {
         // PegConfig is DISABLED by default; do NOT call setPegConfig
         OrderContext ctx = defaultPegOrder();
         String result = validate(ctx);
@@ -127,7 +129,8 @@ class PegPreTradeValidatorTest {
 
     // AC-PEG-02
     @Test
-    void step1a_should_accept_nonPegOrder_when_pegGloballyDisabled() {
+    @DisplayName("step 1 a should accept non peg order when peg globally disabled")
+    void step1aShouldAcceptNonPegOrderWhenPegGloballyDisabled() {
         // A plain limit order with pegType=NONE must not be rejected for the peg check
         OrderContext ctx = new OrderContext(
                 (1L << 48) | INSTRUMENT_ID, "ORD-002", INSTRUMENT_ID, SESSION_ID,
@@ -146,7 +149,8 @@ class PegPreTradeValidatorTest {
 
     // AC-PEG-05
     @Test
-    void step5a_should_reject_pegOrder_with_ioc() {
+    @DisplayName("step 5 a should reject peg order with ioc")
+    void step5aShouldRejectPegOrderWithIoc() {
         validator.setPegConfig(enabledConfig(
                 Set.of(PegType.BID_PEG.wireValue()),
                 OffsetMode.ANY_OFFSET,
@@ -164,7 +168,8 @@ class PegPreTradeValidatorTest {
 
     // AC-PEG-06
     @Test
-    void step5a_should_reject_pegOrder_with_fok() {
+    @DisplayName("step 5 a should reject peg order with fok")
+    void step5aShouldRejectPegOrderWithFok() {
         validator.setPegConfig(enabledConfig(
                 Set.of(PegType.BID_PEG.wireValue()),
                 OffsetMode.ANY_OFFSET,
@@ -182,7 +187,8 @@ class PegPreTradeValidatorTest {
 
     // AC-PEG-07
     @Test
-    void step5a_should_pass_pegOrder_with_gtc() {
+    @DisplayName("step 5 a should pass peg order with gtc")
+    void step5aShouldPassPegOrderWithGtc() {
         validator.setPegConfig(enabledConfig(
                 Set.of(PegType.BID_PEG.wireValue()),
                 OffsetMode.ANY_OFFSET,
@@ -204,7 +210,8 @@ class PegPreTradeValidatorTest {
 
     // AC-PEG-10
     @Test
-    void step6a_should_reject_pegOrder_with_marketOrderType() {
+    @DisplayName("step 6 a should reject peg order with market order type")
+    void step6aShouldRejectPegOrderWithMarketOrderType() {
         validator.setPegConfig(enabledConfig(
                 Set.of(PegType.BID_PEG.wireValue()),
                 OffsetMode.ANY_OFFSET,
@@ -222,7 +229,8 @@ class PegPreTradeValidatorTest {
 
     // AC-PEG-11
     @Test
-    void step6a_should_reject_pegOrder_with_stopOrderType() {
+    @DisplayName("step 6 a should reject peg order with stop order type")
+    void step6aShouldRejectPegOrderWithStopOrderType() {
         validator.setPegConfig(enabledConfig(
                 Set.of(PegType.BID_PEG.wireValue()),
                 OffsetMode.ANY_OFFSET,
@@ -240,7 +248,8 @@ class PegPreTradeValidatorTest {
 
     // AC-PEG-12
     @Test
-    void step6a_should_reject_pegOrder_with_stopLimitOrderType() {
+    @DisplayName("step 6 a should reject peg order with stop limit order type")
+    void step6aShouldRejectPegOrderWithStopLimitOrderType() {
         validator.setPegConfig(enabledConfig(
                 Set.of(PegType.BID_PEG.wireValue()),
                 OffsetMode.ANY_OFFSET,
@@ -258,7 +267,8 @@ class PegPreTradeValidatorTest {
 
     // AC-PEG-13
     @Test
-    void step6a_should_pass_pegOrder_with_limitOrderType() {
+    @DisplayName("step 6 a should pass peg order with limit order type")
+    void step6aShouldPassPegOrderWithLimitOrderType() {
         validator.setPegConfig(enabledConfig(
                 Set.of(PegType.BID_PEG.wireValue()),
                 OffsetMode.ANY_OFFSET,
@@ -279,7 +289,8 @@ class PegPreTradeValidatorTest {
 
     // AC-PEG-20
     @Test
-    void step8a_should_reject_when_pegTypeNotInEnabledSet() {
+    @DisplayName("step 8 a should reject when peg type not in enabled set")
+    void step8aShouldRejectWhenPegTypeNotInEnabledSet() {
         // Only BID_PEG enabled; order uses MID_PEG
         validator.setPegConfig(enabledConfig(
                 Set.of(PegType.BID_PEG.wireValue()),
@@ -298,7 +309,8 @@ class PegPreTradeValidatorTest {
 
     // AC-PEG-21
     @Test
-    void step8a_should_pass_when_pegTypeIsInEnabledSet() {
+    @DisplayName("step 8 a should pass when peg type is in enabled set")
+    void step8aShouldPassWhenPegTypeIsInEnabledSet() {
         validator.setPegConfig(enabledConfig(
                 Set.of(PegType.BID_PEG.wireValue(), PegType.MID_PEG.wireValue()),
                 OffsetMode.ANY_OFFSET,
@@ -319,7 +331,8 @@ class PegPreTradeValidatorTest {
 
     // AC-PEG-25
     @Test
-    void step9a_should_reject_pegOrder_in_nonContinuousPhase_when_actionIsReject() {
+    @DisplayName("step 9 a should reject peg order in non continuous phase when action is reject")
+    void step9aShouldRejectPegOrderInNonContinuousPhaseWhenActionIsReject() {
         validator.setPegConfig(enabledConfig(
                 Set.of(PegType.BID_PEG.wireValue()),
                 OffsetMode.ANY_OFFSET,
@@ -335,7 +348,8 @@ class PegPreTradeValidatorTest {
 
     // AC-PEG-26
     @Test
-    void step9a_should_pass_pegOrder_in_nonContinuousPhase_when_actionIsHoldDormant() {
+    @DisplayName("step 9 a should pass peg order in non continuous phase when action is hold dormant")
+    void step9aShouldPassPegOrderInNonContinuousPhaseWhenActionIsHoldDormant() {
         validator.setPegConfig(enabledConfig(
                 Set.of(PegType.BID_PEG.wireValue()),
                 OffsetMode.ANY_OFFSET,
@@ -354,7 +368,8 @@ class PegPreTradeValidatorTest {
 
     // AC-PEG-30
     @Test
-    void step9b_should_reject_pegOrder_when_refPriceUnavailable_and_actionIsReject() {
+    @DisplayName("step 9 b should reject peg order when ref price unavailable and action is reject")
+    void step9bShouldRejectPegOrderWhenRefPriceUnavailableAndActionIsReject() {
         validator.setPegConfig(enabledConfig(
                 Set.of(PegType.BID_PEG.wireValue()),
                 OffsetMode.ANY_OFFSET,
@@ -369,7 +384,8 @@ class PegPreTradeValidatorTest {
 
     // AC-PEG-31
     @Test
-    void step9b_should_pass_pegOrder_when_refPriceUnavailable_and_actionIsAcceptAndHold() {
+    @DisplayName("step 9 b should pass peg order when ref price unavailable and action is accept and hold")
+    void step9bShouldPassPegOrderWhenRefPriceUnavailableAndActionIsAcceptAndHold() {
         validator.setPegConfig(enabledConfig(
                 Set.of(PegType.BID_PEG.wireValue()),
                 OffsetMode.ANY_OFFSET,
@@ -383,7 +399,8 @@ class PegPreTradeValidatorTest {
 
     // AC-PEG-32
     @Test
-    void step9b_should_pass_pegOrder_when_refPriceAvailable_and_actionIsReject() {
+    @DisplayName("step 9 b should pass peg order when ref price available and action is reject")
+    void step9bShouldPassPegOrderWhenRefPriceAvailableAndActionIsReject() {
         validator.setPegConfig(enabledConfig(
                 Set.of(PegType.BID_PEG.wireValue()),
                 OffsetMode.ANY_OFFSET,
@@ -402,7 +419,8 @@ class PegPreTradeValidatorTest {
 
     // AC-PEG-40
     @Test
-    void step10a_should_reject_when_noOffsetMode_and_nonZeroOffset() {
+    @DisplayName("step 10 a should reject when no offset mode and non zero offset")
+    void step10aShouldRejectWhenNoOffsetModeAndNonZeroOffset() {
         validator.setPegConfig(enabledConfig(
                 Set.of(PegType.BID_PEG.wireValue()),
                 OffsetMode.NO_OFFSET,
@@ -420,7 +438,8 @@ class PegPreTradeValidatorTest {
 
     // AC-PEG-41
     @Test
-    void step10a_should_pass_when_noOffsetMode_and_zeroOffset() {
+    @DisplayName("step 10 a should pass when no offset mode and zero offset")
+    void step10aShouldPassWhenNoOffsetModeAndZeroOffset() {
         validator.setPegConfig(enabledConfig(
                 Set.of(PegType.BID_PEG.wireValue()),
                 OffsetMode.NO_OFFSET,
@@ -437,7 +456,8 @@ class PegPreTradeValidatorTest {
 
     // AC-PEG-42
     @Test
-    void step10a_should_reject_when_positiveOnlyMode_and_negativeOffset() {
+    @DisplayName("step 10 a should reject when positive only mode and negative offset")
+    void step10aShouldRejectWhenPositiveOnlyModeAndNegativeOffset() {
         validator.setPegConfig(enabledConfig(
                 Set.of(PegType.BID_PEG.wireValue()),
                 OffsetMode.POSITIVE_ONLY,
@@ -455,7 +475,8 @@ class PegPreTradeValidatorTest {
 
     // AC-PEG-43
     @Test
-    void step10a_should_pass_when_positiveOnlyMode_and_positiveOffset() {
+    @DisplayName("step 10 a should pass when positive only mode and positive offset")
+    void step10aShouldPassWhenPositiveOnlyModeAndPositiveOffset() {
         validator.setPegConfig(enabledConfig(
                 Set.of(PegType.BID_PEG.wireValue()),
                 OffsetMode.POSITIVE_ONLY,
@@ -472,7 +493,8 @@ class PegPreTradeValidatorTest {
 
     // AC-PEG-44
     @Test
-    void step10a_should_pass_when_anyOffsetMode_and_negativeOffset() {
+    @DisplayName("step 10 a should pass when any offset mode and negative offset")
+    void step10aShouldPassWhenAnyOffsetModeAndNegativeOffset() {
         validator.setPegConfig(enabledConfig(
                 Set.of(PegType.BID_PEG.wireValue()),
                 OffsetMode.ANY_OFFSET,
@@ -489,7 +511,8 @@ class PegPreTradeValidatorTest {
 
     // AC-PEG-45
     @Test
-    void step10a_should_pass_when_anyOffsetMode_and_positiveOffset() {
+    @DisplayName("step 10 a should pass when any offset mode and positive offset")
+    void step10aShouldPassWhenAnyOffsetModeAndPositiveOffset() {
         validator.setPegConfig(enabledConfig(
                 Set.of(PegType.BID_PEG.wireValue()),
                 OffsetMode.ANY_OFFSET,
@@ -510,7 +533,8 @@ class PegPreTradeValidatorTest {
 
     // AC-PEG-50
     @Test
-    void step11a_should_reject_when_pegLimitPrice_notMultipleOfTickSize() {
+    @DisplayName("step 11 a should reject when peg limit price not multiple of tick size")
+    void step11aShouldRejectWhenPegLimitPriceNotMultipleOfTickSize() {
         // Instrument has tickSize=100; peg limit price 10050 is not a multiple
         validator.setPegConfig(enabledConfig(
                 Set.of(PegType.BID_PEG.wireValue()),
@@ -529,7 +553,8 @@ class PegPreTradeValidatorTest {
 
     // AC-PEG-51
     @Test
-    void step11a_should_pass_when_pegLimitPrice_isMultipleOfTickSize() {
+    @DisplayName("step 11 a should pass when peg limit price is multiple of tick size")
+    void step11aShouldPassWhenPegLimitPriceIsMultipleOfTickSize() {
         validator.setPegConfig(enabledConfig(
                 Set.of(PegType.BID_PEG.wireValue()),
                 OffsetMode.ANY_OFFSET,
@@ -547,7 +572,8 @@ class PegPreTradeValidatorTest {
     // AC-PEG-52
     @Test
     @SuppressWarnings("NullAway")
-    void step11a_should_reject_when_pegLimitPrice_belowMinPrice() {
+    @DisplayName("step 11 a should reject when peg limit price below min price")
+    void step11aShouldRejectWhenPegLimitPriceBelowMinPrice() {
         // Re-register instrument with minPrice=5000
         instrumentService = new InMemoryInstrumentService();
         instrumentService.applyInstrumentCreated(
@@ -591,7 +617,8 @@ class PegPreTradeValidatorTest {
     // AC-PEG-53
     @Test
     @SuppressWarnings("NullAway")
-    void step11a_should_reject_when_pegLimitPrice_aboveMaxPrice() {
+    @DisplayName("step 11 a should reject when peg limit price above max price")
+    void step11aShouldRejectWhenPegLimitPriceAboveMaxPrice() {
         // Re-register instrument with maxPrice=200000
         instrumentService = new InMemoryInstrumentService();
         instrumentService.applyInstrumentCreated(

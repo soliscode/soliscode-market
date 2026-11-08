@@ -5,6 +5,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDate;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -19,7 +20,8 @@ class EndOfDayLedgerTest {
     private static final LocalDate TUESDAY = LocalDate.of(2026, 1, 6);
 
     @Test
-    void anEmptyLedger_hasCompletedNothing() {
+    @DisplayName("an empty ledger has completed nothing")
+    void anEmptyLedgerHasCompletedNothing() {
         EndOfDayLedger ledger = new EndOfDayLedger(null);
 
         assertThat(ledger.lastCompleted()).isNull();
@@ -28,7 +30,8 @@ class EndOfDayLedgerTest {
     }
 
     @Test
-    void aCompletedDate_coversItselfAndEarlierDates_notLaterOnes() {
+    @DisplayName("a completed date covers itself and earlier dates not later ones")
+    void aCompletedDateCoversItselfAndEarlierDatesNotLaterOnes() {
         EndOfDayLedger ledger = new EndOfDayLedger(null);
 
         ledger.markCompleted(TUESDAY);
@@ -39,7 +42,8 @@ class EndOfDayLedgerTest {
     }
 
     @Test
-    void anEarlierDate_doesNotMoveTheRecordBack() {
+    @DisplayName("an earlier date does not move the record back")
+    void anEarlierDateDoesNotMoveTheRecordBack() {
         EndOfDayLedger ledger = new EndOfDayLedger(null);
         ledger.markCompleted(TUESDAY);
 
@@ -49,7 +53,8 @@ class EndOfDayLedgerTest {
     }
 
     @Test
-    void withADirectory_theRecordSurvivesARestart(final @TempDir Path dir) throws IOException {
+    @DisplayName("with a directory the record survives a restart")
+    void withADirectoryTheRecordSurvivesARestart(final @TempDir Path dir) throws IOException {
         Path stateDir = dir.resolve("state").resolve("end-of-day");
         EndOfDayLedger first = new EndOfDayLedger(stateDir);
         assertThat(first.isDurable()).isTrue();
@@ -64,7 +69,8 @@ class EndOfDayLedgerTest {
     }
 
     @Test
-    void aRecordThatCannotBeRead_isTreatedAsEmpty(final @TempDir Path dir) throws IOException {
+    @DisplayName("a record that cannot be read is treated as empty")
+    void aRecordThatCannotBeReadIsTreatedAsEmpty(final @TempDir Path dir) throws IOException {
         Files.writeString(dir.resolve("end-of-day.last"), "not a date");
 
         EndOfDayLedger ledger = new EndOfDayLedger(dir);

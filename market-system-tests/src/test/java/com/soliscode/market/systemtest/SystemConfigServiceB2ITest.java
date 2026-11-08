@@ -2,6 +2,7 @@ package com.soliscode.market.systemtest;
 
 import java.util.Set;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -35,7 +36,8 @@ class SystemConfigServiceB2ITest extends TopologyBRelaySystemTest {
     private static final long PROPAGATION_TIMEOUT_MS = 5_000L;
 
     @Test
-    void primarySet_propagatesToRelayOverlay_withinWindow() throws Exception {
+    @DisplayName("primary set propagates to relay overlay within window")
+    void primarySetPropagatesToRelayOverlayWithinWindow() throws Exception {
         SystemConfigService primary = primaryContext()
                 .getBean(SystemConfigService.class);
         SystemConfigService relay = relayContext()
@@ -68,7 +70,8 @@ class SystemConfigServiceB2ITest extends TopologyBRelaySystemTest {
     }
 
     @Test
-    void primaryReset_propagatesToRelayOverlay() throws Exception {
+    @DisplayName("primary reset propagates to relay overlay")
+    void primaryResetPropagatesToRelayOverlay() throws Exception {
         SystemConfigService primary = primaryContext()
                 .getBean(SystemConfigService.class);
         SystemConfigService relay = relayContext()

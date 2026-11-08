@@ -3,6 +3,7 @@ package com.soliscode.market.eventfeed;
 import java.nio.file.Path;
 import java.util.Objects;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -23,7 +24,8 @@ class VenuePathsTest {
     Path tmp;
 
     @Test
-    void theRfqJournal_defaultsToWhereTheVenueKeepsIt_andIsAmongTheExcludedDirectories() {
+    @DisplayName("the rfq journal defaults to where the venue keeps it and is among the excluded directories")
+    void theRfqJournalDefaultsToWhereTheVenueKeepsItAndIsAmongTheExcludedDirectories() {
         Path events = tmp.resolve("events-log");
         VenuePaths paths = new VenuePaths(tmp.resolve("commands"), events, tmp.resolve("admin"));
 
@@ -34,7 +36,8 @@ class VenuePathsTest {
     }
 
     @Test
-    void withoutAnRfqJournal_theFeedReadsTheOthersAlone() {
+    @DisplayName("without an rfq journal the feed reads the others alone")
+    void withoutAnRfqJournalTheFeedReadsTheOthersAlone() {
         VenuePaths paths = new VenuePaths(tmp.resolve("commands"), tmp.resolve("events"), tmp.resolve("admin"),
                 null);
 
@@ -47,7 +50,8 @@ class VenuePathsTest {
     }
 
     @Test
-    void anRfqJournalThatDoesNotExist_staysNotPresent_untilTheVenueWritesIt() {
+    @DisplayName("an rfq journal that does not exist stays not present until the venue writes it")
+    void anRfqJournalThatDoesNotExistStaysNotPresentUntilTheVenueWritesIt() {
         Path events = tmp.resolve("events");
         VenuePaths paths = new VenuePaths(tmp.resolve("commands"), events, tmp.resolve("admin"));
         InMemoryFeedSink sink = new InMemoryFeedSink();

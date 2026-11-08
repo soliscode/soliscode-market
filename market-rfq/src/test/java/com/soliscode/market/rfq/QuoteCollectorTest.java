@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Objects;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -27,7 +28,8 @@ class QuoteCollectorTest {
     // --- AC-RFQ-06: Quote acceptance ---
 
     @Test
-    void should_addNewQuote_fromDealer() {
+    @DisplayName("should add new quote from dealer")
+    void shouldAddNewQuoteFromDealer() {
         boolean accepted = collector.addOrReplace(1, 100L, 10000L, 10100L, 50L, 1, 0L, true);
         assertThat(accepted).isTrue();
         assertThat(collector.tradeableQuoteCount()).isEqualTo(1);
@@ -42,7 +44,8 @@ class QuoteCollectorTest {
     // --- AC-RFQ-25: Indicative tracking ---
 
     @Test
-    void should_trackIndicativeQuote_separatelyFromTradeableCount() {
+    @DisplayName("should track indicative quote separately from tradeable count")
+    void shouldTrackIndicativeQuoteSeparatelyFromTradeableCount() {
         collector.addOrReplace(1, 100L, 10000L, 10100L, 50L, 0, 0L, true); // indicative
         assertThat(collector.tradeableQuoteCount()).isEqualTo(0);
         QuoteEntry entry = Objects.requireNonNull(collector.getByQuoteId(100L));
@@ -54,7 +57,8 @@ class QuoteCollectorTest {
     // --- AC-RFQ-15: Quote replace ---
 
     @Test
-    void should_replaceQuote_whenUpdateAllowed() {
+    @DisplayName("should replace quote when update allowed")
+    void shouldReplaceQuoteWhenUpdateAllowed() {
         collector.addOrReplace(1, 100L, 10000L, 10100L, 50L, 1, 0L, true);
         boolean replaced = collector.addOrReplace(1, 200L, 11000L, 11100L, 60L, 1, 0L, true);
         assertThat(replaced).isTrue();
@@ -67,7 +71,8 @@ class QuoteCollectorTest {
     // --- AC-RFQ-16: Duplicate rejection ---
 
     @Test
-    void should_rejectDuplicate_whenUpdateNotAllowed() {
+    @DisplayName("should reject duplicate when update not allowed")
+    void shouldRejectDuplicateWhenUpdateNotAllowed() {
         collector.addOrReplace(1, 100L, 10000L, 10100L, 50L, 1, 0L, false);
         boolean accepted = collector.addOrReplace(1, 200L, 11000L, 11100L, 60L, 1, 0L, false);
         assertThat(accepted).isFalse();
@@ -77,7 +82,8 @@ class QuoteCollectorTest {
     // --- AC-RFQ-19: Passed dealer rejection ---
 
     @Test
-    void should_rejectQuoteFromPassedDealer() {
+    @DisplayName("should reject quote from passed dealer")
+    void shouldRejectQuoteFromPassedDealer() {
         collector.addOrReplace(1, 100L, 10000L, 10100L, 50L, 1, 0L, true);
         collector.passByDealer(1);
         boolean accepted = collector.addOrReplace(1, 200L, 11000L, 11100L, 60L, 1, 0L, true);
@@ -88,7 +94,8 @@ class QuoteCollectorTest {
     // --- AC-RFQ-18: Pass tracking ---
 
     @Test
-    void should_markDealerAsPassed() {
+    @DisplayName("should mark dealer as passed")
+    void shouldMarkDealerAsPassed() {
         collector.addOrReplace(1, 100L, 10000L, 10100L, 50L, 1, 0L, true);
         assertThat(collector.tradeableQuoteCount()).isEqualTo(1);
         collector.passByDealer(1);
@@ -101,7 +108,8 @@ class QuoteCollectorTest {
     // --- AC-RFQ-17: Quote withdrawal ---
 
     @Test
-    void should_withdrawDealerQuote() {
+    @DisplayName("should withdraw dealer quote")
+    void shouldWithdrawDealerQuote() {
         collector.addOrReplace(1, 100L, 10000L, 10100L, 50L, 1, 0L, true);
         collector.withdrawByDealer(1);
         assertThat(collector.tradeableQuoteCount()).isEqualTo(0);
@@ -113,7 +121,8 @@ class QuoteCollectorTest {
     // --- AC-RFQ-28/29: Per-quote expiry ---
 
     @Test
-    void should_expireIndividualQuote_byQuoteId() {
+    @DisplayName("should expire individual quote by quote id")
+    void shouldExpireIndividualQuoteByQuoteId() {
         collector.addOrReplace(1, 100L, 10000L, 10100L, 50L, 1, 0L, true);
         collector.expireQuote(100L);
         assertThat(collector.tradeableQuoteCount()).isEqualTo(0);
@@ -123,7 +132,8 @@ class QuoteCollectorTest {
     }
 
     @Test
-    void should_returnQuoteByQuoteId() {
+    @DisplayName("should return quote by quote id")
+    void shouldReturnQuoteByQuoteId() {
         collector.addOrReplace(1, 100L, 10000L, 10100L, 50L, 1, 0L, true);
         QuoteEntry entry = Objects.requireNonNull(collector.getByQuoteId(100L));
         assertThat(entry).isNotNull();
@@ -131,19 +141,22 @@ class QuoteCollectorTest {
     }
 
     @Test
-    void should_returnNull_forUnknownQuoteId() {
+    @DisplayName("should return null for unknown quote id")
+    void shouldReturnNullForUnknownQuoteId() {
         assertThat(collector.getByQuoteId(999L)).isNull();
     }
 
     @Test
-    void should_trackCounteredState() {
+    @DisplayName("should track countered state")
+    void shouldTrackCounteredState() {
         assertThat(collector.wasCountered(1)).isFalse();
         collector.markCountered(1);
         assertThat(collector.wasCountered(1)).isTrue();
     }
 
     @Test
-    void should_iterateOnlyActiveDealers() {
+    @DisplayName("should iterate only active dealers")
+    void shouldIterateOnlyActiveDealers() {
         collector.addOrReplace(1, 100L, 10000L, 10100L, 50L, 1, 0L, true);
         collector.addOrReplace(2, 200L, 10000L, 10100L, 50L, 1, 0L, true);
         collector.addOrReplace(3, 300L, 10000L, 10100L, 50L, 1, 0L, true);
@@ -155,7 +168,8 @@ class QuoteCollectorTest {
     }
 
     @Test
-    void should_notExceedMaxDealerCapacity() {
+    @DisplayName("should not exceed max dealer capacity")
+    void shouldNotExceedMaxDealerCapacity() {
         for (int i = 0; i < MAX_DEALERS; i++) {
             assertThat(collector.addOrReplace(i + 1, i + 100L, 10000L, 10100L, 50L, 1, 0L, true)).isTrue();
         }
@@ -165,7 +179,8 @@ class QuoteCollectorTest {
     }
 
     @Test
-    void should_resetAllState() {
+    @DisplayName("should reset all state")
+    void shouldResetAllState() {
         collector.addOrReplace(1, 100L, 10000L, 10100L, 50L, 1, 0L, true);
         collector.addOrReplace(2, 200L, 10000L, 10100L, 50L, 0, 0L, true);
         collector.markCountered(1);
@@ -176,7 +191,8 @@ class QuoteCollectorTest {
     }
 
     @Test
-    void should_allowResubmitAfterQuoteExpiry() {
+    @DisplayName("should allow resubmit after quote expiry")
+    void shouldAllowResubmitAfterQuoteExpiry() {
         collector.addOrReplace(1, 100L, 10000L, 10100L, 50L, 1, 0L, true);
         collector.expireQuote(100L);
         // After expiry, the dealer can submit a new quote
@@ -187,7 +203,8 @@ class QuoteCollectorTest {
     }
 
     @Test
-    void should_notUpdateTradeableCount_forIndicativeToIndicativeUpdate() {
+    @DisplayName("should not update tradeable count for indicative to indicative update")
+    void shouldNotUpdateTradeableCountForIndicativeToIndicativeUpdate() {
         collector.addOrReplace(1, 100L, 10000L, 10100L, 50L, 0, 0L, true);
         assertThat(collector.tradeableQuoteCount()).isEqualTo(0);
         collector.addOrReplace(1, 200L, 11000L, 11100L, 60L, 0, 0L, true);
@@ -195,7 +212,8 @@ class QuoteCollectorTest {
     }
 
     @Test
-    void should_updateTradeableCount_onIndicativeToTradeableUpgrade() {
+    @DisplayName("should update tradeable count on indicative to tradeable upgrade")
+    void shouldUpdateTradeableCountOnIndicativeToTradeableUpgrade() {
         collector.addOrReplace(1, 100L, 10000L, 10100L, 50L, 0, 0L, true);
         assertThat(collector.tradeableQuoteCount()).isEqualTo(0);
         collector.addOrReplace(1, 200L, 11000L, 11100L, 60L, 1, 0L, true);
@@ -203,7 +221,8 @@ class QuoteCollectorTest {
     }
 
     @Test
-    void should_collectTradeableQuotes() {
+    @DisplayName("should collect tradeable quotes")
+    void shouldCollectTradeableQuotes() {
         collector.addOrReplace(1, 100L, 10000L, 10100L, 50L, 1, 0L, true);
         collector.addOrReplace(2, 200L, 10000L, 10100L, 50L, 0, 0L, true); // indicative
         collector.addOrReplace(3, 300L, 10000L, 10100L, 50L, 1, 0L, true);
@@ -212,7 +231,8 @@ class QuoteCollectorTest {
     }
 
     @Test
-    void should_collectAllActiveQuotes() {
+    @DisplayName("should collect all active quotes")
+    void shouldCollectAllActiveQuotes() {
         collector.addOrReplace(1, 100L, 10000L, 10100L, 50L, 1, 0L, true);
         collector.addOrReplace(2, 200L, 10000L, 10100L, 50L, 0, 0L, true);
         collector.addOrReplace(3, 300L, 10000L, 10100L, 50L, 1, 0L, true);

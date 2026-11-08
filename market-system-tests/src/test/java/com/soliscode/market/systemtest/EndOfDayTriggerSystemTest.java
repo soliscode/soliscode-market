@@ -12,6 +12,7 @@ import java.util.concurrent.locks.LockSupport;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -94,7 +95,9 @@ class EndOfDayTriggerSystemTest extends TopologyASystemTest {
     }
 
     @Test
-    void whenTheTradingDayEnds_dayOrdersAreCancelled_theDayIsSettledAndReset_andOtherOrdersStay() throws IOException {
+    @DisplayName("when the trading day ends day orders are cancelled the day is settled and reset and other orders "
+            + "stay")
+    void whenTheTradingDayEndsDayOrdersAreCancelledTheDayIsSettledAndResetAndOtherOrdersStay() throws IOException {
         ArtioFixTestClient seller = additionalArtioOrderEntryClient("ARTIOCLIENT2");
         // A trade, so that there is daily volume to reset.
         String bought = id();
@@ -155,7 +158,8 @@ class EndOfDayTriggerSystemTest extends TopologyASystemTest {
     /// end-of-day run, `CONTINUOUS` at the open. Before, the open was a transition the table
     /// does not allow: the market traded again, but the matching layer's state stayed `CLOSED`.
     @Test
-    void acrossACloseAndTheNextOpen_theMatchingLayersOwnStateFollowsTheDay() {
+    @DisplayName("across a close and the next open the matching layers own state follows the day")
+    void acrossACloseAndTheNextOpenTheMatchingLayersOwnStateFollowsTheDay() {
         assertThat(matching.tradingState(AAPL)).isEqualTo(TradingState.CONTINUOUS);
 
         // Monday's post-close end, then the end-of-day run.
@@ -181,7 +185,8 @@ class EndOfDayTriggerSystemTest extends TopologyASystemTest {
     }
 
     @Test
-    void anOperatorRunsEndOfDay_once_aSecondRunForTheSameDateChangesNothing() {
+    @DisplayName("an operator runs end of day once a second run for the same date changes nothing")
+    void anOperatorRunsEndOfDayOnceASecondRunForTheSameDateChangesNothing() {
         String day = id();
         artioOrderEntryClient.send(limit(day, '1', "10", "60").build(), day);
         assertThat(artioOrderEntryClient.awaitExecReport(day, TIMEOUT).getChar(FixTags.EXEC_TYPE)).isEqualTo('0');

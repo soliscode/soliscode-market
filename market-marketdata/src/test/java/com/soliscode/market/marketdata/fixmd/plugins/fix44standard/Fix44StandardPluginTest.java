@@ -6,6 +6,7 @@ import java.util.Map;
 import java.util.Set;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.api.BookChanged;
@@ -102,7 +103,8 @@ final class Fix44StandardPluginTest {
     // ------------------------------------------------------------------
 
     @Test
-    void incrementalRefresh_putsTheInstrumentInsideEachEntry_afterActionAndType() {
+    @DisplayName("incremental refresh puts the instrument inside each entry after action and type")
+    void incrementalRefreshPutsTheInstrumentInsideEachEntryAfterActionAndType() {
         final int len = plugin.encodeIncrementalRefreshBody(
                 event(42, 100L, new long[][] {
                         { 0, 0, 100_500_000_000L, 50 },
@@ -115,7 +117,8 @@ final class Fix44StandardPluginTest {
     }
 
     @Test
-    void incrementalRefresh_withNoSequence_carriesNoRptSeq() {
+    @DisplayName("incremental refresh with no sequence carries no rpt seq")
+    void incrementalRefreshWithNoSequenceCarriesNoRptSeq() {
         final int len = plugin.encodeIncrementalRefreshBody(
                 event(42, 0L, new long[][] {{ 0, 0, 100_000_000_000L, 5 }}), buf, 0);
 
@@ -123,7 +126,8 @@ final class Fix44StandardPluginTest {
     }
 
     @Test
-    void tradePrint_isOneNewTradeEntry_withTheTradeIdAsEntryId_andNoRptSeq() {
+    @DisplayName("trade print is one new trade entry with the trade id as entry id and no rpt seq")
+    void tradePrintIsOneNewTradeEntryWithTheTradeIdAsEntryIdAndNoRptSeq() {
         final FillEvent fill = new FillEvent(1L, 99L, 11, 7, 0, 100_500_000_000L, 10L, 20260519L);
 
         final int len = plugin.encodeTradePrintBody(tradeEvent(7, 300L, fill), buf, 0);
@@ -133,7 +137,8 @@ final class Fix44StandardPluginTest {
     }
 
     @Test
-    void rfqTradePrint_carriesTheMarkAfterTheSize_asMdMkt() {
+    @DisplayName("rfq trade print carries the mark after the size as md mkt")
+    void rfqTradePrintCarriesTheMarkAfterTheSizeAsMdMkt() {
         // T-0307 (ADR 049 §8): MDMkt (275), the default mark.
         final int len = plugin.encodeTradePrintBody(markedTradeEvent(7, 900L, 275, "RFQ"), buf, 0);
 
@@ -141,28 +146,32 @@ final class Fix44StandardPluginTest {
     }
 
     @Test
-    void rfqTradePrint_carriesTheMark_asTradingSessionSubId() {
+    @DisplayName("rfq trade print carries the mark as trading session sub id")
+    void rfqTradePrintCarriesTheMarkAsTradingSessionSubId() {
         final int len = plugin.encodeTradePrintBody(markedTradeEvent(7, 900L, 625, "NEG"), buf, 0);
 
         assertThat(text(len)).isEqualTo("35=X|268=1|279=0|269=2|278=900|55=INST-7|270=100.5|271=10|625=NEG|");
     }
 
     @Test
-    void rfqTradePrint_carriesTheMark_asTradeCondition() {
+    @DisplayName("rfq trade print carries the mark as trade condition")
+    void rfqTradePrintCarriesTheMarkAsTradeCondition() {
         final int len = plugin.encodeTradePrintBody(markedTradeEvent(7, 900L, 277, "R"), buf, 0);
 
         assertThat(text(len)).isEqualTo("35=X|268=1|279=0|269=2|278=900|55=INST-7|270=100.5|271=10|277=R|");
     }
 
     @Test
-    void rfqTradePrint_withNoMark_isAnOrdinaryTradeEntry() {
+    @DisplayName("rfq trade print with no mark is an ordinary trade entry")
+    void rfqTradePrintWithNoMarkIsAnOrdinaryTradeEntry() {
         final int len = plugin.encodeTradePrintBody(markedTradeEvent(7, 900L, 0, ""), buf, 0);
 
         assertThat(text(len)).isEqualTo("35=X|268=1|279=0|269=2|278=900|55=INST-7|270=100.5|271=10|");
     }
 
     @Test
-    void snapshot_lastTradeEntry_carriesTheRfqMark() {
+    @DisplayName("snapshot last trade entry carries the rfq mark")
+    void snapshotLastTradeEntryCarriesTheRfqMark() {
         // T-0307: a snapshot whose last trade was an RFQ trade marks its trade entry.
         final int len = plugin.encodeSnapshotFullRefreshBody(
                 withMarkedLastTrade(snapshotEvent(7, 200L,
@@ -174,7 +183,8 @@ final class Fix44StandardPluginTest {
     }
 
     @Test
-    void snapshot_lastTradeEntry_withNoMark_isUnchanged() {
+    @DisplayName("snapshot last trade entry with no mark is unchanged")
+    void snapshotLastTradeEntryWithNoMarkIsUnchanged() {
         final int len = plugin.encodeSnapshotFullRefreshBody(
                 withMarkedLastTrade(snapshotEvent(7, 200L, new long[][] {}, new long[][] {}), 0, ""),
                 buf, 0);
@@ -183,7 +193,8 @@ final class Fix44StandardPluginTest {
     }
 
     @Test
-    void snapshot_carriesBookLevelsOnly_evenWhenTheEventReportsAHalt() {
+    @DisplayName("snapshot carries book levels only even when the event reports a halt")
+    void snapshotCarriesBookLevelsOnlyEvenWhenTheEventReportsAHalt() {
         // The instrument's trading status is sent as a SecurityStatus (35=f); FIX 4.4 has no
         // snapshot entry for it.
         final int len = plugin.encodeSnapshotFullRefreshBody(
@@ -197,7 +208,8 @@ final class Fix44StandardPluginTest {
     }
 
     @Test
-    void snapshot_endsWithTheLastTrade_whenTheSubscriberAskedForTrades() {
+    @DisplayName("snapshot ends with the last trade when the subscriber asked for trades")
+    void snapshotEndsWithTheLastTradeWhenTheSubscriberAskedForTrades() {
         // T-0216. No trade id: FIX 4.4 has no MDEntryID in a snapshot entry.
         final int len = plugin.encodeSnapshotFullRefreshBody(
                 withLastTrade(snapshotEvent(7, 200L,
@@ -209,7 +221,8 @@ final class Fix44StandardPluginTest {
     }
 
     @Test
-    void tradesOnlySnapshot_hasTheTradeAndNoLevels() {
+    @DisplayName("trades only snapshot has the trade and no levels")
+    void tradesOnlySnapshotHasTheTradeAndNoLevels() {
         final int len = plugin.encodeSnapshotFullRefreshBody(
                 withLastTrade(snapshotEvent(7, 200L,
                         new long[][] { { 99_500_000_000L, 10 } }, new long[][] { { 100_500_000_000L, 8 } }), false),
@@ -219,7 +232,8 @@ final class Fix44StandardPluginTest {
     }
 
     @Test
-    void emptyBookSnapshot_hasNoEntries() {
+    @DisplayName("empty book snapshot has no entries")
+    void emptyBookSnapshotHasNoEntries() {
         final int len = plugin.encodeSnapshotFullRefreshBody(
                 snapshotEvent(7, 200L, new long[][] {}, new long[][] {}), buf, 0);
 
@@ -227,14 +241,16 @@ final class Fix44StandardPluginTest {
     }
 
     @Test
-    void tradingSessionStatus_carriesTheRequiredSessionId() {
+    @DisplayName("trading session status carries the required session id")
+    void tradingSessionStatusCarriesTheRequiredSessionId() {
         final int len = plugin.encodeTradingSessionStatusBody(systemEventEvent('2'), buf, 0);
 
         assertThat(text(len)).isEqualTo("35=h|336=1|340=2|");
     }
 
     @Test
-    void securityStatus_layout() {
+    @DisplayName("security status layout")
+    void securityStatusLayout() {
         final int len = plugin.encodeSecurityStatusBody(securityStatusEvent(7, 400L, 2), buf, 0);
 
         assertThat(text(len)).isEqualTo("35=f|83=400|55=INST-7|326=2|");
@@ -306,7 +322,8 @@ final class Fix44StandardPluginTest {
     }
 
     @Test
-    void encodeMdRequestReject_usesAFix44ReasonForEachCanonicalReason_orLeavesItOut() {
+    @DisplayName("encode md request reject uses a fix 44 reason for each canonical reason or leaves it out")
+    void encodeMdRequestRejectUsesAFix44ReasonForEachCanonicalReasonOrLeavesItOut() {
         // T-0217: 281 is one character from the FIX 4.4 set; where none fits it is omitted.
         assertThat(rejectTags(MdRejectReason.UNAUTHORIZED)).containsEntry("281", "0");
         assertThat(rejectTags(MdRejectReason.DUPLICATE_MDREQID)).containsEntry("281", "1");

@@ -13,6 +13,7 @@ import org.h2.jdbcx.JdbcDataSource;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -68,7 +69,8 @@ class ConfigJdbcDualWriterTest {
     }
 
     @Test
-    void set_throughService_propagatesToJdbc() throws Exception {
+    @DisplayName("set through service propagates to jdbc")
+    void setThroughServicePropagatesToJdbc() throws Exception {
         InMemorySystemConfigService svc = new InMemorySystemConfigService();
         ConfigKeyCatalog catalog = new SingletonCatalog(KEY);
         // Synchronous executor so the test doesn't need to poll.
@@ -85,7 +87,8 @@ class ConfigJdbcDualWriterTest {
     }
 
     @Test
-    void multipleSets_upsertSingleRow() throws Exception {
+    @DisplayName("multiple sets upsert single row")
+    void multipleSetsUpsertSingleRow() throws Exception {
         InMemorySystemConfigService svc = new InMemorySystemConfigService();
         writer = new ConfigJdbcDualWriter(
                 ds, Runnable::run, false);
@@ -101,7 +104,8 @@ class ConfigJdbcDualWriterTest {
     }
 
     @Test
-    void replaySource_isSkipped() throws Exception {
+    @DisplayName("replay source is skipped")
+    void replaySourceIsSkipped() throws Exception {
         InMemorySystemConfigService svc = new InMemorySystemConfigService();
         AtomicInteger executorCalls = new AtomicInteger();
         Executor counting = r -> { executorCalls.incrementAndGet(); r.run(); };

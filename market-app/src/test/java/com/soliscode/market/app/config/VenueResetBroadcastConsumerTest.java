@@ -2,6 +2,7 @@ package com.soliscode.market.app.config;
 
 import java.util.List;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -27,7 +28,8 @@ class VenueResetBroadcastConsumerTest {
     }
 
     @Test
-    void resetsDepthCache_onResetVenueState() {
+    @DisplayName("resets depth cache on reset venue state")
+    void resetsDepthCacheOnResetVenueState() {
         DepthCacheStore depthCache = mock(DepthCacheStore.class);
         VenueResetBroadcastConsumer consumer =
                 new VenueResetBroadcastConsumer(depthCache, null);
@@ -50,7 +52,8 @@ class VenueResetBroadcastConsumerTest {
     }
 
     @Test
-    void noOp_whenNoMdSurface() {
+    @DisplayName("no op when no md surface")
+    void noOpWhenNoMdSurface() {
         VenueResetBroadcastConsumer consumer =
                 new VenueResetBroadcastConsumer(null, null);
         // Must not throw when neither dependency is present.

@@ -20,6 +20,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.LockSupport;
 
 import org.agrona.DirectBuffer;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -115,7 +116,8 @@ final class ArtioConcurrentTrySendIT {
     /// `ArtioRfqResponsePoller`, and `DropCopyConsumerThread` all do) makes
     /// the pattern safe.
     @Test
-    void concurrentTrySend_serialisedBySessionLock_completesWithoutIOOB() throws Exception {
+    @DisplayName("concurrent try send serialised by session lock completes without IOOB")
+    void concurrentTrySendSerialisedBySessionLockCompletesWithoutIOOB() throws Exception {
         final int port = allocateEphemeralPort();
         final Path logDir = Files.createTempDirectory("artio-t0135-");
         final Path archiveDir = Files.createTempDirectory("artio-t0135-archive-");

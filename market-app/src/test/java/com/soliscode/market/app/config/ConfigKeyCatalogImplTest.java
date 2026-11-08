@@ -2,6 +2,7 @@ package com.soliscode.market.app.config;
 
 import java.util.List;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -29,7 +30,8 @@ class ConfigKeyCatalogImplTest {
             Validator.alwaysValid());
 
     @Test
-    void aggregates_registrars_intoFlatMap() {
+    @DisplayName("aggregates registrars into flat map")
+    void aggregatesRegistrarsIntoFlatMap() {
         ConfigKeyCatalogImpl catalog = new ConfigKeyCatalogImpl(List.of(
                 () -> List.of(K1),
                 () -> List.of(K2)));
@@ -41,7 +43,8 @@ class ConfigKeyCatalogImplTest {
     }
 
     @Test
-    void emptyRegistrarsList_yieldsEmptyCatalog() {
+    @DisplayName("empty registrars list yields empty catalog")
+    void emptyRegistrarsListYieldsEmptyCatalog() {
         ConfigKeyCatalogImpl catalog = new ConfigKeyCatalogImpl(List.of());
         assertThat(catalog.size()).isZero();
         assertThat(catalog.find("any")).isEmpty();
@@ -49,13 +52,15 @@ class ConfigKeyCatalogImplTest {
 
     @Test
     @SuppressWarnings("NullAway")
-    void nullRegistrars_yieldsEmptyCatalog() {
+    @DisplayName("null registrars yields empty catalog")
+    void nullRegistrarsYieldsEmptyCatalog() {
         ConfigKeyCatalogImpl catalog = new ConfigKeyCatalogImpl(null);
         assertThat(catalog.size()).isZero();
     }
 
     @Test
-    void duplicateKey_throws() {
+    @DisplayName("duplicate key throws")
+    void duplicateKeyThrows() {
         ConfigKey<Long> dupe = new ConfigKey<>(
                 "test.k1", Long.class, 99L,
                 Mutability.LIVE, TakesEffect.IMMEDIATE,
@@ -68,7 +73,8 @@ class ConfigKeyCatalogImplTest {
     }
 
     @Test
-    void duplicateSameInstance_isTolerated() {
+    @DisplayName("duplicate same instance is tolerated")
+    void duplicateSameInstanceIsTolerated() {
         // The same ConfigKey listed twice (e.g. if two registrars both claim
         // a shared canonical constant) is not a misconfiguration — the map
         // put returns equal value.

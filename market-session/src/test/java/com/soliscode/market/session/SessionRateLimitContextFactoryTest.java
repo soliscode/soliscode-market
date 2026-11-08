@@ -1,5 +1,6 @@
 package com.soliscode.market.session;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -15,7 +16,8 @@ class SessionRateLimitContextFactoryTest {
     }
 
     @Test
-    void create_returnsContext_withoutFirm() {
+    @DisplayName("create returns context without firm")
+    void createReturnsContextWithoutFirm() {
         FirmTokenBucketRegistry registry = new FirmTokenBucketRegistry();
         SessionRateLimitContextFactory factory = new SessionRateLimitContextFactory(
                 settings(100.0, 10.0, 0.0, 0.0), 60, false,
@@ -27,7 +29,8 @@ class SessionRateLimitContextFactoryTest {
     }
 
     @Test
-    void create_returnsDifferentContexts_perSession() {
+    @DisplayName("create returns different contexts per session")
+    void createReturnsDifferentContextsPerSession() {
         FirmTokenBucketRegistry registry = new FirmTokenBucketRegistry();
         SessionRateLimitContextFactory factory = new SessionRateLimitContextFactory(
                 settings(100.0, 10.0, 0.0, 0.0), 60, false,
@@ -40,7 +43,8 @@ class SessionRateLimitContextFactoryTest {
     }
 
     @Test
-    void create_withOtrEnabled_createsOtrMonitor() {
+    @DisplayName("create with otr enabled creates otr monitor")
+    void createWithOtrEnabledCreatesOtrMonitor() {
         FirmTokenBucketRegistry registry = new FirmTokenBucketRegistry();
         SessionRateLimitContextFactory factory = new SessionRateLimitContextFactory(
                 settings(100.0, 10.0, 0.0, 0.0), 60, true,
@@ -53,7 +57,8 @@ class SessionRateLimitContextFactoryTest {
     }
 
     @Test
-    void create_withFirmEnabled_butNotLazy_doesNotCreateBucket() {
+    @DisplayName("create with firm enabled but not lazy does not create bucket")
+    void createWithFirmEnabledButNotLazyDoesNotCreateBucket() {
         FirmTokenBucketRegistry registry = new FirmTokenBucketRegistry();
         SessionRateLimitContextFactory factory = new SessionRateLimitContextFactory(
                 settings(100.0, 10.0, 500.0, 50.0), 60, false,
@@ -66,7 +71,8 @@ class SessionRateLimitContextFactoryTest {
     }
 
     @Test
-    void create_withLazyFirmBuckets_createsBucketOnDemand() {
+    @DisplayName("create with lazy firm buckets creates bucket on demand")
+    void createWithLazyFirmBucketsCreatesBucketOnDemand() {
         FirmTokenBucketRegistry registry = new FirmTokenBucketRegistry();
         SessionRateLimitContextFactory factory = new SessionRateLimitContextFactory(
                 settings(100.0, 10.0, 500.0, 50.0), 60, false,
@@ -80,7 +86,8 @@ class SessionRateLimitContextFactoryTest {
     }
 
     @Test
-    void create_withFirmEnabled_butNoFirmId_skipsRegistration() {
+    @DisplayName("create with firm enabled but no firm id skips registration")
+    void createWithFirmEnabledButNoFirmIdSkipsRegistration() {
         FirmTokenBucketRegistry registry = new FirmTokenBucketRegistry();
         SessionRateLimitContextFactory factory = new SessionRateLimitContextFactory(
                 settings(100.0, 10.0, 500.0, 50.0), 60, false,
@@ -92,7 +99,8 @@ class SessionRateLimitContextFactoryTest {
     }
 
     @Test
-    void create_withExistingFirmBucket_doesNotReplaceIt() {
+    @DisplayName("create with existing firm bucket does not replace it")
+    void createWithExistingFirmBucketDoesNotReplaceIt() {
         FirmTokenBucketRegistry registry = new FirmTokenBucketRegistry();
         FirmTokenBucket existingBucket = new FirmTokenBucket(999.0, 99.0);
         registry.register(7, existingBucket);
@@ -107,7 +115,8 @@ class SessionRateLimitContextFactoryTest {
     }
 
     @Test
-    void create_sessionBucket_readsLiveCaps() {
+    @DisplayName("create session bucket reads live caps")
+    void createSessionBucketReadsLiveCaps() {
         FirmTokenBucketRegistry registry = new FirmTokenBucketRegistry();
         RateLimitSettings settings = settings(2.0, 0.0, 0.0, 0.0);
         SessionRateLimitContextFactory factory = new SessionRateLimitContextFactory(

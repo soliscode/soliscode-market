@@ -1,5 +1,6 @@
 package com.soliscode.market.marketdata;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -22,7 +23,8 @@ import static org.mockito.Mockito.when;
 final class RelayMatchingEventPublisherTest {
 
     @Test
-    void rfqTrade_isPublishedAsAnRfqTradeFrame_whileTheLeaseIsHeld() {
+    @DisplayName("rfq trade is published as an rfq trade frame while the lease is held")
+    void rfqTradeIsPublishedAsAnRfqTradeFrameWhileTheLeaseIsHeld() {
         RelayPublisher relay = mock(RelayPublisher.class);
         MarketDataLeaseHolder lease = mock(MarketDataLeaseHolder.class);
         when(lease.isHeld()).thenReturn(true);
@@ -53,7 +55,8 @@ final class RelayMatchingEventPublisherTest {
     }
 
     @Test
-    void rfqTrade_isNotPublished_withoutTheLease() {
+    @DisplayName("rfq trade is not published without the lease")
+    void rfqTradeIsNotPublishedWithoutTheLease() {
         RelayPublisher relay = mock(RelayPublisher.class);
         MarketDataLeaseHolder lease = mock(MarketDataLeaseHolder.class);
         when(lease.isHeld()).thenReturn(false);

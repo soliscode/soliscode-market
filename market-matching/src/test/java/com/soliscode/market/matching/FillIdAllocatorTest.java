@@ -1,5 +1,6 @@
 package com.soliscode.market.matching;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -12,7 +13,8 @@ class FillIdAllocatorTest {
     private final FillIdAllocator allocator = new FillIdAllocator();
 
     @Test
-    void fillsOfOneCommand_countUpUnderItsSequenceNumber() {
+    @DisplayName("fills of one command count up under its sequence number")
+    void fillsOfOneCommandCountUpUnderItsSequenceNumber() {
         allocator.beginCommand(7L);
         long first = allocator.next();
         long second = allocator.next();
@@ -23,7 +25,8 @@ class FillIdAllocatorTest {
     }
 
     @Test
-    void laterCommands_getLargerIds_andTheCountRestarts() {
+    @DisplayName("later commands get larger ids and the count restarts")
+    void laterCommandsGetLargerIdsAndTheCountRestarts() {
         allocator.beginCommand(7L);
         long ofSeven = allocator.next();
         allocator.next();
@@ -34,7 +37,8 @@ class FillIdAllocatorTest {
     }
 
     @Test
-    void theSignBitStaysClear_soACorrectionIdNeverCollidesWithAFill() {
+    @DisplayName("the sign bit stays clear so a correction id never collides with a fill")
+    void theSignBitStaysClearSoACorrectionIdNeverCollidesWithAFill() {
         allocator.beginCommand((1L << 43) - 1);
         long fillId = allocator.next();
 
@@ -43,13 +47,15 @@ class FillIdAllocatorTest {
     }
 
     @Test
-    void beforeAnyCommand_fillsAreNumberedFromOne() {
+    @DisplayName("before any command fills are numbered from one")
+    void beforeAnyCommandFillsAreNumberedFromOne() {
         assertThat(allocator.next()).isEqualTo(1L);
         assertThat(allocator.next()).isEqualTo(2L);
     }
 
     @Test
-    void aShardsFills_carryItsId_andNeverMeetAnotherShards() {
+    @DisplayName("a shards fills carry its id and never meet another shards")
+    void aShardsFillsCarryItsIdAndNeverMeetAnotherShards() {
         FillIdAllocator other = new FillIdAllocator();
         allocator.shard(1);
         other.shard(2);
@@ -67,7 +73,8 @@ class FillIdAllocatorTest {
     }
 
     @Test
-    void theHighestShard_stillLeavesTheSignBitClear() {
+    @DisplayName("the highest shard still leaves the sign bit clear")
+    void theHighestShardStillLeavesTheSignBitClear() {
         allocator.shard(FillIdAllocator.MAX_SHARD);
         allocator.beginCommand((1L << 39) - 1);
         long fillId = allocator.next();
@@ -78,7 +85,8 @@ class FillIdAllocatorTest {
 
     /// ADR 048 (T-0306): shard 15 is RFQ's trade ids'; no matching shard may take it.
     @Test
-    void shard15_isRfqs_andRefusedToMatching() {
+    @DisplayName("shard 15 is rfqs and refused to matching")
+    void shard15IsRfqsAndRefusedToMatching() {
         assertThat(FillIdAllocator.MAX_SHARD).isEqualTo(14);
         org.assertj.core.api.Assertions.assertThatIllegalArgumentException()
                 .isThrownBy(() -> allocator.shard(FillIdAllocator.RFQ_SHARD));
@@ -86,7 +94,8 @@ class FillIdAllocatorTest {
     }
 
     @Test
-    void shardZero_numbersFillsAsASingleShardVenueAlwaysHas() {
+    @DisplayName("shard zero numbers fills as a single shard venue always has")
+    void shardZeroNumbersFillsAsASingleShardVenueAlwaysHas() {
         allocator.shard(0);
         allocator.beginCommand(7L);
 

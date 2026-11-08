@@ -1276,11 +1276,11 @@ Three new system tests in `market-system-tests`, each modelled on the existing `
 
 | Test | Scenario |
 |------|----------|
-| `TopologyCRecoveryNoReconnectSystemTest.replay_isHarmless_whenParticipantNeverReconnects` | Submit GTC → restart → never reconnect. Asserts the store replays cleanly (count > 0), no errors, no spurious outbound traffic. The replayed contexts are dormant until reconnection. |
+| `TopologyCRecoveryNoReconnectSystemTest.replayIsHarmlessWhenParticipantNeverReconnects` | Submit GTC → restart → never reconnect. Asserts the store replays cleanly (count > 0), no errors, no spurious outbound traffic. The replayed contexts are dormant until reconnection. |
 | `TopologyCRecoveryCompIdDisambiguationSystemTest.overlappingClOrdId_disambiguatedBySenderCompId` | Two participants under different `SenderCompID` values both submit `ClOrdID=ORD-001` → restart → both reconnect → both cancel by ClOrdID. Asserts each cancellation routes to the correct order (the `senderCompID`-keyed lookup discriminates). |
-| `TopologyCRecoveryMixedQueueAndBookSystemTest.recoversBookAndApqOrders_acrossRestart` | One GTC LIMIT in OrderBook + one STAGED MOC in `AuctionPendingQueue` → restart → both recoverable; cancellation of either succeeds; the MOC drains at PRE_CLOSE. |
+| `TopologyCRecoveryMixedQueueAndBookSystemTest.recoversBookAndApqOrdersAcrossRestart` | One GTC LIMIT in OrderBook + one STAGED MOC in `AuctionPendingQueue` → restart → both recoverable; cancellation of either succeeds; the MOC drains at PRE_CLOSE. |
 
-The two pinning tests authored under T-0025 chunk 6 flip their assertions from `OrderCancelReject Text="Unknown OrigClOrdID"` to `ExecType=Canceled`. The third pinning test (`should_drainStagedMoc_atPreCloseTransition_afterRecovery`) gains a new assertion: the MOC owner's own fill `ExecutionReport` reaches the reconnected client (currently only the contra-side print is asserted; that contra assertion is preserved).
+The two pinning tests authored under T-0025 chunk 6 flip their assertions from `OrderCancelReject Text="Unknown OrigClOrdID"` to `ExecType=Canceled`. The third pinning test (`shouldDrainStagedMocAtPreCloseTransitionAfterRecovery`) gains a new assertion: the MOC owner's own fill `ExecutionReport` reaches the reconnected client (currently only the contra-side print is asserted; that contra assertion is preserved).
 
 **Topology-B port.** Each of the five tests above (two pinning + three new) gets a Topology-B variant under `market-system-tests` exercising the in-JVM restart-equivalent harness. The persistence configuration already extends to Topology B per `restart-test` profile; the only change is removing the persistent-context gap as the cause of test failure.
 

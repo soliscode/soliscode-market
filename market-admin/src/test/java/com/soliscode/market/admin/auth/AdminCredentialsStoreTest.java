@@ -6,6 +6,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -19,7 +20,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class AdminCredentialsStoreTest {
 
     @Test
-    void singleUser_builds_storeWithOneCredential() {
+    @DisplayName("single user builds store with one credential")
+    void singleUserBuildsStoreWithOneCredential() {
         AdminCredentialsStore store = AdminCredentialsStore.singleUser(
                 "alice", "key-42", List.of("VENUE_OPERATOR"));
         assertThat(store.size()).isEqualTo(1);
@@ -30,7 +32,8 @@ class AdminCredentialsStoreTest {
     }
 
     @Test
-    void singleUser_withBlankApiKey_returnsEmptyStore() {
+    @DisplayName("single user with blank api key returns empty store")
+    void singleUserWithBlankApiKeyReturnsEmptyStore() {
         AdminCredentialsStore store = AdminCredentialsStore.singleUser(
                 "ignored", "", List.of("VENUE_OPERATOR"));
         assertThat(store.size()).isZero();
@@ -39,7 +42,8 @@ class AdminCredentialsStoreTest {
 
     @Test
     @SuppressWarnings("NullAway")
-    void singleUser_withNullPrincipalName_usesDefault() {
+    @DisplayName("single user with null principal name uses default")
+    void singleUserWithNullPrincipalNameUsesDefault() {
         AdminCredentialsStore store = AdminCredentialsStore.singleUser(
                 null, "k", List.of());
         assertThat(store.findByApiKey("k")).isPresent()
@@ -49,7 +53,8 @@ class AdminCredentialsStoreTest {
 
     @Test
     @SuppressWarnings("NullAway")
-    void findByApiKey_returnsEmpty_whenNoMatch() {
+    @DisplayName("find by api key returns empty when no match")
+    void findByApiKeyReturnsEmptyWhenNoMatch() {
         AdminCredentialsStore store = new AdminCredentialsStore(List.of(
                 new AdminCredential("a", "k1", List.of("VENUE_OPERATOR"))));
         assertThat(store.findByApiKey("unknown")).isEmpty();
@@ -57,7 +62,8 @@ class AdminCredentialsStoreTest {
     }
 
     @Test
-    void duplicateApiKeys_throws() {
+    @DisplayName("duplicate api keys throws")
+    void duplicateApiKeysThrows() {
         assertThatThrownBy(() -> new AdminCredentialsStore(List.of(
                 new AdminCredential("a", "same-key", List.of()),
                 new AdminCredential("b", "same-key", List.of()))))
@@ -66,7 +72,8 @@ class AdminCredentialsStoreTest {
     }
 
     @Test
-    void loadFromFile_parsesMultipleUsers(final @TempDir Path dir) throws IOException {
+    @DisplayName("load from file parses multiple users")
+    void loadFromFileParsesMultipleUsers(final @TempDir Path dir) throws IOException {
         Path file = dir.resolve("credentials.yml");
         Files.writeString(file,
                 "users:\n"
@@ -95,7 +102,8 @@ class AdminCredentialsStoreTest {
     }
 
     @Test
-    void loadFromFile_emptyFile_yieldsEmptyStore(final @TempDir Path dir) throws IOException {
+    @DisplayName("load from file empty file yields empty store")
+    void loadFromFileEmptyFileYieldsEmptyStore(final @TempDir Path dir) throws IOException {
         Path file = dir.resolve("empty.yml");
         Files.writeString(file, "");
         AdminCredentialsStore store = AdminCredentialsStore.loadFromFile(file);
@@ -103,7 +111,8 @@ class AdminCredentialsStoreTest {
     }
 
     @Test
-    void loadFromFile_missingUsersKey_yieldsEmptyStore(final @TempDir Path dir) throws IOException {
+    @DisplayName("load from file missing users key yields empty store")
+    void loadFromFileMissingUsersKeyYieldsEmptyStore(final @TempDir Path dir) throws IOException {
         Path file = dir.resolve("other.yml");
         Files.writeString(file, "other: value\n");
         AdminCredentialsStore store = AdminCredentialsStore.loadFromFile(file);
@@ -111,7 +120,8 @@ class AdminCredentialsStoreTest {
     }
 
     @Test
-    void loadFromFile_rejectsMalformedRoot(final @TempDir Path dir) throws IOException {
+    @DisplayName("load from file rejects malformed root")
+    void loadFromFileRejectsMalformedRoot(final @TempDir Path dir) throws IOException {
         Path file = dir.resolve("bad.yml");
         Files.writeString(file, "- a\n- b\n");
         assertThatThrownBy(() -> AdminCredentialsStore.loadFromFile(file))
@@ -120,7 +130,8 @@ class AdminCredentialsStoreTest {
     }
 
     @Test
-    void credential_toPrincipal_capturesNameAndRoles() {
+    @DisplayName("credential to principal captures name and roles")
+    void credentialToPrincipalCapturesNameAndRoles() {
         AdminCredential c = new AdminCredential(
                 "bob", "k", List.of("RISK_ADMIN", "FIRM_ADMIN:7"));
         var principal = c.toPrincipal("rest:10.0.0.5");

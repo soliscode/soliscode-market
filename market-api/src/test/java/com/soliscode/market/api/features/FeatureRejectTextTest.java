@@ -1,5 +1,6 @@
 package com.soliscode.market.api.features;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -9,7 +10,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 class FeatureRejectTextTest {
 
     @Test
-    void implementedValue_disabledMessage() {
+    @DisplayName("implemented value disabled message")
+    void implementedValueDisabledMessage() {
         // OrderTypeFeature.LIMIT is implemented; rejection text uses
         // the "not enabled at this venue" vocabulary.
         String text = FeatureRejectText.forValue(OrderTypeFeature.LIMIT);
@@ -17,7 +19,8 @@ class FeatureRejectTextTest {
     }
 
     @Test
-    void unimplementedValue_namesTaskAndStatesNotImplemented() {
+    @DisplayName("unimplemented value names task and states not implemented")
+    void unimplementedValueNamesTaskAndStatesNotImplemented() {
         // QuoteFeature.MASS_QUOTE is Unimplemented(T-0032) — quote-stream
         // engine deferred. (Was ExecInstFeature.SUSPEND until T-0045
         // flipped that to Implemented.)
@@ -39,7 +42,8 @@ class FeatureRejectTextTest {
     }
 
     @Test
-    void categoryAndNameOverload_matchesObjectOverload() {
+    @DisplayName("category and name overload matches object overload")
+    void categoryAndNameOverloadMatchesObjectOverload() {
         String fromObject = FeatureRejectText.forValue(QuoteFeature.MASS_QUOTE);
         String fromParts = FeatureRejectText.forValue(
                 FeatureCategory.QUOTE_MANAGEMENT, "MASS_QUOTE",
@@ -54,7 +58,8 @@ class FeatureRejectTextTest {
     }
 
     @Test
-    void incremental_marketData_rejectTextIsCanonical_t0035() {
+    @DisplayName("incremental market data reject text is canonical t0035")
+    void incrementalMarketDataRejectTextIsCanonicalT0035() {
         // T-0035 wired `MarketDataFIXAcceptor.sendRequestRejectInt(..., 99,
         // FeatureRejectText.forValue(MarketDataFeature.INCREMENTAL))` as the
         // catalog-driven rejection for `35=V MDUpdateType=1` when the venue

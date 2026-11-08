@@ -2,6 +2,7 @@ package com.soliscode.market.matching;
 
 import java.util.Objects;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -12,14 +13,16 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class OrderEntryPoolTest {
 
     @Test
-    void should_reportFullCapacity_afterConstruction() {
+    @DisplayName("should report full capacity after construction")
+    void shouldReportFullCapacityAfterConstruction() {
         OrderEntryPool pool = new OrderEntryPool(10);
         assertThat(pool.available()).isEqualTo(10);
         assertThat(pool.capacity()).isEqualTo(10);
     }
 
     @Test
-    void should_claimEntry_and_decrementAvailable() {
+    @DisplayName("should claim entry and decrement available")
+    void shouldClaimEntryAndDecrementAvailable() {
         OrderEntryPool pool = new OrderEntryPool(5);
         OrderEntry entry = pool.claim();
         assertThat(entry).isNotNull();
@@ -27,7 +30,8 @@ class OrderEntryPoolTest {
     }
 
     @Test
-    void should_resetEntryFields_onClaim() {
+    @DisplayName("should reset entry fields on claim")
+    void shouldResetEntryFieldsOnClaim() {
         OrderEntryPool pool = new OrderEntryPool(5);
         OrderEntry entry = Objects.requireNonNull(pool.claim());
         entry.orderId(42L).price(10000L).quantity(100L);
@@ -40,7 +44,8 @@ class OrderEntryPoolTest {
     }
 
     @Test
-    void should_returnNull_whenExhausted() {
+    @DisplayName("should return null when exhausted")
+    void shouldReturnNullWhenExhausted() {
         OrderEntryPool pool = new OrderEntryPool(2);
         pool.claim();
         pool.claim();
@@ -48,7 +53,8 @@ class OrderEntryPoolTest {
     }
 
     @Test
-    void should_releaseAndReclaimEntry() {
+    @DisplayName("should release and reclaim entry")
+    void shouldReleaseAndReclaimEntry() {
         OrderEntryPool pool = new OrderEntryPool(1);
         OrderEntry entry = Objects.requireNonNull(pool.claim());
         assertThat(pool.available()).isEqualTo(0);
@@ -61,7 +67,8 @@ class OrderEntryPoolTest {
     }
 
     @Test
-    void should_rejectNonPositiveCapacity() {
+    @DisplayName("should reject non positive capacity")
+    void shouldRejectNonPositiveCapacity() {
         assertThatThrownBy(() -> new OrderEntryPool(0))
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new OrderEntryPool(-1))
@@ -69,13 +76,15 @@ class OrderEntryPoolTest {
     }
 
     @Test
-    void should_returnCorrectCapacity() {
+    @DisplayName("should return correct capacity")
+    void shouldReturnCorrectCapacity() {
         OrderEntryPool pool = new OrderEntryPool(100);
         assertThat(pool.capacity()).isEqualTo(100);
     }
 
     @Test
-    void should_claimAllAndExhaust() {
+    @DisplayName("should claim all and exhaust")
+    void shouldClaimAllAndExhaust() {
         int cap = 8;
         OrderEntryPool pool = new OrderEntryPool(cap);
         for (int i = 0; i < cap; i++) {

@@ -8,6 +8,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.core.env.StandardEnvironment;
@@ -30,7 +31,8 @@ class BroadcastAdminAuditSinkTest {
     Path dir;
 
     @Test
-    void aRoutedMutation_isPublishedAsAnAdminAuditFrame() {
+    @DisplayName("a routed mutation is published as an admin audit frame")
+    void aRoutedMutationIsPublishedAsAnAdminAuditFrame() {
         Clock clock = Clock.fixed(Instant.ofEpochMilli(1_790_000_000_000L), ZoneOffset.UTC);
         try (AdminBroadcastChannel channel = new AdminBroadcastChannel(dir.resolve("admin").toString(), true)) {
             new BroadcastAdminAuditSink(channel, clock).record(new SimpleAdminCommand()
@@ -60,7 +62,8 @@ class BroadcastAdminAuditSinkTest {
     }
 
     @Test
-    void onlyTheBroadcastWriter_audits() {
+    @DisplayName("only the broadcast writer audits")
+    void onlyTheBroadcastWriterAudits() {
         java.time.Clock utc = java.time.Clock.systemUTC();
         try (AdminBroadcastChannel channel = new AdminBroadcastChannel(dir.resolve("w").toString(), true)) {
             assertThat(AdminConfiguration.adminAuditSink(channel, "PRIMARY", new StandardEnvironment(), utc))

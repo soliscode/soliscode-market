@@ -10,6 +10,7 @@ import java.util.List;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -80,7 +81,8 @@ class TopologyDSystemTest {
     }
 
     @Test
-    void whenTheSessionsHostIsLost_theColdSpareIsBound_andTakesOrders() throws Exception {
+    @DisplayName("when the sessions host is lost the cold spare is bound and takes orders")
+    void whenTheSessionsHostIsLostTheColdSpareIsBoundAndTakesOrders() throws Exception {
         int orderEntryPort = SharedPortAllocator.allocate();
         Path overlay = workDir.resolve("overlay.yml");
         // Each host's processes are put on its own media driver by their agent (`onDriver`).

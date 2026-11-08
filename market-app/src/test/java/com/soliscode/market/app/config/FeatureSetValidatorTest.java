@@ -3,6 +3,7 @@ package com.soliscode.market.app.config;
 import java.util.EnumSet;
 import java.util.List;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -34,27 +35,31 @@ class FeatureSetValidatorTest {
     }
 
     @Test
-    void d01_stopLimitWithoutStopFails() {
+    @DisplayName("d01 stop limit without stop fails")
+    void d01StopLimitWithoutStopFails() {
         MarketFeatureSet set = setBuilder().orderTypes(OrderTypeFeature.STOP_LIMIT).build();
         assertThat(violationsOf(set)).anySatisfy(s ->
                 assertThat(s).startsWith("D-01:").contains("STOP_LIMIT requires STOP"));
     }
 
     @Test
-    void d01_stopLimitWithStopPasses() {
+    @DisplayName("d01 stop limit with stop passes")
+    void d01StopLimitWithStopPasses() {
         MarketFeatureSet set = setBuilder()
                 .orderTypes(OrderTypeFeature.STOP, OrderTypeFeature.STOP_LIMIT).build();
         assertThat(violationIds(set)).doesNotContain("D-01");
     }
 
     @Test
-    void d02_gtdWithoutLimitFails() {
+    @DisplayName("d02 gtd without limit fails")
+    void d02GtdWithoutLimitFails() {
         MarketFeatureSet set = setBuilder().timeInForce(TifFeature.GTD).build();
         assertThat(violationIds(set)).contains("D-02");
     }
 
     @Test
-    void d02_gtdWithLimitPasses() {
+    @DisplayName("d02 gtd with limit passes")
+    void d02GtdWithLimitPasses() {
         MarketFeatureSet set = setBuilder()
                 .orderTypes(OrderTypeFeature.LIMIT)
                 .timeInForce(TifFeature.GTD).build();
@@ -62,19 +67,22 @@ class FeatureSetValidatorTest {
     }
 
     @Test
-    void d03_gtcWithoutLimitFails() {
+    @DisplayName("d03 gtc without limit fails")
+    void d03GtcWithoutLimitFails() {
         MarketFeatureSet set = setBuilder().timeInForce(TifFeature.GTC).build();
         assertThat(violationIds(set)).contains("D-03");
     }
 
     @Test
-    void d04_opgWithoutLimitFails() {
+    @DisplayName("d04 opg without limit fails")
+    void d04OpgWithoutLimitFails() {
         MarketFeatureSet set = setBuilder().timeInForce(TifFeature.OPG).build();
         assertThat(violationIds(set)).contains("D-04");
     }
 
     @Test
-    void d05_cloRequiresLimitOrMarket() {
+    @DisplayName("d05 clo requires limit or market")
+    void d05CloRequiresLimitOrMarket() {
         MarketFeatureSet onlyClo = setBuilder().timeInForce(TifFeature.CLO).build();
         assertThat(violationIds(onlyClo)).contains("D-05");
 
@@ -88,7 +96,8 @@ class FeatureSetValidatorTest {
     }
 
     @Test
-    void d06_massCancelRequiresCancellableOrderType() {
+    @DisplayName("d06 mass cancel requires cancellable order type")
+    void d06MassCancelRequiresCancellableOrderType() {
         MarketFeatureSet noCancellable = setBuilder()
                 .massOperations(MassOpFeature.MASS_CANCEL).build();
         assertThat(violationIds(noCancellable)).contains("D-06");
@@ -100,86 +109,99 @@ class FeatureSetValidatorTest {
     }
 
     @Test
-    void d08_bracketWithoutOcoFails() {
+    @DisplayName("d08 bracket without oco fails")
+    void d08BracketWithoutOcoFails() {
         MarketFeatureSet set = setBuilder().orderTypes(OrderTypeFeature.BRACKET).build();
         assertThat(violationIds(set)).contains("D-08");
     }
 
     @Test
-    void d09_massQuoteWithoutRfqFails() {
+    @DisplayName("d09 mass quote without rfq fails")
+    void d09MassQuoteWithoutRfqFails() {
         MarketFeatureSet set = setBuilder().quoteManagement(QuoteFeature.MASS_QUOTE).build();
         List<String> v = violationsOf(set);
         assertThat(v).anySatisfy(s -> assertThat(s).startsWith("D-09:").contains("MASS_QUOTE"));
     }
 
     @Test
-    void d10_quoteStatusRequestWithoutRfqFails() {
+    @DisplayName("d10 quote status request without rfq fails")
+    void d10QuoteStatusRequestWithoutRfqFails() {
         MarketFeatureSet set = setBuilder()
                 .quoteManagement(QuoteFeature.QUOTE_STATUS_REQUEST).build();
         assertThat(violationIds(set)).contains("D-10");
     }
 
     @Test
-    void d11_rfsWithoutRfqFails() {
+    @DisplayName("d11 rfs without rfq fails")
+    void d11RfsWithoutRfqFails() {
         MarketFeatureSet set = setBuilder().quoteManagement(QuoteFeature.RFS).build();
         assertThat(violationIds(set)).contains("D-11");
     }
 
     @Test
-    void d12_multilegRequiresSecurityDefinitionRequest() {
+    @DisplayName("d12 multileg requires security definition request")
+    void d12MultilegRequiresSecurityDefinitionRequest() {
         MarketFeatureSet set = setBuilder()
                 .crossAndMultileg(CrossMultilegFeature.MULTILEG).build();
         assertThat(violationIds(set)).contains("D-12");
     }
 
     @Test
-    void d13_multilegTradeCaptureRequiresMultileg() {
+    @DisplayName("d13 multileg trade capture requires multileg")
+    void d13MultilegTradeCaptureRequiresMultileg() {
         MarketFeatureSet set = setBuilder()
                 .postTrade(PostTradeFeature.MULTI_LEG_TRADE_CAPTURE).build();
         assertThat(violationIds(set)).contains("D-13");
     }
 
     @Test
-    void d14_incrementalRequiresSnapshot() {
+    @DisplayName("d14 incremental requires snapshot")
+    void d14IncrementalRequiresSnapshot() {
         MarketFeatureSet set = setBuilder().marketData(MarketDataFeature.INCREMENTAL).build();
         assertThat(violationIds(set)).contains("D-14");
     }
 
     @Test
-    void d15_luldRequiresSecurityStatus() {
+    @DisplayName("d15 luld requires security status")
+    void d15LuldRequiresSecurityStatus() {
         MarketFeatureSet set = setBuilder().marketData(MarketDataFeature.LULD_STATUS).build();
         assertThat(violationIds(set)).contains("D-15");
     }
 
     @Test
-    void d16_shortSalePriceTestRequiresSellShort() {
+    @DisplayName("d16 short sale price test requires sell short")
+    void d16ShortSalePriceTestRequiresSellShort() {
         MarketFeatureSet set = setBuilder()
                 .preTrade(PreTradeFeature.SHORT_SALE_PRICE_TEST).build();
         assertThat(violationIds(set)).contains("D-16");
     }
 
     @Test
-    void d17_sellShortExemptRequiresSellShort() {
+    @DisplayName("d17 sell short exempt requires sell short")
+    void d17SellShortExemptRequiresSellShort() {
         MarketFeatureSet set = setBuilder().sides(SideFeature.SELL_SHORT_EXEMPT).build();
         assertThat(violationIds(set)).contains("D-17");
     }
 
     @Test
-    void d18_washTradePreventionRequiresSelfMatchPrevention() {
+    @DisplayName("d18 wash trade prevention requires self match prevention")
+    void d18WashTradePreventionRequiresSelfMatchPrevention() {
         MarketFeatureSet set = setBuilder()
                 .preTrade(PreTradeFeature.WASH_TRADE_PREVENTION).build();
         assertThat(violationIds(set)).contains("D-18");
     }
 
     @Test
-    void d20_looRequiresLimitAndOpg() {
+    @DisplayName("d20 loo requires limit and opg")
+    void d20LooRequiresLimitAndOpg() {
         MarketFeatureSet set = setBuilder().orderTypes(OrderTypeFeature.LOO).build();
         List<String> ids = violationIds(set);
         assertThat(ids).contains("D-20");
     }
 
     @Test
-    void d23_mooRequiresMarketAndOpg_neither() {
+    @DisplayName("d23 moo requires market and opg neither")
+    void d23MooRequiresMarketAndOpgNeither() {
         MarketFeatureSet set = setBuilder().orderTypes(OrderTypeFeature.MOO).build();
         assertThat(violationsOf(set)).anySatisfy(s ->
                 assertThat(s).startsWith("D-23:")
@@ -188,7 +210,8 @@ class FeatureSetValidatorTest {
     }
 
     @Test
-    void d23_mooRequiresMarketAndOpg_onlyOpgPresent() {
+    @DisplayName("d23 moo requires market and opg only opg present")
+    void d23MooRequiresMarketAndOpgOnlyOpgPresent() {
         MarketFeatureSet set = setBuilder()
                 .orderTypes(OrderTypeFeature.MOO)
                 .timeInForce(TifFeature.OPG).build();
@@ -199,13 +222,15 @@ class FeatureSetValidatorTest {
     }
 
     @Test
-    void d25_peggedRequiresPegType() {
+    @DisplayName("d25 pegged requires peg type")
+    void d25PeggedRequiresPegType() {
         MarketFeatureSet set = setBuilder().orderTypes(OrderTypeFeature.PEGGED).build();
         assertThat(violationIds(set)).contains("D-25");
     }
 
     @Test
-    void d25_peggedWithPegTypePasses() {
+    @DisplayName("d25 pegged with peg type passes")
+    void d25PeggedWithPegTypePasses() {
         MarketFeatureSet set = setBuilder()
                 .orderTypes(OrderTypeFeature.PEGGED)
                 .pegTypes(PegTypeFeature.PRIMARY).build();

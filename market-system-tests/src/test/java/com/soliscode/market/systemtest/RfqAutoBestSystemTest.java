@@ -12,6 +12,7 @@ import java.util.concurrent.locks.LockSupport;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.Banner;
@@ -98,7 +99,8 @@ class RfqAutoBestSystemTest {
     /// requester, which may not accept a quote itself, is shown none.
     @Test
     @SuppressWarnings("unchecked")
-    void theVenueExecutesAgainstTheBestQuote_whenQuotingCloses() {
+    @DisplayName("the venue executes against the best quote when quoting closes")
+    void theVenueExecutesAgainstTheBestQuoteWhenQuotingCloses() {
         String quoteReqId = "AB" + UUID.randomUUID().toString().substring(0, 8);
         requester.send(ArtioQuoteRequestBuilder.create().quoteReqId(quoteReqId).symbol("RFQLIVE")
                 .side('1').orderQty(100).build());
@@ -151,7 +153,8 @@ class RfqAutoBestSystemTest {
 
     /// AC-RFQ-16: with `allow-dealer-quote-update: false` a dealer's second quote is refused.
     @Test
-    void aRevision_isRefused_whenRevisionsAreOff() {
+    @DisplayName("a revision is refused when revisions are off")
+    void aRevisionIsRefusedWhenRevisionsAreOff() {
         String quoteReqId = "RV" + UUID.randomUUID().toString().substring(0, 8);
         requester.send(ArtioQuoteRequestBuilder.create().quoteReqId(quoteReqId).symbol("RFQPASS")
                 .side('1').orderQty(100).build());
@@ -178,7 +181,8 @@ class RfqAutoBestSystemTest {
     /// further request is refused (658=99, "RFQ capacity exceeded"). Every test here leaves no RFQ
     /// live, so the room is empty when this one starts.
     @Test
-    void aRequestBeyondTheVenuesCapacity_isRefused() {
+    @DisplayName("a request beyond the venues capacity is refused")
+    void aRequestBeyondTheVenuesCapacityIsRefused() {
         List<String> ids = new ArrayList<>();
         for (int i = 0; i < 3; i++) {
             String quoteReqId = "CAP" + i + UUID.randomUUID().toString().substring(0, 6);

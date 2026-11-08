@@ -52,7 +52,7 @@ Severity legend:
 | `MarketAcceptor.onLogon` hard-codes `SessionRateLimitContext rateLimitCtx = null`; no per-session bucket factory | **DEAD** | Phase 5.3 progress entry | `RateLimitSystemTest` |
 | `sequencerAdminTransport` and `matchingAdminTransport` are no-op stubs in topology A | **STUB** | Phase 7.1 progress entry | `AdminApiSystemTest.admin_haltInstrument_*`, `admin_resumeInstrument_*` |
 | `AdminFIXAcceptor` only wired by standalone `AdminApplication`, not by `MarketApplication`; no admin FIX port in the trading app | **STUB** | Phase 7.1 progress entry | Admin path system tests |
-| `AdminRestController` not reachable in topology A (`webEnvironment=NONE`); no Spring Security filter | **STUB** | Phase 7.1 progress entry | `admin_unauthorizedCaller_rejected`, `admin_runtimeConfigReload_appliesNewLimits` |
+| `AdminRestController` not reachable in topology A (`webEnvironment=NONE`); no Spring Security filter | **STUB** | Phase 7.1 progress entry | `adminUnauthorizedCallerRejected`, `adminRuntimeConfigReloadAppliesNewLimits` |
 | `AdminCommandProcessor` for auction admin commands bypasses `InstrumentProcessor.handleStateTransition`; `STATE_TRANSITION` wire frame has no `AuctionSubPhase` slot | **STUB** | Phase 6.1 progress entry | `AuctionSystemTest` (all 5 methods) |
 | `EodEventSource` is a no-op stub; `EodResetScheduler` does not exist; day-order cancel fan-out missing; `DailyVolumeStore` not in EOD path; `ClosingPriceStore` not driven by EOD | **STUB**/**MISSING** | Phase 6.2 progress entry | `EndOfDaySystemTest` (4 of 5 methods) |
 | `market.drop-copy.enabled=false` in topology A; `DropCopyConfiguration` is `@ConditionalOnProperty(...,"true")` | **DEAD** | Phase 8.1 progress entry | All `DropCopySystemTest` scenarios |
@@ -304,10 +304,10 @@ identity provider for v1.
 
 After C.1–C.3:
 
-- `admin_haltInstrument_blocksFurtherOrders`
-- `admin_resumeInstrument_restoresOrderEntry`
-- `admin_unauthorizedCaller_rejected` (depends on C.3)
-- `admin_runtimeConfigReload_appliesNewLimits` (depends on a
+- `adminHaltInstrumentBlocksFurtherOrders`
+- `adminResumeInstrumentRestoresOrderEntry`
+- `adminUnauthorizedCallerRejected` (depends on C.3)
+- `adminRuntimeConfigReloadAppliesNewLimits` (depends on a
   separate runtime-reload mechanism — see runtime config note below)
 
 **Doc updates.** Remove the Phase 7.1 wiring-gaps section from
@@ -394,15 +394,15 @@ The `STATE_TRANSITION` matching command's wire frame has no slot for
 
 After D.1–D.2:
 
-- `AuctionSystemTest`: `openingAuction_collectsOrders_uncrossesAtOpeningPrice`,
+- `AuctionSystemTest`: `openingAuctionCollectsOrdersUncrossesAtOpeningPrice`,
   `openingAuction_rejectsAggressiveOrdersDuringUncrossing`,
   `closingAuction_withImbalance_publishesIndicator`,
   `postCloseWindDown_cancelsAllRestingOrders`,
   `auctionOnlyOrderTypes_acceptedDuringPreAuction`.
 - `EndOfDaySystemTest` (Phase 6.2 deferred):
-  `eodCut_dayOrdersCancelled_gtcSurvive`, `closingPriceStoreUpdated`,
-  `dailyVolumeStoreReset_atResetTime`. The
-  `correctionRecord_postSnapshotBust` scenario remains gated on
+  `eodCutDayOrdersCancelledGtcSurvive`, `closingPriceStoreUpdated`,
+  `dailyVolumeStoreResetAtResetTime`. The
+  `correctionRecordPostSnapshotBust` scenario remains gated on
   trade bust/correction wiring (Phase 7.2 in the original plan).
 
 **Doc updates.** Remove the Phase 6.1 deferral note from
@@ -472,9 +472,9 @@ port to `market.drop-copy.port`.
 After A.2 + E.1–E.3:
 
 - `dropCopy_receivesMirrorOfExecutionReports`
-- `dropCopy_pairedTcrForAggressorAndPassive`
-- `dropCopy_reconnect_resendsRecentReports`
-- `dropCopy_isolation_neverReceivesUnrelatedFirms`
+- `dropCopyPairedTcrForAggressorAndPassive`
+- `dropCopyReconnectResendsRecentReports`
+- `dropCopyIsolationNeverReceivesUnrelatedFirms`
 
 **Doc updates.** Remove the Phase 8.1 wiring-gaps and production-bug
 sections from `docs/system-design/features/017-drop-copy/requirements.md`.
@@ -571,12 +571,12 @@ daemon `Thread` that calls `rfqEngine.run()`; `stop()` interrupts it.
 
 After F.1–F.5:
 
-- `rfq_createRespondSelectExecute_happyPath`
-- `rfq_quoteAnonymization`
-- `rfq_timeoutWithNoResponses_expired`
-- `rfq_cancellationByInitiator`
-- `rfq_minDealerWindowStrategy_picksBestSubset`
-- `rfq_doneAwayResponse_handled`
+- `rfqCreateRespondSelectExecuteHappyPath`
+- `rfqQuoteAnonymization`
+- `rfqTimeoutWithNoResponsesExpired`
+- `rfqCancellationByInitiator`
+- `rfqMinDealerWindowStrategyPicksBestSubset`
+- `rfqDoneAwayResponseHandled`
 
 **Doc updates.** Remove the Phase 9 wiring-gaps section from
 `docs/system-design/features/011-rfq-engine/requirements.md` and the

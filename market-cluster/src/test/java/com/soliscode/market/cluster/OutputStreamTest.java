@@ -1,5 +1,6 @@
 package com.soliscode.market.cluster;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.transport.inprocess.MutableMatchingEvent;
@@ -10,7 +11,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 class OutputStreamTest {
 
     @Test
-    void everyEvent_getsTheNextNumber_andOtherMessagesAreIgnored() {
+    @DisplayName("every event gets the next number and other messages are ignored")
+    void everyEventGetsTheNextNumberAndOtherMessagesAreIgnored() {
         OutputStream stream = new OutputStream(16);
         stream.send(event(1));
         stream.send("not an event");
@@ -19,7 +21,8 @@ class OutputStreamTest {
     }
 
     @Test
-    void mutedEvents_getNoNumber() {
+    @DisplayName("muted events get no number")
+    void mutedEventsGetNoNumber() {
         OutputStream stream = new OutputStream(16);
         stream.muted(true);
         stream.send(event(1));
@@ -29,7 +32,8 @@ class OutputStreamTest {
     }
 
     @Test
-    void aFollower_offersNothing_andAWithoutPublicationLeader_countsItsFailures() {
+    @DisplayName("a follower offers nothing and a without publication leader counts its failures")
+    void aFollowerOffersNothingAndAWithoutPublicationLeaderCountsItsFailures() {
         OutputStream stream = new OutputStream(16);
         stream.send(event(1));
         assertThat(stream.offerFailures()).isZero();
@@ -41,7 +45,8 @@ class OutputStreamTest {
     }
 
     @Test
-    void theEventNumber_continuesFromASnapshot() {
+    @DisplayName("the event number continues from a snapshot")
+    void theEventNumberContinuesFromASnapshot() {
         OutputStream stream = new OutputStream(16);
         stream.restoreEventNumber(41);
         stream.send(event(1));
@@ -49,7 +54,8 @@ class OutputStreamTest {
     }
 
     @Test
-    void aFollowersReplayRequest_isIgnored() {
+    @DisplayName("a followers replay request is ignored")
+    void aFollowersReplayRequestIsIgnored() {
         OutputStream stream = new OutputStream(16);
         stream.send(event(1));
         stream.replay(1, 1);

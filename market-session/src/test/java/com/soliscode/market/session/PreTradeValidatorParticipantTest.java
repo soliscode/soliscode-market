@@ -5,6 +5,7 @@ import java.util.Set;
 
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -90,7 +91,8 @@ class PreTradeValidatorParticipantTest {
 
     // AC-PT-36
     @Test
-    void should_rejectNewOrder_when_firmIsSuspended() {
+    @DisplayName("should reject new order when firm is suspended")
+    void shouldRejectNewOrderWhenFirmIsSuspended() {
         registerSession("SENDER", Set.of());
         suspendFirm();
         String result = validate(ctx(1), "D");
@@ -99,7 +101,8 @@ class PreTradeValidatorParticipantTest {
 
     // AC-PT-37
     @Test
-    void should_acceptCancel_when_firmIsSuspended() {
+    @DisplayName("should accept cancel when firm is suspended")
+    void shouldAcceptCancelWhenFirmIsSuspended() {
         registerSession("SENDER", Set.of());
         suspendFirm();
         assertThat(validate(ctx(1), "F")).isNull();
@@ -107,14 +110,16 @@ class PreTradeValidatorParticipantTest {
 
     // AC-PT-38
     @Test
-    void should_acceptNewOrder_when_firmIsNotSuspended() {
+    @DisplayName("should accept new order when firm is not suspended")
+    void shouldAcceptNewOrderWhenFirmIsNotSuspended() {
         registerSession("SENDER", Set.of());
         assertThat(validate(ctx(1), "D")).isNull();
     }
 
     // AC-PT-39
     @Test
-    void should_rejectNewOrder_when_symbolNotInAuthorizationList() {
+    @DisplayName("should reject new order when symbol not in authorization list")
+    void shouldRejectNewOrderWhenSymbolNotInAuthorizationList() {
         // only MSFT allowed
         registerSession("SENDER", Set.of(2));
         // trying AAPL (id=1)
@@ -124,7 +129,8 @@ class PreTradeValidatorParticipantTest {
 
     // AC-PT-40
     @Test
-    void should_acceptNewOrder_when_symbolInAuthorizationList() {
+    @DisplayName("should accept new order when symbol in authorization list")
+    void shouldAcceptNewOrderWhenSymbolInAuthorizationList() {
         // AAPL allowed
         registerSession("SENDER", Set.of(1));
         assertThat(validate(ctx(1), "D")).isNull();
@@ -132,7 +138,8 @@ class PreTradeValidatorParticipantTest {
 
     // AC-PT-41
     @Test
-    void should_acceptAllSymbols_when_noAuthorizationListConfigured() {
+    @DisplayName("should accept all symbols when no authorization list configured")
+    void shouldAcceptAllSymbolsWhenNoAuthorizationListConfigured() {
         // empty = all instruments allowed
         registerSession("SENDER", Set.of());
         assertThat(validate(ctx(1), "D")).isNull();
@@ -140,7 +147,8 @@ class PreTradeValidatorParticipantTest {
     }
 
     @Test
-    void should_acceptCancel_for_unauthorizedSymbol() {
+    @DisplayName("should accept cancel for unauthorized symbol")
+    void shouldAcceptCancelForUnauthorizedSymbol() {
         // only MSFT
         registerSession("SENDER", Set.of(2));
         // cancel for AAPL = OK
@@ -148,7 +156,8 @@ class PreTradeValidatorParticipantTest {
     }
 
     @Test
-    void should_rejectCancelReplace_when_firmSuspended() {
+    @DisplayName("should reject cancel replace when firm suspended")
+    void shouldRejectCancelReplaceWhenFirmSuspended() {
         registerSession("SENDER", Set.of());
         suspendFirm();
         String result = validate(ctx(1), "G");

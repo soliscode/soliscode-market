@@ -4,6 +4,7 @@ import java.time.Duration;
 import java.util.Set;
 
 import org.junit.jupiter.api.Disabled;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
@@ -39,7 +40,8 @@ class DynamicSessionAcceptanceSystemTest extends AdminRestTopologyASystemTest {
     private MembershipService membershipService;
 
     @Test
-    void runtimeAddedSession_canLogIn_withoutRestart() throws Exception {
+    @DisplayName("runtime added session can log in without restart")
+    void runtimeAddedSessionCanLogInWithoutRestart() throws Exception {
         String targetCompId = "ARTIODYN-CLIENT-1";
         String senderCompId = "AMARKET";
 
@@ -68,7 +70,8 @@ class DynamicSessionAcceptanceSystemTest extends AdminRestTopologyASystemTest {
             + "Session.requestDisconnect() when a session is removed from the membership "
             + "overlay. Separate venue-side task (parallel to T-0135 / T-0136).")
     @Test
-    void removeSession_forcesActiveClientToLogout() throws Exception {
+    @DisplayName("remove session forces active client to logout")
+    void removeSessionForcesActiveClientToLogout() throws Exception {
         String targetCompId = "ARTIOREM-FORCE-1";
         String senderCompId = "AMARKET";
 
@@ -89,7 +92,8 @@ class DynamicSessionAcceptanceSystemTest extends AdminRestTopologyASystemTest {
     }
 
     @Test
-    void twoFirmsEachWithSession_eachLogsIn() throws Exception {
+    @DisplayName("two firms each with session each logs in")
+    void twoFirmsEachWithSessionEachLogsIn() throws Exception {
         // Two firms, each with a runtime-added session. Verifies that the
         // per-session membership lookup is correctly keyed on (sender,
         // target) and that sessions across firms don't collide.

@@ -6,6 +6,7 @@ import java.net.Socket;
 import java.util.ArrayList;
 import java.util.List;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import uk.co.real_logic.artio.engine.EngineConfiguration;
@@ -18,7 +19,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 class PortReportingChannelSupplierTest {
 
     @Test
-    void anAcceptorGivenPortZero_reportsThePortItBound_atEachBind() throws IOException {
+    @DisplayName("an acceptor given port zero reports the port it bound at each bind")
+    void anAcceptorGivenPortZeroReportsThePortItBoundAtEachBind() throws IOException {
         List<Integer> reported = new ArrayList<>();
         EngineConfiguration configuration = new EngineConfiguration().bindTo("127.0.0.1", 0).bindAtStartup(false);
         PortReportingChannelSupplier supplier = new PortReportingChannelSupplier(configuration, reported::add);
@@ -44,7 +46,8 @@ class PortReportingChannelSupplierTest {
     }
 
     @Test
-    void anAcceptorBoundAtStart_reportsItsPortFromTheConstructor() {
+    @DisplayName("an acceptor bound at start reports its port from the constructor")
+    void anAcceptorBoundAtStartReportsItsPortFromTheConstructor() {
         List<Integer> reported = new ArrayList<>();
         EngineConfiguration configuration = new EngineConfiguration().bindTo("127.0.0.1", 0);
         PortReportingChannelSupplier supplier = new PortReportingChannelSupplier(configuration, reported::add);

@@ -14,6 +14,7 @@ import java.util.concurrent.locks.LockSupport;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.api.BookSnapshotProvider;
@@ -78,7 +79,8 @@ class InstrumentMigratorTest {
     }
 
     @Test
-    void happyPath_advances_to_done() throws Exception {
+    @DisplayName("happy path advances to done")
+    void happyPathAdvancesToDone() throws Exception {
         startSimulatedWorkers();
 
         MigrationHandle handle = migrator.migrate(
@@ -108,7 +110,8 @@ class InstrumentMigratorTest {
     /// ADR 041 (T-0092): the venue carries the move out; the migrator waits for its progress:
     /// the copy, the catch-up, the sync, and the target taking the instrument at the cut-over.
     @Test
-    void aVenueMove_isWaitedFor_phaseByPhase_andCompletes() throws Exception {
+    @DisplayName("a venue move is waited for phase by phase and completes")
+    void aVenueMoveIsWaitedForPhaseByPhaseAndCompletes() throws Exception {
         AtomicReference<MigrationProgress> venueProgress = new AtomicReference<>();
         InstrumentMigrator venueMigrator = venueMigrator(venueProgress, 1_000);
         Thread venue = simulatedVenue(42, venueProgress, 110);
@@ -126,7 +129,8 @@ class InstrumentMigratorTest {
     /// ADR-028 hot-path neutrality rule: a forwarder lagging beyond the abort threshold aborts the
     /// migration rather than holding the source back.
     @Test
-    void aVenueMoveLaggingBeyondTheThreshold_isAborted() throws Exception {
+    @DisplayName("a venue move lagging beyond the threshold is aborted")
+    void aVenueMoveLaggingBeyondTheThresholdIsAborted() throws Exception {
         AtomicReference<MigrationProgress> venueProgress = new AtomicReference<>();
         InstrumentMigrator venueMigrator = venueMigrator(venueProgress, 1_000);
         Thread venue = simulatedVenue(43, venueProgress, 100_000);
@@ -178,7 +182,8 @@ class InstrumentMigratorTest {
     }
 
     @Test
-    void mig5_refuses_non_tradable_instrument() {
+    @DisplayName("mig 5 refuses non tradable instrument")
+    void mig5RefusesNonTradableInstrument() {
         // Rule MIG-5: build a migrator whose tradabilityCheck returns false
         // for instrument 42 and assert the migrate() call is refused.
         InstrumentMigrator strictMigrator = new InstrumentMigrator(
@@ -203,7 +208,8 @@ class InstrumentMigratorTest {
     }
 
     @Test
-    void concurrent_same_instrument_rejected() {
+    @DisplayName("concurrent same instrument rejected")
+    void concurrentSameInstrumentRejected() {
         startSimulatedWorkers();
         migrator.migrate(42, 1, 2,
             MigrationRecord.MigrationReason.OPERATOR, "alice");
@@ -216,7 +222,8 @@ class InstrumentMigratorTest {
     }
 
     @Test
-    void cancel_moves_to_aborted() throws Exception {
+    @DisplayName("cancel moves to aborted")
+    void cancelMovesToAborted() throws Exception {
         // Don't start workers — migration will stall during CUT_OVER
         // (handoff waits for stopped=true). Cancel mid-flight.
         MigrationHandle handle = migrator.migrate(
@@ -247,7 +254,8 @@ class InstrumentMigratorTest {
     }
 
     @Test
-    void status_for_unknown_instrument_returns_notFound() {
+    @DisplayName("status for unknown instrument returns not found")
+    void statusForUnknownInstrumentReturnsNotFound() {
         MigrationStatus s = migrator.status(99999);
         assertThat(s.overall()).isEqualTo(MigrationStatus.Overall.NOT_FOUND);
         assertThat(s.record()).isEmpty();

@@ -5,6 +5,7 @@ import java.math.BigInteger;
 import java.math.RoundingMode;
 import java.util.SplittableRandom;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -22,7 +23,8 @@ class WideSumTest {
     }
 
     @Test
-    void aBillionFaceAtPar_atNineDecimals_isHeldExactly() {
+    @DisplayName("a billion face at par at nine decimals is held exactly")
+    void aBillionFaceAtParAtNineDecimalsIsHeldExactly() {
         long quantity = 1_000_000_000L;
         long price = 100L * PriceScale.UNIT;
         long hi = WideSum.productHi(quantity, price);
@@ -33,7 +35,8 @@ class WideSumTest {
     }
 
     @Test
-    void sumsAndNegations_matchBigInteger() {
+    @DisplayName("sums and negations match big integer")
+    void sumsAndNegationsMatchBigInteger() {
         SplittableRandom random = new SplittableRandom(290);
         for (int i = 0; i < 10_000; i++) {
             long aHi = random.nextLong(-1L << 40, 1L << 40);
@@ -48,7 +51,8 @@ class WideSumTest {
     }
 
     @Test
-    void division_roundsHalfUp_likeBigDecimal() {
+    @DisplayName("division rounds half up like big decimal")
+    void divisionRoundsHalfUpLikeBigDecimal() {
         SplittableRandom random = new SplittableRandom(46);
         for (int i = 0; i < 10_000; i++) {
             long divisor = random.nextLong(1, Long.MAX_VALUE);
@@ -66,7 +70,8 @@ class WideSumTest {
     }
 
     @Test
-    void aTie_roundsUp() {
+    @DisplayName("a tie rounds up")
+    void aTieRoundsUp() {
         // 3 fills summing to 1 unit + 1/2: 3 / 2 = 1.5 rounds to 2; 5 / 2 = 2.5 rounds to 3.
         assertThat(WideSum.divideRoundHalfUp(0, 3, 2)).isEqualTo(2);
         assertThat(WideSum.divideRoundHalfUp(0, 5, 2)).isEqualTo(3);
@@ -75,13 +80,15 @@ class WideSumTest {
     }
 
     @Test
-    void aQuotientThatDoesNotFit_isTheLargestLong() {
+    @DisplayName("a quotient that does not fit is the largest long")
+    void aQuotientThatDoesNotFitIsTheLargestLong() {
         assertThat(WideSum.divideRoundHalfUp(5, 0, 5)).isEqualTo(Long.MAX_VALUE);
         assertThat(value(1, 0)).isEqualTo(TWO_64);
     }
 
     @Test
-    void aNegativeSumOrDivisor_isRefused() {
+    @DisplayName("a negative sum or divisor is refused")
+    void aNegativeSumOrDivisorIsRefused() {
         assertThatThrownBy(() -> WideSum.divideRoundHalfUp(-1, 0, 5)).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> WideSum.divideRoundHalfUp(0, 5, 0)).isInstanceOf(IllegalArgumentException.class);
     }

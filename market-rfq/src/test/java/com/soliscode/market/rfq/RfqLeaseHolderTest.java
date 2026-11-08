@@ -1,5 +1,6 @@
 package com.soliscode.market.rfq;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -26,7 +27,8 @@ class RfqLeaseHolderTest {
     }
 
     @Test
-    void isHeld_delegates_toLeaseManager() {
+    @DisplayName("is held delegates to lease manager")
+    void isHeldDelegatesToLeaseManager() {
         CapturingLeaseManager mgr = new CapturingLeaseManager();
         mgr.held = true;
         RfqLeaseHolder holder = new RfqLeaseHolder(mgr);
@@ -34,7 +36,8 @@ class RfqLeaseHolderTest {
     }
 
     @Test
-    void currentFencingToken_delegates_toLeaseManager() {
+    @DisplayName("current fencing token delegates to lease manager")
+    void currentFencingTokenDelegatesToLeaseManager() {
         CapturingLeaseManager mgr = new CapturingLeaseManager();
         mgr.fencingTokenReturn = 42L;
         RfqLeaseHolder holder = new RfqLeaseHolder(mgr);
@@ -42,7 +45,8 @@ class RfqLeaseHolderTest {
     }
 
     @Test
-    void heartbeat_callsManager_afterSuccessfulAcquire() {
+    @DisplayName("heartbeat calls manager after successful acquire")
+    void heartbeatCallsManagerAfterSuccessfulAcquire() {
         CapturingLeaseManager mgr = new CapturingLeaseManager();
         mgr.acquireReturn = 7L;
         RfqLeaseHolder holder = new RfqLeaseHolder(mgr);
@@ -54,7 +58,8 @@ class RfqLeaseHolderTest {
     }
 
     @Test
-    void heartbeat_isNoOp_beforeAcquire() {
+    @DisplayName("heartbeat is no op before acquire")
+    void heartbeatIsNoOpBeforeAcquire() {
         CapturingLeaseManager mgr = new CapturingLeaseManager();
         RfqLeaseHolder holder = new RfqLeaseHolder(mgr);
 
@@ -64,7 +69,8 @@ class RfqLeaseHolderTest {
     }
 
     @Test
-    void tryAcquire_storesFencingToken_onSuccess() {
+    @DisplayName("try acquire stores fencing token on success")
+    void tryAcquireStoresFencingTokenOnSuccess() {
         CapturingLeaseManager mgr = new CapturingLeaseManager();
         mgr.acquireReturn = 5L;
         RfqLeaseHolder holder = new RfqLeaseHolder(mgr);
@@ -78,7 +84,8 @@ class RfqLeaseHolderTest {
     }
 
     @Test
-    void tryAcquire_doesNotStoreFencingToken_onFailure() {
+    @DisplayName("try acquire does not store fencing token on failure")
+    void tryAcquireDoesNotStoreFencingTokenOnFailure() {
         CapturingLeaseManager mgr = new CapturingLeaseManager();
         mgr.acquireReturn = -1L;
         RfqLeaseHolder holder = new RfqLeaseHolder(mgr);
@@ -92,7 +99,8 @@ class RfqLeaseHolderTest {
     }
 
     @Test
-    void release_callsManager_withStoredToken() {
+    @DisplayName("release calls manager with stored token")
+    void releaseCallsManagerWithStoredToken() {
         CapturingLeaseManager mgr = new CapturingLeaseManager();
         mgr.acquireReturn = 3L;
         RfqLeaseHolder holder = new RfqLeaseHolder(mgr);
@@ -104,7 +112,8 @@ class RfqLeaseHolderTest {
     }
 
     @Test
-    void release_isNoOp_whenNotAcquired() {
+    @DisplayName("release is no op when not acquired")
+    void releaseIsNoOpWhenNotAcquired() {
         CapturingLeaseManager mgr = new CapturingLeaseManager();
         RfqLeaseHolder holder = new RfqLeaseHolder(mgr);
 
@@ -114,7 +123,8 @@ class RfqLeaseHolderTest {
     }
 
     @Test
-    void release_resetsToken_soSubsequentHeartbeatIsNoOp() {
+    @DisplayName("release resets token so subsequent heartbeat is no op")
+    void releaseResetsTokenSoSubsequentHeartbeatIsNoOp() {
         CapturingLeaseManager mgr = new CapturingLeaseManager();
         mgr.acquireReturn = 9L;
         RfqLeaseHolder holder = new RfqLeaseHolder(mgr);

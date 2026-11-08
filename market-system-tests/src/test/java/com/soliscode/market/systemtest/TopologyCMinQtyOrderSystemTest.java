@@ -4,6 +4,7 @@ import java.math.BigDecimal;
 import java.time.Duration;
 import java.util.UUID;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.test.TopologyCRelaySystemTest;
@@ -225,7 +226,8 @@ class TopologyCMinQtyOrderSystemTest extends TopologyCRelaySystemTest {
     /// Verifies that the per-fill MinQty rule (MQ-4) does not block sweeping
     /// across multiple resting orders when each individual fill satisfies it.
     @Test
-    void minQty_satisfiedByCumulativeMultipleRestingOrders() {
+    @DisplayName("min qty satisfied by cumulative multiple resting orders")
+    void minQtySatisfiedByCumulativeMultipleRestingOrders() {
         ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCCLIENT2");
 
         // CLIENT2: rest two sells of 60 each @100
@@ -267,7 +269,8 @@ class TopologyCMinQtyOrderSystemTest extends TopologyCRelaySystemTest {
     /// resting MinQty. The aggressor partial-fills nothing at that price level
     /// and rests itself.
     @Test
-    void restingMinQty_skippedByAggressorBelowThreshold() {
+    @DisplayName("resting min qty skipped by aggressor below threshold")
+    void restingMinQtySkippedByAggressorBelowThreshold() {
         ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCCLIENT2");
 
         // CLIENT2: resting sell 200@100 with MinQty=150

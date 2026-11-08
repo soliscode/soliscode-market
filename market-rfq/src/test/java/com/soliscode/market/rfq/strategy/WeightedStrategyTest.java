@@ -3,6 +3,7 @@ package com.soliscode.market.rfq.strategy;
 import java.util.ArrayList;
 import java.util.List;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -23,7 +24,8 @@ class WeightedStrategyTest {
     }
 
     @Test
-    void should_rankByWeightedScore_forBuyRfq_priceOnly() {
+    @DisplayName("should rank by weighted score for buy rfq price only")
+    void shouldRankByWeightedScoreForBuyRfqPriceOnly() {
         WeightedStrategy strategy = new WeightedStrategy(1.0, 0.0);
         List<Quote> quotes = new ArrayList<>(List.of(
                 makeQuote(1, 100L, 10000L, 10200L, 50L),
@@ -33,7 +35,8 @@ class WeightedStrategyTest {
     }
 
     @Test
-    void should_rankByWeightedScore_withMixedWeights() {
+    @DisplayName("should rank by weighted score with mixed weights")
+    void shouldRankByWeightedScoreWithMixedWeights() {
         WeightedStrategy strategy = new WeightedStrategy(0.5, 0.5);
         List<Quote> quotes = new ArrayList<>(List.of(
                 makeQuote(1, 100L, 10000L, 10200L, 100L),
@@ -44,7 +47,8 @@ class WeightedStrategyTest {
     }
 
     @Test
-    void should_notDivideByZero_whenAllPricesEqual() {
+    @DisplayName("should not divide by zero when all prices equal")
+    void shouldNotDivideByZeroWhenAllPricesEqual() {
         WeightedStrategy strategy = new WeightedStrategy(1.0, 0.0);
         List<Quote> quotes = new ArrayList<>(List.of(
                 makeQuote(1, 100L, 10000L, 10100L, 50L),
@@ -55,7 +59,8 @@ class WeightedStrategyTest {
     }
 
     @Test
-    void should_handleSingleQuote() {
+    @DisplayName("should handle single quote")
+    void shouldHandleSingleQuote() {
         WeightedStrategy strategy = new WeightedStrategy(0.5, 0.5);
         List<Quote> quotes = new ArrayList<>(List.of(
                 makeQuote(1, 100L, 10000L, 10100L, 50L)));
@@ -64,7 +69,8 @@ class WeightedStrategyTest {
     }
 
     @Test
-    void should_weightSize_correctly() {
+    @DisplayName("should weight size correctly")
+    void shouldWeightSizeCorrectly() {
         WeightedStrategy strategy = new WeightedStrategy(0.0, 1.0);
         List<Quote> quotes = new ArrayList<>(List.of(
                 makeQuote(1, 100L, 10000L, 10100L, 50L),
@@ -74,7 +80,8 @@ class WeightedStrategyTest {
     }
 
     @Test
-    void should_handleEmptyList() {
+    @DisplayName("should handle empty list")
+    void shouldHandleEmptyList() {
         WeightedStrategy strategy = new WeightedStrategy(0.5, 0.5);
         List<Quote> quotes = new ArrayList<>();
         List<Quote> ranked = strategy.rank(quotes, Side.BUY);

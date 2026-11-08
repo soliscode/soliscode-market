@@ -1,5 +1,6 @@
 package com.soliscode.market.session;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -15,7 +16,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 class Adr020RecoveredOrderTest {
 
     @Test
-    void countAndEnumerate_matchRecoveredOrders_byParticipantCompId_withoutDoubleCounting() {
+    @DisplayName("count and enumerate match recovered orders by participant comp id without double counting")
+    void countAndEnumerateMatchRecoveredOrdersByParticipantCompIdWithoutDoubleCounting() {
         OrderContextStore store = new OrderContextStore();
         // Recovered order: pre-restart sessionId=1, participant TRADER1.
         store.put(context(1L, "REC-1", 1, "TRADER1"));
@@ -37,7 +39,8 @@ class Adr020RecoveredOrderTest {
     }
 
     @Test
-    void pendingGate_decrementsByParticipant_when_encodedSessionIdIsStale() {
+    @DisplayName("pending gate decrements by participant when encoded session id is stale")
+    void pendingGateDecrementsByParticipantWhenEncodedSessionIdIsStale() {
         PendingCancelAllRegistry registry = new PendingCancelAllRegistry();
         // Registered under the LIVE post-restart sessionId.
         registry.register(2, "RCMARKET", "TRADER1", 2);

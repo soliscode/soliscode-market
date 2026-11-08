@@ -13,6 +13,7 @@ import java.util.concurrent.locks.LockSupport;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.slf4j.Logger;
@@ -148,7 +149,8 @@ class TopologyBMultiProcessSystemTest {
     }
 
     @Test
-    void newOrder_round_trips_through_chronicle_queue_in_three_jvm_topology() throws Exception {
+    @DisplayName("new order round trips through chronicle queue in three jvm topology")
+    void newOrderRoundTripsThroughChronicleQueueInThreeJvmTopology() throws Exception {
         writeOverlay();
 
         // Spawn order: matching first (it's the consumer end of the commands queue),
@@ -232,7 +234,8 @@ class TopologyBMultiProcessSystemTest {
     /// process, on that `PHASE_CHANGE`, expires the order. Before T-0242 the expiry was a call
     /// from the scheduler to a monitor that does not exist in its process, and nothing happened.
     @Test
-    void aGoodTillDateOrder_expiresAtTheClose_whenTheSchedulerRunsInAnotherProcess() throws Exception {
+    @DisplayName("a good till date order expires at the close when the scheduler runs in another process")
+    void aGoodTillDateOrderExpiresAtTheCloseWhenTheSchedulerRunsInAnotherProcess() throws Exception {
         org.junit.jupiter.api.Assumptions.assumeTrue(
                 com.soliscode.market.test.time.VenueTestClock.isInstalled(),
                 "needs the fixed test clock (it starts on 2026-01-05)");

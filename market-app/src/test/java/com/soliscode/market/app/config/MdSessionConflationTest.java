@@ -2,6 +2,7 @@ package com.soliscode.market.app.config;
 
 import java.util.List;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -14,7 +15,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class MdSessionConflationTest {
 
     @Test
-    void aSessionsOwnInterval_isRead_fromAFirmOrTheSessionList() {
+    @DisplayName("a sessions own interval is read from a firm or the session list")
+    void aSessionsOwnIntervalIsReadFromAFirmOrTheSessionList() {
         FirmsProperties firms = new FirmsProperties(List.of(new FirmsProperties.Firm("F", 1, false, List.of(
                 session("CONFLATED", 250L), session("EVERY", 0L), session("VENUES", null)))));
         SessionsProperties sessions = sessions(List.of(session("LISTED", 100L)));
@@ -30,7 +32,8 @@ class MdSessionConflationTest {
     }
 
     @Test
-    void aNegativeInterval_isRefused_namingTheSession() {
+    @DisplayName("a negative interval is refused naming the session")
+    void aNegativeIntervalIsRefusedNamingTheSession() {
         FirmsProperties firms = new FirmsProperties(List.of(new FirmsProperties.Firm("F", 1, false,
                 List.of(session("BAD", -5L)))));
 

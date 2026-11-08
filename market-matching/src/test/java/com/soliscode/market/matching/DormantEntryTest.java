@@ -1,5 +1,6 @@
 package com.soliscode.market.matching;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -10,7 +11,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 class DormantEntryTest {
 
     @Test
-    void should_exposeAllFields_when_set() {
+    @DisplayName("should expose all fields when set")
+    void shouldExposeAllFieldsWhenSet() {
         DormantEntry e = new DormantEntry();
         e.orderId(42L);
         e.pegType((byte) 3);
@@ -26,7 +28,8 @@ class DormantEntryTest {
     }
 
     @Test
-    void should_resetAllFields_when_resetCalled() {
+    @DisplayName("should reset all fields when reset called")
+    void shouldResetAllFieldsWhenResetCalled() {
         DormantEntry e = new DormantEntry();
         e.orderId(99L);
         e.pegType((byte) 2);
@@ -44,7 +47,8 @@ class DormantEntryTest {
     }
 
     @Test
-    void should_exposeDormancyReasonConstants() {
+    @DisplayName("should expose dormancy reason constants")
+    void shouldExposeDormancyReasonConstants() {
         assertThat(DormantEntry.REFERENCE_UNAVAILABLE).isEqualTo((byte) 0);
         assertThat(DormantEntry.CROSSING_PREVENTION).isEqualTo((byte) 1);
         assertThat(DormantEntry.NON_CONTINUOUS_PHASE).isEqualTo((byte) 2);

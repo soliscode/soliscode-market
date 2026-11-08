@@ -2,6 +2,7 @@ package com.soliscode.market.app.config;
 
 import java.time.LocalDate;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.WebApplicationType;
@@ -23,7 +24,8 @@ class InstrumentReferenceBindingTest {
     static class TestConfig { }
 
     @Test
-    void aTreasurysReferenceData_binds() {
+    @DisplayName("a treasurys reference data binds")
+    void aTreasurysReferenceDataBinds() {
         try (ConfigurableApplicationContext ctx = new SpringApplicationBuilder(TestConfig.class)
                 .web(WebApplicationType.NONE)
                 .run("--spring.main.banner-mode=off",

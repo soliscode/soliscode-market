@@ -4,6 +4,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -14,7 +15,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 class ContentionCoordinatorTest {
 
     @Test
-    void should_runAllTasks_withCorrectThreadCount() throws Exception {
+    @DisplayName("should run all tasks with correct thread count")
+    void shouldRunAllTasksWithCorrectThreadCount() throws Exception {
         AtomicInteger counter = new AtomicInteger(0);
 
         try (ContentionCoordinator coordinator = new ContentionCoordinator(4)) {
@@ -26,7 +28,8 @@ class ContentionCoordinatorTest {
     }
 
     @Test
-    void should_returnCorrectNumberOfFutures() {
+    @DisplayName("should return correct number of futures")
+    void shouldReturnCorrectNumberOfFutures() {
         try (ContentionCoordinator coordinator = new ContentionCoordinator(3)) {
             Future<?>[] futures = coordinator.runAll(() -> {});
             assertThat(futures).hasSize(3);
@@ -34,7 +37,8 @@ class ContentionCoordinatorTest {
     }
 
     @Test
-    void should_executeConcurrently_allThreadsReachBarrier() throws Exception {
+    @DisplayName("should execute concurrently all threads reach barrier")
+    void shouldExecuteConcurrentlyAllThreadsReachBarrier() throws Exception {
         // If the barrier is not satisfied, this would deadlock/timeout
         AtomicInteger counter = new AtomicInteger(0);
 
@@ -47,7 +51,8 @@ class ContentionCoordinatorTest {
     }
 
     @Test
-    void should_propagateExceptions_fromTasks() throws Exception {
+    @DisplayName("should propagate exceptions from tasks")
+    void shouldPropagateExceptionsFromTasks() throws Exception {
         try (ContentionCoordinator coordinator = new ContentionCoordinator(1)) {
             Future<?>[] futures = coordinator.runAll(() -> {
                 throw new RuntimeException("test failure");
@@ -60,7 +65,8 @@ class ContentionCoordinatorTest {
     }
 
     @Test
-    void should_supportSingleThread() throws Exception {
+    @DisplayName("should support single thread")
+    void shouldSupportSingleThread() throws Exception {
         AtomicInteger counter = new AtomicInteger(0);
 
         try (ContentionCoordinator coordinator = new ContentionCoordinator(1)) {
@@ -72,7 +78,8 @@ class ContentionCoordinatorTest {
     }
 
     @Test
-    void should_handleConcurrentIncrements_correctly() throws Exception {
+    @DisplayName("should handle concurrent increments correctly")
+    void shouldHandleConcurrentIncrementsCorrectly() throws Exception {
         /// Verifies that the coordinator creates real contention
         AtomicInteger counter = new AtomicInteger(0);
         int threadCount = 8;

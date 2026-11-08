@@ -12,6 +12,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.agrona.DirectBuffer;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -94,7 +95,8 @@ final class MdFixDeliveryContractTest {
     // ---------------------------------------------------------------- book change
 
     @Test
-    void bookDelta_incrementalSubscriberGetsX_fullRefreshSubscriberGetsW() {
+    @DisplayName("book delta incremental subscriber gets x full refresh subscriber gets w")
+    void bookDeltaIncrementalSubscriberGetsXFullRefreshSubscriberGetsW() {
         dispatcher.setSnapshotEventSource(snapshotSource);
         addSubscription(42, "CLIENT-A", "MD-A", true, BOOK);
         addSubscription(42, "CLIENT-B", "MD-B", false, BOOK);
@@ -108,7 +110,8 @@ final class MdFixDeliveryContractTest {
     }
 
     @Test
-    void bookDelta_fullRefreshSubscribersShareOneSnapshotRead_andGetNoRepeatAtTheSameSequence() {
+    @DisplayName("book delta full refresh subscribers share one snapshot read and get no repeat at the same sequence")
+    void bookDeltaFullRefreshSubscribersShareOneSnapshotReadAndGetNoRepeatAtTheSameSequence() {
         dispatcher.setSnapshotEventSource(snapshotSource);
         addSubscription(42, "CLIENT-A", "MD-A", false, BOOK);
         addSubscription(42, "CLIENT-B", "MD-B", false, BOOK);
@@ -126,7 +129,8 @@ final class MdFixDeliveryContractTest {
     }
 
     @Test
-    void bookDelta_withoutASnapshotSource_incrementalStillFlows_fullRefreshGetsNothing() {
+    @DisplayName("book delta without a snapshot source incremental still flows full refresh gets nothing")
+    void bookDeltaWithoutASnapshotSourceIncrementalStillFlowsFullRefreshGetsNothing() {
         dispatcher = new MdFixEventDispatcher(registry, subscriptions, writerPool);
         addSubscription(42, "CLIENT-A", "MD-A", true, BOOK);
         addSubscription(42, "CLIENT-B", "MD-B", false, BOOK);
@@ -139,7 +143,8 @@ final class MdFixDeliveryContractTest {
     }
 
     @Test
-    void fullBookEvent_reachesIncrementalSubscribersToo_asTheirNewBaseline() {
+    @DisplayName("full book event reaches incremental subscribers too as their new baseline")
+    void fullBookEventReachesIncrementalSubscribersTooAsTheirNewBaseline() {
         dispatcher.setSnapshotEventSource(snapshotSource);
         addSubscription(42, "CLIENT-A", "MD-A", true, BOOK);
         addSubscription(42, "CLIENT-B", "MD-B", false, BOOK);
@@ -151,7 +156,8 @@ final class MdFixDeliveryContractTest {
     }
 
     @Test
-    void incrementalSubscriberWithFramesStillQueued_keepsReceivingDeltas() {
+    @DisplayName("incremental subscriber with frames still queued keeps receiving deltas")
+    void incrementalSubscriberWithFramesStillQueuedKeepsReceivingDeltas() {
         dispatcher.setSnapshotEventSource(snapshotSource);
         final SubscriberSnapshot sub = addSubscription(42, "CLIENT-A", "MD-A", true, BOOK);
 
@@ -169,7 +175,8 @@ final class MdFixDeliveryContractTest {
     }
 
     @Test
-    void initialSnapshots_areEncodedAfresh_notReusedFromAnEarlierDispatch() {
+    @DisplayName("initial snapshots are encoded afresh not reused from an earlier dispatch")
+    void initialSnapshotsAreEncodedAfreshNotReusedFromAnEarlierDispatch() {
         dispatcher.setSnapshotEventSource(snapshotSource);
         final SubscriberSnapshot first = addSubscription(42, "CLIENT-A", "MD-A", true, BOOK);
         final SubscriberSnapshot second = addSubscription(43, "CLIENT-B", "MD-B", true, BOOK);
@@ -185,7 +192,8 @@ final class MdFixDeliveryContractTest {
     // ---------------------------------------------------------------- trades
 
     @Test
-    void trade_printGoesOnlyToSubscribersThatReceivePrints() {
+    @DisplayName("trade print goes only to subscribers that receive prints")
+    void tradePrintGoesOnlyToSubscribersThatReceivePrints() {
         dispatcher.setSnapshotEventSource(snapshotSource);
         addSubscription(42, "CLIENT-A", "MD-A", true, BOOK | PRINTS | TRADE_IN_SNAPSHOT);
         addSubscription(42, "CLIENT-B", "MD-B", true, BOOK);
@@ -199,7 +207,8 @@ final class MdFixDeliveryContractTest {
     }
 
     @Test
-    void trade_fullRefreshSubscriberSeesTheLastTradeInItsNextSnapshot() {
+    @DisplayName("trade full refresh subscriber sees the last trade in its next snapshot")
+    void tradeFullRefreshSubscriberSeesTheLastTradeInItsNextSnapshot() {
         dispatcher.setSnapshotEventSource(snapshotSource);
         snapshotSource.lastTrade(777L, 100_500_000_000L, 10L);
         addSubscription(42, "CLIENT-B", "MD-B", false, BOOK);
@@ -215,7 +224,8 @@ final class MdFixDeliveryContractTest {
     }
 
     @Test
-    void trade_tradesOnlyFullRefreshSubscriberIsSentASnapshotWithTheTradeAndNoLevels() {
+    @DisplayName("trade trades only full refresh subscriber is sent a snapshot with the trade and no levels")
+    void tradeTradesOnlyFullRefreshSubscriberIsSentASnapshotWithTheTradeAndNoLevels() {
         dispatcher.setSnapshotEventSource(snapshotSource);
         snapshotSource.lastTrade(777L, 100_500_000_000L, 10L);
         addSubscription(42, "CLIENT-T", "MD-T", false, TRADE_IN_SNAPSHOT);
@@ -236,7 +246,8 @@ final class MdFixDeliveryContractTest {
     // ---------------------------------------------------------------- halt
 
     @Test
-    void halt_statusGoesToEveryActiveSubscriber() {
+    @DisplayName("halt status goes to every active subscriber")
+    void haltStatusGoesToEveryActiveSubscriber() {
         addSubscription(42, "CLIENT-A", "MD-A", true, BOOK);
         addSubscription(42, "CLIENT-B", "MD-B", false, BOOK);
 
@@ -249,7 +260,8 @@ final class MdFixDeliveryContractTest {
     // ---------------------------------------------------------------- slow consumer
 
     @Test
-    void resyncAfterDrop_oneSnapshotThenDeltasAgain() {
+    @DisplayName("resync after drop one snapshot then deltas again")
+    void resyncAfterDropOneSnapshotThenDeltasAgain() {
         dispatcher.setSnapshotEventSource(snapshotSource);
         final SubscriberSnapshot sub = addSubscription(42, "CLIENT-A", "MD-A", true, BOOK);
         // A writer thread could not send a delta (connection pushed back).
@@ -271,7 +283,8 @@ final class MdFixDeliveryContractTest {
     }
 
     @Test
-    void resyncAfterDrop_aFullWriterQueueIsADrop_andAQuietInstrumentIsStillResynchronised() {
+    @DisplayName("resync after drop a full writer queue is a drop and a quiet instrument is still resynchronised")
+    void resyncAfterDropAFullWriterQueueIsADropAndAQuietInstrumentIsStillResynchronised() {
         useWriterQueueOf(2);
         final SubscriberSnapshot sub = addSubscription(42, "CLIENT-A", "MD-A", true, BOOK);
 
@@ -295,7 +308,8 @@ final class MdFixDeliveryContractTest {
     }
 
     @Test
-    void resyncAfterDrop_aLostStatusMessageIsReplacedByTheCurrentStatus() {
+    @DisplayName("resync after drop a lost status message is replaced by the current status")
+    void resyncAfterDropALostStatusMessageIsReplacedByTheCurrentStatus() {
         dispatcher.setSnapshotEventSource(snapshotSource);
         dispatcher.setInitialStatusSource(instrumentId -> statusEvent(instrumentId, "INST-42", 17));
         final SubscriberSnapshot sub = addSubscription(42, "CLIENT-A", "MD-A", true, BOOK);
@@ -310,7 +324,8 @@ final class MdFixDeliveryContractTest {
     }
 
     @Test
-    void disconnectPolicy_namesTheSessionOnce_andSendsNoSnapshot() {
+    @DisplayName("disconnect policy names the session once and sends no snapshot")
+    void disconnectPolicyNamesTheSessionOnceAndSendsNoSnapshot() {
         dispatcher.setSnapshotEventSource(snapshotSource);
         dispatcher.setSlowConsumerPolicy(MarketDataProfile.SlowConsumerPolicy.DISCONNECT);
         final List<SubscriberSnapshot> disconnected = new ArrayList<>();
@@ -328,7 +343,8 @@ final class MdFixDeliveryContractTest {
     }
 
     @Test
-    void clientRecoversPolicy_theStreamContinuesWithAHole() {
+    @DisplayName("client recovers policy the stream continues with a hole")
+    void clientRecoversPolicyTheStreamContinuesWithAHole() {
         dispatcher.setSnapshotEventSource(snapshotSource);
         dispatcher.setSlowConsumerPolicy(MarketDataProfile.SlowConsumerPolicy.CLIENT_RECOVERS);
         final SubscriberSnapshot sub = addSubscription(42, "CLIENT-A", "MD-A", true, BOOK);

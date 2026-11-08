@@ -3,6 +3,7 @@ package com.soliscode.market.orchestrator.manifest;
 import java.util.ArrayList;
 import java.util.List;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -14,14 +15,16 @@ class ManifestValidatorTest {
     private final ManifestValidator validator = new ManifestValidator();
 
     @Test
-    void topologyD_canonicalLayout_validates() {
+    @DisplayName("topology d canonical layout validates")
+    void topologyDCanonicalLayoutValidates() {
         DeploymentManifest m = canonicalTopologyD();
         ManifestValidator.ValidationResult result = validator.validate(m);
         assertThat(result.valid()).as("errors: %s", result.errors()).isTrue();
     }
 
     @Test
-    void topologyD_missingColdSpare_rejected() {
+    @DisplayName("topology d missing cold spare rejected")
+    void topologyDMissingColdSpareRejected() {
         DeploymentManifest m = canonicalTopologyD();
         // Replace host-2's session-cold-spare with admin-active (remove cold spare)
         DeploymentManifest withoutSpare = new DeploymentManifest(
@@ -46,7 +49,8 @@ class ManifestValidatorTest {
     }
 
     @Test
-    void topologyB_wrongHostCount_rejected() {
+    @DisplayName("topology b wrong host count rejected")
+    void topologyBWrongHostCountRejected() {
         DeploymentManifest m = canonicalTopologyD(); // 3 hosts
         DeploymentManifest wrongShape = new DeploymentManifest(
             m.version(), TopologyKind.B, m.region(), m.artifact(),
@@ -57,7 +61,8 @@ class ManifestValidatorTest {
     }
 
     @Test
-    void topologyD_dualSessionActive_rejected() {
+    @DisplayName("topology d dual session active rejected")
+    void topologyDDualSessionActiveRejected() {
         DeploymentManifest m = canonicalTopologyD();
         DeploymentManifest dualSession = new DeploymentManifest(
             m.version(), m.topology(), m.region(), m.artifact(),
@@ -83,7 +88,8 @@ class ManifestValidatorTest {
     }
 
     @Test
-    void topologyD_etcdQuorum_under3_rejected() {
+    @DisplayName("topology d etcd quorum under 3 rejected")
+    void topologyDEtcdQuorumUnder3Rejected() {
         DeploymentManifest m = canonicalTopologyD();
         // Strip etcd from host-3
         DeploymentManifest twoEtcd = new DeploymentManifest(
@@ -100,7 +106,8 @@ class ManifestValidatorTest {
     }
 
     @Test
-    void aClusterTopology_needsThreeMembers_andNoMatchingPairOrSequencer() {
+    @DisplayName("a cluster topology needs three members and no matching pair or sequencer")
+    void aClusterTopologyNeedsThreeMembersAndNoMatchingPairOrSequencer() {
         DeploymentManifest m = canonicalTopologyD();
         DeploymentManifest legacy = new DeploymentManifest(
             m.version(), m.topology(), m.region(), m.artifact(),
@@ -120,7 +127,8 @@ class ManifestValidatorTest {
     }
 
     @Test
-    void topologyC_isThreeFullHosts() {
+    @DisplayName("topology c is three full hosts")
+    void topologyCIsThreeFullHosts() {
         DeploymentManifest d = canonicalTopologyD();
         DeploymentManifest c = new DeploymentManifest(d.version(), TopologyKind.C, d.region(), d.artifact(),
             List.of(d.hosts().get(0),
@@ -148,7 +156,8 @@ class ManifestValidatorTest {
     }
 
     @Test
-    void duplicateHostId_rejected() {
+    @DisplayName("duplicate host id rejected")
+    void duplicateHostIdRejected() {
         DeploymentManifest m = canonicalTopologyD();
         DeploymentManifest dup = new DeploymentManifest(
             m.version(), m.topology(), m.region(), m.artifact(),
@@ -163,7 +172,8 @@ class ManifestValidatorTest {
     }
 
     @Test
-    void eventFeed_requiresItsSection_andAtMostOnePerVenue() {
+    @DisplayName("event feed requires its section and at most one per venue")
+    void eventFeedRequiresItsSectionAndAtMostOnePerVenue() {
         DeploymentManifest d = canonicalTopologyD();
         List<HostSpec> hosts = new ArrayList<>();
         for (HostSpec h : d.hosts()) {
