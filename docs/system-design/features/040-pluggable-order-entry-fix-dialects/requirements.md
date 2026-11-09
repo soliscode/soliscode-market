@@ -144,6 +144,17 @@ A dialect MUST honour its version's wire model (e.g. FIX 4.2 `ExecTransType(20)`
 exec-report model and absence of `OrderMassCancelRequest(35=q)`; FIX 5.0 SP2
 TIF/enum extensions), not the FIX 4.4 model by default.
 
+#### Rule CAP-3 — Throttle extension (FIX 5.0 SP2)
+A dialect MAY declare the FIX throttle extension (`OeCapabilities`), and
+`fix.5.0sp2.oe.standard` MUST. A dialect that declares it decodes `ThrottleInst`
+(1685) on `NewOrderSingle` and `OrderCancelReplaceRequest` and decodes
+`UserRequest` (35=BE); and encodes `UserNotification` (35=CB) and `UserResponse`
+(35=BF) with `ThrottleParamsGrp`, `ThrottleResponse` on `ExecutionReport`, and
+`BusinessMessageReject` with `BusinessRejectReason` 8, 9 and 10 for every
+order-entry message type. The types crossing the SPI for it live in `market-api`
+`fixoe.spi`. Required by Feature 027 Rules TX-1 to TX-8
+([027 requirements](../027-rate-limiting/requirements.md)); T-0182 builds them.
+
 ### Migration / Strangler-fig (MIG)
 
 #### Rule MIG-1 — FIX 4.4 path extracted behind the SPI
