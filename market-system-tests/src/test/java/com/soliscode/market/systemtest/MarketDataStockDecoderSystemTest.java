@@ -62,7 +62,8 @@ class MarketDataStockDecoderSystemTest extends IncrementalTopologyASystemTest {
                 snapshot.rejectReason()).isTrue();
         assertThat(snapshot.symbolAsString()).isEqualTo("MSFT");
         assertThat(snapshot.noMDEntriesGroupCounter()).isEqualTo(1);
-        for (MarketDataSnapshotFullRefreshDecoder.MDEntriesGroupDecoder level : snapshot.mDEntriesGroupIterator()) {
+        for (final MarketDataSnapshotFullRefreshDecoder.MDEntriesGroupDecoder level
+                : snapshot.mDEntriesGroupIterator()) {
             assertThat(level.mDEntryType()).as("a book level, never a status row").isEqualTo('0');
             assertThat(new BigDecimal(level.mDEntryPx().toString())).isEqualByComparingTo("100");
             assertThat(new BigDecimal(level.mDEntrySize().toString())).isEqualByComparingTo("40");
@@ -79,7 +80,7 @@ class MarketDataStockDecoderSystemTest extends IncrementalTopologyASystemTest {
         assertThat(update.validate()).as("35=X: invalid tag %d, reason %d", update.invalidTagId(),
                 update.rejectReason()).isTrue();
         assertThat(update.noMDEntriesGroupCounter()).isEqualTo(1);
-        for (MarketDataIncrementalRefreshDecoder.MDEntriesGroupDecoder entry : update.mDEntriesGroupIterator()) {
+        for (final MarketDataIncrementalRefreshDecoder.MDEntriesGroupDecoder entry : update.mDEntriesGroupIterator()) {
             assertThat(entry.mDUpdateAction()).as("MDUpdateAction (279) = New").isEqualTo('0');
             assertThat(entry.mDEntryType()).isEqualTo('0');
             assertThat(entry.symbolAsString()).as("Symbol (55) inside the entry").isEqualTo("MSFT");
@@ -113,7 +114,7 @@ class MarketDataStockDecoderSystemTest extends IncrementalTopologyASystemTest {
         assertThat(print.validate()).as("trade print: invalid tag %d, reason %d", print.invalidTagId(),
                 print.rejectReason()).isTrue();
         assertThat(print.noMDEntriesGroupCounter()).isEqualTo(1);
-        for (MarketDataIncrementalRefreshDecoder.MDEntriesGroupDecoder entry : print.mDEntriesGroupIterator()) {
+        for (final MarketDataIncrementalRefreshDecoder.MDEntriesGroupDecoder entry : print.mDEntriesGroupIterator()) {
             assertThat(entry.mDUpdateAction()).isEqualTo('0');
             assertThat(entry.mDEntryType()).isEqualTo('2');
             assertThat(Long.parseLong(entry.mDEntryIDAsString())).as("trade id in MDEntryID").isPositive();

@@ -224,7 +224,7 @@ class SystemConfigMBeanTest {
 
     private static ConfigKeyCatalog catalogOf(final ConfigKey<?>... keys) {
         Map<String, ConfigKey<?>> map = new HashMap<>();
-        for (ConfigKey<?> k : keys) {
+        for (final ConfigKey<?> k : keys) {
             map.put(k.name(), k);
         }
         return new ConfigKeyCatalog() {

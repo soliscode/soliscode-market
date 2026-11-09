@@ -234,7 +234,7 @@ public final class ArtioFixTestClient implements SessionHandler {
             logoutSendTimeNs = System.nanoTime();
             try {
                 SessionOutboundWriter.logoutAndDisconnect(s);
-            } catch (RuntimeException e) {
+            } catch (final RuntimeException e) {
                 LOG.warn("logoutAndDisconnect threw: {}", e.toString());
             }
         }
@@ -243,7 +243,7 @@ public final class ArtioFixTestClient implements SessionHandler {
         if (lib != null) {
             try {
                 lib.close();
-            } catch (RuntimeException e) {
+            } catch (final RuntimeException e) {
                 LOG.warn("FixLibrary.close threw: {}", e.toString());
             }
             library = null;
@@ -283,7 +283,7 @@ public final class ArtioFixTestClient implements SessionHandler {
             if (!logonLatch.await(timeout.toMillis(), TimeUnit.MILLISECONDS)) {
                 throw new RuntimeException("Timed out waiting for logon after " + timeout);
             }
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new RuntimeException("Interrupted waiting for logon", e);
         }
@@ -298,7 +298,7 @@ public final class ArtioFixTestClient implements SessionHandler {
             if (!logoutLatch.await(timeout.toMillis(), TimeUnit.MILLISECONDS)) {
                 throw new RuntimeException("Timed out waiting for logout after " + timeout);
             }
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new RuntimeException("Interrupted waiting for logout", e);
         }
@@ -377,7 +377,7 @@ public final class ArtioFixTestClient implements SessionHandler {
                     .build(), id);
             awaitExecReport(id, timeout);
             return true;
-        } catch (RuntimeException e) {
+        } catch (final RuntimeException e) {
             LOG.warn("Business-path canary failed for {}: {}", senderCompId, e.toString());
             return false;
         }
@@ -415,7 +415,7 @@ public final class ArtioFixTestClient implements SessionHandler {
                         + ") after " + timeout);
             }
             return m;
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new RuntimeException("Interrupted waiting for ExecReport(clOrdId=" + clOrdId + ")", e);
         }
@@ -452,7 +452,7 @@ public final class ArtioFixTestClient implements SessionHandler {
             queue.addAll(requeue);
             throw new RuntimeException("Timed out waiting for ExecReport(clOrdId=" + clOrdId
                     + ", execType=" + execType + ") after " + timeout);
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new RuntimeException(
                     "Interrupted waiting for ExecReport(clOrdId=" + clOrdId + ")", e);
@@ -496,12 +496,12 @@ public final class ArtioFixTestClient implements SessionHandler {
         }
         try {
             return collector.future.get(timeout.toMillis(), TimeUnit.MILLISECONDS);
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new RuntimeException("Interrupted waiting for " + count + " reports", e);
-        } catch (TimeoutException e) {
+        } catch (final TimeoutException e) {
             throw new RuntimeException("Timed out waiting for " + count + " reports", e);
-        } catch (java.util.concurrent.ExecutionException e) {
+        } catch (final java.util.concurrent.ExecutionException e) {
             throw new RuntimeException("Error waiting for reports", e);
         } finally {
             multiRequests.remove(clOrdId);
@@ -571,7 +571,7 @@ public final class ArtioFixTestClient implements SessionHandler {
     public @Nullable FixView awaitMessageOrNull(final String msgType, final Duration timeout) {
         long deadlineNs = System.nanoTime() + timeout.toNanos();
         while (System.nanoTime() < deadlineNs) {
-            for (FixView m : capturedMessages) {
+            for (final FixView m : capturedMessages) {
                 if (msgType.equals(m.msgType())) {
                     return m;
                 }
@@ -594,7 +594,7 @@ public final class ArtioFixTestClient implements SessionHandler {
         BigDecimal wanted = price == null ? null : new BigDecimal(price);
         long deadlineNs = System.nanoTime() + timeout.toNanos();
         while (System.nanoTime() < deadlineNs) {
-            for (FixView m : capturedMessages) {
+            for (final FixView m : capturedMessages) {
                 if ("S".equals(m.msgType()) && quoteReqId.equals(m.getString(131))
                         && (wanted == null || hasPrice(m, 132, wanted) || hasPrice(m, 133, wanted))) {
                     return m.getString(117);
@@ -616,7 +616,7 @@ public final class ArtioFixTestClient implements SessionHandler {
     public FixView awaitQuoteStatus(final String quoteReqId, final String quoteStatus, final Duration timeout) {
         long deadlineNs = System.nanoTime() + timeout.toNanos();
         while (System.nanoTime() < deadlineNs) {
-            for (FixView m : capturedMessages) {
+            for (final FixView m : capturedMessages) {
                 // T-0363: a Quote Not Found answer to a QuoteStatusRequest may carry no QuoteReqID.
                 if ("AI".equals(m.msgType()) && m.isSetField(131) && quoteReqId.equals(m.getString(131))
                         && quoteStatus.equals(m.getString(297))) {
@@ -755,7 +755,7 @@ public final class ArtioFixTestClient implements SessionHandler {
         FixView view;
         try {
             view = new ArtioFixView(copy);
-        } catch (RuntimeException e) {
+        } catch (final RuntimeException e) {
             LOG.warn("Failed to decode inbound FIX message (len={}): {}", length, e.toString());
             return Action.CONTINUE;
         }
@@ -897,7 +897,7 @@ public final class ArtioFixTestClient implements SessionHandler {
         if (t != null) {
             try {
                 t.join(Duration.ofSeconds(5).toMillis());
-            } catch (InterruptedException e) {
+            } catch (final InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
             pollThread = null;

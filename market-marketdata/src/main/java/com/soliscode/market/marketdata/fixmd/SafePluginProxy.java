@@ -122,7 +122,7 @@ public final class SafePluginProxy implements MdFixFormatPlugin {
     public void stop() throws Exception {
         try {
             delegate.stop();
-        } catch (Exception ex) {
+        } catch (final Exception ex) {
             log.error("Plugin '{}' threw on stop()", manifest.formatId(), ex);
         }
     }
@@ -134,7 +134,7 @@ public final class SafePluginProxy implements MdFixFormatPlugin {
             final int n = delegate.encodeIncrementalRefreshBody(event, buf, offset);
             onSuccess();
             return n;
-        } catch (Throwable t) {
+        } catch (final Throwable t) {
             onFailure(t, "encodeIncrementalRefreshBody", event.instrumentId());
             return 0;
         }
@@ -158,7 +158,7 @@ public final class SafePluginProxy implements MdFixFormatPlugin {
             final int n = delegate.encodeSnapshotFullRefreshBody(event, buf, offset);
             onSuccess();
             return n;
-        } catch (Throwable t) {
+        } catch (final Throwable t) {
             onFailure(t, "encodeSnapshotFullRefreshBody", event.instrumentId());
             return 0;
         }
@@ -171,7 +171,7 @@ public final class SafePluginProxy implements MdFixFormatPlugin {
             final int n = delegate.encodeTradePrintBody(event, buf, offset);
             onSuccess();
             return n;
-        } catch (Throwable t) {
+        } catch (final Throwable t) {
             onFailure(t, "encodeTradePrintBody", event.instrumentId());
             return 0;
         }
@@ -184,7 +184,7 @@ public final class SafePluginProxy implements MdFixFormatPlugin {
             final int n = delegate.encodeSecurityStatusBody(event, buf, offset);
             onSuccess();
             return n;
-        } catch (Throwable t) {
+        } catch (final Throwable t) {
             onFailure(t, "encodeSecurityStatusBody", event.instrumentId());
             return 0;
         }
@@ -197,7 +197,7 @@ public final class SafePluginProxy implements MdFixFormatPlugin {
             final int n = delegate.encodeTradingSessionStatusBody(event, buf, offset);
             onSuccess();
             return n;
-        } catch (Throwable t) {
+        } catch (final Throwable t) {
             onFailure(t, "encodeTradingSessionStatusBody", LAST_INSTRUMENT_UNKNOWN);
             return 0;
         }
@@ -210,7 +210,7 @@ public final class SafePluginProxy implements MdFixFormatPlugin {
             final Object result = delegate.parseDialectMdReqExtensions(session, request);
             onSuccess();
             return result;
-        } catch (Throwable t) {
+        } catch (final Throwable t) {
             onFailure(t, "parseDialectMdReqExtensions", LAST_INSTRUMENT_UNKNOWN);
             return null;
         }
@@ -224,7 +224,7 @@ public final class SafePluginProxy implements MdFixFormatPlugin {
             final int n = delegate.encodeMdRequestReject(session, reason, mdReqId, outBuf, outOffset);
             onSuccess();
             return n;
-        } catch (Throwable t) {
+        } catch (final Throwable t) {
             onFailure(t, "encodeMdRequestReject", LAST_INSTRUMENT_UNKNOWN);
             return 0;
         }

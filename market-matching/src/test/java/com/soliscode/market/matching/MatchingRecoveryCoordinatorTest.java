@@ -214,7 +214,7 @@ class MatchingRecoveryCoordinatorTest {
         public long replay(final long startSeqNoArg,
                            final ReplayCallback callback) {
             this.startSeqNo = startSeqNoArg;
-            for (long seqNo : commandsToReplay) {
+            for (final long seqNo : commandsToReplay) {
                 callback.onCommand(seqNo, new StubCommand());
             }
             return commandsToReplay.size();

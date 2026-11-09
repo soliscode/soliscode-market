@@ -22,7 +22,7 @@ import org.springframework.stereotype.Component;
         matchIfMissing = true)
 public class EodResetScheduler {
 
-    private static final Logger log = LoggerFactory.getLogger(EodResetScheduler.class);
+    private static final Logger LOG = LoggerFactory.getLogger(EodResetScheduler.class);
 
     private final TradingScheduler tradingScheduler;
 
@@ -41,8 +41,8 @@ public class EodResetScheduler {
     ///   3. All instruments to PRE_OPEN
     ///
     public void runEndOfDayReset() {
-        log.info("EodResetScheduler: initiating end-of-day reset");
+        LOG.info("EodResetScheduler: initiating end-of-day reset");
         tradingScheduler.runEndOfDayReset();
-        log.info("EodResetScheduler: end-of-day reset complete");
+        LOG.info("EodResetScheduler: end-of-day reset complete");
     }
 }

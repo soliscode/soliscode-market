@@ -26,7 +26,7 @@ public final class EventLogCatchUpReader {
     /// @param eventCount total number of events replayed from the log
     public record CatchUpResult(long highWatermark, long eventCount) {}
 
-    private static final Logger log = LoggerFactory.getLogger(EventLogCatchUpReader.class);
+    private static final Logger LOG = LoggerFactory.getLogger(EventLogCatchUpReader.class);
 
     private final SessionJournalPosition positions;
     private final OrderContextStore orderContextStore;
@@ -69,7 +69,7 @@ public final class EventLogCatchUpReader {
     public CatchUpResult catchUp() {
         long from = positions.rebuildFrom();
         long upTo = positions.reported();
-        log.info("Rebuilding the order contexts from the event journal: after {} up to {}", from, upTo);
+        LOG.info("Rebuilding the order contexts from the event journal: after {} up to {}", from, upTo);
 
         long[] highWatermarks = new long[shardCount];
         long eventCount = 0;
@@ -98,9 +98,9 @@ public final class EventLogCatchUpReader {
                 eventCount++;
             }
             positions.rebuildFrom(upTo);
-            log.info("Order contexts rebuilt: {} events applied; rebuild-from is now {}", eventCount, upTo);
-        } catch (RuntimeException e) {
-            log.error("Event-journal rebuild failed", e);
+            LOG.info("Order contexts rebuilt: {} events applied; rebuild-from is now {}", eventCount, upTo);
+        } catch (final RuntimeException e) {
+            LOG.error("Event-journal rebuild failed", e);
             throw new IllegalStateException("Event-journal rebuild failed", e);
         } finally {
             tailer.close();

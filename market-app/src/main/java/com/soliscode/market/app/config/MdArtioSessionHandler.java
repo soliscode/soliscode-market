@@ -216,7 +216,7 @@ public final class MdArtioSessionHandler implements SessionHandler {
         }
         LOG.info("MD Artio session {}: making its {} recorded requests again", session.compositeKey().remoteCompId(),
                 replay.size());
-        for (byte[] message : replay) {
+        for (final byte[] message : replay) {
             acceptor.reset();
             parser.onMessage(new UnsafeBuffer(message), 0, message.length);
             dispatch(session);
@@ -444,7 +444,7 @@ public final class MdArtioSessionHandler implements SessionHandler {
             }
             symbolCount = 0;
             symbolLength = 0;
-            for (String symbol : resolved) {
+            for (final String symbol : resolved) {
                 final byte[] bytes = symbol.getBytes(StandardCharsets.US_ASCII);
                 final int copy = Math.min(bytes.length, FIELD_BUFFER_SIZE);
                 System.arraycopy(bytes, 0, symbolBuffer, 0, copy);

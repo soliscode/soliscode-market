@@ -70,7 +70,7 @@ public final class JdbcAuditStore implements AuditStore {
             try (ResultSet rs = ps.executeQuery()) {
                 return rs.next() ? rs.getLong(1) : -1L;
             }
-        } catch (SQLException e) {
+        } catch (final SQLException e) {
             throw new AuditWriteException("Failed to read the audit position of source " + source, e);
         }
     }
@@ -81,7 +81,7 @@ public final class JdbcAuditStore implements AuditStore {
             boolean autoCommit = conn.getAutoCommit();
             conn.setAutoCommit(false);
             try {
-                for (AuditRecord record : records) {
+                for (final AuditRecord record : records) {
                     switch (record) {
                         case TradeRecord trade -> insert(conn, trade);
                         case BestExecutionRecord bestExecution -> insert(conn, bestExecution);
@@ -91,13 +91,13 @@ public final class JdbcAuditStore implements AuditStore {
                     keepPosition(conn, source, position);
                 }
                 conn.commit();
-            } catch (SQLException | RuntimeException e) {
+            } catch (final SQLException | RuntimeException e) {
                 conn.rollback();
                 throw e;
             } finally {
                 conn.setAutoCommit(autoCommit);
             }
-        } catch (SQLException e) {
+        } catch (final SQLException e) {
             throw new AuditWriteException("Failed to write " + records.size() + " audit record(s)", e);
         }
     }

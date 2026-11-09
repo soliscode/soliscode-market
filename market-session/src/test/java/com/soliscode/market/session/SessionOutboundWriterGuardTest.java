@@ -37,7 +37,7 @@ class SessionOutboundWriterGuardTest {
                 Path.of("../market-admin/src/main/java"),
                 Path.of("../market-test-support/src/main/java"));
         List<String> offenders = new ArrayList<>();
-        for (Path root : roots) {
+        for (final Path root : roots) {
             if (!Files.isDirectory(root)) {
                 continue;
             }
@@ -47,7 +47,7 @@ class SessionOutboundWriterGuardTest {
                         .forEach(p -> {
                             try {
                                 String src = Files.readString(p);
-                                for (String line : src.split("\n")) {
+                                for (final String line : src.split("\n")) {
                                     String t = line.trim();
                                     if (t.startsWith("//") || t.startsWith("///") || t.startsWith("*")) {
                                         continue;
@@ -69,7 +69,7 @@ class SessionOutboundWriterGuardTest {
                                         offenders.add(p + ": " + t);
                                     }
                                 }
-                            } catch (IOException e) {
+                            } catch (final IOException e) {
                                 throw new RuntimeException(e);
                             }
                         });

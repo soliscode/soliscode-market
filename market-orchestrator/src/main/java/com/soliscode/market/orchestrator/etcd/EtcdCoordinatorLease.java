@@ -38,7 +38,7 @@ import io.etcd.jetcd.options.PutOption;
 /// [com.soliscode.market.orchestrator.coordinator.CoordinatorLeaseManager].
 public final class EtcdCoordinatorLease {
 
-    private static final Logger log = LoggerFactory.getLogger(EtcdCoordinatorLease.class);
+    private static final Logger LOG = LoggerFactory.getLogger(EtcdCoordinatorLease.class);
 
     private final Client client;
     private final ByteSequence key;
@@ -58,12 +58,14 @@ public final class EtcdCoordinatorLease {
         this.ttlSeconds = ttlSecondsArg;
     }
 
+    // Revoking a lease that lost the race is best effort, not awaited: an unrevoked one expires at its TTL.
     /// Tries to acquire the lease for `coordinatorId`. Returns the etcd
     /// lease id on success, or empty if another coordinator is already
     /// authoritative.
     ///
     /// @param coordinatorId the coordinator attempting to acquire the lease
     /// @return the etcd lease id on success, or empty if another coordinator holds it
+    @SuppressWarnings("FutureReturnValueIgnored")
     public Optional<Long> tryAcquire(final String coordinatorId) {
         try {
             LeaseGrantResponse grant = client.getLeaseClient()
@@ -79,7 +81,7 @@ public final class EtcdCoordinatorLease {
                 .commit().get(5, TimeUnit.SECONDS);
 
             if (txn.isSucceeded()) {
-                log.info("CoordinatorLease acquired: coordinator={} leaseId={} ttl={}s",
+                LOG.info("CoordinatorLease acquired: coordinator={} leaseId={} ttl={}s",
                     coordinatorId, leaseId, ttlSeconds);
                 return Optional.of(leaseId);
             } else {
@@ -87,10 +89,10 @@ public final class EtcdCoordinatorLease {
                 client.getLeaseClient().revoke(leaseId);
                 return Optional.empty();
             }
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new RuntimeException("interrupted acquiring coordinator lease", e);
-        } catch (ExecutionException | TimeoutException e) {
+        } catch (final ExecutionException | TimeoutException e) {
             throw new RuntimeException("failed acquiring coordinator lease", e);
         }
     }
@@ -105,11 +107,11 @@ public final class EtcdCoordinatorLease {
             LeaseKeepAliveResponse resp = client.getLeaseClient()
                 .keepAliveOnce(leaseId).get(5, TimeUnit.SECONDS);
             return resp.getTTL() > 0;
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
             return false;
-        } catch (ExecutionException | TimeoutException e) {
-            log.warn("Lease keepAlive failed for leaseId={}: {}", leaseId, e.getMessage());
+        } catch (final ExecutionException | TimeoutException e) {
+            LOG.warn("Lease keepAlive failed for leaseId={}: {}", leaseId, e.getMessage());
             return false;
         }
     }
@@ -122,11 +124,11 @@ public final class EtcdCoordinatorLease {
     public void revoke(final long leaseId) {
         try {
             client.getLeaseClient().revoke(leaseId).get(5, TimeUnit.SECONDS);
-            log.info("CoordinatorLease revoked: leaseId={}", leaseId);
-        } catch (InterruptedException e) {
+            LOG.info("CoordinatorLease revoked: leaseId={}", leaseId);
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
-        } catch (ExecutionException | TimeoutException e) {
-            log.warn("Lease revoke failed for leaseId={}: {}", leaseId, e.getMessage());
+        } catch (final ExecutionException | TimeoutException e) {
+            LOG.warn("Lease revoke failed for leaseId={}: {}", leaseId, e.getMessage());
         }
     }
 
@@ -141,10 +143,10 @@ public final class EtcdCoordinatorLease {
                 return Optional.empty();
             }
             return Optional.of(resp.getKvs().get(0).getValue().toString(StandardCharsets.UTF_8));
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new RuntimeException("interrupted reading lease holder", e);
-        } catch (ExecutionException | TimeoutException e) {
+        } catch (final ExecutionException | TimeoutException e) {
             throw new RuntimeException("failed reading lease holder", e);
         }
     }
@@ -154,10 +156,10 @@ public final class EtcdCoordinatorLease {
     public void deleteForTest() {
         try {
             client.getKVClient().delete(key).get(5, TimeUnit.SECONDS);
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
-        } catch (ExecutionException | TimeoutException e) {
-            log.warn("delete for test failed: {}", e.getMessage());
+        } catch (final ExecutionException | TimeoutException e) {
+            LOG.warn("delete for test failed: {}", e.getMessage());
         }
     }
 }

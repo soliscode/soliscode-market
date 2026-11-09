@@ -80,7 +80,7 @@ class RateLimitSystemTest extends TopologyASystemTest {
         }
         int ackCount = 0;
         int rejectCount = 0;
-        for (String id : ids) {
+        for (final String id : ids) {
             FixView msg = artioOrderEntryClient.awaitExecReport(id, TIMEOUT);
             char execType = msg.getChar(FixTags.EXEC_TYPE);
             if (execType == '0') {
@@ -126,7 +126,7 @@ class RateLimitSystemTest extends TopologyASystemTest {
                 .clOrdId(overflowId).symbol("AAPL").side('1').orderType('2')
                 .quantity("1").price("100").build(), overflowId);
 
-        for (String id : fillerIds) {
+        for (final String id : fillerIds) {
             artioOrderEntryClient.awaitExecReport(id, TIMEOUT);
         }
         FixView overflowMsg = artioOrderEntryClient.awaitExecReport(overflowId, TIMEOUT);
@@ -181,12 +181,12 @@ class RateLimitSystemTest extends TopologyASystemTest {
                     .quantity("1").price("100").build(), id2);
         }
         int totalRejects = 0;
-        for (String id : ids1) {
+        for (final String id : ids1) {
             if (client1.awaitExecReport(id, TIMEOUT).getChar(FixTags.EXEC_TYPE) == '8') {
                 totalRejects++;
             }
         }
-        for (String id : ids2) {
+        for (final String id : ids2) {
             if (client2.awaitExecReport(id, TIMEOUT).getChar(FixTags.EXEC_TYPE) == '8') {
                 totalRejects++;
             }

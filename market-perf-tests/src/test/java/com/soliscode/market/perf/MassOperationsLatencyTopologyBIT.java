@@ -95,7 +95,7 @@ class MassOperationsLatencyTopologyBIT extends com.soliscode.market.test.Increme
             Integer.getInteger("market.perf.warmup-seconds", 5);
     static final int WARMUP_RATE = Integer.getInteger("market.perf.warmup-rate", 200);
 
-    private static final Logger log = LoggerFactory.getLogger(MassOperationsLatencyIT.class);
+    private static final Logger LOG = LoggerFactory.getLogger(MassOperationsLatencyIT.class);
 
     private static final Duration AWAIT_TIMEOUT = Duration.ofSeconds(30);
 
@@ -129,7 +129,7 @@ class MassOperationsLatencyTopologyBIT extends com.soliscode.market.test.Increme
             // Verify all N orders were actually accepted (not throttle-rejected).
             // Count ER=0 NEW reports for the iteration's prefix in capturedMessages.
             int acceptedCount = 0;
-            for (FixView m : orderEntryClient.capturedMessages()) {
+            for (final FixView m : orderEntryClient.capturedMessages()) {
                 String mt = m.msgType();
                 if ("8".equals(mt) && m.isSetField(FixTags.EXEC_TYPE)
                         && m.getChar(FixTags.EXEC_TYPE) == '0'
@@ -174,7 +174,7 @@ class MassOperationsLatencyTopologyBIT extends com.soliscode.market.test.Increme
                 er4Count = 0;
                 lastEr4ArrivalNs = 0;
                 List<FixView> captured = orderEntryClient.capturedMessages();
-                for (FixView m : captured) {
+                for (final FixView m : captured) {
                     String msgType = m.msgType();
                     if ("8".equals(msgType)
                             && m.isSetField(FixTags.EXEC_TYPE)
@@ -261,7 +261,7 @@ class MassOperationsLatencyTopologyBIT extends com.soliscode.market.test.Increme
                 erICount = 0;
                 lastErIArrivalNs = 0;
                 List<FixView> captured = orderEntryClient.capturedMessages();
-                for (FixView m : captured) {
+                for (final FixView m : captured) {
                     String msgType = m.msgType();
                     if ("8".equals(msgType)
                             && m.isSetField(FixTags.EXEC_TYPE)
@@ -377,7 +377,7 @@ class MassOperationsLatencyTopologyBIT extends com.soliscode.market.test.Increme
             orderEntryClient.send(warm);
         }
         orderEntryClient.awaitExecReport("MO-WU-" + (warmupCount - 1), AWAIT_TIMEOUT);
-        log.info("PERF warmup complete orders={} rate={}/s", warmupCount, WARMUP_RATE);
+        LOG.info("PERF warmup complete orders={} rate={}/s", warmupCount, WARMUP_RATE);
     }
 
     private static void reportPercentiles(final String label, final long[] samplesNs, final int n) {
@@ -387,9 +387,9 @@ class MassOperationsLatencyTopologyBIT extends com.soliscode.market.test.Increme
         long p99  = samplesNs[(int) (n * 0.99)];
         long p999 = samplesNs[Math.min(n - 1, (int) (n * 0.999))];
         long max  = samplesNs[n - 1];
-        log.info("PERF mass-op scenario={} batch={} iterations={}",
+        LOG.info("PERF mass-op scenario={} batch={} iterations={}",
                 label, BATCH_SIZE, n);
-        log.info("PERF latency_ms p50={} p95={} p99={} p99.9={} max={}",
+        LOG.info("PERF latency_ms p50={} p95={} p99={} p99.9={} max={}",
                 String.format("%.2f", p50  / 1_000_000.0),
                 String.format("%.2f", p95  / 1_000_000.0),
                 String.format("%.2f", p99  / 1_000_000.0),

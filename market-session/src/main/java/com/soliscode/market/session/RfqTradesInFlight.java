@@ -116,7 +116,7 @@ public final class RfqTradesInFlight {
     /// The notional in flight for a key, summed again after a too-large sum loses a trade.
     private long recount(final long key) {
         long total = 0L;
-        for (Trade t : trades.values()) {
+        for (final Trade t : trades.values()) {
             if (PositionStore.compositeKey(t.requesterAccountId, t.instrumentId) == key) {
                 total = Notional.add(total, t.notional);
             }

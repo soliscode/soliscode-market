@@ -126,7 +126,7 @@ final class ArtioPublicationConcurrencyTest {
                 LockSupport.parkNanos(1_000_000L);
             }
             assertThat(acceptorSessions).hasSize(SESSIONS);
-            for (Session session : acceptorSessions) {
+            for (final Session session : acceptorSessions) {
                 assertThat(SessionOutboundWriter.publicationLock(session))
                         .as("every session of a library shares the library's publication lock")
                         .isSameAs(SessionOutboundWriter.publicationLock(acceptorRef[0]));
@@ -153,7 +153,7 @@ final class ArtioPublicationConcurrencyTest {
                                 LockSupport.parkNanos(10_000L);
                             }
                         }
-                    } catch (Throwable e) {
+                    } catch (final Throwable e) {
                         failures.add(e);
                     } finally {
                         done.countDown();
@@ -171,7 +171,7 @@ final class ArtioPublicationConcurrencyTest {
             }
             assertThat(total(received)).as("every message reached its initiator (disconnects: %s)",
                     CountingHandler.DISCONNECTS + " other: " + CountingHandler.OTHER).isEqualTo(expected);
-            for (Session session : acceptorSessions) {
+            for (final Session session : acceptorSessions) {
                 assertThat(session.isActive()).as("session %s still active", session.compositeKey()).isTrue();
             }
         } finally {
@@ -211,7 +211,7 @@ final class ArtioPublicationConcurrencyTest {
                         LockSupport.parkNanos(100_000L);
                     }
                 }
-            } catch (Throwable e) {
+            } catch (final Throwable e) {
                 failures.add(e);
             }
         }, name);
@@ -238,7 +238,7 @@ final class ArtioPublicationConcurrencyTest {
 
     private static long total(final ConcurrentHashMap<Long, AtomicLong> received) {
         long sum = 0;
-        for (AtomicLong count : received.values()) {
+        for (final AtomicLong count : received.values()) {
             sum += count.get();
         }
         return sum;
@@ -254,7 +254,7 @@ final class ArtioPublicationConcurrencyTest {
         if (closeable != null) {
             try {
                 closeable.close();
-            } catch (Exception ignored) {
+            } catch (final Exception ignored) {
                 // teardown
             }
         }

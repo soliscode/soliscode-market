@@ -90,7 +90,7 @@ class BookChangedLogWriterTest {
                 assertThat(broken.dropCount())
                         .isGreaterThan(dropsBefore);
             }
-        } catch (Exception ignored) {
+        } catch (final Exception ignored) {
             // Some Chronicle Queue versions throw on closed queue
         }
         writer = null;
@@ -115,7 +115,7 @@ class BookChangedLogWriterTest {
                     .getDeclaredField("queue");
             field.setAccessible(true);
             return (ChronicleQueue) field.get(target);
-        } catch (ReflectiveOperationException e) {
+        } catch (final ReflectiveOperationException e) {
             throw new RuntimeException(e);
         }
     }

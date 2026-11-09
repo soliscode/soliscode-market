@@ -65,7 +65,7 @@ import io.aeron.driver.MediaDriver;
 @ConditionalOnProperty(name = "market.topology", havingValue = "ROLE_DRIVEN")
 public class AdminBroadcastRoleConfiguration {
 
-    private static final Logger log = LoggerFactory.getLogger(AdminBroadcastRoleConfiguration.class);
+    private static final Logger LOG = LoggerFactory.getLogger(AdminBroadcastRoleConfiguration.class);
 
     private static final String AERON = "market.admin.broadcast-channel.aeron.";
 
@@ -116,7 +116,7 @@ public class AdminBroadcastRoleConfiguration {
                     "market.admin.broadcast-channel.type=CHRONICLE requires "
                     + "market.admin.broadcast-channel.chronicle-path to be set");
             }
-            log.info("AdminBroadcastChannel mode={} type=CHRONICLE path={}", mode, chroniclePath);
+            LOG.info("AdminBroadcastChannel mode={} type=CHRONICLE path={}", mode, chroniclePath);
             return new AdminBroadcastChannel(chroniclePath, /*tailFromStart=*/!isWriter);
         }
 
@@ -125,7 +125,7 @@ public class AdminBroadcastRoleConfiguration {
             int broadcastStream = env.getProperty(AERON + "broadcast-stream-id", Integer.class, 4001);
             String requests = required(env, "request-channel");
             int requestStream = env.getProperty(AERON + "request-stream-id", Integer.class, 4002);
-            log.info("AdminBroadcastChannel mode={} type=AERON broadcast={} requests={}", mode, broadcast, requests);
+            LOG.info("AdminBroadcastChannel mode={} type=AERON broadcast={} requests={}", mode, broadcast, requests);
             return isWriter
                     ? AdminBroadcastChannel.aeronWriter(aeron.getObject().aeron(), broadcast, broadcastStream,
                             List.of(env.getProperty(AERON + "broadcast-destinations", String[].class, new String[0])),

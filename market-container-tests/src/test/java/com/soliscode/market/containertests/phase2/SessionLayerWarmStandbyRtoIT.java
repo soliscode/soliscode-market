@@ -59,7 +59,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 @TestInstance(TestInstance.Lifecycle.PER_METHOD)
 class SessionLayerWarmStandbyRtoIT extends HaContainerTestBase {
 
-    private static final Logger log = LoggerFactory.getLogger(SessionLayerWarmStandbyRtoIT.class);
+    private static final Logger LOG = LoggerFactory.getLogger(SessionLayerWarmStandbyRtoIT.class);
 
     private static final String SYMBOL = "TSLA";
 
@@ -152,7 +152,7 @@ class SessionLayerWarmStandbyRtoIT extends HaContainerTestBase {
         long rtoNanos = awaitPromotionReconnectAndAccept(killTime);
 
         long rtoMs = TimeUnit.NANOSECONDS.toMillis(rtoNanos);
-        log.info("PERF session.rto path=planned scenario=graceful-release rto_ms={}", rtoMs);
+        LOG.info("PERF session.rto path=planned scenario=graceful-release rto_ms={}", rtoMs);
         assertThat(rtoNanos)
                 .as("planned-failover RTO bounded (skips TTL-expiry wait)")
                 .isLessThan(PLANNED_RTO_BOUND.toNanos());
@@ -192,7 +192,7 @@ class SessionLayerWarmStandbyRtoIT extends HaContainerTestBase {
 
     private void logAndAssertUnplanned(final String scenario, final long rtoNanos) {
         long rtoMs = TimeUnit.NANOSECONDS.toMillis(rtoNanos);
-        log.info("PERF session.rto path=unplanned scenario={} ttl_s={} rto_ms={}",
+        LOG.info("PERF session.rto path=unplanned scenario={} ttl_s={} rto_ms={}",
                 scenario, RTO_LEASE_TTL_SECONDS, rtoMs);
         assertThat(rtoNanos)
                 .as("unplanned-failover RTO bounded by lease TTL + catch-up + reconnect (N-11)")
@@ -258,7 +258,7 @@ class SessionLayerWarmStandbyRtoIT extends HaContainerTestBase {
                             .price("250")
                             .build();
                     orderEntryClient.send(o);
-                } catch (RuntimeException e) {
+                } catch (final RuntimeException e) {
                     // Primary killed mid-stream — the socket is gone. Expected.
                     return;
                 }

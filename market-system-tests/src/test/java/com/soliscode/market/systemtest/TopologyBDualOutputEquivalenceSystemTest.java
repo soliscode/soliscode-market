@@ -159,7 +159,7 @@ class TopologyBDualOutputEquivalenceSystemTest {
                 "tradeCount", 2L));
         await("both views to agree on every table", () -> tables.stream()
                 .allMatch(table -> dev.get(table).rows().equals(prod.get(table).rows())));
-        for (String table : List.of("instrument-status", "book", "trade-stats", "kill-switch")) {
+        for (final String table : List.of("instrument-status", "book", "trade-stats", "kill-switch")) {
             assertThat(dev.get(table).rows()).as("%s is exercised", table).isNotEmpty();
         }
         assertThat(dev.get("kill-switch").rows().keySet()).as("the released block is gone in both")
@@ -195,7 +195,7 @@ class TopologyBDualOutputEquivalenceSystemTest {
     private Map<String, View> subscribeAll(final DataSourcePlugin plugin, final List<String> tables,
             final Function<String, Map<String, String>> sourceOptions) {
         Map<String, View> views = new HashMap<>();
-        for (String table : tables) {
+        for (final String table : tables) {
             View view = new View();
             TableSpec spec = new TableSpec(table, List.of("k"),
                     TableSchema.of(TableSchema.column("k", FieldType.STRING)), sourceOptions.apply(table));
@@ -268,7 +268,7 @@ class TopologyBDualOutputEquivalenceSystemTest {
 
         private static FieldMap withoutTimestamp(final FieldMap fields) {
             FieldMap.Builder copy = FieldMap.builder();
-            for (String column : fields.columns()) {
+            for (final String column : fields.columns()) {
                 if (!FeedRow.TIMESTAMP.equals(column)) {
                     copy.put(column, fields.get(column));
                 }

@@ -44,7 +44,7 @@ public final class OrderIdAllocator {
     /// Default forward-buffer width — one fsync per N allocations.
     public static final long DEFAULT_FORWARD_BUFFER = 10_000L;
 
-    private static final Logger log = LoggerFactory.getLogger(OrderIdAllocator.class);
+    private static final Logger LOG = LoggerFactory.getLogger(OrderIdAllocator.class);
     private static final int RECORD_SIZE = Long.BYTES;
 
     private final Path filePath;
@@ -106,15 +106,15 @@ public final class OrderIdAllocator {
             int bytesRead = ch.read(buffer);
             if (bytesRead < RECORD_SIZE) {
                 if (bytesRead > 0) {
-                    log.warn("OrderIdAllocator file too short ({} bytes) — starting from 0",
+                    LOG.warn("OrderIdAllocator file too short ({} bytes) — starting from 0",
                             bytesRead);
                 }
                 return 0L;
             }
             buffer.flip();
             return buffer.getLong();
-        } catch (IOException e) {
-            log.warn("OrderIdAllocator read failed — starting from 0", e);
+        } catch (final IOException e) {
+            LOG.warn("OrderIdAllocator read failed — starting from 0", e);
             return 0L;
         }
     }
@@ -184,7 +184,7 @@ public final class OrderIdAllocator {
             ch.position(0);
             ch.write(buffer);
             ch.force(true);
-        } catch (IOException e) {
+        } catch (final IOException e) {
             throw new OrderIdAllocatorFsyncException(
                     "Failed to persist orderId watermark " + newBound, e);
         }
@@ -199,8 +199,8 @@ public final class OrderIdAllocator {
         if (ch != null) {
             try {
                 ch.close();
-            } catch (IOException e) {
-                log.warn("Failed to close OrderIdAllocator file channel", e);
+            } catch (final IOException e) {
+                LOG.warn("Failed to close OrderIdAllocator file channel", e);
             }
         }
     }

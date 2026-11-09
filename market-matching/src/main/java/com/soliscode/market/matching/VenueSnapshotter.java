@@ -76,7 +76,7 @@ public final class VenueSnapshotter implements AutoCloseable {
         io.execute(() -> {
             try {
                 store.write(seqNo, bytes);
-            } catch (RuntimeException e) {
+            } catch (final RuntimeException e) {
                 LOG.error("Venue snapshot at seqNo={} could not be written; recovery falls back to an older"
                         + " snapshot or a full replay", seqNo, e);
             } finally {
@@ -92,7 +92,7 @@ public final class VenueSnapshotter implements AutoCloseable {
             if (!io.awaitTermination(10, TimeUnit.SECONDS)) {
                 LOG.warn("Venue snapshot I/O did not finish within 10 s");
             }
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
         }
     }

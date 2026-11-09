@@ -60,7 +60,7 @@ import com.soliscode.market.session.RfqTradeListener;
 @ConditionalOnProperty(name = "market.eod.output-dir")
 public class EodConfiguration {
 
-    private static final Logger log = LoggerFactory.getLogger(EodConfiguration.class);
+    private static final Logger LOG = LoggerFactory.getLogger(EodConfiguration.class);
     private static final int SHARD = 0;
     /// T-0307: the RFQ trades' cuts are kept as shard 15's, the shard the RFQ trade id reserves.
     private static final int RFQ_SHARD = 15;
@@ -141,12 +141,12 @@ public class EodConfiguration {
         SettlementRecords records;
         if (eventLog != null) {
             records = new SettlementEventLog(eventLog, orderContextStore);
-            log.info("Settlement reads the matching event log in {}", eventLog);
+            LOG.info("Settlement reads the matching event log in {}", eventLog);
         } else {
             InProcessSettlementCapture capture = new InProcessSettlementCapture(orderContextStore);
             poller.ifAvailable(p -> p.setExecutionListener(capture));
             records = capture;
-            log.info("Settlement reads the matching event stream, kept in memory (no persistence)");
+            LOG.info("Settlement reads the matching event stream, kept in memory (no persistence)");
         }
         testReset.ifAvailable(reset -> reset.setSettlementReset(() -> startAfresh(records, eodWatermark)));
         return records;
@@ -179,18 +179,18 @@ public class EodConfiguration {
         SettlementRecords records;
         if (stores.isDurable()) {
             records = new RfqSettlementJournal(stores.journal());
-            log.info("Settlement reads the RFQ event journal");
+            LOG.info("Settlement reads the RFQ event journal");
         } else {
             // Given the RFQ legs and cuts by the RFQ response poller ([#rfqSettlementCaptureWiring]).
             records = new InProcessSettlementCapture(orderContextStore);
-            log.info("Settlement keeps the RFQ trades in memory (no persistence)");
+            LOG.info("Settlement keeps the RFQ trades in memory (no persistence)");
         }
         EodWatermark watermark = eventLogDirectory(persistence.getIfAvailable()) != null
                 ? new FileEodWatermark(resolveOutputDir(eod), RFQ_SHARD) : new InMemoryEodWatermark();
         if (!watermark.hasFloor()) {
             long floor = records.lastPosition();
             watermark.recordFloor(floor);
-            log.info("Settlement of RFQ trades starts after position {} of the RFQ journal", floor);
+            LOG.info("Settlement of RFQ trades starts after position {} of the RFQ journal", floor);
         }
         testReset.ifAvailable(reset -> reset.addSettlementReset(() -> {
             startAfresh(records, watermark);
@@ -308,7 +308,7 @@ public class EodConfiguration {
                 continuous);
         // T-0271: the in-memory records go once no end-of-day run reads them again.
         int maxLag = 0;
-        for (Map.Entry<Integer, Integer> lag : lagDays.entrySet()) {
+        for (final Map.Entry<Integer, Integer> lag : lagDays.entrySet()) {
             if (continuous.contains(lag.getKey())) {
                 maxLag = Math.max(maxLag, lag.getValue());
             }
@@ -383,9 +383,9 @@ public class EodConfiguration {
         return listener;
     }
 
-    /// -------------------------------------------------------------------------
-    /// Helpers
-    /// -------------------------------------------------------------------------
+    // -------------------------------------------------------------------------
+    // Helpers
+    // -------------------------------------------------------------------------
 
     /// A source whose fills are dated by the cuts: a fill after the last cut belongs to the open
     /// business date, which is today, or the trading day after the last date settled if that is
@@ -426,7 +426,7 @@ public class EodConfiguration {
     private static Map<Integer, Integer> settlementLagDays(final InstrumentsProperties instruments) {
         Map<Integer, Integer> lagDays = new HashMap<>();
         if (instruments.instruments() != null) {
-            for (InstrumentConfig instrument : instruments.instruments()) {
+            for (final InstrumentConfig instrument : instruments.instruments()) {
                 lagDays.put(instrument.id(), instrument.settlementLagDays());
             }
         }
@@ -436,7 +436,7 @@ public class EodConfiguration {
     private static Map<Integer, String> symbols(final InstrumentsProperties instruments) {
         Map<Integer, String> symbols = new HashMap<>();
         if (instruments.instruments() != null) {
-            for (InstrumentConfig instrument : instruments.instruments()) {
+            for (final InstrumentConfig instrument : instruments.instruments()) {
                 symbols.put(instrument.id(), instrument.symbol());
             }
         }

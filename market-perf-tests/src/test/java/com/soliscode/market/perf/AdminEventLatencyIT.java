@@ -12,6 +12,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestMethodOrder;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 
 import com.soliscode.market.admin.AdminCommandRouter;
@@ -50,6 +52,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// (dev p99 < 5 ms — well under §4.8's < 500 ms / 1 s / 5 s budgets).
 @TestMethodOrder(MethodOrderer.MethodName.class)
 class AdminEventLatencyIT extends IncrementalTopologyASystemTest {
+
+    private static final Logger LOG = LoggerFactory.getLogger(AdminEventLatencyIT.class);
 
     private static final Duration ORDER_TIMEOUT = Duration.ofSeconds(5);
     private static final int AAPL_INSTRUMENT_ID = 1;
@@ -311,12 +315,12 @@ class AdminEventLatencyIT extends IncrementalTopologyASystemTest {
         double p99 = percentile(sorted, 0.99) / 1_000_000.0;
         double max = sorted[sorted.length - 1] / 1_000_000.0;
         List<Double> rawMs = new ArrayList<>(samplesNs.length);
-        for (long ns : samplesNs) {
+        for (final long ns : samplesNs) {
             rawMs.add(ns / 1_000_000.0);
         }
-        System.out.printf(
-            "[T-0072] %s n=%d p50=%.3f ms p95=%.3f ms p99=%.3f ms max=%.3f ms%n",
-            label, samplesNs.length, p50, p95, p99, max);
-        System.out.println("[T-0072] raw ms: " + rawMs);
+        LOG.info("{}", String.format(
+            "[T-0072] %s n=%d p50=%.3f ms p95=%.3f ms p99=%.3f ms max=%.3f ms",
+            label, samplesNs.length, p50, p95, p99, max));
+        LOG.info("{}", "[T-0072] raw ms: " + rawMs);
     }
 }

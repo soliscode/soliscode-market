@@ -24,7 +24,7 @@ import com.soliscode.market.transport.admin.AdminTransport;
 /// send() is delegated to thread-safe AdminTransport implementations.
 public class AdminCommandRouter {
 
-    private static final Logger log = LoggerFactory.getLogger(AdminCommandRouter.class);
+    private static final Logger LOG = LoggerFactory.getLogger(AdminCommandRouter.class);
 
     /// Immutable after construction — no synchronisation needed during routing
     private final AdminTransport sequencerTransport;   // for command types 1–9
@@ -102,8 +102,8 @@ public class AdminCommandRouter {
         if (isMutation(command.commandType())) {
             try {
                 auditSink.record(command, response);
-            } catch (RuntimeException e) {
-                log.error("Admin audit record failed: commandType={} correlationId={}", command.commandType(),
+            } catch (final RuntimeException e) {
+                LOG.error("Admin audit record failed: commandType={} correlationId={}", command.commandType(),
                         command.correlationId(), e);
             }
         }
@@ -112,7 +112,7 @@ public class AdminCommandRouter {
 
     /// T-0192: a state-changing command type, audited on every route (whatever its outcome).
     private static boolean isMutation(final int commandType) {
-        for (AdminCommandType type : AdminCommandType.values()) {
+        for (final AdminCommandType type : AdminCommandType.values()) {
             if (type.wireValue() == commandType) {
                 return type.isStateMutating();
             }
@@ -150,8 +150,8 @@ public class AdminCommandRouter {
                         "No target for commandType=" + commandType);
             }
             return target.send(command);
-        } catch (AdminTimeoutException e) {
-            log.warn("Admin command timed out: commandType={} correlationId={}",
+        } catch (final AdminTimeoutException e) {
+            LOG.warn("Admin command timed out: commandType={} correlationId={}",
                      commandType, command.correlationId());
             return SimpleAdminResponse.timeout(command.correlationId(), e.getMessage());
         }
@@ -176,14 +176,14 @@ public class AdminCommandRouter {
         AdminResponse blockResponse;
         try {
             blockResponse = sessionTransport.send(blockCommand);
-        } catch (AdminTimeoutException e) {
-            log.warn("BLOCK_TARGET timed out during kill switch: {}", e.getMessage());
+        } catch (final AdminTimeoutException e) {
+            LOG.warn("BLOCK_TARGET timed out during kill switch: {}", e.getMessage());
             return SimpleAdminResponse.timeout(command.correlationId(), "session (BLOCK_TARGET)");
         }
 
         if (blockResponse.status()
             != AdminResponseStatus.OK.wireValue()) {
-            log.warn("BLOCK_TARGET failed with status={} during kill switch; proceeding to sequencer",
+            LOG.warn("BLOCK_TARGET failed with status={} during kill switch; proceeding to sequencer",
                      blockResponse.status());
             // Continue to sequencer even if block failed — cancel resting orders regardless
         }
@@ -191,7 +191,7 @@ public class AdminCommandRouter {
         // Step 2: KILL_SWITCH_* to sequencer
         try {
             return sequencerTransport.send(command);
-        } catch (AdminTimeoutException e) {
+        } catch (final AdminTimeoutException e) {
             return SimpleAdminResponse.timeout(command.correlationId(), "sequencer (KILL_SWITCH)");
         }
     }
@@ -201,7 +201,7 @@ public class AdminCommandRouter {
         AdminResponse sessionResponse;
         try {
             sessionResponse = sessionTransport.send(command);
-        } catch (AdminTimeoutException e) {
+        } catch (final AdminTimeoutException e) {
             return SimpleAdminResponse.timeout(command.correlationId(), "session (UNBLOCK_TARGET)");
         }
         if (sessionResponse.status() != AdminResponseStatus.OK.wireValue()) {
@@ -209,7 +209,7 @@ public class AdminCommandRouter {
         }
         try {
             return sequencerTransport.send(command);
-        } catch (AdminTimeoutException e) {
+        } catch (final AdminTimeoutException e) {
             return SimpleAdminResponse.timeout(command.correlationId(), "sequencer (KILL_SWITCH_RELEASE)");
         }
     }

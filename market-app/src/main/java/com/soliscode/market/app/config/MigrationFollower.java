@@ -95,7 +95,7 @@ public final class MigrationFollower implements AutoCloseable {
             try {
                 followRecords();
                 writeProgress();
-            } catch (RuntimeException e) {
+            } catch (final RuntimeException e) {
                 LOG.warn("Migration follower: {}", e.toString());
             }
             LockSupport.parkNanos(POLL_NANOS);
@@ -103,11 +103,11 @@ public final class MigrationFollower implements AutoCloseable {
     }
 
     private void followRecords() {
-        for (KeyValue kv : read(recordsPrefix)) {
+        for (final KeyValue kv : read(recordsPrefix)) {
             JsonNode record;
             try {
                 record = mapper.readTree(kv.getValue().getBytes());
-            } catch (JacksonException e) {
+            } catch (final JacksonException e) {
                 LOG.warn("Migration follower: unreadable record {}: {}", kv.getKey(), e.getMessage());
                 continue;
             }
@@ -154,13 +154,13 @@ public final class MigrationFollower implements AutoCloseable {
         }
         try {
             agent.begin(instrumentId, target);
-        } catch (IllegalArgumentException | IllegalStateException e) {
+        } catch (final IllegalArgumentException | IllegalStateException e) {
             fail(instrumentId, e.getMessage());
         }
     }
 
     private void writeProgress() {
-        for (Integer instrumentId : followed.keySet()) {
+        for (final Integer instrumentId : followed.keySet()) {
             agent.progress(instrumentId).ifPresent(p -> put(instrumentId, json(p.instrumentId(), p.state().name(),
                     p.copiedAt(), p.head(), p.applied(), p.fencedAt(), p.error())));
         }
@@ -195,9 +195,9 @@ public final class MigrationFollower implements AutoCloseable {
         try {
             client.getKVClient().put(key(progressPrefix + instrumentId), ByteSequence.from(stamped,
                     StandardCharsets.UTF_8)).get(5, TimeUnit.SECONDS);
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
-        } catch (ExecutionException | TimeoutException e) {
+        } catch (final ExecutionException | TimeoutException e) {
             written.remove(instrumentId); // written again at the next poll
             LOG.warn("Migration follower: could not write the progress of instrument {}: {}", instrumentId,
                     e.toString());
@@ -209,10 +209,10 @@ public final class MigrationFollower implements AutoCloseable {
             GetResponse response = client.getKVClient().get(key(prefix), GetOption.builder().isPrefix(true).build())
                     .get(5, TimeUnit.SECONDS);
             return response.getKvs();
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
             return List.of();
-        } catch (ExecutionException | TimeoutException e) {
+        } catch (final ExecutionException | TimeoutException e) {
             throw new IllegalStateException("could not read " + prefix, e);
         }
     }

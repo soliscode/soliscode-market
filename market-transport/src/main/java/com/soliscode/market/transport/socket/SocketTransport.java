@@ -58,7 +58,7 @@ public class SocketTransport<C, E> implements Transport<C, E> {
                 channel.write(sendBuffer);
             }
             return true;
-        } catch (IOException e) {
+        } catch (final IOException e) {
             closed = true;
             return false;
         }
@@ -86,7 +86,7 @@ public class SocketTransport<C, E> implements Transport<C, E> {
             channel.read(recvBuffer);
             recvBuffer.flip();
             return codec.decode(recvBuffer, 0);
-        } catch (IOException e) {
+        } catch (final IOException e) {
             closed = true;
             return null;
         }
@@ -109,7 +109,7 @@ public class SocketTransport<C, E> implements Transport<C, E> {
         closed = true;
         try {
             channel.close();
-        } catch (IOException ignored) {
+        } catch (final IOException ignored) {
             // intentionally empty — best-effort close on shutdown
         }
     }

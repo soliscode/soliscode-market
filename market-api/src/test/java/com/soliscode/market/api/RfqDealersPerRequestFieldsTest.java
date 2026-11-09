@@ -131,7 +131,7 @@ class RfqDealersPerRequestFieldsTest {
         InstrumentGroup max = g.withRfqDealersPerRequestMax(null, 9L);
         assertThat(max.rfqDealersPerRequestMin()).isEqualTo(2);
         assertThat(max.rfqDealersPerRequestMax()).isNull();
-        for (InstrumentGroup other : new InstrumentGroup[] {
+        for (final InstrumentGroup other : new InstrumentGroup[] {
             g.withName("N", 9L), g.withTradingScheduleJson("{}", 9L),
             g.withRfqQuoteWindow(Duration.ofSeconds(1), 9L),
             g.withRfqDealers(Set.of("D"), 9L), g.withRfqQuoteWindowType(RfqWindowType.MIN_DEALER, 9L),

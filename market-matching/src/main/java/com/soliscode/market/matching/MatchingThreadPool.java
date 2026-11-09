@@ -13,7 +13,7 @@ import org.slf4j.LoggerFactory;
 /// single orchestration thread (Spring lifecycle or main thread).
 public final class MatchingThreadPool {
 
-    private static final Logger log = LoggerFactory.getLogger(MatchingThreadPool.class);
+    private static final Logger LOG = LoggerFactory.getLogger(MatchingThreadPool.class);
 
     private final Thread[] threads;
     private final MatchingShard[] shards;
@@ -43,7 +43,7 @@ public final class MatchingThreadPool {
             threads[i] = new Thread(shards[i], "matching-" + i);
             threads[i].setDaemon(false);
             threads[i].start();
-            log.info("Started matching thread {} (shard {})", threads[i].getName(), idx);
+            LOG.info("Started matching thread {} (shard {})", threads[i].getName(), idx);
         }
     }
 
@@ -57,7 +57,7 @@ public final class MatchingThreadPool {
     ///
     /// @param timeoutMs maximum wait time per thread in milliseconds
     public void shutdown(final long timeoutMs) {
-        for (MatchingShard shard : shards) {
+        for (final MatchingShard shard : shards) {
             if (shard != null) {
                 shard.stop();
             }
@@ -67,12 +67,12 @@ public final class MatchingThreadPool {
                 try {
                     threads[i].join(timeoutMs);
                     if (threads[i].isAlive()) {
-                        log.warn("Matching thread {} did not stop within {}ms", threads[i].getName(), timeoutMs);
+                        LOG.warn("Matching thread {} did not stop within {}ms", threads[i].getName(), timeoutMs);
                         threads[i].interrupt();
                     }
-                } catch (InterruptedException e) {
+                } catch (final InterruptedException e) {
                     Thread.currentThread().interrupt();
-                    log.warn("Interrupted while waiting for matching thread {} to stop",
+                    LOG.warn("Interrupted while waiting for matching thread {} to stop",
                             threads[i].getName());
                 }
             }

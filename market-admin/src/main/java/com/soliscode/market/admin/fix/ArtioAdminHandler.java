@@ -247,7 +247,7 @@ public final class ArtioAdminHandler implements VenueClockAware, SessionAcquireH
             } else {
                 LOG.warn("Unsupported admin MsgType={} on session {}", msgTypeStr, operatorId);
             }
-        } catch (RuntimeException e) {
+        } catch (final RuntimeException e) {
             LOG.error("admin.fix.handler.failure session={} msgType={}", operatorId, msgTypeStr, e);
         }
         return Action.CONTINUE;
@@ -339,7 +339,7 @@ public final class ArtioAdminHandler implements VenueClockAware, SessionAcquireH
             }
             LOG.info("admin.fix.config.applied key={} by={}", key, operatorId);
             sendUserResponse(session, a.userRequestId, a.username, USER_STATUS_LOGGED_IN);
-        } catch (ExecutionException | TimeoutException | InterruptedException ex) {
+        } catch (final ExecutionException | TimeoutException | InterruptedException ex) {
             LOG.error("admin.fix.config.failed key={} by={}: {}", key, operatorId, ex.getMessage());
             if (ex instanceof InterruptedException) {
                 Thread.currentThread().interrupt();
@@ -383,7 +383,7 @@ public final class ArtioAdminHandler implements VenueClockAware, SessionAcquireH
         int commandType;
         try {
             commandType = translator.fromMassActionType(a.massActionType);
-        } catch (UnknownAdminCommandException e) {
+        } catch (final UnknownAdminCommandException e) {
             sendMassActionReport(session, a.clOrdId, (char) a.massActionType, a.massActionScope,
                     MASS_ACTION_RESPONSE_REJECTED, 0,
                     "MassActionType=" + a.massActionType + " not supported", null);
@@ -391,7 +391,7 @@ public final class ArtioAdminHandler implements VenueClockAware, SessionAcquireH
         }
         try {
             translator.fromMassActionScope(a.massActionScope);
-        } catch (UnknownAdminCommandException e) {
+        } catch (final UnknownAdminCommandException e) {
             sendMassActionReport(session, a.clOrdId, (char) a.massActionType, a.massActionScope,
                     MASS_ACTION_RESPONSE_REJECTED, 0,
                     "MassActionScope=" + a.massActionScope + " not supported in v1; use scope=7 (AllOrders)",
@@ -492,7 +492,7 @@ public final class ArtioAdminHandler implements VenueClockAware, SessionAcquireH
                 LOG.warn("Artio backpressure on {} rc={} session={}",
                         label, pos, session.compositeKey());
             }
-        } catch (RuntimeException e) {
+        } catch (final RuntimeException e) {
             LOG.error("Failed to send {} session={}", label, session.compositeKey(), e);
         }
     }

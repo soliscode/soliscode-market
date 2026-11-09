@@ -42,7 +42,7 @@ class ClusterMarketDataTest {
 
         List<String> decoded = new ArrayList<>();
         MatchingEventCodec codec = new MatchingEventCodec();
-        for (byte[] record : written) {
+        for (final byte[] record : written) {
             codec.decode(record, 0, record.length, new MatchingEventListener() {
                 @Override
                 public void onBookChanged(final int instrumentId, final BookChanged changed) {

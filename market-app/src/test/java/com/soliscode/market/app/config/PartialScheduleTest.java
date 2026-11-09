@@ -83,7 +83,7 @@ class PartialScheduleTest {
     void withoutAuctionsCallTimesLeftOutAreTheOpenAndTheEnd() {
         Map<String, String> times = Map.of(AT + "open-time", "08:00", AT + "post-close-end-time", "17:00");
 
-        for (Schedule resolved : List.of(
+        for (final Schedule resolved : List.of(
                 bind(with(times, AT + "auctions", "NONE")).withVenueDefaults(venue(null)),
                 bind(times).withVenueDefaults(venue(Auctions.NONE)))) {
             assertThat(resolved.noAuctions()).isTrue();

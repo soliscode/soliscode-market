@@ -105,7 +105,7 @@ class TopologyBMultiProcessSystemTest {
                     .forEach(p -> {
                         try {
                             Files.delete(p);
-                        } catch (IOException ignored) {
+                        } catch (final IOException ignored) {
                             // best-effort cleanup
                         }
                     });
@@ -138,13 +138,13 @@ class TopologyBMultiProcessSystemTest {
     @AfterEach
     void teardown() {
         if (fixClient != null) {
-            try { fixClient.stop(); } catch (Exception ignored) { /* best effort */ }
+            try { fixClient.stop(); } catch (final Exception ignored) { /* best effort */ }
         }
         stopProcess(sessionProc);
         stopProcess(matchingProc);
         stopProcess(adminProc);
         if (mediaDriver != null) {
-            try { mediaDriver.close(); } catch (Exception ignored) { /* best effort */ }
+            try { mediaDriver.close(); } catch (final Exception ignored) { /* best effort */ }
         }
     }
 
@@ -211,7 +211,7 @@ class TopologyBMultiProcessSystemTest {
                 .build());
             try {
                 exec = fixClient.awaitExecReport(clOrdId, EXEC_TIMEOUT);
-            } catch (RuntimeException e) {
+            } catch (final RuntimeException e) {
                 lastTimeout = e;
                 LOG.warn("TBMP attempt {} lost its NOS (documented T-0123 "
                         + "logon-acquisition window) — {}", attempt, e.toString());
@@ -266,7 +266,7 @@ class TopologyBMultiProcessSystemTest {
             try {
                 assertThat(fixClient.awaitExecReport(clOrdId, EXEC_TIMEOUT)).isNew();
                 gtdId = clOrdId;
-            } catch (RuntimeException e) {
+            } catch (final RuntimeException e) {
                 lastTimeout = e;
                 LOG.warn("TBMP attempt {} lost its NOS (documented T-0123 "
                         + "logon-acquisition window) — {}", attempt, e.toString());
@@ -285,7 +285,7 @@ class TopologyBMultiProcessSystemTest {
             FixView expired = fixClient.awaitExecReportWithType(gtdId, 'C', BOOT_TIMEOUT.plus(EXEC_TIMEOUT));
             char ordStatus = expired.getChar(com.soliscode.market.test.fix.FixTags.ORD_STATUS);
             org.assertj.core.api.Assertions.assertThat(ordStatus).as("OrdStatus").isEqualTo('C');
-        } catch (RuntimeException e) {
+        } catch (final RuntimeException e) {
             archiveChildLogs();
             throw e;
         }
@@ -302,12 +302,12 @@ class TopologyBMultiProcessSystemTest {
             Path dest = Path.of("/tmp/tbmp-fail-" + System.currentTimeMillis());
             Files.createDirectories(dest);
             try (var paths = Files.list(workDir)) {
-                for (Path f : paths.filter(Files::isRegularFile).toList()) {
+                for (final Path f : paths.filter(Files::isRegularFile).toList()) {
                     Files.copy(f, dest.resolve(f.getFileName()));
                 }
             }
             LOG.warn("TBMP failure logs archived to {}", dest);
-        } catch (IOException e) {
+        } catch (final IOException e) {
             LOG.warn("TBMP failure-log archive failed: {}", e.toString());
         }
     }
@@ -528,7 +528,7 @@ class TopologyBMultiProcessSystemTest {
             List<String> all = Files.readAllLines(file);
             int from = Math.max(0, all.size() - lines);
             return String.join("\n", all.subList(from, all.size()));
-        } catch (IOException e) {
+        } catch (final IOException e) {
             return "(could not read log: " + e.getMessage() + ")";
         }
     }
@@ -542,7 +542,7 @@ class TopologyBMultiProcessSystemTest {
             if (!p.process.waitFor(SIGTERM_GRACE.toMillis(), TimeUnit.MILLISECONDS)) {
                 p.process.destroyForcibly();
             }
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
             p.process.destroyForcibly();
         }

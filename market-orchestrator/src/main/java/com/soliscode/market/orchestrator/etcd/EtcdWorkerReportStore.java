@@ -41,10 +41,10 @@ public final class EtcdWorkerReportStore implements WorkerReportStore {
             client.getKVClient().put(
                 ByteSequence.from(WORKERS_KEY_PREFIX + workerId, StandardCharsets.UTF_8),
                 ByteSequence.from(body)).get(5, TimeUnit.SECONDS);
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new RuntimeException("interrupted publishing worker report", e);
-        } catch (ExecutionException | TimeoutException | JacksonException e) {
+        } catch (final ExecutionException | TimeoutException | JacksonException e) {
             throw new RuntimeException("failed publishing worker report", e);
         }
     }
@@ -62,10 +62,10 @@ public final class EtcdWorkerReportStore implements WorkerReportStore {
             return mapper.readValue(
                 resp.getKvs().get(0).getValue().getBytes(),
                 WorkerReport.class);
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new RuntimeException("interrupted reading worker report", e);
-        } catch (ExecutionException | TimeoutException | JacksonException e) {
+        } catch (final ExecutionException | TimeoutException | JacksonException e) {
             throw new RuntimeException("failed reading worker report", e);
         }
     }

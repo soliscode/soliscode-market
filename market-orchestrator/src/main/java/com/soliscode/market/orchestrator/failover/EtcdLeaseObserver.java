@@ -28,7 +28,7 @@ import io.etcd.jetcd.watch.WatchEvent;
 /// On `close()` all watchers are closed and the resulting events stop.
 public final class EtcdLeaseObserver implements LeaseObserver {
 
-    private static final Logger log = LoggerFactory.getLogger(EtcdLeaseObserver.class);
+    private static final Logger LOG = LoggerFactory.getLogger(EtcdLeaseObserver.class);
 
     private final Client client;
     private final FailoverRegistry registry;
@@ -50,14 +50,14 @@ public final class EtcdLeaseObserver implements LeaseObserver {
                 "No failover config for shard " + shardId));
         ByteSequence key = ByteSequence.from(cfg.leaseKey(), StandardCharsets.UTF_8);
         Watch.Watcher watcher = client.getWatchClient().watch(key, response -> {
-            for (WatchEvent ev : response.getEvents()) {
+            for (final WatchEvent ev : response.getEvents()) {
                 if (ev.getEventType() == WatchEvent.EventType.DELETE) {
-                    log.info("Lease key {} deleted (shard {}); triggering failover",
+                    LOG.info("Lease key {} deleted (shard {}); triggering failover",
                         cfg.leaseKey(), shardId);
                     try {
                         onLeaseLost.accept(shardId);
-                    } catch (RuntimeException e) {
-                        log.warn("onLeaseLost callback threw: {}", e.getMessage(), e);
+                    } catch (final RuntimeException e) {
+                        LOG.warn("onLeaseLost callback threw: {}", e.getMessage(), e);
                     }
                 }
             }
@@ -67,11 +67,11 @@ public final class EtcdLeaseObserver implements LeaseObserver {
 
     @Override
     public void close() {
-        for (Watch.Watcher w : watchers.values()) {
+        for (final Watch.Watcher w : watchers.values()) {
             try {
                 w.close();
-            } catch (RuntimeException e) {
-                log.warn("Error closing watcher: {}", e.getMessage());
+            } catch (final RuntimeException e) {
+                LOG.warn("Error closing watcher: {}", e.getMessage());
             }
         }
         watchers.clear();

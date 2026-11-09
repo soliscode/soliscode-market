@@ -320,7 +320,7 @@ class CancelReplyConformanceTest {
         MutableOrderContext order = seedOrder("ORD-1", 100);
         order.addFill(40, 1_000_000L);
 
-        for (long qty : new long[] {0, 39, 40}) {
+        for (final long qty : new long[] {0, 39, 40}) {
             cancelRejects.clear();
             translator.translateCancelReplace(replace("ORD-2", "ORD-1", "AAPL", '1', qty, "100"),
                     0, lastLength, 1, 1, "SENDER", 0, null, callback());
@@ -344,7 +344,7 @@ class CancelReplyConformanceTest {
     @Test
     @DisplayName("cancel or replace of a cancelled or expired order is too late")
     void cancelOrReplaceOfACancelledOrExpiredOrderIsTooLate() {
-        for (ExecType ending : new ExecType[] {ExecType.CANCELLED, ExecType.EXPIRED, ExecType.REJECTED}) {
+        for (final ExecType ending : new ExecType[] {ExecType.CANCELLED, ExecType.EXPIRED, ExecType.REJECTED}) {
             orderContextStore.reset();
             cancelRejects.clear();
             MutableOrderContext order = seedOrder("ORD-1", 100);

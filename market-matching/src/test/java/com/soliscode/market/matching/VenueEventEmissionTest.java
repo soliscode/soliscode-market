@@ -266,7 +266,7 @@ class VenueEventEmissionTest {
         assertThat(logged(EventType.PHASE_CHANGE)).as("standby").isEmpty();
 
         lease.held = true;
-        for (InstrumentProcessor processor : instruments.all()) {
+        for (final InstrumentProcessor processor : instruments.all()) {
             processor.setPromotionPending();
             processor.pollPromotion();
         }
@@ -480,7 +480,7 @@ class VenueEventEmissionTest {
 
         List<Integer> execTypes(final long orderId) {
             List<Integer> types = new ArrayList<>();
-            for (long[] e : events) {
+            for (final long[] e : events) {
                 if (e[0] == EventType.EXEC_REPORT.wireValue() && e[1] == orderId) {
                     types.add((int) e[2]);
                 }

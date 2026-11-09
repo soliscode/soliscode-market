@@ -45,7 +45,7 @@ public class AdminRfqRestController {
     /// The largest page.
     public static final int MAX_LIMIT = 5_000;
 
-    private static final Logger log = LoggerFactory.getLogger(AdminRfqRestController.class);
+    private static final Logger LOG = LoggerFactory.getLogger(AdminRfqRestController.class);
 
     private final RfqBestExecutionRecords records;
 
@@ -66,7 +66,7 @@ public class AdminRfqRestController {
         long id;
         try {
             id = Long.parseLong(digits);
-        } catch (NumberFormatException e) {
+        } catch (final NumberFormatException e) {
             return badRequest("not an RFQ id: " + rfqId);
         }
         if (id <= 0) {
@@ -77,7 +77,7 @@ public class AdminRfqRestController {
                     .<ResponseEntity<?>>map(r -> ResponseEntity.ok(json(r)))
                     .orElseGet(() -> ResponseEntity.status(404).body(
                             Map.of("code", "NOT_FOUND", "reason", "no best-execution record of RFQ " + rfqId)));
-        } catch (RfqBestExecutionRecords.ReadFailedException e) {
+        } catch (final RfqBestExecutionRecords.ReadFailedException e) {
             return readFailed(e);
         }
     }
@@ -99,7 +99,7 @@ public class AdminRfqRestController {
         LocalDate day;
         try {
             day = LocalDate.parse(date);
-        } catch (DateTimeParseException e) {
+        } catch (final DateTimeParseException e) {
             return badRequest("not a date (YYYY-MM-DD): " + date);
         }
         int from = offset != null ? offset : 0;
@@ -113,11 +113,11 @@ public class AdminRfqRestController {
         RfqBestExecutionRecords.Page page;
         try {
             page = records.forDate(day, from, size);
-        } catch (RfqBestExecutionRecords.ReadFailedException e) {
+        } catch (final RfqBestExecutionRecords.ReadFailedException e) {
             return readFailed(e);
         }
         List<Map<String, Object>> out = new ArrayList<>(page.records().size());
-        for (RfqBestExecution r : page.records()) {
+        for (final RfqBestExecution r : page.records()) {
             out.add(json(r));
         }
         Map<String, Object> body = new LinkedHashMap<>();
@@ -181,7 +181,7 @@ public class AdminRfqRestController {
         m.put("quotesNotListed", r.quotesNotListed());
         m.put("incomplete", r.incomplete());
         List<Map<String, Object>> dealers = new ArrayList<>(r.dealers().size());
-        for (RfqBestExecution.Dealer d : r.dealers()) {
+        for (final RfqBestExecution.Dealer d : r.dealers()) {
             Map<String, Object> dm = new LinkedHashMap<>();
             dm.put("compId", d.compId());
             dm.put("participantId", d.participantId());
@@ -194,7 +194,7 @@ public class AdminRfqRestController {
         }
         m.put("dealers", dealers);
         List<Map<String, Object>> quotes = new ArrayList<>(r.quotes().size());
-        for (RfqBestExecution.QuoteLine q : r.quotes()) {
+        for (final RfqBestExecution.QuoteLine q : r.quotes()) {
             Map<String, Object> qm = new LinkedHashMap<>();
             qm.put("quoteId", q.quoteId());
             qm.put("venueQuoteId", q.venueQuoteId());
@@ -247,7 +247,7 @@ public class AdminRfqRestController {
     }
 
     private static ResponseEntity<?> readFailed(final RuntimeException e) {
-        log.error("Admin: the best-execution records could not be read", e);
+        LOG.error("Admin: the best-execution records could not be read", e);
         return ResponseEntity.status(500).body(Map.of("code", "READ_FAILED",
                 "reason", "the best-execution records could not be read"));
     }

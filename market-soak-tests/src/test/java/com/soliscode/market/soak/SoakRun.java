@@ -183,7 +183,7 @@ final class SoakRun implements AutoCloseable {
             props.put("start", Instant.now().toString());
             write(dir.resolve("run.properties"), props);
             Files.writeString(dir.resolve("load.csv"), "seconds,load1\n");
-        } catch (IOException e) {
+        } catch (final IOException e) {
             throw new UncheckedIOException(e);
         }
         loadSampler.scheduleAtFixedRate(this::sampleLoad, 0, 60, TimeUnit.SECONDS);
@@ -195,7 +195,7 @@ final class SoakRun implements AutoCloseable {
         try {
             Files.writeString(dir.resolve("load.csv"), String.format("%d,%.2f%n", seconds, load),
                     StandardCharsets.UTF_8, StandardOpenOption.APPEND);
-        } catch (IOException e) {
+        } catch (final IOException e) {
             // A lost sample: the run goes on.
         }
     }
@@ -214,7 +214,7 @@ final class SoakRun implements AutoCloseable {
         props.putAll(measurements);
         try {
             write(dir.resolve("result.properties"), props);
-        } catch (IOException e) {
+        } catch (final IOException e) {
             throw new UncheckedIOException(e);
         }
     }

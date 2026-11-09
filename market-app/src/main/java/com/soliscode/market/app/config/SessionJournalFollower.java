@@ -175,7 +175,7 @@ public final class SessionJournalFollower implements AutoCloseable {
         if (t != null) {
             try {
                 t.join(TimeUnit.NANOSECONDS.toMillis(timeout));
-            } catch (InterruptedException e) {
+            } catch (final InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
         }
@@ -255,7 +255,7 @@ public final class SessionJournalFollower implements AutoCloseable {
                     .controlResponseChannel("aeron:udp?endpoint=" + settings.host() + ":0")
                     .messageTimeoutNs(TimeUnit.SECONDS.toNanos(2)))) {
                 follow(peer);
-            } catch (RuntimeException e) {
+            } catch (final RuntimeException e) {
                 connected = false;
                 if (running && !draining) {
                     LOG.info("Session journal follower: the active's archive at {} is not reachable ({})",
@@ -321,7 +321,7 @@ public final class SessionJournalFollower implements AutoCloseable {
                     try {
                         long head = peer.getRecordingPosition(recordingId);
                         lagBytes = head < 0L ? 0L : Math.max(0L, head - position);
-                    } catch (RuntimeException e) {
+                    } catch (final RuntimeException e) {
                         break; // the active's archive is gone
                     }
                 }
@@ -362,7 +362,7 @@ public final class SessionJournalFollower implements AutoCloseable {
                 default -> LOG.warn("Session journal follower: record of unknown type {}", type);
             }
             records.incrementAndGet();
-        } catch (RuntimeException e) {
+        } catch (final RuntimeException e) {
             LOG.error("Session journal follower: record of type {} could not be applied", type, e);
         }
     }

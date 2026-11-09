@@ -54,7 +54,7 @@ final class OrchestratedVenue {
         try (var siblings = Files.list(workDir.getParent())) {
             List<Path> kept = siblings.filter(p -> p.getFileName().toString().startsWith(prefix))
                 .sorted(Comparator.comparing(Path::toString).reversed()).toList();
-            for (Path old : kept.subList(Math.min(3, kept.size()), kept.size())) {
+            for (final Path old : kept.subList(Math.min(3, kept.size()), kept.size())) {
                 try (var paths = Files.walk(old)) {
                     paths.sorted(Comparator.reverseOrder()).forEach(p -> p.toFile().delete());
                 }
@@ -157,11 +157,11 @@ final class OrchestratedVenue {
     /// Stops every process (`<host>:<role>`) through its agent, best effort: an agent leaves its
     /// processes running when it stops (an agent restart must not take the venue down).
     static void stopAll(final OrchestratorProcessFixture fixture, final List<String> processes) {
-        for (String process : processes) {
+        for (final String process : processes) {
             String[] parts = process.split(":");
             try {
                 stopProcess(fixture, parts[0], parts[1]);
-            } catch (RuntimeException e) {
+            } catch (final RuntimeException e) {
                 LOG.warn("Stopping {} failed: {}", process, e.toString());
             }
         }
@@ -171,7 +171,7 @@ final class OrchestratedVenue {
     /// outright, and for a teardown that does not rely on the agents.
     static Map<String, Long> pids(final OrchestratorProcessFixture fixture, final List<String> processes) {
         Map<String, Long> pids = new java.util.LinkedHashMap<>();
-        for (String process : processes) {
+        for (final String process : processes) {
             String[] parts = process.split(":");
             Matcher pid = PID.matcher(get(fixture.agentBaseUrl(parts[0]) + "/agent/v1/processes/" + parts[1]
                 + "/status", fixture.bearerToken()));
@@ -205,9 +205,9 @@ final class OrchestratedVenue {
         }
         try {
             return HTTP.send(request.build(), HttpResponse.BodyHandlers.ofString()).body();
-        } catch (IOException e) {
+        } catch (final IOException e) {
             throw new IllegalStateException(url + " failed", e);
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException("interrupted", e);
         }
@@ -241,7 +241,7 @@ final class OrchestratedVenue {
         try (Socket socket = new Socket()) {
             socket.connect(new InetSocketAddress("localhost", port), 500);
             return true;
-        } catch (IOException notListening) {
+        } catch (final IOException notListening) {
             return false;
         }
     }
@@ -264,7 +264,7 @@ final class OrchestratedVenue {
                     if (Files.exists(role) && "LEADER".equals(Files.readString(role).trim())) {
                         return id;
                     }
-                } catch (IOException e) {
+                } catch (final IOException e) {
                     // Being replaced: read it again.
                 }
             }

@@ -49,7 +49,7 @@ public record MigrationStatus(
     /// @param phase the migration's current phase
     /// @param errorMessage the migration's error message, or null if none
     /// @return the summarised overall state
-    public static Overall overallFor(final MigrationRecord.Phase phase, final String errorMessage) {
+    public static Overall overallFor(final MigrationRecord.Phase phase, final @Nullable String errorMessage) {
         if (errorMessage != null) {
             // T-0092: an abort is the operator's cancel only when the operator cancelled; one the
             // migrator made on an error (a timeout, a lagging forwarder, a venue refusal) failed.

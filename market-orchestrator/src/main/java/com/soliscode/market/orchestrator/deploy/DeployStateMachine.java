@@ -5,6 +5,8 @@ import java.util.EnumSet;
 import java.util.Map;
 import java.util.Set;
 
+import org.jspecify.annotations.Nullable;
+
 /// Per-process deploy state machine — pure transition logic.
 ///
 /// Encodes the legal transitions from F-036 design.md §3.2:
@@ -106,7 +108,7 @@ public final class DeployStateMachine {
     ///
     /// @param current the current deploy state
     /// @return the happy-path successor state, or null if `current` is terminal
-    public DeployState successorOnSuccess(final DeployState current) {
+    public @Nullable DeployState successorOnSuccess(final DeployState current) {
         return switch (current) {
             case PLANNED -> DeployState.STOPPED;
             case STOPPED -> DeployState.UPGRADED;

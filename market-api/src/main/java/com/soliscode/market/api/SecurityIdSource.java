@@ -33,7 +33,7 @@ public enum SecurityIdSource {
     /// @param value the tag's value
     /// @return the source, or `null` if the venue does not take it
     public static @Nullable SecurityIdSource fromFix(final CharSequence value) {
-        for (SecurityIdSource s : values()) {
+        for (final SecurityIdSource s : values()) {
             if (s.fixValue.contentEquals(value)) {
                 return s;
             }

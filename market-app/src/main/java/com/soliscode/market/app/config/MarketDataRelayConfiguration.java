@@ -40,7 +40,7 @@ import com.soliscode.market.matching.InMemoryLeaseManager;
 @Profile({"topology-b-relay", "topology-b-ha-relay", "topology-b-marketdata-standby"})
 public class MarketDataRelayConfiguration {
 
-    private static final Logger log =
+    private static final Logger LOG =
             LoggerFactory.getLogger(MarketDataRelayConfiguration.class);
 
     /// Creates the relay-process market-data configuration.
@@ -211,20 +211,20 @@ public class MarketDataRelayConfiguration {
         }
 
         private void run() {
-            log.info("RelayFramePollLoop started");
+            LOG.info("RelayFramePollLoop started");
             while (running) {
                 try {
                     boolean consumed = channel.pollFrame(consumer::onFrame);
                     if (!consumed) {
                         Thread.onSpinWait();
                     }
-                } catch (Exception e) {
+                } catch (final Exception e) {
                     if (running) {
-                        log.warn("RelayFramePollLoop poll error", e);
+                        LOG.warn("RelayFramePollLoop poll error", e);
                     }
                 }
             }
-            log.info("RelayFramePollLoop stopped");
+            LOG.info("RelayFramePollLoop stopped");
         }
     }
 }

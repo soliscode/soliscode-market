@@ -24,7 +24,7 @@ import org.slf4j.LoggerFactory;
 /// cross-thread visibility internally.
 public final class RelayMatchingEventConsumer {
 
-    private static final Logger log =
+    private static final Logger LOG =
             LoggerFactory.getLogger(RelayMatchingEventConsumer.class);
 
     private final MatchingEventBroker broker;
@@ -91,13 +91,13 @@ public final class RelayMatchingEventConsumer {
                 if (ready != null) {
                     ready.set(true);
                 }
-            } catch (RuntimeException ex) {
-                log.warn("RelayMatchingEventConsumer: failed to decode MATCHING_EVENT "
+            } catch (final RuntimeException ex) {
+                LOG.warn("RelayMatchingEventConsumer: failed to decode MATCHING_EVENT "
                         + "frame for instrument {} seq {}: {}",
                         instrumentId, seq, ex.getMessage(), ex);
             }
         } else {
-            log.warn("RelayMatchingEventConsumer received unknown frame type {} "
+            LOG.warn("RelayMatchingEventConsumer received unknown frame type {} "
                     + "for instrument {}", frameType, instrumentId);
         }
     }

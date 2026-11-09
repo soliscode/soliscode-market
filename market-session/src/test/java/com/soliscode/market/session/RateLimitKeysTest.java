@@ -54,7 +54,7 @@ class RateLimitKeysTest {
     @Test
     @DisplayName("all keys are live immediate venue operator")
     void allKeysAreLiveImmediateVenueOperator() {
-        for (ConfigKey<?> key : keys.all()) {
+        for (final ConfigKey<?> key : keys.all()) {
             assertThat(key.mutability())
                     .as("mutability of %s", key.name()).isEqualTo(Mutability.LIVE);
             assertThat(key.takesEffect())
@@ -84,7 +84,7 @@ class RateLimitKeysTest {
     @Test
     @DisplayName("integer validators accept positive reject zero and negative")
     void integerValidatorsAcceptPositiveRejectZeroAndNegative() {
-        for (ConfigKey<Integer> key : List.of(
+        for (final ConfigKey<Integer> key : List.of(
                 keys.sessionCapacity(), keys.sessionRefillPerSecond(),
                 keys.firmCapacity(), keys.firmRefillPerSecond())) {
             assertThat(key.validator().validate(1, null).valid())

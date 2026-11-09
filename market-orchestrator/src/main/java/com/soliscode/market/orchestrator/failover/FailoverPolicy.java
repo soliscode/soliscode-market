@@ -31,7 +31,7 @@ import org.slf4j.LoggerFactory;
 ///     the coordinator's Spring config — this class is agnostic.
 public final class FailoverPolicy implements AutoCloseable {
 
-    private static final Logger log = LoggerFactory.getLogger(FailoverPolicy.class);
+    private static final Logger LOG = LoggerFactory.getLogger(FailoverPolicy.class);
 
     private final FailoverRegistry registry;
     private final LeaseObserver observer;
@@ -65,10 +65,10 @@ public final class FailoverPolicy implements AutoCloseable {
         if (!started.compareAndSet(false, true)) {
             return;
         }
-        for (ShardFailoverConfig cfg : registry.all()) {
+        for (final ShardFailoverConfig cfg : registry.all()) {
             observer.subscribe(cfg.shardId(), this::onLeaseLost);
         }
-        log.info("FailoverPolicy started — watching {} shards", registry.all().size());
+        LOG.info("FailoverPolicy started — watching {} shards", registry.all().size());
     }
 
     /// Total number of lease-loss events observed since start.
@@ -92,15 +92,18 @@ public final class FailoverPolicy implements AutoCloseable {
         executor.shutdownNow();
     }
 
+    // The failover task's future is not kept: the task catches and counts its own failures, and
+    // close() stops it with executor.shutdownNow().
+    @SuppressWarnings("FutureReturnValueIgnored")
     private void onLeaseLost(final int shardId) {
         failoverInvocations.incrementAndGet();
         executor.submit(() -> {
             try {
                 handler.handle(shardId);
                 failoverSuccesses.incrementAndGet();
-            } catch (RuntimeException e) {
+            } catch (final RuntimeException e) {
                 failoverFailures.incrementAndGet();
-                log.warn("Failover for shard {} failed: {}", shardId, e.getMessage(), e);
+                LOG.warn("Failover for shard {} failed: {}", shardId, e.getMessage(), e);
             }
         });
     }

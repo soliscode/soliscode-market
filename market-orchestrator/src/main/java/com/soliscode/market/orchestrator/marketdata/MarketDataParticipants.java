@@ -33,18 +33,18 @@ public final class MarketDataParticipants {
         }
         try (InputStream in = Files.newInputStream(overlay)) {
             Map<String, Integer> slots = new LinkedHashMap<>();
-            for (Object document : new Yaml(new SafeConstructor(new LoaderOptions())).loadAll(in)) {
+            for (final Object document : new Yaml(new SafeConstructor(new LoaderOptions())).loadAll(in)) {
                 Object market = child(document, "market");
                 Object firms = child(market, "firms");
                 if (firms instanceof List<?> list) {
-                    for (Object firm : list) {
+                    for (final Object firm : list) {
                         add(slots, child(firm, "sessions"));
                     }
                 }
                 add(slots, child(child(market, "sessions"), "list"));
             }
             return slots;
-        } catch (IOException | RuntimeException e) {
+        } catch (final IOException | RuntimeException e) {
             return Map.of();
         }
     }
@@ -53,7 +53,7 @@ public final class MarketDataParticipants {
         if (!(sessions instanceof List<?> list)) {
             return;
         }
-        for (Object session : list) {
+        for (final Object session : list) {
             Object slot = either(session, "market-data-slot", "marketDataSlot");
             Object compId = either(session, "target-comp-id", "targetCompId");
             if (slot instanceof Number number && compId != null) {

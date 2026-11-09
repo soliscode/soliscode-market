@@ -13,7 +13,6 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -112,7 +111,7 @@ public final class AdminCommandPlugin implements ActionPlugin {
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private static final long DEFAULT_HTTP_TIMEOUT_MS = 5_000L;
 
-    private final AtomicReference<HealthStatus> health = new AtomicReference<>(HealthStatus.down("not started"));
+    private volatile HealthStatus health = HealthStatus.down("not started");
     private @Nullable String baseUrl;
     private @Nullable String apiKey;
     private Duration connectTimeout = Duration.ofMillis(DEFAULT_HTTP_TIMEOUT_MS);
@@ -141,7 +140,7 @@ public final class AdminCommandPlugin implements ActionPlugin {
         if (http == null) {
             http = HttpClient.newBuilder().connectTimeout(connectTimeout).build();
         }
-        health.set(HealthStatus.up());
+        health = HealthStatus.up();
     }
 
     @Override
@@ -151,12 +150,12 @@ public final class AdminCommandPlugin implements ActionPlugin {
         if (client != null) {
             client.close();
         }
-        health.set(HealthStatus.down("stopped"));
+        health = HealthStatus.down("stopped");
     }
 
     @Override
     public HealthStatus health() {
-        return health.get();
+        return health;
     }
 
     @Override
@@ -191,14 +190,14 @@ public final class AdminCommandPlugin implements ActionPlugin {
             }
             HttpRequest request = request(base, route, params, command.timeout());
             response = client.send(request, HttpResponse.BodyHandlers.ofString());
-        } catch (MissingParamException e) {
-            callback.reject("MISSING_PARAM", e.getMessage(), List.of(new FieldError(e.param, e.getMessage())));
+        } catch (final MissingParamException e) {
+            callback.reject("MISSING_PARAM", e.message(), List.of(new FieldError(e.param, e.message())));
             return;
-        } catch (IOException e) {
+        } catch (final IOException e) {
             LOG.log(Level.WARNING, () -> "admin command " + command.commandId() + " failed: " + e);
             callback.reject("UNAVAILABLE", "the venue admin API could not be reached: " + e.getMessage(), List.of());
             return;
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
             callback.reject("INTERRUPTED", "command interrupted", List.of());
             return;
@@ -241,7 +240,7 @@ public final class AdminCommandPlugin implements ActionPlugin {
             builder.method(route.method(), HttpRequest.BodyPublishers.noBody());
         } else {
             ObjectNode body = JSON.createObjectNode();
-            for (String name : route.bodyParams()) {
+            for (final String name : route.bodyParams()) {
                 String value = param(params, name);
                 if (value == null) {
                     throw new MissingParamException(name);
@@ -330,7 +329,7 @@ public final class AdminCommandPlugin implements ActionPlugin {
         try {
             JsonNode node = JSON.readTree(body);
             return node.isObject() ? node : JSON.createObjectNode();
-        } catch (RuntimeException e) {
+        } catch (final RuntimeException e) {
             return JSON.createObjectNode();
         }
     }
@@ -376,8 +375,16 @@ public final class AdminCommandPlugin implements ActionPlugin {
         private final String param;
 
         MissingParamException(final String paramArg) {
-            super("missing parameter '" + paramArg + "'");
+            super(messageFor(paramArg));
             this.param = paramArg;
+        }
+
+        String message() {
+            return messageFor(param);
+        }
+
+        private static String messageFor(final String paramArg) {
+            return "missing parameter '" + paramArg + "'";
         }
     }
 }

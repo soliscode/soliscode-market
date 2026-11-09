@@ -63,7 +63,7 @@ import tools.jackson.databind.JsonNode;
 @RequestMapping("/admin")
 public class AdminInstrumentRestController {
 
-    private static final Logger log = LoggerFactory.getLogger(
+    private static final Logger LOG = LoggerFactory.getLogger(
             AdminInstrumentRestController.class);
 
     private static final long DEFAULT_TIMEOUT_MS = 5_000L;
@@ -152,7 +152,7 @@ public class AdminInstrumentRestController {
             Long highest = optPrice(body, "highestPrice");
             minPrice = lowest != null ? lowest : 0L;
             maxPrice = highest != null ? highest : 0L;
-        } catch (IllegalArgumentException ex) {
+        } catch (final IllegalArgumentException ex) {
             return badRequest("INVALID", ex.getMessage() != null ? ex.getMessage() : "invalid price");
         }
         Long lotSize  = optLong(body, "lotSize");
@@ -166,7 +166,7 @@ public class AdminInstrumentRestController {
         TradingMode tradingMode;
         try {
             tradingMode = TradingMode.valueOf(tradingModeStr);
-        } catch (IllegalArgumentException ex) {
+        } catch (final IllegalArgumentException ex) {
             return badRequest("INVALID", "unknown tradingMode: " + tradingModeStr);
         }
         long maxOrderSize    = readLong(body, "maxOrderSize");
@@ -197,7 +197,7 @@ public class AdminInstrumentRestController {
                     maxOrderSize, tradingMode, minQty, maxQty,
                     priceBandEnabled, priceBandReference, priceBandWidthBps, minDisplayQty,
                     groupId, reference, overrides);
-        } catch (IllegalArgumentException e) {
+        } catch (final IllegalArgumentException e) {
             return badRequest("INVALID", e.getMessage() != null ? e.getMessage() : "invalid request");
         }
         CompletableFuture<Instrument> future =
@@ -231,7 +231,7 @@ public class AdminInstrumentRestController {
             tickSize = optPrice(body, "tick");
             minPrice = optPrice(body, "lowestPrice");
             maxPrice = optPrice(body, "highestPrice");
-        } catch (IllegalArgumentException ex) {
+        } catch (final IllegalArgumentException ex) {
             return badRequest("INVALID", ex.getMessage() != null ? ex.getMessage() : "invalid price");
         }
         Long lotSize         = optLong(body, "lotSize");
@@ -249,7 +249,7 @@ public class AdminInstrumentRestController {
         if (tradingModeStr != null) {
             try {
                 tradingMode = TradingMode.valueOf(tradingModeStr);
-            } catch (IllegalArgumentException ex) {
+            } catch (final IllegalArgumentException ex) {
                 return badRequest("INVALID", "unknown tradingMode: " + tradingModeStr);
             }
         }
@@ -278,7 +278,7 @@ public class AdminInstrumentRestController {
             String pb = body.get("priceBasis").asString();
             try {
                 priceBasis = FieldOverride.set(PriceBasis.valueOf(pb));
-            } catch (IllegalArgumentException ex) {
+            } catch (final IllegalArgumentException ex) {
                 return badRequest("INVALID", "unknown priceBasis: " + pb + " (PER_UNIT or PERCENT_OF_PAR)");
             }
         }
@@ -292,7 +292,7 @@ public class AdminInstrumentRestController {
             String wt = body.get("rfqQuoteWindowType").asString();
             try {
                 rfqQuoteWindowType = FieldOverride.set(RfqWindowType.valueOf(wt));
-            } catch (IllegalArgumentException ex) {
+            } catch (final IllegalArgumentException ex) {
                 return badRequest("INVALID", "unknown rfqQuoteWindowType: " + wt);
             }
         }
@@ -307,7 +307,7 @@ public class AdminInstrumentRestController {
             String qp = body.get("rfqQuotePresentation").asString();
             try {
                 rfqQuotePresentation = FieldOverride.set(QuotePresentation.valueOf(qp));
-            } catch (IllegalArgumentException ex) {
+            } catch (final IllegalArgumentException ex) {
                 return badRequest("INVALID", "unknown rfqQuotePresentation: " + qp + " (LIVE or SEALED)");
             }
         }
@@ -319,13 +319,13 @@ public class AdminInstrumentRestController {
             sessionTypeEligibility = FieldOverride.clear();
         } else {
             Set<TradingMode> modes = new LinkedHashSet<>();
-            for (JsonNode e : body.get("sessionTypeEligibility")) {
+            for (final JsonNode e : body.get("sessionTypeEligibility")) {
                 if (e == null || e.isNull()) {
                     continue;
                 }
                 try {
                     modes.add(TradingMode.valueOf(e.asString()));
-                } catch (IllegalArgumentException ex) {
+                } catch (final IllegalArgumentException ex) {
                     return badRequest("INVALID", "unknown sessionType: " + e.asString());
                 }
             }
@@ -354,7 +354,7 @@ public class AdminInstrumentRestController {
         } else {
             try {
                 reference = FieldOverride.set(InstrumentJson.parseReference(body.get("reference")));
-            } catch (IllegalArgumentException ex) {
+            } catch (final IllegalArgumentException ex) {
                 return badRequest("INVALID", ex.getMessage() != null ? ex.getMessage() : "invalid reference");
             }
         }
@@ -484,7 +484,7 @@ public class AdminInstrumentRestController {
         }
         try {
             return PriceScale.parse(n.asString());
-        } catch (IllegalArgumentException ex) {
+        } catch (final IllegalArgumentException ex) {
             throw new IllegalArgumentException(field + " " + ex.getMessage(), ex);
         }
     }
@@ -495,7 +495,7 @@ public class AdminInstrumentRestController {
             return null;
         }
         String[][] renamed = {{"tickSize", "tick"}, {"minPrice", "lowestPrice"}, {"maxPrice", "highestPrice"}};
-        for (String[] r : renamed) {
+        for (final String[] r : renamed) {
             if (body.has(r[0])) {
                 return r[0] + " was retired by T-0290 (ADR 046): give " + r[1]
                         + " as a decimal string instead, e.g. \"" + r[1] + "\": \"0.01\"";
@@ -562,7 +562,7 @@ public class AdminInstrumentRestController {
             return FieldOverride.clear();
         }
         Set<String> values = new LinkedHashSet<>();
-        for (JsonNode e : n) {
+        for (final JsonNode e : n) {
             if (e != null && !e.isNull()) {
                 values.add(e.asString());
             }
@@ -583,14 +583,14 @@ public class AdminInstrumentRestController {
             T entity = future.get(timeoutMs, TimeUnit.MILLISECONDS);
             Object shown = entity instanceof Instrument instrument ? InstrumentJson.of(instrument) : entity;
             return ResponseEntity.ok(Map.of("code", "OK", "entity", shown));
-        } catch (ExecutionException ex) {
+        } catch (final ExecutionException ex) {
             return translateFailure(ex.getCause(), label);
-        } catch (TimeoutException te) {
-            log.warn("admin.instrument.timeout label={}", label);
+        } catch (final TimeoutException te) {
+            LOG.warn("admin.instrument.timeout label={}", label);
             return ResponseEntity.status(504).body(Map.of(
                     "code", "TIMEOUT",
                     "reason", "mutation did not complete within " + timeoutMs + "ms"));
-        } catch (InterruptedException ie) {
+        } catch (final InterruptedException ie) {
             Thread.currentThread().interrupt();
             return ResponseEntity.status(503).body(Map.of(
                     "code", "INTERRUPTED",
@@ -602,14 +602,14 @@ public class AdminInstrumentRestController {
         try {
             future.get(timeoutMs, TimeUnit.MILLISECONDS);
             return ResponseEntity.ok(Map.of("code", "OK", "message", message));
-        } catch (ExecutionException ex) {
+        } catch (final ExecutionException ex) {
             return translateFailure(ex.getCause(), message);
-        } catch (TimeoutException te) {
-            log.warn("admin.instrument.timeout message={}", message);
+        } catch (final TimeoutException te) {
+            LOG.warn("admin.instrument.timeout message={}", message);
             return ResponseEntity.status(504).body(Map.of(
                     "code", "TIMEOUT",
                     "reason", "mutation did not complete within " + timeoutMs + "ms"));
-        } catch (InterruptedException ie) {
+        } catch (final InterruptedException ie) {
             Thread.currentThread().interrupt();
             return ResponseEntity.status(503).body(Map.of(
                     "code", "INTERRUPTED",
@@ -636,7 +636,7 @@ public class AdminInstrumentRestController {
             return ResponseEntity.badRequest().body(
                     Map.of("code", "INVALID", "reason", message));
         }
-        log.error("admin.instrument.mutation-failed label={}", label, cause);
+        LOG.error("admin.instrument.mutation-failed label={}", label, cause);
         return ResponseEntity.status(500).body(Map.of(
                 "code", "INTERNAL",
                 "reason", cause != null ? cause.getMessage() : "unknown error"));

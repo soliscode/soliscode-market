@@ -52,7 +52,7 @@ import io.etcd.jetcd.Client;
 /// orchestrator's own primitive (ADR-026 — bare JVMs, no containers).
 public final class EtcdTestHarness {
 
-    private static final Logger log = LoggerFactory.getLogger(EtcdTestHarness.class);
+    private static final Logger LOG = LoggerFactory.getLogger(EtcdTestHarness.class);
 
     private static final List<String> FALLBACK_BINARY_PATHS = List.of(
         "/usr/local/bin/etcd",
@@ -72,7 +72,7 @@ public final class EtcdTestHarness {
     public static Optional<Path> findBinary() {
         String pathEnv = System.getenv("PATH");
         if (pathEnv != null) {
-            for (String dir : pathEnv.split(java.io.File.pathSeparator)) {
+            for (final String dir : pathEnv.split(java.io.File.pathSeparator, -1)) {
                 if (dir.isEmpty()) {
                     continue;
                 }
@@ -82,7 +82,7 @@ public final class EtcdTestHarness {
                 }
             }
         }
-        for (String path : FALLBACK_BINARY_PATHS) {
+        for (final String path : FALLBACK_BINARY_PATHS) {
             Path candidate = Path.of(path);
             if (Files.isExecutable(candidate)) {
                 return Optional.of(candidate);
@@ -117,14 +117,14 @@ public final class EtcdTestHarness {
         try (ServerSocket s1 = new ServerSocket(0); ServerSocket s2 = new ServerSocket(0)) {
             clientPort = s1.getLocalPort();
             peerPort = s2.getLocalPort();
-        } catch (IOException e) {
+        } catch (final IOException e) {
             throw new RuntimeException("Failed to allocate ephemeral ports for etcd", e);
         }
 
         Path dataDir;
         try {
             dataDir = Files.createTempDirectory("etcd-test-" + UUID.randomUUID());
-        } catch (IOException e) {
+        } catch (final IOException e) {
             throw new RuntimeException("Failed to create etcd data dir", e);
         }
 
@@ -148,7 +148,7 @@ public final class EtcdTestHarness {
         Process process;
         try {
             process = pb.start();
-        } catch (IOException e) {
+        } catch (final IOException e) {
             throw new RuntimeException("Failed to start etcd at " + binary, e);
         }
 
@@ -158,7 +158,7 @@ public final class EtcdTestHarness {
             .endpoints(clientUrl)
             .build();
 
-        log.info("EtcdTestHarness started: pid={} client={} peer={} dataDir={}",
+        LOG.info("EtcdTestHarness started: pid={} client={} peer={} dataDir={}",
             process.pid(), clientUrl, peerUrl, dataDir);
 
         return new Handle(process, client, clientUrl, dataDir);
@@ -189,7 +189,7 @@ public final class EtcdTestHarness {
                 }
                 lastError = new RuntimeException(
                     "/health returned " + resp.statusCode() + " body=" + resp.body());
-            } catch (Exception e) {
+            } catch (final Exception e) {
                 lastError = e;
             }
             LockSupport.parkNanos(HEALTH_POLL_INTERVAL.toNanos());
@@ -244,26 +244,26 @@ public final class EtcdTestHarness {
         public void close() {
             try {
                 client.close();
-            } catch (Exception e) {
-                log.warn("Error closing jetcd client: {}", e.getMessage());
+            } catch (final Exception e) {
+                LOG.warn("Error closing jetcd client: {}", e.getMessage());
             }
             if (process.isAlive()) {
                 process.destroy();
                 try {
                     if (!process.waitFor(SIGTERM_GRACE.toMillis(),
                             java.util.concurrent.TimeUnit.MILLISECONDS)) {
-                        log.warn("etcd pid={} did not exit within {} after SIGTERM; sending SIGKILL",
+                        LOG.warn("etcd pid={} did not exit within {} after SIGTERM; sending SIGKILL",
                             process.pid(), SIGTERM_GRACE);
                         process.destroyForcibly();
                         process.waitFor(2, java.util.concurrent.TimeUnit.SECONDS);
                     }
-                } catch (InterruptedException e) {
+                } catch (final InterruptedException e) {
                     Thread.currentThread().interrupt();
                     process.destroyForcibly();
                 }
             }
             deleteDataDir(dataDir);
-            log.info("EtcdTestHarness stopped: pid={} dataDir={}", process.pid(), dataDir);
+            LOG.info("EtcdTestHarness stopped: pid={} dataDir={}", process.pid(), dataDir);
         }
 
         private static void deleteDataDir(final Path dir) {
@@ -273,10 +273,14 @@ public final class EtcdTestHarness {
             try (var paths = Files.walk(dir)) {
                 paths.sorted(java.util.Comparator.reverseOrder())
                     .forEach(p -> {
-                        try { Files.deleteIfExists(p); } catch (IOException ignored) { }
+                        try {
+                            Files.deleteIfExists(p);
+                        } catch (final IOException e) {
+                            LOG.debug("Could not delete {}: {}", p, e.toString());
+                        }
                     });
-            } catch (IOException e) {
-                log.warn("Failed to clean up etcd data dir {}: {}", dir, e.getMessage());
+            } catch (final IOException e) {
+                LOG.warn("Failed to clean up etcd data dir {}: {}", dir, e.getMessage());
             }
         }
     }

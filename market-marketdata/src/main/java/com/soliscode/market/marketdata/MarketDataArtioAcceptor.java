@@ -150,7 +150,7 @@ public class MarketDataArtioAcceptor {
                     bridge.convergeSnapshots();
                 }
                 LockSupport.parkNanos(this, 1_000_000_000L);
-            } catch (RuntimeException e) {
+            } catch (final RuntimeException e) {
                 LOG.warn("Error in snapshot delivery loop", e);
             }
         }

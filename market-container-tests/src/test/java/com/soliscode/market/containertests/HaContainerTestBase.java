@@ -43,7 +43,7 @@ public abstract class HaContainerTestBase extends ContainerTestBase {
     protected static GenericContainer<?> standbyContainer;
     protected static String sharedVolumeName;
 
-    private static final Logger log = LoggerFactory.getLogger(HaContainerTestBase.class);
+    private static final Logger LOG = LoggerFactory.getLogger(HaContainerTestBase.class);
 
     /// Starts the Phase 2 four-container topology and blocks until all containers
     /// are ready. Call from {@code @BeforeAll} in the concrete subclass.
@@ -82,7 +82,7 @@ public abstract class HaContainerTestBase extends ContainerTestBase {
                 .waitingFor(Wait.forHttp("/health").forPort(ETCD_CLIENT_PORT)
                         .withStartupTimeout(STARTUP_TIMEOUT));
         etcdContainer.start();
-        log.info("etcd started; container={}", etcdContainer.getContainerId());
+        LOG.info("etcd started; container={}", etcdContainer.getContainerId());
 
         Bind sharedBind = new Bind(sharedVolumeName, new Volume("/data/market"));
 
@@ -108,7 +108,7 @@ public abstract class HaContainerTestBase extends ContainerTestBase {
                         .withStartupTimeout(STARTUP_TIMEOUT));
         applyJacocoAgent(primaryContainer, "jacoco-primary.exec");
         primaryContainer.start();
-        log.info("matching-primary started (HA); container={}", primaryContainer.getContainerId());
+        LOG.info("matching-primary started (HA); container={}", primaryContainer.getContainerId());
 
         awaitHealthUp(primaryContainer, MANAGEMENT_PORT, "recovery", STARTUP_TIMEOUT);
 
@@ -136,7 +136,7 @@ public abstract class HaContainerTestBase extends ContainerTestBase {
                         .withStartupTimeout(STARTUP_TIMEOUT));
         applyJacocoAgent(standbyContainer, "jacoco-standby.exec");
         standbyContainer.start();
-        log.info("matching-standby started; container={}", standbyContainer.getContainerId());
+        LOG.info("matching-standby started; container={}", standbyContainer.getContainerId());
 
         // 4. Start relay
         relayContainer = new GenericContainer<>(MARKET_IMAGE)
@@ -151,7 +151,7 @@ public abstract class HaContainerTestBase extends ContainerTestBase {
                         .withStartupTimeout(STARTUP_TIMEOUT));
         applyJacocoAgent(relayContainer, "jacoco-relay.exec");
         relayContainer.start();
-        log.info("relay started (HA); container={}", relayContainer.getContainerId());
+        LOG.info("relay started (HA); container={}", relayContainer.getContainerId());
 
         // Await standby lag metric to confirm standby is replicating
         awaitStandbyLagBelow(Long.MAX_VALUE, STARTUP_TIMEOUT);
@@ -164,7 +164,7 @@ public abstract class HaContainerTestBase extends ContainerTestBase {
     /// Issues SIGKILL to the matching-primary container. Returns immediately;
     /// does not wait for the container to stop.
     protected static void triggerPrimaryKill() {
-        log.info("SIGKILL matching-primary: container={}", primaryContainer.getContainerId());
+        LOG.info("SIGKILL matching-primary: container={}", primaryContainer.getContainerId());
         try (KillContainerCmd killCmd = primaryContainer.getDockerClient()
                 .killContainerCmd(primaryContainer.getContainerId())) {
             killCmd.exec();
@@ -180,7 +180,7 @@ public abstract class HaContainerTestBase extends ContainerTestBase {
     ///
     /// @param graceSeconds seconds Docker waits after SIGTERM before SIGKILL
     protected static void triggerPrimaryGracefulStop(final int graceSeconds) {
-        log.info("SIGTERM (graceful stop) matching-primary: container={}",
+        LOG.info("SIGTERM (graceful stop) matching-primary: container={}",
                 primaryContainer.getContainerId());
         primaryContainer.getDockerClient()
                 .stopContainerCmd(primaryContainer.getContainerId())
@@ -197,7 +197,7 @@ public abstract class HaContainerTestBase extends ContainerTestBase {
     protected static void reconnectOrderEntryClientToStandby() {
         String host = standbyContainer.getHost();
         int oePort = standbyContainer.getMappedPort(OE_PORT);
-        log.info("Reconnecting order-entry client to promoted standby at {}:{}", host, oePort);
+        LOG.info("Reconnecting order-entry client to promoted standby at {}:{}", host, oePort);
         orderEntryClient.reconnect(host, oePort);
     }
 
@@ -232,9 +232,9 @@ public abstract class HaContainerTestBase extends ContainerTestBase {
     ///
     /// @param timeout maximum wait duration
     protected static void awaitPromotion(final Duration timeout) {
-        log.info("Awaiting standby promotion to primary role...");
+        LOG.info("Awaiting standby promotion to primary role...");
         awaitHealthUp(standbyContainer, MANAGEMENT_PORT, "recovery", timeout);
-        log.info("Standby promotion confirmed");
+        LOG.info("Standby promotion confirmed");
     }
 
     /// Phase 2 teardown: stops FIX clients and all four containers in reverse
@@ -275,9 +275,9 @@ public abstract class HaContainerTestBase extends ContainerTestBase {
                 DockerClientFactory.lazyClient()
                         .removeVolumeCmd(sharedVolumeName)
                         .exec();
-                log.info("Removed shared volume: {}", sharedVolumeName);
-            } catch (Exception e) {
-                log.warn("Failed to remove shared volume {}: {}", sharedVolumeName, e.getMessage());
+                LOG.info("Removed shared volume: {}", sharedVolumeName);
+            } catch (final Exception e) {
+                LOG.warn("Failed to remove shared volume {}: {}", sharedVolumeName, e.getMessage());
             }
             sharedVolumeName = null;
         }

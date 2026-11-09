@@ -68,7 +68,7 @@ public final class MatchingShard implements Runnable {
         Consumer rawHandler = cmd -> {
             try {
                 onCommand((MatchingCommand) cmd);
-            } catch (RuntimeException e) {
+            } catch (final RuntimeException e) {
                 LOG.error("Error processing command on shard {}", shardIndex, e);
             }
         };

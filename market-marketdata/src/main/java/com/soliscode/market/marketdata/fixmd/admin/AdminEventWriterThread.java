@@ -76,7 +76,7 @@ public final class AdminEventWriterThread implements Runnable {
             }
             try {
                 sink.publish(event);
-            } catch (RuntimeException ex) {
+            } catch (final RuntimeException ex) {
                 log.warn("md-fix-admin-writer: sink threw publishing event for plugin '{}'",
                         event.formatId(), ex);
             } finally {

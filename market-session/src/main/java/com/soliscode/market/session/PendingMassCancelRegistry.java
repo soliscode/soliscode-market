@@ -66,7 +66,7 @@ final class PendingMassCancelRegistry {
         PendingEntry entry = new PendingEntry(
                 clOrdId, massCancelResponse, symbol, expectedCount);
         byClOrdId.put(clOrdId, entry);
-        for (Long oid : dispatchedOrderIds) {
+        for (final Long oid : dispatchedOrderIds) {
             orderIdToClOrdId.put(oid, clOrdId);
         }
         return entry;

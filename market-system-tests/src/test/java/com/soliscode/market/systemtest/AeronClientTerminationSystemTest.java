@@ -70,7 +70,7 @@ class AeronClientTerminationSystemTest {
         Path kept = Path.of("target", "aeron-client-termination-logs");
         Files.createDirectories(kept);
         try (Stream<Path> files = Files.list(workDir)) {
-            for (Path file : files.filter(f -> f.getFileName().toString().endsWith(".log")).toList()) {
+            for (final Path file : files.filter(f -> f.getFileName().toString().endsWith(".log")).toList()) {
                 Files.copy(file, kept.resolve(file.getFileName()), StandardCopyOption.REPLACE_EXISTING);
             }
         }
@@ -234,7 +234,7 @@ class AeronClientTerminationSystemTest {
         try (Socket socket = new Socket()) {
             socket.connect(new InetSocketAddress("localhost", port), 2_000);
             return true;
-        } catch (IOException e) {
+        } catch (final IOException e) {
             return false;
         }
     }

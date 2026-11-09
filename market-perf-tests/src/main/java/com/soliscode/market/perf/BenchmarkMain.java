@@ -48,15 +48,15 @@ import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
 /// Run:
 ///   mvn -pl market-perf-tests compile exec:exec \
 ///       -Dbenchmark.ops=1000 -Dbenchmark.duration=60
-public final class BenchmarkHarness {
+public final class BenchmarkMain {
 
     static final String[] SYMBOLS    = {"AAPL", "MSFT", "GOOG", "AMZN", "TSLA"};
     static final String[] CLIENT_IDS = {"BMCLIENT1", "BMCLIENT2", "BMCLIENT3", "BMCLIENT4"};
     static final String   ACCEPTOR   = "BMMARKET";
 
-    private static final Logger log = LoggerFactory.getLogger(BenchmarkHarness.class);
+    private static final Logger LOG = LoggerFactory.getLogger(BenchmarkMain.class);
 
-    private BenchmarkHarness() {
+    private BenchmarkMain() {
         // utility class; entry point is main
     }
 
@@ -68,13 +68,13 @@ public final class BenchmarkHarness {
     public static void main(final String[] args) throws Exception {
         BenchmarkConfig config = BenchmarkConfig.fromSystemProperties();
         validateConfig(config);
-        log.info("Benchmark config: ops={} warmup={}s duration={}s instruments={} sessions={} format={}",
+        LOG.info("Benchmark config: ops={} warmup={}s duration={}s instruments={} sessions={} format={}",
                 config.ordersPerSecond(), config.warmupSeconds(), config.measurementSeconds(),
                 config.instrumentCount(), config.sessionCount(), config.outputFormat());
 
         int oePort = SharedPortAllocator.allocate();
         int mdPort = SharedPortAllocator.allocate();
-        log.info("Allocated ports: oe={} md={}", oePort, mdPort);
+        LOG.info("Allocated ports: oe={} md={}", oePort, mdPort);
 
         // topology-a activates TopologyAConfiguration (Transport + matching beans);
         // benchmark overrides instruments/sessions from application-benchmark.yml.
@@ -84,7 +84,7 @@ public final class BenchmarkHarness {
                      "--market.market-data.port=" + mdPort);
 
         ctx.getBean(MarketStateManager.class).open();
-        log.info("Market state opened");
+        LOG.info("Market state opened");
 
         FixTestClient[] clients = createClients(config, oePort);
         TestResetService resetService = ctx.getBean(TestResetService.class);
@@ -116,7 +116,7 @@ public final class BenchmarkHarness {
 
             writeResults(config, results);
         } finally {
-            for (FixTestClient c : clients) {
+            for (final FixTestClient c : clients) {
                 c.stop();
             }
             ctx.close();
@@ -132,14 +132,14 @@ public final class BenchmarkHarness {
             final FixTestClient[] clients, final String[] symbols,
             final TestResetService resetService) throws Exception {
 
-        log.info("--- {} | warmup={}s ---", name, config.warmupSeconds());
+        LOG.info("--- {} | warmup={}s ---", name, config.warmupSeconds());
         runPhase("WARMUP", config.warmupSeconds(), config.ordersPerSecond(), clients, symbols);
         resetService.resetAll();
-        for (FixTestClient c : clients) {
+        for (final FixTestClient c : clients) {
             c.clearCaptured();
         }
 
-        log.info("--- {} | measure={}s ---", name, config.measurementSeconds());
+        LOG.info("--- {} | measure={}s ---", name, config.measurementSeconds());
         long[] latenciesNs = runPhase("MEASURE", config.measurementSeconds(),
                 config.ordersPerSecond(), clients, symbols);
 
@@ -147,13 +147,13 @@ public final class BenchmarkHarness {
         ScenarioResult result = ScenarioResult.compute(name, config.ordersPerSecond(),
                 config.measurementSeconds(), latenciesNs);
 
-        log.info("RESULT {} ops={} p50={}ms p95={}ms p99={}ms p999={}ms max={}ms",
+        LOG.info("RESULT {} ops={} p50={}ms p95={}ms p99={}ms p999={}ms max={}ms",
                 name, String.format("%.1f", result.actualOps()),
                 fmt(result.p50Ms()), fmt(result.p95Ms()), fmt(result.p99Ms()),
                 fmt(result.p999Ms()), fmt(result.maxMs()));
 
         resetService.resetAll();
-        for (FixTestClient c : clients) {
+        for (final FixTestClient c : clients) {
             c.clearCaptured();
         }
         return result;
@@ -207,7 +207,7 @@ public final class BenchmarkHarness {
 
         try {
             drain.join(TimeUnit.SECONDS.toMillis((long) durationSeconds * 2 + 30));
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
         }
         return latenciesNs;
@@ -237,7 +237,7 @@ public final class BenchmarkHarness {
         for (int i = 0; i < config.sessionCount(); i++) {
             clients[i] = new FixTestClient("localhost", oePort, CLIENT_IDS[i], ACCEPTOR);
             clients[i].start();
-            log.info("Connected: {}", CLIENT_IDS[i]);
+            LOG.info("Connected: {}", CLIENT_IDS[i]);
         }
         return clients;
     }
@@ -272,7 +272,7 @@ public final class BenchmarkHarness {
         } else {
             writeJson(out, config, results);
         }
-        log.info("Results written to {}", out.toAbsolutePath());
+        LOG.info("Results written to {}", out.toAbsolutePath());
     }
 
     private static void writeJson(final Path out, final BenchmarkConfig config,
@@ -316,7 +316,7 @@ public final class BenchmarkHarness {
     private static void writeCsv(final Path out, final List<ScenarioResult> results) throws IOException {
         try (PrintWriter pw = new PrintWriter(Files.newBufferedWriter(out))) {
             pw.println("scenario,targetOps,actualOps,totalOrders,p50Ms,p95Ms,p99Ms,p999Ms,maxMs");
-            for (ScenarioResult r : results) {
+            for (final ScenarioResult r : results) {
                 pw.printf("%s,%d,%s,%d,%s,%s,%s,%s,%s%n",
                         r.name(), r.targetOps(), fmt(r.actualOps()), r.totalOrders(),
                         fmt(r.p50Ms()), fmt(r.p95Ms()), fmt(r.p99Ms()),

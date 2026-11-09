@@ -17,20 +17,10 @@
     <description>RFQ lifecycle engine — quote collection, selection, anonymization, execution</description>
 
     <properties>
-        <jacoco.minimum.coverage>0.80</jacoco.minimum.coverage>
+        <!-- T-0371: line coverage (the parent's counter), measured 0.9037, rounded down -->
+        <jacoco.minimum.coverage>0.90</jacoco.minimum.coverage>
     </properties>
 
-    <build>
-        <plugins>
-            <plugin>
-                <groupId>org.apache.maven.plugins</groupId>
-                <artifactId>maven-surefire-plugin</artifactId>
-                <configuration>
-                    <argLine>--enable-preview --sun-misc-unsafe-memory-access=allow -XX:+EnableDynamicAgentLoading -Xshare:off --add-exports java.base/jdk.internal.ref=ALL-UNNAMED --add-opens java.base/jdk.internal.misc=ALL-UNNAMED --add-opens java.base/sun.nio.ch=ALL-UNNAMED --add-opens java.base/java.lang.reflect=ALL-UNNAMED --add-opens java.base/java.lang=ALL-UNNAMED @{jacoco.surefireArgLine}</argLine>
-                </configuration>
-            </plugin>
-        </plugins>
-    </build>
 
     <dependencies>
         <dependency>

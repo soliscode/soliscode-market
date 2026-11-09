@@ -55,7 +55,7 @@ class FullyRestrictedVenueSystemTest extends TopologyASystemTest {
 
     private static Map<FeatureCategory, String> restricted() {
         Map<FeatureCategory, String> m = new LinkedHashMap<>();
-        for (FeatureCategory c : FeatureCategory.values()) {
+        for (final FeatureCategory c : FeatureCategory.values()) {
             m.put(c, "");
         }
         m.put(FeatureCategory.ORDER_TYPES, "LIMIT");
@@ -70,7 +70,7 @@ class FullyRestrictedVenueSystemTest extends TopologyASystemTest {
     @BeforeEach
     void restrictCatalog(final @Autowired SystemConfigService systemConfigService,
                          final @Autowired FeatureCatalogKeys featureCatalogKeys) throws Exception {
-        for (Map.Entry<FeatureCategory, String> e : RESTRICTED.entrySet()) {
+        for (final Map.Entry<FeatureCategory, String> e : RESTRICTED.entrySet()) {
             systemConfigService.set(featureCatalogKeys.key(e.getKey()), e.getValue(),
                     ADMIN, "FullyRestrictedVenueSystemTest").get(5, TimeUnit.SECONDS);
         }

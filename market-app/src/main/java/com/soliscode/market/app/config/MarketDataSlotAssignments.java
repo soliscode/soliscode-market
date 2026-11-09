@@ -27,7 +27,7 @@ public final class MarketDataSlotAssignments {
             final @Nullable SessionsProperties sessions) {
         Map<String, Integer> byCompId = new HashMap<>();
         if (firms != null && firms.firms() != null) {
-            for (FirmsProperties.Firm firm : firms.firms()) {
+            for (final FirmsProperties.Firm firm : firms.firms()) {
                 add(byCompId, firm.sessions(), "market.firms[" + firm.name() + "].sessions");
             }
         }
@@ -42,7 +42,7 @@ public final class MarketDataSlotAssignments {
         if (configs == null) {
             return;
         }
-        for (SessionsProperties.SessionConfig config : configs) {
+        for (final SessionsProperties.SessionConfig config : configs) {
             Integer slot = config.marketDataSlot();
             if (slot == null) {
                 continue;

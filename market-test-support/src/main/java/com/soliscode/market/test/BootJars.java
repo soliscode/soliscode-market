@@ -24,14 +24,14 @@ public final class BootJars {
         Path found = null;
         if (Files.isDirectory(directory)) {
             try (DirectoryStream<Path> jars = Files.newDirectoryStream(directory, module + "-*-boot.jar")) {
-                for (Path jar : jars) {
+                for (final Path jar : jars) {
                     if (found != null) {
                         found = null;
                         break;
                     }
                     found = jar;
                 }
-            } catch (IOException e) {
+            } catch (final IOException e) {
                 throw new UncheckedIOException("Failed to list " + directory, e);
             }
         }

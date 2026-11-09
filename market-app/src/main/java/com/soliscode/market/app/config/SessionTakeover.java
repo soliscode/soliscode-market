@@ -127,10 +127,10 @@ public final class SessionTakeover {
         // A new producer epoch, newer than the active's whenever the two started: the order ids and
         // the ExecIDs this process issues start above it, and every order id below is the active's.
         int epoch = Math.max(MatchingChannelCluster.epochNow(), bootEpoch + 1);
-        for (ClusterSessionTransport transport : shards) {
+        for (final ClusterSessionTransport transport : shards) {
             try {
                 transport.newEpoch(epoch);
-            } catch (IllegalStateException e) {
+            } catch (final IllegalStateException e) {
                 LOG.warn("Session takeover: the epoch stays ({})", e.getMessage());
             }
         }
@@ -142,7 +142,7 @@ public final class SessionTakeover {
         acceptor.setOrphanOrders(orphans);
 
         int sessions = 0;
-        for (SessionJournalFollower.Participant p : follower.participants()) {
+        for (final SessionJournalFollower.Participant p : follower.participants()) {
             if (takeOverOffline(p)) {
                 sessions++;
             }
@@ -162,7 +162,7 @@ public final class SessionTakeover {
         GtdExpiryMonitor gtd = gtdExpiryMonitor;
         if (gtd != null) {
             List<MutableOrderContext> recovered = new ArrayList<>();
-            for (long orderId : store.orderIdsByTimeInForce(TimeInForce.GTD.wireValue())) {
+            for (final long orderId : store.orderIdsByTimeInForce(TimeInForce.GTD.wireValue())) {
                 MutableOrderContext ctx = store.get(orderId);
                 if (ctx != null) {
                     recovered.add(ctx);

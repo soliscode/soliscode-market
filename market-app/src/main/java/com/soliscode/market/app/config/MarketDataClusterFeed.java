@@ -56,7 +56,7 @@ public final class MarketDataClusterFeed implements AutoCloseable {
     /// Connects to every shard of the cluster: blocks until each has a leader.
     ///
     /// @param settings the cluster connection's settings (`market.transport.matching-channel.cluster.*`)
-    /// @param client the Aeron client the readers use
+    /// @param clientArg the Aeron client the readers use
     void connect(final MatchingChannelCluster.Settings settings, final VenueAeronClient clientArg) {
         this.client = clientArg;
         String directory = clientArg.aeron().context().aeronDirectoryName();
@@ -106,7 +106,7 @@ public final class MarketDataClusterFeed implements AutoCloseable {
         buffer.getBytes(offset, scratch, 0, length);
         try {
             codec.decode(scratch, 0, length, broker);
-        } catch (RuntimeException e) {
+        } catch (final RuntimeException e) {
             decodeFailures++;
             LOG.warn("Market-data cluster feed: shard {} record {} not decoded: {}", shard, marketDataNumber,
                     e.toString());
@@ -121,7 +121,7 @@ public final class MarketDataClusterFeed implements AutoCloseable {
             for (int i = 0; i < readers.size(); i++) {
                 try {
                     work += readers.get(i).poll(FRAGMENT_LIMIT);
-                } catch (RuntimeException e) {
+                } catch (final RuntimeException e) {
                     if (running) {
                         LOG.warn("Market-data cluster feed: shard {} poll failed", i, e);
                     }
@@ -147,11 +147,11 @@ public final class MarketDataClusterFeed implements AutoCloseable {
         if (t != null) {
             try {
                 t.join(10_000);
-            } catch (InterruptedException e) {
+            } catch (final InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
         }
-        for (MarketDataStreamReader reader : readers) {
+        for (final MarketDataStreamReader reader : readers) {
             CloseHelper.quietClose(reader);
         }
         CloseHelper.quietClose(client);

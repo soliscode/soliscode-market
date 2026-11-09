@@ -96,15 +96,15 @@ class InMemoryLeaseManagerTest {
                         manager.isHeld();
                         manager.currentFencingToken();
                     }
-                } catch (Exception e) {
+                } catch (final Exception e) {
                     errors[0]++;
                 }
             });
         }
-        for (Thread t : threads) {
+        for (final Thread t : threads) {
             t.start();
         }
-        for (Thread t : threads) {
+        for (final Thread t : threads) {
             t.join(5000);
         }
         assertThat(errors[0]).isEqualTo(0);

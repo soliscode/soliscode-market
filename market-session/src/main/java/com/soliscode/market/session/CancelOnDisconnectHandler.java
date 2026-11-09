@@ -14,7 +14,7 @@ import com.soliscode.market.api.ParticipantIdWriter;
 /// the injected dependencies (which are thread-safe by their own contracts).
 public final class CancelOnDisconnectHandler {
 
-    private static final Logger log =
+    private static final Logger LOG =
             LoggerFactory.getLogger(CancelOnDisconnectHandler.class);
 
     private final SessionRegistry sessionRegistry;
@@ -112,7 +112,7 @@ public final class CancelOnDisconnectHandler {
             // CANCELLED confirmations, so registration would block this
             // participant's reconnection until the timeout fallback. The
             // orders remain live; this is an operator-visible incident.
-            log.error("Cancel-on-disconnect dispatch FAILED (queue full): sessionId={} "
+            LOG.error("Cancel-on-disconnect dispatch FAILED (queue full): sessionId={} "
                     + "openOrders={} — orders remain live, reconnection NOT gated",
                     sessionId, pendingCount);
             return;

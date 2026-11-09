@@ -117,7 +117,7 @@ class AeronTransportTest {
                         for (int i = 0; i < perThread; i++) {
                             assertThat(session.send(base + i)).isTrue();
                         }
-                    } catch (Throwable e) {
+                    } catch (final Throwable e) {
                         failures.add(e);
                     }
                 });
@@ -130,7 +130,7 @@ class AeronTransportTest {
             while (received.size() < threads * perThread && System.nanoTime() < deadline) {
                 matching.drain(received::add, 64);
             }
-            for (Thread sender : senders) {
+            for (final Thread sender : senders) {
                 sender.join();
             }
 

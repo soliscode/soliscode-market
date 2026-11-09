@@ -84,7 +84,7 @@ class TopologyBKafkaEventTopicsSystemTest {
 
     @AfterEach
     void stopAll() {
-        for (EventFeedService feed : feeds) {
+        for (final EventFeedService feed : feeds) {
             feed.close();
         }
         if (orders != null) {

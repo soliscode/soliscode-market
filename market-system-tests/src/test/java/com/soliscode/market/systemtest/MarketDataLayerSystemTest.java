@@ -93,10 +93,10 @@ class MarketDataLayerSystemTest {
 
     @AfterEach
     void teardown() {
-        for (AutoCloseable closeable : closeables) {
+        for (final AutoCloseable closeable : closeables) {
             try {
                 closeable.close();
-            } catch (Exception ignored) {
+            } catch (final Exception ignored) {
                 // best effort
             }
         }
@@ -324,7 +324,7 @@ class MarketDataLayerSystemTest {
             try {
                 trader.awaitExecReport(clOrdId, Duration.ofSeconds(10));
                 return;
-            } catch (RuntimeException e) {
+            } catch (final RuntimeException e) {
                 LOG.warn("Warm-up order {} not answered (T-0123 logon window): {}", attempt, e.toString());
             }
         }
@@ -406,7 +406,7 @@ class MarketDataLayerSystemTest {
             for (int port = base; port < base + size && free; port++) {
                 try (ServerSocket probe = new ServerSocket(port)) {
                     probe.setReuseAddress(true);
-                } catch (IOException e) {
+                } catch (final IOException e) {
                     free = false;
                 }
             }

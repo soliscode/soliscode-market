@@ -77,7 +77,7 @@ import com.soliscode.market.matching.MatchingInstruments;
 @Profile("matching-member")
 public class ClusterMemberConfiguration {
 
-    private static final Logger log = LoggerFactory.getLogger(ClusterMemberConfiguration.class);
+    private static final Logger LOG = LoggerFactory.getLogger(ClusterMemberConfiguration.class);
     private static final String PREFIX = "market.cluster.";
 
     /// Creates the configuration.
@@ -141,7 +141,8 @@ public class ClusterMemberConfiguration {
             processor.setAdminCommandProcessor(admin);
             processor.setMatchingEventListener(marketData.producer());
         });
-        members.add(launch(environment, 0, factory(output, marketData, instruments, admin), router.toString()));
+        members.add(launch(environment, 0, factory(output, marketData, instruments, admin),
+                "shard 0, the instrument router's"));
         for (int shard = 1; shard < shards; shard++) {
             OutputForwarder<MatchingCommand, MatchingEvent> shardOutput = new OutputForwarder<>();
             int createdShard = shard;
@@ -206,7 +207,7 @@ public class ClusterMemberConfiguration {
                 environment.getProperty(PREFIX + "output-stream-id", Integer.class, ClusterProtocol.OUTPUT_STREAM_ID),
                 // T-0266: half T-0092's 65536, as each record slot doubled (market data's books).
                 environment.getProperty(PREFIX + "output-ring", Integer.class, 1 << 15));
-        log.info("Matching cluster member {} of shard {}, of {} (base port {}, dir {}); {}", memberId, shard, hosts,
+        LOG.info("Matching cluster member {} of shard {}, of {} (base port {}, dir {}); {}", memberId, shard, hosts,
                 spec.basePort(), spec.baseDir(), wiring);
         return MatchingClusterMember.launch(spec, service);
     }
@@ -228,10 +229,10 @@ public class ClusterMemberConfiguration {
                     Files.createDirectories(parent);
                 }
                 Files.writeString(file, member.service().role().name());
-                log.info("Matching cluster member {} joined the cluster ({}); readiness in {}",
+                LOG.info("Matching cluster member {} joined the cluster ({}); readiness in {}",
                         member.spec().memberId(), member.service().role(), file);
-            } catch (IOException e) {
-                log.warn("Matching cluster member: could not write the readiness file {}: {}", file, e.toString());
+            } catch (final IOException e) {
+                LOG.warn("Matching cluster member: could not write the readiness file {}: {}", file, e.toString());
             }
         }, "cluster-member-readiness");
         thread.setDaemon(true);
@@ -246,7 +247,7 @@ public class ClusterMemberConfiguration {
         /// Stops every member.
         @Override
         public void close() {
-            for (MatchingClusterMember member : all) {
+            for (final MatchingClusterMember member : all) {
                 member.close();
             }
         }

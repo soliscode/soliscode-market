@@ -183,7 +183,7 @@ public final class AeronClientTerminationGuard {
         }
         try {
             component.close();
-        } catch (Exception e) {
+        } catch (final Exception e) {
             LOG.warn("Closing '{}' failed", name, e);
         }
     }

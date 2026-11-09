@@ -42,7 +42,7 @@ class OrderIdAllocatorTest {
                 .forEach(p -> {
                     try {
                         Files.deleteIfExists(p);
-                    } catch (IOException ignored) {
+                    } catch (final IOException ignored) {
                         // best effort cleanup
                     }
                 });
@@ -166,7 +166,7 @@ class OrderIdAllocatorTest {
                     ready.countDown();
                     try {
                         start.await();
-                    } catch (InterruptedException e) {
+                    } catch (final InterruptedException e) {
                         Thread.currentThread().interrupt();
                         return;
                     }
@@ -196,7 +196,7 @@ class OrderIdAllocatorTest {
             a.allocateNext();
             // unreachable
             assertThat(false).as("allocateNext on a non-open allocator must throw").isTrue();
-        } catch (OrderIdAllocator.OrderIdAllocatorFsyncException expected) {
+        } catch (final OrderIdAllocator.OrderIdAllocatorFsyncException expected) {
             // ok
         }
     }

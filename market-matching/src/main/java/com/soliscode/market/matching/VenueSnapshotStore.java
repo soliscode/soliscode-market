@@ -58,7 +58,7 @@ public final class VenueSnapshotStore {
             Files.write(tmp, file.array());
             Files.move(tmp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
             prune();
-        } catch (IOException e) {
+        } catch (final IOException e) {
             throw new UncheckedIOException("Writing venue snapshot " + seqNo + " to " + dir + " failed", e);
         }
     }
@@ -67,7 +67,7 @@ public final class VenueSnapshotStore {
     ///
     /// @return the snapshot bytes (without the trailer), or `null`
     public byte @Nullable [] latest() {
-        for (Path file : snapshotsNewestFirst()) {
+        for (final Path file : snapshotsNewestFirst()) {
             try {
                 byte[] data = Files.readAllBytes(file);
                 if (data.length <= Integer.BYTES) {
@@ -85,7 +85,7 @@ public final class VenueSnapshotStore {
                 byte[] body = new byte[bodyLength];
                 System.arraycopy(data, 0, body, 0, bodyLength);
                 return body;
-            } catch (IOException e) {
+            } catch (final IOException e) {
                 LOG.warn("Venue snapshot {} unreadable ({}); skipped", file, e.toString());
             }
         }
@@ -111,7 +111,7 @@ public final class VenueSnapshotStore {
             }).forEach(snapshots::add);
             snapshots.sort(Comparator.comparingLong(VenueSnapshotStore::seqNoOf).reversed());
             return snapshots;
-        } catch (IOException e) {
+        } catch (final IOException e) {
             throw new UncheckedIOException("Listing venue snapshots in " + dir + " failed", e);
         }
     }
@@ -124,7 +124,7 @@ public final class VenueSnapshotStore {
         String name = file.getFileName().toString();
         try {
             return Long.parseLong(name.substring(PREFIX.length(), name.length() - SUFFIX.length()));
-        } catch (NumberFormatException e) {
+        } catch (final NumberFormatException e) {
             return -1L;
         }
     }

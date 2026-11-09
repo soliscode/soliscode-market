@@ -120,7 +120,7 @@ class MatchingClusterLatencyBenchmark {
                     processes.number(leader, "outputOfferFailures"));
             path.close();
         }
-        for (Phase phase : List.of(Phase.SLOW, Phase.FAST)) {
+        for (final Phase phase : List.of(Phase.SLOW, Phase.FAST)) {
             LOG.info("Spike {} orders/s, idle {}: baseline {} | cluster {} | p99 difference {} µs", phase.rate, IDLE,
                     baseline.of(phase), cluster.of(phase),
                     (cluster.of(phase).p99 - baseline.of(phase).p99) / 1_000);
@@ -143,7 +143,7 @@ class MatchingClusterLatencyBenchmark {
             final int matching) {
         Result result = new Result();
         long nextOrderId = 1_000_000L;
-        for (Phase phase : Phase.values()) {
+        for (final Phase phase : Phase.values()) {
             int seconds = phase == Phase.WARM_UP ? WARM_UP_SECONDS : RUN_SECONDS;
             int orders = phase.rate * seconds;
             ack.start(nextOrderId, orders);

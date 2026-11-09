@@ -20,7 +20,10 @@
 
     <properties>
         <skip.perf.tests>true</skip.perf.tests>
-        <jacoco.check.skip>true</jacoco.check.skip>
+        <!-- T-0371: the parent requires a floor in every module with main code. Nothing here runs
+             under JaCoCo (Surefire runs no tests; the perf ITs run uninstrumented), so the measured
+             line coverage, and the floor, is 0. -->
+        <jacoco.minimum.coverage>0.00</jacoco.minimum.coverage>
         <!-- Benchmark defaults — override any of these with -Dbenchmark.xxx=value -->
         <benchmark.ops>500</benchmark.ops>
         <benchmark.warmup>10</benchmark.warmup>
@@ -65,7 +68,7 @@
             <artifactId>market-transport</artifactId>
         </dependency>
 
-        <!-- Test infrastructure (compile scope: BenchmarkHarness main class uses FixTestClient) -->
+        <!-- Test infrastructure (compile scope: BenchmarkMain main class uses FixTestClient) -->
         <dependency>
             <groupId>com.soliscode</groupId>
             <artifactId>market-test-support</artifactId>
@@ -107,20 +110,12 @@
             <scope>test</scope>
         </dependency>
 
-        <!-- Logging at test runtime -->
+        <!-- Logging at test runtime: Spring Boot's Logback, from spring-boot-starter-test. T-0371: no
+             log4j-slf4j2-impl here: with Boot's log4j-to-slf4j it was a second SLF4J binding, and the
+             two jars share a class (the parent's enforcer, banDuplicateClasses). -->
         <dependency>
             <groupId>org.slf4j</groupId>
             <artifactId>slf4j-api</artifactId>
-        </dependency>
-        <dependency>
-            <groupId>org.apache.logging.log4j</groupId>
-            <artifactId>log4j-slf4j2-impl</artifactId>
-            <scope>test</scope>
-        </dependency>
-        <dependency>
-            <groupId>org.apache.logging.log4j</groupId>
-            <artifactId>log4j-core</artifactId>
-            <scope>test</scope>
         </dependency>
     </dependencies>
 
@@ -157,16 +152,17 @@
         <plugins>
             <!-- JMH annotation processor wired into the main compile phase so
                  the generated BenchmarkList / GeneratedBenchmark sources are
-                 produced before the IT test compiler runs. -->
+                 produced before the IT test compiler runs. T-0371: appended to the
+                 parent's ErrorProne arguments and processors (its error-prone profile sets
+                 them on default-compile, which would otherwise replace these). -->
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-compiler-plugin</artifactId>
                 <configuration>
-                    <release>25</release>
-                    <compilerArgs>
+                    <compilerArgs combine.children="append">
                         <arg>--enable-preview</arg>
                     </compilerArgs>
-                    <annotationProcessorPaths>
+                    <annotationProcessorPaths combine.children="append">
                         <path>
                             <groupId>org.openjdk.jmh</groupId>
                             <artifactId>jmh-generator-annprocess</artifactId>
@@ -184,14 +180,6 @@
                     <skipTests>true</skipTests>
                 </configuration>
             </plugin>
-            <!-- JaCoCo: benchmarks run in a forked JVM; instrumentation is not meaningful. -->
-            <plugin>
-                <groupId>org.jacoco</groupId>
-                <artifactId>jacoco-maven-plugin</artifactId>
-                <configuration>
-                    <skip>true</skip>
-                </configuration>
-            </plugin>
 
             <!-- Failsafe: runs *IT.java during the integration-test phase.
                  Gated by skip.perf.tests (default: true). -->
@@ -207,6 +195,9 @@
                          @DirtiesContext(AFTER_CLASS). -->
                     <forkCount>1</forkCount>
                     <reuseForks>false</reuseForks>
+                    <!-- A plain argLine on purpose (T-0371): not the root's argLine property, which
+                         JaCoCo fills with its agent. The benchmarks run uninstrumented, with their
+                         own heap and GC flags. -->
                     <argLine>--enable-preview
                         --sun-misc-unsafe-memory-access=allow
                         -XX:+EnableDynamicAgentLoading
@@ -289,7 +280,7 @@
                         <argument>-Dbenchmark.output=${benchmark.output}</argument>
                         <argument>-cp</argument>
                         <argument>${project.build.outputDirectory}:${bench.cp}</argument>
-                        <argument>com.soliscode.market.perf.BenchmarkHarness</argument>
+                        <argument>com.soliscode.market.perf.BenchmarkMain</argument>
                     </arguments>
                 </configuration>
             </plugin>

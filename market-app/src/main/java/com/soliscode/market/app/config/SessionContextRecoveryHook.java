@@ -48,7 +48,7 @@ import com.soliscode.market.session.OrderContextStore;
 /// See ADR 020 (`docs/system-design/system/decisions/020-ownership-identity-across-restart.md`).
 public final class SessionContextRecoveryHook {
 
-    private static final Logger log = LoggerFactory.getLogger(SessionContextRecoveryHook.class);
+    private static final Logger LOG = LoggerFactory.getLogger(SessionContextRecoveryHook.class);
 
     private final boolean persistenceEnabled;
     private final EventLogCatchUpReader.@Nullable CatchUpResult catchUpResult;
@@ -92,13 +92,13 @@ public final class SessionContextRecoveryHook {
         this.persistenceEnabled = (writer != null && eventLogCatchUp != null);
         if (writer != null && eventLogCatchUp != null) {
             store.replay();
-            log.info("OrderContextStore replay complete: size={}", store.size());
+            LOG.info("OrderContextStore replay complete: size={}", store.size());
             EventLogCatchUpReader.CatchUpResult result = eventLogCatchUp.catchUp();
-            log.info("EventLog catch-up complete: events={}, highWatermark={}",
+            LOG.info("EventLog catch-up complete: events={}, highWatermark={}",
                     result.eventCount(), result.highWatermark());
             this.catchUpResult = result;
         } else {
-            log.info("Session context recovery hook: persistence disabled, skipping replay");
+            LOG.info("Session context recovery hook: persistence disabled, skipping replay");
             this.catchUpResult = null;
         }
         // Recovery is complete once replay+catch-up finish (persistence
@@ -120,7 +120,7 @@ public final class SessionContextRecoveryHook {
                 marketAcceptor.setOverdueExpiryHold(gtdExpiryMonitor::overdueExpiryPending);
             }
             List<MutableOrderContext> recovered = new ArrayList<>();
-            for (long orderId : store.orderIdsByTimeInForce(TimeInForce.GTD.wireValue())) {
+            for (final long orderId : store.orderIdsByTimeInForce(TimeInForce.GTD.wireValue())) {
                 MutableOrderContext ctx = store.get(orderId);
                 if (ctx != null) {
                     recovered.add(ctx);
@@ -139,7 +139,7 @@ public final class SessionContextRecoveryHook {
             // reset to their initial values on restart — T-0056).
             marketAcceptor.seedOrderIdCounter(store.maxOrderIdCounter() + 1);
             marketAcceptor.setRecoveryComplete();
-            log.info("MarketAcceptor recovery flag set; FIX logons now accepted");
+            LOG.info("MarketAcceptor recovery flag set; FIX logons now accepted");
         }
     }
 

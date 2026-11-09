@@ -18,7 +18,7 @@ import org.slf4j.LoggerFactory;
 /// Thread safety: called by the end-of-day run, which serialises its runs.
 public class EodController {
 
-    private static final Logger log = LoggerFactory.getLogger(EodController.class);
+    private static final Logger LOG = LoggerFactory.getLogger(EodController.class);
 
     private final EodCutLocator cuts;
     private final EodProcessor eodProcessor;
@@ -50,7 +50,7 @@ public class EodController {
     public void settle(final LocalDate businessDate) {
         long[] cutSeqNos = new long[eodProcessor.sourceCount()];
         cutSeqNos[0] = cutOf(0, cuts, businessDate);
-        for (Map.Entry<Integer, EodCutLocator> other : sourceCuts.entrySet()) {
+        for (final Map.Entry<Integer, EodCutLocator> other : sourceCuts.entrySet()) {
             cutSeqNos[other.getKey()] = cutOf(other.getKey(), other.getValue(), businessDate);
         }
         eodProcessor.run(cutSeqNos, businessDate);
@@ -65,7 +65,7 @@ public class EodController {
                 throw new IllegalStateException("no EOD_CUT marker for " + businessDate
                         + " reached the settlement events of source " + source + " in time");
             }
-            log.info("EOD_CUT: businessDate={} source={} ends at position {}", businessDate, source, cut);
+            LOG.info("EOD_CUT: businessDate={} source={} ends at position {}", businessDate, source, cut);
         }
         return cut;
     }

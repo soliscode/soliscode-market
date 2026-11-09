@@ -83,7 +83,7 @@ import io.etcd.jetcd.Client;
 @EnableConfigurationProperties(CoordinatorProperties.class)
 public class OrchestratorCoordinatorApplication {
 
-    private static final Logger log = LoggerFactory.getLogger(OrchestratorCoordinatorApplication.class);
+    private static final Logger LOG = LoggerFactory.getLogger(OrchestratorCoordinatorApplication.class);
 
     /// Creates the coordinator application bean definitions holder.
     public OrchestratorCoordinatorApplication() {
@@ -215,8 +215,8 @@ public class OrchestratorCoordinatorApplication {
             lease,
             props.coordinatorId(),
             props.leaseTtlSeconds(),
-            () -> log.info("Coordinator {} acquired lease", props.coordinatorId()),
-            () -> log.warn("Coordinator {} lost lease", props.coordinatorId()));
+            () -> LOG.info("Coordinator {} acquired lease", props.coordinatorId()),
+            () -> LOG.warn("Coordinator {} lost lease", props.coordinatorId()));
     }
 
     // ---- deploy path ----------------------------------------------
@@ -293,7 +293,7 @@ public class OrchestratorCoordinatorApplication {
             ageNanos(step),
             props.minEtcdQuorum(),
             hostStore.read(hostIdOf(step.processId())).isPresent(),
-            migrationsTargetingHost(migrationStore, hostIdOf(step.processId())));
+            anyMigrationOpen(migrationStore));
     }
 
     /// Builds the deploy driver over its collaborating beans.
@@ -510,7 +510,7 @@ public class OrchestratorCoordinatorApplication {
                 try {
                     return agent.processStatus(hostId, role)
                         .map(s -> new MarketDataSlotBinder.ProcessState(s.running(), s.ready(), s.pid()));
-                } catch (RuntimeException e) {
+                } catch (final RuntimeException e) {
                     return Optional.empty();
                 }
             });
@@ -525,6 +525,8 @@ public class OrchestratorCoordinatorApplication {
         return new MarketDataLayer(agent, MarketDataParticipants::of);
     }
 
+    // The tick's future is not kept: the bean's destroy method, shutdownNow, stops it, and the
+    // tick catches its own failures.
     /// Runs the slot binder every second while this coordinator is the active one, or, if it does
     /// not contend for the coordinator lease, always (its writes are compare-and-sets, so two
     /// coordinators never both bind a slot).
@@ -533,6 +535,7 @@ public class OrchestratorCoordinatorApplication {
     /// @param lease the coordinator lease
     /// @return the ticker
     @Bean(destroyMethod = "shutdownNow")
+    @SuppressWarnings("FutureReturnValueIgnored")
     public ScheduledExecutorService marketDataSlotTicker(final MarketDataSlotBinder binder,
             final CoordinatorLeaseManager lease) {
         ScheduledExecutorService ticker = Executors.newSingleThreadScheduledExecutor(r -> {
@@ -546,8 +549,8 @@ public class OrchestratorCoordinatorApplication {
             }
             try {
                 binder.tick();
-            } catch (RuntimeException e) {
-                log.warn("Market-data slot binder: {}", e.toString());
+            } catch (final RuntimeException e) {
+                LOG.warn("Market-data slot binder: {}", e.toString());
             }
         }, 1, 1, TimeUnit.SECONDS);
         return ticker;
@@ -564,11 +567,11 @@ public class OrchestratorCoordinatorApplication {
         DeployStateStore store = event.getApplicationContext().getBean(DeployStateStore.class);
         List<String> candidateDeployIds = store.listDeployIds();
         if (candidateDeployIds.isEmpty()) {
-            log.info("No in-flight deploys to resume");
+            LOG.info("No in-flight deploys to resume");
             return;
         }
         List<DeployStatus> resumed = driver.resumeInFlightDeploys(candidateDeployIds);
-        log.info("Resumed {} in-flight deploy(s) on startup", resumed.size());
+        LOG.info("Resumed {} in-flight deploy(s) on startup", resumed.size());
     }
 
     // ---- helpers --------------------------------------------------
@@ -583,7 +586,7 @@ public class OrchestratorCoordinatorApplication {
         return startedAtNs > 0 ? System.nanoTime() - startedAtNs : 0L;
     }
 
-    private static boolean migrationsTargetingHost(final EtcdMigrationStore store, final String hostId) {
+    private static boolean anyMigrationOpen(final EtcdMigrationStore store) {
         // v1: conservative — flag the host as "has migration in progress"
         // if any open migration exists. MigrationRecord carries shard ids
         // not host ids, so we'd need a manifest lookup to do per-host

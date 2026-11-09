@@ -84,12 +84,12 @@ public class TimerWindowStrategy implements QuoteWindowStrategy {
             try {
                 Duration d = resolver.effectiveValue(instrumentId, GroupableField.RFQ_QUOTE_WINDOW);
                 if (d != null) {
-                    long s = d.getSeconds();
+                    long s = d.toSeconds();
                     if (s > 0) {
                         return s;
                     }
                 }
-            } catch (RuntimeException ignored) {
+            } catch (final RuntimeException ignored) {
                 // Defensive: any resolver failure (e.g., unknown instrument
                 // during cold-path miss) falls back to the static default.
             }

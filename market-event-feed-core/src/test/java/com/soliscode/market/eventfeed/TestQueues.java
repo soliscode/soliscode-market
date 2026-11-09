@@ -31,7 +31,7 @@ final class TestQueues {
         List<Long> indexes = new ArrayList<>();
         try (ChronicleQueue queue = ChronicleQueue.singleBuilder(dir).rollCycle(LegacyRollCycles.DAILY).build()) {
             ExcerptAppender appender = queue.createAppender();
-            for (long value : values) {
+            for (final long value : values) {
                 try (DocumentContext dc = appender.writingDocument()) {
                     dc.wire().bytes().writeLong(value);
                 }
@@ -57,11 +57,11 @@ final class TestQueues {
                 try {
                     BasicFileAttributes attrs = Files.readAttributes(p, BasicFileAttributes.class);
                     files.put(root.relativize(p).toString(), attrs.size() + "@" + attrs.lastModifiedTime());
-                } catch (IOException e) {
+                } catch (final IOException e) {
                     throw new UncheckedIOException(e);
                 }
             });
-        } catch (IOException e) {
+        } catch (final IOException e) {
             throw new UncheckedIOException(e);
         }
         return files;
@@ -73,11 +73,11 @@ final class TestQueues {
             walk.sorted((a, b) -> b.compareTo(a)).forEach(p -> {
                 try {
                     Files.delete(p);
-                } catch (IOException e) {
+                } catch (final IOException e) {
                     throw new UncheckedIOException(e);
                 }
             });
-        } catch (IOException e) {
+        } catch (final IOException e) {
             throw new UncheckedIOException(e);
         }
     }

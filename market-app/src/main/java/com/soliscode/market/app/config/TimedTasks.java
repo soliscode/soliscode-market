@@ -29,7 +29,7 @@ public final class TimedTasks {
     /// @return the tasks
     public List<TimedTaskStatus> all() {
         List<TimedTaskStatus> all = new ArrayList<>();
-        for (Supplier<List<TimedTaskStatus>> source : sources) {
+        for (final Supplier<List<TimedTaskStatus>> source : sources) {
             all.addAll(source.get());
         }
         return all;

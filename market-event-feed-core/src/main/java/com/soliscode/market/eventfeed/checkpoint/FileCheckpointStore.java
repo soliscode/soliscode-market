@@ -32,7 +32,7 @@ import com.soliscode.market.api.PriceScale;
 /// Thread safety: used by the single feed thread only.
 public final class FileCheckpointStore implements CheckpointStore {
 
-    private static final Logger log = LoggerFactory.getLogger(FileCheckpointStore.class);
+    private static final Logger LOG = LoggerFactory.getLogger(FileCheckpointStore.class);
 
     private static final String HEADER = "# market-event-feed checkpoint v2";
     private static final String STATE_PREFIX = "@state.";
@@ -49,7 +49,7 @@ public final class FileCheckpointStore implements CheckpointStore {
     /// @throws IllegalArgumentException if `fileArg` is inside a venue directory
     public FileCheckpointStore(final Path fileArg, final Collection<Path> venueDirs) {
         Path normalised = fileArg.toAbsolutePath().normalize();
-        for (Path venueDir : venueDirs) {
+        for (final Path venueDir : venueDirs) {
             if (normalised.startsWith(venueDir.toAbsolutePath().normalize())) {
                 throw new IllegalArgumentException("checkpoint file " + fileArg
                         + " is inside venue directory " + venueDir + " (ADR-037 rule I-2)");
@@ -74,7 +74,7 @@ public final class FileCheckpointStore implements CheckpointStore {
             Map<String, Long> positions = new LinkedHashMap<>();
             Map<String, byte[]> states = new LinkedHashMap<>();
             String scale = null;
-            for (String line : Files.readAllLines(file, StandardCharsets.UTF_8)) {
+            for (final String line : Files.readAllLines(file, StandardCharsets.UTF_8)) {
                 String trimmed = line.strip();
                 if (trimmed.isEmpty() || trimmed.startsWith("#")) {
                     continue;
@@ -94,14 +94,14 @@ public final class FileCheckpointStore implements CheckpointStore {
                 }
             }
             if (!Integer.toString(PriceScale.DECIMALS).equals(scale)) {
-                log.warn("checkpoint {} was written before T-0290, with prices at 4 decimals; the venue now holds"
+                LOG.warn("checkpoint {} was written before T-0290, with prices at 4 decimals; the venue now holds"
                         + " them to {} (ADR 046). Cold-starting from the start of the sources.", file,
                         PriceScale.DECIMALS);
                 return Checkpoint.EMPTY;
             }
             return new Checkpoint(positions, states);
-        } catch (IOException | RuntimeException e) {
-            log.warn("checkpoint {} unreadable, cold-starting: {}", file, e.toString());
+        } catch (final IOException | RuntimeException e) {
+            LOG.warn("checkpoint {} unreadable, cold-starting: {}", file, e.toString());
             return Checkpoint.EMPTY;
         }
     }
@@ -123,10 +123,10 @@ public final class FileCheckpointStore implements CheckpointStore {
             Files.write(temp, lines, StandardCharsets.UTF_8);
             try {
                 Files.move(temp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-            } catch (AtomicMoveNotSupportedException e) {
+            } catch (final AtomicMoveNotSupportedException e) {
                 Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING);
             }
-        } catch (IOException e) {
+        } catch (final IOException e) {
             throw new UncheckedIOException("cannot write checkpoint " + file, e);
         }
     }

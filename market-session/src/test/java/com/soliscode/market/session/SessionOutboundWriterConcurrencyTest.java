@@ -49,7 +49,7 @@ class SessionOutboundWriterConcurrencyTest {
             threads[t] = new Thread(() -> {
                 try {
                     start.await();
-                } catch (InterruptedException e) {
+                } catch (final InterruptedException e) {
                     Thread.currentThread().interrupt();
                     return;
                 }
@@ -60,7 +60,7 @@ class SessionOutboundWriterConcurrencyTest {
             threads[t].start();
         }
         start.countDown();
-        for (Thread t : threads) {
+        for (final Thread t : threads) {
             t.join(30_000);
         }
 

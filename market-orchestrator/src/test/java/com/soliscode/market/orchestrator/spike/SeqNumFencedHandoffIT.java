@@ -18,6 +18,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.io.TempDir;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import com.soliscode.market.orchestrator.handoff.HandoffStore;
 import com.soliscode.market.orchestrator.handoff.SeqNumFencedHandoff;
@@ -57,6 +59,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// noted in T-0081's scope.
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class SeqNumFencedHandoffIT {
+
+    private static final Logger LOG = LoggerFactory.getLogger(SeqNumFencedHandoffIT.class);
 
     private static final int N_HANDOFFS = 50;
     private static final long SUBMIT_INTERVAL_NANOS = Duration.ofMillis(5).toNanos();
@@ -146,7 +150,7 @@ class SeqNumFencedHandoffIT {
                         LockSupport.parkNanos(Duration.ofMillis(1).toNanos());
                     }
                 }
-            } catch (Throwable t) {
+            } catch (final Throwable t) {
                 driverError.set(t);
             }
         }, "submit-driver");
@@ -179,11 +183,11 @@ class SeqNumFencedHandoffIT {
         long maxGapNs = assertSubmitterPauseUnder(acceptances, MAX_SUBMITTER_GAP_NS);
         assertLeaseFenceConsistency(handoffAudit);
 
-        System.out.printf(
-            "[T-0081] %d handoffs, %d acceptances, max submitter gap = %.2f ms (limit %.0f ms)%n",
+        LOG.info("{}", String.format(
+            "[T-0081] %d handoffs, %d acceptances, max submitter gap = %.2f ms (limit %.0f ms)",
             N_HANDOFFS, acceptances.size(),
             maxGapNs / 1_000_000.0,
-            MAX_SUBMITTER_GAP_NS / 1_000_000.0);
+            MAX_SUBMITTER_GAP_NS / 1_000_000.0));
     }
 
     private static StandinWorker currentPrimary(final HandoffStore handoffStore,
@@ -201,7 +205,7 @@ class SeqNumFencedHandoffIT {
             return List.of();
         }
         List<Long> out = new ArrayList<>();
-        for (String line : Files.readAllLines(log, StandardCharsets.UTF_8)) {
+        for (final String line : Files.readAllLines(log, StandardCharsets.UTF_8)) {
             if (line.isBlank()) {
                 continue;
             }
@@ -229,7 +233,7 @@ class SeqNumFencedHandoffIT {
         Set<Long> union = new HashSet<>(w1Set);
         union.addAll(w2Set);
         Set<Long> driverSet = new HashSet<>();
-        for (Acceptance a : driverAcceptances) {
+        for (final Acceptance a : driverAcceptances) {
             driverSet.add(a.seqNum);
         }
         assertThat(union)
@@ -240,7 +244,7 @@ class SeqNumFencedHandoffIT {
     private static void assertMonotonicAcrossHandoff(final List<Acceptance> acceptances) {
         String currentWorker = null;
         long lastSeqFromCurrent = 0;
-        for (Acceptance a : acceptances) {
+        for (final Acceptance a : acceptances) {
             if (currentWorker == null) {
                 currentWorker = a.acceptingWorker;
                 lastSeqFromCurrent = a.seqNum;
@@ -278,7 +282,7 @@ class SeqNumFencedHandoffIT {
     }
 
     private static void assertLeaseFenceConsistency(final List<HandoffSnapshot> snapshots) {
-        for (HandoffSnapshot s : snapshots) {
+        for (final HandoffSnapshot s : snapshots) {
             switch (s.state) {
                 case "STEADY", "COMPLETE", "PROMOTING", "DRAINING" -> {
                     assertThat(s.leaseHolder)

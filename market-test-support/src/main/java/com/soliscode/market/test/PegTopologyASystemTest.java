@@ -109,6 +109,9 @@ public abstract class PegTopologyASystemTest {
 
         static volatile boolean initialized;
 
+        // boundEnv == env: the same Spring environment object, not an equal one, says the shared
+        // session belongs to this context.
+        @SuppressWarnings("ReferenceEquality")
         static synchronized void ensureStarted(final Environment env,
                 final com.soliscode.market.session.MarketStateManager marketStateManager,
                 final MediaDriver mediaDriver,
@@ -131,7 +134,7 @@ public abstract class PegTopologyASystemTest {
                 if (orderEntryClient != null) {
                 try {
                     orderEntryClient.stop();
-                } catch (RuntimeException e) {
+                } catch (final RuntimeException e) {
                     // best-effort: the engine behind it is already gone
                 }
                 orderEntryClient = null;
@@ -139,7 +142,7 @@ public abstract class PegTopologyASystemTest {
                 if (marketDataClient != null) {
                 try {
                     marketDataClient.stop();
-                } catch (RuntimeException e) {
+                } catch (final RuntimeException e) {
                     // best-effort: the engine behind it is already gone
                 }
                 marketDataClient = null;
@@ -147,7 +150,7 @@ public abstract class PegTopologyASystemTest {
                 if (artioOrderEntryClient != null) {
                 try {
                     artioOrderEntryClient.stop();
-                } catch (RuntimeException e) {
+                } catch (final RuntimeException e) {
                     // best-effort: the engine behind it is already gone
                 }
                 artioOrderEntryClient = null;
@@ -155,7 +158,7 @@ public abstract class PegTopologyASystemTest {
                 if (artioMarketDataClient != null) {
                 try {
                     artioMarketDataClient.stop();
-                } catch (RuntimeException e) {
+                } catch (final RuntimeException e) {
                     // best-effort: the engine behind it is already gone
                 }
                 artioMarketDataClient = null;
@@ -256,10 +259,10 @@ public abstract class PegTopologyASystemTest {
 
     @AfterEach
     void stopAdditionalArtioClients() {
-        for (ArtioFixTestClient client : additionalArtioClients) {
+        for (final ArtioFixTestClient client : additionalArtioClients) {
             try {
                 client.stop();
-            } catch (RuntimeException e) {
+            } catch (final RuntimeException e) {
                 // Best-effort teardown.
             }
         }
@@ -278,7 +281,7 @@ public abstract class PegTopologyASystemTest {
             }
             try {
                 Thread.sleep(5L);
-            } catch (InterruptedException e) {
+            } catch (final InterruptedException e) {
                 Thread.currentThread().interrupt();
                 return;
             }

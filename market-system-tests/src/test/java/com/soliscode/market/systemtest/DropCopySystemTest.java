@@ -193,7 +193,7 @@ class DropCopySystemTest extends TopologyASystemTest {
         while (System.currentTimeMillis() < deadline && tcrCount < 2) {
             LockSupport.parkNanos(100_000_000L);
             tcrCount = 0;
-            for (FixView m : dcClient.capturedMessages()) {
+            for (final FixView m : dcClient.capturedMessages()) {
                 if ("AE".equals(m.msgType())) {
                     tcrCount++;
                 }

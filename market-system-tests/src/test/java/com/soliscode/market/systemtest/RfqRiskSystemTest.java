@@ -70,7 +70,7 @@ class RfqRiskSystemTest extends RfqVenueSupport {
     void liftEveryBlock() throws Exception {
         venue.getBean(KillSwitchRegistry.class).clearAll();
         InMemoryMembershipService membership = venue.getBean(InMemoryMembershipService.class);
-        for (int firm : new int[] {ALPHA, BETA}) {
+        for (final int firm : new int[] {ALPHA, BETA}) {
             if (membership.findFirm(firm).orElseThrow().suspended()) {
                 membership.resumeFirm(firm, Principal.SYSTEM, "T-0308 test teardown").get();
             }

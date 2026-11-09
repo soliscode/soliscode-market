@@ -33,7 +33,7 @@ class InMemoryTradingCalendarTest {
     @Test
     @DisplayName("the default calendar trades monday to friday")
     void theDefaultCalendarTradesMondayToFriday() {
-        for (TradingCalendar calendar : new TradingCalendar[] {
+        for (final TradingCalendar calendar : new TradingCalendar[] {
             InMemoryTradingCalendar.weekdays(), TradingCalendar.WEEKDAYS}) {
             assertThat(calendar.isTradingDay(FRIDAY)).isTrue();
             assertThat(calendar.isTradingDay(SATURDAY)).isFalse();

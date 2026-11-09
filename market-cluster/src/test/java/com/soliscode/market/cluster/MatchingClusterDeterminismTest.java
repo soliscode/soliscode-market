@@ -45,7 +45,7 @@ class MatchingClusterDeterminismTest {
                 reader.poll(256);
             };
 
-            for (MatchingCommand command : SpikeWorkload.scripted()) {
+            for (final MatchingCommand command : SpikeWorkload.scripted()) {
                 send(client, command, work);
             }
             sendCollar(client, work);

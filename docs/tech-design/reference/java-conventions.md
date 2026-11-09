@@ -13,7 +13,8 @@
 | Classes | PascalCase | `ClobMatchingEngine`, `OrderContextStore` |
 | Interfaces | PascalCase, no `I` prefix | `MatchingEngine`, `Transport<C,E>`, `Codec<C,E>` |
 | Enums | PascalCase class, UPPER_SNAKE values | `Side.BUY`, `ExecType.PARTIAL_FILL` |
-| Constants | UPPER_SNAKE_CASE | `METADATA_LENGTH`, `VALUES_LENGTH` |
+| Constants | UPPER_SNAKE_CASE, the logger too (Checkstyle `ConstantName`, T-0371) | `METADATA_LENGTH`, `private static final Logger LOG` |
+| Classes with `main()` | named `*Main` or `*Application` (Checkstyle `UncommentedMain`, T-0371) | `OrchestratorMain`, `MarketApplication` |
 | SBE field IDs | Numeric, sequential per message | `commandType=1`, `sessionId=2`, `instrumentId=3` |
 | Methods, main and test code | camelCase, `^[a-z][a-zA-Z0-9]*$`, no underscores (Checkstyle `MethodName`) | `matchIncoming`, `shouldRejectOrderWhenPriceIsZero` |
 | Test methods | camelCase name, with the readable sentence in `@DisplayName` | `@DisplayName("should reject order when price is zero")` on `shouldRejectOrderWhenPriceIsZero()` |

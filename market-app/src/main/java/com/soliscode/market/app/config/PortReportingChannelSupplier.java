@@ -61,7 +61,7 @@ final class PortReportingChannelSupplier extends DefaultTcpChannelSupplier {
             if (address instanceof InetSocketAddress inet) {
                 listener.accept(inet.getPort());
             }
-        } catch (IOException e) {
+        } catch (final IOException e) {
             throw new IllegalStateException("Could not read the port the acceptor bound", e);
         }
     }
@@ -70,7 +70,7 @@ final class PortReportingChannelSupplier extends DefaultTcpChannelSupplier {
         try {
             return MethodHandles.privateLookupIn(DefaultTcpChannelSupplier.class, MethodHandles.lookup())
                     .findVarHandle(DefaultTcpChannelSupplier.class, "listeningChannel", ServerSocketChannel.class);
-        } catch (ReflectiveOperationException e) {
+        } catch (final ReflectiveOperationException e) {
             throw new ExceptionInInitializerError(e);
         }
     }

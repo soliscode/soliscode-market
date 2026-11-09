@@ -85,7 +85,7 @@ class TopologyBKafkaFeedSystemTest {
 
     @AfterEach
     void stopAll() {
-        for (EventFeedService feed : feeds) {
+        for (final EventFeedService feed : feeds) {
             feed.close();
         }
         if (orders != null) {
@@ -181,7 +181,7 @@ class TopologyBKafkaFeedSystemTest {
         trade(103);          // after the restart
         trade(104);
 
-        for (FeedTopics topics : List.of(uninterrupted, restarted)) {
+        for (final FeedTopics topics : List.of(uninterrupted, restarted)) {
             awaitRow(broker.bootstrapServers(), topics.state(TradeStatsProjection.ENTITY), AAPL,
                     row -> row.get("tradeCount").asLong() == trades);
         }

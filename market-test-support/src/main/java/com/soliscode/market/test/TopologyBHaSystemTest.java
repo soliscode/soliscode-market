@@ -308,15 +308,15 @@ public abstract class TopologyBHaSystemTest {
 
     private static void stopClient(final @Nullable Object client) {
         if (client instanceof FixTestClient c) {
-            try { c.stop(); } catch (Exception ignore) { /* shutdown */ }
+            try { c.stop(); } catch (final Exception ignore) { /* shutdown */ }
         } else if (client instanceof MarketDataTestClient c) {
-            try { c.stop(); } catch (Exception ignore) { /* shutdown */ }
+            try { c.stop(); } catch (final Exception ignore) { /* shutdown */ }
         }
     }
 
     private static void closeContext(final @Nullable ConfigurableApplicationContext ctx) {
         if (ctx != null) {
-            try { ctx.close(); } catch (Exception ignore) { /* shutdown */ }
+            try { ctx.close(); } catch (final Exception ignore) { /* shutdown */ }
         }
     }
 }

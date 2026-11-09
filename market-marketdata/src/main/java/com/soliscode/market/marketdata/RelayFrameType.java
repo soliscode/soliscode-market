@@ -45,7 +45,7 @@ public enum RelayFrameType {
     /// @param value the byte read from the relay channel
     /// @return the matching frame type, or null if the byte is unknown
     public static @Nullable RelayFrameType fromByte(final byte value) {
-        for (RelayFrameType t : values()) {
+        for (final RelayFrameType t : values()) {
             if (t.value == value) {
                 return t;
             }

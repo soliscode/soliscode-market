@@ -196,7 +196,7 @@ class DropCopyDispatcherTest {
     }
 
     private MpscArrayQueue<DropCopyTradeRecord> queueFor(final int firmId) {
-        for (DropCopySessionState s : dispatcher.allSessions()) {
+        for (final DropCopySessionState s : dispatcher.allSessions()) {
             if (s.firmId() == firmId) {
                 return s.queue();
             }

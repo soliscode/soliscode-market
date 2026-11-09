@@ -564,7 +564,7 @@ class PreTradeValidatorRiskTest {
     private static LimitResolver makeLimitResolver(final RiskConfig riskConfig) {
         InMemorySystemConfigService svc =
                 new InMemorySystemConfigService();
-        for (LimitType type : LimitType.values()) {
+        for (final LimitType type : LimitType.values()) {
             // applyReplayed bypasses ingress validation — preserves the
             // "-1L means no limit configured" test sentinel on risk keys
             // whose validators would reject non-positive values.

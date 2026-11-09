@@ -180,7 +180,7 @@ class RestingOrderLimitsSystemTest {
     }
 
     private static void stop(final ConfigurableApplicationContext venue, final List<ArtioFixTestClient> clients) {
-        for (ArtioFixTestClient client : clients) {
+        for (final ArtioFixTestClient client : clients) {
             client.stop();
         }
         venue.close();

@@ -13,7 +13,7 @@ class RiskConfigTest {
     @Test
     @DisplayName("should return minus one for all limits when NONE")
     void shouldReturnMinusOneForAllLimitsWhenNONE() {
-        for (LimitType type : LimitType.values()) {
+        for (final LimitType type : LimitType.values()) {
             assertThat(RiskConfig.NONE.limitFor(type)).isEqualTo(-1L);
         }
     }

@@ -53,7 +53,7 @@ import io.aeron.Publication;
 /// publishing to B succeeds even if A is back-pressured.
 public final class AeronChannelBinding implements MdSbeChannelBinding {
 
-    private static final Logger log = LoggerFactory.getLogger(AeronChannelBinding.class);
+    private static final Logger LOG = LoggerFactory.getLogger(AeronChannelBinding.class);
 
     private final String channelName;
     private final MdSbeTransportKind kind;
@@ -127,7 +127,7 @@ public final class AeronChannelBinding implements MdSbeChannelBinding {
     @Override
     public List<String> endpoints() {
         List<String> endpoints = new ArrayList<>(publications.size());
-        for (ExclusivePublication publication : publications) {
+        for (final ExclusivePublication publication : publications) {
             endpoints.add(publication.channel() + ";stream=" + publication.streamId());
         }
         return endpoints;
@@ -169,7 +169,7 @@ public final class AeronChannelBinding implements MdSbeChannelBinding {
                 adminActionCounts[i]++;
             } else if (result == Publication.CLOSED) {
                 closedCounts[i]++;
-                log.warn("Aeron publication CLOSED on channel={} pubIndex={} "
+                LOG.warn("Aeron publication CLOSED on channel={} pubIndex={} "
                         + "— no further events will be published on this "
                         + "publication until restart", channelName, i);
             }
@@ -181,11 +181,11 @@ public final class AeronChannelBinding implements MdSbeChannelBinding {
     /// Closes all underlying Aeron publications. Called by Spring's
     /// `destroyMethod` plumbing on context shutdown.
     public void close() {
-        for (ExclusivePublication pub : publications) {
+        for (final ExclusivePublication pub : publications) {
             try {
                 pub.close();
-            } catch (RuntimeException e) {
-                log.warn("Failed to close publication on channel={}: {}",
+            } catch (final RuntimeException e) {
+                LOG.warn("Failed to close publication on channel={}: {}",
                         channelName, e.toString());
             }
         }

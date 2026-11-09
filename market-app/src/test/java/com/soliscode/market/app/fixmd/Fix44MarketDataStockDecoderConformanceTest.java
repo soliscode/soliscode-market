@@ -98,7 +98,7 @@ class Fix44MarketDataStockDecoderConformanceTest {
         assertThat(decoder.validate()).as("invalid tag %d, reason %d", decoder.invalidTagId(),
                 decoder.rejectReason()).isTrue();
         List<String> seen = new ArrayList<>();
-        for (MarketDataIncrementalRefreshDecoder.MDEntriesGroupDecoder entry : decoder.mDEntriesGroupIterator()) {
+        for (final MarketDataIncrementalRefreshDecoder.MDEntriesGroupDecoder entry : decoder.mDEntriesGroupIterator()) {
             seen.add(entry.mDUpdateAction() + " " + entry.mDEntryType() + " " + entry.mDEntryIDAsString() + " "
                     + entry.symbolAsString() + " " + entry.mDEntryPx() + " " + entry.mDEntrySize());
         }
@@ -118,7 +118,8 @@ class Fix44MarketDataStockDecoderConformanceTest {
         assertThat(decoder.symbolAsString()).isEqualTo("AAPL");
         assertThat(decoder.mDReqIDAsString()).isEqualTo("REQ-1");
         List<String> seen = new ArrayList<>();
-        for (MarketDataSnapshotFullRefreshDecoder.MDEntriesGroupDecoder entry : decoder.mDEntriesGroupIterator()) {
+        for (final MarketDataSnapshotFullRefreshDecoder.MDEntriesGroupDecoder entry
+                : decoder.mDEntriesGroupIterator()) {
             seen.add(entry.mDEntryType() + " " + entry.mDEntryPx() + " " + entry.mDEntrySize());
         }
         assertThat(seen).containsExactly("0 99.5 10", "0 99 5", "1 100.5 8");
@@ -134,7 +135,8 @@ class Fix44MarketDataStockDecoderConformanceTest {
         assertThat(decoder.validate()).as("invalid tag %d, reason %d", decoder.invalidTagId(),
                 decoder.rejectReason()).isTrue();
         List<String> seen = new ArrayList<>();
-        for (MarketDataSnapshotFullRefreshDecoder.MDEntriesGroupDecoder entry : decoder.mDEntriesGroupIterator()) {
+        for (final MarketDataSnapshotFullRefreshDecoder.MDEntriesGroupDecoder entry
+                : decoder.mDEntriesGroupIterator()) {
             seen.add(entry.mDEntryType() + " " + entry.mDEntryPx() + " " + entry.mDEntrySize());
         }
         assertThat(seen).containsExactly("0 99.5 10", "0 99 5", "1 100.5 8", "2 100 7");
@@ -211,7 +213,7 @@ class Fix44MarketDataStockDecoderConformanceTest {
 
     private static List<String> entries(final MarketDataIncrementalRefreshDecoder decoder) {
         List<String> seen = new ArrayList<>();
-        for (MarketDataIncrementalRefreshDecoder.MDEntriesGroupDecoder entry : decoder.mDEntriesGroupIterator()) {
+        for (final MarketDataIncrementalRefreshDecoder.MDEntriesGroupDecoder entry : decoder.mDEntriesGroupIterator()) {
             seen.add("279=" + entry.mDUpdateAction() + " 269=" + entry.mDEntryType()
                     + " 55=" + entry.symbolAsString() + " 270=" + entry.mDEntryPx() + " 271=" + entry.mDEntrySize());
         }

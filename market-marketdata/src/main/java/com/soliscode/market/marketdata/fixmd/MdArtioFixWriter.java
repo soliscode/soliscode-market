@@ -201,7 +201,7 @@ public final class MdArtioFixWriter implements Runnable, FrameSlotWriter {
             }
             try {
                 processSlot(slot);
-            } catch (RuntimeException ex) {
+            } catch (final RuntimeException ex) {
                 log.warn("md-artio-fix-writer-{}: failed processing slot", writerIndex, ex);
             } finally {
                 slotPool.release(slot);
@@ -230,7 +230,7 @@ public final class MdArtioFixWriter implements Runnable, FrameSlotWriter {
             }
             try {
                 processSlot(slot);
-            } catch (RuntimeException ex) {
+            } catch (final RuntimeException ex) {
                 log.warn("md-artio-fix-writer-{}: failed processing slot", writerIndex, ex);
             } finally {
                 slotPool.release(slot);

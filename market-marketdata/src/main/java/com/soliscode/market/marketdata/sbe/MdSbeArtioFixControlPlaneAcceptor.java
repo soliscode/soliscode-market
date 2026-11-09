@@ -233,7 +233,7 @@ public class MdSbeArtioFixControlPlaneAcceptor implements SessionHandler {
                     parserAcceptor.symbolBuffer(), parserAcceptor.symbolLength(),
                     parserAcceptor.mdReqIdBuffer(), parserAcceptor.mdReqIdLength(),
                     parserAcceptor.subscriptionRequestType());
-        } catch (RuntimeException e) {
+        } catch (final RuntimeException e) {
             LOG.error("Error handling SBE MD control-plane request: {}",
                     e.getMessage(), e);
         }
@@ -344,7 +344,7 @@ public class MdSbeArtioFixControlPlaneAcceptor implements SessionHandler {
             return;
         }
         final LinkedHashMap<String, Integer> instruments = new LinkedHashMap<>();
-        for (String symbol : symbols) {
+        for (final String symbol : symbols) {
             final int instrumentId = resolveInstrumentId(symbol);
             if (instrumentId < 0) {
                 LOG.info("SBE control plane reject (unknown symbol): session={} symbol={}", session.id(), symbol);
@@ -355,14 +355,14 @@ public class MdSbeArtioFixControlPlaneAcceptor implements SessionHandler {
         }
         final String sessionKey = sessionKey(session);
         if (subType == (byte) '2') {
-            for (int instrumentId : instruments.values()) {
+            for (final int instrumentId : instruments.values()) {
                 controlPlane.requestUnsubscribe(sessionKey, instrumentId);
             }
             LOG.info("SBE control plane unsubscribe: session={} symbols={}", session.id(), instruments.keySet());
             sendUnsubscribeAck(session, mdReqId, mdReqIdLen);
             return;
         }
-        for (Map.Entry<String, Integer> instrument : instruments.entrySet()) {
+        for (final Map.Entry<String, Integer> instrument : instruments.entrySet()) {
             final FixControlPlane.SubscribeRejection rejection =
                     controlPlane.checkSubscribe(sessionKey, instrument.getValue());
             if (rejection != null) {
@@ -373,7 +373,7 @@ public class MdSbeArtioFixControlPlaneAcceptor implements SessionHandler {
                 return;
             }
         }
-        for (Map.Entry<String, Integer> instrument : instruments.entrySet()) {
+        for (final Map.Entry<String, Integer> instrument : instruments.entrySet()) {
             final FixControlPlane.SubscribeOutcome outcome =
                     controlPlane.requestSubscribe(sessionKey, instrument.getValue());
             if (outcome instanceof FixControlPlane.SubscribeAcceptance accept) {

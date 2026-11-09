@@ -32,7 +32,7 @@ public final class FileReferencePriceStore implements ReferencePriceStore {
     static final String HEADER = "# price-scale " + PriceScale.DECIMALS;
     /// From the old scale (10⁴) to the new (10⁹).
     private static final long OLD_TO_NEW = PriceScale.UNIT / 10_000L;
-    private static final Logger log = LoggerFactory.getLogger(FileReferencePriceStore.class);
+    private static final Logger LOG = LoggerFactory.getLogger(FileReferencePriceStore.class);
 
     private final Path filePath;
 
@@ -46,7 +46,7 @@ public final class FileReferencePriceStore implements ReferencePriceStore {
     @Override
     public void loadInto(final LastTradePriceCache cache) {
         if (!Files.exists(filePath)) {
-            log.warn("Reference price file not found: {} -- starting with empty cache", filePath);
+            LOG.warn("Reference price file not found: {} -- starting with empty cache", filePath);
             return;
         }
         try {
@@ -54,14 +54,14 @@ public final class FileReferencePriceStore implements ReferencePriceStore {
             boolean current = !lines.isEmpty() && HEADER.equals(lines.get(0).trim());
             List<String> migrated = new ArrayList<>();
             migrated.add(HEADER);
-            for (String raw : lines) {
+            for (final String raw : lines) {
                 String line = raw.trim();
                 if (line.isEmpty() || line.startsWith("#")) {
                     continue;
                 }
                 String[] parts = line.split(",", -1);
                 if (parts.length < 4) {
-                    log.warn("Skipping malformed reference price line: {}", line);
+                    LOG.warn("Skipping malformed reference price line: {}", line);
                     continue;
                 }
                 int instrumentId = Integer.parseInt(parts[0].trim());
@@ -71,8 +71,8 @@ public final class FileReferencePriceStore implements ReferencePriceStore {
                     try {
                         clobLastPx = Math.multiplyExact(clobLastPx, OLD_TO_NEW);
                         rfqLastPx = Math.multiplyExact(rfqLastPx, OLD_TO_NEW);
-                    } catch (ArithmeticException e) {
-                        log.warn("Skipping reference price too large for the new scale: {}", line);
+                    } catch (final ArithmeticException e) {
+                        LOG.warn("Skipping reference price too large for the new scale: {}", line);
                         continue;
                     }
                     parts[1] = Long.toString(clobLastPx);
@@ -85,12 +85,12 @@ public final class FileReferencePriceStore implements ReferencePriceStore {
                 Path temp = filePath.resolveSibling(filePath.getFileName() + ".tmp");
                 Files.write(temp, migrated);
                 Files.move(temp, filePath, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-                log.info("Reference prices in {} converted to the price scale of 10^{} (T-0290)", filePath,
+                LOG.info("Reference prices in {} converted to the price scale of 10^{} (T-0290)", filePath,
                         PriceScale.DECIMALS);
             }
-            log.info("Loaded reference prices from {}", filePath);
-        } catch (IOException e) {
-            log.error("Failed to load reference prices from {}", filePath, e);
+            LOG.info("Loaded reference prices from {}", filePath);
+        } catch (final IOException e) {
+            LOG.error("Failed to load reference prices from {}", filePath, e);
         }
     }
 
@@ -100,7 +100,7 @@ public final class FileReferencePriceStore implements ReferencePriceStore {
         // Since LastTradePriceCache does not expose an iterator, persistence is handled
         // by the caller supplying the instrument list. This implementation provides the
         // write mechanism; market-app wires the iteration.
-        log.warn("FileReferencePriceStore.persist() called — iteration must be supplied by market-app");
+        LOG.warn("FileReferencePriceStore.persist() called — iteration must be supplied by market-app");
     }
 
     /// Writes a single instrument's reference price to the file (append mode during iteration).
@@ -123,8 +123,8 @@ public final class FileReferencePriceStore implements ReferencePriceStore {
             writer.write(instrumentId + "," + clobLastPx + "," + rfqLastPx + ","
                     + lastUpdateSource + "," + epochMillis);
             writer.newLine();
-        } catch (IOException e) {
-            log.error("Failed to persist reference price for instrumentId={}", instrumentId, e);
+        } catch (final IOException e) {
+            LOG.error("Failed to persist reference price for instrumentId={}", instrumentId, e);
         }
     }
 }

@@ -48,7 +48,7 @@ class ChronicleLogCodecsTest {
     @Test
     @DisplayName("event log codec reads the trailing fill id with and without decoding cl ord id")
     void eventLogCodecReadsTheTrailingFillIdWithAndWithoutDecodingClOrdId() {
-        for (String clOrdId : new String[] {"ORD-1", ""}) {
+        for (final String clOrdId : new String[] {"ORD-1", ""}) {
             MutableMatchingEvent skipped = new MutableMatchingEvent();
             Bytes<?> first = eventLogEntry(5L, clOrdId);
             first.writeLong(42L << 20 | 1L);
@@ -68,7 +68,7 @@ class ChronicleLogCodecsTest {
     @Test
     @DisplayName("event log codec reads the trailing refusal marker with and without decoding cl ord id")
     void eventLogCodecReadsTheTrailingRefusalMarkerWithAndWithoutDecodingClOrdId() {
-        for (String clOrdId : new String[] {"ORD-1", ""}) {
+        for (final String clOrdId : new String[] {"ORD-1", ""}) {
             MutableMatchingEvent skipped = new MutableMatchingEvent();
             Bytes<?> first = eventLogEntry(5L, clOrdId);
             first.writeLong(0L);

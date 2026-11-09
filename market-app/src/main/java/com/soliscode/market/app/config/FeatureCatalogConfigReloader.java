@@ -53,7 +53,7 @@ public final class FeatureCatalogConfigReloader {
 
     /// Subscribes change listeners for all 13 feature-catalog keys.
     public void register() {
-        for (FeatureCategory category : FeatureCategory.values()) {
+        for (final FeatureCategory category : FeatureCategory.values()) {
             systemConfigService.onChange(keys.key(category), (k, o, n, s) -> rebuild());
         }
     }

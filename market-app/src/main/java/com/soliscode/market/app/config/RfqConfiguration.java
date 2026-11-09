@@ -3,6 +3,7 @@ package com.soliscode.market.app.config;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 import java.util.function.IntFunction;
@@ -152,7 +153,7 @@ public class RfqConfiguration {
     /// @param value the setting as given
     /// @return the value, or `null` when it is neither INDICATIVE nor TRADEABLE (in any case)
     public static RfqProperties.QuoteType.@Nullable QuoteTypeDefault requestDefault(final String value) {
-        for (RfqProperties.QuoteType.QuoteTypeDefault v : RfqProperties.QuoteType.QuoteTypeDefault.values()) {
+        for (final RfqProperties.QuoteType.QuoteTypeDefault v : RfqProperties.QuoteType.QuoteTypeDefault.values()) {
             if (v.name().equalsIgnoreCase(value.trim())) {
                 return v;
             }
@@ -247,15 +248,15 @@ public class RfqConfiguration {
             final @Autowired(required = false) DataSource dataSource,
             final ConcurrentHashMap<String, Integer> dealerIdMap,
             final @Autowired(required = false) InstrumentEffectiveConfigResolver effectiveConfigResolver) {
-        /// firmConfigLoader dependency ensures SessionRegistry is populated before
-        /// we try to resolve dealer CompIDs to session IDs.
+        // firmConfigLoader dependency ensures SessionRegistry is populated before
+        // we try to resolve dealer CompIDs to session IDs.
         var loader = new DealerListLoader(sessionRegistry, dealerIdMap);
 
         boolean useJdbc = configSource.source() == ConfigSourceProperties.Source.JDBC;
         if (useJdbc && dataSource != null) {
             try (Connection conn = dataSource.getConnection()) {
                 loader.loadFromJdbc(conn);
-            } catch (SQLException e) {
+            } catch (final SQLException e) {
                 throw new RuntimeException("Failed to load RFQ dealer lists from JDBC", e);
             }
         }
@@ -263,9 +264,9 @@ public class RfqConfiguration {
         // Load from YAML instrument configs. T-0304: with the effective-config resolver they are the
         // instruments' own overrides (InstrumentBootstrap), resolved when each RFQ opens instead.
         if (!useJdbc && effectiveConfigResolver == null && instrumentsProps.instruments() != null) {
-            for (var inst : instrumentsProps.instruments()) {
+            for (final var inst : instrumentsProps.instruments()) {
                 if (inst.rfq() != null && inst.rfq().dealers() != null) {
-                    for (String dealerCompId : inst.rfq().dealers()) {
+                    for (final String dealerCompId : inst.rfq().dealers()) {
                         loader.addDealer(inst.id(), dealerCompId);
                     }
                 }
@@ -287,7 +288,7 @@ public class RfqConfiguration {
         if (configSource.source() == ConfigSourceProperties.Source.JDBC && dataSource != null) {
             try (Connection conn = dataSource.getConnection()) {
                 return RfqDealerRelationships.fromDatabase(conn);
-            } catch (SQLException e) {
+            } catch (final SQLException e) {
                 throw new IllegalStateException("Failed to load the firms' RFQ dealer relationships", e);
             }
         }
@@ -321,7 +322,7 @@ public class RfqConfiguration {
                 positionStore, dailyVolumeStore, new RfqTradesInFlight(),
                 dealerPolicy::firmOf,
                 dealerId -> {
-                    for (Map.Entry<String, Integer> e : dealerIdMap.entrySet()) {
+                    for (final Map.Entry<String, Integer> e : dealerIdMap.entrySet()) {
                         if (e.getValue() == dealerId) {
                             return Math.max(RfqPreTradeRisk.NO_SESSION, sessionRegistry.sessionIdForCompId(e.getKey()));
                         }
@@ -479,7 +480,7 @@ public class RfqConfiguration {
         boolean allowNegotiation = rfq.allowNegotiation();
         boolean doneAwayNotification = rfq.doneAwayNotification();
         // T-0304 (Rule TE-4): 0 EXACT, 1 DEALER_QUANTITY, 2 MINIMUM (was always EXACT).
-        int quantityMatchingPolicy = switch (rfq.quantityMatching()) {
+        int quantityMatchingPolicy = switch (Objects.requireNonNull(rfq.quantityMatching())) {
             case EXACT           -> 0;
             case DEALER_QUANTITY -> 1;
             case MINIMUM         -> 2;
@@ -619,7 +620,7 @@ public class RfqConfiguration {
                     interrupt();
                     join(1_000L);
                 }
-            } catch (InterruptedException e) {
+            } catch (final InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
         }
@@ -731,7 +732,7 @@ public class RfqConfiguration {
         OfflineSessions offline = offlineSessions.getIfAvailable();
         if (offline != null) {
             poller.setOfflineRoute(offline::sessionFor, acceptor::sessionForParticipant, dealerId -> {
-                for (var entry : dealerIdMap.entrySet()) {
+                for (final var entry : dealerIdMap.entrySet()) {
                     if (entry.getValue() == dealerId) {
                         return entry.getKey();
                     }
@@ -773,9 +774,9 @@ public class RfqConfiguration {
         return poller;
     }
 
-    /// -------------------------------------------------------------------------
-    /// Helpers
-    /// -------------------------------------------------------------------------
+    // -------------------------------------------------------------------------
+    // Helpers
+    // -------------------------------------------------------------------------
 
     private QuoteWindowStrategy resolveWindowStrategy(
             final @Nullable RfqProperties rfq,

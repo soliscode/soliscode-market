@@ -58,7 +58,7 @@ import com.soliscode.market.transport.inprocess.InProcessTransportMatchingSide;
         "restart-test", "session-restart-test"})
 public class TopologyBCConfiguration {
 
-    private static final Logger log =
+    private static final Logger LOG =
             LoggerFactory.getLogger(TopologyBCConfiguration.class);
 
     /// Creates TopologyBCConfiguration.
@@ -74,10 +74,10 @@ public class TopologyBCConfiguration {
     public Codec<MatchingCommand, MatchingEvent> codec(
             final CodecProperties codec) {
         if (codec.type() == CodecProperties.CodecType.TEXT) {
-            log.info("Using TextCodec for Topology B/C");
+            LOG.info("Using TextCodec for Topology B/C");
             return new TextCodec();
         }
-        log.info("Using SbeCodec for Topology B/C");
+        LOG.info("Using SbeCodec for Topology B/C");
         return new SbeCodec();
     }
 
@@ -254,7 +254,7 @@ public class TopologyBCConfiguration {
         return new EventLogRelayServer(
                 relayPort,
                 relayQueue,
-                (host, port) -> log.info(
+                (host, port) -> LOG.info(
                         "Event log relay published at {}:{}",
                         host, port));
     }

@@ -40,7 +40,7 @@ import com.soliscode.market.app.config.JdbcUpsert.Value;
 /// (when it shares a datasource) from double-writing.
 public final class ConfigJdbcDualWriter implements AutoCloseable {
 
-    private static final Logger log = LoggerFactory.getLogger(ConfigJdbcDualWriter.class);
+    private static final Logger LOG = LoggerFactory.getLogger(ConfigJdbcDualWriter.class);
 
     /// T-0296: a portable upsert (H2 and PostgreSQL); see [JdbcUpsert].
     private static final JdbcUpsert PROPERTIES = JdbcUpsert.table("market_config_properties", List.of("key"),
@@ -85,10 +85,10 @@ public final class ConfigJdbcDualWriter implements AutoCloseable {
     /// @param catalog the catalog of typed keys
     public void register(final SystemConfigService service, final ConfigKeyCatalog catalog) {
         Collection<ConfigKey<?>> keys = catalog.all();
-        for (ConfigKey<?> key : keys) {
+        for (final ConfigKey<?> key : keys) {
             registerOne(service, key);
         }
-        log.info("config.jdbc.dual-writer.registered keys={}", keys.size());
+        LOG.info("config.jdbc.dual-writer.registered keys={}", keys.size());
     }
 
     @Override
@@ -119,8 +119,8 @@ public final class ConfigJdbcDualWriter implements AutoCloseable {
     private void writeThrough(final String key, final @Nullable String value) {
         try (Connection conn = dataSource.getConnection()) {
             PROPERTIES.write(conn, List.of(Value.text(key), Value.text(value == null ? "" : value)));
-        } catch (SQLException ex) {
-            log.error("config.jdbc.dual-writer.failed key={} value={}",
+        } catch (final SQLException ex) {
+            LOG.error("config.jdbc.dual-writer.failed key={} value={}",
                     key, value, ex);
         }
     }

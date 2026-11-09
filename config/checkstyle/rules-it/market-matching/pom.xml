@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- T-0371: a build on market's root POM for the rules test (config/checkstyle/market-rules.xml).
+     Its directory is named for market-matching; its main code imports market-transport, and must fail on LayerIsolationMatching. The invoker execution in the root POM runs it from a copy under target/rules-it. -->
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.soliscode</groupId>
+        <artifactId>market</artifactId>
+        <version>${revision}</version>
+        <relativePath>../../../pom.xml</relativePath>
+    </parent>
+
+    <artifactId>rules-it-market-matching</artifactId>
+
+    <properties>
+        <jacoco.minimum.coverage>0.00</jacoco.minimum.coverage>
+    </properties>
+</project>

@@ -46,7 +46,7 @@ public interface InstrumentService {
     /// @return the instrument, or empty
     default Optional<Instrument> findInstrumentBySecurityId(final SecurityIdSource source,
             final String securityId) {
-        for (Instrument i : allInstruments()) {
+        for (final Instrument i : allInstruments()) {
             if (source == i.reference().securityIdSource() && securityId.equals(i.reference().securityId())) {
                 return Optional.of(i);
             }

@@ -36,7 +36,7 @@ import tools.jackson.databind.ObjectMapper;
 /// only reads. Last-write-wins by the agent is the correct semantic.
 public final class EtcdHostStateStore implements com.soliscode.market.orchestrator.host.HostStateStore {
 
-    private static final Logger log = LoggerFactory.getLogger(EtcdHostStateStore.class);
+    private static final Logger LOG = LoggerFactory.getLogger(EtcdHostStateStore.class);
 
     private final Client client;
     private final String keyPrefix;
@@ -76,10 +76,10 @@ public final class EtcdHostStateStore implements com.soliscode.market.orchestrat
                 ByteSequence.from(body),
                 PutOption.builder().withLeaseId(grant.getID()).build())
                 .get(5, TimeUnit.SECONDS);
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new RuntimeException("interrupted publishing host report", e);
-        } catch (ExecutionException | TimeoutException | JacksonException e) {
+        } catch (final ExecutionException | TimeoutException | JacksonException e) {
             throw new RuntimeException("failed publishing host report", e);
         }
     }
@@ -97,10 +97,10 @@ public final class EtcdHostStateStore implements com.soliscode.market.orchestrat
             }
             return Optional.of(mapper.readValue(
                 resp.getKvs().get(0).getValue().getBytes(), HostStateReport.class));
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new RuntimeException("interrupted reading host report", e);
-        } catch (ExecutionException | TimeoutException | JacksonException e) {
+        } catch (final ExecutionException | TimeoutException | JacksonException e) {
             throw new RuntimeException("failed reading host report", e);
         }
     }
@@ -115,14 +115,14 @@ public final class EtcdHostStateStore implements com.soliscode.market.orchestrat
                 GetOption.builder().isPrefix(true).build())
                 .get(5, TimeUnit.SECONDS);
             List<HostStateReport> out = new ArrayList<>(resp.getKvs().size());
-            for (KeyValue kv : resp.getKvs()) {
+            for (final KeyValue kv : resp.getKvs()) {
                 out.add(mapper.readValue(kv.getValue().getBytes(), HostStateReport.class));
             }
             return out;
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new RuntimeException("interrupted reading host reports", e);
-        } catch (ExecutionException | TimeoutException | JacksonException e) {
+        } catch (final ExecutionException | TimeoutException | JacksonException e) {
             throw new RuntimeException("failed reading host reports", e);
         }
     }
@@ -134,10 +134,10 @@ public final class EtcdHostStateStore implements com.soliscode.market.orchestrat
                 ByteSequence.from(keyPrefix, StandardCharsets.UTF_8),
                 io.etcd.jetcd.options.DeleteOption.builder().isPrefix(true).build())
                 .get(5, TimeUnit.SECONDS);
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
-        } catch (ExecutionException | TimeoutException e) {
-            log.warn("delete for test failed: {}", e.getMessage());
+        } catch (final ExecutionException | TimeoutException e) {
+            LOG.warn("delete for test failed: {}", e.getMessage());
         }
     }
 }

@@ -117,11 +117,13 @@ public final class MdFixSubscriptionRegistry {
         }
     }
 
+    // removeBySession returns the array it was given when it removes nothing: identity says so.
     /// Removes the subscription for `(instrumentId, session.targetCompId())`.
     /// No-op if no such subscription exists.
     ///
     /// @param instrumentId the instrument identifier
     /// @param session      the session whose subscription to remove
+    @SuppressWarnings("ReferenceEquality")
     public void unsubscribe(final int instrumentId, final Session session) {
         Objects.requireNonNull(session, "session");
         synchronized (writerLock) {
@@ -149,10 +151,12 @@ public final class MdFixSubscriptionRegistry {
         }
     }
 
+    // removeBySession returns the array it was given when it removes nothing: identity says so.
     /// Removes every subscription belonging to the given session across all
     /// instruments. Called on FIX `Logout` or session disconnect.
     ///
     /// @param session the session being removed
+    @SuppressWarnings("ReferenceEquality")
     public void removeSession(final Session session) {
         Objects.requireNonNull(session, "session");
         synchronized (writerLock) {

@@ -142,7 +142,7 @@ public class AdminRestController {
             try {
                 LocalDate parsed = LocalDate.parse(businessDate.trim());
                 date = parsed.getYear() * 10_000L + parsed.getMonthValue() * 100L + parsed.getDayOfMonth();
-            } catch (DateTimeParseException e) {
+            } catch (final DateTimeParseException e) {
                 return converter.toResponseEntity(SimpleAdminResponse.badRequest(correlationId,
                         "businessDate '" + businessDate + "' is not a date (YYYY-MM-DD)"), "end-of-day", null);
             }
@@ -278,7 +278,7 @@ public class AdminRestController {
         int instrumentId;
         try {
             instrumentId = instrumentResolver.resolveSymbol(symbol);
-        } catch (InstrumentNotFoundException e) {
+        } catch (final InstrumentNotFoundException e) {
             return converter.toResponseEntity(
                 SimpleAdminResponse.notFound(correlationId, e.getMessage()), "query-state", symbol);
         }
@@ -401,7 +401,7 @@ public class AdminRestController {
         int instrumentId = -1;
         try {
             instrumentId = instrumentResolver.resolveSymbol(symbol);
-        } catch (InstrumentNotFoundException e) {
+        } catch (final InstrumentNotFoundException e) {
             return converter.toResponseEntity(
                 SimpleAdminResponse.notFound(correlationId, e.getMessage()),
                 commandName, symbol);

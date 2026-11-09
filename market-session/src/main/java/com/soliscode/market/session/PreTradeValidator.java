@@ -761,10 +761,10 @@ public final class PreTradeValidator implements VenueClockAware {
                 if (ctx.minQuantity() > qty) {
                     return "MinQty exceeds order quantity";
                 }
-                /// MinQty is incompatible with order types that cannot rest:
-                /// Market (1) and FOK (3). IOC (2) is also incompatible — FOK
-                /// is full-or-nothing so MinQty is redundant; Market orders
-                /// execute against available qty regardless.
+                // MinQty is incompatible with order types that cannot rest:
+                // Market (1) and FOK (3). IOC (2) is also incompatible — FOK
+                // is full-or-nothing so MinQty is redundant; Market orders
+                // execute against available qty regardless.
                 int otype = ctx.orderType();
                 if (otype == 1) {
                     return "MinQty not permitted for market orders";
@@ -777,8 +777,8 @@ public final class PreTradeValidator implements VenueClockAware {
             // Step 22: Iceberg DisplayQty
             if (ctx.displayQuantity()
                     > 0) {
-                /// Iceberg (MaxFloor) is incompatible with order types that cannot rest:
-                /// Market (1), IOC (2), FOK (3). Reject before reaching the matching layer.
+                // Iceberg (MaxFloor) is incompatible with order types that cannot rest:
+                // Market (1), IOC (2), FOK (3). Reject before reaching the matching layer.
                 int orderTypeWire = ctx.orderType();
                 if (orderTypeWire == 1) {
                     return "MaxFloor not permitted for market orders";
@@ -1257,7 +1257,7 @@ public final class PreTradeValidator implements VenueClockAware {
     /// rules P-1/P-2/P-3 applicability after the Feature 035
     /// extension.
     private static boolean requiresParticipantPriceForWire(final int wireValue) {
-        for (OrderType ot : OrderType.values()) {
+        for (final OrderType ot : OrderType.values()) {
             if (ot.wireValue() == wireValue) {
                 return ot.requiresParticipantPrice();
             }

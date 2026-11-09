@@ -32,7 +32,7 @@ public final class BestExecutionJson {
     public static BestExecutionRecord parse(final String line) {
         try {
             return MAPPER.readValue(line, BestExecutionRecord.class);
-        } catch (JacksonException e) {
+        } catch (final JacksonException e) {
             throw new IllegalArgumentException("Not a best-execution record: " + e.getOriginalMessage(), e);
         }
     }

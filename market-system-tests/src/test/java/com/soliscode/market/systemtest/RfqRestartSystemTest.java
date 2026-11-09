@@ -259,7 +259,7 @@ class RfqRestartSystemTest {
     private static void logOn(final ConfigurableApplicationContext ctx, final int port,
                               final ResumingOrderEntryClient requester, final ResumingOrderEntryClient dealer,
                               final boolean fresh) {
-        for (ResumingOrderEntryClient c : List.of(dealer, requester)) {
+        for (final ResumingOrderEntryClient c : List.of(dealer, requester)) {
             boolean on = fresh ? c.connect("localhost", port, true, TIMEOUT) : c.reconnect("localhost", port, TIMEOUT);
             assertThat(on).as(c + " logs on").isTrue();
         }

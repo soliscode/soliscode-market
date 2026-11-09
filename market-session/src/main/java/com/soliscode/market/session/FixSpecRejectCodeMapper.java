@@ -25,7 +25,7 @@ public final class FixSpecRejectCodeMapper implements RejectCodeMapper {
     /// Builds the lookup table eagerly from the exhaustive switch.
     public FixSpecRejectCodeMapper() {
         this.table = new EnumMap<>(RejectCause.class);
-        for (RejectCause c : RejectCause.values()) {
+        for (final RejectCause c : RejectCause.values()) {
             this.table.put(c, defaultFor(c));
         }
     }

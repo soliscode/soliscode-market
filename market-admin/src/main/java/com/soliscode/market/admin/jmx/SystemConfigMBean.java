@@ -39,7 +39,7 @@ import com.soliscode.market.api.SystemConfigService;
         description = "Runtime configuration service — Feature 031 Phase 6")
 public class SystemConfigMBean {
 
-    private static final Logger log = LoggerFactory.getLogger(SystemConfigMBean.class);
+    private static final Logger LOG = LoggerFactory.getLogger(SystemConfigMBean.class);
 
     private final SystemConfigService systemConfigService;
 
@@ -115,17 +115,17 @@ public class SystemConfigMBean {
                     .coerceFromString(cfgKey.type(), value);
             dispatchSet(cfgKey, typedValue, principal, reason)
                     .get(5, TimeUnit.SECONDS);
-            log.info("jmx.config.set key={} by=jmx", keyName);
+            LOG.info("jmx.config.set key={} by=jmx", keyName);
             return "OK";
-        } catch (ExecutionException ex) {
-            log.warn("jmx.config.set.rejected key={}: {}", keyName, String.valueOf(ex.getCause()));
+        } catch (final ExecutionException ex) {
+            LOG.warn("jmx.config.set.rejected key={}: {}", keyName, String.valueOf(ex.getCause()));
             return "ERROR: " + String.valueOf(ex.getCause());
-        } catch (TimeoutException ex) {
+        } catch (final TimeoutException ex) {
             return "ERROR: timed out";
-        } catch (InterruptedException ex) {
+        } catch (final InterruptedException ex) {
             Thread.currentThread().interrupt();
             return "ERROR: interrupted";
-        } catch (IllegalArgumentException ex) {
+        } catch (final IllegalArgumentException ex) {
             return "ERROR: " + ex.getMessage();
         }
     }
@@ -153,14 +153,14 @@ public class SystemConfigMBean {
         try {
             dispatchReset(cfgKey, principal, reason)
                     .get(5, TimeUnit.SECONDS);
-            log.info("jmx.config.reset key={} by=jmx", keyName);
+            LOG.info("jmx.config.reset key={} by=jmx", keyName);
             return "OK";
-        } catch (ExecutionException ex) {
-            log.warn("jmx.config.reset.rejected key={}: {}", keyName, String.valueOf(ex.getCause()));
+        } catch (final ExecutionException ex) {
+            LOG.warn("jmx.config.reset.rejected key={}: {}", keyName, String.valueOf(ex.getCause()));
             return "ERROR: " + String.valueOf(ex.getCause());
-        } catch (TimeoutException ex) {
+        } catch (final TimeoutException ex) {
             return "ERROR: timed out";
-        } catch (InterruptedException ex) {
+        } catch (final InterruptedException ex) {
             Thread.currentThread().interrupt();
             return "ERROR: interrupted";
         }

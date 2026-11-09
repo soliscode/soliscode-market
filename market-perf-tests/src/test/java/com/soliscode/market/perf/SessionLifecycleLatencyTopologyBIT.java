@@ -12,7 +12,8 @@ import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestMethodOrder;
 import org.junit.jupiter.api.extension.ExtendWith;
-
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -44,6 +45,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 @TestMethodOrder(MethodOrderer.MethodName.class)
 @ExtendWith(EventFeedLoadExtension.class) // T-0194: the I-7 with-feed run
 class SessionLifecycleLatencyTopologyBIT extends com.soliscode.market.test.IncrementalTopologyBSystemTest {
+
+    private static final Logger LOG = LoggerFactory.getLogger(SessionLifecycleLatencyTopologyBIT.class);
 
     private static final int ITERATIONS_LOGON = Integer.getInteger(
         "market.perf.lifecycle.logon-iterations", 10);
@@ -152,8 +155,8 @@ class SessionLifecycleLatencyTopologyBIT extends com.soliscode.market.test.Incre
         int observed = orderEntryClient.heartbeatArrivalCount();
         Long latest = orderEntryClient.lastHeartbeatArrivalNs();
 
-        System.out.printf("[T-0072] §4.2 heartbeats observed=%d latestNs=%s%n",
-            observed, latest);
+        LOG.info("{}", String.format("[T-0072] §4.2 heartbeats observed=%d latestNs=%s",
+            observed, latest));
         // Soft assertion: at least 1 heartbeat must have arrived (proves
         // keepalive is wired and reaching the client). Do not assert N
         // because slow shared CI machines may not deliver N in 2 min.
@@ -198,12 +201,12 @@ class SessionLifecycleLatencyTopologyBIT extends com.soliscode.market.test.Incre
         double p99 = percentile(sorted, 0.99) / 1_000_000.0;
         double max = sorted[sorted.length - 1] / 1_000_000.0;
         List<Double> rawMs = new ArrayList<>(samplesNs.length);
-        for (long ns : samplesNs) {
+        for (final long ns : samplesNs) {
             rawMs.add(ns / 1_000_000.0);
         }
-        System.out.printf(
-            "[T-0072] %s n=%d p50=%.3f ms p95=%.3f ms p99=%.3f ms max=%.3f ms%n",
-            label, samplesNs.length, p50, p95, p99, max);
-        System.out.println("[T-0072] raw ms: " + rawMs);
+        LOG.info("{}", String.format(
+            "[T-0072] %s n=%d p50=%.3f ms p95=%.3f ms p99=%.3f ms max=%.3f ms",
+            label, samplesNs.length, p50, p95, p99, max));
+        LOG.info("{}", "[T-0072] raw ms: " + rawMs);
     }
 }

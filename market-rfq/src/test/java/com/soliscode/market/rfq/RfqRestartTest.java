@@ -251,7 +251,7 @@ class RfqRestartTest {
 
         @Override
         public void scan(final RfqCommandLog.Visitor visitor) {
-            for (Entry entry : entries) {
+            for (final Entry entry : entries) {
                 if (!visitor.visit(entry.seqNo(), entry.command())) {
                     return;
                 }

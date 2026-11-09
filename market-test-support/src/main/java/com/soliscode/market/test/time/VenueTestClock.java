@@ -103,7 +103,7 @@ public final class VenueTestClock {
     /// @param duration how far to move
     /// @param venues the venue's contexts
     public static void advance(final Duration duration, final ApplicationContext... venues) {
-        for (ApplicationContext venue : venues) {
+        for (final ApplicationContext venue : venues) {
             of(venue).advance(duration);
         }
     }
@@ -113,7 +113,7 @@ public final class VenueTestClock {
     /// @param time the venue time
     /// @param venues the venue's contexts
     public static void setTime(final Instant time, final ApplicationContext... venues) {
-        for (ApplicationContext venue : venues) {
+        for (final ApplicationContext venue : venues) {
             of(venue).setTime(time);
         }
     }
@@ -122,7 +122,7 @@ public final class VenueTestClock {
     ///
     /// @param venues the venue's contexts
     public static void reset(final ApplicationContext... venues) {
-        for (ApplicationContext venue : venues) {
+        for (final ApplicationContext venue : venues) {
             if (venue.getBean(VenueClock.class) instanceof ScaledVenueClock scaled) {
                 scaled.reset();
             }

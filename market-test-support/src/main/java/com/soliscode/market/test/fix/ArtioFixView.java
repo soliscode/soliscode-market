@@ -2,8 +2,10 @@ package com.soliscode.market.test.fix;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.Objects;
 
 import org.agrona.concurrent.UnsafeBuffer;
+import org.jspecify.annotations.Nullable;
 
 import uk.co.real_logic.artio.dictionary.LongDictionary;
 import uk.co.real_logic.artio.otf.MessageControl;
@@ -48,7 +50,8 @@ public final class ArtioFixView implements FixView {
     public ArtioFixView(final byte[] srcBytes, final int srcOffset, final int srcLength) {
         this.bytes = Arrays.copyOfRange(srcBytes, srcOffset, srcOffset + srcLength);
         this.buffer = new UnsafeBuffer(this.bytes);
-        this.msgType = lookupString(FixTags.MSG_TYPE);
+        // A message without a MsgType has the empty one.
+        this.msgType = Objects.requireNonNullElse(lookupString(FixTags.MSG_TYPE), "");
     }
 
     /// Convenience ctor for the full-byte-array case (no offset slice).
@@ -113,7 +116,7 @@ public final class ArtioFixView implements FixView {
 
     /// Looks up `tag` via a single `OtfParser` pass; returns `null` if
     /// the tag is not present.
-    private String lookupString(final int tag) {
+    private @Nullable String lookupString(final int tag) {
         SingleTagCollector collector = new SingleTagCollector(tag);
         OtfParser parser = new OtfParser(collector, EMPTY_DICTIONARY);
         parser.onMessage(buffer, 0, bytes.length);
@@ -125,7 +128,7 @@ public final class ArtioFixView implements FixView {
     /// behaviour for tags that repeat inside groups).
     private static final class SingleTagCollector implements OtfMessageAcceptor {
         private final int targetTag;
-        private String value;
+        private @Nullable String value;
 
         SingleTagCollector(final int targetTagArg) {
             this.targetTag = targetTagArg;

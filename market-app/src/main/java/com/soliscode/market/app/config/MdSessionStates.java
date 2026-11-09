@@ -92,29 +92,31 @@ public final class MdSessionStates implements AutoCloseable {
         this.sessionsPrefix = keyPrefix + "sessions/";
     }
 
+    // The checkpoint task's future is not kept: close() stops it with writer.shutdownNow().
     /// Reads every record, watches the prefix, and checkpoints the live sessions from now on.
     ///
     /// @param live the live sessions of this process, read at each checkpoint
+    @SuppressWarnings("FutureReturnValueIgnored")
     public void start(final Supplier<List<Live>> live) {
         ByteSequence prefix = ByteSequence.from(sessionsPrefix, StandardCharsets.UTF_8);
         long revision;
         try {
             GetResponse current = client.getKVClient().get(prefix, GetOption.builder().isPrefix(true).build())
                     .get(10, TimeUnit.SECONDS);
-            for (KeyValue kv : current.getKvs()) {
+            for (final KeyValue kv : current.getKvs()) {
                 cache(kv.getKey(), kv.getValue());
             }
             revision = current.getHeader().getRevision();
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException("interrupted reading the market-data session states", e);
-        } catch (ExecutionException | TimeoutException e) {
+        } catch (final ExecutionException | TimeoutException e) {
             throw new IllegalStateException("could not read the market-data session states under " + sessionsPrefix, e);
         }
         watcher = client.getWatchClient().watch(prefix,
                 WatchOption.builder().isPrefix(true).withRevision(revision + 1).build(),
                 response -> {
-                    for (WatchEvent event : response.getEvents()) {
+                    for (final WatchEvent event : response.getEvents()) {
                         if (event.getEventType() == WatchEvent.EventType.PUT) {
                             cache(event.getKeyValue().getKey(), event.getKeyValue().getValue());
                         } else {
@@ -184,7 +186,7 @@ public final class MdSessionStates implements AutoCloseable {
     }
 
     private void checkpoint(final List<Live> live) {
-        for (Live session : live) {
+        for (final Live session : live) {
             State current = state(session.compId());
             Map<String, byte[]> requests = current != null ? current.requests() : Map.of();
             if (current == null || current.inbound() != session.inbound() || current.outbound() != session.outbound()) {
@@ -193,6 +195,8 @@ public final class MdSessionStates implements AutoCloseable {
         }
     }
 
+    // The put's outcome is handled in its whenComplete callback, which logs a failure.
+    @SuppressWarnings("FutureReturnValueIgnored")
     private void write(final String compId, final State state) {
         written.put(compId, state);
         ByteSequence key = ByteSequence.from(sessionsPrefix + compId, StandardCharsets.UTF_8);
@@ -223,7 +227,7 @@ public final class MdSessionStates implements AutoCloseable {
         // The key without padding, so that its first '=' is the separator.
         Base64.Encoder keys = Base64.getUrlEncoder().withoutPadding();
         Base64.Encoder values = Base64.getEncoder();
-        for (Map.Entry<String, byte[]> request : state.requests().entrySet()) {
+        for (final Map.Entry<String, byte[]> request : state.requests().entrySet()) {
             out.append(REQUEST).append(keys.encodeToString(request.getKey().getBytes(StandardCharsets.UTF_8)))
                     .append('=').append(values.encodeToString(request.getValue())).append('\n');
         }
@@ -236,7 +240,7 @@ public final class MdSessionStates implements AutoCloseable {
         Map<String, byte[]> requests = new LinkedHashMap<>();
         Base64.Decoder keys = Base64.getUrlDecoder();
         Base64.Decoder values = Base64.getDecoder();
-        for (String line : text.split("\n")) {
+        for (final String line : text.split("\n", -1)) {
             if (line.startsWith(INBOUND)) {
                 inbound = Integer.parseInt(line.substring(INBOUND.length()));
             } else if (line.startsWith(OUTBOUND)) {

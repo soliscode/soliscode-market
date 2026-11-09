@@ -206,7 +206,7 @@ public final class ArtioOutboundEventPoller implements Runnable {
             thread.interrupt();
             try {
                 thread.join(5_000L);
-            } catch (InterruptedException e) {
+            } catch (final InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
             thread = null;
@@ -255,7 +255,7 @@ public final class ArtioOutboundEventPoller implements Runnable {
             long lag = tail < 0 ? 0L : Math.max(0L, tail - reader.currentPosition());
             lagEvents = lag;
             return lag;
-        } catch (RuntimeException e) {
+        } catch (final RuntimeException e) {
             LOG.debug("Event journal lag not measured", e);
             return -1L;
         }
@@ -351,7 +351,7 @@ public final class ArtioOutboundEventPoller implements Runnable {
                     r.onPolled();
                     idler.idle(0);
                 }
-            } catch (RuntimeException e) {
+            } catch (final RuntimeException e) {
                 LOG.warn("Error processing outbound event", e);
             }
         }
@@ -439,7 +439,7 @@ public final class ArtioOutboundEventPoller implements Runnable {
         if (kept == null) {
             return;
         }
-        for (MatchingEvent event : kept.takeReleased()) {
+        for (final MatchingEvent event : kept.takeReleased()) {
             route(event);
         }
     }
@@ -587,6 +587,9 @@ public final class ArtioOutboundEventPoller implements Runnable {
                     // has just disconnected sends no more, and the report goes to its session held
                     // offline, for the participant's resend request.
                     final Session away = offlineSessionOf(ctx.senderCompID());
+                    // The live and the offline session are told apart by identity: the same
+                    // Artio Session object is the same session.
+                    @SuppressWarnings("ReferenceEquality")
                     final long offline = away != null && away != session
                             ? oeSender.sendExecutionReport(away, reportView, routing.uncertain(event)) : pos;
                     if (offline < 0L) {

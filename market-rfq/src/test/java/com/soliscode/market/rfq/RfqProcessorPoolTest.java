@@ -81,7 +81,7 @@ class RfqProcessorPoolTest {
         for (int i = 0; i < MAX_RFQS; i++) {
             claimed[i] = pool.claim();
         }
-        for (RfqProcessor p : claimed) {
+        for (final RfqProcessor p : claimed) {
             pool.release(p);
         }
         assertThat(pool.available()).isEqualTo(MAX_RFQS);

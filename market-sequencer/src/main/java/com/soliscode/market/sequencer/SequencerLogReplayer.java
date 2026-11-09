@@ -35,7 +35,7 @@ import com.soliscode.market.api.MatchingEvent;
 /// matching thread during single-threaded recovery startup.
 public final class SequencerLogReplayer implements CommandLogReplayer {
 
-    private static final Logger log =
+    private static final Logger LOG =
             LoggerFactory.getLogger(SequencerLogReplayer.class);
 
     private static final int MAX_PAYLOAD_SIZE = 4096;
@@ -88,7 +88,7 @@ public final class SequencerLogReplayer implements CommandLogReplayer {
 
                 int remaining = (int) bytes.readRemaining();
                 if (remaining > MAX_PAYLOAD_SIZE) {
-                    log.error(
+                    LOG.error(
                             "Command payload too large:"
                                     + " seqNo={} size={} max={}",
                             seqNo, remaining, MAX_PAYLOAD_SIZE);
@@ -108,11 +108,11 @@ public final class SequencerLogReplayer implements CommandLogReplayer {
         }
 
         if (skipped > 0) {
-            log.info(
+            LOG.info(
                     "Replay skipped {} entries before startSeqNo={}",
                     skipped, startSeqNo);
         }
-        log.info("Replay complete: {} commands replayed"
+        LOG.info("Replay complete: {} commands replayed"
                 + " (startSeqNo={})", replayed, startSeqNo);
         return replayed;
     }

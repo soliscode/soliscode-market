@@ -77,7 +77,7 @@ public final class JdbcUpsert {
                 updateOrder.add(values.get(i));
             }
         }
-        for (String key : keys) {
+        for (final String key : keys) {
             updateOrder.add(values.get(columns.indexOf(key)));
         }
         int updated;

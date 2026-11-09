@@ -47,7 +47,7 @@ public final class VenueSnapshots {
         InstrumentProcessor[] processors = instruments.all().clone();
         Arrays.sort(processors, (a, b) -> Integer.compare(a.instrumentId, b.instrumentId));
         out.putInt(processors.length);
-        for (InstrumentProcessor processor : processors) {
+        for (final InstrumentProcessor processor : processors) {
             out.putInt(processor.instrumentId);
             processor.writeSnapshot(out);
         }

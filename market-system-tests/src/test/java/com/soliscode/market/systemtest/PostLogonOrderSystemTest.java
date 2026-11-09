@@ -59,7 +59,7 @@ class PostLogonOrderSystemTest {
                             .orderType('2').quantity("1").price("1").build());
                     client.send(ArtioNewOrderSingleBuilder.create().clOrdId(ioc).symbol("AAPL").side('1')
                             .orderType('2').quantity("1").price("1").timeInForce('3').build());
-                    for (String clOrdId : List.of(unknown, ioc)) {
+                    for (final String clOrdId : List.of(unknown, ioc)) {
                         if (!answered(client, clOrdId)) {
                             unanswered.add(clOrdId);
                         }

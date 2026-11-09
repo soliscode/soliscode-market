@@ -121,7 +121,7 @@ final class MdFixPluginRegistryAccessorTest {
                 throw new IllegalStateException("FIX44.xml not on classpath");
             }
             return in.readAllBytes();
-        } catch (java.io.IOException ex) {
+        } catch (final java.io.IOException ex) {
             throw new IllegalStateException("Failed to read FIX44.xml", ex);
         }
     }

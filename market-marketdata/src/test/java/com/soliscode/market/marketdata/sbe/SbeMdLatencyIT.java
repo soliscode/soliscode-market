@@ -57,7 +57,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 ///   `PERF md-sbe.push latency_us p50=X p95=X p99=X p99.9=X max=X`
 class SbeMdLatencyIT {
 
-    private static final Logger log = LoggerFactory.getLogger(SbeMdLatencyIT.class);
+    private static final Logger LOG = LoggerFactory.getLogger(SbeMdLatencyIT.class);
 
     private static final String IPC_CHANNEL = "aeron:ipc";
     private static final int STREAM_ID = 1003;
@@ -197,7 +197,7 @@ class SbeMdLatencyIT {
         }
         // Let warmup drain into the subscriber before measurement.
         LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(200));
-        log.info("PERF md-sbe.push warmup complete count={} rate={}/s",
+        LOG.info("PERF md-sbe.push warmup complete count={} rate={}/s",
                 warmupCount, WARMUP_RATE);
 
         // Measurement window — drive TOTAL_ORDERS events at the
@@ -247,9 +247,9 @@ class SbeMdLatencyIT {
         double p99 = TimeUnit.NANOSECONDS.toMicros(percentileNs(sorted, 0.99));
         double p999 = TimeUnit.NANOSECONDS.toMicros(percentileNs(sorted, 0.999));
         double max = TimeUnit.NANOSECONDS.toMicros(sorted[sorted.length - 1]);
-        log.info("PERF md-sbe.push n={} rate={}/s",
+        LOG.info("PERF md-sbe.push n={} rate={}/s",
                 latenciesNs.length, ORDERS_PER_SECOND);
-        log.info("PERF md-sbe.push latency_us p50={} p95={} p99={} p99.9={} max={}",
+        LOG.info("PERF md-sbe.push latency_us p50={} p95={} p99={} p99.9={} max={}",
                 String.format("%.2f", p50),
                 String.format("%.2f", p95),
                 String.format("%.2f", p99),

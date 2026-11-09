@@ -65,7 +65,7 @@ import tools.jackson.databind.JsonNode;
 @RequestMapping("/admin")
 public class AdminConfigRestController {
 
-    private static final Logger log = LoggerFactory.getLogger(
+    private static final Logger LOG = LoggerFactory.getLogger(
             AdminConfigRestController.class);
 
     private static final long DEFAULT_TIMEOUT_MS = 5_000L;
@@ -195,7 +195,7 @@ public class AdminConfigRestController {
         Object typedValue;
         try {
             typedValue = JsonValueCoercer.coerce(cfgKey.type(), body.get("value"));
-        } catch (IllegalArgumentException e) {
+        } catch (final IllegalArgumentException e) {
             return ResponseEntity.badRequest().body(Map.of(
                     "code", "TYPE_MISMATCH",
                     "reason", e.getMessage()));
@@ -284,20 +284,20 @@ public class AdminConfigRestController {
             }
             recordMutation(keyName, "success");
             return ResponseEntity.ok(Map.of("code", "OK", "key", keyName));
-        } catch (ExecutionException ex) {
+        } catch (final ExecutionException ex) {
             Throwable cause = ex.getCause();
             ResponseEntity<?> response = translateMutationFailure(cause, keyName);
             String outcome = response.getStatusCode().value() == 403 ? "rejected" : "error";
             recordMutation(keyName, outcome);
             return response;
-        } catch (TimeoutException te) {
-            log.warn("admin.config.timeout key={}", keyName);
+        } catch (final TimeoutException te) {
+            LOG.warn("admin.config.timeout key={}", keyName);
             recordMutation(keyName, "timeout");
             return ResponseEntity.status(504).body(Map.of(
                     "code", "TIMEOUT",
                     "reason", "mutation did not complete within "
                             + timeoutMs + "ms"));
-        } catch (InterruptedException ie) {
+        } catch (final InterruptedException ie) {
             Thread.currentThread().interrupt();
             recordMutation(keyName, "interrupted");
             return ResponseEntity.status(503).body(Map.of(
@@ -329,7 +329,7 @@ public class AdminConfigRestController {
             return ResponseEntity.badRequest().body(
                     Map.of("code", "BAD_REQUEST", "reason", iae.getMessage()));
         }
-        log.error("admin.config.mutation-failed key={}", keyName, cause);
+        LOG.error("admin.config.mutation-failed key={}", keyName, cause);
         return ResponseEntity.status(500).body(Map.of(
                 "code", "INTERNAL",
                 "reason", cause != null ? cause.getMessage() : "unknown error"));

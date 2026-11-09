@@ -123,7 +123,7 @@ final class MatchingPolicyResolver {
             final int shard,
             final MatchingProperties.Peg peg) {
         if (instruments != null) {
-            for (InstrumentsProperties.InstrumentConfig cfg : instruments) {
+            for (final InstrumentsProperties.InstrumentConfig cfg : instruments) {
                 if (cfg.shard() == shard && cfg.tickUnits() > 0) {
                     return cfg.tickUnits();
                 }
@@ -146,7 +146,7 @@ final class MatchingPolicyResolver {
             final int instrumentId,
             final MatchingProperties.Peg peg) {
         if (instruments != null) {
-            for (InstrumentsProperties.InstrumentConfig cfg : instruments) {
+            for (final InstrumentsProperties.InstrumentConfig cfg : instruments) {
                 if (cfg.id() == instrumentId && cfg.tickUnits() > 0) {
                     return cfg.tickUnits();
                 }
@@ -177,7 +177,7 @@ final class MatchingPolicyResolver {
 
     private static Set<Byte> resolveEnabledPegTypes(final List<String> names) {
         Set<Byte> result = new HashSet<>();
-        for (String name : names) {
+        for (final String name : names) {
             switch (name.trim().toUpperCase(Locale.ROOT)) {
                 case "BID_PEG"    -> result.add(PegType.BID_PEG.wireValue());
                 case "ASK_PEG"    -> result.add(PegType.ASK_PEG.wireValue());

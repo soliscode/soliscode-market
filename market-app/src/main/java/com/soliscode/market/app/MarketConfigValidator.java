@@ -80,7 +80,7 @@ import com.soliscode.market.marketdata.FieldGroup;
 @Component
 public class MarketConfigValidator implements SmartInitializingSingleton {
 
-    private static final Logger log = LoggerFactory.getLogger(MarketConfigValidator.class);
+    private static final Logger LOG = LoggerFactory.getLogger(MarketConfigValidator.class);
 
     private final @Nullable MarketTopology topology;
     private final TransportProperties transport;
@@ -244,9 +244,9 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
         }
     }
 
-    /// -------------------------------------------------------------------------
-    /// Validation methods
-    /// -------------------------------------------------------------------------
+    // -------------------------------------------------------------------------
+    // Validation methods
+    // -------------------------------------------------------------------------
 
     /// T-0253: settlement modes are `EOD_BATCH` or `CONTINUOUS`, and the continuous settlement
     /// scan's keys are retired. Checked whether or not settlement is configured.
@@ -254,11 +254,11 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
         String venueMode = environment == null ? null : environment.getProperty("market.eod.settlement-mode");
         try {
             SettlementModes.continuousInstruments(venueMode, instrumentsProps);
-        } catch (IllegalStateException e) {
+        } catch (final IllegalStateException e) {
             errors.add(e.getMessage());
         }
         if (environment != null) {
-            for (String key : SettlementModes.RETIRED_KEYS) {
+            for (final String key : SettlementModes.RETIRED_KEYS) {
                 if (environment.containsProperty(key)) {
                     errors.add(key + " was retired by T-0253: a CONTINUOUS instrument's fills are in the "
                             + "end-of-day settlement file of the date they mature; set market.eod.settlement-mode "
@@ -425,7 +425,7 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
         }
         Set<Integer> ids     = new HashSet<>();
         Set<String>  symbols = new HashSet<>();
-        for (var inst : instrumentsProps.instruments()) {
+        for (final var inst : instrumentsProps.instruments()) {
             if (!ids.add(inst.id())) {
                 errors.add("Duplicate instrument id: " + inst.id());
             }
@@ -441,7 +441,7 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
         if (instrumentsProps.instruments() == null) {
             return;
         }
-        for (var inst : instrumentsProps.instruments()) {
+        for (final var inst : instrumentsProps.instruments()) {
             String at = "market.instruments[" + inst.symbol() + "]";
             if (inst.tickSize() != null) {
                 String decimal = InstrumentsProperties.InstrumentConfig.fromRawUnits(inst.tickSize());
@@ -484,7 +484,7 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
         if (instrumentsProps.instruments() == null) {
             return;
         }
-        for (var inst : instrumentsProps.instruments()) {
+        for (final var inst : instrumentsProps.instruments()) {
             if (inst.schedule() == null) {
                 continue;
             }
@@ -492,14 +492,14 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
             List<String> leftOut = inst.schedule().timesLeftOut(tradingSchedule);
             InstrumentsProperties.InstrumentConfig.Schedule resolved = inst.scheduleWith(tradingSchedule);
             if (!leftOut.isEmpty()) {
-                log.info("{} leaves out {}: the venue's defaults apply (open {}, opening uncross {}, pre-close {},"
+                LOG.info("{} leaves out {}: the venue's defaults apply (open {}, opening uncross {}, pre-close {},"
                         + " closing uncross {}, post-close end {})", at, String.join(", ", leftOut),
                         resolved.openTime(), resolved.openingUncross(), resolved.preClose(),
                         resolved.closingUncross(), resolved.postCloseEndTime());
             }
             String defaults = leftOut.isEmpty() ? ""
                     : " (left out, so the venue's default: " + String.join(", ", leftOut) + ")";
-            for (String problem : resolved.problems()) {
+            for (final String problem : resolved.problems()) {
                 errors.add(at + "." + problem + defaults);
             }
         }
@@ -512,16 +512,16 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
             return;
         }
         Map<String, String> seen = new HashMap<>();
-        for (var inst : instrumentsProps.instruments()) {
+        for (final var inst : instrumentsProps.instruments()) {
             String at = "market.instruments[" + inst.symbol() + "].reference";
             InstrumentReference reference;
             try {
                 reference = inst.referenceOrNone();
-            } catch (IllegalArgumentException e) {
+            } catch (final IllegalArgumentException e) {
                 errors.add(at + "." + e.getMessage());
                 continue;
             }
-            for (String problem : reference.problems()) {
+            for (final String problem : reference.problems()) {
                 errors.add(at + "." + problem);
             }
             if (reference.securityId() != null && reference.securityIdSource() != null) {
@@ -541,7 +541,7 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
         }
         try {
             return PriceScale.parse(decimal);
-        } catch (IllegalArgumentException e) {
+        } catch (final IllegalArgumentException e) {
             errors.add(key + " " + e.getMessage());
             return 0L;
         }
@@ -550,7 +550,7 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
     /// T-0289: a contract multiplier, on an instrument or a group, is 1 or more.
     private void validateContractMultipliers(final List<String> errors) {
         if (instrumentsProps.instruments() != null) {
-            for (var inst : instrumentsProps.instruments()) {
+            for (final var inst : instrumentsProps.instruments()) {
                 Long m = inst.contractMultiplier();
                 if (m != null && m < 1) {
                     errors.add("market.instruments[" + inst.symbol() + "].contract-multiplier must be 1 or more; got "
@@ -559,7 +559,7 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
             }
         }
         if (instrumentGroups.groups() != null) {
-            for (InstrumentGroupsProperties.GroupConfig g : instrumentGroups.groups()) {
+            for (final InstrumentGroupsProperties.GroupConfig g : instrumentGroups.groups()) {
                 Long m = g.contractMultiplier();
                 if (m != null && m < 1) {
                     errors.add("market.instrument-groups.groups[" + g.groupId()
@@ -574,7 +574,7 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
             return;
         }
         Set<String> pairs = new HashSet<>();
-        for (var sess : sessions.list()) {
+        for (final var sess : sessions.list()) {
             String key = sess.senderCompId() + ":" + sess.targetCompId();
             if (!pairs.add(key)) {
                 errors.add("Duplicate session: " + key);
@@ -738,7 +738,7 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
         if (catalog == null) {
             return;
         }
-        for (ConfigKey<?> key : catalog.all()) {
+        for (final ConfigKey<?> key : catalog.all()) {
             String error = runValidator(key);
             if (error != null) {
                 errors.add(error);
@@ -751,7 +751,7 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
         T baseline;
         try {
             baseline = systemConfigService.get(key);
-        } catch (Exception e) {
+        } catch (final Exception e) {
             return "typed key '" + key.name() + "' — baseline read failed: "
                     + e.getMessage();
         }
@@ -801,7 +801,7 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
 
         if (instrumentGroups.groups() != null) {
             Set<String> seen = new HashSet<>();
-            for (InstrumentGroupsProperties.GroupConfig g : instrumentGroups.groups()) {
+            for (final InstrumentGroupsProperties.GroupConfig g : instrumentGroups.groups()) {
                 if (g == null) {
                     continue;
                 }
@@ -824,7 +824,7 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
         }
 
         if (instrumentsProps.instruments() != null) {
-            for (InstrumentsProperties.InstrumentConfig inst : instrumentsProps.instruments()) {
+            for (final InstrumentsProperties.InstrumentConfig inst : instrumentsProps.instruments()) {
                 if (inst == null) {
                     continue;
                 }
@@ -855,7 +855,7 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
             return;
         }
         if (!admin.transport().tls().enabled()) {
-            log.warn("Admin transport TLS is disabled in Topology C"
+            LOG.warn("Admin transport TLS is disabled in Topology C"
                     + " — admin commands will traverse the network unencrypted");
         }
     }
@@ -886,7 +886,7 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
     private void warnRecoveryTimeoutMismatch() {
         if (quiescence.matchingRecoveryTimeoutSeconds() > 0
                 && quiescence.sessionRecoveryTimeoutSeconds() == 0) {
-            log.warn("Recovery timeout mismatch: matching-recovery-timeout-seconds={} but"
+            LOG.warn("Recovery timeout mismatch: matching-recovery-timeout-seconds={} but"
                     + " session-recovery-timeout-seconds=0 — session catch-up has no timeout"
                     + " and may hang if the event log is unavailable",
                     quiescence.matchingRecoveryTimeoutSeconds());
@@ -956,7 +956,7 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
     /// not see our own projection — that would always say `true`
     /// whenever the catalog key is set.)
     private static boolean legacySaysTrue(final ConfigurableEnvironment env, final String key) {
-        for (PropertySource<?> ps : env.getPropertySources()) {
+        for (final PropertySource<?> ps : env.getPropertySources()) {
             if (LegacyFeatureAliasResolver.PROPERTY_SOURCE_NAME.equals(ps.getName())) {
                 continue;
             }
@@ -983,7 +983,7 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
         boolean operatorDeclaredKey = false;
         boolean expectedFound = false;
         Locale root = Locale.ROOT;
-        for (PropertySource<?> ps : env.getPropertySources()) {
+        for (final PropertySource<?> ps : env.getPropertySources()) {
             if (LegacyFeatureAliasResolver.PROPERTY_SOURCE_NAME.equals(ps.getName())) {
                 continue;
             }
@@ -1043,12 +1043,12 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
 
     private static <E extends Enum<E> & CatalogValue> void warnUnimplementedIn(
             final Set<E> enabled, final E[] all) {
-        for (E v : all) {
+        for (final E v : all) {
             if (!enabled.contains(v)) {
                 continue;
             }
             if (v.status() instanceof FeatureStatus.Unimplemented u) {
-                log.warn("Feature {}.{} is enabled in config but not yet implemented ({}); "
+                LOG.warn("Feature {}.{} is enabled in config but not yet implemented ({}); "
                         + "requests will be rejected with the canonical FIX reject code.",
                         v.category(), v.name(), u.taskId());
             }

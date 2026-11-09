@@ -7,6 +7,8 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 
+import org.jspecify.annotations.Nullable;
+
 /// Thin `java.net.http.HttpClient` wrapper used by every CLI subcommand
 /// to talk to the coordinator's REST API.
 ///
@@ -47,11 +49,11 @@ public final class CoordinatorHttpClient {
     /// @param path the request path, relative to the base URL
     /// @param body the JSON request body, or null for an empty body
     /// @return the HTTP response with its body as a string
-    public HttpResponse<String> post(final String path, final String body) {
+    public HttpResponse<String> post(final String path, final @Nullable String body) {
         return send("POST", path, body);
     }
 
-    private HttpResponse<String> send(final String method, final String path, final String body) {
+    private HttpResponse<String> send(final String method, final String path, final @Nullable String body) {
         String url = baseUrl + (path.startsWith("/") ? path : "/" + path);
         HttpRequest.Builder b = HttpRequest.newBuilder(URI.create(url))
             .timeout(Duration.ofSeconds(10));
@@ -70,10 +72,10 @@ public final class CoordinatorHttpClient {
         }
         try {
             return http.send(b.build(), HttpResponse.BodyHandlers.ofString());
-        } catch (java.io.IOException e) {
+        } catch (final java.io.IOException e) {
             throw new RuntimeException(
                 "coordinator request " + method + " " + url + " failed: " + e.getMessage(), e);
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new RuntimeException("interrupted calling coordinator", e);
         }

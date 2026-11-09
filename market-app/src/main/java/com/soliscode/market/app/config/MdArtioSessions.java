@@ -51,7 +51,7 @@ public final class MdArtioSessions {
     /// @return each active session's client CompID and sequence numbers
     List<MdSessionStates.Live> live() {
         List<MdSessionStates.Live> live = new ArrayList<>();
-        for (Session session : byCompIds.values()) {
+        for (final Session session : byCompIds.values()) {
             if (session.isActive()) {
                 live.add(new MdSessionStates.Live(session.compositeKey().remoteCompId(),
                         session.lastReceivedMsgSeqNum(), session.lastSentMsgSeqNum()));
@@ -110,7 +110,7 @@ public final class MdArtioSessions {
     /// @return the count
     public int activeSessionsOtherThan(final String remoteCompId) {
         int n = 0;
-        for (Session session : byCompIds.values()) {
+        for (final Session session : byCompIds.values()) {
             if (session.isActive() && !remoteCompId.equals(session.compositeKey().remoteCompId())) {
                 n++;
             }

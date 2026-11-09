@@ -78,7 +78,7 @@ class TopologyCSystemTest {
     void teardown() {
         ArtioFixTestClient client = fixClient;
         if (client != null) {
-            try { client.stop(); } catch (RuntimeException ignored) { /* best effort */ }
+            try { client.stop(); } catch (final RuntimeException ignored) { /* best effort */ }
         }
         OrchestratorProcessFixture fixture = orchestrator;
         if (fixture != null) {
@@ -146,7 +146,7 @@ class TopologyCSystemTest {
                 .clOrdId(clOrdId).symbol("AAPL").side('1').orderType('2').quantity("100").price("100").build());
             try {
                 return client.awaitExecReport(clOrdId, EXEC_TIMEOUT);
-            } catch (RuntimeException e) {
+            } catch (final RuntimeException e) {
                 lastTimeout = e;
                 LOG.warn("Attempt {} lost its order (T-0123 logon window): {}", attempt, e.toString());
             }

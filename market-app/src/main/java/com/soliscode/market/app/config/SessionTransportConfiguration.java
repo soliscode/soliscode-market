@@ -60,7 +60,7 @@ import io.aeron.driver.MediaDriver;
 @ConditionalOnProperty(name = "market.topology", havingValue = "ROLE_DRIVEN")
 public class SessionTransportConfiguration {
 
-    private static final Logger log = LoggerFactory.getLogger(SessionTransportConfiguration.class);
+    private static final Logger LOG = LoggerFactory.getLogger(SessionTransportConfiguration.class);
 
     private final String channelType;
     private final String chroniclePath;
@@ -87,10 +87,10 @@ public class SessionTransportConfiguration {
     @Bean
     public Codec<MatchingCommand, MatchingEvent> codec() {
         if ("TEXT".equalsIgnoreCase(codecType)) {
-            log.info("Session transport codec: TEXT");
+            LOG.info("Session transport codec: TEXT");
             return new TextCodec();
         }
-        log.info("Session transport codec: SBE");
+        LOG.info("Session transport codec: SBE");
         return new SbeCodec();
     }
 
@@ -153,7 +153,7 @@ public class SessionTransportConfiguration {
         int max = instruments.instruments().stream().mapToInt(InstrumentsProperties.InstrumentConfig::id).max()
                 .orElse(-1);
         int[] route = new int[max + 1];
-        for (InstrumentsProperties.InstrumentConfig instrument : instruments.instruments()) {
+        for (final InstrumentsProperties.InstrumentConfig instrument : instruments.instruments()) {
             route[instrument.id()] = instrument.shard();
         }
         return route;
@@ -186,11 +186,11 @@ public class SessionTransportConfiguration {
         }
         if ("CHRONICLE".equalsIgnoreCase(channelType)) {
             Path root = requireChroniclePath();
-            log.info("Session matching transport: CHRONICLE rootDir={}", root);
+            LOG.info("Session matching transport: CHRONICLE rootDir={}", root);
             return new ChronicleQueueTransport<>(root, codec);
         }
         int capacity = transport.inboundQueueCapacity();
-        log.info("Session matching transport: IN_PROCESS capacity={} (queues are JVM-local)",
+        LOG.info("Session matching transport: IN_PROCESS capacity={} (queues are JVM-local)",
             capacity);
         return new InProcessTransport<>(capacity, InProcessTransport.QueueMode.MPSC);
     }

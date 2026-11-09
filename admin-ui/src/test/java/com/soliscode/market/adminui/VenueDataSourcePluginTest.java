@@ -105,7 +105,7 @@ class VenueDataSourcePluginTest {
         TestSupport.await(() -> live.view().size() == 3 && live.view().containsKey(RecordKey.of("4"))
                 && live.view().get(RecordKey.of("3")).getLong("leaves") == 40L, TIMEOUT);
 
-        for (String delivery : live.deliveries().subList(deliveredBeforeDeltas, live.deliveries().size())) {
+        for (final String delivery : live.deliveries().subList(deliveredBeforeDeltas, live.deliveries().size())) {
             String key = delivery.substring(delivery.indexOf(':') + 1).split("@")[0];
             if (delivery.startsWith("delete:")) {
                 view.remove(RecordKey.of(key));
@@ -236,7 +236,7 @@ class VenueDataSourcePluginTest {
     private static Map<String, String> listing(final Path root) throws Exception {
         Map<String, String> files = new java.util.TreeMap<>();
         try (Stream<Path> walk = Files.walk(root)) {
-            for (Path p : (Iterable<Path>) walk::iterator) {
+            for (final Path p : (Iterable<Path>) walk::iterator) {
                 if (Files.isRegularFile(p)) {
                     files.put(root.relativize(p).toString(), Files.size(p) + "@" + Files.getLastModifiedTime(p));
                 }

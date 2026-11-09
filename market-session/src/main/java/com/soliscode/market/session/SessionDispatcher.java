@@ -48,7 +48,7 @@ public final class SessionDispatcher {
 
         if (isBroadcast) {
             boolean allSent = true;
-            for (Transport<MatchingCommand, MatchingEvent> shard : shards) {
+            for (final Transport<MatchingCommand, MatchingEvent> shard : shards) {
                 if (!shard.send(command)) {
                     allSent = false;
                 }

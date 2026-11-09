@@ -104,7 +104,7 @@ class MarketDataScaleSystemTest {
                     return client;
                 }));
             }
-            for (Future<MarketDataTestClient> f : started) {
+            for (final Future<MarketDataTestClient> f : started) {
                 clients.add(f.get());
             }
             long subscribedAt = System.nanoTime();
@@ -128,7 +128,7 @@ class MarketDataScaleSystemTest {
                 }
             }
             long servedAfterMillis = Duration.ofNanos(System.nanoTime() - subscribedAt).toMillis();
-            for (MarketDataTestClient client : clients) {
+            for (final MarketDataTestClient client : clients) {
                 client.clearCaptured();
             }
             long heldFrom = MarketDataTestClient.THROUGHPUT_RECEIVED_SNAPSHOT.get();
@@ -155,16 +155,16 @@ class MarketDataScaleSystemTest {
                 orderEntry.stop();
             }
             List<Future<?>> stopped = new ArrayList<>();
-            for (MarketDataTestClient client : clients) {
+            for (final MarketDataTestClient client : clients) {
                 stopped.add(pool.submit(() -> {
                     try {
                         client.stop();
-                    } catch (RuntimeException e) {
+                    } catch (final RuntimeException e) {
                         LOG.debug("stop: {}", e.toString());
                     }
                 }));
             }
-            for (Future<?> f : stopped) {
+            for (final Future<?> f : stopped) {
                 f.get();
             }
             pool.shutdownNow();
@@ -185,7 +185,7 @@ class MarketDataScaleSystemTest {
                 client.send(ArtioNewOrderSingleBuilder.create().clOrdId("S" + n).symbol(symbol).side('2')
                         .orderType('2').quantity("1").price("1").build());
                 sent.incrementAndGet();
-            } catch (RuntimeException e) {
+            } catch (final RuntimeException e) {
                 LOG.debug("trader: {}", e.toString());
             }
             n++;
@@ -208,7 +208,7 @@ class MarketDataScaleSystemTest {
         try {
             client.awaitSnapshot(symbol, within.isNegative() ? Duration.ofMillis(1) : within);
             return true;
-        } catch (AssertionError | RuntimeException e) {
+        } catch (final AssertionError | RuntimeException e) {
             return false;
         }
     }

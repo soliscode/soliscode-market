@@ -115,7 +115,7 @@ class TreasuryWeekSystemTest {
 
     @AfterAll
     static void stopTheVenue() {
-        for (ArtioFixTestClient client : new ArtioFixTestClient[] {buyer, seller, dropCopy}) {
+        for (final ArtioFixTestClient client : new ArtioFixTestClient[] {buyer, seller, dropCopy}) {
             if (client != null) {
                 client.stop();
             }
@@ -247,7 +247,7 @@ class TreasuryWeekSystemTest {
     private static boolean awaitStatus(final ArtioFixTestClient client, final String symbol, final String status) {
         long deadline = System.nanoTime() + TIMEOUT.toNanos();
         while (System.nanoTime() < deadline) {
-            for (FixView m : client.capturedMessages()) {
+            for (final FixView m : client.capturedMessages()) {
                 if ("f".equals(m.msgType()) && raw(m).contains("|55=" + symbol + "|")
                         && raw(m).contains("|326=" + status + "|")) {
                     return true;

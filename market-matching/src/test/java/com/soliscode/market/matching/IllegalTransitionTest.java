@@ -63,7 +63,7 @@ class IllegalTransitionTest {
     @EnumSource(TradingState.class)
     @DisplayName("a transition the table does not allow changes nothing and the current state is announced")
     void aTransitionTheTableDoesNotAllowChangesNothingAndTheCurrentStateIsAnnounced(final TradingState from) {
-        for (TradingState to : TradingState.values()) {
+        for (final TradingState to : TradingState.values()) {
             TestVenue venue = new TestVenue(from, MaxVolumeAuctionStrategy.INSTANCE);
             boolean matchingBefore = venue.engine().isMatchingEnabled();
             long deadlineBefore = venue.processor().stateStore().getAuctionUncrossDeadlineNanos();
@@ -129,7 +129,7 @@ class IllegalTransitionTest {
     @Test
     @DisplayName("a scheduled opening uncross runs the opening auction from closed or from pre open")
     void aScheduledOpeningUncrossRunsTheOpeningAuctionFromClosedOrFromPreOpen() {
-        for (TradingState night : new TradingState[] {TradingState.CLOSED, TradingState.PRE_OPEN}) {
+        for (final TradingState night : new TradingState[] {TradingState.CLOSED, TradingState.PRE_OPEN}) {
             TestVenue venue = new TestVenue(TradingState.PRE_OPEN, MaxVolumeAuctionStrategy.INSTANCE);
             // Orders entered before the open, which cross.
             venue.apply(order(1L, 0, 105_0000L, 10L));

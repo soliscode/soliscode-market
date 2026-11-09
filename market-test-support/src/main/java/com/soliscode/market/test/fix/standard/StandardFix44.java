@@ -77,7 +77,7 @@ public final class StandardFix44 {
     public List<String> problems(final byte[] raw) {
         List<Integer> tags = new ArrayList<>();
         @Nullable String msgType = null;
-        for (String field : new String(raw, StandardCharsets.US_ASCII).split("\u0001")) {
+        for (final String field : new String(raw, StandardCharsets.US_ASCII).split("\u0001", -1)) {
             int eq = field.indexOf('=');
             if (eq <= 0) {
                 continue;
@@ -95,12 +95,12 @@ public final class StandardFix44 {
             return problems;
         }
         Set<Integer> seen = new HashSet<>(tags);
-        for (int tag : new LinkedHashSet<>(tags)) {
+        for (final int tag : new LinkedHashSet<>(tags)) {
             if (!headerAndTrailer.contains(tag) && !def.allowed().contains(tag)) {
                 problems.add(describe(tag) + " is not in FIX 4.4's " + def.name() + " (35=" + msgType + ")");
             }
         }
-        for (int tag : def.required()) {
+        for (final int tag : def.required()) {
             if (!seen.contains(tag)) {
                 problems.add(describe(tag) + ", required in FIX 4.4's " + def.name() + ", is missing");
             }
@@ -136,13 +136,13 @@ public final class StandardFix44 {
             Element root = doc.getDocumentElement();
             Map<String, Integer> tagsByName = new HashMap<>();
             Map<Integer, String> names = new HashMap<>();
-            for (Element f : children(single(root, "fields"), "field")) {
+            for (final Element f : children(single(root, "fields"), "field")) {
                 int number = Integer.parseInt(f.getAttribute("number"));
                 tagsByName.put(f.getAttribute("name"), number);
                 names.put(number, f.getAttribute("name"));
             }
             Map<String, Element> components = new HashMap<>();
-            for (Element c : children(single(root, "components"), "component")) {
+            for (final Element c : children(single(root, "components"), "component")) {
                 components.put(c.getAttribute("name"), c);
             }
             Resolver resolver = new Resolver(tagsByName, components);
@@ -150,14 +150,14 @@ public final class StandardFix44 {
             resolver.collect(single(root, "header"), headerAndTrailer, new HashSet<>(), true);
             resolver.collect(single(root, "trailer"), headerAndTrailer, new HashSet<>(), true);
             Map<String, MessageDef> messages = new HashMap<>();
-            for (Element m : children(single(root, "messages"), "message")) {
+            for (final Element m : children(single(root, "messages"), "message")) {
                 Set<Integer> allowed = new HashSet<>();
                 Set<Integer> required = new HashSet<>();
                 resolver.collect(m, allowed, required, true);
                 messages.put(m.getAttribute("msgtype"), new MessageDef(m.getAttribute("name"), allowed, required));
             }
             return new StandardFix44(messages, headerAndTrailer, names);
-        } catch (IOException | ParserConfigurationException | SAXException e) {
+        } catch (final IOException | ParserConfigurationException | SAXException e) {
             throw new IllegalStateException("cannot read " + RESOURCE, e);
         }
     }
@@ -169,7 +169,7 @@ public final class StandardFix44 {
         ///     (false inside a group or an optional component)
         void collect(final Element parent, final Set<Integer> allowed, final Set<Integer> requiredOut,
                      final boolean required) {
-            for (Element e : children(parent, null)) {
+            for (final Element e : children(parent, null)) {
                 boolean req = required && "Y".equals(e.getAttribute("required"));
                 String name = e.getAttribute("name");
                 switch (e.getTagName()) {

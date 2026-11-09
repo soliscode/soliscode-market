@@ -27,7 +27,7 @@ class ScheduleReconcileTest {
     @EnumSource(value = TradingState.class, names = {"HALTED", "SUSPENDED"}, mode = EnumSource.Mode.EXCLUDE)
     @DisplayName("an instrument left in any scheduled state is put into the state the schedule gives")
     void anInstrumentLeftInAnyScheduledStateIsPutIntoTheStateTheScheduleGives(final TradingState left) {
-        for (TradingState scheduled : new TradingState[] {TradingState.CLOSED, TradingState.CONTINUOUS}) {
+        for (final TradingState scheduled : new TradingState[] {TradingState.CLOSED, TradingState.CONTINUOUS}) {
             TestVenue venue = new TestVenue(left, MaxVolumeAuctionStrategy.INSTANCE);
 
             venue.apply(reconcile(scheduled, AuctionSubPhase.NONE, 0L));
@@ -61,7 +61,7 @@ class ScheduleReconcileTest {
     @EnumSource(value = TradingState.class, names = {"HALTED", "SUSPENDED"})
     @DisplayName("an instrument an operator stopped stays stopped")
     void anInstrumentAnOperatorStoppedStaysStopped(final TradingState stopped) {
-        for (TradingState scheduled : new TradingState[] {TradingState.CLOSED, TradingState.CONTINUOUS}) {
+        for (final TradingState scheduled : new TradingState[] {TradingState.CLOSED, TradingState.CONTINUOUS}) {
             TestVenue venue = new TestVenue(stopped, MaxVolumeAuctionStrategy.INSTANCE);
 
             venue.apply(reconcile(scheduled, AuctionSubPhase.NONE, 0L));

@@ -158,7 +158,7 @@ class RfqDownstreamSystemTest extends TopologyASystemTest {
     private FixView awaitRfqPrint() {
         long deadline = System.nanoTime() + TIMEOUT.toNanos();
         while (System.nanoTime() < deadline) {
-            for (FixView snapshot : artioMarketDataClient.capturedSnapshots("MSFT")) {
+            for (final FixView snapshot : artioMarketDataClient.capturedSnapshots("MSFT")) {
                 if (snapshot.isSetField(275)) {
                     return snapshot;
                 }
@@ -189,7 +189,7 @@ class RfqDownstreamSystemTest extends TopologyASystemTest {
         long deadline = System.nanoTime() + TIMEOUT.toNanos();
         while (System.nanoTime() < deadline) {
             FixView last = null;
-            for (FixView m : c.capturedMessages()) {
+            for (final FixView m : c.capturedMessages()) {
                 if ("R".equals(m.msgType()) && "MSFT".equals(m.getString(FixTags.SYMBOL))) {
                     last = m;
                 }
@@ -206,7 +206,7 @@ class RfqDownstreamSystemTest extends TopologyASystemTest {
                                      final String value) {
         long deadline = System.nanoTime() + TIMEOUT.toNanos();
         while (System.nanoTime() < deadline) {
-            for (FixView m : c.capturedMessages()) {
+            for (final FixView m : c.capturedMessages()) {
                 if (type.equals(m.msgType()) && m.isSetField(tag) && value.equals(m.getString(tag))) {
                     return m;
                 }

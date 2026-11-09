@@ -123,12 +123,12 @@ final class RfqScenarios {
         awaitWith(dealer, "8", FixTags.CL_ORD_ID, own, timeout);
 
         assertThat(requester.capturedMessages()).as("no PartyID of the dealer's").noneMatch(m -> m.isSetField(448));
-        for (FixView m : requester.capturedMessages()) {
+        for (final FixView m : requester.capturedMessages()) {
             assertThat(new String(((ArtioFixView) m).bytes())).as("to the requester, 35=" + m.msgType())
                     .doesNotContain(dealerCompId).doesNotContain(own);
         }
         assertThat(dealer.capturedMessages()).as("no PartyID of the requester's").noneMatch(m -> m.isSetField(448));
-        for (FixView m : dealer.capturedMessages()) {
+        for (final FixView m : dealer.capturedMessages()) {
             assertThat(new String(((ArtioFixView) m).bytes())).as("to the dealer, 35=" + m.msgType())
                     .doesNotContain(requesterCompId).doesNotContain(quoteReqId);
         }
@@ -195,7 +195,7 @@ final class RfqScenarios {
         long deadline = System.nanoTime() + timeout.toNanos();
         while (System.nanoTime() < deadline) {
             FixView last = null;
-            for (FixView m : dealer.capturedMessages()) {
+            for (final FixView m : dealer.capturedMessages()) {
                 if ("R".equals(m.msgType()) && symbol.equals(m.getString(FixTags.SYMBOL))) {
                     last = m;
                 }
@@ -213,7 +213,7 @@ final class RfqScenarios {
                              final @Nullable String value, final Duration timeout) {
         long deadline = System.nanoTime() + timeout.toNanos();
         while (System.nanoTime() < deadline) {
-            for (FixView m : c.capturedMessages()) {
+            for (final FixView m : c.capturedMessages()) {
                 if (type.equals(m.msgType()) && m.isSetField(tag)
                         && (value == null || value.equals(m.getString(tag)))) {
                     return m;

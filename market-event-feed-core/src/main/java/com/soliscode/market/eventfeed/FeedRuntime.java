@@ -42,7 +42,7 @@ import com.soliscode.market.eventfeed.source.OpenResult;
 /// thread; [#stop] and [#latestStatus] are safe from any thread.
 public final class FeedRuntime implements AutoCloseable {
 
-    private static final Logger log = LoggerFactory.getLogger(FeedRuntime.class);
+    private static final Logger LOG = LoggerFactory.getLogger(FeedRuntime.class);
 
     private final List<SourceBinding<?>> bindings;
     private final FeedSink sink;
@@ -66,7 +66,7 @@ public final class FeedRuntime implements AutoCloseable {
 
     private FeedRuntime(final Builder builder) {
         List<SourceBinding<?>> bound = new ArrayList<>(builder.pending.size());
-        for (PendingSource<?> pendingSource : builder.pending) {
+        for (final PendingSource<?> pendingSource : builder.pending) {
             bound.add(bind(pendingSource));
         }
         this.bindings = List.copyOf(bound);
@@ -105,7 +105,7 @@ public final class FeedRuntime implements AutoCloseable {
     public int doWork() {
         long now = clock.getAsLong();
         int work = 0;
-        for (SourceBinding<?> binding : bindings) {
+        for (final SourceBinding<?> binding : bindings) {
             work += binding.pump();
             binding.tick(now);
         }
@@ -150,7 +150,7 @@ public final class FeedRuntime implements AutoCloseable {
     /// @return the current status
     public FeedStatus status() {
         List<SourceStatus> sources = new ArrayList<>(bindings.size());
-        for (SourceBinding<?> binding : bindings) {
+        for (final SourceBinding<?> binding : bindings) {
             sources.add(binding.status());
         }
         return new FeedStatus(sources, sink.canAccept(), lastCommitMillis, projectionErrors, statusSeq,
@@ -161,14 +161,14 @@ public final class FeedRuntime implements AutoCloseable {
     @Override
     public void close() {
         commit(clock.getAsLong());
-        for (SourceBinding<?> binding : bindings) {
+        for (final SourceBinding<?> binding : bindings) {
             binding.source.close();
         }
     }
 
     private void commit(final long now) {
         lastCommitAttemptMillis = now;
-        for (SourceBinding<?> binding : bindings) {
+        for (final SourceBinding<?> binding : bindings) {
             binding.recordPosition();
         }
         if (!sink.commit()) {
@@ -177,7 +177,7 @@ public final class FeedRuntime implements AutoCloseable {
         lastCommitMillis = now;
         if (!positions.equals(lastSaved)) {
             Map<String, byte[]> states = new HashMap<>();
-            for (StatefulProjection projection : stateful) {
+            for (final StatefulProjection projection : stateful) {
                 states.put(projection.stateKey(), projection.saveState());
             }
             checkpointStore.save(new Checkpoint(positions, states));
@@ -188,16 +188,16 @@ public final class FeedRuntime implements AutoCloseable {
     /// T-0197: restores each stateful projection saved with the checkpoint. A source that then opens
     /// cold or with a gap resets its projections, discarding it.
     private void restoreStates(final Checkpoint checkpoint) {
-        for (StatefulProjection projection : stateful) {
+        for (final StatefulProjection projection : stateful) {
             byte[] state = checkpoint.states().get(projection.stateKey());
             if (state == null) {
                 continue;
             }
             try {
                 projection.restoreState(state);
-            } catch (RuntimeException e) {
+            } catch (final RuntimeException e) {
                 projectionErrors++;
-                log.error("projection state {} could not be restored; it starts empty", projection.stateKey(), e);
+                LOG.error("projection state {} could not be restored; it starts empty", projection.stateKey(), e);
             }
         }
     }
@@ -244,7 +244,7 @@ public final class FeedRuntime implements AutoCloseable {
                 case GAP -> {
                     gap = true;
                     positions.remove(source.name());
-                    log.warn("source {}: checkpointed index {} no longer exists; resynchronising from the "
+                    LOG.warn("source {}: checkpointed index {} no longer exists; resynchronising from the "
                             + "first retained record", source.name(), resumeAfter);
                     reset(result);
                 }
@@ -258,35 +258,35 @@ public final class FeedRuntime implements AutoCloseable {
         }
 
         private void reset(final OpenResult reason) {
-            for (Projection<? super R> projection : projections) {
+            for (final Projection<? super R> projection : projections) {
                 try {
                     projection.onSourceReset(reason, sink);
-                } catch (RuntimeException e) {
+                } catch (final RuntimeException e) {
                     projectionErrors++;
-                    log.error("source {}: projection {} failed on {}", source.name(), projection, reason, e);
+                    LOG.error("source {}: projection {} failed on {}", source.name(), projection, reason, e);
                 }
             }
         }
 
         private void dispatch(final R record, final long index) {
-            for (Projection<? super R> projection : projections) {
+            for (final Projection<? super R> projection : projections) {
                 try {
                     projection.onRecord(record, index, sink);
-                } catch (RuntimeException e) {
+                } catch (final RuntimeException e) {
                     projectionErrors++;
-                    log.error("source {}: projection {} failed on index {}; record skipped", source.name(),
+                    LOG.error("source {}: projection {} failed on index {}; record skipped", source.name(),
                             projection, index, e);
                 }
             }
         }
 
         private void tick(final long nowMillis) {
-            for (Projection<? super R> projection : projections) {
+            for (final Projection<? super R> projection : projections) {
                 try {
                     projection.onTick(nowMillis, sink);
-                } catch (RuntimeException e) {
+                } catch (final RuntimeException e) {
                     projectionErrors++;
-                    log.error("source {}: projection {} failed on tick", source.name(), projection, e);
+                    LOG.error("source {}: projection {} failed on tick", source.name(), projection, e);
                 }
             }
         }
@@ -410,7 +410,7 @@ public final class FeedRuntime implements AutoCloseable {
             if (built) {
                 throw new IllegalStateException("builder already used");
             }
-            for (PendingSource<?> existing : pending) {
+            for (final PendingSource<?> existing : pending) {
                 if (existing.source().name().equals(source.name())) {
                     throw new IllegalArgumentException("duplicate source name " + source.name());
                 }

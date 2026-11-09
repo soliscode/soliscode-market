@@ -23,7 +23,7 @@ import com.soliscode.market.api.RfqClientIds;
 /// Thread safety: [#offer] from any thread; [#poll] from the recorder's.
 public final class BestExecutionFeed implements AuditSource {
 
-    private static final Logger log = LoggerFactory.getLogger(BestExecutionFeed.class);
+    private static final Logger LOG = LoggerFactory.getLogger(BestExecutionFeed.class);
     private static final long LOG_INTERVAL_NANOS = TimeUnit.SECONDS.toNanos(1);
 
     private final ArrayBlockingQueue<RfqBestExecution> queue;
@@ -60,7 +60,7 @@ public final class BestExecutionFeed implements AuditSource {
         long now = System.nanoTime();
         long last = lastDropLog.get();
         if ((last == 0L || now - last >= LOG_INTERVAL_NANOS) && lastDropLog.compareAndSet(last, now)) {
-            log.error("Audit best-execution feed full: record of RFQ {} dropped ({} dropped so far)",
+            LOG.error("Audit best-execution feed full: record of RFQ {} dropped ({} dropped so far)",
                     record.rfqId(), count);
         }
         return false;

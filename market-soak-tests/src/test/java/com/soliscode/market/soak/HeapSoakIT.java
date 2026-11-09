@@ -85,7 +85,7 @@ class HeapSoakIT {
             try {
                 soak(run);
                 run.pass();
-            } catch (Exception | AssertionError e) {
+            } catch (final Exception | AssertionError e) {
                 run.fail(e);
                 throw e;
             }
@@ -126,13 +126,13 @@ class HeapSoakIT {
             }
             List<double[]> samples = sample(root, venue, sessions);
             running = false;
-            for (Thread thread : threads) {
+            for (final Thread thread : threads) {
                 thread.join(5_000L);
             }
             report(run, samples, sessions, venue);
         } finally {
             running = false;
-            for (SoakFixSession session : sessions) {
+            for (final SoakFixSession session : sessions) {
                 session.close();
             }
             venue.destroy();
@@ -157,7 +157,7 @@ class HeapSoakIT {
             jcmd(venue, "GC.run");
             double liveMb = liveHeapMb(venue);
             long trades = 0;
-            for (SoakFixSession s : sessions) {
+            for (final SoakFixSession s : sessions) {
                 trades += s.reports('F');
             }
             samples.add(new double[] {seconds, liveMb});
@@ -187,7 +187,7 @@ class HeapSoakIT {
         long trades = 0;
         long rejects = 0;
         long refused = 0;
-        for (SoakFixSession s : sessions) {
+        for (final SoakFixSession s : sessions) {
             trades += s.reports('F');
             rejects += s.rejects();
             refused += s.reports('8');
@@ -296,7 +296,7 @@ class HeapSoakIT {
         y.append("market:\n");
         y.append("  trading-schedule:\n    mode: \"CONTINUOUS\"\n");
         y.append("  risk:\n");
-        for (String key : List.of("max-net-long-position", "max-net-short-position", "max-gross-position",
+        for (final String key : List.of("max-net-long-position", "max-net-short-position", "max-gross-position",
                 "max-daily-qty", "max-daily-notional", "max-open-exposure", "max-firm-open-exposure",
                 "max-order-notional")) {
             y.append("    ").append(key).append(": 4000000000000000000\n");
@@ -347,7 +347,7 @@ class HeapSoakIT {
                 "-Xlog:gc:file=" + root.resolve("gc.log"),
                 "-jar", jar.toAbsolutePath().toString(),
                 "--spring.config.additional-location=file:" + config));
-        for (String arg : VENUE_ARGS.trim().split("\\s+")) {
+        for (final String arg : VENUE_ARGS.trim().split("\\s+")) {
             if (!arg.isEmpty()) {
                 cmd.add(arg);
             }
@@ -395,7 +395,7 @@ class HeapSoakIT {
         double sy = 0;
         double sxx = 0;
         double sxy = 0;
-        for (double[] s : samples) {
+        for (final double[] s : samples) {
             double x = s[0] / 60.0;
             sx += x;
             sy += s[1];

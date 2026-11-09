@@ -58,7 +58,7 @@ class AdminCommandLoggerTest {
     @Test
     @DisplayName("should log all admin command types")
     void shouldLogAllAdminCommandTypes() {
-        for (AdminCommandType type : AdminCommandType.values()) {
+        for (final AdminCommandType type : AdminCommandType.values()) {
             SimpleAdminCommand cmd = new SimpleAdminCommand()
                 .withCommandType(type.wireValue())
                 .withCorrelationId(1L);

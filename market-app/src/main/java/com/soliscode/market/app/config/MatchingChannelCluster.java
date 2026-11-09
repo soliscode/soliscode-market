@@ -46,7 +46,7 @@ import io.aeron.driver.MediaDriver;
 /// deployment.
 public final class MatchingChannelCluster implements AutoCloseable {
 
-    private static final Logger log = LoggerFactory.getLogger(MatchingChannelCluster.class);
+    private static final Logger LOG = LoggerFactory.getLogger(MatchingChannelCluster.class);
     private static final String PREFIX = "market.transport.matching-channel.cluster.";
     /// Epochs from the start time count seconds from here, so that they fit an int until 2094.
     private static final long EPOCH_ORIGIN_SECONDS = Instant.parse("2026-01-01T00:00:00Z").getEpochSecond();
@@ -87,7 +87,7 @@ public final class MatchingChannelCluster implements AutoCloseable {
         ClusterSessionTransport[] transports = new ClusterSessionTransport[shards.size()];
         for (int i = 0; i < transports.length; i++) {
             Shard shard = shards.get(i);
-            log.info("Matching channel ({}): CLUSTER shard {} ingress={} output={} producer={} epoch={} driver={}",
+            LOG.info("Matching channel ({}): CLUSTER shard {} ingress={} output={} producer={} epoch={} driver={}",
                     clientName, i, shard.ingressEndpoints(), shard.outputChannel(), settings.producerId(),
                     settings.epoch(), directory);
             transports[i] = ClusterSessionTransport.connect(client.aeron(), directory, shard.ingressEndpoints(),

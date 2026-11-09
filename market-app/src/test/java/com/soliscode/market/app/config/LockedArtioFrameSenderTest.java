@@ -61,9 +61,9 @@ class LockedArtioFrameSenderTest {
             try {
                 other.get(200, TimeUnit.MILLISECONDS);
                 otherDoneWhileFraming.set(1);
-            } catch (TimeoutException e) {
+            } catch (final TimeoutException e) {
                 otherDoneWhileFraming.set(0);
-            } catch (Exception e) {
+            } catch (final Exception e) {
                 throw new IllegalStateException(e);
             }
         });

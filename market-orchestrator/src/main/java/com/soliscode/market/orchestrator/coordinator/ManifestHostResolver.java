@@ -3,6 +3,7 @@ package com.soliscode.market.orchestrator.coordinator;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Supplier;
@@ -277,7 +278,7 @@ public final class ManifestHostResolver implements DeployDriver.HostResolver {
         }
         if (role == RoleSpec.MARKET_DATA) {
             int number = MarketDataSpec.processOf(roleWire);
-            MarketDataSpec.Process process = MarketDataSpec.processes(m).stream()
+            MarketDataSpec.LayerProcess process = MarketDataSpec.processes(m).stream()
                 .filter(p -> p.number() == number && p.host().id().equals(hostId))
                 .findFirst()
                 .orElseThrow(() -> new IllegalArgumentException(
@@ -388,9 +389,14 @@ public final class ManifestHostResolver implements DeployDriver.HostResolver {
         }
     }
 
+    // MarketDataSpec's constructor sets the default when the manifest names none.
+    private static int processBasePort(final MarketDataSpec layer) {
+        return Objects.requireNonNull(layer.processBasePort());
+    }
+
     /// T-0266: a process of the market-data layer.
-    private List<String> buildMarketDataCommand(final DeploymentManifest m, final MarketDataSpec.Process process) {
-        MarketDataSpec layer = java.util.Objects.requireNonNull(m.marketData());
+    private List<String> buildMarketDataCommand(final DeploymentManifest m, final MarketDataSpec.LayerProcess process) {
+        MarketDataSpec layer = Objects.requireNonNull(m.marketData());
         HostSpec host = process.host();
         int n = process.number();
         List<String> cmd = new ArrayList<>();
@@ -402,7 +408,7 @@ public final class ManifestHostResolver implements DeployDriver.HostResolver {
         cmd.add("--spring.config.additional-location=file:" + m.artifact().configOverlay());
         cmd.add("--spring.profiles.active=" + RoleSpec.MARKET_DATA_PRIMARY.wire());
         cmd.add("--market.topology=ROLE_DRIVEN");
-        cmd.add("--market.market-data.port=" + (layer.processBasePort() + n));
+        cmd.add("--market.market-data.port=" + (processBasePort(layer) + n));
         // Market data is on here only: the overlay leaves it off for the other processes.
         cmd.add("--market.artio.market-data.enabled=true");
         cmd.add("--market.md-fix.enabled=true");
@@ -411,7 +417,7 @@ public final class ManifestHostResolver implements DeployDriver.HostResolver {
         cmd.add("--market.artio.market-data.outbound-library-stream=" + (MARKET_DATA_LIBRARY_STREAMS + 4 * n + 1));
         if (Boolean.TRUE.equals(layer.sbe())) {
             cmd.add("--market.md-sbe.enabled=true");
-            cmd.add("--market.md-sbe.control-plane.fix.port=" + (layer.processBasePort() + 100 + n));
+            cmd.add("--market.md-sbe.control-plane.fix.port=" + (processBasePort(layer) + 100 + n));
             cmd.add("--market.md-sbe.control-plane.inbound-library-stream="
                 + (MARKET_DATA_LIBRARY_STREAMS + 4 * n + 2));
             cmd.add("--market.md-sbe.control-plane.outbound-library-stream="
@@ -420,7 +426,7 @@ public final class ManifestHostResolver implements DeployDriver.HostResolver {
         cmd.add("--market.market-data.slots.process=" + n);
         cmd.add("--market.market-data.slots.etcd-endpoints=" + etcdEndpoints);
         cmd.add("--market.market-data.slots.key-prefix=" + MARKET_DATA_KEY_PREFIX + m.region() + "/");
-        List<Process> members = processes(m, EnumSet.of(RoleSpec.MATCHING_MEMBER));
+        List<HostRole> members = processes(m, EnumSet.of(RoleSpec.MATCHING_MEMBER));
         int shards = m.matchingShards();
         cmd.add("--market.transport.matching-channel.type=CLUSTER");
         cmd.add(MATCHING_CLUSTER + "shards=" + shards);
@@ -444,19 +450,19 @@ public final class ManifestHostResolver implements DeployDriver.HostResolver {
     }
 
     /// T-0266: market-data process `n`'s endpoint of a shard's output stream.
-    private String marketDataOutput(final MarketDataSpec.Process process, final int shard) {
+    private String marketDataOutput(final MarketDataSpec.LayerProcess process, final int shard) {
         return "aeron:udp?endpoint=" + process.host().address() + ":"
             + (aeronBasePort + MARKET_DATA_OFFSET + MARKET_DATA_STRIDE * process.number() + shard);
     }
 
     /// T-0266: market-data process `n`'s endpoint of the admin broadcast.
-    private String marketDataBroadcast(final MarketDataSpec.Process process) {
+    private String marketDataBroadcast(final MarketDataSpec.LayerProcess process) {
         return "aeron:udp?endpoint=" + process.host().address() + ":"
             + (aeronBasePort + MARKET_DATA_OFFSET + MARKET_DATA_STRIDE * process.number() + MARKET_DATA_BROADCAST);
     }
 
     /// The members' ingress endpoints of a shard, `id=host:port,...`.
-    private String ingressEndpoints(final List<Process> members, final int shard) {
+    private String ingressEndpoints(final List<HostRole> members, final int shard) {
         List<String> ingress = new ArrayList<>();
         for (int id = 0; id < members.size(); id++) {
             ingress.add(id + "=" + members.get(id).host().address() + ":" + (clusterBasePort(shard) + 10 * id + 1));
@@ -477,7 +483,7 @@ public final class ManifestHostResolver implements DeployDriver.HostResolver {
     /// ADR 041: a member's settings, or a session-side process's connection to the cluster.
     private void addClusterArgs(final List<String> cmd, final DeploymentManifest m, final HostSpec host,
             final RoleSpec role) {
-        List<Process> members = processes(m, EnumSet.of(RoleSpec.MATCHING_MEMBER));
+        List<HostRole> members = processes(m, EnumSet.of(RoleSpec.MATCHING_MEMBER));
         int shards = m.matchingShards();
         if (role == RoleSpec.MATCHING_MEMBER) {
             int memberId = 0;
@@ -548,8 +554,10 @@ public final class ManifestHostResolver implements DeployDriver.HostResolver {
         return aeronBasePort + CLUSTER_PORT_OFFSET + SHARD_PORT_STRIDE * shard;
     }
 
+    // A role's ordinal is its port block in the deployment's documented port layout.
     /// A session-side process's endpoint of a shard's output stream: shard 0's is its port at
     /// offset 1; shard `n`'s is in a block of its own, from `aeronBasePort + 1000`.
+    @SuppressWarnings("EnumOrdinal")
     private String shardOutput(final HostSpec host, final RoleSpec role, final int shard) {
         if (shard == 0) {
             return endpoint(host, role, 1);
@@ -563,7 +571,7 @@ public final class ManifestHostResolver implements DeployDriver.HostResolver {
     private String shardOutputsOf(final DeploymentManifest m, final int shard) {
         List<String> outputs = new ArrayList<>(processes(m, SESSION_SIDE_ROLES).stream()
             .map(p -> shardOutput(p.host(), p.role(), shard)).toList());
-        for (MarketDataSpec.Process process : MarketDataSpec.processes(m)) {
+        for (final MarketDataSpec.LayerProcess process : MarketDataSpec.processes(m)) {
             outputs.add(marketDataOutput(process, shard));
         }
         return String.join(",", outputs);
@@ -594,7 +602,7 @@ public final class ManifestHostResolver implements DeployDriver.HostResolver {
             cmd.add(BROADCAST_AERON + "broadcast-channel=" + MANUAL_MDC);
             List<String> readers = new ArrayList<>();
             readers.add(endpointsOf(m, BROADCAST_READER_ROLES, 2));
-            for (MarketDataSpec.Process process : MarketDataSpec.processes(m)) {
+            for (final MarketDataSpec.LayerProcess process : MarketDataSpec.processes(m)) {
                 readers.add(marketDataBroadcast(process)); // T-0266
             }
             cmd.add(BROADCAST_AERON + "broadcast-destinations="
@@ -607,7 +615,9 @@ public final class ManifestHostResolver implements DeployDriver.HostResolver {
         }
     }
 
+    // A role's ordinal is its port block in the deployment's documented port layout.
     /// `aeron:udp?endpoint=<host address>:<port>` of one of a process's four ports.
+    @SuppressWarnings("EnumOrdinal")
     private String endpoint(final HostSpec host, final RoleSpec role, final int offset) {
         return "aeron:udp?endpoint=" + host.address() + ":" + (aeronBasePort + 4 * role.ordinal() + offset);
     }
@@ -616,18 +626,18 @@ public final class ManifestHostResolver implements DeployDriver.HostResolver {
     /// comma-separated.
     private String endpointsOf(final DeploymentManifest m, final Set<RoleSpec> roles, final int offset) {
         List<String> endpoints = new ArrayList<>();
-        for (Process process : processes(m, roles)) {
+        for (final HostRole process : processes(m, roles)) {
             endpoints.add(endpoint(process.host(), process.role(), offset));
         }
         return String.join(",", endpoints);
     }
 
-    private static List<Process> processes(final DeploymentManifest m, final Set<RoleSpec> roles) {
-        List<Process> processes = new ArrayList<>();
-        for (HostSpec host : m.hosts()) {
-            for (RoleSpec role : host.roles()) {
+    private static List<HostRole> processes(final DeploymentManifest m, final Set<RoleSpec> roles) {
+        List<HostRole> processes = new ArrayList<>();
+        for (final HostSpec host : m.hosts()) {
+            for (final RoleSpec role : host.roles()) {
                 if (roles.contains(role)) {
-                    processes.add(new Process(host, role));
+                    processes.add(new HostRole(host, role));
                 }
             }
         }
@@ -635,7 +645,7 @@ public final class ManifestHostResolver implements DeployDriver.HostResolver {
     }
 
     /// One role on one host.
-    private record Process(HostSpec host, RoleSpec role) {
+    private record HostRole(HostSpec host, RoleSpec role) {
     }
 
     private String matchingChroniclePath() {

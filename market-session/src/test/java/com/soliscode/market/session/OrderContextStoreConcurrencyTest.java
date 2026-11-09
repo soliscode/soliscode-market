@@ -52,7 +52,7 @@ class OrderContextStoreConcurrencyTest {
                         store.remove(id);
                     }
                 }
-            } catch (Throwable t) {
+            } catch (final Throwable t) {
                 failure.compareAndSet(null, t);
             } finally {
                 mutatorDone.set(true);
@@ -78,7 +78,7 @@ class OrderContextStoreConcurrencyTest {
                         store.isClOrdIdUsed("R-" + id);
                         probes++;
                     }
-                } catch (Throwable t) {
+                } catch (final Throwable t) {
                     failure.compareAndSet(null, t);
                 }
             }, "t0151-reader");
@@ -97,7 +97,7 @@ class OrderContextStoreConcurrencyTest {
                     store.orderIdsByTimeInForce(1);
                     store.maxOrderIdCounter();
                 }
-            } catch (Throwable t) {
+            } catch (final Throwable t) {
                 failure.compareAndSet(null, t);
             }
         }, "t0151-snapshotter");
@@ -105,7 +105,7 @@ class OrderContextStoreConcurrencyTest {
 
         threads.forEach(Thread::start);
         start.countDown();
-        for (Thread t : threads) {
+        for (final Thread t : threads) {
             t.join(BUDGET.toMillis());
             assertThat(t.isAlive()).as("thread %s finished in budget", t.getName()).isFalse();
         }
@@ -154,7 +154,7 @@ class OrderContextStoreConcurrencyTest {
                     last = now;
                 }
                 assertThat(seen.cumQty()).isEqualTo(fills);
-            } catch (Throwable t) {
+            } catch (final Throwable t) {
                 failure.compareAndSet(null, t);
             }
         }, "t0151-fill-reader");

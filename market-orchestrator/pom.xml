@@ -22,25 +22,19 @@
     </description>
 
     <properties>
-        <errorprone.extra.opts>-XepOpt:NullAway:AcknowledgePositiveNullable</errorprone.extra.opts>
-        <!-- Spike module: no production coverage gate yet. -->
-        <jacoco.check.skip>true</jacoco.check.skip>
+        <!-- T-0371: line coverage (the parent's counter) of the unit tests and Failsafe ITs, measured
+             without EtcdStoresSmokeIT, which skips on a host with no etcd binary: 0.5142, rounded
+             down (0.5918 with it). -->
+        <jacoco.minimum.coverage>0.51</jacoco.minimum.coverage>
     </properties>
 
     <build>
         <plugins>
             <plugin>
-                <groupId>org.apache.maven.plugins</groupId>
-                <artifactId>maven-surefire-plugin</artifactId>
-                <configuration>
-                    <argLine>--enable-preview --sun-misc-unsafe-memory-access=allow -XX:+EnableDynamicAgentLoading -Xshare:off --add-exports java.base/jdk.internal.ref=ALL-UNNAMED --add-opens java.base/jdk.internal.misc=ALL-UNNAMED --add-opens java.base/sun.nio.ch=ALL-UNNAMED --add-opens java.base/java.lang.reflect=ALL-UNNAMED --add-opens java.base/java.lang=ALL-UNNAMED @{jacoco.surefireArgLine}</argLine>
-                </configuration>
-            </plugin>
-            <plugin>
                 <groupId>org.springframework.boot</groupId>
                 <artifactId>spring-boot-maven-plugin</artifactId>
                 <configuration>
-                    <mainClass>com.soliscode.market.orchestrator.OrchestratorLauncher</mainClass>
+                    <mainClass>com.soliscode.market.orchestrator.OrchestratorMain</mainClass>
                     <classifier>boot</classifier>
                 </configuration>
                 <executions>
@@ -54,9 +48,6 @@
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-failsafe-plugin</artifactId>
-                <configuration>
-                    <argLine>--enable-preview --sun-misc-unsafe-memory-access=allow -XX:+EnableDynamicAgentLoading -Xshare:off --add-exports java.base/jdk.internal.ref=ALL-UNNAMED --add-opens java.base/jdk.internal.misc=ALL-UNNAMED --add-opens java.base/sun.nio.ch=ALL-UNNAMED --add-opens java.base/java.lang.reflect=ALL-UNNAMED --add-opens java.base/java.lang=ALL-UNNAMED @{jacoco.surefireArgLine}</argLine>
-                </configuration>
                 <executions>
                     <execution>
                         <id>default-integration-test</id>

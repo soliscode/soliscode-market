@@ -305,13 +305,13 @@ public class SessionConfiguration {
 
         int maxInstrumentId = 0;
         if (instrumentsProps.instruments() != null) {
-            for (var instr : instrumentsProps.instruments()) {
+            for (final var instr : instrumentsProps.instruments()) {
                 maxInstrumentId = Math.max(maxInstrumentId, instr.id());
             }
         }
         int[] instrumentToShardMap = new int[maxInstrumentId + 1];
         if (instrumentsProps.instruments() != null) {
-            for (var instr : instrumentsProps.instruments()) {
+            for (final var instr : instrumentsProps.instruments()) {
                 instrumentToShardMap[instr.id()] = instr.shard() % shardCount;
             }
         }
@@ -426,7 +426,7 @@ public class SessionConfiguration {
             final TradingCalendar tradingCalendar) {
         Map<Integer, InstrumentsProperties.InstrumentConfig.Schedule> schedules = new HashMap<>();
         if (instrumentsProps.instruments() != null) {
-            for (InstrumentsProperties.InstrumentConfig cfg : instrumentsProps.instruments()) {
+            for (final InstrumentsProperties.InstrumentConfig cfg : instrumentsProps.instruments()) {
                 schedules.put(cfg.id(), cfg.scheduleWith(tradingSchedule));
             }
         }
@@ -457,8 +457,8 @@ public class SessionConfiguration {
                 Collections.synchronizedMap(new HashMap<>()));
     }
 
-    /// sessionLayerAdminCommandHandler bean is defined in AdminConfiguration
-    /// (canonical location) — do not duplicate here.
+    // sessionLayerAdminCommandHandler bean is defined in AdminConfiguration
+    // (canonical location) — do not duplicate here.
 
     /// T-0301: the RFQ ids, the clients' own and the venue's, shared by the translator (which
     /// claims them) and the RFQ response poller (which puts each client's own ids on its messages).
@@ -1122,7 +1122,7 @@ public class SessionConfiguration {
             if (Files.size(file) >= Long.BYTES) {
                 return ByteBuffer.wrap(Files.readAllBytes(file)).getLong();
             }
-        } catch (IOException e) {
+        } catch (final IOException e) {
             // no watermark: rebuild from the start
         }
         return 0L;
@@ -1152,7 +1152,7 @@ public class SessionConfiguration {
         var allocator = new OrderIdAllocator(path);
         try {
             allocator.open();
-        } catch (IOException e) {
+        } catch (final IOException e) {
             throw new RuntimeException("Failed to open orderId allocator at " + path, e);
         }
         return allocator;
@@ -1181,7 +1181,7 @@ public class SessionConfiguration {
         var allocator = new ParticipantIdAllocator(path);
         try {
             allocator.open();
-        } catch (IOException e) {
+        } catch (final IOException e) {
             throw new RuntimeException("Failed to open participantId allocator at " + path, e);
         }
         return allocator;

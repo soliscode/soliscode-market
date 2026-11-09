@@ -59,7 +59,7 @@ public final class ReferenceDataProjection implements Projection<AdminBroadcastF
     /// `highestPrice`).
     public static final int ROW_VERSION = 2;
 
-    private static final Logger log = LoggerFactory.getLogger(ReferenceDataProjection.class);
+    private static final Logger LOG = LoggerFactory.getLogger(ReferenceDataProjection.class);
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private static final long INITIAL_BACKOFF_MILLIS = 1_000L;
     private static final long MAX_BACKOFF_MILLIS = 30_000L;
@@ -190,7 +190,7 @@ public final class ReferenceDataProjection implements Projection<AdminBroadcastF
             resyncPending = false;
             if (!warnedNoSnapshot) {
                 warnedNoSnapshot = true;
-                log.warn("no admin REST snapshot source configured: reference tables are built from the admin "
+                LOG.warn("no admin REST snapshot source configured: reference tables are built from the admin "
                         + "broadcast only, so YAML boot seeds are missing");
             }
             return;
@@ -198,11 +198,11 @@ public final class ReferenceDataProjection implements Projection<AdminBroadcastF
         Map<String, Map<String, FeedRow>> tables;
         try {
             tables = readSnapshot(source, nowMillis);
-        } catch (SnapshotUnavailableException | IllegalArgumentException | JacksonException e) {
+        } catch (final SnapshotUnavailableException | IllegalArgumentException | JacksonException e) {
             scheduleRetry(nowMillis, "reference-data resync", e);
             return;
         }
-        for (String entity : ReferenceEntities.ALL) {
+        for (final String entity : ReferenceEntities.ALL) {
             sink.clear(entity);
             Map<String, FeedRow> rows = Objects.requireNonNull(tables.get(entity), entity);
             rows.forEach((key, row) -> sink.upsert(entity, key, row));
@@ -212,7 +212,7 @@ public final class ReferenceDataProjection implements Projection<AdminBroadcastF
         pendingConfigKeys.clear();
         resyncPending = false;
         backoffMillis = INITIAL_BACKOFF_MILLIS;
-        log.info("reference data resynchronised from the admin REST API ({} rows)",
+        LOG.info("reference data resynchronised from the admin REST API ({} rows)",
                 tables.values().stream().mapToInt(Map::size).sum());
     }
 
@@ -230,7 +230,7 @@ public final class ReferenceDataProjection implements Projection<AdminBroadcastF
         tables.put(ReferenceEntities.SESSIONS,
                 rows(ReferenceEntities.SESSIONS, source.get("/admin/sessions").path("sessions"), ts));
         Map<String, FeedRow> config = new LinkedHashMap<>();
-        for (JsonNode key : requireArray(source.get("/admin/config").path("keys"), "/admin/config keys")) {
+        for (final JsonNode key : requireArray(source.get("/admin/config").path("keys"), "/admin/config keys")) {
             config.put(requireText(key, "name"), configRowFromRest(key, 0L, ts));
         }
         tables.put(ReferenceEntities.CONFIG, config);
@@ -239,7 +239,7 @@ public final class ReferenceDataProjection implements Projection<AdminBroadcastF
 
     private static Map<String, FeedRow> rows(final String entity, final JsonNode array, final long ts) {
         Map<String, FeedRow> rows = new LinkedHashMap<>();
-        for (JsonNode node : requireArray(array, entity)) {
+        for (final JsonNode node : requireArray(array, entity)) {
             rows.put(keyOf(entity, node), entityRow(entity, node, 0L, ts));
         }
         return rows;
@@ -254,7 +254,7 @@ public final class ReferenceDataProjection implements Projection<AdminBroadcastF
 
     private void scheduleRetry(final long nowMillis, final String what, final RuntimeException cause) {
         nextAttemptMillis = nowMillis + backoffMillis;
-        log.warn("{} failed, retrying in {} ms: {}", what, backoffMillis, cause.toString());
+        LOG.warn("{} failed, retrying in {} ms: {}", what, backoffMillis, cause.toString());
         backoffMillis = Math.min(backoffMillis * 2, MAX_BACKOFF_MILLIS);
     }
 
@@ -264,7 +264,7 @@ public final class ReferenceDataProjection implements Projection<AdminBroadcastF
 
     private static void upsertEntities(final String entity, final AdminBroadcastFrame.Decoded frame,
             final long srcSeq, final long ts, final FeedSink sink) {
-        for (AdminBroadcastFrame.Entry entry : frame.entries()) {
+        for (final AdminBroadcastFrame.Entry entry : frame.entries()) {
             if (entry.typeTag() != AdminBroadcastFrame.TypeTag.ENTITY_JSON) {
                 continue;
             }
@@ -274,7 +274,7 @@ public final class ReferenceDataProjection implements Projection<AdminBroadcastF
     }
 
     private static void deleteGroups(final AdminBroadcastFrame.Decoded frame, final FeedSink sink) {
-        for (AdminBroadcastFrame.Entry entry : frame.entries()) {
+        for (final AdminBroadcastFrame.Entry entry : frame.entries()) {
             if (entry.typeTag() == AdminBroadcastFrame.TypeTag.ENTITY_JSON) {
                 JsonNode node = JSON.readTree(entry.asEntityJson());
                 sink.delete(ReferenceEntities.INSTRUMENT_GROUPS, keyOf(ReferenceEntities.INSTRUMENT_GROUPS, node));
@@ -321,7 +321,7 @@ public final class ReferenceDataProjection implements Projection<AdminBroadcastF
         }
         ObjectNode copy = object.deepCopy();
         String[][] renamed = {{"tickSize", "tick"}, {"minPrice", "lowestPrice"}, {"maxPrice", "highestPrice"}};
-        for (String[] r : renamed) {
+        for (final String[] r : renamed) {
             JsonNode value = copy.remove(r[0]);
             if (value != null && value.isNumber() && (value.asLong() > 0 || "tick".equals(r[1]))) {
                 copy.put(r[1], PriceScale.format(value.asLong()));
@@ -358,7 +358,7 @@ public final class ReferenceDataProjection implements Projection<AdminBroadcastF
 
     private void setConfig(final AdminBroadcastFrame.Decoded frame, final long srcSeq, final long ts,
             final FeedSink sink) {
-        for (AdminBroadcastFrame.Entry entry : frame.entries()) {
+        for (final AdminBroadcastFrame.Entry entry : frame.entries()) {
             String value = configValue(entry);
             if (value == null) {
                 continue;
@@ -371,7 +371,7 @@ public final class ReferenceDataProjection implements Projection<AdminBroadcastF
     }
 
     private void resetConfig(final AdminBroadcastFrame.Decoded frame, final FeedSink sink) {
-        for (AdminBroadcastFrame.Entry entry : frame.entries()) {
+        for (final AdminBroadcastFrame.Entry entry : frame.entries()) {
             pendingConfigKeys.add(entry.keyName());
         }
         retryConfigKeys(clock.getAsLong(), sink);
@@ -383,13 +383,13 @@ public final class ReferenceDataProjection implements Projection<AdminBroadcastF
             pendingConfigKeys.clear();
             return;
         }
-        for (String key : new ArrayList<>(pendingConfigKeys)) {
+        for (final String key : new ArrayList<>(pendingConfigKeys)) {
             try {
                 FeedRow row = configRowFromRest(source.get("/admin/config/" + key), 0L, nowMillis);
                 configRows.put(key, row);
                 sink.upsert(ReferenceEntities.CONFIG, key, row);
                 pendingConfigKeys.remove(key);
-            } catch (SnapshotUnavailableException | IllegalArgumentException | JacksonException e) {
+            } catch (final SnapshotUnavailableException | IllegalArgumentException | JacksonException e) {
                 scheduleRetry(nowMillis, "config reset re-read of " + key, e);
                 return;
             }
@@ -406,7 +406,7 @@ public final class ReferenceDataProjection implements Projection<AdminBroadcastF
     /// @return the `config` row for one key of the admin REST config listing
     public static FeedRow configRowFromRest(final JsonNode key, final long srcSeq, final long ts) {
         FeedRow.Builder row = FeedRow.builder(ROW_VERSION, srcSeq, ts).string("name", requireText(key, "name"));
-        for (String metadata : CONFIG_METADATA) {
+        for (final String metadata : CONFIG_METADATA) {
             JsonNode value = key.path(metadata);
             if (!value.isMissingNode() && !value.isNull()) {
                 row.string(metadata, value.asString());
@@ -425,7 +425,7 @@ public final class ReferenceDataProjection implements Projection<AdminBroadcastF
         if (previous == null) {
             row.string("type", typeName);
         } else {
-            for (String metadata : CONFIG_METADATA) {
+            for (final String metadata : CONFIG_METADATA) {
                 Object known = previous.fields().get(metadata);
                 if (known != null) {
                     row.string(metadata, known.toString());
@@ -459,7 +459,7 @@ public final class ReferenceDataProjection implements Projection<AdminBroadcastF
 
     private static Map<Integer, AdminCommandType> byWireValue() {
         Map<Integer, AdminCommandType> map = new HashMap<>();
-        for (AdminCommandType type : AdminCommandType.values()) {
+        for (final AdminCommandType type : AdminCommandType.values()) {
             map.put(type.wireValue(), type);
         }
         return Map.copyOf(map);

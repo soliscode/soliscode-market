@@ -39,7 +39,7 @@ import com.soliscode.market.api.Session;
 public final class MembershipServiceEntitlements
         implements FixControlPlane.Entitlements {
 
-    private static final Logger log =
+    private static final Logger LOG =
             LoggerFactory.getLogger(MembershipServiceEntitlements.class);
 
     private final MembershipService membership;
@@ -55,35 +55,35 @@ public final class MembershipServiceEntitlements
     public boolean isAuthorised(final String sessionId, final int instrumentId) {
         SessionKey key = parseSessionId(sessionId);
         if (key == null) {
-            log.debug("entitlements deny (unparseable sessionId): {}", sessionId);
+            LOG.debug("entitlements deny (unparseable sessionId): {}", sessionId);
             return false;
         }
         Optional<Session> sessionOpt =
                 membership.findSession(key.senderCompId(), key.targetCompId());
         if (sessionOpt.isEmpty()) {
-            log.debug("entitlements deny (unknown session): sender={} target={}",
+            LOG.debug("entitlements deny (unknown session): sender={} target={}",
                     key.senderCompId(), key.targetCompId());
             return false;
         }
         Session session = sessionOpt.get();
         if (session.removed()) {
-            log.debug("entitlements deny (removed session): {}", sessionId);
+            LOG.debug("entitlements deny (removed session): {}", sessionId);
             return false;
         }
         Optional<Firm> firmOpt = membership.findFirm(session.firmId());
         if (firmOpt.isEmpty()) {
-            log.debug("entitlements deny (unknown firm): sessionId={} firmId={}",
+            LOG.debug("entitlements deny (unknown firm): sessionId={} firmId={}",
                     sessionId, session.firmId());
             return false;
         }
         if (firmOpt.get().suspended()) {
-            log.debug("entitlements deny (firm suspended): sessionId={} firmId={}",
+            LOG.debug("entitlements deny (firm suspended): sessionId={} firmId={}",
                     sessionId, session.firmId());
             return false;
         }
         Set<Integer> allowed = session.allowedInstrumentIds();
         if (!allowed.isEmpty() && !allowed.contains(instrumentId)) {
-            log.debug("entitlements deny (instrument not in allow-list): "
+            LOG.debug("entitlements deny (instrument not in allow-list): "
                             + "sessionId={} instrumentId={}",
                     sessionId, instrumentId);
             return false;

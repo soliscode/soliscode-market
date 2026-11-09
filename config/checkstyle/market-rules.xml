@@ -1,0 +1,123 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE module PUBLIC
+        "-//Checkstyle//DTD Checkstyle Configuration 1.3//EN"
+        "https://checkstyle.org/dtds/configuration_1_3.dtd">
+
+<!--
+    Market's own Checkstyle rules (T-0371): only the rules the parent's rules lack. The parent's
+    rules (soliscode/checkstyle.xml in soliscode-build-tools, soliscode-parent 0.1.6) run in the
+    parent's `validate` execution; these run beside them in market's `market-rules` execution
+    (root pom.xml), on main and test code. Neither changes the other.
+
+    Each rule has a build in config/checkstyle/rules-it that breaks it and must fail.
+-->
+<module name="Checker">
+    <property name="severity" value="error"/>
+    <property name="fileExtensions" value="java, properties"/>
+
+    <!-- Property files must not contain duplicate keys -->
+    <module name="UniqueProperties"/>
+
+    <!-- T-0218: venue code reads the time of day from the venue clock (market-api VenueClock), which
+         a test or a driving system may start at another time and run at another speed. A direct
+         read of the system clock is an error; code that needs real time calls RealTime.millis()
+         and so says it does. Comment lines are ignored. -->
+    <module name="RegexpSingleline">
+        <property name="id" value="NoDirectWallClock"/>
+        <property name="fileExtensions" value="java"/>
+        <property name="format" value="^(?!\s*(//|\*)).*(System\.currentTimeMillis\(\)|\b(Instant|LocalDate|LocalDateTime|LocalTime|ZonedDateTime|OffsetDateTime)\.now\(|\bClock\.system(UTC|DefaultZone)?\()"/>
+        <property name="message" value="Read the venue clock (VenueClock), or RealTime.millis() where real time is meant; do not read the system clock directly."/>
+    </module>
+
+    <!-- NoDirectWallClock applies to venue production code. Not to tests and test modules, nor to
+         the orchestrator and the event feed, which are separate processes about real time
+         (leases, health, deployment), nor to RealTime itself. -->
+    <module name="SuppressionSingleFilter">
+        <property name="id" value="NoDirectWallClock"/>
+        <property name="files" value="[\\/]src[\\/]test[\\/]|[\\/]market-orchestrator[\\/]|[\\/]market-event-feed(-core)?[\\/]|[\\/]market-test-support[\\/]|[\\/]market-system-tests[\\/]|[\\/]market-perf-tests[\\/]|[\\/]market-container-tests[\\/]|[\\/]market-soak-tests[\\/]|[\\/]api[\\/]RealTime\.java"/>
+    </module>
+
+    <!-- Spring stays in the composition modules (CLAUDE.md, "Design constraints"): market-app,
+         AdminRestController in market-admin, market-orchestrator and market-event-feed (separate
+         Spring Boot apps; T-0197 added the event feed's Kafka output), and test modules. The
+         trailing separator keeps market-event-feed-core (Spring-free) covered. -->
+    <module name="SuppressionSingleFilter">
+        <property name="id" value="NoSpringAnnotationsOutsideApp"/>
+        <property name="files" value="[\\/]market-app[\\/]|AdminRestController\.java|[\\/]market-orchestrator[\\/]|[\\/]market-event-feed[\\/]|[\\/]market-test-support[\\/]|[\\/]market-system-tests[\\/]|[\\/]market-perf-tests[\\/]"/>
+    </module>
+
+    <!-- Layer isolation (constitution, layer-isolation laws; build-and-test.md section 2): the main
+         code of market-session, -matching, -rfq and -marketdata imports only market-api and its own
+         packages, never transport, codec, refdata or another module's implementation. The Maven
+         graph keeps those jars off the compile class path; this rule names the breach where it is
+         written. Each module's rule applies to that module's main sources alone. -->
+    <module name="SuppressionSingleFilter">
+        <property name="id" value="LayerIsolationSession"/>
+        <property name="files" value="^(?!.*[\\/]market-session[\\/]src[\\/]main[\\/]).*$"/>
+    </module>
+    <module name="SuppressionSingleFilter">
+        <property name="id" value="LayerIsolationMatching"/>
+        <property name="files" value="^(?!.*[\\/]market-matching[\\/]src[\\/]main[\\/]).*$"/>
+    </module>
+    <module name="SuppressionSingleFilter">
+        <property name="id" value="LayerIsolationRfq"/>
+        <property name="files" value="^(?!.*[\\/]market-rfq[\\/]src[\\/]main[\\/]).*$"/>
+    </module>
+    <module name="SuppressionSingleFilter">
+        <property name="id" value="LayerIsolationMarketData"/>
+        <property name="files" value="^(?!.*[\\/]market-marketdata[\\/]src[\\/]main[\\/]).*$"/>
+    </module>
+
+    <module name="TreeWalker">
+        <!-- No javax.inject / jakarta.inject imports anywhere -->
+        <module name="IllegalImport">
+            <property name="illegalPkgs" value="javax.inject, jakarta.inject"/>
+            <message key="import.illegal"
+                     value="Import of ''{0}'' is not allowed. Use Spring DI confined to market-app only."/>
+        </module>
+
+        <!-- Spring annotation confinement (suppression above) -->
+        <module name="IllegalImport">
+            <property name="id" value="NoSpringAnnotationsOutsideApp"/>
+            <property name="illegalClasses"
+                      value="org.springframework.stereotype.Component,
+                             org.springframework.stereotype.Service,
+                             org.springframework.stereotype.Repository,
+                             org.springframework.context.annotation.Bean,
+                             org.springframework.beans.factory.annotation.Autowired,
+                             org.springframework.scheduling.annotation.Scheduled"/>
+            <message key="import.illegal"
+                     value="Spring annotation ''{0}'' is not allowed outside market-app (and AdminRestController). Confine Spring wiring to com.soliscode.market.app."/>
+        </module>
+
+        <!-- Layer isolation, one rule per business module (suppressions above) -->
+        <module name="IllegalImport">
+            <property name="id" value="LayerIsolationSession"/>
+            <property name="regexp" value="true"/>
+            <property name="illegalPkgs" value="com\.soliscode\.market\.(?!(api|session)\.)[a-z]+"/>
+            <message key="import.illegal"
+                     value="Layer isolation: market-session imports only market-api and its own packages, not ''{0}''."/>
+        </module>
+        <module name="IllegalImport">
+            <property name="id" value="LayerIsolationMatching"/>
+            <property name="regexp" value="true"/>
+            <property name="illegalPkgs" value="com\.soliscode\.market\.(?!(api|matching)\.)[a-z]+"/>
+            <message key="import.illegal"
+                     value="Layer isolation: market-matching imports only market-api and its own packages, not ''{0}''."/>
+        </module>
+        <module name="IllegalImport">
+            <property name="id" value="LayerIsolationRfq"/>
+            <property name="regexp" value="true"/>
+            <property name="illegalPkgs" value="com\.soliscode\.market\.(?!(api|rfq)\.)[a-z]+"/>
+            <message key="import.illegal"
+                     value="Layer isolation: market-rfq imports only market-api and its own packages, not ''{0}''."/>
+        </module>
+        <module name="IllegalImport">
+            <property name="id" value="LayerIsolationMarketData"/>
+            <property name="regexp" value="true"/>
+            <property name="illegalPkgs" value="com\.soliscode\.market\.(?!(api|marketdata)\.)[a-z]+"/>
+            <message key="import.illegal"
+                     value="Layer isolation: market-marketdata imports only market-api and its own packages, not ''{0}''."/>
+        </module>
+    </module>
+</module>

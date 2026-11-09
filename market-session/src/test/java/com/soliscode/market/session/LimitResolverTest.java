@@ -40,7 +40,7 @@ class LimitResolverTest {
     @DisplayName("should return minus one when overlay seeded with minus one")
     void shouldReturnMinusOneWhenOverlaySeededWithMinusOne() {
         InMemorySystemConfigService svc = new InMemorySystemConfigService();
-        for (LimitType type : LimitType.values()) {
+        for (final LimitType type : LimitType.values()) {
             svc.applyReplayed(Objects.requireNonNull(RiskKeys.BY_LIMIT_TYPE.get(type)), -1L);
         }
         LimitResolver resolver = new LimitResolver(svc);
@@ -55,7 +55,7 @@ class LimitResolverTest {
         LimitResolver resolver = new LimitResolver(svc);
         // Overlay empty → fall through to the typed key's default
         // (positive values declared on RiskKeys).
-        for (LimitType type : LimitType.values()) {
+        for (final LimitType type : LimitType.values()) {
             ConfigKey<Long> key = Objects.requireNonNull(RiskKeys.BY_LIMIT_TYPE.get(type));
             assertThat(resolver.resolve(type, 1, 0, 10, 100))
                     .isEqualTo(key.defaultValue());
@@ -176,7 +176,7 @@ class LimitResolverTest {
     }
 
     private static void seed(final InMemorySystemConfigService svc, final RiskConfig config) {
-        for (LimitType type : LimitType.values()) {
+        for (final LimitType type : LimitType.values()) {
             svc.applyReplayed(Objects.requireNonNull(RiskKeys.BY_LIMIT_TYPE.get(type)),
                     config.limitFor(type));
         }

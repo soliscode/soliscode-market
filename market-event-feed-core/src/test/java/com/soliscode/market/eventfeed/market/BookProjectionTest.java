@@ -138,10 +138,10 @@ class BookProjectionTest {
     private static BookChangedLogRecord book(final int instrumentId, final long[][] bids, final long[][] asks) {
         Bytes<?> bytes = Bytes.allocateElasticOnHeap();
         bytes.writeInt(instrumentId).writeInt(bids.length).writeInt(asks.length);
-        for (long[] level : bids) {
+        for (final long[] level : bids) {
             bytes.writeLong(level[0]).writeLong(level[1]);
         }
-        for (long[] level : asks) {
+        for (final long[] level : asks) {
             bytes.writeLong(level[0]).writeLong(level[1]);
         }
         BookChangedLogRecord record = new BookChangedLogRecord();

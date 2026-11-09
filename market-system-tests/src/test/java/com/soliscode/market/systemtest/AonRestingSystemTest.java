@@ -163,7 +163,7 @@ class AonRestingSystemTest extends TopologyASystemTest {
             FixView msg;
             try {
                 msg = client.awaitExecReportWithType(clOrdId, 'F', remaining);
-            } catch (RuntimeException noMore) {
+            } catch (final RuntimeException noMore) {
                 break;
             }
             last = msg;

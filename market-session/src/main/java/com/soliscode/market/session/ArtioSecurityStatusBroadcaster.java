@@ -46,7 +46,7 @@ import uk.co.real_logic.artio.builder.Encoder;
 public final class ArtioSecurityStatusBroadcaster
         implements SessionTradingStateCache.TransitionListener {
 
-    private static final Logger log = LoggerFactory.getLogger(ArtioSecurityStatusBroadcaster.class);
+    private static final Logger LOG = LoggerFactory.getLogger(ArtioSecurityStatusBroadcaster.class);
 
     private final InstrumentService instrumentService;
     private final LoggedInSessionSource loggedInSessions;
@@ -78,7 +78,7 @@ public final class ArtioSecurityStatusBroadcaster
         this.sender = senderArg;
         this.featureEnabled = featureSet.supports(MarketDataFeature.SECURITY_STATUS);
         cache.addTransitionListener(this);
-        log.info("ArtioSecurityStatusBroadcaster registered (featureEnabled={})", featureEnabled);
+        LOG.info("ArtioSecurityStatusBroadcaster registered (featureEnabled={})", featureEnabled);
     }
 
     /// Sets a session's `SecurityStatus` opt-out flag.
@@ -129,7 +129,7 @@ public final class ArtioSecurityStatusBroadcaster
         }
         final Optional<Instrument> inst = instrumentService.findInstrument(instrumentId);
         if (inst.isEmpty()) {
-            log.debug("Suppressing 35=f for unknown instrumentId={}", instrumentId);
+            LOG.debug("Suppressing 35=f for unknown instrumentId={}", instrumentId);
             return;
         }
         for (final String sessionId : loggedInSessions.loggedInSessionIds()) {
@@ -160,7 +160,7 @@ public final class ArtioSecurityStatusBroadcaster
 
     private void deliver(final SecurityStatusEncoder encoder, final String sessionId) {
         if (!sender.send(encoder, sessionId)) {
-            log.debug("SecurityStatus skipped — session {} not connected", sessionId);
+            LOG.debug("SecurityStatus skipped — session {} not connected", sessionId);
         }
     }
 

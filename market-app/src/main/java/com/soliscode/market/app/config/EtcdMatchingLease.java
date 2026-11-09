@@ -64,6 +64,8 @@ public final class EtcdMatchingLease implements AutoCloseable {
         return manager;
     }
 
+    // Revoking the unused lease is best effort, not waited for: a lease nobody revokes ends at its TTL.
+    @SuppressWarnings("FutureReturnValueIgnored")
     private long acquire() {
         try {
             long lease = client.getLeaseClient().grant(ttlSeconds).get(TIMEOUT_SECONDS, TimeUnit.SECONDS).getID();
@@ -77,10 +79,10 @@ public final class EtcdMatchingLease implements AutoCloseable {
             }
             leaseId = lease;
             return txn.getHeader().getRevision();
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
             return -1L;
-        } catch (ExecutionException | TimeoutException e) {
+        } catch (final ExecutionException | TimeoutException e) {
             LOG.warn("Matching lease: could not try {} ({})", key, e.toString());
             return -1L;
         }
@@ -93,9 +95,9 @@ public final class EtcdMatchingLease implements AutoCloseable {
             if (response.getTTL() <= 0) {
                 manager.onLeaseExpired();
             }
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
-        } catch (ExecutionException | TimeoutException e) {
+        } catch (final ExecutionException | TimeoutException e) {
             LOG.warn("Matching lease: keep-alive of {} failed ({}); the lease is lost", key, e.toString());
             manager.onLeaseExpired();
         }
@@ -104,9 +106,9 @@ public final class EtcdMatchingLease implements AutoCloseable {
     private void release(final long fencingToken) {
         try {
             client.getLeaseClient().revoke(leaseId).get(TIMEOUT_SECONDS, TimeUnit.SECONDS);
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
-        } catch (ExecutionException | TimeoutException e) {
+        } catch (final ExecutionException | TimeoutException e) {
             LOG.warn("Matching lease: release of {} failed ({}); it expires with its TTL", key, e.toString());
         }
     }

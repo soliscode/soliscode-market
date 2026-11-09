@@ -49,7 +49,7 @@ import com.soliscode.market.orchestrator.handoff.WorkerReportStore;
 /// always reflecting the most recent submit() update.
 public final class StandinWorker {
 
-    private static final Logger log = LoggerFactory.getLogger(StandinWorker.class);
+    private static final Logger LOG = LoggerFactory.getLogger(StandinWorker.class);
 
     private final String workerId;
     private final Path logFile;
@@ -158,7 +158,7 @@ public final class StandinWorker {
                 StandardCharsets.UTF_8,
                 StandardOpenOption.CREATE,
                 StandardOpenOption.APPEND);
-        } catch (IOException e) {
+        } catch (final IOException e) {
             throw new RuntimeException(
                 "worker " + workerId + " failed to append seq-num " + seqNum
                 + " to " + path, e);
@@ -172,7 +172,7 @@ public final class StandinWorker {
                 return fence == 0 ? 0 : 0;
             }
             long max = 0;
-            for (String line : Files.readAllLines(sharedAuditLog, StandardCharsets.UTF_8)) {
+            for (final String line : Files.readAllLines(sharedAuditLog, StandardCharsets.UTF_8)) {
                 if (line.isBlank()) {
                     continue;
                 }
@@ -182,7 +182,7 @@ public final class StandinWorker {
                 }
             }
             return max >= fence ? fence : max;
-        } catch (IOException e) {
+        } catch (final IOException e) {
             throw new RuntimeException("standby replay failed", e);
         }
     }

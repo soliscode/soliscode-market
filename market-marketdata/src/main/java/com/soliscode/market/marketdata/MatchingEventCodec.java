@@ -278,6 +278,7 @@ public final class MatchingEventCodec {
         return off - offset;
     }
 
+    // The trading state goes on the wire as its ordinal: the format's tradingStateOrdinal byte.
     /// Encodes a `SecurityState` event into `out` starting at `offset`. Returns
     /// the number of bytes written (always `SECURITY_STATE_BODY_BYTES`).
     /// T-0035 sub-scope A wire format:
@@ -292,6 +293,7 @@ public final class MatchingEventCodec {
     /// @param out             the output buffer
     /// @param offset          the start offset within `out`
     /// @return number of bytes written
+    @SuppressWarnings("EnumOrdinal")
     public int encodeSecurityState(final int instrumentId,
                                    final TradingState state,
                                    final int reasonCode,

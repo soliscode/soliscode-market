@@ -280,7 +280,7 @@ class ArtioMarketAcceptorTest {
         handler.onSessionStart(orderEntry);
         handler.onSessionStart(dropCopy);
 
-        for (char type : new char[] {'0', '1', '2', '3', '4', '5', 'A'}) {
+        for (final char type : new char[] {'0', '1', '2', '3', '4', '5', 'A'}) {
             assertThat(ArtioMarketAcceptor.isSessionLevel(type)).as("MsgType %s", type).isTrue();
             deliver(handler, orderEntry, type);
             deliver(handler, dropCopy, type);

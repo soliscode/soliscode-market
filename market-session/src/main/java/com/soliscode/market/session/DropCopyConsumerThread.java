@@ -55,7 +55,7 @@ public final class DropCopyConsumerThread implements Runnable {
     public void run() {
         while (running) {
             boolean anyPolled = false;
-            for (DropCopySessionState dc : dispatcher.allSessions()) {
+            for (final DropCopySessionState dc : dispatcher.allSessions()) {
                 // Disconnected (transient drop, awaiting reconnect): leave the
                 // record queued so it is replayed once the client rebinds
                 // (AC-DC-06). Never trySend on a stale/recycled session.
@@ -76,7 +76,7 @@ public final class DropCopyConsumerThread implements Runnable {
                 final TradeCaptureReportEncoder encoder;
                 try {
                     encoder = builder.build(record);
-                } catch (RuntimeException e) {
+                } catch (final RuntimeException e) {
                     // Unbuildable record: drop it so it cannot wedge the queue.
                     dc.queue().poll();
                     anyPolled = true;
@@ -90,7 +90,7 @@ public final class DropCopyConsumerThread implements Runnable {
                     // FixLibrary poll thread and the matching-event poller.
                     // T-0152: all sends serialize through SessionOutboundWriter.
                     pos = SessionOutboundWriter.send(dcSession, encoder);
-                } catch (RuntimeException e) {
+                } catch (final RuntimeException e) {
                     LOG.warn("Error sending TradeCaptureReport firmId={} — will retry",
                             dc.firmId(), e);
                     continue;

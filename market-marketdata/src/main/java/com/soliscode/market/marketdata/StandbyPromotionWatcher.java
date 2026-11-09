@@ -21,7 +21,7 @@ import com.soliscode.market.api.LeaseManager;
 /// construction; `onAcquired` is called at most once.
 public class StandbyPromotionWatcher {
 
-    private static final Logger log = LoggerFactory.getLogger(StandbyPromotionWatcher.class);
+    private static final Logger LOG = LoggerFactory.getLogger(StandbyPromotionWatcher.class);
 
     private final LeaseManager leaseManager;
     private final MarketDataLeaseHolder leaseHolder;
@@ -73,7 +73,7 @@ public class StandbyPromotionWatcher {
         Thread t = new Thread(this::run, "md-standby-promotion-watcher");
         t.setDaemon(true);
         t.start();
-        log.info("StandbyPromotionWatcher started (pollIntervalMs={})", pollIntervalMs);
+        LOG.info("StandbyPromotionWatcher started (pollIntervalMs={})", pollIntervalMs);
     }
 
     /// Stops the polling thread. Called on context shutdown.
@@ -87,7 +87,7 @@ public class StandbyPromotionWatcher {
     public void notifyAcquired() {
         if (!promoted) {
             promoted = true;
-            log.info("StandbyPromotionWatcher.notifyAcquired: firing onAcquired callback");
+            LOG.info("StandbyPromotionWatcher.notifyAcquired: firing onAcquired callback");
             onAcquired.run();
         }
     }
@@ -103,24 +103,24 @@ public class StandbyPromotionWatcher {
                     long token = leaseManager.tryAcquire();
                     if (token >= 0 && leaseHolder.isHeld()) {
                         promoted = true;
-                        log.info("StandbyPromotionWatcher: lease acquired (token={}), "
+                        LOG.info("StandbyPromotionWatcher: lease acquired (token={}), "
                                 + "promoting standby", token);
                         onAcquired.run();
                     }
                 } else {
                     // Already held (acquired externally)
                     promoted = true;
-                    log.info("StandbyPromotionWatcher: lease already held, "
+                    LOG.info("StandbyPromotionWatcher: lease already held, "
                             + "promotion complete");
                     onAcquired.run();
                 }
-            } catch (InterruptedException e) {
+            } catch (final InterruptedException e) {
                 Thread.currentThread().interrupt();
                 break;
-            } catch (Exception e) {
-                log.warn("StandbyPromotionWatcher: error during promotion poll", e);
+            } catch (final Exception e) {
+                LOG.warn("StandbyPromotionWatcher: error during promotion poll", e);
             }
         }
-        log.info("StandbyPromotionWatcher stopped");
+        LOG.info("StandbyPromotionWatcher stopped");
     }
 }

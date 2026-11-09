@@ -74,9 +74,9 @@ public final class AgentRestApi {
                 "role", role,
                 "pid", sp.pid(),
                 "command", sp.command()));
-        } catch (IllegalStateException e) {
+        } catch (final IllegalStateException e) {
             return ResponseEntity.status(409).body(Map.of("error", e.getMessage()));
-        } catch (RuntimeException e) {
+        } catch (final RuntimeException e) {
             return ResponseEntity.status(500).body(Map.of("error", e.getMessage()));
         }
     }

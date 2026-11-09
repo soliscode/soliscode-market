@@ -64,7 +64,7 @@ class PercentOfParNotionalSystemTest extends TopologyASystemTest {
     @AfterEach
     void putBack() throws Exception {
         basis(FieldOverride.clear());
-        for (ConfigKey<Long> key : List.of(RiskKeys.MAX_ORDER_NOTIONAL, RiskKeys.MAX_DAILY_NOTIONAL,
+        for (final ConfigKey<Long> key : List.of(RiskKeys.MAX_ORDER_NOTIONAL, RiskKeys.MAX_DAILY_NOTIONAL,
                 RiskKeys.MAX_DAILY_QTY, RiskKeys.MAX_NET_LONG_POSITION, RiskKeys.MAX_GROSS_POSITION)) {
             config.reset(key, ADMIN, "notional test done").get(5, TimeUnit.SECONDS);
         }

@@ -42,7 +42,7 @@ import tools.jackson.databind.ObjectMapper;
 /// initiator's CAS fails and the migrator surfaces `MIGRATION_IN_FLIGHT`.
 public final class EtcdMigrationStore implements MigrationStore {
 
-    private static final Logger log = LoggerFactory.getLogger(EtcdMigrationStore.class);
+    private static final Logger LOG = LoggerFactory.getLogger(EtcdMigrationStore.class);
 
     private final Client client;
     private final String keyPrefix;
@@ -73,10 +73,10 @@ public final class EtcdMigrationStore implements MigrationStore {
             MigrationRecord record = mapper.readValue(
                 kv.getValue().getBytes(), MigrationRecord.class);
             return Optional.of(new MigrationWithRevision(record, kv.getModRevision()));
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new RuntimeException("interrupted reading migration", e);
-        } catch (ExecutionException | TimeoutException | JacksonException e) {
+        } catch (final ExecutionException | TimeoutException | JacksonException e) {
             throw new RuntimeException("failed reading migration", e);
         }
     }
@@ -89,14 +89,14 @@ public final class EtcdMigrationStore implements MigrationStore {
                 GetOption.builder().isPrefix(true).build())
                 .get(5, TimeUnit.SECONDS);
             List<MigrationRecord> out = new ArrayList<>(resp.getKvs().size());
-            for (KeyValue kv : resp.getKvs()) {
+            for (final KeyValue kv : resp.getKvs()) {
                 out.add(mapper.readValue(kv.getValue().getBytes(), MigrationRecord.class));
             }
             return out;
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new RuntimeException("interrupted reading migrations", e);
-        } catch (ExecutionException | TimeoutException | JacksonException e) {
+        } catch (final ExecutionException | TimeoutException | JacksonException e) {
             throw new RuntimeException("failed reading migrations", e);
         }
     }
@@ -115,13 +115,13 @@ public final class EtcdMigrationStore implements MigrationStore {
                 return Optional.empty();
             }
             long newRev = resp.getHeader().getRevision();
-            log.debug("Migration CAS write: instrument={} phase={} rev={}",
+            LOG.debug("Migration CAS write: instrument={} phase={} rev={}",
                 next.instrumentId(), next.phase(), newRev);
             return Optional.of(newRev);
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new RuntimeException("interrupted writing migration", e);
-        } catch (ExecutionException | TimeoutException | JacksonException e) {
+        } catch (final ExecutionException | TimeoutException | JacksonException e) {
             throw new RuntimeException("failed writing migration", e);
         }
     }
@@ -130,10 +130,10 @@ public final class EtcdMigrationStore implements MigrationStore {
     public void deleteForTest(final int instrumentId) {
         try {
             client.getKVClient().delete(keyFor(instrumentId)).get(5, TimeUnit.SECONDS);
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
-        } catch (ExecutionException | TimeoutException e) {
-            log.warn("delete for test failed: {}", e.getMessage());
+        } catch (final ExecutionException | TimeoutException e) {
+            LOG.warn("delete for test failed: {}", e.getMessage());
         }
     }
 

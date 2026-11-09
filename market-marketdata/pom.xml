@@ -16,9 +16,8 @@
     <description>Depth-of-book broadcast on FIX market data port</description>
 
     <properties>
-        <!-- T-0164: floor ratcheted to just under achieved actual (~0.85, with the
-             generated SBE package excluded from coverage) to lock in the gain. -->
-        <jacoco.minimum.coverage>0.83</jacoco.minimum.coverage>
+        <!-- T-0371: line coverage (the parent's counter), measured 0.8496, rounded down -->
+        <jacoco.minimum.coverage>0.84</jacoco.minimum.coverage>
     </properties>
 
     <dependencies>
@@ -181,17 +180,6 @@
                         </configuration>
                     </execution>
                 </executions>
-            </plugin>
-            <!-- Chronicle Queue needs reflective access to internal JDK classes to
-                 size direct memory buffers and configure native memory mapping.
-                 Tests instantiate SingleChronicleQueueBuilder so the open/export
-                 flags are required at surefire time. -->
-            <plugin>
-                <groupId>org.apache.maven.plugins</groupId>
-                <artifactId>maven-surefire-plugin</artifactId>
-                <configuration>
-                    <argLine>--enable-preview --sun-misc-unsafe-memory-access=allow -XX:+EnableDynamicAgentLoading -Xshare:off --add-exports java.base/jdk.internal.ref=ALL-UNNAMED --add-opens java.base/jdk.internal.misc=ALL-UNNAMED --add-opens java.base/sun.nio.ch=ALL-UNNAMED --add-opens java.base/java.lang.reflect=ALL-UNNAMED --add-opens java.base/java.lang=ALL-UNNAMED @{jacoco.surefireArgLine}</argLine>
-                </configuration>
             </plugin>
         </plugins>
     </build>

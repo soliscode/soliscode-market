@@ -62,15 +62,15 @@ class TopologyDSystemTest {
     @BeforeEach
     void setUp() throws IOException {
         OrchestratedVenue.cleanWorkDir(workDir);
-        for (String host : List.of("host-1", "host-2", "host-3")) {
+        for (final String host : List.of("host-1", "host-2", "host-3")) {
             drivers.add(OrchestratedVenue.launchDriver("topology-d-" + host));
         }
     }
 
     @AfterEach
     void teardown() {
-        for (ArtioFixTestClient client : clients) {
-            try { client.stop(); } catch (RuntimeException ignored) { /* best effort */ }
+        for (final ArtioFixTestClient client : clients) {
+            try { client.stop(); } catch (final RuntimeException ignored) { /* best effort */ }
         }
         OrchestratorProcessFixture fixture = orchestrator;
         if (fixture != null) {

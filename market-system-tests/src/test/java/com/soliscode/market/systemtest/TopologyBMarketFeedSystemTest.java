@@ -165,7 +165,7 @@ class TopologyBMarketFeedSystemTest {
         List<long[]> levels = new ArrayList<>();
         char type = 0;
         long price = 0;
-        for (String field : fields) {
+        for (final String field : fields) {
             int eq = field.indexOf('=');
             if (eq < 0) {
                 continue;

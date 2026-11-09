@@ -29,7 +29,7 @@ import com.soliscode.market.api.MatchingEvent;
 /// Thread safety: thread-safe via per-thread appenders (ThreadLocal).
 public final class EventLogWriter implements AutoCloseable, EventJournal {
 
-    private static final Logger log =
+    private static final Logger LOG =
             LoggerFactory.getLogger(EventLogWriter.class);
 
     private final ChronicleQueue queue;
@@ -90,8 +90,8 @@ public final class EventLogWriter implements AutoCloseable, EventJournal {
             bytes.writeInt(event.accountId());
             bytes.writeByte((byte) event.side());
             return appender.lastIndexAppended();
-        } catch (Exception e) {
-            log.error("FATAL: Event log append failed", e);
+        } catch (final Exception e) {
+            LOG.error("FATAL: Event log append failed", e);
             throw new RuntimeException(
                     "Event log append failed -- matching thread must exit", e);
         }
@@ -106,7 +106,7 @@ public final class EventLogWriter implements AutoCloseable, EventJournal {
     public long lastIndexAppended() {
         try {
             return appenderLocal.get().lastIndexAppended();
-        } catch (IllegalStateException e) {
+        } catch (final IllegalStateException e) {
             return -1L;
         }
     }

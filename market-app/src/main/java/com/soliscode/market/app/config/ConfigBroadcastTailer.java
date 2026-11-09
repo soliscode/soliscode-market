@@ -29,7 +29,7 @@ import com.soliscode.market.transport.admin.AdminBroadcastFrame;
 /// `stop()` are idempotent and thread-safe.
 public final class ConfigBroadcastTailer {
 
-    private static final Logger log = LoggerFactory.getLogger(
+    private static final Logger LOG = LoggerFactory.getLogger(
             ConfigBroadcastTailer.class);
 
     private final AdminBroadcastChannel channel;
@@ -105,7 +105,7 @@ public final class ConfigBroadcastTailer {
         thread = new Thread(this::loop, threadName);
         thread.setDaemon(true);
         thread.start();
-        log.info("admin.broadcast.tailer.start thread={}", threadName);
+        LOG.info("admin.broadcast.tailer.start thread={}", threadName);
     }
 
     /// Stops the daemon tailer thread and waits up to 2 seconds for
@@ -118,12 +118,12 @@ public final class ConfigBroadcastTailer {
             thread.interrupt();
             try {
                 thread.join(2_000);
-            } catch (InterruptedException ie) {
+            } catch (final InterruptedException ie) {
                 Thread.currentThread().interrupt();
             }
             thread = null;
         }
-        log.info("admin.broadcast.tailer.stop thread={}", threadName);
+        LOG.info("admin.broadcast.tailer.stop thread={}", threadName);
     }
 
     /// Drains any records currently on the channel, applying each to the
@@ -148,8 +148,8 @@ public final class ConfigBroadcastTailer {
             boolean advanced = false;
             try {
                 advanced = channel.poll(this::dispatch);
-            } catch (Throwable t) {
-                log.error("admin.broadcast.tailer.error thread={}", threadName, t);
+            } catch (final Throwable t) {
+                LOG.error("admin.broadcast.tailer.error thread={}", threadName, t);
             }
             if (!advanced) {
                 LockSupport.parkNanos(parkNanosOnIdle);
@@ -166,28 +166,28 @@ public final class ConfigBroadcastTailer {
         // Additional admin-broadcast consumers (membership, future instrument
         // service) share this tailer's single daemon thread + channel poll
         // so they don't contend on Chronicle Queue `StoreTailer` state.
-        for (Consumer<AdminBroadcastFrame.Decoded> handler : extraHandlers) {
+        for (final Consumer<AdminBroadcastFrame.Decoded> handler : extraHandlers) {
             try {
                 handler.accept(record);
-            } catch (Throwable t) {
-                log.error("admin.broadcast.tailer.extra-handler-failed commandType={}",
+            } catch (final Throwable t) {
+                LOG.error("admin.broadcast.tailer.extra-handler-failed commandType={}",
                         commandType, t);
             }
         }
     }
 
     private void applyConfigRecord(final AdminBroadcastFrame.Decoded record) {
-        for (AdminBroadcastFrame.Entry entry : record.entries()) {
+        for (final AdminBroadcastFrame.Entry entry : record.entries()) {
             Optional<CommandLogSystemConfigService.TypedEntry<?>> typed =
                     CommandLogSystemConfigService.decodeEntry(catalog, entry);
             if (typed.isEmpty()) {
-                log.warn("admin.broadcast.tailer.unknown-key key={}", entry.keyName());
+                LOG.warn("admin.broadcast.tailer.unknown-key key={}", entry.keyName());
                 continue;
             }
             try {
                 typed.get().applyTo(overlay);
-            } catch (Exception ex) {
-                log.error("admin.broadcast.tailer.apply-failed key={}",
+            } catch (final Exception ex) {
+                LOG.error("admin.broadcast.tailer.apply-failed key={}",
                         entry.keyName(), ex);
             }
         }

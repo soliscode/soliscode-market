@@ -420,9 +420,10 @@ public class InMemoryMembershipService implements VenueClockAware, MembershipSto
     ///
     /// @param firm the firm to add
     /// @param by   the principal that originated the change
+    @Override
     public void applyFirmCreated(final Firm firm, final Principal by) {
         firms.put(firm.id(), firm);
-        for (FirmCreatedListener l : firmCreatedListeners) {
+        for (final FirmCreatedListener l : firmCreatedListeners) {
             safeNotify(() -> l.onFirmCreated(firm, by));
         }
     }
@@ -433,9 +434,10 @@ public class InMemoryMembershipService implements VenueClockAware, MembershipSto
     /// @param previous pre-update firm
     /// @param current  post-update firm
     /// @param by       the principal
+    @Override
     public void applyFirmUpdated(final Firm previous, final Firm current, final Principal by) {
         firms.put(current.id(), current);
-        for (FirmUpdatedListener l : firmUpdatedListeners) {
+        for (final FirmUpdatedListener l : firmUpdatedListeners) {
             safeNotify(() -> l.onFirmUpdated(previous, current, by));
         }
     }
@@ -445,9 +447,10 @@ public class InMemoryMembershipService implements VenueClockAware, MembershipSto
     /// @param firm   post-suspension firm
     /// @param by     the principal
     /// @param reason audit reason
+    @Override
     public void applyFirmSuspended(final Firm firm, final Principal by, final String reason) {
         firms.put(firm.id(), firm);
-        for (FirmSuspendedListener l : firmSuspendedListeners) {
+        for (final FirmSuspendedListener l : firmSuspendedListeners) {
             safeNotify(() -> l.onFirmSuspended(firm, by, reason));
         }
     }
@@ -457,9 +460,10 @@ public class InMemoryMembershipService implements VenueClockAware, MembershipSto
     /// @param firm   post-resume firm
     /// @param by     the principal
     /// @param reason audit reason
+    @Override
     public void applyFirmResumed(final Firm firm, final Principal by, final String reason) {
         firms.put(firm.id(), firm);
-        for (FirmResumedListener l : firmResumedListeners) {
+        for (final FirmResumedListener l : firmResumedListeners) {
             safeNotify(() -> l.onFirmResumed(firm, by, reason));
         }
     }
@@ -469,10 +473,11 @@ public class InMemoryMembershipService implements VenueClockAware, MembershipSto
     ///
     /// @param account the account to add
     /// @param by      the principal
+    @Override
     public void applyAccountCreated(final Account account, final Principal by) {
         accounts.put(account.id(), account);
         accountIdByName.put(account.name(), account.id());
-        for (AccountCreatedListener l : accountCreatedListeners) {
+        for (final AccountCreatedListener l : accountCreatedListeners) {
             safeNotify(() -> l.onAccountCreated(account, by));
         }
     }
@@ -483,13 +488,14 @@ public class InMemoryMembershipService implements VenueClockAware, MembershipSto
     /// @param previous pre-update account
     /// @param current  post-update account
     /// @param by       the principal
+    @Override
     public void applyAccountUpdated(final Account previous, final Account current, final Principal by) {
         accounts.put(current.id(), current);
         if (!previous.name().equals(current.name())) {
             accountIdByName.remove(previous.name());
             accountIdByName.put(current.name(), current.id());
         }
-        for (AccountUpdatedListener l : accountUpdatedListeners) {
+        for (final AccountUpdatedListener l : accountUpdatedListeners) {
             safeNotify(() -> l.onAccountUpdated(previous, current, by));
         }
     }
@@ -499,9 +505,10 @@ public class InMemoryMembershipService implements VenueClockAware, MembershipSto
     ///
     /// @param session the session to add
     /// @param by      the principal that originated the change
+    @Override
     public void applySessionAdded(final Session session, final Principal by) {
         sessions.put(sessionKey(session.senderCompId(), session.targetCompId()), session);
-        for (SessionAddedListener l : sessionAddedListeners) {
+        for (final SessionAddedListener l : sessionAddedListeners) {
             safeNotify(() -> l.onSessionAdded(session, by));
         }
     }
@@ -512,9 +519,10 @@ public class InMemoryMembershipService implements VenueClockAware, MembershipSto
     /// @param previous pre-update session
     /// @param current  post-update session
     /// @param by       the principal
+    @Override
     public void applySessionUpdated(final Session previous, final Session current, final Principal by) {
         sessions.put(sessionKey(current.senderCompId(), current.targetCompId()), current);
-        for (SessionUpdatedListener l : sessionUpdatedListeners) {
+        for (final SessionUpdatedListener l : sessionUpdatedListeners) {
             safeNotify(() -> l.onSessionUpdated(previous, current, by));
         }
     }
@@ -526,9 +534,10 @@ public class InMemoryMembershipService implements VenueClockAware, MembershipSto
     /// @param session post-removal session (with `removed=true`)
     /// @param by      the principal
     /// @param reason  audit reason
+    @Override
     public void applySessionRemoved(final Session session, final Principal by, final String reason) {
         sessions.put(sessionKey(session.senderCompId(), session.targetCompId()), session);
-        for (SessionRemovedListener l : sessionRemovedListeners) {
+        for (final SessionRemovedListener l : sessionRemovedListeners) {
             safeNotify(() -> l.onSessionRemoved(session, by, reason));
         }
     }
@@ -539,9 +548,10 @@ public class InMemoryMembershipService implements VenueClockAware, MembershipSto
     /// @param account post-close account
     /// @param by      the principal
     /// @param reason  audit reason
+    @Override
     public void applyAccountClosed(final Account account, final Principal by, final String reason) {
         accounts.put(account.id(), account);
-        for (AccountClosedListener l : accountClosedListeners) {
+        for (final AccountClosedListener l : accountClosedListeners) {
             safeNotify(() -> l.onAccountClosed(account, by, reason));
         }
     }
@@ -968,7 +978,7 @@ public class InMemoryMembershipService implements VenueClockAware, MembershipSto
     private static void safeNotify(final Runnable notify) {
         try {
             notify.run();
-        } catch (Throwable t) {
+        } catch (final Throwable t) {
             LOG.log(Level.WARNING, "membership.listener.error", t);
         }
     }

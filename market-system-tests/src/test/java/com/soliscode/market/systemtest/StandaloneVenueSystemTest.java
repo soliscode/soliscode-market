@@ -71,17 +71,17 @@ class StandaloneVenueSystemTest {
 
     @AfterEach
     void stopEverything() {
-        for (ArtioFixTestClient client : clients) {
+        for (final ArtioFixTestClient client : clients) {
             try {
                 client.stop();
-            } catch (RuntimeException ignored) {
+            } catch (final RuntimeException ignored) {
                 // best effort
             }
         }
         if (marketData != null) {
             try {
                 marketData.stop();
-            } catch (RuntimeException ignored) {
+            } catch (final RuntimeException ignored) {
                 // best effort
             }
         }
@@ -177,7 +177,7 @@ class StandaloneVenueSystemTest {
                 + mdPort + ", drop-copy-port=" + dcPort + ", http-port=" + httpPort);
 
         // Each port takes connections on 127.0.0.1.
-        for (int port : List.of(dcPort, httpPort)) {
+        for (final int port : List.of(dcPort, httpPort)) {
             try (Socket socket = new Socket()) {
                 socket.connect(new InetSocketAddress("127.0.0.1", port), 5_000);
             }
@@ -220,7 +220,7 @@ class StandaloneVenueSystemTest {
 
     private static Map<String, String> readiness(final Path file) throws IOException {
         Map<String, String> values = new HashMap<>();
-        for (String line : Files.readAllLines(file)) {
+        for (final String line : Files.readAllLines(file)) {
             int eq = line.indexOf('=');
             if (eq > 0) {
                 values.put(line.substring(0, eq), line.substring(eq + 1));
@@ -319,7 +319,7 @@ class StandaloneVenueSystemTest {
         try {
             List<String> lines = Files.readAllLines(log);
             return String.join("\n", lines.subList(Math.max(0, lines.size() - 40), lines.size()));
-        } catch (IOException e) {
+        } catch (final IOException e) {
             return "(no log)";
         }
     }

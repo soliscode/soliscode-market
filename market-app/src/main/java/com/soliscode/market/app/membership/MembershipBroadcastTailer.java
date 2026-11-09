@@ -35,7 +35,7 @@ import tools.jackson.databind.ObjectMapper;
 public final class MembershipBroadcastTailer
         implements Consumer<AdminBroadcastFrame.Decoded> {
 
-    private static final Logger log = LoggerFactory.getLogger(MembershipBroadcastTailer.class);
+    private static final Logger LOG = LoggerFactory.getLogger(MembershipBroadcastTailer.class);
 
     private static final Set<Byte> HANDLED_COMMAND_TYPES = Set.of(
             (byte) AdminCommandType.CREATE_FIRM.wireValue(),
@@ -86,13 +86,13 @@ public final class MembershipBroadcastTailer
             return;
         }
         if (record.entries().size() != 1) {
-            log.warn("membership.broadcast.bad-entry-count commandType={} count={}",
+            LOG.warn("membership.broadcast.bad-entry-count commandType={} count={}",
                     commandType, record.entries().size());
             return;
         }
         AdminBroadcastFrame.Entry entry = record.entries().get(0);
         if (entry.typeTag() != AdminBroadcastFrame.TypeTag.ENTITY_JSON) {
-            log.warn("membership.broadcast.bad-type-tag commandType={} tag={}",
+            LOG.warn("membership.broadcast.bad-type-tag commandType={} tag={}",
                     commandType, entry.typeTag());
             return;
         }
@@ -104,8 +104,8 @@ public final class MembershipBroadcastTailer
 
         try {
             applyRecord(commandType, json, by, record.reason());
-        } catch (Exception ex) {
-            log.error("membership.broadcast.apply-failed commandType={} keyName={}",
+        } catch (final Exception ex) {
+            LOG.error("membership.broadcast.apply-failed commandType={} keyName={}",
                     commandType, entry.keyName(), ex);
         }
     }

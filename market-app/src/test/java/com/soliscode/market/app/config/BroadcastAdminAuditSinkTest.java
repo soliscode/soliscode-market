@@ -51,7 +51,7 @@ class BroadcastAdminAuditSinkTest {
             assertThat(frame.principalRoles()).containsExactly("RISK", "VENUE_OPERATOR");
             assertThat(frame.reason()).isEqualTo("runaway algo");
             Map<String, String> entries = new HashMap<>();
-            for (AdminBroadcastFrame.Entry entry : frame.entries()) {
+            for (final AdminBroadcastFrame.Entry entry : frame.entries()) {
                 entries.put(entry.keyName(), entry.typeTag() == AdminBroadcastFrame.TypeTag.LONG
                         ? Long.toString(entry.asLong()) : entry.asString());
             }

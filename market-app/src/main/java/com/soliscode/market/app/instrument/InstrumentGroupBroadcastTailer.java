@@ -32,7 +32,7 @@ import tools.jackson.databind.ObjectMapper;
 public final class InstrumentGroupBroadcastTailer
         implements Consumer<AdminBroadcastFrame.Decoded> {
 
-    private static final Logger log =
+    private static final Logger LOG =
             LoggerFactory.getLogger(InstrumentGroupBroadcastTailer.class);
 
     private static final Set<Byte> HANDLED_COMMAND_TYPES = Set.of(
@@ -78,13 +78,13 @@ public final class InstrumentGroupBroadcastTailer
             return;
         }
         if (record.entries().size() != 1) {
-            log.warn("instrument-group.broadcast.bad-entry-count commandType={} count={}",
+            LOG.warn("instrument-group.broadcast.bad-entry-count commandType={} count={}",
                     commandType, record.entries().size());
             return;
         }
         AdminBroadcastFrame.Entry entry = record.entries().get(0);
         if (entry.typeTag() != AdminBroadcastFrame.TypeTag.ENTITY_JSON) {
-            log.warn("instrument-group.broadcast.bad-type-tag commandType={} tag={}",
+            LOG.warn("instrument-group.broadcast.bad-type-tag commandType={} tag={}",
                     commandType, entry.typeTag());
             return;
         }
@@ -96,8 +96,8 @@ public final class InstrumentGroupBroadcastTailer
 
         try {
             applyRecord(commandType, json, by);
-        } catch (Exception ex) {
-            log.error("instrument-group.broadcast.apply-failed commandType={} keyName={}",
+        } catch (final Exception ex) {
+            LOG.error("instrument-group.broadcast.apply-failed commandType={} keyName={}",
                     commandType, entry.keyName(), ex);
         }
     }

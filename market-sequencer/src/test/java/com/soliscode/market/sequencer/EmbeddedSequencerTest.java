@@ -64,7 +64,7 @@ class EmbeddedSequencerTest {
                     for (int j = 0; j < callsPerThread; j++) {
                         results.add(seq.sequence());
                     }
-                } catch (InterruptedException e) {
+                } catch (final InterruptedException e) {
                     Thread.currentThread().interrupt();
                 } finally {
                     done.countDown();
@@ -103,7 +103,7 @@ class EmbeddedSequencerTest {
                 try {
                     latch.await();
                     results.add(seq.sequence());
-                } catch (InterruptedException e) {
+                } catch (final InterruptedException e) {
                     Thread.currentThread().interrupt();
                 } finally {
                     done.countDown();
@@ -141,7 +141,7 @@ class EmbeddedSequencerTest {
                     for (int j = 0; j < callsPerThread; j++) {
                         results.add(seq.sequence());
                     }
-                } catch (InterruptedException e) {
+                } catch (final InterruptedException e) {
                     Thread.currentThread().interrupt();
                 } finally {
                     done.countDown();

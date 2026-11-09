@@ -39,7 +39,7 @@ import com.soliscode.market.orchestrator.handoff.HandoffStore.RecordWithRevision
 /// coordinator thread.
 public final class SeqNumFencedHandoff {
 
-    private static final Logger log = LoggerFactory.getLogger(SeqNumFencedHandoff.class);
+    private static final Logger LOG = LoggerFactory.getLogger(SeqNumFencedHandoff.class);
 
     private final HandoffStore store;
 
@@ -79,7 +79,7 @@ public final class SeqNumFencedHandoff {
             0L,
             oldPrimaryId);
         current = casAdvanceOrThrow(current, draining);
-        log.info("handoff epoch={} → DRAINING (primary={}, standby={})",
+        LOG.info("handoff epoch={} → DRAINING (primary={}, standby={})",
             draining.epoch(), oldPrimaryId, oldStandbyId);
 
         // Phase 2: wait for old primary to report stopped=true. Its
@@ -97,7 +97,7 @@ public final class SeqNumFencedHandoff {
                 + " did not report stopped within " + phaseTimeout);
         }
         long fence = poller.lastAcceptedSeqNum(oldPrimaryId);
-        log.info("handoff epoch={} old primary {} stopped at lastAccepted={} (fence)",
+        LOG.info("handoff epoch={} old primary {} stopped at lastAccepted={} (fence)",
             current.record().epoch(), oldPrimaryId, fence);
 
         // Phase 3: DRAINING → AWAITING_REPLAY with the discovered fence.
@@ -125,7 +125,7 @@ public final class SeqNumFencedHandoff {
                 + " did not replay to fence " + fence + " within " + phaseTimeout
                 + " (got " + replayed + ")");
         }
-        log.info("handoff epoch={} standby {} replayed to {}",
+        LOG.info("handoff epoch={} standby {} replayed to {}",
             current.record().epoch(), oldStandbyId, replayed);
 
         // Phase 5: AWAITING_REPLAY → PROMOTING (swap roles).
@@ -157,7 +157,7 @@ public final class SeqNumFencedHandoff {
                 + " within " + phaseTimeout
                 + " (got " + newPrimaryFirst + ")");
         }
-        log.info("handoff epoch={} new primary {} accepted first seq-num {}",
+        LOG.info("handoff epoch={} new primary {} accepted first seq-num {}",
             current.record().epoch(), newPrimaryId, newPrimaryFirst);
 
         // Phase 7: PROMOTING → COMPLETE → STEADY (next epoch).

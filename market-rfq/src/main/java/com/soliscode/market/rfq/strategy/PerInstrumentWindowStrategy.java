@@ -112,8 +112,8 @@ public final class PerInstrumentWindowStrategy implements QuoteWindowStrategy {
 
     private long effectiveTimerSeconds(final int instrumentId) {
         Duration d = resolver.effectiveValue(instrumentId, GroupableField.RFQ_QUOTE_WINDOW);
-        if (d != null && d.getSeconds() > 0) {
-            return d.getSeconds();
+        if (d != null && d.toSeconds() > 0) {
+            return d.toSeconds();
         }
         return defaultTimerSeconds;
     }

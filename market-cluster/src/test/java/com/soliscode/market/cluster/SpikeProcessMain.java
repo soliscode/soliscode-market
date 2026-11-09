@@ -127,7 +127,7 @@ public final class SpikeProcessMain {
                     Long.toString(threadId > 0 ? threads.getThreadAllocatedBytes(threadId) : -1L));
             long collections = 0;
             long collectionMillis = 0;
-            for (GarbageCollectorMXBean gc : ManagementFactory.getGarbageCollectorMXBeans()) {
+            for (final GarbageCollectorMXBean gc : ManagementFactory.getGarbageCollectorMXBeans()) {
                 collections += Math.max(0, gc.getCollectionCount());
                 collectionMillis += Math.max(0, gc.getCollectionTime());
             }
@@ -136,12 +136,12 @@ public final class SpikeProcessMain {
             properties.setProperty("pid", Long.toString(ProcessHandle.current().pid()));
             try (var out = Files.newBufferedWriter(temporary, StandardCharsets.UTF_8)) {
                 properties.store(out, null);
-            } catch (IOException e) {
+            } catch (final IOException e) {
                 throw new UncheckedIOException(e);
             }
             try {
                 Files.move(temporary, status, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-            } catch (IOException e) {
+            } catch (final IOException e) {
                 throw new UncheckedIOException(e);
             }
             LockSupport.parkNanos(Duration.ofMillis(50).toNanos());

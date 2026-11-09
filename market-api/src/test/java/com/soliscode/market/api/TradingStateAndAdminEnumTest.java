@@ -62,7 +62,7 @@ class TradingStateAndAdminEnumTest {
     @Test
     @DisplayName("trading state wire value round trips all constants")
     void tradingStateWireValueRoundTripsAllConstants() {
-        for (TradingState s : TradingState.values()) {
+        for (final TradingState s : TradingState.values()) {
             assertThat(TradingState.fromWireValue(s.wireValue()))
                     .as("round-trip %s", s)
                     .isEqualTo(s);
@@ -95,7 +95,7 @@ class TradingStateAndAdminEnumTest {
     @Test
     @DisplayName("auction sub phase wire value round trips all constants")
     void auctionSubPhaseWireValueRoundTripsAllConstants() {
-        for (AuctionSubPhase p : AuctionSubPhase.values()) {
+        for (final AuctionSubPhase p : AuctionSubPhase.values()) {
             assertThat(AuctionSubPhase.fromWireValue(p.wireValue()))
                     .as("round-trip %s", p)
                     .isEqualTo(p);

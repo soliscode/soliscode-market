@@ -433,7 +433,7 @@ public final class InstrumentEffectiveConfigResolver implements EffectiveConfigL
     /// @param source  the change source for listener notification
     public void rebuildForGroup(final String groupId, final ChangeSource source) {
         Set<Integer> ids = groupCatalog.instrumentsInGroup(groupId);
-        for (int id : ids) {
+        for (final int id : ids) {
             rebuildForInstrument(id, source);
         }
     }
@@ -443,7 +443,7 @@ public final class InstrumentEffectiveConfigResolver implements EffectiveConfigL
     ///
     /// @param source the change source for listener notification
     public void rebuildAll(final ChangeSource source) {
-        for (Integer id : cache.keySet()) {
+        for (final Integer id : cache.keySet()) {
             rebuildForInstrument(id, source);
         }
     }
@@ -642,10 +642,10 @@ public final class InstrumentEffectiveConfigResolver implements EffectiveConfigL
         if (Objects.equals(oldValue, newValue)) {
             return;
         }
-        for (EffectiveConfigChangeListener l : listeners) {
+        for (final EffectiveConfigChangeListener l : listeners) {
             try {
                 l.onEffectiveConfigChanged(instrumentId, field, oldValue, newValue, source);
-            } catch (Exception ignored) { /* listener-isolation per ADR 015 */ }
+            } catch (final Exception ignored) { /* listener-isolation per ADR 015 */ }
         }
     }
 }

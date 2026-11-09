@@ -44,8 +44,8 @@ class CategoryEnumsTest {
 
     @Test
     void everyConstantHasNonNullStatusAndCategory() {
-        for (Class<? extends Enum<?>> type : ALL_CATEGORY_ENUMS) {
-            for (Enum<?> e : type.getEnumConstants()) {
+        for (final Class<? extends Enum<?>> type : ALL_CATEGORY_ENUMS) {
+            for (final Enum<?> e : type.getEnumConstants()) {
                 CatalogValue v = (CatalogValue) e;
                 assertThat(v.status())
                         .as("%s.%s status", type.getSimpleName(), v.name())
@@ -63,9 +63,9 @@ class CategoryEnumsTest {
         // value, and all constants in a given enum must declare the same
         // category — otherwise generic dispatch (Map<FeatureCategory, ...>)
         // breaks.
-        for (Class<? extends Enum<?>> type : ALL_CATEGORY_ENUMS) {
+        for (final Class<? extends Enum<?>> type : ALL_CATEGORY_ENUMS) {
             FeatureCategory firstCat = ((CatalogValue) type.getEnumConstants()[0]).category();
-            for (Enum<?> e : type.getEnumConstants()) {
+            for (final Enum<?> e : type.getEnumConstants()) {
                 CatalogValue v = (CatalogValue) e;
                 assertThat(v.category())
                         .as("%s.%s category", type.getSimpleName(), v.name())
@@ -204,7 +204,7 @@ class CategoryEnumsTest {
     }
 
     private static void assertImplemented(final CatalogValue... values) {
-        for (CatalogValue v : values) {
+        for (final CatalogValue v : values) {
             assertThat(v.status())
                     .as("%s.%s should be Implemented", v.category(), v.name())
                     .isInstanceOf(FeatureStatus.Implemented.class);
@@ -212,7 +212,7 @@ class CategoryEnumsTest {
     }
 
     private static void assertUnimplemented(final String expectedTaskId, final CatalogValue... values) {
-        for (CatalogValue v : values) {
+        for (final CatalogValue v : values) {
             assertThat(v.status())
                     .as("%s.%s should be Unimplemented", v.category(), v.name())
                     .isInstanceOf(FeatureStatus.Unimplemented.class);

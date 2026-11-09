@@ -33,7 +33,7 @@ import com.soliscode.market.api.VenueClock;
 /// during graceful shutdown.
 public final class GtdExpiryMonitor implements Runnable {
 
-    private static final Logger log = LoggerFactory.getLogger(GtdExpiryMonitor.class);
+    private static final Logger LOG = LoggerFactory.getLogger(GtdExpiryMonitor.class);
     /// How long after a refused expiry cancel the monitor tries again, in venue milliseconds.
     private static final long RETRY_MILLIS = 1_000L;
     /// The longest the monitor sleeps before looking at the clock and the queue again.
@@ -114,7 +114,7 @@ public final class GtdExpiryMonitor implements Runnable {
         monitor.setDaemon(true);
         thread = monitor;
         monitor.start();
-        log.info("GTD expiry monitor started: {} order(s) registered", pendingCount());
+        LOG.info("GTD expiry monitor started: {} order(s) registered", pendingCount());
     }
 
     /// T-0230: follows an order through its events, on the thread that delivers them.
@@ -182,21 +182,21 @@ public final class GtdExpiryMonitor implements Runnable {
         IntToLongFunction opens = nextOpen;
         List<GtdEntry> due;
         synchronized (lock) {
-            for (MutableOrderContext ctx : recovered) {
+            for (final MutableOrderContext ctx : recovered) {
                 track(ctx);
             }
             due = take(e -> e.expireAt() <= now || (opens != null
                     && closedNow.test(e.instrumentId()) && e.expireAt() < opens.applyAsLong(e.instrumentId())));
-            for (GtdEntry entry : due) {
+            for (final GtdEntry entry : due) {
                 overdueAtRecovery.add(entry.orderId());
             }
         }
-        for (GtdEntry entry : due) {
+        for (final GtdEntry entry : due) {
             dispatchExpiry(entry);
         }
         expiredAtRecovery.addAndGet(due.size());
         if (!due.isEmpty()) {
-            log.info("GTD recovery: {} order(s) past their expiry or their last close, expiring before logons",
+            LOG.info("GTD recovery: {} order(s) past their expiry or their last close, expiring before logons",
                     due.size());
         }
         return due.size();
@@ -272,11 +272,11 @@ public final class GtdExpiryMonitor implements Runnable {
     public int expireDueBefore(final int instrumentId, final long nextOpenMillis) {
         List<GtdEntry> due = take(e -> e.expireAt() < nextOpenMillis
                 && (instrumentId < 0 || e.instrumentId() == instrumentId));
-        for (GtdEntry entry : due) {
+        for (final GtdEntry entry : due) {
             dispatchExpiry(entry);
         }
         if (!due.isEmpty()) {
-            log.info("GTD close: {} order(s) of instrument {} due before the next open, expired",
+            LOG.info("GTD close: {} order(s) of instrument {} due before the next open, expired",
                     due.size(), instrumentId);
         }
         return due.size();
@@ -386,7 +386,7 @@ public final class GtdExpiryMonitor implements Runnable {
                 if (next == null) {
                     try {
                         lock.wait(1_000L);
-                    } catch (InterruptedException e) {
+                    } catch (final InterruptedException e) {
                         Thread.currentThread().interrupt();
                         break;
                     }
@@ -405,7 +405,7 @@ public final class GtdExpiryMonitor implements Runnable {
 
             // Drain all expired entries
             long now = clock.getAsLong();
-            for (GtdEntry expired : take(e -> e.expireAt() <= now)) {
+            for (final GtdEntry expired : take(e -> e.expireAt() <= now)) {
                 dispatchExpiry(expired);
             }
         }
@@ -436,7 +436,7 @@ public final class GtdExpiryMonitor implements Runnable {
                 // T-0150: re-queue so the next sweep retries instead of the
                 // order silently never expiring.
                 lastDispatchOutcome = "failed: queue full, order " + entry.orderId() + " requeued";
-                log.error("GTD expiry dispatch FAILED (queue full): orderId={} — requeued",
+                LOG.error("GTD expiry dispatch FAILED (queue full): orderId={} — requeued",
                         entry.orderId());
                 synchronized (lock) {
                     expiryQueue.add(entry);
@@ -444,11 +444,11 @@ public final class GtdExpiryMonitor implements Runnable {
                 return;
             }
             lastDispatchOutcome = "expiry of order " + entry.orderId() + " sent";
-            log.info("GTD expiry dispatched: orderId={} sessionId={}",
+            LOG.info("GTD expiry dispatched: orderId={} sessionId={}",
                     entry.orderId(), entry.sessionId());
-        } catch (Exception e) {
+        } catch (final Exception e) {
             lastDispatchOutcome = "failed: " + e;
-            log.error("Failed to dispatch GTD expiry for orderId={}", entry.orderId(), e);
+            LOG.error("Failed to dispatch GTD expiry for orderId={}", entry.orderId(), e);
         }
     }
 

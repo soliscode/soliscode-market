@@ -64,7 +64,7 @@ class AuditFeedTest {
             Thread t = new Thread(() -> {
                 try {
                     start.await();
-                } catch (InterruptedException e) {
+                } catch (final InterruptedException e) {
                     Thread.currentThread().interrupt();
                     return;
                 }
@@ -83,7 +83,7 @@ class AuditFeedTest {
             feed.poll(read, 512);
             AuditFixtures.trades(read).forEach(r -> seen.add(r.tradeId()));
         }
-        for (Thread t : threads) {
+        for (final Thread t : threads) {
             t.join();
         }
 

@@ -30,7 +30,7 @@ import com.soliscode.market.session.artiogen.decoder.SecurityStatusRequestDecode
 /// [QuickFIX/J Message].
 public final class ArtioSecurityStatusRequestHandler {
 
-    private static final Logger log = LoggerFactory.getLogger(ArtioSecurityStatusRequestHandler.class);
+    private static final Logger LOG = LoggerFactory.getLogger(ArtioSecurityStatusRequestHandler.class);
 
     /// SubscriptionRequestType FIX-char codes (mirrors
     /// `QuickFIX/J field.SubscriptionRequestType.{SNAPSHOT,SNAPSHOT_UPDATES,
@@ -83,7 +83,7 @@ public final class ArtioSecurityStatusRequestHandler {
                 snapshot(decoder, sessionId);
             }
             case DISABLE_SUBSCRIPTION -> broadcaster.setOptOut(sessionId, true);
-            default -> log.debug("35=e ignored — unknown SubscriptionRequestType={} sessionId={}",
+            default -> LOG.debug("35=e ignored — unknown SubscriptionRequestType={} sessionId={}",
                     subscriptionRequestType, sessionId);
         }
     }

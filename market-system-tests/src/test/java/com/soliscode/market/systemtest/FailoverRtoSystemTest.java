@@ -67,7 +67,7 @@ class FailoverRtoSystemTest {
     void teardown() {
         ArtioFixTestClient client = fixClient;
         if (client != null) {
-            try { client.stop(); } catch (RuntimeException ignored) { /* best effort */ }
+            try { client.stop(); } catch (final RuntimeException ignored) { /* best effort */ }
         }
         OrchestratorProcessFixture fixture = orchestrator;
         if (fixture != null) {
@@ -141,7 +141,7 @@ class FailoverRtoSystemTest {
                 rto = Duration.ofNanos(System.nanoTime() - killedAt);
                 assertThat(ack.getChar(FixTags.EXEC_TYPE)).as("the new leader acknowledges, not rejects")
                     .isEqualTo('0');
-            } catch (RuntimeException notYet) {
+            } catch (final RuntimeException notYet) {
                 // No acknowledgement yet: no new leader yet.
             }
         }

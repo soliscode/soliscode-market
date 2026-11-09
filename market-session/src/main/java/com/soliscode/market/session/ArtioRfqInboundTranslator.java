@@ -23,7 +23,7 @@ final class ArtioRfqInboundTranslator {
             "SubscriptionRequestType (263) 2: there is no subscription to end; the venue sends each change";
     static final String BAD_SUBSCRIPTION = "SubscriptionRequestType (263) must be 0, 1 or 2";
 
-    private static final Logger log = LoggerFactory.getLogger(ArtioRfqInboundTranslator.class);
+    private static final Logger LOG = LoggerFactory.getLogger(ArtioRfqInboundTranslator.class);
     private static final int BUSINESS_REJECT_OTHER = 0;
     private static final int BUSINESS_REJECT_UNKNOWN_ID = 1;
     private static final int BUSINESS_REJECT_NOT_AUTHORIZED = 6;
@@ -87,8 +87,8 @@ final class ArtioRfqInboundTranslator {
                     .rfqId(rfq.rfqId())
                     .instrumentId(rfq.instrumentId());
             return cmd;
-        } catch (Exception e) {
-            log.error("Failed to translate QuoteRequestReject", e);
+        } catch (final Exception e) {
+            LOG.error("Failed to translate QuoteRequestReject", e);
             rejectCallback.rejectBusiness(BUSINESS_REJECT_OTHER, quoteRequestRejectAcceptor.quoteReqId(),
                     "Internal error");
             return null;
@@ -165,8 +165,8 @@ final class ArtioRfqInboundTranslator {
                     .quoteId(quoteId)
                     .requestRef(ids.registerStatusRequest(statusReqId, named));
             return cmd;
-        } catch (Exception e) {
-            log.error("Failed to translate QuoteStatusRequest", e);
+        } catch (final Exception e) {
+            LOG.error("Failed to translate QuoteStatusRequest", e);
             rejectCallback.rejectQuoteStatusRequest(quoteStatusRequestAcceptor.statusReqId(), null, "Internal error");
             return null;
         }

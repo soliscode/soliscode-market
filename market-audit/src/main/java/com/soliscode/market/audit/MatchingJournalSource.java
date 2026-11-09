@@ -73,7 +73,7 @@ public final class MatchingJournalSource implements AuditSource {
                         end = reader.currentPosition();
                         skipped++;
                     }
-                } catch (RuntimeException e) {
+                } catch (final RuntimeException e) {
                     reader.close();
                     throw e;
                 }

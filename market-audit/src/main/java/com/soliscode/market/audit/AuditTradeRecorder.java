@@ -27,7 +27,7 @@ import org.slf4j.LoggerFactory;
 /// Thread safety: [#run] on one thread at a time; [#stop] and [#resume] from any.
 public final class AuditTradeRecorder implements Runnable {
 
-    private static final Logger log = LoggerFactory.getLogger(AuditTradeRecorder.class);
+    private static final Logger LOG = LoggerFactory.getLogger(AuditTradeRecorder.class);
     private static final long IDLE_PARK_NANOS = TimeUnit.MILLISECONDS.toNanos(1);
     private static final long LOG_INTERVAL_NANOS = TimeUnit.SECONDS.toNanos(10);
 
@@ -48,7 +48,7 @@ public final class AuditTradeRecorder implements Runnable {
     /// @param backoffNanosArg how long to wait before writing a failed batch again
     public AuditTradeRecorder(final List<? extends AuditSource> sourcesArg, final AuditStore storeArg,
                               final AuditMetrics metricsArg, final int batchSizeArg, final long backoffNanosArg) {
-        for (AuditSource source : sourcesArg) {
+        for (final AuditSource source : sourcesArg) {
             sources.add(new Reading(source));
         }
         this.store = storeArg;
@@ -70,7 +70,7 @@ public final class AuditTradeRecorder implements Runnable {
             // Drain what is there, once, so that a stop loses nothing it can write.
             pollOnce();
         } finally {
-            for (Reading reading : sources) {
+            for (final Reading reading : sources) {
                 reading.source.close();
                 reading.begun = false;
             }
@@ -84,7 +84,7 @@ public final class AuditTradeRecorder implements Runnable {
     /// @return the events read and records written in the pass
     public int pollOnce() {
         int work = 0;
-        for (Reading reading : sources) {
+        for (final Reading reading : sources) {
             if (reading.pending.isEmpty() && !reading.pendingPosition) {
                 if (waiting(reading)) {
                     continue;
@@ -93,7 +93,7 @@ public final class AuditTradeRecorder implements Runnable {
                     try {
                         reading.source.begin(store);
                         reading.begun = true;
-                    } catch (RuntimeException e) {
+                    } catch (final RuntimeException e) {
                         failed(reading, "start", e);
                         continue;
                     }
@@ -101,7 +101,7 @@ public final class AuditTradeRecorder implements Runnable {
                 int read;
                 try {
                     read = reading.source.poll(reading.pending, batchSize);
-                } catch (RuntimeException e) {
+                } catch (final RuntimeException e) {
                     // A source that cannot be read (its queue gone, a corrupt entry) is tried again after
                     // the back-off; the recorder goes on with the others.
                     // What the batch read before the failure is written, with the position it reached.
@@ -131,7 +131,7 @@ public final class AuditTradeRecorder implements Runnable {
         reading.retryAtNanos = now + backoffNanos;
         if (now - lastFailureLogNanos >= LOG_INTERVAL_NANOS || lastFailureLogNanos == 0L) {
             lastFailureLogNanos = now;
-            log.error("Audit trade records: could not {} source {} ({} pending); retrying", what,
+            LOG.error("Audit trade records: could not {} source {} ({} pending); retrying", what,
                     reading.source.id(), reading.pending.size(), e);
         }
     }
@@ -148,7 +148,7 @@ public final class AuditTradeRecorder implements Runnable {
             reading.pendingPosition = false;
             reading.retryAtNanos = 0L;
             return true;
-        } catch (RuntimeException e) {
+        } catch (final RuntimeException e) {
             failed(reading, "write", e);
             return false;
         }

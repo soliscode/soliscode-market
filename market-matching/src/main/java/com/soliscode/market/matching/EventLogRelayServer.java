@@ -40,7 +40,7 @@ import com.soliscode.market.api.PollIdle;
 /// independent.
 public final class EventLogRelayServer {
 
-    private static final Logger log =
+    private static final Logger LOG =
             LoggerFactory.getLogger(EventLogRelayServer.class);
 
     /// Handshake size: 4-byte shardId + 8-byte startPosition.
@@ -106,12 +106,12 @@ public final class EventLogRelayServer {
 
         try {
             addressPublisher.publish(host, boundPort);
-        } catch (Exception e) {
-            log.warn("Failed to publish relay address: {}",
+        } catch (final Exception e) {
+            LOG.warn("Failed to publish relay address: {}",
                     e.getMessage());
         }
 
-        log.info("Event log relay server started on port {}",
+        LOG.info("Event log relay server started on port {}",
                 boundPort);
     }
 
@@ -123,7 +123,7 @@ public final class EventLogRelayServer {
         if (ch != null) {
             try {
                 ch.close();
-            } catch (IOException ignored) {
+            } catch (final IOException ignored) {
                 // best-effort close
             }
         }
@@ -131,11 +131,11 @@ public final class EventLogRelayServer {
         if (at != null) {
             at.interrupt();
         }
-        for (Thread t : connectionThreads) {
+        for (final Thread t : connectionThreads) {
             t.interrupt();
         }
         connectionThreads.clear();
-        log.info("Event log relay server stopped");
+        LOG.info("Event log relay server stopped");
     }
 
     private void acceptLoop() {
@@ -156,9 +156,9 @@ public final class EventLogRelayServer {
                     connectionThreads.add(connThread);
                     connThread.start();
                 }
-            } catch (IOException e) {
+            } catch (final IOException e) {
                 if (running) {
-                    log.warn("Accept failed: {}", e.getMessage());
+                    LOG.warn("Accept failed: {}", e.getMessage());
                 }
             }
         }
@@ -177,7 +177,7 @@ public final class EventLogRelayServer {
             int shardId = handshake.getInt();
             long startPosition = handshake.getLong();
 
-            log.info(
+            LOG.info(
                     "Relay connection from {}: shardId={}, "
                             + "startPosition={}",
                     clientAddr, shardId, startPosition);
@@ -189,7 +189,7 @@ public final class EventLogRelayServer {
             ExcerptTailer tailer = eventLogQueue.createTailer();
             if (startPosition > 0
                     && !tailer.moveToIndex(startPosition)) {
-                log.warn("moveToIndex({}) failed; scanning "
+                LOG.warn("moveToIndex({}) failed; scanning "
                         + "from start", startPosition);
                 tailer.toStart();
             }
@@ -233,20 +233,20 @@ public final class EventLogRelayServer {
                     }
                 }
             }
-        } catch (IOException e) {
-            log.info("Relay client {} disconnected: {}",
+        } catch (final IOException e) {
+            LOG.info("Relay client {} disconnected: {}",
                     clientAddr, e.getMessage());
-        } catch (Exception e) {
-            log.warn("Relay connection {} error: {}",
+        } catch (final Exception e) {
+            LOG.warn("Relay connection {} error: {}",
                     clientAddr, e.getMessage());
         } finally {
             try {
                 client.close();
-            } catch (IOException ignored) {
+            } catch (final IOException ignored) {
                 // best-effort close
             }
             connectionThreads.remove(Thread.currentThread());
-            log.info("Relay connection closed: {}", clientAddr);
+            LOG.info("Relay connection closed: {}", clientAddr);
         }
     }
 

@@ -170,7 +170,7 @@ public final class ArtioRfqResponsePoller implements Runnable {
             int type = event.eventType();
             try {
                 downstream(event);
-            } catch (RuntimeException e) {
+            } catch (final RuntimeException e) {
                 LOG.warn("Error telling the downstream consumers of RFQ event type={} rfqId={} at start-up", type,
                         event.rfqId(), e);
             }
@@ -185,7 +185,7 @@ public final class ArtioRfqResponsePoller implements Runnable {
                     try {
                         dispatch(event, session);
                         sent++;
-                    } catch (RuntimeException e) {
+                    } catch (final RuntimeException e) {
                         LOG.warn("Error sending RFQ event type={} rfqId={} at start-up", type, event.rfqId(), e);
                     }
                 } else {
@@ -228,7 +228,7 @@ public final class ArtioRfqResponsePoller implements Runnable {
             RfqBestExecutionView view = event.bestExecution();
             if (view != null && !bestExecutionListeners.isEmpty()) {
                 RfqBestExecution record = RfqBestExecution.copyOf(view);
-                for (Consumer<RfqBestExecution> listener : bestExecutionListeners) {
+                for (final Consumer<RfqBestExecution> listener : bestExecutionListeners) {
                     listener.accept(record);
                 }
             }
@@ -237,7 +237,7 @@ public final class ArtioRfqResponsePoller implements Runnable {
         if (type != RfqEvent.TRADE_EXECUTED && type != RfqEvent.EOD_CUT) {
             return;
         }
-        for (RfqTradeListener listener : tradeListeners) {
+        for (final RfqTradeListener listener : tradeListeners) {
             listener.onJournaled(event, position);
         }
         if (type != RfqEvent.TRADE_EXECUTED) {
@@ -260,7 +260,7 @@ public final class ArtioRfqResponsePoller implements Runnable {
         RfqTradeListener.RfqTrade trade = new RfqTradeListener.RfqTrade(first, event,
                 orderIdOf(first, true), clOrdIdOf(first, true), orderIdOf(event, false), clOrdIdOf(event, false),
                 compIdOf(first), compIdOf(event));
-        for (RfqTradeListener listener : tradeListeners) {
+        for (final RfqTradeListener listener : tradeListeners) {
             listener.onTrade(trade);
         }
     }
@@ -420,7 +420,7 @@ public final class ArtioRfqResponsePoller implements Runnable {
             thread.interrupt();
             try {
                 thread.join(5000);
-            } catch (InterruptedException e) {
+            } catch (final InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
             thread = null;
@@ -464,7 +464,7 @@ public final class ArtioRfqResponsePoller implements Runnable {
                 try {
                     position = p.position;
                     dispatch(p.event, fixSession);
-                } catch (RuntimeException e) {
+                } catch (final RuntimeException e) {
                     LOG.warn("Error dispatching pending RFQ event type={} rfqId={}",
                             p.event.eventType(), p.event.rfqId(), e);
                 }
@@ -522,13 +522,13 @@ public final class ArtioRfqResponsePoller implements Runnable {
         readBefore = before;
         try {
             downstream(event);
-        } catch (RuntimeException e) {
+        } catch (final RuntimeException e) {
             LOG.warn("Error telling the downstream consumers of RFQ event type={} rfqId={}", event.eventType(),
                     event.rfqId(), e);
         }
         try {
             routeEvent(event);
-        } catch (RuntimeException e) {
+        } catch (final RuntimeException e) {
             LOG.warn("Error processing RFQ event type={} rfqId={}", event.eventType(), event.rfqId(), e);
         }
         advanceReported();
@@ -726,8 +726,8 @@ public final class ArtioRfqResponsePoller implements Runnable {
         }
         RfqIds.Rfq rfq = event.rfqId() > 0 ? rfqIds.rfq(event.rfqId()) : null;
         boolean toRequester = rfq != null && (rfq.isRequester(event.targetSessionId(), event.participantId())
-                || targetCompId != null && !rfq.requesterCompId().isEmpty()
-                        && rfq.requesterCompId().equals(targetCompId));
+                || (targetCompId != null && !rfq.requesterCompId().isEmpty()
+                        && rfq.requesterCompId().equals(targetCompId)));
         if (event.rfqId() > 0) {
             enc.quoteReqID(rfq != null && toRequester ? rfq.quoteReqId() : RfqIds.venueRfqId(event.rfqId()));
         }

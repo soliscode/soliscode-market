@@ -87,7 +87,7 @@ public record MarketDataSpec(int actives, int spares, @Nullable Integer processB
         }
         try {
             return Integer.parseInt(role.substring(prefix.length()));
-        } catch (NumberFormatException e) {
+        } catch (final NumberFormatException e) {
             return -1;
         }
     }
@@ -96,7 +96,7 @@ public record MarketDataSpec(int actives, int spares, @Nullable Integer processB
     ///
     /// @param number its number
     /// @param host its host
-    public record Process(int number, HostSpec host) {
+    public record LayerProcess(int number, HostSpec host) {
 
         /// Its supervised role.
         ///
@@ -117,15 +117,15 @@ public record MarketDataSpec(int actives, int spares, @Nullable Integer processB
     ///
     /// @param manifest the manifest
     /// @return the processes, by number; empty if it has no layer or no market-data host
-    public static List<Process> processes(final DeploymentManifest manifest) {
+    public static List<LayerProcess> processes(final DeploymentManifest manifest) {
         MarketDataSpec spec = manifest.marketData();
         List<HostSpec> hosts = manifest.hosts().stream().filter(h -> h.hasRole(RoleSpec.MARKET_DATA)).toList();
-        List<Process> processes = new ArrayList<>();
+        List<LayerProcess> processes = new ArrayList<>();
         if (spec == null || hosts.isEmpty()) {
             return processes;
         }
         for (int n = 0; n < spec.processes(); n++) {
-            processes.add(new Process(n, hosts.get(n % hosts.size())));
+            processes.add(new LayerProcess(n, hosts.get(n % hosts.size())));
         }
         return processes;
     }

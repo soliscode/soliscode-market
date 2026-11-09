@@ -49,7 +49,7 @@ import com.soliscode.market.test.marketdata.MarketDataTestClient;
 /// server-sent that didn't reach the client = drop / queue overflow / etc).
 class MarketDataThroughputIT extends IncrementalTopologyASystemTest {
 
-    private static final Logger log = LoggerFactory.getLogger(MarketDataThroughputIT.class);
+    private static final Logger LOG = LoggerFactory.getLogger(MarketDataThroughputIT.class);
 
     private static final int INSTRUMENT_ID = 1; // AAPL per the topology-a yml
     private static final String SYMBOL = "AAPL";
@@ -91,7 +91,7 @@ class MarketDataThroughputIT extends IncrementalTopologyASystemTest {
 
     @Test
     void measureArtioMdThroughput() {
-        log.info("PERF md.throughput.run.start subscribers={}", arrayToString(SUBSCRIBER_COUNTS));
+        LOG.info("PERF md.throughput.run.start subscribers={}", arrayToString(SUBSCRIBER_COUNTS));
 
         for (int idx = 0; idx < SUBSCRIBER_COUNTS.length; idx++) {
             final int subscriberCount = SUBSCRIBER_COUNTS[idx];
@@ -171,7 +171,7 @@ class MarketDataThroughputIT extends IncrementalTopologyASystemTest {
         final double obsCliRatePerSub = cliRx / actualDurationSec / subscriberCount;
         final double lossPct = srvOk == 0L ? 0.0 : (1.0 - (double) cliRx / srvOk) * 100.0;
 
-        log.info("PERF md.throughput {} subs={} target-rate={}/s sent={} srv-ok={} srv-bp={} "
+        LOG.info("PERF md.throughput {} subs={} target-rate={}/s sent={} srv-ok={} srv-bp={} "
                 + "cli-rx={} obs-srv={}/s/sub obs-cli={}/s/sub loss={}%",
                 warmup ? "WARMUP" : "MEAS",
                 subscriberCount, targetRate, sent, srvOk, srvBp, cliRx,
@@ -214,7 +214,7 @@ class MarketDataThroughputIT extends IncrementalTopologyASystemTest {
             final MarketDataTestClient c = clients.get(i);
             try {
                 c.unsubscribe(SYMBOL);
-            } catch (RuntimeException ignored) {
+            } catch (final RuntimeException ignored) {
                 // Unsubscribe is best-effort during teardown.
             }
             if (i > 0) {

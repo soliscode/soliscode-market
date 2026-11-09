@@ -109,7 +109,7 @@ public final class SettingsCatalogGenerator {
         Map<String, ArrayNode> itemFields = itemFields();
 
         Map<String, ObjectNode> settings = new TreeMap<>();
-        for (JsonNode property : merged(metadata)) {
+        for (final JsonNode property : merged(metadata)) {
             String key = property.path("name").asString();
             if (!key.startsWith(PREFIX)) {
                 continue;
@@ -149,7 +149,7 @@ public final class SettingsCatalogGenerator {
             }
             settings.put(key, setting);
         }
-        for (String list : itemFields.keySet()) {
+        for (final String list : itemFields.keySet()) {
             if (!settings.containsKey(list)) {
                 throw new IllegalStateException(FIELDS + " lists the keys of " + list + ", which is not a setting");
             }
@@ -169,32 +169,32 @@ public final class SettingsCatalogGenerator {
     /// @return the keys
     static Set<String> runtimeKeys() {
         Set<String> names = new TreeSet<>();
-        for (Field field : RiskKeys.class.getFields()) {
+        for (final Field field : RiskKeys.class.getFields()) {
             if (Modifier.isStatic(field.getModifiers()) && ConfigKey.class.isAssignableFrom(field.getType())) {
                 try {
                     names.add(((ConfigKey<?>) Objects.requireNonNull(field.get(null))).name());
-                } catch (IllegalAccessException e) {
+                } catch (final IllegalAccessException e) {
                     throw new IllegalStateException(e);
                 }
             }
         }
-        for (Class<?> keys : List.of(RateLimitKeys.class, CollarKeys.class)) {
-            for (Field field : keys.getFields()) {
+        for (final Class<?> keys : List.of(RateLimitKeys.class, CollarKeys.class)) {
+            for (final Field field : keys.getFields()) {
                 if (Modifier.isStatic(field.getModifiers()) && field.getType() == String.class
                         && field.getName().endsWith("_NAME")) {
                     try {
                         names.add((String) Objects.requireNonNull(field.get(null)));
-                    } catch (IllegalAccessException e) {
+                    } catch (final IllegalAccessException e) {
                         throw new IllegalStateException(e);
                     }
                 }
             }
         }
-        for (FeatureCategory category : FeatureCategory.values()) {
+        for (final FeatureCategory category : FeatureCategory.values()) {
             names.add("features." + FeatureCatalogKeys.yamlKey(category));
         }
         Set<String> keys = new TreeSet<>();
-        for (String name : names) {
+        for (final String name : names) {
             keys.add(PREFIX + name);
         }
         return keys;
@@ -205,13 +205,13 @@ public final class SettingsCatalogGenerator {
     /// source changed; merging here keeps the catalog current with the file whatever the build did.
     private static List<JsonNode> merged(final JsonNode metadata) {
         Map<String, ObjectNode> byName = new LinkedHashMap<>();
-        for (JsonNode property : metadata.path("properties")) {
+        for (final JsonNode property : metadata.path("properties")) {
             byName.put(property.path("name").asString(), (ObjectNode) property.deepCopy());
         }
-        for (JsonNode extra : JSON.readTree(resource(ADDITIONAL)).path("properties")) {
+        for (final JsonNode extra : JSON.readTree(resource(ADDITIONAL)).path("properties")) {
             String name = extra.path("name").asString();
             ObjectNode property = byName.computeIfAbsent(name, n -> JSON.createObjectNode().put("name", n));
-            for (String field : List.of("type", "description", "defaultValue", "deprecation")) {
+            for (final String field : List.of("type", "description", "defaultValue", "deprecation")) {
                 if (extra.has(field)) {
                     property.set(field, extra.get(field));
                 }
@@ -224,7 +224,7 @@ public final class SettingsCatalogGenerator {
     /// settings whose reading code applies a default the record does not hold.
     private static Map<String, Object> statedDefaults() {
         Map<String, Object> stated = new TreeMap<>();
-        for (JsonNode property : JSON.readTree(resource(ADDITIONAL)).path("properties")) {
+        for (final JsonNode property : JSON.readTree(resource(ADDITIONAL)).path("properties")) {
             if (property.has("defaultValue")) {
                 Object value = scalar(property.get("defaultValue"));
                 if (value != null) {
@@ -239,7 +239,7 @@ public final class SettingsCatalogGenerator {
     private static Map<String, Object> defaults(final JsonNode metadata) {
         Binder binder = new Binder(ConfigurationPropertySources.from(yamlSources()));
         Map<String, Object> defaults = new TreeMap<>();
-        for (JsonNode group : metadata.path("groups")) {
+        for (final JsonNode group : metadata.path("groups")) {
             String name = group.path("name").asString();
             if (!name.startsWith(PREFIX) || group.has("sourceMethod") || !group.has("sourceType")) {
                 continue;
@@ -251,7 +251,7 @@ public final class SettingsCatalogGenerator {
             Object bound;
             try {
                 bound = binder.bindOrCreate(name, Bindable.of(type));
-            } catch (RuntimeException e) {
+            } catch (final RuntimeException e) {
                 continue; // it cannot be made without settings that have no default
             }
             flatten(name, bound, defaults);
@@ -260,11 +260,11 @@ public final class SettingsCatalogGenerator {
     }
 
     private static void flatten(final String prefix, final Object value, final Map<String, Object> into) {
-        for (RecordComponent component : value.getClass().getRecordComponents()) {
+        for (final RecordComponent component : value.getClass().getRecordComponents()) {
             Object child;
             try {
                 child = component.getAccessor().invoke(value);
-            } catch (IllegalAccessException | InvocationTargetException e) {
+            } catch (final IllegalAccessException | InvocationTargetException e) {
                 continue;
             }
             if (child == null) {
@@ -281,9 +281,9 @@ public final class SettingsCatalogGenerator {
 
     private static Map<String, Object> yamlValues() {
         Map<String, Object> values = new TreeMap<>();
-        for (PropertySource<?> source : yamlSources()) {
+        for (final PropertySource<?> source : yamlSources()) {
             if (source.getSource() instanceof Map<?, ?> map) {
-                for (Map.Entry<?, ?> entry : map.entrySet()) {
+                for (final Map.Entry<?, ?> entry : map.entrySet()) {
                     String key = String.valueOf(entry.getKey());
                     Object v = entry.getValue();
                     Object value = v instanceof OriginTrackedValue o ? o.getValue() : v;
@@ -331,7 +331,7 @@ public final class SettingsCatalogGenerator {
     private static List<PropertySource<?>> yamlSources() {
         try {
             return new YamlPropertySourceLoader().load(DEFAULTS, new ClassPathResource(DEFAULTS));
-        } catch (IOException e) {
+        } catch (final IOException e) {
             throw new UncheckedIOException(e);
         }
     }
@@ -342,7 +342,7 @@ public final class SettingsCatalogGenerator {
         List<String[]> scopes = new ArrayList<>();
         Object entries = root == null ? null : root.get("scopes");
         if (entries instanceof List<?> list) {
-            for (Object entry : list) {
+            for (final Object entry : list) {
                 if (entry instanceof Map<?, ?> map) {
                     scopes.add(new String[] {String.valueOf(map.get("prefix")), String.valueOf(map.get("applies"))});
                 }
@@ -364,7 +364,7 @@ public final class SettingsCatalogGenerator {
         if (!(entries instanceof List<?> list)) {
             return lists;
         }
-        for (Object entry : list) {
+        for (final Object entry : list) {
             Map<?, ?> map = (Map<?, ?>) entry;
             String setting = String.valueOf(map.get("setting"));
             String recordName = String.valueOf(map.get("record"));
@@ -379,7 +379,7 @@ public final class SettingsCatalogGenerator {
             List<String> unknown = new ArrayList<>();
             Set<String> listed = new TreeSet<>();
             Object declared = map.get("fields");
-            for (Object f : declared instanceof List<?> l ? l : List.of()) {
+            for (final Object f : declared instanceof List<?> l ? l : List.of()) {
                 Map<?, ?> field = (Map<?, ?>) f;
                 String key = String.valueOf(field.get("key"));
                 String type = bound.get(key);
@@ -409,7 +409,7 @@ public final class SettingsCatalogGenerator {
         ArrayNode allowed = allowedValues(type);
         if (declared.get("values") instanceof List<?> values) {
             allowed = JSON.createArrayNode();
-            for (Object value : values) {
+            for (final Object value : values) {
                 allowed.add(String.valueOf(value));
             }
         }
@@ -435,7 +435,7 @@ public final class SettingsCatalogGenerator {
     /// The keys a record binds, a nested record's under its own key (`price-band.enabled`), with
     /// each key's Java type.
     private static void itemKeys(final Class<?> record, final String prefix, final Map<String, String> into) {
-        for (RecordComponent component : record.getRecordComponents()) {
+        for (final RecordComponent component : record.getRecordComponents()) {
             String key = prefix + kebab(component.getName());
             if (component.getType().isRecord()) {
                 itemKeys(component.getType(), key + ".", into);
@@ -453,7 +453,7 @@ public final class SettingsCatalogGenerator {
     static String appliesTo(final String key, final List<String[]> scopes) {
         String best = "";
         int bestLength = -1;
-        for (String[] scope : scopes) {
+        for (final String[] scope : scopes) {
             String prefix = scope[0];
             boolean matches = key.equals(prefix) || key.startsWith(prefix + ".");
             if (matches && prefix.length() > bestLength) {
@@ -475,7 +475,7 @@ public final class SettingsCatalogGenerator {
             return null;
         }
         ArrayNode values = JSON.createArrayNode();
-        for (Object constant : Objects.requireNonNull(cls.getEnumConstants())) {
+        for (final Object constant : Objects.requireNonNull(cls.getEnumConstants())) {
             values.add(((Enum<?>) constant).name());
         }
         return values;
@@ -539,14 +539,14 @@ public final class SettingsCatalogGenerator {
         }
         if (value instanceof Collection<?> c) {
             List<String> items = new ArrayList<>();
-            for (Object item : c) {
+            for (final Object item : c) {
                 items.add(item != null && item.getClass().isRecord() ? "{…}" : render(Objects.requireNonNull(item)));
             }
             return "[" + String.join(", ", items) + "]";
         }
         if (value instanceof Map<?, ?> m) {
             List<String> fields = new ArrayList<>();
-            for (Map.Entry<?, ?> e : m.entrySet()) {
+            for (final Map.Entry<?, ?> e : m.entrySet()) {
                 fields.add(e.getKey() + ": " + (e.getValue() == null ? "" : render(e.getValue())));
             }
             return "{" + String.join(", ", fields) + "}";
@@ -592,18 +592,18 @@ public final class SettingsCatalogGenerator {
                 .append("\"Runtime\" settings can be changed while the venue runs, through the admin API ")
                 .append("(Feature 031).\n");
         Map<String, List<JsonNode>> sections = new LinkedHashMap<>();
-        for (JsonNode setting : catalog.path("settings")) {
+        for (final JsonNode setting : catalog.path("settings")) {
             String key = setting.path("key").asString();
             String rest = key.substring(PREFIX.length());
             int dot = rest.indexOf('.');
             String section = dot < 0 ? rest : rest.substring(0, dot);
             sections.computeIfAbsent(section, s -> new ArrayList<>()).add(setting);
         }
-        for (Map.Entry<String, List<JsonNode>> section : sections.entrySet()) {
+        for (final Map.Entry<String, List<JsonNode>> section : sections.entrySet()) {
             out.append("\n## `market.").append(section.getKey()).append("`\n\n")
                     .append("| Setting | Type | Default | Runtime | Applies to | Description |\n")
                     .append("|---|---|---|---|---|---|\n");
-            for (JsonNode setting : section.getValue()) {
+            for (final JsonNode setting : section.getValue()) {
                 String type = setting.path("type").asString();
                 if (setting.has("allowedValues")) {
                     List<String> values = new ArrayList<>();
@@ -622,7 +622,7 @@ public final class SettingsCatalogGenerator {
                         .append(cell(setting.path("appliesTo").asString())).append(" | ")
                         .append(cell(description)).append(" |\n");
             }
-            for (JsonNode setting : section.getValue()) {
+            for (final JsonNode setting : section.getValue()) {
                 if (setting.has("fields")) {
                     itemTable(out, setting);
                 }
@@ -640,7 +640,7 @@ public final class SettingsCatalogGenerator {
                 .append("\"—\" means leaving it out has the effect its description gives.\n\n")
                 .append("| Key | Type | Default | Required | Description |\n")
                 .append("|---|---|---|---|---|\n");
-        for (JsonNode field : setting.path("fields")) {
+        for (final JsonNode field : setting.path("fields")) {
             String type = field.path("type").asString();
             if (field.has("allowedValues")) {
                 List<String> values = new ArrayList<>();
@@ -670,7 +670,8 @@ public final class SettingsCatalogGenerator {
 
     private static String kebab(final String camel) {
         StringBuilder out = new StringBuilder();
-        for (char c : camel.toCharArray()) {
+        for (int i = 0; i < camel.length(); i++) {
+            char c = camel.charAt(i);
             if (Character.isUpperCase(c)) {
                 out.append('-').append(Character.toLowerCase(c));
             } else {
@@ -686,7 +687,7 @@ public final class SettingsCatalogGenerator {
         }
         try {
             return Class.forName(name, false, SettingsCatalogGenerator.class.getClassLoader());
-        } catch (ClassNotFoundException | LinkageError e) {
+        } catch (final ClassNotFoundException | LinkageError e) {
             return null;
         }
     }
@@ -697,7 +698,7 @@ public final class SettingsCatalogGenerator {
                 throw new IllegalStateException("not on the class path: " + name);
             }
             return in.readAllBytes();
-        } catch (IOException e) {
+        } catch (final IOException e) {
             throw new UncheckedIOException(e);
         }
     }

@@ -61,7 +61,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// runs anywhere (no NIC / IGMP requirement).
 class SbeMdScalingIT {
 
-    private static final Logger log = LoggerFactory.getLogger(SbeMdScalingIT.class);
+    private static final Logger LOG = LoggerFactory.getLogger(SbeMdScalingIT.class);
 
     private static final String IPC_CHANNEL = "aeron:ipc";
     private static final int STREAM_ID = 1004;
@@ -234,7 +234,7 @@ class SbeMdScalingIT {
         boolean drained = allReceived.await(DRAIN_TIMEOUT_SECONDS, TimeUnit.SECONDS);
         long drainEndNs = System.nanoTime();
         stop.set(true);
-        for (Thread t : pollers) {
+        for (final Thread t : pollers) {
             t.join(TimeUnit.SECONDS.toMillis(2));
         }
 
@@ -245,7 +245,7 @@ class SbeMdScalingIT {
             for (int i = 0; i < k; i++) {
                 counts[i] = receivedCounts[i].get();
             }
-            log.error("PERF md-sbe.fanout K={} n={} not all subscribers drained; "
+            LOG.error("PERF md-sbe.fanout K={} n={} not all subscribers drained; "
                     + "min={} max={}",
                     k, n, min(counts), max(counts));
         }
@@ -285,18 +285,18 @@ class SbeMdScalingIT {
         long publishMs = TimeUnit.NANOSECONDS.toMillis(publishEndNs - publishStartNs);
         long drainMs = TimeUnit.NANOSECONDS.toMillis(drainEndNs - publishStartNs);
         long aggregate = (long) k * n;
-        log.info("PERF md-sbe.fanout K={} n={} publish_ms={} drain_ms={} "
+        LOG.info("PERF md-sbe.fanout K={} n={} publish_ms={} drain_ms={} "
                 + "aggregate_msgs={} backpressure={} closed={}",
                 k, n, publishMs, drainMs, aggregate,
                 binding.backPressureCount(), binding.closedCount());
 
-        for (Subscription sub : subscriptions) {
+        for (final Subscription sub : subscriptions) {
             sub.close();
         }
     }
 
     private static boolean allConnected(final List<Subscription> subs) {
-        for (Subscription s : subs) {
+        for (final Subscription s : subs) {
             if (!s.isConnected()) {
                 return false;
             }
@@ -306,7 +306,7 @@ class SbeMdScalingIT {
 
     private static int min(final int[] xs) {
         int m = xs[0];
-        for (int v : xs) {
+        for (final int v : xs) {
             if (v < m) {
                 m = v;
             }
@@ -316,7 +316,7 @@ class SbeMdScalingIT {
 
     private static int max(final int[] xs) {
         int m = xs[0];
-        for (int v : xs) {
+        for (final int v : xs) {
             if (v > m) {
                 m = v;
             }

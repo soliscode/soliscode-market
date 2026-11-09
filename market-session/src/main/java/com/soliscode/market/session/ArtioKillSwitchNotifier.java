@@ -33,7 +33,7 @@ import uk.co.real_logic.artio.builder.Encoder;
 /// thread.
 public final class ArtioKillSwitchNotifier {
 
-    private static final Logger log = LoggerFactory.getLogger(ArtioKillSwitchNotifier.class);
+    private static final Logger LOG = LoggerFactory.getLogger(ArtioKillSwitchNotifier.class);
 
     /// FIX TradSesStatus values, matching the QFJ {@code KillSwitchNotifier}.
     private static final int TRAD_SES_STATUS_HALTED  = 3;
@@ -95,7 +95,7 @@ public final class ArtioKillSwitchNotifier {
     private void send(final String targetSessionId, final int tradSesStatus, final String text) {
         TradingSessionStatusEncoder encoder = buildMessage(tradSesStatus, text);
         if (!sender.send(encoder, targetSessionId)) {
-            log.warn("Could not send TradingSessionStatus to {} — session not connected: {}",
+            LOG.warn("Could not send TradingSessionStatus to {} — session not connected: {}",
                     targetSessionId, text);
         }
     }

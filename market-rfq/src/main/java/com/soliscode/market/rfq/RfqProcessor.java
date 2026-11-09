@@ -241,12 +241,12 @@ public class RfqProcessor {
         this.requestedQuoteType = quoteTypeEnforcer.requestedQuoteType(command);
         invitedCount = 0;
         int[] resolved = dealerRouter.resolveEligibleDealers(instrumentId);
-        if (resolved == DealerRouter.NO_DEALER_LIST) {
+        if (DealerRouter.isNoDealerList(resolved)) {
             // T-0352: with market.rfq.no-dealer-list REJECT, an instrument naming no list is refused.
             refuse(publisher, RfqEventPublisher.REJECT_NO_MARKET, "No dealer list for this instrument");
             return;
         }
-        boolean listed = resolved != DealerRouter.EVERY_DEALER;
+        boolean listed = !DealerRouter.isEveryDealer(resolved);
         int[] dealers = listed ? resolved : everyDealer;
         int requesterFirm = command.firmId();
         int named = command.namedDealerCount();
@@ -319,7 +319,7 @@ public class RfqProcessor {
         if (!listed) {
             return true;
         }
-        for (int dealer : dealers) {
+        for (final int dealer : dealers) {
             if (policy.firmOf(dealer) == firm) {
                 return true;
             }
@@ -340,7 +340,7 @@ public class RfqProcessor {
         }
         int named = command.namedDealerCount();
         int count = 0;
-        for (int dealer : dealers) {
+        for (final int dealer : dealers) {
             if (dealer == requesterSessionId || (requesterDealerId != 0 && dealer == requesterDealerId)
                     || !online.test(dealer)) {
                 continue;
@@ -585,7 +585,7 @@ public class RfqProcessor {
         boolean shownAlready = quotesVisibleToRequester();
         this.state = RfqSessionState.QUOTES_PRESENTED;
         if (!shownAlready && !autoBest) {
-            for (Quote quote : quoteCollector.collectAllActiveQuotes()) {
+            for (final Quote quote : quoteCollector.collectAllActiveQuotes()) {
                 present((QuoteEntry) quote, publisher);
             }
         }
@@ -972,7 +972,7 @@ public class RfqProcessor {
         }
         if (nowMs > 0) {
             Quote[] live = quoteCollector.collectAllActiveQuotes().toArray(new Quote[0]);
-            for (Quote q : live) {
+            for (final Quote q : live) {
                 QuoteEntry entry = (QuoteEntry) q;
                 if (entry.validUntilTime() > 0 && nowMs >= entry.validUntilTime()) {
                     onQuoteExpired(entry.quoteId(), publisher);
@@ -991,7 +991,7 @@ public class RfqProcessor {
         boolean dealerRefused = false;
         // T-0304: under MINIMUM a quote's size counts as at most the requested quantity.
         long sizeCap = quantityPolicy == 2 /* MINIMUM */ ? requestedQuantity : Long.MAX_VALUE;
-        for (Quote candidate : selector.selectAndRank(quoteCollector, side, sizeCap)) {
+        for (final Quote candidate : selector.selectAndRank(quoteCollector, side, sizeCap)) {
             if (!(candidate instanceof QuoteEntry entry) || !entry.isTradeable()) {
                 continue;
             }
@@ -1056,7 +1056,7 @@ public class RfqProcessor {
             return false;
         }
         boolean withdrew = false;
-        for (Quote q : quoteCollector.collectAllActiveQuotes()) {
+        for (final Quote q : quoteCollector.collectAllActiveQuotes()) {
             QuoteEntry entry = (QuoteEntry) q;
             if (risk.check().dealerBlocked(entry.dealerSessionId(), entry.accountId())) {
                 withdrawByVenue(entry, publisher);
@@ -1118,7 +1118,7 @@ public class RfqProcessor {
                 reports++;
             }
             if (quotesVisibleToRequester()) {
-                for (Quote q : quoteCollector.collectAllActiveQuotes()) {
+                for (final Quote q : quoteCollector.collectAllActiveQuotes()) {
                     if (quoteId == 0 || q.quoteId() == quoteId) {
                         publisher.publishStatusReport(requesterSessionId, rfqId, q.quoteId(), instrumentId,
                             RfqEventPublisher.QS_ACCEPTED, q.bidPrice(), q.askPrice(), q.quantity(), requestRef);

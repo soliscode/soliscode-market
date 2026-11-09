@@ -46,7 +46,7 @@ import com.soliscode.market.transport.admin.AdminBroadcastFrame;
 /// idempotent.
 public final class MarketStateAdminBroadcastConsumer {
 
-    private static final Logger log =
+    private static final Logger LOG =
             LoggerFactory.getLogger(MarketStateAdminBroadcastConsumer.class);
 
     /// Minimum park duration — floor on `parkNanosOnIdle` to avoid pegging
@@ -96,7 +96,7 @@ public final class MarketStateAdminBroadcastConsumer {
         thread = new Thread(this::loop, threadName);
         thread.setDaemon(true);
         thread.start();
-        log.info("market-state.admin-broadcast.consumer.start thread={}", threadName);
+        LOG.info("market-state.admin-broadcast.consumer.start thread={}", threadName);
     }
 
     /// Stops the daemon thread and waits up to 2 seconds for graceful
@@ -110,12 +110,12 @@ public final class MarketStateAdminBroadcastConsumer {
             t.interrupt();
             try {
                 t.join(2_000);
-            } catch (InterruptedException ie) {
+            } catch (final InterruptedException ie) {
                 Thread.currentThread().interrupt();
             }
             thread = null;
         }
-        log.info("market-state.admin-broadcast.consumer.stop thread={}", threadName);
+        LOG.info("market-state.admin-broadcast.consumer.stop thread={}", threadName);
     }
 
     /// Drains any records currently on the channel synchronously, applying
@@ -136,8 +136,8 @@ public final class MarketStateAdminBroadcastConsumer {
             boolean advanced = false;
             try {
                 advanced = channel.poll(this::dispatch);
-            } catch (Throwable t) {
-                log.error("market-state.admin-broadcast.consumer.error thread={}",
+            } catch (final Throwable t) {
+                LOG.error("market-state.admin-broadcast.consumer.error thread={}",
                         threadName, t);
             }
             if (!advanced) {
@@ -150,19 +150,19 @@ public final class MarketStateAdminBroadcastConsumer {
         byte commandType = record.commandType();
         if (commandType == (byte) AdminCommandType.MARKET_STATE_OPEN.wireValue()) {
             marketStateManager.open();
-            log.info("Applied MARKET_STATE_OPEN (correlationId={}, principal={}, reason='{}')",
+            LOG.info("Applied MARKET_STATE_OPEN (correlationId={}, principal={}, reason='{}')",
                     record.correlationId(), record.principalName(), record.reason());
         } else if (commandType == (byte) AdminCommandType.MARKET_STATE_CLOSE.wireValue()) {
             marketStateManager.close();
-            log.info("Applied MARKET_STATE_CLOSE (correlationId={}, principal={}, reason='{}')",
+            LOG.info("Applied MARKET_STATE_CLOSE (correlationId={}, principal={}, reason='{}')",
                     record.correlationId(), record.principalName(), record.reason());
         } else {
             // Other admin command types flow through the same channel for
             // other consumers (e.g. config tailer, future membership/instrument
             // tailers). Ignore here; logging at DEBUG to keep the steady-state
             // log volume low.
-            if (log.isDebugEnabled()) {
-                log.debug("Ignoring admin broadcast record with commandType={}", commandType);
+            if (LOG.isDebugEnabled()) {
+                LOG.debug("Ignoring admin broadcast record with commandType={}", commandType);
             }
         }
     }

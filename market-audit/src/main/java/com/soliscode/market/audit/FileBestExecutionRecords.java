@@ -35,7 +35,7 @@ import com.soliscode.market.api.RfqBestExecutionRecords;
 /// Thread safety: safe for concurrent use; each call reads the files afresh.
 public final class FileBestExecutionRecords implements RfqBestExecutionRecords {
 
-    private static final Logger log = LoggerFactory.getLogger(FileBestExecutionRecords.class);
+    private static final Logger LOG = LoggerFactory.getLogger(FileBestExecutionRecords.class);
     private static final String PREFIX = "best-execution-";
     private static final String SUFFIX = ".log";
 
@@ -53,16 +53,16 @@ public final class FileBestExecutionRecords implements RfqBestExecutionRecords {
         List<Path> files = new ArrayList<>();
         try (DirectoryStream<Path> stream = Files.newDirectoryStream(dir, PREFIX + "*" + SUFFIX)) {
             stream.forEach(files::add);
-        } catch (NoSuchFileException e) {
+        } catch (final NoSuchFileException e) {
             return Optional.empty();
-        } catch (IOException e) {
+        } catch (final IOException e) {
             throw new ReadFailedException("Failed to list the best-execution files in " + dir, e);
         }
         // Newest date first: the names sort by date.
         files.sort((a, b) -> b.getFileName().toString().compareTo(a.getFileName().toString()));
         String marker = "\"rfqId\":" + rfqId + ",";
         RfqBestExecution incomplete = null;
-        for (Path file : files) {
+        for (final Path file : files) {
             RfqBestExecution[] found = new RfqBestExecution[2]; // the last complete, the last incomplete
             readLines(file, line -> {
                 if (!line.contains(marker)) {
@@ -138,9 +138,9 @@ public final class FileBestExecutionRecords implements RfqBestExecutionRecords {
                     each.accept(line);
                 }
             }
-        } catch (NoSuchFileException e) {
+        } catch (final NoSuchFileException e) {
             // removed meanwhile: nothing to read
-        } catch (IOException | UncheckedIOException e) {
+        } catch (final IOException | UncheckedIOException e) {
             throw new ReadFailedException("Failed to read " + file, e);
         }
     }
@@ -148,8 +148,8 @@ public final class FileBestExecutionRecords implements RfqBestExecutionRecords {
     private static @Nullable BestExecutionRecord parse(final Path file, final String line) {
         try {
             return BestExecutionJson.parse(line);
-        } catch (IllegalArgumentException e) {
-            log.warn("Skipping a line of {} that is not a best-execution record: {}", file, e.getMessage());
+        } catch (final IllegalArgumentException e) {
+            LOG.warn("Skipping a line of {} that is not a best-execution record: {}", file, e.getMessage());
             return null;
         }
     }

@@ -34,7 +34,7 @@ import com.soliscode.market.transport.admin.AdminBroadcastFrame;
 /// with another consumer.
 public final class ConfigAuditProjector {
 
-    private static final Logger log = LoggerFactory.getLogger(ConfigAuditProjector.class);
+    private static final Logger LOG = LoggerFactory.getLogger(ConfigAuditProjector.class);
 
     private static final String INSERT_SQL =
             "INSERT INTO market_config_audit ("
@@ -82,7 +82,7 @@ public final class ConfigAuditProjector {
         thread = new Thread(this::loop, threadName);
         thread.setDaemon(true);
         thread.start();
-        log.info("config.audit.projector.start thread={}", threadName);
+        LOG.info("config.audit.projector.start thread={}", threadName);
     }
 
     /// Stops the daemon. Waits up to 2 seconds for graceful termination.
@@ -94,12 +94,12 @@ public final class ConfigAuditProjector {
             thread.interrupt();
             try {
                 thread.join(2_000);
-            } catch (InterruptedException ie) {
+            } catch (final InterruptedException ie) {
                 Thread.currentThread().interrupt();
             }
             thread = null;
         }
-        log.info("config.audit.projector.stop thread={}", threadName);
+        LOG.info("config.audit.projector.stop thread={}", threadName);
     }
 
     /// Drains any records currently on the channel and projects each to
@@ -124,8 +124,8 @@ public final class ConfigAuditProjector {
             boolean advanced = false;
             try {
                 advanced = channel.poll(this::project);
-            } catch (Throwable t) {
-                log.error("config.audit.projector.error thread={}", threadName, t);
+            } catch (final Throwable t) {
+                LOG.error("config.audit.projector.error thread={}", threadName, t);
             }
             if (!advanced) {
                 LockSupport.parkNanos(parkNanosOnIdle);
@@ -139,7 +139,7 @@ public final class ConfigAuditProjector {
                 : "";
         try (Connection conn = dataSource.getConnection();
              PreparedStatement ps = conn.prepareStatement(INSERT_SQL)) {
-            for (AdminBroadcastFrame.Entry entry : record.entries()) {
+            for (final AdminBroadcastFrame.Entry entry : record.entries()) {
                 ps.setLong(1, record.correlationId());
                 ps.setShort(2, (short) (record.commandType() & 0xFF));
                 ps.setString(3, entry.keyName());
@@ -151,8 +151,8 @@ public final class ConfigAuditProjector {
                 ps.setLong(9, record.wallClockNanos());
                 ps.executeUpdate();
             }
-        } catch (SQLException ex) {
-            log.error("config.audit.projector.insert-failed corr={} key-count={}",
+        } catch (final SQLException ex) {
+            LOG.error("config.audit.projector.insert-failed corr={} key-count={}",
                     record.correlationId(), record.entries().size(), ex);
         }
     }

@@ -109,7 +109,7 @@ public final class InMemoryRfqEventJournal implements RfqEventJournal {
 
     private long slowestRead() {
         long slowest = written.get();
-        for (Reader reader : readers) {
+        for (final Reader reader : readers) {
             slowest = Math.min(slowest, reader.read);
         }
         return slowest;

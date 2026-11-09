@@ -71,9 +71,9 @@ public record DeployStepRecord(
     /// Returns a copy of this step in a failure state carrying an error message.
     ///
     /// @param newState the failure state to transition to
-    /// @param error the error description to record
+    /// @param error the error description to record, or `null` if there is none
     /// @return a copy in `newState` carrying the error message
-    public DeployStepRecord withError(final DeployState newState, final String error) {
+    public DeployStepRecord withError(final DeployState newState, final @Nullable String error) {
         long now = System.nanoTime();
         return new DeployStepRecord(deployId, processId, newState, attemptNumber,
             startedAtNs, now, error);

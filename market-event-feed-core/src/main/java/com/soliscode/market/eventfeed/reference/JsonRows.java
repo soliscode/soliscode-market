@@ -44,7 +44,7 @@ public final class JsonRows {
     }
 
     private static void addObject(final String prefix, final JsonNode object, final FeedRow.Builder row) {
-        for (Map.Entry<String, JsonNode> field : object.properties()) {
+        for (final Map.Entry<String, JsonNode> field : object.properties()) {
             String name = prefix.isEmpty() ? field.getKey() : prefix + capitalise(field.getKey());
             addValue(name, field.getValue(), row);
         }
@@ -71,7 +71,7 @@ public final class JsonRows {
 
     private static String arrayText(final JsonNode array) {
         List<String> elements = new ArrayList<>(array.size());
-        for (JsonNode element : array) {
+        for (final JsonNode element : array) {
             if (element.isContainer()) {
                 return array.toString();
             }

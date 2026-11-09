@@ -338,7 +338,7 @@ final class MdArtioSessionHandlerInstrumentReferenceTest {
                 + "52=20260105-12:00:00.000" + SOH + fields.replace('|', SOH);
         String unchecked = "8=FIX.4.4" + SOH + "9=" + body.length() + SOH + body;
         int sum = 0;
-        for (byte b : unchecked.getBytes(StandardCharsets.US_ASCII)) {
+        for (final byte b : unchecked.getBytes(StandardCharsets.US_ASCII)) {
             sum += b & 0xFF;
         }
         return (unchecked + "10=" + String.format("%03d", sum & 0xFF) + SOH).getBytes(StandardCharsets.US_ASCII);

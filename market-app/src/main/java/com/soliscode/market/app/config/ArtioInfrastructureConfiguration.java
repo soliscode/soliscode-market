@@ -299,7 +299,7 @@ public class ArtioInfrastructureConfiguration {
     private static ThreadingMode parseThreadingMode(final String value) {
         try {
             return ThreadingMode.valueOf(value);
-        } catch (IllegalArgumentException e) {
+        } catch (final IllegalArgumentException e) {
             LOG.warn("Unknown media-driver threadingMode='{}' — falling back to SHARED", value);
             return ThreadingMode.SHARED;
         }

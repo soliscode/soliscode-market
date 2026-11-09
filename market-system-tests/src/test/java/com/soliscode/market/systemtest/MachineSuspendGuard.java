@@ -117,7 +117,7 @@ public final class MachineSuspendGuard implements LauncherSessionListener {
                     .start();
             LOG.info("System-test fork {} holds a macOS idle-sleep assertion (caffeinate -i)", pid);
             return process;
-        } catch (IOException e) {
+        } catch (final IOException e) {
             LOG.warn("Could not start caffeinate; the machine may idle-sleep during the run: {}", e.toString());
             return null;
         }

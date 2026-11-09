@@ -67,14 +67,14 @@ public final class DailySequenceReset {
         }
         Set<String> done = new HashSet<>();
         int online = 0;
-        for (Session session : loggedOn.get()) {
+        for (final Session session : loggedOn.get()) {
             if (SessionOutboundWriter.resetSequenceNumbers(session) > 0) {
                 online++;
             }
             done.add(session.compositeKey().remoteCompId());
         }
         List<String> away = new ArrayList<>();
-        for (Session session : offline.sessions()) {
+        for (final Session session : offline.sessions()) {
             String compId = session.compositeKey().remoteCompId();
             if (session.state() == SessionState.DISCONNECTED && done.add(compId)) {
                 SessionOutboundWriter.resetSequenceNumbers(session);
@@ -82,7 +82,7 @@ public final class DailySequenceReset {
             }
         }
         // A session the engine knows that is neither logged on nor held (its hold was refused).
-        for (SessionInfo info : engine.allSessions()) {
+        for (final SessionInfo info : engine.allSessions()) {
             String compId = info.sessionKey().remoteCompId();
             if (localCompId.equals(info.sessionKey().localCompId()) && done.add(compId)) {
                 engine.resetSequenceNumber(info.sessionId());

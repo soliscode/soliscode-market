@@ -51,7 +51,7 @@ public class RfqEngine {
     /// record in the same command ([#recover]'s crash rule).
     static final int BEST_EXECUTION_SCHEMA_VERSION = 11;
 
-    private static final Logger log = LoggerFactory.getLogger(RfqEngine.class);
+    private static final Logger LOG = LoggerFactory.getLogger(RfqEngine.class);
     private static final int DRAIN_LIMIT = 64;
 
     /// T-0363: an RFQ (`quoteId` 0) or a quote that a participant's disconnect ended.
@@ -154,7 +154,8 @@ public class RfqEngine {
     /// checks the state before it sends a QuoteRequest; this closes the window between that check
     /// and the instrument's close reaching the engine.
     private final Set<Integer> closedInstruments = new HashSet<>();
-    private final IntPredicate dealerOnline = dealer -> !trackDealerSessions || onlineDealers.contains(dealer);
+    /// [#isDealerOnline], held once so that opening an RFQ allocates no predicate.
+    private final IntPredicate dealerOnline = this::isDealerOnline;
     /// T-0303: whether an instrument's quotes are presented `SEALED` (when quoting closes) rather
     /// than `LIVE`; by default every instrument's are `LIVE`.
     private IntPredicate sealedPresentation = instrumentId -> false;
@@ -476,7 +477,7 @@ public class RfqEngine {
         endedByParticipant.values().forEach(d -> d.removeIf(e -> e.rfqId() <= latestRfqId - rememberedRfqs));
         endedByParticipant.values().removeIf(ArrayDeque::isEmpty);
         if (!openAtRestart.isEmpty()) {
-            log.info("RFQ restart: {} RFQ(s) were open", openAtRestart.size());
+            LOG.info("RFQ restart: {} RFQ(s) were open", openAtRestart.size());
         }
         long tail = reader.position();
         long start = tail;
@@ -510,15 +511,15 @@ public class RfqEngine {
             return;
         }
         long endMs = commandLog.lastTimestampMs();
-        for (Unrecorded u : unrecorded.values()) {
+        for (final Unrecorded u : unrecorded.values()) {
             eventPublisher.publishBestExecution(partialRecord(u.open(), u.outcome(), u.text(), u.tradeId(),
                 u.quoteId(), u.price(), u.quantity(), endMs));
         }
         if (eventPublisher.publishing()) {
-            log.warn("RFQ restart: {} RFQ(s) ended without a best-execution record; partial records journaled",
+            LOG.warn("RFQ restart: {} RFQ(s) ended without a best-execution record; partial records journaled",
                 unrecorded.size());
         } else {
-            log.info("RFQ restart: {} RFQ(s) ended without a best-execution record; none journaled without the "
+            LOG.info("RFQ restart: {} RFQ(s) ended without a best-execution record; none journaled without the "
                 + "lease", unrecorded.size());
         }
         unrecorded.clear();
@@ -530,7 +531,7 @@ public class RfqEngine {
                                            final long tradeId, final long quoteId, final long price,
                                            final long quantity, final long endMs) {
         List<RfqBestExecution.Dealer> dealers = new ArrayList<>(open.dealers.size());
-        for (int dealer : open.dealers) {
+        for (final int dealer : open.dealers) {
             dealers.add(new RfqBestExecution.Dealer(dealer, 0, false, false, 0L, null));
         }
         long open0 = open.openTimeMs;
@@ -562,12 +563,12 @@ public class RfqEngine {
         });
         RfqCommand dealer = quote[0];
         if (dealer == null) {
-            log.warn("RFQ restart: trade {} of RFQ {} has one leg in the journal and no logged quote {}: left alone",
+            LOG.warn("RFQ restart: trade {} of RFQ {} has one leg in the journal and no logged quote {}: left alone",
                 lone.tradeId(), lone.rfqId(), lone.quoteId());
             return false;
         }
         eventPublisher.publishRepairedLeg(dealer.sessionId(), dealer.participantId(), lone, dealer.accountId());
-        log.warn("RFQ restart: trade {} of RFQ {} had one leg in the journal; the dealer's leg is journaled",
+        LOG.warn("RFQ restart: trade {} of RFQ {} had one leg in the journal; the dealer's leg is journaled",
             lone.tradeId(), lone.rfqId());
         return true;
     }
@@ -599,12 +600,12 @@ public class RfqEngine {
     /// "Venue restarted", told to its requester and to every dealer it invited, and kept for their
     /// QuoteStatusRequests (T-0363).
     private void onVenueRestarted() {
-        for (OpenAtRestart open : openAtRestart.values()) {
+        for (final OpenAtRestart open : openAtRestart.values()) {
             remember(open.requester, new Ended(open.rfqId, 0L, open.instrumentId, false, 0L, 0L, 0L,
                 VENUE_RESTARTED));
             eventPublisher.publishRestartEnded(open.requester, open.rfqId, open.instrumentId, false,
                 VENUE_RESTARTED);
-            for (int dealer : open.dealers) {
+            for (final int dealer : open.dealers) {
                 remember(dealer, new Ended(open.rfqId, 0L, open.instrumentId, true, 0L, 0L, 0L, VENUE_RESTARTED));
                 eventPublisher.publishRestartEnded(dealer, open.rfqId, open.instrumentId, true, VENUE_RESTARTED);
             }
@@ -645,9 +646,20 @@ public class RfqEngine {
             case 12 -> onVenueRestarted();
             // T-0307 (ADR 049): the end of a business date, for settlement; no RFQ changes.
             case 13 -> eventPublisher.publishEodCut(command.quantity());
-            default -> log.warn("Unknown RFQ command type: {}", type);
+            default -> LOG.warn("Unknown RFQ command type: {}", type);
         }
         sweepBlockedDealers();
+    }
+
+    private boolean isDealerOnline(final int dealer) {
+        return !trackDealerSessions || onlineDealers.contains(dealer);
+    }
+
+    // Identity, not equality: processors are pooled and reused, so the registry may hold another
+    // RFQ's processor under this id once this one is released.
+    @SuppressWarnings("ReferenceEquality")
+    private boolean isRegistered(final RfqProcessor processor) {
+        return registry.get(processor.rfqId()) == processor;
     }
 
     /// T-0308 (Rule RK-5): after a command whose risk checks found a dealer unable to trade, its live
@@ -659,8 +671,8 @@ public class RfqEngine {
             blocked.clear();
             sweepScratch.clear();
             registry.forEach(sweepScratch::add);
-            for (RfqProcessor processor : sweepScratch) {
-                if (registry.get(processor.rfqId()) == processor && processor.sweepBlocked(risk, eventPublisher)) {
+            for (final RfqProcessor processor : sweepScratch) {
+                if (isRegistered(processor) && processor.sweepBlocked(risk, eventPublisher)) {
                     afterCommand(processor);
                 }
             }
@@ -798,9 +810,9 @@ public class RfqEngine {
             return;
         }
 
-        /// QuoteRespType determines action:
-        /// 0=HIT/LIFT (execute), 1=COUNTER, 6=PASS (T-0302: DoneAway is never a requester's pass;
-        /// the session layer refuses QuoteRespTypes other than 1, 2 and 6)
+        // QuoteRespType determines action:
+        // 0=HIT/LIFT (execute), 1=COUNTER, 6=PASS (T-0302: DoneAway is never a requester's pass;
+        // the session layer refuses QuoteRespTypes other than 1, 2 and 6)
         int quoteRespType = command.side(); // reused field for QuoteRespType wire value
 
         switch (quoteRespType) {
@@ -808,7 +820,7 @@ public class RfqEngine {
                     tradeReporter, doneAwayNotification, clock.millis(), command.requestRef(), risk);
             case 1 -> processor.onCounter(command, eventPublisher, allowNegotiation);
             case 6 -> processor.onRequesterPass(eventPublisher);
-            default -> log.warn("Unknown QuoteRespType: {} for rfqId={}", quoteRespType, command.rfqId());
+            default -> LOG.warn("Unknown QuoteRespType: {} for rfqId={}", quoteRespType, command.rfqId());
         }
         afterCommand(processor);
     }
@@ -825,7 +837,7 @@ public class RfqEngine {
             case 2 -> processor.onQuoteExpired(command.quoteId(), eventPublisher);
             case 3 -> processor.onSelectionTimeout(eventPublisher);
             case 4 -> processor.onNegotiationTimeout(eventPublisher);
-            default -> log.warn("Unknown timer type: {} for rfqId={}", timerType, command.rfqId());
+            default -> LOG.warn("Unknown timer type: {} for rfqId={}", timerType, command.rfqId());
         }
         afterCommand(processor);
     }
@@ -911,7 +923,7 @@ public class RfqEngine {
         if (onlineDealerIdsStale) {
             int[] ids = new int[onlineDealers.size()];
             int i = 0;
-            for (int dealer : onlineDealers) {
+            for (final int dealer : onlineDealers) {
                 ids[i++] = dealer;
             }
             Arrays.sort(ids);
@@ -955,7 +967,7 @@ public class RfqEngine {
             ? endedOf(command.participantId()) : null;
         if (ended != null) {
             int asDealer = command.dealerId() != 0 ? command.dealerId() : command.sessionId();
-            for (Ended e : ended) {
+            for (final Ended e : ended) {
                 if ((instrument == 0 || e.instrumentId() == instrument) && (rfq == 0 || e.rfqId() == rfq)
                         && (quote == 0 || e.quoteId() == quote)) {
                     eventPublisher.publishStatusReport(e.dealer() ? asDealer : command.sessionId(), e.rfqId(),
@@ -982,7 +994,7 @@ public class RfqEngine {
             }
             terminalScratch.add(processor);
         });
-        for (RfqProcessor processor : terminalScratch) {
+        for (final RfqProcessor processor : terminalScratch) {
             afterCommand(processor);
         }
         terminalScratch.clear();
@@ -1000,7 +1012,7 @@ public class RfqEngine {
                 selectionTimeoutMonitor.arm(processor.rfqId());
             }
         }
-        if (processor.isTerminal() && registry.get(processor.rfqId()) == processor) {
+        if (processor.isTerminal() && isRegistered(processor)) {
             releaseProcessor(processor);
         }
     }

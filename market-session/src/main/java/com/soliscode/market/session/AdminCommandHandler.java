@@ -17,7 +17,7 @@ import com.soliscode.market.api.KillSwitchScope;
 /// Thread safety: called from the admin command listener thread (single dedicated thread).
 public final class AdminCommandHandler implements com.soliscode.market.api.AdminCommandHandler {
 
-    private static final Logger log = LoggerFactory.getLogger(AdminCommandHandler.class);
+    private static final Logger LOG = LoggerFactory.getLogger(AdminCommandHandler.class);
 
     private final KillSwitchRegistry killSwitchRegistry;
     private final SessionAdminCommandHandler sessionAdminHandler;
@@ -43,8 +43,8 @@ public final class AdminCommandHandler implements com.soliscode.market.api.Admin
         int type = command.commandType();
         try {
             return dispatch(type, command);
-        } catch (Exception e) {
-            log.error("Admin command handler error for type={}", type, e);
+        } catch (final Exception e) {
+            LOG.error("Admin command handler error for type={}", type, e);
             return response(AdminResponseStatus.ERROR.wireValue(), command.correlationId(),
                             "Internal error: " + e.getMessage());
         }
@@ -81,21 +81,21 @@ public final class AdminCommandHandler implements com.soliscode.market.api.Admin
     private AdminResponse handleKillSwitchSession(final AdminCommand command) {
         int sessionId = command.sessionId();
         killSwitchRegistry.blockSession(sessionId);
-        log.warn("KILL_SWITCH_SESSION activated: sessionId={}", sessionId);
+        LOG.warn("KILL_SWITCH_SESSION activated: sessionId={}", sessionId);
         return ok(command.correlationId(), "Kill switch activated for session " + sessionId);
     }
 
     private AdminResponse handleKillSwitchFirm(final AdminCommand command) {
         int firmId = command.firmId();
         killSwitchRegistry.blockFirm(firmId);
-        log.warn("KILL_SWITCH_FIRM activated: firmId={}", firmId);
+        LOG.warn("KILL_SWITCH_FIRM activated: firmId={}", firmId);
         return ok(command.correlationId(), "Kill switch activated for firm " + firmId);
     }
 
     private AdminResponse handleKillSwitchAccount(final AdminCommand command) {
         int accountId = command.accountId();
         killSwitchRegistry.blockAccount(accountId);
-        log.warn("KILL_SWITCH_ACCOUNT activated: accountId={}", accountId);
+        LOG.warn("KILL_SWITCH_ACCOUNT activated: accountId={}", accountId);
         return ok(command.correlationId(), "Kill switch activated for account " + accountId);
     }
 
@@ -141,7 +141,7 @@ public final class AdminCommandHandler implements com.soliscode.market.api.Admin
             }
         }
         String verb = block ? "blocked" : "unblocked";
-        log.warn("Kill-switch {} {} {}", scope, id, verb);
+        LOG.warn("Kill-switch {} {} {}", scope, id, verb);
         return ok(command.correlationId(), scope + " " + id + " " + verb);
     }
 

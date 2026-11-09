@@ -18,7 +18,7 @@ class RefusalReasonTest {
     @DisplayName("wire values are distinct and round trip")
     void wireValuesAreDistinctAndRoundTrip() {
         Set<Integer> seen = new HashSet<>();
-        for (RefusalReason reason : RefusalReason.values()) {
+        for (final RefusalReason reason : RefusalReason.values()) {
             assertThat(seen.add(reason.wireValue())).as(reason.name()).isTrue();
             assertThat(RefusalReason.fromWire(reason.wireValue())).isEqualTo(reason);
         }
@@ -62,7 +62,7 @@ class RefusalReasonTest {
         assertThat(OrderType.reportedClass(OrderType.STOP.wireValue())).isEqualTo(OrderType.STOP.wireValue());
         assertThat(OrderType.reportedClass(OrderType.STOP_LIMIT.wireValue()))
                 .isEqualTo(OrderType.STOP_LIMIT.wireValue());
-        for (OrderType type : OrderType.values()) {
+        for (final OrderType type : OrderType.values()) {
             if (type != OrderType.MARKET && type != OrderType.STOP && type != OrderType.STOP_LIMIT) {
                 assertThat(OrderType.reportedClass(type.wireValue())).as(type.name()).isEqualTo(limit);
             }

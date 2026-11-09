@@ -39,7 +39,7 @@ class PriceScaleTest {
     void appendToMatchesFormat() {
         long[] prices = {0L, 1L, -1L, 3_906_250L, 99_503_906_250L, -500_000_000L, 100L * PriceScale.UNIT,
             Long.MAX_VALUE, Long.MIN_VALUE + 1};
-        for (long price : prices) {
+        for (final long price : prices) {
             assertThat(PriceScale.appendTo(new StringBuilder(), price).toString())
                     .as(Long.toString(price)).isEqualTo(PriceScale.format(price));
         }
@@ -60,7 +60,7 @@ class PriceScaleTest {
     @DisplayName("parse round trips format")
     void parseRoundTripsFormat() {
         String[] decimals = {"0", "1", "0.000000001", "99.515625", "-0.5", "1500", "0.0078125", "0.015625"};
-        for (String decimal : decimals) {
+        for (final String decimal : decimals) {
             assertThat(PriceScale.format(PriceScale.parse(decimal))).isEqualTo(decimal);
         }
         assertThat(PriceScale.parse(" 99.5000 ")).isEqualTo(99_500_000_000L);

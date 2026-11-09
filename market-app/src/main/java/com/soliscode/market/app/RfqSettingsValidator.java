@@ -51,7 +51,7 @@ public final class RfqSettingsValidator {
     /// T-0309: the quotes listed when `market.rfq.max-dealers` is lower.
     static final int DEFAULT_RECORD_QUOTES = 64;
 
-    private static final Logger log = LoggerFactory.getLogger(RfqSettingsValidator.class);
+    private static final Logger LOG = LoggerFactory.getLogger(RfqSettingsValidator.class);
 
     /// The keys that are retired or not built, with the reason given when one is set.
     private static final Map<String, String> REFUSED_KEYS = Map.ofEntries(
@@ -104,8 +104,8 @@ public final class RfqSettingsValidator {
     ///
     /// @param errors the start-up refusals so far
     public void validate(final List<String> errors) {
-        for (String warning : validate(errors, new ArrayList<>())) {
-            log.warn("{}", warning);
+        for (final String warning : validate(errors, new ArrayList<>())) {
+            LOG.warn("{}", warning);
         }
     }
 
@@ -148,7 +148,7 @@ public final class RfqSettingsValidator {
         checkBound("market.rfq.dealers-per-request.min", venueMin, capacity, false, errors);
         checkBound("market.rfq.dealers-per-request.max", venueMax, capacity, true, errors);
         if (groups.groups() != null) {
-            for (InstrumentGroupsProperties.GroupConfig g : groups.groups()) {
+            for (final InstrumentGroupsProperties.GroupConfig g : groups.groups()) {
                 if (g == null) {
                     continue;
                 }
@@ -157,7 +157,7 @@ public final class RfqSettingsValidator {
                 checkBound(at + "max", g.rfqDealersPerRequestMax(), capacity, true, errors);
             }
         }
-        for (InstrumentsProperties.InstrumentConfig inst : instrumentList()) {
+        for (final InstrumentsProperties.InstrumentConfig inst : instrumentList()) {
             InstrumentsProperties.InstrumentConfig.RfqInstrumentConfig own = inst.rfq();
             String at = "market.instruments[" + inst.symbol() + "].rfq.dealers-per-request-";
             Integer ownMin = own != null ? own.dealersPerRequestMin() : null;
@@ -233,12 +233,12 @@ public final class RfqSettingsValidator {
             return;
         }
         Map<Integer, String> ids = firmIds();
-        for (Map.Entry<Integer, String> firm : ids.entrySet()) {
+        for (final Map.Entry<Integer, String> firm : ids.entrySet()) {
             FirmsProperties.Firm config = firmByName(firm.getValue());
             if (config == null || config.rfqDealerFirms() == null) {
                 continue;
             }
-            for (Integer dealer : config.rfqDealerFirms()) {
+            for (final Integer dealer : config.rfqDealerFirms()) {
                 String key = "market.firms[" + firm.getValue() + "].rfq-dealer-firms";
                 if (dealer == null || !ids.containsKey(dealer)) {
                     errors.add(key + " names firm " + dealer + ", which no firm has");
@@ -256,7 +256,7 @@ public final class RfqSettingsValidator {
             return ids;
         }
         int nextAutoId = 1;
-        for (FirmsProperties.Firm firm : firms.firms()) {
+        for (final FirmsProperties.Firm firm : firms.firms()) {
             if (firm == null || firm.name() == null) {
                 continue;
             }
@@ -271,7 +271,7 @@ public final class RfqSettingsValidator {
         if (firms == null || firms.firms() == null) {
             return null;
         }
-        for (FirmsProperties.Firm firm : firms.firms()) {
+        for (final FirmsProperties.Firm firm : firms.firms()) {
             if (firm != null && name.equals(firm.name())) {
                 return firm;
             }
@@ -284,12 +284,12 @@ public final class RfqSettingsValidator {
     private Map<String, Integer> firmOfCompId() {
         Map<String, Integer> byCompId = new HashMap<>();
         Map<Integer, String> ids = firmIds();
-        for (Map.Entry<Integer, String> firm : ids.entrySet()) {
+        for (final Map.Entry<Integer, String> firm : ids.entrySet()) {
             FirmsProperties.Firm config = firmByName(firm.getValue());
             if (config == null || config.sessions() == null) {
                 continue;
             }
-            for (SessionsProperties.SessionConfig s : config.sessions()) {
+            for (final SessionsProperties.SessionConfig s : config.sessions()) {
                 if (s != null && s.targetCompId() != null && s.rfqRoleOrDefault().mayQuote()) {
                     byCompId.put(s.targetCompId(), firm.getKey());
                 }
@@ -310,7 +310,7 @@ public final class RfqSettingsValidator {
         if (groupId == null || groups.groups() == null) {
             return null;
         }
-        for (InstrumentGroupsProperties.GroupConfig g : groups.groups()) {
+        for (final InstrumentGroupsProperties.GroupConfig g : groups.groups()) {
             if (g != null && groupId.equals(g.groupId())) {
                 return g;
             }
@@ -405,7 +405,7 @@ public final class RfqSettingsValidator {
         if (venueWindowType() == RfqWindowType.REQUESTER_CLOSE) {
             at.add("market.rfq.quote-window.default-type");
         }
-        for (InstrumentsProperties.InstrumentConfig inst : instrumentList()) {
+        for (final InstrumentsProperties.InstrumentConfig inst : instrumentList()) {
             if (inst.rfq() != null && inst.rfq().quoteWindowType() == RfqWindowType.REQUESTER_CLOSE) {
                 at.add("market.instruments[" + inst.symbol() + "].rfq.quote-window-type");
             }
@@ -419,7 +419,7 @@ public final class RfqSettingsValidator {
         RfqProperties.Anonymization.AnonymizationStrategy anonymization = rfq.anonymization() != null
                 ? rfq.anonymization().strategy() : RfqProperties.Anonymization.AnonymizationStrategy.ANONYMOUS;
         int everyDealer = dealerCapableSessions();
-        for (InstrumentsProperties.InstrumentConfig inst : instrumentList()) {
+        for (final InstrumentsProperties.InstrumentConfig inst : instrumentList()) {
             if (!tradesByRfq(inst)) {
                 continue;
             }
@@ -496,7 +496,7 @@ public final class RfqSettingsValidator {
         Map<String, Integer> firmOf = firmOfCompId();
         Set<String> quoting = new HashSet<>(firmOf.keySet());
         if (sessions.list() != null) {
-            for (SessionsProperties.SessionConfig s : sessions.list()) {
+            for (final SessionsProperties.SessionConfig s : sessions.list()) {
                 if (s != null && s.targetCompId() != null && s.rfqRoleOrDefault().mayQuote()) {
                     quoting.add(s.targetCompId());
                 }
@@ -508,7 +508,7 @@ public final class RfqSettingsValidator {
         Set<String> reach = listed.isEmpty() ? quoting : listed;
         // A firm's sessions count once; a session with no firm counts as one of its own.
         Set<String> firmsReached = new HashSet<>();
-        for (String compId : reach) {
+        for (final String compId : reach) {
             Integer firm = firmOf.get(compId);
             firmsReached.add(firm != null ? "firm " + firm : "session " + compId);
         }
@@ -532,7 +532,7 @@ public final class RfqSettingsValidator {
     private static String fmt(final String template, final Object... args) {
         StringBuilder out = new StringBuilder();
         int from = 0;
-        for (Object arg : args) {
+        for (final Object arg : args) {
             int at = template.indexOf("{}", from);
             if (at < 0) {
                 break;
@@ -556,7 +556,7 @@ public final class RfqSettingsValidator {
         if (groupId == null || groups.groups() == null) {
             return Set.of();
         }
-        for (InstrumentGroupsProperties.GroupConfig g : groups.groups()) {
+        for (final InstrumentGroupsProperties.GroupConfig g : groups.groups()) {
             if (g != null && groupId.equals(g.groupId()) && g.rfqDealers() != null) {
                 return g.rfqDealers();
             }
@@ -569,18 +569,18 @@ public final class RfqSettingsValidator {
     private int dealerCapableSessions() {
         int count = 0;
         if (sessions.list() != null) {
-            for (SessionsProperties.SessionConfig s : sessions.list()) {
+            for (final SessionsProperties.SessionConfig s : sessions.list()) {
                 if (s != null && s.rfqRoleOrDefault().mayQuote()) {
                     count++;
                 }
             }
         }
         if (firms != null && firms.firms() != null) {
-            for (FirmsProperties.Firm firm : firms.firms()) {
+            for (final FirmsProperties.Firm firm : firms.firms()) {
                 if (firm == null || firm.sessions() == null) {
                     continue;
                 }
-                for (SessionsProperties.SessionConfig s : firm.sessions()) {
+                for (final SessionsProperties.SessionConfig s : firm.sessions()) {
                     if (s != null && s.rfqRoleOrDefault().mayQuote()) {
                         count++;
                     }
@@ -612,7 +612,7 @@ public final class RfqSettingsValidator {
         }
         try {
             return Double.valueOf(raw.trim());
-        } catch (NumberFormatException e) {
+        } catch (final NumberFormatException e) {
             return Double.NaN;
         }
     }

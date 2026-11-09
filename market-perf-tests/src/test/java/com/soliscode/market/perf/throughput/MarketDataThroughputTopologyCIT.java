@@ -40,7 +40,7 @@ import com.soliscode.market.test.marketdata.MarketDataTestClient;
 /// srv-ok, srv-bp, cli-rx, obs-srv/sub, obs-cli/sub, loss%.
 class MarketDataThroughputTopologyCIT extends TopologyCRelaySystemTest {
 
-    private static final Logger log =
+    private static final Logger LOG =
             LoggerFactory.getLogger(MarketDataThroughputTopologyCIT.class);
 
     private static final String SYMBOL = "AAPL";
@@ -59,7 +59,7 @@ class MarketDataThroughputTopologyCIT extends TopologyCRelaySystemTest {
 
     @Test
     void measureArtioMdThroughput() {
-        log.info("PERF md.throughput.run.start (dev-C) subscribers={}",
+        LOG.info("PERF md.throughput.run.start (dev-C) subscribers={}",
                 arrayToString(SUBSCRIBER_COUNTS));
 
         for (int idx = 0; idx < SUBSCRIBER_COUNTS.length; idx++) {
@@ -138,7 +138,7 @@ class MarketDataThroughputTopologyCIT extends TopologyCRelaySystemTest {
         if (lastClOrdId != null) {
             try {
                 orderEntryClient.awaitExecReport(lastClOrdId, Duration.ofSeconds(30));
-            } catch (RuntimeException ignored) {
+            } catch (final RuntimeException ignored) {
                 // Best-effort drain anchor.
             }
         }
@@ -153,7 +153,7 @@ class MarketDataThroughputTopologyCIT extends TopologyCRelaySystemTest {
         final double obsCliRatePerSub = cliRx / actualDurationSec / subscriberCount;
         final double lossPct = srvOk == 0L ? 0.0 : (1.0 - (double) cliRx / srvOk) * 100.0;
 
-        log.info("PERF md.throughput (dev-C) {} subs={} target-rate={}/s "
+        LOG.info("PERF md.throughput (dev-C) {} subs={} target-rate={}/s "
                 + "orders-sent={} srv-ok={} srv-bp={} cli-rx={} "
                 + "obs-srv={}/s/sub obs-cli={}/s/sub loss={}%",
                 warmup ? "WARMUP" : "MEAS",
@@ -193,7 +193,7 @@ class MarketDataThroughputTopologyCIT extends TopologyCRelaySystemTest {
             final MarketDataTestClient c = clients.get(i);
             try {
                 c.unsubscribe(SYMBOL);
-            } catch (RuntimeException ignored) {
+            } catch (final RuntimeException ignored) {
                 // Unsubscribe is best-effort during teardown.
             }
             if (i > 0) {

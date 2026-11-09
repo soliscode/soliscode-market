@@ -62,7 +62,7 @@ public final class ShardedClusterTransport implements Transport<MatchingCommand,
         }
         this.shards = shardsArg.clone();
         this.route = routeArg.clone();
-        for (int shard : routeArg) {
+        for (final int shard : routeArg) {
             if (shard < 0 || shard >= shardsArg.length) {
                 throw new IllegalArgumentException("route names shard " + shard + " of " + shardsArg.length);
             }
@@ -74,7 +74,7 @@ public final class ShardedClusterTransport implements Transport<MatchingCommand,
         synchronized (lock) {
             if (MatchingInstruments.isVenueWide(command)) {
                 boolean sent = true;
-                for (ClusterSessionTransport shard : shards) {
+                for (final ClusterSessionTransport shard : shards) {
                     sent &= shard.send(command);
                 }
                 return sent;
@@ -122,7 +122,7 @@ public final class ShardedClusterTransport implements Transport<MatchingCommand,
 
     @Override
     public void close() {
-        for (ClusterSessionTransport shard : shards) {
+        for (final ClusterSessionTransport shard : shards) {
             shard.close();
         }
     }
@@ -224,7 +224,7 @@ public final class ShardedClusterTransport implements Transport<MatchingCommand,
             return 0;
         }
         int count = queue.size();
-        for (byte[] bytes : queue) {
+        for (final byte[] bytes : queue) {
             decodeBuffer.clear();
             decodeBuffer.put(bytes);
             shards[shard].send(codec.decodeCommand(decodeBuffer, 0));

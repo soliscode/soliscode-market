@@ -8,6 +8,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.Predicate;
 
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -53,7 +54,7 @@ public final class DeployDriver {
         .comparing((DeployStepRecord step) -> !step.processId().endsWith(":" + MATCHING_MEMBER))
         .thenComparing(DeployStepRecord::processId);
 
-    private static final Logger log = LoggerFactory.getLogger(DeployDriver.class);
+    private static final Logger LOG = LoggerFactory.getLogger(DeployDriver.class);
 
     private final DeployStateStore stateStore;
     private final AgentClient agent;
@@ -117,11 +118,11 @@ public final class DeployDriver {
                                     final Set<RoleSpec> roles, final Predicate<String> include) {
         String deployId = nextDeployId();
         DeployPlan plan = planFor(deployId, manifest, roles, include);
-        for (String processId : plan.processIds()) {
+        for (final String processId : plan.processIds()) {
             DeployStepRecord initial = DeployStepRecord.initial(deployId, processId);
             stateStore.compareAndWrite(initial, 0);
         }
-        log.info("Deploy {} started by {} — {} processes to advance",
+        LOG.info("Deploy {} started by {} — {} processes to advance",
             deployId, operator, plan.processIds().size());
         return new DeployHandle(deployId, this::status, () -> abort(deployId));
     }
@@ -157,7 +158,7 @@ public final class DeployDriver {
         DeployPreconditionGate.DeployContext ctx = contextProvider.contextFor(current);
         Optional<String> blockedReason = gate.check(ctx);
         if (blockedReason.isPresent()) {
-            log.info("Deploy {} blocked at {}: {}",
+            LOG.info("Deploy {} blocked at {}: {}",
                 deployId, current.processId(), blockedReason.get());
             return buildStatus(deployId, steps, blockedReason.get(), null);
         }
@@ -177,8 +178,8 @@ public final class DeployDriver {
                     .orElseThrow();
                 stateStore.compareAndWrite(advanced, rec.modRevision());
             }
-        } catch (AgentClient.AgentCallException e) {
-            log.warn("Deploy {} step {} action {} failed: {}",
+        } catch (final AgentClient.AgentCallException e) {
+            LOG.warn("Deploy {} step {} action {} failed: {}",
                 deployId, current.processId(), action, e.getMessage());
             // Rule ROLL-5: STARTUP_FAILED → ROLLED_BACK in one transition.
             // v1 has no real artifact-stage step to revert (Phase 8b will
@@ -193,7 +194,7 @@ public final class DeployDriver {
                 .orElseThrow();
             DeployStepRecord rolledBack = failed.withState(DeployState.ROLLED_BACK);
             stateStore.compareAndWrite(rolledBack, rec2.modRevision());
-            log.info("Deploy {} step {} rolled back: {}",
+            LOG.info("Deploy {} step {} rolled back: {}",
                 deployId, current.processId(), e.getMessage());
         }
 
@@ -216,7 +217,7 @@ public final class DeployDriver {
     /// @return the status of each deploy that was actually resumed
     public List<DeployStatus> resumeInFlightDeploys(final List<String> candidateDeployIds) {
         List<DeployStatus> resumed = new ArrayList<>();
-        for (String deployId : candidateDeployIds) {
+        for (final String deployId : candidateDeployIds) {
             List<DeployStepRecord> steps = stateStore.readAll(deployId);
             if (steps.isEmpty()) {
                 continue;
@@ -226,7 +227,7 @@ public final class DeployDriver {
             if (!hasNonTerminal) {
                 continue;
             }
-            log.info("Resuming in-flight deploy {} with {} steps", deployId, steps.size());
+            LOG.info("Resuming in-flight deploy {} with {} steps", deployId, steps.size());
             resumed.add(advance(deployId));
         }
         return resumed;
@@ -239,7 +240,7 @@ public final class DeployDriver {
     /// @param deployId the deploy to abort
     public void abort(final String deployId) {
         List<DeployStepRecord> steps = stateStore.readAll(deployId);
-        for (DeployStepRecord s : steps) {
+        for (final DeployStepRecord s : steps) {
             if (stateMachine.isTerminal(s.state())) {
                 continue;
             }
@@ -247,7 +248,7 @@ public final class DeployDriver {
             StepWithRevision rec = stateStore.read(deployId, s.processId()).orElseThrow();
             stateStore.compareAndWrite(aborted, rec.modRevision());
         }
-        log.info("Deploy {} aborted", deployId);
+        LOG.info("Deploy {} aborted", deployId);
     }
 
     /// Returns the current overall status of a deploy.
@@ -317,14 +318,14 @@ public final class DeployDriver {
     private DeployPlan planFor(final String deployId, final DeploymentManifest manifest,
                                final Set<RoleSpec> roles, final Predicate<String> include) {
         List<String> processIds = new ArrayList<>();
-        for (HostSpec host : manifest.hosts()) {
-            for (RoleSpec role : host.roles()) {
+        for (final HostSpec host : manifest.hosts()) {
+            for (final RoleSpec role : host.roles()) {
                 if (!isSupervisedRole(role) || !(roles.isEmpty() || roles.contains(role))) {
                     continue;
                 }
                 if (role == RoleSpec.MARKET_DATA) {
                     // T-0266: the host's processes of the market-data layer.
-                    for (MarketDataSpec.Process process : MarketDataSpec.processes(manifest)) {
+                    for (final MarketDataSpec.LayerProcess process : MarketDataSpec.processes(manifest)) {
                         if (process.host().id().equals(host.id())) {
                             processIds.add(process.processId());
                         }
@@ -379,8 +380,8 @@ public final class DeployDriver {
 
     private DeployStatus buildStatus(final String deployId,
                                        final List<DeployStepRecord> steps,
-                                       final String blockedReason,
-                                       final String errorMessage) {
+                                       final @Nullable String blockedReason,
+                                       final @Nullable String errorMessage) {
         if (steps.isEmpty()) {
             return new DeployStatus(deployId, DeployStatus.Overall.PLANNED,
                 null, steps, blockedReason, errorMessage);

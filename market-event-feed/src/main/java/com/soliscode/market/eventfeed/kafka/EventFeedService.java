@@ -36,7 +36,7 @@ import com.soliscode.market.transport.codec.text.TextCodec;
 /// Thread safety: [#start] and [#close] from one controlling thread; the accessors from any thread.
 public final class EventFeedService implements AutoCloseable {
 
-    private static final Logger log = LoggerFactory.getLogger(EventFeedService.class);
+    private static final Logger LOG = LoggerFactory.getLogger(EventFeedService.class);
 
     private static final Duration DRAIN_TIMEOUT = Duration.ofSeconds(10);
     private static final long IDLE_PARK_NANOS = TimeUnit.MILLISECONDS.toNanos(1);
@@ -74,7 +74,7 @@ public final class EventFeedService implements AutoCloseable {
     public void start() {
         running = true;
         thread.start();
-        log.info("market event feed started");
+        LOG.info("market event feed started");
     }
 
     /// Stops the feed thread and waits for it to close the runtime and the sink.
@@ -83,7 +83,7 @@ public final class EventFeedService implements AutoCloseable {
         running = false;
         try {
             thread.join(TimeUnit.SECONDS.toMillis(30));
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
         }
     }
@@ -125,12 +125,12 @@ public final class EventFeedService implements AutoCloseable {
                 }
             }
             if (!sink.awaitDrained(DRAIN_TIMEOUT)) {
-                log.warn("Kafka output did not drain within {}; unacknowledged output is re-emitted on restart",
+                LOG.warn("Kafka output did not drain within {}; unacknowledged output is re-emitted on restart",
                         DRAIN_TIMEOUT);
             }
-        } catch (RuntimeException e) {
+        } catch (final RuntimeException e) {
             crash = e;
-            log.error("market event feed stopped with an error", e);
+            LOG.error("market event feed stopped with an error", e);
         } finally {
             try {
                 runtime.close();

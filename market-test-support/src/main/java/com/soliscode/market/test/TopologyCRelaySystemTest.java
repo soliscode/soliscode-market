@@ -321,7 +321,7 @@ public abstract class TopologyCRelaySystemTest {
                 synchronized (TopologyCRelaySystemTest.class) {
                     try {
                         tearDownCurrentBundle();
-                    } catch (RuntimeException e) {
+                    } catch (final RuntimeException e) {
                         // shutting down
                     }
                     MediaDriver driver = mediaDriver;
@@ -361,7 +361,7 @@ public abstract class TopologyCRelaySystemTest {
             // (12 s) regresses the ratelimit-profile test because the
             // session-layer rate-limit tokens deplete during the wait.
             Thread.sleep(10000L);
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
         }
 
@@ -383,29 +383,29 @@ public abstract class TopologyCRelaySystemTest {
     /// so its ports and QFJ sessions are freed before a different-bucket
     /// class boots. Mirrors the pre-T-0047 `closeContexts()` body.
     private static void tearDownCurrentBundle() {
-        for (FixTestClient c : ADDITIONAL_CLIENT_CACHE.values()) {
-            try { c.stop(); } catch (Exception ignore) { /* shutdown */ }
+        for (final FixTestClient c : ADDITIONAL_CLIENT_CACHE.values()) {
+            try { c.stop(); } catch (final Exception ignore) { /* shutdown */ }
         }
         ADDITIONAL_CLIENT_CACHE.clear();
         // T-0131 — same JVM-wide-cache lifecycle for the Artio siblings.
-        for (ArtioFixTestClient c : ADDITIONAL_ARTIO_CLIENT_CACHE.values()) {
-            try { c.stop(); } catch (Exception ignore) { /* shutdown */ }
+        for (final ArtioFixTestClient c : ADDITIONAL_ARTIO_CLIENT_CACHE.values()) {
+            try { c.stop(); } catch (final Exception ignore) { /* shutdown */ }
         }
         ADDITIONAL_ARTIO_CLIENT_CACHE.clear();
         if (cachedOrderEntryClient != null) {
-            try { cachedOrderEntryClient.stop(); } catch (Exception ignore) { /* shutdown */ }
+            try { cachedOrderEntryClient.stop(); } catch (final Exception ignore) { /* shutdown */ }
             cachedOrderEntryClient = null;
         }
         if (cachedMarketDataClient != null) {
-            try { cachedMarketDataClient.stop(); } catch (Exception ignore) { /* shutdown */ }
+            try { cachedMarketDataClient.stop(); } catch (final Exception ignore) { /* shutdown */ }
             cachedMarketDataClient = null;
         }
         if (cachedArtioOrderEntryClient != null) {
-            try { cachedArtioOrderEntryClient.stop(); } catch (Exception ignore) { /* shutdown */ }
+            try { cachedArtioOrderEntryClient.stop(); } catch (final Exception ignore) { /* shutdown */ }
             cachedArtioOrderEntryClient = null;
         }
         if (cachedArtioMarketDataClient != null) {
-            try { cachedArtioMarketDataClient.stop(); } catch (Exception ignore) { /* shutdown */ }
+            try { cachedArtioMarketDataClient.stop(); } catch (final Exception ignore) { /* shutdown */ }
             cachedArtioMarketDataClient = null;
         }
         if (relayContext != null) {
@@ -450,7 +450,7 @@ public abstract class TopologyCRelaySystemTest {
                 && !cachedArtioOrderEntryClient.probeBusinessPath(java.time.Duration.ofSeconds(3))) {
             try {
                 cachedArtioOrderEntryClient.stop();
-            } catch (Exception ignore) {
+            } catch (final Exception ignore) {
                 // rebuild path — the engine behind it may already be gone
             }
             cachedArtioOrderEntryClient = null;
@@ -566,7 +566,7 @@ public abstract class TopologyCRelaySystemTest {
             }
             try {
                 Thread.sleep(5L);
-            } catch (InterruptedException e) {
+            } catch (final InterruptedException e) {
                 Thread.currentThread().interrupt();
                 return;
             }
@@ -657,7 +657,7 @@ public abstract class TopologyCRelaySystemTest {
             }
             try {
                 Thread.sleep(50L);
-            } catch (InterruptedException e) {
+            } catch (final InterruptedException e) {
                 Thread.currentThread().interrupt();
                 return;
             }

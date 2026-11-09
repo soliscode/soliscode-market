@@ -60,7 +60,7 @@ class FirmTokenBucketTest {
                     if (bucket.tryConsume(1.0)) {
                         successCount.incrementAndGet();
                     }
-                } catch (Exception e) {
+                } catch (final Exception e) {
                     // ignore
                 } finally {
                     done.countDown();
@@ -118,7 +118,7 @@ class FirmTokenBucketTest {
                             bucket.refund(1.0);
                         }
                     }
-                } catch (Exception e) {
+                } catch (final Exception e) {
                     // ignore
                 } finally {
                     done.countDown();

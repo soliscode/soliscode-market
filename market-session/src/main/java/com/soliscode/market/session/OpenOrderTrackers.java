@@ -102,7 +102,7 @@ public final class OpenOrderTrackers {
     /// @return the sum over the sessions
     public synchronized long totalExposure() {
         long total = 0L;
-        for (OpenOrderTracker tracker : bySession.values()) {
+        for (final OpenOrderTracker tracker : bySession.values()) {
             total += tracker.getExposure();
         }
         return total;

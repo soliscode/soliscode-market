@@ -54,7 +54,7 @@ public final class MarketDataLayer {
         }
         List<String> refusals = new ArrayList<>();
         Map<String, Integer> assigned = participants.apply(Path.of(next.artifact().configOverlay()));
-        for (Map.Entry<String, Integer> participant : assigned.entrySet()) {
+        for (final Map.Entry<String, Integer> participant : assigned.entrySet()) {
             if (participant.getValue() >= after && participant.getValue() < before) {
                 refusals.add("market-data participant " + participant.getKey() + " is assigned slot "
                     + participant.getValue() + ", which this manifest removes (marketData.actives " + before + " → "
@@ -75,7 +75,7 @@ public final class MarketDataLayer {
             MarketDataSpec.processes(previous).forEach(p -> before.add(p.processId()));
         }
         Set<String> added = new HashSet<>();
-        for (MarketDataSpec.Process process : MarketDataSpec.processes(next)) {
+        for (final MarketDataSpec.LayerProcess process : MarketDataSpec.processes(next)) {
             if (!before.contains(process.processId())) {
                 added.add(process.processId());
             }
@@ -95,14 +95,14 @@ public final class MarketDataLayer {
         Set<String> kept = new HashSet<>();
         MarketDataSpec.processes(next).forEach(p -> kept.add(p.processId()));
         int stopped = 0;
-        for (MarketDataSpec.Process process : MarketDataSpec.processes(previous)) {
+        for (final MarketDataSpec.LayerProcess process : MarketDataSpec.processes(previous)) {
             if (!kept.contains(process.processId())) {
                 try {
                     agent.stopProcess(process.host().id(), process.role());
                     stopped++;
                     LOG.info("Market-data process {} on host {} stopped: the layer no longer has it", process.number(),
                         process.host().id());
-                } catch (AgentClient.AgentCallException e) {
+                } catch (final AgentClient.AgentCallException e) {
                     LOG.warn("Market-data process {} on host {} not stopped: {}", process.number(),
                         process.host().id(), e.getMessage());
                 }

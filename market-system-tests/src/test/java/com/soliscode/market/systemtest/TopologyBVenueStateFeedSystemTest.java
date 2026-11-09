@@ -233,7 +233,7 @@ class TopologyBVenueStateFeedSystemTest {
     private Map<String, Set<Integer>> restBlocked() {
         JsonNode blocked = rest.get("/admin/kill-switch/blocked");
         Map<String, Set<Integer>> view = new LinkedHashMap<>();
-        for (String scope : new String[] {"sessions", "firms", "accounts"}) {
+        for (final String scope : new String[] {"sessions", "firms", "accounts"}) {
             Set<Integer> ids = new TreeSet<>();
             blocked.path(scope).forEach(id -> ids.add(id.asInt()));
             view.put(scope, ids);

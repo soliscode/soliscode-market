@@ -98,7 +98,7 @@ public final class ResumingMarketDataClient implements AutoCloseable {
         try {
             s.setTcpNoDelay(true);
             s.connect(new InetSocketAddress(host, port), 2_000);
-        } catch (IOException e) {
+        } catch (final IOException e) {
             LOG.info("ResumingMarketDataClient {}: no connection to {}:{} ({})", senderCompId, host, port,
                     e.toString());
             closeQuietly(s);
@@ -125,7 +125,7 @@ public final class ResumingMarketDataClient implements AutoCloseable {
                 close();
             }
             return answered;
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
             return false;
         }
@@ -137,7 +137,7 @@ public final class ResumingMarketDataClient implements AutoCloseable {
     /// @return the request's `MDReqID`
     public String subscribe(final String symbol) {
         snapshots.computeIfAbsent(symbol, k -> new LinkedBlockingQueue<>());
-        String reqId = senderCompId + "-REQ-" + (++requestId);
+        String reqId = senderCompId + "-REQ-" + ++requestId;
         MarketDataRequestEncoder encoder = new MarketDataRequestEncoder();
         encoder.mDReqID(reqId);
         encoder.subscriptionRequestType('1');
@@ -158,7 +158,7 @@ public final class ResumingMarketDataClient implements AutoCloseable {
         try {
             return snapshots.computeIfAbsent(symbol, k -> new LinkedBlockingQueue<>())
                     .poll(timeout.toMillis(), TimeUnit.MILLISECONDS);
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
             return null;
         }
@@ -256,12 +256,12 @@ public final class ResumingMarketDataClient implements AutoCloseable {
                 System.arraycopy(buffer, consumed, buffer, 0, filled - consumed);
                 filled -= consumed;
             }
-        } catch (IOException | RuntimeException e) {
+        } catch (final IOException | RuntimeException e) {
             if (connected) {
                 LOG.info("ResumingMarketDataClient {}: connection lost ({})", senderCompId, e.toString());
             }
         } finally {
-            if (socket == s) {
+            if (s.equals(socket)) {
                 connected = false;
             }
         }
@@ -271,7 +271,7 @@ public final class ResumingMarketDataClient implements AutoCloseable {
         FixView view;
         try {
             view = new ArtioFixView(bytes, offset, length);
-        } catch (RuntimeException e) {
+        } catch (final RuntimeException e) {
             return;
         }
         String type = view.msgType();
@@ -386,7 +386,7 @@ public final class ResumingMarketDataClient implements AutoCloseable {
                 out.write(backing, Encoder.offset(result), Encoder.length(result));
                 out.flush();
             }
-        } catch (IOException e) {
+        } catch (final IOException e) {
             LOG.info("ResumingMarketDataClient {}: send failed ({})", senderCompId, e.toString());
         }
     }
@@ -408,7 +408,7 @@ public final class ResumingMarketDataClient implements AutoCloseable {
     private static void closeQuietly(final Socket s) {
         try {
             s.close();
-        } catch (IOException e) {
+        } catch (final IOException e) {
             // closing
         }
     }

@@ -41,7 +41,7 @@ public final class InMemoryTradingCalendar implements TradingCalendar {
         this.tradingDays = EnumSet.copyOf(tradingDaysArg);
         this.closedDates = Set.copyOf(closedDatesArg);
         this.specialSessions = Map.copyOf(specialSessionsArg);
-        for (LocalDate date : new TreeSet<>(specialSessions.keySet())) {
+        for (final LocalDate date : new TreeSet<>(specialSessions.keySet())) {
             if (!isTradingDay(date)) {
                 throw new IllegalArgumentException("Special session on " + date + ", which is not a trading day");
             }

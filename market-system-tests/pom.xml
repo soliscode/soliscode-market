@@ -186,8 +186,9 @@
                          `Address already in use` collisions. The
                          `<systemPropertyVariables>` route was tried
                          first and did not substitute reliably under
-                         surefire 3.5.0 + reuseForks=true. -->
-                    <argLine>--enable-preview --sun-misc-unsafe-memory-access=allow -XX:+EnableDynamicAgentLoading -Xshare:off --add-exports java.base/jdk.internal.ref=ALL-UNNAMED --add-opens java.base/jdk.internal.misc=ALL-UNNAMED --add-opens java.base/sun.nio.ch=ALL-UNNAMED --add-opens java.base/java.lang.reflect=ALL-UNNAMED --add-opens java.base/java.lang=ALL-UNNAMED -Dsurefire.forkNumber=${surefire.forkNumber} -Dmarket.poll.idle.park=true -Dmarket.poll.idle.park.max.nanos=5000000 -Dmarket.artio.session.library-poll-idle-ms=1 -Dmarket.artio.market-data.library-poll-idle-ms=1 -Dmarket.artio.market-data.sole-library=false -Djava.io.tmpdir=${project.build.directory}/system-test-tmp/fork-${surefire.forkNumber} @{jacoco.surefireArgLine}</argLine>
+                         surefire 3.5.0 + reuseForks=true. @{argLine} is the
+                         root's test JVM flags with JaCoCo's agent in front (T-0371). -->
+                    <argLine>@{argLine} -Dsurefire.forkNumber=${surefire.forkNumber} -Dmarket.poll.idle.park=true -Dmarket.poll.idle.park.max.nanos=5000000 -Dmarket.artio.session.library-poll-idle-ms=1 -Dmarket.artio.market-data.library-poll-idle-ms=1 -Dmarket.artio.market-data.sole-library=false -Djava.io.tmpdir=${project.build.directory}/system-test-tmp/fork-${surefire.forkNumber}</argLine>
                     <!-- Run test classes across parallel JVMs. `reuseForks=true`
                          keeps each fork's JVM alive for its entire batch of classes
                          so Spring's test-context cache stays warm within the fork —

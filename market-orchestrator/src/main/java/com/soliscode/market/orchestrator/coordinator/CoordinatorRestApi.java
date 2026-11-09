@@ -155,7 +155,7 @@ public final class CoordinatorRestApi {
                 "errors", List.of("another manifest was recorded concurrently; apply again")));
         }
         java.util.Set<RoleSpec> only = new java.util.HashSet<>();
-        for (String role : body.roles() == null ? List.<String>of() : body.roles()) {
+        for (final String role : body.roles() == null ? List.<String>of() : body.roles()) {
             only.add(RoleSpec.fromWire(role));
         }
         if (previous != null && only.equals(java.util.Set.of(RoleSpec.MARKET_DATA))) {
@@ -213,7 +213,7 @@ public final class CoordinatorRestApi {
             return ResponseEntity.ok(Map.of(
                 "shardId", shardId,
                 "newPrimary", newPrimary));
-        } catch (RuntimeException e) {
+        } catch (final RuntimeException e) {
             return ResponseEntity.internalServerError().body(Map.of(
                 "error", "failover_failed",
                 "message", Optional.ofNullable(e.getMessage()).orElse("(no detail)")));
@@ -235,7 +235,7 @@ public final class CoordinatorRestApi {
                 body.operator());
             return ResponseEntity.ok(Map.of(
                 "instrumentId", handle.instrumentId()));
-        } catch (IllegalStateException e) {
+        } catch (final IllegalStateException e) {
             return ResponseEntity.status(409).body(Map.of(
                 "error", "migration_conflict",
                 "message", Optional.ofNullable(e.getMessage()).orElse("(no detail)")));
@@ -276,7 +276,7 @@ public final class CoordinatorRestApi {
                 "region", bound.region(),
                 "activeHostId", bound.activeHostId(),
                 "boundAtEpochMillis", bound.boundAtEpochMillis()));
-        } catch (IllegalStateException e) {
+        } catch (final IllegalStateException e) {
             return ResponseEntity.status(409).body(Map.of(
                 "error", "session_bind_conflict",
                 "message", Optional.ofNullable(e.getMessage()).orElse("(no detail)")));
@@ -296,11 +296,11 @@ public final class CoordinatorRestApi {
                 "slot", bound.slot(),
                 "process", bound.process(),
                 "boundAtEpochMillis", bound.boundAtEpochMillis()));
-        } catch (IllegalArgumentException e) {
+        } catch (final IllegalArgumentException e) {
             return ResponseEntity.badRequest().body(Map.of(
                 "error", "market_data_bind_invalid",
                 "message", Optional.ofNullable(e.getMessage()).orElse("(no detail)")));
-        } catch (IllegalStateException e) {
+        } catch (final IllegalStateException e) {
             return ResponseEntity.status(409).body(Map.of(
                 "error", "market_data_bind_conflict",
                 "message", Optional.ofNullable(e.getMessage()).orElse("(no detail)")));

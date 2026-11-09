@@ -36,7 +36,7 @@ import com.soliscode.market.api.LeaseManager;
 /// gRPC transport is abstracted behind functional interfaces injected at construction.
 public final class EtcdLeaseManager implements LeaseManager {
 
-    private static final Logger log = LoggerFactory.getLogger(EtcdLeaseManager.class);
+    private static final Logger LOG = LoggerFactory.getLogger(EtcdLeaseManager.class);
 
     /// Functional interface for the etcd tryAcquire operation.
     /// Returns a fencing token (etcd revision) on success, or -1 on failure.
@@ -98,7 +98,7 @@ public final class EtcdLeaseManager implements LeaseManager {
         if (token >= 0) {
             fencingToken = token;
             held = true;
-            log.info("etcd lease acquired, fencingToken={}", token);
+            LOG.info("etcd lease acquired, fencingToken={}", token);
         }
         return token;
     }
@@ -106,29 +106,29 @@ public final class EtcdLeaseManager implements LeaseManager {
     @Override
     public void heartbeat(final long token) {
         if (token != fencingToken) {
-            log.warn("Heartbeat with stale fencing token: current={}, provided={}", fencingToken, token);
+            LOG.warn("Heartbeat with stale fencing token: current={}, provided={}", fencingToken, token);
             return;
         }
         try {
             heartbeatFunction.heartbeat(token);
-        } catch (Exception e) {
-            log.warn("etcd heartbeat failed: {}", e.getMessage());
+        } catch (final Exception e) {
+            LOG.warn("etcd heartbeat failed: {}", e.getMessage());
         }
     }
 
     @Override
     public void release(final long token) {
         if (token != fencingToken) {
-            log.warn("Release with stale fencing token: current={}, provided={}", fencingToken, token);
+            LOG.warn("Release with stale fencing token: current={}, provided={}", fencingToken, token);
             return;
         }
         try {
             releaseFunction.release(token);
-        } catch (Exception e) {
-            log.warn("etcd lease release failed: {}", e.getMessage());
+        } catch (final Exception e) {
+            LOG.warn("etcd lease release failed: {}", e.getMessage());
         }
         held = false;
-        log.info("etcd lease released, fencingToken={}", token);
+        LOG.info("etcd lease released, fencingToken={}", token);
     }
 
     @Override
@@ -145,6 +145,6 @@ public final class EtcdLeaseManager implements LeaseManager {
     /// Transitions this manager to the non-held state.
     public void onLeaseExpired() {
         held = false;
-        log.warn("etcd lease expired or revoked");
+        LOG.warn("etcd lease expired or revoked");
     }
 }

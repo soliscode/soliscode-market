@@ -31,7 +31,7 @@ import com.soliscode.market.transport.admin.AdminBroadcastFrame;
 /// MD surface.
 public final class VenueResetBroadcastConsumer implements Consumer<AdminBroadcastFrame.Decoded> {
 
-    private static final Logger log = LoggerFactory.getLogger(VenueResetBroadcastConsumer.class);
+    private static final Logger LOG = LoggerFactory.getLogger(VenueResetBroadcastConsumer.class);
 
     private final @Nullable DepthCacheStore depthCacheStore;
     private final @Nullable MarketDataArtioAcceptor marketDataAcceptor;
@@ -58,7 +58,7 @@ public final class VenueResetBroadcastConsumer implements Consumer<AdminBroadcas
         if (depthCacheStore != null) {
             depthCacheStore.reset();
         }
-        log.info("Applied RESET_VENUE_STATE (correlationId={}, principal={}, reason='{}')",
+        LOG.info("Applied RESET_VENUE_STATE (correlationId={}, principal={}, reason='{}')",
                 record.correlationId(), record.principalName(), record.reason());
     }
 }

@@ -92,7 +92,7 @@ class VenueSnapshotEquivalenceTest {
         private boolean fills;
 
         void record(final Venue venue) {
-            for (InstrumentProcessor processor : venue.instruments.all()) {
+            for (final InstrumentProcessor processor : venue.instruments.all()) {
                 stops |= processor.orderManager.getState(301) != null;
                 OrderState aonState = processor.orderManager.getState(401);
                 aon |= aonState != null && aonState.aonResting();
@@ -131,7 +131,7 @@ class VenueSnapshotEquivalenceTest {
                 cancel(501, I1),
                 new MutableMatchingCommand().commandType(CommandType.CANCEL_ALL.wireValue()).instrumentId(-1)
                         .sessionId(OrderManager.ALL_SESSIONS_SENTINEL));
-        for (MatchingCommand command : further) {
+        for (final MatchingCommand command : further) {
             seq++;
             full.events.clear();
             restored.events.clear();

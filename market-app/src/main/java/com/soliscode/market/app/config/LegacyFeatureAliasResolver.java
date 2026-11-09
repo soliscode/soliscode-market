@@ -128,7 +128,7 @@ public final class LegacyFeatureAliasResolver implements EnvironmentPostProcesso
         // Walk property sources in declaration order looking for any
         // source that has the key. The first such source wins per
         // Environment semantics.
-        for (PropertySource<?> ps : env.getPropertySources()) {
+        for (final PropertySource<?> ps : env.getPropertySources()) {
             if (ps.containsProperty(key)) {
                 Object raw = ps.getProperty(key);
                 if (raw == null) {
@@ -170,7 +170,7 @@ public final class LegacyFeatureAliasResolver implements EnvironmentPostProcesso
         existing.addAll(listProperty(env, key));
         Object accumulated = projected.get(key);
         if (accumulated instanceof List<?> list) {
-            for (Object o : list) {
+            for (final Object o : list) {
                 existing.add(o.toString().trim().toUpperCase(Locale.ROOT));
             }
         }

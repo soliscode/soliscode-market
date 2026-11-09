@@ -29,7 +29,7 @@ final class PegSupport {
     /// Sentinel: effective price cannot be computed (reference price absent).
     static final long PRICE_ABSENT = -1L;
 
-    private static final Logger log = LoggerFactory.getLogger(PegSupport.class);
+    private static final Logger LOG = LoggerFactory.getLogger(PegSupport.class);
 
     private PegSupport() {}
 
@@ -210,7 +210,7 @@ final class PegSupport {
                                  final long preBid, final long preAsk,
                                  final long postBid, final long postAsk, final int depth) {
         if (depth >= proc.pegConfig.cascadeDepthLimit()) {
-            log.warn("Peg cascade depth limit {} reached for instrument {}",
+            LOG.warn("Peg cascade depth limit {} reached for instrument {}",
                      proc.pegConfig.cascadeDepthLimit(), proc.instrumentId);
             return;
         }
@@ -576,7 +576,7 @@ final class PegSupport {
             // matching thread, so it is logged — raise order-state-pool-size if it recurs.
             proc.pegIndex[subIdx] = Arrays.copyOf(proc.pegIndex[subIdx],
                     Math.max(16, proc.pegIndex[subIdx].length * 2));
-            log.warn("Peg index for instrument {} grew to {} entries (sub-array {})",
+            LOG.warn("Peg index for instrument {} grew to {} entries (sub-array {})",
                     proc.instrumentId, proc.pegIndex[subIdx].length, subIdx);
         }
         proc.pegIndex[subIdx][slot] = orderId;

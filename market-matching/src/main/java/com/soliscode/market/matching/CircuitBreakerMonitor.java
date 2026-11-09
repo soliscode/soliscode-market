@@ -10,7 +10,7 @@ import com.soliscode.market.api.CircuitBreakerReference;
 /// Thread safety: NOT thread-safe. Single-threaded access from the matching thread only.
 public final class CircuitBreakerMonitor {
 
-    private static final Logger log = LoggerFactory.getLogger(CircuitBreakerMonitor.class);
+    private static final Logger LOG = LoggerFactory.getLogger(CircuitBreakerMonitor.class);
 
     private final int instrumentId;
     private final int bandWidthBps;
@@ -52,7 +52,7 @@ public final class CircuitBreakerMonitor {
         if (triggered && cooldownSeconds > 0
                 && nowNanos >= cooldownUntilNanos) {
             triggered = false;
-            log.info("Circuit breaker cooldown elapsed for instrument {}", instrumentId);
+            LOG.info("Circuit breaker cooldown elapsed for instrument {}", instrumentId);
         }
 
         if (referencePrice <= 0) {
@@ -67,7 +67,7 @@ public final class CircuitBreakerMonitor {
 
         if (fillPrice > upper || fillPrice < lower) {
             if (dailyCap > 0 && dailyTriggerCount >= dailyCap) {
-                log.warn("Circuit breaker daily cap reached for instrument {}, ignoring breach", instrumentId);
+                LOG.warn("Circuit breaker daily cap reached for instrument {}, ignoring breach", instrumentId);
                 return false;
             }
             triggered = true;
@@ -75,7 +75,7 @@ public final class CircuitBreakerMonitor {
             if (cooldownSeconds > 0) {
                 cooldownUntilNanos = nowNanos + (long) cooldownSeconds * 1_000_000_000L;
             }
-            log.warn("Circuit breaker triggered for instrument {}: fillPx={} ref={} band=[{},{}]",
+            LOG.warn("Circuit breaker triggered for instrument {}: fillPx={} ref={} band=[{},{}]",
                     instrumentId, fillPrice, referencePrice, lower, upper);
             return true;
         }

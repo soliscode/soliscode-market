@@ -90,7 +90,7 @@ public final class OfflineSessions {
     /// every one is offline. Waits for the answers.
     public void holdKnown() {
         List<Reply<SessionReplyStatus>> replies = new ArrayList<>();
-        for (SessionInfo info : engine.allSessions()) {
+        for (final SessionInfo info : engine.allSessions()) {
             if (localCompId.equals(info.sessionKey().localCompId())) {
                 Reply<SessionReplyStatus> reply = hold(info.sessionId());
                 if (reply != null) {
@@ -99,7 +99,7 @@ public final class OfflineSessions {
             }
         }
         long deadline = System.nanoTime() + WAIT_NANOS;
-        for (Reply<SessionReplyStatus> reply : replies) {
+        for (final Reply<SessionReplyStatus> reply : replies) {
             await(reply, deadline);
         }
         LOG.info("Holding {} order-entry sessions offline (of {} the engine knows)", held.size(), replies.size());

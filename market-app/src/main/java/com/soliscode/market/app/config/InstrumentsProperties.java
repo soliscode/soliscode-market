@@ -422,7 +422,7 @@ public record InstrumentsProperties(
             private static BigDecimal decimal(final String key, final String value) {
                 try {
                     return new BigDecimal(value.trim());
-                } catch (NumberFormatException e) {
+                } catch (final NumberFormatException e) {
                     throw new IllegalArgumentException(key + " " + value + " is not a decimal", e);
                 }
             }
@@ -430,7 +430,7 @@ public record InstrumentsProperties(
             private static LocalDate date(final String key, final String value) {
                 try {
                     return LocalDate.parse(value.trim());
-                } catch (DateTimeParseException e) {
+                } catch (final DateTimeParseException e) {
                     throw new IllegalArgumentException(key + " " + value + " is not a date (YYYY-MM-DD)", e);
                 }
             }

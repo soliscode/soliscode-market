@@ -39,14 +39,14 @@ class ModuleDependencyTest {
                 PriceReference.class
         };
 
-        for (Class<?> type : apiTypes) {
+        for (final Class<?> type : apiTypes) {
             // Verify each type's package starts with expected prefix
             assertThat(type.getPackageName())
                     .as("API type %s should be in com.soliscode.market.api", type.getSimpleName())
                     .startsWith("com.soliscode.market.api");
 
             // Verify no Spring annotations on the class
-            for (var annotation : type.getAnnotations()) {
+            for (final var annotation : type.getAnnotations()) {
                 assertThat(annotation.annotationType().getPackageName())
                         .as("API type %s should have no framework annotations", type.getSimpleName())
                         .doesNotStartWith("org.springframework")

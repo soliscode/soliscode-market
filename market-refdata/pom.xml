@@ -20,7 +20,8 @@
         the market-api interfaces. (T-0144)</description>
 
     <properties>
-        <jacoco.minimum.coverage>0.70</jacoco.minimum.coverage>
+        <!-- T-0371: line coverage (the parent's counter), measured 0.8614, rounded down -->
+        <jacoco.minimum.coverage>0.86</jacoco.minimum.coverage>
     </properties>
 
     <dependencies>

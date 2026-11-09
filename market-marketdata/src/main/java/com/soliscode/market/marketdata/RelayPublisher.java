@@ -12,7 +12,7 @@ import org.slf4j.LoggerFactory;
 /// when the SNAPSHOT / DELTA / EMPTY_SNAPSHOT frame types disappeared.
 public class RelayPublisher {
 
-    private static final Logger log = LoggerFactory.getLogger(RelayPublisher.class);
+    private static final Logger LOG = LoggerFactory.getLogger(RelayPublisher.class);
 
     private final RelayChannel channel;
 
@@ -40,7 +40,7 @@ public class RelayPublisher {
                 RelayFrameType.MATCHING_EVENT.value(), instrumentId, seq,
                 body, offset, length);
         if (!published) {
-            log.warn("RelayChannel publishMatchingEvent failed for instrument {}: "
+            LOG.warn("RelayChannel publishMatchingEvent failed for instrument {}: "
                     + "channel full or does not carry MATCHING_EVENT frames",
                     instrumentId);
         }

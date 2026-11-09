@@ -33,8 +33,8 @@ public final class ConfigKeyCatalogImpl implements ConfigKeyCatalog {
     public ConfigKeyCatalogImpl(final List<ConfigKeyRegistrar> registrars) {
         Map<String, ConfigKey<?>> map = new HashMap<>();
         if (registrars != null) {
-            for (ConfigKeyRegistrar r : registrars) {
-                for (ConfigKey<?> k : r.keys()) {
+            for (final ConfigKeyRegistrar r : registrars) {
+                for (final ConfigKey<?> k : r.keys()) {
                     ConfigKey<?> prior = map.put(k.name(), k);
                     if (prior != null && !prior.equals(k)) {
                         throw new IllegalStateException(

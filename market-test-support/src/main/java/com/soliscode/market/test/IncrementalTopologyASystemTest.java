@@ -111,6 +111,9 @@ public abstract class IncrementalTopologyASystemTest {
 
         static volatile boolean initialized;
 
+        // boundEnv == env: the same Spring environment object, not an equal one, says the shared
+        // session belongs to this context.
+        @SuppressWarnings("ReferenceEquality")
         static synchronized void ensureStarted(final Environment env, final MediaDriver mediaDriver,
                 final org.springframework.context.ConfigurableApplicationContext ctx) {
             if (initialized && boundEnv == env) {
@@ -131,7 +134,7 @@ public abstract class IncrementalTopologyASystemTest {
                 if (orderEntryClient != null) {
                 try {
                     orderEntryClient.stop();
-                } catch (RuntimeException e) {
+                } catch (final RuntimeException e) {
                     // best-effort: the engine behind it is already gone
                 }
                 orderEntryClient = null;
@@ -139,7 +142,7 @@ public abstract class IncrementalTopologyASystemTest {
                 if (marketDataClient != null) {
                 try {
                     marketDataClient.stop();
-                } catch (RuntimeException e) {
+                } catch (final RuntimeException e) {
                     // best-effort: the engine behind it is already gone
                 }
                 marketDataClient = null;
@@ -147,7 +150,7 @@ public abstract class IncrementalTopologyASystemTest {
                 if (artioOrderEntryClient != null) {
                 try {
                     artioOrderEntryClient.stop();
-                } catch (RuntimeException e) {
+                } catch (final RuntimeException e) {
                     // best-effort: the engine behind it is already gone
                 }
                 artioOrderEntryClient = null;
@@ -155,7 +158,7 @@ public abstract class IncrementalTopologyASystemTest {
                 if (artioMarketDataClient != null) {
                 try {
                     artioMarketDataClient.stop();
-                } catch (RuntimeException e) {
+                } catch (final RuntimeException e) {
                     // best-effort: the engine behind it is already gone
                 }
                 artioMarketDataClient = null;
@@ -314,18 +317,18 @@ public abstract class IncrementalTopologyASystemTest {
 
     @AfterEach
     void stopAdditionalArtioClients() {
-        for (ArtioFixTestClient client : additionalArtioClients) {
+        for (final ArtioFixTestClient client : additionalArtioClients) {
             try {
                 client.stop();
-            } catch (RuntimeException e) {
+            } catch (final RuntimeException e) {
                 // Best-effort teardown.
             }
         }
         additionalArtioClients.clear();
-        for (ArtioMarketDataTestClient client : additionalMdClients) {
+        for (final ArtioMarketDataTestClient client : additionalMdClients) {
             try {
                 client.stop();
-            } catch (RuntimeException e) {
+            } catch (final RuntimeException e) {
                 // Best-effort teardown.
             }
         }
@@ -344,7 +347,7 @@ public abstract class IncrementalTopologyASystemTest {
             }
             try {
                 Thread.sleep(5L);
-            } catch (InterruptedException e) {
+            } catch (final InterruptedException e) {
                 Thread.currentThread().interrupt();
                 return;
             }

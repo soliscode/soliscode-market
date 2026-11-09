@@ -223,7 +223,7 @@ class InstrumentGroupBroadcastTailerTest {
                 .forEach(p -> {
                     try {
                         Files.deleteIfExists(p);
-                    } catch (IOException ignored) { /* best-effort cleanup */ }
+                    } catch (final IOException ignored) { /* best-effort cleanup */ }
                 });
     }
 }

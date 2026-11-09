@@ -1,5 +1,6 @@
 package com.soliscode.market.orchestrator;
 
+import java.io.PrintWriter;
 import java.util.Arrays;
 
 import com.soliscode.market.orchestrator.agent.OrchestratorAgentApplication;
@@ -19,9 +20,9 @@ import picocli.CommandLine;
 /// This lets the same fat jar serve all three roles. The system-test
 /// harness uses this dispatcher to spawn coordinator + agent JVMs from
 /// one jar produced by `spring-boot:repackage`.
-public final class OrchestratorLauncher {
+public final class OrchestratorMain {
 
-    private OrchestratorLauncher() { }
+    private OrchestratorMain() { }
 
     /// Fat-jar entry point. First arg selects the role; rest is forwarded.
     ///
@@ -38,15 +39,21 @@ public final class OrchestratorLauncher {
             case "cli"         -> System.exit(
                 new CommandLine(new OrchestratorCli()).execute(rest));
             default -> {
-                System.err.println("Unknown role: " + role);
+                usageError().println("Unknown role: " + role);
                 usageAndExit();
             }
         }
     }
 
     private static void usageAndExit() {
-        System.err.println(
+        usageError().println(
             "Usage: java -jar market-orchestrator.jar <coordinator|agent|cli> [args...]");
         System.exit(2);
+    }
+
+    // The operator's console, through picocli's error writer (standard error, flushed on each line),
+    // as the CLI role writes its own errors.
+    private static PrintWriter usageError() {
+        return new CommandLine(new OrchestratorCli()).getErr();
     }
 }

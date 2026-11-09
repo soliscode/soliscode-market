@@ -38,7 +38,7 @@ public final class MatchingRecoveryCoordinator {
     /// execution) and clean post-recovery events.
     static final int RECOVERY_FENCE_EVENT_TYPE = -1;
 
-    private static final Logger log =
+    private static final Logger LOG =
             LoggerFactory.getLogger(
                     MatchingRecoveryCoordinator.class);
 
@@ -71,17 +71,17 @@ public final class MatchingRecoveryCoordinator {
     /// Executes the full recovery sequence. Blocks until the processors hold the pre-crash state.
     public void recover() {
         long startTimeMs = RealTime.millis();
-        log.info("Recovery started");
+        LOG.info("Recovery started");
 
         // Step 1: restore the newest valid venue snapshot, if any.
         long snapshotSeqNo = 0L;
         byte[] snapshot = snapshotStore == null ? null : snapshotStore.latest();
         if (snapshot == null) {
-            log.info("No venue snapshot -- full command-log replay");
+            LOG.info("No venue snapshot -- full command-log replay");
         } else {
             snapshotSeqNo = router.restoreSnapshot(snapshot);
             restoredSnapshotSeqNo = snapshotSeqNo;
-            log.info("Venue snapshot restored: seqNo={} ({} bytes)", snapshotSeqNo, snapshot.length);
+            LOG.info("Venue snapshot restored: seqNo={} ({} bytes)", snapshotSeqNo, snapshot.length);
         }
 
         // Step 2: replay the rest of the log (suppress event-log writes during replay —
@@ -101,7 +101,7 @@ public final class MatchingRecoveryCoordinator {
 
         recovered = true;
         long elapsedMs = RealTime.millis() - startTimeMs;
-        log.info("Recovery complete: replayed {} commands from seqNo {} in {} ms (snapshotSeqNo={},"
+        LOG.info("Recovery complete: replayed {} commands from seqNo {} in {} ms (snapshotSeqNo={},"
                 + " failedCommands={})", replayed, replayStart, elapsedMs, snapshotSeqNo, replayFailures.get());
     }
 
@@ -112,9 +112,9 @@ public final class MatchingRecoveryCoordinator {
     private void replayCommand(final long seqNo, final MatchingCommand command) {
         try {
             router.route(seqNo, command);
-        } catch (RuntimeException e) {
+        } catch (final RuntimeException e) {
             replayFailures.incrementAndGet();
-            log.error("Recovery: command seqNo={} type={} instrument={} orderId={} failed on replay, as it did"
+            LOG.error("Recovery: command seqNo={} type={} instrument={} orderId={} failed on replay, as it did"
                     + " live; continuing", seqNo, command.commandType(), command.instrumentId(),
                     command.orderId(), e);
         }
@@ -163,6 +163,6 @@ public final class MatchingRecoveryCoordinator {
             bytes.writeLong(0L); // executionTimestampNs
             bytes.writeUtf8(RECOVERY_FENCE_MARKER);
         }
-        log.info("RECOVERY_FENCE written to event log");
+        LOG.info("RECOVERY_FENCE written to event log");
     }
 }

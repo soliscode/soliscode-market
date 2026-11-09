@@ -12,7 +12,7 @@ import org.slf4j.LoggerFactory;
 /// Active in both primary and standby roles.
 public class MarketDataStandbyLagMonitor {
 
-    private static final Logger log = LoggerFactory.getLogger(MarketDataStandbyLagMonitor.class);
+    private static final Logger LOG = LoggerFactory.getLogger(MarketDataStandbyLagMonitor.class);
 
     private final BookChangedStreamPositionProvider positionProvider;
     private final long lagAlertThreshold;
@@ -38,7 +38,7 @@ public class MarketDataStandbyLagMonitor {
         long lag = tail - lastAppliedPosition;
         currentLag = lag;
         if (lag > lagAlertThreshold) {
-            log.warn("MarketData standby lag too high: lag={} threshold={}", lag, lagAlertThreshold);
+            LOG.warn("MarketData standby lag too high: lag={} threshold={}", lag, lagAlertThreshold);
             // In a complete implementation, increment the marketdata.ha.standby.lag.events counter
         }
     }

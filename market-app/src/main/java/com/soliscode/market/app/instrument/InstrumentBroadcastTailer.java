@@ -31,7 +31,7 @@ import tools.jackson.databind.ObjectMapper;
 public final class InstrumentBroadcastTailer
         implements Consumer<AdminBroadcastFrame.Decoded> {
 
-    private static final Logger log = LoggerFactory.getLogger(InstrumentBroadcastTailer.class);
+    private static final Logger LOG = LoggerFactory.getLogger(InstrumentBroadcastTailer.class);
 
     private static final Set<Byte> HANDLED_COMMAND_TYPES = Set.of(
             (byte) AdminCommandType.CREATE_INSTRUMENT.wireValue(),
@@ -78,13 +78,13 @@ public final class InstrumentBroadcastTailer
             return;
         }
         if (record.entries().size() != 1) {
-            log.warn("instrument.broadcast.bad-entry-count commandType={} count={}",
+            LOG.warn("instrument.broadcast.bad-entry-count commandType={} count={}",
                     commandType, record.entries().size());
             return;
         }
         AdminBroadcastFrame.Entry entry = record.entries().get(0);
         if (entry.typeTag() != AdminBroadcastFrame.TypeTag.ENTITY_JSON) {
-            log.warn("instrument.broadcast.bad-type-tag commandType={} tag={}",
+            LOG.warn("instrument.broadcast.bad-type-tag commandType={} tag={}",
                     commandType, entry.typeTag());
             return;
         }
@@ -96,8 +96,8 @@ public final class InstrumentBroadcastTailer
 
         try {
             applyRecord(commandType, json, by, record.reason());
-        } catch (Exception ex) {
-            log.error("instrument.broadcast.apply-failed commandType={} keyName={}",
+        } catch (final Exception ex) {
+            LOG.error("instrument.broadcast.apply-failed commandType={} keyName={}",
                     commandType, entry.keyName(), ex);
         }
     }

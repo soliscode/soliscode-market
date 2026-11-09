@@ -74,7 +74,7 @@ class BestPricesSystemTest {
 
     @AfterAll
     static void stopTheVenue() {
-        for (ArtioFixTestClient client : new ArtioFixTestClient[] {buyer, seller}) {
+        for (final ArtioFixTestClient client : new ArtioFixTestClient[] {buyer, seller}) {
             if (client != null) {
                 client.stop();
             }

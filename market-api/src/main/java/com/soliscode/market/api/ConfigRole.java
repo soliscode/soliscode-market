@@ -64,7 +64,7 @@ public enum ConfigRole {
             case RISK_ADMIN -> roles.contains(RISK_ADMIN.name());
             case FIRM_ADMIN -> {
                 if (firmId == null) {
-                    for (String r : roles) {
+                    for (final String r : roles) {
                         if (r.startsWith(FIRM_ADMIN_PREFIX)) {
                             yield true;
                         }
@@ -96,7 +96,7 @@ public enum ConfigRole {
         }
         try {
             return Integer.parseInt(encoded.substring(FIRM_ADMIN_PREFIX.length()));
-        } catch (NumberFormatException e) {
+        } catch (final NumberFormatException e) {
             return null;
         }
     }

@@ -49,7 +49,7 @@ class PreTradeValidatorNotionalTest {
     @BeforeEach
     void setUp() {
         instrumentService = new InMemoryInstrumentService();
-        for (int id : new int[] {EQUITY, TREASURY}) {
+        for (final int id : new int[] {EQUITY, TREASURY}) {
             instrumentService.applyInstrumentCreated(
                     new Instrument(id, id == EQUITY ? "AAPL" : "UST10Y", 1, 0, 0, 1, 0, TradingMode.ORDER,
                             0, 0, false, null, 0, 0, false, false, "DEFAULT", 0, 0),
@@ -203,7 +203,7 @@ class PreTradeValidatorNotionalTest {
                 "SENDER", "TARGET", 0, SessionRegistry.SessionType.ORDER_ENTRY, Set.of(), true));
         sessions.bindSessionId(1, Objects.requireNonNull(sessions.get("SENDER", "TARGET")));
         InMemorySystemConfigService config = new InMemorySystemConfigService();
-        for (LimitType type : LimitType.values()) {
+        for (final LimitType type : LimitType.values()) {
             config.applyReplayed(Objects.requireNonNull(RiskKeys.BY_LIMIT_TYPE.get(type)), risk.limitFor(type));
         }
         PreTradeValidator v = new PreTradeValidator(

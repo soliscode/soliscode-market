@@ -70,7 +70,7 @@ public final class ArtioTempArtifacts {
         boolean created = !Files.exists(dir);
         try {
             Files.createDirectories(dir);
-        } catch (IOException e) {
+        } catch (final IOException e) {
             throw new IllegalStateException("market.work-dir: cannot create " + dir + ": " + e.getMessage(), e);
         }
         LOG.info("Artio and Aeron working files go under {} (market.work-dir)", dir);
@@ -103,7 +103,7 @@ public final class ArtioTempArtifacts {
         Path dir = newPath(prefix);
         try {
             Files.createDirectories(dir);
-        } catch (IOException e) {
+        } catch (final IOException e) {
             throw new IllegalStateException("cannot create " + dir + ": " + e.getMessage(), e);
         }
         return dir.resolve("monitoring").toString();
@@ -139,7 +139,7 @@ public final class ArtioTempArtifacts {
                         walk.sorted(Comparator.reverseOrder()).forEach(f -> {
                             try {
                                 Files.deleteIfExists(f);
-                            } catch (IOException e) {
+                            } catch (final IOException e) {
                                 LOG.debug("Artio temp artifact not deleted: {} ({})", f, e.toString());
                             }
                         });
@@ -148,7 +148,7 @@ public final class ArtioTempArtifacts {
                     Files.deleteIfExists(p);
                 }
                 deleted++;
-            } catch (IOException e) {
+            } catch (final IOException e) {
                 LOG.warn("Artio temp artifact cleanup failed for {}: {}", p, e.toString());
             }
         }
@@ -159,7 +159,7 @@ public final class ArtioTempArtifacts {
         if (ownsBaseDir) {
             try {
                 Files.deleteIfExists(baseDir);
-            } catch (IOException e) {
+            } catch (final IOException e) {
                 LOG.info("Working directory {} not removed: {}", baseDir, e.toString());
             }
         }

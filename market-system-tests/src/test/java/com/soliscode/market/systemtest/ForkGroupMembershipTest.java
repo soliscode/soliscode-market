@@ -29,10 +29,10 @@ class ForkGroupMembershipTest {
     @Test
     void everySystemTestClassIsInExactlyOneForkGroup() throws IOException {
         Map<String, Integer> memberCounts = new HashMap<>();
-        for (Class<?> suite : SUITES) {
+        for (final Class<?> suite : SUITES) {
             SelectClasses sel = suite.getAnnotation(SelectClasses.class);
             assertThat(sel).as("suite %s has @SelectClasses", suite).isNotNull();
-            for (Class<?> member : sel.value()) {
+            for (final Class<?> member : sel.value()) {
                 memberCounts.merge(member.getSimpleName(), 1, Integer::sum);
             }
         }

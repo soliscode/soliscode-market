@@ -44,7 +44,7 @@ public final class JdbcBestExecutionRecords implements RfqBestExecutionRecords {
             try (ResultSet rs = ps.executeQuery()) {
                 return rs.next() ? Optional.of(BestExecutionJson.parse(rs.getString(1)).record()) : Optional.empty();
             }
-        } catch (SQLException | IllegalArgumentException e) {
+        } catch (final SQLException | IllegalArgumentException e) {
             throw new ReadFailedException("Failed to read the best-execution record of RFQ " + rfqId, e);
         }
     }
@@ -69,7 +69,7 @@ public final class JdbcBestExecutionRecords implements RfqBestExecutionRecords {
                 }
             }
             return new Page(records, more);
-        } catch (SQLException | IllegalArgumentException e) {
+        } catch (final SQLException | IllegalArgumentException e) {
             throw new ReadFailedException("Failed to read the best-execution records of " + date, e);
         }
     }

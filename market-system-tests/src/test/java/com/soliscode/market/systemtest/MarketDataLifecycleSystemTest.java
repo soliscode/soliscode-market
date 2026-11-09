@@ -123,7 +123,7 @@ class MarketDataLifecycleSystemTest extends TopologyASystemTest {
         assertThatSnapshot(artioMarketDataClient.awaitSnapshot("AAPL", TIMEOUT)).hasSymbol("AAPL");
         assertThatSnapshot(artioMarketDataClient.awaitSnapshot("MSFT", TIMEOUT)).hasSymbol("MSFT");
 
-        for (String symbol : new String[] {"AAPL", "MSFT"}) {
+        for (final String symbol : new String[] {"AAPL", "MSFT"}) {
             String id = UUID.randomUUID().toString().substring(0, 8);
             artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                     .clOrdId(id).symbol(symbol).side('1').orderType('2')
@@ -137,7 +137,7 @@ class MarketDataLifecycleSystemTest extends TopologyASystemTest {
         // One unsubscribe naming both stops both.
         artioMarketDataClient.unsubscribeAll("AAPL", "MSFT");
         artioMarketDataClient.clearCaptured();
-        for (String symbol : new String[] {"AAPL", "MSFT"}) {
+        for (final String symbol : new String[] {"AAPL", "MSFT"}) {
             String id = UUID.randomUUID().toString().substring(0, 8);
             artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                     .clOrdId(id).symbol(symbol).side('1').orderType('2')

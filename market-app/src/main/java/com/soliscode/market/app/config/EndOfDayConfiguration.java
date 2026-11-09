@@ -40,7 +40,7 @@ import com.soliscode.market.session.MutableRfqCommand;
 @Profile("session-active")
 public class EndOfDayConfiguration {
 
-    private static final Logger log = LoggerFactory.getLogger(EndOfDayConfiguration.class);
+    private static final Logger LOG = LoggerFactory.getLogger(EndOfDayConfiguration.class);
 
     /// Creates the end-of-day configuration.
     public EndOfDayConfiguration() {}
@@ -59,9 +59,9 @@ public class EndOfDayConfiguration {
             final ObjectProvider<PersistenceProperties> persistence) {
         Path directory = stateDirectory(eod.getIfAvailable(), persistence.getIfAvailable());
         if (directory == null) {
-            log.info("End of day: no state directory; the last completed business date is kept in memory");
+            LOG.info("End of day: no state directory; the last completed business date is kept in memory");
         } else {
-            log.info("End of day: the last completed business date is kept in {}", directory);
+            LOG.info("End of day: the last completed business date is kept in {}", directory);
         }
         return new EndOfDayLedger(directory);
     }
@@ -114,7 +114,7 @@ public class EndOfDayConfiguration {
             });
         }
         testReset.ifAvailable(reset -> reset.setEndOfDayRun(run));
-        log.info("End of day: trigger {}{}, settlement {}", run.trigger(),
+        LOG.info("End of day: trigger {}{}, settlement {}", run.trigger(),
                 trigger == EndOfDayRun.Trigger.ADMIN_CUT ? " at " + adminCutTime(eod.getIfAvailable(), trigger) : "",
                 settlement == null ? "not configured" : "configured");
         return run;
@@ -157,7 +157,7 @@ public class EndOfDayConfiguration {
         }
         try {
             return EndOfDayRun.Trigger.valueOf(eod.trigger().trim().toUpperCase(Locale.ROOT));
-        } catch (IllegalArgumentException e) {
+        } catch (final IllegalArgumentException e) {
             throw new IllegalStateException(
                     "market.eod.trigger: '" + eod.trigger() + "' is not SCHEDULE, MANUAL or ADMIN_CUT", e);
         }
@@ -181,7 +181,7 @@ public class EndOfDayConfiguration {
         }
         try {
             return LocalTime.parse(value.trim());
-        } catch (DateTimeParseException e) {
+        } catch (final DateTimeParseException e) {
             throw new IllegalStateException("market.eod.admin-cut-time: '" + value + "' is not HH:mm", e);
         }
     }

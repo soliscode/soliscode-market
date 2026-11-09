@@ -60,7 +60,7 @@ public class DepthCacheStore {
 
     /// Clears all depth entries. Used by test reset for isolation between tests.
     public void reset() {
-        for (DepthCacheEntry entry : entries.values()) {
+        for (final DepthCacheEntry entry : entries.values()) {
             entry.clear();
         }
     }

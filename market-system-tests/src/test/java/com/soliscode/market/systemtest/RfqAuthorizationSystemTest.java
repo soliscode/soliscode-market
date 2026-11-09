@@ -48,7 +48,8 @@ class RfqAuthorizationSystemTest extends TopologyASystemTest {
         dealer = additionalArtioOrderEntryClient("ARTIOCLIENT2");
         otherDealer = additionalArtioOrderEntryClient("ARTIOCLIENT3");
         outsider = additionalArtioOrderEntryClient("ARTIOCLIENT2B");
-        for (ArtioFixTestClient c : new ArtioFixTestClient[] {artioOrderEntryClient, dealer, otherDealer, outsider}) {
+        for (final ArtioFixTestClient c
+                : new ArtioFixTestClient[] {artioOrderEntryClient, dealer, otherDealer, outsider}) {
             c.clearCaptured();
         }
     }

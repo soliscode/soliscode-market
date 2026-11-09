@@ -83,7 +83,7 @@ public final class PooledArtioClientSupport {
                             REGISTRATION_WAIT);
                 }
                 return c;
-            } catch (RuntimeException e) {
+            } catch (final RuntimeException e) {
                 last = e;
                 stopQuietly(c);
                 backoff();
@@ -123,7 +123,7 @@ public final class PooledArtioClientSupport {
             try {
                 c.start();
                 return c;
-            } catch (RuntimeException e) {
+            } catch (final RuntimeException e) {
                 last = e;
                 stopQuietly(c);
                 backoff();
@@ -151,13 +151,13 @@ public final class PooledArtioClientSupport {
         }
         try {
             svc.addSession(new NewSessionRequest(
-                            clientCompId, acceptorCompId, /*firmId=*/ 1,
-                            SessionType.ORDER_ENTRY, Set.of(), /*cancelOnDisconnect=*/ false),
+                            clientCompId, acceptorCompId, /*firmIdArg=*/ 1,
+                            SessionType.ORDER_ENTRY, Set.of(), /*cancelOnDisconnectArg=*/ false),
                     POOL_PRINCIPAL, "T-0139 pooled OE session").get();
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException("Interrupted registering " + clientCompId, e);
-        } catch (ExecutionException e) {
+        } catch (final ExecutionException e) {
             throw new IllegalStateException("Failed to register pooled OE session "
                     + clientCompId, e.getCause());
         }
@@ -184,7 +184,7 @@ public final class PooledArtioClientSupport {
     private static void stopQuietly(final ArtioMarketDataTestClient c) {
         try {
             c.stop();
-        } catch (RuntimeException ignore) {
+        } catch (final RuntimeException ignore) {
             // half-session — abandoned; the next attempt uses a fresh CompID
         }
     }
@@ -192,7 +192,7 @@ public final class PooledArtioClientSupport {
     private static void stopQuietly(final ArtioFixTestClient c) {
         try {
             c.stop();
-        } catch (RuntimeException ignore) {
+        } catch (final RuntimeException ignore) {
             // half-session — abandoned; the next attempt uses a fresh CompID
         }
     }

@@ -25,7 +25,7 @@ import com.soliscode.market.api.TradingState;
 /// Thread safety: NOT thread-safe. Called exclusively from the matching thread (thread 0).
 public final class AdminCommandProcessor {
 
-    private static final Logger log = LoggerFactory.getLogger(AdminCommandProcessor.class);
+    private static final Logger LOG = LoggerFactory.getLogger(AdminCommandProcessor.class);
 
     // T-0202: per-instrument processors and their state. Null when built from the legacy arrays.
     private final @Nullable MatchingInstruments instruments;
@@ -135,8 +135,8 @@ public final class AdminCommandProcessor {
         AdminCommandType cmdType;
         try {
             cmdType = resolveType(type);
-        } catch (IllegalArgumentException e) {
-            log.warn("AdminCommandProcessor: unknown command type {}", type);
+        } catch (final IllegalArgumentException e) {
+            LOG.warn("AdminCommandProcessor: unknown command type {}", type);
             return;
         }
 
@@ -165,7 +165,7 @@ public final class AdminCommandProcessor {
         int instrumentId = command.instrumentId();
         TradingState targetState = resolveTargetState(command, cmdType);
         if (targetState == null) {
-            log.warn("AdminCommandProcessor: cannot resolve target state for type {}", type);
+            LOG.warn("AdminCommandProcessor: cannot resolve target state for type {}", type);
             return;
         }
 
@@ -173,7 +173,7 @@ public final class AdminCommandProcessor {
             // Apply to all instruments
             MatchingInstruments registry = instruments;
             if (registry != null) {
-                for (InstrumentProcessor processor : registry.all()) {
+                for (final InstrumentProcessor processor : registry.all()) {
                     processor.handleStateTransition(targetState, AuctionSubPhase.NONE);
                 }
                 return;
@@ -198,27 +198,27 @@ public final class AdminCommandProcessor {
         if (store != null) {
             store.transition(instrumentId, targetState);
         } else {
-            log.warn("AdminCommandProcessor: no matching state for instrumentId {}", instrumentId);
+            LOG.warn("AdminCommandProcessor: no matching state for instrumentId {}", instrumentId);
         }
     }
 
-    /// -------------------------------------------------------------------------
-    /// Internal helpers
-    /// -------------------------------------------------------------------------
+    // -------------------------------------------------------------------------
+    // Internal helpers
+    // -------------------------------------------------------------------------
 
     private void handleUpdateConfig(final AdminCommand command) {
         if (configProvider == null) {
-            log.warn("UPDATE_CONFIG received but no ConfigProvider is configured");
+            LOG.warn("UPDATE_CONFIG received but no ConfigProvider is configured");
             return;
         }
         String key = command.configKey();
         if (key == null || key.isEmpty()) {
-            log.warn("UPDATE_CONFIG received with empty config key");
+            LOG.warn("UPDATE_CONFIG received with empty config key");
             return;
         }
         long value = command.parameter();
         configProvider.set(key, value);
-        log.info("Config updated via admin command: {} = {}", key, value);
+        LOG.info("Config updated via admin command: {} = {}", key, value);
     }
 
     private @Nullable InstrumentStateStore stateStore(final int instrumentId) {
@@ -235,7 +235,7 @@ public final class AdminCommandProcessor {
     }
 
     private void handleKillSwitch(final AdminCommand command, final AdminCommandType cmdType) {
-        for (InstrumentProcessor processor : processors()) {
+        for (final InstrumentProcessor processor : processors()) {
             if (processor == null) {
                 continue;
             }
@@ -263,7 +263,7 @@ public final class AdminCommandProcessor {
     }
 
     private static AdminCommandType resolveType(final int wireValue) {
-        for (AdminCommandType t : AdminCommandType.values()) {
+        for (final AdminCommandType t : AdminCommandType.values()) {
             if (t.wireValue()
                     == wireValue) {
                 return t;
@@ -359,11 +359,11 @@ public final class AdminCommandProcessor {
             }
             evicted++;
             if (evicted == 1L) {
-                log.warn("Bust window full: from now on each new fill makes the oldest one unbustable (the window "
+                LOG.warn("Bust window full: from now on each new fill makes the oldest one unbustable (the window "
                         + "holds the last {} fills of this shard: market.matching.order-state-pool-size)",
                         fillEntryPool != null ? fillEntryPool.capacity() : 0);
             } else if (evicted % 1_000_000L == 0L) {
-                log.info("Bust window: {} fills have left it since start", evicted);
+                LOG.info("Bust window: {} fills have left it since start", evicted);
             }
             return true;
         }
@@ -447,15 +447,15 @@ public final class AdminCommandProcessor {
         this.bustEventListener = listener;
     }
 
-    /// -------------------------------------------------------------------------
-    /// Feature 022: Bust handling
-    /// -------------------------------------------------------------------------
+    // -------------------------------------------------------------------------
+    // Feature 022: Bust handling
+    // -------------------------------------------------------------------------
 
     private void handleBust(final AdminCommand command, final long seqNo) {
         long fillId = command.fillId();
         FillEntry entry = fillIndex.get(fillId);
         if (entry == null || entry.busted()) {
-            log.warn("bust-correction.late-failure fillId={} commandType=BUST_TRADE seqNo={}",
+            LOG.warn("bust-correction.late-failure fillId={} commandType=BUST_TRADE seqNo={}",
                      fillId, seqNo);
             return;
         }
@@ -491,15 +491,15 @@ public final class AdminCommandProcessor {
         }
     }
 
-    /// -------------------------------------------------------------------------
-    /// Feature 022: Correction handling
-    /// -------------------------------------------------------------------------
+    // -------------------------------------------------------------------------
+    // Feature 022: Correction handling
+    // -------------------------------------------------------------------------
 
     private void handleCorrect(final AdminCommand command, final long seqNo) {
         long fillId = command.fillId();
         FillEntry entry = fillIndex.get(fillId);
         if (entry == null || entry.busted()) {
-            log.warn("bust-correction.late-failure fillId={} commandType=CORRECT_TRADE seqNo={}",
+            LOG.warn("bust-correction.late-failure fillId={} commandType=CORRECT_TRADE seqNo={}",
                      fillId, seqNo);
             return;
         }
@@ -578,7 +578,7 @@ public final class AdminCommandProcessor {
         // hands it to the session transport, which finds the session from the orderId's upper
         // 16 bits. T-0202: with one processor per instrument, routing through every processor
         // would deliver one copy per instrument.
-        for (InstrumentProcessor processor : processors()) {
+        for (final InstrumentProcessor processor : processors()) {
             if (processor != null) {
                 processor.routeBustCorrectionEvent(bustEvent);
                 return;

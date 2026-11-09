@@ -77,7 +77,7 @@ public final class InMemoryEventJournal implements EventJournal {
 
     private long slowestReleased() {
         long slowest = written.get();
-        for (Reader reader : readers) {
+        for (final Reader reader : readers) {
             slowest = Math.min(slowest, reader.released);
         }
         return slowest;

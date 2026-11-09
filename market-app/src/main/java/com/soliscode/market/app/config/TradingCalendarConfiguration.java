@@ -32,7 +32,7 @@ import com.soliscode.market.refdata.InMemoryTradingCalendar.SpecialSession;
 @EnableConfigurationProperties(TradingCalendarProperties.class)
 public class TradingCalendarConfiguration {
 
-    private static final Logger log = LoggerFactory.getLogger(TradingCalendarConfiguration.class);
+    private static final Logger LOG = LoggerFactory.getLogger(TradingCalendarConfiguration.class);
     private static final String PREFIX = "market.trading-calendar";
 
     /// Creates the trading calendar configuration.
@@ -46,7 +46,7 @@ public class TradingCalendarConfiguration {
     @Bean
     public TradingCalendar tradingCalendar(final TradingCalendarProperties properties) {
         InMemoryTradingCalendar calendar = fromProperties(properties);
-        log.info("Trading calendar: trading days {}, {} closed date(s), {} special session(s)",
+        LOG.info("Trading calendar: trading days {}, {} closed date(s), {} special session(s)",
                 calendar.tradingDays(), calendar.closedDates().size(), calendar.specialSessions().size());
         return calendar;
     }
@@ -61,16 +61,16 @@ public class TradingCalendarConfiguration {
         if (properties.tradingDays() == null) {
             tradingDays.addAll(EnumSet.range(DayOfWeek.MONDAY, DayOfWeek.FRIDAY));
         } else {
-            for (String day : properties.tradingDays()) {
+            for (final String day : properties.tradingDays()) {
                 tradingDays.add(dayOfWeek(day));
             }
         }
         Set<LocalDate> closedDates = new HashSet<>();
-        for (String date : orEmpty(properties.closedDates())) {
+        for (final String date : orEmpty(properties.closedDates())) {
             closedDates.add(date(PREFIX + ".closed-dates", date));
         }
         Map<LocalDate, SpecialSession> specialSessions = new HashMap<>();
-        for (TradingCalendarProperties.SpecialSession session : orEmpty(properties.specialSessions())) {
+        for (final TradingCalendarProperties.SpecialSession session : orEmpty(properties.specialSessions())) {
             LocalDate date = date(PREFIX + ".special-sessions[].date", session.date());
             try {
                 SpecialSession previous = specialSessions.put(date, new SpecialSession(
@@ -79,13 +79,13 @@ public class TradingCalendarConfiguration {
                 if (previous != null) {
                     throw new IllegalStateException(PREFIX + ".special-sessions: " + date + " is listed twice");
                 }
-            } catch (IllegalArgumentException e) {
+            } catch (final IllegalArgumentException e) {
                 throw new IllegalStateException(PREFIX + ".special-sessions: " + date + ": " + e.getMessage(), e);
             }
         }
         try {
             return new InMemoryTradingCalendar(tradingDays, closedDates, specialSessions);
-        } catch (IllegalArgumentException e) {
+        } catch (final IllegalArgumentException e) {
             throw new IllegalStateException(PREFIX + ": " + e.getMessage(), e);
         }
     }
@@ -97,7 +97,7 @@ public class TradingCalendarConfiguration {
     private static DayOfWeek dayOfWeek(final @Nullable String text) {
         try {
             return DayOfWeek.valueOf(String.valueOf(text).trim().toUpperCase(Locale.ROOT));
-        } catch (IllegalArgumentException e) {
+        } catch (final IllegalArgumentException e) {
             throw new IllegalStateException(
                     PREFIX + ".trading-days: '" + text + "' is not a day of the week (MONDAY … SUNDAY)", e);
         }
@@ -109,7 +109,7 @@ public class TradingCalendarConfiguration {
         }
         try {
             return LocalDate.parse(text.trim());
-        } catch (DateTimeParseException e) {
+        } catch (final DateTimeParseException e) {
             throw new IllegalStateException(key + ": '" + text + "' is not a date (YYYY-MM-DD)", e);
         }
     }
@@ -120,7 +120,7 @@ public class TradingCalendarConfiguration {
         }
         try {
             return LocalTime.parse(text.trim());
-        } catch (DateTimeParseException e) {
+        } catch (final DateTimeParseException e) {
             throw new IllegalStateException(key + ": '" + text + "' is not a time (HH:MM or HH:MM:SS)", e);
         }
     }

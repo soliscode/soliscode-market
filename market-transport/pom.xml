@@ -16,7 +16,8 @@
     <description>Transport and Codec implementations: InProcessTransport, SocketTransport, SbeCodec, TextCodec</description>
 
     <properties>
-        <jacoco.minimum.coverage>0.75</jacoco.minimum.coverage>
+        <!-- T-0371: line coverage (the parent's counter), measured 0.8466, rounded down -->
+        <jacoco.minimum.coverage>0.84</jacoco.minimum.coverage>
     </properties>
 
     <dependencies>
@@ -132,14 +133,6 @@
                         <version>${sbe.version}</version>
                     </dependency>
                 </dependencies>
-            </plugin>
-            <!-- Surefire: add required JVM opens for Agrona UnsafeBuffer in tests -->
-            <plugin>
-                <groupId>org.apache.maven.plugins</groupId>
-                <artifactId>maven-surefire-plugin</artifactId>
-                <configuration>
-                    <argLine>--enable-preview --sun-misc-unsafe-memory-access=allow -XX:+EnableDynamicAgentLoading -Xshare:off --add-exports java.base/jdk.internal.ref=ALL-UNNAMED --add-opens java.base/jdk.internal.misc=ALL-UNNAMED --add-opens java.base/sun.nio.ch=ALL-UNNAMED --add-opens java.base/java.lang.reflect=ALL-UNNAMED --add-opens java.base/java.lang=ALL-UNNAMED @{jacoco.surefireArgLine}</argLine>
-                </configuration>
             </plugin>
             <plugin>
                 <groupId>org.codehaus.mojo</groupId>

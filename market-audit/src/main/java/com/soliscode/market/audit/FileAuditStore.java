@@ -50,7 +50,7 @@ public final class FileAuditStore implements AuditStore {
         }
         try {
             return Long.parseLong(Files.readString(file, StandardCharsets.UTF_8).trim());
-        } catch (IOException | NumberFormatException e) {
+        } catch (final IOException | NumberFormatException e) {
             throw new AuditWriteException("Failed to read the audit position in " + file, e);
         }
     }
@@ -58,7 +58,7 @@ public final class FileAuditStore implements AuditStore {
     @Override
     public void write(final List<? extends AuditRecord> records, final int source, final long position) {
         try {
-            for (AuditRecord record : records) {
+            for (final AuditRecord record : records) {
                 switch (record) {
                     case TradeRecord trade -> {
                         BufferedWriter w = writerFor(trade.tradeDate());
@@ -80,7 +80,7 @@ public final class FileAuditStore implements AuditStore {
             if (b != null) {
                 b.flush();
             }
-        } catch (IOException | RuntimeException e) {
+        } catch (final IOException | RuntimeException e) {
             closeWriter();
             throw new AuditWriteException("Failed to write " + records.size() + " audit record(s) in " + dir, e);
         }
@@ -140,7 +140,7 @@ public final class FileAuditStore implements AuditStore {
             } finally {
                 Files.deleteIfExists(temp);
             }
-        } catch (IOException e) {
+        } catch (final IOException e) {
             throw new AuditWriteException("Failed to write the audit position in " + file, e);
         }
     }
@@ -158,7 +158,7 @@ public final class FileAuditStore implements AuditStore {
         if (w != null) {
             try {
                 w.close();
-            } catch (IOException e) {
+            } catch (final IOException e) {
                 // the next write opens the file again
             }
         }

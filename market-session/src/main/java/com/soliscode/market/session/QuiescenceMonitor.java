@@ -23,7 +23,7 @@ import com.soliscode.market.api.RealTime;
 /// uses `AtomicLong`. The monitor thread reads conditions periodically.
 public final class QuiescenceMonitor implements Runnable {
 
-    private static final Logger log = LoggerFactory.getLogger(QuiescenceMonitor.class);
+    private static final Logger LOG = LoggerFactory.getLogger(QuiescenceMonitor.class);
     private static final long CHECK_INTERVAL_MS = 500L;
 
     /// Action to take when the quiescence wait exceeds the maximum.
@@ -96,11 +96,11 @@ public final class QuiescenceMonitor implements Runnable {
                 long elapsedSec = (nowMs - monitorStart) / 1000L;
                 if (elapsedSec >= maxWaitSeconds) {
                     if (timeoutAction == TimeoutAction.FORCE) {
-                        log.warn("Quiescence max-wait ({} s) exceeded — forcing shutdown", maxWaitSeconds);
+                        LOG.warn("Quiescence max-wait ({} s) exceeded — forcing shutdown", maxWaitSeconds);
                         onQuiescence.run();
                         return;
                     } else {
-                        log.warn("Quiescence max-wait ({} s) exceeded in ALERT mode — continuing to wait",
+                        LOG.warn("Quiescence max-wait ({} s) exceeded in ALERT mode — continuing to wait",
                                 maxWaitSeconds);
                     }
                 }
@@ -116,7 +116,7 @@ public final class QuiescenceMonitor implements Runnable {
 
             boolean allQuiet = noCommands && activeRfqs == 0 && outboundDepth == 0;
 
-            log.debug("Quiescence check: noCommands={} activeRfqs={} outboundDepth={}",
+            LOG.debug("Quiescence check: noCommands={} activeRfqs={} outboundDepth={}",
                       noCommands, activeRfqs, outboundDepth);
 
             if (allQuiet) {
@@ -125,7 +125,7 @@ public final class QuiescenceMonitor implements Runnable {
                 } else {
                     long quietSec = (nowMs - quietStart) / 1000L;
                     if (quietSec >= minQuietSeconds) {
-                        log.info("Quiescence achieved after {} s of quiet", quietSec);
+                        LOG.info("Quiescence achieved after {} s of quiet", quietSec);
                         quiescent = true;
                         onQuiescence.run();
                         return;

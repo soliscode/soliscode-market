@@ -76,7 +76,7 @@ import com.soliscode.market.transport.inprocess.MutableMatchingCommand;
 ///   set — tests that mutate them own their own teardown.)
 public class TestResetService implements VenueClockAware {
 
-    private static final Logger log =
+    private static final Logger LOG =
             LoggerFactory.getLogger(TestResetService.class);
 
     private volatile @Nullable EndOfDayRun endOfDayRun;
@@ -232,7 +232,7 @@ public class TestResetService implements VenueClockAware {
         this.venueResetBroadcast = venueResetBroadcastArg;
         this.featureCatalogKeys = featureCatalogKeysArg;
         if (marketDataFIXAcceptorArg == null) {
-            log.warn("test-reset.market-data-fix-acceptor-absent — "
+            LOG.warn("test-reset.market-data-fix-acceptor-absent — "
                     + "skipping MD-acceptor reset steps. Expected on "
                     + "topology-C primary; the relay process drains its "
                     + "own subscriber state independently.");
@@ -299,7 +299,7 @@ public class TestResetService implements VenueClockAware {
         // 2. Wait for any in-flight poller iteration to finish
         try {
             Thread.sleep(10);
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
         }
 
@@ -329,7 +329,7 @@ public class TestResetService implements VenueClockAware {
 
         try {
             Thread.sleep(50);
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
         }
 
@@ -346,7 +346,7 @@ public class TestResetService implements VenueClockAware {
 
         try {
             Thread.sleep(50);
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
         }
 
@@ -364,7 +364,7 @@ public class TestResetService implements VenueClockAware {
                     TradingState.CONTINUOUS, AuctionSubPhase.NONE);
             try {
                 Thread.sleep(50);
-            } catch (InterruptedException e) {
+            } catch (final InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
         }
@@ -376,7 +376,7 @@ public class TestResetService implements VenueClockAware {
         // transport: its reader passes over those the reset made (the poller is paused).
         if (artioOutboundEventPoller != null
                 && !artioOutboundEventPoller.skipJournalToTail(Duration.ofSeconds(5))) {
-            log.warn("Test reset: the outbound-event poller did not move to the journal's tail in time");
+            LOG.warn("Test reset: the outbound-event poller did not move to the journal's tail in time");
         }
 
         // 10. Drain BookChanged events, clear subscriptions, and reset depth cache.
@@ -426,7 +426,7 @@ public class TestResetService implements VenueClockAware {
         //     `resumeFirm` resolves synchronously for in-memory
         //     impl; we join() rather than fire-and-forget so the
         //     reset is observable before the next test method runs.
-        for (Firm firm : membershipService.allFirms()) {
+        for (final Firm firm : membershipService.allFirms()) {
             if (firm.suspended()) {
                 membershipService.resumeFirm(
                                 firm.id(), Principal.SYSTEM,
@@ -445,17 +445,17 @@ public class TestResetService implements VenueClockAware {
         //     the typed-config reset step the class-level note promised
         //     once the RESET_CONFIG_TYPED path landed.
         if (systemConfigService != null && rateLimitKeys != null) {
-            for (ConfigKey<?> key : rateLimitKeys.all()) {
+            for (final ConfigKey<?> key : rateLimitKeys.all()) {
                 resetKey(key);
             }
         }
         if (systemConfigService != null && collarKeys != null) {
-            for (ConfigKey<?> key : collarKeys.all()) {
+            for (final ConfigKey<?> key : collarKeys.all()) {
                 resetKey(key);
             }
         }
         if (systemConfigService != null && featureCatalogKeys != null) {
-            for (ConfigKey<?> key : featureCatalogKeys.all()) {
+            for (final ConfigKey<?> key : featureCatalogKeys.all()) {
                 resetKey(key);
             }
         }
@@ -485,7 +485,7 @@ public class TestResetService implements VenueClockAware {
         //     No-op in Topology A (no broadcast channel / no peers).
         publishVenueReset();
 
-        log.debug("Test reset complete");
+        LOG.debug("Test reset complete");
     }
 
     /// Publishes a `RESET_VENUE_STATE` record on the admin broadcast channel
@@ -510,8 +510,8 @@ public class TestResetService implements VenueClockAware {
                     "test-reset", List.of(), "venue reset",
                     List.of(marker));
             channel.publish(scratch, 0, len);
-        } catch (RuntimeException e) {
-            log.warn("test-reset.venue-reset-broadcast-failed", e);
+        } catch (final RuntimeException e) {
+            LOG.warn("test-reset.venue-reset-broadcast-failed", e);
         }
     }
 
@@ -528,8 +528,8 @@ public class TestResetService implements VenueClockAware {
         }
         try {
             svc.reset(key, Principal.SYSTEM, "test reset").join();
-        } catch (RuntimeException e) {
-            log.warn("test-reset.rate-limit-key-reset-failed key={}", key.name(), e);
+        } catch (final RuntimeException e) {
+            LOG.warn("test-reset.rate-limit-key-reset-failed key={}", key.name(), e);
         }
     }
 }

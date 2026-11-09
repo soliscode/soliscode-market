@@ -79,7 +79,7 @@ class AdminUiPluginJarIT {
 
         assertThat(registry.all()).isNotEmpty();
         Version manifestActionVersion = Version.parse(System.getProperty("solis.action.spi.version"));
-        for (DiscoveredPlugin plugin : registry.all()) {
+        for (final DiscoveredPlugin plugin : registry.all()) {
             if (plugin.servesData()) {
                 assertThat(plugin.descriptor().spiVersion()).as(plugin.pluginId()).isEqualTo(manifestVersion);
             }

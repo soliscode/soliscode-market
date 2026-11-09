@@ -49,7 +49,7 @@ class TopologyCRateLimitSystemTest extends TopologyCRelaySystemTest {
         }
         int ackCount = 0;
         int rejectCount = 0;
-        for (String id : ids) {
+        for (final String id : ids) {
             FixView msg = artioOrderEntryClient.awaitExecReport(id, TIMEOUT);
             char execType = msg.getChar(FixTags.EXEC_TYPE);
             if (execType == '0') {
@@ -95,7 +95,7 @@ class TopologyCRateLimitSystemTest extends TopologyCRelaySystemTest {
                 .clOrdId(overflowId).symbol("AAPL").side('1').orderType('2')
                 .quantity("1").price("100").build(), overflowId);
 
-        for (String id : fillerIds) {
+        for (final String id : fillerIds) {
             artioOrderEntryClient.awaitExecReport(id, TIMEOUT);
         }
         assertThat(artioOrderEntryClient.awaitExecReport(overflowId, TIMEOUT).getChar(FixTags.EXEC_TYPE))
@@ -148,12 +148,12 @@ class TopologyCRateLimitSystemTest extends TopologyCRelaySystemTest {
                     .quantity("1").price("100").build(), id3);
         }
         int totalRejects = 0;
-        for (String id : ids2) {
+        for (final String id : ids2) {
             if (client2.awaitExecReport(id, TIMEOUT).getChar(FixTags.EXEC_TYPE) == '8') {
                 totalRejects++;
             }
         }
-        for (String id : ids3) {
+        for (final String id : ids3) {
             if (client3.awaitExecReport(id, TIMEOUT).getChar(FixTags.EXEC_TYPE) == '8') {
                 totalRejects++;
             }

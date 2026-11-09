@@ -34,7 +34,7 @@ public final class DeployPreconditionGate {
     /// @param ctx the context describing the advance under evaluation
     /// @return the first blocking reason, or empty if all predicates pass
     public Optional<String> check(final DeployContext ctx) {
-        for (Predicate p : predicates) {
+        for (final Predicate p : predicates) {
             Optional<String> reason = p.check(ctx);
             if (reason.isPresent()) {
                 return reason;

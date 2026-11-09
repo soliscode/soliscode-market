@@ -100,7 +100,7 @@ class InexactValueRejectSystemTest extends TopologyASystemTest {
     private static void awaitEndNotice(final ArtioFixTestClient dealer, final String quoteReqId) {
         long deadline = System.nanoTime() + TIMEOUT.toNanos();
         while (!quoteReqId.isEmpty() && System.nanoTime() < deadline) {
-            for (FixView m : dealer.capturedMessages()) {
+            for (final FixView m : dealer.capturedMessages()) {
                 if ("AI".equals(m.msgType()) && quoteReqId.equals(m.getString(FixTags.QUOTE_REQ_ID))
                         && !(m.isSetField(FixTags.QUOTE_ID) && "28801".equals(m.getString(FixTags.QUOTE_ID)))) {
                     return;
@@ -114,7 +114,7 @@ class InexactValueRejectSystemTest extends TopologyASystemTest {
     private static @Nullable FixView statusReport(final ArtioFixTestClient dealer, final String quoteId) {
         long deadline = System.nanoTime() + TIMEOUT.toNanos();
         while (System.nanoTime() < deadline) {
-            for (FixView m : dealer.capturedMessages()) {
+            for (final FixView m : dealer.capturedMessages()) {
                 if ("AI".equals(m.msgType()) && m.isSetField(FixTags.QUOTE_ID)
                         && quoteId.equals(m.getString(FixTags.QUOTE_ID))) {
                     return m;

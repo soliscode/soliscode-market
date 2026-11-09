@@ -55,7 +55,7 @@ public class RfqProcessorPool {
     ///
     /// @param action what to run
     public void forEach(final Consumer<RfqProcessor> action) {
-        for (RfqProcessor processor : all) {
+        for (final RfqProcessor processor : all) {
             action.accept(processor);
         }
     }

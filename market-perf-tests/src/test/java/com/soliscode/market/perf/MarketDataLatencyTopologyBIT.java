@@ -56,7 +56,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 @ExtendWith(EventFeedLoadExtension.class) // T-0194: the I-7 with-feed run
 class MarketDataLatencyTopologyBIT extends IncrementalTopologyBSystemTest {
 
-    private static final Logger log = LoggerFactory.getLogger(MarketDataLatencyTopologyBIT.class);
+    private static final Logger LOG = LoggerFactory.getLogger(MarketDataLatencyTopologyBIT.class);
 
     /// Symbol exercised by all three scenarios. Matches the existing
     /// `application-topology-b-incremental.yml` instrument set.
@@ -144,7 +144,7 @@ class MarketDataLatencyTopologyBIT extends IncrementalTopologyBSystemTest {
     @DisplayName("incremental push latency p99 below dev slo")
     void incrementalPushLatencyP99BelowDevSlo() throws Exception {
         if (!LatencyTaps.enabled()) {
-            log.warn("PERF md.push SKIPPED (dev-B) — latency taps disabled. "
+            LOG.warn("PERF md.push SKIPPED (dev-B) — latency taps disabled. "
                     + "Re-run with -Dmarket.perf.latency-taps=true to capture the "
                     + "matching-side BookChanged → 35=X push percentiles.");
             return;
@@ -206,7 +206,7 @@ class MarketDataLatencyTopologyBIT extends IncrementalTopologyBSystemTest {
         for (int i = 0; i < pushLatencyNs.size(); i++) {
             samples[i] = pushLatencyNs.get(i);
         }
-        log.info("PERF md.push (dev-B) paired_samples={} unpaired={}",
+        LOG.info("PERF md.push (dev-B) paired_samples={} unpaired={}",
                 samples.length, skipped);
         reportPercentiles("md.push (dev-B)", samples,
                 "anchor: Nasdaq ITCH multicast venue-internal 30–75 µs; "
@@ -241,13 +241,13 @@ class MarketDataLatencyTopologyBIT extends IncrementalTopologyBSystemTest {
             orderEntryClient.send(warm);
         }
         orderEntryClient.awaitExecReport("MDB-WU-" + (warmupCount - 1), Duration.ofSeconds(30));
-        log.info("PERF md (dev-B) warmup complete orders={} rate={}/s", warmupCount, WARMUP_RATE);
+        LOG.info("PERF md (dev-B) warmup complete orders={} rate={}/s", warmupCount, WARMUP_RATE);
     }
 
     private static void reportPercentiles(final String label, final long[] samplesNs,
                                            final @Nullable String anchorNote) {
         if (samplesNs.length == 0) {
-            log.warn("PERF {} n=0 — no samples", label);
+            LOG.warn("PERF {} n=0 — no samples", label);
             return;
         }
         long[] sorted = Arrays.copyOf(samplesNs, samplesNs.length);
@@ -257,7 +257,7 @@ class MarketDataLatencyTopologyBIT extends IncrementalTopologyBSystemTest {
         double p99 = percentile(sorted, 0.99) / 1_000_000.0;
         double p999 = percentile(sorted, 0.999) / 1_000_000.0;
         double max = sorted[sorted.length - 1] / 1_000_000.0;
-        log.info("PERF {} n={} p50={} ms p95={} ms p99={} ms p99.9={} ms max={} ms",
+        LOG.info("PERF {} n={} p50={} ms p95={} ms p99={} ms p99.9={} ms max={} ms",
                 label,
                 samplesNs.length,
                 String.format("%.3f", p50),
@@ -266,7 +266,7 @@ class MarketDataLatencyTopologyBIT extends IncrementalTopologyBSystemTest {
                 String.format("%.3f", p999),
                 String.format("%.3f", max));
         if (anchorNote != null) {
-            log.info("PERF {} {}", label, anchorNote);
+            LOG.info("PERF {} {}", label, anchorNote);
         }
     }
 

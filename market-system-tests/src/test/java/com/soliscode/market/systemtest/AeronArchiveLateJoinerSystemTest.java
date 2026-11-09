@@ -164,7 +164,7 @@ class AeronArchiveLateJoinerSystemTest {
                 walk.sorted(java.util.Comparator.reverseOrder()).forEach(p -> {
                     try {
                         Files.deleteIfExists(p);
-                    } catch (IOException e) {
+                    } catch (final IOException e) {
                         // best-effort cleanup
                     }
                 });
@@ -270,13 +270,13 @@ class AeronArchiveLateJoinerSystemTest {
 
     private static void safeStop(final ArtioFixTestClient c) {
         if (c != null) {
-            try { c.stop(); } catch (Exception ignore) { /* shutdown */ }
+            try { c.stop(); } catch (final Exception ignore) { /* shutdown */ }
         }
     }
 
     private static void safeStop(final ArtioMarketDataTestClient c) {
         if (c != null) {
-            try { c.stop(); } catch (Exception ignore) { /* shutdown */ }
+            try { c.stop(); } catch (final Exception ignore) { /* shutdown */ }
         }
     }
 }

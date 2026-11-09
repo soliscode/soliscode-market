@@ -31,7 +31,7 @@ import com.soliscode.market.transport.inprocess.MutableMatchingEvent;
 /// thread.
 public final class EventLogRelayTransport implements EventLogTailer {
 
-    private static final Logger log =
+    private static final Logger LOG =
             LoggerFactory.getLogger(EventLogRelayTransport.class);
 
     /// Handshake size: 4-byte shardId + 8-byte startPosition.
@@ -137,7 +137,7 @@ public final class EventLogRelayTransport implements EventLogTailer {
             decodeEvent(payloadBuffer, reusableEvent);
             currentPosition = reusableEvent.eventSeqNo();
             return reusableEvent;
-        } catch (IOException e) {
+        } catch (final IOException e) {
             handleDisconnect(e.getMessage());
             return null;
         }
@@ -149,13 +149,14 @@ public final class EventLogRelayTransport implements EventLogTailer {
     }
 
     /// Closes the transport and releases the socket.
+    @Override
     public void close() {
         connected = false;
         SocketChannel ch = channel;
         if (ch != null) {
             try {
                 ch.close();
-            } catch (IOException ignored) {
+            } catch (final IOException ignored) {
                 // best-effort close
             }
             channel = null;
@@ -181,19 +182,19 @@ public final class EventLogRelayTransport implements EventLogTailer {
 
                 channel = ch;
                 connected = true;
-                log.info(
+                LOG.info(
                         "Connected to relay server {}:{}, "
                                 + "shardId={}, position={}",
                         host, port, shardId, currentPosition);
                 return;
-            } catch (IOException e) {
-                log.warn(
+            } catch (final IOException e) {
+                LOG.warn(
                         "Relay connect to {}:{} failed (backoff="
                                 + "{}ms): {}",
                         host, port, backoff, e.getMessage());
                 try {
                     Thread.sleep(backoff);
-                } catch (InterruptedException ie) {
+                } catch (final InterruptedException ie) {
                     Thread.currentThread().interrupt();
                     return;
                 }
@@ -203,13 +204,13 @@ public final class EventLogRelayTransport implements EventLogTailer {
     }
 
     private void handleDisconnect(final @Nullable String reason) {
-        log.warn("Relay disconnected: {}", reason);
+        LOG.warn("Relay disconnected: {}", reason);
         connected = false;
         SocketChannel ch = channel;
         if (ch != null) {
             try {
                 ch.close();
-            } catch (IOException ignored) {
+            } catch (final IOException ignored) {
                 // best-effort close
             }
             channel = null;

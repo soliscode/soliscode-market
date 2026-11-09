@@ -59,7 +59,7 @@ class Fix44OeStandardPluginTest {
     @DisplayName("service loader discovers the plugin")
     void serviceLoaderDiscoversThePlugin() {
         List<String> formatIds = new ArrayList<>();
-        for (OeFixFormatPlugin discovered : ServiceLoader.load(OeFixFormatPlugin.class)) {
+        for (final OeFixFormatPlugin discovered : ServiceLoader.load(OeFixFormatPlugin.class)) {
             formatIds.add(discovered.manifest().formatId());
         }
         assertThat(formatIds).contains(Fix44OeStandardPlugin.FORMAT_ID);

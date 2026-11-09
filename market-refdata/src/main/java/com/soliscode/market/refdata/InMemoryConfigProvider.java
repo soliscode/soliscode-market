@@ -38,7 +38,7 @@ public final class InMemoryConfigProvider implements ConfigProvider {
         if (oldValue != value) {
             List<ConfigChangeListener> keyListeners = listeners.get(key);
             if (keyListeners != null) {
-                for (ConfigChangeListener listener : keyListeners) {
+                for (final ConfigChangeListener listener : keyListeners) {
                     listener.onChanged(key, oldValue, value);
                 }
             }

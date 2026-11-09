@@ -159,10 +159,10 @@ public final class MatchingClusteredService implements ClusteredService {
             loadSnapshot(snapshotImage, built);
         }
         ExclusivePublication publication = clusterArg.aeron().addExclusivePublication(outputChannel, outputStreamId);
-        for (String destination : outputDestinations) {
+        for (final String destination : outputDestinations) {
             publication.addDestination(destination);
         }
-        for (String destination : addedDestinations) {
+        for (final String destination : addedDestinations) {
             if (!outputDestinations.contains(destination)) {
                 publication.addDestination(destination);
             }
@@ -243,8 +243,11 @@ public final class MatchingClusteredService implements ClusteredService {
         }
     }
 
+    // The verdict's ordinal is only part of an in-memory key, compared with the previous one;
+    // it is never stored or sent.
     /// Logs a refused request (a stale epoch, a gap) once for each producer, epoch and verdict in a
     /// row, not once per resend. Duplicates are routine resends and are not logged.
+    @SuppressWarnings("EnumOrdinal")
     private void warnRefused(final int producer, final int epoch, final long request,
             final ProducerMarks.Verdict verdict) {
         if (verdict == ProducerMarks.Verdict.DUPLICATE) {
@@ -367,7 +370,7 @@ public final class MatchingClusteredService implements ClusteredService {
         }
         try {
             instruments.restoreInstrument(instrumentId, arrival.copy, commandNumber);
-        } catch (IllegalStateException e) {
+        } catch (final IllegalStateException e) {
             arrivals.remove(instrumentId);
             refuse(instrumentId, "MIGRATE_LOAD: " + e.getMessage());
             return;
@@ -472,6 +475,9 @@ public final class MatchingClusteredService implements ClusteredService {
         output.refreshed(token);
     }
 
+    // The collar's two enums arrive as their ordinals: the codes the cluster's own COLLAR ingress
+    // (ClusterProtocol, sent by ClusterCommandClient) and this service's snapshot carry.
+    @SuppressWarnings("EnumOrdinal")
     private void applyCollar(final MatchingInstruments instruments) {
         if (collarSet) {
             instruments.updateCollar(MarketOrderPriceProtection.values()[collarProtection], collarWidthBps,
@@ -547,7 +553,7 @@ public final class MatchingClusteredService implements ClusteredService {
         out.putInt(SNAPSHOT_MAGIC).putInt(SNAPSHOT_VERSION).putLong(commandNumber).putLong(output.eventNumber());
         out.putLong(output.marketDataNumber());
         out.putInt(addedDestinations.size());
-        for (String destination : addedDestinations) {
+        for (final String destination : addedDestinations) {
             byte[] bytes = destination.getBytes(StandardCharsets.US_ASCII);
             out.putInt(bytes.length).putBytes(bytes);
         }
@@ -560,12 +566,12 @@ public final class MatchingClusteredService implements ClusteredService {
     private void writeMigrations(final SnapshotBuffer out, final MatchingInstruments instruments) {
         int[] sources = tapped.keySet().stream().mapToInt(Integer::intValue).sorted().toArray();
         out.putInt(sources.length);
-        for (int id : sources) {
+        for (final int id : sources) {
             out.putInt(id).putLong(tapped.get(id)[0]);
         }
         int[] targets = arrivals.keySet().stream().mapToInt(Integer::intValue).sorted().toArray();
         out.putInt(targets.length);
-        for (int id : targets) {
+        for (final int id : targets) {
             Arrival arrival = arrivals.get(id);
             out.putInt(id).putLong(arrival.copiedAt).putBoolean(arrival.loaded).putLong(arrival.lastApplied)
                     .putInt(arrival.filled).putInt(arrival.copy.length);
@@ -573,12 +579,12 @@ public final class MatchingClusteredService implements ClusteredService {
         }
         int[] retired = instruments.retiredInstruments();
         out.putInt(retired.length);
-        for (int id : retired) {
+        for (final int id : retired) {
             out.putInt(id);
         }
         int[] shadows = instruments.shadowInstruments();
         out.putInt(shadows.length);
-        for (int id : shadows) {
+        for (final int id : shadows) {
             out.putInt(id);
         }
     }
@@ -706,7 +712,7 @@ public final class MatchingClusteredService implements ClusteredService {
             Path temporary = file.resolveSibling("role.tmp");
             Files.writeString(temporary, newRole.name());
             Files.move(temporary, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-        } catch (IOException e) {
+        } catch (final IOException e) {
             LOG.warn("Could not record the role {} in {}: {}", newRole, file, e.toString());
         }
     }

@@ -47,7 +47,7 @@ final class MdRequestInstrumentsTest {
     /// Feeds `tag=value` pairs separated by `|`.
     private void fields(final String pairs) {
         entries.reset();
-        for (String pair : pairs.split("\\|")) {
+        for (final String pair : pairs.split("\\|")) {
             final int eq = pair.indexOf('=');
             final byte[] value = pair.substring(eq + 1).getBytes(StandardCharsets.US_ASCII);
             entries.onField(Integer.parseInt(pair.substring(0, eq)), new MutableAsciiBuffer(value), 0, value.length);

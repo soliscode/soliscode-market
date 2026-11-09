@@ -88,13 +88,13 @@ public final class MarketApplication {
     public static void main(final String[] args) {
         SpringApplication app = new SpringApplication(MarketApplication.class);
 
-        /// Read topology from system property or environment variable.
+        // Read topology from system property or environment variable.
         String topology = System.getProperty("market.topology",
                 System.getenv().getOrDefault("MARKET_TOPOLOGY", "SINGLE_PROCESS"));
 
-        /// Map topology enum value to Spring profile name. For `ROLE_DRIVEN`,
-        /// the orchestrator supplies the role profile (e.g. `matching-primary`)
-        /// via `--spring.profiles.active` and no topology profile is injected.
+        // Map topology enum value to Spring profile name. For `ROLE_DRIVEN`,
+        // the orchestrator supplies the role profile (e.g. `matching-primary`)
+        // via `--spring.profiles.active` and no topology profile is injected.
         if ("ROLE_DRIVEN".equals(topology)) {
             app.run(args);
             return;

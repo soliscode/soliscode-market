@@ -145,7 +145,7 @@ class SequenceNumberStoreTest {
         try {
             store.write(42L);
             // If it does not throw, that is acceptable on some systems
-        } catch (UncheckedIOException e) {
+        } catch (final UncheckedIOException e) {
             // Expected behavior
             assertThat(e).isInstanceOf(UncheckedIOException.class);
         }

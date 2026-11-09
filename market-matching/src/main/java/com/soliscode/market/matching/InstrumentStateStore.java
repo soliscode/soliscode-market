@@ -16,7 +16,7 @@ import com.soliscode.market.api.TradingState;
 /// Thread safety: NOT thread-safe. Single-threaded access from the matching thread only.
 public class InstrumentStateStore {
 
-    private static final Logger log = LoggerFactory.getLogger(InstrumentStateStore.class);
+    private static final Logger LOG = LoggerFactory.getLogger(InstrumentStateStore.class);
 
     /// Callback fired once per legal state transition (T-0102). Used by
     /// `InstrumentProcessor` to bridge transitions to the F-037 SBE
@@ -126,11 +126,11 @@ public class InstrumentStateStore {
     /// @param newSubPhase the target auction sub-phase
     public void transition(final TradingState newState, final AuctionSubPhase newSubPhase) {
         if (!isLegalTransition(state, newState)) {
-            log.warn("Illegal state transition for instrument {}: {} -> {} (ignored)",
+            LOG.warn("Illegal state transition for instrument {}: {} -> {} (ignored)",
                     instrumentId, state, newState);
             return;
         }
-        log.info("Instrument {} state transition: {} -> {} sub={}",
+        LOG.info("Instrument {} state transition: {} -> {} sub={}",
                 instrumentId, state, newState, newSubPhase);
         if (newState == TradingState.INTRADAY_AUCTION && state != TradingState.INTRADAY_AUCTION) {
             intradayAuctionCount++;
@@ -361,9 +361,9 @@ public class InstrumentStateStore {
             || state == TradingState.CLOSING_AUCTION;
     }
 
-    /// -------------------------------------------------------------------------
-    /// Legal transition table
-    /// -------------------------------------------------------------------------
+    // -------------------------------------------------------------------------
+    // Legal transition table
+    // -------------------------------------------------------------------------
 
     /// Whether the transition table allows a move from `from` to `to` (Feature 016 Rule PH-1). A
     /// move to the same state is always allowed.

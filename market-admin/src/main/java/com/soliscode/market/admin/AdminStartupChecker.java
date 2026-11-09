@@ -15,7 +15,7 @@ import com.soliscode.market.transport.admin.AdminTransport;
 /// any partial kill switch that was applied before a restart.
 public class AdminStartupChecker {
 
-    private static final Logger log = LoggerFactory.getLogger(AdminStartupChecker.class);
+    private static final Logger LOG = LoggerFactory.getLogger(AdminStartupChecker.class);
 
     private final AdminTransport sessionTransport;
     private final AdminCorrelationIdGenerator correlationIdGenerator;
@@ -44,15 +44,15 @@ public class AdminStartupChecker {
                 String payload = response.payload();
                 if (payload != null && !payload.isBlank()
                         && !payload.equals("[]") && !payload.equals("{}")) {
-                    log.warn("KS-15: Blocked targets detected on startup: {}", payload);
+                    LOG.warn("KS-15: Blocked targets detected on startup: {}", payload);
                 } else {
-                    log.info("AdminStartupChecker: no blocked targets found");
+                    LOG.info("AdminStartupChecker: no blocked targets found");
                 }
             } else {
-                log.warn("AdminStartupChecker: QUERY_BLOCKED returned status={}", response.status());
+                LOG.warn("AdminStartupChecker: QUERY_BLOCKED returned status={}", response.status());
             }
-        } catch (Exception e) {
-            log.warn("AdminStartupChecker: failed to query blocked targets: {}", e.getMessage());
+        } catch (final Exception e) {
+            LOG.warn("AdminStartupChecker: failed to query blocked targets: {}", e.getMessage());
         }
     }
 }

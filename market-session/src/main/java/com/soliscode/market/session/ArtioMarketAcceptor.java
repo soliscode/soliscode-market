@@ -50,7 +50,6 @@ import com.soliscode.market.session.fixoe.MutableOeExecReportView;
 import com.soliscode.market.session.fixoe.MutableOeRejectView;
 import com.soliscode.market.session.fixoe.OeOutboundSender;
 
-
 import io.aeron.logbuffer.ControlledFragmentHandler.Action;
 import uk.co.real_logic.artio.ValidationError;
 import uk.co.real_logic.artio.builder.Encoder;
@@ -676,6 +675,7 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         registerSession(session, true);
     }
 
+    @SuppressWarnings("ReferenceEquality") // Artio Sessions by identity: a re-logon brings a new one for the key
     private void registerSession(final Session session, final boolean gates) {
         String compositeKey = compositeKey(session);
         CompositeKey ck = session.compositeKey();
@@ -860,6 +860,7 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         registerSession(session);
     }
 
+    @SuppressWarnings("ReferenceEquality") // a late disconnect is told from the live Session by identity
     @Override
     public Action onDisconnect(final int libraryId, final Session session, final DisconnectReason reason) {
         CompositeKey ck = session.compositeKey();
@@ -875,11 +876,10 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         // tear it down. T-0129 slice 4c2m.
         Session trackedDc = dropCopySessions.get(compositeKey);
         if (trackedDc != null) {
-            // Guard against a stale disconnect: when the same composite key has
-            // already reconnected on a newer Session (auto-reconnect, or a
-            // fresh logon in the next test method sharing this context), a
-            // late onDisconnect for the superseded Session must NOT tear down
-            // the live subscription. T-0129 slice 4c2m.
+            // Guard against a stale disconnect: when the same composite key has already reconnected on a
+            // newer Session (auto-reconnect, or a fresh logon in the next test method sharing this
+            // context), a late onDisconnect for the superseded Session must NOT tear down the live
+            // subscription. T-0129 slice 4c2m.
             if (trackedDc != session) {
                 LOG.info("Ignoring stale drop-copy disconnect ({}) for superseded session: {}",
                         reason, compositeKey);
@@ -1049,7 +1049,7 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         inboundContext.expectedSender = participantCompId;
         try {
             inboundContextParser.onMessage(buffer, offset, length);
-        } catch (RuntimeException e) {
+        } catch (final RuntimeException e) {
             LOG.debug("Inbound context scan failed on session {}", compositeKey, e);
         }
         if (messageInfo != null && messageInfo.status() == MessageStatus.CATCHUP_REPLAY
@@ -1160,7 +1160,7 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
                 LOG.warn("Unsupported MsgType={} on session {}: rejected (35=j)", msgTypeStr, compositeKey);
                 sendBusinessMessageReject(session, msgTypeStr, "Unsupported message type");
             }
-        } catch (RuntimeException e) {
+        } catch (final RuntimeException e) {
             LOG.error("onMessage failure on session {} msgType={}",
                     compositeKey, Long.toHexString(messageType), e);
         }
@@ -1335,7 +1335,7 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
     /// entry in `matched`.
     private void dispatchMassCancels(final int intSessionId, final List<long[]> matched) {
         int failed = 0;
-        for (long[] entry : matched) {
+        for (final long[] entry : matched) {
             MatchingCommand cancelCmd = artioFixTranslator.buildCancel(
                     intSessionId, (int) entry[0], entry[1]);
             if (!dispatchMatching(cancelCmd)) {
@@ -1403,7 +1403,7 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
                                             final char scope, final @Nullable String symbol,
                                             final List<long[]> matched) {
         final List<Long> orderIds = new ArrayList<>(matched.size());
-        for (long[] entry : matched) {
+        for (final long[] entry : matched) {
             orderIds.add(entry[1]);
         }
         massCancelRequesterSessionId.put(clOrdId, intSessionId);
@@ -1521,7 +1521,7 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
                     return;
                 }
             }
-        } catch (RuntimeException e) {
+        } catch (final RuntimeException e) {
             LOG.warn("Instrument discovery request not answered: session={}", session.compositeKey(), e);
         }
     }
@@ -1540,7 +1540,7 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
             securityStatusRequestDecoder.reset();
             securityStatusRequestDecoder.decode(new MutableAsciiBuffer(buffer), offset, length);
             handler.onSecurityStatusRequest(securityStatusRequestDecoder, compositeKey);
-        } catch (RuntimeException e) {
+        } catch (final RuntimeException e) {
             LOG.warn("Failed to decode 35=e on session {}", compositeKey, e);
         }
     }
@@ -1706,7 +1706,7 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
                 LOG.warn("Artio backpressure on reject ER rc={} session={}",
                         pos, session.compositeKey());
             }
-        } catch (RuntimeException e) {
+        } catch (final RuntimeException e) {
             LOG.error("Failed to send order reject session={} orderId={}",
                     session.compositeKey(), orderId, e);
         }
@@ -1736,7 +1736,7 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
             if (pos < 0L) {
                 LOG.warn("Artio backpressure on quote reject rc={} session={}", pos, session.compositeKey());
             }
-        } catch (RuntimeException e) {
+        } catch (final RuntimeException e) {
             LOG.error("Failed to send quote reject session={} quoteReqId={}", session.compositeKey(), quoteReqId, e);
         }
     }
@@ -1778,7 +1778,7 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
                 LOG.warn("Artio backpressure on cancel reject rc={} session={}",
                         pos, session.compositeKey());
             }
-        } catch (RuntimeException e) {
+        } catch (final RuntimeException e) {
             LOG.error("Failed to send cancel reject session={}", session.compositeKey(), e);
         }
     }

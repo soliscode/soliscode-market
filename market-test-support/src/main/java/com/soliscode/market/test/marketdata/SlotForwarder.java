@@ -57,7 +57,7 @@ public final class SlotForwarder implements AutoCloseable {
             Socket client;
             try {
                 client = listener.accept();
-            } catch (IOException e) {
+            } catch (final IOException e) {
                 return;
             }
             int port = holderPort.applyAsInt(slot);
@@ -67,7 +67,7 @@ public final class SlotForwarder implements AutoCloseable {
                     throw new IOException("no holder");
                 }
                 backend.connect(new InetSocketAddress(host, port), 2_000);
-            } catch (IOException e) {
+            } catch (final IOException e) {
                 LOG.info("Slot {}: no process to forward to ({}); connection closed", slot, e.getMessage());
                 close(client);
                 close(backend);
@@ -92,7 +92,7 @@ public final class SlotForwarder implements AutoCloseable {
                     out.write(buffer, 0, read);
                     out.flush();
                 }
-            } catch (IOException e) {
+            } catch (final IOException e) {
                 // either side closed
             } finally {
                 close(from);
@@ -107,7 +107,7 @@ public final class SlotForwarder implements AutoCloseable {
         open.remove(socket);
         try {
             socket.close();
-        } catch (IOException e) {
+        } catch (final IOException e) {
             // closing
         }
     }
@@ -115,14 +115,14 @@ public final class SlotForwarder implements AutoCloseable {
     @Override
     public void close() {
         running = false;
-        for (ServerSocket listener : listeners) {
+        for (final ServerSocket listener : listeners) {
             try {
                 listener.close();
-            } catch (IOException e) {
+            } catch (final IOException e) {
                 // closing
             }
         }
-        for (Socket socket : open) {
+        for (final Socket socket : open) {
             close(socket);
         }
     }

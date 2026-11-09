@@ -34,7 +34,7 @@ final class InMemoryDeployStateStore implements DeployStateStore {
                 return List.of();
             }
             List<DeployStepRecord> out = new ArrayList<>(deploy.size());
-            for (StepWithRevision swr : deploy.values()) {
+            for (final StepWithRevision swr : deploy.values()) {
                 out.add(swr.record());
             }
             return out;

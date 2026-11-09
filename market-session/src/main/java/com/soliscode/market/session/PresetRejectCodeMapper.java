@@ -43,13 +43,13 @@ public final class PresetRejectCodeMapper implements RejectCodeMapper {
         // Start from the FIX-spec defaults.
         FixSpecRejectCodeMapper baseline = new FixSpecRejectCodeMapper();
         EnumMap<RejectCause, Integer> built = new EnumMap<>(RejectCause.class);
-        for (RejectCause c : RejectCause.values()) {
+        for (final RejectCause c : RejectCause.values()) {
             built.put(c, baseline.ordRejReason(c));
         }
         // Apply the preset's overrides.
         preset.applyTo(built);
         // Apply per-cause overrides last — operator overrides win.
-        for (Map.Entry<RejectCause, Integer> e : overrides.entrySet()) {
+        for (final Map.Entry<RejectCause, Integer> e : overrides.entrySet()) {
             built.put(e.getKey(), e.getValue());
         }
         this.table = built;

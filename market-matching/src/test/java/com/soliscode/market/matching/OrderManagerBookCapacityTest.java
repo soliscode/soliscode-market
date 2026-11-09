@@ -256,8 +256,8 @@ class OrderManagerBookCapacityTest {
             MatchingCommandFixtures.cancel(2L),
             MatchingCommandFixtures.limitBuy(5L, 9_800L, 100L),
         };
-        for (MutableMatchingCommand command : script) {
-            for (MatchingEvent e : process(command)) {
+        for (final MutableMatchingCommand command : script) {
+            for (final MatchingEvent e : process(command)) {
                 trace.add(e.orderId() + ":" + e.execType() + ":" + e.refusalReason());
             }
         }

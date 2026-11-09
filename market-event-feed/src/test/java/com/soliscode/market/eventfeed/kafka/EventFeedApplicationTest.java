@@ -82,7 +82,7 @@ class EventFeedApplicationTest {
                 }
                 consumer.assign(List.of(partition));
                 consumer.seekToBeginning(List.of(partition));
-                for (ConsumerRecord<String, String> record : consumer.poll(Duration.ofMillis(500))) {
+                for (final ConsumerRecord<String, String> record : consumer.poll(Duration.ofMillis(500))) {
                     return record;
                 }
             }

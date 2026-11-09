@@ -189,7 +189,7 @@ public final class MdArtioRequestAdapter implements MdRequestReceiver {
 
         final int[] instrumentIds = new int[symbols.size()];
         int n = 0;
-        for (String symbol : symbols) {
+        for (final String symbol : symbols) {
             final int instrumentId = resolveInstrumentId(symbol);
             if (instrumentId < 0) {
                 LOG.info("MD subscribe rejected (unknown symbol): session={} symbol={}",
@@ -227,7 +227,7 @@ public final class MdArtioRequestAdapter implements MdRequestReceiver {
 
         // The limit counts what the request would add to the session's subscriptions.
         int added = 0;
-        for (String symbol : symbols) {
+        for (final String symbol : symbols) {
             if (!activeSubscriptions.containsKey(subscriptionKey(session, symbol))) {
                 added++;
             }
@@ -252,14 +252,14 @@ public final class MdArtioRequestAdapter implements MdRequestReceiver {
 
         final List<String> newlySubscribed = new ArrayList<>(symbols.size());
         n = 0;
-        for (String symbol : symbols) {
+        for (final String symbol : symbols) {
             final int instrumentId = instrumentIds[n++];
             final String subKey = subscriptionKey(session, symbol);
             symbolToInstrument.put(symbol, instrumentId);
             final boolean ok = bridge.onSubscribeArtio(session, instrumentId, mdReqIdCopy, incremental, entryTypes);
             if (!ok) {
                 // Nothing of a rejected request stays subscribed: undo what this request added.
-                for (String done : newlySubscribed) {
+                for (final String done : newlySubscribed) {
                     bridge.onUnsubscribeArtio(session, symbolToInstrument.getOrDefault(done, -1));
                     activeSubscriptions.remove(subscriptionKey(session, done));
                 }

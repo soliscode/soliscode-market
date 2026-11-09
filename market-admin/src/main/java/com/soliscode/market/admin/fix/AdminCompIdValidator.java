@@ -22,7 +22,7 @@ public class AdminCompIdValidator {
     /// @param authorizedCompIds the authorized sender/target CompID pairs
     public AdminCompIdValidator(final List<AdminProperties.AuthorizedCompId> authorizedCompIds) {
         this.authorizedPairs = new HashSet<>(authorizedCompIds.size() * 2);
-        for (AdminProperties.AuthorizedCompId pair : authorizedCompIds) {
+        for (final AdminProperties.AuthorizedCompId pair : authorizedCompIds) {
             authorizedPairs.add(pair.senderCompId() + ":" + pair.targetCompId());
         }
     }

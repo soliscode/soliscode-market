@@ -16,20 +16,14 @@
     <description>FIX session layer — QuickFIX/J wiring, FIX-Command translation, OrderContextStore</description>
 
     <properties>
-        <!-- T-0164: floor ratcheted to just under achieved actual (~0.80 after the
-             support-class unit tests) to lock in the gain and block regression. -->
-        <jacoco.minimum.coverage>0.78</jacoco.minimum.coverage>
+        <!-- T-0371: line coverage (the parent's counter) over every class, measured 0.8571, rounded
+             down. The acceptor and JDBC wiring classes, once excluded from the check, now count:
+             parent 0.1.4's gate guard refuses JaCoCo excludes. -->
+        <jacoco.minimum.coverage>0.85</jacoco.minimum.coverage>
     </properties>
 
     <build>
         <plugins>
-            <plugin>
-                <groupId>org.apache.maven.plugins</groupId>
-                <artifactId>maven-surefire-plugin</artifactId>
-                <configuration>
-                    <argLine>--enable-preview --sun-misc-unsafe-memory-access=allow -XX:+EnableDynamicAgentLoading -Xshare:off --add-exports java.base/jdk.internal.ref=ALL-UNNAMED --add-opens java.base/jdk.internal.misc=ALL-UNNAMED --add-opens java.base/sun.nio.ch=ALL-UNNAMED --add-opens java.base/java.lang.reflect=ALL-UNNAMED --add-opens java.base/java.lang=ALL-UNNAMED @{jacoco.surefireArgLine}</argLine>
-                </configuration>
-            </plugin>
             <!-- T-0133: Artio FIX 4.4 codec generation. Runs
                  `CodecGenerationTool` against the FIX44.xml dictionary to
                  emit encoder/decoder Java sources for outbound builders
@@ -97,31 +91,6 @@
                             <sources>
                                 <source>${project.build.directory}/generated-sources/artio</source>
                             </sources>
-                        </configuration>
-                    </execution>
-                </executions>
-            </plugin>
-            <!-- Exclude framework-wiring classes that require active QFJ sessions, Chronicle Queue,
-                 or JDBC and cannot be exercised by unit tests. Coverage is measured only over
-                 code that is unit-testable. -->
-            <plugin>
-                <groupId>org.jacoco</groupId>
-                <artifactId>jacoco-maven-plugin</artifactId>
-                <executions>
-                    <execution>
-                        <id>check</id>
-                        <configuration>
-                            <excludes>
-                                <exclude>com/soliscode/market/session/MarketAcceptor.class</exclude>
-                                <exclude>com/soliscode/market/session/OrderEntryFIXAcceptor.class</exclude>
-                                <exclude>com/soliscode/market/session/DropCopyFIXAcceptor.class</exclude>
-                                <exclude>com/soliscode/market/session/ForceLogoutIoFilter.class</exclude>
-                                <exclude>com/soliscode/market/session/FirmConfigLoader.class</exclude>
-                                <exclude>com/soliscode/market/session/SessionResponsePoller.class</exclude>
-                                <exclude>com/soliscode/market/session/EventLogCatchUpReader.class</exclude>
-                                <exclude>com/soliscode/market/session/JdbcReferencePriceStore.class</exclude>
-                                <exclude>com/soliscode/market/session/DropCopyConsumerThread.class</exclude>
-                            </excludes>
                         </configuration>
                     </execution>
                 </executions>

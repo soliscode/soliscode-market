@@ -84,7 +84,7 @@ class MatchingHaFailoverSystemTest extends TopologyBSystemTest {
                 .isGreaterThanOrEqualTo(0);
 
         // Signal promotion to all processors
-        for (InstrumentProcessor proc : instrumentProcessors()) {
+        for (final InstrumentProcessor proc : instrumentProcessors()) {
             proc.setPromotionPending();
         }
 
@@ -124,7 +124,7 @@ class MatchingHaFailoverSystemTest extends TopologyBSystemTest {
         long token = leaseManager.currentFencingToken();
         leaseManager.release(token);
         leaseManager.tryAcquire();
-        for (InstrumentProcessor proc
+        for (final InstrumentProcessor proc
                 : instrumentProcessors()) {
             proc.setPromotionPending();
         }
@@ -155,7 +155,7 @@ class MatchingHaFailoverSystemTest extends TopologyBSystemTest {
         long token = leaseManager.currentFencingToken();
         leaseManager.release(token);
         leaseManager.tryAcquire();
-        for (InstrumentProcessor proc : instrumentProcessors()) {
+        for (final InstrumentProcessor proc : instrumentProcessors()) {
             proc.setPromotionPending();
         }
         waitForPromotionProcessed();
@@ -228,7 +228,7 @@ class MatchingHaFailoverSystemTest extends TopologyBSystemTest {
             // pending — once all have processed it, the
             // flag is cleared.
             boolean allProcessed = true;
-            for (InstrumentProcessor proc
+            for (final InstrumentProcessor proc
                     : instrumentProcessors()) {
                 if (proc.isPromotionPending()) {
                     allProcessed = false;

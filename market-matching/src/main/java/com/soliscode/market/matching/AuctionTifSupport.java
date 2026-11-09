@@ -214,7 +214,7 @@ final class AuctionTifSupport {
             final int mooW, final int looW, final int mocW, final int locW,
             final LongArrayList sink) {
         book.forEachLevel((key, deque) -> {
-            for (OrderEntry e : deque) {
+            for (final OrderEntry e : deque) {
                 int ot = e.orderType();
                 boolean match =
                         (wantMoo && ot == mooW) || (wantLoo && ot == looW)

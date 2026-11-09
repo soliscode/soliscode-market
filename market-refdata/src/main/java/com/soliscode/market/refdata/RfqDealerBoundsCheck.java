@@ -74,7 +74,7 @@ public final class RfqDealerBoundsCheck {
     /// @param group   the group as the change would leave it, or null when it is deleted
     /// @return the problem, or null when no instrument of the group has one
     public @Nullable String checkGroup(final String groupId, final @Nullable InstrumentGroup group) {
-        for (Instrument instrument : instruments.get()) {
+        for (final Instrument instrument : instruments.get()) {
             if (groupId.equals(instrument.groupId())) {
                 String problem = problem(instrument, group, venueDefaults, maxDealers);
                 if (problem != null) {
@@ -106,7 +106,7 @@ public final class RfqDealerBoundsCheck {
         List<Instrument> sorted = new ArrayList<>(instruments);
         sorted.sort((a, b) -> Integer.compare(a.id(), b.id()));
         List<String> problems = new ArrayList<>();
-        for (Instrument instrument : sorted) {
+        for (final Instrument instrument : sorted) {
             String problem = problem(instrument, groups.find(instrument.groupId()).orElse(null), venueDefaults,
                     maxDealers);
             if (problem != null) {

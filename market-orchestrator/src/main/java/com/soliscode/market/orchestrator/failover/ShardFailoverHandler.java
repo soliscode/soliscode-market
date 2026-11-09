@@ -4,6 +4,7 @@ import java.time.Duration;
 import java.util.Map;
 import java.util.UUID;
 
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -25,7 +26,7 @@ import com.soliscode.market.orchestrator.handoff.WorkerReportStore;
 /// handoff protocol's own CAS-on-etcd-modRevision.
 public final class ShardFailoverHandler {
 
-    private static final Logger log = LoggerFactory.getLogger(ShardFailoverHandler.class);
+    private static final Logger LOG = LoggerFactory.getLogger(ShardFailoverHandler.class);
 
     private final FailoverRegistry registry;
     private final java.util.function.IntFunction<SeqNumFencedHandoff> handoffForShard;
@@ -71,14 +72,14 @@ public final class ShardFailoverHandler {
         String newPrimaryId;
         try {
             newPrimaryId = handoff.runOneHandoff(reportStore, phaseTimeout);
-        } catch (RuntimeException e) {
+        } catch (final RuntimeException e) {
             emitFailed(shardId, cfg, e.getMessage());
             throw e;
         }
 
         registry.recordHandoffComplete(shardId, newPrimaryId);
         emitCompleted(shardId, cfg, newPrimaryId);
-        log.info("Failover complete for shard {} — new primary {}", shardId, newPrimaryId);
+        LOG.info("Failover complete for shard {} — new primary {}", shardId, newPrimaryId);
         return newPrimaryId;
     }
 
@@ -113,7 +114,7 @@ public final class ShardFailoverHandler {
             System.currentTimeMillis()));
     }
 
-    private void emitFailed(final int shardId, final ShardFailoverConfig cfg, final String error) {
+    private void emitFailed(final int shardId, final ShardFailoverConfig cfg, final @Nullable String error) {
         auditMirror.append(new AuditRecord(
             recordId(),
             AuditRecord.EventType.FAILOVER_INITIATED,

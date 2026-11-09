@@ -23,7 +23,7 @@ import com.soliscode.market.api.BookChanged;
 /// Thread safety: NOT thread-safe. Called exclusively from the matching thread.
 public final class BookChangedLogWriter implements AutoCloseable {
 
-    private static final Logger log =
+    private static final Logger LOG =
             LoggerFactory.getLogger(BookChangedLogWriter.class);
 
     private final ChronicleQueue queue;
@@ -67,9 +67,9 @@ public final class BookChangedLogWriter implements AutoCloseable {
                 bytes.writeLong(event.askQuantity(i));
             }
             return appender.lastIndexAppended();
-        } catch (Exception e) {
+        } catch (final Exception e) {
             dropCount++;
-            log.warn("BookChanged log append failed (dropped={}):"
+            LOG.warn("BookChanged log append failed (dropped={}):"
                     + " {}", dropCount, e.getMessage());
             return -1L;
         }

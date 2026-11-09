@@ -27,7 +27,7 @@ import com.soliscode.market.api.Principal;
 /// normally session-thread-only state (e.g. `OrderContextStore`) use snapshot methods.
 public final class SessionAdminCommandHandler implements com.soliscode.market.api.AdminCommandHandler {
 
-    private static final Logger log = LoggerFactory.getLogger(SessionAdminCommandHandler.class);
+    private static final Logger LOG = LoggerFactory.getLogger(SessionAdminCommandHandler.class);
 
     /// Principal used when an admin FIX `SUSPEND_PARTICIPANT` command
     /// translates to a `MembershipService.suspendFirm(...)` call. The
@@ -68,8 +68,8 @@ public final class SessionAdminCommandHandler implements com.soliscode.market.ap
         int type = command.commandType();
         try {
             return dispatch(type, command);
-        } catch (Exception e) {
-            log.error("SessionAdminCommandHandler error for type={}", type, e);
+        } catch (final Exception e) {
+            LOG.error("SessionAdminCommandHandler error for type={}", type, e);
             return response(AdminResponseStatus.ERROR.wireValue(), command.correlationId(),
                     "Internal error: " + e.getMessage());
         }
@@ -102,11 +102,11 @@ public final class SessionAdminCommandHandler implements com.soliscode.market.ap
             return response(AdminResponseStatus.NOT_FOUND.wireValue(), command.correlationId(),
                     "Session " + sessionId + " not found");
         }
-        /// Phase 3b: suspension moves from the CompID-keyed
-        /// `ParticipantSuspensionRegistry` to firm-level via
-        /// `MembershipService.suspendFirm(firmId)`. If the session has
-        /// no firm (firmId=0), the admin command is a no-op and we
-        /// return NOT_FOUND so the operator sees the configuration issue.
+        // Phase 3b: suspension moves from the CompID-keyed
+        // `ParticipantSuspensionRegistry` to firm-level via
+        // `MembershipService.suspendFirm(firmId)`. If the session has
+        // no firm (firmId=0), the admin command is a no-op and we
+        // return NOT_FOUND so the operator sees the configuration issue.
         int firmId = info.firmId();
         if (firmId == 0) {
             return response(AdminResponseStatus.NOT_FOUND.wireValue(), command.correlationId(),
@@ -202,14 +202,14 @@ public final class SessionAdminCommandHandler implements com.soliscode.market.ap
         try {
             future.get(5, TimeUnit.SECONDS);
             return ok(correlationId, successPayload);
-        } catch (TimeoutException te) {
+        } catch (final TimeoutException te) {
             return response(AdminResponseStatus.ERROR.wireValue(), correlationId,
                     "Timed out waiting for membership mutation");
-        } catch (ExecutionException ee) {
+        } catch (final ExecutionException ee) {
             Throwable cause = ee.getCause() != null ? ee.getCause() : ee;
             return response(AdminResponseStatus.ERROR.wireValue(), correlationId,
                     cause.getMessage() != null ? cause.getMessage() : cause.toString());
-        } catch (InterruptedException ie) {
+        } catch (final InterruptedException ie) {
             Thread.currentThread().interrupt();
             return response(AdminResponseStatus.ERROR.wireValue(), correlationId,
                     "Interrupted waiting for membership mutation");

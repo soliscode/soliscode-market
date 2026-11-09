@@ -39,7 +39,7 @@ public class CsvSettlementFormat implements SettlementFormat {
         writer.write(HEADER);
 
         long controlSum = 0L;
-        for (SettlementRecord record : records) {
+        for (final SettlementRecord record : records) {
             controlSum += Math.abs(record.netQty());
             buffer.setLength(0);
             buffer.append(record.businessDate()).append(',')

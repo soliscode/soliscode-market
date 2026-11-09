@@ -33,7 +33,7 @@ public final class TestWorkFiles {
         Path dir = Path.of(System.getProperty("java.io.tmpdir", "/tmp"), prefix + "-" + UUID.randomUUID());
         try {
             Files.createDirectories(dir);
-        } catch (IOException e) {
+        } catch (final IOException e) {
             throw new UncheckedIOException(e);
         }
         DIRS.add(dir);
@@ -51,7 +51,7 @@ public final class TestWorkFiles {
     }
 
     private static void deleteAll() {
-        for (Path dir : DIRS) {
+        for (final Path dir : DIRS) {
             deleteTree(dir);
         }
         DIRS.clear();
@@ -65,11 +65,11 @@ public final class TestWorkFiles {
             walk.sorted(Comparator.reverseOrder()).forEach(p -> {
                 try {
                     Files.deleteIfExists(p);
-                } catch (IOException e) {
+                } catch (final IOException e) {
                     // best effort
                 }
             });
-        } catch (IOException e) {
+        } catch (final IOException e) {
             // best effort
         }
     }

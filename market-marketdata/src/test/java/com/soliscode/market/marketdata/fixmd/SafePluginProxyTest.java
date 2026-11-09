@@ -200,7 +200,7 @@ final class SafePluginProxyTest {
     private static <T> T stubDictionarySource(final MdFixFormatPlugin delegate) {
         try {
             return (T) delegate.dictionarySource();
-        } catch (Exception ignored) {
+        } catch (final Exception ignored) {
             return (T) (InputStream) null;
         }
     }

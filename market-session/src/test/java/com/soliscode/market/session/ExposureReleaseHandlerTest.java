@@ -74,7 +74,7 @@ class ExposureReleaseHandlerTest {
     void onEventKeepsTheOrderWhenACancelOrReplaceIsRefused() {
         // T-0219: execType=4 with a refused command type is a refusal of the request, not
         // the end of the order, which is still resting.
-        for (int refused : new int[] {2, 3}) {
+        for (final int refused : new int[] {2, 3}) {
             handler.onEvent(new Refusal(1L, refused));
             assertThat(openOrderTracker.ordersTracked()).isEqualTo(1);
             assertThat(openOrderTracker.notionalOf(1L)).isEqualTo(100_0000L);
@@ -181,7 +181,7 @@ class ExposureReleaseHandlerTest {
     void onEventReleasesWhatIsTrackedForTheOrderAfterReplacesAndWithoutAnOrderContext() {
         firmOpenOrderTracker.tryAddOrder(5, 1L, 100_0000L);
         // Two accepted replaces: 100 -> 250 -> 180.
-        for (long notional : new long[] {250_0000L, 180_0000L}) {
+        for (final long notional : new long[] {250_0000L, 180_0000L}) {
             openOrderTracker.tryReplaceOrder(1, 1L, notional);
             firmOpenOrderTracker.tryReplaceOrder(5, 1L, notional);
         }

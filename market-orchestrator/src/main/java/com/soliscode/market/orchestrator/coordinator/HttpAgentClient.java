@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.function.Function;
 
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -28,7 +29,7 @@ import tools.jackson.databind.ObjectMapper;
 /// documented in F-036 design.md §1.3.
 public final class HttpAgentClient implements AgentClient {
 
-    private static final Logger log = LoggerFactory.getLogger(HttpAgentClient.class);
+    private static final Logger LOG = LoggerFactory.getLogger(HttpAgentClient.class);
     private static final Duration DEFAULT_TIMEOUT = Duration.ofSeconds(10);
 
     private final HttpClient http;
@@ -54,7 +55,7 @@ public final class HttpAgentClient implements AgentClient {
         String body;
         try {
             body = mapper.writeValueAsString(java.util.Map.of("command", command));
-        } catch (JacksonException e) {
+        } catch (final JacksonException e) {
             throw new AgentCallException("failed to encode start request", e);
         }
         HttpResponse<String> resp = call(hostId,
@@ -76,7 +77,7 @@ public final class HttpAgentClient implements AgentClient {
         HttpResponse<String> resp;
         try {
             resp = call(hostId, "GET", "/processes/" + role + "/status", null);
-        } catch (AgentCallException e) {
+        } catch (final AgentCallException e) {
             if (e.getMessage() != null && e.getMessage().contains("status=404")) {
                 return Optional.empty();
             }
@@ -98,13 +99,13 @@ public final class HttpAgentClient implements AgentClient {
         HttpResponse<String> resp;
         try {
             resp = call(hostId, "GET", "/host-report", null);
-        } catch (AgentCallException e) {
-            log.warn("hostReport({}) failed: {}", hostId, e.getMessage());
+        } catch (final AgentCallException e) {
+            LOG.warn("hostReport({}) failed: {}", hostId, e.getMessage());
             return Optional.empty();
         }
         try {
             return Optional.of(mapper.readValue(resp.body(), HostStateReport.class));
-        } catch (JacksonException e) {
+        } catch (final JacksonException e) {
             throw new AgentCallException("failed to decode hostReport", e);
         }
     }
@@ -114,7 +115,8 @@ public final class HttpAgentClient implements AgentClient {
         call(hostId, "POST", "/processes/" + role + "/breaker/reset", "");
     }
 
-    private HttpResponse<String> call(final String hostId, final String method, final String path, final String body) {
+    private HttpResponse<String> call(final String hostId, final String method, final String path,
+            final @Nullable String body) {
         String url = baseUrlFor.apply(hostId) + "/agent/v1" + path;
         HttpRequest.Builder b = HttpRequest.newBuilder(URI.create(url))
             .timeout(DEFAULT_TIMEOUT)
@@ -136,10 +138,10 @@ public final class HttpAgentClient implements AgentClient {
                     + " status=" + resp.statusCode() + " body=" + resp.body());
             }
             return resp;
-        } catch (java.io.IOException e) {
+        } catch (final java.io.IOException e) {
             throw new AgentCallException("agent " + hostId + " " + method + " " + path
                 + " I/O error: " + e.getMessage(), e);
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new AgentCallException("interrupted calling agent " + hostId, e);
         }
@@ -148,7 +150,7 @@ public final class HttpAgentClient implements AgentClient {
     private JsonNode parse(final String body) {
         try {
             return mapper.readTree(body);
-        } catch (JacksonException e) {
+        } catch (final JacksonException e) {
             throw new AgentCallException("malformed agent response body", e);
         }
     }

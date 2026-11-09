@@ -21,7 +21,7 @@ public enum PegType {
 
     private static final PegType[] LOOKUP = new PegType[6];
     static {
-        for (PegType t : values()) {
+        for (final PegType t : values()) {
             LOOKUP[t.wireValue()] = t;
         }
     }

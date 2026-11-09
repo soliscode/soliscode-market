@@ -147,7 +147,7 @@ class ManifestValidatorTest {
     /// The host with each of `toggle` removed if it has it, added if not.
     private static HostSpec toggled(final HostSpec host, final RoleSpec... toggle) {
         List<RoleSpec> roles = new ArrayList<>(host.roles());
-        for (RoleSpec role : toggle) {
+        for (final RoleSpec role : toggle) {
             if (!roles.remove(role)) {
                 roles.add(role);
             }
@@ -176,7 +176,7 @@ class ManifestValidatorTest {
     void eventFeedRequiresItsSectionAndAtMostOnePerVenue() {
         DeploymentManifest d = canonicalTopologyD();
         List<HostSpec> hosts = new ArrayList<>();
-        for (HostSpec h : d.hosts()) {
+        for (final HostSpec h : d.hosts()) {
             List<RoleSpec> roles = new ArrayList<>(h.roles());
             roles.add(RoleSpec.EVENT_FEED);
             hosts.add(new HostSpec(h.id(), h.address(), roles));

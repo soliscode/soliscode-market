@@ -97,8 +97,8 @@ class ChaosScenariosNightlyTest {
 
     @AfterEach
     void teardown() {
-        for (ArtioFixTestClient client : clients) {
-            try { client.stop(); } catch (RuntimeException ignored) { /* best effort */ }
+        for (final ArtioFixTestClient client : clients) {
+            try { client.stop(); } catch (final RuntimeException ignored) { /* best effort */ }
         }
         OrchestratorProcessFixture fixture = orchestrator;
         if (fixture != null) {
@@ -146,7 +146,7 @@ class ChaosScenariosNightlyTest {
         String host = leader.equals("host-3") ? "host-2" : "host-3";
         LOG.info("Chaos: losing {}, a follower's host (the leader is on {})", host, leader);
         fixture.killAgent(host);
-        for (String process : processes) {
+        for (final String process : processes) {
             if (process.startsWith(host + ":")) {
                 OrchestratedVenue.kill(pid(process));
             }
@@ -455,7 +455,7 @@ class ChaosScenariosNightlyTest {
                 if (Files.exists(file) && role.equals(Files.readString(file).trim())) {
                     return;
                 }
-            } catch (IOException e) {
+            } catch (final IOException e) {
                 // Being replaced: read it again.
             }
             LockSupport.parkNanos(Duration.ofMillis(100).toNanos());

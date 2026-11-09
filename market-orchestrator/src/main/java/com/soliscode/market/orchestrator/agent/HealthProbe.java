@@ -40,7 +40,7 @@ import com.soliscode.market.orchestrator.host.HostStateReport.HealthState;
 /// poll-loop and the reporter thread.
 public final class HealthProbe implements AutoCloseable {
 
-    private static final Logger log = LoggerFactory.getLogger(HealthProbe.class);
+    private static final Logger LOG = LoggerFactory.getLogger(HealthProbe.class);
 
     private final HttpClient http;
     private final Duration pollInterval;
@@ -94,7 +94,10 @@ public final class HealthProbe implements AutoCloseable {
         consecutiveFailures.remove(role);
     }
 
+    // The poll loop's future is not kept: pollAll catches its own failures, and close() stops the
+    // loop with scheduler.shutdownNow().
     /// Starts the periodic poll loop on the probe's scheduler thread.
+    @SuppressWarnings("FutureReturnValueIgnored")
     public void start() {
         scheduler.scheduleAtFixedRate(this::pollAll,
             pollInterval.toMillis(), pollInterval.toMillis(),
@@ -107,7 +110,8 @@ public final class HealthProbe implements AutoCloseable {
     /// @return the role's last observed health state, or `UNKNOWN` if unregistered
     public HealthState stateFor(final String role) {
         AtomicReference<HealthState> ref = states.get(role);
-        return ref == null ? HealthState.UNKNOWN : ref.get();
+        HealthState state = ref == null ? null : ref.get();
+        return state == null ? HealthState.UNKNOWN : state;
     }
 
     @Override
@@ -116,11 +120,11 @@ public final class HealthProbe implements AutoCloseable {
     }
 
     private void pollAll() {
-        for (String role : states.keySet()) {
+        for (final String role : states.keySet()) {
             try {
                 pollOne(role);
-            } catch (RuntimeException e) {
-                log.warn("health probe iteration for role {} threw: {}", role, e.getMessage());
+            } catch (final RuntimeException e) {
+                LOG.warn("health probe iteration for role {} threw: {}", role, e.getMessage());
             }
         }
     }
@@ -129,7 +133,7 @@ public final class HealthProbe implements AutoCloseable {
         int port;
         try {
             port = actuatorPortFor.apply(role);
-        } catch (RuntimeException e) {
+        } catch (final RuntimeException e) {
             // Role not yet running or port unknown — treat as NOT_RUNNING
             updateState(role, HealthState.NOT_RUNNING);
             return;
@@ -142,12 +146,15 @@ public final class HealthProbe implements AutoCloseable {
                     .GET().build(),
                 HttpResponse.BodyHandlers.ofString());
             if (resp.statusCode() == 200 && resp.body().contains("\"status\":\"UP\"")) {
-                states.get(role).set(HealthState.UP);
+                AtomicReference<HealthState> ref = states.get(role);
+                if (ref != null) {
+                    ref.set(HealthState.UP);
+                }
                 consecutiveFailures.put(role, 0);
                 return;
             }
             recordFailure(role, parseStatus(resp.body()));
-        } catch (java.io.IOException | InterruptedException e) {
+        } catch (final java.io.IOException | InterruptedException e) {
             if (e instanceof InterruptedException) {
                 Thread.currentThread().interrupt();
             }
@@ -168,7 +175,7 @@ public final class HealthProbe implements AutoCloseable {
         if (ref != null) {
             HealthState prior = ref.getAndSet(s);
             if (prior != s) {
-                log.info("Health state changed: role={} {} → {}", role, prior, s);
+                LOG.info("Health state changed: role={} {} → {}", role, prior, s);
             }
         }
     }

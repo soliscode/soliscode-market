@@ -102,7 +102,7 @@ public final class OutputStreamReader implements AutoCloseable {
     static {
         try {
             ANNOUNCED = MethodHandles.lookup().findVarHandle(OutputStreamReader.class, "announced", long.class);
-        } catch (ReflectiveOperationException e) {
+        } catch (final ReflectiveOperationException e) {
             throw new ExceptionInInitializerError(e);
         }
     }

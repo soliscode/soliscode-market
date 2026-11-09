@@ -44,7 +44,7 @@ import com.soliscode.market.orchestrator.host.HostStateStore;
 /// Returns a [DrainResult] summarising what was stopped + any failures.
 public final class HostDrainer {
 
-    private static final Logger log = LoggerFactory.getLogger(HostDrainer.class);
+    private static final Logger LOG = LoggerFactory.getLogger(HostDrainer.class);
 
     private final HostStateStore hostStore;
     private final AgentClient agent;
@@ -80,14 +80,14 @@ public final class HostDrainer {
 
         List<String> stopped = new java.util.ArrayList<>();
         List<String> failures = new java.util.ArrayList<>();
-        for (String role : roles) {
+        for (final String role : roles) {
             try {
                 agent.stopProcess(hostId, role);
                 stopped.add(role);
-            } catch (RuntimeException e) {
+            } catch (final RuntimeException e) {
                 String msg = role + ": " + e.getMessage();
                 failures.add(msg);
-                log.warn("Drain of {} role {} failed: {}", hostId, role, e.getMessage());
+                LOG.warn("Drain of {} role {} failed: {}", hostId, role, e.getMessage());
             }
         }
         emitCompleted(hostId, stopped, failures, operator);

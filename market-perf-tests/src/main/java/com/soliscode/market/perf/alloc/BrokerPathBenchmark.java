@@ -154,7 +154,7 @@ public class BrokerPathBenchmark {
         @Override
         public void onSecurityState(final int instrumentId, final TradingState state,
                                     final int reasonCode, final long eventTimeNanos) {
-            sink[0] = state.ordinal();
+            sink[0] = state.wireValue();
         }
 
         @Override

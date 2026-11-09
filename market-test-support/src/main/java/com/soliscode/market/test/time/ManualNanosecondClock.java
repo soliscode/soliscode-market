@@ -36,14 +36,14 @@ public final class ManualNanosecondClock implements NanosecondClock {
     /// Advances the clock by the given number of nanoseconds.
     ///
     /// @param deltaNanos the number of nanoseconds to advance
-    public void advanceNanos(final long deltaNanos) {
+    public synchronized void advanceNanos(final long deltaNanos) {
         this.nanos += deltaNanos;
     }
 
     /// Advances the clock by the given number of milliseconds.
     ///
     /// @param deltaMillis the number of milliseconds to advance
-    public void advanceMillis(final long deltaMillis) {
+    public synchronized void advanceMillis(final long deltaMillis) {
         this.nanos += deltaMillis * 1_000_000L;
     }
 

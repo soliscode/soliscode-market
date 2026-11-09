@@ -54,7 +54,7 @@ public class AdminInstrumentResolver {
     /// @return the symbol string
     /// @throws InstrumentNotFoundException if the ID is not known
     public String resolveId(final int instrumentId) {
-        for (InstrumentEntry entry : instruments.get()) {
+        for (final InstrumentEntry entry : instruments.get()) {
             if (entry.instrumentId() == instrumentId) {
                 return entry.symbol();
             }
@@ -71,7 +71,7 @@ public class AdminInstrumentResolver {
     }
 
     private @Nullable InstrumentEntry bySymbol(final String symbol) {
-        for (InstrumentEntry entry : instruments.get()) {
+        for (final InstrumentEntry entry : instruments.get()) {
             if (entry.symbol().equals(symbol)) {
                 return entry;
             }

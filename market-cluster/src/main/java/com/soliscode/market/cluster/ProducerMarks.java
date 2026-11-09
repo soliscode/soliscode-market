@@ -87,7 +87,7 @@ final class ProducerMarks {
     void write(final SnapshotBuffer out) {
         int[] producers = marks.keySet().stream().mapToInt(Integer::intValue).sorted().toArray();
         out.putInt(producers.length);
-        for (int producer : producers) {
+        for (final int producer : producers) {
             long[] mark = marks.get(producer);
             out.putInt(producer).putLong(mark[0]).putLong(mark[1]);
         }

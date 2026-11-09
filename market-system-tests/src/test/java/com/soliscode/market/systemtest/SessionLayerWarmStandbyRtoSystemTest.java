@@ -50,7 +50,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 @Tag("system")
 class SessionLayerWarmStandbyRtoSystemTest extends TopologyBSystemTest {
 
-    private static final Logger log =
+    private static final Logger LOG =
             LoggerFactory.getLogger(SessionLayerWarmStandbyRtoSystemTest.class);
 
     private static final String SYMBOL = "AAPL";
@@ -130,7 +130,7 @@ class SessionLayerWarmStandbyRtoSystemTest extends TopologyBSystemTest {
         leaseManager.release(token);
         long newToken = leaseManager.tryAcquire();
         assertThat(newToken).as("standby re-acquires the lease").isGreaterThanOrEqualTo(0);
-        for (InstrumentProcessor proc : instrumentProcessors()) {
+        for (final InstrumentProcessor proc : instrumentProcessors()) {
             proc.setPromotionPending();
         }
         waitForPromotionProcessed();
@@ -149,7 +149,7 @@ class SessionLayerWarmStandbyRtoSystemTest extends TopologyBSystemTest {
 
     private void logAndAssert(final String scenario, final long rtoNanos) {
         long rtoMs = TimeUnit.NANOSECONDS.toMillis(rtoNanos);
-        log.info("PERF session.rto path=planned-promotion scenario={} rto_ms={} "
+        LOG.info("PERF session.rto path=planned-promotion scenario={} rto_ms={} "
                 + "(full unplanned RTO ~= lease_TTL + this)", scenario, rtoMs);
         assertThat(rtoNanos)
                 .as("promotion-only RTO bounded (excludes lease-TTL expiry wait; N-11)")
@@ -167,7 +167,7 @@ class SessionLayerWarmStandbyRtoSystemTest extends TopologyBSystemTest {
         long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(500);
         while (System.nanoTime() < deadline) {
             boolean allProcessed = true;
-            for (InstrumentProcessor proc : instrumentProcessors()) {
+            for (final InstrumentProcessor proc : instrumentProcessors()) {
                 if (proc.isPromotionPending()) {
                     allProcessed = false;
                     break;

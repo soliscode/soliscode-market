@@ -111,7 +111,7 @@ public final class DropCopyDispatcher {
         sessions.forEach(this::hold);
         // The reports made meanwhile go first: a report fanned out now waits on this lock until they
         // are queued, so the sessions get them in the order they were made.
-        for (DropCopyTradeRecord record : early) {
+        for (final DropCopyTradeRecord record : early) {
             deliver(record);
         }
         early.clear();
@@ -265,7 +265,7 @@ public final class DropCopyDispatcher {
         if (firmSessions == null) {
             return;
         }
-        for (DropCopySessionState dc : firmSessions) {
+        for (final DropCopySessionState dc : firmSessions) {
             if (!dc.queue().offer(record)) {
                 // T-0307: a full queue (a session long offline, or slow) drops the report: counted, and
                 // logged once a second at most, so the operator sees it.

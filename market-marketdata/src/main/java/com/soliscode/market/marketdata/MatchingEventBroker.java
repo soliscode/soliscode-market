@@ -45,7 +45,7 @@ import com.soliscode.market.api.TradingState;
 /// time.
 public final class MatchingEventBroker {
 
-    private static final Logger log = LoggerFactory.getLogger(MatchingEventBroker.class);
+    private static final Logger LOG = LoggerFactory.getLogger(MatchingEventBroker.class);
 
     private static final MatchingEventListener[] EMPTY = new MatchingEventListener[0];
 
@@ -83,7 +83,7 @@ public final class MatchingEventBroker {
         for (int i = 0; i < snapshot.length; i++) {
             try {
                 snapshot[i].onBookDelta(instrumentId, delta);
-            } catch (Throwable t) {
+            } catch (final Throwable t) {
                 handleListenerError(snapshot[i], "onBookDelta", t);
             }
         }
@@ -98,7 +98,7 @@ public final class MatchingEventBroker {
         for (int i = 0; i < snapshot.length; i++) {
             try {
                 snapshot[i].onBookChanged(instrumentId, book);
-            } catch (Throwable t) {
+            } catch (final Throwable t) {
                 handleListenerError(snapshot[i], "onBookChanged", t);
             }
         }
@@ -123,7 +123,7 @@ public final class MatchingEventBroker {
             try {
                 snapshot[i].onTrade(instrumentId, tradeId, price, quantity,
                         aggressorIsBuy, executionTimeNanos);
-            } catch (Throwable t) {
+            } catch (final Throwable t) {
                 handleListenerError(snapshot[i], "onTrade", t);
             }
         }
@@ -151,7 +151,7 @@ public final class MatchingEventBroker {
             try {
                 snapshot[i].onRfqTrade(instrumentId, tradeId, price, quantity,
                         aggressorIsBuy, executionTimeNanos);
-            } catch (Throwable t) {
+            } catch (final Throwable t) {
                 handleListenerError(snapshot[i], "onRfqTrade", t);
             }
         }
@@ -171,7 +171,7 @@ public final class MatchingEventBroker {
         for (int i = 0; i < snapshot.length; i++) {
             try {
                 snapshot[i].onSecurityState(instrumentId, state, reasonCode, eventTimeNanos);
-            } catch (Throwable t) {
+            } catch (final Throwable t) {
                 handleListenerError(snapshot[i], "onSecurityState", t);
             }
         }
@@ -186,7 +186,7 @@ public final class MatchingEventBroker {
         for (int i = 0; i < snapshot.length; i++) {
             try {
                 snapshot[i].onSystemEvent(eventCode, eventTimeNanos);
-            } catch (Throwable t) {
+            } catch (final Throwable t) {
                 handleListenerError(snapshot[i], "onSystemEvent", t);
             }
         }
@@ -194,7 +194,7 @@ public final class MatchingEventBroker {
 
     private static void handleListenerError(final MatchingEventListener listener,
                                             final String method, final Throwable t) {
-        log.error("MatchingEventListener {} threw from {}: {}",
+        LOG.error("MatchingEventListener {} threw from {}: {}",
                 listener.getClass().getSimpleName(), method, t.getMessage(), t);
     }
 

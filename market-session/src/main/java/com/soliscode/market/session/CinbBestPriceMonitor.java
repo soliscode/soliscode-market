@@ -47,7 +47,7 @@ public final class CinbBestPriceMonitor implements BestPriceCache.BestPriceChang
     /// grep on it.
     public static final String CANCEL_REASON_TEXT = "CINB: no longer at best";
 
-    private static final Logger log = LoggerFactory.getLogger(CinbBestPriceMonitor.class);
+    private static final Logger LOG = LoggerFactory.getLogger(CinbBestPriceMonitor.class);
 
     /// Side wire values mirror `com.soliscode.market.api.Side`.
     private static final int SIDE_BUY  = 0;
@@ -107,7 +107,7 @@ public final class CinbBestPriceMonitor implements BestPriceCache.BestPriceChang
         if (toCancel.isEmpty()) {
             return;
         }
-        for (MutableOrderContext ctx : toCancel) {
+        for (final MutableOrderContext ctx : toCancel) {
             boolean sent = cancelDispatcher.dispatchCancel(
                     ctx.sessionId(), ctx.instrumentId(), ctx.orderId());
             if (!sent) {
@@ -115,7 +115,7 @@ public final class CinbBestPriceMonitor implements BestPriceCache.BestPriceChang
                 // best-price change can retry. The order is still on
                 // the book and the matching layer never saw the Cancel.
                 ctx.setCancelText(null);
-                log.warn("CINB cancel dispatch dropped for orderId={} instrument={}: "
+                LOG.warn("CINB cancel dispatch dropped for orderId={} instrument={}: "
                         + "matching-layer queue full", ctx.orderId(), instrumentId);
             }
         }

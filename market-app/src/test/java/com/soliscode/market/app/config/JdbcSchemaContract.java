@@ -102,7 +102,7 @@ abstract class JdbcSchemaContract {
         assertThat(Flyway.configure().dataSource(ds).locations("classpath:db/migration").load().info().current()
                 .getVersion().getVersion()).isEqualTo("16");
         assertThat(count("SELECT COUNT(*) FROM market_price_scale WHERE decimals = 9")).isEqualTo(1);
-        for (String table : List.of("market_config_properties", "market_instruments", "market_reference_prices",
+        for (final String table : List.of("market_config_properties", "market_instruments", "market_reference_prices",
                 "market_firm_config", "market_config_audit", "market_firms", "market_accounts", "market_sessions",
                 "market_instrument_groups", "market_trade_records", "audit_watermarks", "rfq_dealer_allowlist",
                 "market_rfq_best_execution")) {

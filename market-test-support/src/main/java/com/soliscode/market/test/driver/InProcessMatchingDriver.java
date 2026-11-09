@@ -12,6 +12,8 @@ import com.soliscode.market.matching.InstrumentProcessor;
 /// thread is quiesced (no inflight commands) before assertions are checked.
 public class InProcessMatchingDriver {
 
+    // Kept for the white-box reads; the query methods are still placeholders that do not read it yet.
+    @SuppressWarnings("UnusedVariable")
     private final InstrumentProcessor[] processors;
 
     /// Creates a driver wrapping the given instrument processors.

@@ -66,7 +66,7 @@ public abstract class ContainerTestBase {
     // logger instead.
     static final ImageFromDockerfile MARKET_IMAGE = buildImage();
 
-    private static final Logger log = LoggerFactory.getLogger(ContainerTestBase.class);
+    private static final Logger LOG = LoggerFactory.getLogger(ContainerTestBase.class);
 
     // JaCoCo agent injection — populated from Maven failsafe system properties.
     // Null when container tests run outside the Maven build (e.g. from the IDE).
@@ -103,7 +103,7 @@ public abstract class ContainerTestBase {
                         .withStartupTimeout(STARTUP_TIMEOUT));
         applyJacocoAgent(primaryContainer, "jacoco-primary.exec");
         primaryContainer.start();
-        log.info("matching-primary started; container={}", primaryContainer.getContainerId());
+        LOG.info("matching-primary started; container={}", primaryContainer.getContainerId());
 
         awaitHealthUp(primaryContainer, MANAGEMENT_PORT, "recovery", STARTUP_TIMEOUT);
 
@@ -121,7 +121,7 @@ public abstract class ContainerTestBase {
                         .withStartupTimeout(STARTUP_TIMEOUT));
         applyJacocoAgent(relayContainer, "jacoco-relay.exec");
         relayContainer.start();
-        log.info("relay started; container={}", relayContainer.getContainerId());
+        LOG.info("relay started; container={}", relayContainer.getContainerId());
 
         awaitHealthUp(relayContainer, MANAGEMENT_PORT, "relayReadiness", STARTUP_TIMEOUT);
 
@@ -204,9 +204,9 @@ public abstract class ContainerTestBase {
 
     static void stopClientQuietly(final Object client) {
         if (client instanceof FixTestClient c) {
-            try { c.stop(); } catch (Exception e) { log.warn("Error stopping FixTestClient", e); }
+            try { c.stop(); } catch (final Exception e) { LOG.warn("Error stopping FixTestClient", e); }
         } else if (client instanceof MarketDataTestClient c) {
-            try { c.stop(); } catch (Exception e) { log.warn("Error stopping MarketDataTestClient", e); }
+            try { c.stop(); } catch (final Exception e) { LOG.warn("Error stopping MarketDataTestClient", e); }
         }
     }
 
@@ -215,10 +215,10 @@ public abstract class ContainerTestBase {
             try {
                 if (container.isRunning()) {
                     container.stop();
-                    log.info("Stopped container: {}", name);
+                    LOG.info("Stopped container: {}", name);
                 }
-            } catch (Exception e) {
-                log.warn("Error stopping container {}: {}", name, e.getMessage());
+            } catch (final Exception e) {
+                LOG.warn("Error stopping container {}: {}", name, e.getMessage());
             }
         }
     }
@@ -240,7 +240,7 @@ public abstract class ContainerTestBase {
         Path outputDir = Paths.get(JACOCO_OUTPUT_DIR);
         try {
             Files.createDirectories(outputDir);
-        } catch (IOException e) {
+        } catch (final IOException e) {
             throw new UncheckedIOException("Failed to create JaCoCo output dir", e);
         }
         container
@@ -311,7 +311,7 @@ public abstract class ContainerTestBase {
                     .orElseThrow(() -> new IllegalStateException(
                             "market-app boot JAR (market-app-*-boot.jar) not found in " + targetDir
                             + " — run 'mvn package -pl market-app -am' first"));
-        } catch (IOException e) {
+        } catch (final IOException e) {
             throw new UncheckedIOException("Failed to list " + targetDir, e);
         }
     }

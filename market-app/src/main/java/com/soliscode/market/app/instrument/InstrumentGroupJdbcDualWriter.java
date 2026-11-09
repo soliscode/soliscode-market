@@ -41,7 +41,7 @@ import com.soliscode.market.app.config.JdbcUpsert.Value;
 /// don't double-write.
 public final class InstrumentGroupJdbcDualWriter implements AutoCloseable {
 
-    private static final Logger log = LoggerFactory.getLogger(
+    private static final Logger LOG = LoggerFactory.getLogger(
             InstrumentGroupJdbcDualWriter.class);
 
     /// T-0296: a portable upsert (H2 and PostgreSQL); see [JdbcUpsert].
@@ -94,7 +94,7 @@ public final class InstrumentGroupJdbcDualWriter implements AutoCloseable {
         service.onGroupCreated((g, by, src) -> onGroupCreatedOrUpdated(g, by));
         service.onGroupUpdated((prev, curr, by, src) -> onGroupCreatedOrUpdated(curr, by));
         service.onGroupDeleted((g, by, src) -> onGroupDeleted(g, by));
-        log.info("instrument-group.jdbc.dual-writer.registered");
+        LOG.info("instrument-group.jdbc.dual-writer.registered");
     }
 
     @Override
@@ -148,8 +148,8 @@ public final class InstrumentGroupJdbcDualWriter implements AutoCloseable {
                     // T-0311 (V13): the RFQ dealers-per-request bounds.
                     Value.integer(group.rfqDealersPerRequestMin()),
                     Value.integer(group.rfqDealersPerRequestMax())));
-        } catch (SQLException ex) {
-            log.error("instrument-group.jdbc.dual-writer.upsert-failed groupId={}",
+        } catch (final SQLException ex) {
+            LOG.error("instrument-group.jdbc.dual-writer.upsert-failed groupId={}",
                     group.groupId(), ex);
         }
     }
@@ -159,8 +159,8 @@ public final class InstrumentGroupJdbcDualWriter implements AutoCloseable {
              PreparedStatement ps = conn.prepareStatement(GROUP_DELETE_SQL)) {
             ps.setString(1, groupId);
             ps.executeUpdate();
-        } catch (SQLException ex) {
-            log.error("instrument-group.jdbc.dual-writer.delete-failed groupId={}",
+        } catch (final SQLException ex) {
+            LOG.error("instrument-group.jdbc.dual-writer.delete-failed groupId={}",
                     groupId, ex);
         }
     }

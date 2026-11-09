@@ -56,7 +56,7 @@ class AuditStoresTest {
                     + " timestamp_nanos BIGINT NOT NULL, CONSTRAINT uq UNIQUE (shard_id, seq_no))");
             s.execute("CREATE TABLE audit_watermarks (shard_id INTEGER PRIMARY KEY, position BIGINT NOT NULL,"
                     + " updated_at TIMESTAMP NOT NULL)");
-            for (String sql : Files.readString(Path.of("../market-app/src/main/resources/db/migration/"
+            for (final String sql : Files.readString(Path.of("../market-app/src/main/resources/db/migration/"
                     + "V15__audit_trade_record_fields.sql")).split(";")) {
                 String statement = sql.lines().filter(l -> !l.startsWith("--")).reduce("", String::concat).trim();
                 if (!statement.isEmpty()) {

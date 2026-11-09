@@ -233,10 +233,10 @@ public class InMemoryInstrumentGroupService implements VenueClockAware, Instrume
     public void applyGroupCreated(final InstrumentGroup group, final Principal by, final ChangeSource source) {
         byId.put(group.groupId(), group);
         instrumentsByGroup.putIfAbsent(group.groupId(), ConcurrentHashMap.newKeySet());
-        for (GroupCreatedListener l : createdListeners) {
+        for (final GroupCreatedListener l : createdListeners) {
             try {
                 l.onGroupCreated(group, by, source);
-            } catch (Exception ignored) {
+            } catch (final Exception ignored) {
                 // Listener exceptions are swallowed per ADR 015 contract;
                 // other listeners still fire and the mutation is considered
                 // applied. Logging is delegated to the caller; this class
@@ -255,10 +255,10 @@ public class InMemoryInstrumentGroupService implements VenueClockAware, Instrume
     public void applyGroupUpdated(final InstrumentGroup previous, final InstrumentGroup current,
                                    final Principal by, final ChangeSource source) {
         byId.put(current.groupId(), current);
-        for (GroupUpdatedListener l : updatedListeners) {
+        for (final GroupUpdatedListener l : updatedListeners) {
             try {
                 l.onGroupUpdated(previous, current, by, source);
-            } catch (Exception ignored) { /* see applyGroupCreated */ }
+            } catch (final Exception ignored) { /* see applyGroupCreated */ }
         }
     }
 
@@ -271,10 +271,10 @@ public class InMemoryInstrumentGroupService implements VenueClockAware, Instrume
     public void applyGroupDeleted(final InstrumentGroup group, final Principal by, final ChangeSource source) {
         byId.remove(group.groupId());
         instrumentsByGroup.remove(group.groupId());
-        for (GroupDeletedListener l : deletedListeners) {
+        for (final GroupDeletedListener l : deletedListeners) {
             try {
                 l.onGroupDeleted(group, by, source);
-            } catch (Exception ignored) { /* see applyGroupCreated */ }
+            } catch (final Exception ignored) { /* see applyGroupCreated */ }
         }
     }
 
@@ -356,7 +356,7 @@ public class InMemoryInstrumentGroupService implements VenueClockAware, Instrume
         InstrumentGroup post;
         try {
             post = buildGroup(request, 0L);
-        } catch (IllegalArgumentException ex) {
+        } catch (final IllegalArgumentException ex) {
             return ex;
         }
         return dealerBoundsProblem(request.groupId(), post);
@@ -402,7 +402,7 @@ public class InMemoryInstrumentGroupService implements VenueClockAware, Instrume
         InstrumentGroup post;
         try {
             post = applyUpdateFields(existing, update, 0L);
-        } catch (IllegalArgumentException ex) {
+        } catch (final IllegalArgumentException ex) {
             return ex;
         }
         return dealerBoundsProblem(groupId, post);

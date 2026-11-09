@@ -51,7 +51,7 @@ class RfqBestExecutionSystemTest extends RfqVenueSupport {
 
     @AfterAll
     static void stopTheVenue() {
-        for (ArtioFixTestClient c : new ArtioFixTestClient[] {beta2, gamma}) {
+        for (final ArtioFixTestClient c : new ArtioFixTestClient[] {beta2, gamma}) {
             if (c != null) {
                 c.stop();
             }
@@ -125,7 +125,7 @@ class RfqBestExecutionSystemTest extends RfqVenueSupport {
                 .containsExactly("ARTIOCLIENT2", "ARTIOCLIENT2", "ARTIOCLIENT3");
         assertThat(quotes.get(1).get("venueQuoteId")).isEqualTo(taken);
         assertThat(record.get("coverQuoteId")).isEqualTo(quotes.get(2).get("quoteId"));
-        for (Map<String, Object> q : quotes) {
+        for (final Map<String, Object> q : quotes) {
             long received = (Long) q.get("receivedTimeMs");
             assertThat(received).isBetween(open, end);
         }

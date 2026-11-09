@@ -90,8 +90,8 @@ public class OrchestratorAgentApplication {
             final @Value("${market.orchestrator.agent.actuator-ports:}") String mapping) {
         Map<String, Integer> ports = new HashMap<>();
         if (mapping != null && !mapping.isBlank()) {
-            for (String entry : mapping.split(",")) {
-                String[] parts = entry.split(":");
+            for (final String entry : mapping.split(",", -1)) {
+                String[] parts = entry.split(":", -1);
                 if (parts.length == 2) {
                     ports.put(parts[0].trim(), Integer.parseInt(parts[1].trim()));
                 }

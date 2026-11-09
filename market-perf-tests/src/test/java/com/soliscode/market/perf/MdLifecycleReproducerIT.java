@@ -47,7 +47,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 ///     suggests this fails.**
 class MdLifecycleReproducerIT extends IncrementalTopologyASystemTest {
 
-    private static final Logger log = LoggerFactory.getLogger(MdLifecycleReproducerIT.class);
+    private static final Logger LOG = LoggerFactory.getLogger(MdLifecycleReproducerIT.class);
 
     private static final Duration AWAIT = Duration.ofSeconds(3);
     private static final Duration QFJ_LOGOUT_SETTLE = Duration.ofMillis(500);
@@ -68,7 +68,7 @@ class MdLifecycleReproducerIT extends IncrementalTopologyASystemTest {
         FixView xPhaseA = marketDataClient.awaitIncremental("AAPL", AWAIT);
         assertThat(xPhaseA).as("Phase A: base client should receive 35=X "
                 + "after subscribe + one book-change order").isNotNull();
-        log.info("REPRO PhaseA: base received 35=X");
+        LOG.info("REPRO PhaseA: base received 35=X");
 
         // ---- Phase B: transient sub2 subscribe, one event, both receive ----
         int mdPort = env.getRequiredProperty("market.market-data.port", Integer.class);
@@ -88,7 +88,7 @@ class MdLifecycleReproducerIT extends IncrementalTopologyASystemTest {
                     .isNotNull();
             assertThat(xPhaseBBase).as("Phase B: base should still receive 35=X "
                     + "(fan-out to both incremental subscribers)").isNotNull();
-            log.info("REPRO PhaseB: both clients received 35=X");
+            LOG.info("REPRO PhaseB: both clients received 35=X");
         } finally {
             sub2.stop();
         }
@@ -105,7 +105,7 @@ class MdLifecycleReproducerIT extends IncrementalTopologyASystemTest {
                 + "client should STILL receive 35=X for new book changes. "
                 + "If this assertion fails, the venue's substrate routing "
                 + "is leaking state across stopped sessions.").isNotNull();
-        log.info("REPRO PhaseC: base received 35=X after sub2 disconnect");
+        LOG.info("REPRO PhaseC: base received 35=X after sub2 disconnect");
 
         // Phase D — load-style probe — lives in a separate @Test method
         // (`rptSeqContinuityAcrossSubscribe`) so each scenario can be
@@ -140,7 +140,7 @@ class MdLifecycleReproducerIT extends IncrementalTopologyASystemTest {
         LockSupport.parkNanos(Duration.ofMillis(300).toNanos());
 
         long maxRptSeqPhase1 = collectMaxRptSeq("AAPL");
-        log.info("REPRO RptSeq Phase1: max RptSeq received={}", maxRptSeqPhase1);
+        LOG.info("REPRO RptSeq Phase1: max RptSeq received={}", maxRptSeqPhase1);
         assertThat(maxRptSeqPhase1).as("Phase 1 should have received some 35=X "
                 + "with RptSeq > 0").isGreaterThan(0L);
 
@@ -162,7 +162,7 @@ class MdLifecycleReproducerIT extends IncrementalTopologyASystemTest {
 
         long minRptSeqPhase2 = collectMinRptSeq("AAPL");
         long maxRptSeqPhase2 = collectMaxRptSeq("AAPL");
-        log.info("REPRO RptSeq Phase2: min RptSeq received={}, max={}",
+        LOG.info("REPRO RptSeq Phase2: min RptSeq received={}, max={}",
                 minRptSeqPhase2, maxRptSeqPhase2);
 
         // The matching engine's bookSeqNo is per-InstrumentProcessor and
@@ -180,7 +180,7 @@ class MdLifecycleReproducerIT extends IncrementalTopologyASystemTest {
     /// `RptSeq` seen.
     private long collectMaxRptSeq(final String symbol) {
         long max = 0;
-        for (FixView m : drainCapturedIncrementals(symbol)) {
+        for (final FixView m : drainCapturedIncrementals(symbol)) {
             if (m.isSetField(FixTags.RPT_SEQ)) {
                 long r = m.getInt(FixTags.RPT_SEQ);
                 if (r > max) {
@@ -194,7 +194,7 @@ class MdLifecycleReproducerIT extends IncrementalTopologyASystemTest {
     private long collectMinRptSeq(final String symbol) {
         long min = Long.MAX_VALUE;
         boolean seen = false;
-        for (FixView m : drainCapturedIncrementals(symbol)) {
+        for (final FixView m : drainCapturedIncrementals(symbol)) {
             if (m.isSetField(FixTags.RPT_SEQ)) {
                 long r = m.getInt(FixTags.RPT_SEQ);
                 if (r < min) {
@@ -213,7 +213,7 @@ class MdLifecycleReproducerIT extends IncrementalTopologyASystemTest {
                 FixView m = marketDataClient.awaitIncremental(symbol,
                         Duration.ofMillis(50));
                 out.add(m);
-            } catch (AssertionError noMore) {
+            } catch (final AssertionError noMore) {
                 return out;
             }
         }
@@ -245,7 +245,7 @@ class MdLifecycleReproducerIT extends IncrementalTopologyASystemTest {
             LockSupport.parkNanos(Duration.ofMillis(300).toNanos());
             int n2Aapl = n2.capturedIncrementalCount("AAPL");
             int n2Msft = n2.capturedIncrementalCount("MSFT");
-            log.info("DIAG Phase1 (n2 sub MDICLIENT2): AAPL count={} MSFT count={}",
+            LOG.info("DIAG Phase1 (n2 sub MDICLIENT2): AAPL count={} MSFT count={}",
                     n2Aapl, n2Msft);
         } finally {
             n2.stop();
@@ -278,9 +278,9 @@ class MdLifecycleReproducerIT extends IncrementalTopologyASystemTest {
             int s1 = sub1.capturedIncrementalCount("AAPL");
             int s2 = sub2.capturedIncrementalCount("AAPL");
             int s3 = sub3.capturedIncrementalCount("AAPL");
-            log.info("DIAG Phase2 sub1(MDICLIENT2) AAPL count={}", s1);
-            log.info("DIAG Phase2 sub2(MDICLIENT3) AAPL count={}", s2);
-            log.info("DIAG Phase2 sub3(MDICLIENT4) AAPL count={}", s3);
+            LOG.info("DIAG Phase2 sub1(MDICLIENT2) AAPL count={}", s1);
+            LOG.info("DIAG Phase2 sub2(MDICLIENT3) AAPL count={}", s2);
+            LOG.info("DIAG Phase2 sub3(MDICLIENT4) AAPL count={}", s3);
         } finally {
             sub1.stop();
             sub2.stop();

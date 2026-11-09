@@ -65,21 +65,21 @@ public final class MarketDataSlots implements AutoCloseable {
         try {
             GetResponse current = client.getKVClient().get(prefix, GetOption.builder().isPrefix(true).build())
                     .get(10, TimeUnit.SECONDS);
-            for (KeyValue kv : current.getKvs()) {
+            for (final KeyValue kv : current.getKvs()) {
                 put(kv.getKey(), kv.getValue());
             }
             revision = current.getHeader().getRevision();
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException("interrupted reading the market-data slots", e);
-        } catch (ExecutionException | TimeoutException e) {
+        } catch (final ExecutionException | TimeoutException e) {
             throw new IllegalStateException("could not read the market-data slots under " + slotsPrefix, e);
         }
         recompute();
         watcher = client.getWatchClient().watch(prefix,
                 WatchOption.builder().isPrefix(true).withRevision(revision + 1).build(),
                 response -> {
-                    for (WatchEvent event : response.getEvents()) {
+                    for (final WatchEvent event : response.getEvents()) {
                         if (event.getEventType() == WatchEvent.EventType.PUT) {
                             put(event.getKeyValue().getKey(), event.getKeyValue().getValue());
                         } else {
@@ -128,14 +128,14 @@ public final class MarketDataSlots implements AutoCloseable {
         }
         try {
             return Integer.parseInt(text.substring(slotsPrefix.length()));
-        } catch (NumberFormatException e) {
+        } catch (final NumberFormatException e) {
             return null;
         }
     }
 
     private synchronized void recompute() {
         int held = -1;
-        for (Map.Entry<Integer, Integer> entry : holders.entrySet()) {
+        for (final Map.Entry<Integer, Integer> entry : holders.entrySet()) {
             if (entry.getValue() == process && (held < 0 || entry.getKey() < held)) {
                 held = entry.getKey();
             }

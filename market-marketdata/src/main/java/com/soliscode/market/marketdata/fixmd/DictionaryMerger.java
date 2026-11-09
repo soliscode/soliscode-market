@@ -48,7 +48,7 @@ public final class DictionaryMerger {
             this.builderFactory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
             this.builderFactory.setFeature("http://xml.org/sax/features/external-general-entities", false);
             this.builderFactory.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
-        } catch (ParserConfigurationException ex) {
+        } catch (final ParserConfigurationException ex) {
             throw new IllegalStateException("DocumentBuilderFactory does not support secure-processing features", ex);
         }
         this.builderFactory.setXIncludeAware(false);
@@ -108,7 +108,7 @@ public final class DictionaryMerger {
             while ((n = in.read(buf)) > 0) {
                 out.write(buf, 0, n);
             }
-        } catch (IOException ex) {
+        } catch (final IOException ex) {
             throw new IllegalArgumentException("Failed to read dictionary XML", ex);
         }
         if (out.size() == 0) {
@@ -121,7 +121,7 @@ public final class DictionaryMerger {
         try {
             final DocumentBuilder builder = builderFactory.newDocumentBuilder();
             return builder.parse(new ByteArrayInputStream(bytes));
-        } catch (ParserConfigurationException | SAXException | IOException ex) {
+        } catch (final ParserConfigurationException | SAXException | IOException ex) {
             throw new IllegalArgumentException("Malformed dictionary XML", ex);
         }
     }
@@ -134,7 +134,7 @@ public final class DictionaryMerger {
             final ByteArrayOutputStream out = new ByteArrayOutputStream();
             transformer.transform(new DOMSource(doc), new StreamResult(out));
             return out.toByteArray();
-        } catch (TransformerException ex) {
+        } catch (final TransformerException ex) {
             throw new IllegalStateException("Failed to serialize merged dictionary", ex);
         }
     }

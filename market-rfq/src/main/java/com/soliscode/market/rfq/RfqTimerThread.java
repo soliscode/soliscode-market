@@ -21,7 +21,7 @@ import com.soliscode.market.api.VenueClock;
 /// No additional synchronization is needed.
 public final class RfqTimerThread implements Runnable {
 
-    private static final Logger log = LoggerFactory.getLogger(RfqTimerThread.class);
+    private static final Logger LOG = LoggerFactory.getLogger(RfqTimerThread.class);
 
     private final RfqTimerCommandPublisher publisher;
     private final long pollIntervalNanos;
@@ -75,7 +75,7 @@ public final class RfqTimerThread implements Runnable {
         thread = new Thread(this, "rfq-timer");
         thread.setDaemon(true);
         thread.start();
-        log.info("RfqTimerThread started (poll interval {}ms)", pollIntervalNanos / 1_000_000L);
+        LOG.info("RfqTimerThread started (poll interval {}ms)", pollIntervalNanos / 1_000_000L);
     }
 
     /// Stops the timer thread and waits for termination.
@@ -85,12 +85,12 @@ public final class RfqTimerThread implements Runnable {
             thread.interrupt();
             try {
                 thread.join(5000);
-            } catch (InterruptedException e) {
+            } catch (final InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
             thread = null;
         }
-        log.info("RfqTimerThread stopped");
+        LOG.info("RfqTimerThread stopped");
     }
 
     @Override
@@ -98,8 +98,8 @@ public final class RfqTimerThread implements Runnable {
         while (running) {
             try {
                 publisher.fireExpired(clock.millis(), timerBatchSize, expiryBatchSize);
-            } catch (Exception e) {
-                log.warn("Error in RFQ timer tick", e);
+            } catch (final Exception e) {
+                LOG.warn("Error in RFQ timer tick", e);
             }
             LockSupport.parkNanos(pollIntervalNanos);
         }

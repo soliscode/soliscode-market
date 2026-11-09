@@ -33,7 +33,7 @@ import com.soliscode.market.transport.admin.AdminBroadcastFrame;
 /// own buffer (admin commands are rare).
 public final class BroadcastAdminAuditSink implements AdminAuditSink {
 
-    private static final Logger log = LoggerFactory.getLogger(BroadcastAdminAuditSink.class);
+    private static final Logger LOG = LoggerFactory.getLogger(BroadcastAdminAuditSink.class);
     private static final Principal UNKNOWN = new Principal("anonymous", Set.of(), null);
 
     private final AdminBroadcastChannel channel;
@@ -69,7 +69,7 @@ public final class BroadcastAdminAuditSink implements AdminAuditSink {
                         number("correctedQty", command.correctedQty()),
                         string("status", statusName(response.status()))));
         long index = channel.publish(frame, 0, length);
-        log.info("ADMIN_AUDIT {} by {} reason='{}' status={} index={}", commandName(command.commandType()),
+        LOG.info("ADMIN_AUDIT {} by {} reason='{}' status={} index={}", commandName(command.commandType()),
                 principal.name(), command.reason(), statusName(response.status()), index);
     }
 
@@ -84,7 +84,7 @@ public final class BroadcastAdminAuditSink implements AdminAuditSink {
     }
 
     private static String commandName(final int wire) {
-        for (AdminCommandType type : AdminCommandType.values()) {
+        for (final AdminCommandType type : AdminCommandType.values()) {
             if (type.wireValue() == wire) {
                 return type.name();
             }
@@ -93,7 +93,7 @@ public final class BroadcastAdminAuditSink implements AdminAuditSink {
     }
 
     private static String statusName(final int wire) {
-        for (AdminResponseStatus status : AdminResponseStatus.values()) {
+        for (final AdminResponseStatus status : AdminResponseStatus.values()) {
             if (status.wireValue() == wire) {
                 return status.name();
             }

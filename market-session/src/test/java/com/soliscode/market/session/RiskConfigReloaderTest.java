@@ -72,7 +72,7 @@ class RiskConfigReloaderTest {
     @Test
     @DisplayName("every limit defaults to no limit")
     void everyLimitDefaultsToNoLimit() {
-        for (var key : RiskKeys.BY_LIMIT_TYPE.values()) {
+        for (final var key : RiskKeys.BY_LIMIT_TYPE.values()) {
             assertThat(key.defaultValue()).as(key.name()).isEqualTo(RiskKeys.NO_LIMIT);
         }
     }

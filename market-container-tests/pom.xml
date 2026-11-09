@@ -71,15 +71,12 @@
             <scope>test</scope>
         </dependency>
 
-        <!-- SLF4J + Log4j2 (needed for test logging) -->
+        <!-- SLF4J for test logging, bound to Spring Boot's Logback (through market-app). T-0371: no
+             log4j-slf4j2-impl here: with Boot's log4j-to-slf4j it was a second SLF4J binding, and the
+             two jars share a class (the parent's enforcer, banDuplicateClasses). -->
         <dependency>
             <groupId>org.slf4j</groupId>
             <artifactId>slf4j-api</artifactId>
-            <scope>test</scope>
-        </dependency>
-        <dependency>
-            <groupId>org.apache.logging.log4j</groupId>
-            <artifactId>log4j-slf4j2-impl</artifactId>
             <scope>test</scope>
         </dependency>
     </dependencies>
@@ -113,7 +110,7 @@
                                 <artifactItem>
                                     <groupId>org.jacoco</groupId>
                                     <artifactId>org.jacoco.agent</artifactId>
-                                    <version>${jacoco.version}</version>
+                                    <version>${jacoco-maven-plugin.version}</version>
                                     <classifier>runtime</classifier>
                                     <outputDirectory>${project.build.directory}</outputDirectory>
                                     <destFileName>jacoco-agent.jar</destFileName>
@@ -128,7 +125,6 @@
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-failsafe-plugin</artifactId>
-                <version>${maven.failsafe.plugin.version}</version>
                 <configuration>
                     <!-- Skip by default; activate with -Dskip.container.tests=false -->
                     <skipITs>${skip.container.tests}</skipITs>
@@ -161,24 +157,6 @@
                             <goal>integration-test</goal>
                             <goal>verify</goal>
                         </goals>
-                    </execution>
-                </executions>
-            </plugin>
-
-            <!-- JaCoCo: disable inherited prepare-agent / report for this module;
-                 container exec files (jacoco-*.exec) are collected by report-aggregate
-                 in market-coverage instead. -->
-            <plugin>
-                <groupId>org.jacoco</groupId>
-                <artifactId>jacoco-maven-plugin</artifactId>
-                <executions>
-                    <execution>
-                        <id>prepare-agent</id>
-                        <phase>none</phase>
-                    </execution>
-                    <execution>
-                        <id>report</id>
-                        <phase>none</phase>
                     </execution>
                 </executions>
             </plugin>

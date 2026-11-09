@@ -259,7 +259,7 @@ class RfqEngineBestExecutionTest {
     private static ListRfqEventJournal rewritten(final ListRfqEventJournal from, final int version,
                                                  final Predicate<RfqEvent> drop, final boolean noOpenTime) {
         ListRfqEventJournal to = new ListRfqEventJournal();
-        for (RfqEvent e : from.all()) {
+        for (final RfqEvent e : from.all()) {
             if (!drop.test(e)) {
                 to.all().add(new Rewritten(e, version, noOpenTime && e.eventType() == RfqEvent.REQUEST_ACCEPTED));
             }

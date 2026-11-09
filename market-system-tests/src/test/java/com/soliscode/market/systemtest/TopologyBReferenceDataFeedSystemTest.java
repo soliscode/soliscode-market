@@ -174,7 +174,7 @@ class TopologyBReferenceDataFeedSystemTest {
         view.put(ReferenceEntities.SESSIONS,
                 rows(ReferenceEntities.SESSIONS, rest.get("/admin/sessions").path("sessions")));
         Map<String, Map<String, Object>> configRows = new TreeMap<>();
-        for (JsonNode key : rest.get("/admin/config").path("keys")) {
+        for (final JsonNode key : rest.get("/admin/config").path("keys")) {
             configRows.put(key.path("name").asString(),
                     content(ReferenceDataProjection.configRowFromRest(key, 0L, 0L)));
         }
@@ -184,7 +184,7 @@ class TopologyBReferenceDataFeedSystemTest {
 
     private static Map<String, Map<String, Object>> rows(final String entity, final JsonNode array) {
         Map<String, Map<String, Object>> rows = new TreeMap<>();
-        for (JsonNode node : array) {
+        for (final JsonNode node : array) {
             rows.put(ReferenceDataProjection.keyOf(entity, node),
                     content(ReferenceDataProjection.entityRow(entity, node, 0L, 0L)));
         }
@@ -193,7 +193,7 @@ class TopologyBReferenceDataFeedSystemTest {
 
     private static Map<String, Map<String, Map<String, Object>>> feedView(final InMemoryFeedSink sink) {
         Map<String, Map<String, Map<String, Object>>> view = new TreeMap<>();
-        for (String entity : ReferenceEntities.ALL) {
+        for (final String entity : ReferenceEntities.ALL) {
             Map<String, Map<String, Object>> rows = new TreeMap<>();
             sink.rows(entity).forEach((key, row) -> rows.put(key, content(row)));
             view.put(entity, rows);

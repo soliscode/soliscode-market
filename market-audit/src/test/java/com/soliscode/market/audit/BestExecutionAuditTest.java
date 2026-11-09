@@ -206,7 +206,7 @@ class BestExecutionAuditTest {
         try (Connection c = ds.getConnection(); Statement s = c.createStatement()) {
             s.execute("CREATE TABLE audit_watermarks (shard_id INTEGER PRIMARY KEY, position BIGINT NOT NULL,"
                     + " updated_at TIMESTAMP NOT NULL)");
-            for (String sql : Files.readString(Path.of("../market-app/src/main/resources/db/migration/"
+            for (final String sql : Files.readString(Path.of("../market-app/src/main/resources/db/migration/"
                     + "V16__rfq_best_execution.sql")).split(";")) {
                 String statement = sql.lines().filter(l -> !l.startsWith("--")).reduce("", (a, b) -> a + " " + b)
                         .trim();
@@ -251,7 +251,7 @@ class BestExecutionAuditTest {
         try (Connection c = ds.getConnection(); Statement s = c.createStatement()) {
             s.execute("CREATE TABLE audit_watermarks (shard_id INTEGER PRIMARY KEY, position BIGINT NOT NULL,"
                     + " updated_at TIMESTAMP NOT NULL)");
-            for (String sql : Files.readString(Path.of("../market-app/src/main/resources/db/migration/"
+            for (final String sql : Files.readString(Path.of("../market-app/src/main/resources/db/migration/"
                     + "V16__rfq_best_execution.sql")).split(";")) {
                 String statement = sql.lines().filter(l -> !l.startsWith("--")).reduce("", (a, b) -> a + " " + b)
                         .trim();

@@ -62,7 +62,7 @@ public final class FixControlPlane implements MdSbeControlPlane {
     /// text explains it (T-0217; this used to be `99`, which is not a FIX 4.4 value).
     public static final int MDREQ_REJ_REASON_NO_CHANNEL = -1;
 
-    private static final Logger log = LoggerFactory.getLogger(FixControlPlane.class);
+    private static final Logger LOG = LoggerFactory.getLogger(FixControlPlane.class);
 
     private final Supplier<List<MdSbeFormatPlugin>> formatPlugins;
     private final Entitlements entitlements;
@@ -112,7 +112,7 @@ public final class FixControlPlane implements MdSbeControlPlane {
         if (!started.compareAndSet(false, true)) {
             return;
         }
-        log.info("FixControlPlane started");
+        LOG.info("FixControlPlane started");
     }
 
     @Override
@@ -121,7 +121,7 @@ public final class FixControlPlane implements MdSbeControlPlane {
             return;
         }
         subscriptionsBySession.clear();
-        log.info("FixControlPlane stopped");
+        LOG.info("FixControlPlane stopped");
     }
 
     /// Handles a subscribe request from a FIX session.
@@ -155,7 +155,7 @@ public final class FixControlPlane implements MdSbeControlPlane {
         subscriptionsBySession
                 .computeIfAbsent(sessionId, k -> ConcurrentHashMap.newKeySet())
                 .add(instrumentId);
-        log.info("FIX control plane accept: session={} instrumentId={} channels={}",
+        LOG.info("FIX control plane accept: session={} instrumentId={} channels={}",
                 sessionId, instrumentId, channels.size());
         // Initial snapshot is delivered out-of-band on the multicast
         // channel; the subscribe-accept reply just tells the subscriber
@@ -173,13 +173,13 @@ public final class FixControlPlane implements MdSbeControlPlane {
     /// @return the rejection the subscribe would get, or `null` if it would be accepted
     public @Nullable SubscribeRejection checkSubscribe(final String sessionId, final int instrumentId) {
         if (!entitlements.isAuthorised(sessionId, instrumentId)) {
-            log.info("FIX control plane reject (unauthorised): session={} instrumentId={}",
+            LOG.info("FIX control plane reject (unauthorised): session={} instrumentId={}",
                     sessionId, instrumentId);
             return new SubscribeRejection(MDREQ_REJ_REASON_UNAUTHORISED,
                     "session not authorised for instrument " + instrumentId);
         }
         if (channelsForInstrument(instrumentId).isEmpty()) {
-            log.info("FIX control plane reject (no channel): session={} instrumentId={}",
+            LOG.info("FIX control plane reject (no channel): session={} instrumentId={}",
                     sessionId, instrumentId);
             return new SubscribeRejection(MDREQ_REJ_REASON_NO_CHANNEL,
                     "no plugin channel for instrument " + instrumentId);
@@ -200,7 +200,7 @@ public final class FixControlPlane implements MdSbeControlPlane {
                 subscriptionsBySession.remove(sessionId);
             }
         }
-        log.info("FIX control plane unsubscribe: session={} instrumentId={}",
+        LOG.info("FIX control plane unsubscribe: session={} instrumentId={}",
                 sessionId, instrumentId);
     }
 
@@ -210,8 +210,8 @@ public final class FixControlPlane implements MdSbeControlPlane {
         // channels (every plugin's channels). Sharded plugins (Phase 3)
         // produce a per-session-filtered view here.
         List<MdSbeChannelAccess> out = new ArrayList<>();
-        for (MdSbeFormatPlugin plugin : formatPlugins.get()) {
-            for (MdSbeChannelBinding binding : plugin.channels()) {
+        for (final MdSbeFormatPlugin plugin : formatPlugins.get()) {
+            for (final MdSbeChannelBinding binding : plugin.channels()) {
                 out.add(new MdSbeChannelAccess(plugin.formatId(), plugin.schemaVersion(),
                         binding.channelName(), binding.kind(),
                         binding.endpoints()));
@@ -226,19 +226,19 @@ public final class FixControlPlane implements MdSbeControlPlane {
         // plugin that has a channel for the instrument.
         BookChanged snapshot = snapshotProvider.bookChangedFor(instrumentId);
         if (snapshot == null) {
-            log.debug("FIX control plane: no snapshot available for instrumentId={}",
+            LOG.debug("FIX control plane: no snapshot available for instrumentId={}",
                     instrumentId);
             return;
         }
-        for (MdSbeFormatPlugin plugin : formatPlugins.get()) {
+        for (final MdSbeFormatPlugin plugin : formatPlugins.get()) {
             String channelName = plugin.router().channelFor(instrumentId);
             if (channelName == null) {
                 continue;
             }
             try {
                 plugin.onBookChanged(snapshot);
-            } catch (RuntimeException e) {
-                log.warn("Plugin {} v{} threw during initial snapshot delivery",
+            } catch (final RuntimeException e) {
+                LOG.warn("Plugin {} v{} threw during initial snapshot delivery",
                         plugin.formatId(), plugin.schemaVersion(), e);
             }
         }
@@ -266,13 +266,13 @@ public final class FixControlPlane implements MdSbeControlPlane {
         // tune in to each one (live multicast for incremental updates,
         // snapshot multicast for the periodic refresh, etc.).
         List<MdSbeChannelAccess> out = new ArrayList<>();
-        for (MdSbeFormatPlugin plugin : formatPlugins.get()) {
+        for (final MdSbeFormatPlugin plugin : formatPlugins.get()) {
             String routerSelected = plugin.router().channelFor(instrumentId);
             if (routerSelected == null) {
                 // Plugin does not own this instrument; skip.
                 continue;
             }
-            for (MdSbeChannelBinding binding : plugin.channels()) {
+            for (final MdSbeChannelBinding binding : plugin.channels()) {
                 out.add(new MdSbeChannelAccess(
                         plugin.formatId(), plugin.schemaVersion(),
                         binding.channelName(), binding.kind(),

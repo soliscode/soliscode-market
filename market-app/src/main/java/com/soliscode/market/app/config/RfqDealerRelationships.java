@@ -40,7 +40,7 @@ public final class RfqDealerRelationships {
         Map<Integer, List<Integer>> lists = new HashMap<>();
         if (firms != null && firms.firms() != null) {
             int nextAutoId = 1;
-            for (FirmsProperties.Firm firm : firms.firms()) {
+            for (final FirmsProperties.Firm firm : firms.firms()) {
                 if (firm == null || firm.name() == null) {
                     continue;
                 }

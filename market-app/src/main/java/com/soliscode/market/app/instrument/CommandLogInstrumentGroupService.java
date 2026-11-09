@@ -45,7 +45,7 @@ import tools.jackson.databind.ObjectMapper;
 /// are lock-free.
 public final class CommandLogInstrumentGroupService implements VenueClockAware, InstrumentGroupService {
 
-    private static final Logger log =
+    private static final Logger LOG =
             LoggerFactory.getLogger(CommandLogInstrumentGroupService.class);
 
     private final InMemoryInstrumentGroupService inner;
@@ -191,7 +191,7 @@ public final class CommandLogInstrumentGroupService implements VenueClockAware, 
         String json;
         try {
             json = mapper.writeValueAsString(entity);
-        } catch (JacksonException ex) {
+        } catch (final JacksonException ex) {
             throw new IllegalStateException("failed to serialize group for broadcast", ex);
         }
         AdminBroadcastFrame.Entry entry = new AdminBroadcastFrame.Entry(
@@ -211,8 +211,8 @@ public final class CommandLogInstrumentGroupService implements VenueClockAware, 
                 reason,
                 List.of(entry));
         broadcast.publish(scratch, 0, len);
-        if (log.isDebugEnabled()) {
-            log.debug("instrument-group.broadcast.publish commandType={} corr={} groupId={}",
+        if (LOG.isDebugEnabled()) {
+            LOG.debug("instrument-group.broadcast.publish commandType={} corr={} groupId={}",
                     commandType, correlationId, entity.groupId());
         }
     }

@@ -92,7 +92,7 @@ public final class MatchingInstruments {
     /// @return the registry
     public static MatchingInstruments of(final InstrumentProcessor... processors) {
         MatchingInstruments instruments = new MatchingInstruments(instrumentId -> null);
-        for (InstrumentProcessor processor : processors) {
+        for (final InstrumentProcessor processor : processors) {
             instruments.register(processor);
         }
         return instruments;
@@ -105,7 +105,7 @@ public final class MatchingInstruments {
     public void setInitializer(final Consumer<InstrumentProcessor> initializerArg) {
         Consumer<InstrumentProcessor> previous = this.initializer;
         this.initializer = previous == null ? initializerArg : previous.andThen(initializerArg);
-        for (InstrumentProcessor processor : all) {
+        for (final InstrumentProcessor processor : all) {
             initializerArg.accept(processor);
         }
     }
@@ -114,7 +114,7 @@ public final class MatchingInstruments {
     /// matching thread at its next command or idle poll (it announces its state, and submits stops
     /// triggered while it was standby). Called from the lease's heartbeat thread.
     public void promoteAll() {
-        for (InstrumentProcessor processor : all) {
+        for (final InstrumentProcessor processor : all) {
             processor.setPromotionPending();
         }
     }
@@ -125,7 +125,7 @@ public final class MatchingInstruments {
     /// @param clockArg the clock
     public void setClock(final MatchingClock clockArg) {
         this.clock = clockArg;
-        for (InstrumentProcessor processor : all) {
+        for (final InstrumentProcessor processor : all) {
             processor.matchingEngine.setClock(clockArg);
         }
     }
@@ -142,7 +142,7 @@ public final class MatchingInstruments {
         this.collarProtection = protection;
         this.collarWidthBps = widthBps;
         this.collarReference = reference;
-        for (InstrumentProcessor processor : all) {
+        for (final InstrumentProcessor processor : all) {
             processor.matchingEngine.updateCollar(protection, widthBps, reference);
         }
     }
@@ -200,7 +200,7 @@ public final class MatchingInstruments {
     /// created from now on.
     public void start() {
         started = true;
-        for (InstrumentProcessor processor : all) {
+        for (final InstrumentProcessor processor : all) {
             processor.announceState();
         }
     }
@@ -256,7 +256,7 @@ public final class MatchingInstruments {
     /// @param enabled `true` around recovery replay
     public void setRecoveryMode(final boolean enabled) {
         this.recoveryMode = enabled;
-        for (InstrumentProcessor processor : all) {
+        for (final InstrumentProcessor processor : all) {
             processor.setRecoveryMode(enabled);
         }
     }
@@ -449,7 +449,7 @@ public final class MatchingInstruments {
         byInstrument = table;
         InstrumentProcessor[] remaining = new InstrumentProcessor[all.length - 1];
         int n = 0;
-        for (InstrumentProcessor each : all) {
+        for (final InstrumentProcessor each : all) {
             if (each != processor) {
                 remaining[n++] = each;
             }
@@ -482,10 +482,10 @@ public final class MatchingInstruments {
     public void restoreMigrationState(final int[] retiredIds, final int[] shadowIds) {
         retired.clear();
         shadows.clear();
-        for (int id : retiredIds) {
+        for (final int id : retiredIds) {
             retired.add(id);
         }
-        for (int id : shadowIds) {
+        for (final int id : shadowIds) {
             shadows.add(id);
         }
         rebuildActive();
@@ -503,7 +503,7 @@ public final class MatchingInstruments {
         InstrumentProcessor[] everyone = all;
         InstrumentProcessor[] targets = new InstrumentProcessor[everyone.length];
         int n = 0;
-        for (InstrumentProcessor each : everyone) {
+        for (final InstrumentProcessor each : everyone) {
             if (!shadows.contains(each.instrumentId)) {
                 targets[n++] = each;
             }

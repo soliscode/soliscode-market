@@ -54,15 +54,15 @@ public final class EtcdMarketDataSlotStore implements MarketDataSlotStore {
             GetResponse resp = client.getKVClient().get(prefix, GetOption.builder().isPrefix(true).build())
                 .get(5, TimeUnit.SECONDS);
             Map<Integer, BindingWithRevision> bindings = new HashMap<>();
-            for (KeyValue kv : resp.getKvs()) {
+            for (final KeyValue kv : resp.getKvs()) {
                 MarketDataSlotBinding binding = mapper.readValue(kv.getValue().getBytes(), MarketDataSlotBinding.class);
                 bindings.put(binding.slot(), new BindingWithRevision(binding, kv.getModRevision()));
             }
             return bindings;
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException("interrupted reading the market-data slots", e);
-        } catch (ExecutionException | TimeoutException | JacksonException e) {
+        } catch (final ExecutionException | TimeoutException | JacksonException e) {
             throw new IllegalStateException("failed reading the market-data slots", e);
         }
     }
@@ -83,10 +83,10 @@ public final class EtcdMarketDataSlotStore implements MarketDataSlotStore {
             LOG.info("Market-data slot {} of region {} bound to process {} by {}", next.slot(), region,
                 next.process(), next.boundBy());
             return Optional.of(resp.getHeader().getRevision());
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException("interrupted writing a market-data slot", e);
-        } catch (ExecutionException | TimeoutException | JacksonException e) {
+        } catch (final ExecutionException | TimeoutException | JacksonException e) {
             throw new IllegalStateException("failed writing a market-data slot", e);
         }
     }
@@ -95,9 +95,9 @@ public final class EtcdMarketDataSlotStore implements MarketDataSlotStore {
     public void delete(final String region, final int slot) {
         try {
             client.getKVClient().delete(key(region, slot)).get(5, TimeUnit.SECONDS);
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
-        } catch (ExecutionException | TimeoutException e) {
+        } catch (final ExecutionException | TimeoutException e) {
             LOG.warn("Market-data slot {} of region {} not deleted: {}", slot, region, e.getMessage());
         }
     }

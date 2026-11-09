@@ -37,7 +37,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 @Tag("perf")
 public class MdFanOutIsolationIT {
 
-    private static final Logger log = LoggerFactory.getLogger(MdFanOutIsolationIT.class);
+    private static final Logger LOG = LoggerFactory.getLogger(MdFanOutIsolationIT.class);
 
     /// Absolute budget per matching-thread emission. Generous (the
     /// quiescent cost is tens of nanoseconds); the slow listener parks
@@ -76,11 +76,11 @@ public class MdFanOutIsolationIT {
         assertThat(results).hasSize(2);
 
         Map<String, Double> scoreByParam = new HashMap<>();
-        for (RunResult result : results) {
+        for (final RunResult result : results) {
             String park = result.getParams().getParam("listenerParkMicros");
             double avgNs = result.getPrimaryResult().getScore();
             scoreByParam.put(park, avgNs);
-            log.info("PERF md.fanout.isolation listenerParkMicros={} avg={} ns/op", park, avgNs);
+            LOG.info("PERF md.fanout.isolation listenerParkMicros={} avg={} ns/op", park, avgNs);
         }
 
         Double fast = scoreByParam.get("0");

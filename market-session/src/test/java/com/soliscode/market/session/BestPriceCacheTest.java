@@ -102,7 +102,7 @@ class BestPriceCacheTest {
                         cache.isPriceAvailable((byte) 1, 0, id);
                     }
                 }
-            } catch (Throwable t) {
+            } catch (final Throwable t) {
                 failure.set(t);
             }
         });

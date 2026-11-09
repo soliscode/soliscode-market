@@ -113,7 +113,7 @@ class MarketStateAdminCommandTest {
     void wireValues15And16AreDistinctAndUnusedElsewhere() {
         // Belt-and-suspenders: if a future contributor assigns 15 or 16 to
         // a different command, this test fails fast.
-        for (AdminCommandType t : AdminCommandType.values()) {
+        for (final AdminCommandType t : AdminCommandType.values()) {
             if (t == AdminCommandType.MARKET_STATE_OPEN
                 || t == AdminCommandType.MARKET_STATE_CLOSE) {
                 continue;

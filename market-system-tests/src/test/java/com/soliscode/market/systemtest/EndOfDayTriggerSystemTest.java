@@ -89,7 +89,7 @@ class EndOfDayTriggerSystemTest extends TopologyASystemTest {
     @AfterEach
     void putTheClockAndTheMarketBack() {
         VenueTestClock.reset(venue);
-        for (int instrument : new int[] {AAPL, MSFT}) {
+        for (final int instrument : new int[] {AAPL, MSFT}) {
             TradingStateRestore.toContinuous(scheduler, matching, instrument);
         }
     }
@@ -114,7 +114,7 @@ class EndOfDayTriggerSystemTest extends TopologyASystemTest {
         artioOrderEntryClient.send(limit(gtc, '1', "10", "61").timeInForce('1').build(), gtc);
         String gtd = id();
         artioOrderEntryClient.send(limit(gtd, '1', "10", "62").timeInForce('6').expireDate("20260112").build(), gtd);
-        for (String id : new String[] {day, gtc, gtd}) {
+        for (final String id : new String[] {day, gtc, gtd}) {
             assertThat(artioOrderEntryClient.awaitExecReport(id, TIMEOUT).getChar(FixTags.EXEC_TYPE)).isEqualTo('0');
         }
 
@@ -144,7 +144,7 @@ class EndOfDayTriggerSystemTest extends TopologyASystemTest {
                 .noneMatch(m -> m.isSetField(FixTags.CL_ORD_ID) && m.isSetField(FixTags.EXEC_TYPE)
                         && (gtc.equals(m.getString(FixTags.CL_ORD_ID)) || gtd.equals(m.getString(FixTags.CL_ORD_ID)))
                         && m.getChar(FixTags.EXEC_TYPE) != '0');
-        for (String open : new String[] {gtc, gtd}) {
+        for (final String open : new String[] {gtc, gtd}) {
             String cancelId = id();
             artioOrderEntryClient.send(ArtioOrderCancelRequestBuilder.create()
                     .clOrdId(cancelId).origClOrdId(open).symbol("AAPL").side('1').build(), cancelId);

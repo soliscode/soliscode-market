@@ -193,7 +193,7 @@ public final class ResumingOrderEntryClient implements AutoCloseable {
                 s.setReceiveBufferSize(receiveBufferBytes);
             }
             s.connect(new InetSocketAddress(host, port), 2_000);
-        } catch (IOException e) {
+        } catch (final IOException e) {
             LOG.info("ResumingOrderEntryClient {}: no connection to {}:{} ({})", senderCompId, host, port,
                     e.toString());
             closeQuietly(s);
@@ -226,7 +226,7 @@ public final class ResumingOrderEntryClient implements AutoCloseable {
                 close();
             }
             return answered;
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
             return false;
         }
@@ -281,7 +281,7 @@ public final class ResumingOrderEntryClient implements AutoCloseable {
         while (true) {
             try {
                 flush();
-            } catch (RuntimeException e) {
+            } catch (final RuntimeException e) {
                 LOG.debug("ResumingOrderEntryClient {}: flush failed ({})", senderCompId, e.toString());
             }
             LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(20));
@@ -311,7 +311,7 @@ public final class ResumingOrderEntryClient implements AutoCloseable {
     /// @return its reports
     public List<Report> reportsOf(final String clOrdId) {
         List<Report> of = new ArrayList<>();
-        for (Report report : reports) {
+        for (final Report report : reports) {
             if (report.clOrdId().equals(clOrdId)) {
                 of.add(report);
             }
@@ -328,7 +328,7 @@ public final class ResumingOrderEntryClient implements AutoCloseable {
     public @Nullable Report awaitReport(final String clOrdId, final char execType, final Duration timeout) {
         long deadline = System.nanoTime() + timeout.toNanos();
         while (true) {
-            for (Report report : reports) {
+            for (final Report report : reports) {
                 if (report.clOrdId().equals(clOrdId) && report.execType() == execType) {
                     return report;
                 }
@@ -347,7 +347,7 @@ public final class ResumingOrderEntryClient implements AutoCloseable {
     public List<String> unmarkedRepeats() {
         Map<String, Integer> seen = new HashMap<>();
         List<String> repeats = new ArrayList<>();
-        for (Report report : reports) {
+        for (final Report report : reports) {
             int count = seen.merge(report.execId(), 1, Integer::sum);
             if (count > 1 && !report.marked()) {
                 repeats.add(report.execId());
@@ -467,12 +467,12 @@ public final class ResumingOrderEntryClient implements AutoCloseable {
                 System.arraycopy(buffer, consumed, buffer, 0, filled - consumed);
                 filled -= consumed;
             }
-        } catch (IOException | RuntimeException e) {
+        } catch (final IOException | RuntimeException e) {
             if (connected) {
                 LOG.info("ResumingOrderEntryClient {}: connection lost ({})", senderCompId, e.toString());
             }
         } finally {
-            if (socket == s) {
+            if (s.equals(socket)) {
                 connected = false;
             }
         }
@@ -482,7 +482,7 @@ public final class ResumingOrderEntryClient implements AutoCloseable {
         FixView view;
         try {
             view = new ArtioFixView(bytes, offset, length);
-        } catch (RuntimeException e) {
+        } catch (final RuntimeException e) {
             return;
         }
         String type = view.msgType();
@@ -573,7 +573,7 @@ public final class ResumingOrderEntryClient implements AutoCloseable {
     public @Nullable Message awaitMessage(final Predicate<Message> match, final Duration timeout) {
         long deadline = System.nanoTime() + timeout.toNanos();
         while (true) {
-            for (Message m : messages) {
+            for (final Message m : messages) {
                 if (match.test(m)) {
                     return m;
                 }
@@ -651,7 +651,7 @@ public final class ResumingOrderEntryClient implements AutoCloseable {
                 OutputStream out = s.getOutputStream();
                 out.write(backing, Encoder.offset(result), Encoder.length(result));
                 out.flush();
-            } catch (IOException e) {
+            } catch (final IOException e) {
                 LOG.info("ResumingOrderEntryClient {}: send failed ({})", senderCompId, e.toString());
             }
         }
@@ -682,7 +682,7 @@ public final class ResumingOrderEntryClient implements AutoCloseable {
     private static void closeQuietly(final Socket s) {
         try {
             s.close();
-        } catch (IOException e) {
+        } catch (final IOException e) {
             // closing
         }
     }

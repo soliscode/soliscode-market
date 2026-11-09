@@ -31,7 +31,7 @@ public final class TradingStateRestore {
         if (from == null) {
             return;
         }
-        for (TradingState step : pathToContinuous(from)) {
+        for (final TradingState step : pathToContinuous(from)) {
             scheduler.transition(instrument, step, AuctionSubPhase.NONE);
         }
     }

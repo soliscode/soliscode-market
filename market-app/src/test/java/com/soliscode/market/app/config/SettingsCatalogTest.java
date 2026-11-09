@@ -70,7 +70,7 @@ class SettingsCatalogTest {
         JsonNode catalog = catalog();
         List<Pattern> keys = new ArrayList<>();
         Map<String, JsonNode> byKey = new TreeMap<>();
-        for (JsonNode setting : catalog.path("settings")) {
+        for (final JsonNode setting : catalog.path("settings")) {
             String key = setting.path("key").asString();
             byKey.put(key, setting);
             keys.add(Pattern.compile(Pattern.quote(key).replace("{n}", "\\E[0-9]+\\Q")));
@@ -79,7 +79,7 @@ class SettingsCatalogTest {
         Map<String, String> read = keysRead();
         assertThat(read).as("keys read (sanity)").hasSizeGreaterThan(50);
         List<String> missing = new ArrayList<>();
-        for (Map.Entry<String, String> entry : read.entrySet()) {
+        for (final Map.Entry<String, String> entry : read.entrySet()) {
             String key = entry.getKey().replace("{n}", "0");
             if (keys.stream().noneMatch(p -> p.matcher(key).matches())
                     && byKey.keySet().stream().noneMatch(k -> k.startsWith(entry.getKey() + "."))) {
@@ -91,7 +91,7 @@ class SettingsCatalogTest {
 
         List<String> undescribed = new ArrayList<>();
         List<String> unscoped = new ArrayList<>();
-        for (JsonNode setting : byKey.values()) {
+        for (final JsonNode setting : byKey.values()) {
             if (setting.path("description").asString().isBlank()) {
                 undescribed.add(setting.path("key").asString());
             }
@@ -119,7 +119,7 @@ class SettingsCatalogTest {
         JsonNode instruments = setting("market.instruments");
         Set<String> named = new TreeSet<>();
         List<String> undescribed = new ArrayList<>();
-        for (JsonNode field : instruments.path("fields")) {
+        for (final JsonNode field : instruments.path("fields")) {
             String key = field.path("key").asString();
             named.add(key);
             if (field.path("description").asString().isBlank()) {
@@ -154,7 +154,7 @@ class SettingsCatalogTest {
         JsonNode instruments = setting("market.instruments");
         Set<String> required = new TreeSet<>();
         Map<String, String> retired = new TreeMap<>();
-        for (JsonNode field : instruments.path("fields")) {
+        for (final JsonNode field : instruments.path("fields")) {
             if (field.path("required").asBoolean()) {
                 required.add(field.path("key").asString());
             }
@@ -205,7 +205,7 @@ class SettingsCatalogTest {
         applied.put("eod.settlement-lag-days", String.valueOf(cfg.settlementLagDays()));
 
         Map<String, String> published = new TreeMap<>();
-        for (JsonNode field : setting("market.instruments").path("fields")) {
+        for (final JsonNode field : setting("market.instruments").path("fields")) {
             if (!field.path("default").isNull()) {
                 published.put(field.path("key").asString(), field.path("default").asString());
             }
@@ -216,7 +216,7 @@ class SettingsCatalogTest {
     }
 
     private static void bound(final Class<?> record, final String prefix, final Set<String> into) {
-        for (RecordComponent component : record.getRecordComponents()) {
+        for (final RecordComponent component : record.getRecordComponents()) {
             String key = prefix + component.getName().replaceAll("([A-Z])", "-$1").toLowerCase(Locale.ROOT);
             if (component.getType().isRecord()) {
                 bound(component.getType(), key + ".", into);
@@ -227,7 +227,7 @@ class SettingsCatalogTest {
     }
 
     private JsonNode setting(final String key) throws IOException {
-        for (JsonNode setting : catalog().path("settings")) {
+        for (final JsonNode setting : catalog().path("settings")) {
             if (setting.path("key").asString().equals(key)) {
                 return setting;
             }
@@ -236,7 +236,7 @@ class SettingsCatalogTest {
     }
 
     private static JsonNode field(final JsonNode setting, final String key) {
-        for (JsonNode field : setting.path("fields")) {
+        for (final JsonNode field : setting.path("fields")) {
             if (field.path("key").asString().equals(key)) {
                 return field;
             }
@@ -257,7 +257,7 @@ class SettingsCatalogTest {
         Pattern registrar = Pattern.compile("public\\s+ConfigKeyRegistrar\\s+(\\w+)\\(");
         Set<String> beans = new TreeSet<>();
         try (Stream<Path> files = Files.walk(root.resolve("market-app/src/main/java"))) {
-            for (Path file : files.filter(f -> f.toString().endsWith(".java")).toList()) {
+            for (final Path file : files.filter(f -> f.toString().endsWith(".java")).toList()) {
                 Matcher m = registrar.matcher(Files.readString(file));
                 while (m.find()) {
                     beans.add(m.group(1));
@@ -289,7 +289,7 @@ class SettingsCatalogTest {
         Map<String, String> read = new TreeMap<>();
         List<Path> sources = new ArrayList<>();
         try (Stream<Path> modules = Files.list(root)) {
-            for (Path module : modules.filter(m -> m.getFileName().toString().startsWith("market-")
+            for (final Path module : modules.filter(m -> m.getFileName().toString().startsWith("market-")
                     && !NOT_THE_VENUE.contains(m.getFileName().toString())).toList()) {
                 Path main = module.resolve("src/main/java");
                 if (Files.isDirectory(main)) {
@@ -299,7 +299,7 @@ class SettingsCatalogTest {
                 }
             }
         }
-        for (Path file : sources) {
+        for (final Path file : sources) {
             String text = Files.readString(file);
             String where = file.getFileName().toString();
             find(PLACEHOLDER, text, where, read);

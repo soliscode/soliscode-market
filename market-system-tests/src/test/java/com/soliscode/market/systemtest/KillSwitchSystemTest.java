@@ -131,7 +131,7 @@ class KillSwitchSystemTest extends TopologyASystemTest {
 
         /// Fire the matching-layer cancel cascade for ARTIOCLIENT1's firm.
         int firmId = firmIdFor("ARTIOCLIENT1");
-        for (InstrumentProcessor proc : instrumentProcessors()) {
+        for (final InstrumentProcessor proc : instrumentProcessors()) {
             proc.onKillSwitchFirm(firmId);
         }
 

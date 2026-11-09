@@ -93,7 +93,7 @@ public class TradingScheduleConfiguration {
 
         Map<Integer, InstrumentsProperties.InstrumentConfig.Schedule> schedules = new LinkedHashMap<>();
         if (instrumentsProps.instruments() != null) {
-            for (InstrumentsProperties.InstrumentConfig cfg : instrumentsProps.instruments()) {
+            for (final InstrumentsProperties.InstrumentConfig cfg : instrumentsProps.instruments()) {
                 schedules.put(cfg.id(), cfg.scheduleWith(tradingSchedule));
             }
         }

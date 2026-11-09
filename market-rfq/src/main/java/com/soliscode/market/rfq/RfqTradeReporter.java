@@ -19,7 +19,7 @@ import com.soliscode.market.api.RfqTradePrintSink;
 /// Thread safety: NOT thread-safe. Single-threaded access from the RFQ engine thread.
 public class RfqTradeReporter {
 
-    private static final Logger log = LoggerFactory.getLogger(RfqTradeReporter.class);
+    private static final Logger LOG = LoggerFactory.getLogger(RfqTradeReporter.class);
     private static final long LOG_INTERVAL_NANOS = TimeUnit.SECONDS.toNanos(1);
 
     private final RfqTradePrintSink sink;
@@ -62,7 +62,7 @@ public class RfqTradeReporter {
             long now = System.nanoTime();
             if (now - lastDropLogNanos >= LOG_INTERVAL_NANOS) {
                 lastDropLogNanos = now;
-                log.warn("RFQ trade print dropped (market-data channel full): instrument={} tradeId={}; {} dropped",
+                LOG.warn("RFQ trade print dropped (market-data channel full): instrument={} tradeId={}; {} dropped",
                         instrumentId, tradeId, dropped);
             }
         }

@@ -57,15 +57,15 @@ public final class EtcdSessionBindingSource implements SessionBindingSource {
             List<KeyValue> kvs = current.getKvs();
             listener.accept(kvs.isEmpty() ? null : activeHost(kvs.get(0).getValue()));
             revision = current.getHeader().getRevision();
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException("interrupted reading the session binding", e);
-        } catch (ExecutionException | TimeoutException e) {
+        } catch (final ExecutionException | TimeoutException e) {
             throw new IllegalStateException("could not read the session binding " + key, e);
         }
         watcher = client.getWatchClient().watch(key, WatchOption.builder().withRevision(revision + 1).build(),
                 response -> {
-                    for (WatchEvent event : response.getEvents()) {
+                    for (final WatchEvent event : response.getEvents()) {
                         listener.accept(event.getEventType() == WatchEvent.EventType.PUT
                                 ? activeHost(event.getKeyValue().getValue()) : null);
                     }

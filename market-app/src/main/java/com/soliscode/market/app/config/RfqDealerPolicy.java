@@ -73,7 +73,7 @@ public final class RfqDealerPolicy implements DealerPolicy {
             return firm;
         }
         firm = NO_FIRM;
-        for (Map.Entry<String, Integer> e : dealerIds.entrySet()) {
+        for (final Map.Entry<String, Integer> e : dealerIds.entrySet()) {
             if (e.getValue() == dealerId) {
                 SessionRegistry.SessionInfo info = sessions.findByTargetCompId(e.getKey());
                 firm = info != null ? info.firmId() : NO_FIRM;
@@ -127,7 +127,7 @@ public final class RfqDealerPolicy implements DealerPolicy {
         seenVersion = version;
         firmByDealer.clear();
         dealerFirms.clear();
-        for (SessionRegistry.SessionInfo info : sessions.sessions()) {
+        for (final SessionRegistry.SessionInfo info : sessions.sessions()) {
             if (info.firmId() > 0 && info.rfqRole().mayQuote()
                     && info.sessionType() == SessionRegistry.SessionType.ORDER_ENTRY) {
                 dealerFirms.add(info.firmId());

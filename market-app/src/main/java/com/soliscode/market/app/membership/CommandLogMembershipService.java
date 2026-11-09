@@ -48,7 +48,7 @@ import tools.jackson.databind.ObjectMapper;
 /// are lock-free.
 public final class CommandLogMembershipService implements VenueClockAware, MembershipService {
 
-    private static final Logger log = LoggerFactory.getLogger(CommandLogMembershipService.class);
+    private static final Logger LOG = LoggerFactory.getLogger(CommandLogMembershipService.class);
 
     private final InMemoryMembershipService inner;
     private final AdminBroadcastChannel broadcast;
@@ -326,7 +326,7 @@ public final class CommandLogMembershipService implements VenueClockAware, Membe
         String json;
         try {
             json = mapper.writeValueAsString(entity);
-        } catch (JacksonException ex) {
+        } catch (final JacksonException ex) {
             throw new IllegalStateException(
                     "failed to serialize entity for broadcast", ex);
         }
@@ -347,8 +347,8 @@ public final class CommandLogMembershipService implements VenueClockAware, Membe
                 reason,
                 List.of(entry));
         broadcast.publish(scratch, 0, len);
-        if (log.isDebugEnabled()) {
-            log.debug("membership.broadcast.publish commandType={} corr={} key={}",
+        if (LOG.isDebugEnabled()) {
+            LOG.debug("membership.broadcast.publish commandType={} corr={} key={}",
                     commandType, correlationId, entityKey);
         }
     }

@@ -108,7 +108,7 @@ final class SpikeVenue implements MatchingVenue.Factory {
             }
         });
         instruments.fillIdShard(shard);
-        for (int id : instrumentIds) {
+        for (final int id : instrumentIds) {
             instruments.getOrCreate(id);
         }
         return new MatchingVenue(instruments, admin);

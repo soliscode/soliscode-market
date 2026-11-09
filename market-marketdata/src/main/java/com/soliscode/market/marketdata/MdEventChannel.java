@@ -51,7 +51,7 @@ import com.soliscode.market.api.Transport;
 /// shape is the supported configuration for both.
 public final class MdEventChannel {
 
-    private static final Logger log = LoggerFactory.getLogger(MdEventChannel.class);
+    private static final Logger LOG = LoggerFactory.getLogger(MdEventChannel.class);
 
     /// Log at most one overflow WARN per this many drops.
     private static final long DROP_LOG_INTERVAL = 1024;
@@ -73,8 +73,8 @@ public final class MdEventChannel {
         for (int i = 0; i < capacity; i++) {
             freeList.offer(new MdEvent());
         }
-        this.bookChangedTransport = new BookTransport<>(/*delta=*/false);
-        this.bookDeltaTransport = new BookTransport<>(/*delta=*/true);
+        this.bookChangedTransport = new BookTransport<>(/*deltaArg=*/false);
+        this.bookDeltaTransport = new BookTransport<>(/*deltaArg=*/true);
     }
 
     /// Returns the `Transport` facade for `BookChanged` snapshot buffers.
@@ -131,7 +131,7 @@ public final class MdEventChannel {
     private void recordDrop() {
         long drops = droppedEvents.incrementAndGet();
         if (drops == 1 || drops % DROP_LOG_INTERVAL == 0) {
-            log.warn("MD event channel overflow — {} events dropped so far", drops);
+            LOG.warn("MD event channel overflow — {} events dropped so far", drops);
         }
     }
 

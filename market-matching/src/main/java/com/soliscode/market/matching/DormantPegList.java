@@ -176,7 +176,7 @@ public final class DormantPegList {
     /// @return total dormant order count
     public int totalSize() {
         int total = 0;
-        for (int s : sizes) {
+        for (final int s : sizes) {
             total += s;
         }
         return total;

@@ -76,7 +76,7 @@ public interface MdRequestReceiver {
                                    final boolean incremental, final int noRelatedSym,
                                    final int entryTypes) {
         boolean all = true;
-        for (String symbol : symbols) {
+        for (final String symbol : symbols) {
             byte[] ascii = symbol.getBytes(StandardCharsets.US_ASCII);
             all &= onSubscribe(session, ascii, ascii.length, mdReqIdAscii, mdReqIdLength,
                     incremental, noRelatedSym, entryTypes);
@@ -92,7 +92,7 @@ public interface MdRequestReceiver {
     /// @param mdReqIdLength valid bytes in `mdReqIdAscii`
     default void onUnsubscribeAll(final Session session, final String[] symbols,
                                   final byte[] mdReqIdAscii, final int mdReqIdLength) {
-        for (String symbol : symbols) {
+        for (final String symbol : symbols) {
             byte[] ascii = symbol.getBytes(StandardCharsets.US_ASCII);
             onUnsubscribe(session, ascii, ascii.length, mdReqIdAscii, mdReqIdLength);
         }

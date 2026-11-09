@@ -16,14 +16,11 @@
     <description>Spring Boot entry point; DI wiring; selects Transport and Codec by topology</description>
 
     <properties>
-        <!-- AcknowledgePositiveNullable lets NullAway respect Spring's JSR-305 nullness hints. -->
-        <errorprone.extra.opts>-XepOpt:NullAway:AcknowledgePositiveNullable</errorprone.extra.opts>
-        <!-- Spring @Configuration wiring classes are covered by system tests, not unit tests. -->
-        <!-- T-0164: floor ratcheted to just under achieved actual (~0.43 after the
-             CommandLogInstrumentService round-trip + MatchingPolicyResolver tests);
-             still low because the bulk of market-app is @Configuration wiring covered
-             by system tests, not unit tests. -->
-        <jacoco.minimum.coverage>0.40</jacoco.minimum.coverage>
+        <!-- T-0371: line coverage (the parent's counter) over every class, measured 0.5297, rounded
+             down. The Spring @Configuration wiring classes (app.config and the *Configuration
+             classes), covered by system tests rather than unit tests, used to be excluded from the
+             check; parent 0.1.4's gate guard refuses JaCoCo excludes, so they now count. -->
+        <jacoco.minimum.coverage>0.52</jacoco.minimum.coverage>
     </properties>
 
     <dependencies>
@@ -273,34 +270,6 @@
                         <goals>
                             <goal>repackage</goal>
                         </goals>
-                    </execution>
-                </executions>
-            </plugin>
-            <plugin>
-                <groupId>org.apache.maven.plugins</groupId>
-                <artifactId>maven-surefire-plugin</artifactId>
-                <configuration>
-                    <argLine>--enable-preview --sun-misc-unsafe-memory-access=allow -XX:+EnableDynamicAgentLoading -Xshare:off --add-exports java.base/jdk.internal.ref=ALL-UNNAMED --add-opens java.base/jdk.internal.misc=ALL-UNNAMED --add-opens java.base/sun.nio.ch=ALL-UNNAMED --add-opens java.base/java.lang.reflect=ALL-UNNAMED --add-opens java.base/java.lang=ALL-UNNAMED @{jacoco.surefireArgLine}</argLine>
-                </configuration>
-            </plugin>
-            <!-- Spring @Configuration wiring classes require a running Spring context and are
-                 covered by system tests, not unit tests. Exclude them from the check threshold. -->
-            <plugin>
-                <groupId>org.jacoco</groupId>
-                <artifactId>jacoco-maven-plugin</artifactId>
-                <executions>
-                    <execution>
-                        <id>check</id>
-                        <configuration>
-                            <excludes>
-                                <exclude>com/soliscode/market/app/config/*.class</exclude>
-                                <exclude>com/soliscode/market/app/config/**/*.class</exclude>
-                                <exclude>com/soliscode/market/app/instrument/*Configuration.class</exclude>
-                                <exclude>com/soliscode/market/app/membership/*Configuration.class</exclude>
-                                <exclude>com/soliscode/market/app/MarketApplication.class</exclude>
-                                <exclude>com/soliscode/market/app/MarketDataRelayApplication.class</exclude>
-                            </excludes>
-                        </configuration>
                     </execution>
                 </executions>
             </plugin>

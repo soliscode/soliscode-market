@@ -59,7 +59,7 @@ final class OrderFlow implements AutoCloseable {
                     synchronized (sent) {
                         sent.add(clOrdId);
                     }
-                } catch (RuntimeException notSent) {
+                } catch (final RuntimeException notSent) {
                     // The client is not connected (its session process is gone): not an order sent.
                 }
                 next += interval.toNanos();
@@ -126,8 +126,8 @@ final class OrderFlow implements AutoCloseable {
         Map<String, Integer> tradeReports = new HashMap<>();
         int markedReports = 0;
         Map<String, List<FixView>> reports = new HashMap<>();
-        for (ArtioFixTestClient client : clients) {
-            for (FixView message : client.capturedMessages()) {
+        for (final ArtioFixTestClient client : clients) {
+            for (final FixView message : client.capturedMessages()) {
                 if (!message.isSetField(FixTags.CL_ORD_ID) || !message.isSetField(FixTags.EXEC_TYPE)) {
                     continue;
                 }
@@ -166,7 +166,7 @@ final class OrderFlow implements AutoCloseable {
             return false;
         }
         double cumulative = 0;
-        for (FixView report : reports) {
+        for (final FixView report : reports) {
             if (report.isSetField(FixTags.CUM_QTY)) {
                 double next = report.getDouble(FixTags.CUM_QTY);
                 if (next < cumulative) {

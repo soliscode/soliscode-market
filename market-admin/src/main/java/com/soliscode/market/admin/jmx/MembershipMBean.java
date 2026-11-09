@@ -145,11 +145,11 @@ public class MembershipMBean {
             membershipService.suspendFirm(firmId, jmxPrincipal(), reason)
                     .get(5, TimeUnit.SECONDS);
             return "OK";
-        } catch (ExecutionException ex) {
+        } catch (final ExecutionException ex) {
             return "ERROR: " + ex.getCause();
-        } catch (TimeoutException ex) {
+        } catch (final TimeoutException ex) {
             return "ERROR: timed out";
-        } catch (InterruptedException ex) {
+        } catch (final InterruptedException ex) {
             Thread.currentThread().interrupt();
             return "ERROR: interrupted";
         }
@@ -173,11 +173,11 @@ public class MembershipMBean {
             membershipService.resumeFirm(firmId, jmxPrincipal(), reason)
                     .get(5, TimeUnit.SECONDS);
             return "OK";
-        } catch (ExecutionException ex) {
+        } catch (final ExecutionException ex) {
             return "ERROR: " + ex.getCause();
-        } catch (TimeoutException ex) {
+        } catch (final TimeoutException ex) {
             return "ERROR: timed out";
-        } catch (InterruptedException ex) {
+        } catch (final InterruptedException ex) {
             Thread.currentThread().interrupt();
             return "ERROR: interrupted";
         }

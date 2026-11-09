@@ -58,7 +58,7 @@ final class GtdExpiryTime {
                 if (end != null) {
                     return end.toEpochMilli();
                 }
-            } catch (DateTimeException | NumberFormatException e) {
+            } catch (final DateTimeException | NumberFormatException e) {
                 return INVALID;
             }
         }
@@ -74,7 +74,7 @@ final class GtdExpiryTime {
             if (expireDate.length() == 8) {
                 return date(expireDate, 0).plusDays(1).atStartOfDay(venueZone).toInstant().toEpochMilli();
             }
-        } catch (DateTimeException | NumberFormatException e) {
+        } catch (final DateTimeException | NumberFormatException e) {
             return INVALID;
         }
         return INVALID;
@@ -112,7 +112,7 @@ final class GtdExpiryTime {
         try {
             long millis = utcTimestamp(text);
             return millis == INVALID ? -1L : millis;
-        } catch (RuntimeException e) {
+        } catch (final RuntimeException e) {
             return -1L;
         }
     }

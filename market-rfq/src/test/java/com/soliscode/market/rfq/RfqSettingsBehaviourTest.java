@@ -84,7 +84,7 @@ class RfqSettingsBehaviourTest {
         now.set(at);
         timers.sent().clear();
         timerPublisher.fireExpired(at);
-        for (RfqCommand timer : timers.sent().toArray(new RfqCommand[0])) {
+        for (final RfqCommand timer : timers.sent().toArray(new RfqCommand[0])) {
             engine.onCommand(timer);
         }
     }
@@ -324,7 +324,7 @@ class RfqSettingsBehaviourTest {
         for (long rfq = 1; rfq <= 4; rfq++) {
             engine.onCommand(TestRfqCommand.quoteRequest(rfq, REQUESTER, INSTRUMENT, 0, REQUESTED));
             assertThat(invitedTo(rfq)).hasSize(8);
-            for (int dealer : invitedTo(rfq)) {
+            for (final int dealer : invitedTo(rfq)) {
                 asked.add(dealer);
             }
             engine.onCommand(TestRfqCommand.requesterPass(rfq, REQUESTER));

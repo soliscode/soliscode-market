@@ -31,7 +31,7 @@ import com.soliscode.market.api.SystemConfigService;
 /// and `reload()` waits up to a bounded timeout for the whole batch.
 public final class RiskConfigReloader {
 
-    private static final Logger log = LoggerFactory.getLogger(RiskConfigReloader.class);
+    private static final Logger LOG = LoggerFactory.getLogger(RiskConfigReloader.class);
     private static final long DEFAULT_TIMEOUT_MS = 5_000L;
 
     private final SystemConfigService systemConfigService;
@@ -62,10 +62,10 @@ public final class RiskConfigReloader {
     /// @param newConfig the replacement risk configuration
     public void reload(final @Nullable RiskConfig newConfig) {
         RiskConfig effective = newConfig != null ? newConfig : RiskConfig.NONE;
-        for (LimitType type : LimitType.values()) {
+        for (final LimitType type : LimitType.values()) {
             ConfigKey<Long> key = RiskKeys.BY_LIMIT_TYPE.get(type);
             if (key == null) {
-                log.warn("RiskConfigReloader: no ConfigKey for LimitType {}", type);
+                LOG.warn("RiskConfigReloader: no ConfigKey for LimitType {}", type);
                 continue;
             }
             // T-0280: a limit that is off (RiskConfig uses -1 or 0) is written as 0, which turns
@@ -76,20 +76,20 @@ public final class RiskConfigReloader {
                     key, value, Principal.SYSTEM, reason);
             try {
                 fut.get(timeoutMs, TimeUnit.MILLISECONDS);
-            } catch (ExecutionException ex) {
-                log.warn("RiskConfigReloader: set {} failed: {}",
+            } catch (final ExecutionException ex) {
+                LOG.warn("RiskConfigReloader: set {} failed: {}",
                         key.name(), ex.getCause() != null
                                 ? ex.getCause().getMessage()
                                 : ex.getMessage());
-            } catch (TimeoutException ex) {
-                log.warn("RiskConfigReloader: set {} timed out", key.name());
-            } catch (InterruptedException ex) {
+            } catch (final TimeoutException ex) {
+                LOG.warn("RiskConfigReloader: set {} timed out", key.name());
+            } catch (final InterruptedException ex) {
                 Thread.currentThread().interrupt();
-                log.warn("RiskConfigReloader: interrupted while setting {}",
+                LOG.warn("RiskConfigReloader: interrupted while setting {}",
                         key.name());
                 return;
             }
         }
-        log.info("Risk config reloaded via SystemConfigService: {}", effective);
+        LOG.info("Risk config reloaded via SystemConfigService: {}", effective);
     }
 }

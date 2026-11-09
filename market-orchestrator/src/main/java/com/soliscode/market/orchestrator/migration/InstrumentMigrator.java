@@ -55,7 +55,7 @@ public final class InstrumentMigrator implements AutoCloseable {
     /// The error message of a migration the operator cancelled.
     public static final String OPERATOR_CANCEL = "operator cancel";
 
-    private static final Logger log = LoggerFactory.getLogger(InstrumentMigrator.class);
+    private static final Logger LOG = LoggerFactory.getLogger(InstrumentMigrator.class);
 
     private final MigrationStore store;
     private final BookSnapshotProvider snapshotProvider;
@@ -160,6 +160,8 @@ public final class InstrumentMigrator implements AutoCloseable {
         void cutOver(int instrumentId, Duration timeout);
     }
 
+    // The phase task's future is not kept: runPhases catches and records its own failures, and
+    // close() stops it with executor.shutdownNow().
     /// Starts a migration. Returns immediately with a handle; the
     /// actual five-phase advance runs on the migrator's executor.
     ///
@@ -176,6 +178,7 @@ public final class InstrumentMigrator implements AutoCloseable {
     /// @param reason the reason for the migration
     /// @param operatorOrPolicy the operator or policy component initiating the migration
     /// @return a handle to the started migration
+    @SuppressWarnings("FutureReturnValueIgnored")
     public MigrationHandle migrate(final int instrumentId,
                                      final int sourceShardId,
                                      final int targetShardId,
@@ -267,8 +270,8 @@ public final class InstrumentMigrator implements AutoCloseable {
             advanceSync(instrumentId);
             advanceCutOver(instrumentId);
             advanceDone(instrumentId);
-        } catch (RuntimeException e) {
-            log.warn("Migration of instrument {} failed: {}", instrumentId, e.getMessage(), e);
+        } catch (final RuntimeException e) {
+            LOG.warn("Migration of instrument {} failed: {}", instrumentId, e.getMessage(), e);
             abortWithError(instrumentId, e.getMessage());
         }
     }
@@ -281,7 +284,7 @@ public final class InstrumentMigrator implements AutoCloseable {
         // verify lifecycle via the stream's own bookkeeping.)
         subscriptions.put(instrumentId,
             eventStream.subscribe(instrumentId, (id, seq, body) -> { /* target inbound queue */ }));
-        log.info("Migration {} entered SUBSCRIBE", instrumentId);
+        LOG.info("Migration {} entered SUBSCRIBE", instrumentId);
     }
 
     private BookSnapshotProvider.Snapshot advanceInitialSnapshot(final int instrumentId) {
@@ -289,7 +292,7 @@ public final class InstrumentMigrator implements AutoCloseable {
         MigrationWithRevision cur = readOrThrow(instrumentId);
         MigrationRecord next = withPhase(cur.record(), Phase.INITIAL_SNAPSHOT);
         casOrThrow(next, cur.modRevision());
-        log.info("Migration {} produced snapshot at seq={}", instrumentId, snap.snapshotSeqNum());
+        LOG.info("Migration {} produced snapshot at seq={}", instrumentId, snap.snapshotSeqNum());
         return snap;
     }
 
@@ -350,7 +353,7 @@ public final class InstrumentMigrator implements AutoCloseable {
         casOrThrow(done, cur.modRevision());
         closeSubscription(instrumentId);
         emitAudit(AuditRecord.EventType.MIGRATION_COMPLETED, done, "OK", null);
-        log.info("Migration {} complete", instrumentId);
+        LOG.info("Migration {} complete", instrumentId);
     }
 
     private boolean isAborted(final int instrumentId) {
@@ -366,7 +369,7 @@ public final class InstrumentMigrator implements AutoCloseable {
         }
     }
 
-    private void abortWithError(final int instrumentId, final String error) {
+    private void abortWithError(final int instrumentId, final @Nullable String error) {
         closeSubscription(instrumentId);
         Optional<MigrationWithRevision> rwr = store.read(instrumentId);
         if (rwr.isEmpty()) {
@@ -411,7 +414,7 @@ public final class InstrumentMigrator implements AutoCloseable {
     }
 
     private void emitAudit(final AuditRecord.EventType type, final MigrationRecord r,
-                              final String outcome, final String error) {
+                              final String outcome, final @Nullable String error) {
         AuditRecord.Outcome o = outcome.equals("OK")
             ? AuditRecord.Outcome.OK
             : outcome.equals("CANCELLED")

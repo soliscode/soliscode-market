@@ -38,7 +38,7 @@ public final class DealerListLoader {
     /// integer session IDs, which are 16-bit values allocated by `MarketAcceptor`.
     public static final int DEALER_ID_BASE = 0x10000000;
 
-    private static final Logger log = LoggerFactory.getLogger(DealerListLoader.class);
+    private static final Logger LOG = LoggerFactory.getLogger(DealerListLoader.class);
 
     private final SessionRegistry sessionRegistry;
     private final Map<Integer, List<Integer>> instrumentDealerMap = new HashMap<>();
@@ -75,7 +75,7 @@ public final class DealerListLoader {
     /// @param dealerCompId the dealer's TargetCompID from config
     public void addDealer(final int instrumentId, final String dealerCompId) {
         if (sessionRegistry.findByTargetCompId(dealerCompId) == null) {
-            log.warn("DealerListLoader: unknown dealer CompID '{}' for instrumentId={}",
+            LOG.warn("DealerListLoader: unknown dealer CompID '{}' for instrumentId={}",
                      dealerCompId, instrumentId);
             return;
         }
@@ -128,7 +128,7 @@ public final class DealerListLoader {
                 addDealer(instrumentId, dealerCompId);
             }
         }
-        log.info("DealerListLoader: loaded {} instrument-dealer mappings from JDBC",
+        LOG.info("DealerListLoader: loaded {} instrument-dealer mappings from JDBC",
                 instrumentDealerMap.values().stream().mapToInt(List::size).sum());
     }
 
@@ -138,7 +138,7 @@ public final class DealerListLoader {
     /// @return map from instrumentId to array of dealer session IDs
     public Map<Integer, int[]> buildInstrumentDealerMap() {
         Map<Integer, int[]> map = new HashMap<>();
-        for (var entry : instrumentDealerMap.entrySet()) {
+        for (final var entry : instrumentDealerMap.entrySet()) {
             map.put(entry.getKey(), entry.getValue().stream().mapToInt(Integer::intValue).toArray());
         }
         return map;

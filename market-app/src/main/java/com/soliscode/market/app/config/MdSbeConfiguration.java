@@ -763,7 +763,7 @@ public class MdSbeConfiguration {
                 t.interrupt();
                 try {
                     t.join(2_000L);
-                } catch (InterruptedException e) {
+                } catch (final InterruptedException e) {
                     Thread.currentThread().interrupt();
                 }
             }
@@ -775,7 +775,7 @@ public class MdSbeConfiguration {
                 final int work;
                 try {
                     work = SessionOutboundWriter.poll(library, POLL_FRAGMENT_LIMIT);
-                } catch (RuntimeException e) {
+                } catch (final RuntimeException e) {
                     // T-0225: a library's Aeron client rethrows its errors to the poller.
                     if (guard.onPollFailure("md-sbe-control-plane-library", e)) {
                         return;

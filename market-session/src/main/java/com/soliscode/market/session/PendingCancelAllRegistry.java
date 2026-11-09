@@ -104,7 +104,7 @@ public final class PendingCancelAllRegistry {
     ///        registration's targetCompId)
     public void decrementByParticipant(final String participantCompId) {
         String suffix = ":" + participantCompId;
-        for (String key : pendingByCompId.keySet()) {
+        for (final String key : pendingByCompId.keySet()) {
             if (key.endsWith(suffix)) {
                 AtomicInteger count = pendingByCompId.get(key);
                 if (count != null && count.decrementAndGet() <= 0) {

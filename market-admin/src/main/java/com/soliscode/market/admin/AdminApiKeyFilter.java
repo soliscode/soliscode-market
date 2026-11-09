@@ -37,7 +37,7 @@ public class AdminApiKeyFilter extends OncePerRequestFilter {
     /// is exposed to downstream filters + controllers.
     public static final String REQUEST_ATTRIBUTE = "marketAdminPrincipal";
 
-    private static final Logger log = LoggerFactory.getLogger(AdminApiKeyFilter.class);
+    private static final Logger LOG = LoggerFactory.getLogger(AdminApiKeyFilter.class);
     private static final String HEADER_NAME = "X-Admin-Key";
 
     private final AdminCredentialsStore store;
@@ -74,7 +74,7 @@ public class AdminApiKeyFilter extends OncePerRequestFilter {
         String providedKey = request.getHeader(HEADER_NAME);
         Optional<AdminCredential> maybeMatch = store.findByApiKey(providedKey);
         if (maybeMatch.isEmpty()) {
-            log.warn("Admin API unauthorized request from {} to {}",
+            LOG.warn("Admin API unauthorized request from {} to {}",
                      request.getRemoteAddr(), request.getRequestURI());
             response.setHeader("WWW-Authenticate", "ApiKey");
             response.sendError(HttpServletResponse.SC_UNAUTHORIZED,

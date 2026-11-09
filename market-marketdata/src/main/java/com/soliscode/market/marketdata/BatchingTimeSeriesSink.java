@@ -13,7 +13,7 @@ import com.soliscode.market.api.RealTime;
 /// Runs on the sink thread.
 public class BatchingTimeSeriesSink {
 
-    private static final Logger log = LoggerFactory.getLogger(BatchingTimeSeriesSink.class);
+    private static final Logger LOG = LoggerFactory.getLogger(BatchingTimeSeriesSink.class);
 
     private final TimeSeriesSink delegate;
     private final int batchSize;
@@ -59,8 +59,8 @@ public class BatchingTimeSeriesSink {
         try {
             delegate.writeBatch(buffer);
             delegate.flush();
-        } catch (Exception e) {
-            log.error("BatchingTimeSeriesSink flush failed", e);
+        } catch (final Exception e) {
+            LOG.error("BatchingTimeSeriesSink flush failed", e);
         } finally {
             buffer.clear();
             lastFlushMs = RealTime.millis();

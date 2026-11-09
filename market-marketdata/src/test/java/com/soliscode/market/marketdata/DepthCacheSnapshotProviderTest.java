@@ -224,7 +224,7 @@ class DepthCacheSnapshotProviderTest {
         ready.countDown();
         try {
             ready.await(5, TimeUnit.SECONDS);
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
         }
     }

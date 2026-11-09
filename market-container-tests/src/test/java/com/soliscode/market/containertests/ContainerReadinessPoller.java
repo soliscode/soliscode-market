@@ -58,7 +58,7 @@ public final class ContainerReadinessPoller {
                         }
                     }
                 }
-            } catch (Exception e) {
+            } catch (final Exception e) {
                 // container not yet reachable — keep polling
             }
             sleepUninterruptibly(POLL_INTERVAL);
@@ -100,7 +100,7 @@ public final class ContainerReadinessPoller {
                         return;
                     }
                 }
-            } catch (Exception e) {
+            } catch (final Exception e) {
                 // metric not yet available — keep polling
             }
             sleepUninterruptibly(POLL_INTERVAL);
@@ -121,7 +121,7 @@ public final class ContainerReadinessPoller {
     static long extractMetricValue(final String json) throws IOException {
         JsonNode root = MAPPER.readTree(json);
         JsonNode measurements = root.path("measurements");
-        for (JsonNode measurement : measurements) {
+        for (final JsonNode measurement : measurements) {
             if ("VALUE".equals(measurement.path("statistic").asString())) {
                 return (long) measurement.path("value").asDouble();
             }

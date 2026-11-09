@@ -103,7 +103,7 @@ abstract class RfqVenueSupport {
 
     /// Logs the clients off and stops the venue.
     static void stopVenue() {
-        for (ArtioFixTestClient client : new ArtioFixTestClient[] {requester, dealer, otherDealer}) {
+        for (final ArtioFixTestClient client : new ArtioFixTestClient[] {requester, dealer, otherDealer}) {
             if (client != null) {
                 client.stop();
             }
@@ -118,7 +118,7 @@ abstract class RfqVenueSupport {
         if (otherDealer == null) {
             otherDealer = client("ARTIOCLIENT3");
         }
-        for (ArtioFixTestClient c : new ArtioFixTestClient[] {requester, dealer, otherDealer}) {
+        for (final ArtioFixTestClient c : new ArtioFixTestClient[] {requester, dealer, otherDealer}) {
             c.clearCaptured();
         }
     }
@@ -143,7 +143,7 @@ abstract class RfqVenueSupport {
         long deadline = System.nanoTime() + TIMEOUT.toNanos();
         while (System.nanoTime() < deadline) {
             FixView last = null;
-            for (FixView m : c.capturedMessages()) {
+            for (final FixView m : c.capturedMessages()) {
                 if ("R".equals(m.msgType()) && symbol.equals(m.getString(FixTags.SYMBOL))) {
                     last = m;
                 }
@@ -161,7 +161,7 @@ abstract class RfqVenueSupport {
                                      final @Nullable String value) {
         long deadline = System.nanoTime() + TIMEOUT.toNanos();
         while (System.nanoTime() < deadline) {
-            for (FixView m : c.capturedMessages()) {
+            for (final FixView m : c.capturedMessages()) {
                 if (type.equals(m.msgType()) && m.isSetField(tag)
                         && (value == null || value.equals(m.getString(tag)))) {
                     return m;
@@ -178,7 +178,7 @@ abstract class RfqVenueSupport {
     static FixView awaitQuoteStatusOf(final ArtioFixTestClient c, final String quoteId, final String status) {
         long deadline = System.nanoTime() + TIMEOUT.toNanos();
         while (System.nanoTime() < deadline) {
-            for (FixView m : c.capturedMessages()) {
+            for (final FixView m : c.capturedMessages()) {
                 if ("AI".equals(m.msgType()) && m.isSetField(FixTags.QUOTE_ID) && m.isSetField(297)
                         && quoteId.equals(m.getString(FixTags.QUOTE_ID)) && status.equals(m.getString(297))) {
                     return m;
@@ -278,7 +278,7 @@ abstract class RfqVenueSupport {
     static FixView awaitEither(final ArtioFixTestClient c, final String quoteReqId) {
         long deadline = System.nanoTime() + TIMEOUT.toNanos();
         while (System.nanoTime() < deadline) {
-            for (FixView m : c.capturedMessages()) {
+            for (final FixView m : c.capturedMessages()) {
                 if (("AI".equals(m.msgType()) || "AG".equals(m.msgType())) && m.isSetField(FixTags.QUOTE_REQ_ID)
                         && quoteReqId.equals(m.getString(FixTags.QUOTE_REQ_ID))) {
                     return m;

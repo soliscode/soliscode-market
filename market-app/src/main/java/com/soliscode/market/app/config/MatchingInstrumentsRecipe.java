@@ -254,7 +254,7 @@ public final class MatchingInstrumentsRecipe {
                     pool,
                     stateStore,
                     auctionManager,
-                    /*cbMonitor=*/ null, // circuit breaker disabled by default
+                    /*cbMonitorArg=*/ null, // circuit breaker disabled by default
                     postCloseManager,
                     closingPriceStore,
                     PostCloseMode.NO_ENTRY,
@@ -296,7 +296,7 @@ public final class MatchingInstrumentsRecipe {
             collarReloader[0].register();
         }
         if (instrumentsProps.instruments() != null) {
-            for (InstrumentsProperties.InstrumentConfig cfg : instrumentsProps.instruments()) {
+            for (final InstrumentsProperties.InstrumentConfig cfg : instrumentsProps.instruments()) {
                 if (createAtStart.test(cfg.shard())) {
                     instruments.getOrCreate(cfg.id());
                 }

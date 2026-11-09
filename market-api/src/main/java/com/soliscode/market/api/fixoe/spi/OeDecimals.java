@@ -51,7 +51,7 @@ public final class OeDecimals {
             }
             try {
                 return checked(Math.multiplyExact(mantissa, pow10(exp)));
-            } catch (ArithmeticException e) {
+            } catch (final ArithmeticException e) {
                 return TOO_LARGE;
             }
         }

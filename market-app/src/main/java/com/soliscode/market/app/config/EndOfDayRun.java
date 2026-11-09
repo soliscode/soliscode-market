@@ -82,7 +82,7 @@ import com.soliscode.market.transport.inprocess.MutableMatchingCommand;
 /// Thread safety: [#run] is serialised; [#onInstrumentClosed] does not block.
 public final class EndOfDayRun {
 
-    private static final Logger log = LoggerFactory.getLogger(EndOfDayRun.class);
+    private static final Logger LOG = LoggerFactory.getLogger(EndOfDayRun.class);
     /// T-0248: how far a search for a trading day goes (a calendar with no trading day for a year
     /// has no administrative cut).
     private static final int MAX_DAYS_TO_A_TRADING_DAY = 400;
@@ -187,7 +187,7 @@ public final class EndOfDayRun {
         if (ledger.isCompleted(businessDate)) {
             result = new Result(Outcome.ALREADY_COMPLETED, businessDate,
                     "end of day was already completed for " + ledger.lastCompleted());
-            log.info("END_OF_DAY: businessDate={} principal={} reason='{}': {}", businessDate, principal, reason,
+            LOG.info("END_OF_DAY: businessDate={} principal={} reason='{}': {}", businessDate, principal, reason,
                     result.detail());
         } else {
             result = doRun(businessDate, principal, reason, now);
@@ -207,10 +207,10 @@ public final class EndOfDayRun {
 
     private Result doRun(final LocalDate businessDate, final String principal, final String reason,
             final Instant now) {
-        log.info("END_OF_DAY: businessDate={} principal={} reason='{}': started", businessDate, principal, reason);
+        LOG.info("END_OF_DAY: businessDate={} principal={} reason='{}': started", businessDate, principal, reason);
         if (!matchingTransport.send(new MutableMatchingCommand()
                 .commandType(CommandType.CANCEL_ALL_DAY.wireValue()))) {
-            log.error("END_OF_DAY: businessDate={}: the Day-order cancel was not taken (queue full); not completed",
+            LOG.error("END_OF_DAY: businessDate={}: the Day-order cancel was not taken (queue full); not completed",
                     businessDate);
             return new Result(Outcome.FAILED, businessDate, "the Day-order cancel was not taken; try again");
         }
@@ -219,7 +219,7 @@ public final class EndOfDayRun {
                 .commandType(CommandType.EOD_CUT.wireValue())
                 .price(businessDate.getYear() * 10_000L + businessDate.getMonthValue() * 100L
                         + businessDate.getDayOfMonth()))) {
-            log.error("END_OF_DAY: businessDate={}: the EOD_CUT marker was not taken (queue full); not completed",
+            LOG.error("END_OF_DAY: businessDate={}: the EOD_CUT marker was not taken (queue full); not completed",
                     businessDate);
             return new Result(Outcome.FAILED, businessDate, "the end-of-day marker was not taken; try again");
         }
@@ -227,7 +227,7 @@ public final class EndOfDayRun {
         LongPredicate rfq = rfqCut;
         if (rfq != null && !rfq.test(businessDate.getYear() * 10_000L + businessDate.getMonthValue() * 100L
                 + businessDate.getDayOfMonth())) {
-            log.error("END_OF_DAY: businessDate={}: the RFQ EOD_CUT marker was not taken (queue full); not completed",
+            LOG.error("END_OF_DAY: businessDate={}: the RFQ EOD_CUT marker was not taken (queue full); not completed",
                     businessDate);
             return new Result(Outcome.FAILED, businessDate, "the RFQ end-of-day marker was not taken; try again");
         }
@@ -235,14 +235,14 @@ public final class EndOfDayRun {
         if (settle != null) {
             try {
                 settle.accept(businessDate);
-            } catch (RuntimeException e) {
-                log.error("END_OF_DAY: businessDate={}: settlement failed; not completed", businessDate, e);
+            } catch (final RuntimeException e) {
+                LOG.error("END_OF_DAY: businessDate={}: settlement failed; not completed", businessDate, e);
                 return new Result(Outcome.FAILED, businessDate, "settlement failed: " + e);
             }
         }
         dailyVolumeStore.resetAll();
         int preOpened = 0;
-        for (Integer instrumentId : instrumentIds) {
+        for (final Integer instrumentId : instrumentIds) {
             // An instrument still in its session (an operator ran end of day early, or a day
             // that was missed is caught up mid-session) keeps trading; the schedule moves it.
             // T-0250: marked as the schedule's move, so that a halted instrument stays halted.
@@ -263,7 +263,7 @@ public final class EndOfDayRun {
         ledger.markCompleted(businessDate);
         String detail = "Day orders cancelled" + (settle != null ? ", settlement cut run" : "")
                 + ", daily volumes reset, " + preOpened + " instrument(s) moved to PRE_OPEN";
-        log.info("END_OF_DAY: businessDate={}: completed ({})", businessDate, detail);
+        LOG.info("END_OF_DAY: businessDate={}: completed ({})", businessDate, detail);
         return new Result(Outcome.COMPLETED, businessDate, detail);
     }
 
@@ -309,7 +309,7 @@ public final class EndOfDayRun {
             matchingTransport.send(new MutableMatchingCommand()
                     .commandType(CommandType.CANCEL_ALL_DAY.wireValue())
                     .instrumentId(instrumentId).quantity(ONE_INSTRUMENT));
-            log.info("END_OF_DAY: instrument {} closed for {}; its Day orders are cancelled", instrumentId, ended);
+            LOG.info("END_OF_DAY: instrument {} closed for {}; its Day orders are cancelled", instrumentId, ended);
         }
         if (all) {
             submit(ended, "schedule", "every instrument's trading day has ended");
@@ -333,14 +333,14 @@ public final class EndOfDayRun {
         if (ledger.lastCompleted() == null && trigger == Trigger.ADMIN_CUT) {
             // T-0248: a venue with no end of day on record starts from the last cut that passed.
             ledger.markCompleted(due);
-            log.info("END_OF_DAY: no end of day on record; starting from {}, the last administrative cut ({})", due,
+            LOG.info("END_OF_DAY: no end of day on record; starting from {}, the last administrative cut ({})", due,
                     ledger.isDurable() ? "recorded" : "in memory only: a restart starts afresh");
             return null;
         }
         if (ledger.lastCompleted() == null) {
             Instant now = venueClock.instant();
             boolean allClosed = true;
-            for (Integer instrumentId : dailyInstrumentIds) {
+            for (final Integer instrumentId : dailyInstrumentIds) {
                 allClosed &= sessions.stateAt(instrumentId, now).state() == TradingState.CLOSED;
             }
             if (allClosed) {
@@ -350,7 +350,7 @@ public final class EndOfDayRun {
                 return run(due, "start-up", "started after the trading day ended, with no end of day on record");
             }
             ledger.markCompleted(due);
-            log.info("END_OF_DAY: no end of day on record; starting from {} ({})", due,
+            LOG.info("END_OF_DAY: no end of day on record; starting from {} ({})", due,
                     ledger.isDurable() ? "recorded" : "in memory only: a restart starts afresh");
             return null;
         }
@@ -383,7 +383,7 @@ public final class EndOfDayRun {
             Result result = run(date, principal, why);
             results.add(result);
             if (result.outcome() == Outcome.FAILED) {
-                log.warn("END_OF_DAY: catching up stopped at {}: {}", date, result.detail());
+                LOG.warn("END_OF_DAY: catching up stopped at {}: {}", date, result.detail());
                 break;
             }
         }
@@ -421,7 +421,7 @@ public final class EndOfDayRun {
             return lastCut(at, cutTime);
         }
         LocalDate latest = null;
-        for (Integer instrumentId : dailyInstrumentIds) {
+        for (final Integer instrumentId : dailyInstrumentIds) {
             LocalDate ended = sessions.lastSessionEnded(instrumentId, at);
             if (ended == null) {
                 return null;
@@ -569,8 +569,8 @@ public final class EndOfDayRun {
             try {
                 // T-0254: and any day before it the ledger is behind on.
                 catchUpTo(businessDate, principal, reason);
-            } catch (RuntimeException e) {
-                log.error("END_OF_DAY: businessDate={}: failed", businessDate, e);
+            } catch (final RuntimeException e) {
+                LOG.error("END_OF_DAY: businessDate={}: failed", businessDate, e);
             }
         });
     }

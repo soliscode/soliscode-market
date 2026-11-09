@@ -83,7 +83,7 @@ public class InstrumentGroupConfiguration {
 
         // Seed YAML-declared groups (bypass ingress validation — local config).
         if (ig.groups() != null) {
-            for (InstrumentGroupsProperties.GroupConfig g : ig.groups()) {
+            for (final InstrumentGroupsProperties.GroupConfig g : ig.groups()) {
                 if (g == null || g.groupId() == null || g.groupId().isBlank()) {
                     continue;
                 }
@@ -120,7 +120,7 @@ public class InstrumentGroupConfiguration {
 
         // Seed the index for instruments already present (e.g., YAML-seeded
         // before this bean was constructed).
-        for (Instrument inst : instrumentService.allInstruments()) {
+        for (final Instrument inst : instrumentService.allInstruments()) {
             svc.applyAssignment(inst.id(), null, inst.groupId());
         }
 
@@ -181,7 +181,7 @@ public class InstrumentGroupConfiguration {
                 resolver.rebuildForInstrument(curr.id(), ChangeSource.REST));
 
         // Warm the cache for instruments already loaded
-        for (Instrument inst : instrumentService.allInstruments()) {
+        for (final Instrument inst : instrumentService.allInstruments()) {
             resolver.rebuildForInstrument(inst.id(), ChangeSource.STARTUP_BASELINE);
         }
 
@@ -278,13 +278,13 @@ public class InstrumentGroupConfiguration {
             return null;
         }
         Set<TradingMode> result = new HashSet<>();
-        for (String s : eligibility) {
+        for (final String s : eligibility) {
             if (s == null) {
                 continue;
             }
             try {
                 result.add(TradingMode.valueOf(s.toUpperCase(Locale.ROOT)));
-            } catch (IllegalArgumentException ignored) {
+            } catch (final IllegalArgumentException ignored) {
                 // Validation runs in MarketConfigValidator; this defensive
                 // catch avoids an NPE on tolerant binding.
             }

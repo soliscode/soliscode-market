@@ -34,7 +34,7 @@ import com.soliscode.market.api.RealTime;
 /// event; [#markStopping] on the one that closes the context.
 public final class VenueReadiness {
 
-    private static final Logger log = LoggerFactory.getLogger(VenueReadiness.class);
+    private static final Logger LOG = LoggerFactory.getLogger(VenueReadiness.class);
     private static final Duration POLL = Duration.ofMillis(20);
 
     private final @Nullable Path file;
@@ -79,7 +79,7 @@ public final class VenueReadiness {
         long deadline = System.nanoTime() + timeout.toNanos();
         while (!allHold()) {
             if (System.nanoTime() - deadline >= 0) {
-                log.error("VENUE_NOT_READY: the venue's libraries or recovery did not complete within {}; "
+                LOG.error("VENUE_NOT_READY: the venue's libraries or recovery did not complete within {}; "
                         + "no readiness file written", timeout);
                 return false;
             }
@@ -91,7 +91,7 @@ public final class VenueReadiness {
             write(target, ports);
         }
         ready = true;
-        log.info("VENUE_READY: {}{}", ports, target != null ? " (readiness file " + target + ")" : "");
+        LOG.info("VENUE_READY: {}{}", ports, target != null ? " (readiness file " + target + ")" : "");
         return true;
     }
 
@@ -109,7 +109,7 @@ public final class VenueReadiness {
     }
 
     private boolean allHold() {
-        for (BooleanSupplier condition : conditions) {
+        for (final BooleanSupplier condition : conditions) {
             if (!condition.getAsBoolean()) {
                 return false;
             }
@@ -128,7 +128,7 @@ public final class VenueReadiness {
             Path temp = target.resolveSibling(target.getFileName() + ".tmp");
             Files.writeString(temp, content, StandardCharsets.UTF_8);
             Files.move(temp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-        } catch (IOException e) {
+        } catch (final IOException e) {
             throw new UncheckedIOException("Failed to write the readiness file " + target, e);
         }
     }
@@ -140,10 +140,10 @@ public final class VenueReadiness {
         }
         try {
             if (Files.deleteIfExists(target)) {
-                log.info("Readiness file {} removed: {}", target, why);
+                LOG.info("Readiness file {} removed: {}", target, why);
             }
-        } catch (IOException e) {
-            log.warn("Failed to remove the readiness file {}: {}", target, e.getMessage());
+        } catch (final IOException e) {
+            LOG.warn("Failed to remove the readiness file {}: {}", target, e.getMessage());
         }
     }
 }

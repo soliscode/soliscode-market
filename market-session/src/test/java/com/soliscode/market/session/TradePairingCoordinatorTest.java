@@ -86,7 +86,7 @@ class TradePairingCoordinatorTest {
     @DisplayName("should ignore non fill events")
     void shouldIgnoreNonFillEvents() {
         seedOrder(orderId(SESSION_A, 100), FIRM_A, "AGG-1");
-        for (int execType : new int[]{0, 3, 4, 5, 6, 7, 8}) {
+        for (final int execType : new int[]{0, 3, 4, 5, 6, 7, 8}) {
             coordinator.onEvent(typedEvent(orderId(SESSION_A, 100), execType));
             assertThat(coordinator.hasPendingPair())
                     .as("execType=" + execType + " must not start pairing")

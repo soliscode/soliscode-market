@@ -132,7 +132,7 @@ class RfqMinDealerWindowSystemTest extends TopologyASystemTest {
         long revisionDeadline = System.nanoTime() + TIMEOUT.toNanos();
         FixView refusedRevision = null;
         while (refusedRevision == null && System.nanoTime() < revisionDeadline) {
-            for (FixView m : dealer1.capturedMessages()) {
+            for (final FixView m : dealer1.capturedMessages()) {
                 if ("AI".equals(m.msgType()) && m.isSetField(FixTags.QUOTE_ID)
                         && revision.equals(m.getString(FixTags.QUOTE_ID))) {
                     refusedRevision = m;

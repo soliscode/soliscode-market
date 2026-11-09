@@ -20,9 +20,8 @@
     <!-- No external dependencies: market-api depends only on the JDK -->
 
     <properties>
-        <!-- T-0164: floor ratcheted to just under achieved actual (~0.87 after
-             the DTO/value-type unit tests) to lock in the gain and block regression. -->
-        <jacoco.minimum.coverage>0.84</jacoco.minimum.coverage>
+        <!-- T-0371: line coverage (the parent's counter), measured 0.7551, rounded down -->
+        <jacoco.minimum.coverage>0.75</jacoco.minimum.coverage>
     </properties>
 
     <dependencies>
@@ -60,7 +59,6 @@
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-surefire-plugin</artifactId>
                 <configuration>
-                    <argLine>--enable-preview --sun-misc-unsafe-memory-access=allow -XX:+EnableDynamicAgentLoading -Xshare:off --add-exports java.base/jdk.internal.ref=ALL-UNNAMED @{jacoco.surefireArgLine}</argLine>
                     <!-- Exclude abstract contract base classes from direct execution -->
                     <excludes>
                         <exclude>**/*ContractTest.java</exclude>

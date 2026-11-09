@@ -133,7 +133,7 @@ class MarketDataSlotBinderTest {
     }
 
     private void ready(final int... processes) {
-        for (int n : processes) {
+        for (final int n : processes) {
             states.put(n, new MarketDataSlotBinder.ProcessState(true, true, 100 + n));
         }
     }

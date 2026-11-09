@@ -39,7 +39,7 @@ import tools.jackson.databind.ObjectMapper;
 /// Per F-036 design §2 and §3.2.
 public final class EtcdDeployStateStore implements DeployStateStore {
 
-    private static final Logger log = LoggerFactory.getLogger(EtcdDeployStateStore.class);
+    private static final Logger LOG = LoggerFactory.getLogger(EtcdDeployStateStore.class);
 
     private final Client client;
     private final String keyPrefix;
@@ -73,10 +73,10 @@ public final class EtcdDeployStateStore implements DeployStateStore {
             DeployStepRecord record = mapper.readValue(
                 kv.getValue().getBytes(), DeployStepRecord.class);
             return Optional.of(new StepWithRevision(record, kv.getModRevision()));
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new RuntimeException("interrupted reading deploy step", e);
-        } catch (ExecutionException | TimeoutException | JacksonException e) {
+        } catch (final ExecutionException | TimeoutException | JacksonException e) {
             throw new RuntimeException("failed reading deploy step", e);
         }
     }
@@ -91,14 +91,14 @@ public final class EtcdDeployStateStore implements DeployStateStore {
         try {
             GetResponse resp = client.getKVClient().get(start, opt).get(5, TimeUnit.SECONDS);
             List<DeployStepRecord> out = new ArrayList<>(resp.getKvs().size());
-            for (KeyValue kv : resp.getKvs()) {
+            for (final KeyValue kv : resp.getKvs()) {
                 out.add(mapper.readValue(kv.getValue().getBytes(), DeployStepRecord.class));
             }
             return out;
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new RuntimeException("interrupted reading deploy steps", e);
-        } catch (ExecutionException | TimeoutException | JacksonException e) {
+        } catch (final ExecutionException | TimeoutException | JacksonException e) {
             throw new RuntimeException("failed reading deploy steps", e);
         }
     }
@@ -119,13 +119,13 @@ public final class EtcdDeployStateStore implements DeployStateStore {
                 return Optional.empty();
             }
             long newRev = resp.getHeader().getRevision();
-            log.debug("Deploy step CAS write: deploy={} process={} state={} rev={}",
+            LOG.debug("Deploy step CAS write: deploy={} process={} state={} rev={}",
                 next.deployId(), next.processId(), next.state(), newRev);
             return Optional.of(newRev);
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new RuntimeException("interrupted writing deploy step", e);
-        } catch (ExecutionException | TimeoutException | JacksonException e) {
+        } catch (final ExecutionException | TimeoutException | JacksonException e) {
             throw new RuntimeException("failed writing deploy step", e);
         }
     }
@@ -140,7 +140,7 @@ public final class EtcdDeployStateStore implements DeployStateStore {
         try {
             GetResponse resp = client.getKVClient().get(start, opt).get(5, TimeUnit.SECONDS);
             java.util.LinkedHashSet<String> ids = new java.util.LinkedHashSet<>();
-            for (KeyValue kv : resp.getKvs()) {
+            for (final KeyValue kv : resp.getKvs()) {
                 String key = kv.getKey().toString(StandardCharsets.UTF_8);
                 if (!key.startsWith(keyPrefix)) {
                     continue;
@@ -152,10 +152,10 @@ public final class EtcdDeployStateStore implements DeployStateStore {
                 }
             }
             return new ArrayList<>(ids);
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new RuntimeException("interrupted listing deploy ids", e);
-        } catch (ExecutionException | TimeoutException e) {
+        } catch (final ExecutionException | TimeoutException e) {
             throw new RuntimeException("failed listing deploy ids", e);
         }
     }
@@ -169,10 +169,10 @@ public final class EtcdDeployStateStore implements DeployStateStore {
                 ByteSequence.from(prefix, StandardCharsets.UTF_8),
                 io.etcd.jetcd.options.DeleteOption.builder().isPrefix(true).build())
                 .get(5, TimeUnit.SECONDS);
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
-        } catch (ExecutionException | TimeoutException e) {
-            log.warn("delete for test failed: {}", e.getMessage());
+        } catch (final ExecutionException | TimeoutException e) {
+            LOG.warn("delete for test failed: {}", e.getMessage());
         }
     }
 

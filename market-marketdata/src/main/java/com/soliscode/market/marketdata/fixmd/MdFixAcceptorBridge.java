@@ -984,7 +984,7 @@ public final class MdFixAcceptorBridge implements MatchingEventListener {
         }
         final byte[] refApplId = entry.symbol().getBytes(StandardCharsets.US_ASCII);
         final byte[] reportId =
-                ("AMR-RPT-" + (++applReportSeq)).getBytes(StandardCharsets.US_ASCII);
+                ("AMR-RPT-" + ++applReportSeq).getBytes(StandardCharsets.US_ASCII);
         final int len = Fix50Sp2StandardPlugin.encodeApplicationMessageReport(
                 reportId, 0, reportId.length, refApplId, 0, refApplId.length,
                 lastSeq, applReportBuffer, 0);
@@ -1028,8 +1028,8 @@ public final class MdFixAcceptorBridge implements MatchingEventListener {
                 key.remoteCompId(),
                 key.localCompId(),
                 1, SessionType.MARKET_DATA, Set.of(),
-                /*restartFlag=*/ false, /*tradingHaltedFlag=*/ false,
-                /*lastSeqIn=*/ 0L, /*lastSeqOut=*/ 0L);
+                /*cancelOnDisconnectArg=*/ false, /*removedArg=*/ false,
+                /*createdAtNanosArg=*/ 0L, /*updatedAtNanosArg=*/ 0L);
     }
 
     private static String artioSubscriptionKey(

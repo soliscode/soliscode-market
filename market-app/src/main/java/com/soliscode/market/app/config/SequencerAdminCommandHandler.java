@@ -142,7 +142,7 @@ public final class SequencerAdminCommandHandler implements AdminCommandHandler {
                 // from the state the instrument is in, or the book could not be uncrossed) and
                 // announced the state the instrument stays in.
                 StringBuilder message = new StringBuilder("not moved to ").append(target).append(':');
-                for (int id : refused) {
+                for (final int id : refused) {
                     message.append(" instrument ").append(id).append(" stays ")
                             .append(sessionTradingStateCache.getState(id));
                 }
@@ -193,7 +193,7 @@ public final class SequencerAdminCommandHandler implements AdminCommandHandler {
         List<Integer> ids = command.instrumentId() == -1 ? instrumentIds : List.of(command.instrumentId());
         long token = sessionTradingStateCache.nextTransitionToken();
         List<TradingState> targets = new ArrayList<>();
-        for (int id : ids) {
+        for (final int id : ids) {
             TradingState held = sessionTradingStateCache.getState(id);
             TradingSessions.ScheduledState scheduled = schedule.stateAt(id, now);
             boolean stopped = held == TradingState.HALTED || held == TradingState.SUSPENDED;
@@ -258,7 +258,7 @@ public final class SequencerAdminCommandHandler implements AdminCommandHandler {
         List<Integer> ids = instrumentId == -1 ? instrumentIds : List.of(instrumentId);
         List<Integer> refused = new ArrayList<>();
         boolean fed = sessionTradingStateCache.hasPhaseChangeFeed();
-        for (int id : ids) {
+        for (final int id : ids) {
             if (fed && sessionTradingStateCache.awaitTransitionToken(id, token, applyTimeout)) {
                 // The matching layer's PHASE_CHANGE is in the cache.
                 if (sessionTradingStateCache.getState(id) != target) {

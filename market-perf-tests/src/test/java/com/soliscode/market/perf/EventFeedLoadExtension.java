@@ -50,7 +50,7 @@ public final class EventFeedLoadExtension implements BeforeAllCallback, AfterAll
     /// The Kafka cluster; unset = baseline run, no feed.
     public static final String BOOTSTRAP_PROPERTY = "market.perf.event-feed.bootstrap";
 
-    private static final Logger log = LoggerFactory.getLogger(EventFeedLoadExtension.class);
+    private static final Logger LOG = LoggerFactory.getLogger(EventFeedLoadExtension.class);
     private static final Pattern VALUE = Pattern.compile("\"value\"\\s*:\\s*(-?[0-9.Ee+]+)");
     private static final Duration HEALTH_TIMEOUT = Duration.ofSeconds(60);
 
@@ -68,7 +68,7 @@ public final class EventFeedLoadExtension implements BeforeAllCallback, AfterAll
     public void beforeAll(final ExtensionContext context) throws Exception {
         String bootstrap = System.getProperty(BOOTSTRAP_PROPERTY, "");
         if (bootstrap.isBlank()) {
-            log.info("PERF feed disabled (baseline run)");
+            LOG.info("PERF feed disabled (baseline run)");
             return;
         }
         Environment env = SpringExtension.getApplicationContext(context).getEnvironment();
@@ -95,7 +95,7 @@ public final class EventFeedLoadExtension implements BeforeAllCallback, AfterAll
                         + env.getRequiredProperty("market.admin.broadcast.log-path"),
                 "--market.event-feed.checkpoint-file=" + work.resolve("feed.checkpoint"),
                 "--market.event-feed.status-interval-millis=100"));
-        log.info("PERF feed starting: {}", String.join(" ", command));
+        LOG.info("PERF feed starting: {}", String.join(" ", command));
         feed = new ProcessBuilder(command).redirectErrorStream(true)
                 .redirectOutput(work.resolve("event-feed.log").toFile()).start();
         awaitHealthy(work);
@@ -106,7 +106,7 @@ public final class EventFeedLoadExtension implements BeforeAllCallback, AfterAll
         });
         executor.scheduleAtFixedRate(this::sampleLag, 0, 100, TimeUnit.MILLISECONDS);
         sampler = executor;
-        log.info("PERF feed started (bootstrap={}, log={})", bootstrap, work.resolve("event-feed.log"));
+        LOG.info("PERF feed started (bootstrap={}, log={})", bootstrap, work.resolve("event-feed.log"));
     }
 
     @Override
@@ -119,7 +119,7 @@ public final class EventFeedLoadExtension implements BeforeAllCallback, AfterAll
         if (process == null) {
             return;
         }
-        log.info("PERF feed max_event_log_lag={} samples={}", maxLag.get(), samples.get());
+        LOG.info("PERF feed max_event_log_lag={} samples={}", maxLag.get(), samples.get());
         process.destroy();
         if (!process.waitFor(15, TimeUnit.SECONDS)) {
             process.destroyForcibly();
@@ -154,9 +154,9 @@ public final class EventFeedLoadExtension implements BeforeAllCallback, AfterAll
         try (HttpClient http = HttpClient.newHttpClient()) {
             return http.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + httpPort + path))
                     .timeout(Duration.ofSeconds(2)).GET().build(), HttpResponse.BodyHandlers.ofString()).body();
-        } catch (IOException e) {
+        } catch (final IOException e) {
             return "";
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
             return "";
         }

@@ -37,7 +37,7 @@ public final class JsonValueCoercer {
             if (node.isString()) {
                 try {
                     return Long.parseLong(node.asString());
-                } catch (NumberFormatException e) {
+                } catch (final NumberFormatException e) {
                     throw new IllegalArgumentException(
                             "expected long, got text '" + node.asString() + "'");
                 }
@@ -52,7 +52,7 @@ public final class JsonValueCoercer {
             if (node.isString()) {
                 try {
                     return Integer.parseInt(node.asString());
-                } catch (NumberFormatException e) {
+                } catch (final NumberFormatException e) {
                     throw new IllegalArgumentException(
                             "expected int, got text '" + node.asString() + "'");
                 }
@@ -94,7 +94,7 @@ public final class JsonValueCoercer {
             try {
                 return Enum.valueOf((Class<Enum>) type.asSubclass(Enum.class),
                         node.asString());
-            } catch (IllegalArgumentException e) {
+            } catch (final IllegalArgumentException e) {
                 throw new IllegalArgumentException(
                         "unknown enum constant '" + node.asString()
                                 + "' for type " + type.getSimpleName());

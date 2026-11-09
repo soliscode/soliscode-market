@@ -123,7 +123,7 @@ public final class SnapshotRefresher {
             t.interrupt();
             try {
                 t.join(STOP_GRACE_MILLIS);
-            } catch (InterruptedException ignored) {
+            } catch (final InterruptedException ignored) {
                 Thread.currentThread().interrupt();
             }
             if (t.isAlive()) {
@@ -196,7 +196,7 @@ public final class SnapshotRefresher {
             try {
                 plugin.onSnapshotRefresh(snapshot);
                 snapshotsPublished.incrementAndGet();
-            } catch (RuntimeException e) {
+            } catch (final RuntimeException e) {
                 LOG.warn("SnapshotRefresher: plugin {} v{} threw on instrumentId={}; "
                         + "continuing with next instrument",
                         plugin.formatId(), plugin.schemaVersion(), instrumentId, e);

@@ -129,6 +129,9 @@ public abstract class IncrementalTopologyBSystemTest {
 
         static volatile boolean initialized;
 
+        // boundEnv == env: the same Spring environment object, not an equal one, says the shared
+        // session belongs to this context.
+        @SuppressWarnings("ReferenceEquality")
         static synchronized void ensureStarted(final Environment env) {
             if (initialized && boundEnv == env) {
                 return;
@@ -139,7 +142,7 @@ public abstract class IncrementalTopologyBSystemTest {
                 if (orderEntryClient != null) {
                 try {
                     orderEntryClient.stop();
-                } catch (RuntimeException e) {
+                } catch (final RuntimeException e) {
                     // best-effort: the engine behind it is already gone
                 }
                 orderEntryClient = null;
@@ -147,7 +150,7 @@ public abstract class IncrementalTopologyBSystemTest {
                 if (marketDataClient != null) {
                 try {
                     marketDataClient.stop();
-                } catch (RuntimeException e) {
+                } catch (final RuntimeException e) {
                     // best-effort: the engine behind it is already gone
                 }
                 marketDataClient = null;

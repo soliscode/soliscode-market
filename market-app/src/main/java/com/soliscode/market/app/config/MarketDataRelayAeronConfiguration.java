@@ -38,7 +38,7 @@ import io.aeron.Aeron;
 @Profile("topology-c-relay")
 public class MarketDataRelayAeronConfiguration {
 
-    private static final Logger log =
+    private static final Logger LOG =
             LoggerFactory.getLogger(MarketDataRelayAeronConfiguration.class);
 
     /// Creates the relay Aeron configuration.
@@ -242,11 +242,11 @@ public class MarketDataRelayAeronConfiguration {
                 t.interrupt();
                 try {
                     t.join(30_000);
-                } catch (InterruptedException ie) {
+                } catch (final InterruptedException ie) {
                     Thread.currentThread().interrupt();
                 }
                 if (t.isAlive()) {
-                    log.error("RelayFramePollLoop (Aeron) did not exit within 30s; "
+                    LOG.error("RelayFramePollLoop (Aeron) did not exit within 30s; "
                             + "downstream Subscription.close() will likely SIGSEGV "
                             + "due to mmap-after-unmap on the still-active poll thread");
                 }
@@ -259,20 +259,20 @@ public class MarketDataRelayAeronConfiguration {
         }
 
         private void run() {
-            log.info("RelayFramePollLoop (Aeron) started");
+            LOG.info("RelayFramePollLoop (Aeron) started");
             while (running) {
                 try {
                     boolean consumed = channel.pollFrame(consumer::onFrame);
                     if (!consumed) {
                         Thread.onSpinWait();
                     }
-                } catch (Exception e) {
+                } catch (final Exception e) {
                     if (running) {
-                        log.warn("RelayFramePollLoop (Aeron) poll error", e);
+                        LOG.warn("RelayFramePollLoop (Aeron) poll error", e);
                     }
                 }
             }
-            log.info("RelayFramePollLoop (Aeron) stopped");
+            LOG.info("RelayFramePollLoop (Aeron) stopped");
         }
     }
 }

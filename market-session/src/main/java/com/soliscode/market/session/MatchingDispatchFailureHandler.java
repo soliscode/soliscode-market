@@ -108,11 +108,11 @@ public final class MatchingDispatchFailureHandler {
         // cancel counts the failure) — the ERROR log above is the floor.
     }
 
-    /// After a failed cancel/replace dispatch the order remains live at
-    /// matching under its PRE-request ClOrdID, so the session index must
-    /// reference that value again. The translator's pre-dispatch
-    /// `updateClOrdId` recorded the prior value as `prevClOrdId`; rolling
-    /// forward to it restores the FIX-visible chain (per spec, after an
-    /// OrderCancelReject the order continues under the pre-request
-    /// ClOrdID).
+    // After a failed cancel/replace dispatch the order remains live at
+    // matching under its PRE-request ClOrdID, so the session index must
+    // reference that value again. The translator's pre-dispatch
+    // `updateClOrdId` recorded the prior value as `prevClOrdId`; rolling
+    // forward to it restores the FIX-visible chain (per spec, after an
+    // OrderCancelReject the order continues under the pre-request
+    // ClOrdID).
 }

@@ -120,7 +120,7 @@ class BinaryTickPriceSystemTest {
         if (marketData != null) {
             marketData.stop();
         }
-        for (ArtioFixTestClient client : new ArtioFixTestClient[] {buyer, seller, dropCopy}) {
+        for (final ArtioFixTestClient client : new ArtioFixTestClient[] {buyer, seller, dropCopy}) {
             if (client != null) {
                 client.stop();
             }
@@ -171,7 +171,7 @@ class BinaryTickPriceSystemTest {
         long deadline = System.nanoTime() + TIMEOUT.toNanos();
         while (tcrPrices.size() < 2 && System.nanoTime() < deadline) {
             tcrPrices.clear();
-            for (FixView m : dropCopy.capturedMessages()) {
+            for (final FixView m : dropCopy.capturedMessages()) {
                 if ("AE".equals(m.msgType())) {
                     tcrPrices.add(m.getString(FixTags.LAST_PX));
                 }
@@ -252,7 +252,7 @@ class BinaryTickPriceSystemTest {
             FixView snapshot;
             try {
                 snapshot = marketData.awaitSnapshot("AAPL", Duration.ofSeconds(1));
-            } catch (AssertionError none) {
+            } catch (final AssertionError none) {
                 continue;
             }
             if (snapshot instanceof ArtioFixView artio
@@ -268,7 +268,7 @@ class BinaryTickPriceSystemTest {
         long deadline = System.nanoTime() + TIMEOUT.toNanos();
         while (fills.size() < count && System.nanoTime() < deadline) {
             fills.clear();
-            for (FixView m : client.capturedMessages()) {
+            for (final FixView m : client.capturedMessages()) {
                 if ("8".equals(m.msgType()) && m.isSetField(FixTags.CL_ORD_ID)
                         && clOrdId.equals(m.getString(FixTags.CL_ORD_ID))
                         && m.getChar(FixTags.EXEC_TYPE) == 'F') {

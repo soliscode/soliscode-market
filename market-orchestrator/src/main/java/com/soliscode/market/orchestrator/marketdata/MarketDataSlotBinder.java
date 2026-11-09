@@ -5,6 +5,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -98,14 +99,14 @@ public final class MarketDataSlotBinder {
             return 0;
         }
         DeploymentManifest m = current.get();
-        MarketDataSpec layer = java.util.Objects.requireNonNull(m.marketData());
-        List<MarketDataSpec.Process> processes = MarketDataSpec.processes(m);
+        MarketDataSpec layer = Objects.requireNonNull(m.marketData());
+        List<MarketDataSpec.LayerProcess> processes = MarketDataSpec.processes(m);
         Map<Integer, ProcessState> states = new HashMap<>();
-        for (MarketDataSpec.Process process : processes) {
+        for (final MarketDataSpec.LayerProcess process : processes) {
             view.state(process.host().id(), process.role()).ifPresent(state -> states.put(process.number(), state));
         }
         Map<Integer, MarketDataSlotStore.BindingWithRevision> bindings = store.readAll(m.region());
-        for (int slot : List.copyOf(bindings.keySet())) {
+        for (final int slot : List.copyOf(bindings.keySet())) {
             if (slot >= layer.actives()) {
                 store.delete(m.region(), slot);
                 bindings.remove(slot);
@@ -113,7 +114,7 @@ public final class MarketDataSlotBinder {
             }
         }
         Set<Integer> holders = new HashSet<>();
-        for (MarketDataSlotStore.BindingWithRevision binding : bindings.values()) {
+        for (final MarketDataSlotStore.BindingWithRevision binding : bindings.values()) {
             if (holds(binding.binding(), processes.size(), states)) {
                 holders.add(binding.binding().process());
             }
@@ -132,14 +133,14 @@ public final class MarketDataSlotBinder {
         }
         // Each open slot to its own process first, then to the lowest free one.
         Map<Integer, Integer> chosenFor = new HashMap<>();
-        for (int slot : open) {
+        for (final int slot : open) {
             if (slot < processes.size() && !lost.contains(slot) && free(slot, states, holders)) {
                 chosenFor.put(slot, slot);
                 holders.add(slot);
             }
         }
         int bound = 0;
-        for (int slot : open) {
+        for (final int slot : open) {
             MarketDataSlotStore.BindingWithRevision existing = bindings.get(slot);
             Integer own = chosenFor.get(slot);
             int chosen = own != null ? own : choose(processes.size(), states, holders, lost);
@@ -152,7 +153,8 @@ public final class MarketDataSlotBinder {
             unservedLogged.remove(slot);
             String reason = existing == null ? "unbound" : "process " + existing.binding().process() + " lost";
             holders.add(chosen);
-            if (write(m.region(), slot, chosen, states.get(chosen).pid(), POLICY, existing, reason)) {
+            long pid = Objects.requireNonNull(states.get(chosen)).pid();
+            if (write(m.region(), slot, chosen, pid, POLICY, existing, reason)) {
                 bound++;
             }
         }
@@ -176,7 +178,7 @@ public final class MarketDataSlotBinder {
         if (slot < 0 || slot >= layer.actives()) {
             throw new IllegalArgumentException("the layer has slots 0 to " + (layer.actives() - 1) + "; got " + slot);
         }
-        MarketDataSpec.Process target = MarketDataSpec.processes(m).stream().filter(p -> p.number() == process)
+        MarketDataSpec.LayerProcess target = MarketDataSpec.processes(m).stream().filter(p -> p.number() == process)
             .findFirst().orElseThrow(() -> new IllegalArgumentException("the layer has no market-data process "
                 + process));
         long pid = view.state(target.host().id(), target.role()).map(ProcessState::pid).orElse(0L);
@@ -185,7 +187,7 @@ public final class MarketDataSlotBinder {
             throw new IllegalStateException("MARKET_DATA_BIND_CONFLICT — slot " + slot
                 + " was written concurrently; read it and retry");
         }
-        return store.readAll(m.region()).get(slot).binding();
+        return Objects.requireNonNull(store.readAll(m.region()).get(slot)).binding();
     }
 
     /// Every slot and its holder.
@@ -197,16 +199,16 @@ public final class MarketDataSlotBinder {
             return List.of();
         }
         DeploymentManifest m = current.get();
-        List<MarketDataSpec.Process> processes = MarketDataSpec.processes(m);
+        List<MarketDataSpec.LayerProcess> processes = MarketDataSpec.processes(m);
         Map<Integer, MarketDataSlotStore.BindingWithRevision> bindings = store.readAll(m.region());
         List<SlotStatus> slots = new ArrayList<>();
-        for (int slot = 0; slot < java.util.Objects.requireNonNull(m.marketData()).actives(); slot++) {
+        for (int slot = 0; slot < Objects.requireNonNull(m.marketData()).actives(); slot++) {
             MarketDataSlotStore.BindingWithRevision binding = bindings.get(slot);
             if (binding == null || binding.binding().process() >= processes.size()) {
                 slots.add(new SlotStatus(slot, -1, null, false));
                 continue;
             }
-            MarketDataSpec.Process holder = processes.get(binding.binding().process());
+            MarketDataSpec.LayerProcess holder = processes.get(binding.binding().process());
             boolean live = view.state(holder.host().id(), holder.role()).map(ProcessState::running).orElse(false);
             slots.add(new SlotStatus(slot, holder.number(), holder.host().id(), live));
         }

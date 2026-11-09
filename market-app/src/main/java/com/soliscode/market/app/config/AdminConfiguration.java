@@ -468,7 +468,7 @@ public class AdminConfiguration {
         if (path != null && !path.isBlank()) {
             try {
                 return AdminCredentialsStore.loadFromFile(Path.of(path));
-            } catch (IOException ex) {
+            } catch (final IOException ex) {
                 throw new IllegalStateException(
                         "failed to load admin credentials file: " + path, ex);
             }

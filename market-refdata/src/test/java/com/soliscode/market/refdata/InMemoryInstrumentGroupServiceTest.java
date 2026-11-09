@@ -282,10 +282,10 @@ class InMemoryInstrumentGroupServiceTest {
         try {
             f.get();
             return new AssertionError("expected future to complete exceptionally");
-        } catch (ExecutionException e) {
+        } catch (final ExecutionException e) {
             Throwable cause = e.getCause();
             return cause != null ? cause : e;
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
             return e;
         }

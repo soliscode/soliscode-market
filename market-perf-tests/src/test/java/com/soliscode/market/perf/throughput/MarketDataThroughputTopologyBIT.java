@@ -41,7 +41,7 @@ import com.soliscode.market.test.marketdata.MarketDataTestClient;
 @ExtendWith(EventFeedLoadExtension.class) // T-0194: the I-7 with-feed run
 class MarketDataThroughputTopologyBIT extends IncrementalTopologyBSystemTest {
 
-    private static final Logger log =
+    private static final Logger LOG =
             LoggerFactory.getLogger(MarketDataThroughputTopologyBIT.class);
 
     private static final int INSTRUMENT_ID = 1; // AAPL per the topology-b-incremental yml
@@ -69,7 +69,7 @@ class MarketDataThroughputTopologyBIT extends IncrementalTopologyBSystemTest {
 
     @Test
     void measureArtioMdThroughput() {
-        log.info("PERF md.throughput.run.start (dev-B-Persistence) subscribers={}",
+        LOG.info("PERF md.throughput.run.start (dev-B-Persistence) subscribers={}",
                 arrayToString(SUBSCRIBER_COUNTS));
 
         for (int idx = 0; idx < SUBSCRIBER_COUNTS.length; idx++) {
@@ -144,7 +144,7 @@ class MarketDataThroughputTopologyBIT extends IncrementalTopologyBSystemTest {
         final double obsCliRatePerSub = cliRx / actualDurationSec / subscriberCount;
         final double lossPct = srvOk == 0L ? 0.0 : (1.0 - (double) cliRx / srvOk) * 100.0;
 
-        log.info("PERF md.throughput (dev-B-Persistence) {} subs={} target-rate={}/s "
+        LOG.info("PERF md.throughput (dev-B-Persistence) {} subs={} target-rate={}/s "
                 + "sent={} srv-ok={} srv-bp={} cli-rx={} obs-srv={}/s/sub "
                 + "obs-cli={}/s/sub loss={}%",
                 warmup ? "WARMUP" : "MEAS",
@@ -179,7 +179,7 @@ class MarketDataThroughputTopologyBIT extends IncrementalTopologyBSystemTest {
             final MarketDataTestClient c = clients.get(i);
             try {
                 c.unsubscribe(SYMBOL);
-            } catch (RuntimeException ignored) {
+            } catch (final RuntimeException ignored) {
                 // Unsubscribe is best-effort during teardown.
             }
             if (i > 0) {

@@ -106,7 +106,7 @@ class RfqLifecycleTest {
         now.set(atMs);
         timers.sent().clear();
         timerPublisher.fireExpired(atMs);
-        for (RfqCommand timer : timers.sent().toArray(new RfqCommand[0])) {
+        for (final RfqCommand timer : timers.sent().toArray(new RfqCommand[0])) {
             engine.onCommand(timer);
         }
     }

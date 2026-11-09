@@ -22,9 +22,9 @@ public final class KillSwitchRegistry {
     /// Creates an empty kill-switch registry.
     public KillSwitchRegistry() {}
 
-    /// -------------------------------------------------------------------------
-    /// Session kill switch
-    /// -------------------------------------------------------------------------
+    // -------------------------------------------------------------------------
+    // Session kill switch
+    // -------------------------------------------------------------------------
 
     /// Blocks the given session from order entry.
     ///
@@ -42,9 +42,9 @@ public final class KillSwitchRegistry {
     /// @return `true` if blocked
     public boolean isSessionBlocked(final int sessionId) { return blockedSessions.contains(sessionId); }
 
-    /// -------------------------------------------------------------------------
-    /// Firm kill switch
-    /// -------------------------------------------------------------------------
+    // -------------------------------------------------------------------------
+    // Firm kill switch
+    // -------------------------------------------------------------------------
 
     /// Blocks the given firm from order entry.
     ///
@@ -62,9 +62,9 @@ public final class KillSwitchRegistry {
     /// @return `true` if blocked
     public boolean isFirmBlocked(final int firmId) { return blockedFirms.contains(firmId); }
 
-    /// -------------------------------------------------------------------------
-    /// Account kill switch
-    /// -------------------------------------------------------------------------
+    // -------------------------------------------------------------------------
+    // Account kill switch
+    // -------------------------------------------------------------------------
 
     /// Blocks the given account from order entry.
     ///

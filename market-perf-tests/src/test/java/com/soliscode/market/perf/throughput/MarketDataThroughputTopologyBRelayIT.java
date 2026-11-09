@@ -50,7 +50,7 @@ import com.soliscode.market.test.marketdata.MarketDataTestClient;
 /// (client-side events/sec/sub), loss (%).
 class MarketDataThroughputTopologyBRelayIT extends TopologyBRelaySystemTest {
 
-    private static final Logger log =
+    private static final Logger LOG =
             LoggerFactory.getLogger(MarketDataThroughputTopologyBRelayIT.class);
 
     private static final String SYMBOL = "AAPL";
@@ -79,7 +79,7 @@ class MarketDataThroughputTopologyBRelayIT extends TopologyBRelaySystemTest {
 
     @Test
     void measureArtioMdThroughput() {
-        log.info("PERF md.throughput.run.start (dev-B-Relay) subscribers={}",
+        LOG.info("PERF md.throughput.run.start (dev-B-Relay) subscribers={}",
                 arrayToString(SUBSCRIBER_COUNTS));
 
         for (int idx = 0; idx < SUBSCRIBER_COUNTS.length; idx++) {
@@ -164,7 +164,7 @@ class MarketDataThroughputTopologyBRelayIT extends TopologyBRelaySystemTest {
         if (lastClOrdId != null) {
             try {
                 orderEntryClient.awaitExecReport(lastClOrdId, Duration.ofSeconds(30));
-            } catch (RuntimeException ignored) {
+            } catch (final RuntimeException ignored) {
                 // Best-effort drain anchor; throughput numbers still
                 // measured from the wire-side counters below.
             }
@@ -180,7 +180,7 @@ class MarketDataThroughputTopologyBRelayIT extends TopologyBRelaySystemTest {
         final double obsCliRatePerSub = cliRx / actualDurationSec / subscriberCount;
         final double lossPct = srvOk == 0L ? 0.0 : (1.0 - (double) cliRx / srvOk) * 100.0;
 
-        log.info("PERF md.throughput (dev-B-Relay) {} subs={} target-rate={}/s "
+        LOG.info("PERF md.throughput (dev-B-Relay) {} subs={} target-rate={}/s "
                 + "orders-sent={} srv-ok={} srv-bp={} cli-rx={} "
                 + "obs-srv={}/s/sub obs-cli={}/s/sub loss={}%",
                 warmup ? "WARMUP" : "MEAS",
@@ -222,7 +222,7 @@ class MarketDataThroughputTopologyBRelayIT extends TopologyBRelaySystemTest {
             final MarketDataTestClient c = clients.get(i);
             try {
                 c.unsubscribe(SYMBOL);
-            } catch (RuntimeException ignored) {
+            } catch (final RuntimeException ignored) {
                 // Unsubscribe is best-effort during teardown.
             }
             if (i > 0) {

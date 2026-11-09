@@ -87,7 +87,7 @@ public enum RoleSpec {
     /// @param wire the wire-format role name
     /// @return the matching role
     public static RoleSpec fromWire(final String wire) {
-        for (RoleSpec r : values()) {
+        for (final RoleSpec r : values()) {
             if (r.wire.equals(wire)) {
                 return r;
             }

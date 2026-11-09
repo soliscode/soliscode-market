@@ -77,9 +77,9 @@ public final class SharedPortAllocator {
             try (ServerSocket probe = new ServerSocket(candidate)) {
                 probe.setReuseAddress(true);
                 return candidate;
-            } catch (BindException e) {
+            } catch (final BindException e) {
                 // In use; advance.
-            } catch (IOException e) {
+            } catch (final IOException e) {
                 throw new RuntimeException("Failed to probe port " + candidate, e);
             }
         }
@@ -96,7 +96,7 @@ public final class SharedPortAllocator {
         // Fall back to `forkNumber` (no prefix) for older surefire
         // configs, then to 1 when running outside surefire (IDE,
         // single-JVM `mvn test`, etc.).
-        for (String key : new String[]{"surefire.forkNumber", "forkNumber"}) {
+        for (final String key : new String[]{"surefire.forkNumber", "forkNumber"}) {
             String prop = System.getProperty(key);
             if (prop == null || prop.isBlank()) {
                 continue;
@@ -110,7 +110,7 @@ public final class SharedPortAllocator {
                 if (n >= 1) {
                     return n;
                 }
-            } catch (NumberFormatException e) {
+            } catch (final NumberFormatException e) {
                 // not an integer — skip, try next key, fall through to 1
             }
         }

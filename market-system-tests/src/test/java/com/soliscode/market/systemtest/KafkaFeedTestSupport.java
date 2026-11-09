@@ -91,7 +91,7 @@ final class KafkaFeedTestSupport {
     /// time the row was emitted, which differs between two feeds of the same logs.
     static Map<String, JsonNode> compactedState(final String bootstrap, final String topic) {
         Map<String, JsonNode> state = new TreeMap<>();
-        for (ConsumerRecord<String, String> record : readAll(bootstrap, topic)) {
+        for (final ConsumerRecord<String, String> record : readAll(bootstrap, topic)) {
             if (record.value() == null) {
                 state.remove(record.key());
             } else {
@@ -113,7 +113,7 @@ final class KafkaFeedTestSupport {
         List<ConsumerRecord<String, String>> records = new ArrayList<>();
         try (KafkaConsumer<String, String> consumer = new KafkaConsumer<>(props)) {
             List<TopicPartition> partitions = new ArrayList<>();
-            for (PartitionInfo info : consumer.partitionsFor(topic, Duration.ofSeconds(10))) {
+            for (final PartitionInfo info : consumer.partitionsFor(topic, Duration.ofSeconds(10))) {
                 partitions.add(new TopicPartition(topic, info.partition()));
             }
             consumer.assign(partitions);
@@ -137,7 +137,7 @@ final class KafkaFeedTestSupport {
         InMemoryFeedSink sink = new InMemoryFeedSink();
         runUntilIdle(paths, sink);
         Map<String, Map<String, JsonNode>> state = new HashMap<>();
-        for (String entity : STATE_ENTITIES) {
+        for (final String entity : STATE_ENTITIES) {
             Map<String, JsonNode> rows = new TreeMap<>();
             sink.rows(entity).forEach((key, row) -> rows.put(key, toJson(row)));
             state.put(entity, rows);
@@ -152,7 +152,7 @@ final class KafkaFeedTestSupport {
         InMemoryFeedSink sink = new InMemoryFeedSink();
         runUntilIdle(paths, sink);
         Map<Long, JsonNode> records = new TreeMap<>();
-        for (InMemoryFeedSink.Event event : sink.events(stream)) {
+        for (final InMemoryFeedSink.Event event : sink.events(stream)) {
             JsonNode record = toJson(event.record());
             records.putIfAbsent(record.get(dedupField).asLong(), record);
         }
@@ -163,7 +163,7 @@ final class KafkaFeedTestSupport {
     /// record per value (a feed restarted from its checkpoint may re-emit), without `ts`.
     static Map<Long, JsonNode> dedupedEvents(final String bootstrap, final String topic, final String dedupField) {
         Map<Long, JsonNode> records = new TreeMap<>();
-        for (ConsumerRecord<String, String> record : readAll(bootstrap, topic)) {
+        for (final ConsumerRecord<String, String> record : readAll(bootstrap, topic)) {
             JsonNode value = withoutTimestamp(JSON.readTree(record.value()));
             records.putIfAbsent(value.get(dedupField).asLong(), value);
         }
@@ -238,14 +238,14 @@ final class KafkaFeedTestSupport {
         try (Admin admin = Admin.create(props)) {
             Set<String> names = admin.listTopics().names().get(10, TimeUnit.SECONDS);
             return names.contains(topic);
-        } catch (Exception e) {
+        } catch (final Exception e) {
             throw new IllegalStateException("could not list topics", e);
         }
     }
 
     private static boolean reachedEnd(final KafkaConsumer<String, String> consumer,
             final Map<TopicPartition, Long> end) {
-        for (Map.Entry<TopicPartition, Long> entry : end.entrySet()) {
+        for (final Map.Entry<TopicPartition, Long> entry : end.entrySet()) {
             if (consumer.position(entry.getKey(), Duration.ofSeconds(10)) < entry.getValue()) {
                 return false;
             }

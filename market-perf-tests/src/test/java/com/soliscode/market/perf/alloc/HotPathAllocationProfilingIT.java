@@ -60,7 +60,7 @@ public class HotPathAllocationProfilingIT {
         // `fanOut` (BookDelta) — assert every benchmark on the class clears
         // the operational zero-allocation floor.
         assertThat(results).isNotEmpty();
-        for (RunResult result : results) {
+        for (final RunResult result : results) {
             double allocPerOp = allocBytesPerOp(result);
             assertThat(allocPerOp)
                     .as("matchingThreadHotPath '%s' gc.alloc.rate.norm "
@@ -78,7 +78,7 @@ public class HotPathAllocationProfilingIT {
         Collection<RunResult> results =
                 runBenchmarks(OrderLifecycleAllocationBenchmark.class.getName());
         assertThat(results).isNotEmpty();
-        for (RunResult result : results) {
+        for (final RunResult result : results) {
             double allocPerOp = allocBytesPerOp(result);
             assertThat(allocPerOp)
                     .as("orderLifecycle '%s' gc.alloc.rate.norm "
@@ -93,7 +93,7 @@ public class HotPathAllocationProfilingIT {
     void relayDrainThreadHotPathAllocatesZeroBytesPerOp() throws Exception {
         Collection<RunResult> results = runBenchmarks(RelayDrainThreadHotPath.class.getName());
         assertThat(results).isNotEmpty();
-        for (RunResult result : results) {
+        for (final RunResult result : results) {
             double allocPerOp = allocBytesPerOp(result);
             assertThat(allocPerOp)
                     .as("relayDrainThreadHotPath '%s' gc.alloc.rate.norm "

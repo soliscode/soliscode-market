@@ -251,7 +251,8 @@ final class MatchingEventCodecTest {
         // (its decoder's default branch), so it skips an RFQ trade rather than print it as an
         // order-book trade. Order-book trade frames are unchanged.
         byte rfq = MatchingEventCodec.SUBTYPE_RFQ_TRADE;
-        for (byte known : new byte[] {MatchingEventCodec.SUBTYPE_BOOK_DELTA, MatchingEventCodec.SUBTYPE_BOOK_CHANGED,
+        for (final byte known : new byte[] {MatchingEventCodec.SUBTYPE_BOOK_DELTA,
+                MatchingEventCodec.SUBTYPE_BOOK_CHANGED,
                 MatchingEventCodec.SUBTYPE_TRADE, MatchingEventCodec.SUBTYPE_SECURITY_STATE,
                 MatchingEventCodec.SUBTYPE_SYSTEM_EVENT}) {
             org.junit.jupiter.api.Assertions.assertNotEquals(known, rfq);

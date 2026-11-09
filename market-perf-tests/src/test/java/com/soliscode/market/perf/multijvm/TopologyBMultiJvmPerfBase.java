@@ -57,7 +57,7 @@ import com.soliscode.market.test.fix.FixTestClient;
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 public abstract class TopologyBMultiJvmPerfBase {
 
-    private static final Logger log = LoggerFactory.getLogger(TopologyBMultiJvmPerfBase.class);
+    private static final Logger LOG = LoggerFactory.getLogger(TopologyBMultiJvmPerfBase.class);
 
     private static final Duration BOOT_TIMEOUT = Duration.ofSeconds(60);
     private static final Duration BOOT_POLL = Duration.ofMillis(200);
@@ -125,7 +125,7 @@ public abstract class TopologyBMultiJvmPerfBase {
                 paths.sorted(Comparator.reverseOrder()).forEach(p -> {
                     try {
                         Files.delete(p);
-                    } catch (IOException ignored) {
+                    } catch (final IOException ignored) {
                         // best-effort cleanup
                     }
                 });
@@ -156,7 +156,7 @@ public abstract class TopologyBMultiJvmPerfBase {
         waitForBoot(sessionProc, "session-active");
 
         long bootElapsedMs = (System.nanoTime() - bootStart) / 1_000_000L;
-        log.info("PERF multi-JVM boot complete elapsed_ms={} class={}",
+        LOG.info("PERF multi-JVM boot complete elapsed_ms={} class={}",
             bootElapsedMs, this.getClass().getSimpleName());
 
         orderEntryClient = new FixTestClient(
@@ -170,7 +170,7 @@ public abstract class TopologyBMultiJvmPerfBase {
         if (orderEntryClient != null) {
             try {
                 orderEntryClient.stop();
-            } catch (Exception ignored) {
+            } catch (final Exception ignored) {
                 // best-effort
             }
         }
@@ -391,7 +391,7 @@ public abstract class TopologyBMultiJvmPerfBase {
             List<String> all = Files.readAllLines(file);
             int from = Math.max(0, all.size() - lines);
             return String.join("\n", all.subList(from, all.size()));
-        } catch (IOException e) {
+        } catch (final IOException e) {
             return "(could not read log: " + e.getMessage() + ")";
         }
     }
@@ -405,7 +405,7 @@ public abstract class TopologyBMultiJvmPerfBase {
             if (!p.process.waitFor(SIGTERM_GRACE.toMillis(), TimeUnit.MILLISECONDS)) {
                 p.process.destroyForcibly();
             }
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
             p.process.destroyForcibly();
         }

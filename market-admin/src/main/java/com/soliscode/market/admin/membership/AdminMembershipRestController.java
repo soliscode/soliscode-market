@@ -69,7 +69,7 @@ import tools.jackson.databind.JsonNode;
 @RequestMapping("/admin")
 public class AdminMembershipRestController {
 
-    private static final Logger log = LoggerFactory.getLogger(
+    private static final Logger LOG = LoggerFactory.getLogger(
             AdminMembershipRestController.class);
 
     private static final long DEFAULT_TIMEOUT_MS = 5_000L;
@@ -194,7 +194,7 @@ public class AdminMembershipRestController {
         NewFirmRequest req;
         try {
             req = new NewFirmRequest(id, name, smpEnabled);
-        } catch (IllegalArgumentException e) {
+        } catch (final IllegalArgumentException e) {
             return badRequest("INVALID", String.valueOf(e.getMessage()));
         }
         CompletableFuture<Firm> future =
@@ -313,7 +313,7 @@ public class AdminMembershipRestController {
                     maxOrderNotional, maxOpenExposure,
                     maxNetLongPosition, maxNetShortPosition, maxGrossPosition,
                     maxDailyQty, maxDailyNotional);
-        } catch (IllegalArgumentException e) {
+        } catch (final IllegalArgumentException e) {
             return badRequest("INVALID", String.valueOf(e.getMessage()));
         }
         CompletableFuture<Account> future =
@@ -430,7 +430,7 @@ public class AdminMembershipRestController {
         try {
             sessionType = SessionType.valueOf(
                     sessionTypeStr != null ? sessionTypeStr : "ORDER_ENTRY");
-        } catch (IllegalArgumentException ex) {
+        } catch (final IllegalArgumentException ex) {
             return badRequest("INVALID",
                     "unknown sessionType: " + sessionTypeStr);
         }
@@ -440,7 +440,7 @@ public class AdminMembershipRestController {
         RfqRole rfqRole;
         try {
             rfqRole = rfqRoleStr != null ? RfqRole.valueOf(rfqRoleStr) : RfqRole.BOTH;
-        } catch (IllegalArgumentException ex) {
+        } catch (final IllegalArgumentException ex) {
             return badRequest("INVALID", "unknown rfqRole: " + rfqRoleStr
                     + " (REQUESTER, DEALER or BOTH)");
         }
@@ -451,7 +451,7 @@ public class AdminMembershipRestController {
         try {
             req = new NewSessionRequest(targetCompId, senderCompId, firmId,
                     sessionType, Set.of(), cancelOnDisconnect, rfqRole, rfqCancelOnDisconnect);
-        } catch (IllegalArgumentException ex) {
+        } catch (final IllegalArgumentException ex) {
             return badRequest("INVALID", String.valueOf(ex.getMessage()));
         }
         CompletableFuture<Session> future =
@@ -487,7 +487,7 @@ public class AdminMembershipRestController {
         if (rfqRoleStr != null) {
             try {
                 rfqRole = RfqRole.valueOf(rfqRoleStr);
-            } catch (IllegalArgumentException ex) {
+            } catch (final IllegalArgumentException ex) {
                 return badRequest("INVALID", "unknown rfqRole: " + rfqRoleStr
                         + " (REQUESTER, DEALER or BOTH)");
             }
@@ -569,14 +569,14 @@ public class AdminMembershipRestController {
         try {
             T entity = future.get(timeoutMs, TimeUnit.MILLISECONDS);
             return ResponseEntity.ok(Map.of("code", "OK", "entity", entity));
-        } catch (ExecutionException ex) {
+        } catch (final ExecutionException ex) {
             return translateFailure(ex.getCause(), label);
-        } catch (TimeoutException te) {
-            log.warn("admin.membership.timeout label={}", label);
+        } catch (final TimeoutException te) {
+            LOG.warn("admin.membership.timeout label={}", label);
             return ResponseEntity.status(504).body(Map.of(
                     "code", "TIMEOUT",
                     "reason", "mutation did not complete within " + timeoutMs + "ms"));
-        } catch (InterruptedException ie) {
+        } catch (final InterruptedException ie) {
             Thread.currentThread().interrupt();
             return ResponseEntity.status(503).body(Map.of(
                     "code", "INTERRUPTED",
@@ -588,14 +588,14 @@ public class AdminMembershipRestController {
         try {
             future.get(timeoutMs, TimeUnit.MILLISECONDS);
             return ResponseEntity.ok(Map.of("code", "OK", "message", message));
-        } catch (ExecutionException ex) {
+        } catch (final ExecutionException ex) {
             return translateFailure(ex.getCause(), message);
-        } catch (TimeoutException te) {
-            log.warn("admin.membership.timeout message={}", message);
+        } catch (final TimeoutException te) {
+            LOG.warn("admin.membership.timeout message={}", message);
             return ResponseEntity.status(504).body(Map.of(
                     "code", "TIMEOUT",
                     "reason", "mutation did not complete within " + timeoutMs + "ms"));
-        } catch (InterruptedException ie) {
+        } catch (final InterruptedException ie) {
             Thread.currentThread().interrupt();
             return ResponseEntity.status(503).body(Map.of(
                     "code", "INTERRUPTED",
@@ -628,7 +628,7 @@ public class AdminMembershipRestController {
                             Map.of("code", "INVALID", "reason",
                                     iae.getMessage() != null ? iae.getMessage() : "invalid request")));
         }
-        log.error("admin.membership.mutation-failed label={}", label, cause);
+        LOG.error("admin.membership.mutation-failed label={}", label, cause);
         return ResponseEntity.status(500).body(Map.of(
                 "code", "INTERNAL",
                 "reason", cause != null ? cause.getMessage() : "unknown error"));

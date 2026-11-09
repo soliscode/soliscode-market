@@ -48,14 +48,14 @@ public final class SequenceResets {
         this.file = fileArg;
         if (fileArg != null && Files.exists(fileArg)) {
             try {
-                for (String line : Files.readAllLines(fileArg, StandardCharsets.UTF_8)) {
+                for (final String line : Files.readAllLines(fileArg, StandardCharsets.UTF_8)) {
                     if (line.startsWith(DATE)) {
                         lastReset = LocalDate.parse(line.substring(DATE.length()));
                     } else if (!line.isBlank()) {
                         awaiting.add(line.trim());
                     }
                 }
-            } catch (IOException e) {
+            } catch (final IOException e) {
                 throw new UncheckedIOException("cannot read the sequence resets in " + fileArg, e);
             }
         }
@@ -122,7 +122,7 @@ public final class SequenceResets {
             Path tmp = f.resolveSibling(f.getFileName() + ".tmp");
             Files.write(tmp, lines, StandardCharsets.UTF_8);
             Files.move(tmp, f, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-        } catch (IOException e) {
+        } catch (final IOException e) {
             throw new UncheckedIOException("cannot write the sequence resets to " + f, e);
         }
     }

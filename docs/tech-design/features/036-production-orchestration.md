@@ -86,7 +86,8 @@ com.soliscode.market.orchestrator
 │       ├── LoadBalancerPolicyClient
 │       └── EnginePoolPolicyClient    (consumed by T-0017)
 ├── cli/                             (NEW)
-│   ├── OrchestratorCli (picocli main)
+│   ├── OrchestratorCliMain (main)
+│   ├── OrchestratorCli (picocli command)
 │   ├── ApplyCommand
 │   ├── StatusCommand
 │   ├── DeployCommand
@@ -119,7 +120,7 @@ Two separate Spring Boot mains, one CLI main:
 |---|---|---|---|
 | `OrchestratorAgentApplication` | `agent.OrchestratorAgentApplication.main` | `orchestrator-agent` | Runs on every host (one per host) |
 | `OrchestratorCoordinatorApplication` | `coordinator.OrchestratorCoordinatorApplication.main` | `orchestrator-coordinator` | Runs on hosts hosting the coordinator role (1 in B, 1 in C, 2 in D, 2+ per region in E) |
-| `OrchestratorCli` | `cli.OrchestratorCli.main` | n/a (no Spring) | Plain executable JAR using picocli; HTTP client to coordinator REST |
+| `OrchestratorCli` | `cli.OrchestratorCliMain.main` | n/a (no Spring) | Plain executable JAR using picocli; HTTP client to coordinator REST. Output through picocli's writers (`CommandLine.getOut()`, `getErr()`), not `System.out` (T-0371) |
 
 Single `pom.xml` builds all three with separate `spring-boot-maven-plugin` executions producing three executable JARs.
 
@@ -319,11 +320,14 @@ import picocli.CommandLine.Command;
     RestartCommand.class
 })
 public final class OrchestratorCli implements Runnable {
-    public static void main(String[] args) {
-        int exitCode = new CommandLine(new OrchestratorCli()).execute(args);
-        System.exit(exitCode);
-    }
     @Override public void run() { /* prints help */ }
+}
+
+// T-0371: main() lives in OrchestratorCliMain (Checkstyle's UncommentedMain allows it only in *Main)
+public final class OrchestratorCliMain {
+    public static void main(String[] args) {
+        System.exit(new CommandLine(new OrchestratorCli()).execute(args));
+    }
 }
 
 @Command(name = "apply", description = "Submit a deployment manifest")

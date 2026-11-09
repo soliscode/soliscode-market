@@ -37,7 +37,7 @@ import org.slf4j.LoggerFactory;
 /// path — so the monitor cost is irrelevant.
 public final class ParticipantIdAllocator {
 
-    private static final Logger log = LoggerFactory.getLogger(ParticipantIdAllocator.class);
+    private static final Logger LOG = LoggerFactory.getLogger(ParticipantIdAllocator.class);
 
     private final Path filePath;
     private final Map<String, Integer> compIdToParticipantId = new HashMap<>();
@@ -59,25 +59,25 @@ public final class ParticipantIdAllocator {
     /// @throws IOException if the file cannot be opened or read
     public synchronized void open() throws IOException {
         if (Files.exists(filePath)) {
-            for (String line : Files.readAllLines(filePath, StandardCharsets.UTF_8)) {
+            for (final String line : Files.readAllLines(filePath, StandardCharsets.UTF_8)) {
                 if (line.isBlank()) {
                     continue;
                 }
                 int tab = line.indexOf('\t');
                 if (tab < 0) {
-                    log.warn("Skipping malformed ParticipantIdAllocator line: {}", line);
+                    LOG.warn("Skipping malformed ParticipantIdAllocator line: {}", line);
                     continue;
                 }
                 String compId = line.substring(0, tab);
                 int id;
                 try {
                     id = Integer.parseInt(line.substring(tab + 1));
-                } catch (NumberFormatException e) {
-                    log.warn("Skipping malformed ParticipantIdAllocator id on line: {}", line);
+                } catch (final NumberFormatException e) {
+                    LOG.warn("Skipping malformed ParticipantIdAllocator id on line: {}", line);
                     continue;
                 }
                 if (id <= 0) {
-                    log.warn("Skipping non-positive id on line: {}", line);
+                    LOG.warn("Skipping non-positive id on line: {}", line);
                     continue;
                 }
                 compIdToParticipantId.put(compId, id);
@@ -118,7 +118,7 @@ public final class ParticipantIdAllocator {
     /// @param participantId the id
     /// @return the CompID, or `null` if no CompID has it
     public synchronized @Nullable String compIdOf(final int participantId) {
-        for (Map.Entry<String, Integer> e : compIdToParticipantId.entrySet()) {
+        for (final Map.Entry<String, Integer> e : compIdToParticipantId.entrySet()) {
             if (e.getValue() == participantId) {
                 return e.getKey();
             }
@@ -143,7 +143,7 @@ public final class ParticipantIdAllocator {
                 ch.write(buf);
             }
             ch.force(true);
-        } catch (IOException e) {
+        } catch (final IOException e) {
             throw new ParticipantIdAllocatorFsyncException(
                     "Failed to persist participantId mapping for " + senderCompID, e);
         }
@@ -156,8 +156,8 @@ public final class ParticipantIdAllocator {
         if (ch != null) {
             try {
                 ch.close();
-            } catch (IOException e) {
-                log.warn("Failed to close ParticipantIdAllocator file channel", e);
+            } catch (final IOException e) {
+                LOG.warn("Failed to close ParticipantIdAllocator file channel", e);
             }
         }
     }

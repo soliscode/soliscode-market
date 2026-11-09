@@ -121,10 +121,10 @@ public abstract class AdminRestTopologyASystemTest {
     /// Stops Artio clients spawned by [#additionalArtioOrderEntryClient].
     @AfterEach
     void stopAdditionalArtioClients() {
-        for (ArtioFixTestClient client : additionalArtioClients) {
+        for (final ArtioFixTestClient client : additionalArtioClients) {
             try {
                 client.stop();
-            } catch (RuntimeException e) {
+            } catch (final RuntimeException e) {
                 // Best-effort teardown; the next test re-creates as needed.
             }
         }
@@ -137,7 +137,7 @@ public abstract class AdminRestTopologyASystemTest {
     protected static int findFreePort() {
         try (java.net.ServerSocket ss = new java.net.ServerSocket(0)) {
             return ss.getLocalPort();
-        } catch (java.io.IOException e) {
+        } catch (final java.io.IOException e) {
             throw new RuntimeException("Failed to find free port", e);
         }
     }

@@ -148,7 +148,7 @@ public final class SessionRegistry {
     /// @return the session info, or `null`
     public @Nullable SessionInfo findByTargetCompId(
             final String targetCompId) {
-        for (SessionInfo info : byCompId.values()) {
+        for (final SessionInfo info : byCompId.values()) {
             if (targetCompId.equals(info.targetCompId())) {
                 return info;
             }

@@ -15,8 +15,19 @@ set -euo pipefail
 repo_root="$(git rev-parse --show-toplevel)"
 cd "$repo_root"
 
-# Collect staged Java files (Added / Copied / Modified / Renamed).
-mapfile -t staged_java < <(git diff --cached --name-only --diff-filter=ACMR -- '*.java')
+# T-0371: market's own Checkstyle rules and their test builds (config/checkstyle) are not
+# reactor modules; a staged change there runs the rules test, the root's invoker execution.
+if [[ -n "$(git diff --cached --name-only --diff-filter=ACMR -- config/checkstyle)" ]]; then
+    echo "pre-commit: config/checkstyle changed: running the Checkstyle rules test"
+    if ! mvn -q -N -Djacoco.check.skip=true integration-test; then
+        echo "pre-commit: BLOCKED — the Checkstyle rules test failed (target/rules-it/*/build.log)." >&2
+        exit 1
+    fi
+fi
+
+# Collect staged Java files (Added / Copied / Modified / Renamed), outside the rules test's builds.
+mapfile -t staged_java < <(git diff --cached --name-only --diff-filter=ACMR -- '*.java' \
+    ':(exclude)config/checkstyle/rules-it/**')
 
 if [[ ${#staged_java[@]} -eq 0 ]]; then
     # No Java in this commit — nothing to gate.
@@ -57,8 +68,8 @@ echo "pre-commit: gating modules: $module_list"
 # Run validate (checkstyle) + compile + test-compile.
 # - Skip surefire so this stays fast.
 # - Skip jacoco coverage check (only meaningful at verify).
-# - Do NOT skip checkstyle. Do NOT lower errorprone severity. Those flags
-#   are explicitly prohibited by CLAUDE.md's static-analysis policy.
+# - Checkstyle, the enforcer, the licence gate and ErrorProne come from the
+#   parent POM, which fixes them: no flag turns them off (CLAUDE.md).
 if ! mvn -q -pl "$module_list" -am \
         -DskipTests \
         -Djacoco.check.skip=true \
@@ -67,9 +78,9 @@ if ! mvn -q -pl "$module_list" -am \
 
 pre-commit: BLOCKED — static-analysis or compile failures in staged modules.
 
-Fix the violations above and re-stage. Do not pass `-Dcheckstyle.skip=true`,
-`-Derrorprone.severity=WARN`, or `-Dmaven.test.skip=true` to make the gate
-pass — see CLAUDE.md "Static-Analysis Gates — Definition of Done".
+Fix the violations above and re-stage. Do not pass `-Dmaven.test.skip=true`, or
+change a gate's configuration, to make the gate pass — see CLAUDE.md
+"Static-analysis gates".
 
 If you genuinely need to commit despite a failure (WIP branch, mid-refactor),
 use `git commit --no-verify` and explain why in the commit message. Never

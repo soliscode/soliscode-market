@@ -66,11 +66,11 @@ class VenueReasonTextTest {
         final int expired = 6;
         final int newOrder = 0;
         final int partialFill = 1;
-        for (int ended : new int[] {CANCELLED, REJECTED, expired}) {
+        for (final int ended : new int[] {CANCELLED, REJECTED, expired}) {
             assertThat(ArtioExecutionReportBuilder.reportedLeavesQty(ended, event(ended, RefusalReason.NONE, 0)))
                     .as("execType %d", ended).isZero();
         }
-        for (int open : new int[] {newOrder, partialFill}) {
+        for (final int open : new int[] {newOrder, partialFill}) {
             assertThat(ArtioExecutionReportBuilder.reportedLeavesQty(open, event(open, RefusalReason.NONE, 0)))
                     .as("execType %d", open).isEqualTo(70L);
         }

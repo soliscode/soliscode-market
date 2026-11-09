@@ -25,7 +25,7 @@ public final class TimedTasksInfoContributor implements InfoContributor {
     @Override
     public void contribute(final Info.Builder builder) {
         List<Map<String, Object>> entries = new ArrayList<>();
-        for (TimedTaskStatus task : timedTasks.all()) {
+        for (final TimedTaskStatus task : timedTasks.all()) {
             Map<String, Object> entry = new LinkedHashMap<>();
             entry.put("name", task.name());
             if (task.nextFiring() != null) {

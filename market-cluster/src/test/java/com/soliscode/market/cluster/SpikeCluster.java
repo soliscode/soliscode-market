@@ -149,7 +149,7 @@ final class SpikeCluster implements AutoCloseable {
     int awaitLeader(final Duration timeout) {
         long deadline = System.nanoTime() + timeout.toNanos();
         while (System.nanoTime() < deadline) {
-            for (int i : running()) {
+            for (final int i : running()) {
                 if (service(i).role() == Cluster.Role.LEADER) {
                     return i;
                 }
@@ -235,7 +235,7 @@ final class SpikeCluster implements AutoCloseable {
         for (int port = base; port < base + size; port++) {
             try (DatagramSocket socket = new DatagramSocket(port, InetAddress.getLoopbackAddress())) {
                 socket.setReuseAddress(false);
-            } catch (IOException e) {
+            } catch (final IOException e) {
                 return false;
             }
         }

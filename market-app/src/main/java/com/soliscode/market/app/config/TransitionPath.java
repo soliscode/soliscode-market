@@ -41,7 +41,7 @@ final class TransitionPath {
         cameFrom.put(from, from);
         while (!queue.isEmpty()) {
             TradingState at = queue.poll();
-            for (TradingState next : TradingState.values()) {
+            for (final TradingState next : TradingState.values()) {
                 if (next == at || cameFrom.containsKey(next) || !InstrumentStateStore.isLegalTransition(at, next)) {
                     continue;
                 }

@@ -77,8 +77,8 @@ class MigrationDuringTradingSystemTest {
 
     @AfterEach
     void teardown() {
-        for (ArtioFixTestClient client : clients) {
-            try { client.stop(); } catch (RuntimeException ignored) { /* best effort */ }
+        for (final ArtioFixTestClient client : clients) {
+            try { client.stop(); } catch (final RuntimeException ignored) { /* best effort */ }
         }
         OrchestratorProcessFixture fixture = orchestrator;
         if (fixture != null) {
@@ -169,8 +169,8 @@ class MigrationDuringTradingSystemTest {
         Map<String, Character> outcome = new HashMap<>();
         Map<String, Integer> tradeReports = new HashMap<>();
         Map<String, List<FixView>> reportsByOrder = new HashMap<>();
-        for (ArtioFixTestClient client : List.of(buyer, seller)) {
-            for (FixView message : client.capturedMessages()) {
+        for (final ArtioFixTestClient client : List.of(buyer, seller)) {
+            for (final FixView message : client.capturedMessages()) {
                 if (!message.isSetField(FixTags.CL_ORD_ID) || !message.isSetField(FixTags.EXEC_TYPE)) {
                     continue;
                 }
@@ -213,7 +213,7 @@ class MigrationDuringTradingSystemTest {
             return false;
         }
         double cumulative = 0;
-        for (FixView report : reports) {
+        for (final FixView report : reports) {
             if (report.isSetField(FixTags.CUM_QTY)) {
                 double next = report.getDouble(FixTags.CUM_QTY);
                 if (next < cumulative) {

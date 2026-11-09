@@ -300,12 +300,12 @@ class InMemorySystemConfigServiceTest {
         try {
             future.get();
             throw new AssertionError("expected failure; future completed normally");
-        } catch (ExecutionException e) {
+        } catch (final ExecutionException e) {
             if (e.getCause() instanceof ConfigValidationException cve) {
                 return cve;
             }
             throw new AssertionError("expected ConfigValidationException, got " + e.getCause(), e);
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new AssertionError(e);
         }
@@ -324,7 +324,7 @@ class InMemorySystemConfigServiceTest {
 
         try {
             future.get();
-        } catch (Exception e) {
+        } catch (final Exception e) {
             ConfigValidationException cve =
                     (ConfigValidationException) Objects.requireNonNull(e.getCause());
             assertThat(cve.result().valid()).isFalse();

@@ -88,7 +88,7 @@ public final class OrphanOrders {
     /// @param clOrdId the resent order's `ClOrdID`
     /// @return the order id, or -1 if no kept order has that `ClOrdID`
     public long find(final String participantCompId, final String clOrdId) {
-        for (Map.Entry<Long, Orphan> entry : byOrderId.entrySet()) {
+        for (final Map.Entry<Long, Orphan> entry : byOrderId.entrySet()) {
             if (!clOrdId.equals(entry.getValue().clOrdId)) {
                 continue;
             }

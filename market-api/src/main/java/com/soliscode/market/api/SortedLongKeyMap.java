@@ -103,7 +103,7 @@ public final class SortedLongKeyMap<V> {
     public @Nullable V put(final long key, final V value) {
         int idx = binarySearch(key);
         if (idx >= 0) {
-            /// Key exists — replace
+            // Key exists — replace
             V old = (V) values[idx];
             values[idx] = value;
             return old;

@@ -237,7 +237,7 @@ public final class OrderContextStore {
     /// @return the highest recovered orderId counter, or 0 if the store is empty
     public long maxOrderIdCounter() {
         long max = 0L;
-        for (long orderId : byOrderId.keySet()) {
+        for (final long orderId : byOrderId.keySet()) {
             long counter = orderId & 0x0000_FFFF_FFFF_FFFFL;
             if (counter > max) {
                 max = counter;
@@ -305,7 +305,7 @@ public final class OrderContextStore {
         if (senderCompID == null || clOrdID == null) {
             return null;
         }
-        for (MutableOrderContext ctx : byOrderId.values()) {
+        for (final MutableOrderContext ctx : byOrderId.values()) {
             if (clOrdID.equals(ctx.clOrdId())
                     && senderCompID.equals(ctx.senderCompID())) {
                 return ctx;
@@ -438,7 +438,7 @@ public final class OrderContextStore {
     /// @return the count of open orders
     public int countNonTerminal(final int sessionId, final @Nullable String participantCompId) {
         int count = 0;
-        for (MutableOrderContext ctx : byOrderId.values()) {
+        for (final MutableOrderContext ctx : byOrderId.values()) {
             if (ctx.leavesQty() > 0 && matchesParticipant(ctx, sessionId, participantCompId)) {
                 count++;
             }
@@ -455,7 +455,7 @@ public final class OrderContextStore {
     /// @param consumer invoked once per matching open-order context
     public void enumerateOpenOrders(final int sessionId, final @Nullable String participantCompId,
             final Consumer<MutableOrderContext> consumer) {
-        for (MutableOrderContext ctx : byOrderId.values()) {
+        for (final MutableOrderContext ctx : byOrderId.values()) {
             if (ctx.leavesQty() > 0 && matchesParticipant(ctx, sessionId, participantCompId)) {
                 consumer.accept(ctx);
             }
@@ -475,7 +475,7 @@ public final class OrderContextStore {
     /// @return number of active orders for the session
     public int countNonTerminal(final int sessionId) {
         int count = 0;
-        for (MutableOrderContext ctx : byOrderId.values()) {
+        for (final MutableOrderContext ctx : byOrderId.values()) {
             if (ctx.sessionId() == sessionId && ctx.leavesQty() > 0) {
                 count++;
             }
@@ -502,7 +502,7 @@ public final class OrderContextStore {
     /// @param sessionId the integer session identifier
     /// @param consumer  invoked once per matching open-order context
     public void enumerateOpenOrders(final int sessionId, final Consumer<MutableOrderContext> consumer) {
-        for (MutableOrderContext ctx : byOrderId.values()) {
+        for (final MutableOrderContext ctx : byOrderId.values()) {
             if (ctx.sessionId() == sessionId && ctx.leavesQty() > 0) {
                 consumer.accept(ctx);
             }
@@ -525,7 +525,7 @@ public final class OrderContextStore {
         if (cinb == null) {
             return;
         }
-        for (MutableOrderContext ctx : cinb.values()) {
+        for (final MutableOrderContext ctx : cinb.values()) {
             if ((ctx.execInst() & ExecInstFlags.CINB) != 0 && ctx.leavesQty() > 0) {
                 consumer.accept(ctx);
             }
@@ -578,7 +578,7 @@ public final class OrderContextStore {
     /// @return list of matching order IDs
     public List<Long> orderIdsByTimeInForce(final int tif) {
         var result = new ArrayList<Long>();
-        for (MutableOrderContext ctx : byOrderId.values()) {
+        for (final MutableOrderContext ctx : byOrderId.values()) {
             if (ctx.leavesQty() > 0 && ctx.timeInForce() == tif) {
                 result.add(ctx.orderId());
             }
@@ -605,7 +605,7 @@ public final class OrderContextStore {
     ///
     /// @param consumer receives each context
     public void forEach(final Consumer<MutableOrderContext> consumer) {
-        for (MutableOrderContext ctx : byOrderId.values()) {
+        for (final MutableOrderContext ctx : byOrderId.values()) {
             consumer.accept(ctx);
         }
     }

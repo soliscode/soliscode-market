@@ -39,7 +39,7 @@ import com.soliscode.market.session.fixoe.OeOutboundSender;
 @ConditionalOnProperty(name = "market.oe-fix.enabled", havingValue = "true", matchIfMissing = true)
 public class OeFixConfiguration {
 
-    private static final Logger log = LoggerFactory.getLogger(OeFixConfiguration.class);
+    private static final Logger LOG = LoggerFactory.getLogger(OeFixConfiguration.class);
 
     /// Creates the configuration.
     public OeFixConfiguration() {
@@ -54,10 +54,10 @@ public class OeFixConfiguration {
     public OeFixPluginRegistry oeFixPluginRegistry(final OeFixProperties properties) {
         List<OeFixFormatPlugin> plugins = new ArrayList<>();
         Map<String, Map<String, String>> pluginConfig = new HashMap<>();
-        for (OeFixFormatPlugin plugin : ServiceLoader.load(OeFixFormatPlugin.class)) {
+        for (final OeFixFormatPlugin plugin : ServiceLoader.load(OeFixFormatPlugin.class)) {
             String formatId = plugin.manifest().formatId();
             if (!properties.isPluginEnabled(formatId)) {
-                log.info("OE FIX plugin '{}' is disabled by configuration", formatId);
+                LOG.info("OE FIX plugin '{}' is disabled by configuration", formatId);
                 continue;
             }
             plugins.add(plugin);
@@ -67,7 +67,7 @@ public class OeFixConfiguration {
         registry.start();
         try {
             validateBindings(properties, registry);
-        } catch (IllegalStateException e) {
+        } catch (final IllegalStateException e) {
             registry.stop();
             throw e;
         }

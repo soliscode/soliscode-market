@@ -65,7 +65,7 @@ public class SessionRegistryConfiguration {
         if (useJdbc && dataSource != null) {
             try (Connection conn = dataSource.getConnection()) {
                 loader.loadFromJdbc(conn);
-            } catch (SQLException e) {
+            } catch (final SQLException e) {
                 throw new RuntimeException("Failed to load firm/session config from JDBC", e);
             }
         }
@@ -78,7 +78,7 @@ public class SessionRegistryConfiguration {
         if (!useJdbc
                 && sessions.list() != null) {
             String acceptorCompId = resolveAcceptorCompId(sessions);
-            for (var session : sessions.list()) {
+            for (final var session : sessions.list()) {
                 String senderCompId = session.senderCompId() != null
                         ? session.senderCompId() : acceptorCompId;
                 registerSession(sessionRegistry, senderCompId, session, 0);

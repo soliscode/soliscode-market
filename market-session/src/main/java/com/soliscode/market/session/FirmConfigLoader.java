@@ -27,7 +27,7 @@ import com.soliscode.market.api.SessionType;
 /// Thread safety: called from startup thread only; not thread-safe.
 public final class FirmConfigLoader {
 
-    private static final Logger log = LoggerFactory.getLogger(FirmConfigLoader.class);
+    private static final Logger LOG = LoggerFactory.getLogger(FirmConfigLoader.class);
 
     private final MembershipStore membershipService;
     private final SessionRegistry sessionRegistry;
@@ -74,7 +74,7 @@ public final class FirmConfigLoader {
                 membershipService.applyFirmCreated(firm, Principal.SYSTEM);
                 count++;
             }
-            log.info("Loaded {} firms from JDBC", count);
+            LOG.info("Loaded {} firms from JDBC", count);
         }
     }
 
@@ -131,7 +131,7 @@ public final class FirmConfigLoader {
                 }
                 count++;
             }
-            log.info("Loaded {} sessions from JDBC", count);
+            LOG.info("Loaded {} sessions from JDBC", count);
         }
     }
 
@@ -142,7 +142,7 @@ public final class FirmConfigLoader {
             return Set.of();
         }
         Set<Integer> ids = new HashSet<>();
-        for (String id : csv.split(",", -1)) {
+        for (final String id : csv.split(",", -1)) {
             if (!id.isBlank()) {
                 ids.add(Integer.parseInt(id.trim()));
             }
@@ -156,8 +156,8 @@ public final class FirmConfigLoader {
         }
         try {
             return RfqRole.valueOf(name.trim().toUpperCase(Locale.ROOT));
-        } catch (IllegalArgumentException e) {
-            log.warn("Unknown rfq_role '{}' in market_sessions; using BOTH", name);
+        } catch (final IllegalArgumentException e) {
+            LOG.warn("Unknown rfq_role '{}' in market_sessions; using BOTH", name);
             return RfqRole.BOTH;
         }
     }

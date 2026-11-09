@@ -69,7 +69,7 @@ class SessionFailoverSystemTest {
     @BeforeEach
     void setUp() throws IOException {
         OrchestratedVenue.cleanWorkDir(workDir);
-        for (String host : List.of("host-1", "host-2", "host-3")) {
+        for (final String host : List.of("host-1", "host-2", "host-3")) {
             drivers.add(OrchestratedVenue.launchDriver("session-failover-" + host));
         }
     }
@@ -148,7 +148,7 @@ class SessionFailoverSystemTest {
         try {
             OrchestratedVenue.awaitDeployCompleted(fixture, OrchestratedVenue.applyManifest(fixture), DEPLOY_TIMEOUT);
             OrchestratedVenue.awaitListening(orderEntryPort, BIND_TIMEOUT);
-        } catch (Exception | AssertionError e) {
+        } catch (final Exception | AssertionError e) {
             fixture.close();
             throw e;
         }
@@ -161,7 +161,7 @@ class SessionFailoverSystemTest {
             final int orderEntryPort) {
         LOG.info("Losing host-1: its agent and its processes");
         fixture.killAgent("host-1");
-        for (Map.Entry<String, Long> process : pids.entrySet()) {
+        for (final Map.Entry<String, Long> process : pids.entrySet()) {
             if (process.getKey().startsWith("host-1:")) {
                 OrchestratedVenue.kill(process.getValue());
             }

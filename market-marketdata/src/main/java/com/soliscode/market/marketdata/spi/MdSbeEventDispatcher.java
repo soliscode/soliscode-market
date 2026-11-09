@@ -36,7 +36,7 @@ import com.soliscode.market.api.TradingState;
 /// tool reads them.
 public final class MdSbeEventDispatcher implements MatchingEventListener {
 
-    private static final Logger log = LoggerFactory.getLogger(MdSbeEventDispatcher.class);
+    private static final Logger LOG = LoggerFactory.getLogger(MdSbeEventDispatcher.class);
 
     private final MdSbePluginRegistry registry;
     private final AtomicLong totalErrors = new AtomicLong(0);
@@ -58,7 +58,7 @@ public final class MdSbeEventDispatcher implements MatchingEventListener {
             MdSbeFormatPlugin p = plugins.get(i);
             try {
                 p.onBookChanged(event);
-            } catch (RuntimeException e) {
+            } catch (final RuntimeException e) {
                 handlePluginException(p, "onBookChanged", e);
             }
         }
@@ -71,7 +71,7 @@ public final class MdSbeEventDispatcher implements MatchingEventListener {
             MdSbeFormatPlugin p = plugins.get(i);
             try {
                 p.onBookDelta(event);
-            } catch (RuntimeException e) {
+            } catch (final RuntimeException e) {
                 handlePluginException(p, "onBookDelta", e);
             }
         }
@@ -176,7 +176,7 @@ public final class MdSbeEventDispatcher implements MatchingEventListener {
             MdSbeFormatPlugin p = plugins.get(i);
             try {
                 p.onTrade(trade);
-            } catch (RuntimeException e) {
+            } catch (final RuntimeException e) {
                 handlePluginException(p, "onTrade", e);
             }
         }
@@ -193,7 +193,7 @@ public final class MdSbeEventDispatcher implements MatchingEventListener {
             MdSbeFormatPlugin p = plugins.get(i);
             try {
                 p.onSecurityState(event);
-            } catch (RuntimeException e) {
+            } catch (final RuntimeException e) {
                 handlePluginException(p, "onSecurityState", e);
             }
         }
@@ -208,7 +208,7 @@ public final class MdSbeEventDispatcher implements MatchingEventListener {
             MdSbeFormatPlugin p = plugins.get(i);
             try {
                 p.onSystemEvent(event);
-            } catch (RuntimeException e) {
+            } catch (final RuntimeException e) {
                 handlePluginException(p, "onSystemEvent", e);
             }
         }
@@ -227,7 +227,7 @@ public final class MdSbeEventDispatcher implements MatchingEventListener {
                                         final String callback,
                                         final RuntimeException e) {
         totalErrors.incrementAndGet();
-        log.warn("MD plugin {} v{} threw from {}: {}",
+        LOG.warn("MD plugin {} v{} threw from {}: {}",
                 plugin.formatId(), plugin.schemaVersion(), callback, e.toString());
     }
 }

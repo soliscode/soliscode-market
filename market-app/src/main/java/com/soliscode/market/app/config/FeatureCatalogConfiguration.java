@@ -155,11 +155,11 @@ public class FeatureCatalogConfiguration {
         if (raw == null || raw.isEmpty()) {
             return out;
         }
-        for (String s : raw) {
+        for (final String s : raw) {
             String normalised = s == null ? "" : s.trim().toUpperCase(Locale.ROOT);
             try {
                 out.add(Enum.valueOf(type, normalised));
-            } catch (IllegalArgumentException ex) {
+            } catch (final IllegalArgumentException ex) {
                 throw new IllegalStateException(
                         "Unknown value '" + s + "' for market.features."
                                 + yamlKey(cat) + "; legal values: "

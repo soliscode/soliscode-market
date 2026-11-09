@@ -85,7 +85,7 @@ class HostDrainerTest {
 
     private static HostStateReport reportFor(final String hostId, final String... roles) {
         Map<String, ProcessReport> map = new HashMap<>();
-        for (String role : roles) {
+        for (final String role : roles) {
             map.put(role, new ProcessReport(role, 1234L, HealthState.UP,
                 Duration.ofMinutes(1).toNanos(), List.of()));
         }

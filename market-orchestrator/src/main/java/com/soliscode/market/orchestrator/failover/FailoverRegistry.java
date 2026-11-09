@@ -3,6 +3,7 @@ package com.soliscode.market.orchestrator.failover;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -27,7 +28,7 @@ public final class FailoverRegistry {
     /// @param initial the per-shard failover configs (shard ids must be unique)
     public FailoverRegistry(final List<ShardFailoverConfig> initial) {
         Map<Integer, ShardFailoverConfig> map = new HashMap<>();
-        for (ShardFailoverConfig c : initial) {
+        for (final ShardFailoverConfig c : initial) {
             if (map.put(c.shardId(), c) != null) {
                 throw new IllegalArgumentException(
                     "Duplicate shardId in failover config: " + c.shardId());
@@ -41,14 +42,14 @@ public final class FailoverRegistry {
     /// @param shardId the shard to look up
     /// @return the shard's failover config, or empty if not registered
     public Optional<ShardFailoverConfig> get(final int shardId) {
-        return Optional.ofNullable(byShardId.get().get(shardId));
+        return Optional.ofNullable(snapshot().get(shardId));
     }
 
     /// Returns every registered shard's failover config.
     ///
     /// @return a snapshot of every registered shard's failover config
     public List<ShardFailoverConfig> all() {
-        return List.copyOf(byShardId.get().values());
+        return List.copyOf(snapshot().values());
     }
 
     /// Swaps the primary and standby identities for a shard after a
@@ -80,5 +81,9 @@ public final class FailoverRegistry {
             updated.put(shardId, next);
             return Map.copyOf(updated);
         });
+    }
+
+    private Map<Integer, ShardFailoverConfig> snapshot() {
+        return Objects.requireNonNull(byShardId.get());
     }
 }

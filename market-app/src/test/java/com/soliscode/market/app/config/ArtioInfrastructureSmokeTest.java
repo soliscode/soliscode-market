@@ -171,7 +171,7 @@ final class ArtioInfrastructureSmokeTest {
 
     private static int computeChecksum(final byte[] frameBytes) {
         int sum = 0;
-        for (byte b : frameBytes) {
+        for (final byte b : frameBytes) {
             sum += b & 0xFF;
         }
         return sum & 0xFF;

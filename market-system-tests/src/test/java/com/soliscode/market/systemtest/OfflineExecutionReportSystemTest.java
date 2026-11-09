@@ -184,7 +184,7 @@ class OfflineExecutionReportSystemTest {
 
     private static List<Report> fills(final ResumingOrderEntryClient client, final String clOrdId) {
         List<Report> fills = new ArrayList<>();
-        for (Report report : client.reportsOf(clOrdId)) {
+        for (final Report report : client.reportsOf(clOrdId)) {
             if (report.execType() == 'F') {
                 fills.add(report);
             }

@@ -40,7 +40,7 @@ import org.slf4j.LoggerFactory;
 /// dispatch thread via the dispatcher, not via the registry.
 public final class MdSbePluginRegistry {
 
-    private static final Logger log = LoggerFactory.getLogger(MdSbePluginRegistry.class);
+    private static final Logger LOG = LoggerFactory.getLogger(MdSbePluginRegistry.class);
 
     private final List<MdSbeFormatPlugin> formatPlugins;
     private final List<MdSbeControlPlane> controlPlanes;
@@ -69,15 +69,15 @@ public final class MdSbePluginRegistry {
                 MdSbeFormatPlugin.class.getSimpleName());
         this.controlPlanes = mergeUniqueControlPlanes(discoveredCp, explicitControlPlanes);
         this.byFormatKey = validateUniqueKeys(formatPlugins);
-        log.info("MD plugin registry initialised: format-plugins={}, control-planes={}",
+        LOG.info("MD plugin registry initialised: format-plugins={}, control-planes={}",
                 formatPlugins.size(), controlPlanes.size());
-        for (MdSbeFormatPlugin p : formatPlugins) {
-            log.info("  format-plugin: {} v{} channels={}",
+        for (final MdSbeFormatPlugin p : formatPlugins) {
+            LOG.info("  format-plugin: {} v{} channels={}",
                     p.formatId(), p.schemaVersion(),
                     p.channels().stream().map(MdSbeChannelBinding::channelName).toList());
         }
-        for (MdSbeControlPlane cp : controlPlanes) {
-            log.info("  control-plane: {}", cp.name());
+        for (final MdSbeControlPlane cp : controlPlanes) {
+            LOG.info("  control-plane: {}", cp.name());
         }
     }
 
@@ -88,24 +88,24 @@ public final class MdSbePluginRegistry {
         if (!started.compareAndSet(false, true)) {
             return;
         }
-        for (MdSbeFormatPlugin p : formatPlugins) {
+        for (final MdSbeFormatPlugin p : formatPlugins) {
             final long t0 = System.nanoTime();
             try {
                 p.start();
                 loadDurationNanosByFormatId.put(p.formatId(), System.nanoTime() - t0);
-                log.info("MD plugin started: {} v{}", p.formatId(), p.schemaVersion());
-            } catch (Exception e) {
-                log.warn("MD plugin {} v{} failed to start; dropping from active set",
+                LOG.info("MD plugin started: {} v{}", p.formatId(), p.schemaVersion());
+            } catch (final Exception e) {
+                LOG.warn("MD plugin {} v{} failed to start; dropping from active set",
                         p.formatId(), p.schemaVersion(), e);
                 byFormatKey.remove(keyOf(p.formatId(), p.schemaVersion()));
             }
         }
-        for (MdSbeControlPlane cp : controlPlanes) {
+        for (final MdSbeControlPlane cp : controlPlanes) {
             try {
                 cp.start();
-                log.info("MD control-plane started: {}", cp.name());
-            } catch (Exception e) {
-                log.warn("MD control-plane {} failed to start", cp.name(), e);
+                LOG.info("MD control-plane started: {}", cp.name());
+            } catch (final Exception e) {
+                LOG.warn("MD control-plane {} failed to start", cp.name(), e);
             }
         }
     }
@@ -116,18 +116,18 @@ public final class MdSbePluginRegistry {
         if (!started.compareAndSet(true, false)) {
             return;
         }
-        for (MdSbeControlPlane cp : controlPlanes) {
+        for (final MdSbeControlPlane cp : controlPlanes) {
             try {
                 cp.stop();
-            } catch (Exception e) {
-                log.warn("MD control-plane {} stop() failed", cp.name(), e);
+            } catch (final Exception e) {
+                LOG.warn("MD control-plane {} stop() failed", cp.name(), e);
             }
         }
-        for (MdSbeFormatPlugin p : formatPlugins) {
+        for (final MdSbeFormatPlugin p : formatPlugins) {
             try {
                 p.stop();
-            } catch (Exception e) {
-                log.warn("MD plugin {} v{} stop() failed",
+            } catch (final Exception e) {
+                LOG.warn("MD plugin {} v{} stop() failed",
                         p.formatId(), p.schemaVersion(), e);
             }
         }
@@ -175,7 +175,7 @@ public final class MdSbePluginRegistry {
 
     private static <T> List<T> loadAll(final Class<T> cls) {
         List<T> out = new ArrayList<>();
-        for (T impl : ServiceLoader.load(cls)) {
+        for (final T impl : ServiceLoader.load(cls)) {
             out.add(impl);
         }
         return out;
@@ -191,10 +191,10 @@ public final class MdSbePluginRegistry {
         // already present via ServiceLoader. This lets the Spring bridge
         // register the in-tree default plugin defensively without causing
         // a Rule PLG-3 boot failure when ServiceLoader also discovers it.
-        for (MdSbeFormatPlugin extra : explicits) {
+        for (final MdSbeFormatPlugin extra : explicits) {
             String k = keyOf(extra.formatId(), extra.schemaVersion());
             boolean already = false;
-            for (MdSbeFormatPlugin d : discovered) {
+            for (final MdSbeFormatPlugin d : discovered) {
                 if (keyOf(d.formatId(), d.schemaVersion()).equals(k)) {
                     already = true;
                     break;
@@ -205,7 +205,7 @@ public final class MdSbePluginRegistry {
             }
         }
         if (merged.isEmpty()) {
-            log.info("No {} discovered via ServiceLoader or explicit merge", typeName);
+            LOG.info("No {} discovered via ServiceLoader or explicit merge", typeName);
         }
         return merged;
     }
@@ -215,9 +215,9 @@ public final class MdSbePluginRegistry {
             final List<MdSbeControlPlane> explicits) {
         List<MdSbeControlPlane> merged = new ArrayList<>(discovered.size() + explicits.size());
         merged.addAll(discovered);
-        for (MdSbeControlPlane extra : explicits) {
+        for (final MdSbeControlPlane extra : explicits) {
             boolean already = false;
-            for (MdSbeControlPlane d : discovered) {
+            for (final MdSbeControlPlane d : discovered) {
                 if (d.name().equals(extra.name())) {
                     already = true;
                     break;
@@ -233,7 +233,7 @@ public final class MdSbePluginRegistry {
     private static Map<String, MdSbeFormatPlugin> validateUniqueKeys(
             final List<MdSbeFormatPlugin> plugins) {
         Map<String, MdSbeFormatPlugin> map = new HashMap<>();
-        for (MdSbeFormatPlugin p : plugins) {
+        for (final MdSbeFormatPlugin p : plugins) {
             String key = keyOf(p.formatId(), p.schemaVersion());
             MdSbeFormatPlugin prior = map.put(key, p);
             if (prior != null) {

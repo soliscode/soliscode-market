@@ -249,7 +249,7 @@ class MassCancelDispatchedSystemTest {
 
     private static int countEr4(final List<FixView> captured) {
         int n = 0;
-        for (FixView m : captured) {
+        for (final FixView m : captured) {
             String msgType = m.msgType();
             if ("8".equals(msgType)
                     && m.isSetField(FixTags.EXEC_TYPE)

@@ -193,7 +193,7 @@ class EodProcessorTest {
 
     private static List<String> rows(final Path file) throws IOException {
         List<String> rows = new ArrayList<>();
-        for (String line : Files.readAllLines(file)) {
+        for (final String line : Files.readAllLines(file)) {
             if (!line.startsWith("businessDate") && !line.startsWith("TRAILER")) {
                 rows.add(line);
             }

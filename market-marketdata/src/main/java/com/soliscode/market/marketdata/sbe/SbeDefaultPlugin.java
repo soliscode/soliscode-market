@@ -61,7 +61,7 @@ public final class SbeDefaultPlugin implements MdSbeFormatPlugin {
     /// snapshot per side comfortably.
     public static final int DEFAULT_ENCODE_BUFFER_BYTES = 8 * 1024;
 
-    private static final Logger log = LoggerFactory.getLogger(SbeDefaultPlugin.class);
+    private static final Logger LOG = LoggerFactory.getLogger(SbeDefaultPlugin.class);
 
     private final MdSbeChannelBinding liveChannel;
     private final MdSbeInstrumentRouter router;
@@ -201,7 +201,7 @@ public final class SbeDefaultPlugin implements MdSbeFormatPlugin {
         if (!started.compareAndSet(false, true)) {
             return;
         }
-        log.info("SbeDefaultPlugin started: formatId={} v={} channel={}",
+        LOG.info("SbeDefaultPlugin started: formatId={} v={} channel={}",
                 FORMAT_ID, SCHEMA_VERSION, liveChannel.channelName());
     }
 
@@ -210,7 +210,7 @@ public final class SbeDefaultPlugin implements MdSbeFormatPlugin {
         if (!started.compareAndSet(true, false)) {
             return;
         }
-        log.info("SbeDefaultPlugin stopped");
+        LOG.info("SbeDefaultPlugin stopped");
     }
 
     /// Returns the live channel binding. Test-only.

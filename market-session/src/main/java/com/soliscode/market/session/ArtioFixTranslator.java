@@ -66,7 +66,7 @@ import uk.co.real_logic.artio.otf.OtfParser;
 /// Thread safety: session thread (T1) only — one instance per session.
 public final class ArtioFixTranslator implements VenueClockAware {
 
-    private static final Logger log = LoggerFactory.getLogger(ArtioFixTranslator.class);
+    private static final Logger LOG = LoggerFactory.getLogger(ArtioFixTranslator.class);
 
     // Canonical order-entry codes (OeCodes): the dialect plugin maps its wire values to these.
     // Time in force
@@ -498,7 +498,7 @@ public final class ArtioFixTranslator implements VenueClockAware {
                     return null;
                 }
                 execInstMask = parsed;
-                for (ExecInstFeature flag : ExecInstFeature.values()) {
+                for (final ExecInstFeature flag : ExecInstFeature.values()) {
                     if (ExecInstFlags.has(execInstMask, flag) && !featureSet.supports(flag)) {
                         rejectWithCause(rejectCallback, orderId,
                                 RejectCause.UNSUPPORTED_EXEC_INST,
@@ -559,8 +559,8 @@ public final class ArtioFixTranslator implements VenueClockAware {
                     pegType, pegOffset, pegLimitPrice,
                     execInstMask);
 
-        } catch (Exception e) {
-            log.error("Failed to translate NewOrderSingle orderId={}", orderId, e);
+        } catch (final Exception e) {
+            LOG.error("Failed to translate NewOrderSingle orderId={}", orderId, e);
             rejectWithCause(rejectCallback, orderId,
                     RejectCause.INTERNAL_ERROR, "Internal error");
             return null;
@@ -647,8 +647,8 @@ public final class ArtioFixTranslator implements VenueClockAware {
 
             return commandFactory.cancel(sessionId, instrumentId, orderId);
 
-        } catch (Exception e) {
-            log.error("Failed to translate OrderCancelRequest", e);
+        } catch (final Exception e) {
+            LOG.error("Failed to translate OrderCancelRequest", e);
             rejectCallback.rejectCancel(OeCodes.CXL_REJ_OTHER, null, "Internal error");
             return null;
         }
@@ -826,7 +826,7 @@ public final class ArtioFixTranslator implements VenueClockAware {
                         }
                     }
                     case ALLOW_CHANGE -> {
-                        for (ExecInstFeature flag : ExecInstFeature.values()) {
+                        for (final ExecInstFeature flag : ExecInstFeature.values()) {
                             if (ExecInstFlags.has(parsed, flag) && !featureSet.supports(flag)) {
                                 rejectCallback.rejectCancel(OeCodes.CXL_REJ_OTHER, origCtx,
                                         FeatureRejectText.forValue(flag));
@@ -893,8 +893,8 @@ public final class ArtioFixTranslator implements VenueClockAware {
                     pegType, pegOffset, pegLimitPrice,
                     replacementExecInst);
 
-        } catch (Exception e) {
-            log.error("Failed to translate OrderCancelReplaceRequest", e);
+        } catch (final Exception e) {
+            LOG.error("Failed to translate OrderCancelReplaceRequest", e);
             rejectCallback.rejectCancel(OeCodes.CXL_REJ_OTHER, null, "Internal error");
             return null;
         }
@@ -967,8 +967,8 @@ public final class ArtioFixTranslator implements VenueClockAware {
             return new MassCancelRequestDescriptor(
                     clOrdId, massCancelRequestType, null, null);
 
-        } catch (Exception e) {
-            log.error("Failed to translate OrderMassCancelRequest", e);
+        } catch (final Exception e) {
+            LOG.error("Failed to translate OrderMassCancelRequest", e);
             rejectCallback.rejectCancel("Internal error");
             return null;
         }
@@ -1196,8 +1196,8 @@ public final class ArtioFixTranslator implements VenueClockAware {
                     .accountId(accountIdOf(a.account()))
                     .namedDealers(namedFirms > 0 ? a.parties.named() : NO_NAMED_DEALERS);
             return cmd;
-        } catch (Exception e) {
-            log.error("Failed to translate QuoteRequest", e);
+        } catch (final Exception e) {
+            LOG.error("Failed to translate QuoteRequest", e);
             rejectCallback.rejectQuoteRequest(quoteRequestAcceptor.quoteReqId(), "", QRR_OTHER, "Internal error");
             return null;
         }
@@ -1304,8 +1304,8 @@ public final class ArtioFixTranslator implements VenueClockAware {
                     .expireTimeMs(validUntil)
                     .accountId(accountIdOf(a.account()));
             return cmd;
-        } catch (Exception e) {
-            log.error("Failed to translate Quote", e);
+        } catch (final Exception e) {
+            LOG.error("Failed to translate Quote", e);
             rejectCallback.rejectOrder(0, "Internal error");
             return null;
         }
@@ -1373,8 +1373,8 @@ public final class ArtioFixTranslator implements VenueClockAware {
                     .rfqId(rfqId)
                     .quoteId(quoteId);
             return cmd;
-        } catch (Exception e) {
-            log.error("Failed to translate QuoteCancel", e);
+        } catch (final Exception e) {
+            LOG.error("Failed to translate QuoteCancel", e);
             rejectCallback.rejectCancel("Internal error");
             return null;
         }
@@ -1512,8 +1512,8 @@ public final class ArtioFixTranslator implements VenueClockAware {
                     .quantity(qty)
                     .requestRef(responseRef);
             return cmd;
-        } catch (Exception e) {
-            log.error("Failed to translate QuoteResponse", e);
+        } catch (final Exception e) {
+            LOG.error("Failed to translate QuoteResponse", e);
             rejectCallback.rejectOrder(0, "Internal error");
             return null;
         }

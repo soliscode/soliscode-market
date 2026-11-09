@@ -78,7 +78,7 @@ import tools.jackson.databind.json.JsonMapper;
 /// [#failure] and [#awaitDrained] are safe from any thread.
 public final class KafkaFeedSink implements FeedSink, AutoCloseable {
 
-    private static final Logger log = LoggerFactory.getLogger(KafkaFeedSink.class);
+    private static final Logger LOG = LoggerFactory.getLogger(KafkaFeedSink.class);
 
     private static final Duration ADMIN_TIMEOUT = Duration.ofSeconds(5);
     private static final Duration CLEAR_POLL = Duration.ofMillis(200);
@@ -183,7 +183,7 @@ public final class KafkaFeedSink implements FeedSink, AutoCloseable {
         publisher.interrupt();
         try {
             publisher.join(TimeUnit.SECONDS.toMillis(10));
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
         }
         producer.close(Duration.ofSeconds(5));
@@ -220,9 +220,9 @@ public final class KafkaFeedSink implements FeedSink, AutoCloseable {
             boolean done;
             try {
                 done = op instanceof Send send ? send(send) : clear((Clear) op);
-            } catch (InterruptException e) {
+            } catch (final InterruptException e) {
                 return; // close() interrupts a blocked send or flush
-            } catch (KafkaException | IllegalStateException e) {
+            } catch (final KafkaException | IllegalStateException e) {
                 fail(e);
                 continue;
             }
@@ -257,7 +257,7 @@ public final class KafkaFeedSink implements FeedSink, AutoCloseable {
                 });
         attempt.returned = true;
         if (rejectedBeforeBuffering(result)) {
-            log.debug("broker unavailable for {}; retrying", send.topic());
+            LOG.debug("broker unavailable for {}; retrying", send.topic());
             return false;
         }
         return true;
@@ -273,7 +273,7 @@ public final class KafkaFeedSink implements FeedSink, AutoCloseable {
             Future<RecordMetadata> result = producer.send(
                     new ProducerRecord<>(topic, FeedStatus.ROW_KEY, encode(status)), (metadata, error) -> {
                         if (error != null && !(error instanceof RetriableException)) {
-                            log.warn("feed-status not delivered: {}", error.toString());
+                            LOG.warn("feed-status not delivered: {}", error.toString());
                         }
                     });
             if (rejectedBeforeBuffering(result)) {
@@ -281,7 +281,7 @@ public final class KafkaFeedSink implements FeedSink, AutoCloseable {
                 return false;
             }
             return true;
-        } catch (InterruptException e) {
+        } catch (final InterruptException e) {
             return false;
         }
     }
@@ -295,9 +295,9 @@ public final class KafkaFeedSink implements FeedSink, AutoCloseable {
         try {
             result.get();
             return false;
-        } catch (ExecutionException e) {
+        } catch (final ExecutionException e) {
             return e.getCause() instanceof RetriableException;
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new InterruptException(e);
         }
@@ -313,13 +313,13 @@ public final class KafkaFeedSink implements FeedSink, AutoCloseable {
         Set<String> live;
         try {
             live = liveKeys(clear.topic());
-        } catch (KafkaException e) {
+        } catch (final KafkaException e) {
             if (e instanceof RetriableException || e.getCause() instanceof RetriableException) {
                 return false;
             }
             throw e;
         }
-        for (String key : live) {
+        for (final String key : live) {
             pending.incrementAndGet();
             if (!send(new Send(clear.topic(), key, null, true))) {
                 pending.decrementAndGet();
@@ -340,14 +340,14 @@ public final class KafkaFeedSink implements FeedSink, AutoCloseable {
         Map<String, Boolean> latest = new HashMap<>();
         try (KafkaConsumer<String, byte[]> consumer = new KafkaConsumer<>(props)) {
             List<TopicPartition> partitions = new ArrayList<>();
-            for (PartitionInfo info : consumer.partitionsFor(topic, ADMIN_TIMEOUT)) {
+            for (final PartitionInfo info : consumer.partitionsFor(topic, ADMIN_TIMEOUT)) {
                 partitions.add(new TopicPartition(topic, info.partition()));
             }
             consumer.assign(partitions);
             consumer.seekToBeginning(partitions);
             Map<TopicPartition, Long> end = consumer.endOffsets(partitions, ADMIN_TIMEOUT);
             while (!reachedEnd(consumer, end)) {
-                for (ConsumerRecord<String, byte[]> record : consumer.poll(CLEAR_POLL)) {
+                for (final ConsumerRecord<String, byte[]> record : consumer.poll(CLEAR_POLL)) {
                     if (record.key() != null) {
                         latest.put(record.key(), record.value() != null);
                     }
@@ -365,7 +365,7 @@ public final class KafkaFeedSink implements FeedSink, AutoCloseable {
 
     private static boolean reachedEnd(final KafkaConsumer<String, byte[]> consumer,
             final Map<TopicPartition, Long> end) {
-        for (Map.Entry<TopicPartition, Long> entry : end.entrySet()) {
+        for (final Map.Entry<TopicPartition, Long> entry : end.entrySet()) {
             if (consumer.position(entry.getKey(), ADMIN_TIMEOUT) < entry.getValue()) {
                 return false;
             }
@@ -391,17 +391,17 @@ public final class KafkaFeedSink implements FeedSink, AutoCloseable {
         NewTopic newTopic = new NewTopic(topic, settings.partitions(), settings.replicationFactor()).configs(configs);
         try {
             admin.createTopics(List.of(newTopic)).all().get(ADMIN_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
-            log.info("created topic {} ({})", topic, compacted ? "compacted" : "retained");
-        } catch (ExecutionException e) {
+            LOG.info("created topic {} ({})", topic, compacted ? "compacted" : "retained");
+        } catch (final ExecutionException e) {
             if (!(e.getCause() instanceof TopicExistsException)) {
                 if (e.getCause() instanceof RetriableException) {
                     return false;
                 }
                 throw new IllegalStateException("could not create topic " + topic, e.getCause());
             }
-        } catch (TimeoutException e) {
+        } catch (final TimeoutException e) {
             return false;
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new InterruptException(e);
         }
@@ -411,7 +411,7 @@ public final class KafkaFeedSink implements FeedSink, AutoCloseable {
 
     private void fail(final Throwable error) {
         if (failure.compareAndSet(null, error)) {
-            log.error("Kafka output failed; the feed stops advancing (restart re-emits from the checkpoint)",
+            LOG.error("Kafka output failed; the feed stops advancing (restart re-emits from the checkpoint)",
                     error);
         }
     }
@@ -446,8 +446,39 @@ public final class KafkaFeedSink implements FeedSink, AutoCloseable {
     private sealed interface Op permits Send, Clear {
     }
 
-    /// One record: a row, or a tombstone when `value` is null.
-    private record Send(String topic, String key, byte @Nullable [] value, boolean compacted) implements Op {
+    /// One record: a row, or a tombstone when `value` is null. A class, not a record: a record
+    /// would compare its byte array by identity (ErrorProne's ArrayRecordComponent), and nothing
+    /// here compares sends.
+    private static final class Send implements Op {
+
+        private final String topic;
+        private final String key;
+        private final byte @Nullable [] value;
+        private final boolean compacted;
+
+        Send(final String topicArg, final String keyArg, final byte @Nullable [] valueArg,
+                final boolean compactedArg) {
+            this.topic = topicArg;
+            this.key = keyArg;
+            this.value = valueArg;
+            this.compacted = compactedArg;
+        }
+
+        String topic() {
+            return topic;
+        }
+
+        String key() {
+            return key;
+        }
+
+        byte @Nullable [] value() {
+            return value;
+        }
+
+        boolean compacted() {
+            return compacted;
+        }
     }
 
     /// Tombstone every live key of a state topic.

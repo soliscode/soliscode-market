@@ -615,7 +615,7 @@ public final class MdFixEventDispatcher {
         if (slot == null) {
             return false;
         }
-        slot.populate(sub, body, 0, length, /*initialSnapshot=*/ false, pluginIdx,
+        slot.populate(sub, body, 0, length, /*initialSnapshotArg=*/ false, pluginIdx,
                 spliceOffset, FrameSlot.MSG_TYPE_INCREMENTAL_REFRESH, rptSeq);
         stampLatency(slot);
         if (writer.offer(slot)) {
@@ -643,8 +643,8 @@ public final class MdFixEventDispatcher {
         if (slot == null) {
             return;
         }
-        slot.populate(sub, body, 0, bodyLength, /*initialSnapshot=*/ false, sub.pluginIndex(),
-                /*spliceOffset=*/ -1, FrameSlot.MSG_TYPE_APPL_MSG_REPORT, /*rptSeq=*/ 0L);
+        slot.populate(sub, body, 0, bodyLength, /*initialSnapshotArg=*/ false, sub.pluginIndex(),
+                /*spliceOffsetArg=*/ -1, FrameSlot.MSG_TYPE_APPL_MSG_REPORT, /*rptSeqArg=*/ 0L);
         stampLatency(slot);
         if (writer.offer(slot)) {
             sub.pendingFrames().incrementAndGet();

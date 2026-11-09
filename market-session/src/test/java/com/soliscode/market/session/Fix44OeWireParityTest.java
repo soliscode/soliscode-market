@@ -71,9 +71,9 @@ class Fix44OeWireParityTest {
     void matchingEventReportsAreByteIdenticalForEveryExecTypeAndOrderShape() {
         List<Supplier<MutableOrderContext>> orders = orderShapes();
         int compared = 0;
-        for (Supplier<MutableOrderContext> order : orders) {
-            for (ExecType execType : ExecType.values()) {
-                for (long[] fill : new long[][] {{0, 0}, {1_005_000L, 40}, {1L, 100}, {1_234_567_891L, 7}}) {
+        for (final Supplier<MutableOrderContext> order : orders) {
+            for (final ExecType execType : ExecType.values()) {
+                for (final long[] fill : new long[][] {{0, 0}, {1_005_000L, 40}, {1L, 100}, {1_234_567_891L, 7}}) {
                     boolean isFillType = execType == ExecType.PARTIAL_FILL || execType == ExecType.FILL
                             || execType == ExecType.BUST_CANCEL || execType == ExecType.BUST_CORRECT;
                     if (isFillType != (fill[1] > 0)) {
@@ -168,7 +168,7 @@ class Fix44OeWireParityTest {
     @Test
     @DisplayName("order status reports are byte identical")
     void orderStatusReportsAreByteIdentical() {
-        for (Supplier<MutableOrderContext> order : orderShapes()) {
+        for (final Supplier<MutableOrderContext> order : orderShapes()) {
             ArtioExecutionReportBuilder legacy = builder();
             ArtioExecutionReportBuilder viaPlugin = builder();
             MutableOeExecReportView view = new MutableOeExecReportView();
@@ -196,7 +196,7 @@ class Fix44OeWireParityTest {
     @Test
     @DisplayName("suspended reports are byte identical")
     void suspendedReportsAreByteIdentical() {
-        for (Supplier<MutableOrderContext> order : orderShapes()) {
+        for (final Supplier<MutableOrderContext> order : orderShapes()) {
             MutableOeExecReportView view = new MutableOeExecReportView();
             builder().fillSuspended(order.get(), view);
             assertThat(framed(plugin.encodeExecutionReportBody(view, body, 0)))
@@ -218,8 +218,8 @@ class Fix44OeWireParityTest {
             {null, null, null, "Internal error"},
             {"ORD-9", "MSFT", "5", ""},
         };
-        for (String[] request : requests) {
-            for (int ordRejReason : new int[] {0, 1, 5, 99}) {
+        for (final String[] request : requests) {
+            for (final int ordRejReason : new int[] {0, 1, 5, 99}) {
                 String clOrdId = request[0];
                 String symbol = request[1];
                 char side = request[2] != null ? request[2].charAt(0) : 0;
@@ -284,7 +284,7 @@ class Fix44OeWireParityTest {
             {Long.toString(ORDER_ID), "ORD-1", "ORD-1", "0", "2", "6", "Duplicate ClOrdID: ORD-1"},
             {Long.toString(ORDER_ID), "CXL-3", "ORD-7", "9", "1", "99", ""},
         };
-        for (String[] reject : rejects) {
+        for (final String[] reject : rejects) {
             OrderCancelRejectEncoder ocr = new OrderCancelRejectEncoder();
             ocr.orderID(reject[0]);
             ocr.ordStatus(reject[3].charAt(0));
@@ -314,7 +314,7 @@ class Fix44OeWireParityTest {
     @Test
     @DisplayName("business message rejects are byte identical")
     void businessMessageRejectsAreByteIdentical() {
-        for (String refMsgType : new String[] {"D", "AF", "R"}) {
+        for (final String refMsgType : new String[] {"D", "AF", "R"}) {
             // The pre-plugin ArtioMarketAcceptor.sendBusinessMessageReject, call for call.
             BusinessMessageRejectEncoder enc = new BusinessMessageRejectEncoder();
             enc.refMsgType(refMsgType);
@@ -429,7 +429,7 @@ class Fix44OeWireParityTest {
                 ExecInstFlags.AON | ExecInstFlags.DNI, "ACC1"));
         shapes.add(() -> order(1, 0, 0, 1_000_000L, 0L, null, PegType.NONE, 0, 0L, ExecInstFlags.CINB, "ACC1"));
         // pegs: each type, both sides, with and without offset and limit
-        for (PegType peg : new PegType[] {PegType.BID_PEG, PegType.ASK_PEG, PegType.MID_PEG,
+        for (final PegType peg : new PegType[] {PegType.BID_PEG, PegType.ASK_PEG, PegType.MID_PEG,
             PegType.MARKET_PEG, PegType.LAST_PEG}) {
             shapes.add(() -> order(0, 0, 0, 0L, 0L, null, peg, 0, 0L, ExecInstFlags.NONE, "ACC1"));
             shapes.add(() -> order(1, 0, 0, 1_000_000L, 0L, null, peg, -2, 1_002_500L, ExecInstFlags.NONE, "ACC1"));

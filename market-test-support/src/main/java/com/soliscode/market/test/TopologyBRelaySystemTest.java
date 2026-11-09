@@ -149,19 +149,19 @@ public abstract class TopologyBRelaySystemTest {
     @AfterAll
     static void closeContexts() {
         if (cachedOrderEntryClient != null) {
-            try { cachedOrderEntryClient.stop(); } catch (Exception ignore) { /* shutdown */ }
+            try { cachedOrderEntryClient.stop(); } catch (final Exception ignore) { /* shutdown */ }
             cachedOrderEntryClient = null;
         }
         if (cachedMarketDataClient != null) {
-            try { cachedMarketDataClient.stop(); } catch (Exception ignore) { /* shutdown */ }
+            try { cachedMarketDataClient.stop(); } catch (final Exception ignore) { /* shutdown */ }
             cachedMarketDataClient = null;
         }
         if (cachedArtioOrderEntryClient != null) {
-            try { cachedArtioOrderEntryClient.stop(); } catch (Exception ignore) { /* shutdown */ }
+            try { cachedArtioOrderEntryClient.stop(); } catch (final Exception ignore) { /* shutdown */ }
             cachedArtioOrderEntryClient = null;
         }
         if (cachedArtioMarketDataClient != null) {
-            try { cachedArtioMarketDataClient.stop(); } catch (Exception ignore) { /* shutdown */ }
+            try { cachedArtioMarketDataClient.stop(); } catch (final Exception ignore) { /* shutdown */ }
             cachedArtioMarketDataClient = null;
         }
         if (relayContext != null) {
@@ -208,7 +208,7 @@ public abstract class TopologyBRelaySystemTest {
                 && !cachedArtioOrderEntryClient.probeBusinessPath(java.time.Duration.ofSeconds(3))) {
             try {
                 cachedArtioOrderEntryClient.stop();
-            } catch (Exception ignore) {
+            } catch (final Exception ignore) {
                 // rebuild path — the engine behind it may already be gone
             }
             cachedArtioOrderEntryClient = null;

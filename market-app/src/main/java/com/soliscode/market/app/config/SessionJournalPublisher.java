@@ -162,7 +162,9 @@ public final class SessionJournalPublisher implements SessionJournal, AutoClosea
         return publication.position();
     }
 
+    // A publication lock is an object compared by identity: the same lock is the same publication.
     @Override
+    @SuppressWarnings("ReferenceEquality")
     public boolean covers(final Session session) {
         return SessionOutboundWriter.publicationLock(session) == orderEntryPublication;
     }
@@ -260,7 +262,7 @@ public final class SessionJournalPublisher implements SessionJournal, AutoClosea
                 while (!pending.isEmpty() && acknowledged(pending.peekFirst().requests())) {
                     publish(pending.pollFirst().numbers());
                 }
-            } catch (RuntimeException e) {
+            } catch (final RuntimeException e) {
                 LOG.warn("Session journal: recording the sequence numbers failed", e);
             }
             LockSupport.parkNanos(intervalNanos);
@@ -270,7 +272,7 @@ public final class SessionJournalPublisher implements SessionJournal, AutoClosea
     private @Nullable Snapshot read() {
         // The numbers first, then the requests.
         IdentityHashMap<Session, Integer> seen = new IdentityHashMap<>();
-        for (Map.Entry<Integer, Session> entry : sessions.get().entrySet()) {
+        for (final Map.Entry<Integer, Session> entry : sessions.get().entrySet()) {
             seen.putIfAbsent(entry.getValue(), entry.getKey());
         }
         if (seen.isEmpty()) {
@@ -280,7 +282,7 @@ public final class SessionJournalPublisher implements SessionJournal, AutoClosea
         // Under the library's send lock no inbound message is being handled: each one counted has
         // sent its requests (the dispatch to the cluster is synchronous).
         SessionOutboundWriter.locked(library, () -> {
-            for (Map.Entry<Session, Integer> entry : seen.entrySet()) {
+            for (final Map.Entry<Session, Integer> entry : seen.entrySet()) {
                 Session s = entry.getKey();
                 numbers.add(new Numbers(s.compositeKey().localCompId(), s.compositeKey().remoteCompId(),
                         entry.getValue(), s.lastSentMsgSeqNum(), s.lastReceivedMsgSeqNum(), s.sequenceIndex()));
@@ -304,7 +306,7 @@ public final class SessionJournalPublisher implements SessionJournal, AutoClosea
     }
 
     private void publish(final List<Numbers> numbers) {
-        for (Numbers n : numbers) {
+        for (final Numbers n : numbers) {
             if (n.equals(published.get(n.remoteCompId()))) {
                 continue;
             }
@@ -331,7 +333,7 @@ public final class SessionJournalPublisher implements SessionJournal, AutoClosea
         publication.close();
         try {
             archive.client().stopRecording(recordingSubscription);
-        } catch (RuntimeException e) {
+        } catch (final RuntimeException e) {
             LOG.debug("Session journal: stopping its recording failed", e);
         }
     }

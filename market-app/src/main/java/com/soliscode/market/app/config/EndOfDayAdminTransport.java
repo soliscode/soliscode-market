@@ -38,7 +38,7 @@ public final class EndOfDayAdminTransport implements AdminTransport {
             try {
                 businessDate = LocalDate.of((int) (encoded / (DATE_PART * DATE_PART)),
                         (int) (encoded / DATE_PART % DATE_PART), (int) (encoded % DATE_PART));
-            } catch (DateTimeException e) {
+            } catch (final DateTimeException e) {
                 return SimpleAdminResponse.badRequest(command.correlationId(),
                         "parameter " + encoded + " is not a date (YYYYMMDD)");
             }

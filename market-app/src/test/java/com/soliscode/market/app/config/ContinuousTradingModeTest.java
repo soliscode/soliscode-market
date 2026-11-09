@@ -108,7 +108,7 @@ class ContinuousTradingModeTest {
     @DisplayName("a continuous instrument is continuous at every moment never opens and no day of it ends")
     void aContinuousInstrumentIsContinuousAtEveryMomentNeverOpensAndNoDayOfItEnds() {
         TradingSessions sessions = sessions();
-        for (Instant at : List.of(instant(SATURDAY, 3, 0), instant(MONDAY, 0, 0), instant(MONDAY, 15, 57),
+        for (final Instant at : List.of(instant(SATURDAY, 3, 0), instant(MONDAY, 0, 0), instant(MONDAY, 15, 57),
                 instant(MONDAY, 16, 0), instant(MONDAY, 23, 59))) {
             assertThat(sessions.stateAt(CONTINUOUS, at).state()).as("at %s", at).isEqualTo(TradingState.CONTINUOUS);
         }

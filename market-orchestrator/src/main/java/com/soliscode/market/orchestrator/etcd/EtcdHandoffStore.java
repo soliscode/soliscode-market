@@ -38,7 +38,7 @@ import tools.jackson.databind.ObjectMapper;
 /// production implementation would likely use SBE or a more compact wire.
 public final class EtcdHandoffStore implements HandoffStore {
 
-    private static final Logger log = LoggerFactory.getLogger(EtcdHandoffStore.class);
+    private static final Logger LOG = LoggerFactory.getLogger(EtcdHandoffStore.class);
 
     private final Client client;
     private final ByteSequence key;
@@ -68,10 +68,10 @@ public final class EtcdHandoffStore implements HandoffStore {
             HandoffRecord record = mapper.readValue(
                 kv.getValue().getBytes(), HandoffRecord.class);
             return Optional.of(new RecordWithRevision(record, kv.getModRevision()));
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new RuntimeException("interrupted reading handoff record", e);
-        } catch (ExecutionException | TimeoutException | JacksonException e) {
+        } catch (final ExecutionException | TimeoutException | JacksonException e) {
             throw new RuntimeException("failed reading handoff record", e);
         }
     }
@@ -95,13 +95,13 @@ public final class EtcdHandoffStore implements HandoffStore {
                 return Optional.empty();
             }
             long newRev = resp.getHeader().getRevision();
-            log.debug("handoff record CAS succeeded — epoch={} state={} rev={}",
+            LOG.debug("handoff record CAS succeeded — epoch={} state={} rev={}",
                 next.epoch(), next.state(), newRev);
             return Optional.of(newRev);
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new RuntimeException("interrupted writing handoff record", e);
-        } catch (ExecutionException | TimeoutException | JacksonException e) {
+        } catch (final ExecutionException | TimeoutException | JacksonException e) {
             throw new RuntimeException("failed writing handoff record", e);
         }
     }
@@ -111,10 +111,10 @@ public final class EtcdHandoffStore implements HandoffStore {
     public void deleteForTest() {
         try {
             client.getKVClient().delete(key).get(5, TimeUnit.SECONDS);
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new RuntimeException("interrupted deleting handoff record", e);
-        } catch (ExecutionException | TimeoutException e) {
+        } catch (final ExecutionException | TimeoutException e) {
             throw new RuntimeException("failed deleting handoff record", e);
         }
     }

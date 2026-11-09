@@ -158,7 +158,7 @@ class LargeSecurityListSystemTest {
         List<String> fragments = new ArrayList<>();
         while (System.nanoTime() < deadline) {
             fragments.clear();
-            for (FixView m : captured.get()) {
+            for (final FixView m : captured.get()) {
                 if ("y".equals(m.msgType())) {
                     String y = raw(m);
                     if (y.contains("|320=" + reqId + "|")) {

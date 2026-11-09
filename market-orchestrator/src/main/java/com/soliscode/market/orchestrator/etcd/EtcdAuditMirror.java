@@ -41,7 +41,7 @@ import tools.jackson.databind.ObjectMapper;
 /// durability.
 public final class EtcdAuditMirror implements AuditMirror {
 
-    private static final Logger log = LoggerFactory.getLogger(EtcdAuditMirror.class);
+    private static final Logger LOG = LoggerFactory.getLogger(EtcdAuditMirror.class);
 
     private final Client client;
     private final String keyPrefix;
@@ -70,12 +70,12 @@ public final class EtcdAuditMirror implements AuditMirror {
                 ByteSequence.from(keyPrefix + record.recordId(), StandardCharsets.UTF_8),
                 ByteSequence.from(body))
                 .get(5, TimeUnit.SECONDS);
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
-            log.warn("interrupted appending audit mirror record {}", record.recordId());
-        } catch (ExecutionException | TimeoutException | JacksonException e) {
+            LOG.warn("interrupted appending audit mirror record {}", record.recordId());
+        } catch (final ExecutionException | TimeoutException | JacksonException e) {
             // Mirror is best-effort — failure is logged, not propagated.
-            log.warn("audit mirror append failed for record {}: {}",
+            LOG.warn("audit mirror append failed for record {}: {}",
                 record.recordId(), e.getMessage());
         }
     }
@@ -92,14 +92,14 @@ public final class EtcdAuditMirror implements AuditMirror {
                 GetOption.builder().isPrefix(true).build())
                 .get(5, TimeUnit.SECONDS);
             List<AuditRecord> out = new ArrayList<>(resp.getKvs().size());
-            for (KeyValue kv : resp.getKvs()) {
+            for (final KeyValue kv : resp.getKvs()) {
                 out.add(mapper.readValue(kv.getValue().getBytes(), AuditRecord.class));
             }
             return out;
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new RuntimeException("interrupted reading audit mirror", e);
-        } catch (ExecutionException | TimeoutException | JacksonException e) {
+        } catch (final ExecutionException | TimeoutException | JacksonException e) {
             throw new RuntimeException("failed reading audit mirror", e);
         }
     }
@@ -111,10 +111,10 @@ public final class EtcdAuditMirror implements AuditMirror {
                 ByteSequence.from(keyPrefix, StandardCharsets.UTF_8),
                 io.etcd.jetcd.options.DeleteOption.builder().isPrefix(true).build())
                 .get(5, TimeUnit.SECONDS);
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
-        } catch (ExecutionException | TimeoutException e) {
-            log.warn("delete for test failed: {}", e.getMessage());
+        } catch (final ExecutionException | TimeoutException e) {
+            LOG.warn("delete for test failed: {}", e.getMessage());
         }
     }
 }

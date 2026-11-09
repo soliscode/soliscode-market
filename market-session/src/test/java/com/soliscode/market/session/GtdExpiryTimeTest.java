@@ -64,7 +64,7 @@ class GtdExpiryTimeTest {
     @Test
     @DisplayName("neither field or an unreadable one is invalid")
     void neitherFieldOrAnUnreadableOneIsInvalid() {
-        for (String[] bad : new String[][] {{"", ""}, {"2026010", ""}, {"20261305", ""}, {"2026O105", ""},
+        for (final String[] bad : new String[][] {{"", ""}, {"2026010", ""}, {"20261305", ""}, {"2026O105", ""},
                 {"", "20260105 15:30:00"}, {"", "20260105-25:30:00"}, {"", "20260105-15:30"},
                 {"", "20260105-15:30:00.1"}}) {
             assertThat(GtdExpiryTime.epochMillis(bad[0], bad[1], ZoneOffset.UTC))

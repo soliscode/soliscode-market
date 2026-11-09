@@ -19,7 +19,8 @@
         free of them (constitution, layer isolation). No Spring.</description>
 
     <properties>
-        <jacoco.minimum.coverage>0.60</jacoco.minimum.coverage>
+        <!-- T-0371: line coverage (the parent's counter), measured 0.8241, rounded down -->
+        <jacoco.minimum.coverage>0.82</jacoco.minimum.coverage>
         <!-- The ADR 041 spike's multi-process runs (latency benchmark, crash / stall faults) take about
              three minutes and start child JVMs: left out by default, run with
              -Dcluster.spike.excludedGroups= (empty). The in-process spike tests run by default. -->
@@ -93,8 +94,6 @@
                 <artifactId>maven-surefire-plugin</artifactId>
                 <configuration>
                     <excludedGroups>${cluster.spike.excludedGroups}</excludedGroups>
-                    <!-- Aeron needs Unsafe / JDK-internal access (same flags as market-transport). -->
-                    <argLine>--enable-preview --sun-misc-unsafe-memory-access=allow -XX:+EnableDynamicAgentLoading -Xshare:off --add-exports java.base/jdk.internal.ref=ALL-UNNAMED --add-opens java.base/jdk.internal.misc=ALL-UNNAMED --add-opens java.base/sun.nio.ch=ALL-UNNAMED --add-opens java.base/java.lang.reflect=ALL-UNNAMED --add-opens java.base/java.lang=ALL-UNNAMED @{jacoco.surefireArgLine}</argLine>
                 </configuration>
             </plugin>
         </plugins>

@@ -59,7 +59,7 @@ public record FeedStatus(List<SourceStatus> sources, boolean sinkAccepting, long
                 .bool("sinkAccepting", sinkAccepting)
                 .int64("lastCommitTs", lastCommitMillis)
                 .int64("projectionErrors", projectionErrors);
-        for (SourceStatus s : sources) {
+        for (final SourceStatus s : sources) {
             String prefix = camelCase(s.name());
             row.bool(prefix + "Open", s.open())
                     .int64(prefix + "Pos", s.position())

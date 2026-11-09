@@ -27,7 +27,7 @@ final class MdSessionConflation {
             final @Nullable SessionsProperties sessions) {
         Map<String, Long> byCompId = new HashMap<>();
         if (firms != null && firms.firms() != null) {
-            for (FirmsProperties.Firm firm : firms.firms()) {
+            for (final FirmsProperties.Firm firm : firms.firms()) {
                 add(byCompId, firm.sessions(), "market.firms[" + firm.name() + "].sessions");
             }
         }
@@ -42,7 +42,7 @@ final class MdSessionConflation {
         if (configs == null) {
             return;
         }
-        for (SessionsProperties.SessionConfig config : configs) {
+        for (final SessionsProperties.SessionConfig config : configs) {
             Long millis = config.conflationIntervalMillis();
             if (millis == null) {
                 continue;

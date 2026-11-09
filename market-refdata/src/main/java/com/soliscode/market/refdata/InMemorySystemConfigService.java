@@ -161,7 +161,7 @@ public class InMemorySystemConfigService implements SystemConfigService {
         // Build a proposed post-state snapshot (current overlay + proposed
         // updates) so cross-key validators see the whole batch together.
         Map<String, Object> proposed = new HashMap<>();
-        for (ConfigUpdate<?> u : updates) {
+        for (final ConfigUpdate<?> u : updates) {
             proposed.put(u.key().name(), u.value());
         }
         ConfigSnapshot post = new ConfigSnapshot() {
@@ -176,7 +176,7 @@ public class InMemorySystemConfigService implements SystemConfigService {
             }
         };
         // Validate every update against the proposed post-state.
-        for (ConfigUpdate<?> u : updates) {
+        for (final ConfigUpdate<?> u : updates) {
             Throwable ingress = validateBatchEntry(u, principal, post);
             if (ingress != null) {
                 return CompletableFuture.failedFuture(ingress);
@@ -186,10 +186,10 @@ public class InMemorySystemConfigService implements SystemConfigService {
         // loop — we collect and fire at the end to preserve the
         // "all-or-nothing" externally visible semantics).
         List<Runnable> deferredListenerFires = new ArrayList<>(updates.size());
-        for (ConfigUpdate<?> u : updates) {
+        for (final ConfigUpdate<?> u : updates) {
             deferredListenerFires.add(prepareApply(u, ChangeSource.REST));
         }
-        for (Runnable r : deferredListenerFires) {
+        for (final Runnable r : deferredListenerFires) {
             r.run();
         }
         return CompletableFuture.completedFuture(null);
@@ -342,10 +342,10 @@ public class InMemorySystemConfigService implements SystemConfigService {
             return;
         }
         List<ConfigChangeListener<?>> local = new ArrayList<>(registered);
-        for (ConfigChangeListener<?> raw : local) {
+        for (final ConfigChangeListener<?> raw : local) {
             try {
                 ((ConfigChangeListener<T>) raw).onChange(key, oldValue, newValue, source);
-            } catch (Exception ex) {
+            } catch (final Exception ex) {
                 // Contract: listener exceptions are caught + logged; the
                 // mutation is considered applied and other listeners still
                 // fire. Logging is delegated to the caller; this class

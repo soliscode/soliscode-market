@@ -33,7 +33,7 @@ import tools.jackson.databind.ObjectMapper;
 /// (`EtcdHandoffStore`, `EtcdManifestStore`, etc.).
 public final class EtcdSessionBindingStore implements SessionBindingStore {
 
-    private static final Logger log = LoggerFactory.getLogger(EtcdSessionBindingStore.class);
+    private static final Logger LOG = LoggerFactory.getLogger(EtcdSessionBindingStore.class);
 
     private final Client client;
     private final String keyPrefix;
@@ -63,10 +63,10 @@ public final class EtcdSessionBindingStore implements SessionBindingStore {
             KeyValue kv = resp.getKvs().get(0);
             SessionBinding b = mapper.readValue(kv.getValue().getBytes(), SessionBinding.class);
             return Optional.of(new BindingWithRevision(b, kv.getModRevision()));
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new RuntimeException("interrupted reading session binding", e);
-        } catch (ExecutionException | TimeoutException | JacksonException e) {
+        } catch (final ExecutionException | TimeoutException | JacksonException e) {
             throw new RuntimeException("failed reading session binding", e);
         }
     }
@@ -85,13 +85,13 @@ public final class EtcdSessionBindingStore implements SessionBindingStore {
                 return Optional.empty();
             }
             long newRev = resp.getHeader().getRevision();
-            log.info("Session binding written: region={} activeHost={} operator={} rev={}",
+            LOG.info("Session binding written: region={} activeHost={} operator={} rev={}",
                 next.region(), next.activeHostId(), next.boundByOperator(), newRev);
             return Optional.of(newRev);
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new RuntimeException("interrupted writing session binding", e);
-        } catch (ExecutionException | TimeoutException | JacksonException e) {
+        } catch (final ExecutionException | TimeoutException | JacksonException e) {
             throw new RuntimeException("failed writing session binding", e);
         }
     }
@@ -100,10 +100,10 @@ public final class EtcdSessionBindingStore implements SessionBindingStore {
     public void deleteForTest(final String region) {
         try {
             client.getKVClient().delete(keyFor(region)).get(5, TimeUnit.SECONDS);
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
-        } catch (ExecutionException | TimeoutException e) {
-            log.warn("delete for test failed: {}", e.getMessage());
+        } catch (final ExecutionException | TimeoutException e) {
+            LOG.warn("delete for test failed: {}", e.getMessage());
         }
     }
 

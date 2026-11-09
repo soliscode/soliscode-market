@@ -22,7 +22,7 @@ import org.slf4j.LoggerFactory;
 /// thread.
 public final class SequenceNumberStore {
 
-    private static final Logger log = LoggerFactory.getLogger(SequenceNumberStore.class);
+    private static final Logger LOG = LoggerFactory.getLogger(SequenceNumberStore.class);
 
     private final Path metadataPath;
 
@@ -38,18 +38,18 @@ public final class SequenceNumberStore {
     /// @return the last sequence number, or `0` if the file does not exist (fresh start)
     public long read() {
         if (!Files.exists(metadataPath)) {
-            log.info("Sequence number metadata not found at {} — starting from 0", metadataPath);
+            LOG.info("Sequence number metadata not found at {} — starting from 0", metadataPath);
             return 0L;
         }
         try {
             byte[] bytes = Files.readAllBytes(metadataPath);
             if (bytes.length < Long.BYTES) {
-                log.warn("Sequence number metadata truncated — falling back to 0");
+                LOG.warn("Sequence number metadata truncated — falling back to 0");
                 return 0L;
             }
             return ByteBuffer.wrap(bytes).getLong();
-        } catch (IOException e) {
-            log.warn("Failed to read sequence number metadata — falling back to 0", e);
+        } catch (final IOException e) {
+            LOG.warn("Failed to read sequence number metadata — falling back to 0", e);
             return 0L;
         }
     }
@@ -67,7 +67,7 @@ public final class SequenceNumberStore {
             Files.move(temp, metadataPath,
                     StandardCopyOption.ATOMIC_MOVE,
                     StandardCopyOption.REPLACE_EXISTING);
-        } catch (IOException e) {
+        } catch (final IOException e) {
             throw new UncheckedIOException("Failed to persist sequence number " + sequenceNumber, e);
         }
     }

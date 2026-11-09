@@ -157,7 +157,7 @@ public class InstrumentConfiguration {
             if (instrumentsProps.instruments() == null) {
                 return;
             }
-            for (InstrumentsProperties.InstrumentConfig cfg : instrumentsProps.instruments()) {
+            for (final InstrumentsProperties.InstrumentConfig cfg : instrumentsProps.instruments()) {
                 if (cfg == null || cfg.symbol() == null || cfg.symbol().isBlank()) {
                     continue;
                 }

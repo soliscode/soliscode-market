@@ -142,19 +142,19 @@ public final class SbeFeedTestClient implements AutoCloseable {
     /// @param symbols the instruments, each a `Symbol (55)` in the request's `NoRelatedSym` group
     /// @return the request's `MDReqID`
     public synchronized String request(final char subscriptionRequestType, final String... symbols) {
-        String mdReqId = "SBEREQ-" + (++requestCounter);
+        String mdReqId = "SBEREQ-" + ++requestCounter;
         StringBuilder body = new StringBuilder()
                 .append("262=").append(mdReqId).append(SOH)
                 .append("263=").append(subscriptionRequestType).append(SOH)
                 .append("264=0").append(SOH)
                 .append("267=2").append(SOH).append("269=0").append(SOH).append("269=1").append(SOH)
                 .append("146=").append(symbols.length).append(SOH);
-        for (String symbol : symbols) {
+        for (final String symbol : symbols) {
             body.append("55=").append(symbol).append(SOH);
         }
         try {
             sendFix("35=V", body.toString());
-        } catch (IOException e) {
+        } catch (final IOException e) {
             throw new IllegalStateException("could not send the control-plane request", e);
         }
         return mdReqId;
@@ -172,7 +172,7 @@ public final class SbeFeedTestClient implements AutoCloseable {
         }
         String endpoint = accept.fields().get(10001);
         int at = endpoint == null ? -1 : endpoint.lastIndexOf(";stream=");
-        if (at < 0) {
+        if (endpoint == null || at < 0) {
             throw new IllegalStateException("The accept reply names no live channel (10001): " + accept.fields());
         }
         Aeron client = aeron;
@@ -203,7 +203,7 @@ public final class SbeFeedTestClient implements AutoCloseable {
     /// @return the replies, in arrival order
     public List<Reply> repliesTo(final String mdReqId) {
         List<Reply> matching = new ArrayList<>();
-        for (Reply reply : replies) {
+        for (final Reply reply : replies) {
             if (mdReqId.equals(reply.mdReqId())) {
                 matching.add(reply);
             }
@@ -252,7 +252,7 @@ public final class SbeFeedTestClient implements AutoCloseable {
             if (control != null) {
                 control.close();
             }
-        } catch (IOException e) {
+        } catch (final IOException e) {
             LOG.debug("closing the control-plane socket: {}", e.toString());
         }
         Subscription live = subscription;
@@ -271,14 +271,14 @@ public final class SbeFeedTestClient implements AutoCloseable {
 
     private synchronized void sendFix(final String msgType, final String bodyFields) throws IOException {
         String body = msgType + SOH
-                + "34=" + (++outSeqNum) + SOH
+                + "34=" + ++outSeqNum + SOH
                 + "49=" + senderCompId + SOH
                 + "56=" + targetCompId + SOH
                 + "52=" + SENDING_TIME.format(Instant.ofEpochMilli(System.currentTimeMillis())) + SOH
                 + bodyFields;
         String unchecked = "8=FIX.4.4" + SOH + "9=" + body.length() + SOH + body;
         int sum = 0;
-        for (byte b : unchecked.getBytes(StandardCharsets.US_ASCII)) {
+        for (final byte b : unchecked.getBytes(StandardCharsets.US_ASCII)) {
             sum += b & 0xFF;
         }
         String frame = unchecked + "10=" + String.format("%03d", sum & 0xFF) + SOH;
@@ -303,7 +303,7 @@ public final class SbeFeedTestClient implements AutoCloseable {
                     pending.delete(0, end);
                 }
             }
-        } catch (IOException e) {
+        } catch (final IOException e) {
             if (running) {
                 LOG.warn("control-plane read failed: {}", e.toString());
             }
@@ -322,7 +322,7 @@ public final class SbeFeedTestClient implements AutoCloseable {
 
     private void onControlMessage(final String message) throws IOException {
         Map<Integer, String> fields = new LinkedHashMap<>();
-        for (String field : message.split(String.valueOf(SOH))) {
+        for (final String field : message.split(String.valueOf(SOH), -1)) {
             int eq = field.indexOf('=');
             if (eq > 0) {
                 fields.put(Integer.parseInt(field.substring(0, eq)), field.substring(eq + 1));

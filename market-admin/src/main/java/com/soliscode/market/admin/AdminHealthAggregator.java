@@ -26,7 +26,7 @@ import com.soliscode.market.transport.admin.AdminTransport;
 public class AdminHealthAggregator {
 
     @SuppressWarnings({"UnusedVariable", "unused"}) // logger reserved for health-aggregation diagnostics
-    private static final Logger log = LoggerFactory.getLogger(AdminHealthAggregator.class);
+    private static final Logger LOG = LoggerFactory.getLogger(AdminHealthAggregator.class);
 
     private final AdminTransport[] allTransports;
     private final ExecutorService fanOutPool;
@@ -76,9 +76,9 @@ public class AdminHealthAggregator {
             futures[i] = fanOutPool.submit(() -> {
                 try {
                     return transport.send(healthCommand);
-                } catch (AdminTimeoutException e) {
+                } catch (final AdminTimeoutException e) {
                     return SimpleAdminResponse.timeout(correlationId, transport.targetName());
-                } catch (Exception e) {
+                } catch (final Exception e) {
                     return SimpleAdminResponse.error(correlationId, e.getMessage());
                 }
             });
@@ -97,7 +97,7 @@ public class AdminHealthAggregator {
                     .append(",\"seqNo\":").append(resp.sequenceNumber())
                     .append(",\"payload\":\"").append(escapeJson(resp.payload()))
                     .append("\"}");
-            } catch (Exception e) {
+            } catch (final Exception e) {
                 json.append("{\"status\":").append(AdminResponseStatus.TIMEOUT.wireValue())
                     .append(",\"error\":\"").append(escapeJson(e.getMessage())).append("\"}");
             }
@@ -114,7 +114,7 @@ public class AdminHealthAggregator {
             if (!fanOutPool.awaitTermination(5, TimeUnit.SECONDS)) {
                 fanOutPool.shutdownNow();
             }
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             fanOutPool.shutdownNow();
             Thread.currentThread().interrupt();
         }

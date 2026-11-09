@@ -206,7 +206,7 @@ public class MembershipConfiguration {
             }
             String acceptorCompId = resolveAcceptorCompId(sessions);
             int nextAutoId = 1;
-            for (FirmsProperties.Firm y : firms.firms()) {
+            for (final FirmsProperties.Firm y : firms.firms()) {
                 if (y == null || y.name() == null) {
                     continue;
                 }
@@ -224,7 +224,7 @@ public class MembershipConfiguration {
                 if (y.sessions() == null) {
                     continue;
                 }
-                for (SessionsProperties.SessionConfig sc : y.sessions()) {
+                for (final SessionsProperties.SessionConfig sc : y.sessions()) {
                     if (sc == null || sc.targetCompId() == null) {
                         continue;
                     }

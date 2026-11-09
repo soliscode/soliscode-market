@@ -83,7 +83,7 @@ final class SoakFixSession implements AutoCloseable {
             String prefix = "8=FIX.4.4\u00019=" + content.getBytes(StandardCharsets.US_ASCII).length + "\u0001";
             byte[] message = (prefix + content).getBytes(StandardCharsets.US_ASCII);
             int sum = 0;
-            for (byte b : message) {
+            for (final byte b : message) {
                 sum += b & 0xFF;
             }
             String trailer = String.format("10=%03d\u0001", sum % 256);
@@ -91,7 +91,7 @@ final class SoakFixSession implements AutoCloseable {
                 OutputStream out = s.getOutputStream();
                 out.write(message);
                 out.write(trailer.getBytes(StandardCharsets.US_ASCII));
-            } catch (IOException e) {
+            } catch (final IOException e) {
                 connected = false;
                 LOG.warn("Soak session {}: send failed ({})", senderCompId, e.toString());
             }
@@ -139,7 +139,7 @@ final class SoakFixSession implements AutoCloseable {
         if (s != null) {
             try {
                 s.close();
-            } catch (IOException e) {
+            } catch (final IOException e) {
                 // closing
             }
         }
@@ -165,7 +165,7 @@ final class SoakFixSession implements AutoCloseable {
                 System.arraycopy(buffer, consumed, buffer, 0, filled - consumed);
                 filled -= consumed;
             }
-        } catch (IOException e) {
+        } catch (final IOException e) {
             if (connected) {
                 LOG.warn("Soak session {}: connection lost ({})", senderCompId, e.toString());
             }

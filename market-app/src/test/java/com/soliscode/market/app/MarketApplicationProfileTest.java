@@ -53,10 +53,10 @@ class MarketApplicationProfileTest {
                     "--spring.main.lazy-initialization=true",
                     "--logging.level.org.springframework.boot.SpringApplication=OFF",
                     "--spring.main.log-startup-info=false"});
-        } catch (IllegalArgumentException e) {
+        } catch (final IllegalArgumentException e) {
             // This would mean the topology mapping failed - should not happen
             throw new AssertionError("SINGLE_PROCESS should map to topology-a without IAE", e);
-        } catch (Exception e) {
+        } catch (final Exception e) {
             // Other exceptions (Spring context failure) are expected and acceptable
         }
     }
@@ -70,9 +70,9 @@ class MarketApplicationProfileTest {
                     "--spring.main.lazy-initialization=true",
                     "--logging.level.org.springframework.boot.SpringApplication=OFF",
                     "--spring.main.log-startup-info=false"});
-        } catch (IllegalArgumentException e) {
+        } catch (final IllegalArgumentException e) {
             throw new AssertionError("MULTI_PROCESS_LOCAL should map to topology-b without IAE", e);
-        } catch (Exception e) {
+        } catch (final Exception e) {
             // Other exceptions are expected
         }
     }
@@ -86,9 +86,9 @@ class MarketApplicationProfileTest {
                     "--spring.main.lazy-initialization=true",
                     "--logging.level.org.springframework.boot.SpringApplication=OFF",
                     "--spring.main.log-startup-info=false"});
-        } catch (IllegalArgumentException e) {
+        } catch (final IllegalArgumentException e) {
             throw new AssertionError("MULTI_MACHINE should map to topology-c without IAE", e);
-        } catch (Exception e) {
+        } catch (final Exception e) {
             // Other exceptions are expected
         }
     }
@@ -103,9 +103,9 @@ class MarketApplicationProfileTest {
                     "--spring.main.lazy-initialization=true",
                     "--logging.level.org.springframework.boot.SpringApplication=OFF",
                     "--spring.main.log-startup-info=false"});
-        } catch (IllegalArgumentException e) {
+        } catch (final IllegalArgumentException e) {
             throw new AssertionError("Default topology should be SINGLE_PROCESS without IAE", e);
-        } catch (Exception e) {
+        } catch (final Exception e) {
             // Other exceptions are expected
         }
     }

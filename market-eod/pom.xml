@@ -16,7 +16,8 @@
     <description>End-of-day processing: settlement position computation, file generation, daily volume reset</description>
 
     <properties>
-        <jacoco.minimum.coverage>0.80</jacoco.minimum.coverage>
+        <!-- T-0371: line coverage (the parent's counter), measured 0.9447, rounded down -->
+        <jacoco.minimum.coverage>0.94</jacoco.minimum.coverage>
     </properties>
 
     <dependencies>

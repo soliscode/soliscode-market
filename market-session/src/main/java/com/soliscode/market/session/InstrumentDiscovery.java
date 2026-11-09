@@ -117,7 +117,7 @@ public final class InstrumentDiscovery {
         List<SecurityListEncoder> fragments = new ArrayList<>();
         List<Instrument> pending = new ArrayList<>();
         int pendingBytes = fixed + GROUP_COUNT_BYTES;
-        for (Instrument instrument : instruments) {
+        for (final Instrument instrument : instruments) {
             int entryBytes = encodedLength(fragment(reqId, responseId, instruments.size(), true,
                     List.of(instrument), fields), scratch) - fixed;
             if (!pending.isEmpty() && pendingBytes + entryBytes > maxMessageBytes) {
@@ -216,7 +216,7 @@ public final class InstrumentDiscovery {
             String id = text(request.securityID(), request.securityIDLength());
             Instrument byId = source == null ? null
                     : instrumentService.findInstrumentBySecurityId(source, id).orElse(null);
-            if (byId == null || (request.hasSymbol() && byId != bySymbol)) {
+            if (byId == null || (request.hasSymbol() && !byId.equals(bySymbol))) {
                 return null;
             }
             return byId;

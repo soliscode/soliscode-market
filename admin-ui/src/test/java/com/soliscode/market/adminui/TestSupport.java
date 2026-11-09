@@ -40,7 +40,7 @@ final class TestSupport {
     /// Appends execution reports `(orderId, leaves)` to the event log at `eventLogDir` with the real writer.
     static void writeExecReports(final Path eventLogDir, final long[][] orderIdAndLeaves) {
         try (EventLogWriter writer = new EventLogWriter(eventLogDir.toString())) {
-            for (long[] report : orderIdAndLeaves) {
+            for (final long[] report : orderIdAndLeaves) {
                 writer.append(new MutableMatchingEvent()
                         .eventType(EventType.EXEC_REPORT.wireValue())
                         .orderId(report[0]).execType(0)

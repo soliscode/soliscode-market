@@ -323,7 +323,7 @@ class InstrumentMigratorTest {
         public List<MigrationRecord> readAll() {
             synchronized (lock) {
                 List<MigrationRecord> out = new ArrayList<>(records.size());
-                for (MigrationWithRevision m : records.values()) {
+                for (final MigrationWithRevision m : records.values()) {
                     out.add(m.record());
                 }
                 return out;

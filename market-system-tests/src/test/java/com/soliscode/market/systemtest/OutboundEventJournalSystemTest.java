@@ -105,7 +105,7 @@ class OutboundEventJournalSystemTest {
             awaitTrue("the buy is filled by every sell", () -> fills(buyer, buyId).size() == sells);
             LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(500));
             Map<String, List<FixView>> reports = reportsBy(seller);
-            for (String id : ids) {
+            for (final String id : ids) {
                 assertThat(reports.get(id).stream().map(r -> r.getChar(150)).toList())
                         .as("sell %s: acknowledged and filled, once each", id).containsExactly('0', 'F');
             }
@@ -203,7 +203,7 @@ class OutboundEventJournalSystemTest {
 
     private static List<String> fills(final ResumingOrderEntryClient client, final String clOrdId) {
         List<String> fills = new ArrayList<>();
-        for (Report report : client.reportsOf(clOrdId)) {
+        for (final Report report : client.reportsOf(clOrdId)) {
             if (report.execType() == 'F' || report.execType() == '1') {
                 fills.add(report.execId());
             }
@@ -218,7 +218,7 @@ class OutboundEventJournalSystemTest {
 
     private static Map<String, List<FixView>> reportsBy(final ArtioFixTestClient client) {
         Map<String, List<FixView>> reports = new HashMap<>();
-        for (FixView message : client.capturedMessages()) {
+        for (final FixView message : client.capturedMessages()) {
             if ("8".equals(message.msgType()) && message.isSetField(11)) {
                 reports.computeIfAbsent(message.getString(11), k -> new ArrayList<>()).add(message);
             }

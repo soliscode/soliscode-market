@@ -88,7 +88,7 @@ class ChronicleQueueTransportTest {
                                 throw new IllegalStateException("send refused");
                             }
                         }
-                    } catch (Throwable e) {
+                    } catch (final Throwable e) {
                         failures.add(e);
                     }
                 }, "sender-" + t);
@@ -96,7 +96,7 @@ class ChronicleQueueTransportTest {
                 sender.start();
             }
             start.countDown();
-            for (Thread sender : senders) {
+            for (final Thread sender : senders) {
                 sender.join(20_000);
             }
 

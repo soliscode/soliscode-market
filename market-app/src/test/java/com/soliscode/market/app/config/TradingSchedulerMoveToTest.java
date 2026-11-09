@@ -107,7 +107,7 @@ class TradingSchedulerMoveToTest {
                     if (before != null) {
                         before.join();
                     }
-                } catch (InterruptedException e) {
+                } catch (final InterruptedException e) {
                     Thread.currentThread().interrupt();
                     return;
                 }

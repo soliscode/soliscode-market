@@ -167,7 +167,7 @@ final class TradingSchedulerTest {
     private void awaitTransitionTo(final TradingState state, final long timeoutMillis) {
         long deadline = System.nanoTime() + timeoutMillis * 1_000_000L;
         while (System.nanoTime() < deadline) {
-            for (MatchingCommand command : transport.commands) {
+            for (final MatchingCommand command : transport.commands) {
                 if (command.commandType() == CommandType.STATE_TRANSITION.wireValue()
                         && command.quantity() == state.wireValue()) {
                     return;

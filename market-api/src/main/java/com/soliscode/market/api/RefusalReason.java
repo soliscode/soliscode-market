@@ -52,7 +52,7 @@ public enum RefusalReason {
     /// @param wireValue the wire value
     /// @return the reason
     public static RefusalReason fromWire(final int wireValue) {
-        for (RefusalReason reason : values()) {
+        for (final RefusalReason reason : values()) {
             if (reason.wireValue == wireValue) {
                 return reason;
             }

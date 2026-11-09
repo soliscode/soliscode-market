@@ -389,7 +389,7 @@ public class MdArtioLibraryConfiguration {
                 t.interrupt();
                 try {
                     t.join(2_000L);
-                } catch (InterruptedException e) {
+                } catch (final InterruptedException e) {
                     Thread.currentThread().interrupt();
                 }
             }
@@ -401,7 +401,7 @@ public class MdArtioLibraryConfiguration {
                 int work;
                 try {
                     work = SessionOutboundWriter.poll(library, POLL_FRAGMENT_LIMIT);
-                } catch (RuntimeException e) {
+                } catch (final RuntimeException e) {
                     // T-0225: a library's Aeron client rethrows its errors to the poller.
                     final AeronClientTerminationGuard g = guard;
                     if (g != null && g.onPollFailure(clientName, e)) {

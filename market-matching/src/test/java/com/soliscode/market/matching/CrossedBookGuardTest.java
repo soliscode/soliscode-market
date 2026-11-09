@@ -194,7 +194,7 @@ class CrossedBookGuardTest {
                 order(3, 0, 90_0000L, 5),
                 order(4, 1, 110_0000L, 5));
         TestVenue live = new TestVenue(TradingState.CONTINUOUS, MaxVolumeAuctionStrategy.INSTANCE);
-        for (MatchingCommand command : log) {
+        for (final MatchingCommand command : log) {
             live.apply(command);
         }
         assertThat(live.state()).isEqualTo(TradingState.CONTINUOUS);

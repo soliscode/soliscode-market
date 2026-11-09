@@ -350,7 +350,7 @@ final class MdArtioProductionWiringIT {
                         return sb.toString().replace(SOH, '|');
                     }
                 }
-            } catch (java.net.SocketTimeoutException ignored) {
+            } catch (final java.net.SocketTimeoutException ignored) {
                 // poll again until deadline
             }
             LockSupport.parkNanos(20_000_000L);
@@ -403,7 +403,7 @@ final class MdArtioProductionWiringIT {
 
     private static int computeChecksum(final byte[] frameBytes) {
         int sum = 0;
-        for (byte b : frameBytes) {
+        for (final byte b : frameBytes) {
             sum += b & 0xFF;
         }
         return sum & 0xFF;

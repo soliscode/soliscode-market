@@ -102,7 +102,7 @@ class RfqTradeDownstreamTest {
 
     private static Map<Integer, Session> sessions() {
         Map<Integer, Session> sessions = new HashMap<>();
-        for (int id : new int[] {42, 0x10000001}) {
+        for (final int id : new int[] {42, 0x10000001}) {
             Session s = mock(Session.class);
             CompositeKey key = mock(CompositeKey.class);
             when(key.localCompId()).thenReturn("MARKET");

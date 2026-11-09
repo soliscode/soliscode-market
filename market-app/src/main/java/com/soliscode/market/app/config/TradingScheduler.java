@@ -78,7 +78,7 @@ public class TradingScheduler {
     /// or suspended.
     static final long SCHEDULED_MARKER = 3L;
 
-    private static final Logger log = LoggerFactory.getLogger(TradingScheduler.class);
+    private static final Logger LOG = LoggerFactory.getLogger(TradingScheduler.class);
     /// How many days ahead a boundary's next occurrence is looked for.
     private static final int DAYS_AHEAD = 366;
     /// How long [#moveTo] waits for the session layer to apply a move.
@@ -292,14 +292,14 @@ public class TradingScheduler {
             return;
         }
         armGeneration.incrementAndGet();
-        for (ScheduledFuture<?> task : scheduledTasks) {
+        for (final ScheduledFuture<?> task : scheduledTasks) {
             task.cancel(false);
         }
         scheduledTasks.clear();
-        for (Integer instrumentId : allInstrumentIds) {
+        for (final Integer instrumentId : allInstrumentIds) {
             scheduleAllBoundariesFor(instrumentId);
         }
-        log.info("TradingScheduler re-armed after a venue clock adjustment: venue time {} rate {}",
+        LOG.info("TradingScheduler re-armed after a venue clock adjustment: venue time {} rate {}",
                 venueClock.instant(), venueClock.rate());
     }
 
@@ -331,11 +331,11 @@ public class TradingScheduler {
     /// @param calendarArg the calendar
     /// @throws IllegalStateException if a special session leaves an instrument no valid day
     public synchronized void setTradingCalendar(final TradingCalendar calendarArg) {
-        for (LocalDate date : new TreeSet<>(calendarArg.specialSessionDates())) {
-            for (Integer instrumentId : allInstrumentIds) {
+        for (final LocalDate date : new TreeSet<>(calendarArg.specialSessionDates())) {
+            for (final Integer instrumentId : allInstrumentIds) {
                 try {
                     DailySchedule.on(scheduleFor(instrumentId), calendarArg, date);
-                } catch (IllegalArgumentException e) {
+                } catch (final IllegalArgumentException e) {
                     throw new IllegalStateException("Trading calendar: the special session on " + date
                             + " does not fit instrument " + instrumentId + ": " + e.getMessage(), e);
                 }
@@ -411,10 +411,10 @@ public class TradingScheduler {
             t.setDaemon(true);
             return t;
         });
-        for (Integer instrumentId : allInstrumentIds) {
+        for (final Integer instrumentId : allInstrumentIds) {
             scheduleAllBoundariesFor(instrumentId);
         }
-        log.info("TradingScheduler started — {} instruments, {} scheduled tasks",
+        LOG.info("TradingScheduler started — {} instruments, {} scheduled tasks",
                 allInstrumentIds.size(), scheduledTasks.size());
         Set<Integer> continuous = continuousInstruments;
         if (reconcileOnStart) {
@@ -443,7 +443,7 @@ public class TradingScheduler {
     /// Cancels all scheduled tasks and shuts down the executor.
     /// Idempotent.
     public synchronized void stop() {
-        for (ScheduledFuture<?> task : scheduledTasks) {
+        for (final ScheduledFuture<?> task : scheduledTasks) {
             task.cancel(false);
         }
         scheduledTasks.clear();
@@ -480,7 +480,7 @@ public class TradingScheduler {
 
     private void reconcile(final Iterable<Integer> instrumentIds) {
         Instant now = clock.instant();
-        for (Integer instrumentId : instrumentIds) {
+        for (final Integer instrumentId : instrumentIds) {
             TradingSessions.ScheduledState scheduled = sessions.stateAt(instrumentId, now);
             long deadlineNanos = scheduled.closingUncross() == null ? 0L
                     : deadlineCalculator.nextClosingUncrossNanos(scheduled.closingUncross());
@@ -495,10 +495,10 @@ public class TradingScheduler {
             lastFirings.put("schedule/" + instrumentId + "/RECONCILE_AT_START", new LastFiring(now,
                     sent ? "reconcile to " + scheduled.state() + " sent" : "failed: queue full"));
             if (sent) {
-                log.info("TradingScheduler: instrument={} reconcile to schedule: {} ({})",
+                LOG.info("TradingScheduler: instrument={} reconcile to schedule: {} ({})",
                         instrumentId, scheduled.state(), scheduled.subPhase());
             } else {
-                log.error("TradingScheduler: failed to send the schedule reconciliation (queue full) "
+                LOG.error("TradingScheduler: failed to send the schedule reconciliation (queue full) "
                         + "instrument={} state={}", instrumentId, scheduled.state());
             }
         }
@@ -519,7 +519,7 @@ public class TradingScheduler {
     ///         the start-up reconciliation
     public List<TimedTaskStatus> timedTasks() {
         List<TimedTaskStatus> tasks = new ArrayList<>();
-        for (Integer instrumentId : allInstrumentIds) {
+        for (final Integer instrumentId : allInstrumentIds) {
             LastFiring reconciled = lastFirings.get("schedule/" + instrumentId + "/RECONCILE_AT_START");
             if (reconciled != null) {
                 tasks.add(new TimedTaskStatus("schedule/" + instrumentId + "/RECONCILE_AT_START", null,
@@ -528,10 +528,10 @@ public class TradingScheduler {
             if (continuousInstruments.contains(instrumentId)) {
                 continue;
             }
-            for (Boundary boundary : Boundary.DAILY) {
+            for (final Boundary boundary : Boundary.DAILY) {
                 tasks.add(status(instrumentId, boundary, null));
             }
-            for (LocalTime auction : scheduleFor(instrumentId).intradayAuctionTimesOrEmpty()) {
+            for (final LocalTime auction : scheduleFor(instrumentId).intradayAuctionTimesOrEmpty()) {
                 tasks.add(status(instrumentId, Boundary.INTRADAY_AUCTION, auction));
             }
         }
@@ -563,10 +563,10 @@ public class TradingScheduler {
             return;
         }
         Instant now = clock.instant();
-        for (Boundary boundary : Boundary.DAILY) {
+        for (final Boundary boundary : Boundary.DAILY) {
             arm(instrumentId, boundary, null, now);
         }
-        for (LocalTime auction : scheduleFor(instrumentId).intradayAuctionTimesOrEmpty()) {
+        for (final LocalTime auction : scheduleFor(instrumentId).intradayAuctionTimesOrEmpty()) {
             arm(instrumentId, Boundary.INTRADAY_AUCTION, auction, now);
         }
     }
@@ -580,7 +580,7 @@ public class TradingScheduler {
         }
         Occurrence next = nextOccurrence(instrumentId, boundary, intradayAuction, after);
         if (next == null) {
-            log.warn("TradingScheduler: no trading day ahead for {} of instrument {}; not armed",
+            LOG.warn("TradingScheduler: no trading day ahead for {} of instrument {}; not armed",
                     boundary, instrumentId);
             return;
         }
@@ -590,9 +590,9 @@ public class TradingScheduler {
             String outcome = "fired";
             try {
                 fire(instrumentId, boundary, next);
-            } catch (RuntimeException e) {
+            } catch (final RuntimeException e) {
                 outcome = "failed: " + e;
-                log.error("TradingScheduler boundary task failed for instrument {} at {} ({})",
+                LOG.error("TradingScheduler boundary task failed for instrument {} at {} ({})",
                         instrumentId, next.at(), boundary, e);
             } finally {
                 lastFirings.put(taskName(instrumentId, boundary, intradayAuction),
@@ -626,8 +626,8 @@ public class TradingScheduler {
             InstrumentsProperties.InstrumentConfig.Schedule schedule;
             try {
                 schedule = scheduleFor(instrumentId, date);
-            } catch (IllegalArgumentException e) {
-                log.error("TradingScheduler: no valid schedule for instrument {} on {}: {}",
+            } catch (final IllegalArgumentException e) {
+                LOG.error("TradingScheduler: no valid schedule for instrument {} on {}: {}",
                         instrumentId, date, e.getMessage());
                 continue;
             }
@@ -769,7 +769,7 @@ public class TradingScheduler {
     /// this transition carries it, and the session cache records when that has been applied.
     private void transition(final int instrumentId, final TradingState state, final AuctionSubPhase subPhase,
                             final long auctionUncrossDeadlineNanos, final long marker, final long token) {
-        log.info("TradingScheduler: instrument={} -> {} ({}) deadlineNanos={}",
+        LOG.info("TradingScheduler: instrument={} -> {} ({}) deadlineNanos={}",
                 instrumentId, state, subPhase, auctionUncrossDeadlineNanos);
 
         MutableMatchingCommand cmd = new MutableMatchingCommand();
@@ -788,7 +788,7 @@ public class TradingScheduler {
         cmd.stopPrice(token);
 
         if (!matchingTransport.send(cmd)) {
-            log.error("TradingScheduler: failed to send STATE_TRANSITION (queue full) "
+            LOG.error("TradingScheduler: failed to send STATE_TRANSITION (queue full) "
                     + "instrument={} state={}", instrumentId, state);
             return;
         }
@@ -803,7 +803,7 @@ public class TradingScheduler {
             return;
         }
         if (instrumentId == -1) {
-            for (int id : allInstrumentIds) {
+            for (final int id : allInstrumentIds) {
                 sessionTradingStateCache.setState(id, state);
             }
         } else {
@@ -816,7 +816,7 @@ public class TradingScheduler {
     /// @param state target trading state
     /// @param subPhase target auction sub-phase
     public void transitionAll(final TradingState state, final AuctionSubPhase subPhase) {
-        for (int instrumentId : allInstrumentIds) {
+        for (final int instrumentId : allInstrumentIds) {
             transition(instrumentId, state, subPhase);
         }
     }
@@ -863,11 +863,11 @@ public class TradingScheduler {
             } else {
                 local.close();
             }
-            log.info("Applied MARKET_STATE_{} to this JVM's session layer (principal={}, reason='{}')",
+            LOG.info("Applied MARKET_STATE_{} to this JVM's session layer (principal={}, reason='{}')",
                 open ? "OPEN" : "CLOSE", principal, reason);
         }
         if (adminBroadcastChannel == null) {
-            log.debug("Market-state {} publish skipped — no AdminBroadcastChannel wired",
+            LOG.debug("Market-state {} publish skipped — no AdminBroadcastChannel wired",
                 open ? "OPEN" : "CLOSE");
             return -1L;
         }
@@ -891,7 +891,7 @@ public class TradingScheduler {
                     AdminBroadcastFrame.TypeTag.BOOLEAN,
                     AdminBroadcastFrame.encodeBoolean(open))));
         long index = adminBroadcastChannel.publish(scratch, 0, len);
-        log.info("Published {} (correlationId={}, principal={}, reason='{}', index={})",
+        LOG.info("Published {} (correlationId={}, principal={}, reason='{}', index={})",
             cmd.name(), corr, principal, reason, index);
         return index;
     }
@@ -979,7 +979,7 @@ public class TradingScheduler {
         long token = fed ? sessionTradingStateCache.nextTransitionToken() : 0L;
         transition(instrumentId, target, subPhase, auctionUncrossDeadlineNanos, 0L, token);
         if (fed && !sessionTradingStateCache.awaitTransitionToken(instrumentId, token, MOVE_APPLY_TIMEOUT)) {
-            log.warn("TradingScheduler: instrument={} -> {}: the matching layer's PHASE_CHANGE was not seen "
+            LOG.warn("TradingScheduler: instrument={} -> {}: the matching layer's PHASE_CHANGE was not seen "
                     + "within {}; the session layer may briefly hold an earlier state", instrumentId, target,
                     MOVE_APPLY_TIMEOUT);
         }
@@ -1018,32 +1018,32 @@ public class TradingScheduler {
     ///     needs no rebuilding.
     ///   - GTC re-validation and the stop list scan: not implemented (#245).
     public void runEndOfDayReset() {
-        log.info("TradingScheduler: running end-of-day reset");
+        LOG.info("TradingScheduler: running end-of-day reset");
 
         // 1. Send CANCEL_ALL_DAY to matching engine (fan-out).
         MutableMatchingCommand cancelAllDay = new MutableMatchingCommand();
         cancelAllDay.commandType(CommandType.CANCEL_ALL_DAY.wireValue());
         if (!matchingTransport.send(cancelAllDay)) {
-            log.error("TradingScheduler: failed to send CANCEL_ALL_DAY (queue full)");
+            LOG.error("TradingScheduler: failed to send CANCEL_ALL_DAY (queue full)");
         } else {
-            log.info("TradingScheduler: CANCEL_ALL_DAY sent to matching engine");
+            LOG.info("TradingScheduler: CANCEL_ALL_DAY sent to matching engine");
         }
 
         // 2. Reset daily volume counters.
         dailyVolumeStore.resetAll();
-        log.info("TradingScheduler: DailyVolumeStore reset");
+        LOG.info("TradingScheduler: DailyVolumeStore reset");
 
         // 3. Take all instruments to PRE_OPEN, by a path the matching layer allows from the state
         //    each is in (an instrument still trading is closed first). T-0250: an instrument that is
         //    halted or suspended stays so (Rule PH-9); the path would have lifted its halt.
-        for (int instrumentId : allInstrumentIds) {
+        for (final int instrumentId : allInstrumentIds) {
             if (isStopped(sessionTradingStateCache.getState(instrumentId))) {
-                log.info("TradingScheduler: end-of-day reset leaves instrument {} {}", instrumentId,
+                LOG.info("TradingScheduler: end-of-day reset leaves instrument {} {}", instrumentId,
                         sessionTradingStateCache.getState(instrumentId));
                 continue;
             }
             moveTo(instrumentId, TradingState.PRE_OPEN, AuctionSubPhase.NONE, 0L);
         }
-        log.info("TradingScheduler: end-of-day reset complete, all instruments PRE_OPEN");
+        LOG.info("TradingScheduler: end-of-day reset complete, all instruments PRE_OPEN");
     }
 }

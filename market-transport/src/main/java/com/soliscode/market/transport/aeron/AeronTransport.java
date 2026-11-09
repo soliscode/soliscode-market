@@ -137,7 +137,7 @@ public final class AeronTransport<O, I> implements Transport<O, I> {
     /// channel: one publisher sending to each subscriber's own endpoint).
     private static Publication publication(final Aeron aeron, final Endpoint endpoint) {
         Publication publication = aeron.addPublication(endpoint.channel(), endpoint.streamId());
-        for (String destination : endpoint.destinations()) {
+        for (final String destination : endpoint.destinations()) {
             publication.addDestination(destination);
         }
         return publication;

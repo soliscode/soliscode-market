@@ -233,7 +233,7 @@ class MassCancelConfirmedSystemTest {
             FixView massCancelReport = orderEntryClient.awaitMessage("r", java.time.Duration.ofSeconds(5));
             org.assertj.core.api.Assertions.assertThat(massCancelReport.getString(FixTags.CL_ORD_ID))
                     .isEqualTo(massCancelId);
-            for (FixView message : orderEntryClient.capturedMessages()) {
+            for (final FixView message : orderEntryClient.capturedMessages()) {
                 org.assertj.core.api.Assertions.assertThat(message.msgType())
                         .as("no execution report: the order was neither cancelled nor rejected")
                         .isNotEqualTo("8");
@@ -253,7 +253,7 @@ class MassCancelConfirmedSystemTest {
     void replaceBeyondThePriceLevelLimitIsRejectedAndTheOrderIsNotLost() {
         // Two orders share the level at 50; seven more levels below it fill the book's limit.
         String orderId = uniqueId();
-        for (String[] order : new String[][] {
+        for (final String[] order : new String[][] {
             {orderId, "50"}, {uniqueId(), "50"}, {uniqueId(), "49"}, {uniqueId(), "48"}, {uniqueId(), "47"},
             {uniqueId(), "46"}, {uniqueId(), "45"}, {uniqueId(), "44"}, {uniqueId(), "43"}}) {
             orderEntryClient.send(ArtioNewOrderSingleBuilder.create()
@@ -304,7 +304,7 @@ class MassCancelConfirmedSystemTest {
         }
 
         // A ninth level, on either side, cannot be created.
-        for (String[] order : new String[][] {{"1", "42"}, {"2", "60"}}) {
+        for (final String[] order : new String[][] {{"1", "42"}, {"2", "60"}}) {
             String id = uniqueId();
             orderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                     .clOrdId(id).symbol("AAPL").side(order[0].charAt(0)).orderType('2').timeInForce('0')
@@ -414,7 +414,7 @@ class MassCancelConfirmedSystemTest {
 
     private static int countEr4(final List<FixView> captured) {
         int n = 0;
-        for (FixView m : captured) {
+        for (final FixView m : captured) {
             String msgType = m.msgType();
             if ("8".equals(msgType)
                     && m.isSetField(FixTags.EXEC_TYPE)

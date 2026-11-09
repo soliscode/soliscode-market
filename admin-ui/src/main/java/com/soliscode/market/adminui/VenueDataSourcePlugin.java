@@ -9,7 +9,6 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.atomic.AtomicReference;
 
 import org.jspecify.annotations.Nullable;
 
@@ -94,8 +93,7 @@ public final class VenueDataSourcePlugin implements DataSourcePlugin {
     private static final long DEFAULT_ADMIN_REST_TIMEOUT_MS = 5_000L;
 
     private final @Nullable VenueProjections projectionsOverride;
-    private final AtomicReference<HealthStatus> health =
-            new AtomicReference<>(HealthStatus.down("not started"));
+    private volatile HealthStatus health = HealthStatus.down("not started");
 
     private @Nullable PluginContext context;
     private @Nullable VenuePaths paths;
@@ -154,7 +152,7 @@ public final class VenueDataSourcePlugin implements DataSourcePlugin {
         Thread thread = new Thread(() -> runFeed(runtime, ctx.logger()), "venue-feed-" + ctx.sourceId());
         thread.setDaemon(true);
         running = new Running(sink, runtime, thread);
-        health.set(HealthStatus.up());
+        health = HealthStatus.up();
         thread.start();
         ctx.logger().log(Level.INFO, "venue feed started over {0} (dev mode, no checkpoint)", venue);
     }
@@ -170,10 +168,10 @@ public final class VenueDataSourcePlugin implements DataSourcePlugin {
         current.runtime.stop();
         try {
             current.thread.join(STOP_TIMEOUT.toMillis());
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
         }
-        health.set(HealthStatus.down("stopped"));
+        health = HealthStatus.down("stopped");
     }
 
     /// Returns `UP` while the feed thread runs and `DOWN` otherwise. A venue queue that does not
@@ -187,7 +185,7 @@ public final class VenueDataSourcePlugin implements DataSourcePlugin {
         if (current != null && !current.thread().isAlive()) {
             return HealthStatus.down("venue feed thread stopped");
         }
-        return health.get();
+        return health;
     }
 
     @Override
@@ -200,7 +198,7 @@ public final class VenueDataSourcePlugin implements DataSourcePlugin {
         Map<RecordKey, FieldMap> rows = requireRunning().sink.rows(entityFor(table));
         List<Map.Entry<RecordKey, FieldMap>> selected = new ArrayList<>();
         boolean truncated = false;
-        for (Map.Entry<RecordKey, FieldMap> row : rows.entrySet()) {
+        for (final Map.Entry<RecordKey, FieldMap> row : rows.entrySet()) {
             if (request.filter().isPresent() && !request.filter().get().evaluate(row.getValue())) {
                 continue;
             }
@@ -225,7 +223,7 @@ public final class VenueDataSourcePlugin implements DataSourcePlugin {
     private static void runFeed(final FeedRuntime runtime, final Logger logger) {
         try {
             runtime.run();
-        } catch (RuntimeException e) {
+        } catch (final RuntimeException e) {
             logger.log(Level.ERROR, "venue feed stopped with an error", e);
         }
     }

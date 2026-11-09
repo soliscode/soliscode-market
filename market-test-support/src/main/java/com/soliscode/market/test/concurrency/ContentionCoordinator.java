@@ -50,7 +50,7 @@ public final class ContentionCoordinator implements AutoCloseable {
                 try {
                     barrier.await();
                     task.run();
-                } catch (Exception e) {
+                } catch (final Exception e) {
                     throw new RuntimeException("Contention task failed", e);
                 }
             });

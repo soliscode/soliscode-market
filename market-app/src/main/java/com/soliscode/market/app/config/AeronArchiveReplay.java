@@ -37,7 +37,7 @@ import io.aeron.logbuffer.Header;
 /// subscriber fan-out receive the complete history.
 public final class AeronArchiveReplay implements DisposableBean {
 
-    private static final Logger log = LoggerFactory.getLogger(AeronArchiveReplay.class);
+    private static final Logger LOG = LoggerFactory.getLogger(AeronArchiveReplay.class);
 
     private static final int FRAGMENT_LIMIT = 10;
 
@@ -106,11 +106,11 @@ public final class AeronArchiveReplay implements DisposableBean {
             t.interrupt();
             try {
                 t.join(30_000);
-            } catch (InterruptedException ie) {
+            } catch (final InterruptedException ie) {
                 Thread.currentThread().interrupt();
             }
             if (t.isAlive()) {
-                log.error("AeronArchiveReplay did not exit within 30s; "
+                LOG.error("AeronArchiveReplay did not exit within 30s; "
                         + "downstream Subscription.close() / Aeron.close() will "
                         + "likely SIGSEGV due to mmap-after-unmap on the still-active poll thread");
             }
@@ -118,7 +118,7 @@ public final class AeronArchiveReplay implements DisposableBean {
     }
 
     private void run() {
-        log.info("AeronArchiveReplay starting: liveChannel={} liveStreamId={}",
+        LOG.info("AeronArchiveReplay starting: liveChannel={} liveStreamId={}",
                 liveChannel, liveStreamId);
 
         // Subscribe to the live stream first so frames published during replay
@@ -136,7 +136,7 @@ public final class AeronArchiveReplay implements DisposableBean {
             long recordingId = findLastRecordingId(archive);
 
             if (recordingId == Aeron.NULL_VALUE) {
-                log.info("AeronArchiveReplay: no recording found — skipping to live");
+                LOG.info("AeronArchiveReplay: no recording found — skipping to live");
                 archiveReplayComplete.set(true);
                 relayReady.set(true);
                 pollLive(liveSub);
@@ -147,14 +147,14 @@ public final class AeronArchiveReplay implements DisposableBean {
             // an ongoing recording indefinitely.
             long replayLength = resolveReplayLength(archive, recordingId);
             if (replayLength <= 0) {
-                log.info("AeronArchiveReplay: empty recording — skipping to live");
+                LOG.info("AeronArchiveReplay: empty recording — skipping to live");
                 archiveReplayComplete.set(true);
                 relayReady.set(true);
                 pollLive(liveSub);
                 return;
             }
 
-            log.info("AeronArchiveReplay: replaying recordingId={} length={}",
+            LOG.info("AeronArchiveReplay: replaying recordingId={} length={}",
                     recordingId, replayLength);
 
             long replaySessionId = archive.startReplay(
@@ -183,7 +183,7 @@ public final class AeronArchiveReplay implements DisposableBean {
                     return;
                 }
 
-                log.info("AeronArchiveReplay: replay complete — switching to live");
+                LOG.info("AeronArchiveReplay: replay complete — switching to live");
             } finally {
                 replaySub.close();
                 archive.stopReplay(replaySessionId);
@@ -193,9 +193,9 @@ public final class AeronArchiveReplay implements DisposableBean {
             relayReady.set(true);
             pollLive(liveSub);
 
-        } catch (Exception e) {
+        } catch (final Exception e) {
             if (running) {
-                log.error("AeronArchiveReplay failed", e);
+                LOG.error("AeronArchiveReplay failed", e);
             }
         } finally {
             liveSub.close();
@@ -244,7 +244,7 @@ public final class AeronArchiveReplay implements DisposableBean {
         long seq          = buffer.getLong(offset + 5);
         int  bodyLength   = buffer.getInt(offset + 13);
         if (bodyLength < 0 || bodyLength > readBuffer.length) {
-            log.warn("AeronArchiveReplay: invalid body length {}", bodyLength);
+            LOG.warn("AeronArchiveReplay: invalid body length {}", bodyLength);
             return;
         }
         if (bodyLength > 0) {

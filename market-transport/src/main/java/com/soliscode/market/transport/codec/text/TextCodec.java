@@ -69,7 +69,7 @@ public class TextCodec implements Codec<MatchingCommand, MatchingEvent> {
         mutableEvent.reset();
         int refusedCommandType = 0;
         int refusalReason = 0;
-        for (String pair : text.split("\\|", -1)) {
+        for (final String pair : text.split("\\|", -1)) {
             int eq = pair.indexOf('=');
             if (eq < 0) {
                 continue;
@@ -123,7 +123,7 @@ public class TextCodec implements Codec<MatchingCommand, MatchingEvent> {
         buffer.get(bytes);
         String text = new String(bytes, StandardCharsets.UTF_8);
         mutableCommand.reset();
-        for (String pair : text.split("\\|", -1)) {
+        for (final String pair : text.split("\\|", -1)) {
             int eq = pair.indexOf('=');
             if (eq < 0) {
                 continue;

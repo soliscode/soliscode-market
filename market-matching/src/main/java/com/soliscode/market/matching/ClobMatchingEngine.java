@@ -27,7 +27,7 @@ import com.soliscode.market.api.SortedLongKeyMap;
 /// `InstrumentProcessor`.
 public final class ClobMatchingEngine implements MatchingEngine {
 
-    private static final Logger log = LoggerFactory.getLogger(ClobMatchingEngine.class);
+    private static final Logger LOG = LoggerFactory.getLogger(ClobMatchingEngine.class);
 
     /// Default result-pool capacity when [#preSizeResultPool] is not
     /// called (unit tests, non-Spring wiring). Production wiring
@@ -268,9 +268,9 @@ public final class ClobMatchingEngine implements MatchingEngine {
     /// @return {@code true} if matching is enabled
     public boolean isMatchingEnabled() { return matchingEnabled; }
 
-    /// -------------------------------------------------------------------------
-    /// MatchingEngine interface
-    /// -------------------------------------------------------------------------
+    // -------------------------------------------------------------------------
+    // MatchingEngine interface
+    // -------------------------------------------------------------------------
 
     @Override
     @SuppressWarnings("unchecked")
@@ -331,9 +331,9 @@ public final class ClobMatchingEngine implements MatchingEngine {
         return resultList.get(i);
     }
 
-    /// -------------------------------------------------------------------------
-    /// Order Book accessors (used by InstrumentProcessor and OrderManager)
-    /// -------------------------------------------------------------------------
+    // -------------------------------------------------------------------------
+    // Order Book accessors (used by InstrumentProcessor and OrderManager)
+    // -------------------------------------------------------------------------
 
     /// Returns the bid-side order book.
     ///
@@ -442,7 +442,7 @@ public final class ClobMatchingEngine implements MatchingEngine {
             }
             ArrayDeque<OrderEntry> deque =
                     opposite.levels().valueAt(i);
-            for (OrderEntry entry : deque) {
+            for (final OrderEntry entry : deque) {
                 total += entry.quantity();
                 if (total >= maxQty) {
                     break;
@@ -477,11 +477,11 @@ public final class ClobMatchingEngine implements MatchingEngine {
         long remaining = command.quantity();
         long fillable = 0;
 
-        /// Full book traversal: iterate all price levels in priority order
+        // Full book traversal: iterate all price levels in priority order
         var levels = opposite.levels();
         for (int lvl = 0; lvl < levels.size() && remaining > 0; lvl++) {
             ArrayDeque<OrderEntry> deque = levels.valueAt(lvl);
-            for (OrderEntry resting : deque) {
+            for (final OrderEntry resting : deque) {
                 if (remaining <= 0) {
                     break;
                 }
@@ -511,9 +511,9 @@ public final class ClobMatchingEngine implements MatchingEngine {
         return fillable;
     }
 
-    /// -------------------------------------------------------------------------
-    /// Internal processing
-    /// -------------------------------------------------------------------------
+    // -------------------------------------------------------------------------
+    // Internal processing
+    // -------------------------------------------------------------------------
 
     private void processNewOrder(final MatchingCommand command) {
         int orderType = command.orderType();
@@ -648,8 +648,8 @@ public final class ClobMatchingEngine implements MatchingEngine {
         OrderBook aggressiveSide = side == Side.BUY.wireValue() ? bids : asks;
         OrderBook passiveSide    = side == Side.BUY.wireValue() ? asks : bids;
 
-        /// Preserve any prior cumulative fills so the residual re-sweep/rest uses
-        /// the remaining-to-work quantity, not the full new OrderQty.
+        // Preserve any prior cumulative fills so the residual re-sweep/rest uses
+        // the remaining-to-work quantity, not the full new OrderQty.
         long cumQty = 0;
         if (orderManager != null) {
             OrderState priorState = orderManager.getState(command.orderId());
@@ -676,10 +676,10 @@ public final class ClobMatchingEngine implements MatchingEngine {
             }
         }
 
-        /// Emit Replace event with the post-sweep cumQty (prior fills + any
-        /// newly swept fills from this replace). Using the stale cumQty here
-        /// would cause the OrderManager.mergeAndUpdateState pass to overwrite
-        /// the cumQty that the intermediate FILL events just set.
+        // Emit Replace event with the post-sweep cumQty (prior fills + any
+        // newly swept fills from this replace). Using the stale cumQty here
+        // would cause the OrderManager.mergeAndUpdateState pass to overwrite
+        // the cumQty that the intermediate FILL events just set.
         long postSweepCumQty = cumQty + (initialRemaining - remaining);
         emitReplaceEvent(command.orderId(), remaining, postSweepCumQty);
     }
@@ -898,9 +898,9 @@ public final class ClobMatchingEngine implements MatchingEngine {
         return RefusalReason.NONE;
     }
 
-    /// -------------------------------------------------------------------------
-    /// SMP handling
-    /// -------------------------------------------------------------------------
+    // -------------------------------------------------------------------------
+    // SMP handling
+    // -------------------------------------------------------------------------
 
     private boolean isSmpBlocked(final MatchingCommand command, final OrderEntry resting) {
         if (smpMode == SelfMatchPrevention.NONE) {
@@ -934,9 +934,9 @@ public final class ClobMatchingEngine implements MatchingEngine {
         // CANCEL_AGGRESSIVE is handled by the caller (sweep terminates)
     }
 
-    /// -------------------------------------------------------------------------
-    /// Price matching
-    /// -------------------------------------------------------------------------
+    // -------------------------------------------------------------------------
+    // Price matching
+    // -------------------------------------------------------------------------
 
     private boolean priceMatches(final MatchingCommand command, final OrderEntry resting) {
         int orderType = command.orderType();
@@ -1006,9 +1006,9 @@ public final class ClobMatchingEngine implements MatchingEngine {
         }
     }
 
-    /// -------------------------------------------------------------------------
-    /// No-liquidity handling
-    /// -------------------------------------------------------------------------
+    // -------------------------------------------------------------------------
+    // No-liquidity handling
+    // -------------------------------------------------------------------------
 
     private void handleNoLiquidity(final MatchingCommand command) {
         // Market order with no opposing liquidity — behavior per config.
@@ -1036,9 +1036,9 @@ public final class ClobMatchingEngine implements MatchingEngine {
         }
     }
 
-    /// -------------------------------------------------------------------------
-    /// Event emission helpers
-    /// -------------------------------------------------------------------------
+    // -------------------------------------------------------------------------
+    // Event emission helpers
+    // -------------------------------------------------------------------------
 
     @SuppressWarnings("UnusedVariable") // aggressive reserved for future aggressor-side annotation
     private void emitFillEvent(final long orderId, final long fillQty, final long leavesQty, final long cumQty,
@@ -1106,9 +1106,9 @@ public final class ClobMatchingEngine implements MatchingEngine {
                 .clOrdId("");
     }
 
-    /// -------------------------------------------------------------------------
-    /// Result list management
-    /// -------------------------------------------------------------------------
+    // -------------------------------------------------------------------------
+    // Result list management
+    // -------------------------------------------------------------------------
 
     private void clearResults() {
         resultCount = 0;
@@ -1126,7 +1126,7 @@ public final class ClobMatchingEngine implements MatchingEngine {
         // grown entry, so each high-water mark is paid at most once.
         resultPoolGrowth++;
         if (resultPoolGrowth == 1 || resultPoolGrowth % 64 == 0) {
-            log.warn("ClobMatchingEngine result pool grew past its pre-sized capacity "
+            LOG.warn("ClobMatchingEngine result pool grew past its pre-sized capacity "
                     + "({} entries, growth #{}). Increase "
                     + "market.matching.engine-result-pool-size.",
                     resultList.size(), resultPoolGrowth);
@@ -1165,7 +1165,7 @@ public final class ClobMatchingEngine implements MatchingEngine {
         out.putInt(side.orderCount());
         SortedLongKeyMap<ArrayDeque<OrderEntry>> levels = side.levels();
         for (int i = 0; i < levels.size(); i++) {
-            for (OrderEntry entry : levels.valueAt(i)) {
+            for (final OrderEntry entry : levels.valueAt(i)) {
                 SnapshotSections.writeEntry(out, entry);
             }
         }
@@ -1206,15 +1206,15 @@ public final class ClobMatchingEngine implements MatchingEngine {
         for (int i = 0; i < book.levels().size(); i++) {
             ArrayDeque<OrderEntry> deque =
                     book.levels().valueAt(i);
-            for (OrderEntry entry : deque) {
+            for (final OrderEntry entry : deque) {
                 orderEntryPool.release(entry);
             }
         }
     }
 
-    /// -------------------------------------------------------------------------
-    /// Crossed-book guard
-    /// -------------------------------------------------------------------------
+    // -------------------------------------------------------------------------
+    // Crossed-book guard
+    // -------------------------------------------------------------------------
 
     /// Rule 10 (T-0213). While matching is on, a submit must not leave the book crossed. While
     /// matching is off (an auction call, pre-open, a halt) a crossed book is expected: resting
@@ -1275,7 +1275,7 @@ public final class ClobMatchingEngine implements MatchingEngine {
     private long effectiveContinuousBestBid() {
         for (int i = 0; i < bids.levels().size(); i++) {
             ArrayDeque<OrderEntry> deque = bids.levels().valueAt(i);
-            for (OrderEntry e : deque) {
+            for (final OrderEntry e : deque) {
                 if (e.orderType() != OrderType.MOO.wireValue()) {
                     return e.price();
                 }
@@ -1289,7 +1289,7 @@ public final class ClobMatchingEngine implements MatchingEngine {
     private long effectiveContinuousBestAsk() {
         for (int i = 0; i < asks.levels().size(); i++) {
             ArrayDeque<OrderEntry> deque = asks.levels().valueAt(i);
-            for (OrderEntry e : deque) {
+            for (final OrderEntry e : deque) {
                 if (e.orderType() != OrderType.MOC.wireValue()) {
                     return e.price();
                 }

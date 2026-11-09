@@ -50,7 +50,7 @@ class RfqStandardFix44SystemTest extends TopologyASystemTest {
         requester = artioOrderEntryClient;
         dealer = additionalArtioOrderEntryClient("ARTIOCLIENT2");
         silentDealer = additionalArtioOrderEntryClient("ARTIOCLIENT3");
-        for (ArtioFixTestClient c : List.of(requester, dealer, silentDealer)) {
+        for (final ArtioFixTestClient c : List.of(requester, dealer, silentDealer)) {
             c.clearCaptured();
         }
     }
@@ -152,8 +152,8 @@ class RfqStandardFix44SystemTest extends TopologyASystemTest {
     private void assertEveryRfqMessageIsStandard() {
         List<String> found = new ArrayList<>();
         int checked = 0;
-        for (ArtioFixTestClient c : List.of(requester, dealer, silentDealer)) {
-            for (FixView m : c.capturedMessages()) {
+        for (final ArtioFixTestClient c : List.of(requester, dealer, silentDealer)) {
+            for (final FixView m : c.capturedMessages()) {
                 if (RFQ_MESSAGES.contains(m.msgType())) {
                     checked++;
                     StandardFix44.dictionary().problems(m).forEach(p -> found.add(c.senderCompId() + " "
@@ -172,7 +172,7 @@ class RfqStandardFix44SystemTest extends TopologyASystemTest {
                                      final String value) {
         long deadline = System.nanoTime() + TIMEOUT.toNanos();
         while (System.nanoTime() < deadline) {
-            for (FixView m : c.capturedMessages()) {
+            for (final FixView m : c.capturedMessages()) {
                 if (type.equals(m.msgType()) && m.isSetField(tag) && value.equals(m.getString(tag))) {
                     return m;
                 }

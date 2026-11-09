@@ -66,7 +66,7 @@ public final class RetransmissionService {
     /// SBE encoder's default buffer size.
     public static final int MAX_PAYLOAD_BYTES = 8 * 1024;
 
-    private static final Logger log = LoggerFactory.getLogger(RetransmissionService.class);
+    private static final Logger LOG = LoggerFactory.getLogger(RetransmissionService.class);
 
     private final int listenPort;
     private final Map<RouteKey, RingBufferRetransmissionStore> routes;
@@ -106,7 +106,7 @@ public final class RetransmissionService {
         t.setDaemon(true);
         this.acceptorThread = t;
         t.start();
-        log.info("F-037 RetransmissionService listening on port {} (routes={})",
+        LOG.info("F-037 RetransmissionService listening on port {} (routes={})",
                 ss.getLocalPort(), routes.keySet());
     }
 
@@ -129,8 +129,8 @@ public final class RetransmissionService {
         if (ss != null) {
             try {
                 ss.close();
-            } catch (IOException e) {
-                log.debug("ServerSocket.close failed", e);
+            } catch (final IOException e) {
+                LOG.debug("ServerSocket.close failed", e);
             }
         }
         Thread t = acceptorThread;
@@ -138,24 +138,24 @@ public final class RetransmissionService {
             t.interrupt();
             try {
                 t.join(2_000);
-            } catch (InterruptedException e) {
+            } catch (final InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
         }
         synchronized (workers) {
-            for (Thread w : workers) {
+            for (final Thread w : workers) {
                 w.interrupt();
             }
-            for (Thread w : workers) {
+            for (final Thread w : workers) {
                 try {
                     w.join(2_000);
-                } catch (InterruptedException e) {
+                } catch (final InterruptedException e) {
                     Thread.currentThread().interrupt();
                 }
             }
             workers.clear();
         }
-        log.info("F-037 RetransmissionService stopped (served={} rejected={})",
+        LOG.info("F-037 RetransmissionService stopped (served={} rejected={})",
                 requestsServed.get(), requestsRejected.get());
     }
 
@@ -191,14 +191,14 @@ public final class RetransmissionService {
                     workers.add(w);
                 }
                 w.start();
-            } catch (SocketException e) {
+            } catch (final SocketException e) {
                 // ServerSocket closed during stop(); exit cleanly.
                 if (running.get()) {
-                    log.warn("Acceptor exiting due to socket exception", e);
+                    LOG.warn("Acceptor exiting due to socket exception", e);
                 }
                 return;
-            } catch (IOException e) {
-                log.warn("Acceptor IO error; continuing", e);
+            } catch (final IOException e) {
+                LOG.warn("Acceptor IO error; continuing", e);
             }
         }
     }
@@ -211,15 +211,15 @@ public final class RetransmissionService {
             try {
                 serveRequest(req, out);
                 requestsServed.incrementAndGet();
-            } catch (RequestRejected r) {
+            } catch (final RequestRejected r) {
                 writeError(out, r.code, r.message);
                 writeEnd(out);
                 requestsRejected.incrementAndGet();
             }
-        } catch (EOFException e) {
-            log.debug("Retransmission client disconnected mid-request");
-        } catch (IOException e) {
-            log.warn("Retransmission connection IO error", e);
+        } catch (final EOFException e) {
+            LOG.debug("Retransmission client disconnected mid-request");
+        } catch (final IOException e) {
+            LOG.warn("Retransmission connection IO error", e);
         }
     }
 

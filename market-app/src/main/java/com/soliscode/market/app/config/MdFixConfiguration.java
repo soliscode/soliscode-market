@@ -4,9 +4,9 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.NavigableSet;
 import java.util.Optional;
 import java.util.ServiceLoader;
-import java.util.SortedSet;
 import java.util.TreeSet;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -269,7 +269,7 @@ public class MdFixConfiguration {
         // or not printable ASCII) stops the start.
         try {
             bridge.setRfqTradeMark(rfqMarkField.tag(), rfqMarkValue);
-        } catch (IllegalArgumentException e) {
+        } catch (final IllegalArgumentException e) {
             throw new IllegalStateException("market.market-data.rfq-trade-mark.value is not usable: "
                     + e.getMessage(), e);
         }
@@ -380,7 +380,7 @@ public class MdFixConfiguration {
     @Bean
     public @Nullable MdFixtLogonCustomisationStrategy mdFixtLogonCustomisationStrategy(
             final MdFixPluginRegistry registry) {
-        final SortedSet<String> fixtApplVerIds = new TreeSet<>();
+        final NavigableSet<String> fixtApplVerIds = new TreeSet<>();
         for (final PluginManifest mf : registry.loadedManifests()) {
             if ("FIXT.1.1".equals(mf.beginString())) {
                 mf.applVerId().ifPresent(fixtApplVerIds::add);

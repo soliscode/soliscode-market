@@ -105,7 +105,7 @@ public final class OrderBook {
         }
 
         OrderEntry found = null;
-        for (OrderEntry e : deque) {
+        for (final OrderEntry e : deque) {
             if (e.orderId()
                     == orderId) {
                 found = e;
@@ -138,7 +138,7 @@ public final class OrderBook {
         if (deque == null) {
             return false;
         }
-        for (OrderEntry e : deque) {
+        for (final OrderEntry e : deque) {
             if (e.orderId() == orderId) {
                 e.quantity(newQty);
                 return true;
@@ -154,7 +154,7 @@ public final class OrderBook {
     /// @return the `OrderEntry`, or `null` if not found
     public @Nullable OrderEntry findById(final long orderId) {
         for (int i = 0; i < levels.size(); i++) {
-            for (OrderEntry e : levels.valueAt(i)) {
+            for (final OrderEntry e : levels.valueAt(i)) {
                 if (e.orderId() == orderId) {
                     return e;
                 }
@@ -173,7 +173,7 @@ public final class OrderBook {
         for (int i = 0; i < levels.size(); i++) {
             ArrayDeque<OrderEntry> deque = levels.valueAt(i);
             OrderEntry found = null;
-            for (OrderEntry e : deque) {
+            for (final OrderEntry e : deque) {
                 if (e.orderId() == orderId) {
                     found = e;
                     break;
@@ -332,9 +332,9 @@ public final class OrderBook {
         levels.clear();
     }
 
-    /// -------------------------------------------------------------------------
-    /// Internal helpers
-    /// -------------------------------------------------------------------------
+    // -------------------------------------------------------------------------
+    // Internal helpers
+    // -------------------------------------------------------------------------
 
     private long toKey(final long price) {
         return invertedKeys ? Long.MAX_VALUE - price : price;

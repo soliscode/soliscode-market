@@ -64,7 +64,7 @@ public final class InstrumentProcessor implements Runnable {
     /// T-0190 `PRICE_REFERENCE` source: an auction's execution (uncross) price.
     static final int PRICE_REFERENCE_AUCTION_UNCROSS = 2;
 
-    private static final Logger log = LoggerFactory.getLogger(InstrumentProcessor.class);
+    private static final Logger LOG = LoggerFactory.getLogger(InstrumentProcessor.class);
 
     private static final int MAX_DEPTH = 10;
     /// T-0210: marks the end of an instrument's snapshot section, to catch a misaligned restore.
@@ -708,7 +708,7 @@ public final class InstrumentProcessor implements Runnable {
         }
         long receiptNs = command.receiptTimestampNs();
         long lagNs = receiptNs > 0 ? (System.nanoTime() - receiptNs) : -1L;
-        log.warn("matching-layer phase rejection (session cache lag): orderId={}, "
+        LOG.warn("matching-layer phase rejection (session cache lag): orderId={}, "
                 + "instrumentId={}, sessionState=unknown, matchingState={}, "
                 + "lagNanos={}, reason={}",
                 command.orderId(), command.instrumentId(),
@@ -747,8 +747,8 @@ public final class InstrumentProcessor implements Runnable {
         Consumer rawHandler = cmd -> {
             try {
                 onCommand((MatchingCommand) cmd);
-            } catch (Exception e) {
-                log.error("Error processing command for instrument {}", instrumentId, e);
+            } catch (final Exception e) {
+                LOG.error("Error processing command for instrument {}", instrumentId, e);
             }
         };
         final PollIdle.Idler idler = PollIdle.newIdler();
@@ -852,16 +852,16 @@ public final class InstrumentProcessor implements Runnable {
 
         // 2. State transition
         if (commandType == CommandType.STATE_TRANSITION.wireValue()) {
-            /// quantity encodes target TradingState ordinal;
-            /// displayQuantity encodes AuctionSubPhase ordinal + 1 (sentinel
-            /// encoding so that 0 = "not set / NONE" regardless of the
-            /// underlying enum order). Wire mapping: 0 = NONE (default /
-            /// not-set), 1 = COLLECTING (ordinal 0 + 1),
-            /// 2 = UNCROSSING (ordinal 1 + 1), 3 = NONE (ordinal 2 + 1,
-            /// also lands as NONE).
-            /// price encodes the auction-uncross deadline in nanoseconds
-            /// (Feature 035 / TD-22). Zero when not entering an auction
-            /// COLLECTING sub-phase.
+            // quantity encodes target TradingState ordinal;
+            // displayQuantity encodes AuctionSubPhase ordinal + 1 (sentinel
+            // encoding so that 0 = "not set / NONE" regardless of the
+            // underlying enum order). Wire mapping: 0 = NONE (default /
+            // not-set), 1 = COLLECTING (ordinal 0 + 1),
+            // 2 = UNCROSSING (ordinal 1 + 1), 3 = NONE (ordinal 2 + 1,
+            // also lands as NONE).
+            // price encodes the auction-uncross deadline in nanoseconds
+            // (Feature 035 / TD-22). Zero when not entering an auction
+            // COLLECTING sub-phase.
             TradingState target = TradingState.fromWireValue((int) command.quantity());
             if (target == null) {
                 return;
@@ -902,7 +902,7 @@ public final class InstrumentProcessor implements Runnable {
             previousAskDepth = -1;
             previousBidDepthHash = 0L;
             previousAskDepthHash = 0L;
-            log.info("Matching engine reset for instrument {}", instrumentId);
+            LOG.info("Matching engine reset for instrument {}", instrumentId);
             return;
         }
 
@@ -1191,9 +1191,9 @@ public final class InstrumentProcessor implements Runnable {
     }
 
     private void onCommand(final MatchingCommand command) {
-        /// In Topology A (in-process), commands arrive without sequencer-assigned
-        /// sequence numbers. Use a local counter that stays ahead of lastAppliedSeqNo
-        /// so the idempotency guard in processCommand does not reject the command.
+        // In Topology A (in-process), commands arrive without sequencer-assigned
+        // sequence numbers. Use a local counter that stays ahead of lastAppliedSeqNo
+        // so the idempotency guard in processCommand does not reject the command.
         long nextSeqNo = lastAppliedSeqNo + 1;
         if (commandLogger != null) {
             commandLogger.log(nextSeqNo, command);
@@ -1210,7 +1210,7 @@ public final class InstrumentProcessor implements Runnable {
     /// commands so they enter the book. Runs on the matching thread
     /// only — no synchronization needed.
     private void onLeaseAcquired() {
-        log.info("Lease acquired — promoting to primary for "
+        LOG.info("Lease acquired — promoting to primary for "
                 + "shard {}", instrumentId);
 
         // 1. Collect any TRIGGERED_PENDING stops
@@ -1218,7 +1218,7 @@ public final class InstrumentProcessor implements Runnable {
         stopList.collectTriggeredPending(pending);
 
         // 2. Submit synthetic commands for each
-        for (StopEntry entry : pending) {
+        for (final StopEntry entry : pending) {
             syntheticCommand.reset();
             syntheticCommand
                 .commandType(CommandType.NEW_ORDER.wireValue())
@@ -1258,7 +1258,7 @@ public final class InstrumentProcessor implements Runnable {
             }
         }
 
-        log.info("Promotion complete: {} triggered-pending "
+        LOG.info("Promotion complete: {} triggered-pending "
                 + "stops submitted", pending.size());
 
         // T-0206: a promoted standby has announced nothing yet (it discards events while it
@@ -1294,10 +1294,10 @@ public final class InstrumentProcessor implements Runnable {
 
     private void handleStateTransition(final TradingState target, final AuctionSubPhase subPhase,
                                        final long auctionUncrossDeadlineNanos) {
-        /// Defer non-emergency transitions only while an auction is uncrossing.
-        /// HALTED/SUSPENDED also "freeze" the book but resuming from them is an
-        /// operator action that must take effect immediately — it must not be
-        /// deferred behind an auction barrier that does not exist.
+        // Defer non-emergency transitions only while an auction is uncrossing.
+        // HALTED/SUSPENDED also "freeze" the book but resuming from them is an
+        // operator action that must take effect immediately — it must not be
+        // deferred behind an auction barrier that does not exist.
         boolean inAuctionUncrossing = stateStore.isAuctionState()
                 && stateStore.getSubPhase() == AuctionSubPhase.UNCROSSING;
         if (inAuctionUncrossing
@@ -1426,7 +1426,7 @@ public final class InstrumentProcessor implements Runnable {
             // T-0213: an uncross that could not clear every crossing order (self-match
             // prevention, MinQty) must not hand a crossed book to continuous matching.
             if (isMatchingState(autoNext) && matchingEngine.isCrossed()) {
-                log.error("Instrument {}: book still crossed after the {} uncross (bestBid={} bestAsk={});"
+                LOG.error("Instrument {}: book still crossed after the {} uncross (bestBid={} bestAsk={});"
                         + " halting instead of entering {}", instrumentId, target,
                         matchingEngine.bids().bestPrice(), matchingEngine.asks().bestPrice(), autoNext);
                 autoNext = TradingState.HALTED;

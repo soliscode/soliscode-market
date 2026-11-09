@@ -50,7 +50,7 @@ public final class KillSwitchProjection implements StatefulProjection {
     /// The key column, `<SCOPE>:<id>` (rows carry their key, ADR-037 §3 rule 6).
     public static final String KEY_COLUMN = "blockKey";
 
-    private static final Logger log = LoggerFactory.getLogger(KillSwitchProjection.class);
+    private static final Logger LOG = LoggerFactory.getLogger(KillSwitchProjection.class);
     private static final int ROW_VERSION = 1;
     /// `MatchingRecoveryCoordinator`'s recovery-fence event type.
     private static final int RECOVERY_FENCE_EVENT_TYPE = -1;
@@ -136,8 +136,8 @@ public final class KillSwitchProjection implements StatefulProjection {
         MatchingCommand command;
         try {
             command = codec.decodeCommand(ByteBuffer.wrap(record.payloadCopy()), 0);
-        } catch (RuntimeException e) {
-            log.warn("Undecodable command-log record seq={}: {}", record.sequenceNumber(), e.toString());
+        } catch (final RuntimeException e) {
+            LOG.warn("Undecodable command-log record seq={}: {}", record.sequenceNumber(), e.toString());
             return;
         }
         int type = command.commandType();

@@ -75,7 +75,7 @@ public class EodProcessor {
     /// The settlement lag of an instrument that configures none (T+2).
     public static final int DEFAULT_LAG_DAYS = 2;
 
-    private static final Logger log = LoggerFactory.getLogger(EodProcessor.class);
+    private static final Logger LOG = LoggerFactory.getLogger(EodProcessor.class);
 
     /// T-0307: the sources, matching's first.
     private final List<Source> sources = new ArrayList<>();
@@ -293,12 +293,12 @@ public class EodProcessor {
     ///         started again and writes the file the first run would have
     public synchronized void run(final long[] cutSeqNos, final LocalDate businessDate) {
         long startMs = RealTime.millis();
-        log.info("EOD_PROCESSOR_STARTED: date={} cutSeqNos={}", businessDate, Arrays.toString(cutSeqNos));
+        LOG.info("EOD_PROCESSOR_STARTED: date={} cutSeqNos={}", businessDate, Arrays.toString(cutSeqNos));
 
         // Check for existing settlement file (idempotency)
         Path settlementFile = settlementFilePath(businessDate);
         if (Files.exists(settlementFile)) {
-            log.info("Settlement file already exists for {}: skipping accumulation", businessDate);
+            LOG.info("Settlement file already exists for {}: skipping accumulation", businessDate);
             return;
         }
 
@@ -337,7 +337,7 @@ public class EodProcessor {
         long durationMs = RealTime.millis() - startMs;
         metrics.incrementSettlementFilesWritten();
         metrics.recordProcessingDurationMs(durationMs);
-        log.info("EOD_PROCESSOR_COMPLETE: date={} records={} durationMs={}",
+        LOG.info("EOD_PROCESSOR_COMPLETE: date={} records={} durationMs={}",
                  businessDate, records.size(), durationMs);
     }
 
@@ -367,7 +367,7 @@ public class EodProcessor {
                     accumulator.applyBust(bust);
                     metrics.incrementBustsApplied();
                 } else if (!continuousFills.contains(bust.fillSeqNo())) {
-                    log.warn("Bust of fill {} is not for a fill of {}: not applied to its settlement",
+                    LOG.warn("Bust of fill {} is not for a fill of {}: not applied to its settlement",
                             bust.fillSeqNo(), businessDate);
                 }
             } else if (event instanceof CorrectionEvent correction) {
@@ -375,7 +375,7 @@ public class EodProcessor {
                     accumulator.applyCorrection(correction);
                     metrics.incrementCorrectionsApplied();
                 } else if (!continuousFills.contains(correction.fillSeqNo())) {
-                    log.warn("Correction of fill {} is not for a fill of {}: not applied to its settlement",
+                    LOG.warn("Correction of fill {} is not for a fill of {}: not applied to its settlement",
                             correction.fillSeqNo(), businessDate);
                 }
             } else if (event instanceof EodCutEvent cut) {
@@ -384,7 +384,7 @@ public class EodProcessor {
                 // of this date or a later one ends it; one of an earlier date is one a run sent again
                 // after that date had been cut.
                 if (cutSeqNo <= 0 && cut.businessDateYYYYMMDD() >= yyyymmdd(businessDate)) {
-                    log.info("EOD_CUT marker reached: businessDate={} seqNo={}", cut.businessDateYYYYMMDD(),
+                    LOG.info("EOD_CUT marker reached: businessDate={} seqNo={}", cut.businessDateYYYYMMDD(),
                             cut.seqNo());
                     break;
                 }
@@ -397,7 +397,7 @@ public class EodProcessor {
         long cut = committedCut >= 0 ? committedCut : Math.max(start, eventSource.currentPosition());
         if (committedCut < 0) {
             watermark.writeAtomic(businessDate, cut);
-            log.info("EOD_PROCESSOR_CUT: date={} events after position {} up to {}", businessDate, start, cut);
+            LOG.info("EOD_PROCESSOR_CUT: date={} events after position {} up to {}", businessDate, start, cut);
         }
         return cut;
     }
@@ -430,7 +430,7 @@ public class EodProcessor {
             return cut;
         }
         long position = source.watermark.floor();
-        for (Map.Entry<LocalDate, Long> entry : source.watermark.committed().entrySet()) {
+        for (final Map.Entry<LocalDate, Long> entry : source.watermark.committed().entrySet()) {
             if (entry.getKey().isAfter(businessDate)
                     || calendar.settlementDate(entry.getKey(), maxContinuousLagDays).isAfter(businessDate)) {
                 break;
@@ -456,10 +456,10 @@ public class EodProcessor {
     public void handlePostSnapshotBust(final BustEvent event, final LocalDate businessDate) {
         Path settlementFile = settlementFilePath(businessDate);
         if (!Files.exists(settlementFile)) {
-            log.debug("handlePostSnapshotBust: settlement file absent for {} — skipping", businessDate);
+            LOG.debug("handlePostSnapshotBust: settlement file absent for {} — skipping", businessDate);
             return;
         }
-        log.warn("Post-settlement bust detected: fillId={} fillPrice={} fillQty={} date={}",
+        LOG.warn("Post-settlement bust detected: fillId={} fillPrice={} fillQty={} date={}",
                  event.fillSeqNo(), event.fillPrice(), event.fillQuantity(), businessDate);
         writeCorrectionFileAtomic(event, businessDate);
     }
@@ -482,9 +482,9 @@ public class EodProcessor {
             Files.writeString(tempFile, content, StandardCharsets.UTF_8);
             Files.move(tempFile, finalFile, StandardCopyOption.ATOMIC_MOVE,
                        StandardCopyOption.REPLACE_EXISTING);
-            log.info("Corrections file updated: {}", finalFile);
-        } catch (IOException e) {
-            log.error("Failed to write corrections file for {}: {}", businessDate, e.getMessage());
+            LOG.info("Corrections file updated: {}", finalFile);
+        } catch (final IOException e) {
+            LOG.error("Failed to write corrections file for {}: {}", businessDate, e.getMessage());
         }
     }
 
@@ -498,10 +498,10 @@ public class EodProcessor {
             }
             Files.move(tempFile, finalFile, StandardCopyOption.ATOMIC_MOVE,
                        StandardCopyOption.REPLACE_EXISTING);
-            log.info("Settlement file written atomically: {}", finalFile);
-        } catch (IOException e) {
+            LOG.info("Settlement file written atomically: {}", finalFile);
+        } catch (final IOException e) {
             // Not swallowed: the end-of-day run must not record a date as done without its file.
-            log.error("eod.run.failed: settlement file for {} not written: {}", businessDate, e.getMessage());
+            LOG.error("eod.run.failed: settlement file for {} not written: {}", businessDate, e.getMessage());
             throw new UncheckedIOException("Failed to write settlement file for " + businessDate, e);
         }
     }

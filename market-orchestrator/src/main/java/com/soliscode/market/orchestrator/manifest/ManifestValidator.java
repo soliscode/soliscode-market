@@ -48,8 +48,7 @@ public final class ManifestValidator {
 
         validateHostIdUniqueness(m, errors);
         validateTopologyShape(m, errors);
-        validateRoleCardinality(m, errors);
-        validateEtcdQuorum(m, errors);
+        validateRoleCardinality(m, errors); // also the etcd quorum's node count
         validateNoForbiddenCoLocations(m, errors);
         validateEventFeed(m, errors);
         validateMarketDataLayer(m, errors);
@@ -61,7 +60,7 @@ public final class ManifestValidator {
     private static void validateHostIdUniqueness(final DeploymentManifest m,
                                                   final List<String> errors) {
         Set<String> seen = new HashSet<>();
-        for (HostSpec h : m.hosts()) {
+        for (final HostSpec h : m.hosts()) {
             if (!seen.add(h.id())) {
                 errors.add("Duplicate host id: " + h.id());
             }
@@ -249,15 +248,10 @@ public final class ManifestValidator {
         }
     }
 
-    private static void validateEtcdQuorum(final DeploymentManifest m, final List<String> errors) {
-        // Currently subsumed by validateRoleCardinality; placeholder for future
-        // checks that span etcd configuration beyond node count.
-    }
-
     private static void validateNoForbiddenCoLocations(final DeploymentManifest m,
                                                          final List<String> errors) {
         // ADR-025 — at most one session-active on any single host
-        for (HostSpec h : m.hosts()) {
+        for (final HostSpec h : m.hosts()) {
             int sessionsOnHost = (int) h.roles().stream()
                 .filter(r -> r == RoleSpec.SESSION_ACTIVE)
                 .count();
@@ -316,8 +310,8 @@ public final class ManifestValidator {
 
     private static int countRole(final DeploymentManifest m, final RoleSpec role) {
         int n = 0;
-        for (HostSpec h : m.hosts()) {
-            for (RoleSpec r : h.roles()) {
+        for (final HostSpec h : m.hosts()) {
+            for (final RoleSpec r : h.roles()) {
                 if (r == role) {
                     n++;
                 }

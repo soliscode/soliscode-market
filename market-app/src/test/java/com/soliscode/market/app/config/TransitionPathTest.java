@@ -42,12 +42,12 @@ class TransitionPathTest {
     @Test
     @DisplayName("every state can be reached from every other and each step is allowed")
     void everyStateCanBeReachedFromEveryOtherAndEachStepIsAllowed() {
-        for (TradingState from : TradingState.values()) {
-            for (TradingState to : TradingState.values()) {
+        for (final TradingState from : TradingState.values()) {
+            for (final TradingState to : TradingState.values()) {
                 List<TradingState> path = TransitionPath.between(from, to);
                 assertThat(path).as("%s to %s", from, to).isNotEmpty().endsWith(to);
                 TradingState at = from;
-                for (TradingState step : path) {
+                for (final TradingState step : path) {
                     assertThat(InstrumentStateStore.isLegalTransition(at, step))
                             .as("%s to %s: step %s -> %s", from, to, at, step).isTrue();
                     at = step;

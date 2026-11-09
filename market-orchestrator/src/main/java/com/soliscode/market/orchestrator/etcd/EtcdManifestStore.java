@@ -39,7 +39,7 @@ import tools.jackson.databind.ObjectMapper;
 /// before write to enforce ADR-027's per-topology rules.
 public final class EtcdManifestStore {
 
-    private static final Logger log = LoggerFactory.getLogger(EtcdManifestStore.class);
+    private static final Logger LOG = LoggerFactory.getLogger(EtcdManifestStore.class);
 
     private final Client client;
     private final ByteSequence key;
@@ -69,10 +69,10 @@ public final class EtcdManifestStore {
             DeploymentManifest m = mapper.readValue(
                 kv.getValue().getBytes(), DeploymentManifest.class);
             return Optional.of(new ManifestWithRevision(m, kv.getModRevision()));
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new RuntimeException("interrupted reading manifest", e);
-        } catch (ExecutionException | TimeoutException | JacksonException e) {
+        } catch (final ExecutionException | TimeoutException | JacksonException e) {
             throw new RuntimeException("failed reading manifest", e);
         }
     }
@@ -98,13 +98,13 @@ public final class EtcdManifestStore {
                 return Optional.empty();
             }
             long newRev = resp.getHeader().getRevision();
-            log.info("Manifest written: version={} topology={} region={} rev={}",
+            LOG.info("Manifest written: version={} topology={} region={} rev={}",
                 next.version(), next.topology(), next.region(), newRev);
             return Optional.of(newRev);
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new RuntimeException("interrupted writing manifest", e);
-        } catch (ExecutionException | TimeoutException | JacksonException e) {
+        } catch (final ExecutionException | TimeoutException | JacksonException e) {
             throw new RuntimeException("failed writing manifest", e);
         }
     }
@@ -113,10 +113,10 @@ public final class EtcdManifestStore {
     public void deleteForTest() {
         try {
             client.getKVClient().delete(key).get(5, TimeUnit.SECONDS);
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
-        } catch (ExecutionException | TimeoutException e) {
-            log.warn("delete for test failed: {}", e.getMessage());
+        } catch (final ExecutionException | TimeoutException e) {
+            LOG.warn("delete for test failed: {}", e.getMessage());
         }
     }
 

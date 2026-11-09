@@ -230,7 +230,7 @@ class CommandLogSystemConfigServiceTest {
                     .hasCauseInstanceOf(ConfigValidationException.class);
             try {
                 future.get();
-            } catch (Exception ex) {
+            } catch (final Exception ex) {
                 ConfigValidationException cve =
                         (ConfigValidationException) java.util.Objects.requireNonNull(ex.getCause());
                 assertThat(cve.result().code()).isEqualTo("FORBIDDEN");
@@ -254,7 +254,7 @@ class CommandLogSystemConfigServiceTest {
                     .hasCauseInstanceOf(ConfigValidationException.class);
             try {
                 future.get();
-            } catch (Exception ex) {
+            } catch (final Exception ex) {
                 ConfigValidationException cve =
                         (ConfigValidationException) java.util.Objects.requireNonNull(ex.getCause());
                 assertThat(cve.result().code()).isEqualTo("IMMUTABLE");
@@ -366,7 +366,7 @@ class CommandLogSystemConfigServiceTest {
 
     private static ConfigKeyCatalog catalog(final ConfigKey<?>... keys) {
         java.util.Map<String, ConfigKey<?>> map = new java.util.LinkedHashMap<>();
-        for (ConfigKey<?> k : keys) {
+        for (final ConfigKey<?> k : keys) {
             map.put(k.name(), k);
         }
         return new ConfigKeyCatalog() {

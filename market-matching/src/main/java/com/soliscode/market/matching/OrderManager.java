@@ -31,7 +31,7 @@ public final class OrderManager {
     /// Sentinel value: cancel all sessions (POST_CLOSE wind-down).
     static final int ALL_SESSIONS_SENTINEL = -1;
 
-    private static final Logger log = LoggerFactory.getLogger(OrderManager.class);
+    private static final Logger LOG = LoggerFactory.getLogger(OrderManager.class);
 
     // orderId -> OrderState
     private final Long2ObjectHashMap<OrderState> orderStates;
@@ -115,19 +115,14 @@ public final class OrderManager {
         // command, mirroring the engine's result-pool contract.
         eventPoolUsed = 0;
 
-        int commandType = command.commandType();
-        // NEW_ORDER
-        if (commandType == 1) {
-            processNewOrder(command, engine, localResults);
-        // CANCEL
-        } else if (commandType == 2) {
-            processCancel(command, engine, localResults);
-        // CANCEL_REPLACE
-        } else if (commandType == 3) {
-            processCancelReplace(command, engine, localResults);
-        // CANCEL_ALL
-        } else if (commandType == 4) {
-            processCancelAll(indexKey(command), engine, localResults);
+        switch (command.commandType()) {
+            case 1 -> processNewOrder(command, engine, localResults);          // NEW_ORDER
+            case 2 -> processCancel(command, engine, localResults);            // CANCEL
+            case 3 -> processCancelReplace(command, engine, localResults);     // CANCEL_REPLACE
+            case 4 -> processCancelAll(indexKey(command), engine, localResults); // CANCEL_ALL
+            default -> {
+                // any other command type changes no order
+            }
         }
 
         return localResults;
@@ -168,7 +163,7 @@ public final class OrderManager {
 
         // Iterate a copy since removal modifies the list
         long[] ids = orderIds.toLongArray();
-        for (long orderId : ids) {
+        for (final long orderId : ids) {
             cancelOrder(orderId, engine, eventSink);
         }
     }
@@ -186,7 +181,7 @@ public final class OrderManager {
         }
 
         long[] ids = orderIds.toLongArray();
-        for (long orderId : ids) {
+        for (final long orderId : ids) {
             cancelOrder(orderId, engine, eventSink);
         }
     }
@@ -204,7 +199,7 @@ public final class OrderManager {
         }
 
         long[] ids = orderIds.toLongArray();
-        for (long orderId : ids) {
+        for (final long orderId : ids) {
             cancelOrder(orderId, engine, eventSink);
         }
     }
@@ -224,7 +219,7 @@ public final class OrderManager {
                                        final ClobMatchingEngine engine) {
         // Snapshot keys to avoid ConcurrentModificationException during removal
         Long[] keys = orderStates.keySet().toArray(new Long[0]);
-        for (Long orderId : keys) {
+        for (final Long orderId : keys) {
             OrderState state = orderStates.get(orderId);
             if (state != null && state.timeInForce() == targetTif) {
                 cancelOrder(orderId, engine, eventSink);
@@ -251,18 +246,18 @@ public final class OrderManager {
         return orderStates.size();
     }
 
-    /// -------------------------------------------------------------------------
-    /// Internal processing
-    /// -------------------------------------------------------------------------
+    // -------------------------------------------------------------------------
+    // Internal processing
+    // -------------------------------------------------------------------------
 
     private void processNewOrder(final MatchingCommand command, final ClobMatchingEngine engine,
                                  final List<MatchingEvent> results) {
         int orderType = command.orderType();
 
-        /// Re-use an existing OrderState if this orderId is already tracked. This
-        /// happens when InstrumentProcessor re-submits a stop order via a synthetic
-        /// NEW_ORDER after trigger — the OrderState was created on the original
-        /// submission and must be updated in place, not replaced.
+        // Re-use an existing OrderState if this orderId is already tracked. This
+        // happens when InstrumentProcessor re-submits a stop order via a synthetic
+        // NEW_ORDER after trigger — the OrderState was created on the original
+        // submission and must be updated in place, not replaced.
         OrderState state = orderStates.get(command.orderId());
         boolean isResubmit = (state != null);
 
@@ -510,7 +505,7 @@ public final class OrderManager {
         if (sessionId == ALL_SESSIONS_SENTINEL) {
             // Cancel everything — copy keys to avoid ConcurrentModificationException
             Long[] keys = orderStates.keySet().toArray(new Long[0]);
-            for (Long orderId : keys) {
+            for (final Long orderId : keys) {
                 cancelOrder(orderId, engine, results::add);
             }
         } else {
@@ -658,11 +653,11 @@ public final class OrderManager {
                     aggressorReleased = true;
                 }
             } else {
-                /// Passive (resting) side: update its OrderState so subsequent
-                /// lifecycle operations (cancel/replace) see the correct cumQty.
-                /// The engine emits resting-side fill events with cumulativeQuantity=0,
-                /// so we accumulate fillQuantity into the existing state instead of
-                /// overwriting. Fully-filled resting orders are released.
+                // Passive (resting) side: update its OrderState so subsequent
+                // lifecycle operations (cancel/replace) see the correct cumQty.
+                // The engine emits resting-side fill events with cumulativeQuantity=0,
+                // so we accumulate fillQuantity into the existing state instead of
+                // overwriting. Fully-filled resting orders are released.
                 int passiveExec = event.execType();
                 if (passiveExec == ExecType.FILL.wireValue()
                         || passiveExec == ExecType.PARTIAL_FILL.wireValue()) {
@@ -675,9 +670,9 @@ public final class OrderManager {
                         }
                     }
                 } else if (passiveExec == ExecType.CANCELLED.wireValue()) {
-                    /// Resting order cancelled by the engine (e.g., SMP CANCEL_RESTING /
-                    /// CANCEL_BOTH). Release its state and indexes so it stops appearing
-                    /// in cancel-all targets and the live order count.
+                    // Resting order cancelled by the engine (e.g., SMP CANCEL_RESTING /
+                    // CANCEL_BOTH). Release its state and indexes so it stops appearing
+                    // in cancel-all targets and the live order count.
                     OrderState passiveState = orderStates.get(event.orderId());
                     if (passiveState != null) {
                         releasePassiveState(passiveState, event.orderId(), OrderState.CANCELLED);
@@ -696,9 +691,9 @@ public final class OrderManager {
         return copy;
     }
 
-    /// -------------------------------------------------------------------------
-    /// Index management
-    /// -------------------------------------------------------------------------
+    // -------------------------------------------------------------------------
+    // Index management
+    // -------------------------------------------------------------------------
 
     /// Adds an orderId to a per-key index bucket.
     ///
@@ -734,9 +729,9 @@ public final class OrderManager {
         }
     }
 
-    /// -------------------------------------------------------------------------
-    /// Event builders
-    /// -------------------------------------------------------------------------
+    // -------------------------------------------------------------------------
+    // Event builders
+    // -------------------------------------------------------------------------
 
     /// Claims the next pre-allocated event from the pool, growing (with a
     /// surfaced WARN) only if a single command emits more events than the
@@ -749,7 +744,7 @@ public final class OrderManager {
         }
         eventPoolGrowth++;
         if (eventPoolGrowth == 1 || eventPoolGrowth % 64 == 0) {
-            log.warn("OrderManager event pool grew past its pre-sized capacity "
+            LOG.warn("OrderManager event pool grew past its pre-sized capacity "
                     + "({} entries, growth #{}). Increase the order-state pool size "
                     + "(market.matching.order-state-pool-size) that bounds it.",
                     eventPool.size(), eventPoolGrowth);
@@ -1018,7 +1013,7 @@ public final class OrderManager {
     /// @param engine the CLOB engine to reset
     public void reset(final ClobMatchingEngine engine) {
         // Return all OrderState objects to the pool
-        for (OrderState state : orderStates.values()) {
+        for (final OrderState state : orderStates.values()) {
             statePool.release(state);
         }
         orderStates.clear();
@@ -1037,9 +1032,9 @@ public final class OrderManager {
         stopList.clear();
     }
 
-    /// -------------------------------------------------------------------------
-    /// T-0044 — All-Or-None facility (off-ladder resting + re-evaluation)
-    /// -------------------------------------------------------------------------
+    // -------------------------------------------------------------------------
+    // T-0044 — All-Or-None facility (off-ladder resting + re-evaluation)
+    // -------------------------------------------------------------------------
 
     /// Removes the given orderId from the AON facility. No-op if not parked.
     private void removeFromAonFacility(final long orderId) {
@@ -1081,7 +1076,7 @@ public final class OrderManager {
         }
         // Snapshot FIFO order so removals during iteration don't disturb indexing.
         long[] snapshot = aonFifo.toLongArray();
-        for (long orderId : snapshot) {
+        for (final long orderId : snapshot) {
             OrderState state = restingAonByOrderId.get(orderId);
             if (state == null || state.leavesQty() <= 0
                     || state.status() != OrderState.WORKING) {

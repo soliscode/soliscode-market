@@ -64,7 +64,7 @@ import io.aeron.driver.MediaDriver;
 @ConditionalOnProperty(name = "market.topology", havingValue = "ROLE_DRIVEN")
 public class MatchingTransportConfiguration {
 
-    private static final Logger log = LoggerFactory.getLogger(MatchingTransportConfiguration.class);
+    private static final Logger LOG = LoggerFactory.getLogger(MatchingTransportConfiguration.class);
 
     private final String channelType;
     private final String chroniclePath;
@@ -94,10 +94,10 @@ public class MatchingTransportConfiguration {
     @Bean
     public Codec<MatchingCommand, MatchingEvent> codec() {
         if ("TEXT".equalsIgnoreCase(codecType)) {
-            log.info("Matching transport codec: TEXT");
+            LOG.info("Matching transport codec: TEXT");
             return new TextCodec();
         }
-        log.info("Matching transport codec: SBE");
+        LOG.info("Matching transport codec: SBE");
         return new SbeCodec();
     }
 
@@ -137,11 +137,11 @@ public class MatchingTransportConfiguration {
         }
         if ("CHRONICLE".equalsIgnoreCase(channelType)) {
             Path root = requireChroniclePath();
-            log.info("Matching transport: CHRONICLE rootDir={}", root);
+            LOG.info("Matching transport: CHRONICLE rootDir={}", root);
             return new ChronicleQueueTransport<>(root, codec);
         }
         int capacity = transport.inboundQueueCapacity();
-        log.info("Matching transport: IN_PROCESS capacity={}", capacity);
+        LOG.info("Matching transport: IN_PROCESS capacity={}", capacity);
         return new InProcessTransport<>(capacity, InProcessTransport.QueueMode.MPSC);
     }
 
@@ -199,7 +199,7 @@ public class MatchingTransportConfiguration {
         String key = environment.getProperty("market.lease.etcd.key", "/market/lease/matching/shard-0");
         String holder = environment.getProperty("spring.profiles.active", "matching") + "@"
                 + ProcessHandle.current().pid();
-        log.info("Matching lease: ETCD key={} ttlSeconds={} holder={}", key, lease.ttlSeconds(), holder);
+        LOG.info("Matching lease: ETCD key={} ttlSeconds={} holder={}", key, lease.ttlSeconds(), holder);
         return new EtcdMatchingLease(lease.etcd().endpoints(), key, holder, Math.max(1, lease.ttlSeconds()));
     }
 

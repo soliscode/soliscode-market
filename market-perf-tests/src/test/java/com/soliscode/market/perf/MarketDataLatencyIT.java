@@ -56,7 +56,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 @TestMethodOrder(MethodOrderer.MethodName.class)
 class MarketDataLatencyIT extends IncrementalTopologyASystemTest {
 
-    private static final Logger log = LoggerFactory.getLogger(MarketDataLatencyIT.class);
+    private static final Logger LOG = LoggerFactory.getLogger(MarketDataLatencyIT.class);
 
     /// Symbol exercised by all three scenarios. Matches the existing
     /// `application-topology-a-incremental.yml` instrument set.
@@ -156,7 +156,7 @@ class MarketDataLatencyIT extends IncrementalTopologyASystemTest {
                     java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd-HH:mm:ss.SSS"))
                     .getBytes(java.nio.charset.StandardCharsets.US_ASCII));
             orderEntryClient.send(enc);
-        } catch (RuntimeException ignored) {
+        } catch (final RuntimeException ignored) {
             // best-effort cleanup; per-test setup will mass-cancel again
         }
     }
@@ -237,7 +237,7 @@ class MarketDataLatencyIT extends IncrementalTopologyASystemTest {
     @DisplayName("aa multi instrument push latency n2 p99 below dev slo")
     void aaMultiInstrumentPushLatencyN2P99BelowDevSlo() throws Exception {
         if (!LatencyTaps.enabled()) {
-            log.warn("PERF md.push.n2 SKIPPED — latency taps disabled. "
+            LOG.warn("PERF md.push.n2 SKIPPED — latency taps disabled. "
                     + "Re-run with -Dmarket.perf.latency-taps=true.");
             return;
         }
@@ -337,7 +337,7 @@ class MarketDataLatencyIT extends IncrementalTopologyASystemTest {
                 .as("paired BookChanged → 35=X samples across both instruments")
                 .isGreaterThan((int) (totalOrders * 0.5));
 
-        log.info("PERF md.push.n2 instruments=2 (AAPL+MSFT) aapl_n={} msft_n={} unpaired={}",
+        LOG.info("PERF md.push.n2 instruments=2 (AAPL+MSFT) aapl_n={} msft_n={} unpaired={}",
                 aaplLat.size(), msftLat.size(), skipped);
         reportPercentiles("md.push.n2 (aapl)", toArr(aaplLat),
                 "anchor: single-instrument dev-A baseline ~13.7 ms p99 (T-0097)");
@@ -366,7 +366,7 @@ class MarketDataLatencyIT extends IncrementalTopologyASystemTest {
     @DisplayName("ab subscriber count push latency k3 p99 below dev slo")
     void abSubscriberCountPushLatencyK3P99BelowDevSlo() throws Exception {
         if (!LatencyTaps.enabled()) {
-            log.warn("PERF md.push.k3 SKIPPED — latency taps disabled. "
+            LOG.warn("PERF md.push.k3 SKIPPED — latency taps disabled. "
                     + "Re-run with -Dmarket.perf.latency-taps=true.");
             return;
         }
@@ -457,7 +457,7 @@ class MarketDataLatencyIT extends IncrementalTopologyASystemTest {
                     .as("seqNos where all 3 subscribers received the 35=X")
                     .isGreaterThan((int) (PUSH_ORDERS * 0.5));
 
-            log.info("PERF md.push.k3 subscribers=3 sub1_n={} sub2_n={} sub3_n={} all3_paired={}",
+            LOG.info("PERF md.push.k3 subscribers=3 sub1_n={} sub2_n={} sub3_n={} all3_paired={}",
                     lat1.size(), lat2.size(), lat3.size(), paired);
             reportPercentiles("md.push.k3 (sub1)", toArr(lat1),
                     "anchor: K=1 dev-A baseline ~13.7 ms p99 (T-0097)");
@@ -494,7 +494,7 @@ class MarketDataLatencyIT extends IncrementalTopologyASystemTest {
     @DisplayName("incremental push latency p99 below dev slo")
     void incrementalPushLatencyP99BelowDevSlo() throws Exception {
         if (!LatencyTaps.enabled()) {
-            log.warn("PERF md.push SKIPPED — latency taps disabled. "
+            LOG.warn("PERF md.push SKIPPED — latency taps disabled. "
                     + "Re-run with -Dmarket.perf.latency-taps=true to capture the "
                     + "matching-side BookChanged → 35=X push percentiles.");
             return;
@@ -579,7 +579,7 @@ class MarketDataLatencyIT extends IncrementalTopologyASystemTest {
         for (int i = 0; i < pushLatencyNs.size(); i++) {
             samples[i] = pushLatencyNs.get(i);
         }
-        log.info("PERF md.push paired_samples={} unpaired={} (events with emit-tap but no 35=X arrival)",
+        LOG.info("PERF md.push paired_samples={} unpaired={} (events with emit-tap but no 35=X arrival)",
                 samples.length, skipped);
         reportPercentiles("md.push", samples,
                 "anchor: Nasdaq ITCH multicast venue-internal 30–75 µs; "
@@ -613,13 +613,13 @@ class MarketDataLatencyIT extends IncrementalTopologyASystemTest {
             orderEntryClient.send(warm);
         }
         orderEntryClient.awaitExecReport("MD-WU-" + (warmupCount - 1), Duration.ofSeconds(30));
-        log.info("PERF md warmup complete orders={} rate={}/s", warmupCount, WARMUP_RATE);
+        LOG.info("PERF md warmup complete orders={} rate={}/s", warmupCount, WARMUP_RATE);
     }
 
     private static void reportPercentiles(final String label, final long[] samplesNs,
                                            final @Nullable String anchorNote) {
         if (samplesNs.length == 0) {
-            log.warn("PERF {} n=0 — no samples", label);
+            LOG.warn("PERF {} n=0 — no samples", label);
             return;
         }
         long[] sorted = Arrays.copyOf(samplesNs, samplesNs.length);
@@ -629,7 +629,7 @@ class MarketDataLatencyIT extends IncrementalTopologyASystemTest {
         double p99 = percentile(sorted, 0.99) / 1_000_000.0;
         double p999 = percentile(sorted, 0.999) / 1_000_000.0;
         double max = sorted[sorted.length - 1] / 1_000_000.0;
-        log.info("PERF {} n={} p50={} ms p95={} ms p99={} ms p99.9={} ms max={} ms",
+        LOG.info("PERF {} n={} p50={} ms p95={} ms p99={} ms p99.9={} ms max={} ms",
                 label,
                 samplesNs.length,
                 String.format("%.3f", p50),
@@ -638,7 +638,7 @@ class MarketDataLatencyIT extends IncrementalTopologyASystemTest {
                 String.format("%.3f", p999),
                 String.format("%.3f", max));
         if (anchorNote != null) {
-            log.info("PERF {} {}", label, anchorNote);
+            LOG.info("PERF {} {}", label, anchorNote);
         }
     }
 

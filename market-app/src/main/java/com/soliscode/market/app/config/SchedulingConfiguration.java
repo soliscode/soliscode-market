@@ -53,7 +53,7 @@ public class SchedulingConfiguration {
                 outcome = result == null ? "no administrative cut due"
                         : result.outcome() + " for " + result.businessDate() + ": " + result.detail();
             }
-        } catch (RuntimeException e) {
+        } catch (final RuntimeException e) {
             outcome = "failed: " + e;
             throw e;
         } finally {

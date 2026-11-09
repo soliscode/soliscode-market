@@ -26,7 +26,7 @@ import com.soliscode.market.api.PollIdle;
 /// MPSC-safe (multiple session and admin threads write).
 public final class SequencerProcessor implements Runnable {
 
-    private static final Logger log = LoggerFactory.getLogger(SequencerProcessor.class);
+    private static final Logger LOG = LoggerFactory.getLogger(SequencerProcessor.class);
     private static final int DRAIN_LIMIT = 256;
 
     private final MpscArrayQueue<FrameEnvelope> inboundQueue;
@@ -84,7 +84,7 @@ public final class SequencerProcessor implements Runnable {
     @Override
     public void run() {
         Thread.currentThread().setName("sequencer-" + shardId);
-        log.info("SequencerProcessor started: shardId={} nextSeqNo={}", shardId, nextSequenceNumber);
+        LOG.info("SequencerProcessor started: shardId={} nextSeqNo={}", shardId, nextSequenceNumber);
         final PollIdle.Idler idler = PollIdle.newIdler();
         while (running) {
             int drained = drainBatch();
@@ -94,7 +94,7 @@ public final class SequencerProcessor implements Runnable {
         drainBatch();
         logWriter.flush();
         sequenceNumberStore.write(nextSequenceNumber - 1);
-        log.info("SequencerProcessor stopped: shardId={} lastSeqNo={}", shardId, nextSequenceNumber - 1);
+        LOG.info("SequencerProcessor stopped: shardId={} lastSeqNo={}", shardId, nextSequenceNumber - 1);
     }
 
     /// Signals the processor to stop after draining any remaining commands.
@@ -114,7 +114,7 @@ public final class SequencerProcessor implements Runnable {
 
     private void processFrame(final FrameEnvelope envelope) {
         if (leaseCheckOnWrite && !leaseManager.isHeld()) {
-            log.error("Sequencer lost lease before write at seqNo {}; terminating", nextSequenceNumber);
+            LOG.error("Sequencer lost lease before write at seqNo {}; terminating", nextSequenceNumber);
             System.exit(1);
         }
 

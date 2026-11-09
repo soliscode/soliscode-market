@@ -27,12 +27,15 @@ proves the whole project is clean end-to-end. With no `-D` flags it runs
 
 - all unit tests **and** the `market-system-tests` suite (`skip.system.tests`
   defaults to `false`);
-- JaCoCo — coverage agent, report, **and** the per-module coverage *check*
+- JaCoCo — coverage agent, report, **and** the per-module line-coverage *check*
   (`jacoco.check.skip` defaults to `false`);
-- Javadoc generation, gated at `doclint=all` + `failOnWarnings=true` (bound via
-  the `attach-javadocs` execution at the `package` phase; generated codec
-  packages — SBE/Artio/JMH — are doc-lint-excluded via `-Xdoclint/package`);
-- Checkstyle and ErrorProne / NullAway (gating errors);
+- Javadoc, gated at `doclint=all` + `failOnWarnings=true` (the parent's
+  `javadoc-no-fork` execution at `verify`), generated packages included;
+- Checkstyle (the parent's rules and market's `market-rules`, main and test code),
+  ErrorProne / NullAway (every warning is an error), the enforcer and the licence
+  gate, all from the parent ("The parent build", below);
+- the test of market's Checkstyle rules (`config/checkstyle/rules-it`, run by the
+  root's invoker execution at `integration-test`);
 - **OWASP Dependency-Check** (T-0165) — scans the dependency tree for known CVEs,
   bound to `verify` (runs once over the reactor via the `aggregate` goal,
   `failBuildOnCVSS=7` → fails on High/Critical). Needs an **NVD API key** in env
@@ -44,22 +47,80 @@ Expect ~15–25 min wall-clock (the system-test suite dominates; a cold NVD cach
 adds several more on the first run). This is the authoritative pre-merge / CI build.
 
 > Per-module JaCoCo floors (`jacoco.minimum.coverage`) are enforced
-> **regression floors** set just under each module's current actual coverage,
-> not aspirational targets. Raising them toward the historical 0.80 goal is
-> tracked as a follow-up (T-0164).
+> **regression floors** of **line** coverage (the parent's counter), each the
+> module's measured line coverage rounded down to two places when T-0371 moved
+> market onto the parent, not aspirational targets. Every module with
+> `src/main/java` sets one; the parent's enforcer fails a module that does not.
+
+The parent fixes its gates, so `-Dcheckstyle.skip`, `-Dmaven.javadoc.skip`,
+`-Denforcer.skip` and `-Derrorprone.severity` no longer do anything; the switches
+that remain are `-DskipTests`, `-Dskip.system.tests`, `-Djacoco.check.skip` and
+`-Ddependency-check.skip`.
 
 **Fast path — opt OUT of the slow/strict stages explicitly.** The speed
 shortcuts are now *flags you pass*, not defaults:
 
 | Goal | Command | Drops |
 |------|---------|-------|
-| Quick gated install (compile + static analysis, no tests/coverage/javadoc/CVE scan) | `mvn -DskipTests -Dskip.system.tests=true -Djacoco.check.skip=true -Dmaven.javadoc.skip=true -Ddependency-check.skip=true install` | tests, system tests, coverage check, Javadoc, OWASP scan |
+| Quick gated install (compile + static analysis + Javadoc, no tests/coverage/CVE scan) | `mvn -DskipTests -Dskip.system.tests=true -Djacoco.check.skip=true -Ddependency-check.skip=true install` | tests, system tests, coverage check, OWASP scan |
 | Per-module unit iteration | `mvn -pl <module> test -Djacoco.check.skip=true` | coverage check, other modules |
 
 > Note: `market-system-tests` binds its surefire `skipTests` to
 > `${skip.system.tests}` (not the global `skipTests`), so the system suite
 > runs even under `-DskipTests` unless you **also** pass
 > `-Dskip.system.tests=true`.
+
+### The parent build (T-0371)
+
+The root POM's parent is `com.soliscode:soliscode-parent:0.1.6`, the shared build of the
+SolisCode libraries (`~/aidev/soliscode-parent`, released locally into `~/.m2`; its guide is
+`docs/guide/`, and "What a child adds" in its `docs/design/reference/build-and-test.md` is the
+reference). Each module's parent is still market's root. Market keeps its own `revision`.
+
+**From the parent (0.1.6).** Java 25 (`maven.compiler.release`), every plugin version, the
+managed versions of JUnit, AssertJ, JSpecify, commons-lang3, commons-math3 and opentest4j, and
+these gates, each fixed in the parent so that no `-D` switch or child property turns it off:
+
+| Gate | Where | What |
+|------|-------|------|
+| Checkstyle (`soliscode-checkstyle`) | `validate`, modules with `src/main/java` or `src/test/java` | `soliscode/checkstyle.xml` from `soliscode-build-tools`, on main and test code |
+| Enforcer (`soliscode-enforcer`) | `validate`, every module | Java 25+, Maven 3.9+, dependency convergence, no `system` scope, no duplicate classes |
+| Coverage minimum (`soliscode-coverage-minimum`) | `validate`, modules with main code | the module sets `jacoco.minimum.coverage` |
+| Licences (`soliscode-license`) | `validate`, modules with Java | every dependency, every scope, under an OSI-approved licence |
+| ErrorProne 2.52.0 + NullAway 0.14.3 (`default-compile`) | `compile`, modules with an empty `.errorprone` file | main code only; every warning fails the compile; NullAway at ERROR over `com.soliscode` |
+| Javadoc (`soliscode-javadoc`) | `verify` | doclint `all`, warnings fail, `protected` members and up, generated packages included but for JMH's `jmh_generated` |
+| JaCoCo (`soliscode-prepare-agent`, `soliscode-coverage-report`, `soliscode-coverage-check`) | the agent at `initialize` in every module (it only sets `argLine`); the report and check at `verify`, modules with main code | BUNDLE **line** coverage at least `jacoco.minimum.coverage`, over every class but those in a package named `generated`, `artiogen` or `jmh_generated` (SBE, Artio and JMH output; the parent's `excludes`, 0.1.6); `-Djacoco.check.skip=true` skips the check alone |
+| Surefire | `test` | runs `**/*Test.java` only, with the JUnit tree reporter |
+| Gate guard (`soliscode-guard*`, enforcer) | `validate`, every module | fails the build, naming the gate, when market's own configuration or a property changes one: a gate plugin's version or dependencies, its phase, or a setting that narrows it (JaCoCo `includes`/`excludes`, Checkstyle suppressions, Javadoc package excludes, ErrorProne options that turn a check off, a Surefire `argLine` without `@{argLine}`). The parent's "What a child cannot change" has the full list. |
+
+The parent also flattens the installed POMs (`${revision}` resolved) and needs
+`.mvn/jvm.config` (its `--add-exports` / `--add-opens` lines), so the compiler runs ErrorProne
+in Maven's own JVM, without forking.
+
+**What market adds** (root `pom.xml` unless named):
+
+| What | Why |
+|------|-----|
+| Dependency versions and BOMs (Netty, Log4j, Tomcat, Spring Boot, WebUI, gRPC, …), with `chronicle-core`, `guava` and `asm` managed to one version each | the parent's dependency convergence; each pin's comment gives the two versions it settles |
+| `javax.annotation-api` excluded from `vertx-grpc`; JMH excluded from `artio-system-tests`; `log4j-slf4j2-impl` dropped from `market-perf-tests` and `market-container-tests` | the licence gate (no class uses the first two) and duplicate classes (two SLF4J bindings) |
+| `market-rules` Checkstyle execution: `config/checkstyle/market-rules.xml` | market's own rules, beside the parent's: `NoDirectWallClock` (T-0218), layer isolation (`LayerIsolation*`: the main code of market-session, -matching, -rfq and -marketdata imports only market-api and its own packages), `NoSpringAnnotationsOutsideApp`, no `javax.inject`, `UniqueProperties` |
+| `market-rules-it` invoker execution (root only, `integration-test`) | the rules' test: each build under `config/checkstyle/rules-it` breaks one rule and must fail on it (its `postbuild.groovy` checks), and `market-orchestrator` is a control that must pass |
+| `ban-kafka-clients` enforcer execution | ADR 037 rule I-1 (`kafka.ban.skip` only in market-event-feed and the system tests) |
+| OWASP `dependency-check` aggregate at `verify`, `failBuildOnCVSS=7`, `config/owasp/dependency-check-suppressions.xml` | the parent's check is advisory and on request only |
+| compiler `parameters=true`; Spring Boot plugin (`includeOptional`); Failsafe at the parent's Surefire version; SBE tool | Spring 7 handler names (T-0193), the boot jars, the `*IT` / `*SoakIT` / perf tests |
+| the `argLine` property: the test JVMs' flags | JaCoCo's agent is put in front of it; a module with more flags sets the property again or writes `<argLine>@{argLine} …</argLine>` (as market-system-tests does), never a plain `<argLine>`, which would drop the agent |
+| `.errorprone` in every module with main code, `jacoco.minimum.coverage` in each | the parent's ErrorProne profile and coverage gate |
+
+Generated code is checked by Javadoc like any other (it passes; JMH's `jmh_generated` is the
+parent's one exception), left out of ErrorProne (the parent's `generated-sources` exclusion),
+and left out of coverage by the parent (its `excludes`, which took the place of market's
+T-0164 list). Hand-written code never goes in a package with one of those names: it would not
+be measured. The gate guard refuses a child's own JaCoCo `includes`/`excludes`, so the
+per-module exclusion of wiring classes in market-app, -session and -admin is gone, and those
+floors are measured with the wiring classes in (T-0371).
+The gates' executions have ids of the parent's own (`soliscode-…`), so an execution of a
+common id in a module POM (`check`, `default-prepare-agent`) runs beside the gate and cannot
+cancel or narrow it.
 
 ### System-test invocations (T-0154)
 
@@ -445,25 +506,15 @@ This symlinks every script under `scripts/git-hooks/` into `.git/hooks/` (backin
 
 | Hook | What it does | Bypass (use sparingly) |
 |---|---|---|
-| `pre-commit` | For each staged `.java`, resolves owning Maven module, runs `mvn -pl <modules> -am -DskipTests -Djacoco.check.skip=true validate compile test-compile`. Checkstyle and ErrorProne + NullAway run via Maven's normal validate / compile phases. The hook **never** passes `-Dcheckstyle.skip` or `-Derrorprone.severity=WARN` — those flags are explicitly prohibited by [CLAUDE.md §"Static-Analysis Gates — Definition of Done"](../../CLAUDE.md). | `git commit --no-verify` (WIP branches only; never on `main`) |
+| `pre-commit` | For each staged `.java` in a module, resolves the owning Maven module and runs `mvn -pl <modules> -am -DskipTests -Djacoco.check.skip=true validate compile test-compile`; a staged file under `config/checkstyle/rules-it` runs the rules test (`mvn -N integration-test`). Checkstyle, the enforcer, the licence gate and ErrorProne + NullAway run in Maven's normal validate / compile phases, fixed by the parent so that no flag turns them off. | `git commit --no-verify` (WIP branches only; never on `main`) |
 | `pre-push` | Refuses force-pushes to `refs/heads/main` (any non-fast-forward push to main fails with a clear error). Other branches are unguarded — feature branches and WIP refs can force-push freely. | `git push --no-verify` (emergencies only) |
 
-**Static-analysis ratchet.** The parent POM's `errorprone.opts.checks` is the explicit ERROR-severity list. As of 2026-05-19 it gates:
-
-- `NullAway` — null-safety
-- `UnnecessarilyFullyQualified` — `java.util.Objects` written out when `Objects` is already imported
-- `ArrayRecordComponent` — `record` types with `byte[]` payloads (use a `final class` or `@SuppressWarnings` with justification)
-- `NonAtomicVolatileUpdate` — `volatile++` outside a `@SuppressWarnings`'d single-writer invariant (e.g., the seq-lock writer in `DepthCacheEntry`)
-- `UnusedVariable` — unused fields and parameters
-- `RedundantControlFlow` — dead `continue` / `break`
-- `BooleanLiteral` — `Boolean.TRUE` / `Boolean.FALSE` where the primitive literal suffices
-
-Adding a check to this list is a one-way ratchet: promote a check ONCE every existing finding for it is fixed or covered by `@SuppressWarnings` with a justification comment. Removing a check is a regression — file a paydown task first.
+**ErrorProne severity.** Since T-0371 every ErrorProne warning fails the compile (the parent's `failOnWarning`), and NullAway runs at ERROR: there is no per-check list to ratchet any more. Market's earlier list (`ArrayRecordComponent`, `NonAtomicVolatileUpdate`, `UnusedVariable`, `RedundantControlFlow`, `BooleanLiteral`) is a subset of what now fails. One check market had turned on no longer runs: `UnnecessarilyFullyQualified` is off by default in ErrorProne 2.52.0, and the parent does not enable it, so a needlessly qualified name (`java.util.Objects.requireNonNull` with `Objects` importable) is no longer refused. How to act on a finding: [static-analysis.md](static-analysis.md).
 
 **IntelliJ IDEA setup:**
 
 1. Install the *Checkstyle-IDEA* plugin (Preferences → Plugins → Marketplace).
-2. Configure it to use the project ruleset: Preferences → Tools → Checkstyle → add → `config/checkstyle/checkstyle.xml` → set as default → enable "Scan Test Sources".
+2. Configure it with both rulesets: Preferences → Tools → Checkstyle → add the parent's `soliscode/checkstyle.xml` (from `soliscode-build-tools-0.1.6.jar` in `~/.m2/repository/com/soliscode/soliscode-build-tools/0.1.6/`, or `~/aidev/soliscode-parent/soliscode-build-tools/src/main/resources/soliscode/checkstyle.xml`) and market's `config/checkstyle/market-rules.xml` → make both active → enable "Scan Test Sources".
 3. NullAway / ErrorProne run via the Maven import — no plugin setup needed; findings appear in the *Build* tool window when you run `mvn compile`.
 
 ### Test Framework

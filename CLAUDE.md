@@ -89,14 +89,15 @@ Not routine:
 
 ## Static-analysis gates
 
-Checkstyle, ErrorProne and NullAway failures are build failures. Before calling Java work done:
+The gates come from the parent POM, `com.soliscode:soliscode-parent:0.1.6` (`~/aidev/soliscode-parent`, installed in `~/.m2`): Checkstyle on main and test code, ErrorProne and NullAway (every warning fails the compile), Javadoc (doclint `all`), JaCoCo line coverage, the enforcer (dependency convergence, duplicate classes) and the licence gate. The parent fixes each one, so no `-D` switch turns it off. Market adds its own Checkstyle rules (`config/checkstyle/market-rules.xml`), `ban-kafka-clients` and the OWASP gate. `docs/tech-design/reference/build-and-test.md` ("The parent build") says what comes from where.
+
+Before calling Java work done:
 1. Run `mvn -pl <modules> -am validate compile`, or the gated install.
 2. Confirm zero new violations and zero new warnings. Passing unit tests is not a substitute.
 
 Don't use these without the user's approval **in the current session** (approval on another task doesn't carry over):
-- `-Dcheckstyle.skip=true`
-- `-Derrorprone.severity=WARN`
 - `-Dmaven.test.skip=true` (it skips test compilation; `-DskipTests` is fine)
+- configuration that narrows a parent gate: a plugin configuration, property or profile switch the parent's `build-and-test.md` lists under "Flags never to use" or "What a child cannot change" (Checkstyle `excludes` or `suppressionsLocation`, Javadoc `excludePackageNames`, JaCoCo `excludes`, `-P '!error-prone'`, and so on). The parent's gate guard refuses most of them at `validate`.
 - a per-file `<SuppressionSingleFilter>`
 - `@SuppressWarnings("NullAway")` or `@SuppressWarnings("checkstyle:…")` on production code
 
@@ -144,7 +145,7 @@ How to read and fix findings: `docs/tech-design/reference/static-analysis.md`.
 
 ## Conventions
 
-- **Java style:** checkstyle (`config/checkstyle/checkstyle.xml`) enforces it. That means final parameters and fields, no public static fields, import order, and lines up to 120 characters. Naming follows `docs/tech-design/reference/java-conventions.md`.
+- **Java style:** Checkstyle enforces it: the parent's rules (`soliscode/checkstyle.xml` in soliscode-build-tools) and market's own (`config/checkstyle/market-rules.xml`: the venue clock, layer isolation, Spring confinement). That means final parameters (catch and for-each variables too) and fields, constants in UPPER_SNAKE_CASE (the logger is `LOG`), no `System.out`/`System.err` prints, `main()` only in a class named `*Main` or `*Application`, no public static fields, import order, and lines up to 120 characters. Naming follows `docs/tech-design/reference/java-conventions.md`.
 - **Tests:** unit tests live in each module's `src/test/java`, tagged `@Tag("unit")` or `@Tag("integration")`. New public behaviour gets a unit test in its own module.
 - **Java navigation:** use the `LSP` tool (jdtls-lsp plugin) for semantic questions: definitions, references, implementations, call hierarchy. Run `findReferences` before renaming or removing a non-private symbol. It has no diagnostics or rename operations: compile with `mvn -pl <m> compile -q` and edit the call sites it lists.
 - **Mermaid:** no semicolons in diagrams (node text, edge labels, `Note over`). Mermaid treats `;` as a statement end.

@@ -47,10 +47,10 @@ public final class EtcdMigrationProgressReader {
                 return Optional.empty();
             }
             return Optional.of(mapper.readValue(resp.getKvs().get(0).getValue().getBytes(), MigrationProgress.class));
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException("interrupted reading migration progress", e);
-        } catch (ExecutionException | TimeoutException | JacksonException e) {
+        } catch (final ExecutionException | TimeoutException | JacksonException e) {
             throw new IllegalStateException("failed reading migration progress of instrument " + instrumentId, e);
         }
     }

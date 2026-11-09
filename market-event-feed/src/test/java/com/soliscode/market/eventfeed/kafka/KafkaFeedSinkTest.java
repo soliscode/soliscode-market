@@ -78,7 +78,7 @@ class KafkaFeedSinkTest {
     @AfterEach
     void closeAll() throws Exception {
         Collections.reverse(closeables);
-        for (AutoCloseable closeable : closeables) {
+        for (final AutoCloseable closeable : closeables) {
             closeable.close();
         }
         if (sink != null) {

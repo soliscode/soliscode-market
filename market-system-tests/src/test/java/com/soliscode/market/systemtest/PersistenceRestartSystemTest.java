@@ -502,7 +502,7 @@ class PersistenceRestartSystemTest {
                     .as("started mid-session: the scheduled state is continuous trading")
                     .isEqualTo(TradingState.CONTINUOUS);
             client1 = startClient(ctx1, oePort1, ctx1.getBean(MediaDriver.class));
-            for (String[] order : new String[][] {{todayId, "20260105"}, {nextWeekId, "20260112"}}) {
+            for (final String[] order : new String[][] {{todayId, "20260105"}, {nextWeekId, "20260112"}}) {
                 client1.send(ArtioNewOrderSingleBuilder.create().clOrdId(order[0]).symbol("AAPL").side('1')
                         .orderType('2').timeInForce('6').expireDate(order[1]).quantity("10").price("1").build(),
                         order[0]);

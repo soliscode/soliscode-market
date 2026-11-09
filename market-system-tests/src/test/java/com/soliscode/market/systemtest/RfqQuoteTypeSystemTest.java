@@ -191,7 +191,7 @@ class RfqQuoteTypeSystemTest extends TopologyASystemTest {
     private FixView awaitReport(final String clOrdId) {
         long deadline = System.nanoTime() + TIMEOUT.toNanos();
         while (System.nanoTime() < deadline) {
-            for (FixView m : artioOrderEntryClient.capturedMessages()) {
+            for (final FixView m : artioOrderEntryClient.capturedMessages()) {
                 if ("8".equals(m.msgType()) && m.isSetField(FixTags.CL_ORD_ID)
                         && clOrdId.equals(m.getString(FixTags.CL_ORD_ID))) {
                     return m;
@@ -210,7 +210,7 @@ class RfqQuoteTypeSystemTest extends TopologyASystemTest {
     private static FixView statusReport(final ArtioFixTestClient dealer, final String quoteId) {
         long deadline = System.nanoTime() + TIMEOUT.toNanos();
         while (System.nanoTime() < deadline) {
-            for (FixView m : dealer.capturedMessages()) {
+            for (final FixView m : dealer.capturedMessages()) {
                 if ("AI".equals(m.msgType()) && m.isSetField(FixTags.QUOTE_ID)
                         && quoteId.equals(m.getString(FixTags.QUOTE_ID)) && m.isSetField(FixTags.QUOTE_STATUS)) {
                     return m;

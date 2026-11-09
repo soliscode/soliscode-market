@@ -23,7 +23,7 @@ import com.soliscode.market.api.RfqEvent;
 /// Thread safety: [#offerMatching] and [#offerRfq] from any thread; [#poll] from the recorder's.
 public final class AuditFeed implements AuditSource {
 
-    private static final Logger log = LoggerFactory.getLogger(AuditFeed.class);
+    private static final Logger LOG = LoggerFactory.getLogger(AuditFeed.class);
     private static final long LOG_INTERVAL_NANOS = TimeUnit.SECONDS.toNanos(1);
     private static final int LONGS = 7;
     private static final int INTS = 5;
@@ -116,7 +116,7 @@ public final class AuditFeed implements AuditSource {
                 long now = System.nanoTime();
                 long last = lastDropLog.get();
                 if (now - last >= LOG_INTERVAL_NANOS && lastDropLog.compareAndSet(last, now)) {
-                    log.error("Audit feed full: an execution's trade record was dropped ({} so far)", count);
+                    LOG.error("Audit feed full: an execution's trade record was dropped ({} so far)", count);
                 }
                 return false;
             } else {

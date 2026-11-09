@@ -148,8 +148,8 @@ public final class StopList {
             }
         }
 
-        /// Sell stops: triggered when lowPx <= stopPrice → key = Long.MAX_VALUE - stopPrice
-        /// A sell stop triggers when stopPrice >= lowPx, i.e., key <= Long.MAX_VALUE - lowPx
+        // Sell stops: triggered when lowPx <= stopPrice → key = Long.MAX_VALUE - stopPrice
+        // A sell stop triggers when stopPrice >= lowPx, i.e., key <= Long.MAX_VALUE - lowPx
         long sellKeyThreshold = Long.MAX_VALUE - lowPx;
         for (int i = 0; i < sellStopsByPrice.size(); i++) {
             long key = sellStopsByPrice.keyAt(i);
@@ -168,7 +168,7 @@ public final class StopList {
     ///
     /// @param triggered the entries to remove
     public void removeTriggered(final List<StopEntry> triggered) {
-        for (StopEntry entry : triggered) {
+        for (final StopEntry entry : triggered) {
             remove(entry.orderId());
         }
     }
@@ -178,7 +178,7 @@ public final class StopList {
     /// @return the triggered-pending count
     public int getTriggeredPendingCount() {
         int count = 0;
-        for (StopEntry e : stopIndex.values()) {
+        for (final StopEntry e : stopIndex.values()) {
             if (e.state()
                     == StopEntry.TRIGGERED_PENDING) {
                 count++;
@@ -198,7 +198,7 @@ public final class StopList {
     /// @param out pre-allocated list to receive triggered-pending entries
     public void collectTriggeredPending(final List<StopEntry> out) {
         out.clear();
-        for (StopEntry e : stopIndex.values()) {
+        for (final StopEntry e : stopIndex.values()) {
             if (e.state() == StopEntry.TRIGGERED_PENDING) {
                 out.add(e);
             }
@@ -262,7 +262,7 @@ public final class StopList {
 
     private static void writeSide(final SnapshotBuffer out, final SortedLongKeyMap<ArrayDeque<StopEntry>> side) {
         for (int i = 0; i < side.size(); i++) {
-            for (StopEntry stop : side.valueAt(i)) {
+            for (final StopEntry stop : side.valueAt(i)) {
                 SnapshotSections.writeStop(out, stop);
             }
         }
@@ -273,19 +273,19 @@ public final class StopList {
     ///
     /// @param consumer receives each `StopEntry`
     public void forEachStop(final Consumer<StopEntry> consumer) {
-        for (StopEntry entry : stopIndex.values()) {
+        for (final StopEntry entry : stopIndex.values()) {
             consumer.accept(entry);
         }
     }
 
-    /// -------------------------------------------------------------------------
-    /// Internal helpers
-    /// -------------------------------------------------------------------------
+    // -------------------------------------------------------------------------
+    // Internal helpers
+    // -------------------------------------------------------------------------
 
     private void clearMap(final SortedLongKeyMap<ArrayDeque<StopEntry>> map) {
         for (int i = 0; i < map.size(); i++) {
             ArrayDeque<StopEntry> deque = map.valueAt(i);
-            for (StopEntry entry : deque) {
+            for (final StopEntry entry : deque) {
                 entryPool.release(entry);
             }
             deque.clear();

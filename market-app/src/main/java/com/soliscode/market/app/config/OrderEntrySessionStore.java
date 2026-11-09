@@ -68,7 +68,7 @@ public final class OrderEntrySessionStore implements AutoCloseable {
         }
         try {
             Files.createDirectories(engineDirectory);
-        } catch (IOException e) {
+        } catch (final IOException e) {
             throw new IllegalStateException("cannot create the order-entry session store " + engineDirectory
                     + ": " + e.getMessage(), e);
         }
@@ -78,7 +78,7 @@ public final class OrderEntrySessionStore implements AutoCloseable {
         }
         try {
             Files.createDirectories(archiveDirectory);
-        } catch (IOException e) {
+        } catch (final IOException e) {
             throw new IllegalStateException("cannot create the order-entry session archive " + archiveDirectory
                     + ": " + e.getMessage(), e);
         }

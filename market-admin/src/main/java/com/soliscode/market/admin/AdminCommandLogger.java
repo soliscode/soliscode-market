@@ -21,7 +21,7 @@ import com.soliscode.market.api.AdminResponseStatus;
 /// (Rule AD-14)
 public class AdminCommandLogger {
 
-    private static final Logger log = LoggerFactory.getLogger(AdminCommandLogger.class);
+    private static final Logger LOG = LoggerFactory.getLogger(AdminCommandLogger.class);
 
     /// Creates an AdminCommandLogger.
     public AdminCommandLogger() {}
@@ -39,7 +39,7 @@ public class AdminCommandLogger {
         String statusName = resolveStatusName(response.status());
         String commandName = resolveCommandName(command.commandType());
 
-        log.info("ADMIN_COMMAND operator={} commandType={} instrumentId={} sessionId={} " +
+        LOG.info("ADMIN_COMMAND operator={} commandType={} instrumentId={} sessionId={} " +
                  "firmId={} accountId={} correlationId={} status={} seqNo={} elapsedNanos={}",
                  operatorId, commandName, command.instrumentId(), command.sessionId(),
                  command.firmId(), command.accountId(), command.correlationId(),
@@ -47,7 +47,7 @@ public class AdminCommandLogger {
     }
 
     private String resolveStatusName(final int status) {
-        for (AdminResponseStatus s : AdminResponseStatus.values()) {
+        for (final AdminResponseStatus s : AdminResponseStatus.values()) {
             if (s.wireValue() == status) {
                 return s.name();
             }
@@ -56,7 +56,7 @@ public class AdminCommandLogger {
     }
 
     private String resolveCommandName(final int commandType) {
-        for (AdminCommandType t : AdminCommandType.values()) {
+        for (final AdminCommandType t : AdminCommandType.values()) {
             if (t.wireValue() == commandType) {
                 return t.name();
             }

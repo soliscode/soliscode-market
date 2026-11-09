@@ -269,7 +269,7 @@ public class InMemoryInstrumentService implements VenueClockAware, InstrumentSer
     /// @param by         the principal performing the operation
     public void applyInstrumentCreated(final Instrument instrument, final Principal by) {
         index(instrument);
-        for (InstrumentCreatedListener l : createdListeners) {
+        for (final InstrumentCreatedListener l : createdListeners) {
             l.onInstrumentCreated(instrument, by);
         }
     }
@@ -282,7 +282,7 @@ public class InMemoryInstrumentService implements VenueClockAware, InstrumentSer
     /// @param by       the principal performing the operation
     public void applyInstrumentUpdated(final Instrument previous, final Instrument current, final Principal by) {
         index(current);
-        for (InstrumentUpdatedListener l : updatedListeners) {
+        for (final InstrumentUpdatedListener l : updatedListeners) {
             l.onInstrumentUpdated(previous, current, by);
         }
     }
@@ -295,7 +295,7 @@ public class InMemoryInstrumentService implements VenueClockAware, InstrumentSer
     /// @param reason     the halt reason for audit
     public void applyInstrumentHalted(final Instrument instrument, final Principal by, final String reason) {
         index(instrument);
-        for (InstrumentHaltedListener l : haltedListeners) {
+        for (final InstrumentHaltedListener l : haltedListeners) {
             l.onInstrumentHalted(instrument, by, reason);
         }
     }
@@ -308,7 +308,7 @@ public class InMemoryInstrumentService implements VenueClockAware, InstrumentSer
     /// @param reason     the resume reason for audit
     public void applyInstrumentResumed(final Instrument instrument, final Principal by, final String reason) {
         index(instrument);
-        for (InstrumentResumedListener l : resumedListeners) {
+        for (final InstrumentResumedListener l : resumedListeners) {
             l.onInstrumentResumed(instrument, by, reason);
         }
     }
@@ -321,7 +321,7 @@ public class InMemoryInstrumentService implements VenueClockAware, InstrumentSer
     /// @param reason     the suspension reason for audit
     public void applyInstrumentSuspended(final Instrument instrument, final Principal by, final String reason) {
         index(instrument);
-        for (InstrumentSuspendedListener l : suspendedListeners) {
+        for (final InstrumentSuspendedListener l : suspendedListeners) {
             l.onInstrumentSuspended(instrument, by, reason);
         }
     }
@@ -334,7 +334,7 @@ public class InMemoryInstrumentService implements VenueClockAware, InstrumentSer
     /// @param reason     the unsuspend reason for audit
     public void applyInstrumentUnsuspended(final Instrument instrument, final Principal by, final String reason) {
         index(instrument);
-        for (InstrumentUnsuspendedListener l : unsuspendedListeners) {
+        for (final InstrumentUnsuspendedListener l : unsuspendedListeners) {
             l.onInstrumentUnsuspended(instrument, by, reason);
         }
     }

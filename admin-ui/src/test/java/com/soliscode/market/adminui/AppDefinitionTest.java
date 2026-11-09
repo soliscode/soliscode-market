@@ -47,7 +47,7 @@ class AppDefinitionTest {
     @DisplayName("the prod definition passes web uis validator with a topic per table")
     void theProdDefinitionPassesWebUisValidatorWithATopicPerTable() throws IOException {
         String prod = Files.readString(PROD);
-        for (JsonNode table : JSON.readTree(prod).get("tables")) {
+        for (final JsonNode table : JSON.readTree(prod).get("tables")) {
             assertThat(table.path("sourceOptions").path("topic").asString())
                     .isEqualTo("market.${VENUE_ID}.state." + table.get("id").asString());
         }
@@ -60,10 +60,10 @@ class AppDefinitionTest {
     void bothModesShareTheirTablesPanelsAndCommandsOnlyTheSourcesDiffer() throws IOException {
         ObjectNode dev = (ObjectNode) JSON.readTree(Files.readString(DEV));
         ObjectNode prod = (ObjectNode) JSON.readTree(Files.readString(PROD));
-        for (ObjectNode doc : List.of(dev, prod)) {
+        for (final ObjectNode doc : List.of(dev, prod)) {
             doc.remove("dataSources");
             ((ObjectNode) doc.get("app")).remove("title");
-            for (JsonNode table : doc.get("tables")) {
+            for (final JsonNode table : doc.get("tables")) {
                 ((ObjectNode) table).remove("sourceOptions");
             }
         }
@@ -77,16 +77,16 @@ class AppDefinitionTest {
         JsonNode dev = JSON.readTree(Files.readString(DEV));
         Set<String> entities = new HashSet<>(VenueProjections.STANDARD_STATE_ENTITIES);
         entities.add(FeedSink.FEED_STATUS_ENTITY);
-        for (JsonNode table : dev.get("tables")) {
+        for (final JsonNode table : dev.get("tables")) {
             assertThat(entities).as("feed entity for table %s", table.get("id")).contains(table.get("id").asString());
         }
         Set<String> commands = new HashSet<>();
-        for (JsonNode command : dev.get("commands")) {
+        for (final JsonNode command : dev.get("commands")) {
             commands.add(command.get("id").asString());
             assertThat(AdminCommandPlugin.ROUTES).containsKey(command.get("id").asString());
             assertThat(command.get("params").findValuesAsString("id")).contains(AdminCommandPlugin.REASON);
         }
-        for (JsonNode action : actions(dev)) {
+        for (final JsonNode action : actions(dev)) {
             assertThat(commands).contains(action.path("target").path("command").asString());
         }
     }

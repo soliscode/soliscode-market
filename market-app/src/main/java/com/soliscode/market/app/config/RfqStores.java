@@ -116,7 +116,7 @@ final class RfqStores implements AutoCloseable {
         if (o instanceof AutoCloseable c) {
             try {
                 c.close();
-            } catch (Exception e) {
+            } catch (final Exception e) {
                 LOG.warn("Closing an RFQ store failed", e);
             }
         }

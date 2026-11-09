@@ -60,7 +60,7 @@ final class ResumingOrderFlow implements AutoCloseable {
         this.interval = intervalArg;
         this.buyer = new ResumingOrderEntryClient("TESTOE1", "TESTMARKET");
         this.seller = new ResumingOrderEntryClient("TESTOE2", "TESTMARKET");
-        for (ResumingOrderEntryClient client : List.of(buyer, seller)) {
+        for (final ResumingOrderEntryClient client : List.of(buyer, seller)) {
             // Past the per-logon window (T-0123) before an order is written.
             client.writeDelay(Duration.ofSeconds(1));
             assertThat(client.connect(host, port, true, timeout)).as("logon").isTrue();
@@ -99,7 +99,7 @@ final class ResumingOrderFlow implements AutoCloseable {
     /// @param forget how many received messages to forget
     /// @param timeout how long to keep trying
     void reconnect(final int forget, final Duration timeout) {
-        for (ResumingOrderEntryClient client : List.of(buyer, seller)) {
+        for (final ResumingOrderEntryClient client : List.of(buyer, seller)) {
             client.close();
             client.sequenceNumbers(client.nextOutbound(), Math.max(1, client.expectedInbound() - forget));
             assertThat(client.reconnect(host, port, timeout)).as("resumed logon").isTrue();
@@ -113,7 +113,7 @@ final class ResumingOrderFlow implements AutoCloseable {
         running = false;
         try {
             sender.join(5_000L);
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
         }
         LockSupport.parkNanos(settle.toNanos());
@@ -123,7 +123,7 @@ final class ResumingOrderFlow implements AutoCloseable {
     ///
     /// @param scenario what happened, for the messages
     void assertUnharmed(final String scenario) {
-        for (ResumingOrderEntryClient client : List.of(buyer, seller)) {
+        for (final ResumingOrderEntryClient client : List.of(buyer, seller)) {
             String who = scenario + " (" + (client == buyer ? "buyer" : "seller") + ")";
             assertThat(client.logons()).as(who + ": logons (reset, then resumed)").isEqualTo(2);
             assertThat(client.sequenceErrors()).as(who + ": messages below the next expected number").isZero();
@@ -157,7 +157,7 @@ final class ResumingOrderFlow implements AutoCloseable {
         List<String> unacknowledged = new ArrayList<>();
         List<String> refused = new ArrayList<>();
         List<String> unfilled = new ArrayList<>();
-        for (String clOrdId : orders) {
+        for (final String clOrdId : orders) {
             List<ResumingOrderEntryClient.Report> reports = client.reportsOf(clOrdId);
             if (reports.stream().noneMatch(r -> r.execType() == '0')) {
                 unacknowledged.add(clOrdId);
@@ -177,7 +177,7 @@ final class ResumingOrderFlow implements AutoCloseable {
 
     private static int fills(final ResumingOrderEntryClient client) {
         Set<String> execIds = new HashSet<>();
-        for (ResumingOrderEntryClient.Report report : client.executionReports()) {
+        for (final ResumingOrderEntryClient.Report report : client.executionReports()) {
             if (report.execType() == 'F' || report.execType() == '2') {
                 execIds.add(report.execId());
             }

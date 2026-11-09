@@ -28,7 +28,7 @@ import com.soliscode.market.api.RfqTradePrintSink;
 /// Thread safety: exactly one producer thread and one consumer thread.
 public final class RfqTradePrintChannel implements RfqTradePrintSink {
 
-    private static final Logger log = LoggerFactory.getLogger(RfqTradePrintChannel.class);
+    private static final Logger LOG = LoggerFactory.getLogger(RfqTradePrintChannel.class);
 
     /// At most one overflow WARN per this interval.
     private static final long DROP_LOG_INTERVAL_NANOS = 1_000_000_000L;
@@ -162,7 +162,7 @@ public final class RfqTradePrintChannel implements RfqTradePrintSink {
         if (!droppedSinceLog || now - lastDropLogNanos >= DROP_LOG_INTERVAL_NANOS) {
             droppedSinceLog = true;
             lastDropLogNanos = now;
-            log.warn("RFQ trade-print channel full: {} prints dropped so far (md.rfq_print.dropped)", drops);
+            LOG.warn("RFQ trade-print channel full: {} prints dropped so far (md.rfq_print.dropped)", drops);
         }
     }
 }

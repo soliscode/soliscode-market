@@ -102,7 +102,7 @@ public final class ForkStallWatchdog implements LauncherSessionListener {
         try {
             long value = Long.parseLong(property.trim());
             return value > 0 ? value : DEFAULT_STALL_LIMIT_SECONDS;
-        } catch (NumberFormatException e) {
+        } catch (final NumberFormatException e) {
             return DEFAULT_STALL_LIMIT_SECONDS;
         }
     }
@@ -122,7 +122,7 @@ public final class ForkStallWatchdog implements LauncherSessionListener {
     /// @return the dump
     static String threadDump() {
         StringBuilder out = new StringBuilder(64 * 1024);
-        for (ThreadInfo info : ManagementFactory.getThreadMXBean().dumpAllThreads(true, true)) {
+        for (final ThreadInfo info : ManagementFactory.getThreadMXBean().dumpAllThreads(true, true)) {
             out.append('"').append(info.getThreadName()).append("\" #").append(info.getThreadId())
                     .append(info.isDaemon() ? " daemon" : "").append(' ').append(info.getThreadState());
             LockInfo waitingOn = info.getLockInfo();
@@ -136,13 +136,13 @@ public final class ForkStallWatchdog implements LauncherSessionListener {
             StackTraceElement[] stack = info.getStackTrace();
             for (int i = 0; i < stack.length; i++) {
                 out.append("\tat ").append(stack[i]).append('\n');
-                for (MonitorInfo monitor : info.getLockedMonitors()) {
+                for (final MonitorInfo monitor : info.getLockedMonitors()) {
                     if (monitor.getLockedStackDepth() == i) {
                         out.append("\t- locked ").append(monitor).append('\n');
                     }
                 }
             }
-            for (LockInfo sync : info.getLockedSynchronizers()) {
+            for (final LockInfo sync : info.getLockedSynchronizers()) {
                 out.append("\t- holds ").append(sync).append('\n');
             }
             out.append('\n');
@@ -174,7 +174,7 @@ public final class ForkStallWatchdog implements LauncherSessionListener {
             Files.createDirectories(file.getParent());
             Files.writeString(file, header + threadDump(), StandardCharsets.UTF_8);
             LOG.error("FORK STALLED: {}Thread dump in {}. Stopping the fork (T-0295).", header, file);
-        } catch (IOException | RuntimeException e) {
+        } catch (final IOException | RuntimeException e) {
             LOG.error("FORK STALLED: {}The thread dump could not be written ({}). Stopping the fork (T-0295).",
                     header, e.toString());
         }

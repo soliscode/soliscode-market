@@ -124,7 +124,7 @@ final class ArchiverStallReporter implements IdleStrategy {
 
     private void report(final long waitedMillis) {
         StringBuilder stack = new StringBuilder();
-        for (StackTraceElement frame : Thread.currentThread().getStackTrace()) {
+        for (final StackTraceElement frame : Thread.currentThread().getStackTrace()) {
             stack.append("\n\tat ").append(frame);
         }
         LOG.error("ARTIO ENGINE WAITING: engine '{}', thread '{}', has waited {} ms (an archive recording that "

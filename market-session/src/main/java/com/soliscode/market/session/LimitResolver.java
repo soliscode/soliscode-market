@@ -38,7 +38,7 @@ import com.soliscode.market.api.SystemConfigService;
 /// (steps 23-26 of `PreTradeValidator`).
 public final class LimitResolver {
 
-    private static final Logger log = LoggerFactory.getLogger(LimitResolver.class);
+    private static final Logger LOG = LoggerFactory.getLogger(LimitResolver.class);
 
     private final SystemConfigService systemConfigService;
     private final @Nullable MembershipService membershipService;
@@ -64,13 +64,13 @@ public final class LimitResolver {
                          final @Nullable MembershipService membershipServiceArg) {
         this.systemConfigService = systemConfigServiceArg;
         this.membershipService = membershipServiceArg;
-        for (LimitType type : LimitType.values()) {
+        for (final LimitType type : LimitType.values()) {
             ConfigKey<Long> key = RiskKeys.BY_LIMIT_TYPE.get(type);
             if (key == null) {
                 continue;
             }
             systemConfigServiceArg.onChange(key, (k, oldV, newV, src) ->
-                    log.info("Risk limit changed: {}  {} -> {}",
+                    LOG.info("Risk limit changed: {}  {} -> {}",
                             k.name(), oldV, newV));
         }
     }

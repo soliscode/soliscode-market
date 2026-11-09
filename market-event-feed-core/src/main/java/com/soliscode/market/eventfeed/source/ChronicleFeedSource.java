@@ -36,7 +36,7 @@ import org.slf4j.LoggerFactory;
 /// Thread safety: NOT thread-safe; used by the single feed thread.
 public final class ChronicleFeedSource<R> implements FeedSource<R> {
 
-    private static final Logger log = LoggerFactory.getLogger(ChronicleFeedSource.class);
+    private static final Logger LOG = LoggerFactory.getLogger(ChronicleFeedSource.class);
 
     /// Suffix of Chronicle's table-store metadata files; a queue directory is
     /// considered initialised once one exists.
@@ -96,8 +96,8 @@ public final class ChronicleFeedSource<R> implements FeedSource<R> {
                     .rollCycle(rollCycle)
                     .readOnly(true)
                     .build();
-        } catch (RuntimeException e) {
-            log.debug("source {}: queue at {} not readable yet ({})", name, directory, e.toString());
+        } catch (final RuntimeException e) {
+            LOG.debug("source {}: queue at {} not readable yet ({})", name, directory, e.toString());
             return OpenResult.NOT_PRESENT;
         }
         ExcerptTailer opening = opened.createTailer();
@@ -119,7 +119,7 @@ public final class ChronicleFeedSource<R> implements FeedSource<R> {
         }
         queue = opened;
         tailer = opening;
-        log.info("source {}: opened {} read-only at {} ({})", name, directory, position, result);
+        LOG.info("source {}: opened {} read-only at {} ({})", name, directory, position, result);
         return result;
     }
 
@@ -167,8 +167,8 @@ public final class ChronicleFeedSource<R> implements FeedSource<R> {
             // `position` is counted and the unread tail record is not, which
             // nets to exactly the unread count.
             return current.countExcerpts(position, last);
-        } catch (RuntimeException e) {
-            log.debug("source {}: lag not computable ({})", name, e.toString());
+        } catch (final RuntimeException e) {
+            LOG.debug("source {}: lag not computable ({})", name, e.toString());
             return UNKNOWN_LAG;
         }
     }
@@ -189,7 +189,7 @@ public final class ChronicleFeedSource<R> implements FeedSource<R> {
         }
         try (Stream<Path> entries = Files.list(dir)) {
             return entries.anyMatch(p -> p.getFileName().toString().endsWith(METADATA_SUFFIX));
-        } catch (IOException e) {
+        } catch (final IOException e) {
             throw new UncheckedIOException("cannot list venue queue directory " + dir, e);
         }
     }

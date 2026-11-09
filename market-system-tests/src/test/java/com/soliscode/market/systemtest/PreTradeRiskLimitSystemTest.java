@@ -222,7 +222,7 @@ class PreTradeRiskLimitSystemTest extends TopologyASystemTest {
         assertThat(firmOpenOrderTracker.notionalOf(venueOrderId)).isEqualTo(4_000_000_000_000L);
 
         int[] quantities = {410_000, 390_000, 420_000, 380_000, 430_000, 400_000};
-        for (int quantity : quantities) {
+        for (final int quantity : quantities) {
             String replaceId = uniqueId();
             artioOrderEntryClient.send(ArtioOrderCancelReplaceRequestBuilder.create()
                     .origClOrdId(currentId).clOrdId(replaceId).symbol("AAPL")

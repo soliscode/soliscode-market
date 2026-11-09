@@ -55,7 +55,7 @@ public class FixTestClient {
     /// historical setting. Tests can override with the 5-arg ctor.
     public static final int DEFAULT_HEARTBEAT_INTERVAL_SECONDS = 30;
 
-    private static final Logger log = LoggerFactory.getLogger(FixTestClient.class);
+    private static final Logger LOG = LoggerFactory.getLogger(FixTestClient.class);
     private static final char SOH = '';
     private static final DateTimeFormatter SENDING_TIME_FMT =
             DateTimeFormatter.ofPattern("yyyyMMdd-HH:mm:ss.SSS");
@@ -155,7 +155,7 @@ public class FixTestClient {
             s.setTcpNoDelay(true);
             s.connect(new InetSocketAddress(host, port), 5_000);
             s.setSoTimeout(0);
-        } catch (IOException e) {
+        } catch (final IOException e) {
             throw new RuntimeException("Failed to connect to " + host + ":" + port, e);
         }
         this.socket = s;
@@ -174,7 +174,7 @@ public class FixTestClient {
         logonSendTimeNs = System.nanoTime();
         try {
             sendInternal(logon);
-        } catch (IOException e) {
+        } catch (final IOException e) {
             throw new RuntimeException("Failed to send Logon", e);
         }
 
@@ -182,7 +182,7 @@ public class FixTestClient {
             if (!logonLatch.await(20, TimeUnit.SECONDS)) {
                 throw new RuntimeException("Timed out waiting for Logon ack from " + targetCompId);
             }
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new RuntimeException("Interrupted waiting for Logon", e);
         }
@@ -207,7 +207,7 @@ public class FixTestClient {
         if (s != null) {
             try {
                 s.close();
-            } catch (IOException e) {
+            } catch (final IOException e) {
                 // ignore
             }
         }
@@ -226,12 +226,12 @@ public class FixTestClient {
             logoutSendTimeNs = System.nanoTime();
             try {
                 sendInternal(logout);
-            } catch (IOException e) {
-                log.warn("Failed to send Logout: {}", e.toString());
+            } catch (final IOException e) {
+                LOG.warn("Failed to send Logout: {}", e.toString());
             }
             try {
                 logoutLatch.await(5, TimeUnit.SECONDS);
-            } catch (InterruptedException e) {
+            } catch (final InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
         } finally {
@@ -249,7 +249,7 @@ public class FixTestClient {
                 if (s != null) {
                     s.close();
                 }
-            } catch (IOException e) {
+            } catch (final IOException e) {
                 // ignore
             }
             socket = null;
@@ -264,7 +264,7 @@ public class FixTestClient {
         if (s != null) {
             try {
                 s.close();
-            } catch (IOException e) {
+            } catch (final IOException e) {
                 // ignore
             }
         }
@@ -284,7 +284,7 @@ public class FixTestClient {
             if (!logonLatch.await(timeout.toMillis(), TimeUnit.MILLISECONDS)) {
                 throw new RuntimeException("Timed out waiting for Logon after " + timeout);
             }
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new RuntimeException("Interrupted waiting for Logon", e);
         }
@@ -298,7 +298,7 @@ public class FixTestClient {
             if (!logoutLatch.await(timeout.toMillis(), TimeUnit.MILLISECONDS)) {
                 throw new RuntimeException("Timed out waiting for Logout after " + timeout);
             }
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new RuntimeException("Interrupted waiting for Logout", e);
         }
@@ -314,7 +314,7 @@ public class FixTestClient {
     public void send(final Encoder encoder) {
         try {
             sendInternal(encoder);
-        } catch (IOException e) {
+        } catch (final IOException e) {
             throw new RuntimeException("Send failed for MsgType=" + encoder.messageType(), e);
         }
     }
@@ -384,7 +384,7 @@ public class FixTestClient {
                         + ") after " + timeout);
             }
             return m;
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new RuntimeException("Interrupted waiting for ExecReport(clOrdId=" + clOrdId + ")", e);
         }
@@ -416,7 +416,7 @@ public class FixTestClient {
             }
             throw new RuntimeException("Timed out waiting for ExecReport(clOrdId=" + clOrdId
                     + ", execType=" + execType + ") after " + timeout);
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new RuntimeException(
                     "Interrupted waiting for ExecReport(clOrdId=" + clOrdId + ")", e);
@@ -431,7 +431,7 @@ public class FixTestClient {
     public FixView awaitMessage(final String msgType, final Duration timeout) {
         long deadline = System.currentTimeMillis() + timeout.toMillis();
         while (System.currentTimeMillis() < deadline) {
-            for (FixView m : capturedMessages) {
+            for (final FixView m : capturedMessages) {
                 if (msgType.equals(m.msgType())) {
                     return m;
                 }
@@ -591,16 +591,16 @@ public class FixTestClient {
                     filled -= consumed;
                 }
                 if (filled == buffer.length) {
-                    log.warn("Inbound buffer full without message terminator; resetting");
+                    LOG.warn("Inbound buffer full without message terminator; resetting");
                     filled = 0;
                 }
             }
-        } catch (IOException e) {
+        } catch (final IOException e) {
             if (running) {
-                log.warn("Reader loop terminated: {}", e.toString());
+                LOG.warn("Reader loop terminated: {}", e.toString());
             }
-        } catch (RuntimeException e) {
-            log.warn("Reader loop terminated unexpectedly: {}", e.toString());
+        } catch (final RuntimeException e) {
+            LOG.warn("Reader loop terminated unexpectedly: {}", e.toString());
         }
     }
 
@@ -627,8 +627,8 @@ public class FixTestClient {
         FixView view;
         try {
             view = new ArtioFixView(bytes, offset, length);
-        } catch (RuntimeException e) {
-            log.warn("Failed to decode inbound FIX message (len={}): {}", length, e.toString());
+        } catch (final RuntimeException e) {
+            LOG.warn("Failed to decode inbound FIX message (len={}): {}", length, e.toString());
             return;
         }
         String msgType = view.msgType();
@@ -657,8 +657,8 @@ public class FixTestClient {
                     hb.testReqID(view.getString(FixTags.TEST_REQ_ID));
                     try {
                         sendInternal(hb);
-                    } catch (IOException e) {
-                        log.warn("Failed to reply to TestRequest: {}", e.toString());
+                    } catch (final IOException e) {
+                        LOG.warn("Failed to reply to TestRequest: {}", e.toString());
                     }
                 }
             }
@@ -707,8 +707,8 @@ public class FixTestClient {
             }
             try {
                 sendInternal(new HeartbeatEncoder());
-            } catch (IOException e) {
-                log.warn("Failed to send Heartbeat: {}", e.toString());
+            } catch (final IOException e) {
+                LOG.warn("Failed to send Heartbeat: {}", e.toString());
                 break;
             }
         }

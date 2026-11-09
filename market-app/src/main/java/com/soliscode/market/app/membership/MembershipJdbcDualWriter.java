@@ -37,7 +37,7 @@ import com.soliscode.market.app.config.JdbcUpsert.Value;
 /// JDBC source don't double-write.
 public final class MembershipJdbcDualWriter implements AutoCloseable {
 
-    private static final Logger log = LoggerFactory.getLogger(
+    private static final Logger LOG = LoggerFactory.getLogger(
             MembershipJdbcDualWriter.class);
 
     /// T-0296: portable upserts (H2 and PostgreSQL); see [JdbcUpsert].
@@ -102,7 +102,7 @@ public final class MembershipJdbcDualWriter implements AutoCloseable {
         service.onSessionAdded(this::onSessionAdded);
         service.onSessionUpdated((prev, curr, by) -> onSessionUpdated(curr, by));
         service.onSessionRemoved((session, by, reason) -> onSessionRemoved(session, by));
-        log.info("membership.jdbc.dual-writer.registered");
+        LOG.info("membership.jdbc.dual-writer.registered");
     }
 
     @Override
@@ -203,8 +203,8 @@ public final class MembershipJdbcDualWriter implements AutoCloseable {
             FIRMS.write(conn, List.of(Value.integer(firm.id()), Value.text(firm.name()),
                     Value.bool(firm.smpEnabled()), Value.bool(firm.suspended()),
                     Value.bigint(firm.createdAtNanos()), Value.bigint(firm.updatedAtNanos())));
-        } catch (SQLException ex) {
-            log.error("membership.jdbc.dual-writer.firm-failed firmId={}",
+        } catch (final SQLException ex) {
+            LOG.error("membership.jdbc.dual-writer.firm-failed firmId={}",
                     firm.id(), ex);
         }
     }
@@ -218,8 +218,8 @@ public final class MembershipJdbcDualWriter implements AutoCloseable {
                     Value.bigint(account.maxGrossPosition()), Value.bigint(account.maxDailyQty()),
                     Value.bigint(account.maxDailyNotional()), Value.bigint(account.createdAtNanos()),
                     Value.bigint(account.updatedAtNanos())));
-        } catch (SQLException ex) {
-            log.error("membership.jdbc.dual-writer.account-failed accountId={}",
+        } catch (final SQLException ex) {
+            LOG.error("membership.jdbc.dual-writer.account-failed accountId={}",
                     account.id(), ex);
         }
     }
@@ -232,8 +232,8 @@ public final class MembershipJdbcDualWriter implements AutoCloseable {
                     Value.bool(session.cancelOnDisconnect()), Value.bool(session.removed()),
                     Value.bigint(session.createdAtNanos()), Value.bigint(session.updatedAtNanos()),
                     Value.text(session.rfqRole().name()), Value.bool(session.rfqCancelOnDisconnect())));
-        } catch (SQLException ex) {
-            log.error("membership.jdbc.dual-writer.session-failed key={}",
+        } catch (final SQLException ex) {
+            LOG.error("membership.jdbc.dual-writer.session-failed key={}",
                     session.senderCompId() + "/" + session.targetCompId(), ex);
         }
     }

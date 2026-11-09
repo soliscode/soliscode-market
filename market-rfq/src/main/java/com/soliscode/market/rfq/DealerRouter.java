@@ -76,4 +76,24 @@ public class DealerRouter {
         int[] perInstrument = instrumentDealerMap != null ? instrumentDealerMap.get(instrumentId) : null;
         return (perInstrument != null) ? perInstrument : allDealers;
     }
+
+    // Identity is the point: each sentinel is its own empty array, told apart from the other and
+    // from an empty list by reference.
+    /// Whether a resolver's answer is [#NO_DEALER_LIST].
+    ///
+    /// @param dealers a resolver's answer
+    /// @return `true` for the sentinel itself, not for another empty array
+    @SuppressWarnings("ReferenceEquality")
+    public static boolean isNoDealerList(final int[] dealers) {
+        return dealers == NO_DEALER_LIST;
+    }
+
+    /// Whether a resolver's answer is [#EVERY_DEALER].
+    ///
+    /// @param dealers a resolver's answer
+    /// @return `true` for the sentinel itself, not for another empty array
+    @SuppressWarnings("ReferenceEquality")
+    public static boolean isEveryDealer(final int[] dealers) {
+        return dealers == EVERY_DEALER;
+    }
 }

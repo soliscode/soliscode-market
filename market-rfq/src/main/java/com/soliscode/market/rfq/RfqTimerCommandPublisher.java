@@ -27,7 +27,7 @@ import com.soliscode.market.api.Transport;
 /// replaced the original non-thread-safe `PriorityQueue`.
 public class RfqTimerCommandPublisher {
 
-    private static final Logger log = LoggerFactory.getLogger(RfqTimerCommandPublisher.class);
+    private static final Logger LOG = LoggerFactory.getLogger(RfqTimerCommandPublisher.class);
 
     private final Transport<RfqCommand, RfqEvent> sequencerTransport;
     private final PriorityBlockingQueue<TimerEntry> timerQueue;
@@ -122,7 +122,7 @@ public class RfqTimerCommandPublisher {
             entry.quoteId(), entry.timerType());
         boolean sent = sequencerTransport.send(cmd);
         if (!sent) {
-            log.warn("Timer command dropped: rfqId={} timerType={}", entry.rfqId(), entry.timerType());
+            LOG.warn("Timer command dropped: rfqId={} timerType={}", entry.rfqId(), entry.timerType());
         }
     }
 

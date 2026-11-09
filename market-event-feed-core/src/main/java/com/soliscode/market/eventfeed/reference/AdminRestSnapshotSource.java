@@ -58,9 +58,9 @@ public final class AdminRestSnapshotSource implements AdminSnapshotSource {
         HttpResponse<String> response;
         try {
             response = http.send(request.build(), HttpResponse.BodyHandlers.ofString());
-        } catch (IOException e) {
+        } catch (final IOException e) {
             throw new SnapshotUnavailableException("GET " + path + " failed: " + e.getMessage(), e);
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new SnapshotUnavailableException("GET " + path + " interrupted", e);
         }
@@ -69,7 +69,7 @@ public final class AdminRestSnapshotSource implements AdminSnapshotSource {
         }
         try {
             return JSON.readTree(response.body());
-        } catch (JacksonException e) {
+        } catch (final JacksonException e) {
             throw new SnapshotUnavailableException("GET " + path + " returned unparsable JSON", e);
         }
     }

@@ -50,7 +50,7 @@ public final class AdminCredentialsStore {
     public AdminCredentialsStore(final List<AdminCredential> credentials) {
         Map<String, AdminCredential> m = new HashMap<>();
         if (credentials != null) {
-            for (AdminCredential c : credentials) {
+            for (final AdminCredential c : credentials) {
                 AdminCredential prior = m.put(c.apiKey(), c);
                 if (prior != null) {
                     throw new IllegalStateException("duplicate API key across credentials: '"
@@ -115,7 +115,7 @@ public final class AdminCredentialsStore {
             }
             final List<AdminCredential> credentials = new ArrayList<>(usersList.size());
             int index = 0;
-            for (Object entry : usersList) {
+            for (final Object entry : usersList) {
                 if (!(entry instanceof Map<?, ?> userMap)) {
                     throw new IOException("credentials file user #" + index + " must be a mapping: " + path);
                 }
@@ -172,7 +172,7 @@ public final class AdminCredentialsStore {
             throw new IOException("credentials file user #" + userIndex + " roles must be a list: " + path);
         }
         final List<String> out = new ArrayList<>(list.size());
-        for (Object r : list) {
+        for (final Object r : list) {
             if (r != null) {
                 out.add(r.toString());
             }

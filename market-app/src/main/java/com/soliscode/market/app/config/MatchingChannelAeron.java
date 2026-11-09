@@ -41,7 +41,7 @@ import io.aeron.driver.MediaDriver;
 /// unambiguous. The transports that use it depend on it, so it is closed after them.
 public final class MatchingChannelAeron implements AutoCloseable {
 
-    private static final Logger log = LoggerFactory.getLogger(MatchingChannelAeron.class);
+    private static final Logger LOG = LoggerFactory.getLogger(MatchingChannelAeron.class);
     private static final String PREFIX = "market.transport.matching-channel.aeron.";
 
     private final VenueAeronClient client;
@@ -66,7 +66,7 @@ public final class MatchingChannelAeron implements AutoCloseable {
         Settings settings = Settings.of(environment);
         VenueAeronClient client = VenueAeronClient.connect(environment.getProperty(PREFIX + "directory", ""),
                 mediaDriver, guard, clientName, PREFIX + "directory");
-        log.info("Matching channel ({}): AERON commands={} events={} sendTimeoutMs={} driver={}", clientName,
+        LOG.info("Matching channel ({}): AERON commands={} events={} sendTimeoutMs={} driver={}", clientName,
                 settings.commands(), settings.events(), settings.sendTimeoutMillis(),
                 client.aeron().context().aeronDirectoryName());
         return new MatchingChannelAeron(client, settings);

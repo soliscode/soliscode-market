@@ -48,7 +48,7 @@ class ManifestHostResolverMarketDataTest {
 
     private static Map<String, String> args(final ManifestHostResolver resolver, final String processId) {
         Map<String, String> args = new LinkedHashMap<>();
-        for (String arg : resolver.resolve(processId).command()) {
+        for (final String arg : resolver.resolve(processId).command()) {
             int eq = arg.indexOf('=');
             if (arg.startsWith("--") && eq > 0) {
                 args.put(arg.substring(2, eq), arg.substring(eq + 1));
@@ -60,8 +60,8 @@ class ManifestHostResolverMarketDataTest {
     @Test
     @DisplayName("the processes are numbered across the market data hosts in turn")
     void theProcessesAreNumberedAcrossTheMarketDataHostsInTurn() {
-        List<MarketDataSpec.Process> processes = MarketDataSpec.processes(layer(3, 1));
-        assertThat(processes).extracting(MarketDataSpec.Process::processId)
+        List<MarketDataSpec.LayerProcess> processes = MarketDataSpec.processes(layer(3, 1));
+        assertThat(processes).extracting(MarketDataSpec.LayerProcess::processId)
             .containsExactly("host-1:market-data-0", "host-2:market-data-1", "host-3:market-data-2",
                 "host-1:market-data-3");
     }

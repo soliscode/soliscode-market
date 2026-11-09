@@ -18,7 +18,7 @@ import org.slf4j.LoggerFactory;
 /// the sequencer log transport (Chronicle Queue tailer position, thread-safe read).
 public final class StandbyLagMonitor implements Runnable {
 
-    private static final Logger log = LoggerFactory.getLogger(StandbyLagMonitor.class);
+    private static final Logger LOG = LoggerFactory.getLogger(StandbyLagMonitor.class);
 
     private final LongSupplier tailSequenceNoSupplier;
     private final InstrumentProcessor[] processors;
@@ -61,7 +61,7 @@ public final class StandbyLagMonitor implements Runnable {
             try {
                 Thread.sleep(checkIntervalMs);
                 checkLag();
-            } catch (InterruptedException e) {
+            } catch (final InterruptedException e) {
                 Thread.currentThread().interrupt();
                 break;
             }
@@ -85,7 +85,7 @@ public final class StandbyLagMonitor implements Runnable {
                 maxLag = lag;
             }
             if (lag > lagThreshold) {
-                log.warn("Standby lag {} sequences exceeds threshold {} for processor {}",
+                LOG.warn("Standby lag {} sequences exceeds threshold {} for processor {}",
                          lag, lagThreshold, i);
                 countersManager.setCounterValue(lagAlertCounterSlot,
                         countersManager.getCounterValue(lagAlertCounterSlot) + 1);

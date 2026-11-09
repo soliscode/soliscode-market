@@ -12,7 +12,7 @@ class KillSwitchScopeTest {
     @Test
     @DisplayName("should round trip every scope through its wire value")
     void shouldRoundTripEveryScopeThroughItsWireValue() {
-        for (KillSwitchScope scope : KillSwitchScope.values()) {
+        for (final KillSwitchScope scope : KillSwitchScope.values()) {
             assertThat(KillSwitchScope.fromWireValue(scope.wireValue())).isEqualTo(scope);
         }
         assertThat(KillSwitchScope.SESSION.wireValue()).isEqualTo(1);

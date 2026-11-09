@@ -60,7 +60,7 @@ class EventLogRelayTransportTest {
                 sendEventFrame(client, 1, 101L, 0,
                         10000L, 50L, 50L, 50L, 43L,
                         3_000_000L, 4_000_000L, "ORD-002");
-            } catch (IOException e) {
+            } catch (final IOException e) {
                 // test will fail on assertions
             }
         });
@@ -101,7 +101,7 @@ class EventLogRelayTransportTest {
                 sendEventFrame(client, 1, 101L, 0,
                         10000L, 50L, 50L, 50L, 88L,
                         3_000_000L, 4_000_000L, "ORD-B");
-            } catch (IOException e) {
+            } catch (final IOException e) {
                 // test will fail on assertions
             }
         });
@@ -141,7 +141,7 @@ class EventLogRelayTransportTest {
                 // Keep connection open using a latch
                 new CountDownLatch(1)
                         .await();
-            } catch (IOException | InterruptedException e) {
+            } catch (final IOException | InterruptedException e) {
                 // expected when test tears down
             }
         });
@@ -191,7 +191,7 @@ class EventLogRelayTransportTest {
                 // Keep open until test tears down
                 new CountDownLatch(1)
                         .await();
-            } catch (IOException | InterruptedException e) {
+            } catch (final IOException | InterruptedException e) {
                 // expected during teardown
             }
         });

@@ -59,7 +59,7 @@ class TopologyCEndOfDaySystemTest extends TopologyCRelaySystemTest {
             entries.filter(p -> p.getFileName().toString().contains("2026-04-")).forEach(p -> {
                 try {
                     Files.deleteIfExists(p);
-                } catch (IOException ignored) {
+                } catch (final IOException ignored) {
                     // best-effort cleanup
                 }
             });

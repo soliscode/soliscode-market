@@ -252,7 +252,7 @@ class RfqQuoteStatusSystemTest extends RfqVenueSupport {
 
     private static List<FixView> answersTo(final ArtioFixTestClient c, final String statusReqId) {
         List<FixView> answers = new ArrayList<>();
-        for (FixView m : c.capturedMessages()) {
+        for (final FixView m : c.capturedMessages()) {
             if ("AI".equals(m.msgType()) && m.isSetField(649) && statusReqId.equals(m.getString(649))) {
                 answers.add(m);
             }
@@ -263,11 +263,11 @@ class RfqQuoteStatusSystemTest extends RfqVenueSupport {
     private static void assertEveryStatusReportIsStandard() {
         List<String> found = new ArrayList<>();
         int checked = 0;
-        for (ArtioFixTestClient c : new ArtioFixTestClient[] {requester, dealer, otherDealer}) {
+        for (final ArtioFixTestClient c : new ArtioFixTestClient[] {requester, dealer, otherDealer}) {
             if (c == null) {
                 continue;
             }
-            for (FixView m : c.capturedMessages()) {
+            for (final FixView m : c.capturedMessages()) {
                 if ("AI".equals(m.msgType())) {
                     checked++;
                     StandardFix44.dictionary().problems(m)

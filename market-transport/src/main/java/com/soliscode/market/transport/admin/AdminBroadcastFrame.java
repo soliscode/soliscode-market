@@ -302,7 +302,7 @@ public final class AdminBroadcastFrame {
         putVarStr(buf, rolesBytes);
         putVarStr(buf, reasonBytes);
         buf.putShort((short) entries.size());
-        for (Entry e : entries) {
+        for (final Entry e : entries) {
             byte[] keyBytes = e.keyName().getBytes(StandardCharsets.UTF_8);
             putVarStr(buf, keyBytes);
             buf.put(e.typeTag());

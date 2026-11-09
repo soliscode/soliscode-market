@@ -1,10 +1,14 @@
 package com.soliscode.market.orchestrator.cli;
 
 import java.io.IOException;
+import java.io.PrintWriter;
 import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Objects;
 import java.util.concurrent.Callable;
+
+import org.jspecify.annotations.Nullable;
 
 import picocli.CommandLine;
 import picocli.CommandLine.Command;
@@ -55,32 +59,26 @@ public final class OrchestratorCli implements Runnable {
 
     @Option(names = "--coordinator",
         description = "Coordinator base URL (default: $MARKET_ORCHESTRATOR_URL or http://localhost:8080)")
-    String coordinatorUrl;
+    @Nullable String coordinatorUrl;
 
     @Option(names = "--token",
         description = "Bearer token (default: $MARKET_ORCHESTRATOR_TOKEN)")
-    String token;
+    @Nullable String token;
+
+    @CommandLine.Spec CommandLine.Model.@Nullable CommandSpec spec;
 
     /// Creates the top-level CLI command.
     public OrchestratorCli() {
     }
 
-    /// CLI entry point — picocli dispatches to the matching `@Command` subclass.
-    ///
-    /// @param args CLI args, parsed by picocli
-    public static void main(final String[] args) {
-        int exitCode = new CommandLine(new OrchestratorCli()).execute(args);
-        System.exit(exitCode);
-    }
-
     @Override
     public void run() {
         // No-args invocation prints help via picocli's built-in
-        CommandLine.usage(this, System.out);
+        usage(injected(spec));
     }
 
-    CoordinatorHttpClient client(final CommandLine.Model.CommandSpec spec) {
-        OrchestratorCli root = (OrchestratorCli) spec.root().userObject();
+    CoordinatorHttpClient client(final CommandLine.Model.CommandSpec command) {
+        OrchestratorCli root = (OrchestratorCli) command.root().userObject();
         String url = root.coordinatorUrl != null
             ? root.coordinatorUrl
             : envOr("MARKET_ORCHESTRATOR_URL", "http://localhost:8080");
@@ -106,9 +104,17 @@ public final class OrchestratorCli implements Runnable {
         return 2;
     }
 
-    static void printResponse(final HttpResponse<String> resp) {
-        System.out.println("HTTP " + resp.statusCode());
-        System.out.println(resp.body());
+    // Output goes to picocli's writers (standard output and error unless a caller sets others), so
+    // that the operator sees it and a test can capture it.
+    static void printResponse(final CommandLine.Model.CommandSpec command, final HttpResponse<String> resp) {
+        PrintWriter out = command.commandLine().getOut();
+        out.println("HTTP " + resp.statusCode());
+        out.println(resp.body());
+    }
+
+    static void usage(final CommandLine.Model.CommandSpec command) {
+        CommandLine cli = command.commandLine();
+        cli.usage(cli.getOut());
     }
 
     // ---------------- Subcommands ----------------
@@ -116,30 +122,30 @@ public final class OrchestratorCli implements Runnable {
     @Command(name = "apply", description = "Submit a deployment manifest")
     static final class ApplyCommand implements Callable<Integer> {
         @Parameters(index = "0", description = "Path to manifest JSON")
-        Path manifestPath;
+        Path manifestPath = Path.of("");
         @Option(names = "--operator", required = true, description = "Operator identity")
-        String operator;
-        @CommandLine.Spec CommandLine.Model.CommandSpec spec;
+        String operator = "";
+        @CommandLine.Spec CommandLine.Model.@Nullable CommandSpec spec;
         @Override
         public Integer call() throws IOException {
             String manifestJson = Files.readString(manifestPath);
             String body = "{\"manifest\":" + manifestJson + ",\"operator\":\""
                 + escape(operator) + "\"}";
-            HttpResponse<String> resp = root(spec).client(spec)
+            HttpResponse<String> resp = root(injected(spec)).client(injected(spec))
                 .post("/coordinator/v1/manifests/apply", body);
-            printResponse(resp);
+            printResponse(injected(spec), resp);
             return exitFor(resp);
         }
     }
 
     @Command(name = "status", description = "Show coordinator status summary")
     static final class StatusCommand implements Callable<Integer> {
-        @CommandLine.Spec CommandLine.Model.CommandSpec spec;
+        @CommandLine.Spec CommandLine.Model.@Nullable CommandSpec spec;
         @Override
         public Integer call() {
-            HttpResponse<String> resp = root(spec).client(spec)
+            HttpResponse<String> resp = root(injected(spec)).client(injected(spec))
                 .get("/coordinator/v1/status");
-            printResponse(resp);
+            printResponse(injected(spec), resp);
             return exitFor(resp);
         }
     }
@@ -148,21 +154,22 @@ public final class OrchestratorCli implements Runnable {
         subcommands = {DeployAdvanceCommand.class, DeployAbortCommand.class,
                        DeployStatusCommand.class})
     static final class DeployCommand implements Runnable {
+        @CommandLine.Spec CommandLine.Model.@Nullable CommandSpec spec;
         @Override public void run() {
-            CommandLine.usage(this, System.out);
+            usage(injected(spec));
         }
     }
 
     @Command(name = "advance", description = "Advance a rolling deploy one step")
     static final class DeployAdvanceCommand implements Callable<Integer> {
         @Parameters(index = "0", description = "Deploy id")
-        String deployId;
-        @CommandLine.Spec CommandLine.Model.CommandSpec spec;
+        String deployId = "";
+        @CommandLine.Spec CommandLine.Model.@Nullable CommandSpec spec;
         @Override
         public Integer call() {
-            HttpResponse<String> resp = root(spec).client(spec)
+            HttpResponse<String> resp = root(injected(spec)).client(injected(spec))
                 .post("/coordinator/v1/deploys/" + deployId + "/advance", null);
-            printResponse(resp);
+            printResponse(injected(spec), resp);
             return exitFor(resp);
         }
     }
@@ -170,13 +177,13 @@ public final class OrchestratorCli implements Runnable {
     @Command(name = "abort", description = "Abort an in-flight rolling deploy")
     static final class DeployAbortCommand implements Callable<Integer> {
         @Parameters(index = "0", description = "Deploy id")
-        String deployId;
-        @CommandLine.Spec CommandLine.Model.CommandSpec spec;
+        String deployId = "";
+        @CommandLine.Spec CommandLine.Model.@Nullable CommandSpec spec;
         @Override
         public Integer call() {
-            HttpResponse<String> resp = root(spec).client(spec)
+            HttpResponse<String> resp = root(injected(spec)).client(injected(spec))
                 .post("/coordinator/v1/deploys/" + deployId + "/abort", null);
-            printResponse(resp);
+            printResponse(injected(spec), resp);
             return exitFor(resp);
         }
     }
@@ -184,13 +191,13 @@ public final class OrchestratorCli implements Runnable {
     @Command(name = "status", description = "Show deploy status")
     static final class DeployStatusCommand implements Callable<Integer> {
         @Parameters(index = "0", description = "Deploy id")
-        String deployId;
-        @CommandLine.Spec CommandLine.Model.CommandSpec spec;
+        String deployId = "";
+        @CommandLine.Spec CommandLine.Model.@Nullable CommandSpec spec;
         @Override
         public Integer call() {
-            HttpResponse<String> resp = root(spec).client(spec)
+            HttpResponse<String> resp = root(injected(spec)).client(injected(spec))
                 .get("/coordinator/v1/deploys/" + deployId + "/status");
-            printResponse(resp);
+            printResponse(injected(spec), resp);
             return exitFor(resp);
         }
     }
@@ -199,12 +206,12 @@ public final class OrchestratorCli implements Runnable {
     static final class FailoverCommand implements Callable<Integer> {
         @Parameters(index = "0", description = "Shard id")
         int shardId;
-        @CommandLine.Spec CommandLine.Model.CommandSpec spec;
+        @CommandLine.Spec CommandLine.Model.@Nullable CommandSpec spec;
         @Override
         public Integer call() {
-            HttpResponse<String> resp = root(spec).client(spec)
+            HttpResponse<String> resp = root(injected(spec)).client(injected(spec))
                 .post("/coordinator/v1/failover/" + shardId, null);
-            printResponse(resp);
+            printResponse(injected(spec), resp);
             return exitFor(resp);
         }
     }
@@ -219,10 +226,10 @@ public final class OrchestratorCli implements Runnable {
         int targetShardId;
         @Option(names = "--reason", defaultValue = "OPERATOR",
             description = "Reason: FAILOVER | LOAD_BALANCING | ACTIVATION | EVICTION | OPERATOR")
-        String reason;
+        String reason = "";
         @Option(names = "--operator", required = true, description = "Operator identity")
-        String operator;
-        @CommandLine.Spec CommandLine.Model.CommandSpec spec;
+        String operator = "";
+        @CommandLine.Spec CommandLine.Model.@Nullable CommandSpec spec;
         @Override
         public Integer call() {
             String body = "{\"instrumentId\":" + instrumentId
@@ -230,9 +237,9 @@ public final class OrchestratorCli implements Runnable {
                 + ",\"targetShardId\":" + targetShardId
                 + ",\"reason\":\"" + escape(reason) + "\""
                 + ",\"operator\":\"" + escape(operator) + "\"}";
-            HttpResponse<String> resp = root(spec).client(spec)
+            HttpResponse<String> resp = root(injected(spec)).client(injected(spec))
                 .post("/coordinator/v1/migrations", body);
-            printResponse(resp);
+            printResponse(injected(spec), resp);
             return exitFor(resp);
         }
     }
@@ -241,12 +248,12 @@ public final class OrchestratorCli implements Runnable {
     static final class MigrationStatusCommand implements Callable<Integer> {
         @Parameters(index = "0", description = "Instrument id")
         int instrumentId;
-        @CommandLine.Spec CommandLine.Model.CommandSpec spec;
+        @CommandLine.Spec CommandLine.Model.@Nullable CommandSpec spec;
         @Override
         public Integer call() {
-            HttpResponse<String> resp = root(spec).client(spec)
+            HttpResponse<String> resp = root(injected(spec)).client(injected(spec))
                 .get("/coordinator/v1/migrations/" + instrumentId);
-            printResponse(resp);
+            printResponse(injected(spec), resp);
             return exitFor(resp);
         }
     }
@@ -255,12 +262,12 @@ public final class OrchestratorCli implements Runnable {
     static final class CancelMigrationCommand implements Callable<Integer> {
         @Parameters(index = "0", description = "Instrument id")
         int instrumentId;
-        @CommandLine.Spec CommandLine.Model.CommandSpec spec;
+        @CommandLine.Spec CommandLine.Model.@Nullable CommandSpec spec;
         @Override
         public Integer call() {
-            HttpResponse<String> resp = root(spec).client(spec)
+            HttpResponse<String> resp = root(injected(spec)).client(injected(spec))
                 .post("/coordinator/v1/migrations/" + instrumentId + "/cancel", null);
-            printResponse(resp);
+            printResponse(injected(spec), resp);
             return exitFor(resp);
         }
     }
@@ -269,20 +276,20 @@ public final class OrchestratorCli implements Runnable {
         description = "Bind the session-active role to a host (Topology D cold-spare promotion)")
     static final class SessionBindCommand implements Callable<Integer> {
         @Option(names = "--region", required = true, description = "Region identifier")
-        String region;
+        String region = "";
         @Option(names = "--host", required = true, description = "Host id of the new active session")
-        String hostId;
+        String hostId = "";
         @Option(names = "--operator", required = true, description = "Operator identity")
-        String operator;
-        @CommandLine.Spec CommandLine.Model.CommandSpec spec;
+        String operator = "";
+        @CommandLine.Spec CommandLine.Model.@Nullable CommandSpec spec;
         @Override
         public Integer call() {
             String body = "{\"region\":\"" + escape(region) + "\""
                 + ",\"activeHostId\":\"" + escape(hostId) + "\""
                 + ",\"operator\":\"" + escape(operator) + "\"}";
-            HttpResponse<String> resp = root(spec).client(spec)
+            HttpResponse<String> resp = root(injected(spec)).client(injected(spec))
                 .post("/coordinator/v1/session/bind", body);
-            printResponse(resp);
+            printResponse(injected(spec), resp);
             return exitFor(resp);
         }
     }
@@ -290,13 +297,13 @@ public final class OrchestratorCli implements Runnable {
     @Command(name = "session-binding", description = "Show current session binding for a region")
     static final class SessionBindingCommand implements Callable<Integer> {
         @Parameters(index = "0", description = "Region")
-        String region;
-        @CommandLine.Spec CommandLine.Model.CommandSpec spec;
+        String region = "";
+        @CommandLine.Spec CommandLine.Model.@Nullable CommandSpec spec;
         @Override
         public Integer call() {
-            HttpResponse<String> resp = root(spec).client(spec)
+            HttpResponse<String> resp = root(injected(spec)).client(injected(spec))
                 .get("/coordinator/v1/session/" + region + "/binding");
-            printResponse(resp);
+            printResponse(injected(spec), resp);
             return exitFor(resp);
         }
     }
@@ -309,26 +316,27 @@ public final class OrchestratorCli implements Runnable {
         @Option(names = "--process", required = true, description = "The market-data process's number")
         int process;
         @Option(names = "--operator", required = true, description = "Operator identity")
-        String operator;
-        @CommandLine.Spec CommandLine.Model.CommandSpec spec;
+        String operator = "";
+        @CommandLine.Spec CommandLine.Model.@Nullable CommandSpec spec;
         @Override
         public Integer call() {
             String body = "{\"slot\":" + slot + ",\"process\":" + process
                 + ",\"operator\":\"" + escape(operator) + "\"}";
-            HttpResponse<String> resp = root(spec).client(spec)
+            HttpResponse<String> resp = root(injected(spec)).client(injected(spec))
                 .post("/coordinator/v1/market-data/bind", body);
-            printResponse(resp);
+            printResponse(injected(spec), resp);
             return exitFor(resp);
         }
     }
 
     @Command(name = "md-slots", description = "Show the market-data layer's slots and their holders (T-0266)")
     static final class MarketDataSlotsCommand implements Callable<Integer> {
-        @CommandLine.Spec CommandLine.Model.CommandSpec spec;
+        @CommandLine.Spec CommandLine.Model.@Nullable CommandSpec spec;
         @Override
         public Integer call() {
-            HttpResponse<String> resp = root(spec).client(spec).get("/coordinator/v1/market-data/slots");
-            printResponse(resp);
+            HttpResponse<String> resp = root(injected(spec)).client(injected(spec))
+                .get("/coordinator/v1/market-data/slots");
+            printResponse(injected(spec), resp);
             return exitFor(resp);
         }
     }
@@ -336,22 +344,27 @@ public final class OrchestratorCli implements Runnable {
     @Command(name = "drain", description = "Drain a host — stop all supervised processes for planned maintenance")
     static final class DrainCommand implements Callable<Integer> {
         @Option(names = "--host", required = true, description = "Host id to drain")
-        String hostId;
+        String hostId = "";
         @Option(names = "--operator", required = true, description = "Operator identity")
-        String operator;
-        @CommandLine.Spec CommandLine.Model.CommandSpec spec;
+        String operator = "";
+        @CommandLine.Spec CommandLine.Model.@Nullable CommandSpec spec;
         @Override
         public Integer call() {
             String body = "{\"operator\":\"" + escape(operator) + "\"}";
-            HttpResponse<String> resp = root(spec).client(spec)
+            HttpResponse<String> resp = root(injected(spec)).client(injected(spec))
                 .post("/coordinator/v1/hosts/" + hostId + "/drain", body);
-            printResponse(resp);
+            printResponse(injected(spec), resp);
             return exitFor(resp);
         }
     }
 
-    private static OrchestratorCli root(final CommandLine.Model.CommandSpec spec) {
-        return (OrchestratorCli) spec.root().userObject();
+    // picocli injects every @Spec field before it runs a command.
+    private static CommandLine.Model.CommandSpec injected(final CommandLine.Model.@Nullable CommandSpec command) {
+        return Objects.requireNonNull(command, "picocli injects the command spec");
+    }
+
+    private static OrchestratorCli root(final CommandLine.Model.CommandSpec command) {
+        return (OrchestratorCli) command.root().userObject();
     }
 
     private static String escape(final String s) {

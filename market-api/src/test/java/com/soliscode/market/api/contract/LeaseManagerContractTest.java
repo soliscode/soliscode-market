@@ -109,16 +109,16 @@ public abstract class LeaseManagerContractTest {
                         leaseManager.isHeld();
                         leaseManager.currentFencingToken();
                     }
-                } catch (Exception e) {
+                } catch (final Exception e) {
                     errors[0]++;
                 }
             });
         }
 
-        for (Thread t : threads) {
+        for (final Thread t : threads) {
             t.start();
         }
-        for (Thread t : threads) {
+        for (final Thread t : threads) {
             t.join(5000);
         }
 

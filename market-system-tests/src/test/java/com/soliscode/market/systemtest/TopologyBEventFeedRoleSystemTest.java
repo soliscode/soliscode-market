@@ -124,7 +124,7 @@ class TopologyBEventFeedRoleSystemTest {
     private static DeploymentManifest loadManifest(final Map<String, String> tokens) throws Exception {
         String template = Files.readString(Path.of(TopologyBEventFeedRoleSystemTest.class
                 .getResource("/orchestrator/topology-b.yaml").toURI()));
-        for (Map.Entry<String, String> token : tokens.entrySet()) {
+        for (final Map.Entry<String, String> token : tokens.entrySet()) {
             template = template.replace("${" + token.getKey() + "}", token.getValue());
         }
         Object tree = new Yaml().load(template);
@@ -137,9 +137,9 @@ class TopologyBEventFeedRoleSystemTest {
                     HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(2)).GET().build(),
                     HttpResponse.BodyHandlers.ofString());
             return response.body();
-        } catch (IOException e) {
+        } catch (final IOException e) {
             return "";
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
             return "";
         }

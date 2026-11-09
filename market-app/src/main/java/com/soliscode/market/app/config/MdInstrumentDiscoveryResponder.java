@@ -99,7 +99,7 @@ final class MdInstrumentDiscoveryResponder {
                    final Session session) {
         try {
             answer(messageType, buffer, offset, length, session);
-        } catch (RuntimeException e) {
+        } catch (final RuntimeException e) {
             // T-0343: never thrown to the library poller, whose every session would go unserved.
             LOG.warn("MD instrument discovery request not answered: session={}", session.id(), e);
         }

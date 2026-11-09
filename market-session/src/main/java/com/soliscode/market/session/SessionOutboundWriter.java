@@ -133,7 +133,7 @@ public final class SessionOutboundWriter {
                     .findVarHandle(FixLibrary.class, "poller", pollerClass);
             POLLER_PUBLICATION = MethodHandles.privateLookupIn(pollerClass, self)
                     .findVarHandle(pollerClass, "outboundPublication", GatewayPublication.class);
-        } catch (ReflectiveOperationException e) {
+        } catch (final ReflectiveOperationException e) {
             throw new ExceptionInInitializerError(e);
         }
     }
@@ -366,7 +366,7 @@ public final class SessionOutboundWriter {
             long position;
             try {
                 position = session.trySend(encoder);
-            } catch (IndexOutOfBoundsException e) {
+            } catch (final IndexOutOfBoundsException e) {
                 LOG.error("Message not sent, too large for the session buffer: session={} message={}",
                         session.id(), encoder.getClass().getSimpleName(), e);
                 return MESSAGE_TOO_LARGE;

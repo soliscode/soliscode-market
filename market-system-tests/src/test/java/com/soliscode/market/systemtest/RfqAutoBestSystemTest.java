@@ -77,14 +77,14 @@ class RfqAutoBestSystemTest {
 
     @BeforeEach
     void clearCaptured() {
-        for (ArtioFixTestClient c : new ArtioFixTestClient[] {requester, dealer, otherDealer}) {
+        for (final ArtioFixTestClient c : new ArtioFixTestClient[] {requester, dealer, otherDealer}) {
             c.clearCaptured();
         }
     }
 
     @AfterAll
     static void stopTheVenue() {
-        for (ArtioFixTestClient client : new ArtioFixTestClient[] {requester, dealer, otherDealer}) {
+        for (final ArtioFixTestClient client : new ArtioFixTestClient[] {requester, dealer, otherDealer}) {
             if (client != null) {
                 client.stop();
             }
@@ -206,7 +206,7 @@ class RfqAutoBestSystemTest {
     private static FixView answerTo(final String quoteReqId) {
         long deadline = System.nanoTime() + TIMEOUT.toNanos();
         while (System.nanoTime() < deadline) {
-            for (FixView m : requester.capturedMessages()) {
+            for (final FixView m : requester.capturedMessages()) {
                 if (("AI".equals(m.msgType()) || "AG".equals(m.msgType())) && m.isSetField(FixTags.QUOTE_REQ_ID)
                         && quoteReqId.equals(m.getString(FixTags.QUOTE_REQ_ID))) {
                     return m;

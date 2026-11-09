@@ -146,11 +146,11 @@ public record RfqBestExecution(long venueStartTimeMs, long rfqId, int instrument
     /// @return the filled copy; an id the session layer no longer knows stays `null`
     public RfqBestExecution withClientIds(final RfqClientIds ids) {
         List<Dealer> namedDealers = new ArrayList<>(dealers.size());
-        for (Dealer d : dealers) {
+        for (final Dealer d : dealers) {
             namedDealers.add(d.withCompId(d.participantId() != 0 ? ids.compIdOf(d.participantId()) : null));
         }
         List<QuoteLine> namedQuotes = new ArrayList<>(quotes.size());
-        for (QuoteLine q : quotes) {
+        for (final QuoteLine q : quotes) {
             namedQuotes.add(new QuoteLine(q.quoteId(), q.dealerParticipantId(), q.dealerFirmId(), q.quoteType(),
                     q.bidPrice(), q.offerPrice(), q.bidSize(), q.offerSize(), q.validUntilTimeMs(), q.receivedTimeMs(),
                     q.endedTimeMs(), q.end(), q.bidRank(), q.offerRank(), q.strategyRank(),

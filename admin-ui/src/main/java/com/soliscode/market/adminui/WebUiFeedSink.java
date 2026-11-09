@@ -146,7 +146,7 @@ final class WebUiFeedSink implements FeedSink {
 
         synchronized void upsert(final RecordKey key, final FieldMap row) {
             rows.put(key, row);
-            for (Registration r : List.copyOf(registrations)) {
+            for (final Registration r : List.copyOf(registrations)) {
                 deliver(r, () -> r.listener.onRecord(key, row));
             }
         }
@@ -155,14 +155,14 @@ final class WebUiFeedSink implements FeedSink {
             if (rows.remove(key) == null) {
                 return;
             }
-            for (Registration r : List.copyOf(registrations)) {
+            for (final Registration r : List.copyOf(registrations)) {
                 deliver(r, () -> r.listener.onDelete(key));
             }
         }
 
         synchronized void clear() {
             rows.clear();
-            for (Registration r : List.copyOf(registrations)) {
+            for (final Registration r : List.copyOf(registrations)) {
                 deliver(r, r.listener::onClear);
             }
         }
@@ -193,7 +193,7 @@ final class WebUiFeedSink implements FeedSink {
             }
             try {
                 delivery.run();
-            } catch (RuntimeException e) {
+            } catch (final RuntimeException e) {
                 logger.log(Level.WARNING, "venue feed listener threw; delivery skipped", e);
             }
         }

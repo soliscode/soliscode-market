@@ -64,7 +64,7 @@ public final class SessionJournalPosition implements AutoCloseable {
                     StandardOpenOption.WRITE);
             MappedByteBuffer map = channel.map(FileChannel.MapMode.READ_WRITE, 0, SIZE);
             return new SessionJournalPosition(channel, map, fresh);
-        } catch (IOException e) {
+        } catch (final IOException e) {
             throw new UncheckedIOException("cannot open the session's journal positions " + file, e);
         }
     }
@@ -120,7 +120,7 @@ public final class SessionJournalPosition implements AutoCloseable {
         try {
             map.force();
             channel.close();
-        } catch (IOException e) {
+        } catch (final IOException e) {
             LOG.warn("Session journal positions not closed cleanly", e);
         }
     }

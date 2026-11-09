@@ -33,7 +33,7 @@ public final class OeOutboundSender {
     /// Returned by the `send*` methods when the plugin could not encode the message.
     public static final long ENCODE_FAILED = Long.MIN_VALUE;
 
-    private static final Logger log = LoggerFactory.getLogger(OeOutboundSender.class);
+    private static final Logger LOG = LoggerFactory.getLogger(OeOutboundSender.class);
 
     private static final long MSG_TYPE_EXECUTION_REPORT = '8';
     private static final long MSG_TYPE_ORDER_CANCEL_REJECT = '9';
@@ -111,7 +111,7 @@ public final class OeOutboundSender {
 
     private long send(final Session session, final SendState s, final int bodyLength, final long messageType) {
         if (bodyLength <= 0) {
-            log.error("Order-entry dialect {} could not encode MsgType={} for session={}",
+            LOG.error("Order-entry dialect {} could not encode MsgType={} for session={}",
                     plugin.manifest().formatId(), (char) messageType, session.compositeKey());
             return ENCODE_FAILED;
         }

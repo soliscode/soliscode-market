@@ -43,7 +43,7 @@ public final class SettlementModes {
         if (instruments.instruments() == null) {
             return continuous;
         }
-        for (InstrumentsProperties.InstrumentConfig cfg : instruments.instruments()) {
+        for (final InstrumentsProperties.InstrumentConfig cfg : instruments.instruments()) {
             Mode own = cfg.eod() == null ? null
                     : parse(cfg.eod().settlementMode(), "market.instruments[" + cfg.symbol() + "].eod.settlement-mode");
             Mode mode = own != null ? own : venue != null ? venue : Mode.EOD_BATCH;
@@ -60,7 +60,7 @@ public final class SettlementModes {
         }
         try {
             return Mode.valueOf(value.trim().toUpperCase(Locale.ROOT));
-        } catch (IllegalArgumentException e) {
+        } catch (final IllegalArgumentException e) {
             throw new IllegalStateException(key + ": '" + value + "' is not EOD_BATCH or CONTINUOUS", e);
         }
     }

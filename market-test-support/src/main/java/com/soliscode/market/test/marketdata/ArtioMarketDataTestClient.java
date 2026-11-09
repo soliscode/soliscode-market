@@ -244,7 +244,7 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
             try {
                 startOnce();
                 return;
-            } catch (IllegalStateException e) {
+            } catch (final IllegalStateException e) {
                 last = e;
                 cleanupAfterFailedStart();
                 if (!isTransientLogonFailure(e) || attempt == maxAttempts) {
@@ -331,7 +331,7 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
         if (lib != null) {
             try {
                 lib.close();
-            } catch (RuntimeException e) {
+            } catch (final RuntimeException e) {
                 LOG.warn("FixLibrary.close (failed-start cleanup) threw: {}", e.toString());
             }
             library = null;
@@ -346,7 +346,7 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
         if (s != null) {
             try {
                 SessionOutboundWriter.logoutAndDisconnect(s);
-            } catch (RuntimeException e) {
+            } catch (final RuntimeException e) {
                 LOG.warn("logoutAndDisconnect threw: {}", e.toString());
             }
             // Keep the poll thread running while the logout/disconnect propagates
@@ -360,7 +360,7 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
         if (lib != null) {
             try {
                 lib.close();
-            } catch (RuntimeException e) {
+            } catch (final RuntimeException e) {
                 LOG.warn("FixLibrary.close threw: {}", e.toString());
             }
             library = null;
@@ -383,7 +383,7 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
     public void subscribe(final String symbol) {
         synchronized (this) {
             snapshotQueues.putIfAbsent(symbol, new LinkedBlockingQueue<>());
-            String reqId = "MDREQ-" + (++reqIdCounter);
+            String reqId = "MDREQ-" + ++reqIdCounter;
             subscribeSendNanos.putIfAbsent(reqId, System.nanoTime());
             sendMarketDataRequest(reqId, symbol, '1' /* SNAPSHOT_UPDATES */, 0 /* FULL_REFRESH */);
             activeSubscriptions.add(symbol);
@@ -401,7 +401,7 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
     public String subscribeBySecurityId(final String symbol, final String securityId, final String source) {
         synchronized (this) {
             snapshotQueues.putIfAbsent(symbol, new LinkedBlockingQueue<>());
-            String reqId = "MDREQ-" + (++reqIdCounter);
+            String reqId = "MDREQ-" + ++reqIdCounter;
             subscribeSendNanos.putIfAbsent(reqId, System.nanoTime());
             MarketDataRequestEncoder enc = new MarketDataRequestEncoder();
             if (fixtDefaultApplVerId != null) {
@@ -442,10 +442,10 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
     /// @return the request's `MDReqID`
     public String subscribeAll(final String... symbols) {
         synchronized (this) {
-            for (String symbol : symbols) {
+            for (final String symbol : symbols) {
                 snapshotQueues.putIfAbsent(symbol, new LinkedBlockingQueue<>());
             }
-            String reqId = "MDREQ-" + (++reqIdCounter);
+            String reqId = "MDREQ-" + ++reqIdCounter;
             sendMarketDataRequest(reqId, symbols, '1' /* SNAPSHOT_UPDATES */, 0 /* FULL_REFRESH */, 0L, 0L);
             activeSubscriptions.addAll(List.of(symbols));
             return reqId;
@@ -458,7 +458,7 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
     /// @param symbols the instrument symbols to unsubscribe from
     public void unsubscribeAll(final String... symbols) {
         synchronized (this) {
-            String reqId = "MDREQ-UNSUB-" + (++reqIdCounter);
+            String reqId = "MDREQ-UNSUB-" + ++reqIdCounter;
             sendMarketDataRequest(reqId, symbols, '2' /* DISABLE_PREVIOUS */, -1 /* unused */, 0L, 0L);
             activeSubscriptions.removeAll(List.of(symbols));
         }
@@ -494,7 +494,7 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
         synchronized (this) {
             snapshotQueues.putIfAbsent(symbol, new LinkedBlockingQueue<>());
             incrementalQueues.putIfAbsent(symbol, new LinkedBlockingQueue<>());
-            String reqId = "MDREQ-INC-" + (++reqIdCounter);
+            String reqId = "MDREQ-INC-" + ++reqIdCounter;
             incrementalReqIdToSymbol.put(reqId, symbol);
             subscribeSendNanos.putIfAbsent(reqId, System.nanoTime());
             sendMarketDataRequest(reqId, symbol,
@@ -523,7 +523,7 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
     /// right after this call can still be fanned out to the subscription and arrive as a `35=X`.
     public void unsubscribe(final String symbol) {
         synchronized (this) {
-            String reqId = "MDREQ-UNSUB-" + (++reqIdCounter);
+            String reqId = "MDREQ-UNSUB-" + ++reqIdCounter;
             sendMarketDataRequest(reqId, symbol, '2' /* DISABLE_PREVIOUS */, -1 /* unused */);
             activeSubscriptions.remove(symbol);
         }
@@ -558,7 +558,7 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
                 throw new IllegalStateException("send(TestRequestEncoder) returned " + result);
             }
             return answered.await(timeout.toMillis(), TimeUnit.MILLISECONDS);
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
             return false;
         } finally {
@@ -577,7 +577,7 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
     /// @param toSeq   last `RptSeq` of the missed range (inclusive)
     public void requestReplay(final String symbol, final long fromSeq, final long toSeq) {
         synchronized (this) {
-            String reqId = "MDREQ-REPLAY-" + (++reqIdCounter);
+            String reqId = "MDREQ-REPLAY-" + ++reqIdCounter;
             sendMarketDataRequest(reqId, symbol, '1' /* SNAPSHOT_UPDATES */,
                     1 /* INCREMENTAL_REFRESH */, fromSeq, toSeq);
         }
@@ -601,7 +601,7 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
         final Session s = sessionOrThrow();
         final String reqId;
         synchronized (this) {
-            reqId = "AMR-" + (++reqIdCounter);
+            reqId = "AMR-" + ++reqIdCounter;
         }
         // T-0177: spec-accurate 35=BW body — ApplReqID(1346), ApplReqType(1347)=0,
         // and a NoApplIDs(1351) group { RefApplID(1355)=symbol, ApplBegSeqNum(1182),
@@ -663,7 +663,7 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
                 throw new AssertionError("No 35=BX ApplicationMessageRequestAck within " + timeout);
             }
             return msg;
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new RuntimeException("Interrupted awaiting 35=BX", e);
         }
@@ -682,7 +682,7 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
                 throw new AssertionError("No 35=BY ApplicationMessageReport within " + timeout);
             }
             return msg;
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new RuntimeException("Interrupted awaiting 35=BY", e);
         }
@@ -784,7 +784,7 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
                                 + symbol + " within " + timeout);
             }
             return msg;
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new RuntimeException("Interrupted while awaiting snapshot for " + symbol, e);
         }
@@ -844,7 +844,7 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
                 if (bids == bidLevels && asks == askLevels) {
                     lastMatch = msg;
                 }
-            } catch (InterruptedException e) {
+            } catch (final InterruptedException e) {
                 Thread.currentThread().interrupt();
                 break;
             }
@@ -878,7 +878,7 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
                                 + symbol + " within " + timeout);
             }
             return msg;
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new RuntimeException("Interrupted while awaiting 35=X for " + symbol, e);
         }
@@ -900,7 +900,7 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
                         "No SecurityStatus received for symbol=" + symbol + " within " + timeout);
             }
             return msg;
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new RuntimeException("Interrupted while awaiting 35=f for " + symbol, e);
         }
@@ -918,7 +918,7 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
                         "No MarketDataRequestReject received within " + timeout);
             }
             return msg;
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new RuntimeException("Interrupted awaiting reject", e);
         }
@@ -941,7 +941,7 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
                         "Expected no MarketDataSnapshotFullRefresh for symbol="
                                 + symbol + " within " + duration + " but received one");
             }
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new RuntimeException("Interrupted", e);
         }
@@ -962,7 +962,7 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
                         "Unexpected MarketDataIncrementalRefresh received for symbol="
                                 + symbol + " within " + within + ": " + describe(msg));
             }
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new RuntimeException("Interrupted", e);
         }
@@ -971,7 +971,8 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
     /// The fields of a captured message that identify it in a failure message.
     private static String describe(final FixView msg) {
         StringBuilder text = new StringBuilder();
-        for (int tag : new int[] {FixTags.MD_REQ_ID, FixTags.RPT_SEQ, FixTags.MD_ENTRY_PX, FixTags.MD_ENTRY_SIZE}) {
+        for (final int tag
+                : new int[] {FixTags.MD_REQ_ID, FixTags.RPT_SEQ, FixTags.MD_ENTRY_PX, FixTags.MD_ENTRY_SIZE}) {
             if (msg.isSetField(tag)) {
                 text.append(tag).append('=').append(msg.getString(tag)).append(' ');
             }
@@ -1030,13 +1031,13 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
         synchronized (this) {
             Session s = session;
             if (s != null && !activeSubscriptions.isEmpty()) {
-                for (String symbol : activeSubscriptions) {
+                for (final String symbol : activeSubscriptions) {
                     try {
-                        String reqId = "MDREQ-UNSUB-" + (++reqIdCounter);
+                        String reqId = "MDREQ-UNSUB-" + ++reqIdCounter;
                         sendMarketDataRequest(reqId, symbol,
                                 '2' /* DISABLE_PREVIOUS */, -1 /* unused */);
                         anyUnsubscribed = true;
-                    } catch (RuntimeException e) {
+                    } catch (final RuntimeException e) {
                         // Best-effort — leave the symbol in the set so we
                         // try again on the next clearCaptured call.
                         LOG.warn("clearCaptured unsubscribe for {} failed: {}",
@@ -1069,14 +1070,14 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
     /// @param window how long to drain in-flight snapshots before clearing
     public void drainAndClear(final Duration window) {
         long deadline = System.currentTimeMillis() + window.toMillis();
-        for (BlockingQueue<FixView> queue : snapshotQueues.values()) {
+        for (final BlockingQueue<FixView> queue : snapshotQueues.values()) {
             long remaining;
             while ((remaining = deadline - System.currentTimeMillis()) > 0) {
                 try {
                     if (queue.poll(Math.min(remaining, 10L), TimeUnit.MILLISECONDS) == null) {
                         break;
                     }
-                } catch (InterruptedException e) {
+                } catch (final InterruptedException e) {
                     Thread.currentThread().interrupt();
                     break;
                 }
@@ -1305,7 +1306,7 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
         if (t != null) {
             try {
                 t.join(Duration.ofSeconds(5).toMillis());
-            } catch (InterruptedException e) {
+            } catch (final InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
             pollThread = null;

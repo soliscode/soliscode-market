@@ -22,6 +22,13 @@ replaces this section with the release's own.
 - **The RFQ event journal carries a journal-only event, type 15 (BEST_EXECUTION)**, its record after an ordinary entry (SBE schema version 11, message `RfqBestExecution`); a 0.1.29 reader decodes the entry and ignores it. `REQUEST_ACCEPTED` now carries the open time (`transactTimeMs`).
 - **`market.rfq.max-dealers` above 1,024 is refused at start-up**, the most dealers a best-execution record lists.
 - **Database migration V16 (T-0309)** under persistence with a database: adds `market_rfq_best_execution`.
+- **The build is on the shared SolisCode parent, `com.soliscode:soliscode-parent:0.1.6` (T-0371).** It sets Java 25, the plugin versions (ErrorProne 2.52.0, NullAway 0.14.3, Checkstyle plugin 3.6.0, JaCoCo 0.8.16, OWASP dependency-check 13.0.0) and gates that no `-D` switch turns off: Checkstyle on main and test code, ErrorProne and NullAway on every module with main code (every warning an error), Javadoc, JaCoCo **line** coverage (floors restated per module), the enforcer and a licence gate. Market keeps its own Checkstyle rules (`config/checkstyle/market-rules.xml`, with a test per rule) and layer-isolation rules, `ban-kafka-clients` and the OWASP gate at CVSS 7. `-Dcheckstyle.skip`, `-Dmaven.javadoc.skip` and `-Derrorprone.severity` no longer do anything (build-and-test.md, "The parent build").
+  - **Main classes renamed** (Checkstyle allows `main()` only in `*Main` and `*Application`; user decision): `com.soliscode.market.orchestrator.OrchestratorLauncher` is `OrchestratorMain` (the orchestrator boot jar's main class; `java -jar` is unchanged), the CLI's `main()` moved from `OrchestratorCli` to `cli.OrchestratorCliMain`, and `market-perf-tests`' `BenchmarkHarness` is `BenchmarkMain`.
+  - **The orchestrator CLI writes through picocli's writers** (`CommandLine.getOut()`/`getErr()`, standard output and error as before; user decision).
+  - **Coverage leaves out only generated classes.** The parent leaves out classes in packages named `generated`, `artiogen` and `jmh_generated` (SBE, Artio and JMH), as market's own list did, and its gate guard refuses a module's own JaCoCo `excludes`. So the Spring wiring classes of market-app and the acceptor and JDBC wiring of market-session, once left out of the check, now count, and their floors are restated over those classes too (0.52 and 0.85).
+  - **One ErrorProne check market enforced is gone:** `UnnecessarilyFullyQualified` is off by default in ErrorProne 2.52.0 and the parent does not enable it.
+  - **No installed javadoc jars:** the parent runs Javadoc as a gate at `verify` and attaches no `-javadoc.jar`; market no longer attaches one.
+  - **Dependencies:** `chronicle-core` 2.25ea2, `guava` 33.6.0-jre and `asm` 9.7.1 are managed to one version each; `javax.annotation-api` is no longer on any class path (excluded from `vertx-grpc`); Vert.x 4.5.36 (was 4.5.34) and the PostgreSQL driver 42.7.14 (was 42.7.11), for CVEs that OWASP dependency-check 13.0.0 (was 10.0.4) scores at CVSS 7 or more by their CVSS v4 scores; `market-perf-tests` and `market-container-tests` log through Spring Boot's Logback alone (their extra Log4j binding removed).
 
 ### Settings
 
@@ -32,6 +39,7 @@ replaces this section with the release's own.
 ### Tasks
 
 - T-0309: RFQ best-execution record (RQ-9)
+- T-0371: build on soliscode-parent
 
 ## 0.1.29 — 2026-11-05
 

@@ -94,7 +94,7 @@ final class InstrumentJson {
         if (source != null) {
             try {
                 idSource = SecurityIdSource.valueOf(source);
-            } catch (IllegalArgumentException e) {
+            } catch (final IllegalArgumentException e) {
                 throw new IllegalArgumentException("reference.securityIdSource " + source
                         + " is not one of CUSIP, SEDOL, ISIN, RIC, EXCHANGE_SYMBOL", e);
             }
@@ -104,7 +104,7 @@ final class InstrumentJson {
         if (coupon != null) {
             try {
                 couponRate = new BigDecimal(coupon);
-            } catch (NumberFormatException e) {
+            } catch (final NumberFormatException e) {
                 throw new IllegalArgumentException("reference.couponRate " + coupon + " is not a decimal", e);
             }
         }
@@ -129,7 +129,7 @@ final class InstrumentJson {
         }
         try {
             return LocalDate.parse(value);
-        } catch (DateTimeParseException e) {
+        } catch (final DateTimeParseException e) {
             throw new IllegalArgumentException("reference." + field + " " + value + " is not a date (YYYY-MM-DD)", e);
         }
     }

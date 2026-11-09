@@ -24,7 +24,7 @@ import com.soliscode.market.api.VenueClockAware;
 ///   last_update_source INT, updated_at BIGINT)}
 public final class JdbcReferencePriceStore implements VenueClockAware, ReferencePriceStore {
 
-    private static final Logger log = LoggerFactory.getLogger(JdbcReferencePriceStore.class);
+    private static final Logger LOG = LoggerFactory.getLogger(JdbcReferencePriceStore.class);
 
     private static final String SELECT_SQL =
             "SELECT instrument_id, clob_last_px, rfq_last_px, last_update_source "
@@ -75,16 +75,16 @@ public final class JdbcReferencePriceStore implements VenueClockAware, Reference
                 cache.seed(instrumentId, clobLastPx, rfqLastPx);
                 count++;
             }
-            log.info("Loaded {} reference price entries from JDBC", count);
-        } catch (SQLException e) {
-            log.error("Failed to load reference prices from JDBC", e);
+            LOG.info("Loaded {} reference price entries from JDBC", count);
+        } catch (final SQLException e) {
+            LOG.error("Failed to load reference prices from JDBC", e);
         }
     }
 
     @Override
     public void persist(final LastTradePriceCache cache) {
         // Iteration is supplied by market-app which knows the instrument list.
-        log.warn("JdbcReferencePriceStore.persist() called without instrument list — "
+        LOG.warn("JdbcReferencePriceStore.persist() called without instrument list — "
                  + "use persistEntry() from market-app during shutdown");
     }
 
@@ -119,8 +119,8 @@ public final class JdbcReferencePriceStore implements VenueClockAware, Reference
                     ps.executeUpdate();
                 }
             }
-        } catch (SQLException e) {
-            log.error("Failed to persist reference price for instrumentId={}", instrumentId, e);
+        } catch (final SQLException e) {
+            LOG.error("Failed to persist reference price for instrumentId={}", instrumentId, e);
         }
     }
 }

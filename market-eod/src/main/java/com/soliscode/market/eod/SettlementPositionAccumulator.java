@@ -97,7 +97,7 @@ public class SettlementPositionAccumulator {
     public List<SettlementRecord> buildRecords(final LocalDate businessDate,
             final IntFunction<LocalDate> settlementDateOf, final IntFunction<String> symbolOf) {
         List<SettlementRecord> records = new ArrayList<>(positions.size());
-        for (var entry : positions.entrySet()) {
+        for (final var entry : positions.entrySet()) {
             PositionAccumulator acc = entry.getValue();
             if (acc.longQty == 0 && acc.shortQty == 0 && acc.settledFillCount == 0) {
                 continue;

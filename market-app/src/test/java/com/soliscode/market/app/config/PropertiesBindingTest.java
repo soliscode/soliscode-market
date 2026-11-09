@@ -259,7 +259,7 @@ class PropertiesBindingTest {
         Deque<Class<?>> queue = new ArrayDeque<>(roots);
         while (!queue.isEmpty()) {
             Class<?> cls = queue.poll();
-            for (Class<?> nested : cls.getDeclaredClasses()) {
+            for (final Class<?> nested : cls.getDeclaredClasses()) {
                 if (nested.isRecord()) {
                     queue.add(nested);
                 }
@@ -272,7 +272,7 @@ class PropertiesBindingTest {
                 continue;
             }
             boolean annotated = false;
-            for (Constructor<?> c : ctors) {
+            for (final Constructor<?> c : ctors) {
                 if (c.isAnnotationPresent(ConstructorBinding.class)) {
                     annotated = true;
                     break;

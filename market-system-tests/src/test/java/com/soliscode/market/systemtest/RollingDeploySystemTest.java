@@ -71,7 +71,7 @@ class RollingDeploySystemTest {
     void teardown() {
         ArtioFixTestClient client = fixClient;
         if (client != null) {
-            try { client.stop(); } catch (RuntimeException ignored) { /* best effort */ }
+            try { client.stop(); } catch (final RuntimeException ignored) { /* best effort */ }
         }
         OrchestratorProcessFixture fixture = orchestrator;
         if (fixture != null) {
@@ -151,7 +151,7 @@ class RollingDeploySystemTest {
         LockSupport.parkNanos(Duration.ofSeconds(3).toNanos());
 
         Map<String, Character> outcome = new HashMap<>();
-        for (FixView message : client.capturedMessages()) {
+        for (final FixView message : client.capturedMessages()) {
             if (message.isSetField(FixTags.CL_ORD_ID) && message.isSetField(FixTags.EXEC_TYPE)) {
                 outcome.putIfAbsent(message.getString(FixTags.CL_ORD_ID), message.getChar(FixTags.EXEC_TYPE));
             }

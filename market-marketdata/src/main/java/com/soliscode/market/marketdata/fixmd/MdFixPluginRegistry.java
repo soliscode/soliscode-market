@@ -133,7 +133,7 @@ public final class MdFixPluginRegistry {
                     effective);
             try {
                 proxy.start(ctx);
-            } catch (Exception ex) {
+            } catch (final Exception ex) {
                 throw new IllegalStateException(
                         "Plugin '" + mf.formatId() + "' failed to start", ex);
             }
@@ -156,7 +156,7 @@ public final class MdFixPluginRegistry {
         for (final SafePluginProxy p : proxies) {
             try {
                 p.stop();
-            } catch (Exception ex) {
+            } catch (final Exception ex) {
                 log.warn("Plugin '{}' threw on stop", p.manifest().formatId(), ex);
             }
         }
@@ -260,7 +260,7 @@ public final class MdFixPluginRegistry {
             if (mf.extendsBase().isEmpty()) {
                 try (InputStream src = plugin.dictionarySource()) {
                     result.put(mf.formatId(), merger.identity(src, mf.formatId()));
-                } catch (Exception ex) {
+                } catch (final Exception ex) {
                     throw new IllegalStateException(
                             "Plugin '" + mf.formatId() + "' dictionarySource failed", ex);
                 }
@@ -281,7 +281,7 @@ public final class MdFixPluginRegistry {
                      InputStream overlayStream = plugin.dictionarySource()) {
                     result.put(mf.formatId(),
                             merger.merge(baseStream, overlayStream, mf.formatId(), baseFormatId));
-                } catch (Exception ex) {
+                } catch (final Exception ex) {
                     throw new IllegalStateException(
                             "Overlay merge failed for '" + mf.formatId() + "'", ex);
                 }
@@ -321,7 +321,7 @@ public final class MdFixPluginRegistry {
                 }
             }
             return new MergedFixDictionaryImpl(merged);
-        } catch (ParserConfigurationException | SAXException | IOException ex) {
+        } catch (final ParserConfigurationException | SAXException | IOException ex) {
             throw new IllegalStateException(
                     "Plugin '" + merged.formatId() + "' produced an invalid FIX dictionary (DIC-2)", ex);
         }

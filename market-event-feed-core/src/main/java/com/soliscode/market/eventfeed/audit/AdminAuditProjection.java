@@ -69,7 +69,7 @@ public final class AdminAuditProjection implements Projection<AdminBroadcastFram
                 .string("reason", frame.reason())
                 .int64("correlationId", frame.correlationId());
         if (type == AdminCommandType.ADMIN_AUDIT) {
-            for (AdminBroadcastFrame.Entry entry : frame.entries()) {
+            for (final AdminBroadcastFrame.Entry entry : frame.entries()) {
                 addEntry(record, entry);
             }
         } else {
@@ -103,7 +103,7 @@ public final class AdminAuditProjection implements Projection<AdminBroadcastFram
                 case ADD_SESSION, UPDATE_SESSION, REMOVE_SESSION -> entityTarget(ReferenceEntities.SESSIONS, frame);
                 default -> "venue";
             };
-        } catch (RuntimeException e) {
+        } catch (final RuntimeException e) {
             LOG.warn("admin-audit: no target for {} frame (correlationId {}): {}", type, frame.correlationId(),
                     e.toString());
             return "venue";
@@ -113,12 +113,12 @@ public final class AdminAuditProjection implements Projection<AdminBroadcastFram
     /// An `ADMIN_AUDIT` frame's target: the most specific id the command carries.
     private static String commandTarget(final AdminBroadcastFrame.Decoded frame) {
         Map<String, Long> ids = new HashMap<>();
-        for (AdminBroadcastFrame.Entry entry : frame.entries()) {
+        for (final AdminBroadcastFrame.Entry entry : frame.entries()) {
             if (entry.typeTag() == AdminBroadcastFrame.TypeTag.LONG) {
                 ids.put(entry.keyName(), entry.asLong());
             }
         }
-        for (String id : TARGETS) {
+        for (final String id : TARGETS) {
             long value = ids.getOrDefault(id, 0L);
             if (value > 0) {
                 return id.substring(0, id.length() - 2) + ":" + value;
@@ -128,7 +128,7 @@ public final class AdminAuditProjection implements Projection<AdminBroadcastFram
     }
 
     private static String entityTarget(final String entity, final AdminBroadcastFrame.Decoded frame) {
-        for (AdminBroadcastFrame.Entry entry : frame.entries()) {
+        for (final AdminBroadcastFrame.Entry entry : frame.entries()) {
             if (entry.typeTag() == AdminBroadcastFrame.TypeTag.ENTITY_JSON) {
                 return entity + ":" + ReferenceDataProjection.keyOf(entity, JSON.readTree(entry.asEntityJson()));
             }
@@ -152,7 +152,7 @@ public final class AdminAuditProjection implements Projection<AdminBroadcastFram
 
     private static String detail(final AdminBroadcastFrame.Decoded frame) {
         StringJoiner detail = new StringJoiner("; ");
-        for (AdminBroadcastFrame.Entry entry : frame.entries()) {
+        for (final AdminBroadcastFrame.Entry entry : frame.entries()) {
             detail.add(entry.keyName() + "=" + value(entry));
         }
         return detail.toString();
@@ -172,7 +172,7 @@ public final class AdminAuditProjection implements Projection<AdminBroadcastFram
 
     private static Map<Integer, AdminCommandType> byWire() {
         Map<Integer, AdminCommandType> map = new HashMap<>();
-        for (AdminCommandType type : AdminCommandType.values()) {
+        for (final AdminCommandType type : AdminCommandType.values()) {
             map.put(type.wireValue(), type);
         }
         return Map.copyOf(map);

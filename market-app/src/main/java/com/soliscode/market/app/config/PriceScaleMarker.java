@@ -53,7 +53,7 @@ public final class PriceScaleMarker {
             }
             Files.createDirectories(root);
             Files.writeString(marker, expected + "\n", StandardCharsets.UTF_8);
-        } catch (IOException e) {
+        } catch (final IOException e) {
             throw new UncheckedIOException("cannot check the price scale of the " + store + " at " + root, e);
         }
     }

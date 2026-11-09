@@ -145,7 +145,7 @@ class ManifestHostResolverTest {
         // ManifestHostResolver passes the same args to all so the role-gated
         // AdminBroadcastRoleConfiguration can derive PRIMARY/TAILER from
         // the active profile.
-        for (RoleSpec role : new RoleSpec[] {
+        for (final RoleSpec role : new RoleSpec[] {
                 RoleSpec.ADMIN_ACTIVE,
                 RoleSpec.SESSION_ACTIVE,
                 RoleSpec.MATCHING_PRIMARY,
@@ -320,7 +320,7 @@ class ManifestHostResolverTest {
 
     private static java.util.Map<String, String> args(final ManifestHostResolver resolver, final String processId) {
         java.util.Map<String, String> args = new java.util.LinkedHashMap<>();
-        for (String arg : resolver.resolve(processId).command()) {
+        for (final String arg : resolver.resolve(processId).command()) {
             int eq = arg.indexOf('=');
             if (arg.startsWith("--") && eq > 0) {
                 args.put(arg.substring(2, eq), arg.substring(eq + 1));
@@ -334,7 +334,7 @@ class ManifestHostResolverTest {
     void inTopologyCTheMatchingChannelAndTheAdminBroadcastRunOverAeronNotChronicle() {
         ManifestHostResolver resolver = new ManifestHostResolver(() -> Optional.of(topologyC()), TRANSPORT_ROOT, 41000);
 
-        for (String process : List.of("host-1:session-active", "host-1:admin-active", "host-1:matching-primary",
+        for (final String process : List.of("host-1:session-active", "host-1:admin-active", "host-1:matching-primary",
                 "host-2:matching-standby")) {
             assertThat(args(resolver, process))
                 .as(process)
@@ -388,9 +388,9 @@ class ManifestHostResolverTest {
     void inTopologyCNoTwoChannelsOfOneHostShareAPort() {
         ManifestHostResolver resolver = new ManifestHostResolver(() -> Optional.of(topologyC()), TRANSPORT_ROOT, 41000);
         java.util.Set<String> subscribed = new java.util.HashSet<>();
-        for (String process : List.of("host-1:session-active", "host-1:admin-active", "host-1:matching-primary",
+        for (final String process : List.of("host-1:session-active", "host-1:admin-active", "host-1:matching-primary",
                 "host-2:matching-standby", "host-2:market-data-primary", "host-2:audit")) {
-            for (var entry : args(resolver, process).entrySet()) {
+            for (final var entry : args(resolver, process).entrySet()) {
                 if (entry.getKey().endsWith("-channel") && entry.getValue().startsWith("aeron:udp?endpoint=")
                         && !entry.getKey().endsWith("request-channel")) {
                     assertThat(subscribed.add(entry.getValue())).as("%s %s", process, entry.getKey()).isTrue();
@@ -485,7 +485,7 @@ class ManifestHostResolverTest {
         var spare = args(resolver, "host-2:session-cold-spare");
         var admin = args(resolver, "host-1:admin-active");
 
-        for (var producer : List.of(session, spare, admin)) {
+        for (final var producer : List.of(session, spare, admin)) {
             assertThat(producer)
                 .containsEntry("market.transport.matching-channel.type", "CLUSTER")
                 .containsEntry(m + "ingress-endpoints", "0=10.0.0.1:41501,1=10.0.0.2:41511,2=10.0.0.3:41521")
@@ -538,7 +538,7 @@ class ManifestHostResolverTest {
         var spare = args(resolver, "host-2:session-cold-spare");
         var admin = args(resolver, "host-1:admin-active");
 
-        for (var producer : List.of(session, spare, admin)) {
+        for (final var producer : List.of(session, spare, admin)) {
             assertThat(producer)
                 .containsEntry(m + "shards", "2")
                 .containsEntry(m + "ingress-endpoints", "0=10.0.0.1:41501,1=10.0.0.2:41511,2=10.0.0.3:41521")

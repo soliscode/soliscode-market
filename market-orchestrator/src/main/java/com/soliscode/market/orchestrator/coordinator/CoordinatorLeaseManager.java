@@ -39,11 +39,10 @@ import com.soliscode.market.orchestrator.etcd.EtcdCoordinatorLease;
 /// from any thread; internal state is guarded by atomic / volatile.
 public final class CoordinatorLeaseManager implements AutoCloseable {
 
-    private static final Logger log = LoggerFactory.getLogger(CoordinatorLeaseManager.class);
+    private static final Logger LOG = LoggerFactory.getLogger(CoordinatorLeaseManager.class);
 
     private final EtcdCoordinatorLease lease;
     private final String coordinatorId;
-    private final long ttlSeconds;
     private final long renewIntervalSeconds;
     private final long acquirePollIntervalMillis;
     private final Runnable onAcquired;
@@ -71,7 +70,6 @@ public final class CoordinatorLeaseManager implements AutoCloseable {
                                      final Runnable onLostArg) {
         this.lease = leaseArg;
         this.coordinatorId = coordinatorIdArg;
-        this.ttlSeconds = ttlSecondsArg;
         this.renewIntervalSeconds = Math.max(1, ttlSecondsArg / 3);
         this.acquirePollIntervalMillis = Math.max(100, ttlSecondsArg * 100L);
         this.onAcquired = onAcquiredArg;
@@ -164,15 +162,15 @@ public final class CoordinatorLeaseManager implements AutoCloseable {
                     scheduleRenew();
                     try {
                         onAcquired.run();
-                    } catch (RuntimeException e) {
-                        log.warn("onAcquired callback threw: {}", e.getMessage(), e);
+                    } catch (final RuntimeException e) {
+                        LOG.warn("onAcquired callback threw: {}", e.getMessage(), e);
                     }
                 } else {
                     LockSupport.parkNanos(
                         Duration.ofMillis(acquirePollIntervalMillis).toNanos());
                 }
-            } catch (RuntimeException e) {
-                log.warn("acquire attempt failed: {}", e.getMessage());
+            } catch (final RuntimeException e) {
+                LOG.warn("acquire attempt failed: {}", e.getMessage());
                 LockSupport.parkNanos(
                     Duration.ofMillis(acquirePollIntervalMillis).toNanos());
             }
@@ -196,12 +194,12 @@ public final class CoordinatorLeaseManager implements AutoCloseable {
         boolean ok;
         try {
             ok = lease.keepAliveOnce(leaseId);
-        } catch (RuntimeException e) {
-            log.warn("keepAlive threw: {}", e.getMessage());
+        } catch (final RuntimeException e) {
+            LOG.warn("keepAlive threw: {}", e.getMessage());
             ok = false;
         }
         if (!ok) {
-            log.warn("Coordinator lease lost (leaseId={}); transitioning to STANDBY", leaseId);
+            LOG.warn("Coordinator lease lost (leaseId={}); transitioning to STANDBY", leaseId);
             active = false;
             currentLeaseId = -1L;
             ScheduledFuture<?> f = renewFuture;
@@ -210,8 +208,8 @@ public final class CoordinatorLeaseManager implements AutoCloseable {
             }
             try {
                 onLost.run();
-            } catch (RuntimeException e) {
-                log.warn("onLost callback threw: {}", e.getMessage(), e);
+            } catch (final RuntimeException e) {
+                LOG.warn("onLost callback threw: {}", e.getMessage(), e);
             }
             // Acquire-loop notices active=false on its next iteration and
             // resumes polling.

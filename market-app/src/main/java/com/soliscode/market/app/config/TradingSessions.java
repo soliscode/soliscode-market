@@ -228,7 +228,7 @@ public final class TradingSessions implements TradingDates {
         }
         try {
             return scheduleOn(instrumentId, date);
-        } catch (IllegalArgumentException e) {
+        } catch (final IllegalArgumentException e) {
             return null;
         }
     }

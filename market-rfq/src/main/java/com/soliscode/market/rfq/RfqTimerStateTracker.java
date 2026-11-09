@@ -43,7 +43,7 @@ public class RfqTimerStateTracker {
     /// @param transport the sequencer transport to submit commands to
     public void flushToSequencer(final Transport<RfqCommand, RfqEvent> transport) {
         flushing = true; // volatile write: all T13 writes to firedPending are now visible
-        for (PendingTimer pending : firedPending) {
+        for (final PendingTimer pending : firedPending) {
             SyntheticTimerCommand cmd = new SyntheticTimerCommand(
                 pending.rfqId(), pending.quoteId(), pending.timerType());
             transport.send(cmd);

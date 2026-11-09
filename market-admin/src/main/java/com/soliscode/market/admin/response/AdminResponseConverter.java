@@ -108,7 +108,7 @@ public class AdminResponseConverter implements VenueClockAware {
     }
 
     private String resolveStatusName(final int status) {
-        for (AdminResponseStatus s : AdminResponseStatus.values()) {
+        for (final AdminResponseStatus s : AdminResponseStatus.values()) {
             if (s.wireValue()
                 == status) {
                 return s.name();

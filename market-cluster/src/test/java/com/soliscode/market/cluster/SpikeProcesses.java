@@ -149,7 +149,7 @@ final class SpikeProcesses implements AutoCloseable {
         if (Files.exists(file)) {
             try (var in = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
                 properties.load(in);
-            } catch (IOException e) {
+            } catch (final IOException e) {
                 // Mid-rename: an empty status this time.
                 return new Properties();
             }
@@ -197,7 +197,7 @@ final class SpikeProcesses implements AutoCloseable {
     int awaitLeader(final Duration timeout, final Runnable work) {
         int[] leader = {-1};
         SpikeCluster.await(() -> {
-            for (int i : running()) {
+            for (final int i : running()) {
                 if ("LEADER".equals(role(i))) {
                     leader[0] = i;
                     return true;
@@ -220,14 +220,14 @@ final class SpikeProcesses implements AutoCloseable {
             process.destroyForcibly();
             try {
                 process.waitFor();
-            } catch (InterruptedException e) {
+            } catch (final InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
         }
         processes.set(index, null);
         try {
             Files.deleteIfExists(statusFile(index));
-        } catch (IOException e) {
+        } catch (final IOException e) {
             throw new UncheckedIOException(e);
         }
     }
@@ -244,9 +244,9 @@ final class SpikeProcesses implements AutoCloseable {
         try {
             new ProcessBuilder("kill", stop ? "-STOP" : "-CONT", Long.toString(process.pid())).inheritIO().start()
                     .waitFor();
-        } catch (IOException e) {
+        } catch (final IOException e) {
             throw new UncheckedIOException(e);
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
         }
     }
@@ -278,7 +278,7 @@ final class SpikeProcesses implements AutoCloseable {
             File log = dir.resolve(name + ".log").toFile();
             return new ProcessBuilder(command).redirectErrorStream(true)
                     .redirectOutput(ProcessBuilder.Redirect.appendTo(log)).start();
-        } catch (IOException e) {
+        } catch (final IOException e) {
             throw new UncheckedIOException(e);
         }
     }

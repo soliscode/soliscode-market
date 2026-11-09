@@ -472,7 +472,7 @@ class MarketConfigValidatorTest {
     @Test
     @DisplayName("binary ticks and decimal limits validate")
     void binaryTicksAndDecimalLimitsValidate() {
-        for (String tick : new String[] {"0.00390625", "0.0078125", "0.015625", "0.01", "1"}) {
+        for (final String tick : new String[] {"0.00390625", "0.0078125", "0.015625", "0.01", "1"}) {
             assertValidates(withInstrument(priced(null, null, null, tick, "0.00390625", "200")));
         }
     }

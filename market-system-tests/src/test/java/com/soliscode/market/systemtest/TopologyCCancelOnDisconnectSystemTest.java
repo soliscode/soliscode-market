@@ -42,11 +42,11 @@ class TopologyCCancelOnDisconnectSystemTest extends TopologyCRelaySystemTest {
     @AfterEach
     void cleanupAdditionalClients() {
         if (codClient != null) {
-            try { codClient.stop(); } catch (RuntimeException ignore) { /* best-effort */ }
+            try { codClient.stop(); } catch (final RuntimeException ignore) { /* best-effort */ }
             codClient = null;
         }
         if (codClient2 != null) {
-            try { codClient2.stop(); } catch (RuntimeException ignore) { /* best-effort */ }
+            try { codClient2.stop(); } catch (final RuntimeException ignore) { /* best-effort */ }
             codClient2 = null;
         }
     }

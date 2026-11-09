@@ -54,7 +54,6 @@ public final class MemberIdLeasePool {
     private static final MemberIdLeasePool DROP_COPY_POOL = new MemberIdLeasePool(Role.DROP_COPY);
 
     private final Role role;
-    private final int base;
     private final AtomicInteger next;
 
     private MemberIdLeasePool(final Role roleArg) {
@@ -64,10 +63,12 @@ public final class MemberIdLeasePool {
     /// Package-private constructor for deterministic unit testing (explicit base).
     MemberIdLeasePool(final Role roleArg, final int baseArg) {
         this.role = roleArg;
-        this.base = baseArg;
         this.next = new AtomicInteger(baseArg);
     }
 
+    // The role's ordinal is its slot within a fork's range: the three roles' ranges, in declaration
+    // order, never stored or sent.
+    @SuppressWarnings("EnumOrdinal")
     private static int roleBase(final int forkNumber, final Role role) {
         return (forkNumber - 1) * FORK_STRIDE + role.ordinal() * ROLE_STRIDE + 1;
     }
@@ -125,7 +126,7 @@ public final class MemberIdLeasePool {
         }
 
         static int read() {
-            for (String key : new String[]{"surefire.forkNumber", "forkNumber"}) {
+            for (final String key : new String[]{"surefire.forkNumber", "forkNumber"}) {
                 String prop = System.getProperty(key);
                 if (prop == null || prop.isBlank()) {
                     continue;
@@ -135,7 +136,7 @@ public final class MemberIdLeasePool {
                     if (n >= 1) {
                         return n;
                     }
-                } catch (NumberFormatException e) {
+                } catch (final NumberFormatException e) {
                     // not an integer — skip
                 }
             }

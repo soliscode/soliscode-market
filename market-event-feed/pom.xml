@@ -21,8 +21,8 @@
     <properties>
         <!-- ADR-037 rule I-1: this is the one module that may use a Kafka client. -->
         <kafka.ban.skip>true</kafka.ban.skip>
-        <errorprone.extra.opts>-XepOpt:NullAway:AcknowledgePositiveNullable</errorprone.extra.opts>
-        <jacoco.minimum.coverage>0.70</jacoco.minimum.coverage>
+        <!-- T-0371: line coverage (the parent's counter), measured 0.8328, rounded down -->
+        <jacoco.minimum.coverage>0.83</jacoco.minimum.coverage>
     </properties>
 
     <dependencies>
@@ -131,14 +131,6 @@
 
     <build>
         <plugins>
-            <plugin>
-                <groupId>org.apache.maven.plugins</groupId>
-                <artifactId>maven-surefire-plugin</artifactId>
-                <configuration>
-                    <!-- Chronicle Queue needs Unsafe / JDK-internal access (same flags as the core). -->
-                    <argLine>--enable-preview --sun-misc-unsafe-memory-access=allow -XX:+EnableDynamicAgentLoading -Xshare:off --add-exports java.base/jdk.internal.ref=ALL-UNNAMED --add-opens java.base/jdk.internal.misc=ALL-UNNAMED --add-opens java.base/sun.nio.ch=ALL-UNNAMED --add-opens java.base/java.lang.reflect=ALL-UNNAMED --add-opens java.base/java.lang=ALL-UNNAMED @{jacoco.surefireArgLine}</argLine>
-                </configuration>
-            </plugin>
             <!-- The embedded test broker is shared with market-system-tests. -->
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>

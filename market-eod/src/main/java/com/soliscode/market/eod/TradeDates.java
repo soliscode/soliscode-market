@@ -33,7 +33,7 @@ public final class TradeDates {
         long[] positions = new long[cuts.size()];
         LocalDate[] dates = new LocalDate[cuts.size()];
         int i = 0;
-        for (Map.Entry<LocalDate, Long> cut : cuts.entrySet()) {
+        for (final Map.Entry<LocalDate, Long> cut : cuts.entrySet()) {
             dates[i] = cut.getKey();
             positions[i] = cut.getValue();
             i++;

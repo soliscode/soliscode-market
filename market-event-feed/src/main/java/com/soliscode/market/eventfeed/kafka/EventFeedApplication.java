@@ -75,7 +75,7 @@ public class EventFeedApplication {
     @Bean
     public MeterBinder eventFeedMetrics(final EventFeedService feed) {
         return registry -> {
-            for (String source : SOURCES) {
+            for (final String source : SOURCES) {
                 Gauge.builder("market.event.feed.source.lag", feed, sourceValue(source, SourceStatus::lag))
                         .tag("source", source)
                         .description("Records the feed has not yet read from this venue queue")

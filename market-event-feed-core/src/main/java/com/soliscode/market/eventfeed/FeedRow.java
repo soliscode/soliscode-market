@@ -61,21 +61,26 @@ public final class FeedRow {
     ///
     /// @return the schema version envelope field
     public int version() {
-        return ((Long) fields.get(VERSION)).intValue();
+        return envelope(VERSION).intValue();
     }
 
     /// Returns the source sequence envelope field.
     ///
     /// @return the source sequence envelope field
     public long srcSeq() {
-        return (Long) fields.get(SOURCE_SEQ);
+        return envelope(SOURCE_SEQ);
     }
 
     /// Returns the source timestamp envelope field (epoch millis).
     ///
     /// @return the source timestamp envelope field (epoch millis)
     public long timestampMillis() {
-        return (Long) fields.get(TIMESTAMP);
+        return envelope(TIMESTAMP);
+    }
+
+    // The builder puts the three envelope fields first, so each is always present.
+    private Long envelope(final String name) {
+        return (Long) Objects.requireNonNull(fields.get(name), name);
     }
 
     @Override

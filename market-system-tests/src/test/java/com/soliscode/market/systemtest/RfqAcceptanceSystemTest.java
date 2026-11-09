@@ -166,7 +166,7 @@ class RfqAcceptanceSystemTest extends RfqVenueSupport {
         long deadline = System.nanoTime() + TIMEOUT.toNanos();
         FixView ended = null;
         while (ended == null && System.nanoTime() < deadline) {
-            for (FixView m : requester.capturedMessages()) {
+            for (final FixView m : requester.capturedMessages()) {
                 if ("AI".equals(m.msgType()) && m.isSetField(FixTags.QUOTE_REQ_ID)
                         && quoteReqId.equals(m.getString(FixTags.QUOTE_REQ_ID))
                         && "7".equals(m.getString(297)) && m.isSetField(FixTags.QUOTE_ID)
@@ -460,7 +460,7 @@ class RfqAcceptanceSystemTest extends RfqVenueSupport {
         dealer.send(quote(venueRfq, "RFQLIVE", id("Q"), "12", null));
         String shown = requester.awaitPresentedQuoteId(quoteReqId, "12", TIMEOUT);
 
-        for (int type : new int[] {4, 3, 7}) {
+        for (final int type : new int[] {4, 3, 7}) {
             requester.clearCaptured();
             requester.send(ArtioQuoteResponseBuilder.create().quoteRespId(id("R" + type)).quoteReqId(quoteReqId)
                     .quoteId(shown).quoteRespType(type).build());

@@ -302,7 +302,7 @@ class MatchingInstrumentsTest {
 
         List<Integer> execTypes(final long orderId) {
             List<Integer> types = new ArrayList<>();
-            for (long[] e : events) {
+            for (final long[] e : events) {
                 if (e[0] == EventType.EXEC_REPORT.wireValue() && e[1] == orderId) {
                     types.add((int) e[2]);
                 }
@@ -312,7 +312,7 @@ class MatchingInstrumentsTest {
 
         List<Long> phaseChangeInstruments() {
             List<Long> ids = new ArrayList<>();
-            for (long[] e : events) {
+            for (final long[] e : events) {
                 if (e[0] == EventType.PHASE_CHANGE.wireValue()) {
                     ids.add(e[1]);
                 }

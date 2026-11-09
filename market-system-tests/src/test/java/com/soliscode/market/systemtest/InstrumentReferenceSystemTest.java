@@ -95,7 +95,7 @@ class InstrumentReferenceSystemTest {
         if (marketData != null) {
             marketData.stop();
         }
-        for (ArtioFixTestClient client : new ArtioFixTestClient[] {buyer, seller, dropCopy}) {
+        for (final ArtioFixTestClient client : new ArtioFixTestClient[] {buyer, seller, dropCopy}) {
             if (client != null) {
                 client.stop();
             }
@@ -177,7 +177,7 @@ class InstrumentReferenceSystemTest {
         long deadline = System.nanoTime() + TIMEOUT.toNanos();
         String list = null;
         while (list == null && System.nanoTime() < deadline) {
-            for (FixView m : marketData.capturedMessages()) {
+            for (final FixView m : marketData.capturedMessages()) {
                 if ("y".equals(m.msgType())) {
                     list = raw(m);
                 }
@@ -228,7 +228,7 @@ class InstrumentReferenceSystemTest {
     private static FixView awaitFill(final ArtioFixTestClient client, final String clOrdId) {
         long deadline = System.nanoTime() + TIMEOUT.toNanos();
         while (System.nanoTime() < deadline) {
-            for (FixView m : client.capturedMessages()) {
+            for (final FixView m : client.capturedMessages()) {
                 if ("8".equals(m.msgType()) && m.isSetField(FixTags.CL_ORD_ID)
                         && clOrdId.equals(m.getString(FixTags.CL_ORD_ID)) && m.getChar(FixTags.EXEC_TYPE) == 'F') {
                     return m;

@@ -141,7 +141,7 @@ final class DriverCounters {
         }
         try {
             return read(directory, DriverCounters::describe);
-        } catch (RuntimeException e) {
+        } catch (final RuntimeException e) {
             return "(counters unreadable: " + e + ")";
         }
     }
@@ -181,7 +181,7 @@ final class DriverCounters {
     }
 
     private static boolean contains(final int[] values, final int value) {
-        for (int v : values) {
+        for (final int v : values) {
             if (v == value) {
                 return true;
             }

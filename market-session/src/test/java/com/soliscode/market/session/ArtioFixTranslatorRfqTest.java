@@ -900,7 +900,7 @@ class ArtioFixTranslatorRfqTest {
     /// PartyRole}`; a null leaves that field out.
     private static void parties(final QuoteRequestEncoder enc, final String[]... entries) {
         PartiesEncoder.PartyIDsGroupEncoder party = enc.relatedSymGroup(1).parties().partyIDsGroup(entries.length);
-        for (String[] e : entries) {
+        for (final String[] e : entries) {
             party.partyID(e[0]);
             if (e[1] != null) {
                 party.partyIDSource(e[1].charAt(0));

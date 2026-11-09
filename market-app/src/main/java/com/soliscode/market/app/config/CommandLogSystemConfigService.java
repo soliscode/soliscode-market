@@ -51,7 +51,7 @@ import com.soliscode.market.transport.admin.AdminBroadcastFrame;
 /// in-flight write (the admin API's reads).
 public final class CommandLogSystemConfigService implements VenueClockAware, SystemConfigService {
 
-    private static final Logger log = LoggerFactory.getLogger(
+    private static final Logger LOG = LoggerFactory.getLogger(
             CommandLogSystemConfigService.class);
 
     private final InMemorySystemConfigService local;
@@ -162,7 +162,7 @@ public final class CommandLogSystemConfigService implements VenueClockAware, Sys
             return CompletableFuture.completedFuture(null);
         }
         Map<String, Object> proposed = new HashMap<>();
-        for (ConfigUpdate<?> u : updates) {
+        for (final ConfigUpdate<?> u : updates) {
             proposed.put(u.key().name(), u.value());
         }
         ConfigSnapshot post = new ConfigSnapshot() {
@@ -176,7 +176,7 @@ public final class CommandLogSystemConfigService implements VenueClockAware, Sys
                 return local.get(k);
             }
         };
-        for (ConfigUpdate<?> u : updates) {
+        for (final ConfigUpdate<?> u : updates) {
             Throwable t = validateBatchEntry(u, principal, post);
             if (t != null) {
                 return CompletableFuture.failedFuture(t);
@@ -184,11 +184,11 @@ public final class CommandLogSystemConfigService implements VenueClockAware, Sys
         }
         synchronized (writeLock) {
             List<AdminBroadcastFrame.Entry> entries = new ArrayList<>(updates.size());
-            for (ConfigUpdate<?> u : updates) {
+            for (final ConfigUpdate<?> u : updates) {
                 entries.add(encodeFromUpdate(u));
             }
             publish(AdminCommandType.UPDATE_CONFIG_TYPED, principal, reason, entries);
-            for (ConfigUpdate<?> u : updates) {
+            for (final ConfigUpdate<?> u : updates) {
                 applyTyped(u);
             }
         }
@@ -284,8 +284,8 @@ public final class CommandLogSystemConfigService implements VenueClockAware, Sys
                 reason,
                 entries);
         broadcast.publish(scratch, 0, len);
-        if (log.isDebugEnabled()) {
-            log.debug("admin.broadcast.publish commandType={} corr={} entries={}",
+        if (LOG.isDebugEnabled()) {
+            LOG.debug("admin.broadcast.publish commandType={} corr={} entries={}",
                     commandType, correlationId, entries.size());
         }
     }

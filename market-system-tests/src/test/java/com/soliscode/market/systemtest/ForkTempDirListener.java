@@ -26,7 +26,7 @@ public final class ForkTempDirListener implements LauncherSessionListener {
         }
         try {
             Files.createDirectories(Path.of(tmp));
-        } catch (IOException e) {
+        } catch (final IOException e) {
             throw new UncheckedIOException("cannot create the fork's temporary folder " + tmp, e);
         }
     }

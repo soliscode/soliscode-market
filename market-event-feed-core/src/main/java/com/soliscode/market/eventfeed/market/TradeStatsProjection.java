@@ -254,7 +254,7 @@ public final class TradeStatsProjection implements StatefulProjection {
         out.putInt(orders.size());
         orders.forEach((orderId, packed) -> out.putLong(orderId).putLong(packed));
         out.putInt(pending.size());
-        for (Report event : pending) {
+        for (final Report event : pending) {
             out.putLong(event.orderId()).putInt(event.execType()).putLong(event.price()).putLong(event.qty())
                     .putLong(event.leaves()).putLong(event.fillId()).putLong(event.srcSeq())
                     .putLong(event.timeMs());
@@ -274,7 +274,7 @@ public final class TradeStatsProjection implements StatefulProjection {
             st.rfq.save(out);
             out.putLong(st.lastFillId).putInt(st.recentNext).putLong(st.srcSeq).putBoolean(st.dirty)
                     .putLong(st.lastEmitMillis);
-            for (long recent : st.recent) {
+            for (final long recent : st.recent) {
                 out.putLong(recent);
             }
         });
@@ -361,7 +361,7 @@ public final class TradeStatsProjection implements StatefulProjection {
         MatchingCommand command;
         try {
             command = codec.decodeCommand(ByteBuffer.wrap(record.payloadCopy()), 0);
-        } catch (RuntimeException e) {
+        } catch (final RuntimeException e) {
             LOG.warn("Undecodable command-log record seq={}: {}", record.sequenceNumber(), e.toString());
             return;
         }
@@ -475,7 +475,7 @@ public final class TradeStatsProjection implements StatefulProjection {
     /// other part anywhere the whole table is cleared, as before T-0307.
     private void resetPart(final boolean orderBook, final FeedSink sink) {
         boolean otherPresent = false;
-        for (Stats s : stats.values()) {
+        for (final Stats s : stats.values()) {
             otherPresent |= (orderBook ? s.rfq : s.orderBook).present;
         }
         if (!otherPresent) {
@@ -519,7 +519,7 @@ public final class TradeStatsProjection implements StatefulProjection {
     }
 
     private static String execTypeName(final int wire) {
-        for (ExecType type : ExecType.values()) {
+        for (final ExecType type : ExecType.values()) {
             if (type.wireValue() == wire) {
                 return type.name();
             }

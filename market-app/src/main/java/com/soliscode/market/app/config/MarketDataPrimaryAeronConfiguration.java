@@ -102,7 +102,7 @@ public class MarketDataPrimaryAeronConfiguration {
         Set<FieldGroup> enabledGroups = resolveFieldGroups(marketData);
         int depth = marketData.depth() > 0 ? marketData.depth() : 10;
         if (instrumentsProps.instruments() != null) {
-            for (var instrument : instrumentsProps.instruments()) {
+            for (final var instrument : instrumentsProps.instruments()) {
                 store.register(instrument.id(),
                         new DepthCacheEntry(depth, instrument.symbol(), enabledGroups,
                                 instrument.referenceOrNone()));

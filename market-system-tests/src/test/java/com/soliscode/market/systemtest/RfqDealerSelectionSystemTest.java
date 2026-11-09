@@ -56,7 +56,7 @@ class RfqDealerSelectionSystemTest extends RfqVenueSupport {
 
     @AfterAll
     static void stopTheVenue() {
-        for (ArtioFixTestClient c : new ArtioFixTestClient[] {beta2, gamma, zeta}) {
+        for (final ArtioFixTestClient c : new ArtioFixTestClient[] {beta2, gamma, zeta}) {
             if (c != null) {
                 c.stop();
             }
@@ -70,7 +70,7 @@ class RfqDealerSelectionSystemTest extends RfqVenueSupport {
         if (gamma == null) {
             gamma = client("CODCLIENT1");
         }
-        for (ArtioFixTestClient c : new ArtioFixTestClient[] {beta2, gamma, zeta}) {
+        for (final ArtioFixTestClient c : new ArtioFixTestClient[] {beta2, gamma, zeta}) {
             c.clearCaptured();
         }
     }
@@ -292,7 +292,7 @@ class RfqDealerSelectionSystemTest extends RfqVenueSupport {
     private static QuoteRequestEncoder named(final String quoteReqId, final String symbol, final int... firms) {
         QuoteRequestEncoder enc = request(quoteReqId, symbol, null);
         PartiesEncoder.PartyIDsGroupEncoder party = enc.relatedSymGroup(1).parties().partyIDsGroup(firms.length);
-        for (int firm : firms) {
+        for (final int firm : firms) {
             party.partyID(Integer.toString(firm)).partyIDSource('D').partyRole(35);
             party = party.next();
         }
@@ -305,14 +305,14 @@ class RfqDealerSelectionSystemTest extends RfqVenueSupport {
     }
 
     private static void assertInvited(final String venueRfq, final ArtioFixTestClient... dealers) {
-        for (ArtioFixTestClient d : dealers) {
+        for (final ArtioFixTestClient d : dealers) {
             awaitWith(d, "R", FixTags.QUOTE_REQ_ID, venueRfq);
         }
     }
 
     private static void assertNotInvited(final String venueRfq, final ArtioFixTestClient... dealers) {
         LockSupport.parkNanos(QUIET.toNanos());
-        for (ArtioFixTestClient d : dealers) {
+        for (final ArtioFixTestClient d : dealers) {
             if (d == null) {
                 continue;
             }

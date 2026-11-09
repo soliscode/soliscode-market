@@ -35,7 +35,7 @@ public final class RiskKeys {
     public static final ConfigKey<Long> MAX_NET_LONG_POSITION = new ConfigKey<>(
             "risk.max-net-long-position",
             Long.class,
-            /*default=*/NO_LIMIT,
+            /*defaultValue=*/NO_LIMIT,
             Mutability.LIVE,
             TakesEffect.PER_ORDER,
             ConfigRole.RISK_ADMIN,
@@ -45,7 +45,7 @@ public final class RiskKeys {
     public static final ConfigKey<Long> MAX_NET_SHORT_POSITION = new ConfigKey<>(
             "risk.max-net-short-position",
             Long.class,
-            /*default=*/NO_LIMIT,
+            /*defaultValue=*/NO_LIMIT,
             Mutability.LIVE,
             TakesEffect.PER_ORDER,
             ConfigRole.RISK_ADMIN,
@@ -55,7 +55,7 @@ public final class RiskKeys {
     public static final ConfigKey<Long> MAX_GROSS_POSITION = new ConfigKey<>(
             "risk.max-gross-position",
             Long.class,
-            /*default=*/NO_LIMIT,
+            /*defaultValue=*/NO_LIMIT,
             Mutability.LIVE,
             TakesEffect.PER_ORDER,
             ConfigRole.RISK_ADMIN,
@@ -65,7 +65,7 @@ public final class RiskKeys {
     public static final ConfigKey<Long> MAX_DAILY_QTY = new ConfigKey<>(
             "risk.max-daily-qty",
             Long.class,
-            /*default=*/NO_LIMIT,
+            /*defaultValue=*/NO_LIMIT,
             Mutability.LIVE,
             TakesEffect.PER_ORDER,
             ConfigRole.RISK_ADMIN,
@@ -76,7 +76,7 @@ public final class RiskKeys {
     public static final ConfigKey<Long> MAX_DAILY_NOTIONAL = new ConfigKey<>(
             "risk.max-daily-notional",
             Long.class,
-            /*default=*/NO_LIMIT,
+            /*defaultValue=*/NO_LIMIT,
             Mutability.LIVE,
             TakesEffect.PER_ORDER,
             ConfigRole.RISK_ADMIN,
@@ -87,7 +87,7 @@ public final class RiskKeys {
     public static final ConfigKey<Long> MAX_OPEN_EXPOSURE = new ConfigKey<>(
             "risk.max-open-exposure",
             Long.class,
-            /*default=*/NO_LIMIT,
+            /*defaultValue=*/NO_LIMIT,
             Mutability.LIVE,
             TakesEffect.PER_ORDER,
             ConfigRole.RISK_ADMIN,
@@ -98,7 +98,7 @@ public final class RiskKeys {
     public static final ConfigKey<Long> MAX_FIRM_OPEN_EXPOSURE = new ConfigKey<>(
             "risk.max-firm-open-exposure",
             Long.class,
-            /*default=*/NO_LIMIT,
+            /*defaultValue=*/NO_LIMIT,
             Mutability.LIVE,
             TakesEffect.PER_ORDER,
             ConfigRole.RISK_ADMIN,
@@ -111,7 +111,7 @@ public final class RiskKeys {
     public static final ConfigKey<Long> MAX_ORDER_NOTIONAL = new ConfigKey<>(
             "risk.max-order-notional",
             Long.class,
-            /*default=*/NO_LIMIT,
+            /*defaultValue=*/NO_LIMIT,
             Mutability.LIVE,
             TakesEffect.PER_ORDER,
             ConfigRole.RISK_ADMIN,

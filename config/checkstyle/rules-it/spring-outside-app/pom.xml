@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- T-0371: a build on market's root POM for the rules test (config/checkstyle/market-rules.xml).
+     It uses a Spring annotation outside the composition modules, and must fail on NoSpringAnnotationsOutsideApp. The invoker execution in the root POM runs it from a copy under target/rules-it. -->
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.soliscode</groupId>
+        <artifactId>market</artifactId>
+        <version>${revision}</version>
+        <relativePath>../../../pom.xml</relativePath>
+    </parent>
+
+    <artifactId>rules-it-spring-outside-app</artifactId>
+
+    <properties>
+        <jacoco.minimum.coverage>0.00</jacoco.minimum.coverage>
+    </properties>
+</project>

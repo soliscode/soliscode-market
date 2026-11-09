@@ -97,7 +97,7 @@ public final class InstrumentJdbcStore implements AutoCloseable {
     public void loadInto(final InMemoryInstrumentService overlay) {
         List<Instrument> stored = readAll();
         Set<Integer> storedIds = new HashSet<>();
-        for (Instrument row : stored) {
+        for (final Instrument row : stored) {
             storedIds.add(row.id());
             Optional<Instrument> seeded = overlay.findInstrument(row.id());
             if (seeded.isPresent()) {
@@ -115,7 +115,7 @@ public final class InstrumentJdbcStore implements AutoCloseable {
             }
         }
         int added = 0;
-        for (Instrument instrument : overlay.allInstruments()) {
+        for (final Instrument instrument : overlay.allInstruments()) {
             if (!storedIds.contains(instrument.id())) {
                 write(instrument);
                 added++;
@@ -161,12 +161,12 @@ public final class InstrumentJdbcStore implements AutoCloseable {
                 int id = rs.getInt(1);
                 try {
                     rows.add(mapper.readValue(rs.getString(2), Instrument.class));
-                } catch (JacksonException e) {
+                } catch (final JacksonException e) {
                     throw new IllegalStateException("market_instruments row " + id + " cannot be read: "
                             + e.getOriginalMessage(), e);
                 }
             }
-        } catch (SQLException e) {
+        } catch (final SQLException e) {
             throw new IllegalStateException("market_instruments cannot be read: " + e.getMessage(), e);
         }
         return rows;
@@ -188,7 +188,7 @@ public final class InstrumentJdbcStore implements AutoCloseable {
                     new Value(r.issueDate() == null ? null : Date.valueOf(r.issueDate()), Types.DATE),
                     Value.text(r.currency()), Value.bigint(i.createdAtNanos()), Value.bigint(i.updatedAtNanos()),
                     Value.text(mapper.writeValueAsString(i))));
-        } catch (SQLException | JacksonException e) {
+        } catch (final SQLException | JacksonException e) {
             LOG.error("instrument.jdbc.store.write-failed instrumentId={}", i.id(), e);
         }
     }

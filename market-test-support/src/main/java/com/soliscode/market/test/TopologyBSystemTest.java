@@ -169,6 +169,8 @@ public abstract class TopologyBSystemTest {
 
         static volatile boolean initialized = false;
 
+        // The bound context is told apart by its Environment bean's identity (T-0155), not its value.
+        @SuppressWarnings("ReferenceEquality")
         static synchronized void ensureStarted(
                 final Environment env,
                 final com.soliscode.market.session.MarketStateManager
@@ -193,7 +195,7 @@ public abstract class TopologyBSystemTest {
                 if (orderEntryClient != null) {
                 try {
                     orderEntryClient.stop();
-                } catch (RuntimeException e) {
+                } catch (final RuntimeException e) {
                     // best-effort: the engine behind it is already gone
                 }
                 orderEntryClient = null;
@@ -201,7 +203,7 @@ public abstract class TopologyBSystemTest {
                 if (marketDataClient != null) {
                 try {
                     marketDataClient.stop();
-                } catch (RuntimeException e) {
+                } catch (final RuntimeException e) {
                     // best-effort: the engine behind it is already gone
                 }
                 marketDataClient = null;
@@ -209,7 +211,7 @@ public abstract class TopologyBSystemTest {
                 if (artioOrderEntryClient != null) {
                 try {
                     artioOrderEntryClient.stop();
-                } catch (RuntimeException e) {
+                } catch (final RuntimeException e) {
                     // best-effort: the engine behind it is already gone
                 }
                 artioOrderEntryClient = null;
@@ -217,7 +219,7 @@ public abstract class TopologyBSystemTest {
                 if (artioMarketDataClient != null) {
                 try {
                     artioMarketDataClient.stop();
-                } catch (RuntimeException e) {
+                } catch (final RuntimeException e) {
                     // best-effort: the engine behind it is already gone
                 }
                 artioMarketDataClient = null;
@@ -356,10 +358,10 @@ public abstract class TopologyBSystemTest {
 
     @AfterEach
     void stopAdditionalArtioClients() {
-        for (ArtioFixTestClient client : additionalArtioClients) {
+        for (final ArtioFixTestClient client : additionalArtioClients) {
             try {
                 client.stop();
-            } catch (RuntimeException e) {
+            } catch (final RuntimeException e) {
                 // Best-effort teardown.
             }
         }
@@ -378,7 +380,7 @@ public abstract class TopologyBSystemTest {
             }
             try {
                 Thread.sleep(5L);
-            } catch (InterruptedException e) {
+            } catch (final InterruptedException e) {
                 Thread.currentThread().interrupt();
                 return;
             }
@@ -393,7 +395,7 @@ public abstract class TopologyBSystemTest {
         try (java.net.ServerSocket ss =
                      new java.net.ServerSocket(0)) {
             return ss.getLocalPort();
-        } catch (IOException e) {
+        } catch (final IOException e) {
             throw new RuntimeException(
                     "Failed to find free port", e);
         }

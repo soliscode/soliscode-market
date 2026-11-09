@@ -36,7 +36,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 @Tag("perf")
 public class BrokerPathLatencyIT {
 
-    private static final Logger log = LoggerFactory.getLogger(BrokerPathLatencyIT.class);
+    private static final Logger LOG = LoggerFactory.getLogger(BrokerPathLatencyIT.class);
 
     /// Upper bound on the broker → writer-drain path latency. Generous;
     /// the goal of this IT is regression-detection, not microbenchmark
@@ -71,7 +71,7 @@ public class BrokerPathLatencyIT {
         Result<?> primary = result.getPrimaryResult();
         double avgNs = primary.getScore();
 
-        log.info("PERF broker.path n={} avg={} ns scoreUnit={} confidence95=({}..{})",
+        LOG.info("PERF broker.path n={} avg={} ns scoreUnit={} confidence95=({}..{})",
                 primary.getSampleCount(), avgNs, primary.getScoreUnit(),
                 primary.getScoreConfidence()[0], primary.getScoreConfidence()[1]);
 

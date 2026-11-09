@@ -151,7 +151,7 @@ class KillSwitchRegistryTest {
                         registry.isSessionBlocked(id);
                         registry.unblockSession(id);
                     }
-                } catch (Exception e) {
+                } catch (final Exception e) {
                     errors.incrementAndGet();
                 }
             });

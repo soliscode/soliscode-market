@@ -136,7 +136,7 @@ class GtdExpiryMonitorTest {
     @Test
     @DisplayName("a cancelled rejected or expired order is dropped")
     void aCancelledRejectedOrExpiredOrderIsDropped() {
-        for (int terminal : new int[] {3, 4, 6}) {
+        for (final int terminal : new int[] {3, 4, 6}) {
             MutableOrderContext gtd = order(10L + terminal, 6, FAR_FUTURE);
             monitor.onEvent(event(gtd.orderId(), 0, 100), gtd);
             monitor.onEvent(event(gtd.orderId(), terminal, 0), gtd);

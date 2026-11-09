@@ -830,7 +830,7 @@ final class MdFixAcceptorBridgeTest {
         bridge.drainPendingInitialSnapshots();
         drainWriters();
 
-        for (int[] codes : new int[][] {
+        for (final int[] codes : new int[][] {
                 {1, '4'}, // SESSION_START      → PreOpen
                 {2, '3'}, // SESSION_END        → Closed
                 {3, '2'}, // MARKET_OPEN        → Open

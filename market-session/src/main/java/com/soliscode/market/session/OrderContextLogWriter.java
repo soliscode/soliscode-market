@@ -34,9 +34,12 @@ public final class OrderContextLogWriter implements AutoCloseable {
     /// T-0286: a confirmed replace: the order's new terms, in the PUT record's layout.
     static final byte RECORD_REPLACE        = 3;
 
-    private static final Logger log = LoggerFactory.getLogger(OrderContextLogWriter.class);
+    private static final Logger LOG = LoggerFactory.getLogger(OrderContextLogWriter.class);
 
     private final ChronicleQueue queue;
+    // Per writer and per thread, not static: an appender belongs to this writer's queue, and a
+    // Chronicle appender may be used only by the thread that made it.
+    @SuppressWarnings("ThreadLocalUsage")
     private final ThreadLocal<ExcerptAppender> appenderLocal = new ThreadLocal<>();
 
     /// Creates a writer backed by the Chronicle Queue at the given directory.
@@ -132,7 +135,7 @@ public final class OrderContextLogWriter implements AutoCloseable {
                                 store.updateClOrdIdDirect(orderId, newClOrdId);
                             }
                         }
-                        default -> log.warn(
+                        default -> LOG.warn(
                                 "Unknown OrderContext log record type {}, skipping",
                                 recordType);
                     }
@@ -140,7 +143,7 @@ public final class OrderContextLogWriter implements AutoCloseable {
                 }
             }
         }
-        log.info("OrderContext log replay complete: {} records", eventCount);
+        LOG.info("OrderContext log replay complete: {} records", eventCount);
     }
 
     private void writePutFields(final Bytes<?> b, final MutableOrderContext ctx) {

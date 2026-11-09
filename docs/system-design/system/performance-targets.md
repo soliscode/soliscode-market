@@ -223,7 +223,7 @@ What measures each SLI, and where the measurement lives:
 |-----------|------------|------------|
 | Order-entry round-trip (`t0`..`t6`) | `com.soliscode.market.api.LatencyTaps` (5 in-band taps + 2 client-side timestamps) | `-Dmarket.perf.latency-taps=true`; opt-in; no-op when off |
 | Per-stage histograms | `SustainedThroughputIT.reportStageHistograms` | Always on when latency-taps are enabled |
-| Throughput | JMH `BenchmarkHarness` (per `benchmark-spec.md`) + Micrometer counters (`market.matching.orders.matched.rate`) | Always on |
+| Throughput | JMH `BenchmarkMain` (per `benchmark-spec.md`) + Micrometer counters (`market.matching.orders.matched.rate`) | Always on |
 | Liveness alerts | Micrometer + Prometheus via Spring Boot Actuator (`/actuator/prometheus`) | Configured in `observability.md §6` |
 | Failover RTO measurements | Container-test harness; emits structured timing per lease event | Container tests are opt-in |
 | Recovery readiness | `RecoveryHealthIndicator` (Spring Boot health endpoint) | Always wired |

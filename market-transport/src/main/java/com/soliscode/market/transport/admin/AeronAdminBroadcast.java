@@ -52,7 +52,7 @@ import io.aeron.logbuffer.Header;
 /// on its own daemon thread. A [Reader] is polled from one thread.
 final class AeronAdminBroadcast {
 
-    private static final Logger log = LoggerFactory.getLogger(AeronAdminBroadcast.class);
+    private static final Logger LOG = LoggerFactory.getLogger(AeronAdminBroadcast.class);
     private static final int HEADER_BYTES = 2 * Long.BYTES;
     private static final long BACK_OFF_NANOS = TimeUnit.MICROSECONDS.toNanos(50);
     private static final long REQUEST_RETRY_NANOS = TimeUnit.SECONDS.toNanos(1);
@@ -81,7 +81,7 @@ final class AeronAdminBroadcast {
                 final long sendTimeoutMillis) {
             this.broadcast = aeron.addPublication(broadcastChannel, broadcastStreamId);
             this.multiDestination = broadcastChannel.contains("control-mode=manual");
-            for (String destination : broadcastDestinations) {
+            for (final String destination : broadcastDestinations) {
                 broadcast.addDestination(destination);
                 destinations.add(destination);
             }
@@ -119,7 +119,7 @@ final class AeronAdminBroadcast {
                 }
                 if (System.nanoTime() - deadline > 0) {
                     // A slow reader finds the gap and asks again.
-                    log.warn("Admin broadcast: record {} not sent within the send timeout (back-pressure)", index);
+                    LOG.warn("Admin broadcast: record {} not sent within the send timeout (back-pressure)", index);
                     return;
                 }
                 LockSupport.parkNanos(BACK_OFF_NANOS);
@@ -132,9 +132,9 @@ final class AeronAdminBroadcast {
                     if (requests.poll(requestAssembler, 10) == 0) {
                         LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(1));
                     }
-                } catch (RuntimeException e) {
+                } catch (final RuntimeException e) {
                     if (!closed) {
-                        log.warn("Admin broadcast: answering a replay request failed", e);
+                        LOG.warn("Admin broadcast: answering a replay request failed", e);
                     }
                 }
             }
@@ -147,10 +147,10 @@ final class AeronAdminBroadcast {
                     String endpoint = buffer.getStringAscii(offset + Long.BYTES);
                     if (destinations.add(endpoint)) {
                         broadcast.addDestination(endpoint);
-                        log.info("Admin broadcast: reader {} added", endpoint);
+                        LOG.info("Admin broadcast: reader {} added", endpoint);
                     }
                 }
-                log.info("Admin broadcast: replaying records {} to {} (epoch {})", from + 1, history.size(), epoch);
+                LOG.info("Admin broadcast: replaying records {} to {} (epoch {})", from + 1, history.size(), epoch);
                 for (long index = Math.max(0, from) + 1; index <= history.size() && !closed; index++) {
                     send(index, history.get((int) index - 1));
                 }
@@ -167,7 +167,7 @@ final class AeronAdminBroadcast {
             closed = true;
             try {
                 answering.join(TimeUnit.SECONDS.toMillis(5));
-            } catch (InterruptedException e) {
+            } catch (final InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
             synchronized (this) {
@@ -243,7 +243,7 @@ final class AeronAdminBroadcast {
             if (recordEpoch != epoch) {
                 // A writer we have not heard from (the first, or one that restarted): its records
                 // are applied from 1.
-                log.info("Admin broadcast: writer epoch {} (was {})", recordEpoch, epoch);
+                LOG.info("Admin broadcast: writer epoch {} (was {})", recordEpoch, epoch);
                 epoch = recordEpoch;
                 lastApplied = 0;
             }

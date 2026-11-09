@@ -4,6 +4,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -36,7 +37,7 @@ import com.soliscode.market.orchestrator.session.SessionBindingStore.BindingWith
 /// future automated path racing). Read methods are lock-free.
 public final class SessionFailoverPolicy {
 
-    private static final Logger log = LoggerFactory.getLogger(SessionFailoverPolicy.class);
+    private static final Logger LOG = LoggerFactory.getLogger(SessionFailoverPolicy.class);
 
     private final SessionBindingStore store;
     private final AuditMirror audit;
@@ -94,11 +95,11 @@ public final class SessionFailoverPolicy {
         }
         Optional<String> coldSpare = coldSpareLookup.apply(region);
         if (coldSpare.isEmpty() || coldSpare.get().equals(hostId)) {
-            log.warn("Active session host {} lost in region {}, but no usable cold-spare configured",
+            LOG.warn("Active session host {} lost in region {}, but no usable cold-spare configured",
                 hostId, region);
             return Optional.empty();
         }
-        log.info("Active session host {} lost; auto-rebinding region {} to cold-spare {}",
+        LOG.info("Active session host {} lost; auto-rebinding region {} to cold-spare {}",
             hostId, region, coldSpare.get());
         return Optional.of(requestBind(region, coldSpare.get(),
             "policy:auto-session-failover"));
@@ -129,7 +130,7 @@ public final class SessionFailoverPolicy {
                 + region + " concurrently; retry after reading current binding");
         }
         emitAudit(next, AuditRecord.Outcome.OK, null);
-        log.info("Session binding for region {} is now host {} (operator={})",
+        LOG.info("Session binding for region {} is now host {} (operator={})",
             region, newActiveHostId, operator);
         return next;
     }
@@ -142,7 +143,8 @@ public final class SessionFailoverPolicy {
         return store.read(region).map(BindingWithRevision::binding);
     }
 
-    private void emitAudit(final SessionBinding b, final AuditRecord.Outcome outcome, final String error) {
+    private void emitAudit(final SessionBinding b, final AuditRecord.Outcome outcome,
+            final @Nullable String error) {
         audit.append(new AuditRecord(
             recordId(),
             AuditRecord.EventType.PHASE_TRANSITION,

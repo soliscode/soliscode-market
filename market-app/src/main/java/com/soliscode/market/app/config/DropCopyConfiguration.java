@@ -133,7 +133,7 @@ public class DropCopyConfiguration {
             final SessionRegistry sessionRegistry) {
         return () -> {
             Map<String, Integer> configured = new LinkedHashMap<>();
-            for (SessionRegistry.SessionInfo info : sessionRegistry.sessions()) {
+            for (final SessionRegistry.SessionInfo info : sessionRegistry.sessions()) {
                 if (info.sessionType() == SessionRegistry.SessionType.DROP_COPY) {
                     configured.put(DropCopyDispatcher.compositeKey(info.senderCompId(), info.targetCompId()),
                             info.firmId());

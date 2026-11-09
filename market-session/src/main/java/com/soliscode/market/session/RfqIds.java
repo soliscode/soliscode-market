@@ -70,8 +70,8 @@ public final class RfqIds {
         /// @param participantId the target's participant id, or 0
         /// @return `true` for the requester
         public boolean isRequester(final int targetSessionId, final int participantId) {
-            return requesterSessionId != 0 && requesterSessionId == targetSessionId
-                    || participantId != 0 && requesterParticipantId == participantId;
+            return (requesterSessionId != 0 && requesterSessionId == targetSessionId)
+                    || (participantId != 0 && requesterParticipantId == participantId);
         }
     }
 
@@ -515,7 +515,7 @@ public final class RfqIds {
                 respIds.forEach(used::remove);
             }
         }
-        for (Long quoteId : quotesByRfq.getOrDefault(rfqId, List.of())) {
+        for (final Long quoteId : quotesByRfq.getOrDefault(rfqId, List.of())) {
             Quote q = quotes.remove(quoteId);
             if (q == null) {
                 continue;

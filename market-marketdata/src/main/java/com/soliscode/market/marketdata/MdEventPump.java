@@ -40,7 +40,7 @@ import com.soliscode.market.api.TradingState;
 /// Thread safety: single-threaded; owned by the `md-event-pump` thread.
 public final class MdEventPump {
 
-    private static final Logger log = LoggerFactory.getLogger(MdEventPump.class);
+    private static final Logger LOG = LoggerFactory.getLogger(MdEventPump.class);
 
     private final MdEventChannel channel;
     private final MatchingEventBroker broker;
@@ -109,11 +109,11 @@ public final class MdEventPump {
         while ((event = channel.poll()) != null) {
             try {
                 dispatch(event);
-            } catch (RuntimeException e) {
+            } catch (final RuntimeException e) {
                 // The broker already exception-isolates per listener; this
                 // guard keeps an unexpected broker/release failure from
                 // killing the pump thread.
-                log.warn("MD event pump dispatch failed", e);
+                LOG.warn("MD event pump dispatch failed", e);
             } finally {
                 releaseBuffer(event);
                 channel.release(event);
@@ -128,8 +128,8 @@ public final class MdEventPump {
         if (aux != null) {
             try {
                 aux.run();
-            } catch (RuntimeException e) {
-                log.warn("MD event pump auxiliary hook failed", e);
+            } catch (final RuntimeException e) {
+                LOG.warn("MD event pump auxiliary hook failed", e);
             }
         }
         return processed;
@@ -157,11 +157,11 @@ public final class MdEventPump {
             try {
                 drained += rfq.drain(rfqTradeHandler);
                 return drained;
-            } catch (RuntimeException e) {
+            } catch (final RuntimeException e) {
                 // The broker isolates listeners; a failure here loses that one
                 // print, and the loop resumes with the next.
                 drained++;
-                log.warn("MD event pump RFQ trade-print dispatch failed", e);
+                LOG.warn("MD event pump RFQ trade-print dispatch failed", e);
             }
         }
     }
@@ -191,7 +191,7 @@ public final class MdEventPump {
             }
             case MdEvent.TYPE_SYSTEM_EVENT ->
                     broker.onSystemEvent(event.i1(), event.v2());
-            default -> log.warn("Unknown MD event type {}", event.type());
+            default -> LOG.warn("Unknown MD event type {}", event.type());
         }
     }
 

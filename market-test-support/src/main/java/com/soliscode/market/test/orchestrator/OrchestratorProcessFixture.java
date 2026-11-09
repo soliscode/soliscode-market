@@ -5,6 +5,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
@@ -15,6 +16,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.locks.LockSupport;
 
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -44,7 +46,7 @@ import com.soliscode.market.test.time.VenueTestClock;
 /// request driven through the coordinator REST surface.
 public final class OrchestratorProcessFixture implements AutoCloseable {
 
-    private static final Logger log = LoggerFactory.getLogger(OrchestratorProcessFixture.class);
+    private static final Logger LOG = LoggerFactory.getLogger(OrchestratorProcessFixture.class);
 
     private static final Duration HEALTH_TIMEOUT = Duration.ofSeconds(45);
     private static final Duration HEALTH_POLL = Duration.ofMillis(250);
@@ -108,7 +110,7 @@ public final class OrchestratorProcessFixture implements AutoCloseable {
     ///
     /// @param hostId the manifest's host id
     /// @return that host's agent URL
-    public String agentBaseUrl(final String hostId) { return agentBaseUrls.get(hostId); }
+    public @Nullable String agentBaseUrl(final String hostId) { return agentBaseUrls.get(hostId); }
 
     /// T-0092 — kills one host's agent at once (SIGKILL), as the loss of its host would. The
     /// processes it started keep running; a test kills those it means to lose itself.
@@ -139,10 +141,10 @@ public final class OrchestratorProcessFixture implements AutoCloseable {
 
     @Override
     public void close() {
-        log.info("Tearing down orchestrator fixture");
+        LOG.info("Tearing down orchestrator fixture");
         agents.values().forEach(OrchestratorProcessFixture::stopProcess);
         stopProcess(coordinator);
-        try { etcd.close(); } catch (Exception e) { log.warn("etcd close failed", e); }
+        try { etcd.close(); } catch (final Exception e) { LOG.warn("etcd close failed", e); }
     }
 
     private static void stopProcess(final ProcessHandleWithLog p) {
@@ -152,10 +154,10 @@ public final class OrchestratorProcessFixture implements AutoCloseable {
         p.process.destroy();
         try {
             if (!p.process.waitFor(SIGTERM_GRACE.toMillis(), java.util.concurrent.TimeUnit.MILLISECONDS)) {
-                log.warn("Process {} did not exit on SIGTERM; sending SIGKILL", p.label);
+                LOG.warn("Process {} did not exit on SIGTERM; sending SIGKILL", p.label);
                 p.process.destroyForcibly();
             }
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
             p.process.destroyForcibly();
         }
@@ -163,11 +165,11 @@ public final class OrchestratorProcessFixture implements AutoCloseable {
 
     /// Fluent builder that configures and launches an {@link OrchestratorProcessFixture}.
     public static final class Builder {
-        private Path manifestTemplate;
-        private Path marketAppJar;
-        private Path orchestratorJar;
-        private Path workDir;
-        private Path configOverlay;
+        private @Nullable Path manifestTemplate;
+        private @Nullable Path marketAppJar;
+        private @Nullable Path orchestratorJar;
+        private @Nullable Path workDir;
+        private @Nullable Path configOverlay;
         private String bearerToken = "";
         private int coordinatorPort;
         private int agentPort;
@@ -273,11 +275,11 @@ public final class OrchestratorProcessFixture implements AutoCloseable {
         /// @throws IOException if process launch or manifest rendering fails
         /// @throws InterruptedException if interrupted while waiting for readiness
         public OrchestratorProcessFixture start() throws IOException, InterruptedException {
-            require(manifestTemplate, "manifestTemplate");
-            require(marketAppJar, "marketAppJar");
-            require(orchestratorJar, "orchestratorJar");
-            require(workDir, "workDir");
-            require(configOverlay, "configOverlay");
+            Path template = require(manifestTemplate, "manifestTemplate");
+            Path appJar = require(marketAppJar, "marketAppJar");
+            Path launcherJar = require(orchestratorJar, "orchestratorJar");
+            Path dir = require(workDir, "workDir");
+            Path overlay = require(configOverlay, "configOverlay");
             if (coordinatorPort <= 0) {
                 throw new IllegalStateException("coordinatorPort required");
             }
@@ -288,10 +290,10 @@ public final class OrchestratorProcessFixture implements AutoCloseable {
                 }
                 hosts.put("host-1", agentPort);
             }
-            Files.createDirectories(workDir);
+            Files.createDirectories(dir);
 
             EtcdTestHarness.Handle etcdHandle = EtcdTestHarness.start();
-            log.info("etcd up at {}", etcdHandle.clientUrl());
+            LOG.info("etcd up at {}", etcdHandle.clientUrl());
 
             String coordinatorBaseUrl = "http://127.0.0.1:" + coordinatorPort;
             Map<String, String> agentBaseUrls = new LinkedHashMap<>();
@@ -314,11 +316,11 @@ public final class OrchestratorProcessFixture implements AutoCloseable {
                 "coordinator",
                 List.of("coordinator"),
                 coordinatorProps,
-                workDir.resolve("coordinator.log"));
+                dir.resolve("coordinator.log"));
             waitForHealth(coordinatorBaseUrl + "/actuator/health", "coordinator", coordinator);
 
             Map<String, ProcessHandleWithLog> agents = new LinkedHashMap<>();
-            for (Map.Entry<String, Integer> host : hosts.entrySet()) {
+            for (final Map.Entry<String, Integer> host : hosts.entrySet()) {
                 String label = hosts.size() == 1 ? "agent" : "agent-" + host.getKey();
                 ProcessHandleWithLog agent = startJvm(
                     label,
@@ -328,20 +330,20 @@ public final class OrchestratorProcessFixture implements AutoCloseable {
                         "market.orchestrator.agent.host-id", host.getKey(),
                         "market.orchestrator.agent.agent-version", "1.0.0-test",
                         "market.orchestrator.etcd.endpoints", etcdHandle.clientUrl()),
-                    workDir.resolve(label + ".log"),
+                    dir.resolve(label + ".log"),
                     hostSystemProperties.getOrDefault(host.getKey(), Map.of()));
                 agents.put(host.getKey(), agent);
                 waitForHealth(agentBaseUrls.get(host.getKey()) + "/actuator/health", label, agent);
             }
 
-            Path manifest = substituteManifest(manifestTemplate,
-                marketAppJar.toAbsolutePath().toString(),
-                configOverlay.toAbsolutePath().toString(),
+            Path manifest = substituteManifest(template,
+                appJar.toAbsolutePath().toString(),
+                overlay.toAbsolutePath().toString(),
                 tokens,
-                workDir.resolve("manifest-substituted.yaml"));
+                dir.resolve("manifest-substituted.yaml"));
 
             return new OrchestratorProcessFixture(
-                etcdHandle, coordinator, agents, orchestratorJar,
+                etcdHandle, coordinator, agents, launcherJar,
                 manifest, coordinatorBaseUrl, agentBaseUrls, bearerToken);
         }
 
@@ -360,10 +362,10 @@ public final class OrchestratorProcessFixture implements AutoCloseable {
             List<String> cmd = new ArrayList<>();
             cmd.add(javaExecutable());
             cmd.add("-jar");
-            cmd.add(orchestratorJar.toAbsolutePath().toString());
+            cmd.add(require(orchestratorJar, "orchestratorJar").toAbsolutePath().toString());
             cmd.addAll(launcherArgs);
             springProps.forEach((k, v) -> cmd.add("--" + k + "=" + v));
-            log.info("Spawning {} JVM: {}", label, String.join(" ", cmd));
+            LOG.info("Spawning {} JVM: {}", label, String.join(" ", cmd));
             ProcessBuilder pb = new ProcessBuilder(cmd)
                 .redirectErrorStream(true)
                 .redirectOutput(ProcessBuilder.Redirect.appendTo(logFile.toFile()));
@@ -373,11 +375,11 @@ public final class OrchestratorProcessFixture implements AutoCloseable {
                 pb.environment().merge("JAVA_TOOL_OPTIONS", clockOptions, (a, b) -> a + " " + b);
             }
             // T-0092: the host's own settings, for the processes its agent starts (and the agent).
-            for (Map.Entry<String, String> property : childSystemProperties.entrySet()) {
+            for (final Map.Entry<String, String> property : childSystemProperties.entrySet()) {
                 pb.environment().merge("JAVA_TOOL_OPTIONS", "-D" + property.getKey() + "=" + property.getValue(),
                     (a, b) -> a + " " + b);
             }
-            Files.write(logFile, ("=== launch: " + String.join(" ", cmd) + "\n").getBytes(),
+            Files.write(logFile, ("=== launch: " + String.join(" ", cmd) + "\n").getBytes(StandardCharsets.UTF_8),
                 StandardOpenOption.CREATE, StandardOpenOption.APPEND);
             Process p = pb.start();
             return new ProcessHandleWithLog(label, p, logFile);
@@ -407,10 +409,10 @@ public final class OrchestratorProcessFixture implements AutoCloseable {
                             .GET().build(),
                         HttpResponse.BodyHandlers.ofString());
                     if (resp.statusCode() == 200 && resp.body().contains("\"status\":\"UP\"")) {
-                        log.info("{} health UP at {}", label, url);
+                        LOG.info("{} health UP at {}", label, url);
                         return;
                     }
-                } catch (IOException e) {
+                } catch (final IOException e) {
                     // not up yet
                 }
                 LockSupport.parkNanos(HEALTH_POLL.toNanos());
@@ -428,17 +430,18 @@ public final class OrchestratorProcessFixture implements AutoCloseable {
             String substituted = body
                 .replace("${marketAppJar}", marketAppJar)
                 .replace("${configOverlay}", configOverlay);
-            for (Map.Entry<String, String> token : extraTokens.entrySet()) {
+            for (final Map.Entry<String, String> token : extraTokens.entrySet()) {
                 substituted = substituted.replace("${" + token.getKey() + "}", token.getValue());
             }
             Files.writeString(out, substituted);
             return out;
         }
 
-        private static void require(final Object value, final String name) {
+        private static <T> T require(final @Nullable T value, final String name) {
             if (value == null) {
                 throw new IllegalStateException(name + " required");
             }
+            return value;
         }
     }
 

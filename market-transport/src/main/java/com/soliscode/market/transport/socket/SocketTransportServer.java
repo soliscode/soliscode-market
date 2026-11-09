@@ -71,7 +71,7 @@ public class SocketTransportServer<C, E> {
                 if (client != null && handler != null) {
                     handler.accept(new SocketTransport<>(client, codec, maxFrameSize));
                 }
-            } catch (IOException e) {
+            } catch (final IOException e) {
                 if (running) {
                     // log error
                 }
@@ -86,7 +86,7 @@ public class SocketTransportServer<C, E> {
             if (serverChannel != null) {
                 serverChannel.close();
             }
-        } catch (IOException ignored) {
+        } catch (final IOException ignored) {
             // intentionally empty
         }
     }

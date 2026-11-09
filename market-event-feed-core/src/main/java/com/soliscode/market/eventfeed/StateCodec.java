@@ -64,7 +64,7 @@ public final class StateCodec {
         try {
             out.writeInt(value);
             return this;
-        } catch (IOException e) {
+        } catch (final IOException e) {
             throw new UncheckedIOException(e);
         }
     }
@@ -77,7 +77,7 @@ public final class StateCodec {
         try {
             out.writeLong(value);
             return this;
-        } catch (IOException e) {
+        } catch (final IOException e) {
             throw new UncheckedIOException(e);
         }
     }
@@ -90,7 +90,7 @@ public final class StateCodec {
         try {
             out.writeDouble(value);
             return this;
-        } catch (IOException e) {
+        } catch (final IOException e) {
             throw new UncheckedIOException(e);
         }
     }
@@ -103,7 +103,7 @@ public final class StateCodec {
         try {
             out.writeBoolean(value);
             return this;
-        } catch (IOException e) {
+        } catch (final IOException e) {
             throw new UncheckedIOException(e);
         }
     }
@@ -116,7 +116,7 @@ public final class StateCodec {
         try {
             out.writeUTF(value);
             return this;
-        } catch (IOException e) {
+        } catch (final IOException e) {
             throw new UncheckedIOException(e);
         }
     }
@@ -129,7 +129,7 @@ public final class StateCodec {
         putInt(row.version()).putLong(row.srcSeq()).putLong(row.timestampMillis());
         Map<String, Object> fields = row.fields();
         putInt(fields.size() - 3);
-        for (Map.Entry<String, Object> field : fields.entrySet()) {
+        for (final Map.Entry<String, Object> field : fields.entrySet()) {
             String name = field.getKey();
             if (FeedRow.VERSION.equals(name) || FeedRow.SOURCE_SEQ.equals(name) || FeedRow.TIMESTAMP.equals(name)) {
                 continue;
@@ -155,7 +155,7 @@ public final class StateCodec {
     public int getInt() {
         try {
             return in.readInt();
-        } catch (IOException e) {
+        } catch (final IOException e) {
             throw new UncheckedIOException(e);
         }
     }
@@ -166,7 +166,7 @@ public final class StateCodec {
     public long getLong() {
         try {
             return in.readLong();
-        } catch (IOException e) {
+        } catch (final IOException e) {
             throw new UncheckedIOException(e);
         }
     }
@@ -177,7 +177,7 @@ public final class StateCodec {
     public double getDouble() {
         try {
             return in.readDouble();
-        } catch (IOException e) {
+        } catch (final IOException e) {
             throw new UncheckedIOException(e);
         }
     }
@@ -188,7 +188,7 @@ public final class StateCodec {
     public boolean getBoolean() {
         try {
             return in.readBoolean();
-        } catch (IOException e) {
+        } catch (final IOException e) {
             throw new UncheckedIOException(e);
         }
     }
@@ -199,7 +199,7 @@ public final class StateCodec {
     public String getString() {
         try {
             return in.readUTF();
-        } catch (IOException e) {
+        } catch (final IOException e) {
             throw new UncheckedIOException(e);
         }
     }

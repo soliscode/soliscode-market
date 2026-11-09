@@ -120,7 +120,7 @@ public final class MdFixSubscriber {
             // Resolve the manifest by the same dense index (consistent with
             // pluginIndex above) rather than a second by-formatId lookup.
             manifest = pluginRegistry.pluginAtIndex(pluginIndex).manifest();
-        } catch (RuntimeException ex) {
+        } catch (final RuntimeException ex) {
             log.warn("subscribe: plugin '{}' is not loaded; rejecting subscribe for {}",
                     formatId, senderCompId);
             return Optional.empty();

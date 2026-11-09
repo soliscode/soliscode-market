@@ -159,7 +159,7 @@ class CancelRefusalRoutingTest {
     @Test
     @DisplayName("every refusal reason has a reason code and a text")
     void everyRefusalReasonHasAReasonCodeAndAText() {
-        for (RefusalReason reason : RefusalReason.values()) {
+        for (final RefusalReason reason : RefusalReason.values()) {
             assertThat(CancelRejects.textFor(reason)).as(reason.name()).isNotBlank();
             assertThat(CancelRejects.cxlRejReasonFor(reason)).as(reason.name())
                     .isEqualTo(reason == RefusalReason.ORDER_NOT_OPEN ? 0 : 99);

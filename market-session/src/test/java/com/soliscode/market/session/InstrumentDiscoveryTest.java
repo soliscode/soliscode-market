@@ -173,7 +173,7 @@ class InstrumentDiscoveryTest {
     void atTheDefaultSizeEveryFragmentFitsTheSessionBuffer() {
         List<SecurityListEncoder> answer = fragments(new InstrumentDiscovery(venueOf(3_500)), 4, "", "", "");
         int total = 0;
-        for (SecurityListEncoder fragment : answer) {
+        for (final SecurityListEncoder fragment : answer) {
             fragment.header().senderSubID("A-SENDER-SUB-ID").targetSubID("A-TARGET-SUB-ID")
                     .senderLocationID("LOCATION").targetLocationID("LOCATION");
             int length = ArtioOutboundTestSupport.encode(fragment).length();

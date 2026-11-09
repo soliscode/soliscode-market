@@ -101,7 +101,7 @@ public final class ClusterLineChannelBinding implements MdSbeChannelBinding {
         publications = opened;
         line = lineArg;
         if (old != null) {
-            for (ExclusivePublication publication : old) {
+            for (final ExclusivePublication publication : old) {
                 CloseHelper.quietClose(publication);
             }
         }

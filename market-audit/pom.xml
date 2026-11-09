@@ -16,9 +16,8 @@
     <description>Off-critical-path async logging and trade records</description>
 
     <properties>
-        <!-- T-0164: floor ratcheted to just under achieved actual (~0.83 after the
-             writer-defaults / IO-error-path tests) to lock in the gain. -->
-        <jacoco.minimum.coverage>0.80</jacoco.minimum.coverage>
+        <!-- T-0371: line coverage (the parent's counter), measured 0.8538, rounded down -->
+        <jacoco.minimum.coverage>0.85</jacoco.minimum.coverage>
     </properties>
 
     <dependencies>

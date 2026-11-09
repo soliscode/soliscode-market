@@ -113,7 +113,7 @@ public final class ScaledVenueClock implements VenueClock {
     /// adjustment: it reads what it would have read had it never been moved.
     public synchronized void reset() {
         base = initial;
-        for (Runnable listener : listeners) {
+        for (final Runnable listener : listeners) {
             listener.run();
         }
     }
@@ -124,7 +124,7 @@ public final class ScaledVenueClock implements VenueClock {
         long now = current.at(real);
         long start = absolute ? millisArg : now + millisArg;
         base = new Base(start, real, Double.isNaN(newRate) ? current.rate : newRate);
-        for (Runnable listener : listeners) {
+        for (final Runnable listener : listeners) {
             listener.run();
         }
     }

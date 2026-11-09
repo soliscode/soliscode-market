@@ -25,7 +25,7 @@ class PresetRejectCodeMapperTest {
     void fixSpecMatchesFixSpecRejectCodeMapper() {
         RejectCodeMapper preset = new PresetRejectCodeMapper(RejectCodePreset.FIX_SPEC);
         RejectCodeMapper baseline = new FixSpecRejectCodeMapper();
-        for (RejectCause c : RejectCause.values()) {
+        for (final RejectCause c : RejectCause.values()) {
             assertThat(preset.ordRejReason(c))
                     .as("FIX_SPEC preset should match baseline for %s", c)
                     .isEqualTo(baseline.ordRejReason(c));
@@ -106,7 +106,7 @@ class PresetRejectCodeMapperTest {
     @Test
     @DisplayName("every preset reports a limit refusal as 3 not as the phases code")
     void everyPresetReportsALimitRefusalAs3NotAsThePhasesCode() {
-        for (RejectCodePreset preset : RejectCodePreset.values()) {
+        for (final RejectCodePreset preset : RejectCodePreset.values()) {
             RejectCodeMapper m = new PresetRejectCodeMapper(preset);
             assertThat(m.ordRejReason(RejectCause.EXCEEDS_LIMIT)).as("%s", preset).isEqualTo(3);
         }

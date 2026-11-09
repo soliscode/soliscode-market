@@ -170,7 +170,7 @@ class InProcessTransportTest {
     @Test
     @DisplayName("should accept power of two capacity when constructing")
     void shouldAcceptPowerOfTwoCapacityWhenConstructing() {
-        for (int cap : new int[]{1, 2, 4, 8, 16, 32, 64, 1024, 4096}) {
+        for (final int cap : new int[]{1, 2, 4, 8, 16, 32, 64, 1024, 4096}) {
             assertThatNoException().isThrownBy(() -> {
                 InProcessTransport<MutableMatchingCommand, MutableMatchingEvent> t =
                         new InProcessTransport<>(cap, InProcessTransport.QueueMode.SPSC);
@@ -200,10 +200,10 @@ class InProcessTransportTest {
     @DisplayName("should preserve order fifo when multiple commands sent")
     void shouldPreserveOrderFifoWhenMultipleCommandsSent() {
         long[] orderIds = {100L, 200L, 300L, 400L, 500L, 600L, 700L, 800L, 900L, 1000L};
-        for (long id : orderIds) {
+        for (final long id : orderIds) {
             transport.send(makeCmd(id));
         }
-        for (long expectedId : orderIds) {
+        for (final long expectedId : orderIds) {
             MutableMatchingCommand polled = transport.pollCommand();
             assertThat(polled).isNotNull();
             assertThat(Objects.requireNonNull(polled).orderId()).isEqualTo(expectedId);

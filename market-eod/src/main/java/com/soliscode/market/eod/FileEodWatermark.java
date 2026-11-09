@@ -26,7 +26,7 @@ import org.slf4j.LoggerFactory;
 /// Thread safety: thread-safe.
 public class FileEodWatermark implements EodWatermark {
 
-    private static final Logger log = LoggerFactory.getLogger(FileEodWatermark.class);
+    private static final Logger LOG = LoggerFactory.getLogger(FileEodWatermark.class);
     private static final String PREFIX = "watermark_";
     /// T-0307: the floor's file, `floor_{shardId}.txt`.
     private static final String FLOOR_PREFIX = "floor_";
@@ -52,8 +52,8 @@ public class FileEodWatermark implements EodWatermark {
         try {
             String content = Files.readString(watermarkFile, StandardCharsets.UTF_8).trim();
             return Long.parseLong(content);
-        } catch (IOException | NumberFormatException e) {
-            log.warn("Failed to read EOD watermark file {}: {}", watermarkFile, e.getMessage());
+        } catch (final IOException | NumberFormatException e) {
+            LOG.warn("Failed to read EOD watermark file {}: {}", watermarkFile, e.getMessage());
             return -1L;
         }
     }
@@ -76,7 +76,7 @@ public class FileEodWatermark implements EodWatermark {
             } finally {
                 Files.deleteIfExists(tempFile);
             }
-        } catch (IOException e) {
+        } catch (final IOException e) {
             throw new UncheckedIOException("Failed to write EOD watermark for date " + businessDate, e);
         }
     }
@@ -100,11 +100,11 @@ public class FileEodWatermark implements EodWatermark {
                     if (position >= 0) {
                         cuts.put(date, position);
                     }
-                } catch (DateTimeParseException e) {
-                    log.debug("Not an EOD watermark file: {}", file);
+                } catch (final DateTimeParseException e) {
+                    LOG.debug("Not an EOD watermark file: {}", file);
                 }
             });
-        } catch (IOException e) {
+        } catch (final IOException e) {
             throw new UncheckedIOException("Failed to list EOD watermarks in " + outputDir, e);
         }
         return cuts;
@@ -136,7 +136,7 @@ public class FileEodWatermark implements EodWatermark {
             } finally {
                 Files.deleteIfExists(tempFile);
             }
-        } catch (IOException e) {
+        } catch (final IOException e) {
             throw new UncheckedIOException("Failed to write the EOD floor of shard " + shardId, e);
         }
     }
@@ -148,18 +148,18 @@ public class FileEodWatermark implements EodWatermark {
         }
         try {
             return Long.parseLong(Files.readString(floorFile, StandardCharsets.UTF_8).trim());
-        } catch (IOException | NumberFormatException e) {
-            log.warn("Failed to read EOD floor file {}: {}", floorFile, e.getMessage());
+        } catch (final IOException | NumberFormatException e) {
+            LOG.warn("Failed to read EOD floor file {}: {}", floorFile, e.getMessage());
             return -1L;
         }
     }
 
     /// Deletes every cut of this shard (the floor is kept). For the reset between system tests.
     public synchronized void clear() {
-        for (LocalDate date : committed().keySet()) {
+        for (final LocalDate date : committed().keySet()) {
             try {
                 Files.deleteIfExists(watermarkPath(date));
-            } catch (IOException e) {
+            } catch (final IOException e) {
                 throw new UncheckedIOException("Failed to delete EOD watermark for date " + date, e);
             }
         }

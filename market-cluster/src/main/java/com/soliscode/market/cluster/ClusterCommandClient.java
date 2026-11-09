@@ -137,7 +137,7 @@ public final class ClusterCommandClient implements AutoCloseable {
                             .ingressEndpoints(ingressEndpoints)
                             .egressChannel(egressChannel)
                             .egressListener(holder));
-                } catch (TimeoutException e) {
+                } catch (final TimeoutException e) {
                     // No leader yet (the members are starting, or electing): try again.
                     if (System.nanoTime() - deadline > 0) {
                         throw e;

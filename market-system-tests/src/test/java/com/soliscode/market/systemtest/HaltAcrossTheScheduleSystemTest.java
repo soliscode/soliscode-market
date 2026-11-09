@@ -65,7 +65,7 @@ class HaltAcrossTheScheduleSystemTest extends TopologyASystemTest {
     @AfterEach
     void putTheClockAndTheMarketBack() {
         VenueTestClock.reset(venue);
-        for (int instrument : new int[] {AAPL, MSFT}) {
+        for (final int instrument : new int[] {AAPL, MSFT}) {
             TradingStateRestore.toContinuous(scheduler, matching, instrument);
         }
     }
@@ -80,7 +80,7 @@ class HaltAcrossTheScheduleSystemTest extends TopologyASystemTest {
                 .expireDate("20260105").build(), gtdToday);
         String gtc = id();
         artioOrderEntryClient.send(limit(gtc, "AAPL", '1', "10", "62").timeInForce('1').build(), gtc);
-        for (String id : new String[] {day, gtdToday, gtc}) {
+        for (final String id : new String[] {day, gtdToday, gtc}) {
             assertThat(artioOrderEntryClient.awaitExecReport(id, TIMEOUT).getChar(FixTags.EXEC_TYPE)).isEqualTo('0');
         }
         assertThat(admin(AdminCommandType.HALT_INSTRUMENT, AAPL).status())

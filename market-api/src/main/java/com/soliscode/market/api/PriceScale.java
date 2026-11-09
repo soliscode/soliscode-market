@@ -92,13 +92,13 @@ public final class PriceScale {
         BigDecimal value;
         try {
             value = new BigDecimal(decimal.trim());
-        } catch (NumberFormatException e) {
+        } catch (final NumberFormatException e) {
             throw new IllegalArgumentException("not a decimal: " + decimal, e);
         }
         BigDecimal units = value.movePointRight(DECIMALS);
         try {
             return units.stripTrailingZeros().scale() > 0 ? fail(decimal) : units.longValueExact();
-        } catch (ArithmeticException e) {
+        } catch (final ArithmeticException e) {
             throw new IllegalArgumentException(decimal + " is too large to hold as a price", e);
         }
     }

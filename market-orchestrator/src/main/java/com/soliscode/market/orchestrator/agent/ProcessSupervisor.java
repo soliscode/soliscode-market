@@ -42,7 +42,7 @@ import org.slf4j.LoggerFactory;
 /// single `ProcessSupervisor`. All public methods are thread-safe.
 public final class ProcessSupervisor {
 
-    private static final Logger log = LoggerFactory.getLogger(ProcessSupervisor.class);
+    private static final Logger LOG = LoggerFactory.getLogger(ProcessSupervisor.class);
 
     private final Duration gracefulShutdownTimeout;
     private final CircuitBreakerFactory breakerFactory;
@@ -122,12 +122,12 @@ public final class ProcessSupervisor {
                     .withHandle(existing.get(), startedAtNs);
                 processes.put(role, sp);
                 wireOnExit(role, existing.get());
-                log.info("Reattached to existing process: role={} pid={}", role, reattachPid);
+                LOG.info("Reattached to existing process: role={} pid={}", role, reattachPid);
                 auditSink.accept(role, AgentEvent.REATTACHED);
                 return sp;
             }
             // Fall through to a fresh start.
-            log.info("Reattach PID {} for role {} not alive; starting fresh", reattachPid, role);
+            LOG.info("Reattach PID {} for role {} not alive; starting fresh", reattachPid, role);
         }
 
         ProcessBuilder pb = new ProcessBuilder(command);
@@ -146,7 +146,7 @@ public final class ProcessSupervisor {
                 pb.redirectOutput(ProcessBuilder.Redirect.INHERIT);
             }
             process = pb.start();
-        } catch (IOException e) {
+        } catch (final IOException e) {
             auditSink.accept(role, AgentEvent.START_FAILED);
             throw new RuntimeException("Failed to start process for role " + role, e);
         }
@@ -157,18 +157,21 @@ public final class ProcessSupervisor {
         stopRequested.put(role, false);
         wireOnExit(role, handle);
 
-        log.info("Started role={} pid={} cmd={}", role, handle.pid(), command);
+        LOG.info("Started role={} pid={} cmd={}", role, handle.pid(), command);
         auditSink.accept(role, AgentEvent.STARTED);
         return sp;
     }
 
+    // The callback handles its own outcome, so the stage whenComplete returns has nothing more to
+    // report. (Not kept in a variable: ErrorProne asks for `_`, which Checkstyle refuses as a name.)
+    @SuppressWarnings("FutureReturnValueIgnored")
     private void wireOnExit(final String role, final ProcessHandle handle) {
-        handle.onExit().whenComplete((h, err) -> onProcessExit(role, h, err));
+        handle.onExit().whenComplete((_, err) -> onProcessExit(role, err));
     }
 
-    private void onProcessExit(final String role, final ProcessHandle handle, final @Nullable Throwable err) {
+    private void onProcessExit(final String role, final @Nullable Throwable err) {
         if (err != null) {
-            log.warn("onExit completed with throwable for role={}: {}", role, err.getMessage());
+            LOG.warn("onExit completed with throwable for role={}: {}", role, err.getMessage());
         }
         int exitCode = -1;
         try {
@@ -176,7 +179,7 @@ public final class ProcessSupervisor {
             // We retain the Process internally? — for simplicity we record -1 and
             // let the OS report the exit elsewhere (lsof / pid file).
             exitCode = -1;
-        } catch (Exception ignored) {
+        } catch (final Exception ignored) {
             // ignored
         }
 
@@ -196,7 +199,7 @@ public final class ProcessSupervisor {
         CircuitBreaker breaker = breakers.get(role);
         boolean opened = breaker != null && breaker.recordFailure();
         if (opened) {
-            log.warn("Circuit OPEN for role {} — auto-restart disabled until operator reset",
+            LOG.warn("Circuit OPEN for role {} — auto-restart disabled until operator reset",
                 role);
             auditSink.accept(role, AgentEvent.CIRCUIT_OPEN);
             return;
@@ -205,8 +208,8 @@ public final class ProcessSupervisor {
         if (prior != null) {
             try {
                 start(role, prior.command());
-            } catch (RuntimeException restartFail) {
-                log.warn("Auto-restart failed for role {}: {}", role, restartFail.getMessage());
+            } catch (final RuntimeException restartFail) {
+                LOG.warn("Auto-restart failed for role {}: {}", role, restartFail.getMessage());
                 auditSink.accept(role, AgentEvent.START_FAILED);
             }
         }
@@ -225,24 +228,24 @@ public final class ProcessSupervisor {
         }
         ProcessHandle handle = sp.handle().orElseThrow();
         stopRequested.put(role, true);
-        boolean graceful = handle.destroy();
+        handle.destroy();
         try {
             handle.onExit().get(gracefulShutdownTimeout.toMillis(), TimeUnit.MILLISECONDS);
-            log.info("Stopped role={} pid={} (graceful)", role, handle.pid());
+            LOG.info("Stopped role={} pid={} (graceful)", role, handle.pid());
             return true;
-        } catch (java.util.concurrent.TimeoutException e) {
-            log.warn("Role={} pid={} did not exit within {}; sending SIGKILL",
+        } catch (final java.util.concurrent.TimeoutException e) {
+            LOG.warn("Role={} pid={} did not exit within {}; sending SIGKILL",
                 role, handle.pid(), gracefulShutdownTimeout);
             handle.destroyForcibly();
             try {
                 handle.onExit().get(2, TimeUnit.SECONDS);
-            } catch (Exception ignored) {
+            } catch (final Exception ignored) {
                 // ignored — best effort
             }
             auditSink.accept(role, AgentEvent.FORCED_KILL);
             return false;
-        } catch (Exception e) {
-            log.warn("Error stopping role={}: {}", role, e.getMessage());
+        } catch (final Exception e) {
+            LOG.warn("Error stopping role={}: {}", role, e.getMessage());
             return false;
         }
     }

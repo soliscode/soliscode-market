@@ -100,7 +100,7 @@ final class MdArtioSessionHandlerMultiSymbolTest {
                 .append("264=0").append(SOH).append("265=0").append(SOH)
                 .append("267=2").append(SOH).append("269=0").append(SOH).append("269=1").append(SOH)
                 .append("146=").append(symbols.length).append(SOH);
-        for (String symbol : symbols) {
+        for (final String symbol : symbols) {
             body.append("55=").append(symbol).append(SOH);
         }
         if (extra != null) {
@@ -108,7 +108,7 @@ final class MdArtioSessionHandlerMultiSymbolTest {
         }
         String unchecked = "8=FIX.4.4" + SOH + "9=" + body.length() + SOH + body;
         int sum = 0;
-        for (byte b : unchecked.getBytes(StandardCharsets.US_ASCII)) {
+        for (final byte b : unchecked.getBytes(StandardCharsets.US_ASCII)) {
             sum += b & 0xFF;
         }
         return (unchecked + "10=" + String.format("%03d", sum & 0xFF) + SOH).getBytes(StandardCharsets.US_ASCII);

@@ -12,7 +12,7 @@ import com.soliscode.market.api.PollIdle;
 public class SinkThread implements Runnable {
 
     @SuppressWarnings("UnusedVariable") // logger reserved for sink-error reporting
-    private static final Logger log = LoggerFactory.getLogger(SinkThread.class);
+    private static final Logger LOG = LoggerFactory.getLogger(SinkThread.class);
 
     private final SpscArrayQueue<MarketDataPoint> queue;
     private final BatchingTimeSeriesSink sink;

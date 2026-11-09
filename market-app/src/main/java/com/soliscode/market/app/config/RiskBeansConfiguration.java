@@ -80,7 +80,7 @@ public class RiskBeansConfiguration {
     public ConfigProvider configProvider(final RiskProperties risk) {
         InMemoryConfigProvider provider = new InMemoryConfigProvider();
         RiskConfig initial = riskConfig(risk);
-        for (LimitType type : LimitType.values()) {
+        for (final LimitType type : LimitType.values()) {
             long limit = initial.limitFor(type);
             // T-0280: a limit that is off is not seeded, so it reads as the key's default, 0 (no
             // limit), as in every other process.

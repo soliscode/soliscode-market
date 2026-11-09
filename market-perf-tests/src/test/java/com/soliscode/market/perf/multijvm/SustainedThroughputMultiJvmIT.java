@@ -68,7 +68,7 @@ class SustainedThroughputMultiJvmIT extends TopologyBMultiJvmPerfBase {
     /// real regression on the other three scenarios.
     static final long P99_THRESHOLD_MS = Long.getLong("market.perf.p99-threshold-ms", 30);
 
-    private static final Logger log = LoggerFactory.getLogger(SustainedThroughputMultiJvmIT.class);
+    private static final Logger LOG = LoggerFactory.getLogger(SustainedThroughputMultiJvmIT.class);
 
     /// Sends `TOTAL_ORDERS` orders at `ORDERS_PER_SECOND`, measures
     /// round-trip latency per order, and asserts p99 < `P99_THRESHOLD_MS`.
@@ -112,7 +112,7 @@ class SustainedThroughputMultiJvmIT extends TopologyBMultiJvmPerfBase {
             // Wait for the last warmup ER so the system is quiesced before
             // we start the measured run.
             orderEntryClient.awaitExecReport("WU-" + (warmupCount - 1), AWAIT_TIMEOUT);
-            log.info("PERF warmup complete orders={} rate={}/s", warmupCount, WARMUP_RATE);
+            LOG.info("PERF warmup complete orders={} rate={}/s", warmupCount, WARMUP_RATE);
         }
 
         long intervalNs = TimeUnit.SECONDS.toNanos(1) / ORDERS_PER_SECOND;
@@ -168,8 +168,8 @@ class SustainedThroughputMultiJvmIT extends TopologyBMultiJvmPerfBase {
         long p95ns = latenciesNs[(int) (TOTAL_ORDERS * 0.95)];
         long p99ns = latenciesNs[(int) (TOTAL_ORDERS * 0.99)];
 
-        log.info("PERF throughput orders={} rate={}/s", TOTAL_ORDERS, ORDERS_PER_SECOND);
-        log.info("PERF latency_ms p50={} p95={} p99={}",
+        LOG.info("PERF throughput orders={} rate={}/s", TOTAL_ORDERS, ORDERS_PER_SECOND);
+        LOG.info("PERF latency_ms p50={} p95={} p99={}",
                 String.format("%.2f", p50ns / 1_000_000.0),
                 String.format("%.2f", p95ns / 1_000_000.0),
                 String.format("%.2f", p99ns / 1_000_000.0));
@@ -179,7 +179,7 @@ class SustainedThroughputMultiJvmIT extends TopologyBMultiJvmPerfBase {
         if (LatencyTaps.enabled()) {
             reportStageHistograms(sendTimesNs, clOrdIds);
         } else {
-            log.info("PERF stages disabled — re-run with "
+            LOG.info("PERF stages disabled — re-run with "
                     + "-Dmarket.perf.latency-taps=true for per-stage breakdown");
         }
 
@@ -232,7 +232,7 @@ class SustainedThroughputMultiJvmIT extends TopologyBMultiJvmPerfBase {
                 deltas[n++] = d;
             }
             if (n < TOTAL_ORDERS * 0.9) {
-                log.info("PERF stage {} samples={}/{} DROPPED (insufficient coverage)",
+                LOG.info("PERF stage {} samples={}/{} DROPPED (insufficient coverage)",
                         labels[seg], n, TOTAL_ORDERS);
                 continue;
             }
@@ -241,7 +241,7 @@ class SustainedThroughputMultiJvmIT extends TopologyBMultiJvmPerfBase {
             long p95 = deltas[(int) (n * 0.95)];
             long p99 = deltas[(int) (n * 0.99)];
             long max = deltas[n - 1];
-            log.info("PERF stage {} p50={}us p95={}us p99={}us max={}us",
+            LOG.info("PERF stage {} p50={}us p95={}us p99={}us max={}us",
                     labels[seg],
                     String.format("%6.1f", p50 / 1_000.0),
                     String.format("%6.1f", p95 / 1_000.0),
@@ -508,7 +508,7 @@ class SustainedThroughputMultiJvmIT extends TopologyBMultiJvmPerfBase {
             orderEntryClient.send(warm);
         }
         orderEntryClient.awaitExecReport("WU-" + (warmupCount - 1), AWAIT_TIMEOUT);
-        log.info("PERF warmup complete orders={} rate={}/s", warmupCount, WARMUP_RATE);
+        LOG.info("PERF warmup complete orders={} rate={}/s", warmupCount, WARMUP_RATE);
     }
 
     /// Logs `PERF` summary lines and (when latency taps are enabled)
@@ -525,8 +525,8 @@ class SustainedThroughputMultiJvmIT extends TopologyBMultiJvmPerfBase {
         long p99 = latenciesNs[(int) (total * 0.99)];
         long p999 = latenciesNs[Math.min(total - 1, (int) (total * 0.999))];
         long max = latenciesNs[total - 1];
-        log.info("PERF scenario={} orders={} rate={}/s", label, total, ratePerSecond);
-        log.info("PERF latency_ms p50={} p95={} p99={} p99.9={} max={}",
+        LOG.info("PERF scenario={} orders={} rate={}/s", label, total, ratePerSecond);
+        LOG.info("PERF latency_ms p50={} p95={} p99={} p99.9={} max={}",
                 String.format("%.2f", p50  / 1_000_000.0),
                 String.format("%.2f", p95  / 1_000_000.0),
                 String.format("%.2f", p99  / 1_000_000.0),

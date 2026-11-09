@@ -101,7 +101,7 @@ class SbeFeedSystemTest {
         // resend is allowed. This class tests the feed, not that window.
         try {
             subscribed = feed.awaitReplies(feed.request('1', "AAPL"), 1, FIRST_REQUEST_TIMEOUT).get(0);
-        } catch (RuntimeException | AssertionError lost) {
+        } catch (final RuntimeException | AssertionError lost) {
             subscribed = feed.awaitReplies(feed.request('1', "AAPL"), 1, TIMEOUT).get(0);
         }
         feed.listen(subscribed);
@@ -112,7 +112,7 @@ class SbeFeedSystemTest {
         if (feed != null) {
             feed.close();
         }
-        for (ArtioFixTestClient client : new ArtioFixTestClient[] {buyer, seller}) {
+        for (final ArtioFixTestClient client : new ArtioFixTestClient[] {buyer, seller}) {
             if (client != null) {
                 client.stop();
             }

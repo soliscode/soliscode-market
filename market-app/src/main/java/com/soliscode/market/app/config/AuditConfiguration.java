@@ -268,8 +268,8 @@ public class AuditConfiguration {
         final AuditTradeRecorder recorder = recording.recorder();
         return new SmartLifecycle() {
             private @Nullable Thread thread;
-            /// A run whose stop outlasted its wait: the next start waits for it to end first, so that
-            /// two threads never run the recorder.
+            // A run whose stop outlasted its wait: the next start waits for it to end first, so that
+            // two threads never run the recorder.
             private @Nullable Thread stopping;
 
             @Override
@@ -279,7 +279,7 @@ public class AuditConfiguration {
                     LOG.warn("Audit: waiting for the recorder's last run to end before it runs again");
                     try {
                         old.join();
-                    } catch (InterruptedException e) {
+                    } catch (final InterruptedException e) {
                         Thread.currentThread().interrupt();
                         return;
                     }
@@ -299,7 +299,7 @@ public class AuditConfiguration {
                 if (t != null) {
                     try {
                         t.join(TimeUnit.SECONDS.toMillis(5));
-                    } catch (InterruptedException e) {
+                    } catch (final InterruptedException e) {
                         Thread.currentThread().interrupt();
                     }
                     if (t.isAlive()) {

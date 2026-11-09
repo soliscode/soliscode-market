@@ -34,7 +34,7 @@ import com.soliscode.market.transport.inprocess.MutableMatchingEvent;
 /// tailer.
 final class SettlementEventLog implements SettlementRecords, AutoCloseable {
 
-    private static final Logger log = LoggerFactory.getLogger(SettlementEventLog.class);
+    private static final Logger LOG = LoggerFactory.getLogger(SettlementEventLog.class);
 
     private final Path directory;
     private final OrderContextStore contexts;
@@ -216,7 +216,7 @@ final class SettlementEventLog implements SettlementRecords, AutoCloseable {
         @Override
         public void close() {
             if (unattributed > 0) {
-                log.warn("Settlement: {} execution(s) in the event log after position {} have no order context "
+                LOG.warn("Settlement: {} execution(s) in the event log after position {} have no order context "
                         + "and are not attributed to an account", unattributed, after);
             }
             tailer.close();

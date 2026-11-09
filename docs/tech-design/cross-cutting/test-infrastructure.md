@@ -223,7 +223,7 @@ Benchmarks live in `market-matching/src/test/java` and are packaged into a shade
 
 ### 7.1 JVM configuration for `market-perf-tests`
 
-Performance and backpressure tests in `market-perf-tests` (Failsafe `*IT.java` and the standalone `BenchmarkHarness` runnable via `exec:exec`) must run under a production-grade JVM configuration so that measurements reflect what an operator would deploy, not the developer-laptop default.
+Performance and backpressure tests in `market-perf-tests` (Failsafe `*IT.java` and the standalone `BenchmarkMain` runnable via `exec:exec`) must run under a production-grade JVM configuration so that measurements reflect what an operator would deploy, not the developer-laptop default.
 
 Required JVM flags (configured in `market-perf-tests/pom.xml` for both Failsafe `<argLine>` and the `exec:exec` arguments):
 

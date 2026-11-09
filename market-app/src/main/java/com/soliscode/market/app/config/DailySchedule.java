@@ -74,7 +74,7 @@ final class DailySchedule {
                     + preClose + ")");
         }
         List<LocalTime> intraday = new ArrayList<>();
-        for (LocalTime auction : usual.intradayAuctionTimesOrEmpty()) {
+        for (final LocalTime auction : usual.intradayAuctionTimesOrEmpty()) {
             if (usual.previousDay() || (!auction.isBefore(open) && auction.isBefore(preClose))) {
                 intraday.add(auction);
             }

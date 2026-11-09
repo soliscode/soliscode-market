@@ -62,7 +62,7 @@ public final class CollarConfigReloader {
         MarketOrderPriceProtection protection = systemConfigService.get(keys.priceProtection());
         int width = systemConfigService.get(keys.widthBps());
         CollarReference ref = systemConfigService.get(keys.reference());
-        for (InstrumentProcessor processor : processors.get()) {
+        for (final InstrumentProcessor processor : processors.get()) {
             processor.matchingEngine.updateCollar(protection, width, ref);
         }
     }

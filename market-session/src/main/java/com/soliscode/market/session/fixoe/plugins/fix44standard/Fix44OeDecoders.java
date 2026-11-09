@@ -73,7 +73,7 @@ final class Fix44OeDecoders {
         df.reset();
         try {
             buffer.getFloat(df, offset, length);
-        } catch (ArithmeticException e) {
+        } catch (final ArithmeticException e) {
             return OeDecimals.TOO_LARGE;
         }
         return OeDecimals.toFixedPoint(df.value(), df.scale(), decimals);

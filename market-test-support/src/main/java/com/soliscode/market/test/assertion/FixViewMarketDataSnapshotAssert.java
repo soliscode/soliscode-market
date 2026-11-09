@@ -122,7 +122,7 @@ public class FixViewMarketDataSnapshotAssert
 
     private int countByType(final char type) {
         int count = 0;
-        for (Entry e : entries) {
+        for (final Entry e : entries) {
             if (e.type == type) {
                 count++;
             }
@@ -135,7 +135,7 @@ public class FixViewMarketDataSnapshotAssert
                                                               final BigDecimal size) {
         isNotNull();
         StringBuilder seen = new StringBuilder();
-        for (Entry e : entries) {
+        for (final Entry e : entries) {
             if (seen.length() > 0) {
                 seen.append(", ");
             }

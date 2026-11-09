@@ -128,7 +128,7 @@ class OrderManagerRefusalTest {
         orderManager.process(MatchingCommandFixtures.limitSell(10L, 10_000L, 40L), engine);
         assertThat(orderManager.getState(20L).cumQty()).isEqualTo(40L);
 
-        for (long qty : new long[] {0L, 39L, 40L}) {
+        for (final long qty : new long[] {0L, 39L, 40L}) {
             List<MatchingEvent> events = orderManager.process(replace(20L, 10_000L, qty), engine);
 
             assertRefusal(events, 20L, CommandType.CANCEL_REPLACE, RefusalReason.QUANTITY_NOT_ABOVE_FILLED);

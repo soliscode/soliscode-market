@@ -45,7 +45,7 @@ class RfqMessagesSystemTest extends TopologyASystemTest {
     void clients() {
         dealer = additionalArtioOrderEntryClient("ARTIOCLIENT2");
         otherDealer = additionalArtioOrderEntryClient("ARTIOCLIENT3");
-        for (ArtioFixTestClient c : new ArtioFixTestClient[] {artioOrderEntryClient, dealer, otherDealer}) {
+        for (final ArtioFixTestClient c : new ArtioFixTestClient[] {artioOrderEntryClient, dealer, otherDealer}) {
             c.clearCaptured();
         }
     }
@@ -173,7 +173,7 @@ class RfqMessagesSystemTest extends TopologyASystemTest {
     private FixView awaitQuoteWithOffer(final String offer) {
         long deadline = System.nanoTime() + TIMEOUT.toNanos();
         while (System.nanoTime() < deadline) {
-            for (FixView m : artioOrderEntryClient.capturedMessages()) {
+            for (final FixView m : artioOrderEntryClient.capturedMessages()) {
                 if ("S".equals(m.msgType()) && offer.equals(m.getString(133))) {
                     return m;
                 }

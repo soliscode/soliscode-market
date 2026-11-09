@@ -29,7 +29,7 @@ class SoakMembershipTest {
     void soakTestsLiveOnlyInThisModule() throws IOException {
         List<String> outside = new ArrayList<>();
         try (Stream<Path> modules = Files.list(ROOT)) {
-            for (Path module : modules.filter(Files::isDirectory).toList()) {
+            for (final Path module : modules.filter(Files::isDirectory).toList()) {
                 if (module.equals(MODULE) || !Files.isDirectory(module.resolve("src"))) {
                     continue;
                 }

@@ -111,7 +111,7 @@ class MarketDataSessionSettingsSystemTest {
             if (trader != null) {
                 trader.stop();
             }
-            for (MarketDataTestClient client : clients) {
+            for (final MarketDataTestClient client : clients) {
                 client.stop();
             }
             venue.close();

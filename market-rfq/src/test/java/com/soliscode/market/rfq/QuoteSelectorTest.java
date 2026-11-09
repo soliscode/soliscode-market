@@ -163,7 +163,7 @@ class QuoteSelectorTest {
         for (int i = 1; i <= 5; i++) {
             collector.addOrReplace(i, 100L * i, 10_000L, 10_100L, 50L, 1, 0L, true);
         }
-        for (QuoteSelectionStrategy strategy : List.of(new BestPriceStrategy(), new BestPriceAndSizeStrategy(),
+        for (final QuoteSelectionStrategy strategy : List.of(new BestPriceStrategy(), new BestPriceAndSizeStrategy(),
                 new WeightedStrategy(0.5, 0.5))) {
             assertThat(ranked(strategy, collector, 0, Long.MAX_VALUE)).containsExactly(100L, 200L, 300L, 400L, 500L);
             assertThat(ranked(strategy, collector, 1, Long.MAX_VALUE)).containsExactly(100L, 200L, 300L, 400L, 500L);

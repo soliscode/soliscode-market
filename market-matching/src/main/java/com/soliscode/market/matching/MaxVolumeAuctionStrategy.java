@@ -61,11 +61,11 @@ public final class MaxVolumeAuctionStrategy implements AuctionStrategy {
             return result; // No crossing
         }
 
-        /// Find the execution price that maximises volume
-        /// Scan all candidate prices between bestAsk and bestBid (inclusive)
-        /// For each price P: executableVolume(P) = min(cumBidQty(P), cumAskQty(P))
-        /// where cumBidQty(P) = sum of qty for all bid prices >= P
-        ///       cumAskQty(P) = sum of qty for all ask prices <= P
+        // Find the execution price that maximises volume
+        // Scan all candidate prices between bestAsk and bestBid (inclusive)
+        // For each price P: executableVolume(P) = min(cumBidQty(P), cumAskQty(P))
+        // where cumBidQty(P) = sum of qty for all bid prices >= P
+        //       cumAskQty(P) = sum of qty for all ask prices <= P
 
         long bestVolume = 0;
         long execPrice = 0;
@@ -120,9 +120,9 @@ public final class MaxVolumeAuctionStrategy implements AuctionStrategy {
         return result;
     }
 
-    /// -------------------------------------------------------------------------
-    /// Helpers
-    /// -------------------------------------------------------------------------
+    // -------------------------------------------------------------------------
+    // Helpers
+    // -------------------------------------------------------------------------
 
     /// Returns `true` if any resting entry on the given book is an
     /// auction-only market order (MOO buy or MOC sell) — these have
@@ -133,7 +133,7 @@ public final class MaxVolumeAuctionStrategy implements AuctionStrategy {
         for (int i = 0; i < book.size(); i++) {
             @SuppressWarnings("unchecked")
             ArrayDeque<OrderEntry> deque = (ArrayDeque<OrderEntry>) book.valueAt(i);
-            for (Object obj : deque) {
+            for (final Object obj : deque) {
                 OrderEntry oe = (OrderEntry) obj;
                 int ot = oe.orderType();
                 if (sideWireValue == Side.BUY.wireValue()) {
@@ -160,7 +160,7 @@ public final class MaxVolumeAuctionStrategy implements AuctionStrategy {
         for (int i = 0; i < bids.size(); i++) {
             @SuppressWarnings("unchecked")
             ArrayDeque<OrderEntry> deque = (ArrayDeque<OrderEntry>) bids.valueAt(i);
-            for (Object obj : deque) {
+            for (final Object obj : deque) {
                 OrderEntry oe = (OrderEntry) obj;
                 long effPx = AuctionPriceUtil.effectivePriceFor(oe, buyWire);
                 if (effPx >= atOrAbovePrice) {
@@ -179,7 +179,7 @@ public final class MaxVolumeAuctionStrategy implements AuctionStrategy {
         for (int i = 0; i < asks.size(); i++) {
             @SuppressWarnings("unchecked")
             ArrayDeque<OrderEntry> deque = (ArrayDeque<OrderEntry>) asks.valueAt(i);
-            for (Object obj : deque) {
+            for (final Object obj : deque) {
                 OrderEntry oe = (OrderEntry) obj;
                 long effPx = AuctionPriceUtil.effectivePriceFor(oe, sellWire);
                 if (effPx <= atOrBelowPrice) {
@@ -217,7 +217,7 @@ public final class MaxVolumeAuctionStrategy implements AuctionStrategy {
         List<OrderEntry> bidOrders = new ArrayList<>();
         for (int i = 0; i < bids.size() && remaining > 0; i++) {
             ArrayDeque<OrderEntry> deque = (ArrayDeque<OrderEntry>) bids.valueAt(i);
-            for (OrderEntry oe : deque) {
+            for (final OrderEntry oe : deque) {
                 long effPx = AuctionPriceUtil.effectivePriceFor(oe, buyWire);
                 if (effPx >= execPrice) {
                     bidOrders.add(oe);
@@ -229,7 +229,7 @@ public final class MaxVolumeAuctionStrategy implements AuctionStrategy {
         List<OrderEntry> askOrders = new ArrayList<>();
         for (int i = 0; i < asks.size() && remaining > 0; i++) {
             ArrayDeque<OrderEntry> deque = (ArrayDeque<OrderEntry>) asks.valueAt(i);
-            for (Object obj : deque) {
+            for (final Object obj : deque) {
                 OrderEntry oe = (OrderEntry) obj;
                 long effPx = AuctionPriceUtil.effectivePriceFor(oe, sellWire);
                 if (effPx <= execPrice) {

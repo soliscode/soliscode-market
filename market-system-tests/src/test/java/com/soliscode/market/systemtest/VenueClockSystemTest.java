@@ -64,7 +64,7 @@ class VenueClockSystemTest extends TopologyASystemTest {
     @AfterEach
     void putTheClockAndTheMarketBack() {
         VenueTestClock.reset(venue);
-        for (int instrument : new int[] {AAPL, MSFT}) {
+        for (final int instrument : new int[] {AAPL, MSFT}) {
             TradingStateRestore.toContinuous(scheduler, matching, instrument);
         }
     }

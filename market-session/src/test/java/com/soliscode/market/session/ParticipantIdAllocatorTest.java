@@ -35,7 +35,7 @@ class ParticipantIdAllocatorTest {
                 .forEach(p -> {
                     try {
                         Files.deleteIfExists(p);
-                    } catch (IOException ignored) {
+                    } catch (final IOException ignored) {
                         // best effort cleanup
                     }
                 });
@@ -140,13 +140,13 @@ class ParticipantIdAllocatorTest {
             a.allocateOrGet("BAD\tID");
             // unreachable
             assertThat(false).as("tab in compID must be rejected").isTrue();
-        } catch (IllegalArgumentException expected) {
+        } catch (final IllegalArgumentException expected) {
             // ok
         }
         try {
             a.allocateOrGet("BAD\nID");
             assertThat(false).as("newline in compID must be rejected").isTrue();
-        } catch (IllegalArgumentException expected) {
+        } catch (final IllegalArgumentException expected) {
             // ok
         }
         a.close();

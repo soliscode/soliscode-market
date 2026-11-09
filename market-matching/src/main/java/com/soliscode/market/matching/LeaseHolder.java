@@ -17,7 +17,7 @@ import com.soliscode.market.api.LeaseManager;
 /// call from any thread. Start/stop are not thread-safe.
 public final class LeaseHolder implements Runnable, AutoCloseable {
 
-    private static final Logger log = LoggerFactory.getLogger(LeaseHolder.class);
+    private static final Logger LOG = LoggerFactory.getLogger(LeaseHolder.class);
 
     private final LeaseManager leaseManager;
     private final long heartbeatIntervalMs;
@@ -66,7 +66,7 @@ public final class LeaseHolder implements Runnable, AutoCloseable {
                 if (token >= 0) {
                     fencingToken = token;
                     held = true;
-                    log.info("Lease acquired, fencingToken={}", token);
+                    LOG.info("Lease acquired, fencingToken={}", token);
                     onAcquired.run();
                 }
             } else {
@@ -74,12 +74,12 @@ public final class LeaseHolder implements Runnable, AutoCloseable {
                 if (!leaseManager.isHeld()) {
                     // T-0092: the lease was lost (it expired, or was taken over): try again.
                     held = false;
-                    log.warn("Lease lost, fencingToken={}", fencingToken);
+                    LOG.warn("Lease lost, fencingToken={}", fencingToken);
                 }
             }
             try {
                 Thread.sleep(heartbeatIntervalMs);
-            } catch (InterruptedException e) {
+            } catch (final InterruptedException e) {
                 Thread.currentThread().interrupt();
                 break;
             }

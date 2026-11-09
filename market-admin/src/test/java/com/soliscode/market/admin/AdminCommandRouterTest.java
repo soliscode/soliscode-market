@@ -239,7 +239,7 @@ class AdminCommandRouterTest {
     @Test
     @DisplayName("should route session queries to session")
     void shouldRouteSessionQueriesToSession() {
-        for (int type : new int[]{23, 24, 25}) {
+        for (final int type : new int[]{23, 24, 25}) {
             sessionTransport.lastCommand = null;
             SimpleAdminCommand cmd = new SimpleAdminCommand()
                 .withCommandType(type)

@@ -98,7 +98,7 @@ public final class RfqDealerLists implements DealerRouter.Resolver {
     private int[] idsOf(final Set<String> compIds) {
         int[] ids = new int[compIds.size()];
         int i = 0;
-        for (String compId : compIds) {
+        for (final String compId : compIds) {
             ids[i++] = DealerListLoader.dealerIdFor(dealerIds, compId);
         }
         Arrays.sort(ids);

@@ -36,20 +36,6 @@
                 <groupId>org.jacoco</groupId>
                 <artifactId>jacoco-maven-plugin</artifactId>
                 <executions>
-                    <!-- Cancel the inherited prepare-agent and per-module report:
-                         this module has no source, so no tests to instrument. -->
-                    <execution>
-                        <id>prepare-agent</id>
-                        <phase>none</phase>
-                    </execution>
-                    <execution>
-                        <id>report</id>
-                        <phase>none</phase>
-                    </execution>
-                    <execution>
-                        <id>check</id>
-                        <phase>none</phase>
-                    </execution>
                     <!-- Aggregate report over all reactor modules. The default
                          dataFileIncludes pattern (**/*.exec) collects jacoco.exec
                          from unit/system tests and jacoco-*.exec from container

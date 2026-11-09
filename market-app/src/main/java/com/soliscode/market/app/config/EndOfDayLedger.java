@@ -21,7 +21,7 @@ import org.slf4j.LoggerFactory;
 /// Thread safety: safe for concurrent use.
 public final class EndOfDayLedger {
 
-    private static final Logger log = LoggerFactory.getLogger(EndOfDayLedger.class);
+    private static final Logger LOG = LoggerFactory.getLogger(EndOfDayLedger.class);
     private static final String FILE_NAME = "end-of-day.last";
 
     private final @Nullable Path file;
@@ -75,8 +75,8 @@ public final class EndOfDayLedger {
             Path temp = target.resolveSibling(FILE_NAME + ".tmp");
             Files.writeString(temp, businessDate.toString(), StandardCharsets.UTF_8);
             Files.move(temp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-        } catch (IOException e) {
-            log.error("End-of-day ledger: could not record {} in {}; it is recorded in memory only",
+        } catch (final IOException e) {
+            LOG.error("End-of-day ledger: could not record {} in {}; it is recorded in memory only",
                     businessDate, target, e);
         }
     }
@@ -89,8 +89,8 @@ public final class EndOfDayLedger {
         if (target != null) {
             try {
                 Files.deleteIfExists(target);
-            } catch (IOException e) {
-                log.warn("End-of-day ledger: could not delete {}", target, e);
+            } catch (final IOException e) {
+                LOG.warn("End-of-day ledger: could not delete {}", target, e);
             }
         }
     }
@@ -102,8 +102,8 @@ public final class EndOfDayLedger {
         }
         try {
             return LocalDate.parse(Files.readString(source, StandardCharsets.UTF_8).trim());
-        } catch (IOException | DateTimeParseException e) {
-            log.error("End-of-day ledger: {} cannot be read; treated as empty", source, e);
+        } catch (final IOException | DateTimeParseException e) {
+            LOG.error("End-of-day ledger: {} cannot be read; treated as empty", source, e);
             return null;
         }
     }

@@ -78,7 +78,7 @@ class RfqSettingsValidatorTest {
     @Test
     @DisplayName("each retired or unbuilt key is refused naming it")
     void eachRetiredOrUnbuiltKeyIsRefusedNamingIt() {
-        for (String key : List.of("market.rfq.fix-port", "market.artio.session.rfq-port",
+        for (final String key : List.of("market.rfq.fix-port", "market.artio.session.rfq-port",
                 "market.rfq.quote-window.min-dealer-count", "market.rfq.id-retention",
                 "market.rfq.recovery-timeout-seconds", "market.rfq.dealer-feedback",
                 "market.rfq.show-size-to-dealers", "market.rfq.lease.etcd.lease-key",

@@ -34,7 +34,7 @@ class FileReferencePriceStoreTest {
                 .forEach(p -> {
                     try {
                         Files.deleteIfExists(p);
-                    } catch (IOException ignored) {
+                    } catch (final IOException ignored) {
                         // intentionally empty
                     }
                 });

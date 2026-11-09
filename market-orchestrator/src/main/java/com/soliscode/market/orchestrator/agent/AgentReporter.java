@@ -6,8 +6,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -24,7 +26,7 @@ import com.soliscode.market.orchestrator.host.HostStateReport.ProcessReport;
 /// the host's etcd entry expires and the coordinator detects host loss.
 public final class AgentReporter implements AutoCloseable {
 
-    private static final Logger log = LoggerFactory.getLogger(AgentReporter.class);
+    private static final Logger LOG = LoggerFactory.getLogger(AgentReporter.class);
 
     private final String hostId;
     private final String agentVersion;
@@ -34,6 +36,7 @@ public final class AgentReporter implements AutoCloseable {
     private final EtcdHostStateStore store;
     private final Duration reportInterval;
     private final ScheduledExecutorService scheduler;
+    private volatile @Nullable ScheduledFuture<?> publishLoop;
 
     /// Creates a reporter that periodically publishes this host's state.
     ///
@@ -68,15 +71,17 @@ public final class AgentReporter implements AutoCloseable {
 
     /// Starts the periodic publish loop on the reporter's scheduler thread.
     public void start() {
-        scheduler.scheduleAtFixedRate(this::publishOnce,
+        // The loop runs until close() shuts the scheduler down; publishOnce catches its own failures,
+        // so the future has nothing to report, and is kept only so that close() can cancel it.
+        publishLoop = scheduler.scheduleAtFixedRate(this::publishOnce,
             0, reportInterval.toMillis(), TimeUnit.MILLISECONDS);
     }
 
     void publishOnce() {
         try {
             store.publish(currentReport());
-        } catch (RuntimeException e) {
-            log.warn("Failed to publish host report: {}", e.getMessage());
+        } catch (final RuntimeException e) {
+            LOG.warn("Failed to publish host report: {}", e.getMessage());
         }
     }
 
@@ -86,7 +91,7 @@ public final class AgentReporter implements AutoCloseable {
     public HostStateReport currentReport() {
         Map<String, ProcessReport> per = new HashMap<>();
         long now = System.nanoTime();
-        for (SupervisedProcess sp : supervisor.all()) {
+        for (final SupervisedProcess sp : supervisor.all()) {
             HealthState health = healthProbe.stateFor(sp.role());
             long uptime = sp.isRunning() && sp.startedAtNs() > 0
                 ? now - sp.startedAtNs() : 0L;
@@ -106,6 +111,10 @@ public final class AgentReporter implements AutoCloseable {
 
     @Override
     public void close() {
+        ScheduledFuture<?> loop = publishLoop;
+        if (loop != null) {
+            loop.cancel(false);
+        }
         scheduler.shutdownNow();
     }
 }

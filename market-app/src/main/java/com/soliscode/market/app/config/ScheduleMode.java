@@ -30,7 +30,7 @@ public enum ScheduleMode {
         }
         try {
             return valueOf(value.trim().toUpperCase(Locale.ROOT));
-        } catch (IllegalArgumentException e) {
+        } catch (final IllegalArgumentException e) {
             throw new IllegalStateException(key + ": '" + value + "' is not DAILY or CONTINUOUS", e);
         }
     }
@@ -49,7 +49,7 @@ public enum ScheduleMode {
         if (instruments.instruments() == null) {
             return continuous;
         }
-        for (InstrumentsProperties.InstrumentConfig cfg : instruments.instruments()) {
+        for (final InstrumentsProperties.InstrumentConfig cfg : instruments.instruments()) {
             ScheduleMode own = parse(cfg.scheduleMode(),
                     "market.instruments[" + cfg.symbol() + "].schedule-mode");
             ScheduleMode mode = own != null ? own : venue != null ? venue : DAILY;

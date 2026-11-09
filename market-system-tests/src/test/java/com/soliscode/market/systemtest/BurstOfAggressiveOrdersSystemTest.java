@@ -84,7 +84,7 @@ class BurstOfAggressiveOrdersSystemTest {
                     seller.send(limit(id, '2', "1"), id);
                 }
                 Map<String, List<FixView>> reports = awaitAnswers(seller, ids);
-                for (String id : ids) {
+                for (final String id : ids) {
                     List<FixView> answers = reports.getOrDefault(id, List.of());
                     assertThat(answers).as("burst %d, order %s: answered", burst, id).isNotEmpty();
                     List<Character> execTypes = answers.stream().map(r -> r.getChar(150)).toList();
@@ -127,7 +127,7 @@ class BurstOfAggressiveOrdersSystemTest {
     }
 
     private static boolean allAnswered(final Map<String, List<FixView>> reports, final List<String> ids) {
-        for (String id : ids) {
+        for (final String id : ids) {
             List<FixView> answers = reports.get(id);
             if (answers == null || answers.stream().noneMatch(r -> r.getChar(150) == 'F' || r.getChar(150) == '8')) {
                 return false;
@@ -138,7 +138,7 @@ class BurstOfAggressiveOrdersSystemTest {
 
     private static Map<String, List<FixView>> byClOrdId(final ArtioFixTestClient client) {
         Map<String, List<FixView>> reports = new HashMap<>();
-        for (FixView message : client.capturedMessages()) {
+        for (final FixView message : client.capturedMessages()) {
             if ("8".equals(message.msgType()) && message.isSetField(11)) {
                 reports.computeIfAbsent(message.getString(11), k -> new ArrayList<>()).add(message);
             }

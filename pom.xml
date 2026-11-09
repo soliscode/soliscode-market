@@ -4,10 +4,22 @@
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
     <modelVersion>4.0.0</modelVersion>
 
+    <!-- T-0371: the shared SolisCode build. It sets Java 25, every plugin version and the gates
+         (Checkstyle on main and test code, Javadoc, ErrorProne and NullAway, JaCoCo line coverage,
+         the enforcer, the licence gate), each fixed so that no switch turns it off. This POM adds
+         only what market needs beyond it (docs/tech-design/reference/build-and-test.md, "The
+         parent build"). -->
+    <parent>
+        <groupId>com.soliscode</groupId>
+        <artifactId>soliscode-parent</artifactId>
+        <version>0.1.6</version>
+        <relativePath/>
+    </parent>
+
     <groupId>com.soliscode</groupId>
     <artifactId>market</artifactId>
     <!-- T-0263: CI-friendly version. Every build is 0.1-SNAPSHOT unless the release step
-         (scripts/release.sh) sets -Drevision=0.1.N; the flatten plugin below writes the
+         (scripts/release.sh) sets -Drevision=0.1.N; the parent's flatten plugin writes the
          resolved version into the installed poms. -->
     <version>${revision}</version>
     <packaging>pom</packaging>
@@ -39,17 +51,14 @@
     </modules>
 
     <properties>
+        <!-- market's own version; the parent's revision is the parent's -->
         <revision>0.1-SNAPSHOT</revision>
-        <maven.compiler.release>25</maven.compiler.release>
-        <java.version>25</java.version>
-        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
-        <!-- T-0154: empty default so `-Djacoco.skip=true` cleanly drops the
-             coverage agent — when prepare-agent is skipped it no longer sets
-             this property, and an undefined `@{jacoco.surefireArgLine}` in a
-             surefire argLine would otherwise break fork launch. The
-             prepare-agent execution overwrites this with the real agent
-             string on every coverage-enabled build. -->
-        <jacoco.surefireArgLine></jacoco.surefireArgLine>
+        <!-- T-0371: the test JVMs' flags, for Surefire and Failsafe. A property, not a plain
+             <argLine> in the plugins' configuration: JaCoCo's prepare-agent puts its agent in
+             front of this property's value, and a plain <argLine> would drop the agent (no
+             jacoco.exec, and a coverage check that passes without checking). A module that
+             needs more flags sets this property again, or uses <argLine>@{argLine} ...</argLine>. -->
+        <argLine>--enable-preview --sun-misc-unsafe-memory-access=allow -XX:+EnableDynamicAgentLoading -Xshare:off --add-exports java.base/jdk.internal.ref=ALL-UNNAMED --add-opens java.base/jdk.internal.misc=ALL-UNNAMED --add-opens java.base/sun.nio.ch=ALL-UNNAMED --add-opens java.base/java.lang.reflect=ALL-UNNAMED --add-opens java.base/java.lang=ALL-UNNAMED</argLine>
 
         <!-- Dependency versions -->
         <!-- T-0178: Spring Boot patch bump 3.5.13 -> 3.5.15 for the 2026-06 OWASP
@@ -81,8 +90,10 @@
         <!-- Patched Vert.x (jetcd transitively pulls an older 4.5.x). T-0165 pinned
              4.5.11 for CVE-2024-8391; T-0175 bumped to 4.5.28 for CVE-2025-11965 /
              CVE-2025-11966 (HTTP, CVSS 7.5); T-0184 bumped to 4.5.34 for
-             CVE-2026-15075 / CVE-2026-15076 (7.5). Same-minor, API-compatible patch. -->
-        <vertx.version>4.5.34</vertx.version>
+             CVE-2026-15075 / CVE-2026-15076 (7.5). Same-minor, API-compatible patch.
+             T-0371: 4.5.36 for CVE-2026-102460 to -102477 and -103223/-103224 (CVSS v4 up to
+             9.2, which dependency-check 13 reads where 10 read v3's 5.9). -->
+        <vertx.version>4.5.36</vertx.version>
         <!-- Force patched gRPC + Protobuf on jetcd 0.7.7 (jetcd pulls grpc 1.60.0 /
              protobuf 3.24.0). T-0174 bumped to grpc 1.68.2 / protobuf 3.25.5 for
              CVE-2024-11407 / CVE-2024-7254; T-0178 bumps grpc to 1.82.0 for
@@ -112,23 +123,19 @@
              override Spring Boot's managed log4j. -->
         <log4j2.version>2.25.4</log4j2.version>
         <lmax.disruptor.version>3.4.4</lmax.disruptor.version>
-        <!-- T-0178: assertj bump for the 2026-06 OWASP sweep (CVE-2026-24400 9.1). -->
-        <assertj.version>3.27.7</assertj.version>
         <jmh.version>1.37</jmh.version>
-        <!-- T-0178: postgresql bump for the 2026-06 OWASP sweep (CVE-2026-42198 7.5). -->
-        <postgresql.version>42.7.11</postgresql.version>
-        <maven.compiler.plugin.version>3.13.0</maven.compiler.plugin.version>
-        <maven.surefire.plugin.version>3.5.0</maven.surefire.plugin.version>
-        <maven.failsafe.plugin.version>3.5.0</maven.failsafe.plugin.version>
-        <maven.checkstyle.plugin.version>3.3.1</maven.checkstyle.plugin.version>
-        <maven.jar.plugin.version>3.4.2</maven.jar.plugin.version>
-        <maven.enforcer.plugin.version>3.6.1</maven.enforcer.plugin.version>
+        <!-- T-0178: postgresql bump for the 2026-06 OWASP sweep (CVE-2026-42198 7.5).
+             T-0371: 42.7.14 for CVE-2026-54291 (channel-binding downgrade, CVSS v4 8.2). -->
+        <postgresql.version>42.7.14</postgresql.version>
+        <!-- T-0371: market's own Checkstyle rules (the market-rules execution). The rules test
+             (config/checkstyle/rules-it) passes the file's path itself, since its builds sit
+             outside this reactor. -->
+        <market.checkstyle.rules>${maven.multiModuleProjectDirectory}/config/checkstyle/market-rules.xml</market.checkstyle.rules>
         <!-- ADR-037 rule I-1 (T-0188): no Kafka client in any venue process. The
              ban-kafka-clients enforcer execution below is ON for every module; only a
              module that is not a venue process (the market-event-feed Kafka output,
              T-0197) may set this to true. -->
         <kafka.ban.skip>false</kafka.ban.skip>
-        <jacoco.version>0.8.13</jacoco.version>
 
         <!-- SolisCode WebUI framework (gitlab.com/soliscode/soliscode-webui), consumed by admin-ui,
              market-event-feed and the system tests. A RELEASE (webui ADR-0043: immutable, tagged
@@ -138,27 +145,19 @@
              the version is committed here. Every release carries sources and javadoc jars: the SPI's
              contracts live in its javadoc, so attach them in an IDE. -->
         <webui.version>0.1.1</webui.version>
-        <checkstyle.version>13.4.2</checkstyle.version>
-        <errorprone.version>2.39.0</errorprone.version>
-        <nullaway.version>0.12.3</nullaway.version>
-        <jspecify.version>1.0.0</jspecify.version>
         <!-- T-0163: default build runs everything. System tests run on a
              plain `mvn install`; the fast path opts OUT explicitly with
              `-Dskip.system.tests=true`. Container tests stay opt-in (they
              require a container runtime that is not always present). -->
         <skip.system.tests>false</skip.system.tests>
         <skip.container.tests>true</skip.container.tests>
-        <!-- JaCoCo Phase 3: minimum instruction-coverage ratio enforced at verify.
-             Root default 0.00 = no enforcement; each module overrides upward.
-             Set jacoco.check.skip=true in modules with no production sources. -->
-        <jacoco.minimum.coverage>0.00</jacoco.minimum.coverage>
-        <jacoco.check.skip>false</jacoco.check.skip>
         <!-- T-0165: OWASP Dependency-Check. Runs by default at `verify` (so a plain
              `mvn install` scans for known-vulnerable dependencies); the fast path
              opts out with `-Ddependency-check.skip=true`. Needs an NVD API key
              (env NVD_API_KEY) to avoid NVD rate-limiting; the CVE DB is cached
-             under ~/.m2 between runs. failBuildOnCVSS=7 fails on High + Critical. -->
-        <dependency.check.version>10.0.4</dependency.check.version>
+             under ~/.m2 between runs. failBuildOnCVSS=7 fails on High + Critical.
+             The plugin's version is the parent's; the parent's own check is advisory
+             and on request only, so market keeps this gate (T-0371). -->
         <dependency-check.skip>false</dependency-check.skip>
         <dependency-check.failBuildOnCVSS>7</dependency-check.failBuildOnCVSS>
     </properties>
@@ -198,6 +197,18 @@
                 <groupId>org.apache.tomcat.embed</groupId>
                 <artifactId>tomcat-embed-websocket</artifactId>
                 <version>${tomcat.version}</version>
+            </dependency>
+
+            <!-- T-0371: the parent's JUnit (junit.version, the parent's property). The parent
+                 imports this BOM too, but a child's own imports come first, so Spring Boot's
+                 BOM below would otherwise win with its JUnit (6.0.3). Imported again here, ahead
+                 of Spring Boot's, so that the parent's version is the one used. -->
+            <dependency>
+                <groupId>org.junit</groupId>
+                <artifactId>junit-bom</artifactId>
+                <version>${junit.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
             </dependency>
 
             <!-- Spring Boot BOM -->
@@ -410,6 +421,39 @@
                 <artifactId>artio-system-tests</artifactId>
                 <version>${artio.version}</version>
                 <scope>test</scope>
+                <!-- T-0371: JMH (GPL-2.0 with the Classpath exception, not yet on the parent's
+                     licence list, soliscode/soliscode-parent#8) comes with Artio's test kit, and no
+                     class of the kit uses it. -->
+                <exclusions>
+                    <exclusion>
+                        <groupId>org.openjdk.jmh</groupId>
+                        <artifactId>jmh-core</artifactId>
+                    </exclusion>
+                </exclusions>
+            </dependency>
+
+            <!-- T-0371: the parent's enforcer requires one version of each dependency
+                 (dependencyConvergence). These three arrive at two versions each, so the newer is
+                 named here. chronicle-core: Chronicle Queue 5.25ea3 and chronicle-wire use 2.25ea2,
+                 chronicle-bytes and chronicle-threads 2.25ea1. guava: vertx-grpc 4.5.36 (through vertx-dependencies) asks for
+                 32.1.2-jre, grpc 1.83.1 (the version Spring Boot's BOM manages, which wins over
+                 grpc-bom's ${grpc.version}) for 33.6.0-android; the -jre build is the same API for a
+                 server JVM. asm: jnr-ffi 2.2.13 (Chronicle's posix) asks for 9.2, json-smart 2.6.0
+                 (spring-boot-starter-test) for 9.7.1. -->
+            <dependency>
+                <groupId>net.openhft</groupId>
+                <artifactId>chronicle-core</artifactId>
+                <version>2.25ea2</version>
+            </dependency>
+            <dependency>
+                <groupId>com.google.guava</groupId>
+                <artifactId>guava</artifactId>
+                <version>33.6.0-jre</version>
+            </dependency>
+            <dependency>
+                <groupId>org.ow2.asm</groupId>
+                <artifactId>asm</artifactId>
+                <version>9.7.1</version>
             </dependency>
 
             <!-- Chronicle Queue -->
@@ -439,6 +483,17 @@
                 <groupId>io.vertx</groupId>
                 <artifactId>vertx-grpc</artifactId>
                 <version>${vertx.version}</version>
+                <!-- T-0371: javax.annotation-api 1.3.2 is CDDL + GPLv2 with the classpath
+                     exception, which the parent's licence gate refuses. No class file of jetcd or
+                     vertx-grpc refers to it (vertx-grpc's javax.annotation.Nullable is JSR-305's,
+                     another jar); gRPC's generated code names only @Generated, which is kept in
+                     source alone. -->
+                <exclusions>
+                    <exclusion>
+                        <groupId>javax.annotation</groupId>
+                        <artifactId>javax.annotation-api</artifactId>
+                    </exclusion>
+                </exclusions>
             </dependency>
 
             <!-- T-0174: force patched gRPC across every io.grpc artifact jetcd
@@ -492,26 +547,13 @@
                 <scope>runtime</scope>
             </dependency>
 
-            <!-- Test dependencies -->
-            <dependency>
-                <groupId>org.assertj</groupId>
-                <artifactId>assertj-core</artifactId>
-                <version>${assertj.version}</version>
-                <scope>test</scope>
-            </dependency>
-            <!-- JSpecify: industry-standard nullness annotations. Required by
-                 NullAway to interpret @Nullable / @NonNull at method boundaries. -->
-            <dependency>
-                <groupId>org.jspecify</groupId>
-                <artifactId>jspecify</artifactId>
-                <version>${jspecify.version}</version>
-            </dependency>
+            <!-- AssertJ and JSpecify (NullAway's @Nullable) are managed by the parent. -->
             <!-- ErrorProne @Immutable annotation; compile-only marker for the
-                 ImmutableEnumChecker bug pattern. -->
+                 ImmutableEnumChecker bug pattern. The version of the ErrorProne the parent runs. -->
             <dependency>
                 <groupId>com.google.errorprone</groupId>
                 <artifactId>error_prone_annotations</artifactId>
-                <version>${errorprone.version}</version>
+                <version>${error-prone.version}</version>
             </dependency>
             <dependency>
                 <groupId>org.openjdk.jmh</groupId>
@@ -545,181 +587,41 @@
                 <plugin>
                     <groupId>org.apache.maven.plugins</groupId>
                     <artifactId>maven-compiler-plugin</artifactId>
-                    <version>${maven.compiler.plugin.version}</version>
                     <configuration>
-                        <release>25</release>
                         <!--
                             T-0193: keep method parameter names in the class files. Spring
                             Framework 7 no longer falls back to debug info to name an unnamed
                             @PathVariable / @RequestParam, so without this every such handler
                             argument fails at runtime with "Name for argument ... not specified"
                             (a regression from the Boot 4 upgrade, T-0184). Spring Boot's own
-                            parent POM sets this; we don't inherit from it.
+                            parent POM sets this; market's parent does not.
                         -->
                         <parameters>true</parameters>
                     </configuration>
                 </plugin>
-                <!--
-                    ErrorProne / NullAway plugin entry. Modules opt in by
-                    overriding maven-compiler-plugin's compilerArgs with
-                    -Xplugin:ErrorProne and adding the annotation-processor
-                    paths. Full opt-in snippet and per-finding workflow are
-                    in docs/tech-design/reference/static-analysis.md.
-                -->
-                <plugin>
-                    <groupId>com.google.errorprone</groupId>
-                    <artifactId>error_prone_core</artifactId>
-                    <version>${errorprone.version}</version>
-                </plugin>
-                <plugin>
-                    <groupId>org.apache.maven.plugins</groupId>
-                    <artifactId>maven-surefire-plugin</artifactId>
-                    <version>${maven.surefire.plugin.version}</version>
-                    <configuration>
-                        <argLine>--enable-preview --sun-misc-unsafe-memory-access=allow -XX:+EnableDynamicAgentLoading -Xshare:off --add-exports java.base/jdk.internal.ref=ALL-UNNAMED @{jacoco.surefireArgLine}</argLine>
-                    </configuration>
-                </plugin>
-                <plugin>
-                    <groupId>org.jacoco</groupId>
-                    <artifactId>jacoco-maven-plugin</artifactId>
-                    <version>${jacoco.version}</version>
-                    <configuration>
-                        <!-- T-0164: machine-generated codec sources are excluded from
-                             the coverage denominator (exercised only on live wire paths,
-                             not unit tests) — consistent with their exclusion from
-                             ErrorProne (generated-sources) and Javadoc (T-0163
-                             -Xdoclint/package). Covers SBE (transport codec/sbe/generated,
-                             marketdata sbe/v1/generated), Artio FIX (artiogen), and JMH. -->
-                        <excludes>
-                            <exclude>**/codec/sbe/generated/**</exclude>
-                            <exclude>**/sbe/v1/generated/**</exclude>
-                            <exclude>**/artiogen/**</exclude>
-                            <exclude>**/jmh_generated/**</exclude>
-                        </excludes>
-                    </configuration>
-                    <executions>
-                        <execution>
-                            <id>prepare-agent</id>
-                            <goals>
-                                <goal>prepare-agent</goal>
-                            </goals>
-                            <configuration>
-                                <propertyName>jacoco.surefireArgLine</propertyName>
-                            </configuration>
-                        </execution>
-                        <execution>
-                            <id>report</id>
-                            <phase>test</phase>
-                            <goals>
-                                <goal>report</goal>
-                            </goals>
-                        </execution>
-                        <execution>
-                            <id>check</id>
-                            <phase>verify</phase>
-                            <goals>
-                                <goal>check</goal>
-                            </goals>
-                            <configuration>
-                                <skip>${jacoco.check.skip}</skip>
-                                <rules>
-                                    <rule>
-                                        <element>BUNDLE</element>
-                                        <limits>
-                                            <limit>
-                                                <counter>INSTRUCTION</counter>
-                                                <value>COVEREDRATIO</value>
-                                                <minimum>${jacoco.minimum.coverage}</minimum>
-                                            </limit>
-                                        </limits>
-                                    </rule>
-                                </rules>
-                            </configuration>
-                        </execution>
-                    </executions>
-                </plugin>
+                <!-- The parent manages Surefire, not Failsafe. Failsafe (the *IT, *SoakIT and perf
+                     tests) runs at the parent's Surefire version, its twin. -->
                 <plugin>
                     <groupId>org.apache.maven.plugins</groupId>
                     <artifactId>maven-failsafe-plugin</artifactId>
-                    <version>${maven.failsafe.plugin.version}</version>
-                </plugin>
-                <plugin>
-                    <groupId>org.apache.maven.plugins</groupId>
-                    <artifactId>maven-jar-plugin</artifactId>
-                    <version>${maven.jar.plugin.version}</version>
+                    <version>${maven-surefire-plugin.version}</version>
                 </plugin>
                 <plugin>
                     <groupId>uk.co.real-logic</groupId>
                     <artifactId>sbe-tool</artifactId>
                     <version>${sbe.version}</version>
                 </plugin>
-                <plugin>
-                    <groupId>org.apache.maven.plugins</groupId>
-                    <artifactId>maven-checkstyle-plugin</artifactId>
-                    <version>${maven.checkstyle.plugin.version}</version>
-                    <dependencies>
-                        <dependency>
-                            <groupId>com.puppycrawl.tools</groupId>
-                            <artifactId>checkstyle</artifactId>
-                            <version>${checkstyle.version}</version>
-                        </dependency>
-                    </dependencies>
-                    <configuration>
-                        <configLocation>${maven.multiModuleProjectDirectory}/config/checkstyle/checkstyle.xml</configLocation>
-                        <consoleOutput>true</consoleOutput>
-                        <failsOnError>true</failsOnError>
-                        <includeTestSourceDirectory>true</includeTestSourceDirectory>
-                        <sourceDirectories>${project.build.sourceDirectory}</sourceDirectories>
-                        <testSourceDirectories>${project.build.testSourceDirectory}</testSourceDirectories>
-                    </configuration>
-                    <executions>
-                        <execution>
-                            <id>validate</id>
-                            <phase>validate</phase>
-                            <goals>
-                                <goal>check</goal>
-                            </goals>
-                        </execution>
-                    </executions>
-                </plugin>
             </plugins>
         </pluginManagement>
 
         <plugins>
-            <!-- T-0263: resolve ${revision} in the installed poms, so a downstream project can
-                 depend on com.soliscode:market-app:0.1.N. -->
-            <plugin>
-                <groupId>org.codehaus.mojo</groupId>
-                <artifactId>flatten-maven-plugin</artifactId>
-                <version>1.7.3</version>
-                <configuration>
-                    <updatePomFile>true</updatePomFile>
-                    <flattenMode>resolveCiFriendliesOnly</flattenMode>
-                </configuration>
-                <executions>
-                    <execution>
-                        <id>flatten</id>
-                        <phase>process-resources</phase>
-                        <goals>
-                            <goal>flatten</goal>
-                        </goals>
-                    </execution>
-                    <execution>
-                        <id>flatten-clean</id>
-                        <phase>clean</phase>
-                        <goals>
-                            <goal>clean</goal>
-                        </goals>
-                    </execution>
-                </executions>
-            </plugin>
             <!-- ADR-037 rule I-1: fail the build if any module that is a venue process
                  (or feeds one) resolves org.apache.kafka:*, directly or transitively, in
-                 any scope. Opt-out per module via kafka.ban.skip (see property). -->
+                 any scope. Opt-out per module via kafka.ban.skip (see property). Market's
+                 own execution, beside the parent's `enforce`. -->
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-enforcer-plugin</artifactId>
-                <version>${maven.enforcer.plugin.version}</version>
                 <executions>
                     <execution>
                         <id>ban-kafka-clients</id>
@@ -742,43 +644,63 @@
                     </execution>
                 </executions>
             </plugin>
-            <plugin>
-                <groupId>org.jacoco</groupId>
-                <artifactId>jacoco-maven-plugin</artifactId>
-            </plugin>
+            <!-- T-0371: market's own Checkstyle rules, the ones the parent's rules lack
+                 (config/checkstyle/market-rules.xml: the venue clock, layer isolation, Spring
+                 confinement, javax.inject, duplicate property keys). A second execution with its
+                 own id and file: it adds to the parent's `validate` gate and changes nothing in it.
+                 config/checkstyle/rules-it holds a build per rule that must fail (the invoker
+                 execution below). -->
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-checkstyle-plugin</artifactId>
-                <version>${maven.checkstyle.plugin.version}</version>
-            </plugin>
-            <plugin>
-                <groupId>org.apache.maven.plugins</groupId>
-                <artifactId>maven-javadoc-plugin</artifactId>
-                <version>3.11.2</version>
-                <configuration>
-                    <doclint>all</doclint>
-                    <failOnWarnings>true</failOnWarnings>
-                    <!-- T-0163: generated codec sources are not hand-documentable.
-                         They must stay on the Javadoc source path (so the
-                         hand-written code that imports them still resolves), but
-                         doclint is disabled for them via -Xdoclint/package — the
-                         doc-level analogue of ErrorProne's project-wide
-                         `generated-sources` path exclusion. Covers SBE (transport,
-                         marketdata), Artio FIX (session, admin, test-support), and JMH (perf-tests)
-                         generated packages. -->
-                    <additionalOptions>
-                        <additionalOption>-Xdoclint/package:-com.soliscode.market.transport.codec.sbe.generated,-com.soliscode.market.marketdata.sbe.v1.generated,-com.soliscode.market.session.artiogen,-com.soliscode.market.session.artiogen.builder,-com.soliscode.market.session.artiogen.decoder,-com.soliscode.market.admin.artiogen,-com.soliscode.market.admin.artiogen.builder,-com.soliscode.market.admin.artiogen.decoder,-com.soliscode.market.test.fix.standard.artiogen,-com.soliscode.market.test.fix.standard.artiogen.builder,-com.soliscode.market.test.fix.standard.artiogen.decoder,-com.soliscode.market.perf.alloc.jmh_generated</additionalOption>
-                    </additionalOptions>
-                </configuration>
-                <!-- T-0163: bind Javadoc generation into the default build so a
-                     plain `mvn install` runs the doclint=all gate. The fast path
-                     opts out with `-Dmaven.javadoc.skip=true`. -->
                 <executions>
                     <execution>
-                        <id>attach-javadocs</id>
-                        <phase>package</phase>
+                        <id>market-rules</id>
+                        <phase>validate</phase>
                         <goals>
-                            <goal>jar</goal>
+                            <goal>check</goal>
+                        </goals>
+                        <configuration>
+                            <configLocation>${market.checkstyle.rules}</configLocation>
+                            <skip>false</skip>
+                            <skipExec>false</skipExec>
+                            <failOnViolation>true</failOnViolation>
+                            <maxAllowedViolations>0</maxAllowedViolations>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+            <!-- T-0371: the test of market's Checkstyle rules. Each project under
+                 config/checkstyle/rules-it is a small build on this POM with one source that breaks
+                 one rule (or, for the control, breaks none); its invoker.properties says whether
+                 the build must fail, and postbuild.groovy that it failed on that rule. Root only. -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-invoker-plugin</artifactId>
+                <inherited>false</inherited>
+                <configuration>
+                    <projectsDirectory>${project.basedir}/config/checkstyle/rules-it</projectsDirectory>
+                    <cloneProjectsTo>${project.build.directory}/rules-it</cloneProjectsTo>
+                    <pomIncludes>
+                        <pomInclude>*/pom.xml</pomInclude>
+                    </pomIncludes>
+                    <goals>
+                        <goal>validate</goal>
+                    </goals>
+                    <!-- the builds' parent is this POM, at this build's version -->
+                    <properties>
+                        <revision>${revision}</revision>
+                        <market.checkstyle.rules>${project.basedir}/config/checkstyle/market-rules.xml</market.checkstyle.rules>
+                    </properties>
+                    <streamLogs>false</streamLogs>
+                    <skipInvocation>false</skipInvocation>
+                </configuration>
+                <executions>
+                    <execution>
+                        <id>market-rules-it</id>
+                        <phase>integration-test</phase>
+                        <goals>
+                            <goal>run</goal>
                         </goals>
                     </execution>
                 </executions>
@@ -792,7 +714,6 @@
             <plugin>
                 <groupId>org.owasp</groupId>
                 <artifactId>dependency-check-maven</artifactId>
-                <version>${dependency.check.version}</version>
                 <inherited>false</inherited>
                 <configuration>
                     <skip>${dependency-check.skip}</skip>
@@ -823,114 +744,5 @@
             </plugin>
         </plugins>
     </build>
-
-    <!--
-        ErrorProne / NullAway profile.
-
-        A module opts in by creating an empty marker file `.errorprone`
-        in the module root. (POM-property activation can't be used here
-        because profile activation runs before POM properties are merged.)
-
-        The -Xplugin:"..." invocation has to be passed to javac as a single
-        argument with internal whitespace (javac splits the value to derive
-        ErrorProne's plugin args). Maven splits <arg> element text that
-        contains newlines, so the whole string has to stay on one line.
-        To keep it readable, the plugin options are split into named
-        properties below and concatenated in the <arg>:
-
-          errorprone.opts.base    — disable-warnings + excluded-paths
-          errorprone.opts.checks  — -Xep:<Check>:ERROR list (add new patterns here)
-          errorprone.opts.nullaway — NullAway-specific options
-
-        Optional per-module override set in <properties>:
-
-          <errorprone.extra.opts>-XepOpt:NullAway:AcknowledgePositiveNullable</errorprone.extra.opts>
-
-        Severity is ERROR (build-breaking) per the project's
-        static-analysis policy. See docs/tech-design/reference/static-analysis.md for the
-        full rollout policy.
-    -->
-    <profiles>
-        <profile>
-            <id>error-prone</id>
-            <activation>
-                <file>
-                    <exists>${basedir}/.errorprone</exists>
-                </file>
-            </activation>
-            <properties>
-                <errorprone.extra.opts></errorprone.extra.opts>
-                <!-- Test code is intentionally outside ErrorProne / NullAway
-                     scope (see docs/tech-design/reference/static-analysis.md): tests pass null
-                     to provoke defensive validation, initialise fields in
-                     @BeforeEach, and stub interfaces to return null. The
-                     excluded-paths pattern covers both `src/test/java` and
-                     `src/test/resources` so generated test fixtures are
-                     also skipped. -->
-                <errorprone.opts.base>-XepDisableWarningsInGeneratedCode -XepExcludedPaths:.*/(generated-sources|src/test)/.*</errorprone.opts.base>
-                <!--
-                    Per-check ERROR-severity ratchet. Append a check here to
-                    make it fail the build instead of merely warning. Promote
-                    a check ONCE every existing finding for that check is
-                    either fixed or covered by @SuppressWarnings with a
-                    justification comment. Removing a check from this list is
-                    a regression; don't do it without filing a paydown task
-                    first. See docs/tech-design/reference/static-analysis.md for the workflow.
-
-                    Promoted 2026-05-19 (T-0095 ratchet step, after T-0107
-                    closed the last F-037 warning):
-                      - ArrayRecordComponent      records w/ byte[] payload
-                      - NonAtomicVolatileUpdate   volatile++ outside SuppressWarnings'd seq-lock writers
-                      - UnusedVariable            unused fields/parameters
-                      - RedundantControlFlow      dead `continue` / `break`
-                      - BooleanLiteral            Boolean.TRUE/FALSE where literal suffices
-                -->
-                <errorprone.opts.checks>-Xep:NullAway:ERROR -Xep:UnnecessarilyFullyQualified:ERROR -Xep:ArrayRecordComponent:ERROR -Xep:NonAtomicVolatileUpdate:ERROR -Xep:UnusedVariable:ERROR -Xep:RedundantControlFlow:ERROR -Xep:BooleanLiteral:ERROR</errorprone.opts.checks>
-                <errorprone.opts.nullaway>-XepOpt:NullAway:AnnotatedPackages=com.soliscode.market</errorprone.opts.nullaway>
-            </properties>
-            <build>
-                <pluginManagement>
-                    <plugins>
-                        <plugin>
-                            <groupId>org.apache.maven.plugins</groupId>
-                            <artifactId>maven-compiler-plugin</artifactId>
-                            <configuration>
-                                <fork>true</fork>
-                                <compilerArgs combine.children="append">
-                                    <arg>-XDcompilePolicy=simple</arg>
-                                    <arg>--should-stop=ifError=FLOW</arg>
-                                    <arg>-Xplugin:ErrorProne ${errorprone.opts.base} ${errorprone.opts.checks} ${errorprone.opts.nullaway} ${errorprone.extra.opts}</arg>
-                                    <arg>-J--add-exports=jdk.compiler/com.sun.tools.javac.api=ALL-UNNAMED</arg>
-                                    <arg>-J--add-exports=jdk.compiler/com.sun.tools.javac.code=ALL-UNNAMED</arg>
-                                    <arg>-J--add-exports=jdk.compiler/com.sun.tools.javac.comp=ALL-UNNAMED</arg>
-                                    <arg>-J--add-exports=jdk.compiler/com.sun.tools.javac.file=ALL-UNNAMED</arg>
-                                    <arg>-J--add-exports=jdk.compiler/com.sun.tools.javac.main=ALL-UNNAMED</arg>
-                                    <arg>-J--add-exports=jdk.compiler/com.sun.tools.javac.model=ALL-UNNAMED</arg>
-                                    <arg>-J--add-exports=jdk.compiler/com.sun.tools.javac.parser=ALL-UNNAMED</arg>
-                                    <arg>-J--add-exports=jdk.compiler/com.sun.tools.javac.processing=ALL-UNNAMED</arg>
-                                    <arg>-J--add-exports=jdk.compiler/com.sun.tools.javac.tree=ALL-UNNAMED</arg>
-                                    <arg>-J--add-exports=jdk.compiler/com.sun.tools.javac.util=ALL-UNNAMED</arg>
-                                    <arg>-J--add-opens=jdk.compiler/com.sun.tools.javac.code=ALL-UNNAMED</arg>
-                                    <arg>-J--add-opens=jdk.compiler/com.sun.tools.javac.comp=ALL-UNNAMED</arg>
-                                </compilerArgs>
-                                <annotationProcessorPaths combine.children="append">
-                                    <path>
-                                        <groupId>com.google.errorprone</groupId>
-                                        <artifactId>error_prone_core</artifactId>
-                                        <version>${errorprone.version}</version>
-                                    </path>
-                                    <path>
-                                        <groupId>com.uber.nullaway</groupId>
-                                        <artifactId>nullaway</artifactId>
-                                        <version>${nullaway.version}</version>
-                                    </path>
-                                </annotationProcessorPaths>
-                            </configuration>
-                        </plugin>
-                    </plugins>
-                </pluginManagement>
-            </build>
-        </profile>
-    </profiles>
 
 </project>
