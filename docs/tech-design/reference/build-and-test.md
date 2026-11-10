@@ -271,7 +271,7 @@ Two changes in `market-app` address it (see [market-app.md](../modules/market-ap
 
 Every build installs `0.1-SNAPSHOT` unless told otherwise: the poms take their version from the `revision` property (Maven's CI-friendly versions), default `0.1-SNAPSHOT`, and the flatten plugin writes the resolved version into the installed poms. Task branches therefore never touch a released version.
 
-A **release** is a build of `master` installed as `0.1.N` and tagged `v0.1.N`. Since T-0284 a release is made only on request, through the `/release` command (`.claude/skills/release/`), not after every merge. It covers every task merged since the previous tag, and it stays local: the tag is not pushed, and `--push` is not used. (T-0268: versions starting `1.` are kept for public releases. The first thirteen releases were made as `1.0.N` and renumbered `0.1.N` on 2026-10-20, with N unchanged and each rebuilt from its original commit.) The steps `/release` follows:
+A **release** is a build of `master` installed as `0.1.N` and tagged `v0.1.N`. Since T-0284 a release is made only on request, through the `/release` command (`.claude/skills/release/`), not after every merge. It covers every task merged since the previous tag. The release commit and its tag are pushed to origin (`--push`, since 0.1.30); the artifacts stay local, installed in `~/.m2` and never deployed to a remote repository. (T-0268: versions starting `1.` are kept for public releases. The first thirteen releases were made as `1.0.N` and renumbered `0.1.N` on 2026-10-20, with N unchanged and each rebuilt from its original commit.) The steps `/release` follows:
 
 ```bash
 mvn -o -DskipTests -Djacoco.check.skip=true -Dskip.system.tests=true install   # gated install (on each task branch)

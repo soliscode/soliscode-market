@@ -1,12 +1,12 @@
 ---
 name: release
-description: Make a local release of the venue (0.1.N) from master — installed in the local Maven repository, recorded in RELEASES.md and tagged, not pushed. Only when the user runs /release.
+description: Make a release of the venue (0.1.N) from master — installed in the local Maven repository (never deployed), recorded in RELEASES.md, tagged, and the release commit and tag pushed to origin. Only when the user runs /release.
 disable-model-invocation: true
 ---
 
 # Release
 
-A release is made only when the user runs `/release`. Merging a task does not make one. Releases stay local: never pass `--push`, and don't push the tag.
+A release is made only when the user runs `/release`. Merging a task does not make one. `release.sh` runs with `--push`: the release commit on `master` and the `v0.1.N` tag go to origin. The artifacts stay local: `release.sh` installs them in `~/.m2`, and nothing is deployed to a remote repository (no `mvn deploy`).
 
 A release covers every task merged since the previous `v0.1.*` tag. `release.sh` lists them in the entry.
 
@@ -20,5 +20,5 @@ A release covers every task merged since the previous `v0.1.*` tag. `release.sh`
    - If there is no record, wait until the simulator is idle (`pgrep -f 'aidev/simulator'` finds nothing), then run `scripts/release/system-suite.sh` once on `master`.
    - If it is not green, stop and report by signature (see `CLAUDE.md`, "Test policy").
 3. **Caller-visible changes.** Write them to a file in the scratchpad. Draw them from the merged tasks' commit messages and closing notes, and say what a caller of the venue sees differently: start-up behaviour, refusals, configuration keys, defaults, file names, wire behaviour. Group them by task, and write "None." if nothing changes. If the user gave notes with `/release`, use those. If `RELEASES.md` has an `## Unreleased` section, start from its "Caller-visible changes" (the tasks wrote them as they merged); `release.sh` replaces that section with the release's.
-4. **Release:** `scripts/release/release.sh --caller-visible <file>`. Pass `--public` only if the user asked for a public release.
-5. **Report** the version, the tag, the tasks it covers, and the caller-visible summary. The release commit is on local `master`. It reaches `origin` with the next push of `master`, and the tag stays local.
+4. **Release:** `scripts/release/release.sh --caller-visible <file> --push`. Pass `--public` only if the user asked for a public release.
+5. **Report** the version, the tag, the tasks it covers, and the caller-visible summary. The release commit and the tag are on origin; the artifacts are in the local Maven repository only.

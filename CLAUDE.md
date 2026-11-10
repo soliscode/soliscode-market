@@ -41,7 +41,7 @@ All work is tracked as issues in `soliscode/soliscode-market` (project `82409862
   - **Before a task in an unrelated area,** even mid-session.
   - **When a session has been compacted** and a new task is about to start.
   - Not in the middle of a task: its review rounds, its suite and its merge belong to one context.
-- **Releases** happen only when the user runs `/release`. Merging a task doesn't make one. Releases are local: never pass `--push` to `release.sh`, and don't push tags.
+- **Releases** happen only when the user runs `/release`. Merging a task doesn't make one. `release.sh` runs with `--push`, so the release commit and its `v0.1.N` tag go to origin. The artifacts stay local: they are installed in `~/.m2` and never deployed to a remote repository.
 
 ### Ship the whole acceptance list
 
